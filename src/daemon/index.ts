@@ -25,6 +25,9 @@ import { CodexRelayUnavailableError } from './web/codexTuiRelay';
 import { paneCodexSettings } from './web/paneCodexSettings';
 import { createPaneJob } from './paneJob';
 import { createNativePaneStop } from './nativePaneStop';
+import { leavePanes, takePanes, type PanesToTake } from './paneHandover';
+import { adoptTerminalPty } from '../shared/terminalPty';
+import { loadNativeTerminalCore } from '../shared/nativeTerminalCore';
 import { CodexPaneRelays, paneCodexHome } from './web/codexPaneRelays';
 import { createCodexAccountStatusReader } from './web/codexAccountStatus';
 import { buildAgentLaunch, installedAgentLaunchOptions, webPaneSpawn } from './web/agentLaunch';
@@ -1622,6 +1625,8 @@ function getBootIdSync(): string {
 }
 const PID_FILE = path.join(wmuxDir, 'daemon.pid');
 const LOCK_FILE = path.join(wmuxDir, 'daemon.lock');
+/** Panes left for the next daemon (paneHandover.ts); there only between two daemons. */
+const HANDOVER_FILE = path.join(wmuxDir, 'pane-handover.json');
 // Issue #546 — "I am booting, do not kill me" marker. Lives only for the span
 // between lock acquisition and the pipe file being written. See acquireLock().
 const BOOT_MARKER_FILE = path.join(wmuxDir, 'daemon-booting');
@@ -2393,6 +2398,65 @@ function finishRecoveredPane(sessionManager: DaemonSessionManager, recoveredId: 
 // recoverSessions); a held user shell's promote gets the same budget (#3049).
 const RECOVERY_PTY_RETRIES = 8;
 
+/**
+ * Goes on with the panes the daemon before this one left (paneHandover.ts).
+ * Returns the ids of those it took. The rest of `sessions` is recovered as
+ * after any restart; a left pane that cannot be taken has its shell stopped
+ * first, so two never run side by side.
+ */
+async function adoptPanes(
+  left: PanesToTake,
+  sessions: DaemonSession[],
+  sessionManager: DaemonSessionManager,
+  processMonitor: ProcessMonitor,
+): Promise<Set<string>> {
+  const adopted = new Set<string>();
+  for (const session of sessions) {
+    const handed = left.panes.get(session.id);
+    if (!handed || session.state === 'dead') continue;
+    try {
+      if (handed.pid !== session.pid) throw new Error(`it holds pid ${handed.pid}, not ${session.pid}`);
+      let scrollbackData: Buffer | undefined;
+      if (session.bufferDumpPath && fs.existsSync(session.bufferDumpPath)) scrollbackData = readBufferDump(session.bufferDumpPath);
+      const pane = sessionManager.adoptSession({
+        id: session.id,
+        cmd: session.cmd,
+        wslTarget: session.wslTarget,
+        ...(session.args ? { args: session.args } : {}),
+        cwd: session.cwd,
+        spawnCwd: session.spawnCwd,
+        env: session.env,
+        cols: session.cols,
+        rows: session.rows,
+        agent: session.agent,
+        incarnationId: session.incarnationId,
+        createdAt: session.createdAt,
+        lastActivity: session.lastActivity,
+        deadTtlHours: session.deadTtlHours,
+        exec: session.exec,
+        supervision: session.supervision,
+        scrollbackData,
+      }, ({ command, cols, rows }) => adoptTerminalPty(left.holder, handed.pane, command, { cols, rows }));
+      processMonitor.watch(pane.id, pane.pid, () => {
+        const managed = sessionManager.getSession(pane.id);
+        if (managed && managed.meta.state !== 'dead' && managed.meta.state !== 'suspended') {
+          managed.meta.state = 'dead';
+          sessionManager.emit('session:died', { id: pane.id, exitCode: null, reason: 'recovery' });
+        }
+      });
+      if (session.bufferDumpPath) removeBufferDump(session.bufferDumpPath);
+      adopted.add(session.id);
+    } catch (err) {
+      log('warn', `[handover] pane ${session.id} could not be taken over; restoring it instead:`, err);
+      await reapIfIdentityConfirmed({ pid: session.pid, cmd: session.cmd, storedCreatedAtFt: session.pidCreatedAtFt,
+        storedStartTime: session.pidStartTime, storedStartKernel: session.pidStartKernel, reason: `failed handover of ${session.id}` });
+    }
+  }
+  if (!left.done()) log('warn', '[handover] the pane reaper could not be told; it ends the panes nobody took by itself');
+  log('info', `[handover] took over ${adopted.size} of ${left.panes.size} pane(s), still running`);
+  return adopted;
+}
+
 async function recoverSessions(
   stateWriter: StateWriter,
   sessionManager: DaemonSessionManager,
@@ -2467,6 +2531,11 @@ async function recoverSessions(
     );
   }
 
+  // Panes the last daemon left running for this one (paneHandover.ts).
+  const left = terminalCoreMissing === null
+    ? takePanes({ file: HANDOVER_FILE, log, open: (pid, created) => new (loadNativeTerminalCore('pane-handover-v1').PaneHolder!)(pid, created) })
+    : null;
+
   // Stop each live session's previous shell if it is still running and is
   // ours. Each check costs a tasklist call, plus a process probe when the pid
   // is alive: 0.6-1.2 s per session on Windows. Asked one at a time inside the
@@ -2480,7 +2549,7 @@ async function recoverSessions(
     : startLeftoverShellReaps(
       state.sessions.filter((s) =>
         s.state !== 'dead' && s.state !== 'suspended' && recoverableIds.has(s.id)
-        && !automationRunPtyIds.has(s.id) && !isWslShell(s.cmd)
+        && !automationRunPtyIds.has(s.id) && !isWslShell(s.cmd) && !left?.panes.has(s.id)
         && leftoverReapEligible(s, sameBootProven)),
       {
         limit: 6,
@@ -2507,7 +2576,13 @@ async function recoverSessions(
       reason: `WSL recovery of ${session.id}` });
   };
 
+  // Before anything below starts a shell.
+  const adoptedIds = left ? await adoptPanes(left, state.sessions, sessionManager, processMonitor) : new Set<string>();
+  for (const id of adoptedIds) recoveredIds.add(id);
+  if (adoptedIds.size > 0) changed = true;
+
   for (const session of state.sessions) {
+    if (adoptedIds.has(session.id)) continue;
     if (session.state === 'dead') {
       // #646: a tombstone is supposed to mean "the process is gone". Before
       // this fix a phantom PTY exit could write one while the shell kept
@@ -2868,7 +2943,10 @@ async function recoverSessions(
       // The dead daemon's last word on the turn, read off the OLD record (its
       // raw mid-turn mark is never carried), or a continue an earlier recovery
       // still owed. On the meta, so every save keeps it until spent.
-      if (recordWasMidTurn(persisted, Date.now())) managed.meta.resumeContinuePending = true;
+      // A pane that never stopped is owed nothing: its turn runs on.
+      if (adoptedIds.has(persisted.id)) {
+        if (persisted.turnRunningSince !== undefined) managed.meta.turnRunningSince = persisted.turnRunningSince;
+      } else if (recordWasMidTurn(persisted, Date.now())) managed.meta.resumeContinuePending = true;
     }
   }
   // Everything recovery left untouched (originally-dead within TTL, plus any
@@ -2895,7 +2973,7 @@ async function recoverSessions(
   // markers onto managed.meta, so the live meta is the single source that reflects
   // every capture path. Exec/supervised panes are excluded — they already
   // auto-resume via execLaunchCommand (Feature ①).
-  for (const recoveredId of recoveredIds) finishRecoveredPane(sessionManager, recoveredId);
+  for (const recoveredId of recoveredIds) if (!adoptedIds.has(recoveredId)) finishRecoveredPane(sessionManager, recoveredId);
 
   // Clean up orphaned buffer files. Preserve buffers for both the
   // recovered sessions and the cap-skipped suspended ones — the latter
@@ -8912,10 +8990,9 @@ function registerRpcHandlers(
   // process.exit to setImmediate so the RPC ack actually flushes back to
   // the caller. Callers (e.g., main before-quit / WM_ENDSESSION) can
   // await this with a per-call timeoutMs override (DaemonClient.rpc opt).
-  pipeServer.onRpc('daemon.shutdown', async () => {
-    log('info', 'Shutdown requested via RPC');
+  const shutdownForRpc = async (signal: string, letGo?: () => void): Promise<{ status: 'ok'; stateSaved: boolean }> => {
     const { stateSaved } = await shutdown(
-      'rpc.shutdown',
+      signal,
       sessionManager,
       pipeServer,
       stateWriter,
@@ -8924,7 +9001,7 @@ function registerRpcHandlers(
       sessionPipes,
       processMonitor,
       watchdog,
-      { skipPipeStop: true, skipExit: true },
+      { skipPipeStop: true, skipExit: true, letGo },
     );
     // ack flushes after this return; then the pipe + process tear down.
     //
@@ -8955,7 +9032,7 @@ function registerRpcHandlers(
         void pipeServer.stop().catch(() => { /* best effort */ }).finally(() => {
           clearTimeout(forceExit);
           // Issue #545 — last line before control leaves us. See logExitHandoff.
-          logExitHandoff('rpc.shutdown');
+          logExitHandoff(signal);
           process.exit(0);
         });
       }, 50);
@@ -8963,6 +9040,48 @@ function registerRpcHandlers(
     // `stateSaved` is additive (B′ auto-replace): false tells the caller the
     // suspended records did not land and recovery will be snapshot-grade.
     return { status: 'ok', stateSaved };
+  };
+  pipeServer.onRpc('daemon.shutdown', () => {
+    log('info', 'Shutdown requested via RPC');
+    return shutdownForRpc('rpc.shutdown');
+  });
+
+  /** Why the panes cannot leave this daemon now, or null. What it names lives in this process and would end with it. */
+  const handoverBlocker = (): string | null => {
+    for (const { meta } of sessionManager.listManagedSessions()) {
+      if (meta.state !== 'attached' && meta.state !== 'detached') continue;
+      if (automationEngine?.ownsPane(meta.id) || isHeadlessPane(meta.id)) return 'an automation is running';
+      if (codexPaneRelays.liveSelection(meta.id, sessionManager.getSession(meta.id)).live) return 'a Codex pane is connected through the daemon';
+    }
+    for (const id of chatV2Host?.activePaneIds() ?? []) {
+      const status = chatV2Host?.statusForPane(id);
+      if (status === 'starting' || status === 'running' || status === 'needs-input') return 'a chat is working';
+    }
+    return null;
+  };
+  // daemon.handOver — daemon.shutdown for a restart that keeps the panes: they
+  // go to the daemon the caller starts next (paneHandover.ts). `refused`: this
+  // daemon goes on as it was, and nothing was lost.
+  pipeServer.onRpc('daemon.handOver', async () => {
+    if (shuttingDown) return { status: 'refused', reason: 'the daemon is stopping' };
+    const live = () => sessionManager.listManagedSessions()
+      .filter(({ meta }) => meta.state === 'attached' || meta.state === 'detached')
+      .map(({ meta, ptyProcess }) => ({ id: meta.id, pid: meta.pid, handover: (ptyProcess as TerminalPty).handover }));
+    let reason = handoverBlocker();
+    if (!reason) {
+      let native;
+      try { native = loadNativeTerminalCore('pane-handover-v1'); } catch { reason = 'this build cannot move panes'; }
+      if (native) {
+        const left = await leavePanes({ panes: live, native, file: HANDOVER_FILE });
+        if (left.ok) {
+          log('info', `[handover] left ${left.panes} pane(s) for the next daemon`);
+          return { ...(await shutdownForRpc('rpc.handOver', left.letGo)), panes: left.panes };
+        }
+        reason = left.reason;
+      }
+    }
+    log('info', `[handover] refused: ${reason}`);
+    return { status: 'refused', reason };
   });
 }
 
@@ -10448,7 +10567,8 @@ async function shutdown(
   sessionPipes: Map<string, SessionPipe>,
   processMonitor: ProcessMonitor,
   watchdog: Watchdog,
-  opts: { skipPipeStop?: boolean; skipExit?: boolean } = {},
+  /** `letGo`: the panes were left for the next daemon, so nothing here may end them. */
+  opts: { skipPipeStop?: boolean; skipExit?: boolean; letGo?: () => void } = {},
 ): Promise<{ stateSaved: boolean }> {
   if (shuttingDown) return { stateSaved: false };
   shuttingDown = true;
@@ -10459,8 +10579,9 @@ async function shutdown(
   // then would take every pane's tree with it.
   paneJob.disarm();
   // #3768: each Windows pane's own job too, and from here a pane's stop ends
-  // only its shell (nativePaneStop.ts).
-  nativePaneStop.disarm();
+  // only its shell (nativePaneStop.ts). Panes left for the next daemon keep
+  // theirs, and the reaper that holds them.
+  if (!opts.letGo) nativePaneStop.disarm();
   // A stopped process ignores the hangup the closing terminals send: every
   // paused tree is continued first, so it ends or lives on like any pane's.
   try { paneTreePausesRef?.resumeAllForShutdown(); } catch { /* best effort */ }
@@ -10646,7 +10767,7 @@ async function shutdown(
   // Dispose all sessions (kills PTYs, clears map)
   const disposeStart = phaseStartedAt();
   const disposedCount = sessionManager.listManagedSessions().length;
-  sessionManager.disposeAll();
+  if (opts.letGo) opts.letGo(); else sessionManager.disposeAll();
   await codexPaneRelays.shutdown();
   phaseLog('disposeAll', disposeStart, { count: disposedCount });
 

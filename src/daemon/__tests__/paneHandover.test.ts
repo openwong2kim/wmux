@@ -1,0 +1,104 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { HandedPane } from '../../shared/nativeTerminalCore';
+import type { PtyHandover } from '../../shared/terminalPty';
+import { leavePanes, takePanes, type LeavingPane } from '../paneHandover';
+
+const HOLDER = { pid: 77, created: '133', event: '412' };
+let dir: string;
+let file: string;
+let calls: string[];
+beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-pane-handover-')); file = path.join(dir, 'pane-handover.json'); calls = []; });
+afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+
+function pane(id: string, pid: number, over: Partial<PtyHandover> = {}): LeavingPane {
+  return {
+    id, pid,
+    handover: {
+      leaveOutput: async () => { calls.push(`leave ${id}`); },
+      handOver: () => { calls.push(`give ${id}`); return { handles: [`${pid}`, '2'], partial: Buffer.from([0xed]) }; },
+      takeBack: (holder, handed) => { calls.push(`back ${id} ${holder} ${handed.handles[0]}`); },
+      resumeOutput: () => { calls.push(`resume ${id}`); },
+      letGo: () => { calls.push(`let go ${id}`); },
+      ...over,
+    },
+  };
+}
+const native = (over = {}) => ({
+  paneReaperPid: () => 77,
+  holdPanes: (ms: number) => { calls.push(`hold ${ms}`); return HOLDER; },
+  unholdPanes: () => { calls.push('unhold'); },
+  ...over,
+});
+
+describe('leavePanes', () => {
+  it('leaves every pane with the reaper, then says where, and lets go only when told', async () => {
+    const panes = [pane('a', 10), pane('b', 20)];
+    const left = await leavePanes({ panes: () => panes, native: native(), file, graceMs: 5 });
+    expect(left).toMatchObject({ ok: true, panes: 2 });
+    expect(calls).toEqual(['leave a', 'leave b', 'give a', 'give b', 'hold 5']);
+    if (left.ok) left.letGo();
+    expect(calls.slice(-2)).toEqual(['let go a', 'let go b']);
+    if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+
+    const taken = vi.fn(() => true);
+    const open = vi.fn(() => ({ taken }));
+    const next = takePanes({ file, open, log: () => undefined })!;
+    expect(open).toHaveBeenCalledWith(77, '133');
+    expect(next.panes.get('b')).toEqual({ pid: 20, pane: { handles: ['20', '2'], partial: Buffer.from([0xed]) } satisfies HandedPane });
+    expect(next.done()).toBe(true);
+    expect(taken).toHaveBeenCalledWith('412');
+    // Read once.
+    expect(takePanes({ file, open, log: () => undefined })).toBeNull();
+  });
+
+  it.each([
+    ['a pane that cannot move', () => [pane('a', 10), { id: 'b', pid: 20 }], native(), 'pane b cannot move', []],
+    ['no reaper', () => [pane('a', 10)], native({ paneReaperPid: () => null }), 'no pane reaper runs', []],
+  ] as const)('touches nothing with %s', async (_name, panes, core, reason, expected) => {
+    const all = panes();
+    expect(await leavePanes({ panes: () => all, native: core, file })).toEqual({ ok: false, reason });
+    expect(calls).toEqual(expected);
+    expect(fs.existsSync(file)).toBe(false);
+  });
+
+  it('goes on with every pane when one cannot be given', async () => {
+    const panes = [pane('a', 10), pane('b', 20, { handOver: () => null })];
+    expect(await leavePanes({ panes: () => panes, native: native(), file })).toEqual({ ok: false, reason: 'pane b cannot move now' });
+    expect(calls).toEqual(['leave a', 'leave b', 'give a', 'back a 77 10', 'resume a', 'resume b']);
+    expect(fs.existsSync(file)).toBe(false);
+  });
+
+  it('goes on when a pane does not stop reading, or the panes changed while it waited', async () => {
+    const stuck = [pane('a', 10), pane('b', 20, { leaveOutput: () => new Promise(() => undefined) })];
+    expect(await leavePanes({ panes: () => stuck, native: native(), file, leaveTimeoutMs: 5 })).toMatchObject({ ok: false });
+    expect(calls).toEqual(['leave a', 'resume a', 'resume b']);
+    calls = [];
+    const lists = [[pane('a', 10)], [pane('a', 10), pane('c', 30)]];
+    expect(await leavePanes({ panes: () => lists.shift()!, native: native(), file })).toEqual({ ok: false, reason: 'the panes changed meanwhile' });
+    expect(calls).toEqual(['leave a', 'resume a']);
+  });
+
+  it('calls the reaper off too when it cannot be written down', async () => {
+    const panes = [pane('a', 10)];
+    const left = await leavePanes({ panes: () => panes, native: native(), file: path.join(dir, 'gone', 'x.json') });
+    expect(left.ok).toBe(false);
+    expect(calls).toEqual(['leave a', 'give a', 'hold 60000', 'unhold', 'back a 77 10', 'resume a']);
+  });
+});
+
+describe('takePanes', () => {
+  it('leaves the panes to the ordinary recovery when the file or its holder is no good', () => {
+    const log = vi.fn();
+    for (const text of ['', '{', '{"version":2}', '{"version":1,"holder":{"pid":1},"panes":[]}', JSON.stringify({ version: 1, holder: HOLDER, panes: [{ id: 'a' }] })]) {
+      fs.writeFileSync(file, text);
+      expect(takePanes({ file, open: () => ({ taken: () => true }), log })).toBeNull();
+      expect(fs.existsSync(file)).toBe(false);
+    }
+    fs.writeFileSync(file, JSON.stringify({ version: 1, holder: HOLDER, panes: [] }));
+    expect(takePanes({ file, open: () => { throw new Error('PANE_HOLDER_GONE'); }, log })).toBeNull();
+    expect(log).toHaveBeenLastCalledWith('warn', expect.stringContaining('PANE_HOLDER_GONE'));
+  });
+});
