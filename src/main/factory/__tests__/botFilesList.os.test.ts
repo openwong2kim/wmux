@@ -33,7 +33,7 @@ function bots(rel: string, content: string): void {
 const card = (id: string, at: number, over: Partial<RoomCard> = {}): RoomCard => ({ version: 1, id, seq: at, workspaceId: 'ws', threadId: 'general', kind: 'status', at, actor: { kind: 'bot', workspaceId: 'ws', botId: BOT }, title: id, ...over });
 const file = (id: string, name: string, bytes: number) => ({ id: id.repeat(32).slice(0, 32), name, mediaType: 'text/markdown', bytes });
 const list = async (cards: RoomCard[] = [], over: Partial<Parameters<typeof listBotFiles>[0]> = {}) => {
-  const r = await listBotFiles({ cards: { cards, whole: true }, folder, made: records.made(BOT), ...over });
+  const r = await listBotFiles({ cards: { cards, whole: true }, folder, made: records.made(BOT), copy: () => null, ...over });
   if (!r.ok) throw new Error(r.error);
   return r;
 };
@@ -43,9 +43,16 @@ describe('the list', () => {
   it('holds what the bot made, newest first, and one row for a file that is also on a card', async () => {
     bots('2026-12-18 Printers/report.md', 'twelve bytes');
     bots('notes.md', 'mine');
-    const r = await list([card('a', 1, { files: [file('a', 'report.md', 12), file('b', 'chart.md', 5)] })]);
+    const r = await list([card('a', 1, { files: [file('a', 'report.md', 12), file('b', 'chart.md', 5)] })], { copy: () => Buffer.from('twelve bytes') });
     expect(names(r)).toEqual(['folder notes.md', 'card report.md', 'card chart.md']);
     expect(r).not.toHaveProperty('partial');
+  });
+
+  it('keeps a file whose namesake on a card has the same size and other words', async () => {
+    bots('2026-11/summary.json', '{"month":11}');
+    bots('2026-12/summary.json', '{"month":12}');
+    const r = await list([card('a', 1, { files: [file('c', 'summary.json', 12)] })], { copy: () => Buffer.from('{"month":11}') });
+    expect(r.rows.map((x) => (x.ref.kind === 'folder' ? x.ref.path : x.ref.kind)).sort()).toEqual(['2026-12/summary.json', 'card']);
   });
 
   it('leaves out what is gone, what somebody else changed, what the owner put there, and a link', async () => {
@@ -64,6 +71,10 @@ describe('the list', () => {
     expect(names(await list(cards, { folder: null }))).toEqual(['card report.md']);
     expect(await list(cards, { made: null })).toMatchObject({ partial: true });
     expect(await list([], { cards: { cards: [], whole: false } })).toMatchObject({ partial: true });
+    // Its drive is away: not the same as no files.
+    fs.renameSync(folder, `${folder}-away`);
+    expect(await list()).toMatchObject({ rows: [], partial: true });
+    expect(await list([], { made: [] })).not.toHaveProperty('partial');
   });
 
   it('stops at its limit and says there are more', async () => {
@@ -78,10 +89,10 @@ describe('the list', () => {
     const run = (wakeId: string) => ({ routineRun: { routineId: 'r1', wakeId, title: 'Morning report' } });
     const rows = cardRows([
       card('a', 1, { ...run('w1'), body: 'starting' }), card('b', 2, { ...run('w1'), body: 'all quiet' }), card('q', 3, { ...run('w1'), kind: 'question', body: 'may I?' }),
-      card('c', 4, { ...run('w2'), body: 'two mails' }), card('d', 5, { body: 'a chat answer' }), card('e', 6, run('w3')),
+      card('c', 4, { ...run('w2'), body: 'two mails' }), card('d', 5, { body: 'a chat answer' }), card('e', 6, { ...run('w3'), kind: 'report' }),
     ]);
     expect(rows.map((r) => [r.file.name, r.ref])).toEqual([
-      ['Morning report', { kind: 'report', workspaceId: 'ws', cardId: 'b' }], ['Morning report', { kind: 'report', workspaceId: 'ws', cardId: 'c' }]]);
+      ['Morning report', { kind: 'report', workspaceId: 'ws', cardId: 'b' }], ['Morning report', { kind: 'report', workspaceId: 'ws', cardId: 'c' }], ['Morning report', { kind: 'report', workspaceId: 'ws', cardId: 'e' }]]);
   });
 });
 
@@ -103,7 +114,9 @@ describe('one file', () => {
   it('that is a report is the card\'s text, of a report only', () => {
     const c = card('a', 1, { body: 'all quiet', routineRun: { routineId: 'r1', wakeId: 'w', title: 'Morning report' } });
     const ref = { kind: 'report' as const, workspaceId: 'ws', cardId: 'a' };
-    expect(readBotFile(ref, { ...none, card: () => c })).toMatchObject({ ok: true, text: 'all quiet', file: { name: 'Morning report', mediaType: 'text/markdown' } });
+    expect(readBotFile(ref, { ...none, card: () => c })).toMatchObject({ ok: true, text: 'a\n\nall quiet', file: { name: 'Morning report', mediaType: 'text/markdown' } });
+    expect(readBotFile(ref, { ...none, card: () => ({ ...c, title: 'Hi', body: '## Hi\n\nall quiet' }) })).toMatchObject({ ok: true, text: '## Hi\n\nall quiet' });
+    expect(readBotFile(ref, { ...none, card: () => ({ ...c, body: undefined, title: 'All fine' }) })).toMatchObject({ ok: true, text: 'All fine' });
     expect(readBotFile(ref, { ...none, card: () => ({ ...c, routineRun: undefined }) })).toMatchObject({ ok: false });
   });
 });

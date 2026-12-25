@@ -1407,9 +1407,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
 - **Files (2026-12-25):** what a bot made, in one list in the same side
   panel, opened by a **Files** text button beside Work. The panel's head
   holds a segmented control, **Items | Files**, in the title's place (an
-  item's detail and a file keep their Back and title). Under a 719px chat
-  area only Work stays in the chat header; the control leads to Files. A
-  removed bot has Files alone. Under the head a 28px filter (name or
+  item's detail and a file keep their Back and title). In a chat
+  column under 560px (a side panel open, or a narrow window) one of the two
+  buttons stays: Work, or Files while the files show; the control leads to
+  the other. A removed bot has Files alone. Under the head a 28px filter (name or
   folder), then groups: Today, Yesterday, Last 7 days, then by month (12px/500
   `--text-sub`, no counts). A row: the file glyph, the name in 13px, the size
   muted at the right; under it in 11px muted where it is ("In the chat", "In a

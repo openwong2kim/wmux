@@ -128,7 +128,7 @@ describe('the owner\'s side', () => {
     ].filter((c) => match(c as never)), whole: true }));
     const h = workFolderIpcHandlers(() => win, {
       wmuxDir: () => dir, bot: (id) => (id === BOT ? { id: BOT, engine: { kind: 'claude-sdk' }, folder: { path: work } } as unknown as BotProfile : null),
-      folder: () => ({ ok: true, path: work }), open, held: () => [], pick: async () => null, room: () => ({ ownerCards, find: () => null }) as never, reveal,
+      folder: () => ({ ok: true, path: work }), open, held: () => [], pick: async () => null, room: () => ({ ownerCards, get: (_ws: string, id: string) => (id === 'c3' ? { id, kind: 'report', title: 'All fine', actor: { kind: 'bot', botId: 'bot-0000000b' }, routineRun: { routineId: 'r', wakeId: 'w', title: 'Morning' } } : null) }) as never, reveal,
     });
     expect(await h.files(owner, { botId: BOT, workspaceId: 'ws' })).toMatchObject({ ok: true, rows: [{ file: { name: 'report.md' } }] });
     // A bot that is gone still has its cards.
@@ -142,6 +142,10 @@ describe('the owner\'s side', () => {
     for (const ref of [{ kind: 'folder', path: 'a.md' }, { kind: 'folder', path: '../x' }, { kind: 'report', workspaceId: 'ws', cardId: 'c1' }, {}]) expect((await h.fileReveal(owner, { botId: BOT, ref })).ok).toBe(false);
     expect(reveal).toHaveBeenCalledExactlyOnceWith(fs.realpathSync.native(abs));
     expect(await h.fileRead(owner, { botId: BOT, ref: { kind: 'folder', path: 'made.md' } })).toMatchObject({ ok: true, text: 'x' });
+    // A report is read as its own bot's only.
+    const report = { kind: 'report', workspaceId: 'ws', cardId: 'c3' };
+    expect((await h.fileRead(owner, { botId: BOT, ref: report })).ok).toBe(false);
+    expect(await h.fileRead(owner, { botId: 'bot-0000000b', ref: report })).toMatchObject({ ok: true, text: 'All fine' });
   });
 
   it('copies in a registered drop, not a path the window names', async () => {

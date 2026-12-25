@@ -2918,7 +2918,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const threadShown = openThread ? threadCards(roomCards, openThread.workspaceId, openThread.threadId) : null;
   const workPanel = workOpen && conversation.kind === 'bot' && !removedBot;
   const filesPanel = side === 'files' && conversation.kind === 'bot';
-  const sideTabs = removedBot || !side ? undefined : <SideTabs value={side} focus={byTabs.current} t={t} onChange={(v) => { byTabs.current = true; filesReturn.current = null; setSide(v); }} />;
+  const sideTabs = removedBot || !side ? undefined : <SideTabs value={side} focus={byTabs.current} t={t} onChange={(v) => { setItemAsk(null); byTabs.current = true; filesReturn.current = null; setSide(v); }} />;
   // An item's question: its thread opens in the side panel; a question asked
   // in the 1:1 itself is scrolled to in the chat, the Work panel staying.
   // One older than the mounted rows is revealed first, then scrolled to

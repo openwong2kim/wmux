@@ -34,7 +34,7 @@ export type BotFilesList =
       rows: BotFileRow[];
       /** There are older ones than BOT_FILES_LIST_MAX. */
       more?: true;
-      /** The room's cards or the record of the folder could not be read:
+      /** The room's cards, the folder or the record of it could not be read:
        *  what is missing is not known. */
       partial?: true;
     }

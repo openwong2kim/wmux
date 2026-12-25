@@ -32,6 +32,7 @@ import { BOT_CONNECTED_IPC } from '../../../shared/botConnectedFolder';
 import { botSandboxDenyRead } from '../../factory/botExecSandbox';
 import { listBotFiles, madeFilePath, readBotFile } from '../../factory/botFilesList';
 import { moveInFolder } from '../../factory/botFolderMove';
+import { getRoomFileStore } from '../../factory/roomFiles';
 import { getRoomWriter, type RoomWriter } from '../../factory/roomWriter';
 import type { BotFileReadResult, BotFileRef, BotFilesList } from '../../../shared/botFilesList';
 import { noticeBot } from '../../factory/botNotices';
@@ -108,7 +109,7 @@ export interface WorkFolderIpcDeps {
   pick: () => Promise<string | null>;
   dropped?: typeof takeDroppedPaths;
   /** The rooms' cards; null while the rooms are not up. */
-  room?: () => Pick<RoomWriter, 'ownerCards' | 'find'> | null;
+  room?: () => Pick<RoomWriter, 'ownerCards' | 'get'> | null;
   /** shell.showItemInFolder. */
   reveal?: (abs: string) => void;
 }
@@ -166,13 +167,17 @@ export function workFolderIpcHandlers(getWindow: () => BrowserWindow | null, dep
         cards: room.ownerCards(workspaceId, (c) => c.actor.kind === 'bot' && c.actor.botId === botId && (!!c.files || !!c.routineRun)),
         folder: deps.bot(botId)?.folder?.path ?? null,
         made: getBotFileRecords(deps.wmuxDir()).made(botId),
+        copy: (ws, fileId) => getRoomFileStore()?.read(ws, fileId) ?? null,
       });
     },
     fileRead: async (e: Sender, req: unknown): Promise<BotFileReadResult> => {
       const asked = fileAsked(e, req);
       if ('error' in asked) return asked;
       return readBotFile(asked.ref, {
-        card: (workspaceId, cardId) => deps.room?.()?.find(workspaceId, (c) => c.id === cardId && c.actor.kind === 'bot' && c.actor.botId === asked.botId, { guests: true, owner: true }) ?? null,
+        card: (workspaceId, cardId) => {
+          const c = deps.room?.()?.get(workspaceId, cardId);
+          return c?.actor.kind === 'bot' && c.actor.botId === asked.botId ? c : null;
+        },
         path: (rel) => madePath(asked.botId, rel),
       });
     },

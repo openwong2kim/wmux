@@ -677,7 +677,10 @@ describe('a routine\'s run on a bot\'s card', () => {
     const w = writer();
     const card = w.append({ workspaceId: 'ws1', kind: 'status', actor: asBot, title: 'All quiet', body: 'nothing new' });
     expect(card?.routineRun).toEqual({ ...run, title: 'Morning report' });
-    expect(w.append({ workspaceId: 'ws1', kind: 'status', actor: { ...asBot, botId: 'bot-0000000b' }, title: 'x', routineRun: run } as never)).not.toHaveProperty('routineRun');
+    expect(w.append({ workspaceId: 'ws1', kind: 'status', actor: { ...asBot, botId: 'bot-0000000b' }, title: 'x' })).not.toHaveProperty('routineRun');
+    // A post that began earlier brings the run it began in; the owner's card never has one.
+    expect(w.append({ workspaceId: 'ws1', kind: 'status', actor: asBot, title: 'x', routineRun: null })).not.toHaveProperty('routineRun');
+    expect(w.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title: 'x', routineRun: run })).not.toHaveProperty('routineRun');
     expect(w.append({ workspaceId: 'ws1', kind: 'fact', actor: SYS, title: 'x' })).not.toHaveProperty('routineRun');
     expect(writer().get('ws1', card!.id)?.routineRun).toEqual({ ...run, title: 'Morning report' });
     expect(cardForBot(card!)).not.toHaveProperty('routineRun');

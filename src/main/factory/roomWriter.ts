@@ -276,9 +276,10 @@ export function setRoutineRunProbe(probe: ((botId: string) => CardRoutineRun | n
   routineRunProbe = probe;
 }
 
-function routineRunOf(actor: Party): CardRoutineRun | undefined {
+/** The routine's run bot `botId`'s turn belongs to now, as the probe says. */
+export function routineRunNow(botId: string): CardRoutineRun | undefined {
   try {
-    return actor.kind === 'bot' ? sanitizeRoutineRun(redactStoredSecretsDeep(routineRunProbe?.(actor.botId))) : undefined;
+    return sanitizeRoutineRun(redactStoredSecretsDeep(routineRunProbe?.(botId)));
   } catch {
     return undefined;
   }
@@ -689,6 +690,9 @@ export interface RoomCardInput {
   /** RoomCard.marks of the bot's words this card repeats, or null when they
    *  had none. Absent on a bot's card: its live conversation's. */
   marks?: CardMarks | null;
+  /** RoomCard.routineRun as it was when the post began, or null when there
+   *  was none. Absent on a bot's card: its running turn's. */
+  routineRun?: CardRoutineRun | null;
 }
 
 /** A post from a bot or the owner: idempotent by clientPostId, and a replyTo
@@ -934,7 +938,7 @@ export class RoomWriter {
     // A system card derived from a guest-sourced item passes its origin too.
     const fromGuestTurn = input.origin === 'guest' || (input.origin === undefined && actor.kind === 'bot' && guestSourcedTurn(actor));
     const marks = input.marks !== undefined ? input.marks : actor.kind === 'bot' ? cardMarksOf(actor.botId) : undefined;
-    const routineRun = routineRunOf(actor);
+    const routineRun = actor.kind !== 'bot' ? undefined : input.routineRun !== undefined ? sanitizeRoutineRun(input.routineRun) : routineRunNow(actor.botId);
     // A fact delivered twice (a re-subscribe, a replay) writes one card.
     const factKey = refs?.factId ? factCardKey({ refs, threadId, kind: input.kind }) : null;
     if (factKey && state.seenFacts.has(factKey)) return null;
