@@ -65,11 +65,13 @@ export const SESSION_PIPE_RESYNC_BYTES = 8 * 1024 * 1024;
 export const PIPE_HOLD_BYTES = 1024 * 1024;
 
 /**
- * The longest one hold lasts. A viewer that has not drained by then is
- * stalled, not slow: the hold is let go, and none is taken again until the
- * socket drains, so output goes back to queueing up to
- * SESSION_PIPE_RESYNC_BYTES and a re-flush. It bounds how long a stalled
- * viewer stops a program.
+ * The longest one hold lasts without the viewer reading anything. A viewer
+ * that read none of the queue in that time is stalled, not slow: the hold is
+ * let go, and none is taken again until the socket drains, so output goes back
+ * to queueing up to SESSION_PIPE_RESYNC_BYTES and a re-flush. It bounds how
+ * long a stalled viewer stops a program. A viewer that keeps reading, however
+ * slowly, keeps the hold: main reads only as fast as the renderer parses
+ * (rendererOutputFlow.ts), and the program waits for its screen.
  */
 export const PIPE_HOLD_MAX_MS = 500;
 
@@ -77,6 +79,21 @@ export const PIPE_HOLD_MAX_MS = 500;
  *  monotonic one (which stops while the machine sleeps) spanned a sleep: its
  *  release is counted apart from the deadline. An event-loop stall moves both. */
 const PIPE_HOLD_SLEEP_MS = 1_000;
+
+/** How long stop({ flush: true }) lets the client read the queue before it is dropped. */
+export const PIPE_STOP_FLUSH_MS = 2_000;
+
+/**
+ * Bytes of the socket's queue its reader has not taken. While one large write
+ * is in flight writableLength keeps counting all of it until its last byte is
+ * read; the handle's own count goes down as it is read (on Windows only once
+ * the write completes).
+ */
+function unreadBytes(socket: net.Socket): number {
+  const handle = (socket as unknown as { _handle?: { writeQueueSize?: number } | null })._handle;
+  const inFlight = handle?.writeQueueSize;
+  return typeof inFlight === 'number' ? inFlight + socket.writableLength : socket.writableLength;
+}
 
 /** Ctrl+C in the kitty keyboard protocol (CSI 99 ; 5 u, with optional event and text fields). */
 // eslint-disable-next-line no-control-regex -- the sequence starts with ESC
@@ -292,12 +309,7 @@ export class SessionPipe {
     this.holdStartedAt = Date.now();
     this.holdStartedMono = performance.now();
     this.holdStats.holds++;
-    this.holdTimer = setTimeout(() => {
-      this.holdTimer = null;
-      const slept = (Date.now() - this.holdStartedAt) - (performance.now() - this.holdStartedMono) > PIPE_HOLD_SLEEP_MS;
-      this.releaseHold(slept ? 'wake' : 'deadline');
-    }, PIPE_HOLD_MAX_MS);
-    this.holdTimer.unref?.();
+    this.watchHold(socket);
     if (this.holdDrainArmedFor !== socket) {
       this.holdDrainArmedFor = socket;
       socket.once('drain', () => {
@@ -306,6 +318,18 @@ export class SessionPipe {
         if (this.client === socket) this.releaseHold('drain');
       });
     }
+  }
+
+  /** Let go of the hold after PIPE_HOLD_MAX_MS in which the client read nothing. */
+  private watchHold(socket: net.Socket): void {
+    const unread = unreadBytes(socket);
+    this.holdTimer = setTimeout(() => {
+      this.holdTimer = null;
+      const slept = (Date.now() - this.holdStartedAt) - (performance.now() - this.holdStartedMono) > PIPE_HOLD_SLEEP_MS;
+      if (!slept && unreadBytes(socket) < unread) this.watchHold(socket);
+      else this.releaseHold(slept ? 'wake' : 'deadline');
+    }, PIPE_HOLD_MAX_MS);
+    this.holdTimer.unref?.();
   }
 
   /**
@@ -865,14 +889,20 @@ export class SessionPipe {
   }
 
   /** Stop the session pipe and clean up. */
-  async stop(): Promise<void> {
+  async stop(opts: { flush?: boolean } = {}): Promise<void> {
     this.pendingInput = null;
     this.replayPending = false;
     this.catchUp();
     this.inputDrainDispose?.(); this.inputDrainDispose = undefined;
-    if (this.client) {
-      this.client.destroy();
-      this.client = null;
+    const client = this.client;
+    this.client = null;
+    if (client && opts.flush && !client.destroyed && client.writableLength > 0) {
+      // The session ended with output still queued for a viewer that lags.
+      const timer = setTimeout(() => client.destroy(), PIPE_STOP_FLUSH_MS);
+      client.once('close', () => clearTimeout(timer));
+      client.end();
+    } else {
+      client?.destroy();
     }
 
     if (!this.server) return;

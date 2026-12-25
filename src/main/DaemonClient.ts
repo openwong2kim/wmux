@@ -685,6 +685,33 @@ export class DaemonClient extends EventEmitter {
   }
 
   /**
+   * Stop or restart reading a session's data pipe. While it is not read, the
+   * daemon's queue to main fills and the daemon holds the PTY. Input still goes
+   * out. A replaced pipe starts out read.
+   */
+  setSessionReadPaused(sessionId: string, paused: boolean): void {
+    const socket = this.sessionPipes.get(sessionId);
+    if (!socket || socket.destroyed) return;
+    if (paused) socket.pause();
+    else socket.resume();
+  }
+
+  /**
+   * Read what the daemon still sends of an ended session, until it closes the
+   * pipe or `timeoutMs` passes, then drop the pipe.
+   */
+  async drainSessionPipe(sessionId: string, timeoutMs: number): Promise<void> {
+    const socket = this.sessionPipes.get(sessionId);
+    if (!socket || socket.destroyed) return;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, timeoutMs);
+      socket.once('close', () => { clearTimeout(timer); resolve(); });
+      socket.resume();
+    });
+    if (this.sessionPipes.get(sessionId) === socket) await this.disconnectSessionPipe(sessionId);
+  }
+
+  /**
    * Cheap liveness check for a session's data pipe. Used by pty:reconnect
    * to probe the freshly opened socket before reporting success, so a
    * truthy reconnect can't mask a half-dead pipe.
