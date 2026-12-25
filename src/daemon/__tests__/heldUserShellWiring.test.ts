@@ -45,7 +45,7 @@ describe('boot recovery holds a listed plain user shell', () => {
 
   it('ends every respawned pane through the helper a held shell\'s promote shares, after the spool ingest', () => {
     const ingestAt = recovery.indexOf('ingestResumeSpool(sessionManager, stateWriter);');
-    const finishAt = recovery.indexOf('for (const recoveredId of recoveredIds) finishRecoveredPane(sessionManager, recoveredId);');
+    const finishAt = recovery.indexOf('for (const recoveredId of recoveredIds) if (!adoptedIds.has(recoveredId)) finishRecoveredPane(sessionManager, recoveredId);');
     expect(ingestAt).toBeGreaterThan(0);
     expect(finishAt).toBeGreaterThan(ingestAt);
   });

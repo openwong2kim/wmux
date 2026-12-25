@@ -2578,7 +2578,7 @@ async function recoverSessions(
     ...taken,
     of: (s: { id: string; pid: number }) => {
       const session = state.sessions.find((x) => x.id === s.id);
-      const lost = automationRunPtyIds.has(s.id) || session?.codexRelayResume !== undefined || session?.lastDetectedAgent === 'codex';
+      const lost = automationRunPtyIds.has(s.id) || session?.codexRelayResume !== undefined || agentRow(session?.lastDetectedAgent)?.daemonRelay === true;
       return lost ? undefined : taken.of(s);
     },
   } : taken;
