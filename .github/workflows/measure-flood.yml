@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: measure-flood-jd7dtu-stop3
+  group: measure-flood-jd7dtu-speed1
   cancel-in-progress: true
 jobs:
   flood:
@@ -42,24 +42,33 @@ jobs:
           export NODE_OPTIONS=--max-old-space-size=4096
           npm run package
           mv out out-after
+          sed -i.bak 's/^const BACKLOG_MAX_WRITES_PER_DRAIN = 16;/const BACKLOG_MAX_WRITES_PER_DRAIN = 32;/' src/renderer/terminal/terminalOutputScheduler.ts
+          grep -n '^const BACKLOG_MAX_WRITES_PER_DRAIN = 32;' src/renderer/terminal/terminalOutputScheduler.ts
+          npm run package
+          mv out out-drain32
           git fetch --depth 1 origin "$(cat .github/measure-base)"
           git checkout "$(cat .github/measure-base)" -- src
           npm run package
           mv out out-before
           git checkout HEAD -- src
-          if [ "$RUNNER_OS" = Linux ]; then for v in before after; do sudo chown root:root out-$v/wmux-linux-x64/chrome-sandbox; sudo chmod 4755 out-$v/wmux-linux-x64/chrome-sandbox; done; fi
+          if [ "$RUNNER_OS" = Linux ]; then for v in before after drain32; do sudo chown root:root out-$v/wmux-linux-x64/chrome-sandbox; sudo chmod 4755 out-$v/wmux-linux-x64/chrome-sandbox; done; fi
       - name: Measure
         env:
-          FLOOD_MODE: stop
+          FLOOD_MODE: speed
         run: |
           case "$RUNNER_OS" in
             Linux) app=wmux-linux-x64/wmux; run="xvfb-run -a -s '-screen 0 1920x1080x24' node";;
             macOS) app=wmux-darwin-arm64/wmux.app/Contents/MacOS/wmux; run=node;;
             *) app=wmux-win32-x64/wmux.exe; run=node;;
           esac
-          for r in 1 2; do for v in after before; do
-            FLOOD_LABEL=$v-$r eval "$run scripts/measure-flood.mjs --app out-$v/$app --out measure" || true
-          done; done
+          run1() { FLOOD_LABEL=$1 FLOOD_PAUSE_K=$3 FLOOD_RESUME_K=$4 eval "$run scripts/measure-flood.mjs --app out-$2/$app --out measure" || true; }
+          for r in 1 2; do
+            run1 p1024r256-$r after 1024 256
+            run1 p1024r768-$r after 1024 768
+            run1 p2048r1536-$r after 2048 1536
+            run1 p1024r768d32-$r drain32 1024 768
+            run1 before-$r before 1024 256
+          done
       - if: always()
         run: |
           echo RESULT_JSON_BEGIN

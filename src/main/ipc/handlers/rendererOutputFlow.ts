@@ -24,10 +24,10 @@
 /** Unacknowledged chars past which main stops reading the session's pipe. Above
  *  the renderer scheduler's LARGE_BACKLOG_CHARS (512 K), past which an unfocused
  *  pane's flood leaves its 15 Hz tick for the fast drain. */
-export const OUTPUT_PAUSE_CHARS = 1024 * 1024;
+export const OUTPUT_PAUSE_CHARS = Number(process.env.FLOOD_PAUSE_K || 1024) * 1024;
 /** Unacknowledged chars at which it reads again. More than the renderer keeps
  *  back before it sends an acknowledgement (OUTPUT_ACK_CHARS). */
-export const OUTPUT_RESUME_CHARS = 256 * 1024;
+export const OUTPUT_RESUME_CHARS = Number(process.env.FLOOD_RESUME_K || 256) * 1024;
 /** The longest pause without any acknowledgement. */
 export const OUTPUT_ACK_STALL_MS = 3_000;
 

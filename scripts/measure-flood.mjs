@@ -1414,7 +1414,7 @@ async function main() {
   await step('typingCalm', () => typing(p0, 10));
   await step('fixed128', () => flood(p0.ptyId, 'fixed', 128));
   for (let i = 0; i < 3; i++) await step(`timed5s_${i}`, () => flood(p0.ptyId, 'timed', 5));
-  if (PLATFORM !== 'win32') for (let i = 0; i < 2; i++) await step(`ctrlC5s_${i}`, () => ctrlC(p0, wsId, 5));
+  for (let i = 0; i < 2; i++) await step(`ctrlC5s_${i}`, () => ctrlC(p0, wsId, 5));
   if (process.env.FLOOD_MODE === 'stop') {
     for (let i = 0; i < 3; i++) await step(`closeMid4s_${i}`, () => closeMidFlood(p0, wsId, 4));
     await step('floodAfterCloses', () => flood(p0.ptyId, 'timed', 5));
@@ -1451,6 +1451,7 @@ async function main() {
   };
   await step('typingBeside1Flood', () => beside([p0]));
   await step('typingBeside2Floods', () => beside([p0, second]));
+  if (process.env.FLOOD_MODE === 'speed') { save(); await shutdownInstance(inst); process.exit(0); }
   // A pane nobody sees: another workspace is shown while it floods.
   await step('hiddenFlood', async () => {
     const res = await callPaced(inst.main, 'mcp.claimWorkspace', { name: 'other' });
