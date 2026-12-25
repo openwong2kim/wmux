@@ -180,7 +180,7 @@ registerFactoryRpcModule('folder-changes', (router, deps) => {
       workFolder: (botId) => getBotStore()?.get(botId)?.folder?.path ?? null,
       enabled: (botId) => botCommandsEnabled(botId),
       noted: (botId) => conversationNoted(botId, 'noSearch'),
-      trash: trashItem,
+      trash: (abs) => trashItem(abs),
       changed,
     });
     const all = store;

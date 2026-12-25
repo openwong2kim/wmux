@@ -23,7 +23,7 @@ type Refusal = Extract<FolderMoveResult, { ok: false }>;
 
 export interface FolderMoveContext extends BotFilesContext {
   /** systemTrash.ts trashItem. */
-  trash: (abs: string) => Promise<void>;
+  trash: (abs: string, before: () => void) => Promise<void>;
   /** The wake that asked: a call that waited behind another never runs with
    *  a later wake's rights. */
   wake?: string;
@@ -188,11 +188,19 @@ export async function moveInFolder(raw: unknown, ctx: FolderMoveContext): Promis
       const it = source(given);
       if (!it.ok) return stop(it.reason);
       if (it.st.isFile() && Number(it.st.nlink) > 1) return stop(`${it.rel}: it is a hard link`);
+      const id = identity(it.real);
       const over = overWakeLimit(ctx, may, 0);
       if (over) return stop(over);
+      let late: string | null = null;
       try {
-        await ctx.trash(it.real);
+        // Again right before: finding out whether the Trash takes it may take a while.
+        await ctx.trash(it.real, () => {
+          const again = source(given);
+          late = !again.ok ? again.reason : again.real === it.real && sameFileId(identity(it.real), id) ? null : `${it.rel}: it was changed meanwhile`;
+          if (late !== null) throw new Error(late);
+        });
       } catch (err) {
+        if (late !== null) return stop(late);
         return stop(`${it.rel} could not be put into the Trash, so it stays${err instanceof TrashRefused ? `: ${err.message}` : ''}`);
       }
       trashed.push(it.rel);

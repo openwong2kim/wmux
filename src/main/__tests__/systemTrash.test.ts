@@ -20,12 +20,12 @@ const deps: WindowsTrashDeps = {
     if (exe === 'mountvol.exe') return `    \\\\?\\Volume${GUID}\\\r\n`;
     if (args[1].endsWith('BitBucket')) return bin;
     if (args[1].startsWith('HKCU') && policy) return policy;
-    throw new Error('exit 1');
+    throw Object.assign(new Error('no key'), { code: 1 });
   },
   lstat: async (p) => (p === 'V:\\' ? { dev: 7n, size: 0n, isFile: () => false } : file),
   volumeBytes: async () => volumeMb * MB,
 };
-const takes = (bytes: number, p = 'V:\\d\\a.iso') => { file = { ...file, size: BigInt(bytes) }; return recycleBinTakes(p, deps); };
+const takes = (bytes: number, p = 'V:\\d\\a.iso') => { file = { ...file, size: BigInt(bytes) }; return recycleBinTakes(p, undefined, deps); };
 beforeEach(() => {
   bin = reg(5);
   policy = '';
@@ -54,15 +54,31 @@ it('one setting for all drives, and a policy, count too', async () => {
   expect([await takes(10 * MB), await takes(11 * MB)]).toEqual(['yes', 'too-large']);
 });
 
-it('says that it cannot tell: a network path, another volume in a folder, no answer', async () => {
-  expect(await takes(1, '\\\\server\\share\\a.txt')).toBe('unknown');
+it('says that it cannot tell: a network path, another volume in a folder, no answer, a policy that was not read', async () => {
+  expect(await takes(2 * MB, '\\\\server\\share\\a.txt')).toBe('unknown');
   file = { ...file, dev: 8n };
-  expect(await takes(1)).toBe('unknown');
+  expect(await takes(2 * MB)).toBe('unknown');
   file = { ...file, dev: 7n };
-  expect(await recycleBinTakes('V:\\a', { ...deps, run: async () => { throw new Error('exit 1'); } })).toBe('unknown');
+  const failing = (what: string, code: unknown): WindowsTrashDeps => ({ ...deps, run: async (exe, args) => { if (`${exe} ${args.join(' ')}`.includes(what)) throw Object.assign(new Error('no'), { code }); return deps.run(exe, args); } });
+  for (const [what, code] of [['mountvol', 1], ['BitBucket', 1], ['HKLM', 5], ['HKLM', null]] as const) {
+    expect(await recycleBinTakes('V:\\a', undefined, failing(what, code)), what).toBe('unknown');
+    // What every bin has room for needs no answer.
+    file = { ...file, size: BigInt(MB) };
+    expect(await recycleBinTakes('V:\\a', undefined, failing(what, code)), what).toBe('yes');
+    file = { ...file, size: BigInt(2 * MB) };
+  }
   // Windows refuses a folder that is too large by itself.
   file = { ...file, isFile: () => false };
   expect(await takes(9999 * MB)).toBe('yes');
+});
+
+it('the caller\'s last check comes after the room was looked up, and the file is measured after it', async () => {
+  file = { ...file, size: BigInt(2 * MB) };
+  const seen: string[] = [];
+  const watched = { ...deps, run: (exe: string, args: string[]) => { seen.push(exe); return deps.run(exe, args); } };
+  expect(await recycleBinTakes('V:\\a', () => { seen.push('check'); file = { ...file, size: BigInt(6 * MB) }; }, watched)).toBe('too-large');
+  expect(seen.at(-1)).toBe('check');
+  await expect(recycleBinTakes('V:\\a', () => { throw new Error('stopped'); }, watched)).rejects.toThrow('stopped');
 });
 
 it('on Windows asks the system for nothing it might delete; elsewhere it asks as before', async () => {

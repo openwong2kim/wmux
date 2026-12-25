@@ -8,8 +8,9 @@
 //     bin; what is in the bin already does not count, older files make way;
 //   - Windows writes that value when the bin is first used: 10% of the first
 //     40 GB of the volume and 5% of the rest;
-//   - a folder that is too large, a bin that is switched off, a network drive
-//     and a SUBST drive are refused by the system itself.
+//   - a bin has 1 MB at least; a size policy of 0% changes nothing;
+//   - a folder that is too large, a bin that is switched off or has no room at
+//     all, a network drive and a SUBST drive are refused by the system itself.
 // What cannot be told is refused too: nothing here ever deletes for good.
 
 import { execFile } from 'node:child_process';
@@ -30,7 +31,7 @@ const BIN = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBu
 const POLICIES = ['HKCU', 'HKLM'].map((h) => `${h}\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer`);
 
 export interface WindowsTrashDeps {
-  /** A program of System32; rejects when it fails. */
+  /** A program of System32; rejects when it fails (`code`: its exit code). */
   run: (exe: string, args: string[]) => Promise<string>;
   lstat: (p: string) => Promise<{ dev: bigint; size: bigint; isFile(): boolean }>;
   volumeBytes: (root: string) => Promise<number>;
@@ -59,42 +60,71 @@ export function regNumbers(out: string): Map<string, Map<string, number>> {
   return keys;
 }
 
-/** Whether Windows' Recycle Bin takes `abs`, rather than deleting it. */
-export async function recycleBinTakes(abs: string, deps: WindowsTrashDeps = windowsDeps): Promise<'yes' | 'too-large' | 'unknown'> {
-  try {
-    const { root } = path.win32.parse(abs);
-    if (!/^[A-Za-z]:\\$/.test(root)) return 'unknown';
-    const st = await deps.lstat(abs);
-    // Another volume mounted in a folder has a bin of its own.
-    if ((await deps.lstat(root)).dev !== st.dev) return 'unknown';
-    const volume = /Volume(\{[0-9a-f-]+\})/i.exec(await deps.run('mountvol.exe', [root, '/L']))?.[1];
-    if (!volume) return 'unknown';
-    if (!st.isFile()) return 'yes';
-    const bin = regNumbers(await deps.run('reg.exe', ['query', BIN, '/s']));
-    const under = (name: string): Map<string, number> | undefined => [...bin].find(([k]) => k.endsWith(name.toLowerCase()))?.[1];
-    const all = under('\\bitbucket');
-    const own = under(`\\volume\\${volume}`)?.get('maxcapacity');
-    const volumeMb = (await deps.volumeBytes(root)) / MB;
-    const limits = [own ?? Math.min(DEFAULT_MAX_MB, Math.floor(Math.min(volumeMb, 40_960) * 0.1 + Math.max(0, volumeMb - 40_960) * 0.05))];
-    const shared = all?.get('useglobalsettings') ? all.get('maxcapacity') : undefined;
-    if (shared !== undefined) limits.push(shared);
-    for (const key of POLICIES) {
-      // Most computers have no such key, and reg.exe fails then.
-      const percent = [...regNumbers(await deps.run('reg.exe', ['query', key]).catch(() => '')).values()][0]?.get('recyclebinsize');
-      if (percent) limits.push(Math.floor((volumeMb * percent) / 100));
-    }
-    return st.size <= BigInt(Math.min(...limits)) * BigInt(MB) ? 'yes' : 'too-large';
-  } catch {
-    return 'unknown';
+/** The room of the bin of the volume at `root`, in bytes. Rejects when it
+ *  cannot be told. */
+async function binRoom(root: string, volumeMb: number, deps: WindowsTrashDeps): Promise<number> {
+  // reg.exe says 1 for a key that is not there, as on most computers.
+  const policy = (key: string): Promise<string> => deps.run('reg.exe', ['query', key]).catch((err: { code?: unknown }) => {
+    if (err?.code === 1) return '';
+    throw err;
+  });
+  const [named, settings, ...policies] = await Promise.all([deps.run('mountvol.exe', [root, '/L']), deps.run('reg.exe', ['query', BIN, '/s']), ...POLICIES.map(policy)]);
+  const volume = /Volume(\{[0-9a-f-]+\})/i.exec(named)?.[1];
+  if (!volume) throw new Error('no volume');
+  const bin = regNumbers(settings);
+  const under = (name: string): Map<string, number> | undefined => [...bin].find(([k]) => k.endsWith(name.toLowerCase()))?.[1];
+  const limits = [under(`\\volume\\${volume}`)?.get('maxcapacity')
+    ?? Math.min(DEFAULT_MAX_MB, Math.floor(Math.min(volumeMb, 40_960) * 0.1 + Math.max(0, volumeMb - 40_960) * 0.05))];
+  const all = under('\\bitbucket');
+  const shared = all?.get('useglobalsettings') ? all.get('maxcapacity') : undefined;
+  if (shared !== undefined) limits.push(shared);
+  for (const out of policies) {
+    const percent = [...regNumbers(out).values()][0]?.get('recyclebinsize') ?? 0;
+    if (percent > 0) limits.push(Math.floor((volumeMb * percent) / 100));
   }
+  return Math.min(...limits) * MB;
 }
 
-/** Put a file or folder into the system's Trash. Rejects with what stays where
- *  it is: a TrashRefused, or the system's own refusal. */
-export async function trashItem(abs: string): Promise<void> {
-  if (process.platform === 'win32') {
-    const takes = await recycleBinTakes(abs);
-    if (takes !== 'yes') throw new TrashRefused(takes);
+/** By volume, for the files of one call. */
+const rooms = new Map<string, { at: number; room: Promise<number> }>();
+const ROOM_MS = 10_000;
+
+/** Whether Windows' Recycle Bin takes `abs`, rather than deleting it. `before`
+ *  runs once the room is known, right before the file is measured. */
+export async function recycleBinTakes(abs: string, before?: () => Promise<void> | void, deps: WindowsTrashDeps = windowsDeps): Promise<'yes' | 'too-large' | 'unknown'> {
+  let room: number | null = null;
+  const { root } = path.win32.parse(abs);
+  try {
+    if (/^[A-Za-z]:\\$/.test(root)) {
+      const [st, top, bytes] = await Promise.all([deps.lstat(abs), deps.lstat(root), deps.volumeBytes(root)]);
+      if (!st.isFile()) room = Infinity;
+      else if (st.size <= BigInt(MB) && bytes >= 100 * MB) room = MB;
+      // Another volume mounted in a folder has a bin of its own.
+      else if (st.dev === top.dev) {
+        const kept = deps === windowsDeps ? rooms.get(root) : undefined;
+        const entry = kept && Date.now() - kept.at < ROOM_MS ? kept : { at: Date.now(), room: binRoom(root, bytes / MB, deps) };
+        rooms.set(root, entry);
+        entry.room.catch(() => rooms.delete(root));
+        room = await entry.room;
+      }
+    }
+  } catch {
+    room = null;
   }
+  await before?.();
+  if (room === null) return 'unknown';
+  const now = await deps.lstat(abs);
+  return !now.isFile() || Number(now.size) <= room ? 'yes' : 'too-large';
+}
+
+/** Put a file or folder into the system's Trash. `before` is the caller's last
+ *  check: nothing is waited for between it and the system but a look at the
+ *  file's size. Rejects with what stays where it is: what `before` threw, a
+ *  TrashRefused, or the system's own refusal. */
+export async function trashItem(abs: string, before?: () => Promise<void> | void): Promise<void> {
+  if (process.platform === 'win32') {
+    const takes = await recycleBinTakes(abs, before);
+    if (takes !== 'yes') throw new TrashRefused(takes);
+  } else await before?.();
   await shell.trashItem(abs);
 }
