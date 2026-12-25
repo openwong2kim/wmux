@@ -11,7 +11,7 @@ import { resolveExecutable } from '../../shared/exeSearch';
 const start = promisify(execFile);
 /** Counted with the git that runs, and never waiting (gitSlots.ts). */
 const execFileAsync = (cmd: string, args: string[], opts: ExecFileOptions) =>
-  gitSlots.runAsked(() => start(cmd, args, { ...opts, encoding: 'utf8' }));
+  gitSlots.runAsked(() => start(cmd, args, { ...opts, encoding: 'utf8', windowsHide: true }));
 
 export interface GitResult {
   readonly stdout: string;
