@@ -102,6 +102,8 @@ export interface DaemonReplacementHooks {
   handOver?: (client: DaemonClient, timeoutMs: number) => Promise<ShutdownRpcResult & { reason?: string }>;
   /** After a handover that kept the pid: waits until that process answers as this app's daemon, or is gone. */
   waitInPlace?: (pid: number) => Promise<boolean>;
+  /** Everything slow the next daemon needs, before the panes wait for it. False: it cannot take them. */
+  prepareHandOver?: () => Promise<boolean>;
   checkLiveness: (pid: number) => ProcessLiveness;
   /** Verified SIGKILL against an explicit pid (definitiveOnly mode). */
   killVerifiedPid: (pid: number) => boolean;
@@ -448,7 +450,10 @@ export class DaemonRespawnController {
     if (rep && !answered.spawned && !this.replacedOnceThisRun) {
       const verdict = isDaemonOlder(pong, rep.appVersion, rep.channelsEpoch);
       // Best for every pane: it moves to this app's own daemon and never stops.
-      const handed = verdict.older && answered.pid !== null ? await rep.handOver?.(client, REPLACEMENT_SHUTDOWN_BUDGET_MS) : undefined;
+      const movable = verdict.older && answered.pid !== null && rep.handOver !== undefined && (await rep.prepareHandOver?.() ?? true);
+      // The app is quitting: nobody would take the panes.
+      if (this.disposed) return client;
+      const handed = movable ? await rep.handOver?.(client, REPLACEMENT_SHUTDOWN_BUDGET_MS) : undefined;
       if (handed?.acked) return await this.replaceStaleDaemon(client, answered, rep, verdict.reason, handed);
       if (handed) this.deps.logger.info(`the older daemon's panes do not move: ${handed.reason ?? 'no answer'}`);
       const kept = verdict.older && !verdict.epochOlder && !this.replaceKept ? keepOlderDaemon(pong) : null;

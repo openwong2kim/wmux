@@ -67,6 +67,8 @@ export async function leavePanes(opts: {
   panes: () => LeavingPane[];
   native: Native;
   file: string;
+  /** The daemon was told to stop meanwhile: its panes then stop with it. */
+  stopping?: () => boolean;
   graceMs?: number;
   leaveTimeoutMs?: number;
 }): Promise<LeaveResult> {
@@ -97,6 +99,7 @@ export async function leavePanes(opts: {
   ]);
   clearTimeout(timer);
   // From here to the return everything is synchronous: no pane can appear or end unseen.
+  if (opts.stopping?.()) return callOff('the daemon is stopping');
   if (!left) return callOff('a pane did not stop reading in time');
   const now = opts.panes();
   if (now.length !== panes.length || now.some((p, i) => p.pid !== panes[i].pid)) return callOff('the panes changed meanwhile');

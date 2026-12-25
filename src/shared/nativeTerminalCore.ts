@@ -110,6 +110,8 @@ export interface PanesHeld { pid: number; created: string; event: string }
 export interface NativePaneHolder {
   /** The panes were taken: the holder ends and stops none of them. False when it could not be told. */
   taken(event: string): boolean;
+  /** macOS and Linux: close a pane that no session goes on with. Not after `adopt` was asked for it. */
+  giveUp?(pane: HandedPane): void;
 }
 /** A pane as another process holds it: its handles' values there, and the start of a
  *  character whose rest is still unread. */
