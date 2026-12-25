@@ -158,7 +158,7 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
     const panes = async (): Promise<Array<[string, number, string | undefined]>> => (
       await rpc<Array<{ id: string; pid: number; resumeAgent?: string }>>('daemon.listSessions')
     ).map((s): [string, number, string | undefined] => [s.id, s.pid, s.resumeAgent]).sort();
-    const shell = process.platform === 'win32' ? 'powershell.exe' : '/bin/sh';
+    const shell = win ? 'powershell.exe' : '/bin/sh';
 
     const stopped = await startDaemon();
     await rpc('daemon.createSession', { id: 'offered', cmd: shell, cwd: home, cols: 100, rows: 30 });
@@ -170,11 +170,26 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
     await rpc('daemon.createSession', { id: 'runs-on', cmd: shell, cwd: home, cols: 100, rows: 30 });
     const before = await panes();
     expect(before).toEqual([['offered', expect.any(Number), 'claude'], ['runs-on', expect.any(Number), undefined]]);
-    expect(await rpc('daemon.handOver')).toMatchObject({ status: 'ok', panes: 2 });
-    await until(() => first.exitCode, (code) => code === 0, 'the first daemon ends');
-    ranClaude('runs-on');
-
-    await startDaemon();
+    if (win) {
+      expect(await rpc('daemon.handOver')).toMatchObject({ status: 'ok', panes: 2 });
+      await until(() => first.exitCode, (code) => code === 0, 'the first daemon ends');
+      ranClaude('runs-on');
+      await startDaemon();
+    } else {
+      // Here the next daemon starts at once, so it writes the record itself, first of all.
+      const file = path.join(home, 'next.cjs');
+      fs.writeFileSync(file, `
+const fs = require('fs');
+const saved = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, 'utf8'));
+saved.sessions.find((s) => s.id === 'runs-on').lastDetectedAgent = 'claude';
+fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(saved));
+process.argv[1] = ${JSON.stringify(bundle)};
+require(process.argv[1]);
+`);
+      const next = { file: process.execPath, args: [file], env: { WMUX_SPAWNED_BY_VERSION: '99.0.0' } };
+      expect(await rpc('daemon.handOver', { next })).toMatchObject({ status: 'ok', panes: 2 });
+      await until(() => rpc<{ spawnedByVersion: string }>('daemon.ping'), (p) => p.spawnedByVersion === '99.0.0', 'the next daemon answers');
+    }
     expect(await panes()).toEqual(before);
   }, 120_000);
 });
