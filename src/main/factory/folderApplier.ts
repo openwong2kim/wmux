@@ -231,7 +231,9 @@ const COMMANDS={
   away(q,n.to,(a,s)=>s.isFile()&&hash(a)===q.id);return{ok:true,state:'before'}},
  save(m){const q=m.step,p=abs(q.to),z=source(q.to,q.op==='put').size;try{const v=fs.statfsSync(path.dirname(q.frozen),{bigint:true});if(v.bavail*v.bsize<z+(64n<<20n))throw new No('no-room',path.basename(p));drop('clean',q.frozen);change('save',()=>{twin(p,q.frozen);if(process.platform!=='win32'){const d=fs.openSync(path.dirname(q.frozen),'r');try{fs.fsyncSync(d)}finally{fs.closeSync(d)}}})}catch(e){throw e.code==='ENOSPC'||e.code==='EDQUOT'?new No('no-room',path.basename(p)):e}
   if(hash(q.frozen)!==q.id){drop('clean',q.frozen);throw new No('changed',path.basename(p))}const names=inTrash(q,null);return{ok:true,...(names?{names}:{})}},
- gone(m){const q=m.step,p=abs(q.to),s=stat(p);if(s&&s.isFile()&&(String(s.ino)===m.ino||idOf(p,s)===q.id))return{ok:true,state:'before'};
+ gone(m){const q=m.step,p=abs(q.to),s=stat(p);
+  // By what it holds: a new file by its name may have been given its number.
+  if(s&&s.isFile()&&idOf(p,s)===q.id)return{ok:true,state:'before'};
   try{const e=inTrash(q,m.ino,m.names);return{ok:true,state:'after',bin:{root:e.root,name:e.rel[0],ino:e.ino,...(e.changed?{changed:true}:{})},...(e.changed?{changed:true}:{})}}catch(e){if(!e.no)throw e;return e.no==='trash-closed'&&!s?{ok:true,state:'after',unseen:true}:{ok:true,state:'other'}}},
  untrash(m){const q=m.step,to=abs(q.to),e=m.bin?known(q,m.bin):inTrash(q,m.ino,m.names),f=abs(e),t=stat(to);
   if(e.changed)throw new No('trash-newer',path.basename(to));
