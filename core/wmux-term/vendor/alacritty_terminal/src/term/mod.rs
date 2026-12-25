@@ -1530,6 +1530,8 @@ impl<T: EventListener> Handler for Term<T> {
                 self.event_proxy.send_event(Event::PtyWrite(text));
             },
             6 => {
+                // wmux: PowerShell on ConPTY is about to draw its input.
+                self.grid.break_before_input();
                 let pos = self.grid.cursor.point;
                 let text = format!("\x1b[{};{}R", pos.line + 1, pos.column + 1);
                 self.event_proxy.send_event(Event::PtyWrite(text));

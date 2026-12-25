@@ -227,7 +227,7 @@ function breakBeforeInput(buffer: XtermBuffer): void {
     if (y === cursorRow && buffer.x >= cells) cursor = { row: moved.length - 1, x: to };
   }
   if (cursor.x === cols && buffer.x < cols) { moved.push(buffer.getBlankLine(DEFAULT_ATTR, true)); cursor = { row: moved.length - 1, x: 0 }; }
-  for (let x = column; x < cols; x++) setContent(buffer, at(from), x, EMPTY);
+  for (let x = column; x < cols; x++) at(from).setCell(x, buffer.getNullCell());
 
   const follows = buffer.ydisp === buffer.ybase;
   const gone = Math.max(0, lines.length - (end - from) + moved.length - lines.maxLength); // at the cap the oldest leave

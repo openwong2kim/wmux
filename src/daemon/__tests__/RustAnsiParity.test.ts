@@ -605,6 +605,19 @@ const conpty: Case[] = [
   resizedThrough('conpty-pending-wrap-widened', [20, 6], [['p'.repeat(20), [30, 6]]], 'x'),
   resizedThrough('conpty-wide-glyph-at-the-edge', [20, 6], [[cutAtNine, [10, 6]], ['', [20, 6]]], 'x'),
   resizedThrough('conpty-korean-prompt', [40, 6], [['C:\\work\\\ud55c\uae00 \ud3f4\ub354\\\ub2e4\ub978 \ud3f4\ub354>', [13, 6]], ['', [27, 6]]], 'x'),
+  resizedThrough('conpty-exactly-full', [60, 6], [[PROMPT, [20, 6]]], 'x'),
+  resizedThrough('conpty-exactly-full-widened', [60, 6], [[PROMPT, [20, 6]], ['dir', [50, 6]]], 'x'),
+  resizedThrough('conpty-trailing-blanks', [60, 6], [[`${'word '.repeat(6)}${' '.repeat(20)}\r\n\x1b[44mblue${' '.repeat(40)}\x1b[0m\r\n${PROMPT}`, [31, 6]], ['', [50, 6]]], 'x'),
+  resizedThrough('conpty-wider-with-history', [20, 6], [[`${longRows}\r\nok\r\n${PROMPT}`, [60, 6]]], '\r\nout'),
+  resizedThrough('conpty-saved-cursor', [60, 6], [[`${longRows}\r\n\x1b[2;4H\x1b7\x1b[6;1H${PROMPT}`, [20, 6]]], '\x1b8S'),
+  // The cursor question PowerShell brings (breakBeforeInput), and what it draws then.
+  resizedThrough('conpty-asked-wider', [21, 6], [[PROMPT, [60, 6]], ['\x1b[6n', [60, 6]]], 'x'),
+  resizedThrough('conpty-asked-narrower', [31, 6], [[`ok\r\n${PROMPT}`, [17, 6]]], '\x1b[6nx'),
+  resizedThrough('conpty-asked-at-the-bottom', [31, 6], [[`${longRows}\r\n${PROMPT}`, [17, 6]]], '\x1b[6nx\r\nout'),
+  resizedThrough('conpty-asked-after-two-widths', [31, 8], [[PROMPT, [23, 8]], ['', [60, 8]]], '\x1b[6nx'),
+  resizedThrough('conpty-asked-then-resized', [31, 8], [[PROMPT, [50, 8]], ['\x1b[6nx', [19, 8]], ['', [44, 8]]], 'y'),
+  resizedThrough('conpty-asked-after-output', [31, 8], [[PROMPT, [50, 8]], ['z', [50, 8]]], '\x1b[6nx'),
+  resizedThrough('conpty-asked-korean', [21, 8], [['C:\\work\\\ud55c\uae00 \ud3f4\ub354\\\ub2e4\ub978 \ud3f4\ub354> \ud55c', [40, 8]]], '\x1b[6nx'),
   resizedThrough('conpty-narrow-and-short', [60, 10], [[`${longRows}\r\n${PROMPT}`, [20, 5]], ['', [60, 10]]], 'x'),
 ].map((c) => ({ ...c, req: { ...c.req, windowsPty: { backend: 'conpty', buildNumber: 22621 } } }));
 

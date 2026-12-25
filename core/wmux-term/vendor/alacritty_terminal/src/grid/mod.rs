@@ -115,6 +115,16 @@ pub enum Scroll {
 ///                           ^
 ///                        columns
 /// ```
+/// wmux: see `Grid::break_before_input`.
+#[derive(Clone, Copy, Debug)]
+struct InputRow {
+    /// The cells of the cursor's paragraph in front of its row then.
+    offset: usize,
+    /// The cursor and the history since, which any output changes.
+    cursor: (Point, bool),
+    history: usize,
+}
+
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Grid<T> {
@@ -152,6 +162,11 @@ pub struct Grid<T> {
     #[cfg_attr(feature = "serde", serde(skip))]
     pub conpty_rows: bool,
 
+    /// wmux: on ConPTY, where the cursor's row began before the resizes since
+    /// the last output (`break_before_input`).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    input_row: Option<InputRow>,
+
     /// Lines in the grid. Each row holds a list of cells corresponding to the
     /// columns in that row.
     raw: Storage<T>,
@@ -184,6 +199,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             narrowing_added: 0,
             narrowing_clipped: false,
             conpty_rows: false,
+            input_row: None,
             cursor: Cursor::default(),
             lines,
             columns,

@@ -7,7 +7,7 @@ use crate::index::{Boundary, Column, Line, Point};
 use crate::term::cell::{Flags, ResetDiscriminant};
 
 use crate::grid::row::Row;
-use crate::grid::{Dimensions, Grid, GridCell};
+use crate::grid::{Dimensions, Grid, GridCell, InputRow};
 use crate::wmux_alloc::{self, REFLOW, ROW};
 
 impl<T: GridCell + Default + PartialEq> Grid<T> {
@@ -650,6 +650,8 @@ struct ConptyReflow {
     /// The cursor as a cell of its paragraph, and that it waits to wrap.
     cursor: usize,
     pending_wrap: bool,
+    /// The cells in front of the row the input is in (`InputRow::offset`).
+    input: usize,
     /// The paragraphs below the cursor's.
     below: usize,
     /// The paragraphs on the screen below its top one, that one's rows for
@@ -711,6 +713,10 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             offset += wrapped_length(&self[start]);
         }
 
+        // The input's row as the last output left it, over any number of resizes.
+        let untouched = self.input_row.filter(|input| self.is_untouched(input, pending_wrap));
+        let input = untouched.map_or(offset - cursor_column, |input| input.offset);
+
         // A paragraph that began in the history begins at the top of the screen
         // for ConPTY.
         let (mut top_rows, mut column, mut top_cursor_row) = (0, 0, None);
@@ -754,6 +760,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         ConptyReflow {
             cursor: offset,
             pending_wrap,
+            input,
             below,
             below_top,
             top_rows: top_rows + 1,
@@ -812,6 +819,115 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         self.cursor.input_needs_wrap = column == columns;
         // ConPTY's saved cursor stays where it is on the screen.
         self.saved_cursor.point.column = min(self.saved_cursor.point.column, Column(columns - 1));
+        self.display_offset = min(self.display_offset, self.history_size());
+        self.input_row = Some(InputRow {
+            offset: before.input,
+            cursor: (self.cursor.point, self.cursor.input_needs_wrap),
+            history: self.history_size(),
+        });
+    }
+
+    fn is_untouched(&self, input: &InputRow, pending_wrap: bool) -> bool {
+        input.cursor == (self.cursor.point, pending_wrap) && input.history == self.history_size()
+    }
+
+    /// The first cursor question after a resize, with nothing written in
+    /// between: the row the input is in gets its own row back. The reason is at
+    /// `breakBeforeInput` in src/shared/terminal/conptyReflow.ts.
+    pub(crate) fn break_before_input(&mut self) {
+        let Some(input) = self.input_row.take() else { return };
+        let pending_wrap = self.cursor.input_needs_wrap;
+        if !self.is_untouched(&input, pending_wrap) {
+            return;
+        }
+        let columns = self.columns;
+        let cursor_line = self.cursor.point.line;
+        let cursor_column = self.cursor.point.column.0 + usize::from(pending_wrap);
+        let mut from = cursor_line;
+        while from > self.topmost_line() && wraps(&self[from - 1i32]) {
+            from -= 1i32;
+        }
+        let mut column = input.offset;
+        while from < cursor_line && column >= wrapped_length(&self[from]) {
+            column -= wrapped_length(&self[from]);
+            from += 1i32;
+        }
+        if column == 0 || column >= columns {
+            return; // it begins a row already
+        }
+
+        let history = self.history_size();
+        let index = |line: Line| (line.0 + history as i32) as usize;
+        let (from, cursor_row) = (index(from), index(cursor_line));
+        let mut rows: Vec<Row<T>> = wmux_alloc::collect(self.raw.take_all().drain(..).rev(), REFLOW);
+        let mut end = from;
+        while end + 1 < rows.len() && wraps(&rows[end]) {
+            end += 1;
+        }
+
+        let mut moved: Vec<Vec<T>> = Vec::new();
+        let mut cells: Vec<T> = wmux_alloc::with_capacity(columns, ROW);
+        let mut cursor = (0, 0);
+        for y in from..=end {
+            let length = if y < end { wrapped_length(&rows[y]) } else { trimmed_length(&rows[y]) };
+            rows[y].take_wrap();
+            let start = if y == from { column } else { 0 };
+            let stop = if y == cursor_row { max(length, min(cursor_column, columns)) } else { length };
+            for x in start..stop {
+                let flags = *rows[y][Column(x)].flags();
+                let width = if flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
+                if !flags.contains(Flags::WIDE_CHAR_SPACER) && cells.len() + width > columns {
+                    if cells.len() < columns {
+                        let mut spacer = T::default();
+                        spacer.flags_mut().insert(Flags::LEADING_WIDE_CHAR_SPACER);
+                        cells.push(spacer);
+                    }
+                    let next = wmux_alloc::with_capacity(columns, ROW);
+                    wmux_alloc::push(&mut moved, mem::replace(&mut cells, next), REFLOW);
+                }
+                if y == cursor_row && x == cursor_column {
+                    cursor = (moved.len(), cells.len());
+                }
+                cells.push(mem::take(&mut rows[y][Column(x)]));
+            }
+            if y == cursor_row && cursor_column >= length {
+                cursor = (moved.len(), cells.len());
+            }
+        }
+        wmux_alloc::push(&mut moved, cells, REFLOW);
+        if cursor.1 == columns && !pending_wrap {
+            wmux_alloc::push(&mut moved, Vec::new(), REFLOW);
+            cursor = (moved.len() - 1, 0);
+        }
+        rows[from].blank_from(column);
+
+        let count = moved.len();
+        let mut below = wmux_alloc::split_off(&mut rows, end + 1, REFLOW);
+        rows.truncate(from + 1);
+        for (i, mut cells) in moved.into_iter().enumerate() {
+            let occ = cells.len();
+            wmux_alloc::resize_with(&mut cells, columns, T::default, ROW);
+            let mut row = Row::from_vec(cells, occ);
+            if i + 1 < count {
+                row.put_wrap();
+            }
+            wmux_alloc::push(&mut rows, row, REFLOW);
+        }
+        wmux_alloc::append(&mut rows, &mut below, REFLOW);
+
+        // At the cap the oldest rows leave. Then blank rows below make room, then
+        // the top row leaves the screen.
+        let gone = rows.len().saturating_sub(self.max_scroll_limit + self.lines);
+        rows.drain(..gone);
+        let row = (from + 1 + cursor.0).saturating_sub(gone);
+        let mut base = max(history.saturating_sub(gone), (row + 1).saturating_sub(self.lines));
+        while rows.len() > base + self.lines && rows.last().is_some_and(|row| text_length(row) == 0) {
+            rows.pop();
+        }
+        base = max(base, rows.len() - self.lines);
+        self.raw.replace_inner(wmux_alloc::collect(rows.drain(..).rev(), REFLOW));
+        self.cursor.point = Point::new(Line((row - base) as i32), Column(min(cursor.1, columns - 1)));
+        self.cursor.input_needs_wrap = cursor.1 == columns;
         self.display_offset = min(self.display_offset, self.history_size());
     }
 }
