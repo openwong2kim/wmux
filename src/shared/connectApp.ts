@@ -1,0 +1,91 @@
+// ─── A bot asks for an app of wmux's list — what main and its window say ────
+//
+// A bot's `login_request` with service `app` posts a card (refs.label `app`,
+// refs.appId a service of connectorServices.ts). The owner answers it on this
+// computer: the window names the card and what they pressed (APP_CARD_IPC),
+// and main does the steps (main/connectors/connectApp.ts).
+
+import type { ConnectorOAuthResult } from './connectorOAuth';
+
+export type ConnectAppRefusal =
+  /** No service of the catalog. */
+  | 'unknown_app'
+  /** No bot can use a signed-in connection on this system (Windows). */
+  | 'platform'
+  /** It signs in with the owner's own OAuth client. */
+  | 'own_client'
+  /** The owner set its connection up in another way: they look at it. */
+  | 'review'
+  /** The bot has it, with tools. */
+  | 'has_it'
+  | 'busy'
+  /** The library or the secure store cannot be used now. */
+  | 'unavailable'
+  | 'canceled'
+  /** Not signed in: refused, or timed out. */
+  | 'not_signed_in'
+  /** Its tools could not be read. */
+  | 'no_list'
+  /** It marks no tool as reading. */
+  | 'no_tools'
+  /** No such offer, or it is too old. */
+  | 'no_offer'
+  /** The connection or its sign-in is another one by now. */
+  | 'changed'
+  /** Tools that are not of the offer, or none. */
+  | 'bad_tools';
+
+export interface AppOffer {
+  id: string;
+  botId: string;
+  service: string;
+  connectorId: string;
+  /** The tools to pick from; `title` is the service's own text. */
+  tools: Array<{ name: string; title?: string }>;
+  /** The connection has these tools already: they are not picked here. */
+  fixed?: true;
+  /** Its tools that are left out: they may change things, or a worker cannot
+   *  name them. */
+  leftOut: number;
+  /** Reading tools beyond the most a connection holds. */
+  beyond?: number;
+  /** The other bots that have this connection. */
+  alsoFor: string[];
+  /** The sign-in itself may change things at the service: the owner's
+   *  terminals asked for that, or it has no reading rights apart, or it gave
+   *  more than asked (`wider`). The bot still gets the tools above only. */
+  mayChange?: true;
+  wider?: string[];
+}
+
+/** Where a request under way stands. `confirm`: the service signs in at other
+ *  addresses than the catalog knows, and the browser opens once the owner
+ *  approves them (`approve`). */
+export interface AppProgress { phase: 'sign_in' | 'confirm' | 'tools'; consent?: ConnectorOAuthResult['consent'] }
+
+/** Main-window IPC ({workspaceId, cardId, act, ...}); answers AppCardAnswer. */
+export const APP_CARD_IPC = 'factory:app-card';
+/** `state` reads; the others are what the owner pressed. */
+export type AppCardAct = 'state' | 'connect' | 'approve' | 'cancel' | 'give' | 'decline';
+
+export interface AppCardRequest {
+  workspaceId: string;
+  cardId: string;
+  act: AppCardAct;
+  /** approve: the addresses that were shown. */
+  consentId?: string;
+  /** give: the offer that was shown, and the tools of it that stay ticked. */
+  offerId?: string;
+  tools?: string[];
+}
+
+/** Where a card stands. `waiting`: Connect not pressed, or it ended without a
+ *  connection (`why`). */
+export interface AppCardView {
+  app: { id: string; name: string };
+  phase: 'waiting' | AppProgress['phase'] | 'offer' | 'done';
+  consent?: AppProgress['consent'];
+  offer?: AppOffer;
+  why?: ConnectAppRefusal | 'locked';
+}
+export type AppCardAnswer = { ok: true; view: AppCardView } | { ok: false; code: string; message: string };

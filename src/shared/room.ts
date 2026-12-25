@@ -209,6 +209,8 @@ export interface RoomCard {
     requestCardId?: string;
     /** `secret_request` card: the env name asked for (never a value). */
     secretName?: string;
+    /** `login_request` card for an app: its id in wmux's list. */
+    appId?: string;
     /** `access_request` card: the first request it was written for
      *  (main/factory/accessRequests.ts); later requests of the same bot may
      *  join it, each naming the card. */

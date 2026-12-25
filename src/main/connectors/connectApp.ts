@@ -26,70 +26,18 @@ import { CONNECTOR_LIMITS, CONNECTOR_TOOL_RE, type Connector } from '../../share
 import type { ConnectorCheckResult } from '../../shared/connectorCheck';
 import { CONNECTOR_SERVICES, serviceConnectorDraft, type ConnectorService } from '../../shared/connectorServices';
 import type { ConnectorStore } from '../factory/connectorStore';
-import type { ConnectorOAuthResult } from '../../shared/connectorOAuth';
+import type { AppOffer, AppProgress, ConnectAppRefusal } from '../../shared/connectApp';
+import { checkConnector } from './checkConnector';
 import type { ConnectorOAuth } from './connectorOAuth';
+import { getConnectorStore } from '../factory/connectorStore';
+import { recordSignInUse } from '../factory/vaultLog';
+import { onVaultLocked } from '../factory/vaultLock';
 
 export const CONNECT_APP_LIMITS = {
   /** How long an offer may be answered. */
   OFFER_MS: 30 * 60_000,
   OFFERS_MAX: 32,
 } as const;
-
-export type ConnectAppRefusal =
-  /** No service of the catalog. */
-  | 'unknown_app'
-  /** No bot can use a signed-in connection on this system (Windows). */
-  | 'platform'
-  /** It signs in with the owner's own OAuth client. */
-  | 'own_client'
-  /** The owner set its connection up in another way: they look at it. */
-  | 'review'
-  /** The bot has it, with tools. */
-  | 'has_it'
-  | 'busy'
-  /** The library or the secure store cannot be used now. */
-  | 'unavailable'
-  | 'canceled'
-  /** Not signed in: refused, or timed out. */
-  | 'not_signed_in'
-  /** Its tools could not be read. */
-  | 'no_list'
-  /** It marks no tool as reading. */
-  | 'no_tools'
-  /** No such offer, or it is too old. */
-  | 'no_offer'
-  /** The connection or its sign-in is another one by now. */
-  | 'changed'
-  /** Tools that are not of the offer, or none. */
-  | 'bad_tools';
-
-export interface AppOffer {
-  id: string;
-  botId: string;
-  service: string;
-  connectorId: string;
-  /** The tools to pick from; `title` is the service's own text. */
-  tools: Array<{ name: string; title?: string }>;
-  /** The connection has these tools already: they are not picked here. */
-  fixed?: true;
-  /** Its tools that are left out: they may change things, or a worker cannot
-   *  name them. */
-  leftOut: number;
-  /** Reading tools beyond the most a connection holds. */
-  beyond?: number;
-  /** The other bots that have this connection. */
-  alsoFor: string[];
-  /** The sign-in itself may change things at the service: the owner's
-   *  terminals asked for that, or it has no reading rights apart, or it gave
-   *  more than asked (`wider`). The bot still gets the tools above only. */
-  mayChange?: true;
-  wider?: string[];
-}
-
-/** Where a request under way stands. `confirm`: the service signs in at other
- *  addresses than the catalog knows, and the browser opens once the owner
- *  approves them (`approve`). */
-export interface AppProgress { phase: 'sign_in' | 'confirm' | 'tools'; consent?: ConnectorOAuthResult['consent'] }
 
 export type ConnectAppResult = { ok: true; offer: AppOffer } | { ok: false; code: ConnectAppRefusal };
 export type GiveAppResult = { ok: true; connectorId: string; tools: number } | { ok: false; code: ConnectAppRefusal };
@@ -294,4 +242,32 @@ export class ConnectApp {
     run.canceled = true;
     if (run.signingIn && run.id) this.deps.oauth()?.cancel(run.id);
   }
+}
+
+/** The tools a service lists, with the owner's sign-in: recorded before it is
+ *  used, and ended by Lock all. Null when it may not be used now. */
+async function listWithSignIn(oauth: Pick<ConnectorOAuth, 'accessToken'>, c: Connector): Promise<ConnectorCheckResult | null> {
+  if (!recordSignInUse({ actor: 'owner', purpose: 'connection_check', signIns: [c.name] })) return null;
+  const listing = new AbortController();
+  const off = onVaultLocked(() => listing.abort());
+  try {
+    const token = await oauth.accessToken(c.id);
+    if (listing.signal.aborted) return null;
+    if (!token) return { status: 'auth-required' };
+    const listed = await checkConnector(c, { ...(c.remote?.headers ?? {}), Authorization: `Bearer ${token}` }, listing.signal);
+    return listing.signal.aborted ? null : listed;
+  } finally {
+    off();
+  }
+}
+
+let running: ConnectApp | null = null;
+
+/** The app's own (main/index.ts), with the one sign-in service. */
+export function installConnectApp(oauth: ConnectorOAuth): void {
+  running = new ConnectApp({ store: getConnectorStore, oauth: () => oauth, listTools: (c) => listWithSignIn(oauth, c) });
+}
+
+export function getConnectApp(): ConnectApp | null {
+  return running;
 }
