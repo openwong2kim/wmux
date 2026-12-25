@@ -759,13 +759,36 @@ describe('a key\'s rule', () => {
     expect(await uses.usesOfBot(A, 0)).toEqual({ uses: both, since: 896 });
     expect((await uses.usesOfBot(A, 950)).since).toBeUndefined();
     // A rotated file is read once, also after it moved a number up.
-    const read = vi.spyOn(fs.promises, 'readFile');
+    const read: string[] = [];
+    let opened = (_name: string): void => undefined;
+    const real = fs.promises.open;
+    const open = vi.spyOn(fs.promises, 'open').mockImplementation(async (...args) => {
+      const handle = await real(...args);
+      const name = path.basename(String(args[0]));
+      const readFile = handle.readFile.bind(handle);
+      handle.readFile = ((...a: Parameters<typeof readFile>) => { read.push(name); return readFile(...a); }) as typeof handle.readFile;
+      opened(name);
+      return handle;
+    });
     fs.renameSync(file(4), path.join(d, 'gone'));
     fs.renameSync(file(3), file(4));
     expect((await uses.usesOfBot(A, 0)).uses).toEqual(both);
-    expect(read.mock.calls.map(([f]) => path.basename(String(f)))).toEqual(['uses.jsonl']);
-    read.mockRestore();
+    expect(read).toEqual(['uses.jsonl']);
     fs.renameSync(path.join(d, 'gone'), file(3));
+    // One replaced between its opening and its reading is not remembered as the other.
+    const line = (id: string) => `${JSON.stringify({ id, at: 800, actor: 'bot', purpose: 'worker', botId: A, taskId: id })}\n`;
+    fs.writeFileSync(file(1), line('first'));
+    opened = (name) => {
+      if (name !== 'uses.1.jsonl') return;
+      opened = () => undefined;
+      fs.renameSync(file(1), path.join(d, 'moved'));
+      fs.writeFileSync(file(1), line('second'));
+    };
+    const fresh = new SecretUseLog(d, () => at++, fs, () => undefined);
+    const of = async () => (await fresh.usesOfBot(A, 0)).uses.map((u) => u.taskId).filter((id) => id !== 't1');
+    expect(await of()).toEqual(['first']);
+    expect(await of()).toEqual(['second']);
+    open.mockRestore();
     fs.appendFileSync(file(2), 'cut sho');
     expect((await uses.usesOfBot(A, 0)).unread).toBe(true);
   });
