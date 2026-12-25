@@ -25,7 +25,6 @@
 //
 // The question is the owner's own message, never the bot's wording of it.
 
-import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -526,5 +525,3 @@ export function appReaderMessage(req: Pick<AppReadRequest, 'app' | 'earlier'>, q
     question,
   ].join('\n');
 }
-
-export const newAppReadId = (): string => randomUUID();

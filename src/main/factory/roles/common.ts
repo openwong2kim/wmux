@@ -109,7 +109,6 @@ export const COMMON_POWERS: Readonly<Record<string, string>> = {
   secret_request: 'ask the owner to enter a named secret (an API key or token) in a private form; you only ever see its name, and a worker you start may receive it as an environment variable.',
   secret_list: 'list the names of the stored secrets; their values stay with wmux.',
   login_request: 'ask the owner to log in to a service (GitHub, Claude, or a website\'s login page), or to connect an app of wmux\'s list for your workers to read, when a task they gave you needs it.',
-  app_ask: 'have the owner\'s own question of this turn answered from an app they gave you, such as their calendar or mail: wmux looks it up and gives them the answer in your 1:1, and you do not see it. A worker is for work that goes on from there.',
 };
 
 /** What a bot with a repository reads it for (the Read, Grep and Glob power). */
@@ -172,8 +171,9 @@ function bullet(lines: readonly string[]): string {
  *  after the repository's folder). */
 export function renderBotPrompt(def: TemplateDefinition, profile: Pick<BotProfile, 'name' | 'job' | 'workspaceId' | 'repo' | 'engine'>, workspaceName?: string | null): string {
   const texts = templateTextsFor(def, profile);
-  // web_read is told with the web switch on only (botWeb.ts BOT_WEB_PROMPT).
-  const powers = SHARED_SURFACE_TOOLS.filter((tool) => tool !== 'web_read').map((tool) => `- ${tool}: ${texts.powers[tool] ?? COMMON_POWERS[tool] ?? ''}`);
+  // web_read is told with the web switch on only (botWeb.ts BOT_WEB_PROMPT),
+  // app_ask to a bot that was given an app (appAsks.ts appsPrompt).
+  const powers = SHARED_SURFACE_TOOLS.filter((tool) => tool !== 'web_read' && tool !== 'app_ask').map((tool) => `- ${tool}: ${texts.powers[tool] ?? COMMON_POWERS[tool] ?? ''}`);
   // The same predicate decides whether the bot's session holds the read tools.
   const readRoot = botRepoReadRoot(profile);
   if (readRoot) {

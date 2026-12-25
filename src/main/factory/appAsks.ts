@@ -10,12 +10,13 @@
 // In the chat: a line "Looking in …" (open while it runs, with Stop), then the
 // answer, or why there is none. A quit in between is said at the next start.
 
+import { randomUUID } from 'node:crypto';
 import type { BotBinding, BotProfile } from '../../shared/bot';
 import { botEngineGatesTools } from '../../shared/bot';
 import type { Connector } from '../../shared/botConnector';
 import { CONNECTOR_SERVICES, type ConnectorService } from '../../shared/connectorServices';
 import { dmThreadId, type CardKind, type RoomCard } from '../../shared/room';
-import { newAppReadId, type AppReadCode, type AppReader } from '../connectors/appReader';
+import type { AppReadCode, AppReader } from '../connectors/appReader';
 import { appAnswerMarks, isAppAnswer } from './appAnswerCard';
 import type { RoomWriter } from './roomWriter';
 
@@ -47,6 +48,19 @@ export interface AppAskDeps {
 
 export type AppAskAnswer = { ok: true; app: string; next: string } | { ok: false; code: 'invalid' | 'not_now'; message: string };
 const no = (code: 'invalid' | 'not_now', message: string): AppAskAnswer => ({ ok: false, code, message });
+
+/** A connection of a listed app with tools the owner ticked. Pure. */
+const isAppOf = (c: Connector, s: ConnectorService): boolean => c.transport === 'http' && c.remote?.url === s.url && c.tools.mode === 'listed' && c.tools.allowed.length > 0;
+
+/** The apps a bot may ask, of the connections it was given. Pure. */
+export function appsGiven(connectors: readonly Connector[], services: readonly ConnectorService[] = CONNECTOR_SERVICES, platform: NodeJS.Platform = process.platform): { id: string; name: string }[] {
+  return platform === 'win32' ? [] : services.filter((s) => connectors.some((c) => isAppOf(c, s))).map(({ id, name }) => ({ id, name }));
+}
+
+/** What a bot with apps is told of them. Pure. */
+export function appsPrompt(apps: readonly { id: string; name: string }[]): string {
+  return `Your owner gave you these apps: ${apps.map((a) => `${a.name} (${a.id})`).join(', ')}. When their message asks for something that is in one of them, such as an appointment, a mail or a note, call app_ask with its id. wmux looks the message up there and gives them the answer in your 1:1. You do not see it, so never guess what it says; do not start a worker for a question alone. A worker with the connection is for work that goes on from what is there.`;
+}
 
 const LOOKING = 'app.looking';
 const APP_ANSWER = 'app.answer';
@@ -88,7 +102,7 @@ export class AppAsks {
     const wake = this.deps.turn(bot.botId);
     const question = wake ? this.deps.ownerWords(bot.botId).trim() : '';
     if (!wake || !question) return no('not_now', 'an app is asked only with the owner\'s own message of this turn, and there is none: say what you would look up');
-    const c = this.deps.connectors(bot.botId).find((x) => x.transport === 'http' && x.remote?.url === service.url && x.tools.mode === 'listed' && x.tools.allowed.length > 0);
+    const c = this.deps.connectors(bot.botId).find((x) => isAppOf(x, service));
     if (!c) return no('not_now', `you do not have ${service.name}: ask for it with login_request, service "app", app "${service.id}"`);
     if (!this.deps.works(c.id)) return no('not_now', `the sign-in to ${service.name} is over: tell the owner to sign in again on the Connectors page`);
     const before = this.asked.get(bot.botId);
@@ -123,7 +137,7 @@ export class AppAsks {
       if (!r.ok) { this.notAnswered(workspaceId, line, service.name, r.code); return; }
       const posted = writer.post({
         workspaceId, threadId, kind: 'fact', actor: { kind: 'system' },
-        title: `From ${service.name}`, body: r.text, refs, notice: { code: APP_ANSWER, args: { app: service.name } }, marks: appAnswerMarks(bot.botId, newAppReadId()), clientPostId: `app-answer:${line.id}`,
+        title: `From ${service.name}`, body: r.text, refs, notice: { code: APP_ANSWER, args: { app: service.name } }, marks: appAnswerMarks(bot.botId, randomUUID()), clientPostId: `app-answer:${line.id}`,
       });
       if (!posted.ok) { this.notAnswered(workspaceId, line, service.name, 'unavailable'); return; }
       if (r.cut || r.leftOut) {

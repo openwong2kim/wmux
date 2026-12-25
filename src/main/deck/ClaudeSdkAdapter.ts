@@ -39,6 +39,7 @@ import { BOT_REPO_READ_TOOLS, botRepoReadDenyRules, evaluateBotRepoRead, grepOut
 import { BOT_REPO_GIT_PROMPT, BOT_REPO_GIT_SERVER, isBotRepoGitTool } from '../factory/botRepoGit';
 import { createBotRepoGitServer } from '../factory/botRepoGitServer';
 import { redactStoredSecretsDeep } from '../factory/secretRedaction';
+import { appsPrompt } from '../factory/appAsks';
 import { BOT_WEB_PROMPT, BOT_WEB_SEARCH_TOOL, BotWebGate, noteSearchResults } from '../factory/botWeb';
 import { guestGateProvenance, lookGate, runningWakeAttended } from '../factory/wakeTaint';
 import { BOT_FILE_TOOLS, botFilesPrompt, decideBotFileTool, isInFolder, sayRoutineRefusal, settleBotCommand, touchesWorkFolders, workPath, type BotFilesContext, type BotFilesDecision } from '../factory/botFiles';
@@ -413,6 +414,9 @@ export interface BotDeps {
   /** The owner's switch for the bot's own web searches (factory/botWeb.ts):
    *  read when a turn starts, and again on every call. Absent: off. */
   web?: () => boolean;
+  /** The apps the owner gave the bot (factory/appAsks.ts): read when a turn
+   *  starts. None: it has no app_ask. */
+  apps?: () => readonly { id: string; name: string }[];
   /** Take one of the bot's web searches of the day; false when used up. */
   takeSearch?: (peek?: boolean) => boolean;
 }
@@ -551,6 +555,7 @@ export const BOT_EXEC_PROMPT =
   'Commands: in a turn the owner started (their message or the run button) you may run small read-only shell commands with Bash. They start in your work folder, sandboxed, with no network, no credentials and nothing of the home folder or another drive but your work folder; wmux refuses anything not on your command list unless its command reviewer judges it a small task there. Words are taken literally: globs, braces and ~ do not expand (name files plainly, quote odd characters). Commands cannot read a repository: read yours with Read, Grep and Glob, not git. Changing the repository, builds and tests stay a worker\'s (fan-out).';
 
 const WEB_READ_TOOL = 'mcp__wmux__web_read';
+const APP_ASK_TOOL = 'mcp__wmux__app_ask';
 const FOLDER_MOVE_TOOL = 'mcp__wmux__folder_move';
 const FOLDER_PROPOSE_TOOL = 'mcp__wmux__folder_propose';
 
@@ -923,8 +928,10 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     // without a work folder this turn (switched off, a guest, a look around)
     // the tool that sorts it is not either, nor, without a connected folder it
     // may propose changes in, the one that does that.
+    const apps = this.appsNow();
     const missing = [
       ...(this.webOn() ? [] : [WEB_READ_TOOL]),
+      ...(apps.length > 0 ? [] : [APP_ASK_TOOL]),
       ...(this._turnFolder ? [] : [FOLDER_MOVE_TOOL]),
       ...(this._turnFolder && this._turnConnected.some((f) => f.access !== 'read') ? [] : [FOLDER_PROPOSE_TOOL]),
     ];
@@ -944,6 +951,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     if (bot.repoRoot && this.mcpBundlePath && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${BOT_REPO_GIT_PROMPT}`;
     if (bot.repoRoot || this._turnFolder || this._turnConnected.length > 0) this.applyBuiltinTools(options, bot.repoRoot, this._turnFolder?.path ?? null, this._turnExec);
     if (this._turnExec) this.applySandbox(options);
+    if (apps.length > 0 && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${appsPrompt(apps)}`;
     this.applyWebTool(options);
     if (missing.length > 0) options.disallowedTools = [...(options.disallowedTools as string[]), ...missing];
     this.applyGuestToolGate(options);
@@ -1280,6 +1288,14 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     }
     this._turnClosed = new Set(bot.closedToCommands?.() ?? []);
     options.sandbox = botSandboxSettings({ botDir: this._turnFolder?.path ?? bot.cwd, hiddenDir: bot.cwd, closed: [...this._turnClosed], wmuxDir: bot.wmuxDir ?? getWmuxDir(), env, accountConfigDirs });
+  }
+
+  private appsNow(): readonly { id: string; name: string }[] {
+    try {
+      return this.bot?.apps?.() ?? [];
+    } catch {
+      return [];
+    }
   }
 
   /** Bot mode: the owner's web switch is on. */
