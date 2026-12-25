@@ -648,6 +648,12 @@ describe('loadSession — notification effects (#2294)', () => {
     }
   });
 
+  it('restores how a finished pane blinks from a session without any workspace', () => {
+    const store = createTestStore();
+    store.getState().loadSession({ ...sessionWith({ finishedPaneMode: 'pane' }), workspaces: [] });
+    expect((store.getState() as unknown as { finishedPaneMode: string }).finishedPaneMode).toBe('pane');
+  });
+
   it('clamps a persisted opacity the way the setter does', () => {
     for (const [saved, loaded] of [[0.2, 0.6], [3, 1]] as const) {
       const store = createTestStore();

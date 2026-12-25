@@ -33,8 +33,10 @@ const waitingDrops = new Map<string, { paths: string[]; until: number; wantsFocu
 /** Files for a pane's composer, now or as soon as it is there. `wantsFocus` is asked when they arrive late. */
 export function dropOnChat(ptyId: string, paths: string[], wantsFocus: () => boolean): void {
   if (deliverChatDrop(ptyId, paths)) return;
-  const until = Date.now() + COMPOSER_WAIT_MS;
-  waitingDrops.set(ptyId, { paths: [...(waitingDrops.get(ptyId)?.paths ?? []), ...paths], until, wantsFocus });
+  const now = Date.now();
+  const waiting = waitingDrops.get(ptyId);
+  const earlier = waiting && now < waiting.until ? waiting.paths : [];
+  waitingDrops.set(ptyId, { paths: [...earlier, ...paths], until: now + COMPOSER_WAIT_MS, wantsFocus });
 }
 
 /**
