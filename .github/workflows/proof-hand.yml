@@ -19,3 +19,12 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: rustup toolchain install stable --profile minimal
       - run: cargo test --manifest-path core/wmux-term/Cargo.toml --features native-core --locked pane_handover -- --nocapture --test-threads=1
+        id: core
+        continue-on-error: true
+      - run: npm run build:terminal-core -- --profile dev-fast
+      - run: npx vitest run src/shared/__tests__/terminalPty.handover.os.test.ts src/shared/__tests__/terminalPty.os.test.ts src/shared/__tests__/terminalPty.holds.os.test.ts
+        shell: bash
+        env:
+          WMUX_REQUIRE_RUST_CORE: '1'
+      - if: steps.core.outcome != 'success'
+        run: exit 1
