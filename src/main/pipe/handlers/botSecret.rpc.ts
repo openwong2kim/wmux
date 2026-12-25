@@ -386,6 +386,14 @@ export function handleAppAsk(raw: unknown, ctx: RpcContext | undefined, deps: Se
   return (deps.appAsks ?? getAppAsks)()?.ask(caller.bot, params(raw).app) ?? notStarted();
 }
 
+/** The running wake a bot may ask for an app in: on the owner's words, clean,
+ *  and not stopped by them (a stopped turn's wake runs until its engine ends). */
+export function appRequestTurn(botId: string): string | null {
+  const wake = currentWakeItem(botId);
+  if (!wake || getBotRuntime()?.turnStopped(botId)) return null;
+  return runningWakeAttended(botId) || (turnOnOwnerWords(botId) && !runningWakeTainted(botId) && !conversationTainted(botId)) ? wake.id : null;
+}
+
 export function registerSecretHandlers(router: Pick<FactoryRouter, 'register'>, deps: SecretHandlerDeps): void {
   router.register(BOT_SECRET_RPC.request, async (raw, ctx) => handleSecretRequest(raw, ctx, deps));
   router.register(BOT_SECRET_RPC.list, async (raw, ctx) => handleSecretList(raw, ctx, deps));
@@ -826,7 +834,7 @@ export function createSecretModule(
         works: (id) => getConnectApp()?.works(id) === true,
         turn: (id) => {
           const wake = currentWakeItem(id);
-          return wake && turnOnOwnerWords(id) && !isWakeStoppedByOwner(wake.id) ? wake.id : null;
+          return wake && turnOnOwnerWords(id) && !isWakeStoppedByOwner(wake.id) && !getBotRuntime()?.turnStopped(id) ? wake.id : null;
         },
         ownerWords: runningOwnerWords,
         locked: isVaultLocked,
@@ -842,10 +850,7 @@ export function createSecretModule(
         apps: getConnectApp,
         bot: (id) => getBotStore()?.get(id) ?? null,
         connectors: (id) => getConnectorStore()?.forBot(id) ?? [],
-        turn: (id) => {
-          const wake = currentWakeItem(id);
-          return wake && (runningWakeAttended(id) || (turnOnOwnerWords(id) && !runningWakeTainted(id) && !conversationTainted(id))) ? wake.id : null;
-        },
+        turn: appRequestTurn,
         tainted: conversationTainted,
         signedIn: conversationSignedIn,
         ownerCard: (id) => runningWake(resolveRoomPorts(), id)?.ownerCardId,

@@ -996,12 +996,17 @@ export class BotRuntime {
     return [run.item, ...added.filter((i): i is WakeItem => i !== null)];
   }
 
-  /** The bot's running turn, or null. */
   /** When the bot's conversation was last begun anew by its owner (0: never). */
   conversationSince(botId: string): number {
     return this.deps.sessions.renewedAt(botId);
   }
 
+  /** Whether the owner stopped the turn that still runs. */
+  turnStopped(botId: string): boolean {
+    return this.running.get(botId)?.interrupted === true;
+  }
+
+  /** The bot's running turn, or null. */
   currentTurn(botId: string): BotTurn | null {
     const run = this.running.get(botId);
     if (!run) return null;

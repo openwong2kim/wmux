@@ -1,7 +1,8 @@
 import { botOfContents } from './botBrowserSession';
-import { webContents } from 'electron';
+import { webContents, type WebContents } from 'electron';
 import { randomUUID } from 'crypto';
 import { GuestDialogs, type GuestDialogNote } from './guestDialogs';
+import { GuestDownloads, type StoppedDownload } from './guestDownloads';
 import { createDialogSheets } from './dialogSheets';
 
 export interface CdpTargetInfo {
@@ -129,7 +130,7 @@ export class WebviewCdpManager {
   private guestState = new Map<string, GuestState>();
   // RPC-held leases (token → expiry timer + surfaceId), for automation that
   // drives the guest outside main (Playwright in the MCP process).
-  private rpcLeases = new Map<string, { surfaceId: string; gen: number; timer: NodeJS.Timeout }>();
+  private rpcLeases = new Map<string, { surfaceId: string; gen: number; timer: NodeJS.Timeout; download: boolean; endStep?: () => void }>();
   // RPC leases the user ended from the browser pane (Stop / Take over), kept
   // for one TTL so the holder's next renew learns why instead of "unknown".
   private revokedRpcLeases = new Map<string, { error: Error; timer: NodeJS.Timeout }>();
@@ -158,6 +159,41 @@ export class WebviewCdpManager {
   /** Register the callback told every change of a surface's lease count. */
   setLeaseObserver(fn: (surfaceId: string, leases: number) => void): void {
     this.leaseObserver = fn;
+  }
+
+  private downloadHooks: { personHas: (surfaceId: string) => boolean; stopped: (surfaceId: string | undefined, webContentsId: number, download: StoppedDownload) => void } | null = null;
+
+  /** Who has a tab, and where a stopped download of an agent's is told. */
+  setDownloadHooks(hooks: NonNullable<WebviewCdpManager['downloadHooks']>): void {
+    this.downloadHooks = hooks;
+  }
+
+  /** A bot's own tab is not in it: its session refuses every download. */
+  private readonly downloads = new GuestDownloads({
+    tabOf: (page) => [...this.sessions.values()].find((s) => s.webContentsId === page.id && !s.botId)?.surfaceId,
+    askedFor: (surfaceId) => [...this.rpcLeases.values()].some((l) => l.surfaceId === surfaceId && l.download),
+    personHas: (surfaceId) => this.downloadHooks?.personHas(surfaceId) ?? false,
+    stopped: (surfaceId, page, download) => this.downloadHooks?.stopped(surfaceId, page.id, download),
+  });
+
+  /** Before a page of the in-app browser loads anything (guestDownloads.ts). */
+  watchDownloads(page: WebContents): void {
+    this.downloads.watchPage(page);
+  }
+
+  /** Before a tab is opened at `url` for an agent, or `surfaceId` taken there;
+   *  the answer takes it back. */
+  noteAgentOpening(url: string, surfaceId?: string): () => void {
+    return this.downloads.noteOpening(url, surfaceId);
+  }
+
+  /** A step of an agent's that can begin a download; call the answer at its end. */
+  beginAgentStep(surfaceId: string): () => void {
+    return this.downloads.beginStep(surfaceId);
+  }
+
+  personActs(surfaceId: string): void {
+    this.downloads.personActs(surfaceId);
   }
 
   private notifyLeases(surfaceId: string, leases: number): void {
@@ -341,6 +377,11 @@ export class WebviewCdpManager {
           this.unregister(surfaceId);
         }
       });
+      try {
+        this.downloads.watch(surfaceId, wc);
+      } catch (err) {
+        console.warn('[WebviewCdpManager] downloads are not watched:', err);
+      }
       // A crashed page's dialog never reports closing: let go of its box.
       wc.on('render-process-gone', () => {
         if (this.sessions.get(surfaceId)?.webContentsId === webContentsId) this.dialogs.forget(surfaceId);
@@ -447,6 +488,7 @@ export class WebviewCdpManager {
     for (const [token, lease] of this.rpcLeases) {
       if (lease.surfaceId === surfaceId) {
         clearTimeout(lease.timer);
+        lease.endStep?.();
         this.rpcLeases.delete(token);
         this.wakeRpcLeaseWatchers(token);
       }
@@ -523,6 +565,7 @@ export class WebviewCdpManager {
   /** A sleeping tab that was closed: nothing is left to wake. Whose it was
    *  stays known, as for a tab closed while awake. */
   forget(surfaceId: string): void {
+    this.downloads.forget(surfaceId);
     const gs = this.guestState.get(surfaceId);
     if (gs) gs.discarded = false;
   }
@@ -702,9 +745,11 @@ export class WebviewCdpManager {
   /**
    * Token-based lease for out-of-process automation (Playwright in the MCP
    * process, via browser.lease.* RPC). TTL-bounded so a dead holder cannot
-   * pin a guest unthrottled forever; long ops renew.
+   * pin a guest unthrottled forever; long ops renew. `download`: a download
+   * tool holds it, so the tab's downloads are the ones it asked for. `step`: the
+   * tool acts on the page (beginAgentStep).
    */
-  acquireRpcLease(surfaceId: string): string {
+  acquireRpcLease(surfaceId: string, { download = false, step = false } = {}): string {
     // Bearer capability (codex P2, PR #528): a guessable counter would let any
     // browser.read-capable client release someone else's lease and strip the
     // full-speed exemption from an in-flight hidden-guest op.
@@ -712,7 +757,7 @@ export class WebviewCdpManager {
     const gen = this.acquireAutomationLease(surfaceId);
     const timer = setTimeout(() => this.releaseRpcLease(token), RPC_LEASE_TTL_MS);
     timer.unref?.();
-    this.rpcLeases.set(token, { surfaceId, gen, timer });
+    this.rpcLeases.set(token, { surfaceId, gen, timer, download, ...(step && { endStep: this.downloads.beginStep(surfaceId) }) });
     return token;
   }
 
@@ -734,6 +779,7 @@ export class WebviewCdpManager {
     const lease = this.rpcLeases.get(token);
     if (!lease) return false;
     clearTimeout(lease.timer);
+    lease.endStep?.();
     this.rpcLeases.delete(token);
     this.releaseAutomationLease(lease.surfaceId, lease.gen);
     this.wakeRpcLeaseWatchers(token);
@@ -750,6 +796,7 @@ export class WebviewCdpManager {
     for (const [token, lease] of [...this.rpcLeases]) {
       if (lease.surfaceId !== surfaceId) continue;
       clearTimeout(lease.timer);
+      lease.endStep?.();
       this.rpcLeases.delete(token);
       this.releaseAutomationLease(lease.surfaceId, lease.gen);
       const timer = setTimeout(() => this.revokedRpcLeases.delete(token), RPC_LEASE_TTL_MS);

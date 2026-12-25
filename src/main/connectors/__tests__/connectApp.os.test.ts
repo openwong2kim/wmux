@@ -118,16 +118,18 @@ async function rig() {
   setSecretUseLog(uses);
   cleanups.push(() => setSecretUseLog(null));
   let platform: NodeJS.Platform = 'darwin';
+  let gate: Promise<void> = Promise.resolve();
+  const holdList = () => { let open = () => undefined as void; gate = new Promise((done) => { open = done; }); return open; };
   const app = new ConnectApp({
     get platform() { return platform; },
     store: () => store, oauth: () => oauth, now: () => now,
     services: [service, mail, { ...mail, id: 'dates', name: 'Dates', url: `${OWN}/mcp/dates` }, { ...service, id: 'chat', url: 'https://chat.example/mcp', setup: 'slack' }, { ...mail, id: 'classes', url: `${OWN}/mcp/classes`, preview: true }],
-    listTools: (c, tryTool) => listWithSignIn(oauth, { ...c, remote: { ...c.remote!, url: c.remote!.url.replace(OWN, s.origin) } }, tryTool),
+    listTools: async (c, tryTool) => { await gate; return listWithSignIn(oauth, { ...c, remote: { ...c.remote!, url: c.remote!.url.replace(OWN, s.origin) } }, tryTool); },
   });
   const offered = async (bot = ADA) => { const r = await app.connect(bot, 'pages'); if (!r.ok) throw new Error(r.code); return r.offer; };
   const own = (extra: Partial<Connector>) => { const r = store.save({ name: 'mine', transport: 'http', remote: { url: service.url, headers: {} }, secrets: [], tools: { mode: 'listed', allowed: [] }, scope: { kind: 'bots', botIds: [] }, enabled: true, ...extra } as Parameters<ConnectorStore['save']>[0]); if (!r.ok) throw new Error(r.message); return r.connector; };
   const expire = () => { const id = store.list()[0].id; oauthStore.write(id, { ...oauthStore.read(id, null)!, expiresAt: 0 }); };
-  return { ownClient, expire, s, app, store, oauth, asked, offered, own, service, tick: (ms: number) => { now += ms; }, setPerson: (p: typeof person) => { person = p; }, setMayUse: (v: boolean) => { setSecretUseLog(v ? uses : null); }, setPlatform: (p: NodeJS.Platform) => { platform = p; } };
+  return { ownClient, holdList, expire, s, app, store, oauth, asked, offered, own, service, tick: (ms: number) => { now += ms; }, setPerson: (p: typeof person) => { person = p; }, setMayUse: (v: boolean) => { setSecretUseLog(v ? uses : null); }, setPlatform: (p: NodeJS.Platform) => { platform = p; } };
 }
 
 type Rig = Awaited<ReturnType<typeof rig>>;
@@ -275,9 +277,11 @@ describe('ConnectApp', () => {
 
   it('says that the sign-in stays when it is canceled after it', async () => {
     const r = await rig();
+    const open = r.holdList();
     const pending = r.app.connect(ADA, 'pages');
-    await vi.waitFor(() => expect(r.app.progress(ADA, 'pages')?.phase).toBe('tools'), { timeout: 10_000, interval: 1 });
+    await vi.waitFor(() => expect(r.app.progress(ADA, 'pages')?.phase).toBe('tools'), { timeout: 10_000 });
     r.app.cancel(ADA, 'pages');
+    open();
     expect(await pending).toEqual({ ok: false, code: 'canceled', signedIn: true });
     expect(r.oauth.hasRecord(r.store.list()[0].id)).toBe(true);
   });

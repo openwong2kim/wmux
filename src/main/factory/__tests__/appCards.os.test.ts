@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_BOT_BUDGETS, type BotBinding } from '../../../shared/bot';
 import type { Connector } from '../../../shared/botConnector';
-import type { AppCardRequest, AppOffer } from '../../../shared/connectApp';
+import type { AppCardRequest, AppOffer, AppProgress } from '../../../shared/connectApp';
 import type { ConnectorService } from '../../../shared/connectorServices';
 import { dmThreadId } from '../../../shared/room';
 import type { RpcContext } from '../../../shared/rpc';
@@ -21,6 +21,9 @@ const BOT = { workspaceId: 'ws-1', botId: 'bot-0000abcd', role: 'lead' } as BotB
 const service = (id: string, name: string, setup: ConnectorService['setup'] = 'oauth'): ConnectorService => ({ id, name, category: 'productivity', url: `https://${id}.example/mcp`, documentation: 'https://x.example', setup });
 const OFFER: AppOffer = { id: 'app-1', botId: BOT.botId, service: 'notes', connectorId: 'con-00000001', connector: 'notes', tools: [{ name: 'search' }, { name: 'fetch' }], leftOut: 3, alsoFor: [] };
 
+/** A bot whose engine has no app_ask: only its workers use an app. */
+const OTHER = () => ({ name: 'Ada', engine: { kind: 'acp' } as never, enabled: true, template: 'custom' as const, role: 'lead' as const, budget: DEFAULT_BOT_BUDGETS.lead });
+
 let dir = '';
 let writer: RoomWriter;
 let notices: BotNoticeInput[];
@@ -33,13 +36,14 @@ let canceled: string[];
 let works: boolean;
 let clientFrom: string | undefined;
 let clients: unknown[];
+let progress: AppProgress | null;
 let deps: AppCardDeps;
 let cards: AppCards;
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-app-card-'));
   writer = new RoomWriter({ dir: path.join(dir, 'rooms'), now: () => now });
-  notices = []; connects = []; canceled = []; now = 1_000; signedIn = false; works = true; clientFrom = undefined; clients = [];
+  notices = []; connects = []; canceled = []; now = 1_000; signedIn = false; works = true; clientFrom = undefined; clients = []; progress = { phase: 'sign_in' };
   given = { ok: true, connectorId: 'con-00000001', tools: 2 };
   deps = {
     writer: () => writer,
@@ -47,13 +51,13 @@ beforeEach(() => {
       clientFrom: () => clientFrom,
       connect: (b, s, c) => { connects.push(`${b} ${s}`); clients.push(c); return new Promise((r) => { answer = r; }); },
       signedIn: () => signedIn, works: () => works,
-      progress: () => ({ phase: 'sign_in' as const }), approve: () => undefined, cancel: (b, s) => { canceled.push(`${b} ${s}`); }, give: () => given,
+      progress: () => progress, approve: () => undefined, cancel: (b, s) => { canceled.push(`${b} ${s}`); }, give: () => given,
     }),
-    bot: () => ({ name: 'Ada', enabled: true, template: 'custom', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }),
+    bot: () => ({ name: 'Ada', engine: { kind: 'claude-sdk' }, enabled: true, template: 'custom', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }),
     connectors: () => [], turn: () => 'wake-1', tainted: () => false, signedIn: () => false, ownerCard: () => undefined,
     locked: () => false, sandbox: async () => ({ ok: true }), notice: (n) => { notices.push(n); },
     services: [service('notes', 'Notes'), service('tasks', 'Tasks'), service('files', 'Files'), service('plans', 'Plans'), service('mail', 'Mail', 'google')],
-    platform: 'darwin', now: () => now,
+    platform: 'darwin',
   };
   cards = new AppCards(deps);
 });
@@ -82,12 +86,12 @@ describe('who may ask', () => {
   it.each([
     ['an app that is not on the list', 'nowhere', {}, /^app is one of: notes, tasks, files, plans, mail$/],
     ['Windows', 'notes', { platform: 'win32' }, /Windows/],
-    ['a researcher', 'notes', { bot: () => ({ name: 'Ada', enabled: true, template: 'researcher', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }) }, /researcher/],
-    ['a bot that may start no workers', 'notes', { bot: () => ({ name: 'Ada', enabled: true, template: 'custom', role: 'lead', budget: { ...DEFAULT_BOT_BUDGETS.lead, maxConcurrentWorkers: 0 } }) }, /worker limit is 0/],
+    ['a researcher', 'notes', { bot: () => ({ name: 'Ada', engine: { kind: 'claude-sdk' }, enabled: true, template: 'researcher', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }) }, /researcher/],
+    ['a bot on another engine that may start no workers', 'notes', { bot: () => ({ name: 'Ada', engine: { kind: 'acp' } as never, enabled: true, template: 'custom', role: 'lead', budget: { ...DEFAULT_BOT_BUDGETS.lead, maxConcurrentWorkers: 0 } }) }, /worker limit is 0/],
     ['a turn nobody is there for', 'notes', { turn: () => null }, /only in a turn on the owner's own words/],
     ['a conversation with outside text', 'notes', { tainted: () => true, turn: () => null }, /new conversation/],
     ['a conversation with signed-in data', 'notes', { signedIn: () => true, turn: () => null }, /new conversation/],
-    ['a computer without the sandbox', 'notes', { sandbox: async () => ({ ok: false, reason: 'no bwrap' }) }, /no bwrap/],
+    ['a computer without the sandbox, for a bot on another engine', 'notes', { bot: OTHER, sandbox: async () => ({ ok: false, reason: 'no bwrap' }) }, /no bwrap/],
     ['locked sign-ins', 'notes', { locked: () => true }, /locked/],
     ['an app the bot has', 'notes', { connectors: () => [{ name: 'notes', secrets: [], remote: { url: 'https://notes.example/mcp', headers: {} }, tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector] }, /connectors \["notes"\]/],
   ] as Array<[string, string, Partial<AppCardDeps>, RegExp]>)('refuses with a reason and no card: %s', async (_what, app, over, why) => {
@@ -103,11 +107,18 @@ describe('who may ask', () => {
     ['the end of the turn', () => { deps.turn = () => null; }, /own words/],
     ['another turn', () => { deps.turn = () => 'wake-2'; }, /own words/],
     ['Lock all', () => { deps.locked = () => true; }, /locked/],
-    ['Stop', () => { deps.bot = () => ({ name: 'Ada', enabled: false, template: 'custom', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }); }, /not running/],
+    ['Stop', () => { deps.bot = () => ({ name: 'Ada', engine: { kind: 'claude-sdk' }, enabled: false, template: 'custom', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }); }, /not running/],
   ] as Array<[string, () => void, RegExp]>)('posts no card when %s comes while it looks at the sandbox', async (_what, change, why) => {
+    deps.bot = OTHER;
     deps.sandbox = async () => { change(); return { ok: true }; };
     expect(await ask('notes')).toMatchObject({ ok: false, message: expect.stringMatching(why) });
     expect(writer.openCards('ws-1', new Set(['login_request'] as const))).toEqual([]);
+  });
+
+  it('a bot on Claude may ask with no worker limit and no sandbox left: it has the app looked up itself', async () => {
+    deps.bot = () => ({ name: 'Ada', engine: { kind: 'claude-sdk' }, enabled: true, template: 'custom', role: 'lead', budget: { ...DEFAULT_BOT_BUDGETS.lead, maxConcurrentWorkers: 0 } });
+    deps.sandbox = async () => ({ ok: false, reason: 'no bwrap' });
+    expect(await ask('notes')).toMatchObject({ ok: true });
   });
 
   it('takes no address, and at most three open cards', async () => {
@@ -125,6 +136,11 @@ describe('who may ask', () => {
     // A message that was waiting from before does not count.
     expect(await ask('notes')).toMatchObject({ ok: false, message: expect.stringContaining('does not want to connect Notes') });
     expect(await ask('tasks')).toMatchObject({ ok: true });
+    // Nor does a restart make it forget; another bot was not told no.
+    writer = new RoomWriter({ dir: path.join(dir, 'rooms'), now: () => now });
+    cards = new AppCards(deps);
+    expect(await ask('notes')).toMatchObject({ ok: false, message: expect.stringContaining('does not want to connect Notes') });
+    expect(await cards.ask({ ...BOT, botId: 'bot-0000beef' }, 'notes', () => 'written')).toMatchObject({ ok: true, written: 'written' });
     said(3_000);
     expect(await ask('notes')).toMatchObject({ ok: true });
   });
@@ -181,6 +197,7 @@ describe('the owner\'s answer', () => {
   it('closes the card when the bot got the app on the Connectors page meanwhile', async () => {
     const id = await card();
     act(id, 'connect');
+    await settled();
     deps.connectors = () => [{ id: 'con-00000001', name: 'my-notes', secrets: [], remote: { url: 'https://notes.example/mcp', headers: {} }, tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector];
     expect(act(id, 'state').phase).toBe('done');
     // What still ran for the card is stopped.
@@ -242,6 +259,16 @@ describe('the owner\'s answer', () => {
     act(id, 'decline');
     expect(writer.find('ws-1', (c) => c.kind === 'fact')).toMatchObject({ notice: { code: 'app.declinedKept', args: { app: 'Notes' } } });
     expect(notices[0]).toMatchObject({ title: 'The owner does not want to connect Notes now.', overCap: true });
+  });
+
+  it('says so too after Cancel while the tools were still being listed', async () => {
+    const id = await card();
+    progress = { phase: 'tools', signedIn: true };
+    act(id, 'connect'); await settled();
+    expect(act(id, 'cancel')).toMatchObject({ phase: 'waiting', kept: true });
+    progress = null;
+    act(id, 'decline');
+    expect(writer.find('ws-1', (c) => c.kind === 'fact')).toMatchObject({ notice: { code: 'app.declinedKept' } });
   });
 
   it('tells nobody when the answer could not be saved, and it can be pressed again', async () => {
