@@ -1443,7 +1443,7 @@ export const zh = {
   'settings.keptDaemonDesc': "为了让打开的窗格继续运行，保留了 {version} 版本。在没有打开窗格时启动 wmux，或手动重启后，会切换到新版本。",
   'settings.keptDaemonRestart': "重启终端…",
   'settings.keptDaemonConfirmTitle': "要重启终端吗？",
-  'settings.keptDaemonConfirmBody': "所有窗格会关闭并连同内容一起恢复，但其中正在运行的程序都会结束，包括代理和服务器。",
+  'settings.keptDaemonConfirmBody': "wmux 会先尝试把窗格移到新版本，成功后其中运行的程序会继续运行。如果无法移动，所有窗格会关闭并带着内容恢复，但正在运行的内容会结束，包括代理和服务器。",
   'settings.keptDaemonConfirm': "重启终端",
   'daemon.keptOlderToast': "wmux 已更新，你的窗格仍在运行。终端服务仍是 {version} 版本，方便时可在 设置 › 常规 中重启。",
   'settings.updateKeepsPanes': "窗格会继续运行，除非此版本必须重启它们。",
