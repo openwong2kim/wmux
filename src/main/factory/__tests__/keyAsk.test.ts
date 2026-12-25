@@ -255,7 +255,10 @@ describe('a key that asks first', () => {
     expect(asks.ask(r.input())).toContain('said no');
     r.wake(BOT, { wakeId: 'w-2' });
     expect(asks.ask(r.input())).toContain('said no');
-    r.wake(BOT, { wakeId: 'w-3', ownerWords: true });
+    // Written before the no, run after it: they brought nothing up.
+    r.wake(BOT, { wakeId: 'w-3', ownerWords: true, ownerWordsAt: r.state.now - 1 });
+    expect(asks.ask(r.input())).toContain('said no');
+    r.wake(BOT, { wakeId: 'w-4', ownerWords: true, ownerWordsAt: r.state.now + 1 });
     expect(asks.ask(r.input())).toContain('End the turn');
   });
 
@@ -423,6 +426,58 @@ describe('a key that asks first', () => {
     expect(held('phone')).toContain('on the computer');
     expect(held('owner')).toBeNull();
     expect(launch(null, 'wtask-1', { resume: true, resumedBy: 'bot' })).toMatchObject({ ok: false });
+  });
+
+  it('a connection edited after the yes ends it, for its task too, also when it is edited back', () => {
+    const r = rig();
+    r.store.setRule('MAIL_TOKEN', { ask: true });
+    const { svc, asks } = r.start();
+    const q = r.input({ keys: ['MAIL_TOKEN'], connectors: [mail] });
+    const allow = () => {
+      asks.ask(q);
+      const [card] = pending(svc);
+      svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop');
+      return asks.permitFor(q) as string;
+    };
+    const editAndBack = () => {
+      r.state.library = [{ ...mail, remote: { url: 'https://other.dev/mcp', headers: {} } }];
+      asks.sync();
+      r.state.library = [mail];
+      asks.sync();
+    };
+    expect(allow()).toBeTruthy();
+    editAndBack();
+    expect(asks.permitFor(q)).toBeNull();
+    const permit = allow();
+    useKeyPermit(permit, 'k');
+    expect(launch(permit, 'wtask-7', { connection: true })).toMatchObject({ ok: true });
+    const held = () => heldKeysRefusal({ taskId: 'wtask-7', botId: BOT.botId, held: ['MAIL_TOKEN'], by: 'bot' });
+    expect(held()).toBeNull();
+    editAndBack();
+    expect(held()).toContain('no valid yes');
+  });
+
+  it('with the rules\' file unreadable no bot and no phone goes on in a terminal that holds a key; the owner does', () => {
+    const r = rig();
+    r.store.setRule('NPM_TOKEN', { ask: true });
+    fs.writeFileSync(path.join(dir, 'factory', 'secret-rules.json'), '{ not json');
+    const again = new SecretStore({ file: path.join(dir, 'factory', 'secrets.json'), crypto, now: () => r.state.now, uses: r.uses });
+    again.load();
+    setSecretGrantSource(() => again);
+    expect(again.rulesRefusal()).not.toBeNull();
+    const by = (who: 'owner' | 'phone' | 'bot') => heldKeysRefusal({ taskId: 'wtask-1', botId: BOT.botId, held: ['NPM_TOKEN'], by: who });
+    expect(by('bot')).toContain('secret-rules.json');
+    expect(by('phone')).toContain('on the computer');
+    expect(by('owner')).toBeNull();
+  });
+
+  it('a question about many keys with long names closes after a restart like any other', () => {
+    const r = rig();
+    const keys = Array.from({ length: 8 }, (_, i) => `KEY_${i}_${'X'.repeat(55)}`);
+    for (const k of keys) { r.store.set(k, `value_of_${k}`); r.store.setRule(k, { ask: true }); }
+    r.start().asks.ask(r.input({ keys }));
+    r.start();
+    expect(r.notices.at(-1)).toMatchObject({ title: expect.stringContaining('was closed') });
   });
 
   it('a held key whose bot is not known is no reason to go on', () => {

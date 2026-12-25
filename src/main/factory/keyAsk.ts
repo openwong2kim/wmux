@@ -46,6 +46,8 @@ import type { SecretUseLog } from './vaultLog';
 import { conversationHoldsBoth, routineHoldsBoth } from './wakeTaint';
 
 export const KEY_ASKS_FILENAME = 'key-asks.json';
+/** Of a kept question's subject and of a task's title. */
+const SUBJECT_MAX = 4000;
 
 /** Why a start is put to the owner. */
 export interface AskReason {
@@ -330,7 +332,14 @@ export class KeyAsks {
   sync(): void {
     const store = this.ports.store();
     // Judged with no bot: which bot may use a key is asked again at its release.
-    dropKeyPermits((p) => p.names.length > 0 && (!store || store.accessRefusal({ names: p.names }) !== null));
+    // A connection that is not as the owner read it ends the yes for good, also
+    // when it is changed back.
+    dropKeyPermits((p) => {
+      if (p.names.length > 0 && (!store || store.accessRefusal({ names: p.names }) !== null)) return true;
+      if (p.connections.size === 0) return false;
+      const now = new Set(this.ports.connectors(p.botId).map(connectionDigest));
+      return [...p.connections].some((d) => !now.has(d));
+    });
     for (const [id, a] of [...this.open]) {
       const closed = this.closedNow(a);
       if (closed) this.ports.approvals()?.withdraw(id, { closed });
@@ -413,10 +422,11 @@ function titles(list: readonly string[]): string {
 
 function parseRecord(raw: unknown): AskRecord | null {
   const r = raw as AskRecord | null;
-  const text = (v: unknown): v is string => typeof v === 'string' && v.length <= 300;
+  // The subject names every key asked about: as long as ask() can make it.
+  const text = (v: unknown, max = 300): v is string => typeof v === 'string' && v.length <= max;
   if (!r || typeof r !== 'object' || ![r.requestId, r.cardId, r.botId, r.workspaceId].every((v) => text(v) && v.length > 0)) return null;
   const threadId = parseThreadId(r.threadId);
-  if (!threadId || !text(r.subject) || !Array.isArray(r.keys) || !r.keys.every(text) || !Array.isArray(r.titles) || !r.titles.every(text) || !Number.isSafeInteger(r.at)) return null;
+  if (!threadId || !text(r.subject, SUBJECT_MAX) || !Array.isArray(r.keys) || !r.keys.every((k) => text(k)) || !Array.isArray(r.titles) || !r.titles.every((t) => text(t, SUBJECT_MAX)) || !Number.isSafeInteger(r.at)) return null;
   return { requestId: r.requestId, cardId: r.cardId, botId: r.botId, workspaceId: r.workspaceId, threadId, subject: r.subject, keys: r.keys, titles: r.titles, tainted: r.tainted !== false, at: r.at };
 }
 

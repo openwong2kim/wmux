@@ -5228,7 +5228,8 @@ arrival order (`seq`, increasing; never sort by `at`).
 - `greeting: true` — on a `question` card only: the bot's greeting question,
   asked in its first turn after the owner added it. It closes once the bot has
   a job.
-- `notice` — on a system card (`actor.kind: "system"`) only: `{code, args?}`,
+- `notice` — on a system card (`actor.kind: "system"`) and on an approval card
+  (`kind: "approval"`, whose actor is the bot): `{code, args?}`,
   the card's stable code and the values its words need, so the app can word
   the card in the reader's language. Served only for a code listed in
   [Room card notice codes](#room-card-notice-codes), with only the args that
@@ -5318,7 +5319,7 @@ bot-authored), checked before anything else; no input grant. Every answer is
 
 #### Room card notice codes
 
-A system card's `notice.code` is one of these. The desktop words the card's
+A system card's `notice.code`, and an approval card's (`key.ask`, `start.ask`, `message.ask`, `resume.ask`), is one of these. The desktop words the card's
 title from the code with the English template below, `{name}` being the
 card's arg of that name; it carries the same templates in every language it
 ships. A card's `body` is served as written: show it as is. A code a later
@@ -5374,7 +5375,7 @@ worded (the values listed); a value not listed means the English `title`.
 | `budget.exhausted` | `bot` string, `limit` string, `until` number | `{bot} is out of turns for this hour`<br>`{bot} is out of turns for today`<br>`{bot} is running as many workers as it may at once`<br>`{bot} has used its worker hours for today`<br>`{bot} waits: the bots are running as many workers as they may at once` | One title per `limit`, in this order: `turns_hour`, `turns_day`, `concurrent_workers`, `worker_hours_day`, `factory_workers`. `until`: when it picks up by itself. |
 | `workers.full` | `bot` string, `scope` string, `inUse` number, `cap` number, `held` number | `{bot} is waiting for a worker slot: {inUse} of its {cap} are in use`<br>`{bot} is waiting for a worker slot: the bots use {inUse} of {cap}`<br>`{bot} is waiting: all {cap} tasks that can run at once are in use (including yours)` | One title per `scope`, in this order: `bot` (the bot's own worker slots), `factory` (every bot's workers counted), `wmux` (every live fan-out task across wmux, the owner's included). Not a budget limit: a slot frees when a running worker ends. `held`: 1 when the request is held and starts by itself (body `It will start automatically when one finishes. This is not a budget limit.`); absent when it was refused unheld (a batch larger than the bot's slots). |
 | `workers.off` | `bot` string | `{bot} started no workers: its worker limit is 0` | A bot with no worker slots (the first run's) asked for workers: nothing was started and nothing waits. Body `Nothing was started, pushed or opened as a pull request. Allow workers in its settings, then ask it again.` |
-| `key.ask` | `bot` string, `keys` string | `Let {bot}'s task use {keys}?` | Card kind `approval` (its approval's action is `key_use`): a bot wants to start tasks with keys the owner is asked about before each use. It is answered on the computer, where the whole task is shown; the phone's decision is refused with `not_on_phone`. |
+| `key.ask` | `bot` string, `keys` string | `Let {bot}'s task use {keys}?` | `keys`: names joined by `, `; a list too long for a notice ends in `+n`, the number of names left out. Card kind `approval` (its approval's action is `key_use`): a bot wants to start tasks with keys the owner is asked about before each use. It is answered on the computer, where the whole task is shown; the phone's decision is refused with `not_on_phone`. |
 | `start.ask` | `bot` string | `Let {bot} start this task?` | The same card for a start from a conversation that read both outside text and the owner's connected folders. Answered on the computer only. |
 | `message.ask` | `bot` string | `Let {bot} send this to its worker?` | As `start.ask`, for a message to a running worker. |
 | `resume.ask` | `bot` string | `Let {bot} resume its worker with this?` | As `start.ask`, for resuming a stopped worker with words. |

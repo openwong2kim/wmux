@@ -3656,7 +3656,7 @@ export const zh = {
   'settings.factory.keyOpenNamed': "让所有机器人使用 {name}",
   'settings.factory.keyAsk': "每次使用前询问我",
   'settings.factory.keyAskNamed': "每次使用 {name} 前询问我",
-  'settings.factory.keyAskNote': "开启“每次使用前询问我”后，在机器人的工作进程拿到密钥之前，会先向你显示完整的任务内容。仅适用于密钥：你已登录的连接不会询问。",
+  'settings.factory.keyAskNote': "开启“每次使用前询问我”后，在机器人的工作进程拿到密钥之前，会先向你显示完整的任务内容。仅适用于密钥：你已登录的连接不会询问。需要这种密钥的工作流步骤无法等待你的答复，因此不会启动。",
   'settings.factory.connections.section': "连接",
   'settings.factory.connections.sectionDesc': "机器人的 worker 可以使用的 MCP 服务器：定义一次，给所有机器人或你挑选的机器人。机器人在启动 worker 时指定连接；机器人自身不会获得它，用过连接的任务不经你同意绝不会合并。",
   'settings.factory.connections.empty': "在这里添加的连接会提供给每个机器人（或你挑选的机器人）的 worker。",
