@@ -258,7 +258,8 @@ describe('a key that asks first', () => {
     // Written before the no, run after it: they brought nothing up.
     r.wake(BOT, { wakeId: 'w-3', ownerWords: true, ownerWordsAt: r.state.now - 1 });
     expect(asks.ask(r.input())).toContain('said no');
-    r.wake(BOT, { wakeId: 'w-4', ownerWords: true, ownerWordsAt: r.state.now + 1 });
+    // Written after it, also when it joined a turn that was not theirs.
+    r.wake(BOT, { wakeId: 'w-4', ownerWordsAt: r.state.now + 1 });
     expect(asks.ask(r.input())).toContain('End the turn');
   });
 
