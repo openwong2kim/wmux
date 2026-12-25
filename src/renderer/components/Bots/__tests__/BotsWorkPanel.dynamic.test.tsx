@@ -343,6 +343,17 @@ it("the Inbox's Enter on a work item opens the bot's Work panel on that item, on
   expect(q('[data-bots-work-detail]')).toBeNull();
 });
 
+it('an item opened by an ask, then left, does not open again on the way back from Files', async () => {
+  items = [item(4, 'waiting', { waitingOn: 'review' })];
+  await openChat();
+  await act(async () => { useStore.getState().openBotFromInbox({ botId: LEAD, workItem: 4 }); });
+  await flush();
+  await click('[data-bots-work-back]');
+  for (const _ of ['to Files', 'to Items']) await click('[data-testid="bots-side-view"] [aria-checked="false"]');
+  expect(q('[data-bots-work-item="4"]')).not.toBeNull();
+  expect(q('[data-bots-work-detail]')).toBeNull();
+});
+
 it('an Inbox ask made before the Bots page has its bots waits for them', async () => {
   items = [item(4, 'waiting', { waitingOn: 'review' })];
   act(() => { useStore.setState({ botsOpenAsk: { botId: LEAD, workItem: 4, nonce: 1 } } as never); });

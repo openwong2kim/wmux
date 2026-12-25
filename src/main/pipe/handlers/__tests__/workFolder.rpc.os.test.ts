@@ -14,6 +14,8 @@ import type { RpcContext } from '../../../../shared/rpc';
 import type { WakeItem, WakeReason } from '../../../../shared/wake';
 import { __resetBotFileRecordsForTesting, getBotFileRecords } from '../../../factory/botFileRecords';
 import { __resetConversationMarksForTesting, startConversation } from '../../../factory/conversationMarks';
+import { RoomWriter, setRoutineRunProbe } from '../../../factory/roomWriter';
+import { __resetRedactedSecretsForTesting, setRedactedSecrets } from '../../../factory/secretRedaction';
 import { WakeTaint, setWakeTaint } from '../../../factory/wakeTaint';
 import type { BrowserWindow } from 'electron';
 import type { BotProfile } from '../../../../shared/bot';
@@ -146,6 +148,20 @@ describe('the owner\'s side', () => {
     const report = { kind: 'report', workspaceId: 'ws', cardId: 'c3' };
     expect((await h.fileRead(owner, { botId: BOT, ref: report })).ok).toBe(false);
     expect(await h.fileRead(owner, { botId: 'bot-0000000b', ref: report })).toMatchObject({ ok: true, text: 'All fine' });
+  });
+
+  it('a report is masked as the chat masks it, a value stored after it was written too', async () => {
+    const room = new RoomWriter({ dir: path.join(dir, 'rooms'), log: () => undefined });
+    setRoutineRunProbe(() => ({ routineId: 'r', wakeId: 'w', title: 'Morning' }));
+    try {
+      const card = room.append({ workspaceId: 'ws', kind: 'report', actor: { kind: 'bot', workspaceId: 'ws', botId: BOT }, title: 'Keys', body: 'it is made-up-value-0123456789' });
+      setRedactedSecrets([{ name: 'SHOP_KEY', value: 'made-up-value-0123456789' }]);
+      const h = workFolderIpcHandlers(() => win, { wmuxDir: () => dir, bot: () => null, folder: () => ({ ok: true, path: work }), open, held: () => [], pick: async () => null, room: () => room });
+      expect(await h.fileRead(owner, { botId: BOT, ref: { kind: 'report', workspaceId: 'ws', cardId: card!.id } })).toMatchObject({ ok: true, text: 'Keys\n\nit is [secret:SHOP_KEY]' });
+    } finally {
+      setRoutineRunProbe(null);
+      __resetRedactedSecretsForTesting();
+    }
   });
 
   it('copies in a registered drop, not a path the window names', async () => {
