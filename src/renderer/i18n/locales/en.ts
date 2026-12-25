@@ -3564,6 +3564,8 @@ export const en = {
   'appRequest.title': "{bot} wants to use {app}",
   'appRequest.titleAgain': "Sign in to {app} again",
   'appRequest.whatAgain': "What {app} is used for stays the same. Choose the same account in your browser; then the missing report comes.",
+  'appRequest.whatAgainPage': "What {app} is used for stays the same. Sign in to it again on the Connectors page, then press Run again under the missing report.",
+  'appRequest.whatAgainNext': "What {app} is used for stays the same. Sign in to it again on the Connectors page; the next report has it again.",
   'appRequest.what': "{bot} could look up your questions in your {app} account, and its workers could read what it shows them. They get only tools that {app} marks as read-only.",
   'appRequest.whatAlone': "{bot} could look up your questions in your {app} account. It gets only tools that {app} marks as read-only.",
   'appRequest.account': "This gives it to {bot}. You choose the account in your browser: the one signed in there is used unless you change it.",

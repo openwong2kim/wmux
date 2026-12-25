@@ -3509,6 +3509,8 @@ export const pl = {
   'appRequest.title': "{bot} chce używać {app}",
   'appRequest.titleAgain': "Zaloguj się ponownie: {app}",
   'appRequest.whatAgain': "Zakres użycia {app} się nie zmienia. Wybierz w przeglądarce to samo konto, a przyjdzie brakujący raport.",
+  'appRequest.whatAgainPage': "Zakres użycia {app} się nie zmienia. Zaloguj się ponownie na stronie Konektory, a potem naciśnij „Uruchom ponownie” pod brakującym raportem.",
+  'appRequest.whatAgainNext': "Zakres użycia {app} się nie zmienia. Zaloguj się ponownie na stronie Konektory, a następny raport znów ją obejmie.",
   'appRequest.what': "{bot} będzie mógł szukać odpowiedzi na Twoje pytania na koncie {app}, a jego workery czytać to, co na nim widać. Dostają tylko narzędzia, które {app} oznacza jako tylko do odczytu.",
   'appRequest.whatAlone': "{bot} będzie mógł szukać odpowiedzi na Twoje pytania na koncie {app}. Dostaje tylko narzędzia, które {app} oznacza jako tylko do odczytu.",
   'appRequest.account': "Dostęp dostanie {bot}. Konto wybierasz w przeglądarce: użyte zostanie to, które jest tam zalogowane, chyba że je zmienisz.",

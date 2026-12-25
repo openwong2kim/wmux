@@ -2949,6 +2949,8 @@ export const ko = {
   'appRequest.title': "{bot} 봇이 {app} 사용을 요청합니다",
   'appRequest.titleAgain': "{app} 다시 로그인",
   'appRequest.whatAgain': "{app}에서 읽는 범위는 그대로입니다. 브라우저에서 같은 계정을 고르면 빠진 보고가 바로 옵니다.",
+  'appRequest.whatAgainPage': "{app}에서 읽는 범위는 그대로입니다. 커넥터 페이지에서 다시 로그인한 뒤, 빠진 보고 아래의 '다시 실행'을 누르세요.",
+  'appRequest.whatAgainNext': "{app}에서 읽는 범위는 그대로입니다. 커넥터 페이지에서 다시 로그인하면 다음 보고부터 다시 들어갑니다.",
   'appRequest.what': "{bot} 봇에게 물으면 {app} 계정에서 답을 찾아 줄 수 있고, 봇의 워커도 그 계정에서 보이는 내용을 읽을 수 있게 됩니다. {app}에서 읽기 전용이라고 표시한 도구만 줍니다.",
   'appRequest.whatAlone': "{bot} 봇에게 물으면 {app} 계정에서 답을 찾아 줄 수 있게 됩니다. {app}에서 읽기 전용이라고 표시한 도구만 줍니다.",
   'appRequest.account': "연결하면 {bot} 봇이 쓸 수 있습니다. 계정은 브라우저에서 고릅니다. 바꾸지 않으면 브라우저에 로그인된 계정을 씁니다.",

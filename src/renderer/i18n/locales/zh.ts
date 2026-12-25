@@ -3683,6 +3683,8 @@ export const zh = {
   'appRequest.title': "{bot} 想使用 {app}",
   'appRequest.titleAgain': "重新登录 {app}",
   'appRequest.whatAgain': "{app} 的使用范围不变。请在浏览器中选择同一账号，随后会送达缺少的报告。",
+  'appRequest.whatAgainPage': "{app} 的用途保持不变。请在连接器页面重新登录，然后在缺少的报告下方点击“再次运行”。",
+  'appRequest.whatAgainNext': "{app} 的用途保持不变。请在连接器页面重新登录，下一份报告就会重新包含它。",
   'appRequest.what': "{bot} 将可以在你的 {app} 账户中查找你的问题，它的工作进程也可以读取该账户能看到的内容。只会获得 {app} 标明为只读的工具。",
   'appRequest.whatAlone': "{bot} 将可以在你的 {app} 账户中查找你的问题。只会获得 {app} 标明为只读的工具。",
   'appRequest.account': "连接后 {bot} 可以使用。账户在浏览器中选择：如不更改，则使用浏览器中已登录的账户。",

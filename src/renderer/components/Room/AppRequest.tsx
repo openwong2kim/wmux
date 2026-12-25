@@ -142,13 +142,13 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
   } else {
     body = (
       <>
-        {over ? <p className={TEXT}>{t('appRequest.whatAgain', { app })}</p> : (
+        {over ? <p className={TEXT}>{t(!view.app.ownClient ? 'appRequest.whatAgain' : card.kind === 'routine' ? 'appRequest.whatAgainPage' : 'appRequest.whatAgainNext', { app })}</p> : (
           <>
             <p className={TEXT}>{t(view.noWorkers ? 'appRequest.whatAlone' : 'appRequest.what', { app, bot })}</p>
             <p className={TEXT}>{t(view.signedIn ? 'appRequest.accountThere' : 'appRequest.account', { app, bot })}</p>
           </>
         )}
-        {view.app.ownClient && <p className={TEXT} data-testid="app-request-setup">{t('appRequest.setup', { app })}</p>}
+        {view.app.ownClient && !over && <p className={TEXT} data-testid="app-request-setup">{t('appRequest.setup', { app })}</p>}
         {!view.app.ownClient && !view.signedIn && view.app.broad && <p className={TEXT}>{t('appRequest.broad', { app, bot })}</p>}
         {view.kept && <p className={TEXT} data-testid="app-request-kept">{t('appRequest.kept', { app })}</p>}
         {view.why && <p role="status" className="m-0 text-[13px] text-[var(--text-main)]" data-testid="app-request-why">{t(`appRequest.why.${view.why}`, { app, bot })}</p>}
