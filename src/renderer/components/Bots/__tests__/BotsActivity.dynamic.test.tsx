@@ -89,11 +89,15 @@ describe('Went out', () => {
     expect(m.onOut).toHaveBeenCalledExactlyOnceWith(false);
   });
 
-  it('says nothing went out only when main knows it, else one line with what it cannot tell', async () => {
+  it('says nothing went out only when main knows it, else one sentence and the strongest reason', async () => {
     expect(note((await mount(ok([ROWS[8]]), { out: true })).el, 'out')).toBe('nothing');
     const m = await mount(ok([], { tasks: ['web', 'code'], search: true, cut: [{ what: 'acts' }] }), { out: true });
     expect(m.el.querySelectorAll('[data-bots-activity-note]')).toHaveLength(1);
-    expect(note(m.el, 'out')).toMatch(/^notByWmux mayTasks\(.*reach\.web.*reach\.code.*\) search unread\(record\.acts\)$/);
+    expect(note(m.el, 'out')).toMatch(/^notByWmux mayTasks\(.*reach\.web.*reach\.code.*\)$/);
+    const line = async (notes: BotActivityNotes) => note((await mount(ok([], notes), { out: true })).el, 'out');
+    expect(await line({ search: true })).toBe('notByWmux search');
+    expect(await line({ search: true, panes: true, cut: [{ what: 'acts' }, { what: 'keys' }] })).toBe('notByWmux unread(record.acts)');
+    expect(await line({ cut: [{ what: 'keys' }] })).toBe('nothing');
     // With a row of it, only what stays unknown.
     expect(note((await mount(ok(ROWS, { ownTools: true }), { out: true })).el, 'out')).toBe('ownTools');
   });

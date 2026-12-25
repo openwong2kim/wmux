@@ -1438,8 +1438,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   Three or more files, key uses or runs of one routine in a row fold into
   one with a chevron. With **Went out** on, one muted line stands above the
   rows: "Nothing went out" only when no record is missing and nothing could
-  have sent on its own, else "wmux sent nothing itself" and what wmux cannot
-  tell, never a warning per row. Not for a removed bot, not on the phone.
+  have sent on its own, else "wmux sent nothing itself" and one reason, the
+  strongest, why wmux cannot tell more; never a warning per row. Not for a removed bot, not on the phone.
 - **Work items in the chat (owner decision 2026-12-22):** each item also
   shows in the bot's 1:1 as one card at the time the bot added it, drawn as
   the item stands now, so a change updates the same card in place and adds

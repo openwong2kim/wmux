@@ -7551,7 +7551,7 @@ export const en = {
   'botsPage.activity.notByWmux': "wmux sent nothing itself in the last 30 days.",
   'botsPage.activity.mayTasks': "Some of its tasks used {what} and may have sent something themselves; wmux can't tell.",
   'botsPage.activity.unknownBefore': "For tasks before {date}, wmux can't tell.",
-  'botsPage.activity.search': "Its own web searches aren't listed.",
+  'botsPage.activity.search': "Its web searches aren't listed.",
   'botsPage.activity.ownTools': "What it does with its engine's own tools isn't listed.",
   'botsPage.activity.panes': "What it wrote to panes you handed it isn't listed.",
   'botsPage.activity.since': "{what}: only since {date}.",

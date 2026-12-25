@@ -7479,7 +7479,7 @@ export const pl = {
   'botsPage.activity.notByWmux': "W ostatnich 30 dniach wmux sam niczego nie wysłał.",
   'botsPage.activity.mayTasks': "Niektóre zadania korzystały z: {what} i mogły same coś wysłać; wmux tego nie wie.",
   'botsPage.activity.unknownBefore': "O zadaniach sprzed {date} wmux tego nie wie.",
-  'botsPage.activity.search': "Własne wyszukiwania bota w sieci nie są pokazywane.",
+  'botsPage.activity.search': "Wyszukiwania w sieci nie są pokazywane.",
   'botsPage.activity.ownTools': "To, co bot robi własnymi narzędziami silnika, nie jest pokazywane.",
   'botsPage.activity.panes': "To, co bot napisał w przekazanych mu panelach, nie jest pokazywane.",
   'botsPage.activity.since': "{what}: tylko od {date}.",

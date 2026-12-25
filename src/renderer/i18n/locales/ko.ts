@@ -7133,7 +7133,7 @@ export const ko = {
   'botsPage.activity.notByWmux': "지난 30일 동안 wmux가 직접 보낸 것은 없습니다.",
   'botsPage.activity.mayTasks': "일부 작업이 {what}을(를) 써서 직접 무언가를 보냈을 수 있지만 wmux는 알 수 없습니다.",
   'botsPage.activity.unknownBefore': "{date} 이전 작업은 wmux가 알 수 없습니다.",
-  'botsPage.activity.search': "봇이 직접 한 웹 검색은 나오지 않습니다.",
+  'botsPage.activity.search': "웹 검색은 나오지 않습니다.",
   'botsPage.activity.ownTools': "봇이 엔진의 자체 도구로 한 일은 나오지 않습니다.",
   'botsPage.activity.panes': "맡긴 패널에 봇이 쓴 내용은 나오지 않습니다.",
   'botsPage.activity.since': "{what}: {date} 이후만 있습니다.",

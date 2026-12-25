@@ -6651,7 +6651,7 @@ export const zh = {
   'botsPage.activity.notByWmux': "最近 30 天 wmux 自己没有发送任何内容。",
   'botsPage.activity.mayTasks': "部分任务使用了{what}，可能自行发送过内容；wmux 无法得知。",
   'botsPage.activity.unknownBefore': "{date}之前的任务，wmux 无法得知。",
-  'botsPage.activity.search': "机器人自己的网页搜索不会列出。",
+  'botsPage.activity.search': "网页搜索不会列出。",
   'botsPage.activity.ownTools': "机器人用其引擎自带工具做的事不会列出。",
   'botsPage.activity.panes': "机器人在你交给它的窗格中写的内容不会列出。",
   'botsPage.activity.since': "{what}：仅有{date}以来的记录。",

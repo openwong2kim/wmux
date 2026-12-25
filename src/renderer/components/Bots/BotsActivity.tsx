@@ -4,11 +4,11 @@
 // records that exist): one list, newest first, in plain words. A row leads to
 // the page on GitHub, the task's thread, the file or the routines' settings;
 // one with nowhere to go is plain text. Several of a kind in a row fold into
-// one. Went out keeps what left this computer, and says above it, in one
-// line, what wmux cannot tell. Read on open and on every bot event.
+// one. Went out keeps what left this computer; the line above it gives at
+// most one reason why wmux cannot tell more. Read on open and on every bot event.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ElectronAPI } from '../../../preload/preload';
-import { wentOut, type BotActivityList, type BotActivityNotes, type BotActivityRow } from '../../../shared/botActivity';
+import { OUT_RECORDS, wentOut, type BotActivityList, type BotActivityNotes, type BotActivityRow } from '../../../shared/botActivity';
 import { dmThreadBot, GENERAL_THREAD, groupThreadGroup, type ThreadId } from '../../../shared/room';
 import { getLocale } from '../../i18n';
 import { FOCUS_RING } from '../focusRing';
@@ -65,24 +65,33 @@ export function foldRows(rows: readonly BotActivityRow[]): BotActivityRow[][] {
   return runs.flatMap((run) => (run.length >= FOLD_FROM ? [run] : run.map((r) => [r])));
 }
 
-/** What the records leave open, as sentences. */
-function limits(notes: BotActivityNotes, t: T, out: boolean): string[] {
-  const cut = (notes.cut ?? []).map((c) => t(c.since === undefined ? 'botsPage.activity.unread' : 'botsPage.activity.since', { what: t(`botsPage.activity.record.${c.what}`), ...(c.since === undefined ? {} : { date: day(c.since) }) }));
-  if (!out) return cut;
+/** The records that are not whole, in one sentence for those that could not
+ *  be read and one for those that begin later. */
+function cutLine(cut: NonNullable<BotActivityNotes['cut']>, t: T): string {
+  const what = (of: typeof cut): string => listed(of.map((c) => t(`botsPage.activity.record.${c.what}`)));
+  const unread = cut.filter((c) => c.since === undefined);
+  const late = cut.filter((c) => c.since !== undefined);
   return [
-    ...(notes.tasks ? [t('botsPage.activity.mayTasks', { what: listed(notes.tasks.map((r) => t(`botsPage.activity.reach.${r}`))) })] : []),
-    ...(notes.unknownBefore ? [t('botsPage.activity.unknownBefore', { date: day(notes.unknownBefore) })] : []),
-    ...(notes.search ? [t('botsPage.activity.search')] : []),
-    ...(notes.ownTools ? [t('botsPage.activity.ownTools')] : []),
-    ...(notes.panes ? [t('botsPage.activity.panes')] : []),
-    ...cut,
-  ];
+    ...(unread.length > 0 ? [t('botsPage.activity.unread', { what: what(unread) })] : []),
+    ...(late.length > 0 ? [t('botsPage.activity.since', { what: what(late), date: day(Math.max(...late.map((c) => c.since ?? 0))) })] : []),
+  ].join(' ');
 }
 
-/** The line over Went out: one line, whatever it holds. */
+/** The strongest reason why wmux cannot tell what else went out, or ''. */
+function reason(notes: BotActivityNotes, t: T): string {
+  const cut = (notes.cut ?? []).filter((c) => OUT_RECORDS.has(c.what));
+  if (notes.ownTools) return t('botsPage.activity.ownTools');
+  if (notes.tasks) return t('botsPage.activity.mayTasks', { what: listed(notes.tasks.map((r) => t(`botsPage.activity.reach.${r}`))) });
+  if (cut.length > 0) return cutLine(cut, t);
+  if (notes.unknownBefore) return t('botsPage.activity.unknownBefore', { date: day(notes.unknownBefore) });
+  if (notes.panes) return t('botsPage.activity.panes');
+  return notes.search ? t('botsPage.activity.search') : '';
+}
+
+/** The line over Went out: what is known, and at most one reason. */
 export function wentOutLine(list: Ok, t: T): string {
   const state = wentOut(list);
-  return [...(state === 'some' ? [] : [t(state === 'nothing' ? 'botsPage.activity.nothing' : 'botsPage.activity.notByWmux')]), ...limits(list.notes, t, true)].join(' ');
+  return [state === 'some' ? '' : t(state === 'nothing' ? 'botsPage.activity.nothing' : 'botsPage.activity.notByWmux'), reason(list.notes, t)].filter(Boolean).join(' ');
 }
 
 export default function BotsActivityPanel({ botId, workspaceId, name, t, tabs, out, onOut, onOpenFile, onOpenThread, onOpenSettings, onClose, returnTo, now = Date.now(), style }: {
@@ -175,7 +184,7 @@ export default function BotsActivityPanel({ botId, workspaceId, name, t, tabs, o
     );
   };
   const muted = (id: string, text: string) => <p className="wmux-bots-work-muted" data-bots-activity-note={id} role="status">{text}</p>;
-  const above = list?.ok ? (out ? wentOutLine(list, t) : limits(list.notes, t, false).join(' ')) : '';
+  const above = list?.ok ? (out ? wentOutLine(list, t) : cutLine(list.notes.cut ?? [], t)) : '';
   return (
     <aside className="wmux-bots-side" data-bots-activity-panel={botId} aria-label={t('botsPage.activity.panel', { name })} style={style}>
       <div className="wmux-bots-worker-head">

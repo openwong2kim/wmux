@@ -65,7 +65,7 @@ export type BotActivityList =
   | { ok: false; error: string };
 
 /** The records of what went out; a gap in another one hides no such thing. */
-const OUT_RECORDS: ReadonlySet<BotActivityRecord> = new Set<BotActivityRecord>(['tasks', 'acts', 'guests', 'messages']);
+export const OUT_RECORDS: ReadonlySet<BotActivityRecord> = new Set<BotActivityRecord>(['tasks', 'acts', 'guests', 'messages']);
 
 /** `nothing`: nothing went out. `not_by_wmux`: wmux sent nothing itself, and
  *  the notes say what it cannot tell. `some`: there are rows of it. Pure. */
