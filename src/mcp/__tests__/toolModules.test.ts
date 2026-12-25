@@ -64,8 +64,8 @@ describe('installBotTools', () => {
     expect(botSurfaceTools('room-post')).toBe(ROOM_POST_SURFACE_TOOLS);
     expect(botSurfaceTools(undefined)).toBe(SHARED_SURFACE.tools);
     expect(botSurfaceTools('wide').size).toBe(0);
-    // A Hermes bot wmux runs: all but the page reader.
-    expect([...SHARED_SURFACE.tools].filter((t) => !botSurfaceTools('no-web').has(t))).toEqual(['web_read']);
+    // A Hermes bot wmux runs: all but the page reader and app_ask.
+    expect([...SHARED_SURFACE.tools].filter((t) => !botSurfaceTools('no-web').has(t))).toEqual(['web_read', 'app_ask']);
   });
 
   it('drops a module tool that is off the bot surface', () => {

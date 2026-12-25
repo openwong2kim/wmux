@@ -169,6 +169,9 @@ describe('time and counts', () => {
       card({ at: T0 + 12, actor: { kind: 'system' }, kind: 'fact' }),
     ];
     expect(unreadCount(cards, T0 + 5)).toBe(1);
+    // But for what an app answered the owner: wmux's line, and a message to them.
+    const reply = (code: string) => card({ at: T0 + 13, actor: { kind: 'system' }, kind: 'fact', notice: { code, args: { app: 'Mail' } } });
+    expect(unreadCount([reply('app.answer'), reply('app.notAnswered'), reply('app.looking'), reply('app.first')], T0 + 5)).toBe(2);
   });
 });
 

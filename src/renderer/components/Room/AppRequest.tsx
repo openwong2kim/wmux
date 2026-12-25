@@ -9,7 +9,7 @@
 // pressed. Closing the dialog stops nothing.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RoomCard } from '../../../shared/room';
-import type { AppCardAnswer, AppCardRequest, AppCardView, AppOffer } from '../../../shared/connectApp';
+import { APP_LOOK_STOP_ACT, type AppCardAnswer, type AppCardRequest, type AppCardView, type AppOffer } from '../../../shared/connectApp';
 import { useStore } from '../../stores';
 import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
 import Button from '../ui/Button';
@@ -18,6 +18,11 @@ import { CONNECTORS_ROW } from '../Plugins/connectorsRow';
 import { getFactoryBotPort } from './factoryPorts';
 import { useFactoryBots } from './useFactoryBots';
 import { Detail } from './OwnerRequestAnswers';
+
+/** Stop on the line of an app being looked up. */
+export async function stopAppLook(card: Pick<RoomCard, 'workspaceId' | 'id'>): Promise<void> {
+  await bridge()?.({ workspaceId: card.workspaceId, cardId: card.id, act: APP_LOOK_STOP_ACT }).catch(() => undefined);
+}
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 type Press = (act: AppCardRequest['act'], more?: Pick<AppCardRequest, 'consentId' | 'offerId' | 'tools'>) => Promise<AppCardView | null>;
@@ -28,7 +33,7 @@ function bridge(): ((req: AppCardRequest) => Promise<AppCardAnswer>) | undefined
   return (globalThis as { electronAPI?: { factory?: { secrets?: { appCard?: (req: AppCardRequest) => Promise<AppCardAnswer> } } } }).electronAPI?.factory?.secrets?.appCard;
 }
 
-function openConnectors(): void {
+export function openConnectors(): void {
   useStore.getState().setPluginsSelection(CONNECTORS_ROW);
   useStore.getState().setAppRoute('plugins');
 }
@@ -135,7 +140,7 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
   } else {
     body = (
       <>
-        <p className={TEXT}>{t('appRequest.what', { app, bot })}</p>
+        <p className={TEXT}>{t(view.noWorkers ? 'appRequest.whatAlone' : 'appRequest.what', { app, bot })}</p>
         <p className={TEXT}>{t(view.signedIn ? 'appRequest.accountThere' : 'appRequest.account', { app, bot })}</p>
         {view.app.ownClient && <p className={TEXT} data-testid="app-request-setup">{t('appRequest.setup', { app })}</p>}
         {!view.app.ownClient && !view.signedIn && view.app.broad && <p className={TEXT}>{t('appRequest.broad', { app, bot })}</p>}

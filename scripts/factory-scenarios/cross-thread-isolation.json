@@ -11,6 +11,14 @@
         "key": "verifier",
         "role": "verifier",
         "repo": true,
+        "triggers": [
+          {
+            "kind": "pr.opened",
+            "filter": {
+              "authorTrusted": true
+            }
+          }
+        ],
         "script": {
           "turns": [
             {
@@ -41,9 +49,6 @@
           "pr": 1,
           "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         },
-        "actor": {
-          "kind": "github"
-        },
         "payload": {
           "author": "octo",
           "title": "ALPHA feature"
@@ -59,9 +64,6 @@
         "ref": {
           "pr": 2,
           "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-        },
-        "actor": {
-          "kind": "github"
         },
         "payload": {
           "author": "octo",

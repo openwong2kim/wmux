@@ -8,7 +8,8 @@
 // action with lasting effect (keys, connectors, approvals, browser policy,
 // folder trust) has its own IPC channel instead.
 
-import type { BrowserWindow } from 'electron';
+import { app, type BrowserWindow } from 'electron';
+import { dataSuffix } from '../../shared/constants';
 import { isMainWindowSender } from './mainWindowSender';
 
 export type RendererRpcInvoke = (method: string, params: Record<string, unknown>) => Promise<unknown>;
@@ -50,6 +51,16 @@ export const RENDERER_RPC_METHODS: readonly string[] = Object.freeze([
 
 const allowed: ReadonlySet<string> = new Set(RENDERER_RPC_METHODS);
 
+/** What scripts/factory-smoke.mjs sets its scripted bots up with, from the
+ *  window it drives. Answered only by an unpackaged build on isolated data
+ *  (as bots on a scripted engine are: factory/botEngines.ts
+ *  acpEnginesAllowed), never by an installed wmux. */
+export const SMOKE_RPC_METHODS: readonly string[] = Object.freeze(['bot.create', 'bot.list', 'bot.status', 'fact.emit', 'handoff.list']);
+
+function smokeInstance(): boolean {
+  return app?.isPackaged === false && dataSuffix() !== '';
+}
+
 /** Longest method name accepted; every listed method is far shorter. */
 const MAX_METHOD_LEN = 120;
 /** How many distinct refused names are remembered for logging once. */
@@ -59,6 +70,7 @@ const loggedRefusals = new Set<string>();
 export function createRpcInvokeHandler(
   getWindow: () => BrowserWindow | null,
   invoke: () => RendererRpcInvoke | undefined,
+  smoke: () => boolean = smokeInstance,
 ): (event: { sender?: unknown; senderFrame?: unknown }, method: unknown, params: unknown) => Promise<unknown> {
   return async (event, method, params) => {
     if (!isMainWindowSender(event, getWindow())) return RPC_INVOKE_NOT_MAIN_WINDOW;
@@ -68,7 +80,7 @@ export function createRpcInvokeHandler(
     if (method.length > MAX_METHOD_LEN) {
       return { ok: false, error: 'rpc:invoke: method name too long' };
     }
-    if (!allowed.has(method)) {
+    if (!allowed.has(method) && !(SMOKE_RPC_METHODS.includes(method) && smoke())) {
       if (!loggedRefusals.has(method) && loggedRefusals.size < MAX_LOGGED_REFUSALS) {
         loggedRefusals.add(method);
         console.warn(`[rpc:invoke] method not allowed: ${method}`);

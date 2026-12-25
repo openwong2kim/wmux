@@ -36,7 +36,7 @@ const MOA = { workspaceId: 'ws-hq', botId: 'bot-0000cafe', role: 'moa' as const 
 
 function wire(mode: 'shadow' | 'enforce'): void {
   registerMcpPluginRpc(router, store);
-  for (const method of ['verify.recordVerdict', 'room.post', 'room.read', 'input.send', 'task.fanout.start', 'pane.list', 'pane.close', 'plan.propose', 'bot.park', 'bot.update', 'bot.setJob', 'bot.webRead'] as RpcMethod[]) {
+  for (const method of ['verify.recordVerdict', 'room.post', 'room.read', 'input.send', 'task.fanout.start', 'pane.list', 'pane.close', 'plan.propose', 'bot.park', 'bot.update', 'bot.setJob', 'bot.webRead', 'botApp.ask'] as RpcMethod[]) {
     router.register(method, async (_params, ctx) => {
       seen.push({ method, ctx });
       return { ok: true };
@@ -156,13 +156,15 @@ describe.each(['shadow', 'enforce'] as const)('bot role gate (%s mode)', (mode) 
     }
   });
 
-  it('a no-web token (a Hermes bot wmux runs) reaches all but the page reader', async () => {
+  it('a no-web token (a Hermes bot wmux runs) reaches all but the page reader and app_ask', async () => {
     const token = mintBotToken(MOA, 'no-web');
     try {
       expect((await call('room.read', token)).ok).toBe(true);
-      const res = await call('bot.webRead', token);
-      expect(res.ok).toBe(false);
-      if (!res.ok) expect(res.error).toContain('not on the bot surface');
+      for (const method of ['bot.webRead', 'botApp.ask']) {
+        const res = await call(method, token);
+        expect(res.ok, method).toBe(false);
+        if (!res.ok) expect(res.error).toContain('not on the bot surface');
+      }
     } finally {
       revokeCommanderToken(token);
     }

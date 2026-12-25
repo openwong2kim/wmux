@@ -27,6 +27,7 @@
 //
 // Pure; times are local.
 import { isOwnerOnlyCard, type RoomCard, type ThreadId } from '../../../shared/room';
+import { isAppReply } from '../../../shared/connectApp';
 import type { RoomEntry } from './botsModel';
 import { RUN_WINDOW_MS, placeWork, threadKey, workDelegate, type ThreadView, type WorkThread } from '../../../shared/botsWork';
 import { getLocale } from '../../i18n';
@@ -240,10 +241,11 @@ export function elapsed(ms: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 }
 
-/** The cards a reader has not seen: bot messages written after `since`. */
+/** The cards a reader has not seen: bot messages, and what an app answered
+ *  them, written after `since`. */
 export function unreadCount(cards: readonly RoomCard[], since: number): number {
   let n = 0;
-  for (const c of cards) if (c.actor.kind === 'bot' && c.at > since) n += 1;
+  for (const c of cards) if ((c.actor.kind === 'bot' || isAppReply(c)) && c.at > since) n += 1;
   return n;
 }
 

@@ -10,7 +10,7 @@
 // ROOM_POST_SURFACE_TOOLS): it answers in its own 1:1 with its Hermes's own
 // tools, so it has its own short list, checked against that surface.
 
-import { isCoordinatorBot, isHermesEngine, isOwnHermesEngine, type BotEngine, type BotProfile, type BotRole, type BotTemplate, type BotWorkerAgent } from '../../../shared/bot';
+import { botEngineGatesTools, isCoordinatorBot, isHermesEngine, isOwnHermesEngine, type BotEngine, type BotProfile, type BotRole, type BotTemplate, type BotWorkerAgent } from '../../../shared/bot';
 import { ROOM_POST_SURFACE_TOOLS, SHARED_SURFACE, type BotToolName } from '../../../shared/botSurface';
 import { trashesInFolders } from '../../../shared/botFolderChange';
 import { CLAUDE_EFFORT_LEVELS, claudeModelLabel } from '../../../shared/claudeModels';
@@ -21,6 +21,8 @@ import { DEFAULT_BOT_WORKER_AGENT, botWorkerAgentLabel, validateBotWorkerAgent }
 /** Only a bot that reads the owner's folders proposes changes there. */
 const CAN_DO_FOLDERS = 'botsPage.canDo.folders';
 const CAN_DO_FOLDERS_NO_TRASH = 'botsPage.canDo.foldersNoTrash';
+/** Only where wmux can hold the app's tools back per call (appAsks.ts). */
+const CAN_DO_APPS = 'botsPage.canDo.apps';
 
 export const CAN_DO_PHRASES: ReadonlyArray<{ key: string; tools: readonly BotToolName[] }> = [
   { key: 'botsPage.canDo.talk', tools: ['room_post', 'room_read', 'room_search', 'handoff_send', 'bot_list'] },
@@ -38,6 +40,7 @@ export const CAN_DO_PHRASES: ReadonlyArray<{ key: string; tools: readonly BotToo
   { key: 'bots.memory.canDo', tools: ['memory_update'] },
   { key: 'botsPage.canDo.files', tools: ['folder_move'] },
   { key: CAN_DO_FOLDERS, tools: ['folder_propose'] },
+  { key: CAN_DO_APPS, tools: ['app_ask'] },
   { key: 'botsPage.canDo.stop', tools: ['stop_my_work'] },
   { key: 'botsPage.canDo.approval', tools: ['approval_request', 'approval_list'] },
   { key: 'botsPage.canDo.secrets', tools: ['secret_request', 'secret_list', 'login_request'] },
@@ -75,7 +78,7 @@ export function botCanDo(bot: { role: BotRole; template?: BotTemplate; engine?: 
   }
   // A Hermes bot has folder_move, but no tool that reads or writes a file.
   const hermes = isHermesEngine(bot.engine);
-  const keys = CAN_DO_PHRASES.filter((p) => p.tools.some((tool) => SHARED_SURFACE.tools.has(tool)) && !(hermes && p.key === CAN_DO_FOLDERS)).map((p) => (hermes && p.key === 'botsPage.canDo.files' ? CAN_DO_FILES_HERMES : p.key === CAN_DO_FOLDERS && !trashesInFolders(platform) ? CAN_DO_FOLDERS_NO_TRASH : p.key));
+  const keys = CAN_DO_PHRASES.filter((p) => p.tools.some((tool) => SHARED_SURFACE.tools.has(tool)) && !(hermes && p.key === CAN_DO_FOLDERS) && (p.key !== CAN_DO_APPS || botEngineGatesTools(bot.engine))).map((p) => (hermes && p.key === 'botsPage.canDo.files' ? CAN_DO_FILES_HERMES : p.key === CAN_DO_FOLDERS && !trashesInFolders(platform) ? CAN_DO_FOLDERS_NO_TRASH : p.key));
   return isCoordinatorBot(bot) ? [...keys, CAN_DO_COORDINATOR] : keys;
 }
 
