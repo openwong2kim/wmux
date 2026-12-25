@@ -53,17 +53,24 @@ const VOLUME = /^\/Volumes\/[^/]+/;
  * folder on a volume of a Mac.
  */
 export async function driveTrouble(dir: string): Promise<DriveTrouble | null> {
+  return (await troubleOnTheWay(dir))?.trouble ?? null;
+}
+
+/** The same with the drive it is about, by the name driveOf gives it: the one `dir` leads to, or a link on the way. */
+export async function troubleOnTheWay(dir: string): Promise<{ trouble: DriveTrouble; drive: string } | null> {
   const windows = process.platform === 'win32';
   if (windows ? isUncOrDevicePath(dir) : process.platform !== 'darwin' || !VOLUME.test(dir)) return null;
+  let at = dir;
   try {
-    const at = windows ? await placeOnDrive(dir) : dir;
+    if (windows) at = await placeOnDrive(dir);
     const isThere = (place: string): Promise<boolean> => askInTurn(driveOf(at), () => fs.promises.stat(place)).then(() => true, (err: NodeJS.ErrnoException) => {
       if (err.code === 'ENOENT') return false;
       throw err;
     });
-    return await isThere(at) || await isThere(windows ? path.parse(at).root : (VOLUME.exec(at) as RegExpExecArray)[0]) ? null : 'missing';
+    return await isThere(at) || await isThere(windows ? path.parse(at).root : (VOLUME.exec(at) as RegExpExecArray)[0]) ? null : { trouble: 'missing', drive: driveOf(at) };
   } catch (err) {
-    return OF_THE_FOLDER.has((err as NodeJS.ErrnoException).code ?? '') ? null : 'silent';
+    if (OF_THE_FOLDER.has((err as NodeJS.ErrnoException).code ?? '')) return null;
+    return { trouble: 'silent', drive: err instanceof SilentDrive ? err.drive : driveOf(at) };
   }
 }
 

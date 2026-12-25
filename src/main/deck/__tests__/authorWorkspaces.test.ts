@@ -36,6 +36,33 @@ describe('authorWorkspaces', () => {
     expect((await authorWorkspaces(deps(), INPUT)).sort()).toEqual(['ws-asker', 'ws-pane', 'ws-task1']);
   });
 
+  it('reads the panes and the worktrees by their real paths, however long those take', async () => {
+    const d = deps({
+      paneCwds: () => [{ workspaceId: 'ws-linked', cwd: '/link/feat-x' }],
+      realpath: async (p) => p.replace(/^\/link\//, '/wt/'),
+    });
+    expect((await authorWorkspaces(d, INPUT)).sort()).toEqual(['ws-asker', 'ws-linked', 'ws-task1']);
+  });
+
+  it('is unknown while the drive of a worktree does not answer, and not for a pane on a drive that has none', async () => {
+    const on = (drive: string) => deps({
+      paneCwds: () => [{ workspaceId: 'ws-away', cwd: '/away/notes/x' }, { workspaceId: 'ws-pane', cwd: '/wt/feat-x/src' }],
+      realpath: async (p) => (p.startsWith(drive) ? { stuckOn: drive } : p),
+    });
+    await expect(authorWorkspaces(on('/wt/feat-x'), INPUT)).rejects.toThrow('the drive of a worktree does not answer');
+    expect((await authorWorkspaces(on('/away/notes'), INPUT)).sort()).toEqual(['ws-asker', 'ws-pane', 'ws-task1']);
+  });
+
+  it('is unknown where a pane is stuck on the drive of a worktree that did answer, by a link too', async () => {
+    for (const cwd of ['/wt/feat-x/src', '/link/to-it']) {
+      const d = deps({
+        paneCwds: () => [{ workspaceId: 'ws-pane', cwd }],
+        realpath: async (p) => (p === cwd ? { stuckOn: '/wt/feat-x' } : p),
+      });
+      await expect(authorWorkspaces(d, INPUT)).rejects.toThrow('the drive of a pane does not answer');
+    }
+  });
+
   it('a task on the branch counts by its own workspace even without a ledger row', async () => {
     const d = deps({
       listLedger: () => [],

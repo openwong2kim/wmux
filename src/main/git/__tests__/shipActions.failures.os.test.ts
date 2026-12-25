@@ -10,10 +10,11 @@ import os from 'node:os';
 import path from 'node:path';
 
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn(), removeHandler: vi.fn() } }));
-const refusal = vi.hoisted(() => ({ of: null as 'network' | null }));
+const refusal = vi.hoisted(() => ({ of: null as 'network' | null, silent: false }));
 vi.mock('../../pty/networkRepo', async (original) => ({
   ...(await original<typeof import('../../pty/networkRepo')>()),
   networkRepoRefusal: async () => refusal.of,
+  folderAnswers: async () => !refusal.silent,
 }));
 
 import { ipcMain } from 'electron';
@@ -564,6 +565,12 @@ describe('the IPC handler', () => {
     expect(await handlerFor(IPC.GIT_SHIP_COMMIT)({}, gone, 'msg', EXPECT)).toMatchObject({ ok: false, reason: 'missing-folder' });
     expect(await handlerFor(IPC.GIT_SHIP_PUSH)({}, gone, EXPECT)).toMatchObject({ ok: false, reason: 'missing-folder' });
  
+    // Whether it is gone cannot be told where its drive does not answer.
+    refusal.silent = true;
+    try {
+      expect(await handlerFor(IPC.GIT_SHIP_STATUS)({}, gone)).toEqual({ ok: false, error: 'the drive of this folder does not answer' });
+    } finally { refusal.silent = false; }
+
     // A path wmux refuses gets one answer, whether or not it exists.
     const home = mkdtempSync(path.join(os.tmpdir(), 'wmux-shipfail-home-'));
     dirs.push(home);

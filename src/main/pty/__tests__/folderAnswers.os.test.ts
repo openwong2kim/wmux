@@ -2,9 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SILENT_DRIVE_MS } from '../../../shared/driveLanes';
+import { driveOf, SILENT_DRIVE_MS } from '../../../shared/driveLanes';
 import { deliberateSleep } from '../../../test-utils/waitFor';
-import { driveTrouble, folderAnswers } from '../networkRepo';
+import { driveTrouble, folderAnswers, troubleOnTheWay } from '../networkRepo';
 
 // A drive that does not answer: what is asked below `silent` waits until `back`.
 // With `fails`, looks at it fail at once.
@@ -170,6 +170,18 @@ describe('folderAnswers', () => {
     drive.fails = '';
     drive.silent = path.join(root, 'drive');
     expect(await after(driveTrouble(path.join(root, 'link')), SILENT_DRIVE_MS + 500)).toBe('silent');
+  });
+
+  it('names the drive it is about: the one that a link leads to', async () => {
+    const name = driveOf(root);
+    drive.fails = 'UNKNOWN';
+    expect(await after(troubleOnTheWay(path.join(root, 'link')), 500)).toEqual({ trouble: 'silent', drive: name });
+    drive.fails = '';
+    drive.silent = path.join(root, 'drive');
+    expect(await after(troubleOnTheWay(path.join(root, 'link')), SILENT_DRIVE_MS + 500)).toEqual({ trouble: 'silent', drive: name });
+    back();
+    await pass(100);
+    expect(await after(troubleOnTheWay(path.join(root, 'link')), 500)).toBeNull();
   });
 
   describe('on a Mac', () => {

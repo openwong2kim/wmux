@@ -23,6 +23,7 @@ import { execInPaneFolder } from '../../metadata/paneFolderExec';
 import { getExecEnv } from '../../../shared/execEnv';
 import { localSpelling, resolveAccessiblePath } from './fs.handler';
 import { getProjectConfigStore } from '../../project/ProjectConfigStore';
+import { folderAnswers } from '../../pty/networkRepo';
 import { ensureSecretHook } from '../../git/secretHookHost';
 import {
   prepareNewWorktree,
@@ -207,9 +208,11 @@ async function listWorktrees(repoPath: string): Promise<WorktreeListResult> {
   const worktrees: WorktreeRow[] = await Promise.all(
     parsed.map(async (e) => {
       const integration = isIntegrationPath(e.path);
-      const ms = existsSync(e.path) ? await readMergeState(e.path) : { merging: false, conflicts: 0 };
+      // The page asks for this list by itself, and a worktree can be on a drive that does not answer.
+      const there = await folderAnswers(e.path) && existsSync(e.path);
+      const ms = there ? await readMergeState(e.path) : { merging: false, conflicts: 0 };
       const lastCommitAt = e.branch ? dates.get(e.branch) : undefined;
-      const worktreeAt = existsSync(e.path) ? await worktreeAdminMtime(e.path) : undefined;
+      const worktreeAt = there ? await worktreeAdminMtime(e.path) : undefined;
       return {
         ...e, merging: ms.merging, integration, conflicts: ms.conflicts,
         ...(lastCommitAt ? { lastCommitAt } : {}),

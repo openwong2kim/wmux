@@ -17,6 +17,13 @@ vi.mock('electron', () => ({
   },
 }));
 
+/** Folders on a drive that does not answer. */
+const silent = vi.hoisted(() => new Set<string>());
+vi.mock('../../../pty/networkRepo', async (original) => ({
+  ...await original<typeof import('../../../pty/networkRepo')>(),
+  folderAnswers: async (dir: string) => !silent.has(dir),
+}));
+
 import { registerWorktreeHandlers, type WorktreeRow } from '../worktree.handler';
 import { IPC } from '../../../../shared/constants';
 import type { WorktreeEntry } from '../../../../shared/worktreeParse';
@@ -68,6 +75,23 @@ type MutRes = { ok: boolean; worktreePath?: string; error?: string };
 
 describe('worktree.handler — list/add/remove 왕복', () => {
   let scn: ReturnType<typeof makeRepo>;
+
+  it('lists a worktree whose drive does not answer without looking at it', async () => {
+    const wt = join(scn.base, 'elsewhere');
+    g(scn.repo, ['worktree', 'add', '-q', '-b', 'feat/elsewhere', wt]);
+    const row = async () => ((await captured.get(IPC.WORKTREE_LIST)!({}, scn.repo)) as { worktrees: WorktreeRow[] }).worktrees.find((w) => w.branch === 'feat/elsewhere');
+    expect(await row()).toMatchObject({ merging: false, worktreeAt: expect.any(Number) });
+    const path = (await row())!.path;
+    silent.add(path);
+    try {
+      const unseen = await row();
+      expect(unseen).toMatchObject({ path, merging: false, conflicts: 0 });
+      expect(unseen).not.toHaveProperty('worktreeAt');
+    } finally {
+      silent.clear();
+    }
+  });
+
   // Separate hooks so no single hook's 10 s budget has to cover every spawn.
   beforeAll(buildTemplates);
   beforeAll(buildTemplateRemote);

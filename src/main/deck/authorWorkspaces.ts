@@ -14,6 +14,7 @@
 // answer unknown (a throw), and the lane fails `author-unknown`.
 
 import * as path from 'node:path';
+import { driveOf } from '../../shared/driveLanes';
 
 export interface AuthorWorkspacesDeps {
   /** Every task ledger row. */
@@ -27,8 +28,9 @@ export interface AuthorWorkspacesDeps {
   workspaceIds: () => string[] | null;
   /** Every pane's cwd by workspace, or null when the mirror is unknown. */
   paneCwds: () => Array<{ workspaceId: string; cwd: string }> | null;
-  /** A path with its symlinks resolved (identity when it cannot be). */
-  realpath?: (p: string) => string;
+  /** A path with its symlinks resolved (identity when it cannot be), or the
+   *  drive on the way (driveOf) that does not answer. */
+  realpath?: (p: string) => string | { stuckOn: string } | Promise<string | { stuckOn: string }>;
 }
 
 /** `child` is `dir` or lies under it. */
@@ -65,13 +67,22 @@ export async function authorWorkspaces(
   }
 
   const real = deps.realpath ?? ((p: string) => p);
-  const trees = (await deps.worktrees(repoPath)).map((t) => ({ path: real(t.path), branch: t.branch }));
+  const trees = await Promise.all((await deps.worktrees(repoPath)).map(async (t) => {
+    const at = await real(t.path);
+    if (typeof at !== 'string') throw new Error('the drive of a worktree does not answer');
+    return { path: at, branch: t.branch };
+  }));
   if (trees.some((t) => t.branch === headRefName)) {
     const panes = deps.paneCwds();
     if (!panes) throw new Error('workspace mirror unknown');
     for (const p of panes) {
       if (!p.cwd) continue;
-      const cwd = real(p.cwd);
+      const cwd = await real(p.cwd);
+      if (typeof cwd !== 'string') {
+        // On a drive that no worktree is on it is in none of them.
+        if (trees.some((t) => driveOf(t.path) === cwd.stuckOn)) throw new Error('the drive of a pane does not answer');
+        continue;
+      }
       // The innermost worktree holding the cwd (one can be nested in another).
       let home: { path: string; branch: string | null } | null = null;
       for (const t of trees) if (within(cwd, t.path) && (!home || t.path.length > home.path.length)) home = t;

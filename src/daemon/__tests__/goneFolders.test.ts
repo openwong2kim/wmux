@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SILENT_DRIVE_MS } from '../../shared/driveLanes';
 import { readSourceText } from '../../test-utils/sourceText';
 import { GoneFolders } from '../goneFolders';
 
@@ -13,7 +14,8 @@ describe('the folders of conversations that are gone', () => {
   const refused = path.join(root, 'refused');
   /** On a drive of its own: a mount elsewhere, on Windows another root. */
   const mount = '/Volumes/silent/repo';
-  /** Questions about these two, and what is in them, that wait for their answer. */
+  const late = '/Volumes/late/repo';
+  /** Questions about these, and what is in them, that wait for their answer. */
   const waiting: Array<() => void> = [];
   const asked: string[] = [];
   const back = (): void => { for (const go of waiting.splice(0)) go(); };
@@ -25,7 +27,7 @@ describe('the folders of conversations that are gone', () => {
     vi.spyOn(fs.promises, 'stat').mockImplementation((async (p: fs.PathLike) => {
       asked.push(String(p));
       if (p === refused) throw Object.assign(new Error('unknown error, stat'), { code: 'UNKNOWN' });
-      if (String(p).startsWith(silent) || p === mount) await new Promise<void>((go) => waiting.push(go));
+      if (String(p).startsWith(silent) || p === mount || p === late) await new Promise<void>((go) => waiting.push(go));
       return stat(p);
     }) as typeof stat);
   });
@@ -60,6 +62,21 @@ describe('the folders of conversations that are gone', () => {
     // An answer that comes later counts from then on.
     back();
     await vi.waitFor(() => expect(gone.has(silent)).toBe(true), { timeout: 5000 });
+  });
+
+  it('are known by an answer that comes after the drive was given up', async () => {
+    const gone = new GoneFolders();
+    vi.useFakeTimers();
+    try {
+      const list = gone.ask([late], 10 * SILENT_DRIVE_MS);
+      await vi.advanceTimersByTimeAsync(SILENT_DRIVE_MS);
+      await list; // Given up: the list waits no longer.
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(gone.has(late)).toBe(false);
+    back();
+    await vi.waitFor(() => expect(gone.has(late)).toBe(true), { timeout: 5000 });
   });
 
   it('are told apart by the drive they are on', async () => {

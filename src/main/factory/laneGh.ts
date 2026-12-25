@@ -23,6 +23,7 @@ import { authorWorkspaces, parseWorktreeList } from '../deck/authorWorkspaces';
 import { MoaEffectStore } from '../deck/moaEffectStore';
 import { moaMergeSubject } from '../deck/moaMergeFacts';
 import { getWorkspaceMirror } from '../workspace/WorkspaceMirror';
+import { folderAnswers, troubleOnTheWay } from '../pty/networkRepo';
 
 const execFileAsync = promisify(execFile);
 const GIT_TIMEOUT_MS = 5_000;
@@ -62,6 +63,7 @@ export function prAuthorWorkspaces(getDaemonClient: () => DaemonClient | null, a
       return dc?.isConnected ? (method, params) => dc.rpc(method, params) : null;
     },
     worktrees: async (cwd) => {
+      if (!(await folderAnswers(cwd))) throw new Error('the drive of the repository does not answer');
       const { stdout } = await execFileAsync('git', ['worktree', 'list', '--porcelain'], { cwd, timeout: GIT_TIMEOUT_MS, windowsHide: true });
       return parseWorktreeList(stdout);
     },
@@ -72,7 +74,9 @@ export function prAuthorWorkspaces(getDaemonClient: () => DaemonClient | null, a
       if (!entries) return null;
       return entries.flatMap((e) => (mirror.getFleetSnapshot(e.id)?.panes ?? []).map((p) => ({ workspaceId: e.id, cwd: p.cwd ?? '' })));
     },
-    realpath: (p) => {
+    realpath: async (p) => {
+      const found = await troubleOnTheWay(p);
+      if (found?.trouble === 'silent') return { stuckOn: found.drive };
       try { return fs.realpathSync(p); } catch { return p; }
     },
   }, { askerWorkspaceId: asker.workspaceId, repoPath, headRefName });
