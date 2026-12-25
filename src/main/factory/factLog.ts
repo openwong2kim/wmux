@@ -509,6 +509,11 @@ export function createFactLog(dir: string, opts: FactLogOptions = {}): FactLog {
         for (const f of parsed.valid) admit(f);
         seq = Math.max(seq, parsed.maxSeq);
         if (parsed.expired > 0) {
+          if (parsed.corrupt > 0) {
+            // The compaction drops the lines that say something is missing.
+            loadCursorFile();
+            writeCursorFile();
+          }
           // Compact: keep only the retained facts (tmp + rename).
           const tmp = `${file}.${process.pid}.tmp`;
           try {

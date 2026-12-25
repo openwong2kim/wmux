@@ -309,11 +309,12 @@ if (startPolarity) void webFrame.insertCSS(startPaintCss(startPolarity));
 // Every Bots view subscribes to BOT_EVENT. One ipcRenderer listener fans the
 // push out to them, so a page with many views does not trip Node's
 // eleven-listener warning on the channel.
-const botEventSubscribers = new Set<() => void>();
-const onBotEventPush = (): void => {
+type BotEvent = import('../shared/bot').BotEventPayload;
+const botEventSubscribers = new Set<(event?: BotEvent) => void>();
+const onBotEventPush = (_e: unknown, event?: BotEvent): void => {
   for (const notify of [...botEventSubscribers]) {
     try {
-      notify();
+      notify(event);
     } catch (err) {
       console.error('[preload] a bot event subscriber failed', err);
     }
@@ -1692,8 +1693,8 @@ const electronAPI = {
   factory: {
     listBots: (req?: { workspaceId?: string }) =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_LIST, req ?? {}) as Promise<{ bots: import('../main/ipc/handlers/factory.handler').FactoryBotRow[] }>,
-    onBotEvent: (callback: () => void) => {
-      const notify = () => callback();
+    onBotEvent: (callback: (event?: import('../shared/bot').BotEventPayload) => void) => {
+      const notify = (event?: BotEvent) => callback(event);
       if (botEventSubscribers.size === 0) ipcRenderer.on(BOT_EVENT, onBotEventPush);
       botEventSubscribers.add(notify);
       return () => {

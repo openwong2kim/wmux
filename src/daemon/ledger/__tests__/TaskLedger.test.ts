@@ -111,6 +111,13 @@ describe('TaskLedger — append / replay / truncation', () => {
     expect(lines).toHaveLength(2);
   });
 
+  it('a log that is there and cannot be read counts as skipped lines, not as an empty one', () => {
+    fs.mkdirSync(getTaskLedgerPath(dir), { recursive: true });
+    const a = open();
+    expect(a.list({})).toEqual([]);
+    expect(a.skippedLines).toBe(1);
+  });
+
   it('ignores a truncated last line on replay and keeps every whole line', async () => {
     const a = open();
     await seed(a);

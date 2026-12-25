@@ -4,10 +4,11 @@
 // files on the bot's messages, those it made in its work folder and what its
 // routines reported (shared/botFilesList.ts; main reads it from records that
 // exist). A row opens the file in the panel's place (BotsFiles.tsx), whose
-// Back returns here with the filter as it was. Read on open and on every bot
-// event: one read at a time, one more queued.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+// Back returns here with the filter as it was. Read on open and on this
+// bot's events: one read at a time, a pause, one more queued.
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ElectronAPI } from '../../../preload/preload';
+import type { BotEventPayload } from '../../../shared/bot';
 import type { BotFileRow, BotFilesList } from '../../../shared/botFilesList';
 import { formatPreviewBytes } from '../../../shared/filePreview';
 import { getLocale } from '../../i18n';
@@ -76,35 +77,51 @@ function placeOf(row: BotFileRow, t: T): string {
 /** A room file's own id, which a chip of it has too. */
 const keyOf = ({ ref }: BotFileRow): string => (ref.kind === 'card' ? ref.fileId : ref.kind === 'folder' ? `f:${ref.path}` : `r:${ref.cardId}`);
 
-/** A list of the panel, read on open and on every bot event; one that fails
- *  leaves the last good one. `of`: whose it is. */
-export function useBotRead<L extends { ok: true } | { ok: false; error: string }>(ask: () => Promise<L> | undefined, of: string): L | { ok: false; error: string } | null {
+/** Whether an event may be of this bot's files or work. One that names no bot
+ *  may be. Pure. */
+export function ofThisBot(e: BotEventPayload | undefined, botId: string, workspaceId: string): boolean {
+  switch (e?.type) {
+    case undefined: return true;
+    case 'bot.status': return e.status.botId === botId;
+    case 'approvals-changed': return !e.workspaceId || e.workspaceId === workspaceId;
+    case 'bots-changed':
+    case 'routines-changed':
+    case 'commands-changed':
+    case 'hands-changed': return !e.botId || e.botId === botId;
+    default: return false;
+  }
+}
+
+/** Between the end of one read and the next. */
+export const READ_AGAIN_MS = 2_000;
+
+/** A list of the panel, read on open and on this bot's events, with a pause
+ *  between two reads; one that fails leaves the last good one. */
+export function useBotRead<L extends { ok: true } | { ok: false; error: string }>(ask: () => Promise<L> | undefined, botId: string, workspaceId: string): L | { ok: false; error: string } | null {
   const [list, setList] = useState<L | { ok: false; error: string } | null>(null);
   const asking = useRef(ask);
   asking.current = ask;
-  const live = useRef(true);
-  const running = useRef(false);
-  const again = useRef(false);
-  const read = useCallback(async () => {
-    if (running.current) { again.current = true; return; }
-    running.current = true;
-    try {
-      do {
-        again.current = false;
-        const r = await Promise.resolve(asking.current()).catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
-        if (!live.current) return;
-        setList((cur) => (r?.ok || !cur?.ok ? r ?? { ok: false, error: '' } : cur));
-      } while (again.current && live.current);
-    } finally {
-      running.current = false;
-    }
-  }, [of]);
   useEffect(() => {
-    live.current = true;
+    let live = true;
+    let running = false;
+    let again = false;
+    let pause: ReturnType<typeof setTimeout> | null = null;
+    const read = async () => {
+      if (running || pause) { again = true; return; }
+      running = true;
+      const r = await Promise.resolve(asking.current()).catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
+      running = false;
+      if (!live) return;
+      setList((cur) => (r?.ok || !cur?.ok ? r ?? { ok: false, error: '' } : cur));
+      pause = setTimeout(() => {
+        pause = null;
+        if (again) { again = false; void read(); }
+      }, READ_AGAIN_MS);
+    };
     void read();
-    const off = bridge()?.onBotEvent?.(() => void read());
-    return () => { live.current = false; off?.(); };
-  }, [read]);
+    const off = bridge()?.onBotEvent?.((e) => { if (ofThisBot(e, botId, workspaceId)) void read(); });
+    return () => { live = false; if (pause) clearTimeout(pause); off?.(); };
+  }, [botId, workspaceId]);
   return list;
 }
 
@@ -125,7 +142,7 @@ export default function BotsFilesPanel({ botId, workspaceId, name, t, tabs, filt
   now?: number;
   style?: React.CSSProperties;
 }): React.ReactElement {
-  const list = useBotRead<BotFilesList>(() => bridge()?.workFolder?.files?.({ botId, workspaceId }), `${botId}\n${workspaceId}`);
+  const list = useBotRead<BotFilesList>(() => bridge()?.workFolder?.files?.({ botId, workspaceId }), botId, workspaceId);
   const loaded = list !== null;
   const rowsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {

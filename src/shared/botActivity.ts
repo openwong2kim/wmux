@@ -8,8 +8,8 @@
 //
 // It says only what wmux knows. No command's text, no key's value, and
 // nothing from a connected folder or a repository. What wmux cannot know is
-// said beside the list (`notes`), and "Nothing went out" stands only when
-// there is no such note (wentOut).
+// said beside the list (`notes`; wentOut). Never that nothing left this
+// computer: each turn goes to the AI service.
 import type { ActAction } from './botApproval';
 import type { TaskReach } from './ledger';
 import type { ThreadId } from './room';
@@ -22,14 +22,14 @@ export const BOT_ACTIVITY_MAX = 500;
 
 export type BotActivityWhat =
   | { kind: 'task'; taskId: string; title: string; ended: 'done' | 'failed' | 'stopped' | 'working'; threadId?: ThreadId;
-      /** The pull request opened from its branch. */
-      pr?: number; url?: string }
+      /** The pull request opened from its branch, or its branch alone. */
+      pr?: number; pushed?: true; url?: string }
   | { kind: 'routine'; routineId: string; title: string }
   /** An act main did after the owner's yes, a rule's, or (`lane`) by the
    *  merge lane. `unconfirmed`: it may have reached GitHub. */
-  | { kind: 'act'; act: ActAction | 'merge'; number?: number; tag?: string; repo: string; url?: string; by?: 'lane'; unconfirmed?: true }
+  | { kind: 'act'; act: ActAction | 'merge' | 'push'; number?: number; tag?: string; repo?: string; url?: string; by?: 'lane'; unconfirmed?: true }
   /** `file`: absent once it is gone. */
-  | { kind: 'file'; path: string; file?: { mediaType: string; bytes: number } }
+  | { kind: 'file'; path: string; /** As it is shown. */ name: string; file?: { mediaType: string; bytes: number } }
   /** Keys, and connections whose sign-in was used, by name. */
   | { kind: 'keys'; keys: string[]; signIns: string[]; title?: string }
   /** It ran commands that day: how many is not known. */
@@ -42,7 +42,7 @@ export type BotActivityRow = { id: string; at: number; /** It went out of this c
 /** What the list cannot tell. */
 export interface BotActivityNotes {
   /** Tasks that could have sent something themselves, and of which no result
-   *  is known: what they could reach. */
+   *  is known: what they could reach (empty: not known). */
   tasks?: Exclude<TaskReach, 'research'>[];
   /** What it could reach before this time is not known: a task did not say,
    *  or wmux did not keep it yet. */
@@ -59,17 +59,17 @@ export interface BotActivityNotes {
   cut?: Array<{ what: BotActivityRecord; since?: number }>;
 }
 
-export type BotActivityRecord = 'tasks' | 'acts' | 'guests' | 'messages' | 'keys' | 'commands' | 'files';
+export type BotActivityRecord = 'tasks' | 'pushes' | 'acts' | 'guests' | 'messages' | 'keys' | 'commands' | 'files';
 
 export type BotActivityList =
   | { ok: true; /** Newest first. */ rows: BotActivityRow[]; /** Older ones were left out. */ more?: true; notes: BotActivityNotes }
   | { ok: false; error: string };
 
 /** The records of what went out; a gap in another one hides no such thing. */
-export const OUT_RECORDS: ReadonlySet<BotActivityRecord> = new Set<BotActivityRecord>(['tasks', 'acts', 'guests', 'messages']);
+export const OUT_RECORDS: ReadonlySet<BotActivityRecord> = new Set<BotActivityRecord>(['tasks', 'pushes', 'acts', 'guests', 'messages']);
 
-/** `nothing`: nothing went out. `not_by_wmux`: wmux sent nothing itself, and
- *  the notes say what it cannot tell. `some`: there are rows of it. Pure. */
+/** `nothing`: wmux published nothing, and knows of nothing else that could
+ *  have gone out. `not_by_wmux`: the notes say what it cannot tell. `some`: there are rows of it. Pure. */
 export function wentOut(list: Extract<BotActivityList, { ok: true }>): 'nothing' | 'not_by_wmux' | 'some' {
   if (list.rows.some((r) => r.out)) return 'some';
   const { cut, ...known } = list.notes;

@@ -979,10 +979,10 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
   const daemon = (): Daemon | null => deps.getDaemonClient?.() ?? null;
 
   /** The Bots page re-reads its bots (and their tasks) on any BOT_EVENT. */
-  const pushBotsChanged = (): void => {
+  const pushBotsChanged = (botId?: string): void => {
     try {
       const win = deps.getMainWindow?.();
-      if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, { type: 'bots-changed' });
+      if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, { type: 'bots-changed', ...(botId ? { botId } : {}) });
     } catch {
       /* best effort */
     }
@@ -1164,7 +1164,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
       });
       offTasks.push(installLateStopSweep({ ...stopPorts, onTransition: (fn) => ledger.onTransition(fn) }));
       offTasks.push(ledger.onTransition((t) => {
-        if (t.entry.dispatch?.origin.kind === 'bot') pushBotsChanged();
+        if (t.entry.dispatch?.origin.kind === 'bot') pushBotsChanged(t.entry.dispatch.origin.botId);
       }));
       const offPrFacts = getFactLog()?.subscribe((f) => {
         if (f.kind === 'pr.opened' || f.kind === 'pr.merged' || f.kind === 'pr.closed') pushBotsChanged();

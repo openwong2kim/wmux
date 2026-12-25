@@ -7,6 +7,7 @@
 // Rows are built field by field: a fact's payload, an approval or a log's
 // line is never handed on whole.
 import { BOT_ACTIVITY_DAYS, BOT_ACTIVITY_MAX, type BotActivityList, type BotActivityNotes, type BotActivityRow } from '../../shared/botActivity';
+import { withoutHiddenText } from '../../shared/botTextScan';
 import type { ActAction } from '../../shared/botApproval';
 import type { BotProfile } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
@@ -19,6 +20,7 @@ import type { MergeEffect } from '../../shared/moaDecision';
 import type { ApprovalView } from './approvals';
 import type { BotFileRecord } from './botFileRecords';
 import { roomFileMediaType } from './roomFiles';
+import type { TaskPushLookup } from '../worktask/taskPushRecord';
 import type { BotSentRecord } from './budget';
 import { redactStoredSecrets } from './secretRedaction';
 import type { BotKeyUse } from './vaultLog';
@@ -39,8 +41,10 @@ export interface BotActivitySources {
   repos: ReadonlySet<string>;
   /** The bot's facts and the merge lane's, oldest first; null: no log. */
   facts: { facts: readonly Fact[]; since: number } | null;
-  /** Its rows in the task ledger; null: could not be read. */
-  tasks: readonly LedgerEntry[] | null;
+  /** Its rows in the task ledger; not `whole`: some could not be read. */
+  tasks: { rows: readonly LedgerEntry[]; whole: boolean };
+  /** The commit main last pushed for a task (taskPushRecord.ts). */
+  pushed: (taskId: string) => TaskPushLookup;
   /** The pull request of a task, by task id. */
   prs: ReadonlyMap<string, { number: number; repo: string }>;
   /** ApprovalService.sentFor; null: approvals are off (unreadable). */
@@ -58,11 +62,11 @@ export interface BotActivitySources {
   cards: (workspaceId: string, match: (c: RoomCard) => boolean) => { cards: readonly RoomCard[]; whole: boolean; lostUpTo: number };
 }
 
-/** One line of the bot's or a worker's words: masked first, then flattened,
- *  and masked again as it reads then. */
+/** One line of the bot's or a worker's words: masked first, then without
+ *  hidden characters and flattened, and masked again as it reads then. */
 export function activityText(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  const flat = redactSecrets(redactStoredSecrets(raw)).replace(/\s+/g, ' ').trim();
+  const flat = withoutHiddenText(redactSecrets(redactStoredSecrets(raw))).replace(/\s+/g, ' ').trim();
   const text = redactSecrets(redactStoredSecrets(flat));
   return text.length > TITLE_MAX ? `${text.slice(0, TITLE_MAX - 1)}…` : text;
 }
@@ -79,7 +83,7 @@ export function activityFact(botId: string, repos: ReadonlySet<string>): (f: Fac
     || (f.kind === 'merge.done' && f.payload.approvedBy === 'lane' && repos.has(normalizeRepoKey(f.repoKey) ?? ''));
 }
 
-/** A task's pull request, as its row says it. */
+/** What of a task wmux saw go out, as its row says it. */
 const opened = (pr: { number: number; repo: string }): { out: true; pr: number; url?: string } => ({ out: true, pr: pr.number, ...link(prLink(pr.repo, pr.number)) });
 
 export async function listBotActivity(s: BotActivitySources): Promise<BotActivityList> {
@@ -98,7 +102,7 @@ export async function listBotActivity(s: BotActivitySources): Promise<BotActivit
   const reach = new Set<TaskReach>();
   const titles = new Map<string, string>();
   const ended = new Map<string, Fact>();
-  const live = new Map((s.tasks ?? []).map((r) => [r.id, r]));
+  const live = new Map(s.tasks.rows.map((r) => [r.id, r]));
   let unknownBefore = 0;
   for (const f of s.facts?.facts ?? []) {
     if (f.at < after) continue;
@@ -112,24 +116,35 @@ export async function listBotActivity(s: BotActivitySources): Promise<BotActivit
       ended.set(f.ref.taskId, f);
     }
   }
+  const push = new Map<string, TaskPushLookup>();
+  const pushOf = (taskId: string): TaskPushLookup => {
+    const seen = push.get(taskId) ?? s.pushed(taskId);
+    push.set(taskId, seen);
+    return seen;
+  };
+  const isPushed = (taskId: string): boolean => ![null, 'unknown'].includes(pushOf(taskId));
+  /** What of a task wmux saw go out. */
+  const seenOut = (taskId: string): Partial<Extract<BotActivityRow, { kind: 'task' }>> => {
+    const pr = s.prs.get(taskId);
+    return pr ? opened(pr) : isPushed(taskId) ? { out: true, pushed: true } : {};
+  };
   /** What a task could reach, less what is known of it. */
   const count = (taskId: string, r: TaskReach[] | undefined, at: number): void => {
     if (!r) unknownBefore = Math.max(unknownBefore, at);
     // A research worker searches the web, too.
-    for (const k of r ?? []) if (!(k === 'code' && s.prs.has(taskId))) reach.add(k === 'research' ? 'web' : k);
+    for (const k of r ?? []) if (!(k === 'code' && seenOut(taskId).out)) reach.add(k === 'research' ? 'web' : k);
   };
   for (const [taskId, f] of ended) {
     const row = live.get(taskId);
     const title = activityText(f.payload.title);
     titles.set(taskId, title);
     count(taskId, isReach(f.payload.reach) ? f.payload.reach : row && taskReach(row), f.at);
-    const pr = s.prs.get(taskId);
     const threadId = parseThreadId(f.payload.threadId);
     rows.push({
       id: f.id, at: f.at, kind: 'task', taskId, title,
       ended: f.kind === 'task.done' ? 'done' : f.payload.summary === STOPPED ? 'stopped' : 'failed',
       ...(threadId ? { threadId } : {}),
-      ...(pr ? opened(pr) : {}),
+      ...seenOut(taskId),
     });
   }
   // One still at work has no fact yet, and may have sent something: a row
@@ -138,13 +153,23 @@ export async function listBotActivity(s: BotActivitySources): Promise<BotActivit
     titles.set(r.id, titles.get(r.id) ?? activityText(r.title));
     if (ended.has(r.id) || r.updatedAt < after) continue;
     count(r.id, taskReach(r), r.updatedAt);
-    const pr = s.prs.get(r.id);
+    const out = seenOut(r.id);
     const thread = parseThreadId(r.dispatch?.threadId);
-    if (pr) rows.push({ id: `task:${r.id}`, at: r.updatedAt, kind: 'task', taskId: r.id, title: titles.get(r.id) ?? '', ended: 'working', ...(thread ? { threadId: thread } : {}), ...opened(pr) });
+    if (out.out) rows.push({ id: `task:${r.id}`, at: r.updatedAt, kind: 'task', taskId: r.id, title: titles.get(r.id) ?? '', ended: 'working', ...(thread ? { threadId: thread } : {}), ...out });
   }
-  if (!s.facts || !s.tasks) short('tasks');
+  // A worker that ran again long after its task's fact and row were gone.
+  let ranAgain = false;
+  for (const w of new Map((s.could.workers ?? []).map((x) => [x.taskId, x])).values()) {
+    const row = live.get(w.taskId);
+    if (w.at < after || ended.has(w.taskId) || (row && row.updatedAt >= after)) continue;
+    if (row && taskReach(row)) count(w.taskId, taskReach(row), w.at);
+    else ranAgain = true;
+    if (isPushed(w.taskId)) rows.push({ id: `push:${w.taskId}`, at: w.at, out: true, kind: 'act', act: 'push' });
+  }
+  if (!s.facts || !s.tasks.whole) short('tasks');
   else short('tasks', s.facts.since);
-  if (reach.size > 0) notes.tasks = TASK_REACH.filter((r): r is Exclude<TaskReach, 'research'> => r !== 'research' && reach.has(r));
+  if ([...push.values()].includes('unknown')) short('pushes');
+  if (reach.size > 0 || ranAgain) notes.tasks = TASK_REACH.filter((r): r is Exclude<TaskReach, 'research'> => r !== 'research' && reach.has(r));
   const from = s.could.from ?? s.now;
   if (from > begins) unknownBefore = Math.max(unknownBefore, from);
   if (unknownBefore > 0) notes.unknownBefore = unknownBefore;
@@ -200,7 +225,7 @@ export async function listBotActivity(s: BotActivitySources): Promise<BotActivit
   const made = [...(s.made ?? [])].filter((f) => f.at >= after).sort((a, b) => b.at - a.at).slice(0, BOT_ACTIVITY_MAX);
   rows.push(...await Promise.all(made.map(async (f): Promise<BotActivityRow> => {
     const bytes = await s.sizeOf(f.path);
-    return { id: `file:${f.path}`, at: f.at, kind: 'file', path: f.path, ...(bytes === null ? {} : { file: { mediaType: roomFileMediaType(f.path), bytes } }) };
+    return { id: `file:${f.path}`, at: f.at, kind: 'file', path: f.path, name: activityText(f.path.split('/').at(-1)), ...(bytes === null ? {} : { file: { mediaType: roomFileMediaType(f.path), bytes } }) };
   })));
 
   // Conversations a guest reads along in: what the bot said there went out.

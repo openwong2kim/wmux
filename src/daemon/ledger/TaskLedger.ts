@@ -540,7 +540,10 @@ export class TaskLedger {
   private queue: Promise<unknown> = Promise.resolve();
   /** Includes queued writes, so recovery never waits behind an older mutation. */
   private pendingMutations = 0;
-  /** Lines the last load skipped (torn tail / malformed) — observability. */
+  /** Files the load found and could not read; each counts as a skipped line. */
+  private unreadFiles = 0;
+  /** Lines the last load skipped (torn tail / malformed): what they held is
+   *  not in `list`. */
   readonly skippedLines: number;
   /** True when the last load recovered from the rotated `.1` file. */
   readonly recoveredFromRotated: boolean;
@@ -1264,12 +1267,12 @@ export class TaskLedger {
     let recovered = false;
     if (raw === null) {
       raw = this.readLog(`${this.filePath}.1`);
-      if (raw === null) return { skipped: 0, recovered: false };
+      if (raw === null) return { skipped: this.unreadFiles, recovered: false };
       recovered = true;
       this.log('[ledger] live log missing — recovering from the rotated .1 file');
     }
     const lines = raw.split('\n');
-    let skipped = 0;
+    let skipped = this.unreadFiles;
     for (const line of lines) {
       if (line.length === 0) continue;
       let parsed: unknown;
@@ -1293,6 +1296,7 @@ export class TaskLedger {
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
         this.log(`[ledger] read of ${p} failed: ${String(err)}`);
+        this.unreadFiles += 1;
       }
       return null;
     }

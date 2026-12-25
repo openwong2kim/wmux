@@ -5,7 +5,8 @@
 // the page on GitHub, the task's thread, the file or the routines' settings;
 // one with nowhere to go is plain text. Several of a kind in a row fold into
 // one. Went out keeps what left this computer; the line above it gives at
-// most one reason why wmux cannot tell more. Read on open and on every bot event.
+// most one reason why wmux cannot tell more. Read on open and on this bot's
+// events.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ElectronAPI } from '../../../preload/preload';
 import { OUT_RECORDS, wentOut, type BotActivityList, type BotActivityNotes, type BotActivityRow } from '../../../shared/botActivity';
@@ -30,12 +31,12 @@ export function activityWords(r: BotActivityRow, t: T): string {
   switch (r.kind) {
     case 'task': return t(`botsPage.activity.task.${r.ended}`, { title: r.title });
     case 'routine': return t('botsPage.activity.routine', { title: r.title });
-    case 'file': return t('botsPage.activity.file', { name: r.path.split('/').at(-1) ?? r.path });
+    case 'file': return t('botsPage.activity.file', { name: r.name });
     case 'keys': return t('botsPage.activity.keys', { names: listed([...r.keys, ...r.signIns]) });
     case 'commands': return t('botsPage.activity.commands');
     case 'guest': return t('botsPage.activity.guest', { name: r.name });
     case 'act': {
-      const did = t(`botsPage.activity.act.${r.by === 'lane' ? 'lane' : r.act}`, { subject: r.tag ?? (r.number ? `#${r.number}` : r.repo) });
+      const did = t(`botsPage.activity.act.${r.by === 'lane' ? 'lane' : r.act}`, { subject: r.tag ?? (r.number ? `#${r.number}` : r.repo ?? '') });
       return r.unconfirmed ? t('botsPage.activity.unconfirmed', { did }) : did;
     }
   }
@@ -43,8 +44,9 @@ export function activityWords(r: BotActivityRow, t: T): string {
 
 function under(r: BotActivityRow, t: T): string {
   const more = r.kind === 'task' && r.pr ? t('botsPage.activity.opened', { subject: `#${r.pr}` })
+    : r.kind === 'task' && r.pushed ? t('botsPage.activity.pushed')
     : r.kind === 'keys' && r.title ? t('botsPage.activity.for', { title: r.title })
-    : r.kind === 'act' ? r.repo.replace(/^github\.com\//, '')
+    : r.kind === 'act' ? (r.repo ?? '').replace(/^github\.com\//, '')
     : r.kind === 'file' && !r.file ? t('botsPage.activity.gone') : '';
   return [more, time(r.at)].filter(Boolean).join(' · ');
 }
@@ -80,7 +82,8 @@ function cutLine(cut: NonNullable<BotActivityNotes['cut']>, t: T): string {
 /** The strongest reason why wmux cannot tell what else went out, or ''. */
 function reason(notes: BotActivityNotes, t: T): string {
   if (notes.ownTools) return t('botsPage.activity.ownTools');
-  if (notes.tasks) return t('botsPage.activity.mayTasks', { what: listed(notes.tasks.map((r) => t(`botsPage.activity.reach.${r}`))) });
+  // A sentence of its own for each combination: no language joins them alike.
+  if (notes.tasks) return t(`botsPage.activity.mayTasks.${notes.tasks.join('_') || 'any'}`);
   if (notes.unknownBefore) return t('botsPage.activity.unknownBefore', { date: day(notes.unknownBefore) });
   if (notes.panes) return t('botsPage.activity.panes');
   return notes.search ? t('botsPage.activity.search') : '';
@@ -92,7 +95,7 @@ export function wentOutLine(list: Ok, t: T): string {
   // With a gap in its own records wmux cannot say that it sent nothing.
   const cut = (list.notes.cut ?? []).filter((c) => OUT_RECORDS.has(c.what));
   if (cut.length > 0) return cutLine(cut, t);
-  return [state === 'some' ? '' : t(state === 'nothing' ? 'botsPage.activity.nothing' : 'botsPage.activity.notByWmux'), reason(list.notes, t)].filter(Boolean).join(' ');
+  return [state === 'some' ? '' : t('botsPage.activity.nothing'), reason(list.notes, t)].filter(Boolean).join(' ');
 }
 
 export default function BotsActivityPanel({ botId, workspaceId, name, t, tabs, out, onOut, onOpenFile, onOpenThread, onOpenSettings, onClose, returnTo, now = Date.now(), style }: {
@@ -114,7 +117,7 @@ export default function BotsActivityPanel({ botId, workspaceId, name, t, tabs, o
   now?: number;
   style?: React.CSSProperties;
 }): React.ReactElement {
-  const list = useBotRead<BotActivityList>(() => bridge()?.activity?.(botId), botId);
+  const list = useBotRead<BotActivityList>(() => bridge()?.activity?.(botId), botId, workspaceId);
   const loaded = list !== null;
   const rowsRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -143,7 +146,7 @@ export default function BotsActivityPanel({ botId, workspaceId, name, t, tabs, o
       return thread === GENERAL_THREAD || dmThreadBot(thread) || groupThreadGroup(thread) ? null : () => onOpenThread(workspaceId, thread);
     }
     const found = r.kind === 'file' && r.file;
-    if (found) return (opener) => onOpenFile({ workspaceId, file: { id: `f:${r.path}`, name: r.path.split('/').at(-1) ?? r.path, ...found }, opener, listed: true, made: { botId, ref: { kind: 'folder', path: r.path } } });
+    if (found) return (opener) => onOpenFile({ workspaceId, file: { id: `f:${r.path}`, name: r.name, ...found }, opener, listed: true, made: { botId, ref: { kind: 'folder', path: r.path } } });
     if (r.kind === 'routine' && onOpenSettings) return onOpenSettings;
     return null;
   };

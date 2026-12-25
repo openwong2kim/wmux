@@ -33,7 +33,7 @@ const card = (more: Partial<RoomCard>): RoomCard =>
 function sources(over: Partial<BotActivitySources> & { room?: RoomCard[]; whole?: boolean; lostUpTo?: number } = {}): BotActivitySources {
   const { room = [], whole = true, lostUpTo = 0, ...rest } = over;
   return {
-    now: NOW, bot: PLAIN, could: { from: 1 }, repos: new Set(['github.com/o/r']), facts: { facts: [], since: AFTER }, tasks: [], prs: new Map(), acts: { sent: [], lostUpTo: 0 }, merges: [],
+    now: NOW, bot: PLAIN, could: { from: 1 }, repos: new Set(['github.com/o/r']), facts: { facts: [], since: AFTER }, tasks: { rows: [], whole: true }, prs: new Map(), pushed: () => null, acts: { sent: [], lostUpTo: 0 }, merges: [],
     keys: { uses: [] }, commands: { at: [] }, made: [], sizeOf: async () => 5, guests: { list: [], kept: 16, since: 0 },
     cards: (_ws, match) => ({ cards: room.filter(match), whole, lostUpTo }), ...rest,
   };
@@ -60,7 +60,7 @@ describe('Nothing went out', () => {
   const cases: Array<[string, Parameters<typeof sources>[0], object]> = [
     ['a finished task on websites', { facts: { facts: [task('a', ['web'])], since: AFTER } }, { tasks: ['web'] }],
     ['a research task: its worker searches the web', { facts: { facts: [task('a', ['research'])], since: AFTER } }, { tasks: ['web'] }],
-    ['a task at work now with a connection', { tasks: [row('a', { origin: { kind: 'bot', botId: BOT }, preset: 'research', connectors: ['Notion'] })] }, { tasks: ['connections'] }],
+    ['a task at work now with a connection', { tasks: { rows: [row('a', { origin: { kind: 'bot', botId: BOT }, preset: 'research', connectors: ['Notion'] })], whole: true } }, { tasks: ['connections'] }],
     ['a code task without a known pull request', { facts: { facts: [task('a', ['code'])], since: AFTER } }, { tasks: ['code'] }],
     ['a task of before its reach was kept', { facts: { facts: [task('a')], since: AFTER } }, { unknownBefore: NOW - DAY }],
     ['a bot that searches the web itself', { bot: { ...PLAIN, web: true } }, { search: true }],
@@ -70,6 +70,9 @@ describe('Nothing went out', () => {
     ['a bot whose doings are kept only since yesterday', { could: { from: NOW - DAY } }, { unknownBefore: NOW - DAY }],
     ['panes the owner handed it', { could: { from: 1, panes: NOW - DAY } }, { panes: true }],
     ['facts that do not go back 30 days', { facts: { facts: [], since: NOW - DAY } }, { cut: [{ what: 'tasks', since: NOW - DAY }] }],
+    ['a ledger with lines that could not be read', { tasks: { rows: [], whole: false } }, { cut: [{ what: 'tasks' }] }],
+    ['a worker that ran again after its task was forgotten', { could: { from: 1, workers: [{ taskId: 'old', at: NOW - DAY }] } }, { tasks: [] }],
+    ['a push record that could not be read', { facts: { facts: [task('a', ['code'])], since: AFTER }, pushed: () => 'unknown' }, { tasks: ['code'], cut: [{ what: 'pushes' }] }],
     ['no fact log', { facts: null }, { cut: [{ what: 'tasks' }] }],
     ['approvals that could not be read', { acts: null }, { cut: [{ what: 'acts' }] }],
     ['a merge outbox that is not up', { merges: null }, { cut: [{ what: 'acts' }] }],
@@ -107,13 +110,22 @@ describe('what went out', () => {
     expect(wentOut(r)).toBe('some');
   });
 
+  it('a branch main pushed is a row, with no pull request seen, also of a task long forgotten', async () => {
+    const pushed = (id: string) => (id === 'none' ? null : 'c'.repeat(40));
+    const r = await list({ facts: { facts: [task('a', ['code'])], since: AFTER }, could: { from: 1, workers: [{ taskId: 'a', at: NOW - 9 }, { taskId: 'old', at: NOW - 5 }, { taskId: 'older', at: AFTER - 1 }] }, pushed });
+    expect(r.rows).toMatchObject([{ kind: 'act', act: 'push', at: NOW - 5, out: true }, { kind: 'task', taskId: 'a', out: true, pushed: true }]);
+    expect(r.rows).toHaveLength(2);
+    // What the forgotten one sent besides is not known; the code of `a` is.
+    expect(r.notes).toEqual({ tasks: [] });
+  });
+
   it('its website stays unknown though its pull request is known', async () => {
     const r = await list({ facts: { facts: [task('a', ['web', 'code'])], since: AFTER }, prs: PR7 });
     expect(r.notes.tasks).toEqual(['web']);
   });
 
   it('a task still at work has a row once its pull request is known; one off GitHub has no link', async () => {
-    const r = await list({ tasks: [row('a', { preset: 'default' })], prs: new Map([['a', { number: 7, repo: 'gitlab.com/g/app' }]]) });
+    const r = await list({ tasks: { rows: [row('a', { preset: 'default' })], whole: true }, prs: new Map([['a', { number: 7, repo: 'gitlab.com/g/app' }]]) });
     expect(r.rows).toEqual([{ id: 'task:a', at: NOW - 1000, kind: 'task', taskId: 'a', title: 'Row a', ended: 'working', out: true, pr: 7 }]);
     expect(r.notes).toEqual({});
   });
@@ -178,8 +190,8 @@ describe('the other rows', () => {
     });
     expect(r.rows.map(({ id: _id, at: _at, ...x }) => x)).toEqual([
       { kind: 'commands' },
-      { kind: 'file', path: 'a.md', file: { mediaType: 'text/markdown', bytes: 5 } },
-      { kind: 'file', path: 'b.md' },
+      { kind: 'file', path: 'a.md', name: 'a.md', file: { mediaType: 'text/markdown', bytes: 5 } },
+      { kind: 'file', path: 'b.md', name: 'b.md' },
       { kind: 'keys', keys: ['API'], signIns: ['Gmail'], title: 'Task t' },
       { kind: 'routine', routineId: 'r1', title: 'Morning report' },
       { kind: 'task', taskId: 't', title: 'Task t', ended: 'done' },
@@ -196,7 +208,16 @@ describe('the other rows', () => {
     const key = `ghp_${'a1B2'.repeat(9)}`;
     expect(activityText(`Use ${key}\n  now`)).toBe('Use [redacted] now');
     expect(activityText('x'.repeat(300)).length).toBe(200);
+    // A name that would read backwards, or hides a part, does not.
+    expect(activityText('bill\u202Egnp.exe')).toBe('bill gnp.exe');
+    expect(activityText('a\u200Bb')).toBe('a b');
     expect(activityText(7)).toBe('');
+  });
+
+  it('shows a file by a cleaned name and opens it by its path', async () => {
+    const path = 'd/bill\u202Egnp.exe';
+    const r = await list({ made: [{ path, hash: null, outside: false, at: NOW - 1, made: true }] });
+    expect(r.rows).toMatchObject([{ kind: 'file', path, name: 'bill gnp.exe' }]);
   });
 
   it('leaves older rows out past the limit, never one that went out', async () => {

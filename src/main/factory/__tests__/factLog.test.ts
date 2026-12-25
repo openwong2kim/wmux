@@ -325,6 +325,22 @@ describe('wholeSince', () => {
     expect(make().wholeSince()).toBe(NOW - 5 * DAY);
   });
 
+  it('is saved before the start drops the damaged line with the old ones, though the app then crashes', () => {
+    const log = make();
+    log.append(taskDone('t1', { at: NOW - 29 * DAY }));
+    log.append(taskDone('t2', { at: NOW - 5 * DAY }));
+    log.dispose();
+    const [a, b] = lines();
+    fs.rmSync(path.join(dir, FACT_CURSORS_FILENAME));
+    fs.writeFileSync(path.join(dir, FACTS_FILENAME), [a, 'torn', b, ''].join('\n'));
+    // Two days on, t1 is past the window: the file is written again without it.
+    const later = { now: () => NOW + 2 * DAY };
+    make(later);
+    expect(lines()).toHaveLength(1);
+    // No dispose: a crash. The next start still knows.
+    expect(make(later).wholeSince()).toBe(NOW - 5 * DAY);
+  });
+
   it('is now when the file could not be read', () => {
     fs.mkdirSync(path.join(dir, FACTS_FILENAME));
     expect(make().wholeSince()).toBe(NOW);

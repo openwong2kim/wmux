@@ -5,13 +5,17 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BotActivityList, BotActivityNotes, BotActivityRow } from '../../../../shared/botActivity';
+import { en } from '../../../i18n/locales/en';
+import { ko } from '../../../i18n/locales/ko';
+import { pl } from '../../../i18n/locales/pl';
+import { zh } from '../../../i18n/locales/zh';
 import BotsActivityPanel, { foldRows } from '../BotsActivity';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const t = (key: string, vars?: Record<string, string | number>) => key.replace('botsPage.activity.', '') + (vars ? `(${Object.values(vars).join(',')})` : '');
 const NOW = new Date(2026, 11, 25, 12).getTime();
 const at = (n: number) => NOW - n * 60_000;
-const file = (n: number, gone = false): BotActivityRow => ({ id: `file:${n}`, at: at(n), kind: 'file', path: `d/${n}.md`, ...(gone ? {} : { file: { mediaType: 'text/markdown', bytes: 3 } }) });
+const file = (n: number, gone = false): BotActivityRow => ({ id: `file:${n}`, at: at(n), kind: 'file', path: `d/${n}.md`, name: `${n}.md`, ...(gone ? {} : { file: { mediaType: 'text/markdown', bytes: 3 } }) });
 
 const cleanups: Array<() => void> = [];
 afterEach(() => { while (cleanups.length) cleanups.pop()!(); });
@@ -93,14 +97,26 @@ describe('Went out', () => {
     expect(note((await mount(ok([ROWS[8]]), { out: true })).el, 'out')).toBe('nothing');
     const m = await mount(ok([], { tasks: ['web', 'code'], search: true, unknownBefore: NOW }), { out: true });
     expect(m.el.querySelectorAll('[data-bots-activity-note]')).toHaveLength(1);
-    expect(note(m.el, 'out')).toMatch(/^notByWmux mayTasks\(.*reach\.web.*reach\.code.*\)$/);
+    expect(note(m.el, 'out')).toBe('nothing mayTasks.web_code');
     const line = async (notes: BotActivityNotes) => note((await mount(ok([], notes), { out: true })).el, 'out');
-    expect(await line({ search: true })).toBe('notByWmux search');
+    expect(await line({ search: true })).toBe('nothing search');
     expect(await line({ search: true, panes: true, cut: [{ what: 'acts' }, { what: 'keys' }] })).toBe('unread(record.acts)');
+    expect(await line({ tasks: [] })).toBe('nothing mayTasks.any');
     expect(await line({ cut: [{ what: 'keys' }] })).toBe('nothing');
     // With a row of it, only what stays unknown.
     expect(note((await mount(ok(ROWS, { ownTools: true }), { out: true })).el, 'out')).toBe('ownTools');
   });
+});
+
+it('has a sentence for every combination of what a task worked with, in every language', () => {
+  const reach = ['web', 'connections', 'code'];
+  const all = Array.from({ length: 8 }, (_, bits) => reach.filter((_r, i) => bits & (1 << i)).join('_') || 'any');
+  for (const words of [en, ko, pl, zh]) for (const c of all) expect((words as Record<string, string>)[`botsPage.activity.mayTasks.${c}`], c).toBeTruthy();
+});
+
+it('a branch that was pushed says so under its task, or alone', async () => {
+  const m = await mount(ok([{ id: 'a', at: at(1), kind: 'task', taskId: 'x', title: 'Fix', ended: 'done', out: true, pushed: true }, { id: 'b', at: at(2), kind: 'act', act: 'push', out: true }]), { out: true });
+  expect(rowsOf(m.el).map((r) => r.textContent)).toEqual([expect.stringMatching(/^task\.done\(Fix\)pushed · /), expect.stringMatching(/^act\.push\(\)/)]);
 });
 
 it('an empty list, a record cut short, and one that could not be read', async () => {

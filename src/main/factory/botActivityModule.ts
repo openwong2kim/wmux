@@ -13,6 +13,7 @@ import { REVOKED_GUESTS_KEPT } from '../../daemon/web/GuestBotStore';
 import { getTaskLedger } from '../deck/taskLedgerHost';
 import { listGuestBots } from '../ipc/handlers/guestBots.handler';
 import { isMainWindowSender } from '../ipc/mainWindowSender';
+import { taskPushRecordOf } from '../worktask/taskPushRecord';
 import { wrapHandler } from '../ipc/wrapHandler';
 import { getApprovalService } from './approvals';
 import { activityFact, listBotActivity } from './botActivity';
@@ -33,11 +34,14 @@ function factsOf(match: (f: Fact) => boolean): { facts: Fact[]; since: number } 
   return { facts: log.readWhere(0, match, FACT_MEMORY_MAX).facts, since: log.wholeSince() };
 }
 
-function tasksOf(botId: string): LedgerEntry[] | null {
+function tasksOf(botId: string): { rows: LedgerEntry[]; whole: boolean } {
   try {
-    return getTaskLedger().list({}).filter((r) => r.dispatch?.origin.kind === 'bot' && r.dispatch.origin.botId === botId);
+    const ledger = getTaskLedger();
+    const rows = ledger.list({}).filter((r) => r.dispatch?.origin.kind === 'bot' && r.dispatch.origin.botId === botId);
+    // Lines it could not read may have been this bot's.
+    return { rows, whole: ledger.skippedLines === 0 };
   } catch {
-    return null;
+    return { rows: [], whole: false };
   }
 }
 
@@ -68,10 +72,13 @@ async function activityOf(bot: BotProfile, deps: Pick<FactoryHostDeps, 'wmuxDir'
   if (!room || !store) return { ok: false, error: 'the bots are not running yet' };
   const now = Date.now();
   const after = now - BOT_ACTIVITY_DAYS * 24 * 3600_000;
-  const could = store.usageOf(bot.id).sent ?? {};
+  const usage = store.usageOf(bot.id);
+  // One that runs now counts as of now, however long ago it started.
+  const running = usage.workers.filter((w) => w.endedAt === undefined).map((w) => ({ taskId: w.taskId, at: now }));
+  const could = { ...usage.sent, workers: [...(usage.sent?.workers ?? []), ...running] };
   const tasks = tasksOf(bot.id);
   const [prs, keys, guests] = await Promise.all([
-    rememberPrs(bot, tasks ?? [], store, now),
+    rememberPrs(bot, tasks.rows, store, now),
     getSecretUseLog()?.usesOfBot(bot.id, after) ?? null,
     listGuestBots(deps.getDaemonClient()),
   ]);
@@ -84,6 +91,7 @@ async function activityOf(bot: BotProfile, deps: Pick<FactoryHostDeps, 'wmuxDir'
     repos,
     facts: factsOf(activityFact(bot.id, repos)),
     tasks,
+    pushed: (taskId) => taskPushRecordOf(deps.wmuxDir()).get(taskId),
     prs: new Map(prs.map((p) => [p.taskId, p])),
     acts: getApprovalService()?.sentFor(bot.id) ?? null,
     merges: mergeEffects(),
@@ -119,7 +127,7 @@ registerFactoryRpcModule('bot-activity', (_router, deps) => {
         if (f.kind !== 'pr.opened' && f.kind !== 'task.done' && f.kind !== 'task.failed') return;
         const bots = getBotStore();
         for (const bot of bots?.list() ?? []) {
-          const tasks = tasksOf(bot.id) ?? [];
+          const tasks = tasksOf(bot.id).rows;
           if (!bots || tasks.length === 0 || (f.kind === 'pr.opened' ? !tasks.some((r) => normalizeRepoKey(r.dispatch?.repoKey ?? bot.repo?.repoKey) === normalizeRepoKey(f.repoKey)) : f.ref?.botId !== bot.id)) continue;
           rememberPrs(bot, tasks, bots, Date.now()).catch((err) => console.warn(`[factory] pull requests of ${bot.id} not kept: ${String(err)}`));
         }

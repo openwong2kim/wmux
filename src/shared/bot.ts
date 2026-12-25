@@ -637,7 +637,8 @@ export interface BotSetJobParams {
  *    on or off, from any caller). */
 export type BotEventPayload =
   | { type: 'bot.status'; status: BotStatus }
-  | { type: 'bots-changed' }
+  /** `botId`: only this one's work changed. */
+  | { type: 'bots-changed'; botId?: string }
   | { type: 'approvals-changed'; workspaceId?: string }
   | { type: 'routines-changed'; botId?: string }
   | { type: 'secrets-changed' }

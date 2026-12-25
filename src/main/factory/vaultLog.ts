@@ -71,7 +71,11 @@ function cleanTitle(raw: string | undefined): string {
   return redactSecrets(redactStoredSecrets(redactStoredSecrets(unindented).replace(/\s+/g, ' ').trim())).slice(0, SECRET_USES_LIMITS.TITLE_MAX);
 }
 
+type UseLine = Record<string, unknown> & { id: string; at: number };
+
 export class SecretUseLog {
+  private readonly rotated = new Map<string, { lines: UseLine[]; torn: boolean }>();
+
   constructor(
     private readonly dir: string,
     private readonly now: () => number = Date.now,
@@ -166,25 +170,17 @@ export class SecretUseLog {
     let oldest = Infinity;
     let files = 0;
     for (let n = 0; n < SECRET_USES_LIMITS.FILES; n += 1) {
-      let text: string;
+      let read: { lines: UseLine[]; torn: boolean };
       try {
-        text = await fs.promises.readFile(this.file(n), 'utf8');
+        read = await this.linesOf(n);
       } catch (err) {
         if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') unread = true;
         continue;
       }
       files += 1;
-      for (const line of text.split('\n')) {
-        if (!line.trim()) continue;
-        let l: Record<string, unknown>;
-        try {
-          l = JSON.parse(line) as Record<string, unknown>;
-          if (!l || typeof l.id !== 'string' || typeof l.at !== 'number') throw new Error('not a use');
-        } catch {
-          unread = true;
-          continue;
-        }
-        const { id, at } = l as { id: string; at: number };
+      unread ||= read.torn;
+      for (const l of read.lines) {
+        const { id, at } = l;
         oldest = Math.min(oldest, at);
         if (l.outcome === 'launch_failed') failed.add(id);
         if (l.botId !== botId || at < after || !GIVEN_TO_WORKER.has(l.purpose)) continue;
@@ -203,6 +199,31 @@ export class SecretUseLog {
       ...(files >= SECRET_USES_LIMITS.FILES && oldest > after ? { since: oldest } : {}),
       ...(unread ? { unread: true as const } : {}),
     };
+  }
+
+  /** The lines of file `n`. A rotated one is not written again: it is read
+   *  once, also after it moved a number up. */
+  private async linesOf(n: number): Promise<{ lines: UseLine[]; torn: boolean }> {
+    const st = await fs.promises.stat(this.file(n));
+    const key = `${st.ino}:${st.size}:${st.mtimeMs}`;
+    const known = n > 0 ? this.rotated.get(key) : undefined;
+    if (known) return known;
+    const read: { lines: UseLine[]; torn: boolean } = { lines: [], torn: false };
+    for (const line of (await fs.promises.readFile(this.file(n), 'utf8')).split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const l = JSON.parse(line) as UseLine;
+        if (typeof l?.id !== 'string' || typeof l.at !== 'number') throw new Error('not a use');
+        read.lines.push(l);
+      } catch {
+        read.torn = true;
+      }
+    }
+    if (n > 0) {
+      this.rotated.set(key, read);
+      while (this.rotated.size >= SECRET_USES_LIMITS.FILES) this.rotated.delete(this.rotated.keys().next().value as string);
+    }
+    return read;
   }
 
   private file(n: number): string {

@@ -51,6 +51,8 @@ export interface BotSentRecord {
   ownTools?: number;
   /** and had a pane of the owner's to write to. */
   panes?: number;
+  /** Its workers' tasks, each when a worker of it last started or stopped. */
+  workers?: Array<{ taskId: string; at: number }>;
   /** Repositories it had before, each until when. */
   repos?: Array<{ repo: string; until: number }>;
   /** The pull requests its tasks opened, as main saw them. */
@@ -65,6 +67,13 @@ export function noteSent(usage: BotUsage, change: Partial<Pick<BotSentRecord, 'f
   usage.sent = { ...usage.sent, ...change };
 }
 
+/** A worker of the task runs, or did until now: also one resumed long after
+ *  its task's fact was written. */
+function noteWorkerSent(usage: BotUsage, taskId: string, now: number): void {
+  const kept = (usage.sent?.workers ?? []).filter((w) => w.taskId !== taskId && w.at > now - SENT_KEEP_MS);
+  usage.sent = { ...usage.sent, workers: [...kept, { taskId, at: now }].slice(-SENT_LIST_MAX) };
+}
+
 function sanitizeSent(raw: unknown): BotSentRecord | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const r = raw as Record<string, unknown>;
@@ -74,6 +83,8 @@ function sanitizeSent(raw: unknown): BotSentRecord | undefined {
   const repos = list(r.repos).filter((x) => typeof x.repo === 'string' && Number.isSafeInteger(x.until)).map((x) => ({ repo: x.repo as string, until: x.until as number }));
   const prs = list(r.prs).filter((x) => typeof x.taskId === 'string' && typeof x.repo === 'string' && Number.isSafeInteger(x.number) && Number.isSafeInteger(x.at))
     .map((x) => ({ taskId: x.taskId as string, number: x.number as number, repo: x.repo as string, at: x.at as number }));
+  const workers = list(r.workers).filter((x) => typeof x.taskId === 'string' && Number.isSafeInteger(x.at)).map((x) => ({ taskId: x.taskId as string, at: x.at as number }));
+  if (workers.length > 0) out.workers = workers;
   if (repos.length > 0) out.repos = repos;
   if (prs.length > 0) out.prs = prs;
   return Object.keys(out).length > 0 ? out : undefined;
@@ -319,6 +330,7 @@ export function recordWorkerStart(usage: BotUsage, taskId: string, now: number, 
   const mine = usage.workers.filter((w) => w.taskId === taskId);
   if (opts.resumed ? mine.some((w) => w.endedAt === undefined) : mine.length > 0) return;
   usage.workers.push({ taskId, startedAt: now });
+  noteWorkerSent(usage, taskId, now);
 }
 
 /** Returns false when the worker was not running. An end that comes before
@@ -327,10 +339,14 @@ export function recordWorkerStart(usage: BotUsage, taskId: string, now: number, 
 export function recordWorkerEnd(usage: BotUsage, taskId: string, now: number): boolean {
   const w = usage.workers.find((x) => x.taskId === taskId && x.endedAt === undefined);
   if (!w) {
-    if (!usage.workers.some((x) => x.taskId === taskId)) usage.workers.push({ taskId, startedAt: now, endedAt: now });
+    if (!usage.workers.some((x) => x.taskId === taskId)) {
+      usage.workers.push({ taskId, startedAt: now, endedAt: now });
+      noteWorkerSent(usage, taskId, now);
+    }
     return false;
   }
   w.endedAt = Math.max(now, w.startedAt);
+  noteWorkerSent(usage, taskId, w.endedAt);
   return true;
 }
 

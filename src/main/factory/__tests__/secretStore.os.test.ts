@@ -758,6 +758,14 @@ describe('a key\'s rule', () => {
     for (let n = 1; n < SECRET_USES_LIMITS.FILES; n += 1) fs.writeFileSync(file(n), `${JSON.stringify({ id: `f${n}`, at: 900 - n })}\n`);
     expect(await uses.usesOfBot(A, 0)).toEqual({ uses: both, since: 896 });
     expect((await uses.usesOfBot(A, 950)).since).toBeUndefined();
+    // A rotated file is read once, also after it moved a number up.
+    const read = vi.spyOn(fs.promises, 'readFile');
+    fs.renameSync(file(4), path.join(d, 'gone'));
+    fs.renameSync(file(3), file(4));
+    expect((await uses.usesOfBot(A, 0)).uses).toEqual(both);
+    expect(read.mock.calls.map(([f]) => path.basename(String(f)))).toEqual(['uses.jsonl']);
+    read.mockRestore();
+    fs.renameSync(path.join(d, 'gone'), file(3));
     fs.appendFileSync(file(2), 'cut sho');
     expect((await uses.usesOfBot(A, 0)).unread).toBe(true);
   });
