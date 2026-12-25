@@ -14,7 +14,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { worstRows } from './patternCost';
 import { SCREEN_RULES_KEYS, SCREEN_RULES_URL } from './remote';
-import { applyScreenRules, parseScreenRulesUpdate, screenRulesRevision, type ParsedScreenRulesUpdate, type ScreenRulesUpdate } from './update';
+import { addedFlags, applyScreenRules, parseScreenRulesUpdate, screenRulesRevision, type ParsedScreenRulesUpdate, type ScreenRulesUpdate } from './update';
 
 export const SCREEN_RULES_FILE_NAME = 'screen-rules.json';
 /** A signed file larger than this is not read. */
@@ -43,9 +43,12 @@ export function signedBytes(payload: string): Buffer {
   return Buffer.from(SIGNED_CONTEXT + payload, 'utf8');
 }
 
-/** Whether the patterns get through the slowest rows they can be given within the budget. A pattern that does not return is stopped. */
+/** Whether the added patterns get through the slowest rows they can be given within the budget. A pattern that does not return is stopped. */
 export function patternsAreFast(update: ScreenRulesUpdate, budgetMs = COST_BUDGET_MS): boolean {
-  const rules = Object.values(update.rules).map(({ pattern, flags = '' }) => ({ pattern, flags, rows: worstRows(pattern, flags) }));
+  const rules = Object.entries(update.rules).map(([key, { add }]) => {
+    const flags = addedFlags(key);
+    return { pattern: add, flags, rows: worstRows(add, flags) };
+  });
   try {
     // A regular expression cannot be interrupted from its own thread, except by the time limit on a script.
     vm.runInNewContext(

@@ -16,7 +16,7 @@ as fast as a plain search. A rule an update may change (see below) also has rows
 
 ## Without a release
 
-An app can take a signed update that replaces some of the rules. **This is off**:
+An app can take a signed update that adds wordings to some of the rules. **This is off**:
 `src/shared/screenRules/remote.ts` names no signing key and no address, so wmux
 reads no update file and makes no request.
 
@@ -28,7 +28,7 @@ reads no update file and makes no request.
   "revision": 2,
   "rules": {
     "spinner/agy.line.running": {
-      "pattern": "^\\s*(?:esc|ctrl\\+c)\\s*to\\s*cancel",
+      "add": "^\\s*ctrl\\+c\\s*to\\s*cancel",
       "match": ["  ctrl+c to cancel"],
       "skip": ["press ctrl+c to cancel the build"]
     }
@@ -36,7 +36,9 @@ reads no update file and makes no request.
 }
 ```
 
-A key is `<table>/<rule id>`. `match` holds at least one row as the agent draws it,
+A key is `<table>/<rule id>`. `add` is read beside the bundled pattern, as
+`<bundled>|<add>` with the rule's own flags, so an update can only add to what a rule
+reads. `match` holds at least one row as the agent draws it,
 and `skip` rows the rule must leave alone. Rules it does not name stay as bundled.
 
 ### What an app takes
@@ -54,15 +56,11 @@ All of it holds, or the update changes nothing and the rules in force stay:
   that Stop and Rewind read, the dialog readers. Or a new pattern alone would do
   nothing, because code beside it looks for fixed words: Claude's, Kiro's and Grok's
   gates, the "Do you want to" questions, the `ready` rules of the folder-trust prompt;
-- every pattern has the bounded shape above, matches its `match` rows, and matches
-  neither its `skip` rows nor ordinary shell output;
-- every pattern still matches its rule's rows in `samples.json`, and no row of another
-  rule that the bundled one leaves alone. So an update adds wording and never drops
-  any: people run old versions of an agent too. A wording to stop reading takes a
-  release;
+- every added pattern has the bounded shape above, matches its `match` rows, and
+  matches neither its `skip` rows nor ordinary shell output, nor a row in
+  `samples.json` that only another rule reads;
 - all of its patterns together get through their slowest rows within 300 ms. One
-  that does not return is stopped at that limit. OpenClaude's banner is near it as
-  bundled, so an update to that rule has to say the same more cheaply.
+  that does not return is stopped at that limit.
 
 Running panes follow an update within 30 seconds, with no restart. While one is in
 force the detector reads every row itself instead of using the native row scan, whose
@@ -77,6 +75,8 @@ node scripts/screen-rules.mjs sign update.json --key private.pem --id 2027a --ou
 
 ### What an update cannot do
 
+- **Make a rule read less.** A wording that matches too much is taken back by a
+  release only.
 - **Reach every version alike.** An app that does not know one of the rules named
   refuses the whole file and keeps the update it already had. A rule added in a later
   release can therefore not go in a file that older apps should take.

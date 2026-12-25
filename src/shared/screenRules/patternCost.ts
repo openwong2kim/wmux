@@ -217,16 +217,23 @@ function places(source: string): Place[] {
   return out;
 }
 
+/** What `\s` takes beyond the first 256 characters: single ones, and the run from U+2000 to U+200A. */
+const WIDE_SPACES = [0x1680, 0x2000, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff];
+
 /**
- * Characters enough to tell any two classes of the pattern apart: a class is a
+ * Characters enough to tell any two classes of the pattern apart. A class is a
  * set of ranges, so two that overlap share an end of one, or a neighbor of it.
+ * The ends are the pattern's own characters and those of `\s`, `\w`, `\d` and
+ * `.`; every control character is here, so of the escapes only `\u` and `\x`
+ * name one that is not. With `i` a range also takes the other case of its ends.
  */
 function edgesOf(source: string): string[] {
-  const codes = new Set<number>([...CANDIDATES].map((ch) => ch.charCodeAt(0)));
-  for (const ch of [...source.replace(/\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})/g, (_all, u: string, x: string) => String.fromCharCode(parseInt(u ?? x, 16)))]) {
-    for (let i = 0; i < ch.length; i += 1) for (const by of [-1, 0, 1]) codes.add(Math.min(0xffff, Math.max(0, ch.charCodeAt(i) + by)));
-  }
-  for (const ch of ['\n', '\r', '\u00a0', '\u2028', '\ufeff']) codes.add(ch.charCodeAt(0));
+  const codes = new Set<number>(Array.from({ length: 256 }, (_, code) => code));
+  for (const ch of CANDIDATES) codes.add(ch.charCodeAt(0));
+  const named = source.replace(/\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})/g, (_all, u: string, x: string) => String.fromCharCode(parseInt(u ?? x, 16)));
+  const ends = [...WIDE_SPACES];
+  for (const text of [named, named.toLowerCase(), named.toUpperCase()]) for (let i = 0; i < text.length; i += 1) ends.push(text.charCodeAt(i));
+  for (const code of ends) for (const by of [-1, 0, 1]) codes.add(Math.min(0xffff, Math.max(0, code + by)));
   return [...codes].map((code) => String.fromCharCode(code));
 }
 
@@ -235,8 +242,9 @@ function edgesOf(source: string): string[] {
  * same text is taken by either, and by all that stands between them. Each such
  * pair on one path through the pattern multiplies the work by the length they
  * can share; `ways` is the most that comes to on one path, over a full row.
+ * `after`: the repeats further on, each reading its own run once per division.
  */
-function sharedRuns(source: string, flags = ''): { ways: number; runs: { lead: string; run: string }[] } {
+function sharedRuns(source: string, flags = ''): { ways: number; runs: { lead: string; run: string; after: () => { way: string; run: string }[] }[] } {
   const all = places(source);
   const edges = edgesOf(source);
   const sets = new Map<string, ReadonlySet<string>>();
@@ -251,10 +259,10 @@ function sharedRuns(source: string, flags = ''): { ways: number; runs: { lead: s
   };
   // A run is made of the characters most of the pattern takes, so that what
   // stands behind the two repeats has work with it too.
-  const texts = new Set(all.flatMap(({ loop, next }) => [loop?.text, ...next.map(({ text }) => text)]).filter((text) => typeof text === 'string'));
-  const taking = new Map(edges.map((ch) => [ch, [...texts].filter((text) => setOf(text).has(ch)).length]));
+  const texts = all.flatMap(({ loop, next }) => [loop?.text, ...next.map(({ text }) => text)]).filter((text) => typeof text === 'string');
+  const taking = new Map(edges.map((ch) => [ch, texts.filter((text) => setOf(text).has(ch)).length]));
   const mostTaken = [...edges].sort((a, b) => (taking.get(b) ?? 0) - (taking.get(a) ?? 0));
-  const runs: { lead: string; run: string }[] = [];
+  const runs: ReturnType<typeof sharedRuns>['runs'] = [];
   // Every step goes to a later place, so one pass in order settles each.
   const ways = all.map(() => 1);
   all.forEach((from, i) => {
@@ -270,7 +278,13 @@ function sharedRuns(source: string, flags = ''): { ways: number; runs: { lead: s
       const run = between(all, i, j, (text) => { const read = setOf(text); return [...shared].find((ch) => read.has(ch)); });
       if (run === null) continue;
       ways[j] = Math.max(ways[j], ways[i] * Math.min(from.loop.max, loop.max, ROW_MAX_LENGTH));
-      runs.push({ lead: from.lead, run: run || [...shared][0] });
+      const after = () => all.flatMap(({ loop: later }, k) => {
+        const way = later && k > j ? between(all, j, k, memberOf) : null;
+        const taker = later && setOf(later.text);
+        const own = mostTaken.find((ch) => taker?.has(ch));
+        return way === null || own === undefined ? [] : [{ way, run: own }];
+      });
+      runs.push({ lead: from.lead, run: run || [...shared][0], after });
     }
   });
   return { ways: Math.max(...ways), runs };
@@ -317,8 +331,8 @@ function* repeatsOf(branches: Node[][], lead = ''): Generator<{ lead: string; pu
 /**
  * Rows of `length` characters on which the pattern works hardest: up to each
  * repeat and then a long run of what it takes, the run alone, the way in over
- * and over, and the runs two repeats share, each ended by a character no rule
- * takes.
+ * and over, the runs two repeats share, and half a row of such a run followed by
+ * what a later repeat takes. Each is ended by a character no rule takes.
  */
 export function worstRows(source: string, flags = '', length = ROW_MAX_LENGTH): string[] {
   const rows = new Set<string>();
@@ -329,9 +343,10 @@ export function worstRows(source: string, flags = '', length = ROW_MAX_LENGTH): 
     add(pump.repeat(length));
     add((lead + pump).repeat(Math.ceil(length / (lead.length + 1))));
   }
-  for (const { lead, run } of sharedRuns(source, flags).runs) {
+  for (const { lead, run, after } of sharedRuns(source, flags).runs) {
     add(lead + run.repeat(length));
     add(run.repeat(length));
+    for (const next of after()) add(lead + run.repeat(Math.floor(length / 2 / run.length)) + next.way + next.run.repeat(length));
   }
   const all = shortest(parse(source)[0]);
   if (all) add(all.repeat(Math.ceil(length / all.length)));

@@ -1,18 +1,17 @@
-// Replacing screen rules in a running app (#1904): what an update may hold,
+// Adding to the screen rules in a running app (#1904): what an update may hold,
 // and putting it in force. Pure; signedUpdate.ts decides whose updates count.
 //
-// An update names whole rules by `<table>/<id>` and gives each a new pattern;
-// every rule it does not name stays as bundled. It is taken whole or not at
-// all, and with none in force the readers have the bundled rules.
+// An update names rules by `<table>/<id>` and gives each one more wording, a
+// pattern read beside the bundled one. So it can add what a rule reads and
+// never take any away, which old versions of an agent, still in use, need. It
+// is taken whole or not at all, and with none in force the readers have the
+// bundled rules.
 //
 // Not every rule can be updated (updatable). One that takes part in when wmux
 // types into a pane or presses a key is changed only by a release. So is one a
 // new pattern alone would not repair, because code beside it looks for fixed
 // words or a locked rule reads the same dialog: such an update would be taken
 // and do nothing.
-//
-// An update adds wording and never takes any away: people run old versions of
-// an agent too, so each new pattern must still match the rows in samples.json.
 import { patternProblem } from './patternCost';
 import { APPROVAL_RULES } from './approval';
 import { IDENTITY_RULES } from './identity';
@@ -23,9 +22,9 @@ import { SCREEN_RULES_FILE, type ScreenRule, type ScreenRuleData, type ScreenRul
 import { TRUST_PROMPT_RULES } from './trustPrompt';
 
 export interface ScreenRuleUpdate {
-  pattern: string;
-  flags?: string;
-  /** Rows the new pattern must match, as the agent draws them: at least one. */
+  /** The added wording, matched with the rule's own flags. */
+  add: string;
+  /** Rows it must match, as the agent draws them: at least one. */
   match: string[];
   /** Rows it must not match. */
   skip?: string[];
@@ -51,7 +50,7 @@ const TABLES: Record<ScreenRuleTable, Readonly<Record<string, ScreenRule>>> = {
   trustPrompt: TRUST_PROMPT_RULES,
 };
 
-/** The readers whose rules an update may replace, by table. */
+/** The readers whose rules an update may add to, by table. */
 const UPDATABLE_READERS: Record<ScreenRuleTable, readonly string[]> = {
   approval: ['line'],
   identity: ['gate', 'chrome'],
@@ -64,7 +63,7 @@ const UPDATABLE_READERS: Record<ScreenRuleTable, readonly string[]> = {
 };
 /** On a pane Claude owns the detector reads these questions with words of its own (scanDialog), not with the rule. */
 const SCANNED_QUESTIONS = new Set(['approval/claude.line.proceed', 'approval/claude.line.editQuestion', 'approval/claude.line.editVerb']);
-/** Per updatable rule, rows its agent draws (recorded where a capture has one), in the form its reader gets them. */
+/** Per updatable rule, rows its agent draws, for telling the rules apart (recorded where a capture has one), in the form its reader gets them. */
 export const SCREEN_RULE_SAMPLES: Readonly<Record<string, readonly string[]>> = samples;
 const ALL_SAMPLES: readonly string[] = Object.values(samples).flat();
 /** checkGates looks for these agents' fixed words before their patterns. */
@@ -85,14 +84,18 @@ function find(key: string): { table: ScreenRuleTable; id: string; rule: ScreenRu
   return { table, id, rule: TABLES[table][id] };
 }
 
-/** The rule's pattern as this release has it, whatever is in force. */
-function bundledPattern(key: string): RegExp {
+/** The rule as this release has it, whatever is in force. */
+function bundledRule(key: string): ScreenRuleData {
   const at = key.indexOf('/');
-  const { pattern, flags } = (SCREEN_RULES_FILE.tables[key.slice(0, at) as ScreenRuleTable] as Record<string, ScreenRuleData>)[key.slice(at + 1)];
-  return new RegExp(pattern, flags);
+  return (SCREEN_RULES_FILE.tables[key.slice(0, at) as ScreenRuleTable] as Record<string, ScreenRuleData>)[key.slice(at + 1)];
 }
 
-/** Whether an update may replace the rule. */
+/** The flags a rule's added wording is read with. */
+export function addedFlags(key: string): string {
+  return bundledRule(key).flags ?? '';
+}
+
+/** Whether an update may add to the rule. */
 export function updatable(key: string): boolean {
   const found = find(key);
   if (!found) return false;
@@ -121,25 +124,25 @@ export function parseScreenRulesUpdate(raw: unknown): ParsedScreenRulesUpdate {
   for (const [key, rule] of Object.entries(raw.rules)) {
     if (!find(key)) return refuse(`names an unknown rule: ${key.slice(0, 80)}`);
     if (!updatable(key)) return refuse(`${key} is changed only by a release`);
-    if (!isRecord(rule) || !onlyKeys(rule, ['pattern', 'flags', 'match', 'skip'])) return refuse(`${key} has an unknown field`);
-    const { pattern, flags = '', match, skip = [] } = rule;
-    if (typeof pattern !== 'string' || typeof flags !== 'string') return refuse(`${key} has no pattern`);
-    const problem = patternProblem(pattern, flags);
+    if (!isRecord(rule) || !onlyKeys(rule, ['add', 'match', 'skip'])) return refuse(`${key} has an unknown field`);
+    const { add, match, skip = [] } = rule;
+    if (typeof add !== 'string') return refuse(`${key} adds no pattern`);
+    // Checked by itself: joined, the two are read one after the other, so neither makes the other slower.
+    const flags = addedFlags(key);
+    const problem = patternProblem(add, flags);
     if (problem) return refuse(`${key} ${problem}`);
     if (!isRows(match, 1) || !isRows(skip, 0)) return refuse(`${key} needs 1 to ${ROWS_MAX} example rows`);
-    const re = new RegExp(pattern, flags);
+    const re = new RegExp(add, flags);
     if (!match.every((row) => re.test(row))) return refuse(`${key} does not match its own example`);
     if ([...skip, ...PLAIN_ROWS].some((row) => re.test(row))) return refuse(`${key} matches a row it must not`);
-    const sample = SCREEN_RULE_SAMPLES[key].find((row) => !re.test(row));
-    if (sample !== undefined) return refuse(`${key} no longer matches a row it is for: ${JSON.stringify(sample)}`);
-    const was = bundledPattern(key);
-    const other = ALL_SAMPLES.find((row) => re.test(row) && !was.test(row));
+    const now = new RegExp(bundledRule(key).pattern, flags);
+    const other = ALL_SAMPLES.find((row) => re.test(row) && !now.test(row));
     if (other !== undefined) return refuse(`${key} matches a row of another rule: ${JSON.stringify(other)}`);
   }
   return { ok: true, update: raw as unknown as ScreenRulesUpdate };
 }
 
-/** The bundled patterns of the rules an update replaced. */
+/** The bundled patterns of the rules an update added to. */
 const bundled = new Map<string, { source: string; flags: string }>();
 let revision = SCREEN_RULES_FILE.revision;
 const listeners = new Set<() => void>();
@@ -173,10 +176,9 @@ export function applyScreenRules(update: ScreenRulesUpdate | null): number {
   for (const [key, was] of bundled) set(key, was.source, was.flags);
   bundled.clear();
   for (const [key, rule] of Object.entries(next?.rules ?? {})) {
-    const pattern = find(key)?.rule.pattern;
-    if (!pattern) continue;
-    bundled.set(key, { source: pattern.source, flags: pattern.flags });
-    set(key, rule.pattern, rule.flags ?? '');
+    const { pattern, flags = '' } = bundledRule(key);
+    bundled.set(key, { source: pattern, flags });
+    set(key, `${pattern}|${rule.add}`, flags);
   }
   revision = next?.revision ?? SCREEN_RULES_FILE.revision;
   for (const listener of listeners) listener();

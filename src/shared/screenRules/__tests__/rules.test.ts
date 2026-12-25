@@ -87,6 +87,10 @@ describe('patternProblem', () => {
     ['^[ax]*[Ax]*[1x]*[.x]*y', 'has too many repeats that can take the same text'],
     ['^[ab]*ab[ab]*ab[ab]*y', 'has too many repeats that can take the same text'],
     ['^\\w*(?:-|\\s?)\\w*[^)]*!', 'has too many repeats that can take the same text'],
+    // They share only an ideographic space, a vertical tab, a NUL, the other case of a letter.
+    ['^[\\u2f00-\\u3100]*\\s*[\\u2f01-\\u30ff]*y', 'has too many repeats that can take the same text'],
+    ['^[a\\v]*[b\\v]*[c\\v]*y', 'has too many repeats that can take the same text'],
+    ['^[a\\0]*[b\\0]*[c\\0]*y', 'has too many repeats that can take the same text'],
     // Not tied to the start of the row, so every character may be where it begins.
     ['\\s*\\s*y', 'has too many repeats that can take the same text'],
     ['[ab]{1,2}'.repeat(50), 'has too many repeats that can take the same text'],
@@ -96,6 +100,12 @@ describe('patternProblem', () => {
     ['\\s*', 'matches an empty row'],
   ])('refuses %s', (source, problem) => {
     expect(patternProblem(source)).toBe(problem);
+  });
+
+  it('takes the other case of a letter for the same text under the i flag only', () => {
+    const source = '^[à-ï]*[Ì-Ò]*[íx]*y';
+    expect(patternProblem(source)).toBeNull();
+    expect(patternProblem(source, 'i')).toBe('has too many repeats that can take the same text');
   });
 
   it('refuses a flag that keeps state between calls', () => {
@@ -113,6 +123,7 @@ describe('patternProblem', () => {
     ['one repeat tried from every character', '[ab]+c', '[ab]c'],
     ['two that share a character', '^[ax]*[Ax]*y', '^[ax]*[AX]*y'],
     ['two that share the text between them', '^[ab1]*ab[Aab]*y', '^[ab1]*ab[A]*y'],
+    ['two that share, and one behind them with a run of its own', '^a*a*;(?:[^!]*A0|[^!]*B1|[^!]*C2)', '^a*b*;(?:[^!]*A0|[^!]*B1|[^!]*C2)'],
   ])('builds rows that make an allowed but slow pattern show it: %s', (_name, slow, quick) => {
     expect(patternProblem(slow)).toBeNull();
     const time = (source: string): number => Math.max(...worstRows(source, '', 8_000).map((row) => {

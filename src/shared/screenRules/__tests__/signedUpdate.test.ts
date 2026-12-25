@@ -9,11 +9,14 @@ import { AgentDetector } from '../../../main/pty/AgentDetector';
 import type { AgentSlug } from '../../agentIdentity';
 import { CodexProviderWaitScanner } from '../../providerWait';
 import { APPROVAL_RULES, approvalPattern } from '../approval';
+import { IDENTITY_RULES } from '../identity';
 import { SCREEN_RULES_KEYS, SCREEN_RULES_URL } from '../remote';
 import {
   fetchScreenRules, followScreenRules, loadScreenRules, patternsAreFast, SCREEN_RULES_FILE_NAME, SIGNED_MAX_BYTES, signedBytes, startScreenRulesFetch, verifySignedScreenRules,
 } from '../signedUpdate';
+import { SPINNER_RULES } from '../spinner';
 import { SCREEN_RULES_FILE, type ScreenRuleData } from '../table';
+import { TRUST_PROMPT_RULES } from '../trustPrompt';
 import { applyScreenRules, parseScreenRulesUpdate, SCREEN_RULE_SAMPLES, screenRulesRevision, screenRulesUpdated, updatable, type ScreenRulesUpdate } from '../update';
 
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -22,7 +25,7 @@ const BUNDLED = SCREEN_RULES_FILE.revision;
 const RULE = 'approval/codex.line.runCommand';
 const NEW_ROW = 'Shall I run the following command?';
 const OLD_ROW = 'Would you like to run the following command?';
-const NEW_RULE = { pattern: '^\\s*(?:Shall I|Would you like to) run the following command\\?\\s*$', match: [NEW_ROW], skip: ['Shall I run it?'] };
+const NEW_RULE = { add: '^\\s*Shall I run the following command\\?\\s*$', match: [NEW_ROW], skip: ['Shall I run it?'] };
 const updateOf = (revision = BUNDLED + 1, rules: ScreenRulesUpdate['rules'] = { [RULE]: NEW_RULE }): ScreenRulesUpdate => ({ schema: 1, revision, rules });
 const signedText = (update: unknown, key: KeyObject = privateKey, id = 'test'): string => {
   const payload = JSON.stringify(update);
@@ -86,20 +89,19 @@ describe('a signed update', () => {
   });
 
   it('is refused whole for one bad rule', () => {
-    const one = (rule: unknown, key = RULE) => parseScreenRulesUpdate({ schema: 1, revision: 9, rules: { 'approval/codex.line.makeEdits': { pattern: '^New edits\\?$|following edits\\?', match: ['New edits?'] }, [key]: rule } });
+    const one = (rule: unknown, key = RULE) => parseScreenRulesUpdate({ schema: 1, revision: 9, rules: { 'approval/codex.line.makeEdits': { add: '^New edits\\?$', match: ['New edits?'] }, [key]: rule } });
     const cases: Array<[ReturnType<typeof one>, RegExp]> = [
-      [one({ ...NEW_RULE, pattern: '(?:a+)+b' }), /repeats a group/],
-      [one({ ...NEW_RULE, pattern: '(' }), /not a valid pattern/],
-      [one({ ...NEW_RULE, flags: 'g' }), /flags/],
+      [one({ ...NEW_RULE, add: '(?:a+)+b' }), /repeats a group/],
+      [one({ ...NEW_RULE, add: '(' }), /not a valid pattern/],
+      [one({ ...NEW_RULE, flags: 'i' }), /unknown field/],
+      [one({ pattern: NEW_RULE.add, match: [NEW_ROW] }), /unknown field/],
+      [one({ match: [NEW_ROW] }), /adds no pattern/],
       [one({ ...NEW_RULE, match: ['something else'] }), /does not match its own example/],
       [one({ ...NEW_RULE, match: [] }), /example rows/],
       [one({ ...NEW_RULE, skip: [NEW_ROW] }), /matches a row it must not/],
-      [one({ pattern: '\\S', match: ['x'] }), /matches a row it must not/],
-      // Fits its own example, and no longer what the agent draws.
-      [one({ pattern: '^never$', match: ['never'] }), /no longer matches a row it is for: " {2}Would you like/],
-      [one({ ...NEW_RULE, pattern: '^\\s*Shall I run the following command\\?\\s*$' }), /no longer matches a row it is for/],
+      [one({ add: '\\S', match: ['x'] }), /matches a row it must not/],
       // A running row taken for a question.
-      [one({ ...NEW_RULE, pattern: `${NEW_RULE.pattern}|^• ` }), /matches a row of another rule: "• Working/],
+      [one({ ...NEW_RULE, add: `${NEW_RULE.add}|^• ` }), /matches a row of another rule: "• Working/],
       [one({ ...NEW_RULE, run: 'x' }), /unknown field/],
       [one(NEW_RULE, 'approval/none.such'), /unknown rule/],
       [one(NEW_RULE, 'approval/__proto__'), /unknown rule/],
@@ -131,12 +133,12 @@ describe('a signed update', () => {
   ])('cannot change a rule that %s', (_name, keys) => {
     for (const key of keys) {
       expect(updatable(key), key).toBe(false);
-      expect(parseScreenRulesUpdate(updateOf(9, { [key]: { pattern: '^zq$', match: ['zq'] } })), key).toMatchObject({ ok: false, reason: `${key} is changed only by a release` });
+      expect(parseScreenRulesUpdate(updateOf(9, { [key]: { add: '^zq$', match: ['zq'] } })), key).toMatchObject({ ok: false, reason: `${key} is changed only by a release` });
     }
   });
 
   it('is stopped when its patterns are slow, though their shape is allowed', () => {
-    const slow = updateOf(9, { [RULE]: { pattern: `${NEW_RULE.pattern}|^(?:${Array.from({ length: 14 }, (_, i) => `[ax]*[bx]*${i}!`).join('|')})`, match: [NEW_ROW] } });
+    const slow = updateOf(9, { [RULE]: { add: `${NEW_RULE.add}|^(?:${Array.from({ length: 14 }, (_, i) => `[ax]*[bx]*${i}!`).join('|')})`, match: [NEW_ROW] } });
     expect(parseScreenRulesUpdate(slow)).toMatchObject({ ok: true });
     const from = performance.now();
     expect(patternsAreFast(slow)).toBe(false);
@@ -156,6 +158,7 @@ describe('the rules in force', () => {
     // The object a reader took at startup has the new pattern.
     expect(held.test(NEW_ROW)).toBe(true);
     expect(held.test(OLD_ROW)).toBe(true);
+    expect(held.source).toBe(`${was.source}|${NEW_RULE.add}`);
     // A higher revision replaces all of it, not only what it names.
     fs.writeFileSync(file(), signedText(updateOf(BUNDLED + 2, {})));
     loadScreenRules(options());
@@ -218,13 +221,24 @@ describe('a rule an update may change', () => {
   const NOVEL = 'Zanzibar quokkas are here';
   /** The rule with one more wording, as an update would have it. */
   const widened = (keys: string[]) => updateOf(9, Object.fromEntries(open.filter(({ key }) => keys.includes(key))
-    .map(({ key, rule }) => [key, { pattern: `${rule.pattern}|^\\s*${NOVEL}$`, flags: rule.flags, match: [NOVEL] }])));
+      .map(({ key }) => [key, { add: `^\\s*${NOVEL}$`, match: [NOVEL] }])));
 
   it('has rows of its own, and each reads as it did before', () => {
     expect(open.map(({ key }) => key).sort()).toEqual(Object.keys(SCREEN_RULE_SAMPLES).sort());
     for (const { key, rule } of open) {
       expect(SCREEN_RULE_SAMPLES[key].length, key).toBeGreaterThan(0);
       for (const row of SCREEN_RULE_SAMPLES[key]) expect(new RegExp(rule.pattern, rule.flags).test(row), `${key}: ${row}`).toBe(true);
+    }
+  });
+
+  it('keeps everything it read, whatever an update adds', () => {
+    for (const { key, rule } of open) {
+      const id = key.slice(key.indexOf('/') + 1);
+      applyScreenRules(updateOf(9, { [key]: { add: '^never$', match: ['never'] } }));
+      const { pattern } = { ...APPROVAL_RULES, ...IDENTITY_RULES, ...SPINNER_RULES, ...TRUST_PROMPT_RULES }[id as keyof typeof APPROVAL_RULES];
+      expect(pattern.source, key).toBe(`${rule.pattern}|^never$`);
+      expect(pattern.flags, key).toBe(rule.flags ?? '');
+      for (const row of SCREEN_RULE_SAMPLES[key]) expect(pattern.test(row), `${key}: ${row}`).toBe(true);
     }
   });
 
