@@ -153,6 +153,154 @@ describe('a ConPTY pane that changes its width', () => {
     expect([s.buffer.active.cursorX, s.buffer.active.cursorY]).toEqual([2, 1]);
   });
 
+  /**
+   * PSReadLine after a resize: it asks for the cursor, then draws its input
+   * where the prompt ended before the resize, modulo the new width.
+   */
+  async function psReadLineTypes(t: Terminal, promptEnd: number, input: string): Promise<void> {
+    let answer = '';
+    const listener = t.onData((data) => { answer = data; });
+    await write(t, '\x1b[6n');
+    listener.dispose();
+    const row = Number(/\[(\d+);\d+R$/.exec(answer)?.[1]);
+    await write(t, `\x1b[${row};${(promptEnd % t.cols) + 1}H${input}`);
+  }
+  /** The screen's rows from the prompt on, joined as a person reads them. */
+  const read = (t: Terminal): string => text(screen(t)).filter(Boolean).map((r) => r.padEnd(r.endsWith('>') ? r.length + 1 : 0)).join('').replace(/ +/g, ' ');
+
+  it.each([[60, [23]], [60, [50, 41, 30, 23]], [23, [60]], [23, [30, 45, 60]], [23, [17]], [20, [60]], [23, [60, 23]], [30, [11]]])(
+    'keeps what PowerShell types behind the prompt: %i columns, then %j', async (from, widths) => {
+      for (const above of ['', 'some output\r\n'.repeat(12)]) {
+        const t = terminal(from, 8);
+        await write(t, above + PROMPT);
+        const promptEnd = t.buffer.active.cursorX;
+        for (const cols of widths) t.resize(cols, 8);
+        await psReadLineTypes(t, promptEnd, 'dir');
+        expect(read(t).endsWith(`${PROMPT}dir`), read(t)).toBe(true);
+      }
+    });
+
+  it('loses no text and keeps the cursor on its character when it is asked, for random screens', async () => {
+    let moved = 0;
+    for (let seed = 1; seed <= 200; seed++) {
+      const pick = random(seed * 104729);
+      const rows = 4 + pick(8);
+      const t = terminal(12 + pick(40), rows);
+      const word = (): string => ['ab ', 'longer-word ', '\ud55c\uae00 ', 'x', '\ub2e4\ub978\ud3f4\ub354'][pick(5)];
+      let out = 'above\r\n'.repeat(pick(12));
+      for (let w = 3 + pick(20); w > 0; w--) out += word();
+      await write(t, out);
+      if (pick(3) === 0) await write(t, `\x1b[${1 + pick(9)}D`);
+      for (let i = 1 + pick(3); i > 0; i--) t.resize(12 + pick(40), rows);
+      const all = (): string => { const b = t.buffer.active; let s = ''; for (let y = 0; y < b.length; y++) s += b.getLine(y)?.translateToString(true) ?? ''; return s.replace(/ /g, ''); };
+      const under = (): string | undefined => t.buffer.active.getLine(t.buffer.active.baseY + t.buffer.active.cursorY)?.getCell(t.buffer.active.cursorX)?.getChars().trim() || undefined;
+      const before = { all: all(), under: under(), at: [t.buffer.active.cursorX, t.buffer.active.cursorY] };
+      await write(t, '\x1b[6n');
+      expect({ all: all(), under: under() }, `seed ${seed}`).toEqual({ all: before.all, under: before.under });
+      expect(t.buffer.active.length - t.buffer.active.baseY, `seed ${seed}`).toBe(rows);
+      if (JSON.stringify(before.at) !== JSON.stringify([t.buffer.active.cursorX, t.buffer.active.cursorY])) moved++;
+    }
+    expect(moved).toBeGreaterThan(40);
+  });
+
+  it('a half-typed input keeps its place, on the prompt\'s row and wrapped below it', async () => {
+    // The input is drawn from the place the prompt ended, which is the first one the cursor is put.
+    const t = terminal(60, 8);
+    await write(t, PROMPT);
+    await write(t, '\x1b[1;41Hecho a rather long line of input');
+    t.resize(50, 8);
+    const whole = text(screen(t));
+    await write(t, '\x1b[6n');
+    expect(text(screen(t))).toEqual(whole); // the prompt fits its row: nothing to do
+
+    const w = terminal(30, 8);
+    await write(w, PROMPT);
+    await write(w, '\x1b[2;11Hecho a rather long line of input');
+    w.resize(60, 8);
+    await write(w, '\x1b[6n');
+    expect(text(screen(w)).slice(0, 2)).toEqual([PROMPT.slice(0, 30), `${PROMPT.slice(30)}echo a rather long line of input`]);
+  });
+
+  it('an input that filled its row and went on in the next one still belongs to the prompt above', async () => {
+    const t = terminal(50, 8);
+    await write(t, PROMPT); // 40 cells
+    await write(t, '\x1b[1;41Hecho 67890\x1b[2;1H'); // PSReadLine parks the cursor on the next row
+    await write(t, '\x1b[1;41Hecho 67890 and more\x1b[2;10H');
+    t.resize(30, 8);
+    const whole = text(screen(t));
+    await write(t, '\x1b[6n');
+    expect(text(screen(t))).toEqual(whole);
+  });
+
+  it('a cursor that was put in front of the input stays there', async () => {
+    const t = terminal(21, 8);
+    await write(t, `${PROMPT}\x1b[2;1H`);
+    t.resize(60, 8);
+    const before = screen(t);
+    await write(t, '\x1b[6n');
+    expect(screen(t)).toEqual(before);
+  });
+
+  it('forgets a prompt that was erased with the screen', async () => {
+    const t = terminal(30, 8);
+    await write(t, 'C:\\a> \x1b[1;7Hcls\x1b[2J\x1b[H');
+    await write(t, `\r${PROMPT}`);
+    await write(t, '\x1b[2;11Hdir');
+    t.resize(60, 8);
+    await psReadLineTypes(t, 10, 'dir x');
+    expect(read(t)).toBe(`${PROMPT}dir x`);
+  });
+
+  it('has every row painted after the prompt\'s row was moved', async () => {
+    const t = terminal(21, 8);
+    await write(t, `${'some output\r\n'.repeat(12)}${PROMPT}`);
+    t.resize(17, 8);
+    const painted: number[][] = [];
+    const scrolled: number[] = [];
+    Object.assign(t, { refresh: (from: number, to: number) => painted.push([from, to]) });
+    t.onScroll((y) => scrolled.push(y));
+    await write(t, '\x1b[6n');
+    expect(painted).toEqual([[0, 7]]);
+    expect(scrolled).toEqual([t.buffer.active.baseY]);
+    await write(t, '\x1b[6n'); // nothing left to move
+    expect(painted).toHaveLength(1);
+  });
+
+  it('counts a non-breaking space as text', async () => {
+    const t = terminal(30, 6);
+    await write(t, `${'b'.repeat(28)}\u00a0\r\nx`);
+    t.resize(14, 6);
+    expect(t.buffer.active.getLine(2)?.translateToString(true)).toBe('\u00a0');
+    expect(t.buffer.active.cursorY).toBe(3);
+  });
+
+  it('does not search a very long line for a prompt', async () => {
+    const t = terminal(80, 24);
+    await write(t, 'x'.repeat(80 * 400));
+    const started = performance.now();
+    await write(t, '\x1b[24;3H\x1b[24;5H'.repeat(20_000));
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
+  it('also when the height changes with the width, or in between', async () => {
+    const t = terminal(23, 8);
+    await write(t, 'some output\r\n'.repeat(12) + PROMPT);
+    const promptEnd = t.buffer.active.cursorX;
+    for (const [cols, rows] of [[30, 6], [30, 9], [45, 5], [60, 8]]) t.resize(cols, rows);
+    await psReadLineTypes(t, promptEnd, 'dir');
+    expect(read(t).endsWith(`${PROMPT}dir`), read(t)).toBe(true);
+  });
+
+  it('does not touch the rows for a cursor question after new output, or in a line that fits', async () => {
+    const t = terminal(23, 8);
+    await write(t, PROMPT);
+    t.resize(60, 8);
+    await write(t, 'x');
+    const before = screen(t);
+    await write(t, '\x1b[6n');
+    expect(screen(t)).toEqual(before);
+  });
+
   it('leaves the alternate screen and every other terminal alone', async () => {
     const screens = async (t: Terminal): Promise<unknown> => {
       await write(t, `${'out '.repeat(30)}\r\n${PROMPT}`);
@@ -192,18 +340,21 @@ describe.each([
   const inner = (t: Terminal): Inner => (t as unknown as { _core: { buffers: { normal: Inner } } })._core.buffers.normal;
 
   it('the members', () => {
-    const b = inner(build());
+    const t0 = build();
+    const b = inner(t0);
     for (const key of ['x', 'y', 'ybase', 'ydisp', 'savedY', '_cols', '_rows']) expect(typeof b[key], key).toBe('number');
     for (const key of ['resize', 'getNullCell', 'getBlankLine']) expect(typeof b[key], key).toBe('function');
     expect(b._hasScrollback).toBe(true);
     expect((b._optionsService as { rawOptions: object }).rawOptions).toHaveProperty('reflowCursorLine');
-    for (const key of ['get', 'push', 'pop']) expect(typeof b.lines[key], key).toBe('function');
+    for (const key of ['get', 'push', 'pop', 'splice']) expect(typeof b.lines[key], key).toBe('function');
     for (const key of ['length', 'maxLength']) expect(typeof b.lines[key], key).toBe('number');
     const line = b.lines.get(0);
     for (const key of ['getWidth', 'getString', 'hasContent', 'getTrimmedLength', 'loadCell', 'setCell']) expect(typeof line[key], key).toBe('function');
     expect(line.isWrapped).toBe(false);
     const cell = b.getNullCell();
     expect([cell.content, cell.fg, cell.bg]).toEqual([1 << 22, 0, 0]);
+    const core = (t0 as unknown as { _core: { _bufferService: { _onScroll: { fire: unknown } } } })._core;
+    expect(typeof core._bufferService._onScroll.fire).toBe('function');
   });
 
   it('and moves the cursor with its text', async () => {

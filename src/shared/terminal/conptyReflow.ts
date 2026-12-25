@@ -14,6 +14,9 @@
  *  - ConPTY has no history. A wider screen that needs fewer rows moves up and
  *    gets blank rows below; xterm pulls history down instead.
  *
+ * PowerShell's line editor (PSReadLine) needs one thing more, see
+ * `breakBeforeInput`.
+ *
  * xterm has no hook for this, so it goes on the buffer class behind a terminal.
  * conptyReflow.test.ts fails when an xterm update changes what is used here.
  * The Rust grid has the same rule (vendor grid/resize.rs, `conpty_rows`).
@@ -34,7 +37,7 @@ interface XtermBuffer {
   x: number; y: number; ybase: number; ydisp: number; savedY: number;
   _cols: number; _rows: number; _hasScrollback: boolean;
   _optionsService: { rawOptions: { reflowCursorLine?: boolean; windowsPty?: { backend?: string; buildNumber?: number } } };
-  lines: { length: number; maxLength: number; get(index: number): Line | undefined; push(line: Line): void; pop(): Line | undefined };
+  lines: { length: number; maxLength: number; get(index: number): Line | undefined; push(line: Line): void; pop(): Line | undefined; splice(start: number, deleteCount: number, ...lines: Line[]): void };
   getNullCell(): Cell;
   getBlankLine(attr: object, isWrapped?: boolean): Line;
   resize(cols: number, rows: number): void;
@@ -45,6 +48,10 @@ const EMPTY = 1 << 22;
 const SPACE = EMPTY | 0x20;
 // The colour bits of its `bg`, without the attributes.
 const COLOR = 0x3ffffff;
+// Only these are blank, as in the Rust grid: a non-breaking space is text.
+const BLANKS = ['', ' ', '\t'];
+// The rows a prompt with its input may span; a longer line is no prompt.
+const PROMPT_ROWS = 50;
 const DEFAULT_ATTR = { fg: 0, bg: 0, extended: {} };
 
 function setContent(buffer: XtermBuffer, line: Line, x: number, content: number): void {
@@ -61,7 +68,7 @@ function setContent(buffer: XtermBuffer, line: Line, x: number, content: number)
 /** The cells of `line` that are text: up to its last cell that is not blank. */
 function textLength(line: Line): number {
   let end = line.getTrimmedLength();
-  while (end > 0 && line.getWidth(end - 1) === 1 && line.getString(end - 1).trim() === '') end--;
+  while (end > 0 && line.getWidth(end - 1) === 1 && BLANKS.includes(line.getString(end - 1))) end--;
   return end;
 }
 
@@ -83,7 +90,8 @@ function resizeLikeConpty(buffer: XtermBuffer, resize: XtermBuffer['resize'], co
     if (continues(y)) continue;
     const line = at(y);
     // A row that is not part of a wrapped line keeps its blanks where they fit.
-    const from = line.isWrapped ? textLength(line) : Math.max(textLength(line), cols);
+    const text = Math.max(textLength(line), y === cursorRow ? buffer.x : 0);
+    const from = line.isWrapped ? text : Math.max(text, cols);
     for (let x = from, end = line.getTrimmedLength(); x < end; x++) setContent(buffer, line, x, EMPTY);
   }
   // A cursor behind the text holds its place with a space while xterm rewraps.
@@ -96,6 +104,19 @@ function resizeLikeConpty(buffer: XtermBuffer, resize: XtermBuffer['resize'], co
   let offset = buffer.x;
   for (let y = start; y < cursorRow; y++) offset += cellsOf(at(y), at(y + 1), old);
   const first = at(start);
+
+  if (prompts.get(buffer)?.line !== first) prompts.delete(buffer);
+  // The input's row as the last output left it, over any number of resizes.
+  let input = inputs.get(buffer);
+  if (!input || !isUntouched(buffer, input)) {
+    const prompt = prompts.get(buffer);
+    let row = 0; // where the row begins that the input begins in; 0, no break, with the cursor in front of it
+    if (prompt && offset >= prompt.cell) {
+      for (let y = start; continues(y) && row + cellsOf(at(y), at(y + 1), old) <= prompt.cell; y++) row += cellsOf(at(y), at(y + 1), old);
+    } else if (!prompt) row = offset - buffer.x;
+    input = { offset: row, x: 0, y: 0, line: first };
+    inputs.set(buffer, input);
+  }
 
   // ConPTY's rows begin at the top of the screen. A paragraph that began in the
   // history begins there for ConPTY: count its rows, and the cursor's in it.
@@ -163,10 +184,103 @@ function resizeLikeConpty(buffer: XtermBuffer, resize: XtermBuffer['resize'], co
   buffer.y = row - base;
   buffer.ybase = base;
   buffer.savedY = Math.max(0, base + savedRow); // ConPTY's stays where it is on the screen
+  Object.assign(input, { x, y: buffer.y, line: at(row) });
   buffer.ydisp = follows ? base : Math.min(buffer.ydisp, base);
 }
 
+/**
+ * Where the input begins: the cell the cursor was on when the shell first
+ * placed it (CSI H) in this line. Until then the input is still empty.
+ */
+const prompts = new WeakMap<XtermBuffer, { line: Line; cell: number }>();
+function notePrompt(buffer: XtermBuffer, params: (number | number[])[]): void {
+  // Home: a screen is begun anew, there is no input here.
+  if (Number(params[0] || 1) === 1 && Number(params[1] || 1) === 1) { prompts.delete(buffer); return; }
+  const { lines, _cols: cols } = buffer;
+  const at = (y: number): Line => lines.get(y) as Line;
+  let y = buffer.ybase + buffer.y;
+  let cell = buffer.x;
+  for (let rows = 0; y > 0 && at(y).isWrapped; rows++) {
+    if (rows === PROMPT_ROWS) return;
+    y--;
+    cell += cellsOf(at(y), at(y + 1), cols);
+  }
+  // At cell 0 no prompt ended: PSReadLine parks the cursor on the next row when the input fills one.
+  if (cell > 0 && prompts.get(buffer)?.line !== at(y)) prompts.set(buffer, { line: at(y), cell });
+}
+
+/** Where the input's row began in its line before the resizes, and the cursor since. */
+interface InputRow { offset: number; x: number; y: number; line: Line | undefined }
+const inputs = new WeakMap<XtermBuffer, InputRow>();
+const isUntouched = (buffer: XtermBuffer, input: InputRow): boolean => buffer.x === input.x && buffer.y === input.y && buffer.lines.get(buffer.ybase + buffer.y) === input.line;
+
+/**
+ * The first cursor question (CSI 6n) after a resize, with nothing written in
+ * between. It is ConPTY that asks, when a program reads the cursor; a line
+ * being typed in cmd is drawn by ConPTY itself, which does not ask. PSReadLine
+ * reads it before it draws, and then draws the input where the prompt ended in
+ * its last row before the resize, modulo the new width. That is right for a
+ * row that wraps on its own, and falls into the prompt when the rows above it
+ * rewrap with it. So that last row gets its own row back before the answer.
+ */
+function breakBeforeInput(buffer: XtermBuffer): boolean {
+  const input = inputs.get(buffer);
+  if (!input) return false;
+  inputs.delete(buffer);
+  if (!isUntouched(buffer, input)) return false;
+  const { lines, _cols: cols, _rows: rows } = buffer;
+  const at = (y: number): Line => lines.get(y) as Line;
+  const cursorRow = buffer.ybase + buffer.y;
+  let from = cursorRow;
+  while (from > 0 && at(from).isWrapped) from--;
+  const first = at(from);
+  let column = input.offset;
+  while (from < cursorRow && column >= cellsOf(at(from), at(from + 1), cols)) {
+    column -= cellsOf(at(from), at(from + 1), cols);
+    from++;
+  }
+  if (column === 0 || column >= cols) return false; // it begins a row already
+  let end = from;
+  while (end + 1 < lines.length && at(end + 1).isWrapped) end++;
+
+  const moved: Line[] = [buffer.getBlankLine(DEFAULT_ATTR)];
+  let to = 0;
+  let cursor = { row: 0, x: 0 };
+  for (let y = from; y <= end; y++) {
+    const line = at(y);
+    const cells = y < end ? cellsOf(line, at(y + 1), cols) : line.getTrimmedLength();
+    for (let x = y === from ? column : 0; x < Math.max(cells, y === cursorRow ? buffer.x : 0); x++) {
+      const width = line.getWidth(x);
+      if (width > 0 && to + width > cols) { moved.push(buffer.getBlankLine(DEFAULT_ATTR, true)); to = 0; }
+      if (y === cursorRow && x === buffer.x) cursor = { row: moved.length - 1, x: to };
+      const cell = line.loadCell(x, buffer.getNullCell());
+      moved[moved.length - 1].setCell(to++, cell);
+      cell.content = EMPTY;
+    }
+    if (y === cursorRow && buffer.x >= cells) cursor = { row: moved.length - 1, x: to };
+  }
+  if (cursor.x === cols && buffer.x < cols) { moved.push(buffer.getBlankLine(DEFAULT_ATTR, true)); cursor = { row: moved.length - 1, x: 0 }; }
+  for (let x = column; x < cols; x++) at(from).setCell(x, buffer.getNullCell());
+
+  const follows = buffer.ydisp === buffer.ybase;
+  const gone = Math.max(0, lines.length - (end - from) + moved.length - lines.maxLength); // at the cap the oldest leave
+  lines.splice(from + 1, end - from, ...moved);
+  const row = from + 1 + cursor.row - gone;
+  // Blank rows below make room, then the top row leaves the screen.
+  let base = Math.max(buffer.ybase - gone, row - rows + 1, 0);
+  while (lines.length > base + rows && textLength(at(lines.length - 1)) === 0) lines.pop();
+  base = Math.max(base, lines.length - rows);
+  const prompt = prompts.get(buffer);
+  if (prompt?.line === first) prompts.set(buffer, { line: moved[0], cell: Math.max(0, prompt.cell - input.offset) });
+  buffer.x = cursor.x;
+  buffer.y = row - base;
+  buffer.ybase = base;
+  buffer.ydisp = follows ? base : Math.min(buffer.ydisp, base);
+  return true;
+}
+
 const installed = new WeakSet<object>();
+const asked = new WeakSet<object>();
 
 /**
  * Installs the rule on the buffer class behind `terminal`, once per class (a
@@ -182,13 +296,26 @@ export function installConptyReflow(terminal: object): void {
   proto.resize = function (this: XtermBuffer, cols: number, rows: number) {
     const { reflowCursorLine, windowsPty } = this._optionsService.rawOptions;
     if (!reflowCursorLine || windowsPty?.backend !== 'conpty' || (windowsPty.buildNumber ?? 21376) < 21376
-      || !this._hasScrollback || this._cols === cols || this.lines.length === 0) {
+      || !this._hasScrollback || this.lines.length === 0) {
       resize.call(this, cols, rows);
       return;
     }
-    if (this._rows !== rows) resize.call(this, this._cols, rows);
-    resizeLikeConpty(this, resize, cols);
+    if (this._rows !== rows || this._cols === cols) {
+      const input = inputs.get(this);
+      const untouched = input && isUntouched(this, input);
+      const waits = this._cols !== cols && this.x === this._cols; // a pending wrap, which xterm clamps
+      resize.call(this, this._cols, rows);
+      if (waits) this.x = this._cols;
+      if (untouched) Object.assign(input, { x: this.x, y: this.y, line: this.lines.get(this.ybase + this.y) });
+    }
+    if (this._cols !== cols) resizeLikeConpty(this, resize, cols);
   };
+}
+
+interface ConptyTerminal {
+  options: object;
+  refresh?(start: number, end: number): void;
+  parser?: { registerCsiHandler(id: { final: string }, callback: (params: (number | number[])[]) => boolean): unknown };
 }
 
 /**
@@ -198,8 +325,28 @@ export function installConptyReflow(terminal: object): void {
  * makes it, so an untouched prompt lost its end for good. The in-box ConPTY
  * repaints everything, which looks the same either way.
  */
-export function applyConptyMode(terminal: { options: object }, windowsPty: XtermWindowsPty | undefined): void {
+export function applyConptyMode(terminal: ConptyTerminal, windowsPty: XtermWindowsPty | undefined): void {
   if (!windowsPty) return;
   Object.assign(terminal.options, { windowsPty, reflowCursorLine: true });
   installConptyReflow(terminal);
+  if (asked.has(terminal)) return;
+  asked.add(terminal);
+  // Before xterm's own handlers, which still run.
+  const core = (terminal as { _core?: { buffers?: { active?: XtermBuffer }; _bufferService?: { _onScroll?: { fire(ydisp: number): void } } } })._core;
+  const onMainScreen = (final: string, act: (buffer: XtermBuffer, params: (number | number[])[]) => void): void => {
+    terminal.parser?.registerCsiHandler({ final }, (params) => {
+      const buffer = core?.buffers?.active;
+      if (buffer?._hasScrollback) act(buffer, params);
+      return false;
+    });
+  };
+  onMainScreen('H', notePrompt);
+  onMainScreen('f', notePrompt);
+  onMainScreen('J', (buffer) => { prompts.delete(buffer); inputs.delete(buffer); }); // an erased screen has no prompt
+  onMainScreen('n', (buffer, params) => {
+    if (params[0] !== 6 || !breakBeforeInput(buffer)) return;
+    // xterm repaints the rows its parser wrote; this moved others.
+    core?._bufferService?._onScroll?.fire(buffer.ydisp);
+    terminal.refresh?.(0, buffer._rows - 1);
+  });
 }
