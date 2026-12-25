@@ -1944,7 +1944,7 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_HAND_IPC.extend, req) as Promise<import('../shared/botHand').HandResult<{ grant: import('../shared/botHand').HandGrant }>>,
       takeBack: (req: { grantId: string } | { botId: string } | { ptyId: string }) =>
         ipcRenderer.invoke(BOT_HAND_IPC.takeBack, req) as Promise<import('../shared/botHand').HandResult<{ ended: number }>>,
-      check: (req: { workspaceId: string; ptyIds: string[] }) =>
+      check: (req: { workspaceId: string; ptyIds: string[]; botId?: string }) =>
         ipcRenderer.invoke(BOT_HAND_IPC.check, req) as Promise<{ ok: true; panes: import('../shared/botHand').HandPaneCheck[] } | { ok: false; code: string; message: string }>,
     },
     // A bot's skills (renderer/components/Bots/BotSkills.tsx): the list, one

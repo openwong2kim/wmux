@@ -14,6 +14,7 @@ import type { createTerminalGateway } from '../../connectors/terminalGateway';
 import { isMainWindowSender } from '../mainWindowSender';
 import { wrapHandler } from '../wrapHandler';
 import type { DaemonClient } from '../../DaemonClient';
+import { noteAppPane } from '../../connectors/appPanes';
 import { bindTerminalSession, terminalContext } from '../../connectors/terminalSession';
 
 export function registerConnectorTerminalHandlers(getWindow: () => BrowserWindow | null, source: ConnectorOAuth | (() => Promise<ConnectorOAuth>), getDaemon: () => DaemonClient | null = () => null): () => void {
@@ -94,6 +95,8 @@ export function registerConnectorTerminalHandlers(getWindow: () => BrowserWindow
       try {
         await session.ready();
         await headers();
+        // Before its agent starts.
+        if (selected.secrets.length || signedIn) noteAppPane(ptyId, [selected]);
         if (disposed || released || changed() || !await session.write(launch.command)) throw new Error('Launch refused');
       } catch (error) { release(); throw error; }
       return { ok: true };
