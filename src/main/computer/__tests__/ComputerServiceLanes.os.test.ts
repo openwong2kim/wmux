@@ -4,6 +4,7 @@
 // Each lane rule runs for a Windows and a macOS helper; which actions take the
 // lease up front follows the helper's OS (foregroundCertain).
 
+import { readFileSync } from 'node:fs';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ComputerError, formatComputerError } from '../../../shared/computer/errors';
