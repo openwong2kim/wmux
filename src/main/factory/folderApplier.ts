@@ -64,7 +64,7 @@ export interface ApplierStep {
 export type StepState = 'before' | 'after' | 'other';
 
 /** Where in the Trash a file went, and `changed`: with other contents. */
-export interface InTrash { root: string; name: string; ino: string; changed?: true }
+export interface InTrash { root: string; name: string; changed?: true }
 
 export type ApplierAnswer =
   | { ok: true; names?: string[]; bin?: InTrash; state?: StepState; unseen?: true; changed?: true; id?: string; ino?: string; size?: number; from?: string[]; to?: string[]; dirs?: number; alike?: string; more?: boolean }
@@ -176,7 +176,7 @@ function inTrash(q,ino,names){const f=abs(q.to),base=path.basename(f),stem=base.
   if(ino===null)continue;
   const fresh=mine.filter(e=>!names||!names.includes(path.join(e.root,e.rel[0])));
   const hit=fresh.find(e=>e.s.dev===dev&&String(e.s.ino)===ino)||(names&&(fresh.find(e=>holds(e))||fresh[0]));
-  const same=hit?holds(hit):null;if(same!==null)return{root:hit.root,rel:hit.rel,ino:String(hit.s.ino),changed:!same}}
+  const same=hit?holds(hit):null;if(same!==null)return{root:hit.root,rel:hit.rel,changed:!same}}
  // Not looked into, it may hold an older one. (On Windows that is another
  // account's bin.)
  if(ino===null)return closed&&process.platform!=='win32'?undefined:seen;
@@ -185,7 +185,7 @@ function inTrash(q,ino,names){const f=abs(q.to),base=path.basename(f),stem=base.
  throw new No(closed&&process.platform!=='win32'?'trash-closed':'not-in-trash',base)}
 // The one that was found when it went, and no other.
 function known(q,b){const at={root:b.root,rel:[b.name]},f=abs(at),base=path.basename(abs(q.to));settle({op:'move',from:at,to:q.to,tmp:q.tmp});const s=stat(f);
- if(!s||!s.isFile())throw new No('not-in-trash',base);const same=!b.changed&&idOf(f,s)===q.id;if(!same&&!b.changed&&String(s.ino)!==b.ino)throw new No('not-in-trash',base);return{...at,changed:!same}}
+ if(!s||!s.isFile())throw new No('not-in-trash',base);if(!b.changed&&idOf(f,s)!==q.id)throw new No('not-in-trash',base);return{...at,changed:!!b.changed}}
 function where(q){const n=names(q);
  if(q.op==='trash'){parentOf(q.from);const s=stat(n.from);return!s||mine(q,n.from,s)?'after':s.isFile()&&idOf(n.from,s)===q.id?'before':'other'}
  parentOf(q.to);if(q.from)parentOf(q.from);settle(q);const t=stat(n.to),c=q.op==='put'?null:stat(n.from);
@@ -234,7 +234,7 @@ const COMMANDS={
  gone(m){const q=m.step,p=abs(q.to),s=stat(p);
   // By what it holds: a new file by its name may have been given its number.
   if(s&&s.isFile()&&idOf(p,s)===q.id)return{ok:true,state:'before'};
-  try{const e=inTrash(q,m.ino,m.names);return{ok:true,state:'after',bin:{root:e.root,name:e.rel[0],ino:e.ino,...(e.changed?{changed:true}:{})},...(e.changed?{changed:true}:{})}}catch(e){if(!e.no)throw e;return e.no==='trash-closed'&&!s?{ok:true,state:'after',unseen:true}:{ok:true,state:'other'}}},
+  try{const e=inTrash(q,m.ino,m.names);return{ok:true,state:'after',bin:{root:e.root,name:e.rel[0],...(e.changed?{changed:true}:{})},...(e.changed?{changed:true}:{})}}catch(e){if(!e.no)throw e;return e.no==='trash-closed'&&!s?{ok:true,state:'after',unseen:true}:{ok:true,state:'other'}}},
  untrash(m){const q=m.step,to=abs(q.to),e=m.bin?known(q,m.bin):inTrash(q,m.ino,m.names),f=abs(e),t=stat(to);
   if(e.changed)throw new No('trash-newer',path.basename(to));
   // Cut short before: it has its place again, and this is only a second name.

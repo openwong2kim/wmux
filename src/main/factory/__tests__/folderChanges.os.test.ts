@@ -827,9 +827,12 @@ describe('at work', () => {
     expect(await c.putBack(w.id)).toMatchObject({ change: { state: 'undone' } });
     expect([tree(), fs.readdirSync(bin)]).toEqual([{ 'Downloads/a.txt': 'a' }, ['a.txt']]);
     await free(c);
-    // The owner emptied the Trash of it: the older one is not a stand-in.
+    // Another one in its place there, or none: the older one is not a stand-in.
     const x = await proposed(c, [{ trash: file }]);
     await c.approve(x.id, x.hash);
+    await free(c);
+    fs.writeFileSync(path.join(bin, 'a 2.txt'), 'another');
+    expect(await c.putBack(x.id)).toMatchObject({ change: { steps: [{ whyCode: { code: 'not-in-trash' } }] } });
     await free(c);
     fs.unlinkSync(path.join(bin, 'a 2.txt'));
     expect(await c.putBack(x.id)).toMatchObject({ change: { state: 'applied', steps: [{ why: expect.stringContaining('not in the Trash') }] } });

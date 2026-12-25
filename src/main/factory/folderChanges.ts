@@ -229,7 +229,7 @@ const isPlace = (v: unknown): v is Place => {
 const isCode = (v: unknown): boolean => v === undefined || (!!v && typeof v === 'object' && ['code', 'name', 'at'].every((k) => { const x = (v as Record<string, unknown>)[k]; return typeof x === 'string' || (k !== 'code' && x === undefined); }));
 
 /** null: not one this build can read. */
-const isBin = (b: InTrash): boolean => !!b && typeof b === 'object' && typeof b.root === 'string' && path.isAbsolute(b.root) && typeof b.name === 'string' && b.name !== '' && b.name !== '..' && !/[\\/]/.test(b.name) && typeof b.ino === 'string';
+const isBin = (b: InTrash): boolean => !!b && typeof b === 'object' && typeof b.root === 'string' && path.isAbsolute(b.root) && typeof b.name === 'string' && b.name !== '' && b.name !== '..' && !/[\\/]/.test(b.name);
 
 function parse(raw: unknown, id: string): Change | null {
   const c = raw as Partial<Change> | null;
