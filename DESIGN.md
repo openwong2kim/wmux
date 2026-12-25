@@ -1632,7 +1632,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   task's data, one more plain line asks the owner to check the text shares
   none of it. The code blocks are the chat's own (Copy, the 320px cap), with
   long lines wrapped; nothing is tinted. On the computer, the buttons of every approval
-  card (a folder change's and the chip too) are off for 1.5 s after it came or
+  card (the chip too) are off for 1.5 s after it came or
   changed, a click counts where they stood still for half a second, and
   Approve waits, with one muted 11px line, until each part the owner can
   scroll or open was seen to its end (`Room/steadyPress.ts`); the chip counts

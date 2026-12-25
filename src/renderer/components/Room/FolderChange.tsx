@@ -15,7 +15,6 @@ import type { RoomCard } from '../../../shared/room';
 import Button from '../ui/Button';
 import { FOCUS_RING } from '../focusRing';
 import { formatCardTime } from './roomFormat';
-import { useSteadyPress } from './steadyPress';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 type Simple = { ok: true } | { ok: false; error: string };
@@ -128,10 +127,8 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
     }
   };
   const said = 'text-[12px] text-[var(--text-sub)]';
-  const waits = v.state === 'pending' && !!port && !readOnly;
-  const steady = useSteadyPress(`${v.id} ${v.hash}`, waits);
-  const button = (key: string, variant: 'primary' | 'secondary', ask: () => Promise<FolderChangeAnswer>, off = false): React.ReactElement => (
-    <Button size="sm" variant={variant} disabled={busy || off} data-testid={`folder-change-${key}`} onClick={(e) => (waits ? steady.press(e, () => void run(ask)) : void run(ask))}>{t(`room.folderChange.${key}`)}</Button>
+  const button = (key: string, variant: 'primary' | 'secondary', ask: () => Promise<FolderChangeAnswer>): React.ReactElement => (
+    <Button size="sm" variant={variant} disabled={busy} data-testid={`folder-change-${key}`} onClick={() => void run(ask)}>{t(`room.folderChange.${key}`)}</Button>
   );
   // Said above the list: a step far down in it is not on the screen.
   const runs = v.steps.filter((s) => s.runs).length;
@@ -145,7 +142,7 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
           {[...(runs > 0 ? [t('room.folderChange.countRuns', { count: runs })] : []), ...(alike > 0 ? [t('room.folderChange.countAlike', { count: alike })] : [])].join(' · ')}
         </p>
       )}
-      <div role="region" data-approval-list aria-label={t('room.folderChange.steps', { count: v.steps.length })} tabIndex={0} className={`max-h-[320px] overflow-y-auto pr-3 ${FOCUS_RING}`}>
+      <div role="region" aria-label={t('room.folderChange.steps', { count: v.steps.length })} tabIndex={0} className={`max-h-[320px] overflow-y-auto pr-3 ${FOCUS_RING}`}>
         {stepGroups(v.steps).map((g) => (
           <section key={g.folder} data-folder-change-group className="mb-1.5">
             <div className="break-all font-mono text-[11px] text-[var(--text-sub)]">
@@ -161,14 +158,11 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
         ))}
       </div>
       {v.reason && <p data-folder-change-reason className="break-words text-[12px] text-[var(--text-muted)]">{t('room.folderChange.reason', { reason: v.reason })}</p>}
-      {waits && (
-        <>
-          <div ref={steady.ref} className="flex flex-wrap items-center gap-1.5">
-            {button('deny', 'secondary', () => port.deny(v.id), !steady.armed)}
-            {button('approve', 'primary', () => port.approve({ id: v.id, hash: v.hash }), !steady.armed || steady.unseen)}
-          </div>
-          {steady.unseen && <p data-approval-unseen className="text-[11px] text-[var(--text-muted)]">{t('room.approval.unseen')}</p>}
-        </>
+      {v.state === 'pending' && port && !readOnly && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {button('deny', 'secondary', () => port.deny(v.id))}
+          {button('approve', 'primary', () => port.approve({ id: v.id, hash: v.hash }))}
+        </div>
       )}
       {(v.state === 'applying' || v.state === 'undoing') && <p role="status" className={said}>{t(`room.folderChange.state.${v.state}`)}</p>}
       {v.state === 'stopped' && (
