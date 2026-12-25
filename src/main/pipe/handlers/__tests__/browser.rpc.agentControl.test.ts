@@ -101,7 +101,7 @@ describe('browser RPC — the user paused or took over the tab', () => {
     control.apply(SURFACE.surfaceId, 'resume');
     const res = await acquire(router, true);
     expect(res.ok).toBe(true);
-    expect(cdp.acquireRpcLease).toHaveBeenCalledWith(SURFACE.surfaceId);
+    expect(cdp.acquireRpcLease).toHaveBeenCalledWith(SURFACE.surfaceId, { download: false, step: false });
   });
 
   it('refuses main\'s own leased browser calls while the user has the tab, before the page is touched', async () => {
