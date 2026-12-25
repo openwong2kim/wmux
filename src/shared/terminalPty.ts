@@ -3,7 +3,7 @@ import { StringDecoder } from 'node:string_decoder';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { describeNativeError, isNativeAllocFailure, loadNativeTerminalCore, type HandedPane, type NativeTerminalCore, type NativeTransport, type NativeOutputChunk } from './nativeTerminalCore';
+import { describeNativeError, isNativeAllocFailure, loadNativeTerminalCore, type HandedPane, type NativePaneHolder, type NativeTerminalCore, type NativeTransport, type NativeOutputChunk } from './nativeTerminalCore';
 
 export interface TerminalPty extends IPty {
   readonly backend?: 'node' | 'rust';
@@ -86,9 +86,9 @@ export function spawnTerminalPty(command: string, args: string[], options: Spawn
   return result;
 }
 
-/** Go on with a pane that the process `holder` holds. Its shell runs already: `options` gives the
+/** Go on with a pane that `holder` holds. Its shell runs already: `options` gives the
  *  size and the flow control only. Throws when the holder is gone or the pane is not its. */
-export function adoptTerminalPty(holder: number, pane: HandedPane, command: string, options: SpawnOptions): IPty {
+export function adoptTerminalPty(holder: NativePaneHolder, pane: HandedPane, command: string, options: SpawnOptions): IPty {
   const native = loadNativeTerminalCore('pane-handover-v1');
   const result = new RustPty(command, options, (wake, cols, rows) => native.NativeTransport.adopt!(holder, pane, cols, rows, wake, bundledConpty()));
   backends.set(result, 'rust');

@@ -12,6 +12,7 @@
 use std::ffi::c_void;
 use std::path::Path;
 
+use napi_derive::napi;
 use portable_pty::win::conpty::{ConPtyHandles, ConPtyMasterPty};
 use portable_pty::win::{OwnedHandle, WinChild, WinChildKiller};
 use portable_pty::PtySize;
@@ -20,13 +21,30 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle};
 type Handle = *mut c_void;
 
 const PROCESS_DUP_HANDLE: u32 = 0x0040;
+const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+const EVENT_MODIFY_STATE: u32 = 0x0002;
 const DUPLICATE_CLOSE_SOURCE: u32 = 1;
 const DUPLICATE_SAME_ACCESS: u32 = 2;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct FileTime {
+    low: u32,
+    high: u32,
+}
 
 #[link(name = "kernel32")]
 extern "system" {
     fn GetCurrentProcess() -> Handle;
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
+    fn GetProcessTimes(
+        process: Handle,
+        creation: *mut FileTime,
+        exit: *mut FileTime,
+        kernel: *mut FileTime,
+        user: *mut FileTime,
+    ) -> i32;
+    fn SetEvent(event: Handle) -> i32;
     fn DuplicateHandle(
         source_process: Handle,
         source: Handle,
@@ -88,11 +106,74 @@ impl HeldPane {
 
 /// The process that holds panes, opened to copy handles in and out of it.
 pub(crate) fn open_holder(pid: u32) -> std::io::Result<OwnedHandle> {
-    let handle = unsafe { OpenProcess(PROCESS_DUP_HANDLE, 0, pid) };
+    let handle = unsafe {
+        OpenProcess(
+            PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION,
+            0,
+            pid,
+        )
+    };
     if handle.is_null() {
         Err(std::io::Error::last_os_error())
     } else {
         Ok(unsafe { OwnedHandle::from_raw_handle(handle as _) })
+    }
+}
+
+/// A process's creation time (a FILETIME).
+pub(crate) fn created(process: Handle) -> Option<u64> {
+    let mut times = [FileTime { low: 0, high: 0 }; 4];
+    let [creation, exit, kernel, user] = &mut times;
+    let ok = unsafe { GetProcessTimes(process, creation, exit, kernel, user) };
+    (ok != 0).then_some(u64::from(times[0].high) << 32 | u64::from(times[0].low))
+}
+
+/// The process an earlier daemon left its panes with (`holdPanes`).
+#[napi]
+pub struct PaneHolder {
+    pub(crate) process: OwnedHandle,
+}
+
+#[napi]
+impl PaneHolder {
+    /// Opens the process `pid`, if it is the one created at `created`. Without
+    /// `created`, whichever has the pid.
+    #[napi(constructor, catch_unwind)]
+    pub fn new(pid: u32, created_at: Option<String>) -> napi::Result<Self> {
+        let process = open_holder(pid).map_err(|e| napi::Error::from_reason(e.to_string()))?;
+        let created = created(process.as_raw_handle() as Handle).map(|at| at.to_string());
+        if created_at.is_some() && created != created_at {
+            return Err(napi::Error::from_reason(
+                "PANE_HOLDER_GONE: its pid names another process",
+            ));
+        }
+        Ok(Self { process })
+    }
+
+    /// Tell the holder that its panes were taken: it ends, and stops none.
+    /// `event` is `holdPanes`' own. False when it could not be told.
+    #[napi(catch_unwind)]
+    pub fn taken(&self, event: String) -> bool {
+        let Ok(value) = event.parse::<usize>() else {
+            return false;
+        };
+        let mut mine: Handle = std::ptr::null_mut();
+        let ok = unsafe {
+            DuplicateHandle(
+                self.process.as_raw_handle() as Handle,
+                value as Handle,
+                GetCurrentProcess(),
+                &mut mine,
+                EVENT_MODIFY_STATE,
+                0,
+                0,
+            )
+        };
+        if ok == 0 {
+            return false;
+        }
+        let mine = unsafe { OwnedHandle::from_raw_handle(mine as _) };
+        unsafe { SetEvent(mine.as_raw_handle() as Handle) != 0 }
     }
 }
 
@@ -171,7 +252,8 @@ pub(crate) fn take(
     let me = unsafe { GetCurrentProcess() };
     let mut mine = Vec::with_capacity(6);
     for value in pane.values() {
-        let handle = copy(holder.as_raw_handle() as Handle, value, me).map_err(|e| e.to_string())?;
+        let handle =
+            copy(holder.as_raw_handle() as Handle, value, me).map_err(|e| e.to_string())?;
         mine.push(unsafe { OwnedHandle::from_raw_handle(handle as _) });
     }
     let mut mine = mine.into_iter();
