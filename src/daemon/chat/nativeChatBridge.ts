@@ -1521,7 +1521,7 @@ export function createChatBridge<P extends ChatPane>(deps: NativeChatBridgeDeps<
    * the once-per-turn check.
    */
   const interruptLocked = async (id: string, agentSessionId: string,
-    opts: { turnId?: string; authorized?: () => Promise<boolean>; beforeWrite?: (turn: { id: string; startedAt: number }) => boolean;
+    opts: { turnId?: string; again?: boolean; authorized?: () => Promise<boolean>; beforeWrite?: (turn: { id: string; startedAt: number }) => boolean;
       native?: () => Promise<'interrupted' | 'not-written' | 'uncertain'>; nativeStillAimed?: () => boolean;
       fallbackRefused?: (verdict: ChatInterruptVerdict) => void; escWriting?: () => void; escWritten?: () => void } = {},
   ): Promise<ChatInterruptVerdict | 'busy'> => {
@@ -1556,6 +1556,7 @@ export function createChatBridge<P extends ChatPane>(deps: NativeChatBridgeDeps<
         readTitle: () => deps.pane(id)?.bridge.getTitle() ?? null,
         now,
         ...(opts.turnId !== undefined ? { expectedTurnId: opts.turnId } : {}),
+        ...(opts.again ? { again: true } : {}),
         ...(opts.authorized ? { authorized: opts.authorized } : {}),
         ...(opts.beforeWrite ? { beforeWrite: opts.beforeWrite } : {}),
         ...(opts.native ? { native: opts.native, noteInterrupt: () => { try { deps.pane(id)?.bridge.noteInterrupt?.(); } catch { /* best effort */ } } } : {}),
@@ -1865,7 +1866,17 @@ export function createChatBridge<P extends ChatPane>(deps: NativeChatBridgeDeps<
     }
     // No registry = "may be pending".
     if (!deps.approvals()) return 'unavailable';
-    return DESKTOP_INTERRUPT[await interruptLocked(id, agentSessionId, turnId !== undefined ? { turnId } : {})];
+    const aimed = turnId ?? deps.chatAgentState(id)?.turn?.id;
+    const ask = () => interruptLocked(id, agentSessionId, { again: true, ...(aimed !== undefined ? { turnId: aimed } : {}) });
+    let verdict = await ask();
+    if (verdict === 'cooldown') {
+      // The last ESC may have closed a menu, or stopped the turn before this
+      // one: once it has had its time, every check runs again for this turn.
+      const left = INTERRUPT_COOLDOWN_MS - (now() - lastEscAt(id));
+      await (deps.delay ?? sleep)(Math.min(INTERRUPT_COOLDOWN_MS, Math.max(0, left)));
+      verdict = await ask();
+    }
+    return DESKTOP_INTERRUPT[verdict];
   };
 
   const desktopRewind = async (id: string, opts: { kitty?: boolean } = {}): Promise<ClaudeRewindResult> => {

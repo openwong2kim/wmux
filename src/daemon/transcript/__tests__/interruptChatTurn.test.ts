@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { interruptChatTurn, type ChatInterruptDeps } from '../interruptChatTurn';
-import { TITLE_FRESH_MS, screenShowsRunningTurn, titleShowsRunningTurn } from '../chatScreenGate';
+import { TITLE_FRESH_MS, screenShowsRunningTurn, titleShowsRunningTurn, type TitleEvidence } from '../chatScreenGate';
 import type { AgentStatus } from '../../../shared/types';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,7 +27,7 @@ function fixture() {
     escAt: 0, now: 10_000,
   };
   let screen: string[] | null = frames['claude-tool'];
-  let title: { title: string; at: number } | null = null;
+  let title: TitleEvidence | null = null;
   const write = vi.fn((data: string) => { if (data === '\x1b') state.escAt = state.now; return true; });
   const deps: ChatInterruptDeps = {
     getTranscriptSessionId: () => state.transcript, hasOpenApproval: () => state.approval,
@@ -37,7 +37,7 @@ function fixture() {
   };
   return { deps, state, write, show: (rows: string[] | null) => { screen = rows; },
     frame: (name: string) => { screen = frames[name]; title = titleOf(name, state.now); state.slug = slugOf(name); },
-    setTitle: (t: { title: string; at: number } | null) => { title = t; } };
+    setTitle: (t: TitleEvidence | null) => { title = t; } };
 }
 
 describe('running-turn evidence against real captures', () => {
@@ -199,6 +199,34 @@ describe('chat Stop interrupts only a running turn', () => {
     f.state.now = f.state.escAt + 2_000;
     expect(await interruptChatTurn('conversation-1', f.deps)).toBe('sent');
     expect(f.write).toHaveBeenCalledTimes(2);
+  });
+  it('asked again, sends another ESC after the cooldown only while the agent shows that it works', async () => {
+    const f = fixture(); const again = { ...f.deps, again: true };
+    expect(await interruptChatTurn('conversation-1', again)).toBe('sent');
+    f.state.now += 1_000;
+    expect(await interruptChatTurn('conversation-1', again)).toBe('cooldown');
+    f.state.now += 1_000;
+    expect(await interruptChatTurn('conversation-1', again)).toBe('sent');
+    // No running row: a title from right after the ESC may be the stopped turn's last one.
+    f.show(frames['claude-streaming']); f.setTitle({ title: '◑ x', at: f.state.escAt + 200 });
+    f.state.now += 2_500;
+    expect(await interruptChatTurn('conversation-1', again)).toBe('not_running');
+    f.setTitle({ title: '◑ x', at: f.state.now - 100 });
+    expect(await interruptChatTurn('conversation-1', again)).toBe('sent');
+    expect(f.write).toHaveBeenCalledTimes(3);
+  });
+  it('goes by the agent\'s own report of work, however old its window title is', async () => {
+    const program = { slug: 'claude', state: 'working' as const, at: 1_200 };
+    const f = fixture(); f.show(frames['claude-streaming']);
+    // The last ESC is newer than the title, and from before this turn.
+    f.setTitle({ title: '◑ x', at: 100, program }); f.state.escAt = 500;
+    expect(await interruptChatTurn('conversation-1', f.deps)).toBe('sent');
+    f.state.now += 5_000;
+    expect(await interruptChatTurn('conversation-1', { ...f.deps, again: true })).toBe('sent');
+    f.state.now += 5_000; f.setTitle({ title: '◑ x', at: 100, program: { ...program, state: 'idle', at: f.state.now } });
+    expect(await interruptChatTurn('conversation-1', { ...f.deps, again: true })).toBe('not_running');
+    const none = fixture(); none.show(frames['claude-streaming']); none.setTitle({ title: '', at: 0, program });
+    expect(await interruptChatTurn('conversation-1', none.deps)).toBe('sent');
   });
   it('re-checks after the screen read and the authorization', async () => {
     const f = fixture();

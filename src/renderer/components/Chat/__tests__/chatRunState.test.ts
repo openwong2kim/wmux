@@ -15,6 +15,15 @@ describe('truthful chat progress', () => {
     expect(chatRunState({ ...base, events: finished, turnOpen: true })).toBe('working');
     expect(chatRunState({ ...base, events: [...finished, { id: 'next', kind: 'user_text', text: 'next' }], status: 'idle' })).toBe('unconfirmed');
   });
+  it('is ready after a command the CLI answered itself, unless a turn runs or a prompt is out', () => {
+    const command: TurnEvent[] = [{ id: 'm', kind: 'meta', subtype: 'slash_command', label: '/model opus' }, { id: 'o', kind: 'meta', subtype: 'command_output', label: 'Local command output' }];
+    for (const rows of [command.slice(0, 1), command, [...events, ...command]]) {
+      expect(chatRunState({ ...base, events: rows, status: 'idle' })).toBe('ready');
+      expect(chatRunState({ ...base, events: rows, status: 'running' })).toBe('working');
+      expect(chatRunState({ ...base, events: rows, turnOpen: true })).toBe('working');
+      expect(chatRunState({ ...base, events: rows, sent: true })).toBe('waiting');
+    }
+  });
   it('keeps a silent open turn running even without an attention status', () => {
     expect(chatRunState({ ...base, turnOpen: true })).toBe('working');
   });
