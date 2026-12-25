@@ -15,6 +15,7 @@ import { BOT_IMPORT_APP_NAMES } from '../../../shared/botImportApps';
 import { useEffect, useState } from 'react';
 import type { ApprovalRuleNeed } from '../../../shared/botApproval';
 import type { RoomCard as RoomCardData } from '../../../shared/room';
+import { useStore } from '../../stores';
 import Button from '../ui/Button';
 import { FOCUS_RING } from '../focusRing';
 import { KeyUseDetails } from './KeyUseDetails';
@@ -73,7 +74,17 @@ export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
     <div data-approval-answers={id} data-approval-phase={phase.phase} className="mt-1.5 flex flex-col gap-1">
       {req?.keyUse && <KeyUseDetails use={req.keyUse} pending={phase.phase === 'pending'} t={t} />}
       {phase.phase === 'pending' && req?.keyUse?.above.map((l) => (
-        <p key={l.code} data-key-use-above={l.code} className="text-[11px] text-[var(--text-muted)]">{l.code === 'both' ? t(l.names.length > 0 ? 'room.approval.keyUse.both' : 'room.approval.keyUse.bothUnknown', { folders: l.names.join(', ') })
+        <p key={l.code} data-key-use-above={l.code} className="text-[11px] text-[var(--text-muted)]">{l.code === 'both' ? (
+          <>
+            {t(`room.approval.keyUse.${l.remembered ? 'remembers' : 'both'}${l.names.length > 0 ? '' : 'Unknown'}`, { folders: l.names.join(', ') })}
+            {l.remembered && (
+              <>
+                {' '}
+                <button type="button" data-key-use-memory onClick={() => useStore.getState().openBotSettings(req.botId, 'memory')} className={`rounded-[4px] underline hover:text-[var(--text-main)] ${FOCUS_RING}`}>{t('room.approval.keyUse.openMemory')}</button>
+              </>
+            )}
+          </>
+        )
             : l.code === 'repoIn' ? t('room.approval.keyUse.repoIn', { folder: l.folder })
               : t(`room.approval.keyUse.${l.code}`)}</p>
       ))}

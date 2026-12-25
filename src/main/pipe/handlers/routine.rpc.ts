@@ -63,7 +63,8 @@ import { ROUTINE_RPC, ROUTINE_LIMITS, type RoutineOwnerSetParams, type RoutineSe
 import { dmThreadId, parseThreadId } from '../../../shared/room';
 import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } from '../../factory/factoryHost';
-import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteMarkRefusal } from '../../factory/conversationMarks';
+import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteFoldersShown, noteMarkRefusal, saveConversationNotes } from '../../factory/conversationMarks';
+import { getSavedFrom, savingFromConversation } from '../../factory/savedFrom';
 import { sameRequestBefore } from '../../factory/earlierRuns';
 import { getApprovalService, type ApprovalRoutineHost, type ApprovalService } from '../../factory/approvals';
 import { runningOwnerCardProof, runningOwnerWords, turnOnOwnerWords, type OwnerCardProof } from '../../factory/ownerAsked';
@@ -74,7 +75,7 @@ import { FileWatch, setFileWatch, type FileWatchDeps, type WatchedFolder } from 
 import { getFolderChanges, onFolderClosed } from '../../factory/folderChanges';
 import { getWakeQueue, onWakeDropped } from '../../factory/wakeQueue';
 import { getFactLog } from '../../factory/factLog';
-import { getRoomWriter, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo, type RoomWriter } from '../../factory/roomWriter';
+import { getRoomWriter, oneLine, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo, type RoomWriter } from '../../factory/roomWriter';
 import { cardWords, ownerAddresses, routineAddresses, routineWeb } from '../../factory/webAddresses';
 import { getFactorySettings, getFactorySettingsStore, onFactorySettingsChanged } from '../../factory/factorySettings';
 import { setBotRuntimePorts, type BotLifecycleEvent } from '../../factory/BotRuntime';
@@ -115,6 +116,9 @@ export interface RoutineHandlerDeps {
   /** Whether the bot's live conversation holds a signed-in task's data
    *  (none: yes). Default: conversationMarks.ts. */
   conversationSignedIn?: (botId: string) => boolean;
+  /** Records where a saved text's words come from; false: not on disk.
+   *  Default: savedFrom.ts. */
+  savingFrom?: typeof savingFromConversation;
   /** Whether the bot's running wake is tainted (unknown: yes). Default: wakeTaint.ts. */
   wakeTainted?: (botId: string) => boolean;
   /** The owner's card the running wake is on, or null. Default: ownerAsked.ts. */
@@ -169,6 +173,15 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     const before = (deps.askedBefore ?? sameRequestBefore)(bot.botId, 'routine');
     if (before) return refuse('not_authorized', `routine_set: ${before}`);
     const key = p.clientRoutineId ?? deps.defaultKey?.(bot.botId);
+    // Its runs are given these words again (savedFrom.ts); of a changed one,
+    // the words it had may be in them.
+    const had = typeof p.routineId === 'string' ? store.get(p.routineId) : null;
+    // The title as the store keeps it.
+    for (const text of [oneLine(p.title, ROUTINE_LIMITS.TITLE_MAX), p.prompt]) {
+      if (typeof text === 'string' && !(deps.savingFrom ?? savingFromConversation)(bot.botId, text, had?.botId === bot.botId ? [had.title, had.prompt] : [])) {
+        return refuse('not_started', 'wmux could not save where these words come from, so the routine was not saved; try again');
+      }
+    }
     return store.set({ botId: bot.botId, workspaceId: bot.workspaceId }, { ...(p as RoutineSetParams), ...(key ? { clientRoutineId: key } : {}) },
       (f, had) => routineAddresses(bot.botId, `${f.title}\n${f.prompt}`, (deps.ownerSaid ?? runningOwnerWords)(bot.botId), had));
   });
@@ -177,7 +190,15 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     const store = deps.store();
     if (ctx?.bot) {
       if (!store) return NOT_STARTED;
-      return { ok: true, routines: store.list(ctx.bot.botId) };
+      const routines = store.list(ctx.bot.botId);
+      const from = getSavedFrom().of(ctx.bot.botId, routines.flatMap((r) => [r.title, r.prompt]));
+      if (from) noteFoldersShown(ctx.bot.botId, from);
+      try {
+        await saveConversationNotes(ctx.bot.botId);
+      } catch {
+        return refuse('not_started', 'wmux could not save that this conversation reads your routines; try again');
+      }
+      return { ok: true, routines };
     }
     if (ctx?.operator !== true) return refuse('not_authorized', 'this call needs a bot identity or the operator');
     if (!store) return NOT_STARTED;
@@ -394,6 +415,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
           const writer = getRoomWriter();
           return writer ? wakeReplyTo(writer, runningWake(resolveRoomPorts(), botId), workspaceId, threadId) : undefined;
         },
+        foldersOf: (r) => getSavedFrom().of(r.botId, [r.title, r.prompt]),
         factoryEnabled: () => getFactorySettings().enabled,
         emit: (payload: BotEventPayload) => {
           const win = deps.getMainWindow();

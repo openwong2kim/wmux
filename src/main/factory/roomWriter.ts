@@ -63,7 +63,7 @@ import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
 import { formatLaneRefusal } from './laneRefusalText';
 import type { LedgerEntry } from '../../shared/ledger';
-import { cardMarksOf } from './conversationMarks';
+import { fitOrigins, cardMarksOf } from './conversationMarks';
 import { redactStoredSecrets, redactStoredSecretsDeep } from './secretRedaction';
 import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
 import type { BotGroup } from '../../shared/botGroup';
@@ -1702,7 +1702,7 @@ function taskWordMarks(fact: Fact, taskOf: ((taskId: string) => Pick<LedgerEntry
   // A verdict's own words come from its bot's conversation (PrVerdictRecord).
   const own = fact.kind === 'verdict.recorded' ? sanitizeConversationFolders(fact.payload?.readFolders) : undefined;
   const botId = own ? fact.ref?.botId : d?.origin.botId;
-  const read = own ? [...new Set([...own, ...(d?.readFolders ?? [])])] : d?.readFolders;
+  const read = own ? fitOrigins([...own, ...(d?.readFolders ?? [])]) : d?.readFolders;
   return read && botId ? { botId, conversation: `task:${taskId}`, connectedRead: read } : undefined;
 }
 
