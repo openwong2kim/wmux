@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import { useT } from '../../hooks/useT';
 import { FOCUS_RING } from '../focusRing';
 import { placePopover } from '../AgentToolbar/placePopover';
+import { useHeaderCardClose } from './useHeaderCardClose';
 import Popover, { PopoverSection } from '../ui/Popover';
 import Button from '../ui/Button';
 import BotAvatar from '../Room/BotAvatar';
@@ -59,30 +60,7 @@ export function HandCard({ grant, pane, bot, anchor, triggerRef, onClose, now = 
     const h = cardRef.current?.offsetHeight;
     if (h && h !== height) setHeight(h);
   });
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      const target = e.target as Node;
-      if (cardRef.current?.contains(target) || triggerRef?.current?.contains(target)) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-      onClose();
-    };
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (cardRef.current?.contains(target) || triggerRef?.current?.contains(target)) return;
-      onClose();
-    };
-    document.addEventListener('keydown', onKey, true);
-    document.addEventListener('mousedown', onDown);
-    window.addEventListener('resize', onClose);
-    return () => {
-      document.removeEventListener('keydown', onKey, true);
-      document.removeEventListener('mousedown', onDown);
-      window.removeEventListener('resize', onClose);
-    };
-  }, [onClose, triggerRef]);
+  useHeaderCardClose(cardRef, triggerRef, onClose);
 
   const port = getBotHandPort();
   const name = bot?.name ?? t('hand.aBot');

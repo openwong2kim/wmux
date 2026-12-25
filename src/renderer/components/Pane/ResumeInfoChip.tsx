@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { placePopover } from '../AgentToolbar/placePopover';
+import { useHeaderCardClose } from './useHeaderCardClose';
 import { notePaneFenceError, notePaneFenceResult, toastPaneFenceRefusal } from '../../utils/paneFence';
 import { useT } from '../../hooks/useT';
 import { useStore } from '../../stores';
@@ -169,35 +170,10 @@ function HeaderPanel({ anchor, byKeyboard, triggerRef, onClose, style, children 
     const h = ref.current?.offsetHeight;
     if (h && h !== height) setHeight(h);
   });
-  useEffect(() => {
-    const inside = (e: Event) => [ref, triggerRef].some((r) => r.current?.contains(e.target as Node));
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (inside(e)) { e.preventDefault(); e.stopPropagation(); triggerRef.current?.focus(); }
-      onClose();
-    };
-    const onDown = (e: MouseEvent) => { if (!inside(e)) onClose(); };
-    document.addEventListener('keydown', onKey, true);
-    document.addEventListener('mousedown', onDown);
-    window.addEventListener('resize', onClose);
-    return () => {
-      document.removeEventListener('keydown', onKey, true);
-      document.removeEventListener('mousedown', onDown);
-      window.removeEventListener('resize', onClose);
-    };
-  }, [onClose, triggerRef]);
+  useHeaderCardClose(ref, triggerRef, onClose, { refocus: true });
   useEffect(() => {
     if (byKeyboard) ref.current?.querySelector<HTMLElement>('button, input')?.focus();
   }, [byKeyboard]);
-  // The panel is outside its pane. When that is hidden (another workspace, a
-  // zoomed neighbour), the button loses its size and the panel goes with it.
-  useEffect(() => {
-    const trigger = triggerRef.current;
-    if (!trigger || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => { if (trigger.getClientRects().length === 0) onClose(); });
-    observer.observe(trigger);
-    return () => observer.disconnect();
-  }, [onClose, triggerRef]);
   return createPortal(
     <div
       ref={ref}
