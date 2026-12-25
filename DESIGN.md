@@ -1578,9 +1578,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   it, and are counted first in the main-text line above the steps; they have no
   colour or icon of their own. In a synced or shared folder one main-text line
   says that they go for the others too. Where wmux may not look
-  into the Trash, a muted line under the file says so, and a ghost button beside
-  Undo deletes the copies kept for it, with their size. Colour carries the state
-  only. What has no card any more (of a removed bot, or a record that cannot
+  into the Trash, one muted line above Undo says so for all of them, and a
+  ghost button beside Undo deletes the copies kept for it, with their size.
+  Colour carries the state only. What has no card any more (of a removed bot, or a record that cannot
   be read) is a stacked row in Settings › Bots, there only while there is one.
 - **Grant confirm (pending owner approval, 2026-12-07):** the connection
   tick's quiet alert dialog shape (480px): title "Let <identity> wake

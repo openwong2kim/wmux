@@ -93,7 +93,6 @@ function StepRow({ step, t, onShow }: { step: FolderChangeStepView; t: T; onShow
         {step.alike && <div data-folder-step-alike className={flag}>{t(step.newFolder ? 'room.folderChange.alikeFolder' : 'room.folderChange.alike', { name: inWords(step.alike) })}</div>}
         {step.moreNames && !step.alike && <div className={line}>{t('room.folderChange.moreNames')}</div>}
         {step.outside && <div data-folder-step-outside className={line}>{t('room.folderChange.stepOutside')}</div>}
-        {step.unseen && <div data-folder-step-unseen className={line}>{t(`room.folderChange.unseen.${step.unseen}`)}</div>}
         {step.why && <div data-folder-step-why className="break-words text-[11px] text-[var(--accent-red)]"><bdi>{plainName(step.why)}</bdi></div>}
       </div>
       {onShow && (
@@ -189,6 +188,8 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
           <p data-folder-change-message className={v.message ? 'text-[12px] text-[var(--text-sub)]' : 'text-[12px] text-[var(--accent-green)]'}>
             {v.message ? t('room.folderChange.state.part', { count: v.steps.filter((s) => s.done).length, total: v.steps.length }) : t('room.folderChange.state.applied')}
           </p>
+          {/* Once: without Full Disk Access it is so for every file. */}
+          {(['copy', 'gone'] as const).filter((u) => v.steps.some((s) => s.unseen === u)).map((u) => <p key={u} data-folder-change-unseen={u} className="text-[12px] text-[var(--text-muted)]">{t(`room.folderChange.unseen.${u}`)}</p>)}
           {port && (
             <div className="flex flex-wrap items-center gap-1.5">
               {button('undo', 'secondary', () => port.putBack(v.id))}

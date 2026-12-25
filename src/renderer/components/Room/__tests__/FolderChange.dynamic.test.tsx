@@ -67,10 +67,11 @@ it('files for the Trash stand last, by the folder they are in, said in words and
   await show(make(change({ state: 'applied', undoUntil: 5, steps: [{ ...away, done: true }] })), { card: card({ changedSeq: 6 }) });
   expect($('[data-testid="folder-step-show"]')).toBeNull();
   expect(host.textContent).toContain('undoHintTrash');
-  expect([$('[data-folder-step-unseen]'), $('[data-folder-change-synced]')]).toEqual([null, null]);
+  expect([$('[data-folder-change-unseen]'), $('[data-folder-change-synced]')]).toEqual([null, null]);
   const release = vi.fn(async () => ({ ok: false as const, error: 'x' }));
-  await show(make(change({ state: 'applied', undoUntil: 5, synced: true, steps: [{ ...away, done: true, unseen: 'copy' }] }), { release }), { card: card({ changedSeq: 7 }) });
-  expect([$('[data-folder-step-unseen]')?.textContent, $('[data-folder-change-synced]')?.textContent]).toEqual(['room.folderChange.unseen.copy', 'room.folderChange.synced']);
+  await show(make(change({ state: 'applied', undoUntil: 5, synced: true, steps: [{ ...away, done: true, unseen: 'copy' }, { ...away, to: '/h/b.pdf', done: true, unseen: 'copy' }] }), { release }), { card: card({ changedSeq: 7 }) });
+  expect([$('[data-folder-change-unseen]')?.textContent, $('[data-folder-change-synced]')?.textContent]).toEqual(['room.folderChange.unseen.copy', 'room.folderChange.synced']);
+  expect(host.querySelectorAll('[data-folder-change-unseen]')).toHaveLength(1);
   await click('folder-change-release');
   expect(release).toHaveBeenCalledWith('chg-00000000000000aa');
 });
