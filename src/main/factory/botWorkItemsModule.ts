@@ -26,7 +26,9 @@ import { liveTaskPrs } from './botTasks';
 import { getBotDirectory } from './botStore';
 import { getBotRuntime } from './BotRuntime';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeTainted, type GuestProvenance } from './wakeTaint';
-import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, markConversation, noteMarkRefusal } from './conversationMarks';
+import { noteFoldersRemembered, saveConversationNotes, TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, markConversation, noteMarkRefusal } from './conversationMarks';
+import { itemTexts } from './rememberedTexts';
+import { getSavedFrom, savingFromConversation } from './savedFrom';
 import { getTaskLedger } from '../deck/taskLedgerHost';
 import { getBotWorkflowStore } from './botWorkflow';
 import { getHandoffRouter } from './handoffRouter';
@@ -203,10 +205,24 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
     // A check-back turn is clean only while what it reads is: fails closed.
     let checkback: boolean;
     try { checkback = p.checkbackWake?.(turn.wakeId) ?? false; } catch { checkback = true; }
+    // Words it is given may come from connected folders; saved before they go.
+    const remembered = (texts: readonly string[]): void => {
+      const from = getSavedFrom().of(bot.id, texts);
+      if (from) noteFoldersRemembered(bot.id, from);
+    };
+    const given = async <T>(answer: T): Promise<T | Refusal> => {
+      try {
+        await saveConversationNotes(bot.id);
+        return answer;
+      } catch {
+        return refuse('UNAVAILABLE', 'wmux could not save that this conversation reads your work items; try again');
+      }
+    };
     // The rest of this wake and every later one in this conversation store no words.
     const handedOutside = () => { outsideRead.add(turn.wakeId); markOutside(bot.id); };
     const toBot = (view: WorkItemView) => {
       const b = botItem(view);
+      remembered(itemTexts(view));
       if (!checkback) return b;
       const fenced = fenceOutsideText(b);
       if (fenced.outsideText) handedOutside();
@@ -231,7 +247,8 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
         const taskIds = [...new Set(closed.flatMap((i) => i.links.filter((l) => l.kind === 'task').map((l) => l.id)))];
         let prs = new Map<string, BotTaskPr>();
         try { prs = await (p.taskPrs ?? (async () => new Map<string, BotTaskPr>()))(bot, taskIds); } catch { prs = new Map(); }
-        return {
+        remembered(closed.map((i) => i.title));
+        return given({
           ok: true,
           recentlyClosed: closed.map((i) => {
             const pr = i.links.filter((l) => l.kind === 'task').map((l) => prs.get(l.id)).find((x) => x !== undefined);
@@ -239,11 +256,11 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
             if ('outsideText' in t && t.outsideText) handedOutside();
             return { n: i.n, title: t.title, ...('outsideText' in t ? { outsideText: t.outsideText } : {}), status: i.status, ...(pr ? { pr: pr.number } : {}) };
           }),
-        };
+        });
       }
       const at = now();
       const open = file.items.filter((i) => isOpenWorkItemStatus(i.status));
-      return { ok: true, items: open.map((i) => toBot(itemView(i, bot, p, at))), closed: file.items.length - open.length };
+      return given({ ok: true, items: open.map((i) => toBot(itemView(i, bot, p, at))), closed: file.items.length - open.length });
     }
     if (action !== 'add' && action !== 'update' && action !== 'link' && action !== 'close') {
       return refuse('INVALID_ARGUMENT', 'action is add, update, link, close or list');
@@ -307,13 +324,18 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
         const why = workItemTextRefusal(bot.id, p, outsideRead.has(turn.wakeId));
         if (why) return refuse('FAILED_PRECONDITION', `work_item: ${why}`);
       }
+      // Where its words come from is on disk before they are.
+      const old = action === 'add' ? null : file.items.find((i) => i.n === Number(n));
+      for (const text of itemTexts(fields.fields)) {
+        if (!savingFromConversation(bot.id, text, old ? itemTexts(old) : [])) return refuse('UNAVAILABLE', 'wmux could not save where these words come from, so nothing was written; try again');
+      }
       if (action === 'add') return botAdd(file, fields.fields, status, at);
       if (action === 'link') return botLink(file, Number(n), link as WorkItemLink, at);
       if (action === 'close') return botUpdate(file, Number(n), fields.fields, status ?? 'done', askOpen, at, guard);
       return botUpdate(file, Number(n), fields.fields, status, askOpen, at, guard);
     }, { grows: action === 'add' || action === 'link' || writesText });
     if (!result.ok) return result;
-    return { ok: true, item: toBot(itemView((result as { item: WorkItem }).item, bot, p, now())) };
+    return given({ ok: true, item: toBot(itemView((result as { item: WorkItem }).item, bot, p, now())) });
   });
 }
 

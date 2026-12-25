@@ -33,6 +33,7 @@ import type { FactoryRefusal } from '../../../shared/botSurface';
 import { parseThreadId, type ThreadId } from '../../../shared/room';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } from '../../factory/factoryHost';
 import { getFactLog, type FactLog } from '../../factory/factLog';
+import { savingFromConversation } from '../../factory/savedFrom';
 import { BotStore, botsFilePath, setBotStore } from '../../factory/botStore';
 import { GuestWorkspaceStore, crossesGuestBoundary, expectGuestWorkspaces, guestWorkspacesPath, setGuestWorkspaceStore } from '../../factory/guestWorkspaces';
 import type { RoutineRun } from '../../../shared/wake';
@@ -336,6 +337,11 @@ export function registerBotRpcHandlers(
         noteMarkRefusal(botId, 'tainted');
         return refuse('not_authorized', TAINTED_CONVERSATION_SAVES_NOTHING);
       }
+    }
+    // A job is in every later session: where its words come from goes first.
+    if (caller.kind === 'bot' && job !== null) {
+      const old = l.store.get(botId)?.job;
+      if (!savingFromConversation(botId, job, old ? [old] : [])) return refuse('not_started', 'wmux could not save where these words come from, so the job was not set; try again');
     }
     const r = l.store.setJob(botId, job);
     if (!r.ok) return refuse(r.code, r.code === 'invalid_argument' ? `job must be 1-${BOT_JOB_MAX} characters, no control characters but newlines` : r.message);

@@ -444,6 +444,8 @@ export interface BotRuntimePorts {
   /** The connected folders the texts every session of the bot starts with come
    *  from, or null (savedFrom.ts). */
   rememberedFolders?: (profile: BotProfile) => string[] | null;
+  /** The same of a routine's own words, which its runs are given. */
+  routineFolders?: (botId: string, routineId: string) => string[] | null;
   /** The connected folders what the wake brings came from (wakeTaint.ts wakeFolders). */
   wakeFolders?: (item: WakeItem) => string[] | null;
   /** Whether the wake bot `botId` runs now is attended and untainted
@@ -1981,6 +1983,10 @@ export class BotRuntime {
       if ((!s.live.ephemeral || cleanOwn) && this.wakeTainted(item)) markConversation(botId, 'tainted');
       const from = ports.wakeFolders?.(item);
       if (from) noteFoldersShown(botId, from);
+      // The routine it is about is told in its prompt again.
+      const runs = this.runOfWake(item)?.routineId;
+      const kept = runs ? ports.routineFolders?.(botId, runs) : null;
+      if (kept) noteFoldersRemembered(botId, kept);
       // Its prompt tells of the run's other workers as well.
       const others = this.otherRunTasks(botId, item);
       if (others?.some((t) => t.tainted)) markConversation(botId, 'tainted');
