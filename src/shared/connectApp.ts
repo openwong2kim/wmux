@@ -63,7 +63,8 @@ export interface AppOffer {
 /** Where a request under way stands. `confirm`: the service signs in at other
  *  addresses than the catalog knows, and the browser opens once the owner
  *  approves them (`approve`). */
-export interface AppProgress { phase: 'sign_in' | 'confirm' | 'tools'; consent?: ConnectorOAuthResult['consent'] }
+/** `signedIn`: a sign-in was made for it, which stays stored. */
+export interface AppProgress { phase: 'sign_in' | 'confirm' | 'tools'; consent?: ConnectorOAuthResult['consent']; signedIn?: true }
 
 /** Main-window IPC ({workspaceId, cardId, act, ...}); answers AppCardAnswer. */
 export const APP_CARD_IPC = 'factory:app-card';

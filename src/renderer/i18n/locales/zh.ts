@@ -3394,6 +3394,7 @@ export const zh = {
   'room.notice.skill.toRead.body': "它太长，放不进审批卡片。在这台电脑的 wmux 中打开、阅读并批准之前，不会加载任何内容。",
   'room.notice.app.connected': "已连接：{app} · {count} 个只读工具",
   'room.notice.app.declined': "未连接：{app}",
+  'room.notice.app.declinedKept': "未连接：{app}。在“连接器”中断开之前，你的登录会一直保存",
   'room.notice.secret.deleted': "密钥已删除：{name}",
   'room.notice.secret.deleted.body': "所有者已在设置的密钥中将其删除。已在运行的工作进程在停止前仍会保留它，机器人下次唤醒时会被告知它已不存在。",
   'room.notice.secret.declined': "没有该密钥：{name}",

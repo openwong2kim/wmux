@@ -73,8 +73,9 @@ export interface WakeEnqueueInput {
 /** How far past PER_BOT_QUEUE_CAP an `overCap` wake may go, by reason kind.
  *  A handoff of this kind is an answer: one per question, and a workspace
  *  holds at most 20 open questions (HANDOFF_STORE_LIMITS.OPEN_ASKS_PER_WORKSPACE).
- *  Human messages are rare; a few are enough. Other kinds get no reserve. */
-export const OVER_CAP_RESERVE: Readonly<Partial<Record<WakeReason['kind'], number>>> = { handoff: 20, human: 8 };
+ *  Human messages are rare; a few are enough. `facts`: the owner's answer to a
+ *  bot's card for an app (appCards.ts OPEN_PER_BOT). Other kinds get no reserve. */
+export const OVER_CAP_RESERVE: Readonly<Partial<Record<WakeReason['kind'], number>>> = { handoff: 20, human: 8, facts: 3 };
 
 export type WakeDropCode = NonNullable<WakeItem['dropped']>['code'];
 

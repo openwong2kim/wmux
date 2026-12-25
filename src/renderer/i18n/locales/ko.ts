@@ -2645,6 +2645,7 @@ export const ko = {
   'room.notice.skill.toRead.body': "승인 카드에 담기에는 길어요. 이 컴퓨터의 wmux에서 열어 읽고 승인하기 전에는 아무것도 불러오지 않아요.",
   'room.notice.app.connected': "연결됨: {app} · 읽기 도구 {count}개",
   'room.notice.app.declined': "연결하지 않음: {app}",
+  'room.notice.app.declinedKept': "연결하지 않음: {app}. 로그인은 커넥터에서 해제할 때까지 저장됩니다",
   'room.notice.secret.deleted': "키 삭제됨: {name}",
   'room.notice.secret.deleted.body': "소유자가 설정의 키 목록에서 삭제했어요. 이미 실행 중인 워커는 멈출 때까지 갖고 있고, 봇의 다음 깨우기에 키가 없어졌다고 알려요.",
   'room.notice.secret.declined': "키 없음: {name}",

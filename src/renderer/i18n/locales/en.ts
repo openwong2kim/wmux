@@ -3260,6 +3260,7 @@ export const en = {
   'room.notice.skill.toRead.body': "It is too long for an approval card. Nothing of it loads until you open it, read it and approve it in wmux on this computer.",
   'room.notice.app.connected': "Connected: {app} · {count} reading tools",
   'room.notice.app.declined': "Not connected: {app}",
+  'room.notice.app.declinedKept': "Not connected: {app}. Your sign-in stays stored until you disconnect it in Connectors",
   'room.notice.secret.deleted': "Key deleted: {name}",
   'room.notice.secret.deleted.body': "The owner deleted it from the keys in Settings. Workers already running keep it until they stop, and the bot's next wake is told it is gone.",
   'room.notice.secret.declined': "Key not available: {name}",

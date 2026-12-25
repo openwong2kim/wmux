@@ -30,19 +30,20 @@ let answer: (r: ConnectAppResult) => void;
 let given: GiveAppResult;
 let signedIn: boolean;
 let canceled: string[];
+let works: boolean;
 let deps: AppCardDeps;
 let cards: AppCards;
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-app-card-'));
   writer = new RoomWriter({ dir: path.join(dir, 'rooms'), now: () => now });
-  notices = []; connects = []; canceled = []; now = 1_000; signedIn = false;
+  notices = []; connects = []; canceled = []; now = 1_000; signedIn = false; works = true;
   given = { ok: true, connectorId: 'con-00000001', tools: 2 };
   deps = {
     writer: () => writer,
     apps: () => ({
       connect: (b, s) => { connects.push(`${b} ${s}`); return new Promise((r) => { answer = r; }); },
-      signedIn: () => signedIn,
+      signedIn: () => signedIn, works: () => works,
       progress: () => ({ phase: 'sign_in' as const }), approve: () => undefined, cancel: (b, s) => { canceled.push(`${b} ${s}`); }, give: () => given,
     }),
     bot: () => ({ enabled: true, template: 'custom', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }),
@@ -85,7 +86,7 @@ describe('who may ask', () => {
     ['a conversation with signed-in data', 'notes', { signedIn: () => true, attended: () => false }, /new conversation/],
     ['a computer without the sandbox', 'notes', { sandbox: async () => ({ ok: false, reason: 'no bwrap' }) }, /no bwrap/],
     ['locked sign-ins', 'notes', { locked: () => true }, /locked/],
-    ['an app the bot has', 'notes', { connectors: () => [{ name: 'notes', remote: { url: 'https://notes.example/mcp', headers: {} }, tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector] }, /connectors \["notes"\]/],
+    ['an app the bot has', 'notes', { connectors: () => [{ name: 'notes', secrets: [], remote: { url: 'https://notes.example/mcp', headers: {} }, tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector] }, /connectors \["notes"\]/],
   ] as Array<[string, string, Partial<AppCardDeps>, RegExp]>)('refuses with a reason and no card: %s', async (_what, app, over, why) => {
     Object.assign(deps, over);
     const r = await ask(app);
@@ -118,7 +119,7 @@ describe('the owner\'s answer', () => {
     const id = await card();
     expect(act(id, 'state').phase).toBe('waiting');
     expect(act(id, 'connect').phase).toBe('sign_in');
-    act(id, 'connect');
+    act(id, 'connect'); await settled();
     expect(connects).toEqual([`${BOT.botId} notes`]);
     answer({ ok: true, offer: OFFER }); await settled();
     expect(act(id, 'state')).toMatchObject({ phase: 'offer', offer: OFFER });
@@ -136,14 +137,14 @@ describe('the owner\'s answer', () => {
 
   it('says why it ended without a connection, and lets the owner try again', async () => {
     const id = await card();
-    act(id, 'connect'); answer({ ok: false, code: 'not_signed_in' }); await settled();
+    act(id, 'connect'); await settled(); answer({ ok: false, code: 'not_signed_in' }); await settled();
     expect(act(id, 'state')).toMatchObject({ phase: 'waiting', why: 'not_signed_in' });
     expect(act(id, 'connect').phase).toBe('sign_in');
     act(id, 'cancel');
     answer({ ok: true, offer: OFFER }); await settled();
     // What a canceled try brings is not offered.
     expect(act(id, 'state')).toEqual({ app: { id: 'notes', name: 'Notes', broad: true }, phase: 'waiting' });
-    act(id, 'connect'); answer({ ok: true, offer: OFFER }); await settled();
+    act(id, 'connect'); await settled(); answer({ ok: true, offer: OFFER }); await settled();
     given = { ok: false, code: 'bad_tools' };
     expect(act(id, 'give', { offerId: 'app-1', tools: [] }).phase).toBe('offer');
     given = { ok: false, code: 'changed' };
@@ -154,7 +155,7 @@ describe('the owner\'s answer', () => {
   it('closes the card when the bot got the app on the Connectors page meanwhile', async () => {
     const id = await card();
     act(id, 'connect');
-    deps.connectors = () => [{ id: 'con-00000001', name: 'my-notes', remote: { url: 'https://notes.example/mcp', headers: {} }, tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector];
+    deps.connectors = () => [{ id: 'con-00000001', name: 'my-notes', secrets: [], remote: { url: 'https://notes.example/mcp', headers: {} }, tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector];
     expect(act(id, 'state').phase).toBe('done');
     // What still ran for the card is stopped.
     expect(canceled).toEqual([`${BOT.botId} notes`]);
@@ -173,14 +174,61 @@ describe('the owner\'s answer', () => {
 
   it('says when a canceled try left a sign-in stored, and stops for a removed bot', async () => {
     const id = await card();
-    act(id, 'connect'); act(id, 'cancel');
+    act(id, 'connect'); await settled(); act(id, 'cancel');
     answer({ ok: false, code: 'canceled', signedIn: true }); await settled();
     expect(act(id, 'state')).toMatchObject({ phase: 'waiting', kept: true });
     act(id, 'connect');
+    await settled();
     cards.botRemoved(BOT.botId);
     expect(canceled).toHaveLength(2);
     answer({ ok: true, offer: OFFER }); await settled();
     expect(act(id, 'state')).not.toHaveProperty('offer');
+    // Its card closes when it is looked at, whatever is pressed, and nothing connects.
+    deps.bot = () => null;
+    const tries = connects.length;
+    expect(act(id, 'connect').phase).toBe('done');
+    expect(connects).toHaveLength(tries);
+    expect(writer.get('ws-1', id)?.state).toBe('resolved');
+    expect(notices).toEqual([]);
+  });
+
+  it('a try right after Cancel waits for the canceled one to stop', async () => {
+    const id = await card();
+    act(id, 'connect'); await settled();
+    const first = answer;
+    act(id, 'cancel'); act(id, 'connect'); await settled();
+    expect(connects).toHaveLength(1);
+    expect(['sign_in', 'tools']).toContain(act(id, 'state').phase);
+    first({ ok: false, code: 'canceled' }); await settled();
+    expect(connects).toHaveLength(2);
+    answer({ ok: true, offer: OFFER }); await settled();
+    expect(act(id, 'state').phase).toBe('offer');
+  });
+
+  it('an app whose sign-in is gone can be asked for again, and does not count as given', async () => {
+    deps.connectors = () => [{ id: 'con-00000001', name: 'notes', secrets: [], remote: { url: 'https://notes.example/mcp', headers: {} }, tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector];
+    works = false;
+    const id = await card();
+    expect(act(id, 'state').phase).toBe('waiting');
+  });
+
+  it('says that a sign-in made from the card stays when the owner then says Not now', async () => {
+    const id = await card();
+    act(id, 'connect'); await settled(); answer({ ok: true, offer: OFFER, signedIn: true }); await settled();
+    act(id, 'decline');
+    expect(writer.find('ws-1', (c) => c.kind === 'fact')).toMatchObject({ notice: { code: 'app.declinedKept', args: { app: 'Notes' } } });
+    expect(notices[0]).toMatchObject({ title: 'The owner does not want to connect Notes now.', overCap: true });
+  });
+
+  it('tells nobody when the answer could not be saved, and it can be pressed again', async () => {
+    const id = await card();
+    const real = writer;
+    deps.writer = () => ({ get: (w, c) => real.get(w, c), find: () => null, openCards: () => [], append: () => null, setState: () => null });
+    expect(cards.act({ workspaceId: 'ws-1', cardId: id, act: 'decline' })).toMatchObject({ ok: false, code: 'not_saved' });
+    expect(notices).toEqual([]);
+    deps.writer = () => real;
+    expect(act(id, 'decline').phase).toBe('done');
+    expect(notices).toHaveLength(1);
   });
 
   it('answers only such a card, and is waiting again after a restart', async () => {

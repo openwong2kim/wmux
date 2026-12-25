@@ -40,13 +40,13 @@ export const CONNECT_APP_LIMITS = {
   OFFERS_MAX: 32,
 } as const;
 
-/** `signedIn`: it ended, and the sign-in made for it stays stored. */
-export type ConnectAppResult = { ok: true; offer: AppOffer } | { ok: false; code: ConnectAppRefusal; signedIn?: true };
+/** `signedIn`: a sign-in was made for it, which stays stored however it ends. */
+export type ConnectAppResult = { ok: true; offer: AppOffer; signedIn?: true } | { ok: false; code: ConnectAppRefusal; signedIn?: true };
 export type GiveAppResult = { ok: true; connectorId: string; tools: number } | { ok: false; code: ConnectAppRefusal };
 
 export interface ConnectAppDeps {
   store: () => Pick<ConnectorStore, 'list' | 'get' | 'save' | 'remove' | 'writeRefusal'> | null;
-  oauth: () => Pick<ConnectorOAuth, 'hasRecord' | 'status' | 'connect' | 'approve' | 'cancel' | 'revision'> | null;
+  oauth: () => Pick<ConnectorOAuth, 'hasRecord' | 'status' | 'connect' | 'approve' | 'cancel' | 'revision' | 'refusedByService'> | null;
   /** The service's tools with the sign-in, recorded before it is used
    *  (vaultLog.ts); null when it may not be used now. `auth-required` only when
    *  the service takes the sign-in no more; a throw is a failure. */
@@ -95,12 +95,17 @@ export class ConnectApp {
     return { there: there.length, ...(c ? { c } : {}) };
   }
 
+  /** Whether the connection's sign-in works, as far as is known here. */
+  works(connectorId: string): boolean {
+    const oauth = this.deps.oauth();
+    return !!oauth && oauth.hasRecord(connectorId) === true && !oauth.refusedByService(connectorId);
+  }
+
   /** Whether Connect uses a stored sign-in, with no browser. */
   signedIn(botId: string, serviceId: string): boolean {
     const service = (this.deps.services ?? CONNECTOR_SERVICES).find((s) => s.id === serviceId);
     const id = service && this.pick(botId, service).c?.id;
-    const oauth = this.deps.oauth();
-    return !!id && !!oauth && oauth.hasRecord(id) === true && !oauth.status(id).older;
+    return !!id && this.works(id) && !this.deps.oauth()?.status(id).older;
   }
 
   /** Steps 1 to 3. Opens the browser only when no sign-in is stored. */
@@ -116,7 +121,7 @@ export class ConnectApp {
     try {
       const r = await this.steps(botId, service, run);
       const end: ConnectAppResult = run.canceled ? refuse('canceled') : r;
-      return !end.ok && run.signedIn ? { ...end, signedIn: true } : end;
+      return run.signedIn ? { ...end, signedIn: true } : end;
     } catch {
       return refuse('unavailable');
     } finally {
@@ -247,7 +252,7 @@ export class ConnectApp {
   progress(botId: string, serviceId: string): AppProgress | null {
     const run = this.underWay.get(`${botId} ${serviceId}`);
     if (!run) return null;
-    if (!run.signingIn || !run.id) return { phase: 'tools' };
+    if (!run.signingIn || !run.id) return { phase: 'tools', ...(run.signedIn ? { signedIn: true as const } : {}) };
     const s = this.deps.oauth()?.status(run.id);
     return s?.status === 'confirm' && s.consent ? { phase: 'confirm', consent: s.consent } : { phase: 'sign_in' };
   }

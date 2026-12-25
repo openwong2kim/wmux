@@ -3205,6 +3205,7 @@ export const pl = {
   'room.notice.skill.toRead.body': "Jest za długa na kartę zatwierdzenia. Nic z niej się nie wczyta, dopóki nie otworzysz jej, nie przeczytasz i nie zatwierdzisz w wmux na tym komputerze.",
   'room.notice.app.connected': "Połączono: {app} · narzędzia do odczytu: {count}",
   'room.notice.app.declined': "Nie połączono: {app}",
+  'room.notice.app.declinedKept': "Nie połączono: {app}. Logowanie pozostaje zapisane, dopóki nie rozłączysz go w Konektorach",
   'room.notice.secret.deleted': "Klucz usunięty: {name}",
   'room.notice.secret.deleted.body': "Właściciel usunął go z kluczy w Ustawieniach. Działające workery zachowają go do zatrzymania, a przy następnym wybudzeniu bot dowie się, że go nie ma.",
   'room.notice.secret.declined': "Brak klucza: {name}",

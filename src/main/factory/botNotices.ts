@@ -27,6 +27,9 @@ export interface BotNoticeInput {
   /** Record it without waking the bot (it reads it with its next wake's
    *  facts or fact_poll). */
   quiet?: boolean;
+  /** It answers a question of the bot's, which waits for it: it may go past a
+   *  full queue (wakeQueue.ts OVER_CAP_RESERVE). */
+  overCap?: true;
   botId: string;
   workspaceId: string;
   /** One notice per key and bot. */
@@ -122,6 +125,7 @@ export function noticeBot(ports: BotNoticePorts, n: BotNoticeInput): Fact | null
       workspaceId: n.workspaceId,
       reason: { kind: 'facts', factIds: [fact.id], trigger: { kind: 'bot.notice' } },
       priority: 1,
+      ...(n.overCap ? { overCap: true as const } : {}),
       ...(threadId ? { threadId } : {}),
     });
   } catch (err) {

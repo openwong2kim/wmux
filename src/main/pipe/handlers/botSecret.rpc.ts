@@ -322,9 +322,10 @@ async function requestApp(bot: BotBinding, p: Record<string, unknown>, writer: R
   const apps = (deps.appCards ?? getAppCards)();
   if (!apps) return refusal('not_started', 'apps are not running yet');
   const why = p.why.trim();
+  // First, whatever comes of it: a retried turn counts its posts the same way.
+  const place = botCardPlace(p, deps.ports(), bot, writer, deps, 'ask for an app');
+  if ('ok' in place) return place;
   const r = await apps.ask(bot, p.app, (service) => {
-    const place = botCardPlace(p, deps.ports(), bot, writer, deps, 'ask for an app');
-    if ('ok' in place) return place;
     const posted = writer.post({
       workspaceId: bot.workspaceId,
       threadId: place.threadId,
@@ -780,6 +781,7 @@ export function createSecretModule(
     dispose() {
       offIpc?.();
       offIpc = null;
+      getAppCards()?.stop();
       setAppCards(null);
       setSecretGrantSource(null);
       setSecretUseLog(null);

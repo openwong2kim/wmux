@@ -28,7 +28,7 @@ export const APP_CARD_LIMITS = { OPEN_PER_BOT: 3 } as const;
 
 export interface AppCardDeps {
   writer: () => Pick<RoomWriter, 'get' | 'find' | 'openCards' | 'setState' | 'append'> | null;
-  apps: () => Pick<ConnectApp, 'connect' | 'approve' | 'cancel' | 'give' | 'progress' | 'signedIn'> | null;
+  apps: () => Pick<ConnectApp, 'connect' | 'approve' | 'cancel' | 'give' | 'progress' | 'signedIn' | 'works'> | null;
   bot: (botId: string) => Pick<BotProfile, 'enabled' | 'template' | 'role' | 'budget'> | null;
   /** The bot's connections now (connectorsForBot). */
   connectors: (botId: string) => readonly Connector[];
@@ -51,10 +51,13 @@ type Refused = { ok: false; code: 'invalid' | 'not_now'; message: string };
 const no = (code: Refused['code'], message: string): Refused => ({ ok: false, code, message });
 const REQUEST_KINDS: ReadonlySet<RoomCard['kind']> = new Set(['login_request']);
 
-interface Run { botId: string; service: string; offer?: AppOffer; why?: AppCardView['why']; kept?: true; connecting?: true }
+/** `signedIn`: a sign-in was made from this card. `kept`: say that it stays. */
+interface Run { botId: string; service: string; offer?: AppOffer; why?: AppCardView['why']; signedIn?: true; kept?: true; connecting?: true }
 
 export class AppCards {
   private readonly runs = new Map<string, Run>();
+  /** The last try of each bot and app; settles once it stopped, never rejects. */
+  private readonly tries = new Map<string, Promise<void>>();
   /** When the owner said Not now, by bot and app. */
   private readonly declined = new Map<string, number>();
 
@@ -111,24 +114,36 @@ export class AppCards {
     }
     if (card.state !== 'open') return this.view(card, service, { phase: 'done' });
     const { botId } = card.actor;
+    if (!this.deps.bot(botId)) {
+      // Removed since: nobody waits for the answer.
+      this.cancel(card.id);
+      this.runs.delete(card.id);
+      writer.setState(card.workspaceId, card.id, 'resolved');
+      return this.view(card, service, { phase: 'done' });
+    }
     // The owner gave the bot the app on the Connectors page meanwhile.
     const has = this.given(botId, service);
     if (has) {
       this.cancel(card.id);
-      this.connected(card, botId, service, has.name, has.tools);
-      return this.view(card, service, { phase: 'done' });
+      return this.connected(card, botId, service, has.name, has.tools);
     }
     switch (req.act) {
       case 'connect': if (service.setup === 'oauth') this.connect(card, botId, service, apps); break;
       case 'approve': if (typeof req.consentId === 'string') apps.approve(botId, service.id, req.consentId); break;
       case 'cancel': this.cancel(card.id); break;
       case 'give': return this.give(card, botId, service, apps, req);
-      case 'decline':
+      case 'decline': {
+        const run = this.runs.get(card.id);
+        const kept = run?.signedIn === true || run?.kept === true || (run?.connecting === true && apps.progress(botId, service.id)?.signedIn === true);
         this.cancel(card.id);
-        this.declined.set(`${botId} ${service.id}`, (this.deps.now ?? Date.now)());
-        this.settle(card, botId, { title: `Not connected: ${service.name}`, notice: { code: 'app.declined', args: { app: service.name } } },
+        const words = kept
+          ? { title: `Not connected: ${service.name}. Your sign-in stays stored until you disconnect it in Connectors`, code: 'app.declinedKept' }
+          : { title: `Not connected: ${service.name}`, code: 'app.declined' };
+        const answer = this.settle(card, service, botId, { title: words.title, notice: { code: words.code, args: { app: service.name } } },
           `The owner does not want to connect ${service.name} now.`, 'Go on without it, or say what you cannot do without it. Do not ask for it again unless they bring it up.');
-        return this.view(card, service, { phase: 'done' });
+        if (answer.ok) this.declined.set(`${botId} ${service.id}`, (this.deps.now ?? Date.now)());
+        return answer;
+      }
       case 'state': break;
       default: return { ok: false, code: 'invalid', message: 'unknown act' };
     }
@@ -141,7 +156,9 @@ export class AppCards {
     const run = this.runs.get(card.id);
     const botId = card.actor.kind === 'bot' ? card.actor.botId : '';
     const progress = run?.connecting ? this.deps.apps()?.progress(botId, service.id) : null;
-    if (progress) return { ok: true, view: { app, ...progress } };
+    if (progress) return { ok: true, view: { app, phase: progress.phase, ...(progress.consent ? { consent: progress.consent } : {}) } };
+    // Waiting for a canceled one to stop.
+    if (run?.connecting) return { ok: true, view: { app, phase: 'tools' } };
     if (run?.offer) return { ok: true, view: { app, phase: 'offer', offer: run.offer } };
     return { ok: true, view: { app, phase: 'waiting', ...(this.deps.apps()?.signedIn(botId, service.id) ? { signedIn: true as const } : {}), ...(run?.why ? { why: run.why } : {}), ...(run?.kept ? { kept: true as const } : {}) } };
   }
@@ -151,11 +168,17 @@ export class AppCards {
   private cancel(cardId: string): void {
     const run = this.runs.get(cardId);
     if (!run) return;
-    this.runs.set(cardId, { botId: run.botId, service: run.service });
+    this.runs.set(cardId, { botId: run.botId, service: run.service, ...(run.signedIn || run.kept ? { kept: true as const } : {}) });
     if (run.connecting) this.deps.apps()?.cancel(run.botId, run.service);
   }
 
-  /** The bot was removed: nothing more is connected for it. */
+  /** The app's bots stop: nothing goes on without this. */
+  stop(): void {
+    for (const cardId of [...this.runs.keys()]) this.cancel(cardId);
+  }
+
+  /** The bot was removed: nothing more is connected for it; its cards close when
+   *  they are looked at next (act). */
   botRemoved(botId: string): void {
     for (const [cardId, run] of [...this.runs]) {
       if (run.botId !== botId) continue;
@@ -176,48 +199,58 @@ export class AppCards {
       // Canceled, and nothing begun since: only that the sign-in stays counts.
       else if (now && !now.connecting && next.kept) this.runs.set(card.id, { ...now, kept: true });
     };
-    void apps.connect(botId, service.id).then((r) => {
-      if (r.ok) { ended({ offer: r.offer }); return; }
+    const key = `${botId} ${service.id}`;
+    // A canceled try may still be reading: this one begins once it stopped.
+    const before = this.tries.get(key) ?? Promise.resolve();
+    const tried = before.then(async () => {
+      if (this.runs.get(card.id) !== run) return;
+      const r = await apps.connect(botId, service.id);
+      if (r.ok) { ended({ offer: r.offer, ...(r.signedIn ? { signedIn: true as const } : {}) }); return; }
       // `has_it`: the next look at the card closes it (act).
       ended({ ...(r.code === 'canceled' ? {} : { why: r.code }), ...(r.signedIn ? { kept: true as const } : {}) });
-    }, () => ended({ why: 'unavailable' }));
+    }).catch(() => ended({ why: 'unavailable' })).then(() => { if (this.tries.get(key) === tried) this.tries.delete(key); });
+    this.tries.set(key, tried);
   }
 
-  /** The bot's connection to the app, with tools; null when it has none. */
+  /** The bot's connection to the app that it can use: with tools, and with a
+   *  sign-in that works or a key of its own. Null when it has none. */
   private given(botId: string, service: ConnectorService): { name: string; tools: number } | null {
     for (const c of this.deps.connectors(botId)) {
-      if (c.remote?.url === service.url && c.tools.mode === 'listed' && c.tools.allowed.length > 0) return { name: c.name, tools: c.tools.allowed.length };
+      if (c.remote?.url === service.url && c.tools.mode === 'listed' && c.tools.allowed.length > 0
+        && (c.secrets.length > 0 || this.deps.apps()?.works(c.id))) return { name: c.name, tools: c.tools.allowed.length };
     }
     return null;
   }
 
   private give(card: RoomCard, botId: string, service: ConnectorService, apps: Pick<ConnectApp, 'give'>, req: AppCardRequest): AppCardAnswer {
     const tools = Array.isArray(req.tools) ? req.tools.filter((t): t is string => typeof t === 'string') : [];
-    if (!this.deps.bot(botId)) return { ok: false, code: 'invalid_card', message: 'the bot is gone' };
     const r = apps.give(botId, typeof req.offerId === 'string' ? req.offerId : '', tools);
     if (!r.ok) {
       // The same list with nothing ticked stays; every other end needs a new one.
-      if (r.code !== 'bad_tools') this.runs.set(card.id, { botId, service: service.id, why: r.code satisfies ConnectAppRefusal });
+      if (r.code !== 'bad_tools') this.runs.set(card.id, { botId, service: service.id, why: r.code satisfies ConnectAppRefusal, ...(this.runs.get(card.id)?.signedIn ? { kept: true as const } : {}) });
       return this.view(card, service);
     }
     const name = this.deps.connectors(botId).find((c) => c.id === r.connectorId)?.name ?? service.id;
-    this.connected(card, botId, service, name, r.tools);
-    return this.view(card, service, { phase: 'done' });
+    return this.connected(card, botId, service, name, r.tools);
   }
 
-  private connected(card: RoomCard, botId: string, service: ConnectorService, connector: string, tools: number): void {
-    this.settle(card, botId, { title: `Connected: ${service.name} · ${tools} reading tools`, notice: { code: 'app.connected', args: { app: service.name, count: tools } } },
+  private connected(card: RoomCard, botId: string, service: ConnectorService, connector: string, tools: number): AppCardAnswer {
+    return this.settle(card, service, botId, { title: `Connected: ${service.name} · ${tools} reading tools`, notice: { code: 'app.connected', args: { app: service.name, count: tools } } },
       `${service.name} is connected for you, with ${tools} reading tool${tools === 1 ? '' : 's'}.`,
-      `Go on with what you wanted it for: start a worker with connectors ["${connector}"] and preset "research". The worker sees the tools; they only read.`);
+      `Go on with what you wanted it for: start a worker with connectors ["${connector}"] and preset "research". The worker sees which tools there are.`);
   }
 
-  /** Close the card, once, and tell the bot that asked. */
-  private settle(card: RoomCard, botId: string, done: { title: string; notice: NonNullable<RoomCard['notice']> }, title: string, body: string): void {
-    this.runs.delete(card.id);
+  /** Close the card, once, and tell the bot that asked. Not closed: nobody is
+   *  told, and the owner presses again. */
+  private settle(card: RoomCard, service: ConnectorService, botId: string, done: { title: string; notice: NonNullable<RoomCard['notice']> }, title: string, body: string): AppCardAnswer {
     const writer = this.deps.writer();
-    if (!writer?.setState(card.workspaceId, card.id, 'resolved')) return;
+    if (!writer?.setState(card.workspaceId, card.id, 'resolved')) {
+      return { ok: false, code: 'not_saved', message: 'The answer could not be saved, so the bot was not told. Try again.' };
+    }
+    this.runs.delete(card.id);
     writer.append({ workspaceId: card.workspaceId, threadId: card.threadId, kind: 'fact', actor: { kind: 'system' }, ...done });
-    this.deps.notice({ botId, workspaceId: card.actor.kind === 'bot' ? card.actor.workspaceId : card.workspaceId, key: `app-card:${card.id}`, topic: 'app.answered', title, body, threadId: card.threadId });
+    this.deps.notice({ botId, workspaceId: card.actor.kind === 'bot' ? card.actor.workspaceId : card.workspaceId, key: `app-card:${card.id}`, topic: 'app.answered', title, body, threadId: card.threadId, overCap: true });
+    return this.view(card, service, { phase: 'done' });
   }
 }
 
