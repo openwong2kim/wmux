@@ -5,7 +5,7 @@ name: Twenty-pane stability (Linux)
 on:
   workflow_dispatch:
     inputs:
-      on:
+      where:
         description: Where
         type: choice
         options: [linux, macos]
@@ -21,7 +21,7 @@ permissions:
 jobs:
   linux-build:
     name: Build 4.21.0 (Linux)
-    if: inputs.on == 'linux'
+    if: inputs.where == 'linux'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -117,7 +117,7 @@ jobs:
 
   macos:
     name: ${{ inputs.from }} to 4.21.0 (macos-15)
-    if: inputs.on == 'macos'
+    if: inputs.where == 'macos'
     runs-on: macos-15
     timeout-minutes: 60
     steps:
