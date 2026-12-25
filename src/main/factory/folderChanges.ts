@@ -56,7 +56,7 @@ const DISMISSED = 'dismissed-';
 /** Ended ones kept per bot. */
 const ENDED_MAX = 50;
 /** Where it was measured that a file the Trash does not take is not lost. */
-const TRASH_SYSTEMS: ReadonlySet<NodeJS.Platform> = new Set(['darwin']);
+const TRASH_SYSTEMS: ReadonlySet<NodeJS.Platform> = new Set(['darwin', 'win32']);
 /** How long the Trash may take to answer. */
 const TRASH_MS = 20_000;
 
