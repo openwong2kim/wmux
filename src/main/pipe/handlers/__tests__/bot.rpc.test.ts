@@ -2,6 +2,8 @@
 // lifecycle: start loads the stores and publishes the singletons, a wake runs
 // a turn, a bot-origin task transition wakes its bot, dispose clears them.
 
+import { getWmuxDir } from '../../../../daemon/config';
+import { foldersAtStart } from '../../../factory/rememberedTexts';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -35,7 +37,7 @@ import { BOT_EVENT } from '../../../../shared/bot';
 import { DISMISSED_ANSWER } from '../../../factory/handoffRouter';
 import { WakeTaint } from '../../../factory/wakeTaint';
 import { createFactLog, getFactLog, setFactLog } from '../../../factory/factLog';
-import { TAINTED_CONVERSATION_SAVES_NOTHING } from '../../../factory/conversationMarks';
+import { TAINTED_CONVERSATION_SAVES_NOTHING, __resetConversationMarksForTesting, noteConversationSaved, setConversationMarkSaver, startConversation } from '../../../factory/conversationMarks';
 import { persisterWritesSettled } from '../../../factory/versionedFile';
 import type { Handoff } from '../../../../shared/handoff';
 import type { ThreadId } from '../../../../shared/room';
@@ -323,6 +325,25 @@ describe('bot.setJob', () => {
     // Having a job closes the greeting question (A5).
     expect(r.given).toContain(r.botId);
     await r.store.flush();
+  });
+
+  it('one set after reading a connected folder keeps where it comes from; the owner\'s own does not', async () => {
+    const r = rigJob({ state: 'running', reason: { kind: 'human' } });
+    setConversationMarkSaver(async () => undefined);
+    try {
+      startConversation(r.botId, { tainted: false, signedIn: false }, { fresh: true });
+      await noteConversationSaved(r.botId, ['connectedRead'], ['/docs/Bills']);
+      expect(await r.call({ job: 'Remind Acme of the 82,000.' })).toMatchObject({ ok: true });
+      const bot = r.store.get(r.botId);
+      expect(bot && foldersAtStart(getWmuxDir(), bot)).toEqual(['/docs/Bills']);
+      r.store.setJob(r.botId, 'Keep the books.');
+      const own = r.store.get(r.botId);
+      expect(own && foldersAtStart(getWmuxDir(), own)).toBeNull();
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+      await r.store.flush();
+    }
   });
 
   it('a job the bot sets in an owner-message wake answers that message; the owner\'s own change answers nothing', async () => {

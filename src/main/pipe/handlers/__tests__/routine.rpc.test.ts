@@ -10,12 +10,14 @@ vi.mock('electron', () => ({ app: { getPath: () => '/tmp', isPackaged: false, on
 import type { BotBinding, BotProfile } from '../../../../shared/bot';
 import type { RpcContext } from '../../../../shared/rpc';
 import type { WakeItem } from '../../../../shared/wake';
-import { RoutineStore, TICK_MIN_MS, getRoutineStore, routinesPath } from '../../../factory/routines';
+import { RoutineStore, TICK_MIN_MS, getRoutineStore, routinesPath, setRoutineStore } from '../../../factory/routines';
 import { setRoomWriter } from '../../../factory/roomWriter';
 import { setBotStore, type BotStore } from '../../../factory/botStore';
 import { setFactorySettingsStore, type FactorySettingsStore } from '../../../factory/factorySettings';
+import { getWmuxDir } from '../../../../daemon/config';
+import { foldersOfRoutine } from '../../../factory/rememberedTexts';
 import { createRoutineModule, onBotLifecycle, registerRoutineHandlers, routineApprovalHost, routineMinIntervalMs, turnOnOwnerWords } from '../routine.rpc';
-import { endConversation, startConversation } from '../../../factory/conversationMarks';
+import { conversationFolders, conversationRemembers, endConversation, noteConversationSaved, setConversationMarkSaver, startConversation } from '../../../factory/conversationMarks';
 import { __resetWebAddressesForTesting, noteOwnerAddresses } from '../../../factory/webAddresses';
 import { TAINTED_CONVERSATION_SAVES_NOTHING } from '../../../factory/conversationMarks';
 
@@ -177,6 +179,34 @@ describe('routine.set', () => {
 });
 
 describe('routine.list / routine.pause', () => {
+  it('one set after reading a connected folder brings that folder to its runs and to the conversation that lists it; not saved when that could not be kept', async () => {
+    setConversationMarkSaver(async () => undefined);
+    try {
+      const r = rig();
+      setRoutineStore(r.store);
+      const fresh = () => startConversation(A, { tainted: false, signedIn: false }, { fresh: true });
+      const own = async (id: unknown) => foldersOfRoutine(getWmuxDir(), A, String(id));
+      fresh();
+      const plain = await r.call('routine.set', params, asBot(A)) as { routine: { id: string } };
+      expect(await own(plain.routine.id)).toBeNull();
+      await noteConversationSaved(A, ['connectedRead'], ['/docs/Bills']);
+      const from = await r.call('routine.set', { ...params, clientRoutineId: 'two', title: 'Bills', prompt: 'Look for the 82,000 of Acme.' }, asBot(A)) as { routine: { id: string } };
+      expect(await own(from.routine.id)).toEqual(['/docs/Bills']);
+      expect(foldersOfRoutine(getWmuxDir(), B, from.routine.id)).toBeNull();
+      // Changed in a conversation that read nothing: its old words may be in the new.
+      fresh();
+      await r.call('routine.set', { ...params, routineId: from.routine.id, title: 'Bills', prompt: 'Look for the 82,000 of Acme and say so.' }, asBot(A));
+      expect(await own(from.routine.id)).toEqual(['/docs/Bills']);
+      fresh();
+      await r.call('routine.list', {}, asBot(A));
+      expect([conversationFolders(A), conversationRemembers(A)]).toEqual([['/docs/Bills'], true]);
+    } finally {
+      setRoutineStore(null);
+      setConversationMarkSaver(null);
+      endConversation(A);
+    }
+  });
+
   it('a bot lists its own; the operator one bot\'s or all; anyone else is refused', async () => {
     const r = rig();
     await r.call('routine.set', params, asBot(A));

@@ -13,7 +13,7 @@ import type { BotExecDecision } from '../botExec';
 import { BotFileRecords } from '../botFileRecords';
 import { ROUTINE_WRITE_LIMITS, decideBotFileTool, runsOnOpen, setRoutineWriteNotice, settleBotCommand, touchesWorkFolders, type BotFilesContext } from '../botFiles';
 import { moveInFolder } from '../botFolderMove';
-import { __resetConversationMarksForTesting, holdSignedInForWake, markConversation, setConversationMarkSaver, startConversation, heldBack, takeMarkRefusals } from '../conversationMarks';
+import { __resetConversationMarksForTesting, conversationFolders, conversationNoted, conversationTainted, noteConversationSaved, holdSignedInForWake, markConversation, setConversationMarkSaver, startConversation, heldBack, takeMarkRefusals } from '../conversationMarks';
 import { WakeTaint, runningWakeAttended, runningWakeReads, runningWakeWrites, setWakeTaint } from '../wakeTaint';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
 
@@ -587,4 +587,71 @@ it('a message the owner sent from a suggestion reads connected folders and saves
     setWakeTaint(taint, runningWake);
     expect([runningWakeReads(BOT), runningWakeWrites(BOT)]).toEqual([null, null]);
   }
+});
+
+describe('files with words from the owner\'s connected folders', () => {
+  const BILLS = '/docs/Bills';
+  const at = (rel: string) => path.join(ctx.folder, rel);
+  const folders = () => (conversationNoted(BOT, 'connectedRead') ? conversationFolders(BOT) : null);
+  const readIn = async (rel: string) => { fresh(); await tool('Read', { file_path: at(rel) }); return folders(); };
+
+  it('bring the folders into the conversation that reads them, on disk first and over a restart, and no other file does', async () => {
+    await noteConversationSaved(BOT, ['connectedRead'], [BILLS]);
+    expect((await write('sums.md', 'Acme owes 82,000')).ok).toBe(true);
+    fresh();
+    expect((await write('plain.md', 'tea at four')).ok).toBe(true);
+    ctx.records = new BotFileRecords(dir);
+    for (const take of [
+      () => tool('Read', { file_path: at('sums.md') }),
+      () => tool('Grep', { pattern: 'owes' }),
+      () => bash('cat sums.md'),
+      () => bash('grep -r owes .'),
+    ]) {
+      fresh();
+      saves = [];
+      expect((await take()).ok).toBe(true);
+      expect(folders()).toEqual([BILLS]);
+      expect(saves).toEqual([BOT]);
+      expect(conversationTainted(BOT)).toBe(false);
+    }
+    expect(await readIn('plain.md')).toBeNull();
+    fresh();
+    await bash('ls');
+    expect(folders()).toBeNull();
+    // It could not be saved: nothing is read.
+    fresh();
+    ctx.note = async () => { throw new Error('disk'); };
+    expect(await tool('Read', { file_path: at('sums.md') })).toMatchObject({ ok: false });
+    expect(await bash('cat sums.md')).toMatchObject({ ok: false });
+  });
+
+  it('are known after a move, a copy and a change, until the whole of it is new', async () => {
+    await noteConversationSaved(BOT, ['connectedRead'], [BILLS]);
+    await write('sums.md', 'Acme owes 82,000');
+    fresh();
+    // The owner copies it, and an Edit in a conversation that read nothing.
+    put('copy.md', 'Acme owes 82,000');
+    expect(await readIn('copy.md')).toEqual([BILLS]);
+    fresh();
+    const d = await tool('Edit', { file_path: at('copy.md'), old_string: 'owes', new_string: 'paid' });
+    put('copy.md', 'Acme paid 82,000');
+    if (d.ok) d.ended?.('done');
+    expect(await readIn('copy.md')).toEqual([BILLS]);
+    fresh();
+    expect((await bash('mv sums.md old.md')).ok).toBe(true);
+    fs.renameSync(at('sums.md'), at('old.md'));
+    expect(await readIn('old.md')).toEqual([BILLS]);
+    // Written anew by a conversation that read nothing.
+    fresh();
+    await write('old.md', 'tea at four');
+    expect(await readIn('old.md')).toBeNull();
+  });
+
+  it('are written with Write, not by a command, once the conversation has read in one', async () => {
+    fresh();
+    expect((await bash('echo hi > a.txt')).ok).toBe(true);
+    await noteConversationSaved(BOT, ['connectedRead'], [BILLS]);
+    expect(await bash('echo 82000 > a.txt')).toMatchObject({ ok: false, reason: expect.stringContaining('save it with Write') });
+    expect((await bash('ls')).ok).toBe(true);
+  });
 });

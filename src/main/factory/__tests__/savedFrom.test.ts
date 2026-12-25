@@ -24,6 +24,20 @@ describe('SavedFrom', () => {
     expect(fs.readFileSync(file(), 'utf8')).not.toContain('Acme');
   });
 
+  it('a press for several texts is one, and taking it back brings all of it back, also what it had ended', () => {
+    const s = new SavedFrom(dir);
+    s.saving(BOT, 'title', ['/docs/Bills']);
+    s.saving(BOT, 'prompt', ['/docs/Letters']);
+    s.saving(BOT, 'a later note', ['/docs/Bills'], [], ['title']);
+    const id = s.notPrivate(BOT, ['title', 'prompt', 'of no folder']);
+    expect(s.of(BOT, ['title', 'prompt', 'a later note'])).toBeNull();
+    expect(s.undo('bot-0000000b', id ?? '')).toBe(false);
+    expect(s.undo(BOT, id ?? '')).toBe(true);
+    expect(new SavedFrom(dir).of(BOT, ['title', 'prompt'])).toEqual(['/docs/Bills', '/docs/Letters']);
+    expect(s.of(BOT, ['a later note'])).toEqual(['/docs/Bills']);
+    expect(s.undo(BOT, id ?? '')).toBe(false);
+  });
+
   it('"Not private" ends it for exactly this text; one joined from it takes the folders, not the word', () => {
     const s = new SavedFrom(dir);
     s.saving(BOT, 'bills are in Bills', ['/docs/Bills']);
