@@ -1446,6 +1446,8 @@ export const zh = {
   'settings.keptDaemonConfirmBody': "所有窗格会关闭并连同内容一起恢复，但其中正在运行的程序都会结束，包括代理和服务器。",
   'settings.keptDaemonConfirm': "重启终端",
   'daemon.keptOlderToast': "wmux 已更新，你的窗格仍在运行。终端服务仍是 {version} 版本，方便时可在 设置 › 常规 中重启。",
+  'settings.updateKeepsPanes': "窗格会继续运行，除非此版本必须重启它们。",
+  'update.readyToInstallKeepsPanes': "wmux {version} 已可安装。当前运行的是 {current}。窗格会继续运行，除非此版本必须重启它们。",
   'settings.updateEndsSessions': '安装会关闭所有窗格。',
   'settings.updateVerifyFailed':
     '无法验证已发布的更新 {version}，因此未安装。发布内容变更后 wmux 会再次尝试。',

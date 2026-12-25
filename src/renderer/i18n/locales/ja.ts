@@ -378,6 +378,8 @@ export const ja = {
   'settings.keptDaemonConfirmBody': "すべてのペインがいったん閉じ、内容とともに戻りますが、実行中のエージェントやサーバーはすべて終了します。",
   'settings.keptDaemonConfirm': "ターミナルを再起動",
   'daemon.keptOlderToast': "wmux は更新され、ペインは動き続けています。ターミナルサービスはまだバージョン {version} です。都合のよいときに 設定 › 一般 で再起動してください。",
+  'settings.updateKeepsPanes': "ペインは動き続けます。ただし、このバージョンで再起動が必要な場合を除きます。",
+  'update.readyToInstallKeepsPanes': "wmux {version} をインストールできます。現在のバージョンは {current} です。ペインは動き続けます。ただし、このバージョンで再起動が必要な場合を除きます。",
   'settings.updateEndsSessions': 'インストールするとすべてのペインが閉じられます。',
   'settings.currentVersion': '現在',
   'settings.latestVersion': '最新',

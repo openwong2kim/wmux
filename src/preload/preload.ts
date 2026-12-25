@@ -2853,6 +2853,8 @@ const electronAPI = {
       >,
     // What Settings › Updates says without an event: updates off for this
     // instance (data suffix), or a published update that failed verification.
+    /** Whether installing now can leave the running panes alone. */
+    keepsPanes: () => ipcRenderer.invoke(IPC.UPDATE_KEEPS_PANES) as Promise<boolean>,
     getNotice: () =>
       ipcRenderer.invoke(IPC.UPDATE_GET_NOTICE) as Promise<
         { instanceDisabled: boolean; verifyFailedVersion: string | null }

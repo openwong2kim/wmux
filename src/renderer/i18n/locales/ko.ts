@@ -4371,6 +4371,8 @@ export const ko = {
   'settings.currentVersion': '현재 버전',
   'settings.latestVersion': '최신 버전',
   'settings.updateReady': '업데이트 준비 완료',
+  'settings.updateKeepsPanes': "판은 계속 돌아갑니다. 단, 이 버전이 다시 시작해야 하는 경우는 예외입니다.",
+  'update.readyToInstallKeepsPanes': "wmux {version} 설치 준비가 끝났습니다. 지금 버전은 {current}입니다. 판은 계속 돌아갑니다. 단, 이 버전이 다시 시작해야 하는 경우는 예외입니다.",
   'settings.updateEndsSessions': '설치하면 모든 판이 닫힙니다.',
   'settings.updateVerifyFailed':
     '게시된 업데이트 {version}을(를) 검증하지 못해 설치하지 않았습니다. 릴리스가 바뀌면 wmux가 다시 시도합니다.',

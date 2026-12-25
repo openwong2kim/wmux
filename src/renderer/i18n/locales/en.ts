@@ -5004,6 +5004,8 @@ export const en = {
   'settings.currentVersion': 'Current',
   'settings.latestVersion': 'Latest',
   'settings.updateReady': 'Update ready',
+  'settings.updateKeepsPanes': "Your panes keep running, unless this version has to restart them.",
+  'update.readyToInstallKeepsPanes': "wmux {version} is ready to install. You are running {current}. Your panes keep running, unless this version has to restart them.",
   'settings.updateEndsSessions': 'Installing closes every pane.',
   'settings.updateVerifyFailed':
     'The published update {version} could not be verified, so it was not installed. wmux tries again when the release changes.',
