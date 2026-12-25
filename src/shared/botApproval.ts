@@ -267,6 +267,11 @@ export type KeyUseClosed = 'locked' | 'key' | 'not_asked' | 'changed' | 'restart
  *  shows it: the keys (with the connection each belongs to), where the
  *  connections lead, and each task's whole text as its worker reads it. */
 export interface ApprovalKeyUse {
+  /** What the owner is asked about, in the bot's words. */
+  subject: string;
+  /** The lines right above the buttons, by their code: the bot can send its
+   *  running worker more messages; it had read outside text. */
+  above: Array<{ code: 'messages' | 'outside' }>;
   keys: Array<{ name: string; connection?: string }>;
   connections: Array<{ name: string; address: string }>;
   tasks: Array<{ title: string; text: string; files?: string[] }>;

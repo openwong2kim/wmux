@@ -72,9 +72,11 @@ export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
   return (
     <div data-approval-answers={id} data-approval-phase={phase.phase} className="mt-1.5 flex flex-col gap-1">
       {req?.keyUse && <KeyUseDetails use={req.keyUse} t={t} />}
-      {req?.keyUse && phase.phase === 'pending' && <p data-key-use-messages className="text-[11px] text-[var(--text-muted)]">{t('room.approval.keyUse.messages')}</p>}
-      {req?.tainted && (
-        <p data-approval-outside className="text-[11px] text-[var(--text-muted)]">{req.skill?.importedApp && BOT_IMPORT_APP_NAMES[req.skill.importedApp] ? t('room.approval.outsideApp', { app: BOT_IMPORT_APP_NAMES[req.skill.importedApp] }) : t(req.skill?.imported ? 'room.approval.outsideFile' : req.keyUse ? 'room.approval.keyUse.outside' : 'room.approval.outside')}</p>
+      {phase.phase === 'pending' && req?.keyUse?.above.map((l) => (
+        <p key={l.code} data-key-use-above={l.code} className="text-[11px] text-[var(--text-muted)]">{t(`room.approval.keyUse.${l.code}`)}</p>
+      ))}
+      {req?.tainted && !req.keyUse && (
+        <p data-approval-outside className="text-[11px] text-[var(--text-muted)]">{req.skill?.importedApp && BOT_IMPORT_APP_NAMES[req.skill.importedApp] ? t('room.approval.outsideApp', { app: BOT_IMPORT_APP_NAMES[req.skill.importedApp] }) : t(req.skill?.imported ? 'room.approval.outsideFile' : 'room.approval.outside')}</p>
       )}
       {phase.phase === 'pending' && req?.ruleSkipped && (req.ruleSkippedCondition || req.ruleSkippedText?.trim()) && (
         <p data-approval-rule-skipped className="text-[11px] text-[var(--text-muted)]">

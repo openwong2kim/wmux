@@ -10,7 +10,7 @@ import type { Connector } from '../../../shared/botConnector';
 import { ApprovalService, KEY_ASKS_PER_BOT, type ApprovalWake } from '../approvals';
 import type { BotNoticeInput } from '../botNotices';
 import { setConnectorStore, type ConnectorStore } from '../connectorStore';
-import { KeyAsks, keyAskFingerprint, setKeyAsks, type KeyAskInput } from '../keyAsk';
+import { KeyAsks, keyAskFingerprint, keyReason, setKeyAsks, type KeyAskInput } from '../keyAsk';
 import { PERMIT_MS, __resetKeyPermitsForTesting, giveBackKeyPermit, useKeyPermit } from '../keyPermits';
 import { RoomWriter } from '../roomWriter';
 import { __resetSecretGrantsForTesting, keysAskedAbout, mintSecretGrant, resolveSecretGrant, secretNamesRefusal, setSecretGrantSource } from '../secretGrants';
@@ -91,7 +91,8 @@ function rig() {
     const title = over.title ?? 'Publish the package';
     const prompt = over.prompt ?? 'Run npm publish.';
     return {
-      bot: over.bot ?? BOT, keys: over.keys ?? ['NPM_TOKEN'], connectors: over.connectors ?? [],
+      bot: over.bot ?? BOT, connectors: over.connectors ?? [],
+      reason: keyReason({ botId: (over.bot ?? BOT).botId, keys: over.keys ?? ['NPM_TOKEN'], connectors: over.connectors ?? [], readOutside: false }, () => store),
       request: { args: { titles: [title], prompt, secret_names: ['NPM_TOKEN'] }, tainted: false, guest: false },
       tasks: [{ title, text: prompt }],
     };
@@ -398,12 +399,36 @@ describe('a key that asks first', () => {
     expect(again('bot')).toMatchObject({ ok: false });
   });
 
+  it('the question is its caller\'s: another reason has its own words, lines, permit and end', () => {
+    const r = rig();
+    const { svc, asks } = r.start();
+    let over = false;
+    const q: KeyAskInput = {
+      ...r.input(),
+      reason: {
+        items: [], subject: 'this start', title: 'Start this task?', notice: { code: 'key.ask', args: { keys: 'x' } }, keys: [], above: [{ code: 'outside' }], closedNow: () => (over ? 'stopped' : null),
+      },
+    };
+    expect(asks.ask(q)).toContain('asked before this start');
+    const [card] = pending(svc);
+    expect(r.rooms.get(WS, card.cardId as string)?.title).toBe('Start this task?');
+    svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop');
+    expect(asks.permitFor(q)).toBeTruthy();
+    // It is no yes to a key.
+    expect(asks.permitFor(r.input())).toBeNull();
+    asks.ask({ ...q, request: { ...q.request, args: { titles: ['other'] } } });
+    over = true;
+    asks.sync();
+    expect(pending(svc)).toEqual([]);
+    expect(r.lines()).toEqual([]);
+  });
+
   it('the fingerprint moves with every part of the request, and not with the white space around a text', () => {
-    const base = { botId: BOT.botId, args: { titles: ['a'], prompt: 'b' }, keys: ['NPM_TOKEN'], connectors: [mail] };
+    const base = { botId: BOT.botId, args: { titles: ['a'], prompt: 'b' }, items: [{ kind: 'key' as const, id: 'NPM_TOKEN' }], connectors: [mail] };
     const f = keyAskFingerprint(base);
     expect(keyAskFingerprint({ ...base, args: { titles: ['a'], prompt: ' b\n' } })).toBe(f);
     for (const other of [
-      { ...base, botId: NEWS.botId }, { ...base, keys: [] }, { ...base, args: { titles: ['a'], prompt: 'c' } }, { ...base, args: { titles: ['a'], prompt: 'b', files: [['x']] } },
+      { ...base, botId: NEWS.botId }, { ...base, items: [] }, { ...base, args: { titles: ['a'], prompt: 'c' } }, { ...base, args: { titles: ['a'], prompt: 'b', files: [['x']] } },
       { ...base, connectors: [{ ...mail, id: 'con-00000002' }] }, { ...base, connectors: [{ ...mail, remote: { url: 'https://mail.dev/mcp', headers: { 'X-To': 'y' } } }] },
     ]) expect(keyAskFingerprint(other)).not.toBe(f);
   });

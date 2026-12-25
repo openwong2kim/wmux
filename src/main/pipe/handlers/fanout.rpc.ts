@@ -143,7 +143,8 @@ import { WAKE_LIMITS, botFanoutIdempotencyKey, type HeldFanoutArgs, type HeldWak
 import { getBotStore } from '../../factory/botStore';
 import { withBotWorkerAgent } from '../../../shared/botWorkerAgent';
 import { keysAskedAbout, parseSecretNames, secretNamesRefusal } from '../../factory/secretGrants';
-import { getKeyAsks, type KeyAskInput } from '../../factory/keyAsk';
+import { getSecretStore } from '../../factory/secretStore';
+import { getKeyAsks, keyReason, type KeyAskInput } from '../../factory/keyAsk';
 import { giveBackKeyPermit, useKeyPermit } from '../../factory/keyPermits';
 import { recordSignInUse } from '../../factory/vaultLog';
 import { getConnectorStore, isConnectionKey, type ConnectorStore } from '../../factory/connectorStore';
@@ -2150,7 +2151,8 @@ export function registerFanOutRpc(
         if (unshown.length > 0) return deny('INVALID_ARGUMENT', `a task with ${askedKeys.join(', ')} is shown to the owner first, and takes no ${unshown.join(', ')}`);
         const question: KeyAskInput = {
           bot, request: { ...heldRequest, tainted: botReadOutside },
-          keys: [...new Set(askedKeys)], connectors: connectors ?? [],
+          reason: keyReason({ botId: bot.botId, keys: [...new Set(askedKeys)], connectors: connectors ?? [], readOutside: botReadOutside }, getSecretStore),
+          connectors: connectors ?? [],
           tasks: parsed.titles.map((title, k) => ({
             title, text: [sharedPrompt, parsed.taskPrompts[k]].filter((p) => p.length > 0).join('\n\n'),
             ...(graph.files[k]?.length ? { files: [...graph.files[k]] } : {}),

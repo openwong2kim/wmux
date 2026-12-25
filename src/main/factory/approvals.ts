@@ -111,7 +111,7 @@ import type { Fact, FactDraft } from '../../shared/facts';
 import type { MergeEffect } from '../../shared/moaDecision';
 import type { PrLaneFacts } from '../../shared/prReview';
 import type { RpcContext } from '../../shared/rpc';
-import { GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, dmThreadId, issueThreadId, type CardMarks, parseThreadId, prThreadId, type RoomCard, type ThreadId } from '../../shared/room';
+import { type CardNotice, GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, dmThreadId, issueThreadId, type CardMarks, parseThreadId, prThreadId, type RoomCard, type ThreadId } from '../../shared/room';
 import { secretValueKind } from '../../shared/secretGuard';
 import type { FactoryRouter } from './factoryHost';
 import { factFromMergeEffect } from './factIngest';
@@ -1551,7 +1551,7 @@ export class ApprovalService {
   /** A bot's fan-out carries keys the owner is asked about first (keyAsk.ts):
    *  one `key_use` request. The same fan-out waiting already is that request;
    *  one the owner said no to is not asked again unless they wrote since. */
-  askKeyUse(bot: BotBinding, input: { keyUse: ApprovalKeyUse; payloadHash: string }): { ok: true; request: ApprovalView; duplicate?: true } | Refusal {
+  askKeyUse(bot: BotBinding, input: { keyUse: ApprovalKeyUse; payloadHash: string; title: string; notice: CardNotice }): { ok: true; request: ApprovalView; duplicate?: true } | Refusal {
     this.expire();
     const wake = this.ports.runningWake(bot.botId);
     if (!wake) return refuse('not_running', 'the owner is asked about a key only during a wake');
@@ -1578,11 +1578,11 @@ export class ApprovalService {
       requestId: newRequestId(), action: 'key_use', repoKey: '', repoPath: '',
       keyUse: input.keyUse, payloadHash: input.payloadHash,
       botId: bot.botId, workspaceId: bot.workspaceId, threadId: this.conversationThread(bot.botId, wake),
-      reason: `it wants to start a task with ${subject({ action: 'key_use', repoKey: '', keyUse: input.keyUse })}.`,
+      reason: `it wants to start a task that needs your yes: ${input.keyUse.subject}.`,
       tainted: wake.tainted, guest: false, wakeId: wake.wakeId, ...storedMarks(bot.botId),
       state: 'pending', clientRequestId: `key:${wake.wakeId}:${input.payloadHash.slice(0, 16)}:${at}`, createdAt: at, updatedAt: at,
     };
-    const card = this.postCard(record, profile, wake, ['', 'Answer it in wmux on the computer, where the whole task is shown.']);
+    const card = this.postCard(record, profile, wake, ['', 'Answer it in wmux on the computer, where the whole task is shown.'], { title: input.title, notice: input.notice });
     if (!card) return refuse('write_failed', 'the card could not be written, so the owner was not asked');
     const stored: StoredApproval = { ...record, cardId: card.id };
     this.requests.set(stored.requestId, stored);
@@ -2831,17 +2831,16 @@ export class ApprovalService {
 
   /** `wake` null: a request the owner's own act made, with no bot turn
    *  behind it (proposeTemplateSkill): no reply-to, never guest. */
-  private postCard(r: StoredApproval, profile: BotProfile, wake: ApprovalWake | null, changeLines?: readonly string[]): RoomCard | null {
+  private postCard(r: StoredApproval, profile: BotProfile, wake: ApprovalWake | null, changeLines?: readonly string[], worded?: { title: string; notice: CardNotice }): RoomCard | null {
     const writer = this.ports.rooms();
     if (!writer) return null;
     const replyTo = wakeReplyTo(writer, wake, r.workspaceId, r.threadId);
-    const what = r.skill
+    const what = worded ? worded.title : r.skill
       ? `${r.skill.update ? 'Update the skill' : 'Add the skill'} ${subject(r)}?`
       : r.ownerProfile ? OWNER_PROFILE_TITLE[r.ownerProfile.action]
       : r.botMemory ? BOT_MEMORY_TITLE[r.botMemory.action]
       : r.routine ? 'Save this routine?'
       : r.nativeTool ? 'Let Hermes run this command?'
-      : r.keyUse ? `Let a bot's task use ${subject(r)}?`
       : r.act?.kind === 'release' ? releaseCardTitle(r.act, r.actRepo?.fullName ?? r.repoKey)
       : `${ACTION_TITLE[r.action]} ${subject(r)}${r.headSha ? ` at ${r.headSha.slice(0, 7)}` : ''}?`;
     const subjectThread = r.prNumber !== undefined ? prThreadId(r.repoKey, r.prNumber) : r.issueNumber !== undefined ? issueThreadId(r.repoKey, r.issueNumber) : null;
@@ -2870,7 +2869,7 @@ export class ApprovalService {
       ...(replyTo ? { replyTo } : {}),
       clientPostId: `approval:${r.requestId}`,
       marks: r.marks ?? null,
-      ...(r.keyUse ? { notice: { code: 'key.ask', args: { keys: subject(r) } } } : {}),
+      ...(worded ? { notice: worded.notice } : {}),
       ...(wake && guestSourcedWake(wake) ? { origin: 'guest' as const } : {}),
     });
     return res.ok ? res.card : null;
