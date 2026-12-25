@@ -148,6 +148,7 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
 
   // The crash case is Windows only: elsewhere a pane is its daemon's child.
   it.runIf(win)('a crash leaves the pane to the next daemon, but not twice in a row', async () => {
+    fs.mkdirSync(home, { recursive: true });
     const program = path.join(home, 'program.cjs');
     const started = path.join(home, 'started-crash');
     fs.writeFileSync(program, PROGRAM);
