@@ -140,7 +140,7 @@ it('shows a disconnected account as gone, then what the service said, with its p
   vi.useFakeTimers();
   try {
     let ended: ConnectorOAuthResult['ended'] = undefined;
-    const action = vi.fn(async (value: string): Promise<ConnectorOAuthResult> => { if (value === 'disconnect') ended = 'asking'; return ended ? { status: 'signed-out', ended } : { status: 'authorized' }; });
+    const action = vi.fn(async (value: string): Promise<ConnectorOAuthResult> => { if (value === 'disconnect') ended = 'asking'; return ended ? { status: 'signed-out', ended, page: 'https://service.example/apps' } : { status: 'authorized' }; });
     vi.stubGlobal('electronAPI', { connectorOAuth: { action } });
     host = document.createElement('div'); document.body.append(host); root = createRoot(host);
     await act(async () => root.render(<ConnectorAuthorization id="con-12345678" fingerprint="one" endpoint="https://mcp.linear.app/mcp" autoStart onChange={() => undefined} />));

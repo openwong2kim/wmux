@@ -16,7 +16,7 @@ interface Options {
   timeoutMs?: number;
   revokeTimeoutMs?: number;
   /** What the catalog knows of an endpoint (connectorServices.ts). */
-  service?: (url: string) => Pick<ConnectorService, 'signIn' | 'readScopes' | 'readsOnly'> | undefined;
+  service?: (url: string) => Pick<ConnectorService, 'signIn' | 'readScopes' | 'readsOnly' | 'accessPage'> | undefined;
 }
 
 const scopeList = (raw: string | undefined): string[] => (raw ?? '').split(/[\s,]+/).filter(Boolean);
@@ -57,12 +57,17 @@ export class ConnectorOAuth {
   /** One non-interactive refresh per connection, shared by every caller. */
   private refreshing = new Map<string, Promise<OAuthRecord>>();
   /** Sign-ins being ended while their refresh is under way: told its tokens. */
-  private ending = new Map<string, (tokens: OAuthTokens) => void>();
+  private ending = new Map<string, (tokens: OAuthTokens, revocation: OAuthRecord['revocation']) => void>();
+  /** Those whose last refresh was sent but brought nothing: the service may
+   *  hold newer tokens than the stored ones, and says yes to ending old ones. */
+  private lost = new Set<string>();
   /** Sign-ins the service is being asked to end, and what it said last. */
   private endings = new Map<string, { client?: string; done: Promise<void> }>();
-  private ended = new Map<string, ConnectorOAuthResult['ended']>();
-  /** Sign-ins that wait for such an ending, and the owner's client of each
-   *  one under way. */
+  private ended = new Map<string, Pick<ConnectorOAuthResult, 'ended' | 'page'>>();
+  /** The owner's sign-in under way per connection; settles, never rejects. */
+  private signIns = new Map<string, Promise<unknown>>();
+  /** Sign-ins that wait for such an ending, and the client of each one under
+   *  way. */
   private waiting = new Map<string, object>();
   private signingIn = new Map<string, string>();
   private revisionListeners = new Set<(id: string) => void>();
@@ -104,13 +109,15 @@ export class ConnectorOAuth {
       this.endpoints.set(id, endpoint);
       // A transient read/decryption failure is not evidence of removal.
       // Keep the encrypted record; token access still fails closed in read().
-      if (!this.options.store.available() || this.active.has(id)) continue;
+      if (!this.options.store.available() || this.active.has(id) || this.waiting.has(id)) continue;
       try {
         if (!this.options.store.read(id, endpoint)) this.disconnect(id);
       } catch { /* preserve credentials until secure storage is readable again */ }
     }
   }
   status(id: string): ConnectorOAuthResult {
+    // A removed connection has only this left to tell.
+    if (this.ended.has(id) && !this.options.getConnector(id)) return this.goneStatus(id);
     try {
       const c = this.connector(id);
       if (!this.options.store.available()) return { status: 'unavailable' };
@@ -155,50 +162,57 @@ export class ConnectorOAuth {
     // A refresh already sent may bring new tokens in place of the ones read
     // above: it runs out, keeps nothing (`ending`), and hands them over.
     const refresh = this.ending.has(id) ? undefined : this.refreshing.get(id);
-    let fresh: OAuthTokens | undefined;
-    if (refresh) this.ending.set(id, (t) => { fresh = t; });
+    let fresh: { tokens: OAuthTokens; revocation: OAuthRecord['revocation'] } | undefined;
+    if (refresh) this.ending.set(id, (tokens, revocation) => { fresh = { tokens, revocation }; });
     this.bumpRevision(id);
     if (!this.ending.has(id)) this.active.get(id)?.abort();
     let removed = true;
     try { this.options.store.remove(id); } catch { removed = false; }
     if (record || unread) {
-      const client = record?.suppliedClient ? clientKey(record.client.client_id, record.tokens.issuer) : undefined;
+      const client = record && clientKey(record.client.client_id, record.tokens.issuer);
+      const page = record && this.service(record.endpoint)?.accessPage;
+      const tell = (ended: ConnectorOAuthResult['ended']) => { this.ended.set(id, { ended, ...(page ? { page } : {}) }); };
       const asked = (async (): Promise<ConnectorOAuthResult['ended']> => {
         if (refresh) {
           await refresh.catch(() => undefined);
           this.ending.delete(id);
         }
-        if (!record) return 'unconfirmed';
-        if (client && this.clientInUse(id, client)) return 'shared';
-        return await this.revokeAtService(record, fresh ? { ...record.tokens, ...fresh } : record.tokens) ? 'yes' : 'unconfirmed';
+        // Asked all the same: only its yes says nothing then.
+        const unsure = !fresh && this.lost.delete(id);
+        this.lost.delete(id);
+        if (!record || !client) return 'unconfirmed';
+        if (this.clientInUse(id, client, !!record.suppliedClient)) return 'shared';
+        const done = await this.revokeAtService(fresh ? { ...record, revocation: fresh.revocation } : record, { ...record.tokens, ...fresh?.tokens });
+        return done && !unsure ? 'yes' : 'unconfirmed';
       })().catch(() => 'unconfirmed' as const);
-      const entry = { client, done: asked.then((said) => { if (this.endings.get(id) === entry) { this.endings.delete(id); this.ended.set(id, said); } }) };
+      const entry = { client, done: asked.then((said) => { if (this.endings.get(id) === entry) { this.endings.delete(id); tell(said); } }) };
       this.endings.set(id, entry);
-      this.ended.set(id, 'asking');
+      tell('asking');
     }
     return removed ? this.goneStatus(id) : { status: 'failed' };
   }
   private goneStatus(id: string): ConnectorOAuthResult {
-    const ended = this.ended.get(id);
-    return { status: 'signed-out', ...(ended ? { ended } : {}) };
+    return { status: 'signed-out', ...this.ended.get(id) };
   }
-  /** Whether another sign-in, stored or under way, uses this client of the
-   *  owner's (one for several Google services): ending one there may end them
-   *  all. A stored one that cannot be read counts as such. */
-  private clientInUse(id: string, client: string): boolean {
+  /** Whether another sign-in, stored or under way, uses this client (the
+   *  owner's own for several Google services, or one a service gives to all):
+   *  ending one there may end them all. With a client of the owner's, a stored
+   *  one that cannot be read counts as such. `id`'s own stored one counts only
+   *  for tokens that were not kept (`unkept`). */
+  private clientInUse(id: string, client: string, supplied: boolean, unkept = false): boolean {
     if ([...this.signingIn].some(([other, c]) => other !== id && c === client)) return true;
     return this.options.store.ids().some((other) => {
-      if (other === id) return false;
+      if (other === id && !unkept) return false;
       try {
         const o = this.options.store.read(other, null);
         return !!o && clientKey(o.client.client_id, o.tokens.issuer) === client;
-      } catch { return true; }
+      } catch { return supplied; }
     });
   }
   /** RFC 7009, one try each: the refresh token first, since it is the one that
    *  lasts and what came from it ends with it (2.1). Whether the service said
    *  it ended it. Nothing is logged. */
-  private async revokeAtService(record: OAuthRecord, tokens: OAuthTokens): Promise<boolean> {
+  private async revokeAtService(record: Pick<OAuthRecord, 'endpoint' | 'client' | 'revocation'>, tokens: OAuthTokens): Promise<boolean> {
     if (!record.revocation) return false;
     const { url, auth } = record.revocation;
     const signal = AbortSignal.timeout(this.options.revokeTimeoutMs ?? 10_000);
@@ -228,7 +242,10 @@ export class ConnectorOAuth {
     if (this.waiting.has(id)) return { status: 'busy' };
     // An ending under way comes first: it could end the new sign-in with the old.
     const client = suppliedClient && clientKey(suppliedClient.clientId, suppliedClient.issuer);
-    const before = [...this.endings].filter(([other, e]) => other === id || (client !== undefined && e.client === client)).map(([, e]) => e.done);
+    const before: Array<Promise<unknown>> = this.endingsOf(id, client);
+    // A canceled one may still be ending what the service gave it.
+    const canceled = this.active.get(id)?.signal.aborted ? this.signIns.get(id) : undefined;
+    if (canceled) before.push(canceled);
     if (before.length > 0) {
       const turn = {};
       this.waiting.set(id, turn);
@@ -238,8 +255,16 @@ export class ConnectorOAuth {
     }
     if (this.active.has(id) || this.active.size >= 4) return { status: 'busy' };
     this.ended.delete(id);
-    try { await this.run(id, true, undefined, suppliedClient, changes); return { ...this.status(id), status: 'authorized' }; }
+    const run = this.run(id, true, undefined, suppliedClient, changes);
+    const settled = run.catch(() => undefined);
+    this.signIns.set(id, settled);
+    try { await run; return { ...this.status(id), status: 'authorized' }; }
     catch { return { status: 'failed' }; }
+    finally { if (this.signIns.get(id) === settled) this.signIns.delete(id); }
+  }
+  /** What a new sign-in waits for: endings of this connection or client. */
+  private endingsOf(id: string, client: string | undefined): Array<Promise<void>> {
+    return [...this.endings].filter(([other, e]) => other === id || (client !== undefined && e.client === client)).map(([, e]) => e.done);
   }
   /** Caller must recheck the configuration after use. Never falls back to stale tokens. */
   async accessToken(id: string): Promise<string | undefined> {
@@ -298,6 +323,12 @@ export class ConnectorOAuth {
     let askedScope = saved?.askedScope;
     let revokeAt: string | undefined;
     let tokenAuth: string[] = [];
+    let method: ((auth: string[]) => NonNullable<OAuthRecord['revocation']>['auth']) | undefined;
+    const revocation = (): OAuthRecord['revocation'] => (revokeAt && method ? { url: revokeAt, auth: method(tokenAuth) } : saved?.revocation);
+    // The code is being exchanged; tokens the service gave but nothing kept.
+    let exchanging = false;
+    let received: OAuthTokens | undefined;
+    let refreshSent = false;
     const service = this.service(endpoint);
     if (service?.readsOnly) changes = false;
     let discovery: OAuthDiscoveryState | undefined;
@@ -307,6 +338,7 @@ export class ConnectorOAuth {
       // Keep lightweight credential reconciliation synchronous at startup, but
       // evaluate the SDK only when an authorization/refresh actually needs it.
       const { auth, discoverOAuthServerInfo, selectClientAuthMethod } = await import('@modelcontextprotocol/sdk/client/auth.js');
+      method = (supported) => (client ? selectClientAuthMethod(client, supported) : 'none');
       valid();
       if (interactive) callback = await createOAuthCallback(state, controller.signal, (issuer) => {
         const metadata = discovery?.authorizationServerMetadata;
@@ -327,10 +359,18 @@ export class ConnectorOAuth {
         clientMetadata: { client_name: 'wmux', redirect_uris: [redirectUrl], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: suppliedClient?.tokenAuthMethod ?? 'none' },
         state: () => state,
         clientInformation: () => client,
-        saveClientInformation: (value) => { valid(); client = value; },
+        saveClientInformation: async (value) => {
+          valid(); client = value;
+          // A service may give everyone the same client: as with the owner's.
+          const key = clientKey(value.client_id, discovery?.authorizationServerMetadata?.issuer);
+          this.signingIn.set(id, key);
+          await Promise.all(this.endingsOf(id, key));
+          valid();
+        },
         tokens: () => tokens,
         saveTokens: (value) => {
-          this.ending.get(id)?.(value);
+          received = value;
+          this.ending.get(id)?.(value, revocation());
           valid();
           if (!value.issuer || value.token_type.toLowerCase() !== 'bearer' || /[\r\n]/.test(value.access_token)) throw new Error('Invalid token');
           tokens = { ...(value.scope === undefined && tokens?.scope !== undefined ? { scope: tokens.scope } : {}), ...value, ...(value.refresh_token ? {} : tokens?.issuer === value.issuer && tokens.refresh_token ? { refresh_token: tokens.refresh_token } : {}) };
@@ -395,7 +435,11 @@ export class ConnectorOAuth {
       const fetchFn: typeof fetch = async (input, init) => {
         valid(); allowedUrl(input instanceof Request ? input.url : String(input));
         const timeout = AbortSignal.timeout(10_000);
-        const response = await (this.options.fetch ?? createOAuthFetch(endpoint))(input, { ...init, redirect: 'error', credentials: 'omit', signal: AbortSignal.any([controller.signal, timeout]) });
+        const sendsGrant = (init?.method ?? 'GET').toUpperCase() === 'POST';
+        if (!interactive && sendsGrant) refreshSent = true;
+        const response = await (this.options.fetch ?? createOAuthFetch(endpoint))(input, { ...init, redirect: 'error', credentials: 'omit', // Canceling does not take back what the service gives for a code: that
+          // answer is waited for, so that it can be ended (`received`).
+          signal: exchanging && sendsGrant ? timeout : AbortSignal.any([controller.signal, timeout]) });
         if (!response.body) return response;
         let size = 0;
         const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, sink) {
@@ -427,15 +471,23 @@ export class ConnectorOAuth {
         if (!callback) throw new Error('Sign in required');
         const code = await callback.code;
         valid();
+        exchanging = true;
         await auth(provider, { serverUrl: endpoint, authorizationCode: code, scope, fetchFn });
       }
       valid();
       if (!client || !tokens || expiresAt <= Date.now()) throw new Error('Authorization incomplete');
-      const record: OAuthRecord = { endpoint, redirectUrl, client, tokens, expiresAt, ...(askedScope !== undefined ? { askedScope } : {}), ...(interactive ? (revokeAt ? { revocation: { url: revokeAt, auth: selectClientAuthMethod(client, tokenAuth) } } : {}) : saved?.revocation ? { revocation: saved.revocation } : {}), ...(changes ? { changes: true } : {}), ...(suppliedClient ? { suppliedClient } : {}) };
+      const record: OAuthRecord = { endpoint, redirectUrl, client, tokens, expiresAt, ...(askedScope !== undefined ? { askedScope } : {}), ...(revocation() ? { revocation: revocation() } : {}), ...(changes ? { changes: true } : {}), ...(suppliedClient ? { suppliedClient } : {}) };
       this.options.store.write(id, record);
       this.revoked.delete(id);
+      this.lost.delete(id);
       if (interactive) this.bumpRevision(id);
       return record;
+    } catch (error) {
+      if (refreshSent) this.lost.add(id);
+      if (interactive && received && client && !this.clientInUse(id, clientKey(client.client_id, received.issuer), !!suppliedClient, true)) {
+        await this.revokeAtService({ endpoint, client, revocation: revocation() }, received).catch(() => false);
+      }
+      throw error;
     } finally {
       this.consent.delete(id);
       clearTimeout(timer); controller.abort(); callback?.close();
