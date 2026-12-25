@@ -1598,10 +1598,17 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   main-text 11px line each when a double click runs it and when its name looks
   like one already there, and a muted one when it holds outside text. "Show in folder" is the only
   link; nothing opens a file. While it waits: Deny (secondary) and Approve
-  (the one primary). Stopped part way: one red line with why, Put back and
-  Finish (secondary). Done: "Done" in `--accent-green`, Undo (secondary) with
-  one muted line on what Undo does and until when. Colour carries the state
-  only. What has no card any more (of a removed bot, or a record that cannot
+  (the one primary). Stopped part way: why, in red, under the file where
+  it stopped, and one red line that names it (or says why, where it is about no
+  file), Put back and Finish (secondary). Done: "Done" in `--accent-green`, Undo (secondary) with
+  one muted line on what Undo does and until when. Files for the Trash stand
+  last, grouped by the folder they are in with "to the Trash" in words beside
+  it, and are counted first in the main-text line above the steps; they have no
+  colour or icon of their own. In a synced or shared folder one main-text line
+  says that they go for the others too. Where wmux may not look
+  into the Trash, one muted line above Undo says so for all of them, and a
+  ghost button beside Undo deletes the copies kept for it, with their size.
+  Colour carries the state only. What has no card any more (of a removed bot, or a record that cannot
   be read) is a stacked row in Settings › Bots, there only while there is one.
 - **Grant confirm (pending owner approval, 2026-12-07):** the connection
   tick's quiet alert dialog shape (480px): title "Let <identity> wake

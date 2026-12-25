@@ -135,6 +135,7 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'bot.error': titled('bot.error', { bot: 'string' }),
   // A change a bot proposes in connected folders (folderChangeModule.ts).
   'folder.change': bodied('folder.change', { bot: 'string', puts: 'number', moves: 'number' }, [`${k('folder.change')}.moves`, `${k('folder.change')}.puts`]),
+  'folder.changeTrash': bodied('folder.changeTrash', { bot: 'string', trash: 'number', others: 'number' }, [`${k('folder.changeTrash')}.only`]),
   'conversation.refused': bodied('conversation.refused', { bot: 'string' }),
   'bot.signedOut': titled('bot.signedOut', { bot: 'string' }),
   // A task's end (roomWriter.ts).

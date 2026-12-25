@@ -266,6 +266,7 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['conversation.refused', true],
   // folderChangeModule.ts.
   ['folder.change', true],
+  ['folder.changeTrash', true],
 ]);
 
 /** The notice codes whose title names their subject by a `title` arg, with
@@ -450,7 +451,8 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
       // Only what there is: no "0 new".
       : notice.code === 'folder.change' && args.puts === 0 ? `${key}.moves`
         : notice.code === 'folder.change' && args.moves === 0 ? `${key}.puts`
-          : key;
+          : notice.code === 'folder.changeTrash' && args.others === 0 ? `${key}.only`
+            : key;
   const bodyKey = args.kind === 'research' && (RESUMABLE_NOTICE_CODES.has(notice.code) || notice.code === 'task.keptFolderCleaned') ? `${key}.body.research`
     // A research report with its graded evidence says how much was verified
     // (a card written before the grade has no counts).
