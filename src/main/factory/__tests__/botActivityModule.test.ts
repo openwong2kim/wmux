@@ -52,13 +52,10 @@ describe('a task\'s pull request', () => {
 
 describe('reposOf', () => {
   it('has each repository from when it came until it went', () => {
-    const bot = { createdAt: 5, repo: { repoPath: '/r', repoKey: 'o/b' } } as never;
-    const could = { repos: [{ repo: 'github.com/o/b', until: 20 }, { repo: 'github.com/o/a', until: 30 }] };
-    expect(reposOf(bot, could)).toEqual([
-      { repo: 'github.com/o/b', from: 5, until: 20 },
-      { repo: 'github.com/o/a', from: 20, until: 30 },
+    expect(reposOf({ repos: [{ repo: 'github.com/o/a', from: 5, until: 20 }], repo: { repo: 'github.com/o/b', from: 30 } })).toEqual([
+      { repo: 'github.com/o/a', from: 5, until: 20 },
       { repo: 'github.com/o/b', from: 30, until: Infinity },
     ]);
-    expect(reposOf({ createdAt: 5 } as never, {})).toEqual([]);
+    expect(reposOf({})).toEqual([]);
   });
 });

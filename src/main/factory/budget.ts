@@ -56,8 +56,10 @@ export interface BotSentRecord {
   panes?: number;
   /** Its workers' tasks, each when a worker of it last started or stopped. */
   workers?: Array<{ taskId: string; at: number }>;
-  /** Repositories it had before, each until when. */
-  repos?: Array<{ repo: string; until: number }>;
+  /** The repository it has, since when; of before this was kept: since then. */
+  repo?: { repo: string; from: number };
+  /** Repositories it had before, each from when until when. */
+  repos?: Array<{ repo: string; from: number; until: number }>;
   /** The pull requests its tasks opened, as main saw them. */
   prs?: Array<{ taskId: string; number: number; repo: string; at: number }>;
   /** Of these three, some up to then are missing. */
@@ -115,7 +117,9 @@ function sanitizeSent(raw: unknown): BotSentRecord | undefined {
     return good;
   };
   for (const k of ['from', 'web', 'ownTools', 'panes', 'lostUpTo'] as const) if (Number.isSafeInteger(r[k])) out[k] = r[k] as number;
-  const repos = entries(r.repos, (x) => typeof x.repo === 'string' && Number.isSafeInteger(x.until)).map((x) => ({ repo: x.repo as string, until: x.until as number }));
+  const repos = entries(r.repos, (x) => typeof x.repo === 'string' && Number.isSafeInteger(x.from) && Number.isSafeInteger(x.until)).map((x) => ({ repo: x.repo as string, from: x.from as number, until: x.until as number }));
+  const [repo] = entries(r.repo === undefined ? undefined : [r.repo], (x) => typeof x.repo === 'string' && Number.isSafeInteger(x.from));
+  if (repo) out.repo = { repo: repo.repo as string, from: repo.from as number };
   const prs = entries(r.prs, (x) => typeof x.taskId === 'string' && typeof x.repo === 'string' && Number.isSafeInteger(x.number) && Number.isSafeInteger(x.at))
     .map((x) => ({ taskId: x.taskId as string, number: x.number as number, repo: x.repo as string, at: x.at as number }));
   const workers = entries(r.workers, (x) => typeof x.taskId === 'string' && Number.isSafeInteger(x.at)).map((x) => ({ taskId: x.taskId as string, at: x.at as number }));

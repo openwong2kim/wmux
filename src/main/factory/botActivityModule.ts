@@ -8,7 +8,7 @@ import { BOT_ACTIVITY_DAYS, BOT_ACTIVITY_IPC, type BotActivityList } from '../..
 import { BOT_ID_RE, type BotProfile } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
 import type { LedgerEntry } from '../../shared/ledger';
-import { botRepo, normalizeRepoKey } from '../../shared/repoKey';
+import { normalizeRepoKey } from '../../shared/repoKey';
 import { REVOKED_GUESTS_KEPT } from '../../daemon/web/GuestBotStore';
 import { getTaskLedger } from '../deck/taskLedgerHost';
 import { listGuestBots } from '../ipc/handlers/guestBots.handler';
@@ -45,16 +45,9 @@ function tasksOf(botId: string): { rows: LedgerEntry[]; whole: boolean } {
   }
 }
 
-/** The repositories a bot had, one after the other. */
-export function reposOf(bot: BotProfile, could: BotSentRecord): RepoSpan[] {
-  const spans: RepoSpan[] = [];
-  let from = bot.createdAt;
-  for (const r of [...(could.repos ?? [])].sort((a, b) => a.until - b.until)) {
-    spans.push({ repo: r.repo, from, until: r.until });
-    from = r.until;
-  }
-  const now = normalizeRepoKey(botRepo(bot)?.repoKey);
-  return now ? [...spans, { repo: now, from, until: Infinity }] : spans;
+/** The repositories a bot had, each from when until when. */
+export function reposOf(could: BotSentRecord): RepoSpan[] {
+  return [...(could.repos ?? []), ...(could.repo ? [{ ...could.repo, until: Infinity }] : [])];
 }
 
 /** Keep the pull requests of a bot's tasks: a task's row in the ledger, and
@@ -89,7 +82,7 @@ async function activityOf(bot: BotProfile, deps: Pick<FactoryHostDeps, 'wmuxDir'
     getSecretUseLog()?.usesOfBot(bot.id, after) ?? null,
     listGuestBots(deps.getDaemonClient()),
   ]);
-  const repos = reposOf(bot, could);
+  const repos = reposOf(could);
   const folder = bot.folder?.path;
   return listBotActivity({
     now,
@@ -132,6 +125,8 @@ registerFactoryRpcModule('bot-activity', (_router, deps) => {
       // A bot of before this record: what it did until now is not known.
       for (const bot of store?.list() ?? []) {
         const sent = store?.usageOf(bot.id).sent;
+        const repo = normalizeRepoKey(bot.repo?.repoKey);
+        if (repo && sent?.repo?.repo !== repo) store?.mutateUsage(bot.id, (u) => { u.sent = { ...u.sent, repo: { repo, from: Date.now() } }; });
         if (sent?.from === undefined) store?.mutateUsage(bot.id, (u) => noteSent(u, { from: Date.now() }));
         if (!sent?.webUses) store?.mutateUsage(bot.id, (u) => { u.sent = { ...u.sent, webUses: { from: Date.now(), searches: [], pages: [] } }; });
       }

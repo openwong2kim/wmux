@@ -833,7 +833,8 @@ export class BotStore implements BotDirectoryApi {
     const guestRule = this.guestRuleRefusal(bot, null);
     if (guestRule) return refuse('invalid_argument', guestRule);
     this.bots.set(id, bot);
-    this.usage.set(id, { ...emptyUsage(), sent: { from: now, webUses: { from: now, searches: [], pages: [] } } });
+    const has = normalizeRepoKey(repo?.repoKey);
+    this.usage.set(id, { ...emptyUsage(), sent: { from: now, webUses: { from: now, searches: [], pages: [] }, ...(has ? { repo: { repo: has, from: now } } : {}) } });
     this.changed();
     return { ok: true, bot: copyProfile(bot) };
   }
@@ -976,8 +977,14 @@ export class BotStore implements BotDirectoryApi {
     const left = normalizeRepoKey(cur.repo?.repoKey);
     const usage = this.usage.get(botId) ?? emptyUsage();
     if (cur.engine.kind !== 'claude-sdk' && next.engine.kind === 'claude-sdk') noteSent(usage, { ownTools: next.updatedAt });
-    if (left && left !== normalizeRepoKey(next.repo?.repoKey)) {
-      usage.sent = { ...usage.sent, repos: [...(usage.sent?.repos ?? []).filter((r) => r.until > next.updatedAt - SENT_KEEP_MS), { repo: left, until: next.updatedAt }] };
+    const came = normalizeRepoKey(next.repo?.repoKey);
+    if (left !== came) {
+      const { repo: had, repos = [], ...sent } = usage.sent ?? {};
+      usage.sent = {
+        ...sent,
+        repos: [...repos.filter((r) => r.until > next.updatedAt - SENT_KEEP_MS), ...(had ? [{ ...had, until: next.updatedAt }] : [])],
+        ...(came ? { repo: { repo: came, from: next.updatedAt } } : {}),
+      };
     }
     this.usage.set(botId, usage);
     this.changed();
