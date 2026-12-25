@@ -27,6 +27,8 @@ jobs:
         shell: bash
         env:
           WMUX_REQUIRE_RUST_CORE: '1'
+      - if: always()
+        run: cargo test --manifest-path core/wmux-native/Cargo.toml --locked --test pane_reaper -- --test-threads=4
       - if: steps.core.outcome != 'success'
         run: exit 1
       - if: always()
