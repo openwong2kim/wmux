@@ -9,7 +9,7 @@ import type { Handoff } from '../../../shared/handoff';
 import type { LedgerEntry } from '../../../shared/ledger';
 import type { WakeItem } from '../../../shared/wake';
 import { __resetGuestWorkspacesForTesting, noteGuestRecordWorkspaces } from '../guestWorkspaces';
-import { endConversation, startConversation } from '../conversationMarks';
+import { endConversation, setSignedInStaysOut, startConversation } from '../conversationMarks';
 import { GUEST_TURN_STARTS_NO_WORKERS, WakeTaint, expectWakeTaint, factVisibleToBot, guestTurnProbeOf, untrackedGuest, guestOfWake, guestTurnRefusal, runningWakeTainted, setWakeTaint, taskTainted, type WakeTaintPorts } from '../wakeTaint';
 
 let dir: string;
@@ -424,12 +424,17 @@ describe('guest provenance', () => {
 
   it('a bot\'s fact reads show only facts known clean, except in a guest-sourced wake', () => {
     const guestHop = { ...handoff('h-g', fromBot), guestSourced: true };
-    const cleanHop = { ...handoff('h-c', fromBot), guestSourced: false };
+    const cleanHop: Handoff = { ...handoff('h-c', fromBot), guestSourced: false };
     const facts = [fact('f-g', 'handoff.received', { handoffId: 'h-g' }), fact('f-c', 'handoff.received', { handoffId: 'h-c' }), fact('f-x', 'handoff.received', { handoffId: 'h-gone' }), fact('f-pr', 'pr.opened')];
     let running: { item: WakeItem; startedAt: number } | null = { item: wake({ kind: 'human', text: 'hi', source: 'desktop' }), startedAt: 1 };
     const t = make({ runningWake: () => running, bot: () => ({ role: 'lead', template: 'developer', workspaceId: 'ws' }) }, facts, [guestHop, cleanHop]);
     setWakeTaint(t, () => running);
     expect(facts.filter(factVisibleToBot('bot-a')).map((f) => f.id)).toEqual(['f-c', 'f-pr']);
+    // A bot kept from signed-in data sees none of a hop that may hold some.
+    setSignedInStaysOut(() => true);
+    cleanHop.marks = { botId: 'bot-b', conversation: 'c', maybeSignedIn: true };
+    expect(facts.filter(factVisibleToBot('bot-a')).map((f) => f.id)).toEqual(['f-pr']);
+    setSignedInStaysOut(null);
     running = { item: wake(guestReason), startedAt: 1 };
     expect(facts.filter(factVisibleToBot('bot-a')).map((f) => f.id)).toEqual(['f-g', 'f-c', 'f-x', 'f-pr']);
     // No running wake: not known to be a guest one.

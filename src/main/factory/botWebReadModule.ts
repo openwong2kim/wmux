@@ -13,7 +13,7 @@ import { conversationId } from './conversationMarks';
 import { registerFactoryRpcModule, type FactoryRouter } from './factoryHost';
 import { isWakeStoppedByOwner } from './factoryStop';
 import { redactStoredSecrets } from './secretRedaction';
-import { mayFollow, mayOpen, notePageAddresses } from './webAddresses';
+import { mayFollow, mayOpen, noteCutPage, notePageAddresses } from './webAddresses';
 import { fetchWebPage, webAddress, type WebLink } from './webPage';
 
 /** Links of a page shown to the bot: so many, and so many characters. With
@@ -89,6 +89,9 @@ export function registerWebReadRpc(router: Pick<FactoryRouter, 'register'>, deps
     if (!r.ok) return refuse('unavailable', `${r.reason}. Do not guess what it says`);
     const { page } = r;
     notePageAddresses(bot.botId, how, page);
+    noteCutPage(bot.botId, page.url, page.cut);
+    // On disk with the conversation; the turn's end writes it again.
+    if (page.cut) void markBeforeWeb(bot.botId, deps.mark);
     noteWebPage(bot.botId, { url: page.url, title: page.title || page.url });
     const links = shownLinks(page.links);
     return {

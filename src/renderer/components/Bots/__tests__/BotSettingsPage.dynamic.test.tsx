@@ -178,6 +178,28 @@ describe('BotSettingsPage', () => {
     expect(save().disabled).toBe(true);
   });
 
+  it('a Hermes bot has words for its web use, and one from before one button for marking it, confirmed in place', async () => {
+    const hermes = { engine: { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes' } as BotProfile['engine'] };
+    const update = vi.fn(async () => ({ ok: false, message: 'not saved' }));
+    await mount(row(hermes), { update });
+    const web = () => q('[data-bot-settings-row="web"]')!;
+    expect(q('[data-testid="bot-web-switch"]')).toBeNull();
+    expect(web().textContent).toContain('not kept apart');
+    await act(async () => q<HTMLButtonElement>('[data-testid="bot-web-mark"]')!.click());
+    expect(update).not.toHaveBeenCalled();
+    expect(web().textContent).toContain("You can't undo this.");
+    await act(async () => q<HTMLButtonElement>('[data-testid="bot-web-mark-confirm"]')!.click());
+    expect(update).toHaveBeenCalledWith(ID, { web: true });
+    expect(q('[data-bot-web-hermes] [role="alert"]')?.textContent).toBe('not saved');
+    await mount(row({ ...hermes, web: true }), { update });
+    expect(q('[data-bot-web-hermes="marked"]')).not.toBeNull();
+    expect(q('[data-testid="bot-web-mark"]')).toBeNull();
+    expect(web().textContent).toContain("wmux can't turn this off or limit");
+    // The owner's own Hermes is theirs: nothing is said here.
+    await mount(row({ engine: { ...hermes.engine, mode: 'own' } as BotProfile['engine'] }), { update });
+    expect(web()).toBeNull();
+  });
+
   it('refuses a model id main would refuse without asking it, and shows main\'s own refusal in the footer', async () => {
     const update = vi.fn(async () => ({ ok: false, message: 'budget: refused by main' }));
     await mount(row(), { update });

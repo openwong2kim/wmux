@@ -71,7 +71,7 @@ import type { BotWorkflow } from '../../shared/botWorkflow';
 import type { WakeItem, WakeReason } from '../../shared/wake';
 import { taskIdOfFactId } from './wakePrompt';
 import { factInIsland, isGuestWorkspace } from './guestWorkspaces';
-import { conversationMaybeSignedIn, conversationMarks, conversationNoted, conversationTainted } from './conversationMarks';
+import { conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationTainted, signedInStaysOut } from './conversationMarks';
 
 /** Facts whose payload is text from outside: GitHub's, or a Google account's mail and calendar. */
 export const OUTSIDE_TEXT_FACT_KINDS: ReadonlySet<FactKind> = new Set<FactKind>([
@@ -471,6 +471,17 @@ export class WakeTaint {
     return !row || taskTainted(row);
   }
 
+  /** Whether a handoff's words may hold a signed-in task's data; one that
+   *  cannot be read may. */
+  handoffMaySignedIn(handoffId: string): boolean {
+    try {
+      const h = this.ports.handoff(handoffId);
+      return !h || h.marks?.signedIn === true || h.marks?.maybeSignedIn === true;
+    } catch {
+      return true;
+    }
+  }
+
   /** A handoff's mark; one from the owner or the system is clean, an
    *  unmarked one from a bot is tainted. */
   handoffTainted(handoffId: string): boolean {
@@ -745,7 +756,10 @@ export function factVisibleToBot(botId: string): (f: Fact) => boolean {
   const ws = c.taint.botWorkspace(botId);
   const island = (f: Fact): boolean => ws !== null && factInIsland(ws, f);
   // What a signed-in task's worker read reaches only the bot that started it.
-  const mine = (f: Fact): boolean => !c.taint.signedInTaskOfAnother(f, botId);
+  // Nor does a bot that goes to the web by itself see one about a handoff
+  // whose words may hold such data.
+  const mine = (f: Fact): boolean => !c.taint.signedInTaskOfAnother(f, botId)
+    && !(signedInStaysOut(botId) && !!f.ref?.handoffId && c.taint.handoffMaySignedIn(f.ref.handoffId));
   if (guestOfRunningWake(botId) === true) {
     return (f) => {
       try {

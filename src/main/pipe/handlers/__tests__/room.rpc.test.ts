@@ -1,3 +1,9 @@
+import { __resetLookPendingForTesting, clearPendingSuggestion, setPendingSuggestion } from '../../../factory/lookPending';
+import { ownerWordsOf } from '../../../factory/ownerAsked';
+import { en } from '../../../../renderer/i18n/locales/en';
+import { ko } from '../../../../renderer/i18n/locales/ko';
+import { pl } from '../../../../renderer/i18n/locales/pl';
+import { zh } from '../../../../renderer/i18n/locales/zh';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -14,8 +20,7 @@ import { loadThreadDecision } from '../../../deck/deckDecisionStore';
 import { HANDOFFS_FILENAME, HandoffRouter, deckDecisionPort, invitesFreeText, setHandoffRouter } from '../../../factory/handoffRouter';
 import { RoomWriter, type FactoryRoomPorts } from '../../../factory/roomWriter';
 import { humanAddressees, humanCardIdOfRun, humanRunId, postHumanMessage } from '../../../factory/humanMessage';
-import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationMarks, endConversation, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, startConversation } from '../../../factory/conversationMarks';
-import { clearPendingSuggestion, setPendingSuggestion } from '../../../factory/lookPending';
+import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationMarks, endConversation, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, setSignedInStaysOut, startConversation } from '../../../factory/conversationMarks';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../../../factory/guestWorkspaces';
 import { islandRooms, writeFactCards } from '../../../factory/roomWriter';
 import { routePlanAnswer } from '../../../factory/morningReport';
@@ -166,6 +171,29 @@ describe('room.post', () => {
     await handleRoomPost({ workspaceId: 'ws1', kind: 'human', title: '@verifier only you' }, OPERATOR, s.deps);
     expect(s.wakes.map((w) => w.botId)).toEqual([lead.id, lead.id, verifier.id]);
     expect(s.facts.map((f) => f.kind)).toEqual(['human.message', 'human.message', 'human.message']);
+  });
+
+  it.each([en, ko, zh, pl])('the "+" sentence sent as it is counts as the owner\'s own words, also after a look\'s suggestion was sent', async (words) => {
+    const lead = bot('ws1', 'lead');
+    const s = setup([lead]);
+    setPendingSuggestion(lead.id, 'sug-1', 'Look at the three oldest pull requests and say which of them can be closed today.');
+    clearPendingSuggestion(lead.id);
+    try {
+      await handleRoomPost({ workspaceId: 'ws1', title: words['botsPage.chat.learnHow'], learn: true } as never, OPERATOR, s.deps);
+      expect(s.wakes[0].reason).not.toHaveProperty('drafted');
+      expect(s.wakes[0].reason).not.toHaveProperty('suggestion');
+      expect(ownerWordsOf(s.wakes[0], s.deps.writer!(), () => null, s.wakes)).toBe(words['botsPage.chat.learnHow']);
+    } finally { __resetLookPendingForTesting(); }
+  });
+
+  it('a message sent with the sentence that asks for a skill says so to the bot, from the main window only', async () => {
+    const lead = bot('ws1', 'lead');
+    const s = setup([lead]);
+    const post = (ctx: RpcContext) => handleRoomPost({ workspaceId: 'ws1', title: 'Learn this', learn: true } as never, ctx, s.deps);
+    await post(OPERATOR);
+    expect(await post({ origin: 'local', firstParty: true })).toMatchObject({ ok: false });
+    await handleRoomPost({ workspaceId: 'ws1', title: 'Hello' }, OPERATOR, s.deps);
+    expect(s.wakes.map((w) => (w.reason.kind === 'human' ? w.reason.learn : null))).toEqual([true, undefined]);
   });
 
   it('the owner posts to the room: one card, a directed fact and a priority-0 wake per bot of the room, one run', async () => {
@@ -948,6 +976,27 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       expect(mentioned(marked)?.marks).toEqual(marked.marks);
       markConversation(a.id, 'tainted');
       expect(mentioned(plain)?.marks).toBeUndefined();
+    } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('a bot that goes to the web by itself is not shown cards that hold a signed-in task\'s data, its own included', async () => {
+    const a = bot('ws1', 'lead');
+    const b = bot('ws1', 'lead');
+    const s = setup([a, b]);
+    const clean = { tainted: false, signedIn: false };
+    try {
+      startConversation(a.id, clean, { fresh: true });
+      s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: b.id }, title: 'Plain figures' });
+      for (const [botId, conversation] of [[b.id, 'x'], [a.id, 'task:t-1']]) {
+        s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId }, title: 'Private figures', marks: { botId, conversation, tainted: true, signedIn: true } });
+      }
+      setSignedInStaysOut((id) => id === a.id);
+      expect((handleRoomRead({ threadId: 'general' }, asBot(a), s.deps) as { cards: RoomCard[] }).cards.map((c) => c.title)).toEqual(['Plain figures']);
+      expect((handleRoomSearch({ query: 'figures' }, asBot(a), s.deps) as { hits: unknown[] }).hits).toHaveLength(1);
+      expect(conversationMarks(a.id)).toEqual(clean);
+      expect((handleRoomRead({ workspaceId: 'ws1', threadId: 'general' }, OPERATOR, s.deps) as { cards: unknown[] }).cards).toHaveLength(3);
     } finally {
       __resetConversationMarksForTesting();
     }

@@ -33,7 +33,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { BotBudget } from '../../shared/bot';
 import { parseThreadId, type ThreadId } from '../../shared/room';
-import { WAKE_LIMITS, isHeldWakeKind, type HeldFanoutArgs, type HeldWakeKind, type WakeItem } from '../../shared/wake';
+import { WAKE_LIMITS, isHeldWakeKind, sanitizeRoutineRun, type HeldFanoutArgs, type HeldWakeKind, type RoutineRun, type WakeItem } from '../../shared/wake';
 import { FANOUT_MAX_TASKS, FANOUT_PROMPT_MAX_BYTES } from '../../shared/workTask';
 import { workerSlotsFull } from './budget';
 import { onHolderInputsChanged } from './holderInputs';
@@ -82,6 +82,8 @@ export interface HeldFanout {
   askedBy?: string;
   /** The owner allowed its keys then (keyAsk.ts); absent, it waited for a slot only. */
   allowedAt?: number;
+  /** The routine run it was asked in (LedgerDispatch.routineRun). */
+  routineRun?: RoutineRun;
 }
 
 export type HoldInput = Omit<HeldFanout, 'id' | 'heldAt' | 'titles' | 'count' | 'fingerprint' | 'args'> & {
@@ -226,6 +228,7 @@ function parseHeld(raw: unknown): HeldFanout | null {
     ...(isHeldWakeKind(r.wakeKind) ? { wakeKind: r.wakeKind } : {}),
     ...(ok(r.askedBy) ? { askedBy: r.askedBy } : {}),
     ...(Number.isSafeInteger(r.allowedAt) ? { allowedAt: r.allowedAt as number } : {}),
+    ...(sanitizeRoutineRun(r.routineRun) ? { routineRun: sanitizeRoutineRun(r.routineRun) } : {}),
   };
 }
 
@@ -299,6 +302,7 @@ export class HeldFanouts {
       ...(input.wakeKind ? { wakeKind: input.wakeKind } : {}),
       ...(input.askedBy ? { askedBy: input.askedBy } : {}),
       ...(input.allowedAt !== undefined ? { allowedAt: input.allowedAt } : {}),
+      ...(input.routineRun ? { routineRun: input.routineRun } : {}),
     };
     // The same request refused again (a retry from the same thread and
     // handoff) is held once, as the latest.
@@ -501,6 +505,7 @@ export class HeldFanouts {
           ...(h.wakeKind ? { wakeKind: h.wakeKind } : {}),
           ...(h.askedBy ? { askedBy: h.askedBy } : {}),
           ...(h.allowedAt !== undefined ? { allowedAt: h.allowedAt } : {}),
+          ...(h.routineRun ? { routineRun: h.routineRun } : {}),
         },
         priority: 1,
         ...(h.threadId ? { threadId: h.threadId } : {}),

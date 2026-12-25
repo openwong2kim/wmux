@@ -84,6 +84,11 @@ describe('factFromBusEvent', () => {
     expect(factFromBusEvent(lifecycle({ kind: 'agent.stop', source: 'detector' }), task(), stopped)).toBeNull();
     expect(factFromBusEvent(lifecycle({ kind: 'agent.stop', source: 'hook', decision: 'dedup' }), task(), stopped)).toBeNull();
     expect(factFromBusEvent(lifecycle({ kind: 'agent.stop', source: 'hook' }), task('working', {}), stopped)).toBeNull();
+    // A signed-in task's says that it stopped, not on what.
+    const signedIn = { dispatch: { ...BOT_DISPATCH.dispatch, gatewayConnectors: ['mail'] } } as Partial<LedgerEntry>;
+    const s = factFromBusEvent(lifecycle({ kind: 'agent.stop', source: 'hook' }), task('working', signedIn), stopped);
+    expect(s?.kind).toBe('pane.idle');
+    expect(s?.payload).not.toHaveProperty('stoppedAfter');
     // A permission prompt is not a turn that stopped on a refusal.
     expect(factFromBusEvent(lifecycle(), task(), stopped)?.payload).not.toHaveProperty('stoppedAfter');
   });

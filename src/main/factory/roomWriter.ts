@@ -1661,7 +1661,7 @@ export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirecto
   // words of a signed-in one, which its fact does not carry.
   const handoff = HANDOFF_CARD_FACTS.has(fact.kind) && fact.ref?.handoffId ? handoffOf?.(fact.ref.handoffId) : undefined;
   const marks = handoff?.marks;
-  if (handoff && marks?.signedIn) {
+  if (handoff && (marks?.signedIn || marks?.maybeSignedIn)) {
     fact = { ...fact, payload: { ...fact.payload, title: handoff.payload.title, ...(fact.payload?.answer !== undefined ? { answer: handoff.payload.body } : {}) } };
   }
   let spec: SystemCard | null;

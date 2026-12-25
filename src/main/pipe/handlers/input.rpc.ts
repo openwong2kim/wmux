@@ -89,7 +89,7 @@ import { eventBus } from '../../events/EventBus';
 import { isRemoteTaskId } from '../../../shared/a2aRemote';
 import { taskSignedIn } from '../../factory/wakeTaint';
 import { getHandGrants, getHandReads } from '../../factory/handGrants';
-import { conversationTainted, markConversation } from '../../factory/conversationMarks';
+import { conversationTainted, markConversation, signedInStaysOut } from '../../factory/conversationMarks';
 import type { HandedPane } from '../../../shared/botHand';
 import { hasRedactedSecrets, redactStoredSecrets } from '../../factory/secretRedaction';
 import type { TaskLedger } from '../../../daemon/ledger/TaskLedger';
@@ -2683,6 +2683,9 @@ export function registerInputRpc(
         // Taken back while the agent was checked: not handed any more.
         if (getHandGrants().lookup(bot.botId, handed.pane.ptyId)?.grant.grantId !== handed.grant.grantId) {
           throw new Error('input.readScreen: that pane is no longer handed to you');
+        }
+        if (signedInStaysOut(bot.botId) && handedPaneSignedIn(handed.grant.workspaceId, handed.pane.ptyId)) {
+          throw new Error('input.readScreen: that pane belongs to a task that used a signed-in connection, and you search the web yourself, so you do not read it; tell the owner to look there');
         }
         const read = await readScreenFor(getWindow, { ...p, ptyId: handed.pane.ptyId, workspaceId: handed.grant.workspaceId }, true);
         // Taken back while the screen was read: its text is not returned.

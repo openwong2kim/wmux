@@ -48,12 +48,13 @@ import { suggestionOnWake } from './lookPending';
 import { LOOK_LIMITS } from '../../shared/botLookAround';
 import { getAccessRequestStore } from './accessRequests';
 import { heldGoogleRule, isGoogleFactKind } from '../../shared/googleTriggers';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, isOwnHermesEngine, type BotBinding, type BotProfile, type BotQuota, type BotStatus, type BotStatusUsage, type BotTrigger } from '../../shared/bot';
+import { BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, botWebApart, isOwnHermesEngine, type BotBinding, type BotProfile, type BotQuota, type BotStatus, type BotStatusUsage, type BotTrigger } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
-import { inAnotherBotsDm, type RoomCard, type ThreadId } from '../../shared/room';
-import { WAKE_LIMITS, type WakeItem, type WakeReason } from '../../shared/wake';
+import { dmThreadId, inAnotherBotsDm, type RoomCard, type ThreadId } from '../../shared/room';
+import { RUN_NOTES, WAKE_LIMITS, type RoutineRun, type WakeItem, type WakeReason } from '../../shared/wake';
 import type { BrainAdapter, BrainEvent, BrainImage } from '../deck/BrainAdapter';
 import { USAGE_LIMIT_UNKNOWN_HOLD_MS, findClaudeUsageLimitNotice, parseUsageLimitReset, usageLimitHoldEndsAt } from '../../shared/usageLimit';
 import { emitBotHook } from './botHooks';
@@ -79,16 +80,17 @@ import {
   type WakeRosterEntry,
   type WakeRoutineSummary,
   type WakeTaskFiles,
-  type WakeTaskSummary,
+  type RunTask, type WakeTaskSummary,
+  learnSkillLines,
 } from './wakePrompt';
-import type { WakeQueue } from './wakeQueue';
+import { runOfFacts, type WakeQueue } from './wakeQueue';
 import { redactStoredSecrets } from './secretRedaction';
 import { ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from './wakeTaint';
 import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from './myHermesTurn';
 import { endHandsOnLifecycle } from './handGrants';
-import { noteOwnerAddresses, noteOwnerCards } from './webAddresses';
+import { WEB_ADDRESS_LIMITS, cutPages, noteCutPage, noteOwnerAddresses, noteOwnerCards } from './webAddresses';
 import { clearSources } from './botWeb';
-import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
+import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, markConversationSaved, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -124,6 +126,10 @@ export interface BotSessionRecord {
   /** It may hold a signed-in task's data, so it searches nothing
    *  (conversationMarks.ts conversationMaybeSignedIn). */
   maybeSignedIn?: true;
+  /** Pages it read only the start of (webAddresses.ts cutPages). */
+  cutPages?: string[];
+  /** BrainAdapter.resumeAt. */
+  resumeAt?: string;
   /** conversationMarks.ts ConversationNote. */
   notes?: ConversationNote[];
   updatedAt: number;
@@ -175,7 +181,9 @@ export class BotSessionStore {
         ...(typeof r.tainted === 'boolean' ? { tainted: r.tainted } : {}),
         ...(typeof r.signedIn === 'boolean' ? { signedIn: r.signedIn } : {}),
         ...(typeof r.conversation === 'string' && r.conversation ? { conversation: r.conversation } : {}),
+        ...(Array.isArray(r.cutPages) ? { cutPages: r.cutPages.filter((u): u is string => typeof u === 'string').slice(-WEB_ADDRESS_LIMITS.CUT) } : {}),
         ...(r.maybeSignedIn === true ? { maybeSignedIn: true as const } : {}),
+        ...(typeof r.resumeAt === 'string' && r.resumeAt && r.resumeAt.length <= 200 ? { resumeAt: r.resumeAt } : {}),
         ...(Array.isArray(r.notes) ? { notes: r.notes.filter((n): n is ConversationNote => n === 'connectedRead' || n === 'noSearch') } : {}),
         updatedAt: r.updatedAt as number,
       });
@@ -243,10 +251,14 @@ export interface BotRuntimeDeps {
   resolveFacts?: (ids: readonly string[]) => Fact[];
   /** Resolve fan-out task ids to their ledger rows. */
   resolveTasks?: (taskIds: readonly string[]) => WakeTaskSummary[];
+  /** The routine run a fact's task was started in (LedgerDispatch.routineRun). */
+  runOfFact?: (factId: string) => RoutineRun | null;
+  /** Everything such a run started. */
+  runTasks?: (botId: string, run: RoutineRun) => RunTask[];
   /** The files of the bot's done tasks it has not settled, by task id
    *  (bot.rpc.ts wakeTaskFiles). Read before the prompt is built: a task's
    *  folder is named by the daemon. */
-  resolveTaskFiles?: (botId: string, factIds: readonly string[]) => Promise<ReadonlyMap<string, WakeTaskFiles>>;
+  resolveTaskFiles?: (botId: string, factIds: readonly string[], forOwner?: boolean) => Promise<ReadonlyMap<string, WakeTaskFiles>>;
   /** Resolve a handoff (the handoff router), when wired. */
   resolveHandoff?: (handoffId: string) => WakeHandoffSummary | null;
   /** A bot's status changed. */
@@ -314,11 +326,31 @@ interface RunningTurn {
   offSwitch: boolean;
   /** The BotStatus.ownerMessages last told to the window (pushWaiting). */
   waiting?: string;
+  /** The routine run whose own conversation it is. */
+  routineRun?: RoutineRun;
   /** It started on My Hermes, whatever the profile says since. */
   own: boolean;
+  /** It takes the owner's messages now (Add now). */
+  open?: boolean;
+  /** The owner's messages written into it: their wakes, still queued ones
+   *  (nothing else of the bot starts while it runs), and whether the engine
+   *  took each in. In memory: after a restart they run as any queued one. */
+  added: Map<string, { wakeId: string; taken: boolean }>;
+  /** The owner's messages it works on since it last took one in. */
+  current: { items: WakeItem[]; since: number };
+  /** What was refused while it worked on earlier ones. */
+  refused: Array<{ items: WakeItem[]; by: ReadonlySet<HeldBack> }>;
   /** Ends the turn's wait on the engine now. */
   stop: () => void;
   stopped: Promise<'stop'>;
+}
+
+/** How long the end of a timed-out turn that messages were added to is waited for. */
+const ADDED_END_WAIT_MS = 5_000;
+
+/** The wakes of the messages `run` took in. */
+function takenBy(run: RunningTurn | undefined): Set<string> {
+  return new Set([...run?.added.values() ?? []].filter((m) => m.taken).map((m) => m.wakeId));
 }
 
 function runningTurn(item: WakeItem, startedAt: number, own: boolean): RunningTurn {
@@ -326,7 +358,7 @@ function runningTurn(item: WakeItem, startedAt: number, own: boolean): RunningTu
   const stopped = new Promise<'stop'>((resolve) => {
     stop = () => resolve('stop');
   });
-  return { item, startedAt, adapter: null, interrupted: false, offSwitch: false, own, stop, stopped };
+  return { item, startedAt, adapter: null, interrupted: false, offSwitch: false, own, added: new Map(), current: { items: [item], since: startedAt }, refused: [], stop, stopped };
 }
 
 /** What later factory modules plug into the runtime (the roles module's
@@ -370,6 +402,10 @@ export interface BotRuntimePorts {
   /** What the owner wrote in the message or answer a wake runs on
    *  (ownerAsked.ts ownerWordsOf). */
   ownerWords?: (item: WakeItem) => string;
+  /** What a turn of the bot's 1:1 the owner started, or a message of theirs
+   *  there, is to Add now: `turn` may take messages, `message` (its words)
+   *  may be added, null neither (ownerAsked.ts addNowOf). */
+  addNow?: (profile: BotProfile, item: WakeItem) => { message: string | null } | null;
   /** A turn finished: the bot's open questions the owner's words in it
    *  answered close (handoffRouter.ts closeAnsweredInChat). */
   onTurnDone?: (profile: BotProfile, item: WakeItem) => void;
@@ -378,7 +414,7 @@ export interface BotRuntimePorts {
    *  through room.post, unless the bot
    *  wrote a card there since `since` (room.rpc.ts postTurnText). Called
    *  while the wake still runs. */
-  postTurnText?: (profile: BotProfile, item: WakeItem, text: string, since: number) => Promise<unknown> | void;
+  postTurnText?: (profile: BotProfile, item: WakeItem, text: string, since: number, threadId?: ThreadId) => Promise<unknown> | void;
   /** A turn on a group chat's card (an owner message or a mention there)
    *  finished: its reaction or acknowledgement on that card, and its words
    *  as postTurnText posts them (room.rpc.ts endGroupTurn). False: not a
@@ -409,6 +445,20 @@ export interface BotRuntimePorts {
   /** A bot on My Hermes was not sent a wake: say why in the wake's thread
    *  (a system card; `code` words it in the reader's language). */
   noteOwnHermesRefusal?: (profile: BotProfile, item: WakeItem, why: string, code: OwnHermesRefusalCode | null) => void;
+  /** The reports of the tasks behind these facts, on cards for the owner: the
+   *  bot is kept from them (webApart.ts postApartResults). */
+  postApartResults?: (profile: BotProfile, item: WakeItem, factIds: readonly string[], files: ReadonlyMap<string, WakeTaskFiles>) => void;
+  /** The routine run of the task an owner's answer is about (handoffRouter.ts
+   *  answerTask); null for any other handoff. */
+  runOfAnswer?: (handoffId: string) => RoutineRun | null;
+  /** The owner or the bot paused the routine, or it is gone. */
+  routineStopped?: (routineId: string) => boolean;
+  /** Tell the owner that its waiting workers were not started. */
+  noteRoutineStopped?: (profile: BotProfile, item: Pick<WakeItem, 'id' | 'threadId'>) => void;
+  /** Such a bot was not sent a wake: say why in its thread, once for each
+   *  wake, and for a routine once for each conversation; a bot that asked is
+   *  sent a refusal. */
+  noteWebApart?: (profile: BotProfile, item: WakeItem, conversation: string, facts: readonly Fact[]) => void;
   /** Whether a routine wake of `botId` and its conversation are clean; null
    *  when that cannot be told now (wakeTaint.ts ownerRoutineWakeClean, the
    *  default). */
@@ -462,10 +512,11 @@ export function savedMarks(rec: Pick<BotSessionRecord, 'tainted' | 'signedIn'>):
   return { tainted: tainted || rec.signedIn === true, signedIn: rec.signedIn ?? false };
 }
 
-function savedConversation(botId: string): Pick<BotSessionRecord, 'conversation' | 'maybeSignedIn' | 'notes'> {
+function savedConversation(botId: string): Pick<BotSessionRecord, 'conversation' | 'maybeSignedIn' | 'cutPages' | 'notes'> {
   const id = conversationId(botId);
   const notes = conversationNotes(botId);
-  return { ...(id ? { conversation: id } : {}), ...(maybeSignedInNoted(botId) ? { maybeSignedIn: true as const } : {}), ...(notes.length > 0 ? { notes } : {}) };
+  const cut = cutPages(botId).map(redactStoredSecrets);
+  return { ...(id ? { conversation: id } : {}), ...(maybeSignedInNoted(botId) ? { maybeSignedIn: true as const } : {}), ...(cut.length > 0 ? { cutPages: cut } : {}), ...(notes.length > 0 ? { notes } : {}) };
 }
 
 /** The marks `rec` holds with `m` added (none taken away). */
@@ -559,7 +610,7 @@ export function __resetBotRuntimePortsForTesting(): void {
   ports = {};
 }
 
-export type BotActionResult = { ok: true; status: BotStatus } | { ok: false; code: 'not_found' | 'not_running' | 'running' | 'park_changed' | 'turn_changed'; message: string };
+export type BotActionResult = { ok: true; status: BotStatus } | { ok: false; code: 'not_found' | 'not_running' | 'running' | 'park_changed' | 'turn_changed' | 'not_addable'; message: string };
 
 export function botCwd(wmuxDir: string, botId: string): string {
   return path.join(wmuxDir, 'factory', 'bots', botId);
@@ -571,6 +622,8 @@ export class BotRuntime {
    *  (undefined: it was never saved). */
   private readonly lastOwn = new Map<string, string | undefined>();
   private readonly running = new Map<string, RunningTurn>();
+  /** leaveSignedIn, for a bot whose turn ran then. */
+  private readonly renewAfterTurn = new Set<string>();
   private readonly lastError = new Map<string, { message: string; at: number; code?: EngineErrorCode; account?: string }>();
   private readonly now: () => number;
   private readonly defer: (fn: () => void) => void;
@@ -590,6 +643,9 @@ export class BotRuntime {
    *  (this app run): a new one is without it. */
   private readonly heldAtStart = new Map<string, ReadonlySet<HeldBack>>();
   /** Messages sent again whose turn started a new conversation. */
+  /** The owner's messages that came too late for the turn they were added
+   *  to, by bot, until they run. */
+  private readonly late = new Map<string, Set<string>>();
   private readonly renewedFor = new Set<string>();
   /** Bots whose maybeSignedIn note could not be written: tried again. */
   private readonly unsavedMaybe = new Set<string>();
@@ -631,6 +687,16 @@ export class BotRuntime {
     if (!live || !m) throw new Error('no live conversation');
     if (live.ephemeral || !live.savedAs || live.savedAs !== this.deps.sessions.get(botId)?.sessionId) return;
     this.saveMarks(botId, m);
+    await this.deps.sessions.flush();
+  }
+
+  /** The owner has what the bot reads online marked from now on: what its own
+   *  conversation read before is not known, so it counts as outside text, on
+   *  disk once this resolves. */
+  async markOwnConversation(botId: string): Promise<void> {
+    if (this.live.get(botId)) return markConversationSaved(botId, 'tainted');
+    const rec = this.deps.sessions.get(botId);
+    if (rec) this.deps.sessions.set(botId, { ...rec, tainted: true });
     await this.deps.sessions.flush();
   }
 
@@ -678,8 +744,9 @@ export class BotRuntime {
       presence,
       ...(sessionId ? { sessionId } : {}),
       ...(run ? { currentTurn: { wakeId: run.item.id, startedAt: run.startedAt, ...(run.item.threadId ? { threadId: run.item.threadId } : {}) } } : {}),
-      queueDepth: this.deps.queue.depth(botId),
+      queueDepth: Math.max(0, this.deps.queue.depth(botId) - takenBy(run).size),
       ...this.ownerMessages(profile, run),
+      ...this.addedMessages(botId, run),
       budgetLeft: {
         turnsHour: left.turnsHour,
         turnsDay: left.turnsDay,
@@ -778,18 +845,115 @@ export class BotRuntime {
   private ownerMessages(profile: BotProfile, run: RunningTurn | undefined): Pick<BotStatus, 'ownerMessages'> {
     if (!run || run.interrupted || run.own || isOwnHermesEngine(profile.engine)) return {};
     if (profile.parked && profile.parked.reason !== 'budget') return {};
+    const taken = takenBy(run);
+    const addable = new Set(this.addable(profile, run).map((i) => i.id));
     const waiting = this.deps.queue.upcoming(profile.id)
-      .map((i, ahead) => ({ human: i.reason.kind === 'human', ahead, ...(i.threadId ? { threadId: i.threadId } : {}) }))
+      .filter((i) => !taken.has(i.id))
+      .map((i, ahead) => ({ human: i.reason.kind === 'human', ahead, ...(i.threadId ? { threadId: i.threadId } : {}), ...(addable.has(i.id) ? { addable: true as const } : {}) }))
       .filter((i) => i.human)
       .map(({ human: _, ...m }) => m);
     return waiting.length > 0 ? { ownerMessages: waiting } : {};
+  }
+
+  /** BotStatus.addedMessages of a bot. */
+  private addedMessages(botId: string, run: RunningTurn | undefined): Pick<BotStatus, 'addedMessages'> {
+    const out: NonNullable<BotStatus['addedMessages']> = [];
+    const card = (wakeId: string): string | undefined => {
+      const i = this.deps.queue.get(wakeId);
+      return i && (i.state === 'queued' || i.state === 'parked') && i.reason.kind === 'human' ? i.reason.clientMessageId : undefined;
+    };
+    for (const m of run?.added.values() ?? []) {
+      const cardId = card(m.wakeId);
+      if (cardId) out.push({ cardId, state: m.taken ? 'added' : 'adding' });
+    }
+    const late = this.late.get(botId);
+    for (const wakeId of late ?? []) {
+      const cardId = card(wakeId);
+      if (!cardId) late?.delete(wakeId);
+      else if (!out.some((m) => m.cardId === cardId)) out.push({ cardId, state: 'next' });
+    }
+    return out.length > 0 ? { addedMessages: out } : {};
+  }
+
+  private addNowOf(profile: BotProfile, item: WakeItem): { message: string | null } | null {
+    try {
+      return ports.addNow?.(profile, item) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The owner's messages the running turn may take now, oldest first. One
+   *  that may not is not overtaken by a later one. */
+  private addable(profile: BotProfile, run: RunningTurn): WakeItem[] {
+    if (!run.open || run.interrupted) return [];
+    const added = new Set([...run.added.values()].map((m) => m.wakeId));
+    const out: WakeItem[] = [];
+    for (const i of this.deps.queue.upcoming(profile.id)) {
+      if (i.reason.kind !== 'human') break;
+      if (added.has(i.id)) continue;
+      if (this.addNowOf(profile, i)?.message == null) break;
+      out.push(i);
+    }
+    return out;
+  }
+
+  /** Add now: write the owner's waiting messages into the turn of `wakeId`.
+   *  The turn stays what it was: its rights, marks and limits are its own. */
+  addNow(botId: string, wakeId: string): BotActionResult {
+    const profile = this.deps.store.get(botId);
+    if (!profile) return notFound(botId);
+    const run = this.running.get(botId);
+    if (!run) return { ok: false, code: 'not_running', message: `bot ${botId} is not running a turn` };
+    if (run.item.id !== wakeId) return { ok: false, code: 'turn_changed', message: `bot ${botId} runs another turn now` };
+    let n = 0;
+    for (const item of this.addable(profile, run)) {
+      const words = this.addNowOf(profile, item)?.message;
+      if (!words) break;
+      const id = randomUUID();
+      // Before the adapter writes it, so its receipt always finds it.
+      run.added.set(id, { wakeId: item.id, taken: false });
+      if (!run.adapter?.add?.(id, `The owner sent this in your 1:1 while you work${run.item.reason.kind === 'manual' ? ` (answer it there: room_post with thread_id "${dmThreadId(botId)}")` : ''}; take it into account now:\n\n${redactStoredSecrets([words, ...(item.reason.kind === 'human' ? learnSkillLines(profile, item.reason) : [])].join('\n'))}`)) {
+        run.added.delete(id);
+        break;
+      }
+      if (profile.web === true) noteOwnerAddresses(botId, ports.ownerWords?.(item) ?? '');
+      n++;
+    }
+    if (n === 0) return { ok: false, code: 'not_addable', message: 'the running turn takes no message now; it runs next' };
+    this.pushWaiting();
+    return { ok: true, status: this.status(botId) as BotStatus };
+  }
+
+  private turnDone(profile: BotProfile, item: WakeItem): void {
+    try {
+      ports.onTurnDone?.(profile, item);
+    } catch (err) {
+      console.warn(`[factory] after the turn of ${item.id}: ${String(err)}`);
+    }
+  }
+
+  /** The turn ended: the messages it took in end with it when it finished or
+   *  was stopped; any other waits as the queued message it still is. */
+  private settleAdded(profile: BotProfile, run: RunningTurn, outcome: 'done' | 'failed' | 'interrupted' | 'engine'): void {
+    const botId = profile.id;
+    const late = this.late.get(botId) ?? new Set<string>();
+    for (const m of run.added.values()) {
+      if (m.taken && (outcome === 'done' || outcome === 'interrupted')) {
+        const item = this.deps.queue.finishAdded(m.wakeId, outcome);
+        if (item && outcome === 'done') this.turnDone(profile, item);
+      } else {
+        late.add(m.wakeId);
+      }
+    }
+    if (late.size > 0) this.late.set(botId, late);
   }
 
   /** Tell the window when what waits behind a running turn changed. */
   private pushWaiting(): void {
     for (const [botId, run] of this.running) {
       const profile = this.deps.store.get(botId);
-      const waiting = profile ? JSON.stringify(this.ownerMessages(profile, run)) : '{}';
+      const waiting = profile ? JSON.stringify({ ...this.ownerMessages(profile, run), ...this.addedMessages(botId, run) }) : '{}';
       if (waiting === (run.waiting ?? '{}')) continue;
       run.waiting = waiting;
       this.pushStatus(botId);
@@ -809,6 +973,22 @@ export class BotRuntime {
   /** A wake's state, or null when the queue no longer holds it. */
   wakeState(wakeId: string): WakeItem['state'] | null {
     return this.deps.queue.get(wakeId)?.state ?? null;
+  }
+
+  /** The owner's message the running turn works on: the last one it took in
+   *  (Add now), else its own wake; never one still waiting. */
+  currentMessage(botId: string): WakeItem | null {
+    const run = this.running.get(botId);
+    return run ? run.current.items.at(-1) ?? run.item : null;
+  }
+
+  /** Every message of the owner the running turn works on: its own wake, then
+   *  each it took in (Add now); never one still waiting. */
+  ownerMessagesOf(botId: string): WakeItem[] {
+    const run = this.running.get(botId);
+    if (!run) return [];
+    const added = [...run.added.values()].filter((m) => m.taken).map((m) => this.deps.queue.get(m.wakeId));
+    return [run.item, ...added.filter((i): i is WakeItem => i !== null)];
   }
 
   /** The bot's running turn, or null. */
@@ -951,9 +1131,28 @@ export class BotRuntime {
       this.lifecycle(botId, 'enabled');
       const live = this.live.get(botId);
       if (live && live.engineKey !== sessionKey(profile) && !this.running.has(botId)) this.endSession(botId);
+      this.leaveSignedIn(profile);
     }
     this.kick();
     this.pushStatus(botId);
+  }
+
+  /** A bot kept from signed-in data (webApart.ts) goes on in a new
+   *  conversation when its own holds some, or may: once it became one (the
+   *  owner's button, a move to Hermes). While a turn runs, at its end. */
+  private leaveSignedIn(profile: BotProfile): void {
+    if (!botWebApart(profile)) return;
+    const botId = profile.id;
+    const live = this.live.get(botId);
+    const rec = this.deps.sessions.get(botId);
+    const holds = live && !live.ephemeral ? conversationMaybeSignedIn(botId) : !!rec && (savedMarks(rec).signedIn || rec.maybeSignedIn === true);
+    if (!holds) return;
+    if (this.running.has(botId)) {
+      this.renewAfterTurn.add(botId);
+      return;
+    }
+    this.endSession(botId);
+    this.deps.sessions.renew(botId, this.now());
   }
 
   /** bot.remove: end the session (its token is revoked), drop its wakes and
@@ -1448,7 +1647,7 @@ export class BotRuntime {
     const saved = opts.ephemeral || opts.renew ? null : this.resumableSession(profile);
     spawned.adapter.start({
       systemPrompt: redactStoredSecrets((this.deps.systemPrompt ?? ports.systemPrompt ?? defaultBotSystemPrompt)(profile)),
-      ...(saved ? { resumeSessionId: saved.sessionId, ...(saved.accountId !== undefined ? { resumeAccountId: saved.accountId } : {}) } : {}),
+      ...(saved ? { resumeSessionId: saved.sessionId, ...(saved.accountId !== undefined ? { resumeAccountId: saved.accountId } : {}), ...(saved.resumeAt ? { resumeAt: saved.resumeAt } : {}) } : {}),
     });
     const live: LiveSession = { adapter: spawned.adapter, engineKey, attached: false, ...(opts.ephemeral ? { ephemeral: true } : {}), ...(saved ? { savedAs: saved.sessionId } : {}) };
     this.live.set(profile.id, live);
@@ -1463,15 +1662,45 @@ export class BotRuntime {
       ...(saved?.notes ? { notes: saved.notes } : {}),
       other: !!saved && this.lastOwn.has(profile.id) && this.lastOwn.get(profile.id) !== saved.sessionId,
     });
+    for (const url of saved?.cutPages ?? []) noteCutPage(profile.id, url);
     // The old one is let go only now that the new one runs.
     if (opts.renew) this.deps.sessions.renew(profile.id, this.now());
     return { ok: true, live };
   }
 
-  private async wakeTaskFiles(botId: string, item: WakeItem): Promise<ReadonlyMap<string, WakeTaskFiles>> {
+  /** The routine run a wake is, or whose workers it tells of or starts; null
+   *  for any other. */
+  private runOfWake(item: WakeItem): RoutineRun | null {
+    const r = item.reason;
+    if (r.kind === 'routine') return { routineId: r.routineId, wakeId: item.id };
+    if (r.kind === 'held_fanout') return r.routineRun ?? null;
+    // The owner's answer to a question about a worker of such a run.
+    if (r.kind === 'handoff') return ports.runOfAnswer?.(r.handoffId) ?? null;
+    return r.kind === 'facts' && this.deps.runOfFact ? runOfFacts(r.factIds, this.deps.runOfFact) : null;
+  }
+
+  /** The routine run whose own conversation the bot's turn is, with what that
+   *  conversation has done so far, or null. */
+  currentRoutineRun(botId: string): RoutineRun | null {
+    const run = this.running.get(botId)?.routineRun;
+    if (!run) return null;
+    const notes = RUN_NOTES.filter((n) => conversationNoted(botId, n));
+    return { routineId: run.routineId, wakeId: run.wakeId, ...(notes.length > 0 ? { notes } : {}) };
+  }
+
+  /** What else the run of a wake started, for a wake that is not the run
+   *  itself. */
+  private otherRunTasks(botId: string, item: WakeItem): RunTask[] | null {
+    const run = this.currentRoutineRun(botId);
+    if (!run || item.reason.kind === 'routine') return null;
+    const told = item.reason.kind === 'facts' ? item.reason.factIds.map(taskIdOfFactId) : [];
+    return (this.deps.runTasks?.(botId, run) ?? []).filter((t) => !told.includes(t.taskId));
+  }
+
+  private async wakeTaskFiles(botId: string, item: WakeItem, forOwner = false): Promise<ReadonlyMap<string, WakeTaskFiles>> {
     if (item.reason.kind !== 'facts' || !this.deps.resolveTaskFiles) return new Map();
     try {
-      return await this.deps.resolveTaskFiles(botId, item.reason.factIds);
+      return await this.deps.resolveTaskFiles(botId, item.reason.factIds, forOwner);
     } catch (err) {
       console.warn(`[factory] the files of ${item.id}'s tasks could not be read: ${String(err)}`);
       return new Map();
@@ -1502,7 +1731,7 @@ export class BotRuntime {
         const bringsBack = (c: RoomCard): boolean => maybeSignedInWords(profile.id, c.marks) && !maybeSignedInNoted(profile.id)
           && (c.at < renewedAt || (c.marks?.botId === profile.id && !c.marks.ofWake));
         // What a routine wrote after it went to the web: its title alone.
-        const isBare = (c: RoomCard): boolean => c.actor.kind === 'bot' && routineWords(profile.id, c.marks) && !inRoutineOwn(profile.id);
+        const isBare = (c: RoomCard): boolean => c.actor.kind === 'bot' && routineWords(profile.id, c.marks) && !inRoutineOwn(profile.id) && !bringsBack(c);
         const shown = (tail?.cards.slice(-WAKE_THREAD_TAIL_CARDS) ?? []).flatMap((c) => (isBare(c) || (cardMarkNews(profile.id, c.marks) === null && !bringsBack(c)) ? [c]
           : c.actor.kind === 'human' ? [{ ...c, title: 'Resolved (what it answers is left out)' }]
           : c.notice?.code === 'handoff.sent' && c.notice.args?.hop === 'answer' ? [{ ...c, title: 'The owner answered (the question is left out)', body: answerWithoutQuestion(c.body ?? '', c.marks?.signedIn || c.marks?.maybeSignedIn ? c.marks : undefined) }] : []));
@@ -1529,6 +1758,8 @@ export class BotRuntime {
         routine = ports.resolveRoutine?.(r.routineId) ?? null;
         if (profile.web === true && routine?.web && routine.botId === profile.id) noteOwnerAddresses(profile.id, routine.web);
       }
+      const run = this.currentRoutineRun(profile.id);
+      if (run && r.kind !== 'routine') routine = ports.resolveRoutine?.(run.routineId) ?? null;
     } catch (err) {
       console.warn(`[factory] wake context for ${item.id} could not be read: ${String(err)}`);
     }
@@ -1559,7 +1790,8 @@ export class BotRuntime {
         look = null;
       }
     }
-    return buildWakePrompt({ ...extras, item, profile, facts, tasks, handoff, taskParent, thread, routine, roster, guestCards: this.wakeGuest(item) === true, ...(look !== undefined ? { look } : {}) });
+    const runTasks = this.otherRunTasks(profile.id, item);
+    return buildWakePrompt({ ...extras, ...(runTasks ? { runTasks } : {}), ...(runTasks && this.wakeSignedIn(item) !== false ? { runSignedIn: true as const } : {}), item, profile, facts, tasks, handoff, taskParent, thread, routine, roster, guestCards: this.wakeGuest(item) === true, ...(look !== undefined ? { look } : {}) });
   }
 
   private async runTurn(profile: BotProfile, item: WakeItem): Promise<void> {
@@ -1579,19 +1811,23 @@ export class BotRuntime {
     // And a routine of a bot that may search the web: what it finds stays out
     // of the bot's own conversation. It starts clean, and is judged as the
     // bot's own would be.
-    const cleanOwn = item.reason.kind === 'routine' && profile.web === true && profile.engine.kind === 'claude-sdk' && !guestWake;
+    // So does the result of a worker such a run started.
+    const routineRun = this.runOfWake(item);
+    const cleanOwn = routineRun !== null && ((profile.web === true && profile.engine.kind === 'claude-sdk') || botWebApart(profile)) && !guestWake;
     const ownConversation = guestWake || this.googleWake(item) || look || cleanOwn;
     const own = isOwnHermesEngine(profile.engine);
     let ephemeral: LiveSession | null = null;
     // A look that reached the model (its end is recorded; one dropped
     // before, by the engine re-check, is not).
     let lookRan = false;
+    // The bot was never shown the wake (webApart.ts).
+    let unread = false;
     try {
       // An engine that cannot hold its tools back takes no such wake (the
       // guest post and the handoff router refuse it before it is queued).
       // A mention is not for the owner's own Hermes either (no handle there).
       const mentionOnOwn = item.reason.kind === 'facts' && item.reason.trigger.kind === 'mention.received' && isOwnHermesEngine(profile.engine);
-      if ((guestWake || ownConversation) && (!botEngineGatesTools(profile.engine) || mentionOnOwn)) {
+      if (ownConversation && !cleanOwn && (!botEngineGatesTools(profile.engine) || mentionOnOwn)) {
         console.warn(`[factory] ${item.id} not run: ${BOT_TAKES_NO_GUEST_WAKES}`);
         // Nothing ran (the engine changed while it waited): its turn is given back.
         if (run && this.deps.store.get(botId)) this.deps.store.mutateUsage(botId, (u) => { unrecordTurn(u, run.startedAt); });
@@ -1617,6 +1853,7 @@ export class BotRuntime {
         && item.reason.fresh === (conversationId(botId) ?? this.deps.sessions.get(botId)?.conversation);
       clearSources(botId);
       const s = this.session(profile, { ephemeral: ownConversation, renew, ...(cleanOwn ? { routine: true } : {}) });
+      if (run && cleanOwn) run.routineRun = routineRun;
       if (s.ok && renew) this.renewedFor.add(item.id);
       if (s.ok && s.live.ephemeral) ephemeral = s.live;
       if (!s.ok) {
@@ -1627,7 +1864,50 @@ export class BotRuntime {
       if (run) run.adapter = s.live.adapter;
       if (!this.heldAtStart.has(item.id)) this.heldAtStart.set(item.id, heldBack(botId));
       const maybeBefore = maybeSignedInNoted(botId);
-      const signedIn = this.wakeSignedIn(item);
+      let signedIn = this.wakeSignedIn(item);
+      const giveBack = (): void => { if (run && this.deps.store.get(botId)) this.deps.store.mutateUsage(botId, (u) => { unrecordTurn(u, run.startedAt); }); };
+      // Workers that waited for a slot, of a routine paused or removed since.
+      if (item.reason.kind === 'held_fanout' && item.reason.routineRun && ports.routineStopped?.(item.reason.routineRun.routineId)) {
+        ports.noteRoutineStopped?.(profile, item);
+        giveBack();
+        unread = true;
+        outcome = 'done';
+        return;
+      }
+      if (botWebApart(profile)) {
+        // Its engine goes to the web without asking, so what a signed-in
+        // task's worker read stays out of it (webApart.ts): the owner gets it,
+        // and the bot what else this wake carries.
+        if (signedIn !== false && item.reason.kind === 'facts') {
+          const reason = item.reason;
+          const apart = reason.factIds.filter((id) => this.wakeSignedIn({ ...item, reason: { ...reason, factIds: [id] } }) !== false);
+          ports.postApartResults?.(profile, item, apart, await this.wakeTaskFiles(botId, { ...item, reason: { ...reason, factIds: apart } }, true));
+          const rest = reason.factIds.filter((id) => !apart.includes(id));
+          if (rest.length === 0) {
+            giveBack();
+            unread = true;
+            outcome = 'done';
+            return;
+          }
+          item = { ...item, reason: { ...reason, factIds: rest } };
+          // What the turn does belongs to the work it was told of.
+          if (run) run.item = item;
+          this.deps.queue.tellOnly(item.id, rest);
+          signedIn = this.wakeSignedIn(item);
+        }
+        // A conversation that may hold such data from before gets nothing more.
+        if (signedIn !== false || conversationMaybeSignedIn(botId)) {
+          for (const by of heldBack(botId)) if (by === 'signedIn' || by === 'maybeSignedIn') noteMarkRefusal(botId, by);
+          // Nothing is lost unsaid: the owner sees what it was, and a bot that
+          // asked is told no.
+          const facts = item.reason.kind === 'facts' ? ((this.deps.resolveFacts ?? ports.resolveFacts)?.(item.reason.factIds) ?? []).filter((f) => !inAnotherBotsDm(f.payload?.threadId, botId)) : [];
+          ports.noteWebApart?.(profile, item, conversationId(botId) ?? item.id, facts);
+          giveBack();
+          unread = true;
+          outcome = 'done';
+          return;
+        }
+      }
       // My Hermes: the owner's own message only, checked on every turn
       // (myHermesTurn.ts) before the wake marks the conversation: a refused
       // wake runs no turn, reaches nothing, and says why.
@@ -1682,6 +1962,11 @@ export class BotRuntime {
         ownPrompt = ownHermesPrompt(item.reason.kind === 'human' ? item.reason.text : routine?.prompt ?? '');
       }
       if ((!s.live.ephemeral || cleanOwn) && this.wakeTainted(item)) markConversation(botId, 'tainted');
+      // Its prompt tells of the run's other workers as well.
+      if (this.otherRunTasks(botId, item)?.some((t) => t.tainted)) markConversation(botId, 'tainted');
+      // What the task was given may be from a folder the run had read.
+      const runNotes = cleanOwn ? RUN_NOTES.filter((n) => routineRun?.notes?.includes(n) || this.otherRunTasks(botId, item)?.some((t) => t.notes?.includes(n))) : [];
+      if (runNotes.length > 0) await noteConversationSaved(botId, runNotes);
       // On disk before the bot reads the words; a failed save fails the turn.
       if (item.reason.kind === 'human' && item.reason.noSearch) await noteConversationSaved(botId, ['noSearch']);
       // What a signed-in task's worker read reaches this conversation now,
@@ -1703,7 +1988,10 @@ export class BotRuntime {
         return;
       }
       lookRan = look;
-      const result = await this.drive(s.live, prompt, timeoutMs, () => run?.interrupted === true, run?.stopped, photos.images);
+      const addable = !own && !look && !s.live.ephemeral && profile.engine.kind === 'claude-sdk' && this.addNowOf(profile, item) !== null;
+      const result = await this.drive(botId, s.live, prompt, timeoutMs, () => run?.interrupted === true, run?.stopped, photos.images, addable ? run : undefined);
+      // A stopped or failed turn moves where its conversation resumes as well.
+      this.saveResumeAt(botId, s.live);
       // A failed turn that reached the model cost as much as a finished one.
       if (result.costUsd !== undefined) {
         const usd = result.costUsd;
@@ -1721,7 +2009,7 @@ export class BotRuntime {
           const own = before && before.sessionId === s.live.savedAs ? before : null;
           const m = withMarks(own, conversationMarks(botId) ?? UNKNOWN_MARKS);
           s.live.savedAs = sessionId;
-          this.deps.sessions.set(botId, { sessionId, ...(accountId !== undefined ? { accountId } : {}), repoPath: profile.repo?.repoPath ?? null, model: modelPin(profile), tainted: m.tainted, signedIn: m.signedIn, ...savedConversation(botId), updatedAt: this.now() });
+          this.deps.sessions.set(botId, { sessionId, ...(accountId !== undefined ? { accountId } : {}), repoPath: profile.repo?.repoPath ?? null, model: modelPin(profile), tainted: m.tainted, signedIn: m.signedIn, ...savedConversation(botId), ...(s.live.adapter.resumeAt ? { resumeAt: s.live.adapter.resumeAt } : {}), updatedAt: this.now() });
         }
         // A reply to the owner the bot wrote as plain text instead of a
         // room_post would reach nobody: it becomes the bot's card, while the
@@ -1740,9 +2028,12 @@ export class BotRuntime {
             console.warn(`[factory] the group turn of ${item.id} did not end cleanly: ${String(err)}`);
           }
         }
-        if (!groupTurn && item.reason.kind === 'human' && item.reason.roomWide !== true && result.text.trim() && ports.postTurnText) {
+        // The words answer the last message the turn took in, when it took one.
+        const said = [...run?.added.values() ?? []].some((m) => m.taken) ? run?.current : undefined;
+        const answered = said?.items.at(-1) ?? item;
+        if (!groupTurn && answered.reason.kind === 'human' && answered.reason.roomWide !== true && result.text.trim() && ports.postTurnText) {
           try {
-            await ports.postTurnText(profile, item, result.text, turnStartedAt);
+            await ports.postTurnText(profile, answered, result.text, said?.since ?? turnStartedAt, said ? answered.threadId : undefined);
           } catch (err) {
             console.warn(`[factory] the reply of ${item.id} was not posted: ${String(err)}`);
           }
@@ -1772,11 +2063,16 @@ export class BotRuntime {
       releaseWakeHold(botId);
       const refused = takeMarkRefusals(botId);
       const conversation = conversationId(botId);
-      if (conversation && outcome === 'done' && item.reason.kind === 'human' && !item.reason.suggestion && [...refused].some((by) => this.heldAtStart.get(item.id)?.has(by))) {
-        try {
-          ports.offerFreshRun?.(profile, item, conversation);
-        } catch (err) {
-          console.warn(`[factory] ${item.id} was not offered again: ${String(err)}`);
+      // Each of the owner's messages something was refused for.
+      for (const { items, by } of [...run?.refused ?? [], { items: run?.current.items ?? [item], by: refused }]) {
+        if (!conversation || outcome !== 'done' || ![...by].some((b) => this.heldAtStart.get(item.id)?.has(b))) continue;
+        for (const one of items) {
+          if (one.reason.kind !== 'human' || one.reason.suggestion) continue;
+          try {
+            ports.offerFreshRun?.(profile, one, conversation);
+          } catch (err) {
+            console.warn(`[factory] ${one.id} was not offered again: ${String(err)}`);
+          }
         }
       }
       if (ephemeral && this.live.get(botId) === ephemeral) this.endSession(botId);
@@ -1789,7 +2085,11 @@ export class BotRuntime {
           console.warn(`[factory] the end of look ${item.id} was not recorded: ${String(err)}`);
         }
       }
-      this.settle(profile, item, outcome, errorMessage, run?.offSwitch === true);
+      this.settle(profile, item, outcome, errorMessage, run?.offSwitch === true, unread);
+      if (this.renewAfterTurn.delete(botId)) {
+        const now = this.deps.store.get(botId);
+        if (now) this.leaveSignedIn(now);
+      }
       if (this.deps.queue.get(item.id)?.state !== 'queued') {
         this.heldAtStart.delete(item.id);
         this.renewedFor.delete(item.id);
@@ -1820,17 +2120,27 @@ export class BotRuntime {
     return { images: found.images, note: `\n\n${lines.join('\n')}` };
   }
 
+  /** Keep the saved record's resume point the adapter's (BrainAdapter.resumeAt). */
+  private saveResumeAt(botId: string, live: LiveSession): void {
+    const record = this.deps.sessions.get(botId);
+    const resumeAt = live.adapter.resumeAt ?? undefined;
+    if (record && !live.ephemeral && record.sessionId === live.adapter.sessionId && record.resumeAt !== resumeAt) this.deps.sessions.set(botId, { ...record, resumeAt });
+  }
+
   /** Send one prompt and consume the turn, bounded by `timeoutMs`. */
   private async drive(
+    botId: string,
     live: LiveSession,
     prompt: string,
     timeoutMs: number,
     interrupted: () => boolean,
     stopped: Promise<'stop'> = new Promise<'stop'>(() => undefined),
     images: readonly BrainImage[] = [],
+    /** The turn, when it may take the owner's messages. */
+    open?: RunningTurn,
   ): Promise<{ ok: true; sessionId: string | null; text: string; costUsd?: number } | { ok: false; error: string; timedOut?: true; freshSession?: true; costUsd?: number }> {
     // A stored bot secret never reaches a bot's prompt (secretRedaction.ts).
-    const iterator = live.adapter.send(redactStoredSecrets(prompt), images.length > 0 ? { images } : undefined)[Symbol.asyncIterator]();
+    const iterator = live.adapter.send(redactStoredSecrets(prompt), images.length > 0 || open ? { ...(images.length > 0 ? { images } : {}), ...(open ? { addable: true } : {}) } : undefined)[Symbol.asyncIterator]();
     let timer: unknown = null;
     const timeout = new Promise<'timeout'>((resolve) => {
       timer = this.setTimer(() => resolve('timeout'), timeoutMs);
@@ -1840,6 +2150,9 @@ export class BotRuntime {
     let errorCostUsd: number | undefined;
     // The turn's last assistant message: the text after its last tool call.
     let text = '';
+    // The event before this one was a message taken in.
+    let took = false;
+    let resumed = false;
     try {
       for (;;) {
         const next = await Promise.race([iterator.next(), timeout, stopped]);
@@ -1853,7 +2166,10 @@ export class BotRuntime {
           } catch {
             /* best effort */
           }
-          void Promise.resolve(iterator.return?.()).catch(() => undefined);
+          const closed = Promise.resolve(iterator.return?.()).catch(() => undefined);
+          // A message that came too late is cut from the conversation once the
+          // engine has ended (BrainAdapter.resumeAt).
+          if (open && open.added.size > 0) await Promise.race([closed, new Promise<void>((r) => { this.setTimer(r, ADDED_END_WAIT_MS); })]);
           return { ok: false, error: `the turn ran past ${Math.round(timeoutMs / 1000)}s`, timedOut: true };
         }
         if (next.done) break;
@@ -1863,6 +2179,35 @@ export class BotRuntime {
           await Promise.resolve(iterator.return?.()).catch(() => undefined);
           const costUsd = ev.usage?.costUsd;
           return { ok: true, sessionId: ev.sessionId, text, ...(costUsd !== undefined ? { costUsd } : {}) };
+        }
+        // Used up once the turn has content: a quit from here on must not
+        // resume before this turn.
+        if (!resumed && ev.type !== 'limit' && ev.type !== 'error') {
+          resumed = true;
+          this.saveResumeAt(botId, live);
+        }
+        const justTook = took;
+        took = ev.type === 'input-taken';
+        if (ev.type === 'input-open' && open) {
+          open.open = true;
+          this.pushWaiting();
+        } else if (ev.type === 'input-taken') {
+          const m = open?.added.get(ev.id);
+          const item = m ? this.deps.queue.get(m.wakeId) : null;
+          // Its own turn, should this one not finish (a quit included), is
+          // told what this one started.
+          if (open && m) this.deps.queue.noteTakenBy(m.wakeId, open.item.id);
+          // Stopped meanwhile: the message waits, as one not taken in does.
+          if (open && m && item && !open.interrupted) {
+            m.taken = true;
+            // What the bot writes, and is refused, from here on is for it.
+            const by = takeMarkRefusals(open.item.botId);
+            const together = justTook && by.size === 0;
+            if (!together) open.refused.push({ items: open.current.items, by });
+            open.current = { items: together ? [...open.current.items, item] : [item], since: this.now() };
+            text = '';
+          }
+          this.pushWaiting();
         }
         if (ev.type === 'text-delta') text += ev.text;
         else if (ev.type === 'tool-start') text = '';
@@ -1886,14 +2231,16 @@ export class BotRuntime {
     };
   }
 
-  private settle(profile: BotProfile, item: WakeItem, outcome: 'done' | 'failed' | 'interrupted' | 'engine', message: string, offSwitch = false): void {
+  private settle(profile: BotProfile, item: WakeItem, outcome: 'done' | 'failed' | 'interrupted' | 'engine', message: string, offSwitch = false, unread = false): void {
     const botId = profile.id;
     const at = this.now();
-    const startedAt = this.running.get(botId)?.startedAt;
+    const ended = this.running.get(botId);
+    const startedAt = ended?.startedAt;
     this.running.delete(botId);
     // Quitting: the item stays `running` on disk, so the next start marks it
     // interrupted (R8) instead of replaying it.
     if (this.disposed) return;
+    if (ended) this.settleAdded(profile, ended, outcome);
     const limitNotice = outcome === 'failed' || outcome === 'engine' ? usageLimitNoticeOf(message) : null;
     // The subscription refused a Claude bot's request: no retry changes
     // that. The bot parks and the owner is told to switch Bots to an API key
@@ -1933,11 +2280,8 @@ export class BotRuntime {
     } else if (outcome === 'done') {
       this.deps.queue.finish(item.id);
       this.lastError.delete(botId);
-      try {
-        ports.onTurnDone?.(profile, item);
-      } catch (err) {
-        console.warn(`[factory] after the turn of ${item.id}: ${String(err)}`);
-      }
+      // Words it never read answer none of its questions.
+      if (!unread) this.turnDone(profile, item);
     } else if (outcome === 'interrupted') {
       this.deps.queue.interrupt(item.id);
       // Cut by the off switch: reported like a turn a quit cut (R8).
