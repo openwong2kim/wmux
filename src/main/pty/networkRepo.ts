@@ -45,7 +45,7 @@ async function lookUp(startDir: string): Promise<Found> {
 }
 
 /** Links on the way are read, not followed: the question is for the drive they lead to. */
-async function withoutLinks(dir: string): Promise<string> {
+export async function withoutLinks(dir: string): Promise<string> {
   for (let links = 0; links < 40; links++) {
     const { root } = path.parse(dir);
     const names = dir.slice(root.length).split(/[\\/]+/).filter(Boolean);
