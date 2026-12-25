@@ -129,7 +129,7 @@ import { parseBotPromptPushRows, type BotPromptPushRow } from '../shared/botProm
 import { readPendingToolUse } from './transcript/pendingToolUse';
 import { STALL_AGENT, StallWatch, lastHumanPrompt, readTranscriptTail, spinnerTokenCount, stopAndPrefill } from './transcript/stallWatch';
 import { isClaudeFamilyAgent } from './approvals/terminalPrompt';
-import { StateWriter, scrubPersistedCredentials, detachedTtlHoursFor } from './StateWriter';
+import { StateWriter, scrubPersistedCredentials, detachedExpired } from './StateWriter';
 import { sanitizeCredentialEnv, stripCredentialValues } from '../shared/envFilter';
 import { LanLinkInbox } from './lanlink/inbox';
 import { LanLinkController } from './lanlink/controller';
@@ -292,7 +292,7 @@ import { startHangWatchdog } from './hangWatchdog';
 import { newerTimestamp } from './util/idleAnchor';
 import type { DaemonSession, DaemonState } from './types';
 import { retireAdopted, withDiskOnlySessions } from './diskOnlySessions';
-import { releaseCoreHold, stampHeld } from './heldSessions';
+import { applyLayoutHold, storeCapSkipped, releaseCoreHold, stampHeld } from './heldSessions';
 import { suspendedListEntry } from './suspendedListEntry';
 import { createPromoteOnce, type PromoteResult } from './promoteOnce';
 import type { DaemonEvent, DaemonCreateSessionParams, DaemonDestroySessionParams, DaemonDestroySessionTree, DaemonSessionIdParams, DaemonResizeParams, DaemonSetResumeBindingParams } from '../shared/rpc';
@@ -2475,13 +2475,15 @@ async function recoverSessions(
   // each one confirms the identity and kills right after that check, and the
   // loop waits for a session's entry before recreating it. WSL and
   // scheduled-run sessions keep their own paths below.
+  // The sessions the cap skipped come last: only their promote waits for them.
   const leftoverShells = rebooted
     ? new Map<string, Promise<void>>()
     : startLeftoverShellReaps(
       state.sessions.filter((s) =>
-        s.state !== 'dead' && s.state !== 'suspended' && recoverableIds.has(s.id)
+        s.state !== 'dead' && s.state !== 'suspended'
         && !automationRunPtyIds.has(s.id) && !isWslShell(s.cmd)
-        && leftoverReapEligible(s, sameBootProven)),
+        && leftoverReapEligible(s, sameBootProven))
+        .sort((a, b) => Number(recoverableIds.has(b.id)) - Number(recoverableIds.has(a.id))),
       {
         limit: 6,
         isAlive: (pid) => ProcessMonitor.isAlive(pid),
@@ -2495,13 +2497,13 @@ async function recoverSessions(
         }),
       },
     );
+  leftoverShellStops = leftoverShells;
   // A WSL shell the previous daemon left running on this same boot: stopped,
   // identity-checked, before its record becomes a placeholder (the reaps above
   // leave WSL out). Whether the placeholder is then held or promoted later,
   // nothing may start a second shell beside the first.
   const reapWslSurvivor = async (session: DaemonSession): Promise<void> => {
-    if (rebooted || session.state === 'suspended' || !recoverableIds.has(session.id)
-      || !leftoverReapEligible(session, sameBootProven)) return;
+    if (rebooted || session.state === 'suspended' || !leftoverReapEligible(session, sameBootProven)) return;
     await reapIfIdentityConfirmed({ pid: session.pid, cmd: session.cmd,
       storedCreatedAtFt: session.pidCreatedAtFt, storedStartTime: session.pidStartTime, storedStartKernel: session.pidStartKernel,
       reason: `WSL recovery of ${session.id}` });
@@ -2590,9 +2592,16 @@ async function recoverSessions(
       continue;
     }
 
-    // Cap-skipped: leave session untouched in state.sessions. It will be
-    // re-evaluated on the next launch.
-    if (!recoverableIds.has(session.id)) continue;
+    // Cap-skipped: it stays on disk as a stored session, which its pane
+    // starts when it is shown. Its leftover shell is stopped meanwhile;
+    // promoteSession waits for that.
+    if (!recoverableIds.has(session.id)) {
+      if (storeCapSkipped(session, Date.now())) {
+        session.bufferDumpPath ??= stateWriter.getBufferDumpPath(session.id);
+        changed = true;
+      }
+      continue;
+    }
 
     // #3049 — a plain user shell main listed waits, like a WSL placeholder,
     // for main to start it with its credentials (sessions.json holds none).
@@ -2865,6 +2874,7 @@ async function recoverSessions(
       if (persisted.handoffFrom && !managed.meta.handoffFrom) managed.meta.handoffFrom = persisted.handoffFrom;
       if (persisted.paneAccount && !managed.meta.paneAccount) managed.meta.paneAccount = persisted.paneAccount;
       if (persisted.remoteDurable) managed.meta.remoteDurable = true;
+      if (persisted.heldAt) managed.meta.heldAt = persisted.heldAt;
       // The dead daemon's last word on the turn, read off the OLD record (its
       // raw mid-turn mark is never carried), or a continue an earlier recovery
       // still owed. On the meta, so every save keeps it until spent.
@@ -3013,6 +3023,7 @@ async function restartSupervisedSession(
     if (meta.handoffFrom && !fresh.meta.handoffFrom) fresh.meta.handoffFrom = meta.handoffFrom;
     if (meta.paneAccount && !fresh.meta.paneAccount) fresh.meta.paneAccount = meta.paneAccount;
     if (meta.remoteDurable) fresh.meta.remoteDurable = true;
+    if (meta.heldAt) fresh.meta.heldAt = meta.heldAt;
   }
 
   // Same external-death safety net as the create/recovery paths.
@@ -3527,7 +3538,14 @@ function registerRpcHandlers(
       const record = sessionManager.getPendingRecovery(id) ?? diskOnlySessions.find((s) => s.id === id);
       if (stampHeld(record, now)) stamped++;
     }
-    if (stamped > 0) stateWriter.saveDebounced(buildState(sessionManager));
+    // `layout`: every terminal the app's layout holds, for the running ones.
+    const layout = params?.['layout'];
+    const layoutChanged = Array.isArray(layout) && applyLayoutHold(
+      sessionManager.listManagedSessions().map((m) => m.meta),
+      new Set(layout.filter((id): id is string => typeof id === 'string')),
+      now,
+    );
+    if (stamped > 0 || layoutChanged) stateWriter.saveDebounced(buildState(sessionManager));
     return Promise.resolve({ ok: true, stamped });
   });
 
@@ -4084,6 +4102,7 @@ function registerRpcHandlers(
       return { ok: true, alreadyActive: true };
     }
 
+    await leftoverShellStops.get(sessionId);
     const state = stateWriter.load();
     const session = sessionManager.getPendingRecovery(sessionId) ?? state.sessions.find((s) => s.id === sessionId && s.state === 'suspended');
     if (!session) {
@@ -4187,6 +4206,9 @@ function registerRpcHandlers(
         if (session.handoffFrom && !promotedSession.meta.handoffFrom) promotedSession.meta.handoffFrom = session.handoffFrom;
         if (session.paneAccount && !promotedSession.meta.paneAccount) promotedSession.meta.paneAccount = session.paneAccount;
         if (session.remoteDurable) promotedSession.meta.remoteDurable = true;
+        // Started for a pane, which may have reported its layout while this was
+        // still suspended: a hold from now on. The next report corrects it.
+        promotedSession.meta.heldAt = new Date().toISOString();
         // A fresh start drops the binding outright. It names a conversation in
         // the directory that no longer exists, and the pane did not resume it —
         // keeping it would leave the pane advertising a resume offer for a
@@ -10331,6 +10353,8 @@ let activeEventLogFormatVersion: number | undefined = undefined;
 let cachedBootId: string | undefined;
 /** Records recovery left on disk without managing them (see diskOnlySessions.ts). */
 let diskOnlySessions: DaemonSession[] = [];
+/** Recovery's stops of the shells a previous daemon left, by session: none is started before its own has settled. */
+let leftoverShellStops: ReadonlyMap<string, Promise<void>> = new Map();
 
 /** What every save writes: the managed sessions, then the disk-only records they have not taken. */
 /** Why a daemon writer must not type into `id` now (folderTrustState.ts):
@@ -12838,11 +12862,12 @@ async function main(): Promise<void> {
             const outcome = await queuedScreenText(sessionManager, sessionId);
             const kind = screenQuestionOf({
               trust: seen.state,
+              ...(seen.reason ? { trustReason: seen.reason } : {}),
               recordKind: asking ? QUESTION_RECORD_KIND : null,
               screen: outcome?.ok ? outcome.rows.map((r) => r.text).join('\n') : null,
               usageLimited: false,
             });
-            return kind === 'none' || kind === 'unknown' ? 'dialog' : kind;
+            return kind === 'none' || kind === 'unknown' || kind === 'unattended' ? 'dialog' : kind;
           },
           // The picker an answer from the asking PC is typed into, read as the answer reads it (headlessAnswer.ts).
           pickerOnScreen: async (sessionId) => {
@@ -13420,7 +13445,8 @@ async function main(): Promise<void> {
         continue;
       }
       // #557: also reap idle DETACHED sessions (no client attached, shell still
-      // alive) past config.session.detachedTtlHours. lastActivity is bumped on
+      // alive) past config.session.detachedTtlHours, or a week for one a pane
+      // of the layout holds (heldSessions.ts). lastActivity is bumped on
       // PTY output, so this only catches shells that have gone silent while
       // detached — an active detached session (running build) is never touched.
       // `attached` is never reaped here: a client is connected and in use.
@@ -13431,9 +13457,7 @@ async function main(): Promise<void> {
         // StateWriter.load exemption). exec and supervision are independent
         // optional fields, so exempt on either.
         if (managed.meta.exec || managed.meta.supervision) continue;
-        const idleSince = new Date(managed.meta.lastActivity).getTime();
-        const ttlMs = detachedTtlHoursFor(managed.meta, config.session.detachedTtlHours) * 60 * 60 * 1000;
-        if (Date.now() - idleSince >= ttlMs) {
+        if (detachedExpired(managed.meta, config.session.detachedTtlHours, Date.now())) {
           // Mirror the dead branch: drop any leftover buffer dump from a prior
           // suspend cycle before destroying, or it leaks until the next boot.
           const bufPath = stateWriter.getBufferDumpPath(managed.meta.id);

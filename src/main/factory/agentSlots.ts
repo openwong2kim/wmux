@@ -123,7 +123,7 @@ export interface AgentSlotPorts {
   stillHeld?: (workspaceId: string) => boolean;
   /** A worker started waiting (a card, a Bots page refresh). */
   onWaiting?: (w: WaitingWorker, inUse: number, cap: number) => void;
-  /** The waiting list changed. */
+  /** What waits, or is being started, changed. */
   changed?: () => void;
   /** Every kick, waiters or not: a slot may have freed for something else
    *  that waits on one (heldFanouts.ts releaseHeldFanouts). */
@@ -150,6 +150,8 @@ interface Grant {
   taskId?: string;
   /** The owner's Resume took it (not a bot's). */
   byOwner?: boolean;
+  /** A new worker's launch, under way until the slot is given back. */
+  start?: Omit<WaitingWorker, 'since'>;
   at: number;
 }
 
@@ -220,6 +222,13 @@ export class AgentSlots {
     return this.queue.map((q) => ({ ...q.w }));
   }
 
+  /** The new workers being started: a slot granted, their ledger rows not
+   *  written yet. `since`: when the slot was. */
+  starting(): WaitingWorker[] {
+    this.prune();
+    return [...this.grants].flatMap((g) => (g.start ? [{ ...g.start, since: g.at }] : []));
+  }
+
   /** The tasks of `botId` waiting for a slot or holding a granted one (their
    *  launch is under way and not yet registered). */
   inFlight(botId: string): string[] {
@@ -233,7 +242,7 @@ export class AgentSlots {
    *  every re-check while it waits: a reason ends the wait unlaunched. */
   acquire(w: Omit<WaitingWorker, 'since'>, refusal?: () => string | null): Promise<SlotGrant> {
     if (this.disposed) return Promise.resolve({ ok: false, reason: 'the agent factory stopped' });
-    if (this.queue.length === 0 && this.inUse() < this.cap()) return Promise.resolve(this.grant(w));
+    if (this.queue.length === 0 && this.inUse() < this.cap()) return Promise.resolve(this.grant(w, w));
     const now = this.ports.now ?? Date.now;
     const waiter: WaitingWorker = { ...w, since: now() };
     return new Promise<SlotGrant>((resolve) => {
@@ -290,7 +299,7 @@ export class AgentSlots {
     }
     while (this.queue.length > 0 && this.inUse() < this.cap()) {
       const q = this.queue.shift() as Waiter;
-      q.resolve(this.grant(q.w));
+      q.resolve(this.grant(q.w, q.w));
       changed = true;
     }
     if (changed) this.ports.changed?.();
@@ -314,7 +323,7 @@ export class AgentSlots {
     }
   }
 
-  private grant(w?: { botId?: string; taskId?: string; byOwner?: boolean }): SlotGrant {
+  private grant(w?: { botId?: string; taskId?: string; byOwner?: boolean }, start?: Omit<WaitingWorker, 'since'>): SlotGrant {
     let released = false;
     const release = (): void => {
       if (released) return;
@@ -322,10 +331,12 @@ export class AgentSlots {
       this.grants.delete(g);
       holderInputsChanged();
       this.kick();
+      if (start) this.ports.changed?.();
     };
-    const g: Grant = { ...(w?.botId ? { botId: w.botId } : {}), ...(w?.taskId ? { taskId: w.taskId } : {}), ...(w?.byOwner ? { byOwner: true } : {}), at: (this.ports.now ?? Date.now)() };
+    const g: Grant = { ...(w?.botId ? { botId: w.botId } : {}), ...(w?.taskId ? { taskId: w.taskId } : {}), ...(w?.byOwner ? { byOwner: true } : {}), ...(start ? { start } : {}), at: (this.ports.now ?? Date.now)() };
     this.grants.add(g);
     holderInputsChanged();
+    if (start) this.ports.changed?.();
     return {
       ok: true,
       release,

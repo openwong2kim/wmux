@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { FolderChangeStepView, FolderChangeView } from '../../../../shared/botFolderChange';
 import type { RoomCard } from '../../../../shared/room';
-import { FolderChangeAnswers, FolderChangesOpen, plainName, sizeText, stepGroups, type FolderChangePort } from '../FolderChange';
+import { FolderChangeAnswers, FolderChangesOpen, plainName, reasonText, sizeText, stepGroups, type FolderChangePort } from '../FolderChange';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const t = (k: string, v?: Record<string, string | number>) => (v ? `${k}${JSON.stringify(v)}` : k);
@@ -59,6 +59,45 @@ it('shows outside text first, whole paths, the flags, and the bot\'s words last;
   expect(port.putBack).toHaveBeenCalledTimes(1);
 });
 
+it('says a reason in the owner\'s language, by its code; one it does not know as main says it', () => {
+  expect(reasonText(t, { code: 'changed' }, 'it was changed since', 'a.pdf')).toBe('room.folderChange.why.changed{"mb":200}');
+  // About another name than the file it stands under.
+  expect(reasonText(t, { code: 'beside', name: 'a (before).pdf' }, 'x', 'a.pdf')).toBe('\u2068a (before).pdf\u2069: room.folderChange.why.beside{"mb":200}');
+  expect(reasonText(t, { code: 'taken', name: 'a.pdf', at: 'a.pdf' }, 'x')).toBe('\u2068a.pdf\u2069: room.folderChange.why.taken{"mb":200}');
+  expect(reasonText(t, { code: 'EPERM' }, 'x')).toContain('why.denied');
+  expect([reasonText(t, { code: 'EXYZ' }, 'the system said EXYZ'), reasonText(t, undefined, 'the drive is full')]).toEqual(['the system said EXYZ', 'the drive is full']);
+});
+
+it('says why once: under the file where it stopped, and below only where', async () => {
+  const stopped = change({ state: 'stopped', message: 'a.pdf: it was changed since', messageCode: { code: 'changed', at: 'a.pdf' }, steps: [step({ why: 'it was changed since', whyCode: { code: 'changed' } })] });
+  await show(make(stopped));
+  expect($('[data-folder-step-why]')?.textContent).toContain('why.changed');
+  expect($('[data-folder-change-message]')?.textContent).toBe('room.folderChange.state.stoppedAt{"name":"\u2068a.pdf\u2069"}');
+  // Of no file: it is said below.
+  await show(make(change({ state: 'stopped', message: 'the drive does not answer', messageCode: { code: 'timeout' } })), { card: card({ changedSeq: 9 }) });
+  expect($('[data-folder-change-message]')?.textContent).toContain('why.timeout');
+  await show(make(change({ state: 'pending' }), { approve: vi.fn(async () => ({ ok: false as const, error: 'x', code: 'busy' })) }), { card: card({ changedSeq: 10 }) });
+  await click('folder-change-approve');
+  expect($('[role="alert"]')?.textContent).toContain('why.busy');
+});
+
+it('files for the Trash stand last, by the folder they are in, said in words and counted first', async () => {
+  const away = step({ op: 'trash', from: '/h/Documents/Bills/old.pdf', to: '/h/Documents/Bills/old.pdf', newFolder: false });
+  await show(make(change({ steps: [away, step()] })));
+  expect([...host.querySelectorAll('[data-folder-change-group]')].map((g) => [(g as HTMLElement).dataset.folderChangeGroup, g.querySelector('[data-folder-step-name]')?.textContent])).toEqual([['stay', 'a.pdf'], ['trash', 'old.pdf']]);
+  expect($('[data-folder-change-counts]')?.textContent).toBe('room.folderChange.countTrash{"count":1}');
+  await show(make(change({ state: 'applied', undoUntil: 5, steps: [{ ...away, done: true }] })), { card: card({ changedSeq: 6 }) });
+  expect($('[data-testid="folder-step-show"]')).toBeNull();
+  expect(host.textContent).toContain('undoHintTrash');
+  expect([$('[data-folder-change-unseen]'), $('[data-folder-change-synced]')]).toEqual([null, null]);
+  const release = vi.fn(async () => ({ ok: false as const, error: 'x' }));
+  await show(make(change({ state: 'applied', undoUntil: 5, synced: true, steps: [{ ...away, done: true, unseen: 'copy' }, { ...away, to: '/h/b.pdf', done: true, unseen: 'copy' }] }), { release }), { card: card({ changedSeq: 7 }) });
+  expect([$('[data-folder-change-unseen]')?.textContent, $('[data-folder-change-synced]')?.textContent]).toEqual(['room.folderChange.unseen.copy', 'room.folderChange.synced']);
+  expect(host.querySelectorAll('[data-folder-change-unseen]')).toHaveLength(1);
+  await click('folder-change-release');
+  expect(release).toHaveBeenCalledWith('chg-00000000000000aa');
+});
+
 it('paused, nothing is approved or finished, but what stopped can be put back', async () => {
   await show(make(change()), { readOnly: true });
   expect($('[data-testid="folder-change-approve"]')).toBeNull();
@@ -101,4 +140,16 @@ it('Settings lists what stopped, of a removed bot too, and records that cannot b
   await click('folder-change-dismiss');
   expect(port.dismiss).toHaveBeenCalledWith('chg-00000000000000dd');
   expect(host.innerHTML).toBe('');
+});
+
+it('says of how many files there is a copy, on a stopped card too, and does not promise the others back', async () => {
+  const gone = step({ op: 'trash', done: true, unseen: 'gone' });
+  const steps = [step({ op: 'trash', done: true, unseen: 'copy', size: 0 }), gone];
+  await show(make(change({ state: 'applied', undoUntil: 5, steps })));
+  expect([...host.querySelectorAll('[data-folder-change-unseen]')].map((e) => e.textContent)).toEqual(['copy', 'gone'].map((u) => `room.folderChange.unseen.some{"count":1,"total":2,"text":"room.folderChange.unseen.${u}"}`));
+  expect(host.textContent).toContain('undoHintGone');
+  // Also the copy of an empty file can be deleted.
+  expect($('[data-testid="folder-change-release"]')).not.toBeNull();
+  await show(make(change({ state: 'stopped', message: 'x', steps: [gone] })), { card: card({ changedSeq: 9 }) });
+  expect($('[data-folder-change-unseen]')?.textContent).toBe('room.folderChange.unseen.gone');
 });

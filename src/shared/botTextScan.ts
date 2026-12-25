@@ -120,6 +120,11 @@ export function withoutHiddenText(value: string): string {
   return value.replace(NEEDED_OR_HIDDEN, (c, needed: string | undefined) => (needed !== undefined || c === '\n' || c === '\t' ? c : c === '\u00ad' ? '' : ' '));
 }
 
+/** The text with each such character written out, as [U+200B]. Pure. */
+export function hiddenWrittenOut(value: string): string {
+  return value.replace(NEEDED_OR_HIDDEN, (c, needed: string | undefined) => (needed !== undefined || c === '\n' || c === '\t' ? c : `[U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}]`));
+}
+
 const WARNINGS: Array<[BotTextFlagKind, (words: readonly string[], line: string) => boolean]> = [
   ['pipe-to-shell', pipesToShell],
   ['sudo', runsSudo],

@@ -287,13 +287,18 @@ export class ConnectorOAuth {
   private endingsOf(id: string, client: string | undefined): Array<Promise<void>> {
     return [...this.endings].filter(([other, e]) => other === id || (client !== undefined && e.client === client)).map(([, e]) => e.done);
   }
-  /** Caller must recheck the configuration after use. Never falls back to stale tokens. */
-  async accessToken(id: string): Promise<string | undefined> {
+  /** Caller must recheck the configuration after use. Never falls back to stale tokens.
+   *  `notTaken`: the token the service just answered 401 to. It is renewed,
+   *  whatever its time; without a refresh token it is given once more, since
+   *  one 401 alone may be the service's slip (then: notTakenAgain). */
+  async accessToken(id: string, notTaken?: string): Promise<string | undefined> {
     const c = this.connector(id);
     if (this.revoked.has(id)) return undefined;
     const saved = this.options.store.read(id, c.remote!.url);
     if (!saved) return undefined;
-    if (saved.expiresAt > Date.now() + 30_000) return saved.tokens.access_token;
+    const again = notTaken !== undefined && saved.tokens.access_token === notTaken;
+    if (!again && saved.expiresAt > Date.now() + 30_000) return saved.tokens.access_token;
+    if (again && !saved.tokens.refresh_token) return saved.tokens.access_token;
     // Callers that find a refresh under way wait for it instead of failing:
     // several bot workers' gateways may hold the same connection.
     const pending = this.refreshing.get(id);
@@ -304,7 +309,12 @@ export class ConnectorOAuth {
     try { return (await refresh).tokens.access_token; }
     finally { if (this.refreshing.get(id) === refresh) this.refreshing.delete(id); }
   }
-  /** Whether the service took the stored sign-in no more at its last refresh. */
+  /** The service answered 401 to this token a second time: when it is still the
+   *  stored one, the sign-in is over, for every bot that uses it. */
+  notTakenAgain(id: string, token: string): void {
+    try { if (this.options.store.read(id, null)?.tokens.access_token === token) this.refused.add(id); } catch { /* it cannot be read: nothing is known */ }
+  }
+  /** Whether the service took the stored sign-in no more when last asked. */
   refusedByService(id: string): boolean { return this.refused.has(id); }
   /** Whether a sign-in is stored for the connection: 'unknown' when the
    *  secure store cannot be read now. Never starts a sign-in. */

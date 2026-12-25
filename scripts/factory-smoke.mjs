@@ -46,6 +46,7 @@ import {
   loadScenarios,
   readLiveState,
   selectCard,
+  unknownNames,
 } from './lib/factory-smoke-lib.mjs';
 import { gradeSnapshot, GRADERS } from './factory-graders/index.mjs';
 
@@ -760,6 +761,12 @@ async function main() {
     return;
   }
   const names = typeof opts.scenario === 'string' ? opts.scenario.split(',') : null;
+  const unknown = unknownNames(names, all);
+  if (unknown.length > 0) {
+    process.stderr.write(`no scenario by the name ${unknown.join(', ')} (see --list)\n`);
+    process.exitCode = 1;
+    return;
+  }
   const model = typeof opts.model === 'string' ? opts.model : 'stub';
   const picked = all.filter((s) => (names ? names.includes(s.name) : opts.all === true)
     && (names || typeof opts.layer !== 'string' || s.layer === opts.layer)
