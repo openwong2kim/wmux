@@ -2011,6 +2011,8 @@ const electronAPI = {
     },
     // What a bot did in the last 30 days (shared/botActivity.ts).
     activity: (botId: string) => ipcRenderer.invoke(BOT_ACTIVITY_IPC.list, { botId }) as Promise<import('../shared/botActivity').BotActivityList>,
+    // When it last read each connected app itself.
+    appReads: (botId: string) => ipcRenderer.invoke(BOT_ACTIVITY_IPC.reads, { botId }) as Promise<import('../shared/botActivity').BotAppReads>,
     // A bot's work folder (renderer/components/Bots/BotWorkFolder.tsx): main
     // knows where it is; a drop is named by its token, never by a path.
     workFolder: {

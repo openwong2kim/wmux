@@ -14,6 +14,8 @@ import { pl } from '../../../i18n/locales/pl';
 import { zh } from '../../../i18n/locales/zh';
 import { CONNECTOR_PRESETS } from '../../../../shared/botConnectorPresets';
 import type { ConnectorView } from '../../../../shared/botConnector';
+import type { BotRoutine } from '../../../../shared/botRoutine';
+import { CONNECTOR_SERVICES } from '../../../../shared/connectorServices';
 import { setFactoryBotPort, type FactoryBotPort, type FactoryBotRow } from '../../Room/factoryPorts';
 import type { BotConnectorPort } from '../../Room/botConnectors';
 import { BotConnections } from '../BotConnections';
@@ -138,5 +140,64 @@ describe('the reach confirm on a connection tick', () => {
         expect(holes(dict[k]), `${loc} ${k}`).toBe(holes((en as Record<string, string>)[k]));
       }
     }
+  });
+});
+
+describe('what a bot reads in an app itself', () => {
+  const gmail = CONNECTOR_SERVICES.find((s) => s.id === 'gmail')!;
+  const mail = view('con-0000000d', { name: 'Mail', transport: 'http', secrets: [], remote: { url: gmail.url, headers: {} }, tools: { mode: 'listed', allowed: ['search_threads'] }, scope: { kind: 'bots', botIds: [BOT] } });
+  const routine = (id: string, over: Partial<BotRoutine> = {}): BotRoutine => ({ id, botId: BOT, workspaceId: 'ws-1', title: `T-${id}`, prompt: 'x', schedule: { kind: 'daily', hour: 7, minute: 0 }, apps: ['gmail'], state: 'active', createdAt: 1, updatedAt: 1, ...over }) as BotRoutine;
+  let electronAPI: unknown;
+  const show = async (over: { engine?: unknown; platform?: string; routines?: BotRoutine[]; reads?: Record<string, number>; more?: ConnectorView[] } = {}) => {
+    electronAPI = (window as unknown as { electronAPI?: unknown }).electronAPI;
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
+      platform: over.platform ?? 'darwin',
+      factory: { appReads: async () => ({ ok: true, reads: over.reads ?? {} }), listRoutines: async () => over.routines ?? [], listBots: async () => ({ bots: [] }), onEvent: () => () => undefined },
+    };
+    port.list = async () => ({ ok: true as const, connectors: [mail, ...(over.more ?? [])] });
+    const mine = { bot: { id: BOT, name: 'Reviewer', engine: over.engine ?? { kind: 'claude-sdk' } } } as unknown as FactoryBotRow;
+    await act(async () => root.render(<BotConnections row={mine} t={t} port={port} />));
+    await act(async () => undefined);
+  };
+  afterEach(() => { (window as unknown as { electronAPI?: unknown }).electronAPI = electronAPI; });
+  const line = () => host.querySelector('[data-bot-connection-reads]')?.textContent ?? null;
+
+  it('says when, and names the routines that read it', async () => {
+    await show();
+    expect(line()).toBe('Reads when you ask');
+    const at = new Date(); at.setHours(7, 0, 0, 0);
+    act(() => root.unmount());
+    root = createRoot(host);
+    await show({ reads: { Mail: at.getTime() }, routines: [routine('r-1'), routine('r-2', { state: 'paused' }), routine('r-3', { apps: ['notion'] }), routine('r-4', { botId: 'bot-0000000b' })] });
+    expect(line()).toMatch(/^Reads when you ask · Routine: T-r-1 · Last read: .*7:00/);
+  });
+
+  it('says nothing where the bot cannot look things up itself', async () => {
+    await show({ engine: { kind: 'acp' } });
+    expect(line()).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(host);
+    await show({ platform: 'win32' });
+    expect(line()).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(host);
+    // Off for the bot, with a key, or with no tool ticked.
+    mail.scope = { kind: 'bots', botIds: [] };
+    await show({ more: [{ ...mail, id: 'con-0000000e', name: 'Keyed', secrets: ['K'], scope: { kind: 'bots', botIds: [BOT] } }] });
+    mail.scope = { kind: 'bots', botIds: [BOT] };
+    expect(line()).toBeNull();
+  });
+
+  it('says what a routine loses before its app is taken away', async () => {
+    await show({ routines: [routine('r-1')] });
+    await act(async () => box('Mail').click());
+    expect(port.save).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-testid="bot-connection-off-confirm-row"]')?.textContent).toContain('T-r-1 reads Gmail.');
+    await act(async () => (host.querySelector('[data-testid="bot-connection-off-cancel"]') as HTMLElement).click());
+    expect(host.querySelector('[data-testid="bot-connection-off-confirm-row"]')).toBeNull();
+    await act(async () => box('Mail').click());
+    await act(async () => (host.querySelector('[data-testid="bot-connection-off-confirm"]') as HTMLElement).click());
+    expect(port.save).toHaveBeenCalledTimes(1);
+    expect(port.save.mock.calls[0][0].connector.scope).toEqual({ kind: 'bots', botIds: [] });
   });
 });

@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ipcMain, type BrowserWindow } from 'electron';
-import { BOT_ACTIVITY_DAYS, BOT_ACTIVITY_IPC, type BotActivityList } from '../../shared/botActivity';
+import { BOT_ACTIVITY_DAYS, BOT_ACTIVITY_IPC, type BotActivityList, type BotAppReads } from '../../shared/botActivity';
 import { BOT_ID_RE, type BotProfile } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
 import type { LedgerEntry } from '../../shared/ledger';
@@ -105,9 +105,9 @@ async function activityOf(bot: BotProfile, deps: Pick<FactoryHostDeps, 'wmuxDir'
   });
 }
 
-/** The body of the handler. */
-export function activityHandler(getWindow: () => BrowserWindow | null, bot: (botId: string) => BotProfile | null, list: (bot: BotProfile) => Promise<BotActivityList>) {
-  return async (e: Parameters<typeof isMainWindowSender>[0], req: unknown): Promise<BotActivityList> => {
+/** The body of both handlers. */
+export function activityHandler<T>(getWindow: () => BrowserWindow | null, bot: (botId: string) => BotProfile | null, list: (bot: BotProfile) => Promise<T>) {
+  return async (e: Parameters<typeof isMainWindowSender>[0], req: unknown): Promise<T | { ok: false; error: string }> => {
     if (!isMainWindowSender(e, getWindow())) return { ok: false, error: 'only the wmux window may do this' };
     const botId = req && typeof req === 'object' ? (req as { botId?: unknown }).botId : undefined;
     const profile = typeof botId === 'string' && BOT_ID_RE.test(botId) ? bot(botId) : null;
@@ -121,6 +121,8 @@ registerFactoryRpcModule('bot-activity', (_router, deps) => {
     start() {
       ipcMain.removeHandler(BOT_ACTIVITY_IPC.list);
       ipcMain.handle(BOT_ACTIVITY_IPC.list, wrapHandler(BOT_ACTIVITY_IPC.list, activityHandler(deps.getMainWindow, (id) => getBotStore()?.get(id) ?? null, (bot) => activityOf(bot, deps))));
+      ipcMain.removeHandler(BOT_ACTIVITY_IPC.reads);
+      ipcMain.handle(BOT_ACTIVITY_IPC.reads, wrapHandler(BOT_ACTIVITY_IPC.reads, activityHandler(deps.getMainWindow, (id) => getBotStore()?.get(id) ?? null, async (bot): Promise<BotAppReads> => ({ ok: true, reads: await getSecretUseLog()?.lastReads(bot.id) ?? {} }))));
       const store = getBotStore();
       // A bot of before this record: what it did until now is not known.
       for (const bot of store?.list() ?? []) {
@@ -142,6 +144,7 @@ registerFactoryRpcModule('bot-activity', (_router, deps) => {
     },
     dispose() {
       ipcMain.removeHandler(BOT_ACTIVITY_IPC.list);
+      ipcMain.removeHandler(BOT_ACTIVITY_IPC.reads);
       offFacts?.();
       offFacts = null;
     },

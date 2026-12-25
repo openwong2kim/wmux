@@ -64,6 +64,10 @@ export function connectorServiceAt(url: string | undefined): ConnectorService | 
   return CONNECTOR_SERVICES.find((s) => s.url === url);
 }
 
+/** A connection of a listed app with tools the owner ticked, and no key of its
+ *  own: the reader uses a sign-in. Pure. */
+export const isAppOf = (c: Pick<Connector, 'transport' | 'secrets' | 'remote' | 'tools'>, s: ConnectorService): boolean => c.transport === 'http' && c.secrets.length === 0 && c.remote?.url === s.url && c.tools.mode === 'listed' && c.tools.allowed.length > 0;
+
 /** Whether a connection is a sign-in service of the catalog (its endpoint is
  *  a CONNECTOR_SERVICES one, and it holds no key of its own): such a
  *  connection reaches a worker only through the gateway
