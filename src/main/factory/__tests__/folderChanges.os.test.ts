@@ -1,5 +1,5 @@
 // @wmux-lane integration -- real folders, and the real process that changes them
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,13 +24,20 @@ let trashed: string[];
 let may: { wake: string; outside: boolean; routine?: true } | null;
 let now: number;
 
+/** The process as it is, but that it looks for what went in the test's own Trash,
+ *  never in this computer's. */
+const SCRIPT = (): string => {
+  const real = '[trashes(q.to),cloudTrashes()]';
+  if (!APPLIER_SCRIPT.includes(real)) throw new Error('the process looks elsewhere for the Trash');
+  return APPLIER_SCRIPT.replace(real, () => JSON.stringify([[path.join(dir, 'Trash')]]));
+};
 /** The process, with `at` and more put into it. */
-const scripted = (at: string, more = '') => ((id: string) => openApplier(id, APPLIER_SCRIPT.replace('const at=()=>{};', `${more};${at}`))) as typeof openApplier;
+const scripted = (at: string, more = '') => ((id: string) => openApplier(id, SCRIPT().replace('const at=()=>{};', `${more};${at}`))) as typeof openApplier;
 /** It is killed at its k-th step on the disk. */
 const killedAt = (k: number, more = '') => scripted(`let k=0;const at=()=>{if(k++===${k})process.kill(process.pid,'SIGKILL')};`, more);
 const NO_LINKS = "fs.linkSync=()=>{const e=new Error('no links');e.code='ENOTSUP';throw e}";
 const make = (over: Partial<FolderChangeDeps> = {}) => new FolderChanges({
-  wmuxDir: path.join(dir, 'data'), records, connected: () => list, closed: () => [path.join(dir, 'bots')], workFolder: () => work, enabled: () => true,
+  wmuxDir: path.join(dir, 'data'), records, open: (id) => openApplier(id, SCRIPT()), connected: () => list, closed: () => [path.join(dir, 'bots')], workFolder: () => work, enabled: () => true,
   trash: async (p) => { trashed.push(path.basename(p)); fs.unlinkSync(p); }, now: () => now, ...over,
 });
 const put = (p: string, text = p): string => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); return p; };
@@ -191,7 +198,7 @@ describe('a proposal', () => {
     expect(await alike({ put: from, to: path.join(docs, 'ltaly.txt') })).toBe('Italy.txt');
     fs.mkdirSync(path.join(docs, 'Taxes'));
     expect(await alike({ put: from, to: path.join(docs, 'T\u0430xes', 'deep', 'n.txt') })).toBe('Taxes');
-    (c as unknown as { deps: FolderChangeDeps }).deps.open = ((id: string) => openApplier(id, APPLIER_SCRIPT.replace('NAMES=5000', 'NAMES=2'))) as typeof openApplier;
+    (c as unknown as { deps: FolderChangeDeps }).deps.open = ((id: string) => openApplier(id, SCRIPT().replace('NAMES=5000', 'NAMES=2'))) as typeof openApplier;
     expect((await proposed(c, [{ put: from, to: path.join(docs, 'other.txt') }])).steps[0].moreNames).toBe(true);
   });
 
@@ -390,7 +397,7 @@ describe('the owner\'s own save', () => {
     await free(c);
     fs.writeFileSync(`${from}.sav`, 'newer');
     fs.renameSync(`${from}.sav`, from);
-    (c as unknown as { deps: FolderChangeDeps }).deps.open = openApplier;
+    (c as unknown as { deps: FolderChangeDeps }).deps.open = (id) => openApplier(id, SCRIPT());
     for (const way of ['finish', 'putBack'] as const) {
       await c[way](v.id);
       await free(c);
@@ -429,7 +436,7 @@ describe('the owner\'s own save', () => {
       expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'stopped' } });
       await free(c);
       expect([fs.existsSync(from), fs.existsSync(to)]).toEqual([!did, did]);
-      (c as unknown as { deps: FolderChangeDeps }).deps.open = openApplier;
+      (c as unknown as { deps: FolderChangeDeps }).deps.open = (id) => openApplier(id, SCRIPT());
       expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'undone' } });
       expect(tree()).toEqual({ 'Downloads/a.txt': 'a' });
       await free(c);
@@ -562,7 +569,7 @@ describe('at work', () => {
     await free(c);
     expect(await c.approve(other.change.id, other.change.hash)).toMatchObject({ change: { state: 'applied' } });
     await free(c);
-    (c as unknown as { deps: FolderChangeDeps }).deps.open = openApplier;
+    (c as unknown as { deps: FolderChangeDeps }).deps.open = (id) => openApplier(id, SCRIPT());
     const half = await proposed(c, [{ move: put(path.join(down, 'c.txt')), to: path.join(docs, 'c.txt') }]);
     const next = await c.propose({ steps: [{ put: path.join(work, 'b.txt'), to: path.join(docs, 'd.txt') }] }, { ...ctx, botId: 'bot-0000000b' });
     if (!next.ok) throw new Error(next.error);
@@ -579,14 +586,14 @@ describe('at work', () => {
     const held = new Promise<void>((resolve) => { let_go = resolve; });
     // Killed, a process stuck in the disk is not gone yet: `gone` waits.
     (c as unknown as { deps: FolderChangeDeps }).deps.open = ((id: string) => {
-      const a = openApplier(id, APPLIER_SCRIPT.replace('const at=()=>{};', "const at=(n,w)=>{if(n==='link'&&w===1)process.kill(process.pid,'SIGSTOP')};"));
+      const a = openApplier(id, SCRIPT().replace('const at=()=>{};', "const at=(n,w)=>{if(n==='link'&&w===1)process.kill(process.pid,'SIGSTOP')};"));
       return { ...a, ask: (m: Parameters<typeof a.ask>[0]) => a.ask(m, m.cmd === 'do' ? 700 : 5_000), gone: a.gone.then(() => held) };
     }) as typeof openApplier;
     expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'stopped', message: expect.stringContaining('does not answer') } });
     for (const way of ['finish', 'putBack'] as const) expect(await c[way](v.id)).toMatchObject({ ok: false, error: expect.stringContaining('another change') });
     let_go();
     await free(c);
-    (c as unknown as { deps: FolderChangeDeps }).deps.open = openApplier;
+    (c as unknown as { deps: FolderChangeDeps }).deps.open = (id) => openApplier(id, SCRIPT());
     expect(await c.finish(v.id)).toMatchObject({ change: { state: 'applied' } });
     expect(tree()).toEqual({ 'Documents/a.txt': 'a' });
   });
@@ -641,9 +648,8 @@ describe('at work', () => {
   const withTrash = (over: Partial<FolderChangeDeps> = {}, at = 'const at=()=>{};', more = (script: string) => script) => {
     const bin = path.join(dir, 'Trash');
     fs.mkdirSync(bin, { recursive: true });
-    const script = more(APPLIER_SCRIPT.replace('const at=()=>{};', () => at).replace('of trashes(q.to)', () => `of [${JSON.stringify(bin)}]`));
-    if (!script.includes(JSON.stringify(bin))) throw new Error('the process does not look into the test\'s Trash');
-    const c = make({ trashHere: true, open: ((id: string) => openApplier(id, script)) as typeof openApplier, trash: async (p) => { trashed.push(path.basename(p)); fs.renameSync(p, path.join(bin, `${path.parse(p).name} 2${path.extname(p)}`)); }, ...over });
+    const script = more(SCRIPT().replace('const at=()=>{};', () => at));
+    const c = make({ trashHere: true, open: ((id: string) => openApplier(id, script)) as typeof openApplier, trash: async (p, before) => { await before(); trashed.push(path.basename(p)); fs.renameSync(p, path.join(bin, `${path.parse(p).name} 2${path.extname(p)}`)); }, ...over });
     return { c, bin };
   };
 
@@ -784,6 +790,60 @@ describe('at work', () => {
     await free(c);
     expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'applied', steps: [{ why: expect.stringContaining('last moment') }] } });
     expect([tree(), fs.readFileSync(path.join(bin, 'a.txt'), 'utf8')]).toEqual([{}, 'saved now']);
+  });
+
+  /** As an editor that saves by a new file under the old name. */
+  const saveOver = (p: string, text: string): void => { fs.writeFileSync(`${p}.new`, text); fs.renameSync(`${p}.new`, p); };
+
+  it('saved by a program that puts a new file in its place: before the last look it stays, after it that one is in the Trash, and said', async () => {
+    const bin = path.join(dir, 'Trash');
+    fs.mkdirSync(bin, { recursive: true });
+    // Another one by that name is there from before.
+    fs.writeFileSync(path.join(bin, 'a.txt'), 'long ago');
+    let late = false;
+    const { c } = withTrash({ trash: async (p, before) => { if (!late) saveOver(p, 'newer'); await before(); if (late) saveOver(p, 'newest'); fs.renameSync(p, path.join(bin, 'a 2.txt')); } });
+    const file = put(path.join(down, 'a.txt'), 'a');
+    const v = await proposed(c, [{ trash: file }]);
+    expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'stopped', message: expect.stringContaining('changed since') } });
+    expect([tree(), copies(v.id)]).toEqual([{ 'Downloads/a.txt': 'newer' }, []]);
+    await free(c);
+    expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'undone' } });
+    await free(c);
+    late = true;
+    const w = await proposed(c, [{ trash: file }]);
+    expect(await c.approve(w.id, w.hash)).toMatchObject({ change: { state: 'applied', steps: [{ why: expect.stringContaining('last moment') }] } });
+    expect([tree(), fs.readFileSync(path.join(bin, 'a 2.txt'), 'utf8')]).toEqual([{}, 'newest']);
+  });
+
+  it('where the owner has a new file by the name, the copy goes beside it at once, and the card names it', async () => {
+    // The system deletes the file, and a new one is there before wmux looks.
+    const file = put(path.join(down, 'a.txt'), 'a');
+    const { c } = withTrash({ trash: async (p, before) => { await before(); fs.unlinkSync(p); put(p, 'new'); } });
+    const v = await proposed(c, [{ trash: file }]);
+    expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'stopped', message: expect.stringContaining('a (before).txt') } });
+    expect([tree(), copies(v.id)]).toEqual([{ 'Downloads/a.txt': 'new', 'Downloads/a (before).txt': 'a' }, []]);
+    await free(c);
+    await c.putBack(v.id);
+    await free(c);
+    // The same at an Undo that has only the copy.
+    const shut = withTrash({}, 'const at=()=>{};', closed).c;
+    const w = await proposed(shut, [{ trash: file }]);
+    await shut.approve(w.id, w.hash);
+    await free(shut);
+    put(file, 'newer');
+    expect(await shut.putBack(w.id)).toMatchObject({ change: { state: 'undone', steps: [{ why: expect.stringContaining('a (before 2).txt') }] } });
+    expect(tree()).toEqual({ 'Downloads/a.txt': 'newer', 'Downloads/a (before).txt': 'a', 'Downloads/a (before 2).txt': 'new' });
+  });
+
+  it.runIf(process.platform === 'darwin')('a locked file is refused', async () => {
+    const { c } = withTrash();
+    const file = put(path.join(down, 'a.txt'), 'a');
+    execFileSync('/usr/bin/chflags', ['uchg', file]);
+    try {
+      expect(await c.propose({ steps: [{ trash: file }] }, ctx)).toMatchObject({ ok: false, error: expect.stringContaining('locked') });
+    } finally {
+      execFileSync('/usr/bin/chflags', ['nouchg', file]);
+    }
   });
 
   it('the Trash comes last, so a step that fails before it leaves the old file; on a system not measured it is refused', async () => {

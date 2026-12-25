@@ -2912,7 +2912,7 @@ export const pl = {
   'room.folderChange.undoHint': "Do {until}. Przeniesione pliki wracają, nowe trafiają do kosza. Plik zmieniony w międzyczasie zostaje na miejscu.",
   'room.folderChange.undoHintTrash': "Do {until}. Przeniesione pliki wracają, a pliki z Kosza wracają, dopóki tam są; nowe pliki trafiają do Kosza. Plik zmieniony od tego czasu zostaje na miejscu.",
   'room.folderChange.toTrash': "do Kosza",
-  'room.folderChange.unseen.copy': "Nie ma go już na miejscu. wmux nie może zajrzeć do Kosza, więc trzyma kopię na potrzeby cofnięcia.",
+  'room.folderChange.unseen.copy': "Nie ma go już na miejscu. wmux nie może zajrzeć do Kosza, więc trzyma kopię na potrzeby cofnięcia; plik w Koszu zostanie tam także po cofnięciu.",
   'room.folderChange.unseen.gone': "Nie ma go już na miejscu. wmux nie może zajrzeć do Kosza. Kopia do cofnięcia została usunięta.",
   'room.folderChange.release': "Usuń kopie do cofnięcia ({size})",
   'room.folderChange.synced': "Ten folder wygląda na synchronizowany lub udostępniony: co trafi stąd do Kosza, zniknie też na innych urządzeniach i u innych osób.",

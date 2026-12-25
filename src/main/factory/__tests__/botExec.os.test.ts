@@ -608,6 +608,15 @@ describe('the sandbox settings', () => {
     expect(names).toEqual(expect.not.arrayContaining(['PATH', 'HOME', 'LANG', 'LC_ALL']));
   });
 
+  it('a command, one allowed by a rule too, reads no kept copy of the owner\'s files, wherever wmux keeps its data', () => {
+    for (const wmuxDir of ['/Users/someone/.wmux', '/Volumes/data/wmux']) {
+      const { filesystem: f } = botSandboxSettings({ botDir: '/Users/someone/wmux/bots/Desk', wmuxDir, home: '/Users/someone', platform: 'darwin', env: {} }) as { filesystem: { denyRead: string[]; allowRead: string[]; allowWrite: string[] } };
+      const copy = path.join(wmuxDir, 'factory', 'folder-changes', 'chg-00000000000000aa', 'old', '0');
+      const holds = (dirs: string[]) => dirs.some((d) => copy.startsWith(d + path.sep));
+      expect([holds(f.denyRead), holds(f.allowRead), holds(f.allowWrite)]).toEqual([true, false, false]);
+    }
+  });
+
   it('always unsets the credential names even when the session lacks them', () => {
     expect(botExecUnsetEnv({ PATH: '/bin' })).toEqual(expect.arrayContaining(['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'WMUX_AUTH_TOKEN']));
   });

@@ -3105,7 +3105,7 @@ export const zh = {
   'room.folderChange.undoHint': "{until} 之前可撤销。移动的文件会放回，新文件移到废纸篓。期间改动过的文件保持不动。",
   'room.folderChange.undoHintTrash': "可撤销至 {until}。移动的文件回到原处；废纸篓里的文件只要还在就会恢复；新文件移到废纸篓。之后更改过的文件保持不动。",
   'room.folderChange.toTrash': "移到废纸篓",
-  'room.folderChange.unseen.copy': "已不在原处。wmux 无法查看废纸篓，因此保留一份副本用于撤销。",
+  'room.folderChange.unseen.copy': "已不在原处。wmux 无法查看废纸篓，因此保留一份副本用于撤销；撤销后，废纸篓里的那一份仍会留在那里。",
   'room.folderChange.unseen.gone': "已不在原处。wmux 无法查看废纸篓。用于撤销的副本已删除。",
   'room.folderChange.release': "删除用于撤销的副本（{size}）",
   'room.folderChange.synced': "此文件夹看起来是同步或共享的：从这里移到废纸篓的文件，在其他设备和其他人那里也会消失。",

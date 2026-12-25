@@ -116,8 +116,8 @@ export interface FolderChangeDeps {
   /** What the bot's conversation read is kept out of web searches
    *  (conversationMarks.ts). */
   noted?: (botId: string) => boolean;
-  /** systemTrash.ts trashItem. */
-  trash: (abs: string) => Promise<void>;
+  /** systemTrash.ts trashItem: `before` is asked right before the system is. */
+  trash: (abs: string, before: () => Promise<void>) => Promise<void>;
   /** It has another state: the card follows. */
   changed?: (view: FolderChangeView) => void;
   now?: () => number;
@@ -157,6 +157,8 @@ const DISK: Readonly<Record<string, string>> = {
   records: 'wmux could not save its records',
   'no-trash': 'the system did not put it into the Trash (this drive may have none, or no room for it), so it stays where it is; nothing was deleted',
   'big-for-trash': `it is over ${APPLIER_LIMITS.HASH_BYTES / 1024 / 1024} MB, too big for the copy wmux keeps until it is in the Trash, so it stays`,
+  locked: 'it is locked (Get Info, Locked), so it stays',
+  beside: 'the file from before is kept under this name, as there is a new one by its own',
   'no-room': 'there is no room for the copy wmux keeps until it is in the Trash, so it stays',
   'trash-newer': 'it was saved in the last moment, and that version is in the Trash; take it from there yourself',
   'not-in-trash': 'it is not in the Trash any more',
@@ -618,7 +620,7 @@ export class FolderChanges {
     const c = this.all.get(id);
     if (c?.state !== 'applied' || this.busy.has(id)) return no('there is nothing to delete now');
     return this.settle(async () => {
-      for (const s of c.steps) if (s.op === 'trash' && s.status === 'done') await this.dropCopy(c, s);
+      for (const s of c.steps) if (s.op === 'trash' && (s.status === 'done' || s.status === 'left')) await this.dropCopy(c, s);
       this.tell(c);
     }, c);
   }
@@ -779,19 +781,61 @@ export class FolderChanges {
     }
     s.status = back;
     await this.save(c);
-    if (await this.toTrash(c.id, abs(s.to)) === 'late') return { ok: false, code: 'timeout' };
-    const r = await applier.ask({ cmd: 'gone', step: wire(s), ino: s.ino ?? '' });
+    let over = false;
+    let moved: ApplierAnswer | null = null;
+    // The last look, after everything that takes a while.
+    const asked = await this.toTrash(c.id, abs(s.to), async () => {
+      const at = over ? null : await applier.ask({ cmd: 'check', step: { ...wire(s), op: 'trash', from: s.to, own: true } });
+      if (at?.ok && at.id === s.id && at.ino === s.ino) return;
+      moved = at && !at.ok ? at : { ok: false, code: 'changed' };
+      throw new Error('not the file that was shown');
+    });
+    over = true;
+    if (asked === 'late') return { ok: false, code: 'timeout' };
+    if (moved) {
+      if (s.op === 'trash') s.status = 'todo';
+      await this.dropCopy(c, s);
+      return moved;
+    }
+    const r = await applier.ask({ cmd: 'gone', step: wire(s), ino: s.ino ?? '', ...(saved.names ? { names: saved.names } : {}) });
     if (!r.ok || r.state !== 'other') return r;
     const again = await applier.ask({ cmd: 'do', step: { ...wire(s), op: 'put', keep: true } });
-    return again.ok ? { ok: true, state: 'before' } : again;
+    if (again.ok) return { ok: true, state: 'before' };
+    if (again.code !== 'taken') return again;
+    const kept = await this.copyBeside(c, s, applier);
+    if (!kept.ok) return kept;
+    if (s.op === 'trash') s.status = 'todo';
+    return { ok: false, code: 'beside', what: kept.name };
   }
 
+  /** The owner has a new file by its name: the one from before, of which this
+   *  copy may be the only one left, goes beside it under a free name. */
+  private async copyBeside(c: Change, s: Step, applier: Applier): Promise<{ ok: true; name: string } | Extract<ApplierAnswer, { ok: false }>> {
+    const { name, ext } = path.parse(abs(s.to));
+    let r: ApplierAnswer = { ok: false, code: 'taken' };
+    for (let k = 1; k <= 20 && !r.ok && r.code === 'taken'; k++) {
+      const to: Place = { root: s.to.root, rel: [...s.to.rel.slice(0, -1), `${name} (before${k > 1 ? ` ${k}` : ''})${ext}`] };
+      if (s.outside && !this.deps.records.placeOutside(abs(to), s.id.length === 64 ? { hash: s.id, size: s.size } : null)) return { ok: false, code: 'records' };
+      r = await applier.ask({ cmd: 'do', step: { ...wire(s), op: 'put', keep: true, to } });
+      if (r.ok) {
+        await this.dropCopy(c, s);
+        return { ok: true, name: to.rel[to.rel.length - 1] };
+      }
+    }
+    return r.ok ? { ok: false, code: 'taken' } : r;
+  }
+
+  /** Its path is forgotten only once the copy is gone. */
   private async dropCopy(c: Change, s: Step): Promise<void> {
-    const at = s.frozen;
-    if (!at) return;
+    if (!s.frozen) return;
+    try {
+      await fs.promises.rm(s.frozen, { force: true });
+    } catch (err) {
+      console.warn(`[factory] folder change ${c.id}: a copy stays: ${String(err)}`);
+      return;
+    }
     delete s.frozen;
     await this.save(c);
-    await fs.promises.rm(at, { force: true }).catch(() => undefined);
   }
 
   private async takeBack(c: Change, applier: Applier): Promise<void> {
@@ -831,7 +875,13 @@ export class FolderChanges {
     if (s.op === 'trash') {
       const at = await applier.ask({ cmd: 'back', step });
       if (!at.ok) return at;
-      if (at.state === 'other') return { ok: false, code: 'taken' };
+      if (at.state === 'other') {
+        if (!s.frozen) return { ok: false, code: 'taken' };
+        const kept = await this.copyBeside(c, s, applier);
+        if (!kept.ok) return kept;
+        s.why = said({ ok: false, code: 'beside', what: kept.name });
+        return at;
+      }
       if (at.state === 'after') {
         s.status = 'undoing';
         delete s.half;
@@ -880,9 +930,9 @@ export class FolderChanges {
     return applier.ask({ cmd: 'take', step, into });
   }
 
-  private async toTrash(id: string, p: string): Promise<'asked' | 'late'> {
+  private async toTrash(id: string, p: string, before: () => Promise<void>): Promise<'asked' | 'late'> {
     let timer: NodeJS.Timeout | undefined;
-    const asked = this.deps.trash(p).catch(() => undefined);
+    const asked = this.deps.trash(p, before).catch(() => undefined);
     this.trashing.set(id, asked);
     void asked.then(() => { if (this.trashing.get(id) === asked) this.trashing.delete(id); });
     try {
