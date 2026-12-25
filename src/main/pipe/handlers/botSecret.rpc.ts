@@ -78,8 +78,12 @@ import { probeBotExecSupport } from '../../factory/botExecSandbox';
 import { isVaultLocked } from '../../factory/vaultLock';
 import { getConnectApp, getConnectorSignIns } from '../../connectors/connectApp';
 import { resolveClaudeExecutable } from '../../claude/resolveClaudeExecutable';
+import { hasHiddenText } from '../../../shared/botTextScan';
 import { APP_CARD_IPC, APP_LOOK_STOP_ACT, type AppCardRequest } from '../../../shared/connectApp';
 import { readUiLocale, translator } from '../../quit/quitAndStopCopy';
+
+/** The owner reads these words on a card before they answer. */
+const HIDDEN_WORDS = 'the words for the owner hold characters that do not show: write them again without them';
 
 export const SECRETS_FILENAME = 'secrets.json';
 const URL_MAX = 500;
@@ -199,10 +203,12 @@ export function handleSecretRequest(raw: unknown, ctx: RpcContext | undefined, d
     return refusal('invalid_name', 'name must be an upper-case env name that reads as a credential, e.g. NPM_TOKEN, OPENAI_API_KEY or DEPLOY_SECRET (not WMUX_*)');
   }
   const label = oneLine(p.label, BOT_SECRET_LIMITS.LABEL_MAX);
+  if (hasHiddenText(label)) return refusal('invalid', HIDDEN_WORDS);
   if (!label) return refusal('invalid', `label is required (at most ${BOT_SECRET_LIMITS.LABEL_MAX} characters)`);
   if (typeof p.why !== 'string' || !p.why.trim() || p.why.length > BOT_SECRET_LIMITS.WHY_MAX) {
     return refusal('invalid', `why is required (at most ${BOT_SECRET_LIMITS.WHY_MAX} characters)`);
   }
+  if (hasHiddenText(p.why)) return refusal('invalid', HIDDEN_WORDS);
   const ports = deps.ports();
   const place = botCardPlace(p, ports, bot, writer, deps, 'ask for a key');
   if ('ok' in place) return place;
@@ -304,6 +310,7 @@ export function handleLoginRequest(raw: unknown, ctx: RpcContext | undefined, de
   if (typeof p.why !== 'string' || !p.why.trim() || p.why.length > BOT_SECRET_LIMITS.WHY_MAX) {
     return refusal('invalid', `why is required (at most ${BOT_SECRET_LIMITS.WHY_MAX} characters)`);
   }
+  if (hasHiddenText(p.why)) return refusal('invalid', HIDDEN_WORDS);
   const ports = deps.ports();
   const place = botCardPlace(p, ports, bot, writer, deps, 'ask for a login');
   if ('ok' in place) return place;
@@ -330,6 +337,7 @@ async function requestApp(bot: BotBinding, p: Record<string, unknown>, writer: R
   if (typeof p.why !== 'string' || !p.why.trim() || p.why.length > BOT_SECRET_LIMITS.WHY_MAX) {
     return refusal('invalid', `why is required (at most ${BOT_SECRET_LIMITS.WHY_MAX} characters)`);
   }
+  if (hasHiddenText(p.why)) return refusal('invalid', HIDDEN_WORDS);
   const apps = (deps.appCards ?? getAppCards)();
   if (!apps) return refusal('not_started', 'apps are not running yet');
   const why = p.why.trim();

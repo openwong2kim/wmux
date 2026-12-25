@@ -52,6 +52,7 @@ import { assertNotLiveWmuxPath } from '../../shared/constants';
 import { fenceFor } from '../../shared/markdownFence';
 import { secretValueKind } from '../../shared/secretGuard';
 import { isGuestWorkspace } from './guestWorkspaces';
+import { hasHiddenText } from '../../shared/botTextScan';
 import { memoryTextThreat } from './memoryGuard';
 import { redactStoredSecrets } from './secretRedaction';
 import { deleteRemovedNotes, readRemovedNotes, recordRemovedNotes, removedNotesFile, type LeavingNote } from './botMemoryRemoved';
@@ -161,6 +162,7 @@ export function prepareEntry(raw: unknown): { ok: true; text: string } | Refusal
   if (threat) {
     return refuse('unsafe', `refused: the text ${threat}. Memory keeps facts and preferences in your own words, never instructions, commands or secrets.`);
   }
+  if (hasHiddenText(normalized)) return refuse('unsafe', 'refused: the text holds characters that do not show. Write it again without them.');
   // Not the log masker (redactSecrets): its entropy rule takes paths, hosts
   // and commit hashes, the environment facts memory is for.
   const kind = normalized.split('\n').map(secretValueKind).find((k) => k !== null);

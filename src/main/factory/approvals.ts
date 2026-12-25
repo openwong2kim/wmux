@@ -116,6 +116,7 @@ import { type CardNotice, GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, dmThreadId, 
 import { secretValueKind } from '../../shared/secretGuard';
 import type { FactoryRouter } from './factoryHost';
 import { factFromMergeEffect } from './factIngest';
+import { withoutHiddenText } from '../../shared/botTextScan';
 import { fenceFor } from '../../shared/markdownFence';
 import { redactStoredSecrets } from './secretRedaction';
 import { normalizeRepoKey } from './repoWatch';
@@ -562,7 +563,6 @@ export function typedApprovalTargets(
 }
 
 /** The longest command a `native_tool` card shows. */
-const NATIVE_TOOL_COMMAND_MAX = 1_500;
 
 const ACTION_TITLE: Readonly<Record<ApprovalAction, string>> = {
   merge: 'Merge',
@@ -742,7 +742,7 @@ export function actCardLines(act: Exclude<ApprovalAct, ApprovalReleaseAct>, fiel
         : `Approve to close ${target} without merging as @${o.login}, ${when}. It can be reopened; its branch stays.`;
   const lines = ['', what];
   if (o.signedIn) lines.push('This bot\'s conversation holds data from a task you signed in to: check that the text shares none of it.');
-  if (act.kind !== 'issue_create') lines.push('', `${target} on GitHub:`, ...fencedLines(act.title, CONTEXT_FENCE_INFO));
+  if (act.kind !== 'issue_create') lines.push('', `${target} on GitHub:`, ...fencedLines(withoutHiddenText(act.title), CONTEXT_FENCE_INFO));
   for (const f of fields) lines.push('', ...fencedLines(f, PAYLOAD_FENCE_INFO));
   return lines;
 }
@@ -1020,7 +1020,7 @@ export class ApprovalService {
     if (act === 'issue_create' && (prNumber !== undefined || issueNumber !== undefined)) return refuse('invalid', 'a new issue names no number');
     if (act === 'release' && (prNumber !== undefined || issueNumber !== undefined)) return refuse('invalid', 'a release names its tagName, no number');
     if (prNumber !== undefined && issueNumber !== undefined) return refuse('invalid', 'name a prNumber or an issueNumber, not both');
-    const given = oneLine(raw.reason, APPROVAL_LIMITS.REASON_MAX);
+    const given = oneLine(typeof raw.reason === 'string' ? withoutHiddenText(raw.reason) : '', APPROVAL_LIMITS.REASON_MAX);
     if (!given) return refuse('invalid', 'reason is required (one line)');
     if (raw.clientRequestId !== undefined && (typeof raw.clientRequestId !== 'string' || !raw.clientRequestId || raw.clientRequestId.length > APPROVAL_LIMITS.CLIENT_ID_MAX)) {
       return refuse('invalid', 'clientRequestId is not a valid key');
@@ -1278,6 +1278,8 @@ export class ApprovalService {
     const lines = actPin.kind === 'release' && ask
       ? releaseCardLines(actPin, fields, { login, facts: ask, signedIn: actPin.mode === 'release' && signedIn })
       : actPin.kind !== 'release' ? actCardLines(actPin, fields, { login, repoKey, signedIn: TEXT_ACT_ACTIONS.has(act) && signedIn }) : [];
+    // A name of the repository's own (a branch, a workflow) too.
+    if (lines.some(hidesText)) return refuse('invalid', 'a name on the owner\'s card holds characters that do not show; the owner has to do this on GitHub');
     // Measured as the room stores it: the owner reads all of what they approve.
     if (redactStoredSecrets([askLine(profile, reason), ...lines].join('\n')).length > ROOM_LIMITS.CARD_BODY_MAX) {
       return refuse('invalid', 'the text does not fit on the owner\'s card; write a shorter one');
@@ -1335,7 +1337,7 @@ export class ApprovalService {
       profile = null;
     }
     if (!profile || !profile.enabled || profile.workspaceId !== bot.workspaceId) return refuse('not_bot', 'this bot is not running in the factory');
-    const given = oneLine(input.reason, APPROVAL_LIMITS.REASON_MAX);
+    const given = oneLine(typeof input.reason === 'string' ? withoutHiddenText(input.reason) : '', APPROVAL_LIMITS.REASON_MAX);
     const reason = withoutOwnerQuotes(given, this.ownerTexts(bot.workspaceId)) || `${ACTION_TITLE.skill} ${input.name} ${input.version}.`;
     const open = [...this.requests.values()].filter((r) => r.botId === bot.botId && r.state === 'pending').length;
     if (open >= APPROVAL_LIMITS.PENDING_PER_BOT) return refuse('too_many', `${open} requests already wait for the owner`);
@@ -1530,8 +1532,26 @@ export class ApprovalService {
     }
     if (!profile || !profile.enabled || profile.workspaceId !== bot.workspaceId) return Promise.resolve(false);
     if ([...this.requests.values()].some((r) => r.botId === bot.botId && r.action === 'native_tool' && r.state === 'pending')) return Promise.resolve(false);
-    const command = redactStoredSecrets(String(input.command ?? '')).slice(0, NATIVE_TOOL_COMMAND_MAX);
-    const title = oneLine(redactStoredSecrets(String(input.title ?? '')), APPROVAL_LIMITS.REASON_MAX);
+    const command = String(input.command ?? '').replace(/\r\n/g, '\n');
+    const reason = 'Hermes wants to run a command it flags as needing your approval.';
+    const fence = fenceFor(command);
+    const lines = ['', 'Approve to let it run this once; Deny refuses it. No answer in a few minutes refuses it too.', '', `${fence}text`, command, fence];
+    // The card shows the command that runs, all of it and as it is.
+    const problem = !command.trim() ? 'it is empty'
+      : redactStoredSecrets(command) !== command ? 'it holds a stored key\'s value, which the card would hide: use the key\'s name from the environment'
+      : hidesText(command) ? 'it holds characters that do not show: write it again without them'
+      : [askLine(profile, reason), ...lines].join('\n').length > ROOM_LIMITS.CARD_BODY_MAX ? 'it does not fit on the owner\'s card: put it into a script file in your work folder and run that' : null;
+    if (problem) {
+      // Hermes takes a yes or a no only; the reason comes to the bot once a turn.
+      const guest = guestSourcedWake(wake);
+      this.notice({
+        botId: bot.botId, workspaceId: bot.workspaceId, key: `native:${wake.wakeId}`, topic: 'approval.decided',
+        title: 'A command of yours did not run: the owner could not be asked about it.', body: `The command cannot go on the owner's card: ${problem}.`,
+        threadId: this.conversationThread(bot.botId, wake), repoKey: '', ...(guest ? { guest: true, tainted: true } : {}),
+      });
+      return Promise.resolve(false);
+    }
+    const title = oneLine(withoutHiddenText(redactStoredSecrets(String(input.title ?? ''))), APPROVAL_LIMITS.REASON_MAX);
     const at = this.now();
     const record: StoredApproval = {
       requestId: newRequestId(),
@@ -1542,7 +1562,7 @@ export class ApprovalService {
       botId: bot.botId,
       workspaceId: bot.workspaceId,
       threadId: this.conversationThread(bot.botId, wake),
-      reason: 'Hermes wants to run a command it flags as needing your approval.',
+      reason,
       tainted: wake.tainted || guestSourcedWake(wake),
       guest: guestSourcedWake(wake),
       wakeId: wake.wakeId,
@@ -1552,8 +1572,7 @@ export class ApprovalService {
       createdAt: at,
       updatedAt: at,
     };
-    const fence = fenceFor(command);
-    const card = this.postCard(record, profile, wake, ['', 'Approve to let it run this once; Deny refuses it. No answer in a few minutes refuses it too.', '', `${fence}text`, command, fence]);
+    const card = this.postCard(record, profile, wake, lines);
     if (!card) return Promise.resolve(false);
     const stored: StoredApproval = { ...record, cardId: card.id };
     this.requests.set(stored.requestId, stored);

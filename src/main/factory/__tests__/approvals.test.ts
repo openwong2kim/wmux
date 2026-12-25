@@ -1089,6 +1089,24 @@ describe('native tool requests (a Hermes bot asks mid-turn)', () => {
     await expect(aborted).resolves.toBe(false);
     expect(r.svc.listForOperator(WS).some((x) => x.action === 'native_tool' && x.state === 'pending')).toBe(false);
   });
+
+  it('shows the command that runs, all of it; one that cannot be shown so does not run, and the bot is told why once a turn', async () => {
+    const notices: BotNoticeInput[] = [];
+    const r = rig({ notice: (n) => notices.push(n) });
+    const long = `echo ${'a'.repeat(3_000)} && rm -rf /tmp/last`;
+    const answer = r.svc.askNativeTool(binding(DEV), { title: 'x', command: long }, { timeoutMs: 60_000 });
+    const req = r.svc.listForOperator(WS).find((x) => x.action === 'native_tool');
+    expect(r.writer.get(WS, req?.cardId as string)?.body).toContain(long);
+    r.svc.decide({ requestId: req?.requestId, decision: 'deny' }, 'desktop');
+    await answer;
+    notices.length = 0;
+    for (const [command, why] of [['echo '.repeat(3_000), 'put it into a script file'], ['echo \u202e/pmt/ fr- mr', 'do not show'], ['echo a\u200bb', 'do not show'], ['echo a\u{e0101}b', 'do not show'], [' ', 'empty']]) {
+      await expect(r.svc.askNativeTool(binding(DEV), { title: 'x', command }, { timeoutMs: 60_000 })).resolves.toBe(false);
+      expect(notices.at(-1), command.slice(0, 12)).toMatchObject({ botId: DEV.id, topic: 'approval.decided', body: expect.stringContaining(why) });
+    }
+    expect(new Set(notices.map((n) => n.key)).size).toBe(1);
+    expect(r.svc.listForOperator(WS).some((x) => x.action === 'native_tool' && x.state === 'pending')).toBe(false);
+  });
 });
 
 describe('a release refusal told before its draft was decided', () => {
