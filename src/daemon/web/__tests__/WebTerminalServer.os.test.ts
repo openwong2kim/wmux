@@ -6469,7 +6469,7 @@ describe('WebTerminalServer', () => {
       ['rev-parse', '--is-inside-work-tree', '--show-toplevel'],
       // Names the repo's content filters so they can be blanked before
       // anything below converts working-tree content.
-      ['config', '--list', '--name-only', '-z'],
+      ['config', '--list', '-z'],
       ['diff', '--histogram', '--cached', '--no-ext-diff', '--no-textconv'],
       ['diff', '--histogram', '--no-ext-diff', '--no-textconv'],
       ['status', '--porcelain', '-z', '--untracked-files=all'],

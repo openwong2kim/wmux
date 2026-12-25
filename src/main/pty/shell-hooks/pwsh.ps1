@@ -68,7 +68,14 @@ function prompt {
             # Not on Windows: there it comes from wmux's own watcher.
             $gitExe = if ($env:OS -ne 'Windows_NT') { Get-Command git -ErrorAction SilentlyContinue }
             if ($gitExe) {
-                $branch = & git rev-parse --abbrev-ref HEAD 2>$null
+                # With Microsoft's build of git, no hook runs around this one.
+                $lock = $env:COMMAND_HOOK_LOCK
+                try {
+                    $env:COMMAND_HOOK_LOCK = 'true'
+                    $branch = & git rev-parse --abbrev-ref HEAD 2>$null
+                } finally {
+                    $env:COMMAND_HOOK_LOCK = $lock
+                }
                 if ($LASTEXITCODE -eq 0 -and $branch) {
                     $oscPrefix += "$esc]7727;$branch$bel"
                 }

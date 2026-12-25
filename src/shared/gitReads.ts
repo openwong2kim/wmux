@@ -7,10 +7,15 @@
 // never written. A submodule has settings of its own, so a command that reads
 // files takes `--ignore-submodules=dirty`: a submodule at another commit is
 // seen, changes inside it are not. The phone's diff has GIT_READ_SETTINGS too.
+// All of it holds for Microsoft's build of git as well, which has settings and
+// hooks of its own for VFS for Git and Scalar.
 import fs from 'node:fs';
 import path from 'node:path';
 import { askInTurn, SilentDrive } from './driveLanes';
 import { parseRawGitConfigList } from './taskGitRelay';
+
+/** Microsoft's build of git asks a virtual file system about the files whenever it reads the index. */
+const NO_VIRTUAL_FILES = ['-c', 'core.virtualFilesystem='] as const;
 
 /** `-c` settings of every such read. A patch also takes `--no-ext-diff --no-textconv`. */
 export const GIT_READ_SETTINGS: readonly string[] = [
@@ -20,7 +25,36 @@ export const GIT_READ_SETTINGS: readonly string[] = [
   '-c', 'log.showSignature=false',
   // `git diff` leaves the index as it is; GIT_OPTIONAL_LOCKS does that for `git status`.
   '-c', 'diff.autoRefreshIndex=false',
+  ...NO_VIRTUAL_FILES,
+  // What is missing is not fetched by Microsoft's build either, which has two more ways to.
+  '-c', 'core.virtualizeObjects=false',
+  '-c', 'core.useGvfsHelper=false',
 ];
+
+/** For every such git, and the ones that `gh` and `glab` start: Microsoft's build runs no hook before and after the command. */
+export const NO_COMMAND_HOOKS: Readonly<Record<string, string>> = { COMMAND_HOOK_LOCK: 'true' };
+
+/** Whether git only looks up names, commits and files in conflict. `args` may start with options of git's own. */
+function isLookup(args: readonly string[]): boolean {
+  let at = 0;
+  while (args[at]?.startsWith('-')) at += args[at] === '-c' || args[at] === '-C' ? 2 : 1;
+  const [command, ...rest] = args.slice(at);
+  if (command === 'worktree') return rest[0] === 'list';
+  if (command === 'remote') return rest[0] === 'get-url';
+  if (command === 'ls-files') return rest[0] === '--unmerged';
+  // With a second name it writes, with `-d` it deletes.
+  if (command === 'symbolic-ref') return rest.filter((a) => !a.startsWith('-')).length === 1 && !rest.some((a) => a === '-d' || a === '--delete');
+  return command === 'rev-parse' || command === 'merge-base';
+}
+
+/**
+ * What git takes besides where wmux runs it as by hand (main/git/git.ts):
+ * nothing, but for a lookup. That one is the same with every build of git. A
+ * commit it lacks it still fetches: where wmux looks one up on its own, it
+ * does so by GIT_READ_SETTINGS.
+ */
+export const lookupExtras = (args: readonly string[]): { args: readonly string[]; env?: Readonly<Record<string, string>> } =>
+  isLookup(args) ? { args: NO_VIRTUAL_FILES, env: NO_COMMAND_HOOKS } : { args: [] };
 
 /** Environment of the reads the app does on its own. */
 export const GIT_READ_ENV: Readonly<Record<string, string>> = {
@@ -29,6 +63,7 @@ export const GIT_READ_ENV: Readonly<Record<string, string>> = {
   // the first, any git by the second, which leaves it no transport.
   GIT_NO_LAZY_FETCH: '1',
   GIT_ALLOW_PROTOCOL: 'none',
+  ...NO_COMMAND_HOOKS,
 };
 
 const FILTER_COMMANDS = ['clean', 'smudge', 'process'] as const;
@@ -53,7 +88,8 @@ const NO = /^(?:false|no|off|0|)$/i;
  * driver `true`, which keeps one side. The person's file system monitor is on
  * as they set it, and git's own, which `true` stands for. `list` is the output
  * of `git config -z --list --show-scope`. Throws when the settings hold one
- * that cannot be replaced this way.
+ * that cannot be replaced this way, and where a virtual file system gives the
+ * files.
  */
 export function repositoryProgramArgs(list: string): string[] {
   const own = new Map<string, Record<string, string>>();
@@ -61,8 +97,10 @@ export function repositoryProgramArgs(list: string): string[] {
   let monitor = '';
   for (const { scope, key, value } of parseRawGitConfigList(list)) {
     if (key === 'core.fsmonitor' && scope !== 'command') monitor = !isOwn(scope) || YES.test(value) ? value : '';
-    // Nothing `-c` can take back.
-    if (isOwn(scope) && /^lfs\.extension\./i.test(key)) throw new Error(`the repository's git config sets ${key}`);
+    // Nothing `-c` can take back, and files that git does not know by itself.
+    if ((isOwn(scope) && /^lfs\.extension\./i.test(key)) || (key === 'core.virtualfilesystem' && value)) {
+      throw new Error(`the repository's git config sets ${key}`);
+    }
     const m = /^((?:filter|merge)\..*)\.(clean|smudge|process|required|driver)$/s.exec(key);
     if (!m) continue;
     const named = isOwn(scope) ? own : person;

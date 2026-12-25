@@ -24,6 +24,8 @@ const { root, npmLog, hold } = vi.hoisted(() => {
   fs.mkdirSync(bin);
   if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'npm.cmd'), `@echo %*^|%CD%>>"${npmLog}"\r\n`);
   else fs.writeFileSync(path.join(bin, 'npm'), `#!/bin/sh\necho "$*|$PWD|$$" >> '${npmLog}'\nwhile [ -e '${hold}' ]; do sleep 0.05; done\n`, { mode: 0o755 });
+  // A gh that tells the branch, and what the git it starts would be given.
+  if (process.platform !== 'win32') fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\necho "$COMMAND_HOOK_LOCK" >> '${root}/gh.log'\necho main\n`, { mode: 0o755 });
   process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
   return { root, npmLog, hold };
 });
@@ -142,6 +144,13 @@ describe('a merge found on the disk', () => {
     // By hand the same count asks the remote.
     expect(() => git(folder, 'diff', '--cached', '--name-only')).toThrow();
     expect(fs.existsSync(asked)).toBe(true);
+  });
+
+  it.skipIf(process.platform === 'win32')('asks gh where it goes as wmux asks by itself', async () => {
+    const { repo } = leftBehind({ 'h.txt': 'main\n' });
+    git(repo, 'remote', 'add', 'origin', 'https://github.com/t/t.git');
+    expect(await statusOf(repo)).toMatchObject({ phase: 'clean' });
+    expect(fs.readFileSync(path.join(root, 'gh.log'), 'utf8')).toBe('true\n');
   });
 
   it('is looked at again when its checks are asked for', async () => {

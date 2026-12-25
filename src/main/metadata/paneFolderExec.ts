@@ -1,7 +1,7 @@
 import { execFile, type ExecFileOptions } from 'node:child_process';
 import { promisify } from 'node:util';
 import { resolveExecutable } from '../../shared/exeSearch';
-import { GIT_READ_ENV, GIT_READ_SETTINGS, programArgsIn } from '../../shared/gitReads';
+import { GIT_READ_ENV, GIT_READ_SETTINGS, NO_COMMAND_HOOKS, programArgsIn } from '../../shared/gitReads';
 import { within } from '../pty/gitContextWatch';
 import { networkRepoRefusal } from '../pty/networkRepo';
 
@@ -46,7 +46,7 @@ export async function execInPaneFolder(cmd: string, args: string[], opts: PaneFo
     Object.assign(env, GIT_READ_ENV);
   } else {
     const n = Number(env.GIT_CONFIG_COUNT) || 0;
-    Object.assign(env, { GIT_CONFIG_COUNT: String(n + 1), [`GIT_CONFIG_KEY_${n}`]: BARE[0], [`GIT_CONFIG_VALUE_${n}`]: BARE[1] });
+    Object.assign(env, NO_COMMAND_HOOKS, { GIT_CONFIG_COUNT: String(n + 1), [`GIT_CONFIG_KEY_${n}`]: BARE[0], [`GIT_CONFIG_VALUE_${n}`]: BARE[1] });
   }
   // By its absolute path, as found on PATH (exeSearch.ts).
   const { stdout } = await execFileAsync(resolveExecutable(cmd, { env }), args, { ...opts, env, encoding: 'utf8', windowsHide: true });
