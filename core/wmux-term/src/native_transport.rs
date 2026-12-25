@@ -801,10 +801,10 @@ impl NativeTransport {
                 let id = NEXT_REAPER_ID.fetch_add(1, Ordering::Relaxed);
                 let console = result.master.as_ref().and_then(|master| {
                     let master: &dyn MasterPty = &**master;
-                    let con = master
+                    // Nobody has this pane yet, so nothing closes them here.
+                    master
                         .downcast_ref::<portable_pty::win::conpty::ConPtyMasterPty>()?
-                        .handles()?;
-                    Some([con.control, con.host, con.output, con.input].map(|h| h as _))
+                        .with_handles(|c| [c.control, c.host, c.output, c.input].map(|h| h as _))
                 });
                 crate::pane_reaper_win::hand_over(id, job, win.process_handle() as _, console);
                 result.reaper_id = Some(id);
