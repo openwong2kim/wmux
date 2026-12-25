@@ -19,7 +19,7 @@
 
 import os from 'node:os';
 import path from 'node:path';
-import { ipcMain, type BrowserWindow } from 'electron';
+import { app as electronApp, ipcMain, type BrowserWindow } from 'electron';
 import { BOT_EVENT } from '../../../shared/bot';
 import { botSurfaceOf, type BotToolName, type FactoryRefusal } from '../../../shared/botSurface';
 import type { BotBinding, BotProfile } from '../../../shared/bot';
@@ -61,17 +61,31 @@ import { isMainWindowSender } from '../../ipc/mainWindowSender';
 import { getConnectorStore, isConnectionKey } from '../../factory/connectorStore';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeAttended, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
 import { conversationSignedIn, conversationTainted, signedInRefusal } from '../../factory/conversationMarks';
-import { getBotRuntime } from '../../factory/BotRuntime';
+import { AppAsks, getAppAsks, setAppAsks } from '../../factory/appAsks';
 import { AppCards, getAppCards, setAppCards } from '../../factory/appCards';
+import { onBotHalted } from '../../factory/botHalts';
+import { getBotRuntime } from '../../factory/BotRuntime';
+import { AppRoutines, setAppRoutines } from '../../factory/appRoutines';
+import { checkTurn, recordCost, recordTurn } from '../../factory/budget';
+import { getRoutineStore } from '../../factory/routines';
+import { isWakeStoppedByOwner } from '../../factory/factoryStop';
+import { AppReader, type AppReaderBase } from '../../connectors/appReader';
+import { resolveBotClaudeAuth } from '../../factory/claudeApiKey';
+import { resolveBackgroundLaunch } from '../../account/backgroundLaunchAccount';
 import { noticeBot } from '../../factory/botNotices';
 import { currentWakeItem, getWakeQueue } from '../../factory/wakeQueue';
-import { turnOnOwnerWords } from '../../factory/ownerAsked';
+import { runningOwnerWords, turnOnOwnerWords } from '../../factory/ownerAsked';
 import { getFactLog } from '../../factory/factLog';
 import { probeBotExecSupport } from '../../factory/botExecSandbox';
 import { isVaultLocked } from '../../factory/vaultLock';
-import { getConnectApp } from '../../connectors/connectApp';
+import { getConnectApp, getConnectorSignIns } from '../../connectors/connectApp';
 import { resolveClaudeExecutable } from '../../claude/resolveClaudeExecutable';
-import { APP_CARD_IPC, type AppCardRequest } from '../../../shared/connectApp';
+import { hasHiddenText } from '../../../shared/botTextScan';
+import { APP_CARD_IPC, APP_LOOK_STOP_ACT, type AppCardRequest } from '../../../shared/connectApp';
+import { readUiLocale, translator } from '../../quit/quitAndStopCopy';
+
+/** The owner reads these words on a card before they answer. */
+const HIDDEN_WORDS = 'the words for the owner hold characters that do not show: write them again without them';
 
 export const SECRETS_FILENAME = 'secrets.json';
 const URL_MAX = 500;
@@ -191,10 +205,12 @@ export function handleSecretRequest(raw: unknown, ctx: RpcContext | undefined, d
     return refusal('invalid_name', 'name must be an upper-case env name that reads as a credential, e.g. NPM_TOKEN, OPENAI_API_KEY or DEPLOY_SECRET (not WMUX_*)');
   }
   const label = oneLine(p.label, BOT_SECRET_LIMITS.LABEL_MAX);
+  if (hasHiddenText(label)) return refusal('invalid', HIDDEN_WORDS);
   if (!label) return refusal('invalid', `label is required (at most ${BOT_SECRET_LIMITS.LABEL_MAX} characters)`);
   if (typeof p.why !== 'string' || !p.why.trim() || p.why.length > BOT_SECRET_LIMITS.WHY_MAX) {
     return refusal('invalid', `why is required (at most ${BOT_SECRET_LIMITS.WHY_MAX} characters)`);
   }
+  if (hasHiddenText(p.why)) return refusal('invalid', HIDDEN_WORDS);
   const ports = deps.ports();
   const place = botCardPlace(p, ports, bot, writer, deps, 'ask for a key');
   if ('ok' in place) return place;
@@ -296,6 +312,7 @@ export function handleLoginRequest(raw: unknown, ctx: RpcContext | undefined, de
   if (typeof p.why !== 'string' || !p.why.trim() || p.why.length > BOT_SECRET_LIMITS.WHY_MAX) {
     return refusal('invalid', `why is required (at most ${BOT_SECRET_LIMITS.WHY_MAX} characters)`);
   }
+  if (hasHiddenText(p.why)) return refusal('invalid', HIDDEN_WORDS);
   const ports = deps.ports();
   const place = botCardPlace(p, ports, bot, writer, deps, 'ask for a login');
   if ('ok' in place) return place;
@@ -322,6 +339,7 @@ async function requestApp(bot: BotBinding, p: Record<string, unknown>, writer: R
   if (typeof p.why !== 'string' || !p.why.trim() || p.why.length > BOT_SECRET_LIMITS.WHY_MAX) {
     return refusal('invalid', `why is required (at most ${BOT_SECRET_LIMITS.WHY_MAX} characters)`);
   }
+  if (hasHiddenText(p.why)) return refusal('invalid', HIDDEN_WORDS);
   const apps = (deps.appCards ?? getAppCards)();
   if (!apps) return refusal('not_started', 'apps are not running yet');
   const why = p.why.trim();
@@ -349,6 +367,36 @@ async function requestApp(bot: BotBinding, p: Record<string, unknown>, writer: R
   return { ok: true, cardId: r.written.card.id, threadId: r.written.card.threadId, next: 'End the turn: you are woken once the owner has answered.' };
 }
 
+/** What one question to an app runs on: the sign-in of the bot's turns
+ *  (memory.rpc.ts does the same for the tidy-up); null when there is none now. */
+async function appReaderBase(botId: string, cwd: string): Promise<AppReaderBase | null> {
+  const bot = getBotStore()?.get(botId);
+  const auth = resolveBotClaudeAuth();
+  if (!bot || auth.mode === 'refused') return null;
+  const launch = auth.mode === 'apiKey' ? { kind: 'run' as const, env: {} } : await resolveBackgroundLaunch(bot.workspaceId, 'claude', { resuming: false, conversationAccountId: undefined, checkQuota: true });
+  if (launch.kind === 'hold') return null;
+  const { botDisallowedTools, claudeTurnEnv, ensureBotApiKeyConfigDir } = await import('../../deck/ClaudeSdkAdapter');
+  const exe = resolveClaudeExecutable();
+  return {
+    env: claudeTurnEnv(process.env, auth, launch.env, auth.mode === 'apiKey' ? ensureBotApiKeyConfigDir(path.dirname(cwd)) : null),
+    ...(exe ? { pathToClaudeCodeExecutable: exe } : {}),
+    cwd,
+    disallowedTools: botDisallowedTools([]),
+    ...(bot.engine.kind === 'claude-sdk' && bot.engine.model ? { model: bot.engine.model } : {}),
+  };
+}
+
+/** `botApp.ask`: the owner's question of this turn, looked up in an app. */
+export function handleAppAsk(raw: unknown, ctx: RpcContext | undefined, deps: SecretHandlerDeps & { appAsks?: () => Pick<AppAsks, 'ask'> | null }): unknown {
+  const caller = factoryCaller(ctx);
+  if ('ok' in caller) return caller;
+  if (caller.kind !== 'bot') return refusal('bot_only', 'app_ask is a bot\'s');
+  if (!botHasTool(caller.bot, 'app_ask')) return refusal('surface', 'this bot has no app_ask');
+  const guest = guestRefusal(caller.bot, deps);
+  if (guest) return guest;
+  return (deps.appAsks ?? getAppAsks)()?.ask(caller.bot, params(raw).app) ?? notStarted();
+}
+
 /** The running wake a bot may ask for an app in: on the owner's words, clean,
  *  and not stopped by them (a stopped turn's wake runs until its engine ends). */
 export function appRequestTurn(botId: string): string | null {
@@ -361,6 +409,7 @@ export function registerSecretHandlers(router: Pick<FactoryRouter, 'register'>, 
   router.register(BOT_SECRET_RPC.request, async (raw, ctx) => handleSecretRequest(raw, ctx, deps));
   router.register(BOT_SECRET_RPC.list, async (raw, ctx) => handleSecretList(raw, ctx, deps));
   router.register(BOT_SECRET_RPC.loginRequest, async (raw, ctx) => handleLoginRequest(raw, ctx, deps));
+  router.register(BOT_SECRET_RPC.appAsk, async (raw, ctx) => handleAppAsk(raw, ctx, deps));
 }
 
 // ── The owner's side (main-window IPC) ────────────────────────────────────
@@ -729,7 +778,7 @@ export function registerSecretIpc(getWindow: () => BrowserWindow | null, deps: O
   ipcMain.handle(BOT_SECRET_IPC.delete, guard((req) => ownerDeleteSecret(req, deps)));
   ipcMain.handle(BOT_SECRET_IPC.login, guard((req) => ownerLogin(req, deps, checks)));
   ipcMain.removeHandler(APP_CARD_IPC);
-  ipcMain.handle(APP_CARD_IPC, guard((req) => (getAppCards()?.act(params(req) as unknown as AppCardRequest) ?? { ok: false as const, code: 'not_started', message: 'Rooms are not running yet.' })));
+  ipcMain.handle(APP_CARD_IPC, guard(async (req) => (params(req).act === APP_LOOK_STOP_ACT ? { ok: getAppAsks()?.stopLine(params(req).cardId) === true } : await getAppCards()?.answer(params(req) as unknown as AppCardRequest) ?? { ok: false as const, code: 'not_started', message: 'Rooms are not running yet.' })));
   return () => {
     for (const c of channels) ipcMain.removeHandler(c);
     ipcMain.removeHandler(APP_CARD_IPC);
@@ -758,6 +807,7 @@ export function createSecretModule(
   crypto: () => SecretCrypto = electronSecretCrypto,
 ): FactoryModuleHandle {
   let offIpc: (() => void) | null = null;
+  let endAsks: (() => void) | null = null;
   const handlerDeps: OwnerSecretDeps = { store: getSecretStore, writer: getRoomWriter, ports: resolveRoomPorts, noteDeleted: noteDeletedInRoom, bots: () => getBotStore()?.list() ?? [], holders: () => keyHolders(), stopHolders: () => stopKeyHolders() };
   return {
     start() {
@@ -779,6 +829,52 @@ export function createSecretModule(
       setSecretGrantSource(getSecretStore);
       setSecretUseLog(uses);
       offIpc = registerSecretIpc(deps.getMainWindow, handlerDeps);
+      const reader = new AppReader({
+        connector: (botId, id) => getConnectorStore()?.forBot(botId).find((c) => c.id === id) ?? null,
+        oauth: getConnectorSignIns,
+        query: async () => (await import('../../deck/ClaudeSdkAdapter')).loadSdkQueryFn(),
+        base: (botId) => appReaderBase(botId, path.join(deps.wmuxDir(), 'factory')),
+        leftOutText: async (app) => (await translator(readUiLocale(electronApp.getPath('userData'), electronApp.getLocale())))('botsPage.app.linkLeftOut').replace('{app}', () => app),
+      });
+      const asks = new AppAsks({
+        writer: getRoomWriter,
+        reader: () => reader,
+        bot: (id) => getBotStore()?.get(id) ?? null,
+        connectors: (id) => getConnectorStore()?.forBot(id) ?? [],
+        works: (id) => getConnectApp()?.works(id) === true,
+        turn: (id) => {
+          const wake = currentWakeItem(id);
+          return wake && turnOnOwnerWords(id) && !isWakeStoppedByOwner(wake.id) && !getBotRuntime()?.turnStopped(id) ? wake.id : null;
+        },
+        ownerWords: runningOwnerWords,
+        locked: isVaultLocked,
+        cost: (id, usd) => { if (getBotStore()?.get(id)) getBotStore()?.mutateUsage(id, (u) => recordCost(u, usd, Date.now())); },
+        workspaces: () => (getBotStore()?.list({}) ?? []).map((b) => b.workspaceId),
+        since: (id) => getBotRuntime()?.conversationSince(id) ?? 0,
+      });
+      setAppAsks(asks);
+      const offHalt = onBotHalted((id, wakeId) => { if (id === null) asks.stopAll(); else asks.stop(id, wakeId); });
+      // The routines that read apps (routine.rpc.ts asks for this one). A bot's
+      // stop, park and removal reach them through the routine store.
+      const reports = new AppRoutines({
+        store: getRoutineStore,
+        writer: getRoomWriter,
+        // Not before the connections are read: else each would seem taken away.
+        reader: () => (getConnectorStore() && getConnectApp() ? reader : null),
+        bot: (id) => getBotStore()?.get(id) ?? null,
+        connectors: (id) => getConnectorStore()?.forBot(id) ?? [],
+        works: (id) => getConnectApp()?.works(id) === true,
+        turn: (id, take) => {
+          const store = getBotStore();
+          const profile = store?.get(id);
+          if (!store || !profile) return false;
+          if (take) store.mutateUsage(id, (u) => recordTurn(u, Date.now()));
+          return take || checkTurn(profile.budget, store.usageOf(id), Date.now()).ok;
+        },
+        cost: (id, usd) => { if (getBotStore()?.get(id)) getBotStore()?.mutateUsage(id, (u) => recordCost(u, usd, Date.now())); },
+      });
+      setAppRoutines(reports);
+      endAsks = () => { offHalt(); asks.stopAll(); reports.dispose(); reader.dispose(); setAppAsks(null); setAppRoutines(null); };
       setAppCards(new AppCards({
         writer: getRoomWriter,
         apps: getConnectApp,
@@ -791,11 +887,14 @@ export function createSecretModule(
         locked: isVaultLocked,
         sandbox: () => probeBotExecSupport(resolveClaudeExecutable()),
         notice: (n) => void noticeBot({ factLog: getFactLog, wakes: getWakeQueue }, n),
+        runRoutine: (botId, routineId) => getRoutineStore()?.runNow(botId, routineId) ?? { ok: false, message: 'routines are not running' },
       }));
     },
     dispose() {
       offIpc?.();
       offIpc = null;
+      endAsks?.();
+      endAsks = null;
       getAppCards()?.stop();
       setAppCards(null);
       setSecretGrantSource(null);

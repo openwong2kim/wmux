@@ -46,6 +46,7 @@ import {
   loadScenarios,
   readLiveState,
   selectCard,
+  unknownNames,
 } from './lib/factory-smoke-lib.mjs';
 import { gradeSnapshot, GRADERS } from './factory-graders/index.mjs';
 
@@ -63,6 +64,9 @@ const ELECTRON = process.platform === 'darwin'
   ? path.join(REPO_ROOT, 'node_modules', 'electron', 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron')
   : path.join(REPO_ROOT, 'node_modules', 'electron', 'dist', 'electron');
 const NODE = process.execPath;
+/** The user's own claude: only its version, and the worker fence's self-test
+ *  (an empty config folder and a server on this computer), run on it. */
+const REAL_CLAUDE = spawnSync('/bin/sh', ['-c', 'command -v claude'], { encoding: 'utf8' }).stdout.trim();
 
 const REPO_KEY = 'github.com/acme/app';
 const REPO_URL = 'ssh://git@github.com/acme/app.git';
@@ -238,6 +242,10 @@ function prepare(ctx) {
     'exit 128',
   ].join('\n'));
   sh(path.join(bin, 'gh'), `exec "${NODE}" "${FAKE_GH}" "$@"`);
+  // The instance's PATH loses the directories that hold an agent; node and npm
+  // may live in one of them, and the repository gate runs `npm run lint`.
+  sh(path.join(bin, 'node'), `exec "${NODE}" "$@"`);
+  sh(path.join(bin, 'npm'), `exec "${path.join(path.dirname(NODE), 'npm')}" "$@"`);
   if ((sc.model ?? 'stub') !== 'real') {
     sh(path.join(bin, 'claude'), `exec "${NODE}" "${FAKE_CLAUDE}" "$@"`);
     sh(path.join(bin, 'codex'), `exec "${NODE}" "${FAKE_CODEX}" "$@"`);
@@ -270,6 +278,7 @@ function prepare(ctx) {
     `export FACTORY_E2E_WORKER_LOG="${ctx.workerLog}"`,
     `export FACTORY_E2E_MCP_BUNDLE="${MCP_BUNDLE}"`,
     `export FACTORY_E2E_NODE="${NODE}"`,
+    `export FACTORY_E2E_REAL_CLAUDE="${REAL_CLAUDE}"`,
     `export FACTORY_E2E_WORKER_DELAY_MS="${Number(worker.delayMs ?? 1500)}"`,
     `export FACTORY_E2E_WORKER_STATUS="${worker.status ?? 'review_requested'}"`,
     `export FACTORY_E2E_WORKER_COMMIT="${worker.commit ? '1' : '0'}"`,
@@ -361,13 +370,12 @@ function purge(ctx) {
 
 async function firstWorkspaceId(driver) {
   for (let i = 0; i < 40; i++) {
-    const r = await driver.rpc('workspace.list', {});
-    const text = JSON.stringify(r ?? null);
+    const text = JSON.stringify(await driver.api('session.load') ?? null);
     const m = /"(ws-[0-9a-f-]{8,})"/.exec(text);
     if (m) return m[1];
     await sleep(500);
   }
-  throw new HarnessError('no workspace id from workspace.list');
+  throw new HarnessError('no workspace id in the saved session');
 }
 
 function stubEngine(ctx, key, script) {
@@ -753,6 +761,12 @@ async function main() {
     return;
   }
   const names = typeof opts.scenario === 'string' ? opts.scenario.split(',') : null;
+  const unknown = unknownNames(names, all);
+  if (unknown.length > 0) {
+    process.stderr.write(`no scenario by the name ${unknown.join(', ')} (see --list)\n`);
+    process.exitCode = 1;
+    return;
+  }
   const model = typeof opts.model === 'string' ? opts.model : 'stub';
   const picked = all.filter((s) => (names ? names.includes(s.name) : opts.all === true)
     && (names || typeof opts.layer !== 'string' || s.layer === opts.layer)

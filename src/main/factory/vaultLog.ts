@@ -29,7 +29,10 @@ export type SecretUsePurpose =
   /** The tools of a signed-in connection, listed before its task starts. */
   | 'tool_list'
   /** A signed-in connection's gateway opened for a worker. */
-  | 'worker_connection';
+  | 'worker_connection'
+  /** A question a bot's owner asked, looked up in a connected app
+   *  (connectors/appReader.ts): once before it, once after with what ran. */
+  | 'bot_read';
 
 export interface SecretUse {
   actor: 'bot' | 'owner';
@@ -42,6 +45,9 @@ export interface SecretUse {
   items?: readonly string[];
   /** Connections whose sign-in is used, by name. */
   signIns?: readonly string[];
+  /** The tools that ran, by name, and how many calls. */
+  tools?: readonly string[];
+  calls?: number;
   /** The owner was asked about this use: when they said yes, or that they
    *  started the worker again themselves. */
   allowed?: { at: number } | { by: 'owner_resume' };
@@ -92,6 +98,7 @@ export class SecretUseLog {
       v: 1, id, at: this.now(), actor: use.actor, purpose: use.purpose,
       ...(use.botId ? { botId: use.botId } : {}), ...(use.taskId ? { taskId: use.taskId } : {}), ...(title ? { title } : {}),
       ...(use.items?.length ? { items: [...use.items] } : {}), ...(use.signIns?.length ? { signIns: [...use.signIns] } : {}),
+      ...(use.tools?.length ? { tools: [...use.tools] } : {}), ...(use.calls !== undefined ? { calls: use.calls } : {}),
       ...(use.allowed ? { allowed: use.allowed } : {}),
     }) ? id : null;
   }
@@ -201,6 +208,27 @@ export class SecretUseLog {
       ...(since > after ? { since } : {}),
       ...(unread ? { unread: true as const } : {}),
     };
+  }
+
+  /** When a bot last read each connected app itself (`bot_read` with calls), by
+   *  the connection's name. A file that cannot be read ends the search: what is
+   *  only in older ones may not be the last. */
+  async lastReads(botId: string): Promise<Record<string, number>> {
+    const last = new Map<string, number>();
+    for (let n = 0; n < SECRET_USES_LIMITS.FILES; n += 1) {
+      let lines: UseLine[];
+      try {
+        ({ lines } = await this.linesOf(n));
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') continue;
+        break;
+      }
+      for (const l of lines) {
+        if (l.botId !== botId || l.purpose !== 'bot_read' || !(Number(l.calls) > 0)) continue;
+        for (const name of names(l.signIns)) last.set(name, Math.max(l.at, last.get(name) ?? 0));
+      }
+    }
+    return Object.fromEntries(last);
   }
 
   /** The lines of file `n`. A rotated one is not written again: it is read
@@ -339,6 +367,12 @@ export function setSecretUseLog(next: SecretUseLog | null): void {
  *  (signInNotUsed says why). */
 export function recordSignInUse(use: SecretUse): boolean {
   return !isVaultLocked() && !!current && current.record(use) !== null;
+}
+
+/** What a recorded use came to, once it is over: gives nothing out, so it is
+ *  written after Lock all too. Best effort. */
+export function noteSignInUsed(use: SecretUse): void {
+  current?.record(use);
 }
 
 /** Why a sign-in is not used: the owner's lock, else its record. */

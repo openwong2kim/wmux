@@ -187,7 +187,7 @@ Access to local files for a file-manager plugin. Paths must be absolute (a leadi
 | `fs.rename` | `{ path, newName }` | experimental | Capability `fs.write`. Same folder; `{ ok, path }`; existing destination refused (`exists`). |
 | `fs.copy` | `{ sources, destDir, conflict }` | experimental | Capability `fs.write`. `{ ok, jobId }`; conflict is `skip`, `overwrite` or `fail`. |
 | `fs.move` | `{ sources, destDir, conflict }` | experimental | Capability `fs.write`. Rename, or copy then remove on EXDEV. |
-| `fs.trash` | `{ paths }` | experimental | Capability `fs.write`. `{ ok, jobId }`; OS Trash only. |
+| `fs.trash` | `{ paths }` | experimental | Capability `fs.write`. `{ ok, jobId }`; OS Trash only. On Windows a file the Recycle Bin has no room for stays (`too-large-for-trash`), as does one where that cannot be told (`trash-unknown`). |
 | `fs.job.status` | `{ jobId }` | experimental | Capability `fs.write`. `{ ok, job: { id, kind, state, totalBytes, doneBytes, totalItems, doneItems, current?, errors } }`. |
 | `fs.job.cancel` | `{ jobId }` | experimental | Capability `fs.write`. `{ ok }`; aborts at next stream chunk and removes partial file. |
 

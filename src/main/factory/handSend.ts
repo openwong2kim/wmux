@@ -51,6 +51,9 @@ export interface HandSendPorts {
    *  as far as wmux can tell from its launch; 'unknown' when the daemon
    *  could not be asked or does not list the pane (refused). */
   bypass: (ptyId: string) => Promise<boolean | 'unknown'>;
+  /** The connections its agent was given and the bot does not have
+   *  (connectors/appPanes.ts). */
+  apps: (ptyId: string, botId: string) => string[];
   /** The gated submit (main/index.ts wires input.rpc's). */
   submit: (ptyId: string, text: string, opts: { guardKey: string; expectIncarnation: string }) => Promise<GatedSubmitResult>;
   now?: () => number;
@@ -112,6 +115,8 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
   if (ports.approvalPress(grant.workspaceId)) {
     return refused('drive_refused', 'that pane\'s workspace lets automation answer approvals, so no bot types into it');
   }
+  const apps = ports.apps(pane.ptyId, botId).join(', ');
+  if (apps) return refused('drive_refused', `the agent in that pane can use ${apps}, which you do not have; ask the owner to give you ${apps}, or to do it themselves`);
   const bypass = await ports.bypass(pane.ptyId).catch(() => 'unknown' as const);
   if (bypass === 'unknown') return refused('gate', 'that pane\'s agent could not be checked right now; try again');
   if (bypass) {
@@ -132,6 +137,7 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
     const w = ports.wake(botId);
     if (!w.ok) return w.message;
     if (ports.approvalPress(grant.workspaceId)) return 'that pane\'s workspace now lets automation answer approvals';
+    if (ports.apps(pane.ptyId, botId).length > 0) return 'that pane\'s agent can use an app you do not have';
     // A switch to bypassed prompts during the wait stops it too.
     const b = await ports.bypass(pane.ptyId).catch(() => 'unknown' as const);
     if (b !== false) return 'that pane\'s agent may now run with its permission prompts bypassed';

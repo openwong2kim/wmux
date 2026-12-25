@@ -350,3 +350,8 @@ export function selectCard(cards, sel, botIds = {}) {
     && (!actorBot || k.actor?.botId === actorBot));
   return hits.length ? hits[hits.length - 1] : null;
 }
+
+/** The names asked for that are no scenario of `all`. */
+export function unknownNames(names, all) {
+  return (names ?? []).filter((n) => !all.some((s) => s.name === n));
+}

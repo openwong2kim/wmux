@@ -39,6 +39,7 @@ import { BOT_REPO_READ_TOOLS, botRepoReadDenyRules, evaluateBotRepoRead, grepOut
 import { BOT_REPO_GIT_PROMPT, BOT_REPO_GIT_SERVER, isBotRepoGitTool } from '../factory/botRepoGit';
 import { createBotRepoGitServer } from '../factory/botRepoGitServer';
 import { redactStoredSecretsDeep } from '../factory/secretRedaction';
+import { appsPrompt } from '../factory/appAsks';
 import { BOT_WEB_PROMPT, BOT_WEB_SEARCH_TOOL, BotWebGate, noteSearchResults } from '../factory/botWeb';
 import { filesTurn, guestGateProvenance, lookGate, runningWakeAttended } from '../factory/wakeTaint';
 import { BOT_FILE_TOOLS, botFilesPrompt, decideBotFileTool, isInFolder, sayRoutineRefusal, settleBotCommand, touchesWorkFolders, workPath, type BotFilesContext, type BotFilesDecision } from '../factory/botFiles';
@@ -413,6 +414,9 @@ export interface BotDeps {
   /** The owner's switch for the bot's own web searches (factory/botWeb.ts):
    *  read when a turn starts, and again on every call. Absent: off. */
   web?: () => boolean;
+  /** The apps the owner gave the bot (factory/appAsks.ts): read when a turn
+   *  starts. None: it has no app_ask. */
+  apps?: () => readonly { id: string; name: string }[];
   /** Take one of the bot's web searches of the day; false when used up. */
   takeSearch?: (peek?: boolean) => boolean;
 }
@@ -551,6 +555,7 @@ export const BOT_EXEC_PROMPT =
   'Commands: in a turn the owner started (their message or the run button) you may run small read-only shell commands with Bash. They start in your work folder, sandboxed, with no network, no credentials and nothing of the home folder or another drive but your work folder; wmux refuses anything not on your command list unless its command reviewer judges it a small task there. Words are taken literally: globs, braces and ~ do not expand (name files plainly, quote odd characters). Commands cannot read a repository: read yours with Read, Grep and Glob, not git. Changing the repository, builds and tests stay a worker\'s (fan-out).';
 
 const WEB_READ_TOOL = 'mcp__wmux__web_read';
+const APP_ASK_TOOL = 'mcp__wmux__app_ask';
 const FOLDER_MOVE_TOOL = 'mcp__wmux__folder_move';
 const FOLDER_PROPOSE_TOOL = 'mcp__wmux__folder_propose';
 
@@ -580,6 +585,9 @@ export function botDisallowedTools(granted: readonly string[]): string[] {
 }
 
 const DEFAULT_MAX_TURNS = 48;
+/** How long a stopped turn's claude has to end by itself; then the SDK ends
+ *  it: its input closed, and killed when it is still there after that. */
+export const STOP_GRACE_MS = 5_000;
 
 /**
  * Resolve the wmux MCP stdio bundle the brain mounts. Mirrors
@@ -659,6 +667,8 @@ export class ClaudeSdkAdapter implements BrainAdapter {
    *  so the flag lives here, not in the retry loop. */
   private _contextInjected = false;
   private _active: SdkQueryHandle | null = null;
+  /** Ends the running turn's claude. */
+  private _end: AbortController | null = null;
   /** The running turn's open input, when it takes messages. */
   private _input: OpenInput | null = null;
   /** See BrainAdapter.resumeAt. */
@@ -923,8 +933,10 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     // without a work folder this turn (switched off, a guest, a look around)
     // the tool that sorts it is not either, nor, without a connected folder it
     // may propose changes in, the one that does that.
+    const apps = this.appsNow();
     const missing = [
       ...(this.webOn() ? [] : [WEB_READ_TOOL]),
+      ...(apps.length > 0 ? [] : [APP_ASK_TOOL]),
       ...(this._turnFolder ? [] : [FOLDER_MOVE_TOOL]),
       ...(this._turnFolder && this._turnConnected.some((f) => f.access !== 'read') ? [] : [FOLDER_PROPOSE_TOOL]),
     ];
@@ -944,6 +956,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     if (bot.repoRoot && this.mcpBundlePath && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${BOT_REPO_GIT_PROMPT}`;
     if (bot.repoRoot || this._turnFolder || this._turnConnected.length > 0) this.applyBuiltinTools(options, bot.repoRoot, this._turnFolder?.path ?? null, this._turnExec);
     if (this._turnExec) this.applySandbox(options);
+    if (apps.length > 0 && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${appsPrompt(apps)}`;
     this.applyWebTool(options);
     if (missing.length > 0) options.disallowedTools = [...(options.disallowedTools as string[]), ...missing];
     this.applyGuestToolGate(options);
@@ -1290,6 +1303,14 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     options.sandbox = botSandboxSettings({ botDir: this._turnFolder?.path ?? bot.cwd, hiddenDir: bot.cwd, closed: [...this._turnClosed], wmuxDir: bot.wmuxDir ?? getWmuxDir(), env, accountConfigDirs });
   }
 
+  private appsNow(): readonly { id: string; name: string }[] {
+    try {
+      return this.bot?.apps?.() ?? [];
+    } catch {
+      return [];
+    }
+  }
+
   /** Bot mode: the owner's web switch is on. */
   private webOn(): boolean {
     try {
@@ -1491,6 +1512,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       const resumingUnvalidated = this._resumeUnvalidated && !!this._sessionId;
       const state = createNormalizeState();
       state.sessionId = this._sessionId;
+      const end = new AbortController();
       let handle: SdkQueryHandle;
       let input: OpenInput | null = null;
       const resumedAt = this._sessionId ? this._resumeAt : null;
@@ -1543,6 +1565,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
             return;
           }
         }
+        options.abortController = end;
         // Photos (bots): a fresh one-message iterable each attempt.
         const images = this.bot ? sendOpts?.images ?? [] : [];
         input = this.bot && sendOpts?.addable ? new OpenInput(userMessage(prompt, images)) : null;
@@ -1563,16 +1586,29 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         return;
       }
       this._active = handle;
+      this._end = end;
       let opened = false;
       let calledTool = false;
       let retryAtEnd = false;
       let yielded = false;
       let retryFresh = false;
       let sawInit = false;
+      let sawResult = false;
       let retryWithoutExec = false;
       // A dead saved session is retried fresh first: only a fresh start that
       // still fails before init is put down to the sandbox.
-      const execStartFailed = (): boolean => this._turnExec && !execFellBack && !sawInit && !yielded && !(resumingUnvalidated && attempt === 0);
+      // A stopped turn is no failed start: it is not run again, and neither
+      // the saved conversation nor the sandbox is given up for it.
+      const stopped = (): boolean => this._disposed || this._stops !== stops;
+      // Stopped before its result: the next message goes on from what claude has
+      // saved of it, or on a new conversation when that cannot be read. The stream
+      // of one that was ended throws, and on Windows it just ends: both come here.
+      const keepStopped = (): void => {
+        if (!stopped() || !sawInit || !state.sessionId || state.sessionId === this._sessionId) return;
+        this._sessionId = state.sessionId;
+        this._resumeUnvalidated = true;
+      };
+      const execStartFailed = (): boolean => !stopped() && this._turnExec && !execFellBack && !sawInit && !yielded && !(resumingUnvalidated && attempt === 0);
       // A bot turn that cannot reach its wmux tools ends in an error, never
       // a silent success (botToolGuard.ts).
       const guard = this.bot ? new BotToolGuard(this.allowedTools) : null;
@@ -1589,6 +1625,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
           const taken = input?.observe(msg) ?? null;
           if (taken) yield { type: 'input-taken', id: taken };
           const result = (msg as RawSdkMessage).type === 'result';
+          if (result) sawResult = true;
           // Before anything of the result is told: see openInput.ts.
           if (input && result) await input.end();
           let events = normalizeSdkMessage(msg as RawSdkMessage, state);
@@ -1615,7 +1652,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
             // first attempt against an unvalidated disk id → treat the id as
             // dead and swallow the error in favor of a fresh retry.
             // (Not the tool guard's error: that one is about the MCP server.)
-            if (ev.type === 'error' && resumingUnvalidated && attempt === 0 && !yielded && !noTools) {
+            if (ev.type === 'error' && !stopped() && resumingUnvalidated && attempt === 0 && !yielded && !noTools) {
               retryFresh = true;
               break outer;
             }
@@ -1670,18 +1707,21 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         // Some SDK error paths end the stream without a `result` frame; make
         // sure the session id captured mid-stream survives for resume.
         // (A refused resume point may name a session claude never made.)
+        if (!sawResult) keepStopped();
         if (!retryFresh && !retryAtEnd && state.sessionId) this._sessionId = state.sessionId;
       } catch (err) {
         if (execStartFailed()) {
           retryWithoutExec = true;
-        } else if (resumingUnvalidated && attempt === 0 && !yielded) {
+        } else if (!stopped() && resumingUnvalidated && attempt === 0 && !yielded) {
           retryFresh = true;
           this.dropSeededResume('stream threw', err);
         } else {
+          keepStopped();
           yield { type: 'error', message: err instanceof Error ? err.message : String(err) };
         }
       } finally {
         if (this._active === handle) this._active = null;
+        if (this._end === end) this._end = null;
         if (input) {
           if (this._input === input) this._input = null;
           await input.end();
@@ -1752,6 +1792,10 @@ export class ClaudeSdkAdapter implements BrainAdapter {
   interrupt(): void {
     this._stops++;
     const h = this._active;
+    const end = this._end;
+    // The interrupt is only a request, and one that hangs does not read it.
+    // Nothing to end when the turn is over by then.
+    if (end) setTimeout(() => end.abort(), STOP_GRACE_MS).unref();
     if (h?.interrupt) {
       try {
         // interrupt() may reject asynchronously (e.g. subprocess already
@@ -1770,6 +1814,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     this.interrupt();
     this._input?.kill();
     this._active = null;
+    this._end = null;
     this.disposeHandoff();
     // A dead brain's token must not be replayable by a later process.
     revokeCommanderToken(this._commanderToken);

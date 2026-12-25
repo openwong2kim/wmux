@@ -21,6 +21,9 @@ const BOT = { workspaceId: 'ws-1', botId: 'bot-0000abcd', role: 'lead' } as BotB
 const service = (id: string, name: string, setup: ConnectorService['setup'] = 'oauth'): ConnectorService => ({ id, name, category: 'productivity', url: `https://${id}.example/mcp`, documentation: 'https://x.example', setup });
 const OFFER: AppOffer = { id: 'app-1', botId: BOT.botId, service: 'notes', connectorId: 'con-00000001', connector: 'notes', tools: [{ name: 'search' }, { name: 'fetch' }], leftOut: 3, alsoFor: [] };
 
+/** A bot whose engine has no app_ask: only its workers use an app. */
+const OTHER = () => ({ name: 'Ada', engine: { kind: 'acp' } as never, enabled: true, template: 'custom' as const, role: 'lead' as const, budget: DEFAULT_BOT_BUDGETS.lead });
+
 let dir = '';
 let writer: RoomWriter;
 let notices: BotNoticeInput[];
@@ -47,7 +50,7 @@ beforeEach(() => {
       signedIn: () => signedIn, works: () => works,
       progress: () => progress, approve: () => undefined, cancel: (b, s) => { canceled.push(`${b} ${s}`); }, give: () => given,
     }),
-    bot: () => ({ name: 'Ada', enabled: true, template: 'custom', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }),
+    bot: () => ({ name: 'Ada', engine: { kind: 'claude-sdk' }, enabled: true, template: 'custom', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }),
     connectors: () => [], turn: () => 'wake-1', tainted: () => false, signedIn: () => false, ownerCard: () => undefined,
     locked: () => false, sandbox: async () => ({ ok: true }), notice: (n) => { notices.push(n); },
     services: [service('notes', 'Notes'), service('tasks', 'Tasks'), service('files', 'Files'), service('plans', 'Plans'), service('mail', 'Mail', 'google')],
@@ -68,6 +71,85 @@ const act = (cardId: string, a: AppCardRequest['act'], more: Partial<AppCardRequ
 };
 const settled = () => new Promise((r) => { setImmediate(r); });
 
+describe('the card of a report that did not come because a sign-in is over', () => {
+  const failed = (why = 'sign_in') => writer.append({
+    workspaceId: 'ws-1', threadId: dmThreadId(BOT.botId), kind: 'routine', actor: { kind: 'system' }, title: 'No report: Morning', refs: { routineId: 'r-00000001', botId: BOT.botId, appId: 'notes' },
+    notice: { code: 'app.routineFailed', args: { routine: 'Morning', app: 'Notes', why } },
+  })!.id;
+
+  it('takes the sign-in, then runs the routine once, and tells no bot', async () => {
+    const ran: string[] = [];
+    deps.runRoutine = (b, r) => { ran.push(`${b} ${r}`); expect(writer.get('ws-1', id)?.state).toBeUndefined(); return { ok: true }; };
+    works = false;
+    const id = failed();
+    expect(act(id, 'state').phase).toBe('waiting');
+    act(id, 'decline');
+    expect(writer.get('ws-1', id)?.state).toBeUndefined();
+    act(id, 'connect');
+    await settled();
+    expect(connects).toEqual([`${BOT.botId} notes`]);
+    // The bot has the app: the connection is there with its tools, and works
+    // from the moment the sign-in is stored, before the step ends.
+    works = true;
+    deps.connectors = () => [{ id: 'con-00000001', name: 'notes', remote: { url: 'https://notes.example/mcp' }, secrets: [], tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector];
+    expect(act(id, 'state').phase).toBe('sign_in');
+    expect(canceled).toEqual([]);
+    answer({ ok: false, code: 'has_it', signedIn: true });
+    await settled();
+    act(id, 'state');
+    expect(ran).toEqual([`${BOT.botId} r-00000001`]);
+    expect(notices).toEqual([]);
+    expect(writer.get('ws-1', id)?.state).toBe('resolved');
+  });
+
+  it.each([['the app is the bot\'s already', false], ['its tools are given anew', true]])('a report that cannot run says why, and the card keeps its Run again: %s', async (_what, gives) => {
+    let ok = false;
+    deps.runRoutine = () => (ok ? { ok: true } : { ok: false, message: 'this routine is paused; resume it first' });
+    works = false;
+    const id = failed();
+    act(id, 'connect');
+    await settled();
+    answer(gives ? { ok: true, offer: OFFER, signedIn: true } : { ok: false, code: 'has_it', signedIn: true });
+    await settled();
+    works = true;
+    deps.connectors = () => [{ id: 'con-00000001', name: 'notes', remote: { url: 'https://notes.example/mcp' }, secrets: [], tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector];
+    if (gives) {
+      deps.connectors = () => [];
+      ok = false;
+      expect(act(id, 'give', { offerId: OFFER.id, tools: ['search'] })).toMatchObject({ phase: 'done', notRun: 'this routine is paused; resume it first' });
+    } else expect(act(id, 'state')).toMatchObject({ phase: 'done', notRun: 'this routine is paused; resume it first' });
+    expect(writer.get('ws-1', id)?.state).toBeUndefined();
+  });
+
+  it('Give brings the report, then closes the card', async () => {
+    const ran: string[] = [];
+    works = false;
+    const id = failed();
+    deps.runRoutine = (_b, r) => { ran.push(r); return { ok: true }; };
+    act(id, 'connect');
+    await settled();
+    answer({ ok: true, offer: OFFER, signedIn: true });
+    await settled();
+    expect(act(id, 'give', { offerId: OFFER.id, tools: ['search'] }).phase).toBe('done');
+    expect(ran).toEqual(['r-00000001']);
+    expect(writer.get('ws-1', id)?.state).toBe('resolved');
+  });
+
+  it('signed in elsewhere: nothing runs by itself, and the card keeps its Run again', () => {
+    const ran: string[] = [];
+    deps.runRoutine = (_b, r) => { ran.push(r); return { ok: true }; };
+    deps.connectors = () => [{ id: 'con-00000001', name: 'notes', remote: { url: 'https://notes.example/mcp' }, secrets: [], tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector];
+    const id = failed();
+    expect(act(id, 'state').phase).toBe('done');
+    expect(ran).toEqual([]);
+    expect(writer.get('ws-1', id)?.state).toBeUndefined();
+  });
+
+  it('is no other card of a routine', () => {
+    expect(cards.act({ workspaceId: 'ws-1', cardId: failed('budget'), act: 'connect' })).toMatchObject({ ok: false, code: 'invalid_card' });
+  });
+});
+
 describe('who may ask', () => {
   it('writes one open card, with wmux\'s title and the bot\'s reason', async () => {
     const id = await card();
@@ -80,12 +162,12 @@ describe('who may ask', () => {
   it.each([
     ['an app that is not on the list', 'nowhere', {}, /^app is one of: notes, tasks, files, plans, mail$/],
     ['Windows', 'notes', { platform: 'win32' }, /Windows/],
-    ['a researcher', 'notes', { bot: () => ({ name: 'Ada', enabled: true, template: 'researcher', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }) }, /researcher/],
-    ['a bot that may start no workers', 'notes', { bot: () => ({ name: 'Ada', enabled: true, template: 'custom', role: 'lead', budget: { ...DEFAULT_BOT_BUDGETS.lead, maxConcurrentWorkers: 0 } }) }, /worker limit is 0/],
+    ['a researcher', 'notes', { bot: () => ({ name: 'Ada', engine: { kind: 'claude-sdk' }, enabled: true, template: 'researcher', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }) }, /researcher/],
+    ['a bot on another engine that may start no workers', 'notes', { bot: () => ({ name: 'Ada', engine: { kind: 'acp' } as never, enabled: true, template: 'custom', role: 'lead', budget: { ...DEFAULT_BOT_BUDGETS.lead, maxConcurrentWorkers: 0 } }) }, /worker limit is 0/],
     ['a turn nobody is there for', 'notes', { turn: () => null }, /only in a turn on the owner's own words/],
     ['a conversation with outside text', 'notes', { tainted: () => true, turn: () => null }, /new conversation/],
     ['a conversation with signed-in data', 'notes', { signedIn: () => true, turn: () => null }, /new conversation/],
-    ['a computer without the sandbox', 'notes', { sandbox: async () => ({ ok: false, reason: 'no bwrap' }) }, /no bwrap/],
+    ['a computer without the sandbox, for a bot on another engine', 'notes', { bot: OTHER, sandbox: async () => ({ ok: false, reason: 'no bwrap' }) }, /no bwrap/],
     ['locked sign-ins', 'notes', { locked: () => true }, /locked/],
     ['an app the bot has', 'notes', { connectors: () => [{ name: 'notes', secrets: [], remote: { url: 'https://notes.example/mcp', headers: {} }, tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector] }, /connectors \["notes"\]/],
   ] as Array<[string, string, Partial<AppCardDeps>, RegExp]>)('refuses with a reason and no card: %s', async (_what, app, over, why) => {
@@ -101,11 +183,51 @@ describe('who may ask', () => {
     ['the end of the turn', () => { deps.turn = () => null; }, /own words/],
     ['another turn', () => { deps.turn = () => 'wake-2'; }, /own words/],
     ['Lock all', () => { deps.locked = () => true; }, /locked/],
-    ['Stop', () => { deps.bot = () => ({ name: 'Ada', enabled: false, template: 'custom', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }); }, /not running/],
+    ['Stop', () => { deps.bot = () => ({ name: 'Ada', engine: { kind: 'claude-sdk' }, enabled: false, template: 'custom', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }); }, /not running/],
   ] as Array<[string, () => void, RegExp]>)('posts no card when %s comes while it looks at the sandbox', async (_what, change, why) => {
+    deps.bot = OTHER;
     deps.sandbox = async () => { change(); return { ok: true }; };
     expect(await ask('notes')).toMatchObject({ ok: false, message: expect.stringMatching(why) });
     expect(writer.openCards('ws-1', new Set(['login_request'] as const))).toEqual([]);
+  });
+
+  it('a bot on Claude may ask with no worker limit and no sandbox left: it has the app looked up itself', async () => {
+    deps.bot = () => ({ name: 'Ada', engine: { kind: 'claude-sdk' }, enabled: true, template: 'custom', role: 'lead', budget: { ...DEFAULT_BOT_BUDGETS.lead, maxConcurrentWorkers: 0 } });
+    deps.sandbox = async () => ({ ok: false, reason: 'no bwrap' });
+    const id = await card();
+    // Neither the owner nor the bot is told of workers then.
+    expect(act(id, 'state')).toMatchObject({ phase: 'waiting', noWorkers: true });
+    deps.connectors = () => [{ name: 'notes', secrets: [], remote: { url: 'https://notes.example/mcp', headers: {} }, tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector];
+    act(id, 'state');
+    expect(notices[0].body).toContain('app_ask');
+    expect(notices[0].body).not.toContain('worker');
+    expect((await ask('notes')).message).not.toContain('worker');
+  });
+
+  it('knows whether a worker can run before it answers for a card of before a restart', async () => {
+    const id = await card();
+    for (const ok of [true, false]) {
+      deps.sandbox = async () => (ok ? { ok: true } : { ok: false, reason: 'no bwrap' });
+      const fresh = await new AppCards(deps).answer({ workspaceId: 'ws-1', cardId: id, act: 'state' });
+      expect(fresh.ok && fresh.view.noWorkers).toBe(ok ? undefined : true);
+    }
+  });
+
+  it('sends a bot whose connection has a key to a worker, not to app_ask', async () => {
+    const has = (secrets: string[]) => () => [{ id: 'con-00000001', name: 'notes', secrets, remote: { url: 'https://notes.example/mcp', headers: {} }, tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector];
+    deps.connectors = has(['NOTES_KEY']);
+    const byKey = (await ask('notes')).message;
+    expect(byKey).toContain('start a worker with connectors ["notes"]');
+    expect(byKey).not.toContain('app_ask');
+    deps.connectors = has([]);
+    expect((await ask('notes')).message).toContain('app_ask');
+  });
+
+  it('says both uses where a worker can run', async () => {
+    const id = await card();
+    const view = act(id, 'state');
+    expect(view.phase).toBe('waiting');
+    expect(view.noWorkers).toBeUndefined();
   });
 
   it('takes no address, and at most three open cards', async () => {

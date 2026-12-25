@@ -9,7 +9,7 @@
 // pressed. Closing the dialog stops nothing.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RoomCard } from '../../../shared/room';
-import type { AppCardAnswer, AppCardRequest, AppCardView, AppOffer } from '../../../shared/connectApp';
+import { APP_LOOK_STOP_ACT, isSignInOver, type AppCardAnswer, type AppCardRequest, type AppCardView, type AppOffer } from '../../../shared/connectApp';
 import { useStore } from '../../stores';
 import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
 import Button from '../ui/Button';
@@ -18,6 +18,11 @@ import { CONNECTORS_ROW } from '../Plugins/connectorsRow';
 import { getFactoryBotPort } from './factoryPorts';
 import { useFactoryBots } from './useFactoryBots';
 import { Detail } from './OwnerRequestAnswers';
+
+/** Stop on the line of an app being looked up. */
+export async function stopAppLook(card: Pick<RoomCard, 'workspaceId' | 'id'>): Promise<void> {
+  await bridge()?.({ workspaceId: card.workspaceId, cardId: card.id, act: APP_LOOK_STOP_ACT }).catch(() => undefined);
+}
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 type Press = (act: AppCardRequest['act'], more?: Pick<AppCardRequest, 'consentId' | 'offerId' | 'tools'>) => Promise<AppCardView | null>;
@@ -28,7 +33,7 @@ function bridge(): ((req: AppCardRequest) => Promise<AppCardAnswer>) | undefined
   return (globalThis as { electronAPI?: { factory?: { secrets?: { appCard?: (req: AppCardRequest) => Promise<AppCardAnswer> } } } }).electronAPI?.factory?.secrets?.appCard;
 }
 
-function openConnectors(): void {
+export function openConnectors(): void {
   useStore.getState().setPluginsSelection(CONNECTORS_ROW);
   useStore.getState().setAppRoute('plugins');
 }
@@ -102,6 +107,8 @@ function OfferList({ offer, off, setOff, app, bot, t }: { offer: AppOffer; off: 
 
 export function AppRequestDialog({ card, view, error, press, t, onClose }: { card: RoomCard; view: AppCardView; error: string | null; press: Press; t: T; onClose: () => void }): React.ReactElement {
   const { bot } = view;
+  // Opened from a routine's card: wmux says that the sign-in is over, no bot asks.
+  const over = isSignInOver(card);
   const app = view.app.name;
   const [off, setOff] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -135,9 +142,13 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
   } else {
     body = (
       <>
-        <p className={TEXT}>{t('appRequest.what', { app, bot })}</p>
-        <p className={TEXT}>{t(view.signedIn ? 'appRequest.accountThere' : 'appRequest.account', { app, bot })}</p>
-        {view.app.ownClient && <p className={TEXT} data-testid="app-request-setup">{t('appRequest.setup', { app })}</p>}
+        {over ? <p className={TEXT}>{t(!view.app.ownClient ? 'appRequest.whatAgain' : card.kind === 'routine' ? 'appRequest.whatAgainPage' : 'appRequest.whatAgainNext', { app })}</p> : (
+          <>
+            <p className={TEXT}>{t(view.noWorkers ? 'appRequest.whatAlone' : 'appRequest.what', { app, bot })}</p>
+            <p className={TEXT}>{t(view.signedIn ? 'appRequest.accountThere' : 'appRequest.account', { app, bot })}</p>
+          </>
+        )}
+        {view.app.ownClient && !over && <p className={TEXT} data-testid="app-request-setup">{t('appRequest.setup', { app })}</p>}
         {!view.app.ownClient && !view.signedIn && view.app.broad && <p className={TEXT}>{t('appRequest.broad', { app, bot })}</p>}
         {view.kept && <p className={TEXT} data-testid="app-request-kept">{t('appRequest.kept', { app })}</p>}
         {view.why && <p role="status" className="m-0 text-[13px] text-[var(--text-main)]" data-testid="app-request-why">{t(`appRequest.why.${view.why}`, { app, bot })}</p>}
@@ -145,23 +156,23 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
     );
     primary = toPage
       ? <Button variant="primary" size="md" data-testid="app-request-page" onClick={() => { onClose(); openConnectors(); }}>{t('appRequest.openPage')}</Button>
-      : <Button variant="primary" size="md" disabled={busy} data-testid="app-request-connect" onClick={() => void act('connect')}>{t(view.why ? 'appRequest.again' : 'appRequest.connect')}</Button>;
+      : <Button variant="primary" size="md" disabled={busy} data-testid="app-request-connect" onClick={() => void act('connect')}>{t(view.why ? 'appRequest.again' : over ? 'appRequest.titleAgain' : 'appRequest.connect', { app })}</Button>;
   }
   const running = phase === 'sign_in' || phase === 'confirm' || phase === 'tools';
   return (
     <Dialog onClose={onClose} width={460} data-testid="app-request-dialog">
-      <DialogHeader title={t('appRequest.title', { app, bot })} closeLabel={t('botSecret.close')} />
+      <DialogHeader title={t(over ? 'appRequest.titleAgain' : 'appRequest.title', { app, bot })} closeLabel={t('botSecret.close')} />
       <DialogBody>
         <div className="flex flex-col gap-3">
           {body}
-          {card.body && <Detail label={t('appRequest.why', { bot })}>{card.body}</Detail>}
+          {card.body && !over && <Detail label={t('appRequest.why', { bot })}>{card.body}</Detail>}
           {error && <p role="alert" className="m-0 text-[12px] text-[var(--accent-red)]">{error}</p>}
         </div>
       </DialogBody>
       <DialogFooter>
         {running
           ? <Button variant="ghost" size="md" disabled={busy} data-testid="app-request-cancel" onClick={() => void act('cancel')}>{t('appRequest.cancel')}</Button>
-          : <Button variant="secondary" size="md" disabled={busy} data-testid="app-request-not-now-dialog" onClick={() => void act('decline')}>{t('appRequest.notNow')}</Button>}
+          : <Button variant="secondary" size="md" disabled={busy} data-testid="app-request-not-now-dialog" onClick={() => { if (over) onClose(); else void act('decline'); }}>{t('appRequest.notNow')}</Button>}
         {view.why === 'review' && !running && <Button variant="secondary" size="md" disabled={busy} data-testid="app-request-again" onClick={() => void act('connect')}>{t('appRequest.again')}</Button>}
         {primary}
       </DialogFooter>
@@ -173,12 +184,15 @@ export function AppRequestAnswers({ card, t }: { card: RoomCard; t: T }): React.
   const [open, setOpen] = useState(false);
   const { view, error, press } = useAppCard(card);
   const close = useCallback(() => setOpen(false), []);
-  if (!view || view.phase === 'done') return error ? <p role="alert" className="m-0 mt-1.5 text-[12px] text-[var(--accent-red)]">{error}</p> : null;
+  const over = error ?? view?.notRun;
+  if (!view || view.phase === 'done') return over ? <p role="alert" className="m-0 mt-1.5 text-[12px] text-[var(--accent-red)]">{over}</p> : null;
   const running = view.phase === 'sign_in' || view.phase === 'confirm' || view.phase === 'tools';
+  // A routine's card: nobody asked for the app, so there is nothing to decline.
+  const again = isSignInOver(card);
   return (
     <div data-card-answers="app_request" className="mt-1.5 flex flex-wrap items-center gap-1.5">
-      <Button size="sm" variant="primary" data-testid="app-request-open" onClick={() => setOpen(true)}>{t(view.phase === 'offer' ? 'appRequest.pick' : running ? 'appRequest.goOn' : 'appRequest.open')}</Button>
-      <Button size="sm" variant="secondary" data-testid="app-request-not-now" onClick={() => void press('decline')}>{t('appRequest.notNow')}</Button>
+      <Button size="sm" variant="primary" data-testid="app-request-open" onClick={() => setOpen(true)}>{t(view.phase === 'offer' ? 'appRequest.pick' : running ? 'appRequest.goOn' : again ? 'appRequest.signInAgain' : 'appRequest.open')}</Button>
+      {!again && <Button size="sm" variant="secondary" data-testid="app-request-not-now" onClick={() => void press('decline')}>{t('appRequest.notNow')}</Button>}
       {error && !open && <p role="alert" className="m-0 w-full text-[12px] text-[var(--accent-red)]">{error}</p>}
       {open && <AppRequestDialog card={card} view={view} error={error} press={press} t={t} onClose={close} />}
     </div>

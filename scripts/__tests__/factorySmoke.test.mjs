@@ -12,6 +12,7 @@ import {
   foldLedger,
   parseJsonl,
   selectCard,
+  unknownNames,
 } from '../lib/factory-smoke-lib.mjs';
 
 let dir;
@@ -135,5 +136,12 @@ describe('selectCard', () => {
     const cards = [{ id: 'a', kind: 'plan', state: 'open' }, { id: 'b', kind: 'plan', state: 'open' }, { id: 'c', kind: 'plan', state: 'resolved' }];
     expect(selectCard(cards, { kind: 'plan', state: 'open' })?.id).toBe('b');
     expect(selectCard(cards, { kind: 'question' })).toBeNull();
+  });
+});
+
+describe('the names asked for', () => {
+  it('says which are no scenario, so that a renamed one does not drop out', () => {
+    const all = [{ name: 'a' }, { name: 'b' }];
+    expect([unknownNames(['a', 'renamed'], all), unknownNames(['b'], all), unknownNames(null, all)]).toEqual([['renamed'], [], []]);
   });
 });

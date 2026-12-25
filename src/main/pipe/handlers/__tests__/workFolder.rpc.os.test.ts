@@ -20,6 +20,7 @@ import { WakeTaint, setWakeTaint } from '../../../factory/wakeTaint';
 import type { BrowserWindow } from 'electron';
 import type { BotProfile } from '../../../../shared/bot';
 import { handleFolderMove, workFolderIpcHandlers, type FolderHandlerDeps } from '../workFolder.rpc';
+import { TrashRefused } from '../../../systemTrash';
 
 const BOT = 'bot-0000000a';
 const asBot: RpcContext = { origin: 'local', bot: { workspaceId: 'ws', botId: BOT, role: 'lead' } };
@@ -56,6 +57,11 @@ describe('folder.move', () => {
     const [one, two] = await Promise.all([handleFolderMove(req, asBot, deps), handleFolderMove({ moves: [{ from: 'b.md', to: 'c.md' }] }, asBot, deps)]);
     expect([one.ok, two.ok]).toEqual([true, true]);
     expect(fs.readdirSync(work)).toEqual(['c.md']);
+  });
+
+  it('says why a file larger than the Recycle Bin takes stays', async () => {
+    expect(await handleFolderMove({ trash: ['a.md'] }, asBot, { ...deps, trash: async () => { throw new TrashRefused('too-large'); } })).toMatchObject({ ok: false, code: 'stopped', message: expect.stringContaining('larger than the Recycle Bin') });
+    expect(fs.readdirSync(work)).toEqual(['a.md']);
   });
 
   it('refuses anybody else, a bot switched off, a look around, a guest, and without a folder', async () => {

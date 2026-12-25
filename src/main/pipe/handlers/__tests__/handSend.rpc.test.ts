@@ -2,6 +2,8 @@
 // reads from main (not from the request), who reaches the RPC, and that the
 // grant IPC answers the main window only.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as connectorStore from '../../../factory/connectorStore';
+import { __resetAppPanesForTesting, appsNotOf, noteAppPane } from '../../../connectors/appPanes';
 
 const h = vi.hoisted(() => ({
   wake: null as null | { reason: { kind: string; routineId?: string } },
@@ -114,6 +116,8 @@ describe('a hand send after a handed read of a signed-in task\'s pane', () => {
       holdsBoth: () => false,
       approvalPress: () => false,
       bypass: async () => false,
+      // As after a restart of wmux, which no longer knows of its app.
+      apps: () => [],
       paneWorkspace: async () => 'ws-dev',
       submit: vi.fn(async () => ({ ok: true }) as never),
     };
@@ -187,6 +191,19 @@ describe('grantFromWindow', () => {
     const full = { tier: 'process', slug: 'claude', input: 'full', bracketedPaste: true };
     expect(await grantFromWindow(req, withDaemon([{ id: 'pty-api', liveClaudeBypass: true }], full))).toMatchObject({ ok: false, code: 'drive_refused' });
     expect(await grantFromWindow(req, withDaemon([{ id: 'pty-api' }], { ...full, input: 'pointer' }))).toMatchObject({ ok: false, code: 'drive_refused' });
+    // Its agent can use an app the bot does not have: to read only.
+    noteAppPane('pty-api', [{ id: 'con-0000000a', name: 'mail' }]);
+    expect(await checkFromWindow({ workspaceId: 'ws-dev', ptyIds: ['pty-api'], botId: BOT }, withDaemon([{ id: 'pty-api' }], full))).toMatchObject({ panes: [{ canDrive: false, noDrive: 'app', apps: ['mail'] }] });
+    expect(await grantFromWindow(req, withDaemon([{ id: 'pty-api' }], full))).toMatchObject({ ok: false, code: 'drive_refused' });
+    expect((await grantFromWindow({ ...req, panes: req.panes.map((p) => ({ ...p, level: 'watch' })) }, withDaemon([{ id: 'pty-api' }], full))).ok).toBe(true);
+    // A bot that has it itself loses nothing by it, until it is taken from it.
+    const mine = vi.spyOn(connectorStore, 'getConnectorStore').mockReturnValue({ forBot: (b: string) => (b === BOT ? [{ id: 'con-0000000a' }] : []) } as never);
+    __resetHandForTesting();
+    expect((await grantFromWindow(req, withDaemon([{ id: 'pty-api' }], full))).ok).toBe(true);
+    expect([appsNotOf('pty-api', BOT), appsNotOf('pty-api', 'bot-0000000b')]).toEqual([[], ['mail']]);
+    mine.mockRestore();
+    __resetAppPanesForTesting();
+    __resetHandForTesting();
     // A passing "none" (a busy composer) is not pointer-only.
     expect((await grantFromWindow(req, withDaemon([{ id: 'pty-api' }], { tier: 'none', reason: 'composer-busy' }))).ok).toBe(true);
     __resetHandForTesting();

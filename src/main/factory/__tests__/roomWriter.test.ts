@@ -6,6 +6,7 @@ import type { BotProfile } from '../../../shared/bot';
 import type { Fact, FactKind } from '../../../shared/facts';
 import { ROOM_LIMITS, cardForBot, type RoomCard } from '../../../shared/room';
 import { STOPPED_BY_OWNER } from '../factoryStop';
+import { cardOfBot, cardRows } from '../botFilesList';
 import {
   RoomWriter,
   WakeOrdinals,
@@ -137,6 +138,18 @@ describe('RoomWriter store', () => {
     expect(w.read('ws1').cards).toHaveLength(1);
     const reloaded = writer().post({ workspaceId: 'ws1', kind: 'status', actor: SYS, title: 'after restart', clientPostId: 'wake:w1:1' });
     expect(reloaded).toMatchObject({ ok: true, duplicate: true });
+  });
+
+  it('a clientPostId another used gives nobody their card', () => {
+    const w = writer();
+    const ada = { kind: 'bot' as const, workspaceId: 'ws1', botId: 'bot-0000aaaa' };
+    const post = (actor: Parameters<typeof w.post>[0]['actor'], clientPostId: string) => w.post({ workspaceId: 'ws1', kind: 'status', actor, title: `of ${actor.kind}`, clientPostId });
+    expect(post(SYS, 'app-answer:c-1').ok).toBe(true);
+    expect(post(ada, 'k-1').ok).toBe(true);
+    for (const [actor, key] of [[ada, 'app-answer:c-1'], [{ kind: 'human' as const }, 'k-1'], [{ ...ada, botId: 'bot-0000bbbb' }, 'k-1']] as const) {
+      expect(post(actor, key)).toEqual({ ok: false, code: 'invalid', message: 'that clientPostId is already used in this room' });
+    }
+    expect(post(ada, 'k-1')).toMatchObject({ ok: true, duplicate: true, card: { title: 'of bot' } });
   });
 
   it('a guest card\'s clientPostId returns it only to another guest post', () => {
@@ -710,6 +723,12 @@ describe('a routine\'s run on a bot\'s card', () => {
     expect(w.append({ workspaceId: 'ws1', kind: 'status', actor: asBot, title: 'x', routineRun: null })).not.toHaveProperty('routineRun');
     expect(w.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title: 'x', routineRun: run })).not.toHaveProperty('routineRun');
     expect(w.append({ workspaceId: 'ws1', kind: 'fact', actor: SYS, title: 'x' })).not.toHaveProperty('routineRun');
+    // wmux's own card only when main names the run: a report from the owner's apps.
+    const report = w.append({ workspaceId: 'ws1', kind: 'report', actor: SYS, title: 'x', refs: { botId: 'bot-0000000a' }, routineRun: { ...run, title: 'Morning report' } })!;
+    const kept = writer().get('ws1', report.id)!;
+    expect(kept.routineRun).toEqual({ ...run, title: 'Morning report' });
+    expect([cardOfBot(kept, 'bot-0000000a'), cardOfBot(kept, 'bot-0000000b')]).toEqual([true, false]);
+    expect(cardRows([kept])).toMatchObject([{ ref: { kind: 'report', cardId: report.id }, file: { name: 'Morning report' } }]);
     expect(writer().get('ws1', card!.id)?.routineRun).toEqual({ ...run, title: 'Morning report' });
     expect(cardForBot(card!)).not.toHaveProperty('routineRun');
   });

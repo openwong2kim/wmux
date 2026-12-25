@@ -1,3 +1,4 @@
+import { unattendedQuestionOnScreen } from '../shared/screenRules/unattended';
 import { readFolderTrustScreen } from './approvals/approvalKeystrokes';
 import { approvalOnScreen } from './approvals/approvalOnScreen';
 import { geminiUsageLimitDialogOnScreen } from '../shared/usageLimit';
@@ -32,10 +33,12 @@ export type FolderTrustState = 'trust' | 'clear' | 'unknown';
  *     the request's budget (that parse goes on, and its verdict answers a
  *     later request for the same output);
  *   - 'muted': a resize while muted dropped the output held for the pane.
+ * And on a 'trust' verdict, which question it is when it is not a folder's:
+ *   - 'unattended': whether claude may work without asking.
  */
-export type FolderTrustUnknownReason = 'unseen-cells' | 'cut-choices' | 'unreadable' | 'timeout' | 'muted';
+export type FolderTrustUnknownReason = 'unseen-cells' | 'cut-choices' | 'unreadable' | 'timeout' | 'muted' | 'unattended';
 
-/** A verdict, and for 'unknown' why. */
+/** A verdict, and why (see FolderTrustUnknownReason). */
 export interface FolderTrustReading {
   state: FolderTrustState;
   reason?: FolderTrustUnknownReason;
@@ -286,7 +289,7 @@ async function readTail(
 function verdictOf(frame: AwaitingFrame): FolderTrustReading {
   const lines = joinWrappedRows(frame.rows.map((text, i) => ({ text, wrapped: frame.wrapped?.[i] === true })), frame.cols);
   const onScreen = readFolderTrustScreen(lines.slice(-60));
-  if (onScreen === 'trust') return { state: 'trust' };
+  if (onScreen === 'trust') return unattendedQuestionOnScreen(lines.slice(-60)) ? { state: 'trust', reason: 'unattended' } : { state: 'trust' };
   if (onScreen === 'unreadable') return { state: 'unknown', reason: 'cut-choices' };
   // Gemini CLI's usage-limit dialog marks its choice with `●`, which the
   // general reading does not take for a cursor: an Enter there switches models.

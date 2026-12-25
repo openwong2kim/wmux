@@ -7,10 +7,11 @@ const mocks = vi.hoisted(() => ({ handle: vi.fn(), remove: vi.fn(), get: vi.fn()
 vi.mock('../../../../daemon/config', () => ({ getWmuxDir: () => '/unused' }));
 vi.mock('../../../connectors/terminalLaunch', () => ({ createTerminalLaunch: () => ({ command: '/private/launch', close: () => undefined }) }));
 vi.mock('electron', () => ({ ipcMain: { handle: mocks.handle, removeHandler: mocks.remove } }));
-vi.mock('../../../factory/connectorStore', () => ({ getConnectorStore: () => ({ get: mocks.get }), onConnectorLibraryChanged: (fn: () => void) => { mocks.library.mockImplementation(fn); return () => undefined; } }));
+vi.mock('../../../factory/connectorStore', () => ({ getConnectorStore: () => ({ get: mocks.get, forBot: () => [] }), onConnectorLibraryChanged: (fn: () => void) => { mocks.library.mockImplementation(fn); return () => undefined; } }));
 vi.mock('../../../factory/secretStore', () => ({ getSecretStore: () => ({ release: mocks.release }) }));
 vi.mock('../../../connectors/terminalGateway', () => ({ createTerminalGateway: mocks.gateway }));
 vi.mock('../../../connectors/terminalSession', () => ({ bindTerminalSession: async () => ({ authorize: async () => { mocks.access(); }, ready: async () => undefined, write: () => true, watch: () => () => undefined }), terminalContext: async () => ({ workspaces: [], panes: [] }) }));
+import { appsNotOf } from '../../../connectors/appPanes';
 import { registerConnectorTerminalHandlers } from '../connectorTerminal.handler';
 const connector: Connector = { id: 'con-12345678', name: 'test-service', transport: 'http', remote: { url: 'https://example.com/mcp', headers: {} }, secrets: [{ secret: 'API_KEY', as: 'header', header: 'Authorization', scheme: 'bearer' }], tools: { mode: 'listed', allowed: ['read'] }, scope: { kind: 'bots', botIds: [] }, offFor: [], enabled: true, createdAt: 1, updatedAt: 1 };
 let cleanup: () => void;
@@ -44,6 +45,8 @@ it.skipIf(process.platform === 'win32')('keeps credentials main-side and adds an
   mocks.again.mockReturnValue(null);
   await expect(mocks.gateway.mock.calls[0][0].headers()).rejects.toThrow();
   cleanup(); expect(mocks.close).toHaveBeenCalled();
+  // Its agent still knows what it read.
+  expect([appsNotOf('daemon-test', 'bot-0000000a'), appsNotOf('daemon-other', 'bot-0000000a')]).toEqual([['test-service'], []]);
 });
 it.skipIf(process.platform === 'win32')('refuses disabled connections, empty permissions and missing keys', async () => {
   const { event, invoke } = setup();

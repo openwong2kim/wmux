@@ -2083,6 +2083,69 @@ describe('Bots page', () => {
     expect(useStore.getState().toasts.some((x) => x.message === 'No terminal could be opened' && x.level === 'error')).toBe(true);
   });
 
+  it('a report from apps reads as a message; one that did not come takes the sign-in and Run again', async () => {
+    const line = (title: string, more: object) => card({ workspaceId: 'w1', threadId: `dm:${LEAD}`, actor: { kind: 'system' }, title, ...more });
+    cards.push(
+      line('x', { kind: 'report', at: 500, body: `Standup at ten\n${'long '.repeat(120)}END`, refs: { appId: 'mail', botId: LEAD, routineId: 'r-00000001' }, notice: { code: 'app.reportLate', args: { routine: 'Morning report', app: 'Google Calendar, Gmail', when: '07:00' } } }),
+      line('x', { kind: 'routine', at: 501, body: 'x', refs: { appId: 'gmail', botId: LEAD, routineId: 'r-00000001' }, notice: { code: 'app.routineFailed', args: { routine: 'Evening report', app: 'Gmail', why: 'sign_in' } } }),
+      line('x', { kind: 'routine', at: 502, body: 'x', refs: { appId: 'gmail', botId: LEAD, routineId: 'r-00000002' }, notice: { code: 'app.routineFailed', args: { routine: 'Noon report', app: 'Gmail', why: 'unavailable' } } }));
+    seedRooms();
+    const appCard = vi.fn(async () => ({ ok: true, view: { bot: 'Lead', app: { id: 'gmail', name: 'Gmail' }, phase: 'waiting' } }));
+    const routineOwner = vi.fn(async () => ({ ok: true }));
+    vi.stubGlobal('electronAPI', { web: { status: vi.fn(async () => ({ running: false })) }, factory: { secrets: { appCard }, routineOwner } });
+    await render(<BotsPage />);
+    await act(async () => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const [report, over, offline] = [...document.querySelectorAll('[data-bots-bubble="system"]')];
+    expect(report.textContent).toContain('Morning report · for 07:00 · from Google Calendar, Gmail');
+    expect(report.querySelector('.wmux-bots-prose')?.textContent).toContain('END');
+    expect(report.querySelector('[data-clamped="true"], button')).toBeNull();
+    expect(over.textContent).toContain('No report: Evening report');
+    expect(over.textContent).toContain('The sign-in to Gmail is over.');
+    expect(over.querySelector('[data-testid="app-request-open"]')?.textContent).toMatch(/^Sign in again/);
+    expect(over.querySelector('[data-testid="app-request-not-now"]')).toBeNull();
+    await act(async () => { (over.querySelector('[data-testid="app-request-open"]') as HTMLElement).click(); });
+    const dialog = q('[data-testid="app-request-dialog"]')!;
+    expect(dialog.textContent).toContain('Sign in to Gmail again');
+    expect(dialog.textContent).toContain('the missing report comes');
+    expect(dialog.textContent).not.toMatch(/words|wants to use|workers/);
+    await act(async () => { q('[data-testid="app-request-not-now-dialog"]')!.click(); });
+    expect(q('[data-testid="app-request-dialog"]')).toBeNull();
+    expect(appCard).not.toHaveBeenCalledWith(expect.objectContaining({ act: 'decline' }));
+    expect(offline.textContent).toContain('it could not be reached');
+    expect(offline.querySelector('[data-testid="app-request-open"]')).toBeNull();
+    await act(async () => { (offline.querySelector('[data-testid="routine-run-again"]') as HTMLElement).click(); });
+    expect(routineOwner).toHaveBeenCalledWith('run', LEAD, 'r-00000002', expect.objectContaining({ workspaceId: 'w1' }));
+  });
+
+  it('an app being looked up: its line has Stop, a finished one goes, and the answer shows whole', async () => {
+    const line = (title: string, more: object) => card({ workspaceId: 'w1', threadId: `dm:${LEAD}`, actor: { kind: 'system' }, kind: 'fact', title, refs: { appId: 'mail', botId: LEAD }, ...more });
+    const open = line('Looking in Mail', { at: 501, state: 'open', notice: { code: 'app.looking', args: { app: 'Mail' } } });
+    cards.push(line('Looking in Notes', { at: 499, state: 'resolved', notice: { code: 'app.looking', args: { app: 'Notes' } } }), open,
+      line('From Notes', { at: 500, body: `First line\n${'long '.repeat(120)}END`, notice: { code: 'app.answer', args: { app: 'Notes' } } }),
+      line('Lead now reads Notes itself', { at: 502, notice: { code: 'app.first', args: { app: 'Notes', bot: 'Lead' } } }));
+    seedRooms();
+    const appCard = vi.fn(async () => ({ ok: true }));
+    vi.stubGlobal('electronAPI', { web: { status: vi.fn(async () => ({ running: false })) }, factory: { secrets: { appCard } } });
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const text = [...document.querySelectorAll('[data-bots-bubble="system"]')].map((x) => x.textContent).join('|');
+    expect(text).not.toContain('Looking in Notes');
+    const answer = [...document.querySelectorAll('[data-bots-bubble="system"]')].find((x) => x.textContent!.includes('From Notes'))!;
+    expect(answer.querySelector('[data-clamped="true"], [data-card-more]')).toBeNull();
+    // It reads as a message, not as small print.
+    expect(answer.querySelector('.wmux-bots-prose')?.textContent).toContain('END');
+    // The chat list shows it as the newest message.
+    expect(q(`[data-bots-row="bot:${LEAD}"]`)!.textContent).toContain('From Notes');
+    // Under the first answer: what changed, and the way to end it.
+    await act(async () => { q('[data-bots-app-access]')!.click(); });
+    expect(useStore.getState().appRoute).toBe('plugins');
+    act(() => useStore.getState().setAppRoute('bots'));
+    const stop = document.querySelectorAll('[data-bots-card-stop-look]');
+    expect(stop).toHaveLength(1);
+    await act(async () => { (stop[0] as HTMLButtonElement).click(); });
+    expect(appCard).toHaveBeenCalledWith({ workspaceId: 'w1', cardId: open.id, act: 'stop_look' });
+  });
+
   it('a routine\'s "Couldn\'t start" line offers Run again, and asks main for that routine and card', async () => {
     cards.push(card({
       workspaceId: 'w1', actor: { kind: 'system' }, kind: 'routine', title: "Couldn't start: Check PRs",
@@ -2147,6 +2210,25 @@ describe('Bots page', () => {
     expect(rail.querySelector('[data-bots-task-folder-kept]')?.textContent).toContain('Folder kept: uncommitted changes');
     expect(rail.querySelector('[data-bots-task-resume]')).toBeNull();
     expect(rail.getAttribute('data-task-state')).toBe('done');
+  });
+
+  it('a worker being started reads Starting…, at the foot of the chat and then on its row, and never Done', async () => {
+    seedRooms();
+    const task = { taskId: 'wtask-start-00000001', taskWorkspaceId: '', ownerWorkspaceId: 'w1', botId: LEAD, title: 'New one', status: 'working' as const, stage: 'starting' as const, updatedAt: Date.now() };
+    bots[1] = { ...bots[1], tasks: [task, { ...task, taskId: 'wtask-lost-00000001', taskWorkspaceId: 't-gone', title: 'Lost one', stage: 'working' as const, folder: 'kept_dirty' as const }] };
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    expect(q('[data-bots-task="wtask-start-00000001"]')!.textContent).toContain('Starting…');
+    // Open, its pane gone: how it ends is not known yet.
+    expect(q('[data-bots-task="wtask-lost-00000001"]')!.textContent).toContain('Not running');
+    // Its workspace opens: the row takes its place.
+    await act(async () => useStore.setState({ fanoutTaskId: { t1: 'wtask-start-00000001' } } as never));
+    expect(q('[data-bots-task="wtask-start-00000001"]')).toBeNull();
+    const row = q('[data-bots-tree] [data-bots-worker="t1"]')!;
+    expect([row.getAttribute('data-worker-state'), row.getAttribute('aria-label')]).toEqual(['starting', 'New one, Starting…']);
+    await act(async () => row.click());
+    expect(q('[data-bots-worker-panel-state]')?.textContent).toBe('· Starting…');
+    act(() => useStore.setState({ fanoutTaskId: {} } as never));
   });
 
   it('a task the owner stopped reads Cancelled with no error mark, not Failed', async () => {

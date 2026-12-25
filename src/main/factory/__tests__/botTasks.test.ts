@@ -177,3 +177,21 @@ describe('botTaskView connector calls', () => {
     expect(view?.connectorCalls).toEqual([{ name: 'image-gen', calls: 12, limit: 20 }, { name: 'notion', calls: 5, limit: 5, reached: true }]);
   });
 });
+
+describe('tasks with no ledger row yet', () => {
+  const pending = (taskId: string, botId = BOT) => ({ taskId, title: taskId, botId, ownerWorkspaceId: 'ws-1', since: 4 });
+  const sources = (over: Partial<BotTaskSources>): BotTaskSources => ({ rows: () => [], branches: async () => new Map(), prFacts: () => [], ...over });
+
+  it('waits or starts; one whose row is there is that row, and another bot\'s is not listed', async () => {
+    const views = await botTaskViews([{ id: BOT }], sources({
+      rows: () => [row('c', 'working')], waiting: () => [pending('a')], starting: () => [pending('b'), pending('c'), pending('d', 'bot-0000000b')],
+    }));
+    expect(views.get(BOT)?.map((v) => [v.taskId, v.stage, v.status])).toEqual([['a', 'waiting_slot', 'working'], ['b', 'starting', 'working'], ['c', 'working', 'working']]);
+  });
+
+  it('is read in the instant the rows are: one registered while the branches are read is not lost', async () => {
+    let starting = [pending('b')];
+    const views = await botTaskViews([{ id: BOT }], sources({ rows: () => [row('c', 'working')], starting: () => starting, branches: async () => { starting = []; return new Map(); } }));
+    expect(views.get(BOT)?.map((v) => v.taskId)).toEqual(['b', 'c']);
+  });
+});

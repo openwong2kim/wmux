@@ -1847,16 +1847,19 @@ const electronAPI = {
     // The owner's controls for one routine of a bot (routine.ownerPause /
     // ownerRun / ownerRemove as the operator): the result, or why not.
     routineOwner: async (
-      action: 'pause' | 'resume' | 'run' | 'remove',
+      action: 'pause' | 'resume' | 'run' | 'remove' | 'drop-app',
       botId: string,
       routineId: string,
       /** Run only: the "Couldn't start" card it was asked from (resolved once it runs). */
       card?: { workspaceId: string; cardId: string },
+      /** drop-app only: the app the routine reads no more. */
+      app?: string,
     ): Promise<{ ok: true } | { ok: false; code: string; message: string }> => {
       const resp = (await (action === 'run'
         ? ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerRun', { botId, routineId, ...(card ? { workspaceId: card.workspaceId, cardId: card.cardId } : {}) })
         : action === 'remove'
           ? ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerRemove', { botId, routineId })
+          : action === 'drop-app' ? ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerDropApp', { botId, routineId, app })
           : ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerPause', { botId, routineId, paused: action === 'pause' }))) as { ok?: unknown; error?: unknown; result?: { ok?: unknown; code?: unknown; message?: unknown } } | null;
       if (resp?.ok === true && resp.result?.ok === true) return { ok: true };
       const r = resp?.ok === true ? resp.result : undefined;
@@ -1942,7 +1945,7 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_HAND_IPC.extend, req) as Promise<import('../shared/botHand').HandResult<{ grant: import('../shared/botHand').HandGrant }>>,
       takeBack: (req: { grantId: string } | { botId: string } | { ptyId: string }) =>
         ipcRenderer.invoke(BOT_HAND_IPC.takeBack, req) as Promise<import('../shared/botHand').HandResult<{ ended: number }>>,
-      check: (req: { workspaceId: string; ptyIds: string[] }) =>
+      check: (req: { workspaceId: string; ptyIds: string[]; botId?: string }) =>
         ipcRenderer.invoke(BOT_HAND_IPC.check, req) as Promise<{ ok: true; panes: import('../shared/botHand').HandPaneCheck[] } | { ok: false; code: string; message: string }>,
     },
     // A bot's skills (renderer/components/Bots/BotSkills.tsx): the list, one
@@ -2011,6 +2014,8 @@ const electronAPI = {
     taskAsked: (taskId: string) => ipcRenderer.invoke(TASK_ASKED_IPC.read, { taskId }) as Promise<import('../shared/taskAsked').TaskAsked>,
     // What a bot did in the last 30 days (shared/botActivity.ts).
     activity: (botId: string) => ipcRenderer.invoke(BOT_ACTIVITY_IPC.list, { botId }) as Promise<import('../shared/botActivity').BotActivityList>,
+    // The connected apps it reads itself, and when it last did.
+    appReads: (botId: string) => ipcRenderer.invoke(BOT_ACTIVITY_IPC.reads, { botId }) as Promise<import('../shared/botActivity').BotAppReads>,
     // A bot's work folder (renderer/components/Bots/BotWorkFolder.tsx): main
     // knows where it is; a drop is named by its token, never by a path.
     workFolder: {
@@ -2034,6 +2039,7 @@ const electronAPI = {
       deny: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.deny, { id }) as Promise<import('../shared/botFolderChange').FolderChangeAnswer>,
       finish: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.finish, { id }) as Promise<import('../shared/botFolderChange').FolderChangeAnswer>,
       putBack: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.putBack, { id }) as Promise<import('../shared/botFolderChange').FolderChangeAnswer>,
+      release: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.release, { id }) as Promise<import('../shared/botFolderChange').FolderChangeAnswer>,
       show: (req: { id: string; step: number }) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.show, req) as Promise<{ ok: true } | { ok: false; error: string }>,
       open: () => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.open) as Promise<import('../shared/botFolderChange').FolderChangeOpen>,
       dismiss: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.dismiss, { id }) as Promise<{ ok: true } | { ok: false; error: string }>,

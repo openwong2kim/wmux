@@ -76,12 +76,12 @@ type HookFn = (input: Record<string, unknown>, id?: string) => Promise<Out>;
 
 /** One turn held open: `ask` runs a call through every PreToolUse hook, as
  *  claude does (a deny from any wins). */
-async function turn(opts: { web?: () => boolean; exec?: boolean } = {}) {
+async function turn(opts: { web?: () => boolean; exec?: boolean; apps?: () => { id: string; name: string }[] } = {}) {
   let options: Record<string, unknown> = {};
   let end = (): void => undefined;
   const ended = new Promise<void>((resolve) => { end = resolve; });
   const adapter = new ClaudeSdkAdapter({
-    bot: { binding: BINDING, cwd: botDir, wmuxDir: dir, ...(opts.web ? { web: opts.web } : {}), ...(opts.exec ? { folder: () => ({ ok: true as const, path: work }), exec: async () => ({ ok: true as const, version: '2.1.305' }) } : {}) },
+    bot: { binding: BINDING, cwd: botDir, wmuxDir: dir, ...(opts.web ? { web: opts.web } : {}), ...(opts.apps ? { apps: opts.apps } : {}), ...(opts.exec ? { folder: () => ({ ok: true as const, path: work }), exec: async () => ({ ok: true as const, version: '2.1.305' }) } : {}) },
     workspaceId: BINDING.workspaceId,
     mcpBundlePath: '/b.js',
     queryFn: ({ options: o = {} }) => {
@@ -304,6 +304,21 @@ describe('a bot\'s web search', () => {
     expect(on.options.systemPrompt).toContain('web_read reads one page');
     expect(on.options.disallowedTools).not.toContain('WebSearch');
     expect(on.options.allowedTools).not.toContain('WebSearch');
+    await on.finish();
+  });
+
+  it('app_ask is in the session only of a bot that was given an app, which is told its apps', async () => {
+    for (const apps of [undefined, () => [], () => { throw new Error('unreadable'); }]) {
+      const off = await turn({ apps });
+      expect(off.options.disallowedTools).toContain('mcp__wmux__app_ask');
+      expect(off.options.allowedTools).not.toContain('mcp__wmux__app_ask');
+      expect(off.options.systemPrompt).not.toContain('app_ask');
+      await off.finish();
+    }
+    const on = await turn({ apps: () => [{ id: 'google-calendar', name: 'Google Calendar' }] });
+    expect(on.options.disallowedTools).not.toContain('mcp__wmux__app_ask');
+    expect(on.options.allowedTools).toContain('mcp__wmux__app_ask');
+    expect(on.options.systemPrompt).toContain('these apps: Google Calendar (google-calendar)');
     await on.finish();
   });
 

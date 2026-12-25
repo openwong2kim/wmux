@@ -92,6 +92,8 @@ import { WEB_ADDRESS_LIMITS, cutPages, noteCutPage, noteOwnerAddresses, noteOwne
 import { clearSources } from './botWeb';
 import { bringsFolders, readNoSearch, noteFoldersShown, saveConversationNotes, savedConversationFolders, answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, markConversationSaved, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
 import type { FilesForWake } from './fileWatch';
+import { isAppAnswer } from './appAnswerCard';
+import { botHalted } from './botHalts';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -1013,12 +1015,17 @@ export class BotRuntime {
     return [run.item, ...added.filter((i): i is WakeItem => i !== null)];
   }
 
-  /** The bot's running turn, or null. */
+  /** When the bot's conversation was last begun anew by its owner (0: never). */
+  conversationSince(botId: string): number {
+    return this.deps.sessions.renewedAt(botId);
+  }
+
   /** Whether the owner stopped the turn that still runs. */
   turnStopped(botId: string): boolean {
     return this.running.get(botId)?.interrupted === true;
   }
 
+  /** The bot's running turn, or null. */
   currentTurn(botId: string): BotTurn | null {
     const run = this.running.get(botId);
     if (!run) return null;
@@ -1210,6 +1217,7 @@ export class BotRuntime {
   }
 
   private lifecycle(botId: string, event: BotLifecycleEvent): void {
+    if (event === 'parked' || event === 'disabled' || event === 'removed') botHalted(botId);
     // Ended here, not through a port, so no module's start can skip it.
     try {
       endHandsOnLifecycle(botId, event);
@@ -1225,6 +1233,7 @@ export class BotRuntime {
 
   /** The factory is off: cancel every running turn and end every session. */
   private halt(): void {
+    botHalted(null);
     for (const run of this.running.values()) {
       if (run.offSwitch) continue;
       run.interrupted = true;
@@ -1777,9 +1786,12 @@ export class BotRuntime {
           : c.actor.kind === 'human' ? [{ ...c, title: 'Resolved (what it answers is left out)' }]
           : c.notice?.code === 'handoff.sent' && c.notice.args?.hop === 'answer' ? [{ ...c, title: 'The owner answered (the question is left out)', body: answerWithoutQuestion(c.body ?? '', c.marks?.signedIn || c.marks?.maybeSignedIn ? c.marks : undefined) }] : []));
         for (const c of shown) noteWordsShown(profile.id, c.marks);
+        // What its owner's apps answered is not among the ones room_read is offered for.
+        // Of a routine's report not even that it came: that says something was there.
+        const answers = (tail?.cards.slice(-WAKE_THREAD_TAIL_CARDS) ?? []).filter((c) => isAppAnswer(c) && !shown.includes(c));
         if (profile.web === true) noteOwnerCards(profile.id, shown, this.deps.queue.list?.() ?? []);
-        const leftOut = Math.min(tail?.cards.length ?? 0, WAKE_THREAD_TAIL_CARDS) - shown.length;
-        if (tail) thread = { threadId: item.threadId, cards: shown, truncated: tail.truncated, ...(leftOut > 0 ? { leftOut } : {}), ...(shown.some(isBare) ? { titleOnly: shown.filter(isBare).map((c) => c.seq) } : {}), ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };
+        const leftOut = Math.min(tail?.cards.length ?? 0, WAKE_THREAD_TAIL_CARDS) - shown.length - answers.length;
+        if (tail) thread = { threadId: item.threadId, cards: shown, truncated: tail.truncated, ...(leftOut > 0 ? { leftOut } : {}), ...(answers.some((c) => !c.refs?.routineId) ? { appAnswers: answers.filter((c) => !c.refs?.routineId).map((c) => String(c.notice?.args?.app ?? 'an app')) } : {}), ...(shown.some(isBare) ? { titleOnly: shown.filter(isBare).map((c) => c.seq) } : {}), ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };
       }
       if (r.kind === 'facts') {
         // What the owner said in another bot's 1:1 reaches no other bot's

@@ -83,7 +83,9 @@ import { CardAnswers, useWorkspaceNames } from '../Room/CardAnswers';
 import { RoutineRunAgain } from '../Room/RoutineRunAgain';
 import { RunInNewConversation } from '../Room/RunInNewConversation';
 import { isNotStartedCard } from '../../../shared/botRoutine';
+import { isAppText, isSignInOver } from '../../../shared/connectApp';
 import { ApprovePendingChip } from '../Room/ApprovalAnswers';
+import { AppRequestAnswers, openConnectors, stopAppLook } from '../Room/AppRequest';
 import { pendingForChip, useApprovals } from '../Room/approvalsStore';
 import { PresenceDot, botPresence } from '../Room/BotChips';
 import { deliveryLine, deliveryTaken, photoPostParams, roomLead, roomPostParams, sentFrom, useMentionPicks, type SentTo } from '../Room/RoomComposer';
@@ -731,10 +733,17 @@ function WorkRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 'wo
 /** Consecutive system cards of one thread: one line naming each (a
  *  refusal's or a budget's word kept in its colour) and how many, which
  *  opens into the cards themselves. A lone card is its own line. */
-function SystemGroup({ cards, thread, ctx }: { cards: RoomCardData[]; thread?: ThreadView; ctx: RowCtx }) {
+/** The line of an app that is no longer being looked up: its answer, or why
+ *  there is none, stands below it. */
+const lookedUp = (c: RoomCardData): boolean => c.actor.kind === 'system' && c.notice?.code === 'app.looking' && c.state !== 'open';
+/** What the owner asked an app for is never one of "3 events". */
+const APP_LINES: ReadonlySet<string> = new Set(['app.looking', 'app.answer', 'app.cut', 'app.notAnswered', 'app.report', 'app.reportLate', 'app.routineFailed']);
+
+function SystemGroup({ cards: all, thread, ctx }: { cards: RoomCardData[]; thread?: ThreadView; ctx: RowCtx }) {
   const [open, setOpen] = useState(false);
   const { t } = ctx;
-  const onThread = (th: ThreadId) => ctx.onThread(cards[0].workspaceId, th);
+  const cards = all.filter((c) => !lookedUp(c));
+  const onThread = (th: ThreadId) => ctx.onThread(all[0].workspaceId, th);
   // A task's start roots its thread: its replies open from here, and the
   // line names no chip the summary already opens.
   const summary = thread && thread.replies > 0 ? (
@@ -742,6 +751,7 @@ function SystemGroup({ cards, thread, ctx }: { cards: RoomCardData[]; thread?: T
       <ThreadSummaryLine thread={thread} ctx={ctx} />
     </div>
   ) : null;
+  if (cards.length === 0) return summary;
   const hide = summary ? thread!.threadId : ctx.hideThread;
   const resume = ctx.resume;
   const resumeOf = (c: RoomCardData): string | null => (resume ? cardResumeTaskId(c, resume.resumable) : null);
@@ -754,7 +764,7 @@ function SystemGroup({ cards, thread, ctx }: { cards: RoomCardData[]; thread?: T
   const runAgain = (c: RoomCardData): boolean => !ctx.readOnly && (isNotStartedCard(c) || isRerunCard(c)) && c.state !== 'resolved';
   // So does one with a skill to read: its window opens from its line.
   const toRead = (c: RoomCardData): boolean => !ctx.readOnly && skillToReadBot(c) !== null;
-  if (cards.length === 1 || open || cards.some((c) => resumeOf(c) !== null || applyOf(c) !== null || runAgain(c) || toRead(c))) {
+  if (cards.length === 1 || open || cards.some((c) => resumeOf(c) !== null || applyOf(c) !== null || runAgain(c) || toRead(c) || (c.actor.kind === 'system' && APP_LINES.has(c.notice?.code ?? '')))) {
     return (
       <div data-bots-system-group={cards.length > 1 ? cards.length : undefined}>
         {cards.map((c) => {
@@ -980,14 +990,18 @@ function TurnLine({ row, ahead, addable, t, now, readOnly }: { row: FactoryBotRo
   );
 }
 
-/** A rail task's state in words: waiting for a slot, or how it ended
+/** A rail task's state in words: waiting for a slot, being started, open
+ *  with its worker's pane gone, or how it ended
  *  (cancelled, failed, in review, done), and whether its worker can resume. */
 function taskRailState(task: BotTaskView, t: T): string {
   if (task.stage === 'waiting_slot') return t('botsPage.worker.waitingSlot');
+  if (task.stage === 'starting') return t('botsPage.worker.starting');
   const state = task.stage === 'cancelled' ? 'taskStatus.cancelled'
     : task.stage === 'failed' ? 'botsPage.worker.failed'
       : task.stage === 'coded' ? 'botsPage.worker.inReview'
-        : null;
+        : task.stage === 'needs_input' ? 'botsPage.worker.needsInput'
+          : task.stage === 'working' ? 'botsPage.worker.notRunning'
+            : null;
   if (!state) return t(task.worker === 'resumable' ? 'botsPage.worker.resumable' : 'botsPage.worker.done');
   return task.worker === 'resumable' ? `${t(state)} · ${t('botsPage.worker.canResume')}` : t(state);
 }
@@ -1015,12 +1029,12 @@ function TaskRow({ task, t, resumePort, readOnly, shownId, onOpen }: { task: Bot
     live.current.mounted = true;
     return () => { live.current.mounted = false; };
   }, []);
-  const waiting = task.stage === 'waiting_slot';
+  const waiting = task.stage === 'waiting_slot' || task.stage === 'starting';
   const resumable = task.worker === 'resumable';
   const paneWorkspaceId = task.workerWorkspaceId ?? task.taskWorkspaceId;
   const paneOpen = useStore((s) => !!paneWorkspaceId && s.workspaces.some((w) => w.id === paneWorkspaceId));
   return (
-    <div className="wmux-bots-rail-row" data-bots-task={task.taskId} data-task-state={waiting ? 'waiting_slot' : resumable ? 'resumable' : 'done'}>
+    <div className="wmux-bots-rail-row" data-bots-task={task.taskId} data-task-state={waiting ? task.stage : resumable ? 'resumable' : 'done'}>
       <span aria-hidden="true" className="inline-block h-[6px] w-[6px] shrink-0 rounded-full border-[1.5px] border-[var(--text-muted)]" />
       <span className="min-w-0 flex-1 truncate text-[12px]" title={[task.title, error ?? taskRailState(task, t), connectorCallsLabel(task.connectorCalls, t)].filter(Boolean).join(' · ')}>
         <span className="text-[var(--text-main)]">{task.title}</span>
@@ -1362,9 +1376,14 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
   const skillPort = card.actor.kind === 'system' && card.notice?.code === 'skill.toRead' && card.state !== 'resolved' && !readOnly ? skillWindowPort() : null;
   const skillReview = skillPort && typeof card.notice?.args?.review === 'string' ? card.notice.args.review : null;
   const [reviewing, setReviewing] = useState(false);
+  // An app being looked up: its line has Stop, and goes once the answer is there.
+  const looking = card.actor.kind === 'system' && card.notice?.code === 'app.looking';
+  // The line under a bot's first answer from an app leads to where it is taken away.
+  const appAccess = card.actor.kind === 'system' && card.notice?.code === 'app.first' && !readOnly;
   const { title, body } = ownerCardText(card, botNames, undefined, t);
   // What the button of a held-back bot's card does shows whole.
-  const foldable = !isRerunCard(card) && (body.length > SYSTEM_FOLD_CHARS || body.includes('\n'));
+  // So does what the owner asked an app for.
+  const foldable = !isRerunCard(card) && !isAppText(card) && (body.length > SYSTEM_FOLD_CHARS || body.includes('\n'));
   const word = card.kind === 'refusal' || card.kind === 'budget' ? kindLabel(card.kind, t) : null;
   const chip = !isConversationThread(card.threadId) && card.threadId !== hideThread;
   // One alignment per line: a bare line is centred; one with evidence under
@@ -1376,15 +1395,25 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
         <div className={`flex min-w-0 items-baseline ${align} gap-1`}>
           {word && <span className={card.kind === 'refusal' ? 'shrink-0 text-[var(--accent-red)]' : 'shrink-0 text-[var(--accent-yellow)]'}>{word}</span>}
           <span className="min-w-0 break-words text-[var(--text-sub)]">{title}</span>
+          {appAccess && (
+            <button type="button" data-bots-app-access onClick={openConnectors} className={`shrink-0 underline underline-offset-2 hover:text-[var(--text-main)] ${FOCUS_RING}`}>
+              {t('botsPage.chat.appAccess')}
+            </button>
+          )}
           <span className="shrink-0 tabular-nums" title={fullTime(card.at)}>· {clockTime(card.at)}</span>
         </div>
         {body && (
-          <div data-card-body data-clamped={foldable && !expanded ? 'true' : undefined} className={`mt-0.5 text-left text-[12px] leading-relaxed text-[var(--text-sub)] break-words ${foldable && !expanded ? 'max-h-[39px] overflow-hidden' : ''}`}>
+          <div data-card-body data-clamped={foldable && !expanded ? 'true' : undefined} className={isAppText(card) ? 'wmux-bots-prose mt-1 text-left' : `mt-0.5 text-left text-[12px] leading-relaxed text-[var(--text-sub)] break-words ${foldable && !expanded ? 'max-h-[39px] overflow-hidden' : ''}`}>
             {renderBrainMarkdown(body, { links: true, richCode: true, strictEmphasis: true })}
           </div>
         )}
-        {(foldable || chip || onResume || onApply || tidyBot || signInBot || skillReview) && (
+        {(foldable || chip || onResume || onApply || tidyBot || signInBot || skillReview || (looking && !readOnly)) && (
           <div className={`mt-0.5 flex items-center ${align} gap-2`}>
+            {looking && !readOnly && (
+              <Button size="sm" variant="secondary" data-bots-card-stop-look onClick={() => { void stopAppLook(card); }}>
+                {t('botsPage.chat.stopTurn')}
+              </Button>
+            )}
             {signInBot && (
               <Button size="sm" variant="secondary" data-bots-card-signin onClick={() => { void signIn(signInBot, t); }}>
                 {t('room.signIn')}
@@ -1424,7 +1453,10 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
           </div>
         )}
         {applied && <ApplyResultLine result={applied} t={t} />}
-        <RoutineRunAgain card={card} t={t} readOnly={readOnly} />
+        <div className="flex flex-wrap items-start gap-x-1.5">
+          {isSignInOver(card) && !readOnly && card.state !== 'resolved' && <AppRequestAnswers card={card} t={t} />}
+          <RoutineRunAgain card={card} t={t} readOnly={readOnly} />
+        </div>
         <RunInNewConversation card={card} t={t} readOnly={readOnly} />
         {reviewing && skillReview && skillPort && <SkillWindow req={{ kind: 'review', id: skillReview }} port={skillPort} t={t} onClose={() => setReviewing(false)} />}
         {reviewing && tidyBot && <TidyReviewFromChat botId={tidyBot} t={t} onClose={() => setReviewing(false)} />}
@@ -1524,6 +1556,7 @@ function ApplyResultLine({ result, t }: { result: FactoryTaskApplyResult; t: T }
 }
 
 function workerState(worker: BotWorker): string {
+  if (worker.firstQuestion) return 'botsPage.worker.firstQuestion';
   if (worker.needsInput) return 'botsPage.worker.needsInput';
   return worker.waiting ? 'botsPage.worker.waiting' : 'botsPage.worker.running';
 }
@@ -2863,9 +2896,10 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     return tasks.filter((task) => {
       const pane = task.workerWorkspaceId ?? task.taskWorkspaceId;
       const ended = task.status === 'completed' || task.status === 'cancelled' || task.status === 'failed';
+      if (task.stage === 'starting') return !tree.some((r) => r.taskId === task.taskId);
       return task.stage === 'waiting_slot' || (!ended && (!pane || !open.has(pane)));
     });
-  }, [tasks, openWorkspaceIds]);
+  }, [tasks, tree, openWorkspaceIds]);
   // PR and issue links become chips: titled from a thread this conversation
   // holds, which they open beside the chat.
   const markdown = useChatMarkdown(bots, cards, roomThreads, onThread);
@@ -3313,7 +3347,7 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[13px] text-[var(--text-main)]">{r.name}</span>
                         <span className={`block truncate text-[12px] ${r.cls === 'error' ? 'text-[var(--accent-red)]' : 'text-[var(--attention-text)]'}`}>
-                          {r.cls === 'error' ? t('botsPage.needsYou.workerError') : (r.needsInput && r.summary) || t('botsPage.needsYou.workerWaits')}
+                          {r.cls === 'error' ? t('botsPage.needsYou.workerError') : r.firstQuestion ? t('botsPage.worker.firstQuestion') : (r.needsInput && r.summary) || t('botsPage.needsYou.workerWaits')}
                         </span>
                       </span>
                       <button type="button" data-bots-needs-worker-open={r.workspaceId} onClick={() => onOpenWorker(bot.id, r.workspaceId)} className={`wmux-bots-work-link ${FOCUS_RING}`}>

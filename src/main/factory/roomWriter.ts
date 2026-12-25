@@ -494,6 +494,9 @@ export function sanitizeParty(value: unknown): Party | null {
   return null;
 }
 
+const sameParty = (a: Party, b: Party | null): boolean => a.kind === b?.kind
+  && (a.kind !== 'bot' || (b.kind === 'bot' && a.botId === b.botId && a.workspaceId === b.workspaceId));
+
 const REF_STRING_KEYS = [
   'taskId', 'botId', 'handoffId', 'check', 'ptyId', 'label', 'scheduleId', 'method', 'messageId', 'factId', 'decisionId',
   'approvalId', 'routineId', 'requestCardId',
@@ -588,7 +591,7 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
   if (c.kind === 'guest' && !guest) return null;
   const reactions = sanitizeReactions(c.reactions, (id) => BOT_ID_RE.test(id));
   const marks = sanitizeCardMarks(c.marks);
-  const routineRun = actor.kind === 'bot' ? sanitizeRoutineRun(c.routineRun) : undefined;
+  const routineRun = actor.kind === 'bot' || actor.kind === 'system' ? sanitizeRoutineRun(c.routineRun) : undefined;
   return {
     version: 1,
     id: c.id,
@@ -962,7 +965,8 @@ export class RoomWriter {
     // A system card derived from a guest-sourced item passes its origin too.
     const fromGuestTurn = input.origin === 'guest' || (input.origin === undefined && actor.kind === 'bot' && guestSourcedTurn(actor));
     const marks = input.marks !== undefined ? input.marks : actor.kind === 'bot' ? cardMarksOf(actor.botId) : undefined;
-    const routineRun = actor.kind !== 'bot' ? undefined : input.routineRun !== undefined ? sanitizeRoutineRun(input.routineRun) : routineRunNow(actor.botId);
+    // A system card's only when main names it: the report of a routine that reads apps.
+    const routineRun = actor.kind === 'system' ? sanitizeRoutineRun(redactStoredSecretsDeep(input.routineRun)) : actor.kind !== 'bot' ? undefined : input.routineRun !== undefined ? sanitizeRoutineRun(input.routineRun) : routineRunNow(actor.botId);
     // A fact delivered twice (a re-subscribe, a replay) writes one card.
     const factKey = refs?.factId ? factCardKey({ refs, threadId, kind: input.kind }) : null;
     if (factKey && state.seenFacts.has(factKey)) return null;
@@ -1021,13 +1025,16 @@ export class RoomWriter {
     const clientPostId = isClientId(input.clientPostId) ? input.clientPostId : undefined;
     if (clientPostId) {
       const prior = state.byId.get(state.byClientId.get(clientPostId) ?? '');
+      const used = { ok: false, code: 'invalid', message: 'that clientPostId is already used in this room' } as const;
+      // Another's card is no duplicate of this post, and its text not an answer to it.
+      if (prior && !sameParty(prior.actor, sanitizeParty(input.actor))) return used;
       // A guest-sourced card is returned only to a post of the same kind
       // (a guest's, or a bot's in a guest-sourced turn): any other reader
       // gets it only by asking (read's `guests`).
       if (prior && isGuestSourcedCard(prior)) {
         const actor = sanitizeParty(input.actor);
         const sameSource = prior.kind === 'guest' ? input.kind === 'guest' : input.origin === 'guest' || (input.origin === undefined && !!actor && guestSourcedTurn(actor));
-        if (!sameSource) return { ok: false, code: 'invalid', message: 'that clientPostId is already used in this room' };
+        if (!sameSource) return used;
       }
       if (prior) return { ok: true, card: prior, duplicate: true };
     }

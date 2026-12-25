@@ -52,6 +52,10 @@ const taskNamed = (code: string, args: PhoneNoticeCode['args'] = {}, more: reado
   args: { title: 'string', ...args }, titles: [k(code), `${k(code)}.untitled`], more: [`${k(code)}.body`, ...more],
 });
 
+/** Why a question to an app has no answer (the notice `app.notAnswered`,
+ *  main/factory/appAsks.ts): `quit`, wmux ended meanwhile. */
+export const APP_NOT_ANSWERED: readonly string[] = ['busy', 'no_app', 'locked', 'sign_in', 'no_tools', 'unavailable', 'stopped', 'timeout', 'no_answer', 'no_claude', 'quit', 'budget'];
+
 /** Every notice code the factory writes, as the phone may receive it. */
 export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> = {
   // A worker's lifecycle (workerReclaim.ts, workerLifecycleHost.ts, workerReportNudge.ts, botNotices.ts).
@@ -131,6 +135,7 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'bot.error': titled('bot.error', { bot: 'string' }),
   // A change a bot proposes in connected folders (folderChangeModule.ts).
   'folder.change': bodied('folder.change', { bot: 'string', puts: 'number', moves: 'number' }, [`${k('folder.change')}.moves`, `${k('folder.change')}.puts`]),
+  'folder.changeTrash': bodied('folder.changeTrash', { bot: 'string', trash: 'number', others: 'number' }, [`${k('folder.changeTrash')}.only`]),
   'conversation.refused': bodied('conversation.refused', { bot: 'string' }),
   'bot.signedOut': titled('bot.signedOut', { bot: 'string' }),
   // A task's end (roomWriter.ts).
@@ -181,8 +186,25 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'app.connected': titled('app.connected', { app: 'string', count: 'number' }),
   'app.declined': titled('app.declined', { app: 'string' }),
   'app.declinedKept': titled('app.declinedKept', { app: 'string' }),
+  // An app looked up for the owner (appAsks.ts): while it runs, its answer
+  // (the body), and why there is none.
+  'app.first': titled('app.first', { app: 'string', bot: 'string' }),
+  'app.looking': titled('app.looking', { app: 'string' }),
+  'app.answer': titled('app.answer', { app: 'string' }),
+  'app.cut': titled('app.cut', { app: 'string' }),
+  'app.notAnswered': { args: { app: 'string', why: 'string' }, titles: APP_NOT_ANSWERED.map((w) => `room.notice.app.notAnswered.${w}`) },
+  // A routine that reads apps (appRoutines.ts): its report (the body), also one
+  // that came later than its time, and why there is none (a sentence per `why`).
+  'app.report': titled('app.report', { routine: 'string', app: 'string' }),
+  'app.reportLate': titled('app.reportLate', { routine: 'string', app: 'string', when: 'string' }),
+  'app.routineFailed': titled('app.routineFailed', { routine: 'string', app: 'string', why: 'string' }, ['room.notice.app.routineFailed.signIn', ...APP_NOT_ANSWERED.map((w) => `room.notice.app.notAnswered.${w}`)]),
   // A bot on My Hermes: a wake not sent to it, one title per `refusal`
   // (myHermesTurn.ts), and a cancelled turn that did not end in time (myHermesHost.ts).
+  'command.long': bodied('command.long'),
+  'command.hidden': bodied('command.hidden'),
+  'command.key': bodied('command.key'),
+  'edit.long': bodied('edit.long'),
+  'edit.key': bodied('edit.key'),
   'wake.refused': { args: { refusal: 'string' }, titles: OWN_HERMES_REFUSALS.map((r) => `room.notice.wake.refused.${r}`) },
   'turn.unsettled': titled('turn.unsettled'),
 };

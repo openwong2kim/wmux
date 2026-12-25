@@ -1634,7 +1634,6 @@ class Host implements ChatV2Host {
           model: options?.model ?? record.model,
           effort: options?.effort ?? record.session.modelSettings.effort ?? '',
           providerSession: { id: record.providerSessionId, mode: resume ? 'resume' : 'new' },
-          chatSessionId: record.chatSessionId,
         }, {
           event: (event) => this.enqueue(live, { kind: 'event', driver, event }),
           decision: (decision) => this.enqueue(live, { kind: 'decision', driver, decision }),

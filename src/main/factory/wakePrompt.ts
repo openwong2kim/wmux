@@ -111,6 +111,9 @@ export interface WakePromptThread {
   /** Cards left out because reading them would mark the conversation
    *  (conversationMarks.ts cardMarkNews). */
   leftOut?: number;
+  /** The apps of the answers in this window that went to the owner alone
+   *  (appAsks.ts), oldest first. */
+  appAnswers?: readonly string[];
   /** Cards shown by their title alone (seqs): what the bot's own routines
    *  wrote after they went to the web (conversationMarks.ts routineWords). */
   titleOnly?: readonly number[];
@@ -539,6 +542,9 @@ export function buildWakePrompt(input: WakePromptInput): string {
   }
   if (thread?.leftOut) {
     lines.push('', `${thread.leftOut} earlier message(s) in ${thread.threadId} are left out: they come from a conversation that had read outside text or a signed-in task's data, and this one has not. If the owner asks about them, room_read shows them; this conversation then counts as having read that too.`);
+  }
+  if (thread?.appAnswers?.length) {
+    lines.push('', `Among these cards wmux gave the owner ${thread.appAnswers.length === 1 ? 'an answer' : `${thread.appAnswers.length} answers`} from their apps (${[...new Set(thread.appAnswers)].join(', ')}). You have not seen it and do not know what it says. When the owner's message builds on it and you have app_ask for that app, call it again: it is shown its earlier answers. Else say plainly that you do not see it; never guess it.`);
   }
   const r = item.reason;
   const group = input.group ?? null;

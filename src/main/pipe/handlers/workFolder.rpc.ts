@@ -30,7 +30,7 @@ import { chooseRoot, readRootChoice, resetRoot } from '../../factory/botRootChoi
 import { connectedFolderHandlers, type ConnectedOwnerDeps } from '../../factory/connectedFolderOwner';
 import { BOT_CONNECTED_IPC } from '../../../shared/botConnectedFolder';
 import { botSandboxDenyRead } from '../../factory/botExecSandbox';
-import { listBotFiles, madeFilePath, readBotFile } from '../../factory/botFilesList';
+import { cardOfBot, listBotFiles, madeFilePath, readBotFile } from '../../factory/botFilesList';
 import { moveInFolder } from '../../factory/botFolderMove';
 import { getRoomFileStore } from '../../factory/roomFiles';
 import { getRoomWriter, type RoomWriter } from '../../factory/roomWriter';
@@ -47,6 +47,7 @@ import { getLookAround } from './look.rpc';
 import { resolveAccessiblePath } from '../../ipc/handlers/fs.handler';
 import { takeDroppedPaths } from '../../ipc/handlers/remote.handler';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
+import { trashItem } from '../../systemTrash';
 
 export interface FolderHandlerDeps {
   wmuxDir: () => string;
@@ -165,7 +166,7 @@ export function workFolderIpcHandlers(getWindow: () => BrowserWindow | null, dep
       const room = deps.room?.();
       if (!room) return { ok: false, error: 'the bots are not running yet' };
       return listBotFiles({
-        cards: room.ownerCards(workspaceId, (c) => c.actor.kind === 'bot' && c.actor.botId === botId && (!!c.files || !!c.routineRun)),
+        cards: room.ownerCards(workspaceId, (c) => cardOfBot(c, botId) && (!!c.files || !!c.routineRun)),
         folder: deps.bot(botId)?.folder?.path ?? null,
         made: getBotFileRecords(deps.wmuxDir()).made(botId),
         copy: (ws, fileId) => getRoomFileStore()?.read(ws, fileId) ?? null,
@@ -177,7 +178,7 @@ export function workFolderIpcHandlers(getWindow: () => BrowserWindow | null, dep
       return readBotFile(asked.ref, {
         card: (workspaceId, cardId) => {
           const c = deps.room?.()?.get(workspaceId, cardId);
-          return c?.actor.kind === 'bot' && c.actor.botId === asked.botId ? c : null;
+          return c && cardOfBot(c, asked.botId) ? c : null;
         },
         path: (rel) => madePath(asked.botId, rel),
       });
@@ -314,7 +315,7 @@ registerFactoryRpcModule('work-folder', (router: Pick<FactoryRouter, 'register'>
   router.register(FOLDER_RPC.move, async (raw, ctx?: RpcContext) => handleFolderMove(raw, ctx, {
     wmuxDir: deps.wmuxDir,
     folder: folderOf,
-    trash: (abs) => shell.trashItem(abs),
+    trash: trashItem,
   }));
   return {
     start() {

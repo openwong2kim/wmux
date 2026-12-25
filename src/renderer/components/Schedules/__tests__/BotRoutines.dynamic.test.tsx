@@ -47,7 +47,7 @@ describe('Schedules › Bot routines', () => {
   async function mount(routines: BotRoutine[], owner: (action: string) => OwnerResult = () => ({ ok: true })) {
     let onEvent: (() => void) | null = null;
     const listRoutines = vi.fn(async () => routines);
-    const routineOwner = vi.fn(async (action: string, _botId: string, _routineId: string) => owner(action));
+    const routineOwner = vi.fn(async (action: string, _botId: string, _routineId: string, _card?: undefined, _app?: string) => owner(action));
     vi.stubGlobal('electronAPI', {
       factory: {
         listRoutines,
@@ -103,6 +103,17 @@ describe('Schedules › Bot routines', () => {
     expect(detail(container)?.getAttribute('data-routine-detail')).toBe('r-a');
     expect(container.querySelector('[data-routine-meta]')?.textContent).toContain('Wmux Issue · Every 1 h');
     expect(container.querySelector('[data-routine-prompt]')?.textContent).toBe('Check the open PRs');
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it('shows the apps a routine reads and how its last run ended, and takes one away', async () => {
+    const { container, root, routineOwner } = await mount([routine('r-a', { apps: ['google-calendar', 'gmail'], lastRun: { at: NOW, ended: 'nothing' } })]);
+    await click(container.querySelector('[data-bot-routine="r-a"] button'));
+    expect(container.querySelector('[data-routine-apps]')?.textContent).toMatch(/Google Calendar.*Gmail/);
+    expect(container.querySelector('[data-routine-last-run]')?.textContent).toMatch(/nothing to report$/);
+    await click(container.querySelector('[data-routine-drop-app="gmail"]'));
+    expect(routineOwner).toHaveBeenCalledWith('drop-app', 'bot-0000000a', 'r-a', undefined, 'gmail');
     act(() => root.unmount());
     container.remove();
   });

@@ -87,12 +87,12 @@ export const FACTORY_RPC_METHODS: readonly RpcMethod[] = [
   PANE_SEND_RPC,
   ROUTINE_RPC.set, ROUTINE_RPC.list, ROUTINE_RPC.pause,
   // The owner's controls for a bot's routines (operator only).
-  ROUTINE_RPC.ownerSet, ROUTINE_RPC.ownerPause, ROUTINE_RPC.ownerRemove, ROUTINE_RPC.ownerRun,
+  ROUTINE_RPC.ownerSet, ROUTINE_RPC.ownerPause, ROUTINE_RPC.ownerRemove, ROUTINE_RPC.ownerRun, ROUTINE_RPC.ownerDropApp,
   WORKFLOW_RPC.create, WORKFLOW_RPC.read, WORKFLOW_RPC.advance,
   // A bot's own work items (shared/botWorkItem.ts).
   WORK_ITEM_RPC,
   BOT_APPROVAL_RPC.request, BOT_APPROVAL_RPC.list,
-  BOT_SECRET_RPC.request, BOT_SECRET_RPC.list, BOT_SECRET_RPC.loginRequest,
+  BOT_SECRET_RPC.request, BOT_SECRET_RPC.list, BOT_SECRET_RPC.loginRequest, BOT_SECRET_RPC.appAsk,
   // A bot's own skills (shared/botSkill.ts).
   BOT_SKILL_RPC.propose, BOT_SKILL_RPC.read,
   // A bot's own notes and the owner's profile (shared/botMemory.ts).
@@ -153,6 +153,7 @@ export const BOT_TOOL_RPC = {
   secret_request: [BOT_SECRET_RPC.request],
   secret_list: [BOT_SECRET_RPC.list],
   login_request: [BOT_SECRET_RPC.loginRequest],
+  app_ask: [BOT_SECRET_RPC.appAsk],
   skill_propose: [BOT_SKILL_RPC.propose],
   skill_read: [BOT_SKILL_RPC.read],
   memory_update: [BOT_MEMORY_RPC.update],
@@ -290,7 +291,7 @@ export const SHARED_SURFACE_TOOLS: readonly BotToolName[] = [
   // outputs main records
   'pr_verdict', 'plan_propose',
   // owner-held acts
-  'approval_request', 'approval_list', 'secret_request', 'secret_list', 'login_request',
+  'approval_request', 'approval_list', 'secret_request', 'secret_list', 'login_request', 'app_ask',
   // feed
   'fact_poll',
   // a look around's suggestions (a look turn only)
@@ -349,8 +350,11 @@ export const BOT_TEARDOWN_DENY: ReadonlySet<string> = COMMANDER_TEARDOWN_DENY;
 /** The tools of a `room-post` bot (a bot on My Hermes): `room_post` only. */
 export const ROOM_POST_SURFACE_TOOLS: ReadonlySet<string> = new Set<string>(['room_post']);
 
-/** The tools of a `no-web` bot (a Hermes bot wmux runs): all but `web_read`. */
-export const NO_WEB_SURFACE_TOOLS: ReadonlySet<string> = new Set<string>(SHARED_SURFACE_TOOLS.filter((t) => t !== 'web_read'));
+/** What only a bot on Claude does itself: read a page, look into an app. */
+const CLAUDE_ONLY: readonly BotToolName[] = ['web_read', 'app_ask'];
+
+/** The tools of a `no-web` bot (a Hermes bot wmux runs): all but those. */
+export const NO_WEB_SURFACE_TOOLS: ReadonlySet<string> = new Set<string>(SHARED_SURFACE_TOOLS.filter((t) => !CLAUDE_ONLY.includes(t)));
 
 /** The methods a `room-post` bot token reaches: its MCP child's handshake
  *  (BOT_BASE_RPC) and `room.post`. */
@@ -358,7 +362,7 @@ export const ROOM_POST_SURFACE_RPC: ReadonlySet<string> = new Set<string>([...BO
 
 /** The tools a bot MCP server lists for `narrowing` (`--bot-surface=`):
  *  the shared surface when absent, `room_post` for `room-post`, all but
- *  `web_read` for `no-web`, and nothing for any other value. Pure. */
+ *  `web_read` and `app_ask` for `no-web`, and nothing for any other value. Pure. */
 export function botSurfaceTools(narrowing: string | undefined): ReadonlySet<string> {
   if (narrowing === undefined) return SHARED_SURFACE.tools;
   if (narrowing === 'no-web') return NO_WEB_SURFACE_TOOLS;
@@ -373,7 +377,7 @@ export function botSurfaceRefusal(role: BotRole, method: string, narrowing?: Bot
   // A binding whose tag is no role is malformed: nothing passes.
   if (!isBotRole(role) || !SHARED_SURFACE.rpc.has(method)) return 'surface';
   if (narrowing === 'room-post' && !ROOM_POST_SURFACE_RPC.has(method)) return 'surface';
-  if (narrowing === 'no-web' && (BOT_TOOL_RPC.web_read as readonly string[]).includes(method)) return 'surface';
+  if (narrowing === 'no-web' && CLAUDE_ONLY.some((t) => (BOT_TOOL_RPC[t] as readonly string[]).includes(method))) return 'surface';
   return null;
 }
 
