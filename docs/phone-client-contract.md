@@ -3553,7 +3553,8 @@ input grant and an attachable session, rooted in its trusted `spawnCwd`.
   Later index edits are retained. Phone commits use the
   Mac's Git identity, are unsigned, and bypass hooks; the UI states this. This
   does not push. Merge/rebase/sequencer state, detached HEAD, unmerged indexes,
-  and configured content filters require desktop Git. Filters are refused
+  configured content filters, and files given by a virtual file system (VFS for
+  Git) require desktop Git. Filters are refused
   rather than silently committing unconverted content.
 - Successful request IDs are cached per canonical repository (up to 1,024) for
   the server lifetime. Reuse with another payload is refused. This is not a
