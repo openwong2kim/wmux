@@ -23,9 +23,9 @@ type T = (key: string, vars?: Record<string, string | number>) => string;
 type Bridge = { workFolder?: Partial<Pick<ElectronAPI['factory']['workFolder'], 'files'>>; onBotEvent?: ElectronAPI['factory']['onBotEvent'] };
 const bridge = (): Bridge | undefined => (globalThis as { electronAPI?: { factory?: Bridge } }).electronAPI?.factory;
 
-export type SideView = 'items' | 'files';
+export type SideView = 'items' | 'files' | 'activity';
 
-/** Items or Files, at the head of the panel. `focus`: it was used to get
+/** Items, Files or Activity, at the head of the panel. `focus`: it was used to get
  *  here, so the keys go on in it. */
 export function SideTabs({ value, focus, t, onChange }: { value: SideView; focus: boolean; t: T; onChange: (v: SideView) => void }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -39,7 +39,7 @@ export function SideTabs({ value, focus, t, onChange }: { value: SideView; focus
         onValueChange={onChange}
         ariaLabel={t('botsPage.side.view')}
         data-testid="bots-side-view"
-        options={[{ value: 'items', label: t('botsPage.side.items') }, { value: 'files', label: t('botsPage.files.open') }]}
+        options={[{ value: 'items', label: t('botsPage.side.items') }, { value: 'files', label: t('botsPage.files.open') }, { value: 'activity', label: t('botsPage.activity.open') }]}
       />
     </span>
   );
@@ -58,7 +58,7 @@ export function fileGroup(at: number, now: number): 'today' | 'yesterday' | 'wee
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
-function groupLabel(key: string, at: number, t: T): string {
+export function groupLabel(key: string, at: number, t: T): string {
   return key === 'today' || key === 'yesterday' || key === 'week' ? t(`botsPage.files.${key}`) : new Date(at).toLocaleDateString(getLocale(), { year: 'numeric', month: 'long' });
 }
 
@@ -76,8 +76,12 @@ function placeOf(row: BotFileRow, t: T): string {
 /** A room file's own id, which a chip of it has too. */
 const keyOf = ({ ref }: BotFileRow): string => (ref.kind === 'card' ? ref.fileId : ref.kind === 'folder' ? `f:${ref.path}` : `r:${ref.cardId}`);
 
-function useFiles(botId: string, workspaceId: string): BotFilesList | null {
-  const [list, setList] = useState<BotFilesList | null>(null);
+/** A list of the panel, read on open and on every bot event; one that fails
+ *  leaves the last good one. `of`: whose it is. */
+export function useBotRead<L extends { ok: true } | { ok: false; error: string }>(ask: () => Promise<L> | undefined, of: string): L | { ok: false; error: string } | null {
+  const [list, setList] = useState<L | { ok: false; error: string } | null>(null);
+  const asking = useRef(ask);
+  asking.current = ask;
   const live = useRef(true);
   const running = useRef(false);
   const again = useRef(false);
@@ -87,14 +91,14 @@ function useFiles(botId: string, workspaceId: string): BotFilesList | null {
     try {
       do {
         again.current = false;
-        const r = await Promise.resolve(bridge()?.workFolder?.files?.({ botId, workspaceId })).catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
+        const r = await Promise.resolve(asking.current()).catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
         if (!live.current) return;
         setList((cur) => (r?.ok || !cur?.ok ? r ?? { ok: false, error: '' } : cur));
       } while (again.current && live.current);
     } finally {
       running.current = false;
     }
-  }, [botId, workspaceId]);
+  }, [of]);
   useEffect(() => {
     live.current = true;
     void read();
@@ -110,7 +114,7 @@ export default function BotsFilesPanel({ botId, workspaceId, name, t, tabs, filt
   /** The bot's name. */
   name: string;
   t: T;
-  /** Items | Files; absent for a removed bot, which has no items. */
+  /** Items | Files | Activity; absent for a removed bot, which has no items. */
   tabs?: React.ReactNode;
   filter: string;
   onFilter: (text: string) => void;
@@ -121,7 +125,7 @@ export default function BotsFilesPanel({ botId, workspaceId, name, t, tabs, filt
   now?: number;
   style?: React.CSSProperties;
 }): React.ReactElement {
-  const list = useFiles(botId, workspaceId);
+  const list = useBotRead<BotFilesList>(() => bridge()?.workFolder?.files?.({ botId, workspaceId }), `${botId}\n${workspaceId}`);
   const loaded = list !== null;
   const rowsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {

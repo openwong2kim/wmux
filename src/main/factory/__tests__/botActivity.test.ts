@@ -31,7 +31,7 @@ function sources(over: Partial<BotActivitySources> & { room?: RoomCard[]; whole?
   const { room = [], whole = true, ...rest } = over;
   return {
     now: NOW, bot: { id: BOT, engine: { kind: 'claude-sdk' } }, facts: { facts: [], since: AFTER }, tasks: [], prs: new Map(), approvals: [],
-    keys: { uses: [] }, commands: { at: [] }, made: [], there: async () => true, guests: { list: [], kept: 16 },
+    keys: { uses: [] }, commands: { at: [] }, made: [], sizeOf: async () => 5, guests: { list: [], kept: 16 },
     cards: (_ws, match) => ({ cards: room.filter(match), whole }), workspaceId: 'ws-1', handPrefix: 'hand:', ...rest,
   };
 }
@@ -162,12 +162,12 @@ describe('the other rows', () => {
       keys: { uses: [{ at: NOW - 4000, taskId: 't', items: [], signIns: ['Gmail'] }, { at: NOW - 4100, taskId: 't', title: 'words', items: ['API'], signIns: [] }] },
       commands: { at: [NOW - 1000, NOW - 2000, NOW - 3 * DAY] },
       made: [{ path: 'a.md', hash: null, outside: false, at: NOW - 3000, made: true }, { path: 'b.md', hash: null, outside: false, at: NOW - 3001, made: true }],
-      there: async (p) => p === 'a.md',
+      sizeOf: async (p) => (p === 'a.md' ? 5 : null),
     });
     expect(r.rows.map(({ id: _id, at: _at, ...x }) => x)).toEqual([
       { kind: 'commands' },
-      { kind: 'file', path: 'a.md' },
-      { kind: 'file', path: 'b.md', gone: true },
+      { kind: 'file', path: 'a.md', file: { mediaType: 'text/markdown', bytes: 5 } },
+      { kind: 'file', path: 'b.md' },
       { kind: 'keys', keys: ['API'], signIns: ['Gmail'], title: 'Task t' },
       { kind: 'routine', routineId: 'r1', title: 'Morning report' },
       { kind: 'task', taskId: 't', title: 'Task t', ended: 'done' },

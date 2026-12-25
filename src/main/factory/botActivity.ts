@@ -17,6 +17,7 @@ import { normalizeRepoKey } from '../../shared/repoKey';
 import { dmThreadId, parseThreadId, type RoomCard } from '../../shared/room';
 import { APPROVAL_LIMITS, type ApprovalView } from './approvals';
 import type { BotFileRecord } from './botFileRecords';
+import { roomFileMediaType } from './roomFiles';
 import { redactStoredSecrets } from './secretRedaction';
 import type { BotKeyUse } from './vaultLog';
 
@@ -39,8 +40,8 @@ export interface BotActivitySources {
   keys: { uses: readonly BotKeyUse[]; since?: number; unread?: true } | null;
   commands: { at: readonly number[]; since?: number; unread?: true } | null;
   made: readonly BotFileRecord[] | null;
-  /** Whether a file it made is still there. */
-  there: (path: string) => Promise<boolean>;
+  /** The size of a file it made; null: it is gone. */
+  sizeOf: (path: string) => Promise<number | null>;
   /** null: the daemon did not say. `kept`: how many removed ones it keeps. */
   guests: { list: readonly GuestBotView[]; kept: number } | null;
   /** The owner's view of the cards of a workspace. */
@@ -187,7 +188,10 @@ export async function listBotActivity(s: BotActivitySources): Promise<BotActivit
   // Files it made in its work folder.
   if (!s.made) short('files');
   const made = [...(s.made ?? [])].filter((f) => f.at >= after).sort((a, b) => b.at - a.at).slice(0, BOT_ACTIVITY_MAX);
-  rows.push(...await Promise.all(made.map(async (f): Promise<BotActivityRow> => ({ id: `file:${f.path}`, at: f.at, kind: 'file', path: f.path, ...(await s.there(f.path) ? {} : { gone: true as const }) }))));
+  rows.push(...await Promise.all(made.map(async (f): Promise<BotActivityRow> => {
+    const bytes = await s.sizeOf(f.path);
+    return { id: `file:${f.path}`, at: f.at, kind: 'file', path: f.path, ...(bytes === null ? {} : { file: { mediaType: roomFileMediaType(f.path), bytes } }) };
+  })));
 
   // Conversations a guest reads along in: what the bot said there went out.
   if (!s.guests) short('guests');

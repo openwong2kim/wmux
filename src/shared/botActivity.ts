@@ -28,7 +28,8 @@ export type BotActivityWhat =
   /** An act main did after the owner's yes, a rule's, or (`lane`) by the
    *  merge lane. `unconfirmed`: it may have reached GitHub. */
   | { kind: 'act'; act: ActAction | 'merge'; number?: number; tag?: string; repo: string; url?: string; by?: 'lane'; unconfirmed?: true }
-  | { kind: 'file'; path: string; gone?: true }
+  /** `file`: absent once it is gone. */
+  | { kind: 'file'; path: string; file?: { mediaType: string; bytes: number } }
   /** Keys, and connections whose sign-in was used, by name. */
   | { kind: 'keys'; keys: string[]; signIns: string[]; title?: string }
   /** It ran commands that day: how many is not known. */

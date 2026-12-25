@@ -1414,7 +1414,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   muted line. Read on open and on every bot event.
 - **Files (2026-12-25):** what a bot made, in one list in the same side
   panel, opened by a **Files** text button beside Work. The panel's head
-  holds a segmented control, **Items | Files**, in the title's place (an
+  holds a segmented control, **Items | Files | Activity**, in the title's place (an
   item's detail and a file keep their Back and title). In a chat
   column under 560px (a side panel open, or a narrow window) one of the two
   buttons stays: Work, or Files while the files show; the control leads to
@@ -1428,6 +1428,18 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   bot's folder has **Show in folder** where a message's file has Save a copy.
   A last muted line says how far back it goes. No count or dot on either
   button: nothing here waits for the owner. Not on the phone.
+- **Activity (2026-12-25):** the third part of that control: what the bot did
+  in the last 30 days, from records wmux keeps anyway. Under the head one
+  28px line, **Went out** with a switch, then the groups of Files. A row is
+  one plain sentence in 13px ("Finished: <task>", "Merged #12", "Made
+  report.md") over its 11px muted detail and time; no glyph, no status
+  colour. It leads to the page on GitHub, the task's thread, the file or the
+  routines' settings; one with nowhere to go is text without a hover fill.
+  Three or more files, key uses or runs of one routine in a row fold into
+  one with a chevron. With **Went out** on, one muted line stands above the
+  rows: "Nothing went out" only when no record is missing and nothing could
+  have sent on its own, else "wmux sent nothing itself" and what wmux cannot
+  tell, never a warning per row. Not for a removed bot, not on the phone.
 - **Work items in the chat (owner decision 2026-12-22):** each item also
   shows in the bot's 1:1 as one card at the time the bot added it, drawn as
   the item stands now, so a change updates the same card in place and adds

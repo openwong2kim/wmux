@@ -61,7 +61,7 @@ async function activityOf(bot: BotProfile, deps: Pick<FactoryHostDeps, 'wmuxDir'
     keys,
     commands: getBotCommandLog()?.ran(bot.id) ?? null,
     made: getBotFileRecords(deps.wmuxDir()).made(bot.id),
-    there: async (rel) => !!folder && fs.promises.lstat(path.join(folder, rel)).then((st) => st.isFile(), () => false),
+    sizeOf: async (rel) => (folder ? fs.promises.lstat(path.join(folder, rel)).then((st) => (st.isFile() ? st.size : null), () => null) : null),
     guests: guests.ok ? { list: guests.guests, kept: REVOKED_GUESTS_KEPT } : null,
     cards: (workspaceId, match) => room.ownerCards(workspaceId, match),
     workspaceId: bot.workspaceId,
