@@ -59,7 +59,6 @@
 // turn ended, nothing typed into it) for RESUMED_IDLE_MS: then its agent is
 // stopped again the same way (createResumedIdleSweep), resumable once more.
 
-import { FOLDERS_NOT_WRITTEN, wroteFolders } from './workerMessage';
 import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from './keyPermits';
 import { holderInputsChanged } from './holderInputs';
 import fs from 'node:fs';
@@ -75,7 +74,7 @@ import type { ResumedBy } from './secretGrants';
 import type { WorkerSlots } from './workerSlots';
 import { getAgentSlots, type AgentSlots } from './agentSlots';
 import type { BotNoticeInput } from './botNotices';
-import { foldersOfWords, noteMarkRefusal, signedInRefusal } from './conversationMarks';
+import { FOLDERS_NOT_WRITTEN, foldersOfWords, noteMarkRefusal, signedInRefusal, wroteFolders } from './conversationMarks';
 
 export const RECLAIMED_WORKERS_FILENAME = 'reclaimed-workers.json';
 export const RECLAIMED_WORKERS_VERSION = 1 as const;

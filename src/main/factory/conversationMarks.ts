@@ -411,6 +411,18 @@ export function conversationTainted(botId: string): boolean {
   return heldForWake.has(botId) || marks.get(botId)?.tainted !== false;
 }
 
+export const FOLDERS_NOT_WRITTEN = 'wmux could not save that these words come from a conversation that read the owner\'s connected folders, so they were not sent; try again';
+
+/** Write the folders words come from to their task's row (TaskLedger.
+ *  recordReadFolders); false when that is not there or failed. */
+export async function wroteFolders(ports: { noteFolders?: (taskId: string, folders: readonly string[]) => Promise<boolean> }, taskId: string, folders: readonly string[]): Promise<boolean> {
+  try {
+    return (await ports.noteFolders?.(taskId, folders)) === true;
+  } catch {
+    return false;
+  }
+}
+
 /** What a conversation may hold that refuses something: its marks, the web
  *  gate's note (conversationMaybeSignedIn), or panes it read (handGrants.ts). */
 export type HeldBack = keyof ConversationMarks | 'maybeSignedIn' | 'reads' | 'noSearch';

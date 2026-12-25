@@ -30,7 +30,7 @@ import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, runningWakeTainted, type Gue
 import { askWorkerWords } from './keyAsk';
 import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from './keyPermits';
 import { currentWakeId } from './wakeQueue';
-import { conversationMarks, conversationSignedIn, foldersOfWords, noteMarkRefusal, signedInRefusal } from './conversationMarks';
+import { FOLDERS_NOT_WRITTEN, conversationMarks, conversationSignedIn, foldersOfWords, noteMarkRefusal, signedInRefusal, wroteFolders } from './conversationMarks';
 
 export const WORKER_MESSAGE_TASK_RE = /^wtask-[A-Za-z0-9_-]{1,80}$/;
 
@@ -222,17 +222,6 @@ export async function deliverWorkerMessage(
   } finally {
     limiter.done(taskId);
     if (asked) giveBackKeyPermit(asked.permit);
-  }
-}
-
-export const FOLDERS_NOT_WRITTEN = 'wmux could not save that these words come from a conversation that read the owner\'s connected folders, so they were not sent; try again';
-
-/** noteFolders, false when it is not there or failed. */
-export async function wroteFolders(ports: Pick<WorkerMessagePorts, 'noteFolders'>, taskId: string, folders: readonly string[]): Promise<boolean> {
-  try {
-    return (await ports.noteFolders?.(taskId, folders)) === true;
-  } catch {
-    return false;
   }
 }
 
