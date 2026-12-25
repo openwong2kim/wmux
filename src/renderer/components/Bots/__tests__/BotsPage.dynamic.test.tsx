@@ -2178,6 +2178,25 @@ describe('Bots page', () => {
     expect(rail.getAttribute('data-task-state')).toBe('done');
   });
 
+  it('a worker being started reads Starting…, at the foot of the chat and then on its row, and never Done', async () => {
+    seedRooms();
+    const task = { taskId: 'wtask-start-00000001', taskWorkspaceId: '', ownerWorkspaceId: 'w1', botId: LEAD, title: 'New one', status: 'working' as const, stage: 'starting' as const, updatedAt: Date.now() };
+    bots[1] = { ...bots[1], tasks: [task, { ...task, taskId: 'wtask-lost-00000001', taskWorkspaceId: 't-gone', title: 'Lost one', stage: 'working' as const, folder: 'kept_dirty' as const }] };
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    expect(q('[data-bots-task="wtask-start-00000001"]')!.textContent).toContain('Starting…');
+    // Open, its pane gone: how it ends is not known yet.
+    expect(q('[data-bots-task="wtask-lost-00000001"]')!.textContent).toContain('Not running');
+    // Its workspace opens: the row takes its place.
+    await act(async () => useStore.setState({ fanoutTaskId: { t1: 'wtask-start-00000001' } } as never));
+    expect(q('[data-bots-task="wtask-start-00000001"]')).toBeNull();
+    const row = q('[data-bots-tree] [data-bots-worker="t1"]')!;
+    expect([row.getAttribute('data-worker-state'), row.getAttribute('aria-label')]).toEqual(['starting', 'New one, Starting…']);
+    await act(async () => row.click());
+    expect(q('[data-bots-worker-panel-state]')?.textContent).toBe('· Starting…');
+    act(() => useStore.setState({ fanoutTaskId: {} } as never));
+  });
+
   it('a task the owner stopped reads Cancelled with no error mark, not Failed', async () => {
     seedRooms();
     bots[1] = { ...bots[1], tasks: [{
