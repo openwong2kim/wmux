@@ -1,3 +1,5 @@
 main origin/main
+key origin/claude/startup-lanlink-key
+font origin/claude/startup-terminal-font
 lazy origin/claude/startup-lazy-pages
-all e56a4548f0daa5b179831d8c9c97be2caf4a5c91
+all 8e5ccbe18a8da869fa347f74a27d492799521823
