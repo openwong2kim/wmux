@@ -72,6 +72,14 @@ describe('leavePanes', () => {
     expect(fs.existsSync(file)).toBe(false);
   });
 
+  it('leaves nothing when the daemon was told to stop meanwhile', async () => {
+    let stopping = false;
+    const panes = [pane('a', 10, { leaveOutput: async () => { stopping = true; } })];
+    expect(await leavePanes({ panes: () => panes, native: native(), file, stopping: () => stopping })).toEqual({ ok: false, reason: 'the daemon is stopping' });
+    expect(calls).toEqual(['resume a']);
+    expect(fs.existsSync(file)).toBe(false);
+  });
+
   it('goes on when a pane does not stop reading, or the panes changed while it waited', async () => {
     const stuck = [pane('a', 10), pane('b', 20, { leaveOutput: () => new Promise(() => undefined) })];
     expect(await leavePanes({ panes: () => stuck, native: native(), file, leaveTimeoutMs: 5 })).toMatchObject({ ok: false });
