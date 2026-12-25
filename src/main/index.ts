@@ -3577,7 +3577,7 @@ app.on('ready', async () => {
         // A daemon that is gone answers no more: do not wait out the time for it.
         const gone = new Promise<DaemonShutdownRaceResult>((resolve) => { client.once('disconnected', () => resolve({ ok: false, error: 'the connection closed' })); });
         const r = await Promise.race([raceDaemonShutdown(client, timeoutMs, 'daemon.handOver', next ? { next } : {}), gone]);
-        return { acked: r.ok, stateSaved: r.stateSaved, samePid: r.samePid, refused: r.refused, reason: r.error };
+        return { acked: r.ok, stateSaved: r.stateSaved, samePid: r.samePid, refused: r.refused, again: r.again, reason: r.error };
       },
       waitInPlace: waitForThisAppsDaemon,
       checkLiveness: checkProcessLiveness,
@@ -4161,6 +4161,9 @@ async function abortInstallQuit(): Promise<void> {
  */
 const QUIT_HARD_DEADLINE_MS = 20_000;
 
+/** How long a quit waits for the daemon that goes on with the panes. A start takes a second or two. */
+const MOVING_PANES_WAIT_MS = 10_000;
+
 /** How long the agent factory's modules get to dispose on quit. */
 const FACTORY_DISPOSE_TIMEOUT_MS = 3_000;
 /** How long Hermes bots get on quit to let a cancelled turn settle and to
@@ -4339,6 +4342,7 @@ app.on('before-quit', async (e) => {
   // A full shutdown keeps watching the daemon's exit past dispose(). A detach
   // Quit leaves the daemon alive on purpose: nothing to watch.
   if (fullShutdownRequested) startStopExitReport();
+  const movingPanes = fullShutdownRequested ? null : daemonRespawnController?.movingPanes;
   safeStep('daemonRespawnController.dispose', () => {
     daemonRespawnController?.dispose();
     daemonRespawnController = null;
@@ -4434,6 +4438,16 @@ app.on('before-quit', async (e) => {
         logLine('warn', 'main', `full-shutdown: post-throw pid-kill backstop ${describeDaemonKillOutcome(outcome)}`);
       });
     }
+  }
+
+  if (movingPanes) {
+    logLine('info', 'main', 'quit: the next daemon is being started for the panes the last one left');
+    let waitTimer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      movingPanes,
+      new Promise<void>((resolve) => { waitTimer = setTimeout(resolve, MOVING_PANES_WAIT_MS); }),
+    ]);
+    clearTimeout(waitTimer);
   }
 
   // The daemon goes after its ack, not with it: wait for its exit line.

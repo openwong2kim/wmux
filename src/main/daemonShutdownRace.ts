@@ -21,6 +21,8 @@ export interface DaemonShutdownRaceResult {
   samePid?: true;
   /** The daemon said no and goes on as it was. Without it a failure is only a missing answer. */
   refused?: true;
+  /** With `refused`: only for now, so it is worth asking again. */
+  again?: true;
 }
 
 // Minimal client shape used here. Decouples this helper from DaemonClient so
@@ -51,8 +53,8 @@ export async function raceDaemonShutdown(
         );
       }),
     ]);
-    const refusal = ack as { status?: unknown; reason?: unknown } | null | undefined;
-    if (refusal?.status === 'refused') return { ok: false, refused: true, error: `refused: ${String(refusal.reason)}` };
+    const refusal = ack as { status?: unknown; reason?: unknown; again?: unknown } | null | undefined;
+    if (refusal?.status === 'refused') return { ok: false, refused: true, ...(refusal.again === true ? { again: true as const } : {}), error: `refused: ${String(refusal.reason)}` };
     // Surface the B′ `stateSaved` additive when the daemon reports it —
     // only an explicit boolean passes through (pre-B′ daemons omit it).
     const reported = (ack as { stateSaved?: unknown } | null | undefined)?.stateSaved;

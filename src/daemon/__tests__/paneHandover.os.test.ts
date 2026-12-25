@@ -66,7 +66,7 @@ describe('leavePanes', () => {
 
   it('goes on with every pane when one cannot be given', async () => {
     const panes = [pane('a', 10), pane('b', 20, { handOver: () => null })];
-    expect(await leavePanes({ panes: () => panes, native: native(), file })).toEqual({ ok: false, reason: 'pane b cannot move now' });
+    expect(await leavePanes({ panes: () => panes, native: native(), file })).toEqual({ ok: false, reason: 'pane b cannot move now', again: true });
     expect(calls).toEqual(['leave a', 'leave b', 'give a', 'back a 77 10', 'resume a', 'resume b']);
     expect(fs.existsSync(file)).toBe(false);
   });
@@ -85,7 +85,7 @@ describe('leavePanes', () => {
     expect(calls).toEqual(['leave a', 'resume a', 'resume b']);
     calls = [];
     const lists = [[pane('a', 10)], [pane('a', 10), pane('c', 30)]];
-    expect(await leavePanes({ panes: () => lists.shift()!, native: native(), file })).toEqual({ ok: false, reason: 'the panes changed meanwhile' });
+    expect(await leavePanes({ panes: () => lists.shift()!, native: native(), file })).toEqual({ ok: false, reason: 'the panes changed meanwhile', again: true });
     expect(calls).toEqual(['leave a', 'resume a']);
   });
 

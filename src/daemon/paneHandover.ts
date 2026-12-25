@@ -55,7 +55,8 @@ interface HandoverFile { version: 1; holder: PanesHeld; panes: HandedRecord[] }
 
 export type LeaveResult =
   | { ok: true; panes: number; letGo: () => void }
-  | { ok: false; reason: string };
+  /** `again`: only just now, e.g. a pane that opened or closed meanwhile. */
+  | { ok: false; reason: string; again?: true };
 
 /**
  * Stop reading every pane and leave them with the reaper. On `ok`, nothing may
@@ -81,7 +82,7 @@ export async function leavePanes(opts: {
 
   const given: Array<{ pane: LeavingPane; handed: HandedPane }> = [];
   let holding = false;
-  const callOff = (reason: string): LeaveResult => {
+  const callOff = (reason: string, again?: true): LeaveResult => {
     if (holding) native.unholdPanes?.();
     for (const { pane, handed } of given) {
       try { pane.handover!.takeBack(reaper, handed); } catch { /* the reaper ended: so did its copies */ }
@@ -89,7 +90,7 @@ export async function leavePanes(opts: {
     for (const pane of panes) {
       try { pane.handover!.resumeOutput(); } catch { /* it exited meanwhile */ }
     }
-    return { ok: false, reason };
+    return { ok: false, reason, ...(again ? { again } : {}) };
   };
 
   let timer: NodeJS.Timeout | undefined;
@@ -100,13 +101,13 @@ export async function leavePanes(opts: {
   clearTimeout(timer);
   // From here to the return everything is synchronous: no pane can appear or end unseen.
   if (opts.stopping?.()) return callOff('the daemon is stopping');
-  if (!left) return callOff('a pane did not stop reading in time');
+  if (!left) return callOff('a pane did not stop reading in time', true);
   const now = opts.panes();
-  if (now.length !== panes.length || now.some((p, i) => p.pid !== panes[i].pid)) return callOff('the panes changed meanwhile');
+  if (now.length !== panes.length || now.some((p, i) => p.pid !== panes[i].pid)) return callOff('the panes changed meanwhile', true);
   try {
     for (const pane of panes) {
       const handed = pane.handover!.handOver(reaper);
-      if (!handed) return callOff(`pane ${pane.id} cannot move now`);
+      if (!handed) return callOff(`pane ${pane.id} cannot move now`, true);
       given.push({ pane, handed });
     }
     const holder = native.holdPanes(opts.graceMs ?? HANDOVER_GRACE_MS);

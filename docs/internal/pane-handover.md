@@ -94,6 +94,10 @@ to keep, so it is replaced as before this change: the panes close and come back.
 - a pane on the in-box ConPTY,
 - input a program has not read yet after a short wait.
 
+Some of it is over a moment later: input that is read, a pane that opened or
+closed just then, a pane slow to stop. The answer says so (`again`), and where a
+no would end the panes the app asks a few times more before it replaces.
+
 No answer is not a no: the app waits longer than the old daemon may take
 (`HANDOVER_BUDGET_MS`), and then still sends no shutdown, which would end the
 panes together with the daemon.

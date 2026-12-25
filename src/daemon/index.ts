@@ -2453,6 +2453,7 @@ async function adoptPanes(
   sessions: DaemonSession[],
   sessionManager: DaemonSessionManager,
   processMonitor: ProcessMonitor,
+  stateWriter: StateWriter,
 ): Promise<Set<string>> {
   const adopted = new Set<string>();
   const tried = new Set<string>();
@@ -2463,7 +2464,10 @@ async function adoptPanes(
     try {
       if (handed.pid !== session.pid) throw new Error(`it holds pid ${handed.pid}, not ${session.pid}`);
       let scrollbackData: Buffer | undefined;
-      if (session.bufferDumpPath && fs.existsSync(session.bufferDumpPath)) scrollbackData = readBufferDump(session.bufferDumpPath);
+      // The last daemon may not have finished saving this pane's text: then the last snapshot's is still there.
+      // Read or not, the pane goes on.
+      const dump = session.bufferDumpPath ?? stateWriter.getBufferDumpPath(session.id);
+      try { if (fs.existsSync(dump)) scrollbackData = readBufferDump(dump); } catch (err) { log('warn', `[handover] pane ${session.id} goes on without its text:`, err); }
       const pane = sessionManager.adoptSession({
         id: session.id,
         cmd: session.cmd,
@@ -2625,7 +2629,7 @@ async function recoverSessions(
   };
 
   // Before anything below starts a shell.
-  const adoptedIds = left ? await adoptPanes(left, state.sessions, sessionManager, processMonitor) : new Set<string>();
+  const adoptedIds = left ? await adoptPanes(left, state.sessions, sessionManager, processMonitor, stateWriter) : new Set<string>();
   for (const id of adoptedIds) recoveredIds.add(id);
   if (leftChildren.length > 0) {
     const shells = new Set([...adoptedIds].map((id) => sessionManager.getSession(id)?.meta.pid));
@@ -9140,7 +9144,7 @@ function registerRpcHandlers(
   };
   // daemon.handOver — daemon.shutdown for a restart that keeps the panes: they
   // go to the daemon the caller starts next (paneHandover.ts). `refused`: this
-  // daemon goes on as it was, and nothing was lost.
+  // daemon goes on as it was, and nothing was lost. `again`: only for now.
   pipeServer.onRpc('daemon.handOver', async (params) => {
     if (shuttingDown) return { status: 'refused', reason: 'the daemon is stopping' };
     const asked = process.platform === 'win32' ? undefined : parseNextDaemon(params['next']);
@@ -9150,6 +9154,7 @@ function registerRpcHandlers(
       .filter(({ meta }) => meta.state === 'attached' || meta.state === 'detached')
       .map(({ meta, ptyProcess }) => ({ id: meta.id, pid: meta.pid, handover: (ptyProcess as TerminalPty).handover }));
     let reason = handoverBlocker();
+    let again: true | undefined;
     if (!reason) {
       let native;
       try { native = loadNativeTerminalCore('pane-handover-v1'); } catch { reason = 'this build cannot move panes'; }
@@ -9162,10 +9167,11 @@ function registerRpcHandlers(
           return { ...ended, panes: left.panes, ...(next ? { samePid: true } : {}) };
         }
         reason = left.reason;
+        again = left.again;
       }
     }
     log('info', `[handover] refused: ${reason}`);
-    return { status: 'refused', reason };
+    return { status: 'refused', reason, ...(again ? { again } : {}) };
   });
 }
 
