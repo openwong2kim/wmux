@@ -6,6 +6,7 @@ import { BOT_RPC, BOT_WORKER_MESSAGE_LIMITS } from '../../../shared/bot';
 import type { LedgerEntry } from '../../../shared/ledger';
 import type { RpcContext } from '../../../shared/rpc';
 import { WorkerMessageLimiter, deliverWorkerMessage, workerMessageText, type WorkerMessagePorts } from '../workerMessage';
+import { __resetConversationMarksForTesting, noteConversationSaved, setConversationMarkSaver, startConversation } from '../conversationMarks';
 import { __resetKeyPermitsForTesting, findKeyPermit, grantKeyPermit } from '../keyPermits';
 import { registerWorkerMessageRpc } from '../../pipe/handlers/workerMessage.rpc';
 import { WakeTaint, setWakeTaint } from '../wakeTaint';
@@ -60,6 +61,28 @@ describe('worker_message', () => {
     expect(await r.send('wtask-a1', 'x')).toMatchObject({ ok: false, code: 'not_now' });
     expect(r.submit).toHaveBeenCalledTimes(1);
     __resetKeyPermitsForTesting();
+  });
+
+  it('words from a conversation that read only connected folders ask nobody, and are written to the task\'s row before they go', async () => {
+    setConversationMarkSaver(async () => undefined);
+    try {
+      startConversation(BOT, { tainted: false, signedIn: false }, { fresh: true });
+      await noteConversationSaved(BOT, ['connectedRead'], ['/docs']);
+      const order: string[] = [];
+      const noteFolders = vi.fn(async () => { order.push('row'); return true; });
+      const r = rig({ noteFolders, submit: async () => { order.push('typed'); return true; } });
+      expect(await r.send('wtask-a1', 'the figures')).toMatchObject({ ok: true });
+      expect(noteFolders).toHaveBeenCalledWith('wtask-a1', ['/docs']);
+      expect(order).toEqual(['row', 'typed']);
+      for (const noted of [async () => false, async () => { throw new Error('disk'); }, undefined]) {
+        const no = rig({ noteFolders: noted });
+        expect(await no.send('wtask-a1', 'the figures')).toMatchObject({ ok: false, code: 'not_now' });
+        expect(no.submit).not.toHaveBeenCalled();
+      }
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('refuses another bot\'s task, an unknown or malformed one, and an ended task', async () => {

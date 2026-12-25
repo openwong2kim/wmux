@@ -59,6 +59,7 @@
 // turn ended, nothing typed into it) for RESUMED_IDLE_MS: then its agent is
 // stopped again the same way (createResumedIdleSweep), resumable once more.
 
+import { FOLDERS_NOT_WRITTEN, wroteFolders } from './workerMessage';
 import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from './keyPermits';
 import { holderInputsChanged } from './holderInputs';
 import fs from 'node:fs';
@@ -74,7 +75,7 @@ import type { ResumedBy } from './secretGrants';
 import type { WorkerSlots } from './workerSlots';
 import { getAgentSlots, type AgentSlots } from './agentSlots';
 import type { BotNoticeInput } from './botNotices';
-import { noteMarkRefusal, signedInRefusal } from './conversationMarks';
+import { foldersOfWords, noteMarkRefusal, signedInRefusal } from './conversationMarks';
 
 export const RECLAIMED_WORKERS_FILENAME = 'reclaimed-workers.json';
 export const RECLAIMED_WORKERS_VERSION = 1 as const;
@@ -1710,6 +1711,7 @@ export interface WorkerResumePorts {
    *  from outside text. */
   senderTainted?: (botId: string) => boolean;
   /** The owner's yes a bot's words need (keyAsk.ts askWorkerWords). Absent: none. */
+  noteFolders?: (taskId: string, folders: readonly string[]) => Promise<boolean>;
   askWords?: (botId: string, taskId: string, text: string) => { permit: string } | { why: string } | null;
   /** Why the bot's own worker budget refuses one more worker now, or null
    *  (a bot's resume starts a worker like its fan-out does). `starting`:
@@ -1792,6 +1794,9 @@ export async function resumeWorker(
     else botStarting.delete(booking.botId);
   };
   try {
+    // Before the words go: its result brings back the folders they come from.
+    const from = by.kind === 'bot' && message?.trim() && ports.store.get(taskId)?.botId === by.botId ? foldersOfWords(by.botId) : null;
+    if (from && !(await wroteFolders(ports, taskId, from))) return refuse('not_now', FOLDERS_NOT_WRITTEN);
     return await resumeOnce(ports, taskId, by, message, () => {
       // Its words go in once it is up: the owner's yes to them is spent.
       spendKeyPermit(yes.permit);

@@ -1031,6 +1031,23 @@ export class TaskLedger {
     });
   }
 
+  /** Connected folders whose words main hands a task's worker after its start
+   *  (LedgerDispatch.readFolders), added to those it has. No status change, no
+   *  rev bump, no transition event. Resolves true once the row holds them;
+   *  false for a row with no dispatch. */
+  recordReadFolders(id: string, folders: readonly string[]): Promise<boolean> {
+    return this.serialize(async () => {
+      const entry = this.entries.get(id);
+      if (!entry?.dispatch) return false;
+      const had = entry.dispatch.readFolders;
+      if (had && folders.every((f) => had.includes(f))) return true;
+      const updated: LedgerEntry = { ...entry, dispatch: copyDispatch({ ...entry.dispatch, readFolders: [...(had ?? []), ...folders] }) };
+      await this.append({ op: 'entry', entry: updated });
+      this.entries.set(id, updated);
+      return true;
+    });
+  }
+
   /** A capped connection's call count for a bot task, counted by main's
    *  signed-in gateway (main/connectors/workerGateway.ts), merged in place
    *  (mergeConnectorCalls: never lowered). No status change, no rev bump, no

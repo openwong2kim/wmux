@@ -744,6 +744,7 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
       senderConversationTainted: (botId) => conversationMarks(botId)?.tainted !== false,
       senderSignedIn: conversationSignedIn,
       senderTainted: runningWakeTainted,
+      noteFolders: (taskId, folders) => ledger.recordReadFolders(taskId, folders),
       askWords: (botId, taskId, text) => askWorkerWords(botId, { tool: 'worker_resume', taskId, text }, wordsTask(ledger.get(taskId))),
       stoppedByOwner: (taskId) => {
         const row = ledger.get(taskId);

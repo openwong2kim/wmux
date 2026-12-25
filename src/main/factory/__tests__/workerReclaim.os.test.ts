@@ -1,5 +1,6 @@
 // A bot worker whose task ended stops (its agent only, the pane stays) and
 // can resume the same conversation; nothing else is ever reclaimed.
+import { __resetConversationMarksForTesting, noteConversationSaved, setConversationMarkSaver, startConversation } from '../conversationMarks';
 import { __resetKeyPermitsForTesting, findKeyPermit, grantKeyPermit } from '../keyPermits';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -928,7 +929,18 @@ describe('a research task (scratch folder, no worktree)', () => {
     expect(findKeyPermit(BOT, 'f')).toBe(yes);
     up = true;
     askWords.mockClear();
-    expect(await resumeWorker(base, TASK, by, 'send the figures')).toMatchObject({ ok: true });
+    // Words from connected folders are written to the task's row first.
+    const noteFolders = vi.fn(async () => false);
+    setConversationMarkSaver(async () => undefined);
+    startConversation(BOT, { tainted: false, signedIn: false }, { fresh: true });
+    await noteConversationSaved(BOT, ['connectedRead'], ['/docs']);
+    expect(await resumeWorker({ ...base, noteFolders }, TASK, by, 'send the figures')).toMatchObject({ ok: false, code: 'not_now' });
+    expect(askWords).not.toHaveBeenCalled();
+    noteFolders.mockResolvedValue(true);
+    expect(await resumeWorker({ ...base, noteFolders }, TASK, by, 'send the figures')).toMatchObject({ ok: true });
+    expect(noteFolders).toHaveBeenLastCalledWith(TASK, ['/docs']);
+    setConversationMarkSaver(null);
+    __resetConversationMarksForTesting();
     expect(findKeyPermit(BOT, 'f')).toBeNull();
     expect(askWords).toHaveBeenCalledTimes(1);
     __resetKeyPermitsForTesting();

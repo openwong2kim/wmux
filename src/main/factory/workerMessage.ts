@@ -30,7 +30,7 @@ import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, runningWakeTainted, type Gue
 import { askWorkerWords } from './keyAsk';
 import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from './keyPermits';
 import { currentWakeId } from './wakeQueue';
-import { conversationMarks, conversationSignedIn, noteMarkRefusal, signedInRefusal } from './conversationMarks';
+import { conversationMarks, conversationSignedIn, foldersOfWords, noteMarkRefusal, signedInRefusal } from './conversationMarks';
 
 export const WORKER_MESSAGE_TASK_RE = /^wtask-[A-Za-z0-9_-]{1,80}$/;
 
@@ -63,6 +63,9 @@ export interface WorkerMessagePorts {
   /** The owner's yes these words need (keyAsk.ts askWorkerWords). Default:
    *  the questions that run. */
   askWords?: typeof askWorkerWords;
+  /** Write the connected folders the words come from to the task's row, whose
+   *  result then brings them back (TaskLedger.recordReadFolders). */
+  noteFolders?: (taskId: string, folders: readonly string[]) => Promise<boolean>;
   now?: () => number;
 }
 
@@ -181,6 +184,7 @@ export async function deliverWorkerMessage(
   // What the bot read in the owner's folders could go out in these words.
   const asked = (ports.askWords ?? askWorkerWords)(botId, { tool: 'worker_message', taskId, text }, wordsTask(row));
   if (asked && 'why' in asked) return refuse('not_now', asked.why);
+  const from = foldersOfWords(botId);
   const now = (ports.now ?? Date.now)();
   const limited = limiter.take(taskId, now);
   if (limited) return refuse('rate_limited', limited);
@@ -196,6 +200,7 @@ export async function deliverWorkerMessage(
       pane = null;
     }
     if (!pane) return refuse('not_running', 'the worker\'s agent is not running in its pane; nothing was typed');
+    if (from && !(await wroteFolders(ports, taskId, from))) return refuse('not_now', FOLDERS_NOT_WRITTEN);
     // The wait for a quiet pane can be long: who may write, and to what, is
     // asked again right before the text goes in.
     const stillOk = (): string | null => {
@@ -217,6 +222,17 @@ export async function deliverWorkerMessage(
   } finally {
     limiter.done(taskId);
     if (asked) giveBackKeyPermit(asked.permit);
+  }
+}
+
+export const FOLDERS_NOT_WRITTEN = 'wmux could not save that these words come from a conversation that read the owner\'s connected folders, so they were not sent; try again';
+
+/** noteFolders, false when it is not there or failed. */
+export async function wroteFolders(ports: Pick<WorkerMessagePorts, 'noteFolders'>, taskId: string, folders: readonly string[]): Promise<boolean> {
+  try {
+    return (await ports.noteFolders?.(taskId, folders)) === true;
+  } catch {
+    return false;
   }
 }
 

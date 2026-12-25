@@ -150,7 +150,7 @@ import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from '../../factory/k
 import { recordSignInUse } from '../../factory/vaultLog';
 import { getConnectorStore, isConnectionKey, type ConnectorStore } from '../../factory/connectorStore';
 import { gatewayConnectorsOf, gatewayReadyRefusal, gatewayShapeRefusal, workerGatewayOAuth, type GatewayOAuth } from '../../connectors/workerGateway';
-import { conversationFolders, conversationNoted, conversationMarks, conversationSignedIn, conversationTainted, noteMarkRefusal, signedInRefusal } from '../../factory/conversationMarks';
+import { foldersOfWords, conversationMarks, conversationSignedIn, conversationTainted, noteMarkRefusal, signedInRefusal } from '../../factory/conversationMarks';
 import { probeBotExecSupport } from '../../factory/botExecSandbox';
 import { checkConnector } from '../../connectors/checkConnector';
 import type { ConnectorCheckResult } from '../../../shared/connectorCheck';
@@ -2098,7 +2098,7 @@ export function registerFanOutRpc(
     // SHA. A signed-in request keeps the asking wake's own mark (its
     // connections taint its tasks, not the wake): a held one forced tainted
     // would be refused on its retry. It keeps the asking wake's kind with it.
-    const readFolders = bot && !workflow && conversationNoted(bot.botId, 'connectedRead') ? conversationFolders(bot.botId) : undefined;
+    const readFolders = (bot && !workflow ? foldersOfWords(bot.botId) : null) ?? undefined;
     const heldRequest: HeldFanoutRequest | undefined = bot && !workflow ? {
       args: heldFanoutArgs(params),
       threadId: botNoticeThread,

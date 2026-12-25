@@ -287,6 +287,12 @@ export function conversationFolders(botId: string): string[] {
   return [...(foldersOf(botId).get(botId) ?? [])];
 }
 
+/** Those its words to a worker come from (LedgerDispatch.readFolders); null:
+ *  it has read in none. */
+export function foldersOfWords(botId: string): string[] | null {
+  return conversationNoted(botId, 'connectedRead') ? conversationFolders(botId) : null;
+}
+
 /** The same for its saved record. */
 export function savedConversationFolders(botId: string): string[] {
   return ofWake.has(botId) ? [] : conversationFolders(botId);
