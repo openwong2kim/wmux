@@ -186,6 +186,12 @@ describe('connected folders', () => {
       expect(await ask('Grep', { pattern: 'x', path: other })).toBe('deny');
       expect(await ask('Glob', { pattern: '*', path: work })).toBe('deny');
       expect(await ask('Read', { file_path: path.join(docs, 'app', '.eslintrc') })).toBe('deny');
+      // The folder is the bot's repository as well.
+      const same = preHook(await botOptions({ exec: true, repoRoot: docs, connected: () => list }));
+      const inRepo = async (tool_name: string, tool_input: Record<string, unknown>) => decision(await same({ tool_name, tool_input })).permissionDecision;
+      expect(await inRepo('Read', { file_path: path.join(docs, 'a.md') })).toBe('allow');
+      expect(await inRepo('Grep', { pattern: 'x', path: docs })).toBe('allow');
+      expect(await inRepo('Read', { file_path: path.join(other, 'b.md') })).toBe('deny');
     } finally {
       noteFilesTurn(running.id, null);
     }

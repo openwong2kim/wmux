@@ -115,6 +115,19 @@ describe('a routine that new files start', () => {
     expect($('[data-files-routine-error]').textContent).toContain('too many routines');
   });
 
+  it('a save that ends after another form was opened leaves that form, with what is in it', async () => {
+    let end = (_r: unknown): void => undefined;
+    await mount([], { [LEAD]: ['/Users/me/Downloads'] }, vi.fn(() => new Promise((r) => { end = r; })));
+    await click('[data-files-routine-new]');
+    await fill('[data-files-routine-prompt]', 'Sort them.');
+    await click('[data-files-routine-save]');
+    await click('[data-files-routine-new]');
+    await fill('[data-files-routine-prompt]', 'Another one.');
+    await act(async () => { end({ ok: true, id: 'r-files0001' }); });
+    expect($<HTMLTextAreaElement>('[data-files-routine-prompt]').value).toBe('Another one.');
+    expect(useStore.getState().schedulesRoutineId).toBeNull();
+  });
+
   it('says what came while nobody looked and starts it, and changes one the owner made', async () => {
     const { set, routineOwner } = await mount([files({ files: { waiting: 1, missed: 12 }, quietHours: { start: '22:00', end: '07:00' } })], { [LEAD]: ['/Users/me/Downloads'] });
     await click('[data-bot-routine="r-files0001"] button');
@@ -145,5 +158,7 @@ describe('a routine that new files start', () => {
     expect(routineStateText(files())).toBe('Active');
     expect(routineStateText(files({ files: { waiting: 0, missed: 0, trouble: 'gone' } }))).toBe('Folder cannot be read now');
     expect([parseEndings(''), parseEndings('PDF; .pdf jpg'), parseEndings('../x')]).toEqual([[], ['pdf', 'jpg'], null]);
+    // These would mean every file.
+    expect(['.', '*.', '*', 'pdf, .', ' , '].map(parseEndings)).toEqual([null, null, null, null, []]);
   });
 });

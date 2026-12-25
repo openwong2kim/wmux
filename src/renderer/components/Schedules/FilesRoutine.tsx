@@ -4,7 +4,7 @@
 // bot's connected folders (main/factory/fileWatch.ts), and what the routine's
 // page says of it: what came while nobody looked, with the button that starts
 // it, why the folder cannot be looked at, and what such a run may do.
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import type { BotRoutine, RoutineOwnerSetParams } from '../../../shared/botRoutine';
 import type { BotConnectedView, ConnectedFolderView } from '../../../shared/botConnectedFolder';
 import { ROUTINE_LIMITS } from '../../../shared/botRoutine';
@@ -63,9 +63,9 @@ export function useFolderBots(): FolderBot[] {
   return bots;
 }
 
-/** "pdf, .JPG" as ['pdf', 'jpg']; null: something in it is no file ending. */
+/** "pdf, .JPG" as ['pdf', 'jpg']; null: something in it is no file ending, "." and "*." too. */
 export function parseEndings(text: string): string[] | null {
-  const all = text.split(/[\s,;]+/).map((e) => e.replace(/^\*?\./, '').toLowerCase()).filter(Boolean);
+  const all = text.split(/[\s,;]+/).filter(Boolean).map((e) => e.replace(/^\*?\./, '').toLowerCase());
   return all.length <= 20 && all.every((e) => /^[a-z0-9]{1,12}$/.test(e)) ? [...new Set(all)] : null;
 }
 
@@ -88,6 +88,8 @@ export function FilesRoutineEditor({ bots, original, at, onClose, onSaved }: {
   const [tried, setTried] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const open = useRef(true);
+  useEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
   const folders = bots.find((b) => b.id === botId)?.folders ?? [];
   const kinds = parseEndings(endings);
   const title = (name ?? deriveName(prompt)).trim();
@@ -107,6 +109,8 @@ export function FilesRoutineEditor({ bots, original, at, onClose, onSaved }: {
         schedule: { kind: 'files', folder, ...(kinds.length > 0 ? { endings: kinds } : {}) },
         ...(original ? { routineId: original.id, ...(original.quietHours ? { quietHours: original.quietHours } : {}) } : {}),
       });
+      // Another pane was opened meanwhile: it stays, with what is in it.
+      if (!open.current) return;
       if (r.ok) onSaved(r.id);
       else setError(r.message);
     } catch (err) {

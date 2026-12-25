@@ -373,14 +373,12 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
   return {
     start() {
       if (getRoutineStore()) return;
-      let asleep = false;
       const files: FileWatch = new FileWatch({
         dir: path.join(path.dirname(routinesPath(deps.wmuxDir())), 'file-watch'),
         routines: watchedRoutines(() => store),
         wakes: getWakeQueue,
         folder: watchedFolder,
         changes: getFolderChanges,
-        asleep: () => asleep,
         counted: (botId) => store.filesCounted(botId),
       });
       const store: RoutineStore = new RoutineStore({
@@ -467,8 +465,8 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
       // A routine wake the queue dropped by its own rule gets its card.
       const offDropped = onWakeDropped((item) => getRoutineStore()?.couldNotStart(item));
       const offClosed = onFolderClosed(() => files.changed());
-      const sleep = (): void => { asleep = true; };
-      const wake = (): void => { asleep = false; files.changed(); };
+      const sleep = (): void => files.sleep(true);
+      const wake = (): void => files.sleep(false);
       powerMonitor.on('suspend', sleep);
       powerMonitor.on('resume', wake);
       off = () => {

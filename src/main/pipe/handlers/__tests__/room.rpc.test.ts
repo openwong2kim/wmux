@@ -12,7 +12,9 @@ import type { BotBinding, BotProfile, BotRole } from '../../../../shared/bot';
 import type { Fact, FactDraft } from '../../../../shared/facts';
 import type { RpcContext } from '../../../../shared/rpc';
 import type { WakeItem } from '../../../../shared/wake';
-import { WakeTaint, setWakeTaint } from '../../../factory/wakeTaint';
+import { RoomFileStore } from '../../../factory/roomFiles';
+import { __setBotCommandRulesStoreForTesting } from '../../../factory/botCommandRules';
+import { noteFilesTurn, WakeTaint, setWakeTaint } from '../../../factory/wakeTaint';
 import { ROOM_LIMITS, type RoomCard, type ThreadId } from '../../../../shared/room';
 
 const ROOM_TITLE_MAX = ROOM_LIMITS.TITLE_MAX;
@@ -934,6 +936,64 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       expect(await handleRoomPost({ kind: 'status', title: 'over to you', mentions: [dev.id] }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('mention no other bot') });
     } finally {
       setWakeTaint(null);
+    }
+  });
+
+  it('in such a turn a post takes files from that folder and the bot\'s work folder only, under the rules of a read there', async () => {
+    const mine = bot('ws1', 'lead');
+    const s = setup([mine]);
+    const at = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-room-files-')));
+    const put = (rel: string) => { const p = path.join(at, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, rel); return p; };
+    const [bill, secret, own, repo, task] = ['in/bill.pdf', 'in/.secret', 'bots/mine/sum.md', 'repo/report.pdf', 'trees/t1/out.md'].map(put);
+    const inbox = path.join(at, 'in');
+    const asked: string[] = [];
+    const store = new RoomFileStore({ root: path.join(at, 'store') });
+    const deps = {
+      ...s.deps, signedIn: () => false, files: () => store,
+      fileRoots: async () => ({ roots: [path.join(at, 'repo')], owned: [{ dir: path.join(at, 'bots/mine'), parent: path.join(at, 'bots') }, { dir: path.join(at, 'trees/t1'), parent: path.join(at, 'trees') }], base: path.join(at, 'repo'), work: path.join(at, 'bots/mine') }),
+      readWatched: async (_b: unknown, source: string) => { asked.push(source); return source === secret ? { ok: false as const, reason: 'it is closed' } : { ok: true as const, input: { file_path: source } }; },
+    };
+    s.wake.thread = `dm:${mine.id}`;
+    s.wake.id = { wakeId: 'w-files', attempt: 1 };
+    const item: WakeItem = { id: 'w-files', botId: mine.id, workspaceId: 'ws1', reason: { kind: 'routine', routineId: 'r-1', dueAt: 1, files: true }, priority: 2, enqueuedAt: 1, attempts: 1, state: 'running' };
+    const runningWake = () => ({ item, startedAt: 1 });
+    const post = (file: string) => handleRoomPost({ kind: 'status', title: `Here is ${file}`, files: [file] } as never, asBot(mine), deps);
+    setWakeTaint(new WakeTaint({ facts: () => [], handoff: () => null, taskRow: () => null, runningWake }), runningWake);
+    try {
+      noteFilesTurn(item.id, inbox);
+      for (const f of [repo, task, path.join(at, 'in/../repo/report.pdf')]) {
+        expect(await post(f), f).toMatchObject({ ok: false, code: 'file', message: expect.stringContaining('takes files only from') });
+      }
+      expect(asked).toEqual([]);
+      expect(await post(secret)).toMatchObject({ ok: false, code: 'file', message: expect.stringContaining('it is closed') });
+      expect(await post(bill)).toMatchObject({ ok: true, card: { files: [{ name: 'bill.pdf' }] } });
+      // A name alone is one of that folder's.
+      expect(await post('bill.pdf')).toMatchObject({ ok: true });
+      expect(await post(own)).toMatchObject({ ok: true, card: { files: [{ name: 'sum.md' }] } });
+      // With the real check: what a read there leaves on the conversation, and what is closed.
+      const real = { ...deps, readWatched: undefined };
+      const postReal = (file: string) => handleRoomPost({ kind: 'status', title: `Real ${file}`, files: [file] } as never, asBot(mine), real);
+      setConversationMarkSaver(async () => undefined);
+      startConversation(mine.id, { tainted: false, signedIn: false }, { fresh: true });
+      expect(await postReal(bill)).toMatchObject({ ok: false, message: expect.stringContaining('disconnected') });
+      mine.connected = [{ path: inbox, access: 'read' }];
+      __setBotCommandRulesStoreForTesting({ commandsEnabled: () => true } as never);
+      expect(await postReal(secret)).toMatchObject({ ok: false, message: expect.stringContaining('closed') });
+      expect(await postReal(bill)).toMatchObject({ ok: true });
+      expect(conversationFolders(mine.id)).toEqual([inbox]);
+      // Its folder is not known: the work folder alone.
+      noteFilesTurn(item.id, null);
+      expect(await post(bill)).toMatchObject({ ok: false, code: 'file' });
+      // In any other turn as before.
+      item.reason = { kind: 'human', text: 'x', source: 'desktop' };
+      expect(await post(repo)).toMatchObject({ ok: true });
+    } finally {
+      noteFilesTurn(item.id, null);
+      __setBotCommandRulesStoreForTesting(null);
+      setConversationMarkSaver(null);
+      endConversation(mine.id);
+      setWakeTaint(null);
+      fs.rmSync(at, { recursive: true, force: true });
     }
   });
 

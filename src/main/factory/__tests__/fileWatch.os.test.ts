@@ -275,6 +275,100 @@ describe('a files routine', () => {
     expect(watch.counts(ID)).toEqual({ waiting: 0, missed: 2 });
   });
 
+  it('a pause leaves the files of a turn that runs apart: done when it ends well, counted when it is cut', async () => {
+    const pause = () => { routine = { ...routine, state: 'paused', paused: { reason: 'owner', at: now } }; };
+    put('a.pdf');
+    await looks(2);
+    expect(names()).toEqual(['a.pdf']);
+    last('running');
+    put('b.pdf');
+    await looks(2);
+    pause();
+    await looks();
+    expect(watch.counts(ID)).toEqual({ waiting: 1, missed: 1 });
+    last('done');
+    await looks();
+    expect(watch.counts(ID)).toEqual({ waiting: 0, missed: 1 });
+    // One that is cut while paused was not looked at to the end.
+    routine = { ...routine, state: 'active', paused: undefined };
+    await looks(2);
+    put('c.pdf');
+    await looks(2);
+    expect(names()).toEqual(['c.pdf']);
+    last('running');
+    pause();
+    await looks();
+    last('interrupted');
+    await looks();
+    expect(watch.counts(ID)).toEqual({ waiting: 0, missed: 2 });
+  });
+
+  it('counts what came while the computer slept, also when no round ran at either end and a look was under way', async () => {
+    let hold: Promise<void> | null = null;
+    watch.dispose();
+    watch = make({ probe: (async (q: never, ms?: number) => { const r = await probeFolder(q, ms); await hold; return r; }) as typeof probeFolder });
+    await looks(2);
+    watch.sleep(true);
+    put('night.pdf');
+    watch.sleep(false);
+    await looks(2);
+    put('day.pdf');
+    await looks(2);
+    expect(names()).toEqual(['day.pdf']);
+    expect(watch.counts(ID)).toMatchObject({ missed: 1 });
+    done();
+    await looks();
+    // A look that was asked before the sleep says nothing of what is there after it.
+    let go = (): void => undefined;
+    hold = new Promise((r) => { go = r; });
+    now += FILE_WATCH.LOOK_MS;
+    const round = watch.look();
+    await vi.waitFor(() => { expect(watch.ready()).toBe(true); }, { timeout: 5_000 });
+    await new Promise((r) => { setTimeout(r, 500); });
+    watch.sleep(true);
+    put('night 2.pdf');
+    watch.sleep(false);
+    go();
+    hold = null;
+    await round;
+    await looks(3);
+    expect(wakes).toHaveLength(1);
+    expect(watch.counts(ID)).toEqual({ waiting: 0, missed: 2 });
+  });
+
+  it('a save that fails, or a wake that is not queued, is none of the hour\'s; what changes during a save is saved after it', async () => {
+    put('a.pdf');
+    await looks();
+    const kept = path.join(dir, 'watch');
+    fs.rmSync(kept, { recursive: true });
+    fs.writeFileSync(kept, 'in the way');
+    await looks(FILE_WATCH.PER_HOUR + 2);
+    fs.rmSync(kept);
+    await looks();
+    expect(names()).toEqual(['a.pdf']);
+    done();
+    queued = false;
+    put('b.pdf');
+    for (let i = 0; i <= FILE_WATCH.PER_HOUR; i++) { now += FILE_WATCH.AGAIN_MS; await looks(); }
+    queued = true;
+    now += FILE_WATCH.AGAIN_MS;
+    await looks();
+    expect(names()).toEqual(['b.pdf']);
+    // The owner cuts the turn while its state is on its way to the disk.
+    last('running');
+    const { dueAt } = wakes.at(-1)!.reason as { dueAt: number };
+    const rename = fs.promises.rename;
+    const spy = vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => {
+      if (String(to).endsWith(`${ID}.json`)) { spy.mockRestore(); watch.cut(ID, dueAt); }
+      return rename(from, to);
+    });
+    await looks();
+    expect(watch.counts(ID)).toEqual({ waiting: 0, missed: 1 });
+    last('interrupted');
+    await looks();
+    expect(JSON.parse(fs.readFileSync(path.join(kept, `${ID}.json`), 'utf8'))).toMatchObject({ missed: ['b.pdf'] });
+  });
+
   it('is not started by what a bot put there, nor when the owner moves that back; a new file of the same name starts it', async () => {
     placed = [{ p: path.join(folder, 'bot.pdf'), id: contentHash('by the bot'), size: 10 }];
     put('bot.pdf', 'by the bot');
