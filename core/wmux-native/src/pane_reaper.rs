@@ -19,6 +19,10 @@
 //! keep <0|1>                       the "keep background processes" setting
 //! disarm                           a clean daemon exit: clear every held job's
 //!                                  limit, then exit
+//! hold <event> <ms>                the daemon ends on purpose and its panes go to
+//!                                  the next one (docs/internal/pane-handover.md);
+//!                                  event is a handle in this process
+//! unhold                           it stays after all
 //! ```
 //!
 //! End of input without `disarm`: if the daemon has ended, each held pane is
@@ -27,6 +31,11 @@
 //! grace, and with `keep` on the programs on that console are ended here, as
 //! its close event would have), then this process exits. If the daemon still
 //! runs (it dropped this copy), it exits and stops nothing.
+//!
+//! After `hold`, the daemon has copied every handle its panes need into this
+//! process, which keeps them open by running. The next daemon copies them out
+//! and signals the event, and this process exits and stops nothing. When no
+//! daemon does within `ms`, the panes are stopped as after a crash.
 
 use std::ffi::OsString;
 
@@ -46,6 +55,11 @@ pub enum Message {
     },
     Keep(bool),
     Disarm,
+    Hold {
+        event: usize,
+        ms: u32,
+    },
+    Unhold,
 }
 
 /// One protocol line, or None for anything else.
@@ -68,6 +82,11 @@ pub fn parse(line: &str) -> Option<Message> {
             _ => return None,
         },
         "disarm" => Message::Disarm,
+        "hold" => Message::Hold {
+            event: words.next()?.parse().ok()?,
+            ms: words.next()?.parse().ok()?,
+        },
+        "unhold" => Message::Unhold,
         _ => return None,
     };
     words.next().is_none().then_some(message)
@@ -196,6 +215,7 @@ mod windows {
         let daemon = Owned(daemon);
         let mut panes: HashMap<u64, Pane> = HashMap::new();
         let mut keep = false;
+        let mut held: Option<(Owned, u32)> = None;
         for line in input.lines() {
             let Ok(line) = line else { break };
             match parse(&line) {
@@ -233,6 +253,8 @@ mod windows {
                     panes.remove(&id);
                 }
                 Some(Message::Keep(on)) => keep = on,
+                Some(Message::Hold { event, ms }) => held = Some((Owned(event as Handle), ms)),
+                Some(Message::Unhold) => held = None,
                 Some(Message::Disarm) => {
                     // The daemon cleared them already; a clear it was refused
                     // gets one more try here.
@@ -251,6 +273,12 @@ mod windows {
         if unsafe { WaitForSingleObject(daemon.0, DAEMON_END_WAIT_MS) } != WAIT_OBJECT_0 {
             // The daemon dropped this copy and holds its panes itself.
             return 0;
+        }
+        if let Some((taken, ms)) = held {
+            if unsafe { WaitForSingleObject(taken.0, ms) } == WAIT_OBJECT_0 {
+                return 0;
+            }
+            eprintln!("wmux-native pane-reaper: no daemon took the panes over in {ms} ms");
         }
         std::thread::spawn(|| {
             std::thread::sleep(STOP_DEADLINE);
@@ -288,6 +316,8 @@ mod tests {
         assert_eq!(parse("keep 1"), Some(Message::Keep(true)));
         assert_eq!(parse("keep 0"), Some(Message::Keep(false)));
         assert_eq!(parse("disarm"), Some(Message::Disarm));
+        assert_eq!(parse("hold 88 60000"), Some(Message::Hold { event: 88, ms: 60_000 }));
+        assert_eq!(parse("unhold"), Some(Message::Unhold));
     }
 
     #[test]
@@ -306,6 +336,11 @@ mod tests {
             "keep 1 1",
             "disarm now",
             "stop 7",
+            "hold",
+            "hold 88",
+            "hold 88 -1",
+            "hold 88 5 5",
+            "unhold 1",
         ] {
             assert_eq!(parse(line), None, "{line:?}");
         }
@@ -313,7 +348,7 @@ mod tests {
 
     #[test]
     fn another_protocol_or_no_daemon_exits_at_once() {
-        assert_eq!(run(&[OsString::from("1"), OsString::from("40")]), 1);
+        assert_eq!(run(&[OsString::from("2"), OsString::from("40")]), 1);
         assert_eq!(run(&[OsString::from(PROTOCOL)]), 1);
         assert_eq!(run(&[OsString::from(PROTOCOL), OsString::from("x")]), 1);
         assert_eq!(run(&[]), 1);
