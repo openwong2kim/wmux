@@ -44,7 +44,14 @@ export function scopeToAsk(service: Pick<ConnectorService, 'readScopes'> | undef
   const stay = offered?.includes('offline_access') || signInOffers?.includes('offline_access');
   return [...new Set([...ask, ...(stay ? ['offline_access'] : [])])].join(' ');
 }
-const clientKey = (clientId: string, issuer: string | undefined): string => `${issuer ?? ''} ${clientId}`;
+const clientKey = (clientId: string, issuer: string | undefined): string => `${(issuer ?? '').replace(/\/$/, '')} ${clientId}`;
+
+/** Whether two names are one sign-in server: the same, or apart by one `/` at
+ *  the end only. Google's services name it with one, its own metadata without,
+ *  and the SDK takes both. Pure. */
+export function sameIssuer(a: string | undefined, b: string | undefined): boolean {
+  return !!a && !!b && (a === b || `${a}/` === b || a === `${b}/`);
+}
 
 /** Main-only OAuth sessions. Interactive auth is always an explicit owner action. */
 export class ConnectorOAuth {
@@ -398,7 +405,7 @@ export class ConnectorOAuth {
         saveDiscoveryState: async (value) => {
           valid();
           const metadata = value.authorizationServerMetadata;
-          if (!metadata?.issuer || metadata.issuer !== value.authorizationServerUrl) throw new Error('Issuer mismatch');
+          if (!metadata?.issuer || !sameIssuer(metadata.issuer, value.authorizationServerUrl)) throw new Error('Issuer mismatch');
           // A pre-registered secret belongs to this exact issuer/token endpoint.
           // A resource's discovery document cannot redirect it to another host.
           if (suppliedClient && (metadata.issuer !== suppliedClient.issuer || metadata.token_endpoint !== suppliedClient.tokenEndpoint)) throw new Error('OAuth client destination changed');
@@ -406,7 +413,7 @@ export class ConnectorOAuth {
           if (metadata.authorization_endpoint) allowedUrl(metadata.authorization_endpoint);
           if (metadata.token_endpoint) allowedUrl(metadata.token_endpoint);
           if (metadata.registration_endpoint) allowedUrl(metadata.registration_endpoint);
-          if (!interactive && saved?.tokens.issuer !== metadata.issuer) throw new Error('Issuer changed');
+          if (!interactive && !sameIssuer(saved?.tokens.issuer, metadata.issuer)) throw new Error('Issuer changed');
           if (interactive && discovery?.authorizationServerMetadata?.issuer !== metadata.issuer) {
             if (!metadata.authorization_endpoint) throw new Error('Missing authorization endpoint');
             // Exactly the addresses the catalog has for this service: the

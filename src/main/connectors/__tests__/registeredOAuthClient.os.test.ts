@@ -4,14 +4,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { ConnectorOAuth } from '../connectorOAuth';
+import { ConnectorOAuth, sameIssuer } from '../connectorOAuth';
 import { ConnectorOAuthStore } from '../oauthStore';
 import type { Connector } from '../../../shared/botConnector';
 import type { ConnectorOAuthClient } from '../../../shared/connectorOAuth';
 
 const cleanup: Array<() => void> = [];
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
-async function fixture(changedDestination = false) {
+async function fixture(changedDestination = false, namedAs = 'https://issuer.example') {
   const reserve = createServer();
   await new Promise<void>((resolve) => reserve.listen(0, '127.0.0.1', resolve));
   const port = (reserve.address() as AddressInfo).port;
@@ -25,7 +25,7 @@ async function fixture(changedDestination = false) {
   const fetcher: typeof fetch = async (input, init) => {
     const url = String(input); requests.push({ url, body: String(init?.body ?? '') });
     const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
-    if (url.includes('oauth-protected-resource')) return json({ resource: connector.remote!.url, authorization_servers: [supplied.issuer], scopes_supported: ['read'] });
+    if (url.includes('oauth-protected-resource')) return json({ resource: connector.remote!.url, authorization_servers: [namedAs], scopes_supported: ['read'] });
     if (url.includes('oauth-authorization-server')) return json({ issuer: supplied.issuer, authorization_endpoint: 'https://issuer.example/authorize', token_endpoint: changedDestination ? 'https://other.example/token' : supplied.tokenEndpoint, response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['client_secret_post'], authorization_response_iss_parameter_supported: true });
     if (url === supplied.tokenEndpoint) {
       const body = new URLSearchParams(String(init?.body));
@@ -71,4 +71,16 @@ it('refuses changed token destinations before opening a browser or sending clien
   expect(f.opened()).toBe(0);
   expect(f.requests.every((r) => !r.body.includes('registered-secret'))).toBe(true);
   expect(f.store.read(f.connector.id, f.connector.remote!.url)).toBeUndefined();
+});
+it('signs in and refreshes where the service names its sign-in server with a slash at the end (Google)', async () => {
+  const f = await fixture(false, 'https://issuer.example/');
+  expect(await f.manager.connect(f.connector.id, f.supplied)).toEqual({ status: 'authorized' });
+  const saved = f.store.read(f.connector.id, f.connector.remote!.url)!;
+  f.store.write(f.connector.id, { ...saved, expiresAt: 0 });
+  expect(await f.manager.accessToken(f.connector.id)).toBe('account-token');
+  expect(f.opened()).toBe(1);
+});
+it('takes no other difference between two names of a sign-in server', () => {
+  expect(sameIssuer('https://a.example', 'https://a.example/')).toBe(true);
+  for (const [a, b] of [['https://a.example', 'https://a.example//'], ['https://a.example', 'https://a.example/x'], ['https://a.example', 'http://a.example'], ['https://a.example', undefined], [undefined, undefined]] as const) expect(sameIssuer(a, b)).toBe(false);
 });
