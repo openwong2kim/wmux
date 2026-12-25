@@ -252,7 +252,7 @@ describe('the other rows', () => {
   });
 
   it('says that only the newest are shown also when it was files that were left out', async () => {
-    const made = (n: number) => Array.from({ length: n }, (_, i) => ({ path: `f${i}.md`, hash: null, outside: false, at: NOW - i, made: true }));
+    const made = (n: number) => Array.from({ length: n }, (_, i) => ({ path: `f${i}.md`, hash: null, outside: false, at: NOW - i, made: true as const }));
     expect(await list({ made: made(BOT_ACTIVITY_MAX) })).not.toHaveProperty('more');
     expect(await list({ made: made(BOT_ACTIVITY_MAX + 1) })).toMatchObject({ more: true });
   });
