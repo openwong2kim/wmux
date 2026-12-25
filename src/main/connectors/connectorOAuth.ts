@@ -44,14 +44,20 @@ export function scopeToAsk(service: Pick<ConnectorService, 'readScopes'> | undef
   const stay = offered?.includes('offline_access') || signInOffers?.includes('offline_access');
   return [...new Set([...ask, ...(stay ? ['offline_access'] : [])])].join(' ');
 }
-const clientKey = (clientId: string, issuer: string | undefined): string => `${(issuer ?? '').replace(/\/$/, '')} ${clientId}`;
+/** The one spelling of a sign-in server's name: an origin with no path or
+ *  only `/` is written with no `/`; anything else stays as it is. Google's
+ *  services name it with one, its own metadata without, and the SDK takes
+ *  both. Pure. */
+const issuerName = (issuer: string): string => {
+  try { const { origin } = new URL(issuer); return issuer === `${origin}/` ? origin : issuer; } catch { return issuer; }
+};
 
-/** Whether two names are one sign-in server: the same, or apart by one `/` at
- *  the end only. Google's services name it with one, its own metadata without,
- *  and the SDK takes both. Pure. */
-export function sameIssuer(a: string | undefined, b: string | undefined): boolean {
-  return !!a && !!b && (a === b || `${a}/` === b || a === `${b}/`);
+/** Whether two names are of one sign-in server (issuerName). Pure. */
+export function sameIssuer(a: string | null | undefined, b: string | null | undefined): boolean {
+  return !!a && !!b && issuerName(a) === issuerName(b);
 }
+
+const clientKey = (clientId: string, issuer: string | undefined): string => `${issuerName(issuer ?? '')} ${clientId}`;
 
 /** Main-only OAuth sessions. Interactive auth is always an explicit owner action. */
 export class ConnectorOAuth {
@@ -357,7 +363,7 @@ export class ConnectorOAuth {
       if (interactive) callback = await createOAuthCallback(state, controller.signal, (issuer) => {
         const metadata = discovery?.authorizationServerMetadata;
         if (!metadata?.issuer) return false;
-        return issuer === null ? issuerRequirements.get(metadata.issuer) !== true : issuer === metadata.issuer;
+        return issuer === null ? issuerRequirements.get(metadata.issuer) !== true : sameIssuer(issuer, metadata.issuer);
       }, suppliedClient?.callbackPort);
       const redirectUrl = callback?.redirectUrl ?? saved?.redirectUrl;
       if (!redirectUrl) throw new Error('Missing redirect');
@@ -387,7 +393,7 @@ export class ConnectorOAuth {
           this.ending.get(id)?.(value, revocation());
           valid();
           if (!value.issuer || value.token_type.toLowerCase() !== 'bearer' || /[\r\n]/.test(value.access_token)) throw new Error('Invalid token');
-          tokens = { ...(value.scope === undefined && tokens?.scope !== undefined ? { scope: tokens.scope } : {}), ...value, ...(value.refresh_token ? {} : tokens?.issuer === value.issuer && tokens.refresh_token ? { refresh_token: tokens.refresh_token } : {}) };
+          tokens = { ...(value.scope === undefined && tokens?.scope !== undefined ? { scope: tokens.scope } : {}), ...value, ...(value.refresh_token ? {} : sameIssuer(tokens?.issuer, value.issuer) && tokens.refresh_token ? { refresh_token: tokens.refresh_token } : {}) };
           expiresAt = Date.now() + Math.max(0, value.expires_in ?? 300) * 1000;
           if (!Number.isFinite(expiresAt)) throw new Error('Invalid token expiry');
         },
@@ -408,7 +414,7 @@ export class ConnectorOAuth {
           if (!metadata?.issuer || !sameIssuer(metadata.issuer, value.authorizationServerUrl)) throw new Error('Issuer mismatch');
           // A pre-registered secret belongs to this exact issuer/token endpoint.
           // A resource's discovery document cannot redirect it to another host.
-          if (suppliedClient && (metadata.issuer !== suppliedClient.issuer || metadata.token_endpoint !== suppliedClient.tokenEndpoint)) throw new Error('OAuth client destination changed');
+          if (suppliedClient && (!sameIssuer(metadata.issuer, suppliedClient.issuer) || metadata.token_endpoint !== suppliedClient.tokenEndpoint)) throw new Error('OAuth client destination changed');
           allowedUrl(metadata.issuer);
           if (metadata.authorization_endpoint) allowedUrl(metadata.authorization_endpoint);
           if (metadata.token_endpoint) allowedUrl(metadata.token_endpoint);
@@ -419,7 +425,7 @@ export class ConnectorOAuth {
             // Exactly the addresses the catalog has for this service: the
             // owner's press on it was the answer. Anything else is shown.
             const known = service?.signIn;
-            if (!(known && metadata.issuer === known.issuer && new URL(metadata.authorization_endpoint).origin === known.authorizationOrigin
+            if (!(known && sameIssuer(metadata.issuer, known.issuer) && new URL(metadata.authorization_endpoint).origin === known.authorizationOrigin
               && new URL(metadata.token_endpoint).origin === known.tokenOrigin)) await new Promise<void>((resolve, reject) => {
               const abort = () => { this.consent.delete(id); reject(new Error('Authorization canceled')); };
               controller.signal.addEventListener('abort', abort, { once: true });
