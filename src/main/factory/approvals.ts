@@ -132,7 +132,7 @@ import type { BotNoticeInput } from './botNotices';
 import type { BotDirectoryApi } from './triggerEngine';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRecord } from './wakeTaint';
 import { guestSide } from './guestWorkspaces';
-import { CONTEXT_FENCE_INFO, PAYLOAD_FENCE_INFO, UNSHOWABLE, actContentKey, actTextProblem, bodyWithMarker, fencedLines, normalizeActText, payloadHashOf } from './actPayload';
+import { CONTEXT_FENCE_INFO, PAYLOAD_FENCE_INFO, UNSHOWABLE, actContentKey, actTextProblem, bodyWithMarker, fencedLines, hidesText, normalizeActText, payloadHashOf } from './actPayload';
 import { FILES_MAY, nextSlot, scheduleLabel } from './routines';
 import type { OwnerCardProof } from './ownerAsked';
 import { actEffectId, actRowClaimed, draftUndecided, type ActEffect, type ActEffectStatus } from './actEffectStore';
@@ -711,9 +711,11 @@ export function routineCardLines(r: ApprovalRoutine, o: { botId: string; botName
 }
 
 /** Why a text an owner-asked card would show is not shown as it is saved,
- *  or null: what the card shows is what is saved, nothing hidden or cut. */
-export function ownerAskedTextProblem(text: string): string | null {
-  if (UNSHOWABLE.test(text)) return 'it holds control, bidi, zero-width or other hidden characters, which the card would not show as they are saved';
+ *  or null: what the card shows is what is saved, nothing hidden or cut.
+ *  `kept`: the owner's own message, or an entry that is there already, which
+ *  this request does not save. */
+export function ownerAskedTextProblem(text: string, kept = false): string | null {
+  if (kept ? UNSHOWABLE.test(text) : hidesText(text)) return 'it holds control, bidi, zero-width or other hidden characters, which the card would not show as they are saved';
   if (redactStoredSecrets(text) !== text) return 'it holds a stored secret, which the card would hide';
   const key = text.split('\n').map(secretValueKind).find((k) => k !== null);
   if (key) return `it holds a key (${key}); a secret goes through secret_request`;
@@ -1719,14 +1721,15 @@ export class ApprovalService {
     }
     if (!profile || !profile.enabled || profile.workspaceId !== bot.workspaceId) return refuse('not_bot', 'this bot is not running in the factory');
     // A replace or remove shows the entry it changes too.
+    const old = ask.action === 'routine' || ask.action === 'skill' ? '' : ask.change.old ?? '';
     const texts = ask.action === 'routine' ? [ask.routine.title, ask.routine.prompt]
-      : ask.action === 'skill' ? [ask.files.content, ...ask.files.references.map((r) => r.content)] : [ask.change.text ?? '', ask.change.old ?? ''];
+      : ask.action === 'skill' ? [ask.files.content, ...ask.files.references.map((r) => r.content)] : [ask.change.text ?? '', old];
     for (const t of texts) {
-      const problem = ownerAskedTextProblem(t);
+      const problem = ownerAskedTextProblem(t, t === old);
       if (problem) return refuse('invalid', `${tool}: this cannot go on the owner's card as it is: ${problem}`);
     }
     // The owner's words on the card are held to the same: shown as stored.
-    if (ownerAskedTextProblem(proof.excerpt)) return refuse('invalid', `${tool}: the owner's message cannot be quoted on a card as it is; tell the owner what you would save`);
+    if (ownerAskedTextProblem(proof.excerpt, true)) return refuse('invalid', `${tool}: the owner's message cannot be quoted on a card as it is; tell the owner what you would save`);
     return { ok: true, profile, wake };
   }
 

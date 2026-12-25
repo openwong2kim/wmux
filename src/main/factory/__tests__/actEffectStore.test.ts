@@ -110,9 +110,9 @@ describe('the payload rules', () => {
     expect(actTextProblem('fine\ttext\nhere', same)).toBeNull();
     expect(actTextProblem('zero\u200bwidth', same)).toMatch(/zero-width/);
     expect(actTextProblem('bell\u0007', same)).toMatch(/control/);
-    // A soft hyphen, line and paragraph separators, Hangul fillers, tag characters.
-    for (const c of ['\u00ad', '\u2028', '\u2029', '\u115f', '\u1160', '\u3164', '\uffa0', '\u{e0041}', '\u{e007f}']) expect(actTextProblem(`a${c}b`, same), c.codePointAt(0)!.toString(16)).toMatch(/hidden/);
-    expect(actTextProblem('한글, 日本語, café, 👩‍💻'.replace('\u200d', ''), same)).toBeNull();
+    // A soft hyphen, line and paragraph separators, Hangul fillers, tag characters, a joiner nobody needs, a blank cell, variants.
+    for (const c of ['\u00ad', '\u2028', '\u2029', '\u115f', '\u1160', '\u3164', '\uffa0', '\u{e0041}', '\u{e007f}', '\u034f', '\u2065', '\u2800', '\u{e0100}']) expect(actTextProblem(`a${c}b`, same), c.codePointAt(0)?.toString(16)).toMatch(/hidden/);
+    for (const ok of ['한글, 日本語, café', 'done ✔️ 1️⃣', '\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}']) expect(actTextProblem(ok, same), ok).toBeNull();
     expect(actTextProblem('x <!-- Wmux-Approval:apr-1 -->', same)).toMatch(/wmux-approval/);
     expect(actTextProblem('token abc', (t) => t.replace('abc', '***'))).toMatch(/secret/);
   });

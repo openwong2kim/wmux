@@ -7,6 +7,7 @@
 // the rules with Revoke.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createElement, act } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import type { RoomCard as RoomCardData } from '../../../../shared/room';
 import { useStore } from '../../../stores';
@@ -367,6 +368,10 @@ describe('when a press counts', () => {
     await shown(folded(true));
     await pass(200);
     expect(at('approval-approve').disabled).toBe(false);
+    // Closed again after it was read.
+    await shown(folded(false));
+    await pass(200);
+    expect(at('approval-approve').disabled).toBe(false);
   });
 
   it('a part nobody can scroll or open never holds Approve back', async () => {
@@ -389,6 +394,11 @@ describe('when a press counts', () => {
     expect(api.decide).not.toHaveBeenCalled();
     await pass(PRESS_ARM_MS);
     await act(async () => root.render(createElement(ApprovePendingChip, { pending: [req(), req({ requestId: 'apr-aaaaaaaa2' })], t, api })));
+    expect(at('approve-pending-chip').disabled).toBe(true);
+    // Gone and back: a new first moment, from its first drawing.
+    await pass(PRESS_ARM_MS);
+    await act(async () => root.render(createElement(ApprovePendingChip, { pending: [], t, api })));
+    flushSync(() => root.render(createElement(ApprovePendingChip, { pending: [req(), req({ requestId: 'apr-aaaaaaaa2' })], t, api })));
     expect(at('approve-pending-chip').disabled).toBe(true);
     await pass(PRESS_ARM_MS);
     await point(at('approve-pending-chip'));

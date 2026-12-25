@@ -368,6 +368,7 @@ export function OwnerRequestAnswers({ card, t }: { card: RoomCard; t: T }): Reac
       {canDecline && (
         <Button size="sm" variant="secondary" disabled={busy} data-testid="secret-request-decline" onClick={() => void answerOnCard(decline)}>{t(key.connection ? 'botSecret.closeRequest' : share ? 'botSecret.dontAllow' : 'botSecret.decline')}</Button>
       )}
+      {share && steady.unseen && <p data-approval-unseen className="m-0 w-full text-[11px] text-[var(--text-muted)]">{t('room.approval.unseen')}</p>}
       {error && <p role="alert" className="m-0 w-full text-[12px] text-[var(--accent-red)]">{error}</p>}
       {open && (secret
         ? <SecretRequestDialog card={card} t={t} onClose={() => setOpen(false)} {...(canDecline ? { onDecline: decline } : {})} />
