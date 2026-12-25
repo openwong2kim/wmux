@@ -14,7 +14,7 @@ import { getLocale } from '../../i18n';
 import { FOCUS_RING } from '../focusRing';
 import { IconFile, IconImage, IconX } from '../icons';
 import SegmentedControl from '../ui/SegmentedControl';
-import { groupThreadGroup } from '../../../shared/room';
+import { GENERAL_THREAD, groupThreadGroup } from '../../../shared/room';
 import type { OpenRoomFile } from './BotsFiles';
 import { fileGlyph, fileViewKind } from './botsFileView';
 
@@ -69,7 +69,8 @@ function placeOf(row: BotFileRow, t: T): string {
     const dir = row.ref.path.split('/').slice(0, -1).join('/');
     return dir ? t('botsPage.files.inNamed', { folder: dir }) : t('botsPage.files.inFolder');
   }
-  return t(groupThreadGroup(row.threadId) ? 'botsPage.files.inGroup' : 'botsPage.files.inChat');
+  // A workspace's General thread is a group chat too (shared/botGroup.ts).
+  return t(groupThreadGroup(row.threadId) || row.threadId === GENERAL_THREAD ? 'botsPage.files.inGroup' : 'botsPage.files.inChat');
 }
 
 /** A room file's own id, which a chip of it has too. */
