@@ -12,6 +12,8 @@ let nextPid = 3_950_000;
 export const THREAD_ID = '019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b';
 
 export class FakeCodex {
+  /** The file every fake reports its thread is saved in (undefined: it names none). */
+  static savedAt: string | undefined;
   readonly stdin: Array<Record<string, unknown>> = [];
   args: string[] = [];
   /** The version initialize reports in its userAgent. */
@@ -45,9 +47,9 @@ export class FakeCodex {
     if (line.method === 'initialize') {
       this.out({ id: line.id, result: { userAgent: `wmux_chat/${this.version} (Mac OS 15.6.0; arm64) dumb (wmux_chat; 1.0.0)`, codexHome: '/h', platformFamily: 'unix', platformOs: 'macos' } });
     } else if (line.method === 'thread/start') {
-      this.out({ id: line.id, result: { thread: { id: THREAD_ID, turns: [] } } });
+      this.out({ id: line.id, result: { thread: { id: THREAD_ID, turns: [], path: FakeCodex.savedAt } } });
     } else if (line.method === 'thread/resume') {
-      this.out({ id: line.id, result: { thread: { id: params.threadId, turns: this.resumeTurns } } });
+      this.out({ id: line.id, result: { thread: { id: params.threadId, turns: this.resumeTurns, path: FakeCodex.savedAt } } });
     } else if (line.method === 'turn/start') {
       this.turns += 1;
       if (this.turnStart === 'hold') this.heldTurnStart = line;

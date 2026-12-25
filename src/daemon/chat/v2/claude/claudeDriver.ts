@@ -81,6 +81,7 @@ import {
   type ClaudeControlRequest,
   type ClaudeImage,
 } from './claudeProtocol';
+import { ClaudeRestGuard, claudeConversationSaved } from './claudeRest';
 
 /** The initialize handshake must answer within this long, or `start` rejects. */
 export const CLAUDE_INIT_TIMEOUT_MS = 20_000;
@@ -200,6 +201,9 @@ export class ClaudeDriver implements ChatV2Driver {
   private backgroundKey = '';
   private taskNotes: string[] = [];
   private claudeTasks = new Map<string, TaskListItem>();
+  /** What this process holds that a resumed one would not (canRest). */
+  private rest = new ClaudeRestGuard('default');
+  private env: Record<string, string> = {};
 
   constructor(private readonly options: ClaudeDriverOptions) {
     this.backend = options.backend ?? new ChildBackend();
@@ -217,6 +221,8 @@ export class ClaudeDriver implements ChatV2Driver {
     this.claudeSessionId = spec.providerSession.id;
     this.spawnModel = this.model = spec.model;
     this.spawnEffort = this.effort = spec.effort ?? '';
+    this.env = spec.env;
+    this.rest = new ClaudeRestGuard(spec.mode === 'bypass' ? 'bypassPermissions' : 'default');
     const args = buildClaudeSpawnArgs({
       mode: spec.mode,
       model: spec.model,
@@ -272,6 +278,7 @@ export class ClaudeDriver implements ChatV2Driver {
     const message = buildClaudeUserMessage({ text: turn.text, images, files });
     this.resetTurn();
     this.activeTurn = true;
+    this.rest.noteSend(turn.text);
     await this.write(message);
   }
 
@@ -348,6 +355,14 @@ export class ClaudeDriver implements ChatV2Driver {
   /** The model and effort the process runs with now ('' = the CLI's default). */
   settings(): { model: string; effort: string } {
     return { model: this.model, effort: this.effort };
+  }
+
+  async canRest(spoken: boolean): Promise<boolean> {
+    const quiet = (): boolean => this.backend.alive && this.initialized && !this.stopping && !this.activeTurn
+      && this.pending.size === 0 && this.controlWaiters.size === 0 && this.rest.quiet;
+    if (!quiet()) return false;
+    if (spoken && !(await claudeConversationSaved(this.claudeSessionId, this.env))) return false;
+    return quiet();
   }
 
   /**
@@ -455,6 +470,7 @@ export class ClaudeDriver implements ChatV2Driver {
       return;
     }
     if (!this.initialized || this.stopping) return;
+    this.rest.note(rec);
 
     const sessionIdFromLine = sessionIdFromMessage(rec);
     if (sessionIdFromLine && sessionIdFromLine !== this.claudeSessionId) {

@@ -19,6 +19,8 @@
 //     same request id with a new revision, and the host replaces the card;
 //     a set of changes the card cannot list in full, or cannot read, is
 //     declined.
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import type { HarnessEvent } from '../../../../shared/chatv2/harnessEvents';
 import { CHATV2_PROVIDER_SESSION_ID } from '../../../../shared/chatv2/ipc';
 import { formQuestions, replyFromAnswers } from '../../../../shared/chatv2/questions';
@@ -129,6 +131,14 @@ export class CodexDriver implements ChatV2Driver {
   private readonly changes = new Map<string, CodexFileChange[] | null>();
   private readonly streamed = new Map<string, string>();
 
+  // What outlives a turn (canRest): commands Codex left running in a
+  // background terminal, whose item completes only once they exit, and
+  // threads with a turn open (a sub-agent runs in a thread of its own).
+  private readonly openCommands = new Set<string>();
+  private readonly activeThreads = new Set<string>();
+  /** Where Codex saves the thread, or '' when it did not say or does not save it. */
+  private savedAt = '';
+
   constructor(private readonly options: CodexDriverOptions = {}) {
     this.backend = options.backend ?? new ChildBackend();
   }
@@ -189,6 +199,7 @@ export class CodexDriver implements ChatV2Driver {
         throw new Error('This Codex conversation is still running somewhere else.');
       }
       this.threadId = threadId;
+      this.savedAt = thread?.ephemeral === true ? '' : str(thread?.path);
       this.hasTurns = turns.length > 0;
       this.model = spec.model;
       // Effort has no start option: the thread's settings carry it (what chat 1's settings use too).
@@ -283,6 +294,18 @@ export class CodexDriver implements ChatV2Driver {
   /** The model and effort the thread runs with now ('' = Codex's default; also a level it refused at start). */
   settings(): { model: string; effort: string } {
     return { model: this.model, effort: this.effort };
+  }
+
+  async canRest(spoken: boolean): Promise<boolean> {
+    const quiet = (): boolean => this.backend.alive && this.initialized && !this.stopping && !this.activeTurn
+      && this.pending.size === 0 && this.calls.size === 0 && this.openCommands.size === 0 && this.activeThreads.size === 0;
+    if (!quiet()) return false;
+    if (spoken) {
+      if (!path.isAbsolute(this.savedAt)) return false;
+      const saved = await fs.stat(this.savedAt).then((stat) => stat.isFile() && stat.size > 0, () => false);
+      if (!saved) return false;
+    }
+    return quiet();
   }
 
   async interrupt(): Promise<boolean> {
@@ -423,7 +446,22 @@ export class CodexDriver implements ChatV2Driver {
       this.handleRequest(method, params, id);
       return;
     }
+    this.noteWork(method, params);
     if (method && this.initialized && !this.stopping && str(params.threadId) === this.threadId) this.handleNotification(method, params);
+  }
+
+  /** Follow what still runs in any thread of this process, whatever turn it belongs to. */
+  private noteWork(method: string, params: Record<string, unknown>): void {
+    const thread = str(params.threadId);
+    const item = asRecord(params.item);
+    if (method === 'item/started' && item?.type === 'commandExecution') this.openCommands.add(`${thread}:${str(item.id)}`);
+    else if (method === 'item/completed' && item) this.openCommands.delete(`${thread}:${str(item.id)}`);
+    else if (method === 'turn/started') this.activeThreads.add(thread);
+    else if (method === 'turn/completed' || method === 'thread/closed') this.activeThreads.delete(thread);
+    else if (method === 'thread/status/changed') {
+      if (str(asRecord(params.status)?.type) === 'active') this.activeThreads.add(thread);
+      else this.activeThreads.delete(thread);
+    }
   }
 
   // --- turn ---------------------------------------------------------------

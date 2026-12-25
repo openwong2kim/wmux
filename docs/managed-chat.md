@@ -329,6 +329,22 @@ not in that environment when wmux is opened from the Dock or Finder; put such
 provider settings in the `env` block of the agent's `settings.json`. Images are copied into a
 staging folder in the wmux data directory before they are sent.
 
+### Idle chats
+
+A chat with nothing happening in it for ten minutes (`CHATV2_IDLE_REST_MS`) does
+not keep its agent process: the daemon stops it and frees its memory. The chat
+stays as it is and reads as stopped; the next message starts the agent again with
+its resume option, in the same conversation. A message sent while the agent is
+stopping waits for that and then resumes it.
+
+An agent is kept while a turn runs, an approval or a question waits, or a
+background command, monitor or sub-agent is still at work, and whenever a resumed
+process would not be the same: Claude scheduled a prompt, entered a worktree or is
+in another permission mode than the chat's, a typed command such as `/model`
+changed the session, the agent has not saved the conversation to disk, or another
+agent runs in the pane. Each driver answers for its own process
+(`ChatV2Driver.canRest`); one that cannot say is never stopped.
+
 ### Restore
 
 Records survive app and daemon restarts. After a daemon restart a record has no
