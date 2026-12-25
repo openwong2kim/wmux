@@ -26,6 +26,8 @@ export class FakeClaude {
   stubborn = false;
   /** Ignore stdin EOF but die on a kill (a hung agent). */
   ignoresEof = false;
+  /** How long a killed process takes to go (Windows kills at once, with no wait for the EOF). */
+  killTakesMs = 0;
   /** Exit with code 1 right after spawning (an agent that fails to start). */
   exitOnSpawn = false;
   /** Tree kills the backend sent. */
@@ -35,7 +37,12 @@ export class FakeClaude {
   backend(): ChildBackend {
     return new ChildBackend(
       (_command, args, cwd, env) => this.spawn(args, cwd, env),
-      () => { this.kills += 1; if (!this.stubborn) this.exit(null, 'SIGKILL'); },
+      () => {
+        this.kills += 1;
+        if (this.stubborn) return;
+        if (this.killTakesMs) setTimeout(() => this.exit(null, 'SIGKILL'), this.killTakesMs);
+        else this.exit(null, 'SIGKILL');
+      },
       (pid) => this.reaped.push(pid),
     );
   }

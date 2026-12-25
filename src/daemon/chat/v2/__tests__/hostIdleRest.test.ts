@@ -163,8 +163,9 @@ describe('chat v2 host: an idle chat', () => {
     const r = rig();
     const b = await spoken(r);
     const first = r.claude();
-    // Slow to exit: stdin closes, the process stays until the kill.
+    // Slow to exit: it stays when stdin closes, and for a while when killed.
     first.ignoresEof = true;
+    first.killTakesMs = 200;
     finish(first, b.providerSessionId);
     await until(() => !!(r.host as unknown as { byPane: Map<string, { resting: unknown }> }).byPane.get(PANE)!.resting);
     expect(await r.send('again')).toMatchObject({ ok: true });
