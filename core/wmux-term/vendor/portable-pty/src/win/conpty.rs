@@ -3,8 +3,9 @@ use crate::win::psuedocon::PsuedoCon;
 use crate::{Child, MasterPty, PtyPair, PtySize, PtySystem, SlavePty};
 use anyhow::Error;
 use filedescriptor::{AsRawFileDescriptor, FileDescriptor, OwnedHandle, Pipe};
+use std::os::windows::io::RawHandle;
 use std::path::Path;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 use winapi::um::wincon::COORD;
 
 #[derive(Default)]
@@ -25,13 +26,13 @@ impl PtySystem for ConPtySystem {
             self.dll_path.as_deref(),
         )?;
 
-        let open = Arc::new(());
+        let (writer, input) = Writer::new(stdin.write);
         let master = ConPtyMasterPty {
             inner: Arc::new(Mutex::new(Inner {
                 con,
                 readable: stdout.read,
-                input: InputPipe::of(&stdin.write, &open),
-                writable: Some(Writer { _open: open, pipe: stdin.write }),
+                writable: Some(writer),
+                input,
                 size,
             })),
         };
@@ -51,32 +52,34 @@ struct Inner {
     con: PsuedoCon,
     readable: FileDescriptor,
     writable: Option<Writer>,
-    input: InputPipe,
+    /// The writer's pipe by its value, None once the writer was dropped.
+    input: Arc<Mutex<Option<usize>>>,
     size: PtySize,
 }
 
 /// The only write end of the input pipe: dropping it is the end of input.
 struct Writer {
-    // Dropped before the pipe closes, so `InputPipe` never names a closed one.
-    _open: Arc<()>,
     pipe: FileDescriptor,
+    input: Arc<Mutex<Option<usize>>>,
+}
+
+impl Writer {
+    fn new(pipe: FileDescriptor) -> (Self, Arc<Mutex<Option<usize>>>) {
+        let input = Arc::new(Mutex::new(Some(pipe.as_raw_file_descriptor() as usize)));
+        (Self { pipe, input: input.clone() }, input)
+    }
+}
+
+impl Drop for Writer {
+    // The pipe closes after this, so not while `with_handles` names it.
+    fn drop(&mut self) {
+        *self.input.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
 }
 
 impl std::io::Write for Writer {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> { self.pipe.write(bytes) }
     fn flush(&mut self) -> std::io::Result<()> { self.pipe.flush() }
-}
-
-/// The writer's pipe by its value, for `handles` once the writer was taken.
-struct InputPipe {
-    value: usize,
-    open: Weak<()>,
-}
-
-impl InputPipe {
-    fn of(pipe: &FileDescriptor, open: &Arc<()>) -> Self {
-        Self { value: pipe.as_raw_file_descriptor() as usize, open: Arc::downgrade(open) }
-    }
 }
 
 impl Inner {
@@ -123,31 +126,33 @@ pub struct ConPtyHandles<T> {
 impl ConPtyMasterPty {
     pub fn clear(&self) { self.inner.lock().unwrap().con.clear(); }
 
-    /// This pane's handles, open while it and its writer are; None with the
-    /// in-box ConPTY, or once the writer was dropped.
-    pub fn handles(&self) -> Option<ConPtyHandles<std::os::windows::io::RawHandle>> {
+    /// Run `f` with this pane's handles, which stay open until it returns: a
+    /// writer dropped meanwhile waits. None with the in-box ConPTY, or once the
+    /// writer was dropped.
+    pub fn with_handles<R>(&self, f: impl FnOnce(ConPtyHandles<RawHandle>) -> R) -> Option<R> {
         let inner = self.inner.lock().ok()?;
-        if inner.input.open.strong_count() == 0 { return None; }
+        let input = inner.input.lock().ok()?;
+        let open = (*input)?;
         let (control, host) = inner.con.handles()?;
-        Some(ConPtyHandles {
+        Some(f(ConPtyHandles {
             control: control as _,
             host: host as _,
             output: inner.readable.as_raw_file_descriptor(),
-            input: inner.input.value as _,
-        })
+            input: open as _,
+        }))
     }
 
-    /// Go on with a pane whose handles (`handles`) were copied into this
+    /// Go on with a pane whose handles (`with_handles`) were copied into this
     /// process. Its shell runs already, so there is no slave side.
     pub fn adopt(handles: ConPtyHandles<OwnedHandle>, size: PtySize, dll: &Path) -> anyhow::Result<Self> {
         let con = PsuedoCon::adopt(handles.control, handles.host, dll)?;
-        let (pipe, open) = (FileDescriptor::new(handles.input), Arc::new(()));
+        let (writer, input) = Writer::new(FileDescriptor::new(handles.input));
         Ok(Self {
             inner: Arc::new(Mutex::new(Inner {
                 con,
                 readable: FileDescriptor::new(handles.output),
-                input: InputPipe::of(&pipe, &open),
-                writable: Some(Writer { _open: open, pipe }),
+                writable: Some(writer),
+                input,
                 size,
             })),
         })
