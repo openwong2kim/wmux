@@ -15,7 +15,7 @@ pub mod conpty;
 mod procthreadattr;
 mod psuedocon;
 
-use filedescriptor::OwnedHandle;
+pub use filedescriptor::OwnedHandle;
 
 #[derive(Debug)]
 pub struct WinChild {
@@ -24,6 +24,11 @@ pub struct WinChild {
 }
 
 impl WinChild {
+    /// A shell another process started, from copies of its process and job handles.
+    pub fn adopt(proc: OwnedHandle, job: OwnedHandle) -> Self {
+        Self { proc: Mutex::new(proc), job: Mutex::new(job) }
+    }
+
     fn is_complete(&mut self) -> IoResult<Option<ExitStatus>> {
         let proc = self.proc.lock().unwrap().try_clone().map_err(|e| IoError::other(e.to_string()))?;
         let mut status: DWORD = 0;

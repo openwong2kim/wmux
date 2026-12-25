@@ -1,0 +1,134 @@
+// A running pane moved between processes on the real core (Windows, `pane-handover-v1`): the
+// process that opened it hands it over and ends, and this one goes on with the same program.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { loadNativeTerminalCore, nativeCorePath, type HandedPane, type NativePaneHolder, type PanesHeld } from '../nativeTerminalCore';
+import { deliberateSleep } from '../../test-utils/waitFor';
+import { adoptTerminalPty, bundledConptyPath, spawnTerminalPty, type TerminalPty } from '../terminalPty';
+
+const native = (() => {
+  try { return loadNativeTerminalCore('pane-handover-v1'); } catch { return null; }
+})();
+const core = process.platform === 'win32' && native ? nativeCorePath() : '';
+/** The built `wmux-native` (native-hooks.yml names it); the reaper's cases skip without it. */
+const helper = process.env.WMUX_NATIVE_HOOKS_BIN ?? '';
+const conpty = bundledConptyPath(path.resolve('node_modules/node-pty/package.json'), process.arch);
+
+/** Prints one line per number for as long as it runs, each with characters of several bytes. */
+const COUNTER = `let n = 0; setInterval(() => { for (let i = 0; i < 20; i++) console.log('줄 ' + n++ + ' 끝'); }, 5);
+process.stdin.on('data', (d) => { if (String(d).includes('q')) process.exit(7); });`;
+
+/** Opens the pane, reads it for a while, hands it over and is gone: to the process argv[4], or to
+ *  a pane reaper of its own (the program argv[4]) that holds it for argv[5] ms. */
+const OPENER = `
+const [core, conpty, counter, holder, ms] = process.argv.slice(2);
+const { NativeTransport, startPaneReaper, holdPanes } = require(core);
+const reaper = ms ? startPaneReaper(holder).pid : Number(holder);
+const env = Object.fromEntries(Object.entries(process.env));
+let text = '', left = false;
+const pane = new NativeTransport(process.execPath, [counter], process.cwd(), env, 100, 30, () => pump(), conpty);
+function pump() {
+  if (left) return;
+  const read = pane.readChunk(false);
+  text += read.chunk.text;
+  read.chunk.dispose();
+  if (read.more) setImmediate(pump);
+  if (!read.eof) return;
+  left = true;
+  process.stdout.write(JSON.stringify({ pid: pane.pid, text, pane: pane.handOver(reaper), held: ms ? holdPanes(Number(ms)) : null }), () => process.exit(0));
+}
+setTimeout(() => pane.leaveOutput(), 1500);
+`;
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-handover-'));
+const counter = path.join(dir, 'counter.cjs');
+fs.writeFileSync(counter, COUNTER);
+const open: TerminalPty[] = [];
+afterEach(() => { for (const pty of open.splice(0)) pty.dispose?.(); });
+
+interface Handed { pid: number; text: string; pane: HandedPane; held: PanesHeld | null }
+async function openerHands(...holder: string[]): Promise<Handed> {
+  const opener = path.join(dir, 'opener.cjs');
+  fs.writeFileSync(opener, OPENER);
+  const child = spawn(process.execPath, [opener, core, conpty, counter, ...holder], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let out = '';
+  child.stdout.on('data', (d: Buffer) => { out += d.toString(); });
+  await new Promise((r) => child.once('close', r));
+  const handed = JSON.parse(out) as Omit<Handed, 'pane'> & { pane: { handles: string[]; partial: { data: number[] } } };
+  expect(numbers(handed.text).length).toBeGreaterThan(20);
+  return { ...handed, pane: { handles: handed.pane.handles, partial: Buffer.from(handed.pane.partial.data) } };
+}
+const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+const numbers = (text: string): number[] => [...text.matchAll(/줄 (\d+) 끝/g)].map((m) => Number(m[1]));
+async function until(met: () => boolean, ms = 20_000): Promise<void> {
+  const by = Date.now() + ms;
+  while (!met()) {
+    if (Date.now() > by) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+describe.skipIf(!core)('a pane moved to another process', () => {
+  /** Goes on with a handed pane: the same program, every line once and in order, and its exit. */
+  async function goesOn(handed: Handed, holder: NativePaneHolder, whenRunning: () => Promise<void> = async () => undefined): Promise<void> {
+    const pty = adoptTerminalPty(holder, handed.pane, process.execPath, { cols: 100, rows: 30 }) as TerminalPty;
+    open.push(pty);
+    expect(pty.pid).toBe(handed.pid);
+    let text = handed.text;
+    let exit: number | undefined;
+    pty.onData((d) => { text += d; });
+    pty.onExit((e) => { exit = e.exitCode; });
+    const more = async (): Promise<void> => { const n = numbers(text).length; await until(() => numbers(text).length > n + 200); };
+    await more();
+    await whenRunning();
+    await more();
+    const seen = numbers(text);
+    const last = seen[seen.length - 1];
+    expect(text).not.toContain('\uFFFD');
+    expect(seen.filter((n, i) => i === 0 || n !== seen[i - 1])).toEqual(Array.from({ length: last + 1 }, (_, i) => i));
+    pty.write('q\r');
+    await until(() => exit !== undefined);
+    expect(exit).toBe(7);
+  }
+
+  it('goes on with the same program, no output lost, and reports its exit', async () => {
+    const handed = await openerHands(String(process.pid));
+    await goesOn(handed, new native!.PaneHolder!(process.pid));
+  }, 60_000);
+
+  it.skipIf(!helper)('waits in the pane reaper, which ends once it was taken', async () => {
+    const handed = await openerHands(helper, '60000');
+    const { pid, created, event } = handed.held!;
+    expect(() => new native!.PaneHolder!(pid, '1')).toThrow(/PANE_HOLDER_GONE/);
+    await goesOn(handed, new native!.PaneHolder!(pid, created), async () => {
+      expect(new native!.PaneHolder!(pid, created).taken(event)).toBe(true);
+      await until(() => !alive(pid));
+    });
+  }, 60_000);
+
+  it.skipIf(!helper)('is stopped when nobody takes it in time', async () => {
+    const handed = await openerHands(helper, '3000');
+    expect(alive(handed.pid)).toBe(true);
+    await until(() => !alive(handed.pid));
+    await until(() => !alive(handed.held!.pid));
+  }, 60_000);
+
+  it('goes on here when the move is called off', async () => {
+    const pty = spawnTerminalPty(process.execPath, [counter], { cols: 100, rows: 30, useConptyDll: true }) as TerminalPty;
+    open.push(pty);
+    let text = '';
+    pty.onData((d) => { text += d; });
+    await until(() => numbers(text).length > 20);
+    await pty.handover!.leaveOutput();
+    const left = text;
+    await deliberateSleep(300, 'nothing may arrive while the output is left alone');
+    expect(text).toBe(left);
+    pty.handover!.resumeOutput();
+    await until(() => numbers(text).length > numbers(left).length + 200);
+    expect(text).not.toContain('\uFFFD');
+  }, 60_000);
+});

@@ -39,6 +39,8 @@ const ERROR_ACCESS_DENIED: u32 = 5;
 const JOB_ACCESS: u32 = 0x0004 | 0x0002; // JOB_OBJECT_QUERY | JOB_OBJECT_SET_ATTRIBUTES
 /// What it waits on, ends and identifies a pane's shell with.
 const SHELL_ACCESS: u32 = 0x0010_0000 | 0x0001 | 0x1000; // SYNCHRONIZE | TERMINATE | QUERY_LIMITED_INFORMATION
+/// What the reaper waits on the "taken" event with, and the next daemon signals it with.
+const EVENT_ACCESS: u32 = 0x0010_0000 | 0x0002; // SYNCHRONIZE | EVENT_MODIFY_STATE
 const DUPLICATE_CLOSE_SOURCE: u32 = 1;
 const DUPLICATE_SAME_ACCESS: u32 = 2;
 /// Starts in a row that each ended within STABLE: past this, no more.
@@ -92,6 +94,12 @@ struct ProcessInformation {
 extern "system" {
     fn CreatePipe(read: *mut Handle, write: *mut Handle, attributes: *mut c_void, size: u32)
         -> i32;
+    fn CreateEventW(
+        attributes: *mut c_void,
+        manual_reset: i32,
+        initial_state: i32,
+        name: *const u16,
+    ) -> Handle;
     fn SetHandleInformation(handle: Handle, mask: u32, flags: u32) -> i32;
     fn InitializeProcThreadAttributeList(
         list: *mut c_void,
@@ -141,6 +149,15 @@ extern "system" {
         inherit: i32,
         options: u32,
     ) -> i32;
+}
+
+/// Where the panes wait for the next daemon.
+pub(crate) struct Holding {
+    pub(crate) pid: u32,
+    /// The reaper's creation time, so its pid can be told from a later one's.
+    pub(crate) created: u64,
+    /// The event's value in the reaper: signalled once the panes were taken.
+    pub(crate) event: usize,
 }
 
 /// A started reaper: its process and the write end of its input.
@@ -268,6 +285,42 @@ pub(crate) fn set_keep(keep: bool) {
     state.keep = keep;
     if let Some(running) = &mut state.running {
         send(running, &format!("keep {}", u8::from(keep)));
+    }
+}
+
+/// This daemon is about to end and its panes, copied into the reaper already
+/// (`NativeTransport::hand_over`), go to the next one: the reaper keeps them
+/// for `ms` after this process ended, then stops them.
+pub(crate) fn hold(ms: u32) -> Result<Holding, String> {
+    let mut state = reaper().lock().map_err(|_| "pane reaper state poisoned")?;
+    let running = state.running.as_mut().filter(|r| !r.stuck && r.broke_away);
+    let running = running.ok_or("no pane reaper that outlives this process")?;
+    let target = running.process.as_raw_handle();
+    let created = crate::pane_handover_win::created(target).ok_or("the pane reaper has ended")?;
+    let event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, std::ptr::null()) };
+    if event.is_null() {
+        return Err(format!("CreateEventW error {}", unsafe { GetLastError() }));
+    }
+    let event = unsafe { OwnedHandle::from_raw_handle(event) };
+    let event = duplicate(event.as_raw_handle(), target, EVENT_ACCESS, 0)
+        .ok_or("the pane reaper takes no handle")? as usize;
+    if !send(running, &format!("hold {event} {ms}")) {
+        return Err("the pane reaper is not reading".into());
+    }
+    let pid = running.pid;
+    Ok(Holding {
+        pid,
+        created,
+        event,
+    })
+}
+
+/// `hold`, called off: this daemon goes on.
+pub(crate) fn unhold() {
+    if let Ok(mut state) = reaper().lock() {
+        if let Some(running) = &mut state.running {
+            send(running, "unhold");
+        }
     }
 }
 

@@ -2,7 +2,8 @@ use crate::cmdbuilder::CommandBuilder;
 use crate::win::psuedocon::PsuedoCon;
 use crate::{Child, MasterPty, PtyPair, PtySize, PtySystem, SlavePty};
 use anyhow::Error;
-use filedescriptor::{FileDescriptor, Pipe};
+use filedescriptor::{AsRawFileDescriptor, FileDescriptor, OwnedHandle, Pipe};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use winapi::um::wincon::COORD;
 
@@ -28,7 +29,8 @@ impl PtySystem for ConPtySystem {
             inner: Arc::new(Mutex::new(Inner {
                 con,
                 readable: stdout.read,
-                writable: Some(stdin.write),
+                writable: Some(stdin.write.try_clone()?),
+                input: stdin.write,
                 size,
             })),
         };
@@ -48,6 +50,8 @@ struct Inner {
     con: PsuedoCon,
     readable: FileDescriptor,
     writable: Option<FileDescriptor>,
+    /// The input pipe itself, kept for `handles` once the writer is taken.
+    input: FileDescriptor,
     size: PtySize,
 }
 
@@ -82,8 +86,46 @@ pub struct ConPtySlavePty {
     inner: Arc<Mutex<Inner>>,
 }
 
+/// What a running pseudoconsole needs to go on in another process: its control
+/// pipe, its console host and the two ends of its text. `T` is a raw handle of
+/// this process, or an owned copy.
+pub struct ConPtyHandles<T> {
+    pub control: T,
+    pub host: T,
+    pub output: T,
+    pub input: T,
+}
+
 impl ConPtyMasterPty {
     pub fn clear(&self) { self.inner.lock().unwrap().con.clear(); }
+
+    /// This pane's handles, open while it is; None with the in-box ConPTY.
+    pub fn handles(&self) -> Option<ConPtyHandles<std::os::windows::io::RawHandle>> {
+        let inner = self.inner.lock().ok()?;
+        let (control, host) = inner.con.handles()?;
+        Some(ConPtyHandles {
+            control: control as _,
+            host: host as _,
+            output: inner.readable.as_raw_file_descriptor(),
+            input: inner.input.as_raw_file_descriptor(),
+        })
+    }
+
+    /// Go on with a pane whose handles (`handles`) were copied into this
+    /// process. Its shell runs already, so there is no slave side.
+    pub fn adopt(handles: ConPtyHandles<OwnedHandle>, size: PtySize, dll: &Path) -> anyhow::Result<Self> {
+        let con = PsuedoCon::adopt(handles.control, handles.host, dll)?;
+        let input = FileDescriptor::new(handles.input);
+        Ok(Self {
+            inner: Arc::new(Mutex::new(Inner {
+                con,
+                readable: FileDescriptor::new(handles.output),
+                writable: Some(input.try_clone()?),
+                input,
+                size,
+            })),
+        })
+    }
 }
 
 impl MasterPty for ConPtyMasterPty {

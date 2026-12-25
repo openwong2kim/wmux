@@ -16,6 +16,9 @@ Windows changes:
   Termination affects the owned Windows process tree. Correct TerminateJobObject's
   success/error handling. WSL Linux descendants still require runtime qualification.
 - Add a default no-op `MasterPty::clear` method, overridden by ConPTY.
+- Give out the handles a running ConPTY pane needs to go on in another process, and
+  build a pane from copies of them (`ConPtyMasterPty::handles`/`adopt`,
+  `WinChild::adopt`). Bundled conpty.dll only: the in-box one has no pack call.
 
 Unix changes:
 

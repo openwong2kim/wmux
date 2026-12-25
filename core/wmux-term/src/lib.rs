@@ -175,6 +175,15 @@ mod pane_stop_plan;
 ))]
 mod pane_stop_win;
 
+// A running pane's handles, copied from one process to another.
+#[cfg(all(
+    windows,
+    feature = "native-core",
+    feature = "bindings",
+    not(target_arch = "wasm32")
+))]
+mod pane_handover_win;
+
 // The daemon's side of the pane reaper (#3776): pane job handles held by a
 // process that outlives a crashed daemon.
 #[cfg(all(
