@@ -249,6 +249,11 @@ function sharedRuns(source: string, flags = ''): { ways: number; runs: { lead: s
     }
     return set;
   };
+  // A run is made of the characters most of the pattern takes, so that what
+  // stands behind the two repeats has work with it too.
+  const texts = new Set(all.flatMap(({ loop, next }) => [loop?.text, ...next.map(({ text }) => text)]).filter((text) => typeof text === 'string'));
+  const taking = new Map(edges.map((ch) => [ch, [...texts].filter((text) => setOf(text).has(ch)).length]));
+  const mostTaken = [...edges].sort((a, b) => (taking.get(b) ?? 0) - (taking.get(a) ?? 0));
   const runs: { lead: string; run: string }[] = [];
   // Every step goes to a later place, so one pass in order settles each.
   const ways = all.map(() => 1);
@@ -259,9 +264,10 @@ function sharedRuns(source: string, flags = ''): { ways: number; runs: { lead: s
       const { loop } = all[j];
       if (loop === null) continue;
       const taken = setOf(from.loop.text);
-      const shared = new Set([...setOf(loop.text)].filter((ch) => taken.has(ch)));
+      const other = setOf(loop.text);
+      const shared = new Set(mostTaken.filter((ch) => taken.has(ch) && other.has(ch)));
       if (!shared.size) continue;
-      const run = between(all, i, j, (text) => [...setOf(text)].find((ch) => shared.has(ch)));
+      const run = between(all, i, j, (text) => { const read = setOf(text); return [...shared].find((ch) => read.has(ch)); });
       if (run === null) continue;
       ways[j] = Math.max(ways[j], ways[i] * Math.min(from.loop.max, loop.max, ROW_MAX_LENGTH));
       runs.push({ lead: from.lead, run: run || [...shared][0] });

@@ -61,7 +61,8 @@ All of it holds, or the update changes nothing and the rules in force stay:
   any: people run old versions of an agent too. A wording to stop reading takes a
   release;
 - all of its patterns together get through their slowest rows within 300 ms. One
-  that does not return is stopped at that limit.
+  that does not return is stopped at that limit. OpenClaude's banner is near it as
+  bundled, so an update to that rule has to say the same more cheaply.
 
 Running panes follow an update within 30 seconds, with no restart. While one is in
 force the detector reads every row itself instead of using the native row scan, whose
