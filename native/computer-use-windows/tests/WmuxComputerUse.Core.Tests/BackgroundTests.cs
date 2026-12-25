@@ -1110,4 +1110,18 @@ public class BackgroundTests
     {
         Assert.Equal(press, Background.DefaultActionIsPress(controlType, defaultAction));
     }
+
+    [Theory]
+    [InlineData("ListBox", true)]
+    [InlineData("ComboLBox", true)]
+    [InlineData("SysListView32", true)]
+    [InlineData("WindowsForms10.LISTBOX.app.0.62e1f5_r10_ad1", true)]
+    [InlineData("WindowsForms10.SysListView32.app.0.62e1f5_r10_ad1", true)]
+    // A tree has no Invoke; elsewhere Invoke is a press.
+    [InlineData("SysTreeView32", false)]
+    [InlineData("Chrome_RenderWidgetHostHWND", false)]
+    [InlineData("HwndWrapper[App;;1]", false)]
+    [InlineData("WindowsForms10.Window.8.app.0.1d1005a_r13_ad1", false)]
+    public void ARowOfAWindowsListIsClickedNotInvoked(string listClassName, bool expected) =>
+        Assert.Equal(expected, Background.InvokeIsDoubleClick(listClassName));
 }

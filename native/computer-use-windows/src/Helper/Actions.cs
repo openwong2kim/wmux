@@ -690,6 +690,32 @@ internal static unsafe class Actions
     }
 
     /// <summary>
+    /// Where to click a row of a list whose rows take Invoke for a double
+    /// click (Core Background.InvokeIsDoubleClick): the middle of what shows
+    /// of it inside its list, as a row at the edge reaches under what is next
+    /// to the list. Null for anything else.
+    /// </summary>
+    private static (double X, double Y)? RowPoint(IUIAutomationElement* el)
+    {
+        Rect frame;
+        HWND list;
+        try
+        {
+            if (!Tree.IsRow(ControlTypes.Name((int)el->CurrentControlType))) return null;
+            list = Uia.WindowOf(el);
+            if (list == HWND.Null || !Background.InvokeIsDoubleClick(Win.ClassName(list))) return null;
+            frame = Uia.ToRect(el->CurrentBoundingRectangle);
+        }
+        catch (Exception e) when (e is not HelperError)
+        {
+            throw new HelperError(Uia.IsGone(e.HResult) ? "element_stale" : Uia.ErrorCode(e), $"the row could not be read: {Uia.Describe(e)}");
+        }
+        var seen = frame.Intersection(Win.WindowRect(list));
+        if (seen.IsEmpty) throw new HelperError("action_not_supported", "that row is out of view in its list now; scroll the list and call getAppState again");
+        return (seen.X + seen.Width / 2, seen.Y + seen.Height / 2);
+    }
+
+    /// <summary>
     /// Whether an index click whose ladder stopped with `e` goes on as a
     /// posted click at the element's point (Core
     /// Background.PostInsteadOfPattern): a target that takes posted clicks, not
@@ -827,7 +853,12 @@ internal static unsafe class Actions
         // that way's own probe starts after the change, so it is said here.
         bool ladderRaised = false;
         bool postedForPattern = false;
-        if (element != 0 && button == 0 && count == 1 && mods.Count == 0)
+        if (element != 0 && RowPoint((IUIAutomationElement*)element) is { } row)
+        {
+            // No accessibility call: see Background.InvokeIsDoubleClick.
+            (x, y) = row;
+        }
+        else if (element != 0 && button == 0 && count == 1 && mods.Count == 0)
         {
             bool frontBefore = Focus.InFront(target);
             (string Note, bool Verified)? pressed;
