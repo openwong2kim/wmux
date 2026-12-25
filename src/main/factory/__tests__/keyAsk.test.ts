@@ -11,9 +11,9 @@ import { ApprovalService, KEY_ASKS_PER_BOT, type ApprovalWake } from '../approva
 import type { BotNoticeInput } from '../botNotices';
 import { setConnectorStore, type ConnectorStore } from '../connectorStore';
 import { KeyAsks, keyAskFingerprint, keyReason, setKeyAsks, type KeyAskInput } from '../keyAsk';
-import { PERMIT_MS, __resetKeyPermitsForTesting, giveBackKeyPermit, useKeyPermit } from '../keyPermits';
+import { PERMIT_MS, __resetKeyPermitsForTesting, giveBackKeyPermit, spendKeyPermit, useKeyPermit } from '../keyPermits';
 import { RoomWriter } from '../roomWriter';
-import { __resetSecretGrantsForTesting, keysAskedAbout, mintSecretGrant, resolveSecretGrant, secretNamesRefusal, setSecretGrantSource } from '../secretGrants';
+import { __resetSecretGrantsForTesting, heldKeysRefusal, keysAskedAbout, mintSecretGrant, resolveSecretGrant, secretNamesRefusal, setSecretGrantSource } from '../secretGrants';
 import { __resetRedactedSecretsForTesting } from '../secretRedaction';
 import { SecretStore, type SecretCrypto } from '../secretStore';
 import { SecretUseLog } from '../vaultLog';
@@ -87,12 +87,12 @@ function rig() {
     off = onVaultLocked(() => asks?.sync());
     return { svc, asks };
   };
-  const input = (over: { bot?: BotBinding; prompt?: string; keys?: string[]; connectors?: Connector[]; title?: string } = {}): KeyAskInput => {
+  const input = (over: { bot?: BotBinding; prompt?: string; keys?: string[]; also?: string[]; connectors?: Connector[]; title?: string } = {}): KeyAskInput => {
     const title = over.title ?? 'Publish the package';
     const prompt = over.prompt ?? 'Run npm publish.';
     return {
       bot: over.bot ?? BOT, connectors: over.connectors ?? [],
-      reason: keyReason({ botId: (over.bot ?? BOT).botId, keys: over.keys ?? ['NPM_TOKEN'], connectors: over.connectors ?? [], readOutside: false }, () => store),
+      reason: keyReason({ bot: { botId: (over.bot ?? BOT).botId, name: 'Desk' }, keys: over.keys ?? ['NPM_TOKEN'], all: [...(over.keys ?? ['NPM_TOKEN']), ...(over.also ?? [])], connectors: over.connectors ?? [], readOutside: false }, () => store),
       request: { args: { titles: [title], prompt, secret_names: ['NPM_TOKEN'] }, tainted: false, guest: false },
       tasks: [{ title, text: prompt }],
     };
@@ -154,7 +154,8 @@ describe('a key that asks first', () => {
     expect(asks.ask(q)).toContain('End the turn');
     const [card] = pending(svc);
     expect(card).toMatchObject({ keyUse: { keys: [{ name: 'NPM_TOKEN' }], tasks: [{ title: 'Publish the package', text: 'Run npm publish.' }], preset: 'default' } });
-    expect(r.rooms.get(WS, card.cardId as string)).toMatchObject({ kind: 'approval', state: 'open', notice: { code: 'key.ask', args: { keys: 'NPM_TOKEN' } } });
+    expect(r.rooms.get(WS, card.cardId as string)).toMatchObject({ kind: 'approval', state: 'open', notice: { code: 'key.ask', args: { bot: 'Desk', keys: 'NPM_TOKEN' } }, title: 'Let Desk\'s task use NPM_TOKEN?' });
+    expect(card.keyUse?.also).toBeUndefined();
     // The same again is the same card.
     expect(asks.ask(q)).toContain('already');
     expect(pending(svc)).toHaveLength(1);
@@ -392,11 +393,50 @@ describe('a key that asks first', () => {
     const moved = { ...mail, remote: { url: 'https://other.dev/mcp', headers: {} } };
     expect(launch(permit, 'wtask-7', { connection: true, as: moved })).toMatchObject({ ok: false });
     expect(launch(permit, 'wtask-7', { connection: true })).toMatchObject({ ok: true });
+    r.state.now += 60_000;
     expect(again('bot')).toMatchObject({ ok: true });
+    // Logged with the time of the yes it goes on.
+    expect(r.lines().at(-1)).toMatchObject({ purpose: 'resume', allowed: { at: r.state.now - 60_000 } });
     expect(launch(null, 'wtask-7', { resume: true, resumedBy: 'bot', connection: true, as: moved })).toMatchObject({ ok: false });
     r.store.lock(true);
     r.store.lock(false);
     expect(again('bot')).toMatchObject({ ok: false });
+  });
+
+  it('a key removed and stored anew under its name is a new key: the yes its task had ends with the old one', () => {
+    const r = rig();
+    r.store.setRule('NPM_TOKEN', { ask: true });
+    const { svc, asks } = r.start();
+    asks.ask(r.input());
+    const [card] = pending(svc);
+    svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop');
+    const permit = asks.permitFor(r.input()) as string;
+    useKeyPermit(permit, 'k');
+    expect(launch(permit)).toMatchObject({ ok: true });
+    const held = (by: 'owner' | 'phone' | 'bot', botId: string | undefined = BOT.botId) => heldKeysRefusal({ taskId: 'wtask-1', botId, held: ['NPM_TOKEN'], by });
+    expect(held('bot')).toBeNull();
+    r.store.delete('NPM_TOKEN');
+    r.store.set('NPM_TOKEN', 'npm_another_value_123456');
+    r.store.setRule('NPM_TOKEN', { ask: true });
+    expect(held('bot')).toContain('Resume');
+    expect(held('phone')).toContain('on the computer');
+    expect(held('owner')).toBeNull();
+    expect(launch(null, 'wtask-1', { resume: true, resumedBy: 'bot' })).toMatchObject({ ok: false });
+  });
+
+  it('a held key whose bot is not known is no reason to go on', () => {
+    rig();
+    expect(heldKeysRefusal({ taskId: 'wtask-1', botId: undefined, held: ['NPM_TOKEN'], by: 'bot' })).toContain('cannot be read');
+    expect(heldKeysRefusal({ taskId: 'wtask-1', botId: undefined, held: ['NPM_TOKEN'], by: 'owner' })).toBeNull();
+  });
+
+  it('the card names the keys the task gets without asking', () => {
+    const r = rig();
+    r.store.setRule('NPM_TOKEN', { ask: true });
+    r.store.set('AWS_KEY', 'aws_0123456789abcdef');
+    const { svc, asks } = r.start();
+    asks.ask(r.input({ also: ['AWS_KEY'] }));
+    expect(pending(svc)[0].keyUse).toMatchObject({ keys: [{ name: 'NPM_TOKEN' }], also: ['AWS_KEY'] });
   });
 
   it('the question is its caller\'s: another reason has its own words, lines, permit and end', () => {
@@ -406,16 +446,24 @@ describe('a key that asks first', () => {
     const q: KeyAskInput = {
       ...r.input(),
       reason: {
-        items: [], subject: 'this start', title: 'Start this task?', notice: { code: 'key.ask', args: { keys: 'x' } }, keys: [], above: [{ code: 'outside' }], closedNow: () => (over ? 'stopped' : null),
+        items: [{ kind: 'leave', id: 'x' }], subject: 'this start', title: 'Start this task?', notice: { code: 'key.ask', args: { keys: 'x' } }, keys: [], above: [{ code: 'outside' }], closedNow: () => (over ? 'stopped' : null),
       },
     };
     expect(asks.ask(q)).toContain('asked before this start');
     const [card] = pending(svc);
     expect(r.rooms.get(WS, card.cardId as string)?.title).toBe('Start this task?');
     svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop');
-    expect(asks.permitFor(q)).toBeTruthy();
+    // Its item is no key: a change of the keys leaves the yes alone.
+    asks.sync();
+    const permit = asks.permitFor(q) as string;
+    expect(permit).toBeTruthy();
     // It is no yes to a key.
     expect(asks.permitFor(r.input())).toBeNull();
+    // A worker started: spent, though no key went out.
+    useKeyPermit(permit, 'k');
+    spendKeyPermit(permit);
+    giveBackKeyPermit(permit);
+    expect(asks.permitFor(q)).toBeNull();
     asks.ask({ ...q, request: { ...q.request, args: { titles: ['other'] } } });
     over = true;
     asks.sync();

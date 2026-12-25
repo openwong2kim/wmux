@@ -55,6 +55,8 @@ export interface AskReason {
   notice: CardNotice;
   /** The keys the card names, and the log's line of a question that ends. */
   keys: ApprovalKeyUse['keys'];
+  /** Keys the tasks get without being asked about. */
+  also?: ApprovalKeyUse['also'];
   /** The lines right above the buttons, the last one nearest to them. */
   above: ApprovalKeyUse['above'];
   /** Why the question has no answer any more, or null. The connections are
@@ -85,17 +87,20 @@ export function keyAskFingerprint(a: Fingerprinted): string {
   return createHash('sha256').update(JSON.stringify([a.botId, args, a.items.map((i) => `${i.kind}:${i.id}`).sort(), connectors])).digest('hex');
 }
 
-/** The keys `keys` ask the owner before each use of them (vaultAccess.ts). */
-export function keyReason(a: { botId: string; keys: readonly string[]; connectors: readonly Connector[]; readOutside: boolean }, storeOf: () => Pick<SecretStore, 'accessRefusal' | 'asking' | 'locked'> | null): AskReason {
+/** The keys `keys` ask the owner before each use of them (vaultAccess.ts).
+ *  `all`: every key the tasks get. */
+export function keyReason(a: { bot: { botId: string; name: string }; keys: readonly string[]; all: readonly string[]; connectors: readonly Connector[]; readOutside: boolean }, storeOf: () => Pick<SecretStore, 'accessRefusal' | 'asking' | 'locked'> | null): AskReason {
   const names = a.keys.join(', ');
   const of = (name: string): string | undefined => a.connectors.find((c) => c.secrets.some((s) => s.secret === name))?.name;
-  const ask = { botId: a.botId, names: a.keys.filter((k) => !of(k)), connectionNames: a.keys.filter((k) => !!of(k)) };
+  const also = [...new Set(a.all)].filter((k) => !a.keys.includes(k));
+  const ask = { botId: a.bot.botId, names: a.keys.filter((k) => !of(k)), connectionNames: a.keys.filter((k) => !!of(k)) };
   return {
     items: a.keys.map((id) => ({ kind: 'key' as const, id })),
     subject: `the use of ${names}`,
-    title: `Let a bot's task use ${names}?`,
-    notice: { code: 'key.ask', args: { keys: names } },
+    title: `Let ${a.bot.name}'s task use ${names}?`,
+    notice: { code: 'key.ask', args: { bot: a.bot.name, keys: names } },
     keys: a.keys.map((name) => ({ name, ...(of(name) ? { connection: of(name) } : {}) })),
+    ...(also.length > 0 ? { also } : {}),
     above: [{ code: 'messages' }, ...(a.readOutside ? [{ code: 'outside' as const }] : [])],
     closedNow() {
       const store = storeOf();
@@ -161,7 +166,7 @@ export class KeyAsks {
     const { reason } = a;
     const args = a.request.args;
     if (!sanitizeHeldFanoutArgs(args)) {
-      return `the owner is asked before ${reason.subject}, and these task texts are too long to show them whole: keep the arguments under ${Math.floor(HELD_ARGS_MAX_BYTES / 1024)} KB together (put long material in a file the worker reads)`;
+      return `the owner is asked before ${reason.subject}, and these task texts are too long to show them whole: keep the arguments under ${Math.floor(HELD_ARGS_MAX_BYTES / 1024)} KB together: shorten them or split the work into several tasks`;
     }
     if (JSON.stringify(redactStoredSecretsDeep(args)) !== JSON.stringify(args)) {
       return `the owner is asked before ${reason.subject} and reads the task's text: take the stored key's value out of it (the worker has it in its environment)`;
@@ -175,6 +180,7 @@ export class KeyAsks {
     const keyUse: ApprovalKeyUse = {
       subject: reason.subject,
       keys: [...reason.keys],
+      ...(reason.also ? { also: [...reason.also] } : {}),
       above: [...reason.above],
       connections: a.connectors.map((c) => ({ name: c.name, address: connectorAddress(c) })),
       tasks: a.tasks.map((t) => ({ ...t })),
@@ -236,7 +242,7 @@ export class KeyAsks {
   sync(): void {
     const store = this.ports.store();
     // Judged with no bot: which bot may use a key is asked again at its release.
-    dropKeyPermits((p) => !store || store.accessRefusal({ names: p.names }) !== null);
+    dropKeyPermits((p) => p.names.length > 0 && (!store || store.accessRefusal({ names: p.names }) !== null));
     for (const [id, a] of [...this.open]) {
       const closed = this.closedNow(a);
       if (closed) this.ports.approvals()?.withdraw(id, { closed });

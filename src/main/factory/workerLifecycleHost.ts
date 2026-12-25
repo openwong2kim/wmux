@@ -8,8 +8,7 @@
 import { getConnectorStore, onConnectorLibraryChanged } from './connectorStore';
 import { getSecretUseLog, recordSignInUse } from './vaultLog';
 import { KEYS_LOCKED } from './vaultAccess';
-import { taskKeyAllowed } from './keyPermits';
-import { keysAskedAbout, resumeAsksText } from './secretGrants';
+import { heldKeysRefusal } from './secretGrants';
 import { noteFreshShells } from './vaultHolders';
 import { isVaultLocked } from './vaultLock';
 import { gatewayLossNotice, gatewayReadyRefusal, gatewayShapeRefusal, gatewayTasksCutByRestart, getWorkerGateways, createWorkerCallWriter, installWorkerGateway, isTaskEnded, workerGatewayOAuth } from '../connectors/workerGateway';
@@ -739,9 +738,7 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
         const held = getSecretUseLog()?.keysGiven().get(taskId);
         if (!held) return null;
         if (isVaultLocked()) return `the worker's terminal still holds a key, and ${KEYS_LOCKED}`;
-        const botId = ledger.get(taskId)?.dispatch?.origin.botId;
-        const asks = botId && by !== 'owner' ? keysAskedAbout({ botId, names: held }).filter((n) => !taskKeyAllowed(taskId, botId, n)) : [];
-        return asks.length > 0 ? resumeAsksText(asks, by) : null;
+        return heldKeysRefusal({ taskId, botId: ledger.get(taskId)?.dispatch?.origin.botId, held, by });
       },
       senderConversationTainted: (botId) => conversationMarks(botId)?.tainted !== false,
       senderSignedIn: conversationSignedIn,

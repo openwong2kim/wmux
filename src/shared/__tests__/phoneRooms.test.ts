@@ -133,7 +133,7 @@ describe('phone room cards — notice and approvalAction', () => {
 
   it('passes the notice of an approval card, which a bot asks with; another bot card\'s is dropped', () => {
     const bot = { kind: 'bot' as const, workspaceId: 'ws-1', botId: 'bot-0000000a' };
-    const notice = { code: 'key.ask', args: { keys: 'NPM_TOKEN' } };
+    const notice = { code: 'key.ask', args: { bot: 'Desk', keys: 'NPM_TOKEN' } };
     const out = phoneRoomCard(card(1, { actor: bot, kind: 'approval', title: 'Let a bot\'s task use NPM_TOKEN?', notice }), () => null);
     expect(out?.notice).toEqual(notice);
     expect(parsePhoneRoomCard(out)).toEqual(out);

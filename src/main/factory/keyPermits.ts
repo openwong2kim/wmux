@@ -5,7 +5,8 @@
 // (keyAsk.ts). A permit is for one bot, the items it names, and one fan-out
 // (all its tasks), recognised by the fingerprint of what the card showed.
 // The fan-out that starts takes it in the tick that claims its key
-// (`useKeyPermit`); it is given back only while no key went out under it.
+// (`useKeyPermit`); it is given back only while no worker started and no key
+// went out under it.
 // Lock all voids it, and it lasts PERMIT_MS. Kept in memory only: after a
 // restart the owner is asked again.
 
@@ -15,8 +16,13 @@ import { vaultLockGeneration } from './vaultLock';
 
 export const PERMIT_MS = 24 * 3600_000;
 
-/** What a permit is for: a stored key, by its name. */
-export interface PermitItem { kind: 'key'; id: string }
+/** What a permit is for. Kind `key`: a stored key, by its name; another
+ *  reason to ask (keyAsk.ts) names a kind of its own. */
+export interface PermitItem { kind: string; id: string }
+
+function keyNames(items: readonly PermitItem[]): string[] {
+  return items.filter((i) => i.kind === 'key').map((i) => i.id);
+}
 
 /** A connection as the owner read it on the card: where it leads and what it
  *  is given. Pure. */
@@ -40,14 +46,14 @@ interface Permit {
   lockGeneration: number;
   /** The fan-out that took it. */
   usedBy?: string;
-  /** A key went out under it. */
-  given?: true;
+  /** A worker started, or a key went out, under it. */
+  spent?: true;
 }
 
 const permits = new Map<string, Permit>();
 /** Tasks whose worker was given keys under a permit in this run: starting
  *  such a worker again asks nothing new. */
-const allowedTasks = new Map<string, { botId: string; names: Set<string>; connections: ReadonlySet<string>; lockGeneration: number }>();
+const allowedTasks = new Map<string, { botId: string; names: Set<string>; connections: ReadonlySet<string>; allowedAt: number; lockGeneration: number }>();
 let clock: () => number = Date.now;
 
 function standing(p: Permit | undefined): p is Permit {
@@ -76,11 +82,17 @@ export function useKeyPermit(id: string, key: string): boolean {
   return true;
 }
 
-/** The fan-out that took it started nothing: it may be used again, unless a
- *  key went out under it. */
+/** A worker of the fan-out that took it started. */
+export function spendKeyPermit(id: string | null | undefined): void {
+  const p = id ? permits.get(id) : undefined;
+  if (p) p.spent = true;
+}
+
+/** The fan-out that took it started nothing: it may be used again, unless
+ *  it is spent. */
 export function giveBackKeyPermit(id: string | null | undefined): void {
   const p = id ? permits.get(id) : undefined;
-  if (p && !p.given) delete p.usedBy;
+  if (p && !p.spent) delete p.usedBy;
 }
 
 /** Whether the owner's yes covers this key for the fan-out that took the
@@ -99,8 +111,8 @@ export function keyPermitAllowedAt(id: string | null | undefined): number | null
 export function noteKeyGiven(id: string, taskId: string): void {
   const p = permits.get(id);
   if (!p) return;
-  p.given = true;
-  allowedTasks.set(taskId, { botId: p.botId, names: new Set(p.items.map((i) => i.id)), connections: p.connections, lockGeneration: p.lockGeneration });
+  p.spent = true;
+  allowedTasks.set(taskId, { botId: p.botId, names: new Set(keyNames(p.items)), connections: p.connections, allowedAt: p.allowedAt, lockGeneration: p.lockGeneration });
 }
 
 /** Whether the owner said yes to this key for this task in this run, and
@@ -110,10 +122,18 @@ export function taskKeyAllowed(taskId: string, botId: string, name: string, conn
   return !!t && t.botId === botId && t.lockGeneration === vaultLockGeneration() && t.names.has(name) && asShown(t.connections, connections);
 }
 
+/** When the owner said the yes this task's worker was given its keys under. */
+export function taskKeyAllowedAt(taskId: string): number | null {
+  return allowedTasks.get(taskId)?.allowedAt ?? null;
+}
+
 /** End the permits `gone` says so of, one a fan-out took included: what it
- *  has not launched yet gets no key, and nothing is given back. */
+ *  has not launched yet gets no key, and nothing is given back. A task given
+ *  its keys under such a yes needs a new one to start again: a new key may
+ *  have the old one's name. */
 export function dropKeyPermits(gone: (p: { botId: string; names: string[] }) => boolean): void {
-  for (const [id, p] of permits) if (gone({ botId: p.botId, names: p.items.map((i) => i.id) })) permits.delete(id);
+  for (const [id, p] of permits) if (gone({ botId: p.botId, names: keyNames(p.items) })) permits.delete(id);
+  for (const [id, t] of allowedTasks) if (gone({ botId: t.botId, names: [...t.names] })) allowedTasks.delete(id);
 }
 
 /** Test-only. */

@@ -342,6 +342,8 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
   if (args.cause !== undefined) vars.cause = t(`room.notice.worker.startFailed.cause.${args.cause}`);
   const budget = budgetNoticeKeys(notice.code, args);
   if (budget) return { title: t(budget.title, vars), body: t(budget.body, vars) };
+  // Its body sends the phone's reader to the computer, where this is.
+  if (notice.code === 'key.ask') return { title: t(`room.notice.${notice.code}`, vars), body: t('room.approval.keyUse.once') };
   // One title per whose slots are full.
   if (notice.code === 'workers.full') {
     if (args.scope === undefined) return null;

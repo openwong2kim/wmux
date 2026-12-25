@@ -15,7 +15,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { BOT_SECRET_LIMITS, SECRET_GRANT_ID_RE, isBotSecretName, type SecretGrantId } from '../../shared/botSecret';
 import { isConnectionKey } from './connectorStore';
-import { keyPermitAllowedAt, keyPermitCovers, noteKeyGiven, taskKeyAllowed } from './keyPermits';
+import { keyPermitAllowedAt, keyPermitCovers, noteKeyGiven, taskKeyAllowed, taskKeyAllowedAt } from './keyPermits';
 import type { Connector } from '../../shared/botConnector';
 import type { SecretStore } from './secretStore';
 import { LOCKED_MEANWHILE, secretRefusalText, type SecretRefusal } from './vaultAccess';
@@ -90,6 +90,16 @@ export function resumeAsksText(names: readonly string[], by: ResumedBy): string 
   return by === 'phone'
     ? `wmux asks you before each use of ${names.join(', ')}: resume this worker on the computer`
     : `the owner is asked before each use of ${names.join(', ')}, and wmux was started again since they allowed this task: the owner can resume it with Resume, or start the work as a new task with fanout_start, which asks them`;
+}
+
+/** Why a stopped worker whose terminal still holds `held` keys is not started
+ *  again in it by `by`, or null. The owner's own click answers. */
+export function heldKeysRefusal(a: { taskId: string; botId: string | undefined; held: readonly string[]; by: ResumedBy }): string | null {
+  if (a.by === 'owner') return null;
+  const { botId } = a;
+  if (!botId) return `the worker's terminal holds a key and the record of its bot cannot be read: the owner can resume it with Resume in wmux`;
+  const asks = keysAskedAbout({ botId, names: a.held }).filter((n) => !taskKeyAllowed(a.taskId, botId, n));
+  return asks.length > 0 ? resumeAsksText(asks, a.by) : null;
 }
 
 /** Which of these keys the owner is asked about before the bot's worker gets
@@ -189,7 +199,8 @@ export function resolveSecretGrant(
   const names = [...grant.names, ...grant.connectionNames];
   const ask = { botId: grant.botId, names: grant.names, connectionNames: grant.connectionNames };
   const asked = s.asking(ask).length > 0;
-  const allowedAt = keyPermitAllowedAt(grant.keyPermit);
+  // A bot or a phone starts a worker again under the yes its task had.
+  const allowedAt = keyPermitAllowedAt(grant.keyPermit) ?? (grant.resumedBy && grant.resumedBy !== 'owner' ? taskKeyAllowedAt(grant.taskId) : null);
   const r = s.release(
     { ...ask, allowed: allowedFor(grant) },
     {

@@ -270,9 +270,11 @@ export interface ApprovalKeyUse {
   /** What the owner is asked about, in the bot's words. */
   subject: string;
   /** The lines right above the buttons, by their code: the bot can send its
-   *  running worker more messages; it had read outside text. */
+   *  running worker more messages and resume it; it had read outside text. */
   above: Array<{ code: 'messages' | 'outside' }>;
   keys: Array<{ name: string; connection?: string }>;
+  /** Keys the tasks get too, which do not ask first. */
+  also?: string[];
   connections: Array<{ name: string; address: string }>;
   tasks: Array<{ title: string; text: string; files?: string[] }>;
   /** The fan-out preset the bot picked: how its workers run. '' : not kept. */

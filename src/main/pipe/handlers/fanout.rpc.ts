@@ -145,7 +145,7 @@ import { withBotWorkerAgent } from '../../../shared/botWorkerAgent';
 import { keysAskedAbout, parseSecretNames, secretNamesRefusal } from '../../factory/secretGrants';
 import { getSecretStore } from '../../factory/secretStore';
 import { getKeyAsks, keyReason, type KeyAskInput } from '../../factory/keyAsk';
-import { giveBackKeyPermit, useKeyPermit } from '../../factory/keyPermits';
+import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from '../../factory/keyPermits';
 import { recordSignInUse } from '../../factory/vaultLog';
 import { getConnectorStore, isConnectionKey, type ConnectorStore } from '../../factory/connectorStore';
 import { gatewayConnectorsOf, gatewayReadyRefusal, gatewayShapeRefusal, workerGatewayOAuth, type GatewayOAuth } from '../../connectors/workerGateway';
@@ -2144,7 +2144,8 @@ export function registerFanOutRpc(
       // their yes to exactly this fan-out nothing starts, and they are asked.
       // Before the slots, so that a bot is not woken for a free one only to
       // ask. A workflow carries no keys, and its start could not wait.
-      const askedKeys = keysAskedAbout({ botId: bot.botId, names: secretNames ?? [], connectionNames: (connectors ?? []).flatMap((c) => c.secrets.map((x) => x.secret)) });
+      const connectionKeys = (connectors ?? []).flatMap((c) => c.secrets.map((x) => x.secret));
+      const askedKeys = keysAskedAbout({ botId: bot.botId, names: secretNames ?? [], connectionNames: connectionKeys });
       if (askedKeys.length > 0) {
         const asks = getKeyAsks();
         if (!asks || !heldRequest) return deny('FAILED_PRECONDITION', `the owner is asked before each use of ${askedKeys.join(', ')}, which is not possible here`);
@@ -2153,7 +2154,7 @@ export function registerFanOutRpc(
         if (unshown.length > 0) return deny('INVALID_ARGUMENT', `a task with ${askedKeys.join(', ')} is shown to the owner first, and takes no ${unshown.join(', ')}`);
         const question: KeyAskInput = {
           bot, request: { ...heldRequest, tainted: botReadOutside },
-          reason: keyReason({ botId: bot.botId, keys: [...new Set(askedKeys)], connectors: connectors ?? [], readOutside: botReadOutside }, getSecretStore),
+          reason: keyReason({ bot: { botId: bot.botId, name: botProfile.name }, keys: [...new Set(askedKeys)], all: [...(secretNames ?? []), ...connectionKeys], connectors: connectors ?? [], readOutside: botReadOutside }, getSecretStore),
           connectors: connectors ?? [],
           tasks: parsed.titles.map((title, k) => ({
             title, text: [sharedPrompt, parsed.taskPrompts[k]].filter((p) => p.length > 0).join('\n\n'),
@@ -2797,6 +2798,8 @@ export function registerFanOutRpc(
             },
           });
           holdsDependents = result.tasks.some((t) => t.pending);
+          // A started worker is what the owner's yes was for (counted as below).
+          if (result.tasks.some((t) => !!(t.workspaceId && t.taskId) && !t.launchFailed && !t.setupFailed)) spendKeyPermit(keyPermit);
           // Every task that started or could not start (a bot fan-out has no
           // dependents); a fan-out that failed before its tasks, all of them.
           tellBot(result.tasks.length === 0
@@ -2864,7 +2867,7 @@ export function registerFanOutRpc(
           // each one as it launches or is dropped.
           if (!holdsDependents) {
             guards.settleStarted(key);
-            // Not when a key went out under it.
+            // Not when a worker started or a key went out under it.
             giveBackKeyPermit(keyPermit);
           }
         }

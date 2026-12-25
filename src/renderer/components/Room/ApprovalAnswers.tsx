@@ -71,7 +71,7 @@ export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
   const needs = (req?.ruleNeeds ?? []).filter((n) => RULE_NEEDS.includes(n));
   return (
     <div data-approval-answers={id} data-approval-phase={phase.phase} className="mt-1.5 flex flex-col gap-1">
-      {req?.keyUse && <KeyUseDetails use={req.keyUse} t={t} />}
+      {req?.keyUse && <KeyUseDetails use={req.keyUse} pending={phase.phase === 'pending'} t={t} />}
       {phase.phase === 'pending' && req?.keyUse?.above.map((l) => (
         <p key={l.code} data-key-use-above={l.code} className="text-[11px] text-[var(--text-muted)]">{t(`room.approval.keyUse.${l.code}`)}</p>
       ))}

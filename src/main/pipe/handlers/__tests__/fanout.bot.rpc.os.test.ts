@@ -377,6 +377,10 @@ describe('task.fanout.start — bot origin', () => {
       await r.flush();
       expect((r.start.mock.calls[0][0] as FanOutRequest).secretNames).toEqual(['NPM_TOKEN']);
       expect(covered).toEqual([true]);
+      // The worker started, though this test hands out no key: the yes is spent.
+      r.setWake('w-3');
+      errorOf(await r.call(ask({ idempotencyKey: 'wake:w-3:1', ...same }), botCtx('lead')));
+      expect(q.cards).toHaveLength(3);
     });
 
     it('a yes is not used up by full worker slots, nor by a launch that never started', async () => {
