@@ -13,8 +13,10 @@
 //   - basename handles BOTH `/` and `\` separators (Windows + POSIX), since the
 //     payload comes from whatever platform the agent runs on.
 //
-// This file is intentionally dependency-free (no node:path) so it is safe to
-// import from both main and renderer bundles.
+// This file has no Node import (no node:path) so it is safe to import from both
+// main and renderer bundles.
+
+import { redactSecrets } from './redactSecrets';
 
 /** Hard cap on the produced activity string (chars). Never trust input length. */
 export const MAX_ACTIVITY_LEN = 80;
@@ -84,18 +86,18 @@ export function summarizeActivity(toolName: unknown, toolInput: unknown): string
     // #1939 — Claude's PowerShell tool takes Bash's `{ command }` input.
     case 'Bash':
     case 'PowerShell': {
-      const cmd = getStringField(toolInput, 'command');
+      const cmd = getTextField(toolInput, 'command');
       if (!cmd) return truncate(fallback);
       const short = cmd.length > BASH_CMD_LEN ? `${cmd.slice(0, BASH_CMD_LEN)}…` : cmd;
       return truncate(`$ ${short}`);
     }
     case 'Grep':
     case 'Glob': {
-      const pattern = getStringField(toolInput, 'pattern');
+      const pattern = getTextField(toolInput, 'pattern');
       return pattern ? truncate(`⌕ ${pattern}`) : truncate(fallback);
     }
     case 'Task': {
-      const desc = getStringField(toolInput, 'description');
+      const desc = getTextField(toolInput, 'description');
       return desc ? truncate(`⇲ ${desc}`) : truncate(fallback);
     }
     case 'Skill': {
@@ -110,7 +112,7 @@ export function summarizeActivity(toolName: unknown, toolInput: unknown): string
       return host ? truncate(`🌐 ${host}`) : truncate(fallback);
     }
     case 'WebSearch': {
-      const query = getStringField(toolInput, 'query');
+      const query = getTextField(toolInput, 'query');
       return query ? truncate(`🌐 ${query}`) : truncate(fallback);
     }
     default:
@@ -144,6 +146,15 @@ function getStringField(input: unknown, key: string): string {
   // Index access on a guarded object; the value may still be anything.
   const raw = (input as Record<string, unknown>)[key];
   return typeof raw === 'string' ? clean(raw) : '';
+}
+
+/**
+ * A field that is free text, with keys and passwords shown as `[redacted]`.
+ * Before the caller cuts it: half of a key is not known for one. Not for file
+ * names, where a long id is common and says which file.
+ */
+function getTextField(input: unknown, key: string): string {
+  return redactSecrets(getStringField(input, key));
 }
 
 /**
