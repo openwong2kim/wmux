@@ -15,7 +15,7 @@ export interface GitResult {
   readonly code: number;
 }
 
-export async function git(args: string[], cwd: string, extraEnv?: NodeJS.ProcessEnv): Promise<GitResult> {
+export async function git(args: string[], cwd: string, extraEnv?: NodeJS.ProcessEnv, timeoutMs = 30000): Promise<GitResult> {
   try {
     const env = extraEnv ? { ...getExecEnv(), ...extraEnv } : getExecEnv();
     // Absolute path found on PATH, so a git.exe inside `cwd` is never started (Windows).
@@ -23,7 +23,7 @@ export async function git(args: string[], cwd: string, extraEnv?: NodeJS.Process
     // be written by the agent working in it.
     const { stdout, stderr } = await execFileAsync(resolveExecutable('git', { env }), ['-c', 'core.fsmonitor=false', ...args], {
       cwd,
-      timeout: 30000,
+      timeout: timeoutMs,
       windowsHide: true,
       maxBuffer: 16 * 1024 * 1024,
       env,

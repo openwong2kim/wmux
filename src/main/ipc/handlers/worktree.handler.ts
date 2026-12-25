@@ -19,6 +19,7 @@ import { randomUUID } from 'node:crypto';
 import { IPC } from '../../../shared/constants';
 import { wrapHandler } from '../wrapHandler';
 import { git } from '../../git/git';
+import { addWorktree as gitWorktreeAdd } from '../../git/worktreeCheckout';
 import { execInPaneFolder } from '../../metadata/paneFolderExec';
 import { getExecEnv } from '../../../shared/execEnv';
 import { localSpelling, resolveAccessiblePath } from './fs.handler';
@@ -254,13 +255,13 @@ async function addWorktree(repoPath: string, branch: string): Promise<WorktreeMu
     //  ③ ②가 실패하면 -b로 HEAD에서 새 브랜치 생성.
     const local = await git(['rev-parse', '--verify', '--quiet', `refs/heads/${safeBranch}`], mainWt);
     if (local.code === 0) {
-      const r = await git(['worktree', 'add', wtPath, safeBranch], mainWt);
+      const r = await gitWorktreeAdd([wtPath, safeBranch], mainWt);
       if (r.code !== 0) return { ok: false, error: r.stderr.slice(0, 300) };
       return { ok: true, worktreePath: wtPath };
     }
-    const guess = await git(['worktree', 'add', '--guess-remote', wtPath, safeBranch], mainWt);
+    const guess = await gitWorktreeAdd(['--guess-remote', wtPath, safeBranch], mainWt);
     if (guess.code === 0) return { ok: true, worktreePath: wtPath };
-    const created = await git(['worktree', 'add', '-b', safeBranch, wtPath], mainWt);
+    const created = await gitWorktreeAdd(['-b', safeBranch, wtPath], mainWt);
     if (created.code !== 0) return { ok: false, error: created.stderr.slice(0, 300) };
     return { ok: true, worktreePath: wtPath };
   });
