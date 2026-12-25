@@ -4,7 +4,7 @@ use crate::{Child, MasterPty, PtyPair, PtySize, PtySystem, SlavePty};
 use anyhow::Error;
 use filedescriptor::{AsRawFileDescriptor, FileDescriptor, OwnedHandle, Pipe};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use winapi::um::wincon::COORD;
 
 #[derive(Default)]
@@ -25,12 +25,13 @@ impl PtySystem for ConPtySystem {
             self.dll_path.as_deref(),
         )?;
 
+        let open = Arc::new(());
         let master = ConPtyMasterPty {
             inner: Arc::new(Mutex::new(Inner {
                 con,
                 readable: stdout.read,
-                writable: Some(stdin.write.try_clone()?),
-                input: stdin.write,
+                input: InputPipe::of(&stdin.write, &open),
+                writable: Some(Writer { _open: open, pipe: stdin.write }),
                 size,
             })),
         };
@@ -49,10 +50,33 @@ impl PtySystem for ConPtySystem {
 struct Inner {
     con: PsuedoCon,
     readable: FileDescriptor,
-    writable: Option<FileDescriptor>,
-    /// The input pipe itself, kept for `handles` once the writer is taken.
-    input: FileDescriptor,
+    writable: Option<Writer>,
+    input: InputPipe,
     size: PtySize,
+}
+
+/// The only write end of the input pipe: dropping it is the end of input.
+struct Writer {
+    // Dropped before the pipe closes, so `InputPipe` never names a closed one.
+    _open: Arc<()>,
+    pipe: FileDescriptor,
+}
+
+impl std::io::Write for Writer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> { self.pipe.write(bytes) }
+    fn flush(&mut self) -> std::io::Result<()> { self.pipe.flush() }
+}
+
+/// The writer's pipe by its value, for `handles` once the writer was taken.
+struct InputPipe {
+    value: usize,
+    open: Weak<()>,
+}
+
+impl InputPipe {
+    fn of(pipe: &FileDescriptor, open: &Arc<()>) -> Self {
+        Self { value: pipe.as_raw_file_descriptor() as usize, open: Arc::downgrade(open) }
+    }
 }
 
 impl Inner {
@@ -99,15 +123,17 @@ pub struct ConPtyHandles<T> {
 impl ConPtyMasterPty {
     pub fn clear(&self) { self.inner.lock().unwrap().con.clear(); }
 
-    /// This pane's handles, open while it is; None with the in-box ConPTY.
+    /// This pane's handles, open while it and its writer are; None with the
+    /// in-box ConPTY, or once the writer was dropped.
     pub fn handles(&self) -> Option<ConPtyHandles<std::os::windows::io::RawHandle>> {
         let inner = self.inner.lock().ok()?;
+        if inner.input.open.strong_count() == 0 { return None; }
         let (control, host) = inner.con.handles()?;
         Some(ConPtyHandles {
             control: control as _,
             host: host as _,
             output: inner.readable.as_raw_file_descriptor(),
-            input: inner.input.as_raw_file_descriptor(),
+            input: inner.input.value as _,
         })
     }
 
@@ -115,13 +141,13 @@ impl ConPtyMasterPty {
     /// process. Its shell runs already, so there is no slave side.
     pub fn adopt(handles: ConPtyHandles<OwnedHandle>, size: PtySize, dll: &Path) -> anyhow::Result<Self> {
         let con = PsuedoCon::adopt(handles.control, handles.host, dll)?;
-        let input = FileDescriptor::new(handles.input);
+        let (pipe, open) = (FileDescriptor::new(handles.input), Arc::new(()));
         Ok(Self {
             inner: Arc::new(Mutex::new(Inner {
                 con,
                 readable: FileDescriptor::new(handles.output),
-                writable: Some(input.try_clone()?),
-                input,
+                input: InputPipe::of(&pipe, &open),
+                writable: Some(Writer { _open: open, pipe }),
                 size,
             })),
         })
