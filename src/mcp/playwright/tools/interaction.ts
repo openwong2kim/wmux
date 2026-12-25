@@ -356,21 +356,16 @@ const TOUCH_MODIFIERS_REFUSAL =
 
 /**
  * The distinct modifier keys asked for, or undefined when none were. Refused
- * outright where they cannot be honoured — no page to hold keys on, or a
- * touchscreen preset where the gesture is not a mouse gesture at all — rather
- * than performing the gesture without them.
+ * outright under a touchscreen preset, where the gesture is not a mouse gesture
+ * at all, rather than performing the gesture without them. Without a page main
+ * tells them with the mouse event (browser.click.cdp, browser.drag.cdp).
  */
 function modifierKeysFor(
   modifiers: readonly string[] | undefined,
   page: Page | null,
-  pageError: unknown,
-  instead: string,
 ): string[] | undefined {
   if (!modifiers || modifiers.length === 0) return undefined;
-  if (!page) {
-    throw taggedFailure('not_supported', livePageRequired('Modifier keys', pageError, instead));
-  }
-  if (hasTouchEmulation(page)) throw taggedFailure('not_supported', TOUCH_MODIFIERS_REFUSAL);
+  if (page && hasTouchEmulation(page)) throw taggedFailure('not_supported', TOUCH_MODIFIERS_REFUSAL);
   return [...new Set(modifiers)];
 }
 
@@ -768,11 +763,14 @@ export async function clickWithApproach(
   return 'mouse';
 }
 
+const KEYS_NOT_TOLD = 'The mouse gesture was made without the keys: this wmux app does not send held keys. Restart wmux to finish its update.';
+
 async function rpcClick(
   ref: string,
   scope: BrowserTargetScope,
   double?: boolean,
   smart = false,
+  modifiers?: readonly string[],
 ): Promise<'touch' | 'mouse'> {
   // Use CDP click: first get element coordinates via JS, then dispatch mouse events.
   // A smartRef is numbered by browser_smart_snapshot's own count
@@ -808,11 +806,11 @@ async function rpcClick(
   // The handler decides between a tap and a press — it is the side that knows
   // whether a device preset with a touchscreen is on this WebContents — and
   // names which one it sent.
-  let res: { dispatch?: string; clickCount?: number } | undefined;
+  let res: { dispatch?: string; clickCount?: number; modifiers?: number } | undefined;
   try {
-    res = await sendForTarget<{ dispatch?: string; clickCount?: number }>('browser.click.cdp', scope, target, {
+    res = await sendForTarget<{ dispatch?: string; clickCount?: number; modifiers?: number }>('browser.click.cdp', scope, target, {
       selector: target.selector,
-      ...(double && { clickCount: 2 }),
+      ...(double && { clickCount: 2 }), ...(modifiers && { modifiers }),
     });
   } catch (err) {
     if (smart && /Element not found/.test(err instanceof Error ? err.message : String(err))) {
@@ -823,6 +821,7 @@ async function rpcClick(
   if (double && res?.clickCount !== 2) {
     throw new Error('The element was clicked once, not twice: this wmux app does not send double clicks. Restart wmux to finish its update.');
   }
+  if (modifiers && !res?.modifiers) throw new Error(KEYS_NOT_TOLD);
   return res?.dispatch === 'touch' ? 'touch' : 'mouse';
 }
 
@@ -1537,7 +1536,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
         // A click that holds keys is not recorded on any path: a trace step
         // carries no modifiers, so a replay would perform a different click
         // (a plain click where a Ctrl-click multi-selected).
-        const modifierKeys = modifierKeysFor(modifiers, page, pageError, 'click without modifiers');
+        const modifierKeys = modifierKeysFor(modifiers, page);
 
         if (hasCoords && page) {
           // Refuse a coordinate the viewport does not contain instead of
@@ -1691,8 +1690,8 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
         if (!ref && smartRef === undefined) throw badArgs('Either ref or smartRef must be provided.');
         // smartRef takes priority over ref, as on the Playwright lane above.
         const resolvedRef = smartRef !== undefined ? String(smartRef) : (ref as string);
-        const rpcDispatch = await effect.dispatch(() => rpcClick(resolvedRef, scope, double, smartRef !== undefined));
-        recordAction(deps, {
+        const rpcDispatch = await effect.dispatch(() => rpcClick(resolvedRef, scope, double, smartRef !== undefined, modifierKeys));
+        if (!modifierKeys) recordAction(deps, {
           scope,
           tool: 'browser_click',
           page: null,
@@ -1702,7 +1701,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
         const named = smartRef !== undefined ? `smartRef=${smartRef}` : `ref=${resolvedRef}`;
         return withEffectTrailer(
           {
-            content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element ${named}${rpcDispatch === 'touch' ? ' (touch tap)' : ''}` }],
+            content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element ${named}${modifiersNote(modifierKeys)}${rpcDispatch === 'touch' ? ' (touch tap)' : ''}` }],
           },
           effect.success(),
         );
@@ -2070,7 +2069,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
               'Path drags are mouse-only, and a device preset with a touchscreen is active on this page (its touch drag takes one start and one end point). Drag by sourceRef/targetRef, or reset the preset with browser_emulate.',
             );
           }
-          const modifierKeys = modifierKeysFor(modifiers, page, pageError, 'drag without modifiers');
+          const modifierKeys = modifierKeysFor(modifiers, page);
           const inBounds = await viewportBoundsCheck(page);
           for (const point of path) inBounds(point.x, point.y);
 
@@ -2095,7 +2094,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
 
         const source = sourceRef as string;
         const target = targetRef as string;
-        const modifierKeys = modifierKeysFor(modifiers, page, pageError, 'drag without modifiers');
+        const modifierKeys = modifierKeysFor(modifiers, page);
         let dragNote = '';
         let ratioNote = '';
 
@@ -2147,13 +2146,15 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
           const safeSrc = sanitizeRef(source, scope);
           const safeTgt = sanitizeRef(target, scope);
           const res = await effect.dispatch(() =>
-            sendScopedBrowserRpc<{ dispatch?: string }>('browser.drag.cdp', scope, {
+            sendScopedBrowserRpc<{ dispatch?: string; modifiers?: number }>('browser.drag.cdp', scope, {
               sourceSelector: `[data-wmux-ref="${safeSrc}"]`,
               targetSelector: `[data-wmux-ref="${safeTgt}"]`,
+              ...(modifierKeys && { modifiers: modifierKeys }),
             }),
           ).catch((error) => {
             throw dragRefusal(error);
           });
+          if (modifierKeys && !res?.modifiers) throw new Error(KEYS_NOT_TOLD);
           if (res?.dispatch === 'touch') dragNote = ' (touch drag)';
         }
 

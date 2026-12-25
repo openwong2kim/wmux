@@ -114,6 +114,14 @@ describe('browser.click.cdp under a touchscreen preset', () => {
     expect(sent.some((s) => s.method === 'Input.dispatchMouseEvent')).toBe(false);
   });
 
+  it('refuses held keys, and sends nothing', async () => {
+    const router = register();
+    await emulate(router, true);
+    await expect(call(router, 'browser.click.cdp', { selector: '#a', modifiers: ['Shift'] })).rejects.toThrow('held for mouse gestures only');
+    await expect(call(router, 'browser.drag.cdp', { sourceSelector: '#a', targetSelector: '#b', modifiers: ['Shift'] })).rejects.toThrow('held for mouse gestures only');
+    expect(sent.filter((s) => s.method.startsWith('Input.'))).toEqual([]);
+  });
+
   it('leaves the mouse path alone when the preset has no touchscreen', async () => {
     const router = register();
     await emulate(router, false);
