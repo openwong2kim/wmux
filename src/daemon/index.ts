@@ -2372,6 +2372,9 @@ function becomeNextDaemon(next: NextDaemon): void {
   for (const [key, value] of Object.entries({ ...process.env, ...next.env })) if (value !== undefined) env[key] = value;
   // Helpers of this daemon that still run or were not collected yet: the next one does it.
   try { env[LEFT_CHILDREN_ENV] = loadNativeTerminalCore('pane-handover-v1').ownChildren?.().join(',') ?? ''; } catch { /* they stay until that daemon ends */ }
+  log('info', `[handover] this process goes on as the next daemon: ${next.file}`);
+  // An exec runs no exit hook, and the lines still held in memory go with this image.
+  daemonLogWriter.flush();
   process.execve!(next.file, [next.file, ...next.args], env);
 }
 
