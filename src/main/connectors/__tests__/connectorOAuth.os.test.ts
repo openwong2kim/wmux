@@ -14,7 +14,8 @@ import type { SecretCrypto } from '../../factory/secretStore';
 const resources: Array<() => void> = [];
 afterEach(() => { for (const clean of resources.splice(0).reverse()) clean(); });
 const crypto: SecretCrypto = { state: () => 'ok', encrypt: (s) => Buffer.from(Buffer.from(s).toString('base64')), decrypt: (b) => Buffer.from(b.toString(), 'base64').toString() };
-async function fixture(timeoutMs?: number, scopes: { offered?: string[]; revocation?: string; read?: string[]; readsOnly?: true; granted?: string; known?: Partial<NonNullable<ConnectorService['signIn']>> } = {}) {
+type Answer = { status: number; body?: unknown } | 'silent';
+async function fixture(timeoutMs?: number, scopes: { offered?: string[]; revocation?: string; auth?: string[]; read?: string[]; readsOnly?: true; granted?: string; known?: Partial<NonNullable<ConnectorService['signIn']>> } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-oauth-'));
   resources.push(() => fs.rmSync(dir, { recursive: true, force: true }));
   let origin = '';
@@ -24,7 +25,7 @@ async function fixture(timeoutMs?: number, scopes: { offered?: string[]; revocat
   let registrations = 0;
   let registeredScope: string | undefined;
   const revoked: Array<Record<string, string>> = [];
-  let revoke: { status: number; body?: unknown } | 'silent' = { status: 200 };
+  let revoke: (n: number) => Answer = () => ({ status: 200 });
   let registrationExtra: Record<string, unknown> = {};
   let mode: 'ok' | 'invalid-grant' | 'delay' = 'ok';
   let finishToken: (() => void) | undefined;
@@ -34,10 +35,10 @@ async function fixture(timeoutMs?: number, scopes: { offered?: string[]; revocat
     res.setHeader('Content-Type', 'application/json');
     const send = (body: unknown) => res.end(JSON.stringify(body));
     if (req.url?.startsWith('/.well-known/oauth-protected-resource')) return send({ resource: `${origin}/mcp`, authorization_servers: [origin], scopes_supported: scopes.offered ?? ['read'] });
-    if (req.url?.startsWith('/.well-known/oauth-authorization-server')) return send({ issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token`, registration_endpoint: `${origin}/register`, ...(scopes.revocation ? { revocation_endpoint: scopes.revocation.replace('ORIGIN', origin) } : {}), response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'], authorization_response_iss_parameter_supported: true });
+    if (req.url?.startsWith('/.well-known/oauth-authorization-server')) return send({ issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token`, registration_endpoint: `${origin}/register`, ...(scopes.revocation ? { revocation_endpoint: scopes.revocation.replace('ORIGIN', origin) } : {}), response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: scopes.auth ?? ['none'], authorization_response_iss_parameter_supported: true });
     let body = ''; for await (const b of req) body += b;
     if (req.url === '/register') { registrations++; const metadata = JSON.parse(body); registeredScope = metadata.scope; redirect = metadata.redirect_uris[0]; return send({ ...metadata, client_id: 'test-client', ...registrationExtra }); }
-    if (req.url === '/revoke') { revoked.push({ ...Object.fromEntries(new URLSearchParams(body)), ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}) }); if (revoke !== 'silent') { res.statusCode = revoke.status; send(revoke.body ?? {}); } return; }
+    if (req.url === '/revoke') { revoked.push({ ...Object.fromEntries(new URLSearchParams(body)), ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}) }); const answer = revoke(revoked.length - 1); if (answer !== 'silent') { res.statusCode = answer.status; send(answer.body ?? {}); } return; }
     if (req.url === '/token') {
       tokenStarted();
       const params = new URLSearchParams(body);
@@ -84,7 +85,7 @@ it('authorizes with state and PKCE, persists encrypted credentials and refreshes
   const restarted = new ConnectorOAuth({ store: new ConnectorOAuthStore(f.dir, crypto), getConnector: f.getConnector, openBrowser: async () => { throw new Error('Must not open browser for refresh'); } });
   expect(await restarted.accessToken(f.id)).toBe('access-token-1');
   expect(f.refreshes()).toBe(1);
-  expect(restarted.disconnect(f.id)).toEqual({ status: 'signed-out' });
+  expect(restarted.disconnect(f.id)).toEqual({ status: 'signed-out', ended: 'asking' });
   expect(f.store.read(f.id, `${f.origin}/mcp`)).toBeUndefined();
 });
 it('ignores wrong state and issuer before accepting the one valid callback', async () => {
@@ -344,42 +345,73 @@ it('names at most ten further rights, shortened, and counts the rest', async () 
 });
 
 const REVOKES = { revocation: 'ORIGIN/revoke' };
+type Fix = Awaited<ReturnType<typeof fixture>>;
+const said = async (f: Fix) => { await vi.waitFor(() => expect(f.manager.status(f.id).ended).not.toBe('asking'), { timeout: 5_000 }); return f.manager.status(f.id); };
 it('ends a sign-in here and at the service, the lasting token first', async () => {
   const f = await fixture(undefined, REVOKES); await f.manager.connect(f.id);
-  const told = f.manager.disconnectAndTell(f.id);
   // Gone here before the service was asked.
-  expect(f.manager.status(f.id)).toEqual({ status: 'signed-out' });
+  expect(f.manager.disconnect(f.id)).toEqual({ status: 'signed-out', ended: 'asking' });
   expect(f.store.read(f.id, null)).toBeUndefined();
-  expect(await told).toEqual({ status: 'signed-out', ended: 'yes' });
+  expect(await said(f)).toEqual({ status: 'signed-out', ended: 'yes' });
+  await vi.waitFor(() => expect(f.revoked).toHaveLength(2), { timeout: 5_000 });
   expect(f.revoked).toEqual([
     { token: 'refresh-token-0', token_type_hint: 'refresh_token', client_id: 'test-client' },
     { token: 'access-token-0', token_type_hint: 'access_token', client_id: 'test-client' },
   ]);
-  expect(await f.manager.disconnectAndTell(f.id)).toEqual({ status: 'signed-out' });
+  // Kept for the row until the next sign-in.
+  expect(f.manager.disconnect(f.id)).toEqual({ status: 'signed-out', ended: 'yes' });
+  expect(await f.manager.connect(f.id)).toEqual({ status: 'authorized' });
+});
+it('takes the lasting token as ended whatever the service says of the other', async () => {
+  const f = await fixture(undefined, REVOKES); await f.manager.connect(f.id);
+  f.setRevoke((n) => (n === 0 ? { status: 200 } : { status: 400, body: { error: 'invalid_token' } }));
+  f.manager.disconnect(f.id);
+  expect(await said(f)).toEqual({ status: 'signed-out', ended: 'yes' });
 });
 it.each([
-  ['no address for it', {}, { status: 200 }, 0, 'unconfirmed'],
-  ['an address on another host', { revocation: 'https://elsewhere.example/revoke' }, { status: 200 }, 0, 'unconfirmed'],
-  ['a refusal', REVOKES, { status: 400, body: { error: 'invalid_request' } }, 2, 'unconfirmed'],
-  ['no answer', REVOKES, 'silent', 1, 'unconfirmed'],
-] as const)('says what is known when the service has %s, and is signed out here', async (_what, opts, answer, asked, ended) => {
+  ['no address for it', {}, { status: 200 }, 0],
+  ['an address on another host', { revocation: 'https://elsewhere.example/revoke' }, { status: 200 }, 0],
+  ['a refusal', REVOKES, { status: 400, body: { error: 'invalid_request' } }, 2],
+  ['no answer', REVOKES, 'silent', 1],
+] as const)('says the service did not confirm when it has %s, and is signed out here', async (_what, opts, answer, asked) => {
   const f = await fixture(undefined, { ...opts }); await f.manager.connect(f.id);
-  f.setRevoke(answer as Parameters<typeof f.setRevoke>[0]);
-  expect(await f.manager.disconnectAndTell(f.id)).toEqual({ status: 'signed-out', ended });
+  f.setRevoke(() => answer as Answer);
+  f.manager.disconnect(f.id);
+  expect(await said(f)).toEqual({ status: 'signed-out', ended: 'unconfirmed' });
   expect(f.revoked).toHaveLength(asked);
 });
-it('ends the tokens a refresh under way brings, not the ones they replace', async () => {
+it('proves the client as it did at the token address', async () => {
+  const f = await fixture(undefined, { ...REVOKES, auth: ['client_secret_basic'] });
+  f.setRegistration({ client_secret: 'ab+c/d=' });
+  await f.manager.connect(f.id); f.manager.disconnect(f.id); await said(f);
+  expect(f.revoked[0]).toEqual({ token: 'refresh-token-0', token_type_hint: 'refresh_token', authorization: `Basic ${Buffer.from('test-client:ab+c/d=').toString('base64')}` });
+  const g = await fixture(undefined, { ...REVOKES, auth: ['client_secret_post'] });
+  g.setRegistration({ client_secret: 'ab+c/d=' });
+  await g.manager.connect(g.id); g.manager.disconnect(g.id); await said(g);
+  expect(g.revoked[0]).toMatchObject({ client_id: 'test-client', client_secret: 'ab+c/d=' });
+});
+it('ends the tokens a refresh under way brings, and a new sign-in waits for that', async () => {
   const f = await fixture(undefined, REVOKES); await f.manager.connect(f.id);
   const saved = f.store.read(f.id, null)!;
   f.store.write(f.id, { ...saved, expiresAt: 0 }); f.setMode('delay');
   const token = f.manager.accessToken(f.id).catch(() => 'refused');
   await vi.waitFor(() => expect(f.refreshes()).toBe(1), { timeout: 5_000 });
-  const told = f.manager.disconnectAndTell(f.id);
-  expect(f.manager.status(f.id).status).not.toBe('authorized');
-  f.release();
-  expect(await told).toEqual({ status: 'signed-out', ended: 'yes' });
+  expect(f.manager.disconnect(f.id)).toEqual({ status: 'signed-out', ended: 'asking' });
+  expect(f.manager.status(f.id)).toEqual({ status: 'signed-out', ended: 'asking' });
+  const again = f.manager.connect(f.id);
+  expect(f.manager.status(f.id).status).toBe('authorizing');
+  f.setMode('ok'); f.release();
+  expect(await again).toEqual({ status: 'authorized' });
   expect(await token).toBe('refused');
   expect(f.revoked.map((r) => r.token)).toEqual(['refresh-token-1', 'access-token-1']);
+  expect(f.store.read(f.id, null)?.tokens.access_token).toBeDefined();
+});
+it('a sign-in that waits for an ending can be canceled', async () => {
+  const f = await fixture(undefined, REVOKES); await f.manager.connect(f.id);
+  f.setRevoke(() => 'silent'); f.manager.disconnect(f.id);
+  const again = f.manager.connect(f.id);
+  expect(f.manager.cancel(f.id).status).toBe('signed-out');
+  expect((await again).status).toBe('signed-out');
   expect(f.store.read(f.id, null)).toBeUndefined();
 });
 it('does not ask the service when another connection signs in with the same client of the owner', async () => {
@@ -387,7 +419,8 @@ it('does not ask the service when another connection signs in with the same clie
   const saved = f.store.read(f.id, null)!;
   const own = { ...saved, suppliedClient: { clientId: 'test-client', issuer: f.origin, tokenEndpoint: `${f.origin}/token`, callbackPort: 42813, tokenAuthMethod: 'none' as const } };
   f.store.write(f.id, own); f.store.write('con-87654321', { ...own, endpoint: 'https://calendar.example/mcp' });
-  expect(await f.manager.disconnectAndTell(f.id)).toEqual({ status: 'signed-out', ended: 'shared' });
+  f.manager.disconnect(f.id);
+  expect(await said(f)).toEqual({ status: 'signed-out', ended: 'shared' });
   expect(f.revoked).toEqual([]);
 });
 it('a connection that is removed is ended at the service too', async () => {

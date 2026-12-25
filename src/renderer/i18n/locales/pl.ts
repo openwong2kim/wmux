@@ -152,6 +152,8 @@ export const pl = {
   "connectors.oauth.busy": "Autoryzacja w toku",
   "connectors.oauth.signIn": "Zaloguj przez przeglądarkę",
   "connectors.oauth.disconnect": "Odłącz konto",
+  "connectors.oauth.accessPage": "Jak zakończyć go w usłudze",
+  "connectors.oauth.ended.asking": "Usunięto tutaj. Trwa proszenie usługi o zakończenie dostępu…",
   "connectors.oauth.ended.yes": "Usunięto tutaj, a usługa również zakończyła dostęp.",
   "connectors.oauth.ended.unconfirmed": "Usunięto tutaj. Usługa nie potwierdziła zakończenia dostępu; możesz go zakończyć w ustawieniach swojego konta w tej usłudze.",
   "connectors.oauth.ended.shared": "Usunięto tutaj. Nie poproszono usługi o zakończenie dostępu, bo inne połączenie używa tego samego klienta OAuth i też mogłoby stracić dostęp.",

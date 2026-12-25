@@ -17,8 +17,9 @@ export interface OAuthRecord {
    *  `tokens.scope` when the service names them. */
   askedScope?: string;
   /** Where the service ends a sign-in (RFC 7009), as found at the sign-in:
-   *  on the host of its token address only. */
-  revocation?: string;
+   *  on the host of its token address only, and with the client's proof its
+   *  token address took. */
+  revocation?: { url: string; auth: 'client_secret_basic' | 'client_secret_post' | 'none' };
   /** Asked with the rights to change things (ConnectorService.readScopes). */
   changes?: true;
 }

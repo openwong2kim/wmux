@@ -152,6 +152,8 @@ export const ko = {
   "connectors.oauth.busy": "인증 처리 중",
   "connectors.oauth.signIn": "브라우저로 로그인",
   "connectors.oauth.disconnect": "계정 연결 해제",
+  "connectors.oauth.accessPage": "서비스에서 취소하는 방법",
+  "connectors.oauth.ended.asking": "여기서 삭제했습니다. 서비스에도 접근 권한 취소를 요청하는 중…",
   "connectors.oauth.ended.yes": "여기서 삭제했고, 서비스에서도 접근 권한이 취소되었습니다.",
   "connectors.oauth.ended.unconfirmed": "여기서는 삭제했습니다. 서비스에서도 취소되었는지는 확인하지 못했습니다. 해당 서비스의 계정 설정에서 직접 취소할 수 있습니다.",
   "connectors.oauth.ended.shared": "여기서는 삭제했습니다. 다른 연결이 같은 OAuth 클라이언트를 쓰고 있어 함께 끊길 수 있으므로, 서비스에는 취소를 요청하지 않았습니다.",

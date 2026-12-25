@@ -146,6 +146,8 @@ export const en = {
   "connectors.oauth.busy": "Authorization is busy",
   "connectors.oauth.signIn": "Sign in with browser",
   "connectors.oauth.disconnect": "Disconnect account",
+  "connectors.oauth.accessPage": "How to end it there",
+  "connectors.oauth.ended.asking": "Removed here. Asking the service to end the access too…",
   "connectors.oauth.ended.yes": "Removed here, and the service ended the access too.",
   "connectors.oauth.ended.unconfirmed": "Removed here. The service did not confirm that it ended the access; you can end it in your account's settings there.",
   "connectors.oauth.ended.shared": "Removed here. The service was not asked to end the access, since another connection uses the same OAuth client and could lose its access too.",

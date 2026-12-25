@@ -211,7 +211,8 @@ host, the refresh token before the access token, 10 seconds in all, no redirect.
 A refresh under way runs out first, so that its new tokens are the ones ended.
 The row says whether the service confirmed it. A service is not asked when
 another connection signs in with the same registered client of the owner, since
-that may end both. Signing in again does not end the earlier sign-in there.
+that may end both. A sign-in started meanwhile waits for the ending. Signing in
+again without disconnecting does not end the earlier sign-in there.
 
 Client information and tokens remain in main and are saved together using the
 existing Electron safeStorage crypto adapter in one 0600 encrypted file per

@@ -152,6 +152,8 @@ export const zh = {
   "connectors.oauth.busy": "正在处理授权",
   "connectors.oauth.signIn": "使用浏览器登录",
   "connectors.oauth.disconnect": "断开账户连接",
+  "connectors.oauth.accessPage": "如何在该服务中终止",
+  "connectors.oauth.ended.asking": "已在此处移除。正在请求该服务也终止访问权限…",
   "connectors.oauth.ended.yes": "已在此处移除，该服务也已终止访问权限。",
   "connectors.oauth.ended.unconfirmed": "已在此处移除。该服务未确认已终止访问权限；你可以在该服务的账户设置中自行终止。",
   "connectors.oauth.ended.shared": "已在此处移除。由于另一个连接使用同一个 OAuth 客户端，可能会一并失去访问权限，因此没有请求该服务终止访问。",
