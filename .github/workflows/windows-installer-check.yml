@@ -24,6 +24,8 @@ env:
 jobs:
   # Released builds, and a signed rehearsal build from an earlier run.
   published:
+    # Not in this round: 4.20.0 was measured in the last one.
+    if: ${{ false }}
     name: case ${{ matrix.case }}
     runs-on: windows-latest
     timeout-minutes: 30
@@ -99,6 +101,7 @@ jobs:
         include:
           # What the "branch" and the "fixed" cases install: the first branch with the others merged in.
           - { build: fixed, branches: fix/pane-list-silent-drive }
+          - { build: waits, branches: ci/windows-drive-wait }
     env:
       BRANCHES_UNDER_TEST: ${{ matrix.branches }}
     steps:
@@ -175,4 +178,5 @@ jobs:
       matrix:
         include:
           - { case: drive-agent-fixed, branch: fixed }
+          - { case: drive-agent-waits, branch: waits }
     steps: *case

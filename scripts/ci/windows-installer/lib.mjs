@@ -386,7 +386,7 @@ export function logTail(which, count) {
 /** wmux's and Squirrel's logs into the evidence folder. Never a token or a session file. */
 export function collectLogs(out) {
   const copy = (from, to) => { try { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to); } catch { /* gone */ } };
-  for (const [which, dir] of Object.entries(LOG_DIRS)) for (const n of list(dir)) if (/\.log(\.\d+)?$/.test(n)) copy(path.join(dir, n), path.join(out, 'logs', which, n));
+  for (const [which, dir] of Object.entries(LOG_DIRS)) for (const n of list(dir)) if (/\.log(\.\d+)?$|^daemon-hang-.*\.txt$/.test(n)) copy(path.join(dir, n), path.join(out, 'logs', which, n));
   for (const n of list(WMUX_HOME)) if (/\.log(\.\d+)?$/.test(n)) copy(path.join(WMUX_HOME, n), path.join(out, 'logs', 'daemon', n));
   for (const dir of [ROOT, path.join(LOCAL, 'SquirrelTemp'), ...installDirs()]) {
     for (const n of list(dir)) if (/\.log$/i.test(n)) copy(path.join(dir, n), path.join(out, 'logs', 'squirrel', `${path.basename(dir)}-${n}`));

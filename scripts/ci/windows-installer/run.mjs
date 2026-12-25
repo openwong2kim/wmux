@@ -35,9 +35,11 @@
 //   network-drive, network-drive-released, network-drive-branch  panes on C: and
 //      on two network drives, one of which goes silent: how late the branches of
 //      the others arrive, and whether the app still answers
-//   drive-agent-released, drive-agent-branch, drive-agent-fixed  an agent works
-//      on the drive that goes silent: does anything but its own pane notice?
-//      "fixed" is a second installer built from a branch, to compare
+//   drive-agent-released, drive-agent-branch, drive-agent-fixed, drive-agent-waits
+//      an agent works on the drive that goes silent: does anything but its own
+//      pane notice? "fixed" and "waits" are installers built from other branches,
+//      to compare: one whose daemon does not wait for the drive, and one whose
+//      daemon does while the app lets it
 //   drive-restart-released, drive-restart-branch  the same panes, but everything
 //      is started again beside the silent drive
 //   drive-looks-branch  a build with trace-calls.ts in it: each way the app and
@@ -64,9 +66,10 @@ const DIGESTS = {
   // Built in the same workflow run (unsigned), so there is no digest to pin.
   branch: null,
   fixed: null,
+  waits: null,
 };
 /** The builds that ship the native helper: what tells one from a release with the same version number. */
-const SHIPS_HELPER = ['rehearsal', 'branch', 'fixed'];
+const SHIPS_HELPER = ['rehearsal', 'branch', 'fixed', 'waits'];
 /** The helper of the build under test, by content, once it is installed. */
 let helperSha = null;
 let helperBuild = null;
@@ -515,6 +518,7 @@ const CASES = {
   'drive-agent-released': () => agentOnDrive('4.20.0'),
   'drive-agent-branch': () => agentOnDrive('branch'),
   'drive-agent-fixed': () => agentOnDrive('fixed'),
+  'drive-agent-waits': () => agentOnDrive('waits'),
   'drive-restart-released': () => agentOnDrive('4.20.0', { restart: true }),
   'drive-restart-branch': () => agentOnDrive('branch', { restart: true }),
   'drive-looks-branch': () => driveLooks('branch'),
@@ -805,6 +809,22 @@ async function agentOnDrive(build, { restart = false } = {}) {
   if (!rows.some((r) => /^z:/i.test(r.conversationIn ?? ''))) throw new Error('no conversation on Z:');
   const since = () => `${((Date.now() - t0) / 1000).toFixed(1)} s`;
   let t0 = 0;
+  // The idle shell on C: and the one on the drive: a line typed into each, until its answer shows.
+  const shellsAnswer = async (word, timeoutMs) => {
+    const asked = Date.now();
+    const sent = new Set();
+    const left = new Map([...typed].slice(1, 3));
+    await waitFor(`both shells answer (${word})`, async () => {
+      for (const [pty, line] of left) {
+        if (!sent.has(pty) && (await cli(['send', `"${word}-" + (6 * 7)`, '--submit', '--to', pty])).ok) sent.add(pty);
+        if (sent.has(pty) && (await cli(['read-screen', '--to', pty, '--tail', '8'])).out.includes(`${word}-42`)) {
+          left.delete(pty);
+          log(`           a shell answers after ${((Date.now() - asked) / 1000).toFixed(1)} s (${word}): ${line.slice(0, 40)}`);
+        }
+      }
+      return left.size === 0;
+    }, { timeoutMs, everyMs: 500 });
+  };
   const { dir } = await observed('silent', async () => {
     if (restart) {
       await endApp();
@@ -839,6 +859,8 @@ async function agentOnDrive(build, { restart = false } = {}) {
       }, { timeoutMs: 420_000, everyMs: 2000 });
     } else {
       await startRecorder();
+      await settle(20);
+      await shellsAnswer('beside', 30_000);
       await waitFor('another daemon runs', async () => withRole(await processes(), 'daemon').some((p) => p.pid !== before.daemon.pid), { timeoutMs: 300_000, everyMs: 2000 });
       await settle(30);
     }
@@ -846,6 +868,7 @@ async function agentOnDrive(build, { restart = false } = {}) {
     await windowShot(path.join(out, 'beside-silent-window.png'));
     await desktopShot(path.join(out, 'beside-silent-desktop.png'));
     await drives.silence(false);
+    if (!restart) await shellsAnswer('back', 180_000);
     await settle(45);
     over = true;
     await watching;
@@ -860,7 +883,8 @@ async function agentOnDrive(build, { restart = false } = {}) {
   if (!restart) expect('the daemon is the same one', after.daemon?.pid === before.daemon.pid, `${before.daemon.pid} before, ${after.daemon?.pid} after`);
   // At five the app replaces the daemon, and the programs in every pane end.
   const failed = Math.max(0, ...logTail('main', 5000).map((l) => Number(/health ping failed \((\d+)\//.exec(l)?.[1] ?? 0)));
-  expect('no more than one health ping of the app failed in a row', failed <= 1, `${failed} in a row`);
+  if (build === 'waits') expect('the app let the daemon wait for the drive', failed >= 5 && logTail('main', 5000).some((l) => l.includes('not respawning it while that lasts')), `${failed} health pings failed in a row`);
+  else expect('no more than one health ping of the app failed in a row', failed <= 1, `${failed} in a row`);
   compare(before, after, { survive: !restart });
   drives.close();
 }
