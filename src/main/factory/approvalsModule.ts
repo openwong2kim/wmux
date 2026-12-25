@@ -47,11 +47,13 @@ registerFactoryRpcModule('approvals', (router, deps: FactoryHostDeps) => {
             const turn = getBotRuntime()?.currentTurn(botId);
             if (!item || !turn || turn.wakeId !== item.id) return null;
             const taint = getWakeTaint();
+            // The newest of the owner's messages this turn works on, one that joined it while it ran included.
+            const said = (getBotRuntime()?.ownerMessagesOf(botId) ?? []).filter((i) => i.reason.kind === 'human').map((i) => i.enqueuedAt);
             const room = roomWake(resolveRoomPorts(), botId);
             return {
               wakeId: item.id, attempt: Math.max(1, item.attempts), threadId: item.threadId ?? null,
               // Text an earlier wake brought into the conversation is still in it.
-              tainted: (taint ? taint.wakeTainted(item) : true) || conversationTainted(botId), guest: taint ? taint.wakeGuest(item) : 'unknown', ownerWords: item.reason.kind === 'human', ownerWordsAt: item.enqueuedAt,
+              tainted: (taint ? taint.wakeTainted(item) : true) || conversationTainted(botId), guest: taint ? taint.wakeGuest(item) : 'unknown', ownerWords: item.reason.kind === 'human', ...(said.length > 0 ? { ownerWordsAt: Math.max(...said) } : {}),
               // What a signed-in task read is in it: the card goes to the 1:1.
               signedIn: conversationSignedIn(botId),
               ...(room?.wakeId === item.id && room.ownerCardId ? { ownerCardId: room.ownerCardId } : {}),

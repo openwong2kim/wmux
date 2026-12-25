@@ -263,7 +263,8 @@ export interface ApprovalWake {
   guest?: boolean | 'unknown';
   /** The wake carries the owner's own message. */
   ownerWords?: boolean;
-  /** When they wrote it. */
+  /** When they wrote the newest message its turn works on, one that joined it
+   *  while it ran included (Add now); absent: none. */
   ownerWordsAt?: number;
   /** The owner card that started the wake (RunningWake.ownerCardId): the
    *  request's card answers it when it lands in that card's thread. */
@@ -1596,7 +1597,7 @@ export class ApprovalService {
     const open = same.find((r) => r.state === 'pending');
     if (open) return { ok: true, request: approvalView(open), duplicate: true };
     // A message they wrote before the no, and that waited, brings nothing up.
-    if (same.some((r) => r.state === 'denied' && !(wake.ownerWords && (wake.ownerWordsAt ?? 0) > (r.decidedAt ?? r.updatedAt)))) {
+    if (same.some((r) => r.state === 'denied' && (wake.ownerWordsAt ?? 0) <= (r.decidedAt ?? r.updatedAt))) {
       return refuse('not_now', 'the owner said no to exactly this: do not ask again unless they bring it up');
     }
     if (mine.filter((r) => r.state === 'pending').length >= KEY_ASKS_PER_BOT) {
