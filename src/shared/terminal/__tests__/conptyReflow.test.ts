@@ -153,6 +153,66 @@ describe('a ConPTY pane that changes its width', () => {
     expect([s.buffer.active.cursorX, s.buffer.active.cursorY]).toEqual([2, 1]);
   });
 
+  /**
+   * PSReadLine after a resize: it asks for the cursor, then draws its input
+   * where the prompt ended before the resize, modulo the new width.
+   */
+  async function psReadLineTypes(t: Terminal, promptEnd: number, input: string): Promise<void> {
+    let answer = '';
+    const listener = t.onData((data) => { answer = data; });
+    await write(t, '\x1b[6n');
+    listener.dispose();
+    const row = Number(/\[(\d+);\d+R$/.exec(answer)?.[1]);
+    await write(t, `\x1b[${row};${(promptEnd % t.cols) + 1}H${input}`);
+  }
+  /** The screen's rows from the prompt on, joined as a person reads them. */
+  const read = (t: Terminal): string => text(screen(t)).filter(Boolean).map((r) => r.padEnd(r.endsWith('>') ? r.length + 1 : 0)).join('').replace(/ +/g, ' ');
+
+  it.each([[60, [23]], [60, [50, 41, 30, 23]], [23, [60]], [23, [30, 45, 60]], [23, [17]], [20, [60]], [23, [60, 23]], [30, [11]]])(
+    'keeps what PowerShell types behind the prompt: %i columns, then %j', async (from, widths) => {
+      for (const above of ['', 'some output\r\n'.repeat(12)]) {
+        const t = terminal(from, 8);
+        await write(t, above + PROMPT);
+        const promptEnd = t.buffer.active.cursorX;
+        for (const cols of widths) t.resize(cols, 8);
+        await psReadLineTypes(t, promptEnd, 'dir');
+        expect(read(t).endsWith(`${PROMPT}dir`), read(t)).toBe(true);
+      }
+    });
+
+  it('loses no text and keeps the cursor on its character when it is asked, for random screens', async () => {
+    let moved = 0;
+    for (let seed = 1; seed <= 200; seed++) {
+      const pick = random(seed * 104729);
+      const rows = 4 + pick(8);
+      const t = terminal(12 + pick(40), rows);
+      const word = (): string => ['ab ', 'longer-word ', '\ud55c\uae00 ', 'x', '\ub2e4\ub978\ud3f4\ub354'][pick(5)];
+      let out = 'above\r\n'.repeat(pick(12));
+      for (let w = 3 + pick(20); w > 0; w--) out += word();
+      await write(t, out);
+      if (pick(3) === 0) await write(t, `\x1b[${1 + pick(9)}D`);
+      for (let i = 1 + pick(3); i > 0; i--) t.resize(12 + pick(40), rows);
+      const all = (): string => { const b = t.buffer.active; let s = ''; for (let y = 0; y < b.length; y++) s += b.getLine(y)?.translateToString(true) ?? ''; return s.replace(/ /g, ''); };
+      const under = (): string | undefined => t.buffer.active.getLine(t.buffer.active.baseY + t.buffer.active.cursorY)?.getCell(t.buffer.active.cursorX)?.getChars().trim() || undefined;
+      const before = { all: all(), under: under(), at: [t.buffer.active.cursorX, t.buffer.active.cursorY] };
+      await write(t, '\x1b[6n');
+      expect({ all: all(), under: under() }, `seed ${seed}`).toEqual({ all: before.all, under: before.under });
+      expect(t.buffer.active.length - t.buffer.active.baseY, `seed ${seed}`).toBe(rows);
+      if (JSON.stringify(before.at) !== JSON.stringify([t.buffer.active.cursorX, t.buffer.active.cursorY])) moved++;
+    }
+    expect(moved).toBeGreaterThan(40);
+  });
+
+  it('does not touch the rows for a cursor question after new output, or in a line that fits', async () => {
+    const t = terminal(23, 8);
+    await write(t, PROMPT);
+    t.resize(60, 8);
+    await write(t, 'x');
+    const before = screen(t);
+    await write(t, '\x1b[6n');
+    expect(screen(t)).toEqual(before);
+  });
+
   it('leaves the alternate screen and every other terminal alone', async () => {
     const screens = async (t: Terminal): Promise<unknown> => {
       await write(t, `${'out '.repeat(30)}\r\n${PROMPT}`);
