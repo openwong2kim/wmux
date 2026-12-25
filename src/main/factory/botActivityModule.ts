@@ -122,7 +122,11 @@ registerFactoryRpcModule('bot-activity', (_router, deps) => {
       ipcMain.handle(BOT_ACTIVITY_IPC.list, wrapHandler(BOT_ACTIVITY_IPC.list, activityHandler(deps.getMainWindow, (id) => getBotStore()?.get(id) ?? null, (bot) => activityOf(bot, deps))));
       const store = getBotStore();
       // A bot of before this record: what it did until now is not known.
-      for (const bot of store?.list() ?? []) if (store?.usageOf(bot.id).sent?.from === undefined) store?.mutateUsage(bot.id, (u) => noteSent(u, { from: Date.now() }));
+      for (const bot of store?.list() ?? []) {
+        const sent = store?.usageOf(bot.id).sent;
+        if (sent?.from === undefined) store?.mutateUsage(bot.id, (u) => noteSent(u, { from: Date.now() }));
+        if (!sent?.webUses) store?.mutateUsage(bot.id, (u) => { u.sent = { ...u.sent, webUses: { from: Date.now(), searches: [], pages: [] } }; });
+      }
       offFacts = getFactLog()?.subscribe((f) => {
         if (f.kind !== 'pr.opened' && f.kind !== 'task.done' && f.kind !== 'task.failed') return;
         const bots = getBotStore();

@@ -249,7 +249,20 @@ export async function listBotActivity(s: BotActivitySources): Promise<BotActivit
   }
 
   if (s.bot.engine.kind !== 'claude-sdk' || (s.could.ownTools ?? 0) >= after) notes.ownTools = true;
-  if (s.bot.web || (s.could.web ?? 0) >= after) notes.search = true;
+  // Its own searches and opened pages, one row a day; before they were kept
+  // only that there may have been some is known.
+  const uses = s.could.webUses ?? { from: s.now, searches: [], pages: [] };
+  const web = new Map<string, Extract<BotActivityRow, { kind: 'web' }>>();
+  for (const what of ['searches', 'pages'] as const) {
+    for (const at of uses[what]) {
+      if (at < after) continue;
+      const id = `web:${dayOf(at)}`;
+      const row = web.get(id) ?? { id, at, out: true, kind: 'web' as const, searches: 0, pages: 0 };
+      web.set(id, { ...row, at: Math.max(row.at, at), [what]: row[what] + 1 });
+    }
+  }
+  rows.push(...web.values());
+  if (uses.from > begins && (s.bot.web || (s.could.web ?? 0) >= after)) notes.searchBefore = uses.from;
   if ((s.could.panes ?? 0) >= after) notes.panes = true;
   if (cut.length > 0) notes.cut = cut;
 

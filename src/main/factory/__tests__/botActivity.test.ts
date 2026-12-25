@@ -16,6 +16,7 @@ const AFTER = NOW - 30 * DAY;
 type Ok = Extract<BotActivityList, { ok: true }>;
 
 const PLAIN: BotActivitySources['bot'] = { id: BOT, engine: { kind: 'claude-sdk' }, createdAt: 1 };
+const WEB = { from: 1, searches: [], pages: [] };
 const PR7 = new Map([['a', { number: 7, repo: 'github.com/o/r' }]]);
 
 let seq = 0;
@@ -33,7 +34,7 @@ const card = (more: Partial<RoomCard>): RoomCard =>
 function sources(over: Partial<BotActivitySources> & { room?: RoomCard[]; whole?: boolean; lostUpTo?: number } = {}): BotActivitySources {
   const { room = [], whole = true, lostUpTo = 0, ...rest } = over;
   return {
-    now: NOW, bot: PLAIN, could: { from: 1 }, repos: new Set(['github.com/o/r']), facts: { facts: [], since: AFTER }, tasks: { rows: [], whole: true }, prs: new Map(), pushed: () => null, acts: { sent: [], lostUpTo: 0 }, merges: [],
+    now: NOW, bot: PLAIN, could: { from: 1, webUses: WEB }, repos: new Set(['github.com/o/r']), facts: { facts: [], since: AFTER }, tasks: { rows: [], whole: true }, prs: new Map(), pushed: () => null, acts: { sent: [], lostUpTo: 0 }, merges: [],
     keys: { uses: [] }, commands: { at: [] }, made: [], sizeOf: async () => 5, guests: { list: [], kept: 16, since: 0 },
     cards: (_ws, match) => ({ cards: room.filter(match), whole, lostUpTo }), ...rest,
   };
@@ -63,8 +64,9 @@ describe('Nothing went out', () => {
     ['a task at work now with a connection', { tasks: { rows: [row('a', { origin: { kind: 'bot', botId: BOT }, preset: 'research', connectors: ['Notion'] })], whole: true } }, { tasks: ['connections'] }],
     ['a code task without a known pull request', { facts: { facts: [task('a', ['code'])], since: AFTER } }, { tasks: ['code'] }],
     ['a task of before its reach was kept', { facts: { facts: [task('a')], since: AFTER } }, { unknownBefore: NOW - DAY }],
-    ['a bot that searches the web itself', { bot: { ...PLAIN, web: true } }, { search: true }],
-    ['a bot that did, and may no longer', { could: { from: 1, web: NOW - DAY } }, { search: true }],
+    ['a bot whose searches are counted only since yesterday', { bot: { ...PLAIN, web: true }, could: { from: 1, webUses: { ...WEB, from: NOW - DAY } } }, { searchBefore: NOW - DAY }],
+    ['one of before they were counted', { bot: { ...PLAIN, web: true }, could: { from: 1 } }, { searchBefore: NOW }],
+    ['a bot that did, and may no longer', { could: { from: 1, web: NOW - 2 * DAY, webUses: { ...WEB, from: NOW - DAY } } }, { searchBefore: NOW - DAY }],
     ['a bot on an engine with its own tools', { bot: { ...PLAIN, engine: { kind: 'acp', command: 'hermes', args: [], preset: 'hermes' } } }, { ownTools: true }],
     ['a bot that left such an engine', { could: { from: 1, ownTools: NOW - DAY } }, { ownTools: true }],
     ['a bot whose doings are kept only since yesterday', { could: { from: NOW - DAY } }, { unknownBefore: NOW - DAY }],
@@ -97,6 +99,18 @@ describe('Nothing went out', () => {
 
   it('a record that goes back further than the list is whole', async () => {
     expect((await list({ commands: { at: [], since: AFTER - DAY }, keys: { uses: [], since: AFTER - 1 } })).notes).toEqual({});
+  });
+});
+
+describe('its own searches and opened pages', () => {
+  it('are one row a day with their numbers, gone out, and no note stands once they cover the 30 days', async () => {
+    const r = await list({ bot: { ...PLAIN, web: true }, could: { from: 1, web: NOW - 1000, webUses: { from: AFTER - DAY, searches: [AFTER - 1, NOW - 2 * DAY, NOW - 3000, NOW - 1000], pages: [NOW - 2000] } } });
+    expect(r.rows).toEqual([
+      { id: expect.any(String), at: NOW - 1000, out: true, kind: 'web', searches: 2, pages: 1 },
+      { id: expect.any(String), at: NOW - 2 * DAY, out: true, kind: 'web', searches: 1, pages: 0 },
+    ]);
+    expect(r.notes).toEqual({});
+    expect((await list({ bot: { ...PLAIN, web: true } })).notes).toEqual({});
   });
 });
 

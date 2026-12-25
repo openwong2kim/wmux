@@ -47,6 +47,9 @@ export interface BotSentRecord {
   from?: number;
   /** When it last searched or read the web itself, */
   web?: number;
+  /** each time it did, since `from`: the times alone, no words and no
+   *  addresses, */
+  webUses?: { from: number; searches: number[]; pages: number[] };
   /** ran on an engine with tools of its own, */
   ownTools?: number;
   /** and had a pane of the owner's to write to. */
@@ -63,7 +66,7 @@ export const SENT_KEEP_MS = 31 * DAY_MS;
 const SENT_LIST_MAX = 500;
 
 /** Change a bot's record of what it could send. */
-export function noteSent(usage: BotUsage, change: Partial<Pick<BotSentRecord, 'from' | 'web' | 'ownTools' | 'panes'>>): void {
+export function noteSent(usage: BotUsage, change: Partial<Pick<BotSentRecord, 'from' | 'ownTools' | 'panes'>>): void {
   usage.sent = { ...usage.sent, ...change };
 }
 
@@ -72,6 +75,15 @@ export function noteSent(usage: BotUsage, change: Partial<Pick<BotSentRecord, 'f
 function noteWorkerSent(usage: BotUsage, taskId: string, now: number): void {
   const kept = (usage.sent?.workers ?? []).filter((w) => w.taskId !== taskId && w.at > now - SENT_KEEP_MS);
   usage.sent = { ...usage.sent, workers: [...kept, { taskId, at: now }].slice(-SENT_LIST_MAX) };
+}
+
+/** A search or an opened page of the bot's own, by its time. */
+function noteWeb(usage: BotUsage, what: 'searches' | 'pages', now: number): void {
+  const had = usage.sent?.webUses ?? { from: now, searches: [], pages: [] };
+  const kept = (times: number[]): number[] => times.filter((t) => t > now - SENT_KEEP_MS);
+  const uses = { from: had.from, searches: kept(had.searches), pages: kept(had.pages) };
+  uses[what].push(now);
+  usage.sent = { ...usage.sent, web: now, webUses: uses };
 }
 
 function sanitizeSent(raw: unknown): BotSentRecord | undefined {
@@ -85,6 +97,12 @@ function sanitizeSent(raw: unknown): BotSentRecord | undefined {
     .map((x) => ({ taskId: x.taskId as string, number: x.number as number, repo: x.repo as string, at: x.at as number }));
   const workers = list(r.workers).filter((x) => typeof x.taskId === 'string' && Number.isSafeInteger(x.at)).map((x) => ({ taskId: x.taskId as string, at: x.at as number }));
   if (workers.length > 0) out.workers = workers;
+  const uses = r.webUses as Record<string, unknown> | null | undefined;
+  if (uses && typeof uses === 'object' && Number.isSafeInteger(uses.from)) {
+    // As many as a day's limit lets a bot make while they are kept.
+    const times = (v: unknown, perDay: number): number[] => (Array.isArray(v) ? v.filter((t): t is number => Number.isSafeInteger(t)).slice(-perDay * 32) : []);
+    out.webUses = { from: uses.from as number, searches: times(uses.searches, BOT_SEARCHES_PER_DAY), pages: times(uses.pages, BOT_PAGES_PER_DAY) };
+  }
   if (repos.length > 0) out.repos = repos;
   if (prs.length > 0) out.prs = prs;
   return Object.keys(out).length > 0 ? out : undefined;
@@ -123,7 +141,7 @@ export function takeSearch(usage: BotUsage, now: number, peek = false): boolean 
   if (day.length >= BOT_SEARCHES_PER_DAY) return false;
   if (!peek) {
     usage.searches = [...day, now];
-    noteSent(usage, { web: now });
+    noteWeb(usage, 'searches', now);
   }
   return true;
 }
@@ -136,7 +154,7 @@ export function takePage(usage: BotUsage, now: number, peek = false): boolean {
   if (day.length >= BOT_PAGES_PER_DAY) return false;
   if (!peek) {
     usage.pages = [...day, now];
-    noteSent(usage, { web: now });
+    noteWeb(usage, 'pages', now);
   }
   return true;
 }

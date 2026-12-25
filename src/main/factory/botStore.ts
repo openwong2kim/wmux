@@ -832,7 +832,7 @@ export class BotStore implements BotDirectoryApi {
     const guestRule = this.guestRuleRefusal(bot, null);
     if (guestRule) return refuse('invalid_argument', guestRule);
     this.bots.set(id, bot);
-    this.usage.set(id, { ...emptyUsage(), sent: { from: now } });
+    this.usage.set(id, { ...emptyUsage(), sent: { from: now, webUses: { from: now, searches: [], pages: [] } } });
     this.changed();
     return { ok: true, bot: copyProfile(bot) };
   }
