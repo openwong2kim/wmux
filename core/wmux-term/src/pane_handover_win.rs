@@ -227,18 +227,24 @@ pub(crate) fn give(
     shell: &WinChildKiller,
     holder: &OwnedHandle,
 ) -> std::io::Result<Option<HeldPane>> {
-    let holder = holder.as_raw_handle() as Handle;
-    let Some(con) = master.handles() else {
-        return Ok(None);
-    };
-    let ours = [
-        con.control,
-        con.host,
-        con.output,
-        con.input,
-        shell.process_handle(),
-        shell.job_handle(),
-    ];
+    let copied = master.with_handles(|con| {
+        copy_all(
+            [
+                con.control,
+                con.host,
+                con.output,
+                con.input,
+                shell.process_handle(),
+                shell.job_handle(),
+            ]
+            .map(|h| h as Handle),
+            holder.as_raw_handle() as Handle,
+        )
+    });
+    Ok(copied.transpose()?.map(HeldPane::from_values))
+}
+
+fn copy_all(ours: [Handle; 6], holder: Handle) -> std::io::Result<[usize; 6]> {
     let me = unsafe { GetCurrentProcess() };
     let mut given = [0usize; 6];
     for (at, handle) in ours.into_iter().enumerate() {
@@ -250,7 +256,7 @@ pub(crate) fn give(
             }
         }
     }
-    Ok(Some(HeldPane::from_values(given)))
+    Ok(given)
 }
 
 /// Go on with a pane `holder` holds. The holder keeps its own copies.
@@ -348,6 +354,31 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
+    }
+
+    #[test]
+    fn a_writer_dropped_while_its_pane_is_copied_waits() {
+        let pair = ConPtySystem {
+            dll_path: Some(dll()),
+        }
+        .openpty(SIZE)
+        .expect("openpty");
+        let writer = pair.master.take_writer().expect("writer");
+        let master: &dyn MasterPty = &*pair.master;
+        let master = master.downcast_ref::<ConPtyMasterPty>().unwrap();
+        let (gone, dropped) = std::sync::mpsc::channel();
+        master
+            .with_handles(|_| {
+                std::thread::spawn(move || {
+                    drop(writer);
+                    gone.send(()).unwrap();
+                });
+                let early = dropped.recv_timeout(Duration::from_millis(300));
+                assert!(early.is_err(), "the input closed while it was in use");
+            })
+            .expect("bundled ConPTY");
+        dropped.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(master.with_handles(|_| ()).is_none());
     }
 
     /// Not a test by itself: the process that opens the pane, started by the
