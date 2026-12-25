@@ -18,6 +18,7 @@ import { BOT_FOLDER_CHANGE_IPC, FOLDER_CHANGE_RPC, type FolderChangeAnswer, type
 import { dmThreadId, type CardKind } from '../../shared/room';
 import type { RpcContext } from '../../shared/rpc';
 import { isMainWindowSender } from '../ipc/mainWindowSender';
+import { trashItem } from '../systemTrash';
 import { botCwd, onBotRemoved, setBotRuntimePorts } from './BotRuntime';
 import { botCommandsEnabled } from './botCommandRules';
 import { getBotFileRecords } from './botFileRecords';
@@ -179,7 +180,7 @@ registerFactoryRpcModule('folder-changes', (router, deps) => {
       workFolder: (botId) => getBotStore()?.get(botId)?.folder?.path ?? null,
       enabled: (botId) => botCommandsEnabled(botId),
       noted: (botId) => conversationNoted(botId, 'noSearch'),
-      trash: (abs) => shell.trashItem(abs),
+      trash: (abs) => trashItem(abs),
       changed,
     });
     const all = store;

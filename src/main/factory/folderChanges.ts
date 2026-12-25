@@ -105,7 +105,7 @@ export interface FolderChangeDeps {
   /** What the bot's conversation read is kept out of web searches
    *  (conversationMarks.ts). */
   noted?: (botId: string) => boolean;
-  /** shell.trashItem. */
+  /** systemTrash.ts trashItem. */
   trash: (abs: string) => Promise<void>;
   /** It has another state: the card follows. */
   changed?: (view: FolderChangeView) => void;
