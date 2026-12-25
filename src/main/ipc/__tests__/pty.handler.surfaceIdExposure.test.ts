@@ -31,6 +31,10 @@ describe('pty.handler PTY_LIST — axis B-lite surfaceId exposure invariants', (
     expect(region).toMatch(/surfaceId:\s*s\.env\[ENV_KEYS\.SURFACE_ID\]/);
   });
 
+  it('names the distribution of a WSL pane, for the paths dropped on it', () => {
+    expect(listRegion()).toContain('wslDistro: s.wslTarget.distribution');
+  });
+
   it('excludes suspended and dead sessions from rebind targets (no live PTY behind them)', () => {
     const region = listRegion();
     // The surfaceId attachment must be conditioned on a live session state.
