@@ -47,6 +47,7 @@ import { WORK_ITEM_RPC } from './botWorkItem';
 import { BOT_SKILL_RPC } from './botSkill';
 import { BOT_MEMORY_RPC } from './botMemory';
 import { FOLDER_RPC } from './botWorkFolder';
+import { FOLDER_CHANGE_RPC } from './botFolderChange';
 
 /** Read-side factory RPCs behind the role tools (handlers: main/factory/roles). */
 export const FACTORY_READ_RPC = {
@@ -98,6 +99,8 @@ export const FACTORY_RPC_METHODS: readonly RpcMethod[] = [
   BOT_MEMORY_RPC.update,
   // Moves in a bot's work folder (shared/botWorkFolder.ts).
   FOLDER_RPC.move,
+  // Changes it proposes in connected folders (shared/botFolderChange.ts).
+  FOLDER_CHANGE_RPC.propose,
 ];
 
 /** Every tool a bot surface may list, with the RPC methods it invokes (the
@@ -154,6 +157,7 @@ export const BOT_TOOL_RPC = {
   skill_read: [BOT_SKILL_RPC.read],
   memory_update: [BOT_MEMORY_RPC.update],
   folder_move: [FOLDER_RPC.move],
+  folder_propose: [FOLDER_CHANGE_RPC.propose],
   look_suggest: [LOOK_RPC.suggest],
 } as const satisfies Readonly<Record<string, readonly [RpcMethod, ...RpcMethod[]]>>;
 
@@ -254,6 +258,8 @@ export const SHARED_SURFACE_TOOLS: readonly BotToolName[] = [
   'memory_update',
   // files in its own work folder (main checks every path; nothing overwritten)
   'folder_move',
+  // changes in connected folders (the owner approves each on its card)
+  'folder_propose',
   // workers (terminal_read reaches the panes of the bot's own tasks and the
   // panes its owner handed it, main-scoped; what it reads is labeled untrusted)
   'fanout_start', 'ledger_update', 'terminal_read', 'workspace_list', 'worker_resume', 'worker_message',

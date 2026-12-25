@@ -194,6 +194,16 @@ servers cannot direct HTTP discovery to a local service. Requests refuse
 redirects, have a 10-second network deadline and a 1 MiB response limit. An
 interactive attempt expires after two minutes; refresh has a 15-second deadline.
 
+The catalog (src/shared/connectorServices.ts) holds where each service signs in:
+its issuer and the origins of its sign-in page and token endpoint, from the
+service's public metadata. When discovery finds exactly these, the owner's press
+on Connect is enough; any other address is shown for approval first. Where a
+service lists separate rights for reading (Linear, Atlassian, Supabase, Canva,
+Dropbox), a sign-in asks for those only, unless the owner ticks "Also allow
+changes there". The rights asked for are stored with the sign-in, and rights the
+service gave beyond them are named on its row. None of this was tried with an
+account at these services.
+
 Client information and tokens remain in main and are saved together using the
 existing Electron safeStorage crypto adapter in one 0600 encrypted file per
 connection, under connector-oauth. No plaintext fallback is allowed. Credentials

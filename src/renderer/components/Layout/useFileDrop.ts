@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { isFileDrag } from '../../../shared/dragDrop';
 import { useStore } from '../../stores';
+import { ptyShell } from '../../utils/panePaths';
 import { deliverBotsDrop } from '../Bots/BotsPhotos';
 import { deliverFileDrop, fileDropHit, resolveFileDrop, type FileDropTarget } from './fileDrop';
 
@@ -30,7 +31,10 @@ export function useFileDrop(): boolean {
       const state = useStore.getState();
       const bots = state.appRoute === 'bots';
       setOverBots(bots);
-      target = bots ? null : resolveFileDrop(state, fileDropHit(e.target));
+      const next = bots ? null : resolveFileDrop(state, fileDropHit(e.target));
+      // Known by the time of the drop, so the path is typed before a key pressed right after it.
+      if (next?.kind === 'terminal' && next.ptyId !== target?.ptyId) void ptyShell(next.ptyId);
+      target = next;
       mark(target?.paneId ?? null);
     };
     const clear = () => {

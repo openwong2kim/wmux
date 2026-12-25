@@ -17,6 +17,9 @@ import { validateBotBrainModel, validateFanoutModel } from '../../../shared/fano
 import { DEFAULT_BOT_WORKER_AGENT, botWorkerAgentLabel, validateBotWorkerAgent } from '../../../shared/botWorkerAgent';
 
 /** Owner phrases in display order: the i18n key and the tools it stands for. */
+/** Only a bot that reads the owner's folders proposes changes there. */
+const CAN_DO_FOLDERS = 'botsPage.canDo.folders';
+
 export const CAN_DO_PHRASES: ReadonlyArray<{ key: string; tools: readonly BotToolName[] }> = [
   { key: 'botsPage.canDo.talk', tools: ['room_post', 'room_read', 'room_search', 'handoff_send', 'bot_list'] },
   { key: 'botsPage.canDo.ask', tools: ['ask_person', 'question_close'] },
@@ -32,6 +35,7 @@ export const CAN_DO_PHRASES: ReadonlyArray<{ key: string; tools: readonly BotToo
   { key: 'botsPage.canDo.skills', tools: ['skill_propose', 'skill_read'] },
   { key: 'bots.memory.canDo', tools: ['memory_update'] },
   { key: 'botsPage.canDo.files', tools: ['folder_move'] },
+  { key: CAN_DO_FOLDERS, tools: ['folder_propose'] },
   { key: 'botsPage.canDo.stop', tools: ['stop_my_work'] },
   { key: 'botsPage.canDo.approval', tools: ['approval_request', 'approval_list'] },
   { key: 'botsPage.canDo.secrets', tools: ['secret_request', 'secret_list', 'login_request'] },
@@ -66,7 +70,7 @@ export function botCanDo(bot: { role: BotRole; template?: BotTemplate; engine?: 
   }
   // A Hermes bot has folder_move, but no tool that reads or writes a file.
   const hermes = isHermesEngine(bot.engine);
-  const keys = CAN_DO_PHRASES.filter((p) => p.tools.some((tool) => SHARED_SURFACE.tools.has(tool))).map((p) => (hermes && p.key === 'botsPage.canDo.files' ? CAN_DO_FILES_HERMES : p.key));
+  const keys = CAN_DO_PHRASES.filter((p) => p.tools.some((tool) => SHARED_SURFACE.tools.has(tool)) && !(hermes && p.key === CAN_DO_FOLDERS)).map((p) => (hermes && p.key === 'botsPage.canDo.files' ? CAN_DO_FILES_HERMES : p.key));
   return isCoordinatorBot(bot) ? [...keys, CAN_DO_COORDINATOR] : keys;
 }
 

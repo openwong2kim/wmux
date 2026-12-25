@@ -41,6 +41,7 @@ import { BOT_SKILL_IPC } from '../shared/botSkill';
 import { BOT_MEMORY_IPC } from '../shared/botMemory';
 import { BOT_WORK_FOLDER_IPC } from '../shared/botWorkFolder';
 import { BOT_CONNECTED_IPC } from '../shared/botConnectedFolder';
+import { BOT_FOLDER_CHANGE_IPC } from '../shared/botFolderChange';
 import { MEMORY_TIDY_IPC } from '../shared/botMemoryTidy';
 import { BOT_COMMAND_IPC } from '../shared/botCommand';
 import { BOT_GROUP_IPC } from '../shared/botGroup';
@@ -442,8 +443,9 @@ const electronAPI = {
       // WITH a WMUX_SURFACE_ID (Terminal self-create path); reconcile uses it to
       // rebind a stale ptyId to the surviving session after a reboot.
       // `workspaceId`/`agentName` (#1101): origin identity for the orphaned
-      // session list. `exec` (#2398): an exec unit.
-      ipcRenderer.invoke(IPC.PTY_LIST, opts) as Promise<{ id: string; shell: string; surfaceId?: string; createdAt?: string; state?: string; cwd?: string; spawnCwd?: string; workspaceId?: string; agentName?: string; supervision?: { status: 'armed' | 'stopped'; restartCount: number }; exec?: true; holdReason?: 'terminal-core-missing'; resumeAgent?: AgentSlug; resumeAgentOnScreen?: boolean; resumeWasRunning?: boolean; resumeCustomAgent?: { stem: string; name: string }; customAgentLive?: string; resumeBinding?: ResumeBinding; commandRunning?: boolean; agentProcessAlive?: boolean; liveAgent?: AgentSlug }[]>,
+      // session list. `exec` (#2398): an exec unit. `wslDistro`: the
+      // distribution a WSL pane runs.
+      ipcRenderer.invoke(IPC.PTY_LIST, opts) as Promise<{ id: string; shell: string; wslDistro?: string; surfaceId?: string; createdAt?: string; state?: string; cwd?: string; spawnCwd?: string; workspaceId?: string; agentName?: string; supervision?: { status: 'armed' | 'stopped'; restartCount: number }; exec?: true; holdReason?: 'terminal-core-missing'; resumeAgent?: AgentSlug; resumeAgentOnScreen?: boolean; resumeWasRunning?: boolean; resumeCustomAgent?: { stem: string; name: string }; customAgentLive?: string; resumeBinding?: ResumeBinding; commandRunning?: boolean; agentProcessAlive?: boolean; liveAgent?: AgentSlug }[]>,
     // TASK-6 — per-pane agent RAM for the Fleet View cockpit. Given the ptyIds
     // currently shown as cards, returns { [ptyId]: { rss (bytes), image? } } by
     // walking each pane shell's descendant process tree from ONE CIM snapshot.
@@ -1996,6 +1998,17 @@ const electronAPI = {
       chooseRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.chooseRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
       resetRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.resetRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
     },
+    // Proposed changes in connected folders (renderer/components/Room/FolderChange.tsx).
+    folderChange: {
+      get: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.get, { id }) as Promise<import('../shared/botFolderChange').FolderChangeAnswer>,
+      approve: (req: { id: string; hash: string }) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.approve, req) as Promise<import('../shared/botFolderChange').FolderChangeAnswer>,
+      deny: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.deny, { id }) as Promise<import('../shared/botFolderChange').FolderChangeAnswer>,
+      finish: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.finish, { id }) as Promise<import('../shared/botFolderChange').FolderChangeAnswer>,
+      putBack: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.putBack, { id }) as Promise<import('../shared/botFolderChange').FolderChangeAnswer>,
+      show: (req: { id: string; step: number }) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.show, req) as Promise<{ ok: true } | { ok: false; error: string }>,
+      open: () => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.open) as Promise<import('../shared/botFolderChange').FolderChangeOpen>,
+      dismiss: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.dismiss, { id }) as Promise<{ ok: true } | { ok: false; error: string }>,
+    },
     connected: {
       list: (botId: string) => ipcRenderer.invoke(BOT_CONNECTED_IPC.list, { botId }) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
       connect: (botId: string) => ipcRenderer.invoke(BOT_CONNECTED_IPC.connect, { botId }) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
@@ -2322,7 +2335,7 @@ const electronAPI = {
     targets: () => ipcRenderer.invoke(`${CONNECTOR_TERMINAL_IPC}:targets`) as Promise<ConnectorTerminalContext | null>,
   },
   connectorOAuth: {
-    action: (action: ConnectorOAuthAction, id: string, consentId?: string, client?: ConnectorOAuthClient) => ipcRenderer.invoke(CONNECTOR_OAUTH_IPC, action, id, consentId, client) as Promise<ConnectorOAuthResult>,
+    action: (action: ConnectorOAuthAction, id: string, consentId?: string, client?: ConnectorOAuthClient, changes?: true) => ipcRenderer.invoke(CONNECTOR_OAUTH_IPC, action, id, consentId, client, changes) as Promise<ConnectorOAuthResult>,
   },
   connectorCatalog: {
     list: (search: string, cursor?: string) => ipcRenderer.invoke(CONNECTOR_CATALOG_IPC, search, cursor) as Promise<ConnectorCatalogResult>,

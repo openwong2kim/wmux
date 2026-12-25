@@ -865,6 +865,8 @@ export async function handleRoomResolve(raw: unknown, ctx: RpcContext | undefine
   if (card.state !== 'open') return refusal('not_pending', 'the card is not open');
   // Its answers belong to its requests (access.decide), which close it.
   if (card.kind === 'access_request') return refusal('invalid', 'an access request is answered with access.decide');
+  // Only its card, which shows every step, answers it.
+  if (card.kind === 'folder_change') return refusal('invalid', 'a folder change is answered on its card on the computer');
   if (card.kind === 'question') {
     const decisionId = card.refs?.decisionId;
     if (!decisionId) return refusal('not_pending', 'the question has no decision');

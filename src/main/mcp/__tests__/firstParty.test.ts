@@ -207,6 +207,8 @@ describe('FIRST_PARTY_METHODS source invariant', () => {
       'memory.update',
       // Moves in a bot's work folder: gated by the wake.
       'folder.move',
+      // Proposed changes in connected folders: gated by the wake, applied by the owner.
+      'folder.propose',
       // A look around's suggestion: a look turn only (lookGate).
       'look.suggest',
       // `company.a2a.*` was here for the six company_a2a_* tools; both the

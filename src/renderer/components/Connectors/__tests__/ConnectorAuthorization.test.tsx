@@ -104,3 +104,35 @@ it.each(['status', 'connect'])('retries an unavailable %s in place and still req
   expect(host.textContent).toContain(consent.resource);
   expect(action.mock.calls.some(([value]) => value === 'approve')).toBe(false);
 });
+it('offers to ask for changes too where a service has separate reading rights, keeps the choice of the stored sign-in, and names rights beyond it', async () => {
+  const action = vi.fn(async (value: string): Promise<ConnectorOAuthResult> => (value === 'status' ? { status: 'authorized', wider: ['write'] } : { status: 'authorized', changes: true }));
+  vi.stubGlobal('electronAPI', { connectorOAuth: { action } });
+  host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+  await act(async () => root.render(<ConnectorAuthorization id="con-12345678" fingerprint="one" endpoint="https://mcp.linear.app/mcp" onChange={() => undefined} />));
+  const box = () => host.querySelector<HTMLButtonElement>('[data-testid="connector-changes"]')!;
+  const signIn = () => act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === en['connectors.oauth.signIn'])!.click());
+  expect(box().getAttribute('aria-checked')).toBe('false');
+  expect(host.querySelector('[data-testid="connector-wider"]')).not.toBeNull();
+  await signIn();
+  expect(action).toHaveBeenLastCalledWith('connect', 'con-12345678');
+  expect(host.querySelector('[data-testid="connector-wider"]')).toBeNull();
+  expect(box().getAttribute('aria-checked')).toBe('true');
+  await signIn();
+  expect(action).toHaveBeenLastCalledWith('connect', 'con-12345678', undefined, undefined, true);
+  await act(async () => root.render(<ConnectorAuthorization key="two" id="con-12345678" fingerprint="one" endpoint="https://mcp.notion.com/mcp" onChange={() => undefined} />));
+  expect(box()).toBeNull();
+  await act(async () => root.render(<ConnectorAuthorization key="three" id="con-12345678" fingerprint="one" endpoint="https://mcp.supabase.com/mcp?read_only=true" onChange={() => undefined} />));
+  expect(box()).toBeNull();
+});
+it('from the catalog, a sign-in that allows changes is renewed only after the owner saw the tick', async () => {
+  const action = vi.fn(async (value: string): Promise<ConnectorOAuthResult> => (value === 'status' ? { status: 'expired', changes: true } : { status: 'authorized', changes: true }));
+  vi.stubGlobal('electronAPI', { connectorOAuth: { action } });
+  host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+  await act(async () => root.render(<ConnectorAuthorization id="con-12345678" fingerprint="one" endpoint="https://mcp.linear.app/mcp" autoStart onChange={() => undefined} />));
+  expect(action).not.toHaveBeenCalledWith('connect', expect.anything());
+  const box = host.querySelector<HTMLButtonElement>('[data-testid="connector-changes"]')!;
+  expect(box.getAttribute('aria-checked')).toBe('true');
+  await act(async () => box.click());
+  await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === en['connectors.oauth.signIn'])!.click());
+  expect(action).toHaveBeenLastCalledWith('connect', 'con-12345678');
+});
