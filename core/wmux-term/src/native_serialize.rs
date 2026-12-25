@@ -415,6 +415,19 @@ fn screen(
             // Down to the wrapped row's head, where the next row prints.
             out.push_str("\r\x1b[B");
         }
+        // The next row continues this one with nothing on it (the cursor behind
+        // an exactly full line): wrap onto it with a filler, and erase that.
+        if wrapped && !filler && y < grid.screen_lines() as i32 - 1 {
+            let next = &grid[Line(y + 1)];
+            let cursor = grid.cursor.point;
+            if (0..columns).all(|x| blank(&next[Column(x)]))
+                && !next[grid.last_column()].flags.contains(Flags::WRAPLINE)
+                && (cursor.line != Line(y + 1) || cursor.column.0 == 0)
+            {
+                pen.set(out, &Cell::default());
+                out.push_str("-\x1b[D\x1b[X");
+            }
+        }
         if y < grid.screen_lines() as i32 - 1 && !wrapped {
             // A scroll fills the new row with the current background; clear
             // a colored one first so it paints no cells the grid lacks.

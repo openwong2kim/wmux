@@ -221,6 +221,17 @@ describe('a ConPTY pane that changes its width', () => {
     expect(text(screen(w)).slice(0, 2)).toEqual([PROMPT.slice(0, 30), `${PROMPT.slice(30)}echo a rather long line of input`]);
   });
 
+  it('an input that filled its row and went on in the next one still belongs to the prompt above', async () => {
+    const t = terminal(50, 8);
+    await write(t, PROMPT); // 40 cells
+    await write(t, '\x1b[1;41Hecho 67890\x1b[2;1H'); // PSReadLine parks the cursor on the next row
+    await write(t, '\x1b[1;41Hecho 67890 and more\x1b[2;10H');
+    t.resize(30, 8);
+    const whole = text(screen(t));
+    await write(t, '\x1b[6n');
+    expect(text(screen(t))).toEqual(whole);
+  });
+
   it('also when the height changes with the width, or in between', async () => {
     const t = terminal(23, 8);
     await write(t, 'some output\r\n'.repeat(12) + PROMPT);

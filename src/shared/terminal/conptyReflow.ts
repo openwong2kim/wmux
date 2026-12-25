@@ -101,12 +101,13 @@ function resizeLikeConpty(buffer: XtermBuffer, resize: XtermBuffer['resize'], co
   for (let y = start; y < cursorRow; y++) offset += cellsOf(at(y), at(y + 1), old);
   const first = at(start);
 
+  if (prompts.get(buffer)?.line !== first) prompts.delete(buffer);
   // The input's row as the last output left it, over any number of resizes.
   let input = inputs.get(buffer);
   if (!input || !isUntouched(buffer, input)) {
     const prompt = prompts.get(buffer);
     let row = 0; // where the row begins that the input begins in
-    if (prompt?.line === first) {
+    if (prompt) {
       for (let y = start; continues(y) && row + cellsOf(at(y), at(y + 1), old) <= prompt.cell; y++) row += cellsOf(at(y), at(y + 1), old);
     } else row = offset - buffer.x;
     input = { offset: row, x: 0, y: 0, ybase: 0 };
@@ -194,7 +195,8 @@ function notePrompt(buffer: XtermBuffer): void {
   let y = buffer.ybase + buffer.y;
   let cell = buffer.x;
   while (y > 0 && at(y).isWrapped) { y--; cell += cellsOf(at(y), at(y + 1), cols); }
-  if (prompts.get(buffer)?.line !== at(y)) prompts.set(buffer, { line: at(y), cell });
+  // At cell 0 no prompt ended: PSReadLine parks the cursor on the next row when the input fills one.
+  if (cell > 0 && prompts.get(buffer)?.line !== at(y)) prompts.set(buffer, { line: at(y), cell });
 }
 
 /** Where the input's row began in its line before the resizes, and the cursor since. */
@@ -290,7 +292,9 @@ export function installConptyReflow(terminal: object): void {
     if (this._rows !== rows || this._cols === cols) {
       const input = inputs.get(this);
       const untouched = input && isUntouched(this, input);
+      const waits = this._cols !== cols && this.x === this._cols; // a pending wrap, which xterm clamps
       resize.call(this, this._cols, rows);
+      if (waits) this.x = this._cols;
       if (untouched) Object.assign(input, { x: this.x, y: this.y, ybase: this.ybase });
     }
     if (this._cols !== cols) resizeLikeConpty(this, resize, cols);

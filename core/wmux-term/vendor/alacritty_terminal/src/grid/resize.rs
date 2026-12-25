@@ -868,7 +868,9 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             cell += wrapped_length(&self[line]);
         }
         let line = line.0 + self.history_size() as i32;
-        if self.prompt.is_none_or(|(noted, _)| noted != line) {
+        // At cell 0 no prompt ended: PSReadLine parks the cursor on the next
+        // row when the input fills one.
+        if cell > 0 && self.prompt.is_none_or(|(noted, _)| noted != line) {
             self.prompt = Some((line, cell));
         }
     }
