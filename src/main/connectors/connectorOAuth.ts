@@ -378,7 +378,8 @@ export class ConnectorOAuth {
             valid();
           }
           discovery = value;
-          const at = metadata.revocation_endpoint;
+          // The SDK keeps it from OAuth metadata, not from OpenID metadata alone.
+          const at = 'revocation_endpoint' in metadata ? metadata.revocation_endpoint : undefined;
           revokeAt = typeof at === 'string' && isConnectorUrl(at) && new URL(at).origin === new URL(metadata.token_endpoint).origin ? at : undefined;
           tokenAuth = metadata.token_endpoint_auth_methods_supported ?? [];
         },
