@@ -1295,7 +1295,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   turn, and the muted line under it says "Added", or "Will run next" when it
   came too late. Waiting stays the default. Not on My Hermes. The workers themselves are rows
   under their bot in the list (above), not here; the rail keeps only the
-  tasks the list cannot show — waiting for an agent slot, or done and
+  tasks the list cannot show — waiting for an agent slot, being started with
+  no workspace open yet ("Starting…"), or done and
   resumable with their pane cleared — one 28px row each with Resume; three
   rows, then "+N more". No spinner or shimmer. With nothing working it is
   not drawn.
