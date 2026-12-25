@@ -10,7 +10,6 @@ import { ClaudeDriver } from '../claude/claudeDriver';
 import { claudeConversationSaved } from '../claude/claudeRest';
 import { CodexDriver } from '../codex/codexDriver';
 import { createChatV2Host } from '../host';
-import type { ProcessTreeEntry } from '../../../AgentProcessTracker';
 import type { ChatV2Host, ChatV2HostDeps, ChatV2TerminalDeps } from '../types';
 import { FakeClaude, tick, until } from './fakeClaude';
 import { FakeCodex, THREAD_ID } from './fakeCodex';
@@ -41,7 +40,7 @@ function rig(agent: 'claude' | 'codex' = 'claude', idleRestMs = IDLE_MS) {
   const codexes: FakeCodex[] = [];
   const pane = { free: true, runsAgent: false };
   /** What a search of the process table for the chat's conversation finds. */
-  const holders: ProcessTreeEntry[] = [];
+  const holders: Awaited<ReturnType<ChatV2TerminalDeps['processesWithArg']>> = [];
   const edges: Array<{ state: ChatPaneState; edge: ChatPaneEdge }> = [];
   const ref: { host?: ChatV2Host } = {};
   /** MCP servers the next agent finds still connecting. */
