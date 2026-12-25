@@ -1885,6 +1885,7 @@ export const zh = {
   'workspace.configureProfile': '配置配置文件…',
   'workspace.resumeAgents': '重启后恢复智能体',
   'workspace.resumeAgentsHint': '重启后，Claude Code 和 Codex 会自动继续各自的对话。位于其他标签页后面的标签页会在你打开时继续。在此处开启后，Claude Code 会保持原来的权限模式，包括跳过权限询问的模式。',
+  'workspace.resumeAgentsInheritedHint': '已在设置中为所有工作区开启。此时 Claude Code 不会以跳过权限询问的模式恢复。若要在此工作区保留该模式，请在此处关闭后再开启。',
   'workspace.resumeAgentsNoLogin': '打开 wmux 后智能体才会继续：wmux 目前不会在登录时启动。',
   'workspace.duplicate': '复制工作区',
   'workspace.dismissQuestion': '忽略问题',

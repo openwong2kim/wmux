@@ -505,6 +505,7 @@ export const ko = {
   'sidebar.unbookmark': "북마크 해제",
   'workspace.resumeAgents': '재시작 후 에이전트 이어가기',
   'workspace.resumeAgentsHint': '재시작하면 Claude Code와 Codex가 하던 대화를 스스로 이어갑니다. 다른 탭 뒤에 있는 탭은 열 때 이어갑니다. 여기서 켜면 Claude Code는 실행 중이던 권한 모드 그대로 돌아오며, 권한을 묻지 않는 모드도 마찬가지입니다.',
+  'workspace.resumeAgentsInheritedHint': '설정에서 모든 워크스페이스에 켜져 있습니다. 이때 Claude Code는 권한을 묻지 않는 모드로는 돌아오지 않습니다. 이 워크스페이스에서 그 모드를 유지하려면 여기서 껐다가 다시 켜세요.',
   'workspace.resumeAgentsNoLogin': '에이전트는 wmux를 열면 이어갑니다. 지금은 로그인할 때 wmux가 자동으로 실행되지 않습니다.',
   // Workspace settle / snooze (shared/workspaceSettle).
   'workspaceSettle.settle': "마무리",

@@ -25,13 +25,15 @@ async function hintStartAtLogin(): Promise<void> {
 export function WorkspaceResumeMenuItem({ workspaceId, onDone }: { workspaceId: string; onDone: () => void }) {
   const t = useT();
   const on = useStore((s) => resumeOnStartFor(s, { workspaceId }).enabled);
+  // Checked through the app setting only: the same check, but no bypass mode.
+  const inherited = useStore((s) => on && !resumeOnStartFor(s, { workspaceId }).keepBypass);
   return (
     <button
       role="menuitemcheckbox"
       aria-checked={on}
       className="w-full flex items-center gap-2 text-left px-3 py-1.5 text-xs transition-colors hover:bg-[var(--bg-overlay)]"
       style={{ color: 'var(--text-main)' }}
-      title={t('workspace.resumeAgentsHint')}
+      title={t(inherited ? 'workspace.resumeAgentsInheritedHint' : 'workspace.resumeAgentsHint')}
       onClick={() => {
         onDone();
         useStore.getState().setWorkspaceResumeAgents(workspaceId, !on);

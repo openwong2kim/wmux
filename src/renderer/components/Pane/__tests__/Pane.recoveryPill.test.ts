@@ -16,7 +16,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { AUTO_RESUME_CONTINUE_PROMPT, AUTO_RESUME_UNREADABLE_RETRIES, AUTO_RESUME_UNREADABLE_RETRY_MS, autoResumeRetryDelay, claimAutoResume, markResumePillUsed, releaseAutoResume, planAutoResume, planRecoveryPillType, recoveryPillTarget, resolveRecoveryPillPermissions } from '../Pane';
+import { AUTO_RESUME_CONTINUE_PROMPT, AUTO_RESUME_UNREADABLE_RETRIES, AUTO_RESUME_UNREADABLE_RETRY_MS, autoResumeRetryDelay, claimAutoResume, markResumePillUsed, releaseAutoResume, planAutoResume, planRecoveryPillType, recoveryPillTarget, resolveRecoveryPillPermissions, forgetAutoResumeClaims, mayAutoResume } from '../Pane';
 import type { RoleBinding } from '../../../../shared/orchestratorRole';
 import { FOLDER_TRUST_LAUNCH_REFUSAL, FOLDER_TRUST_UNREADABLE_REFUSAL } from '../../../../shared/folderTrustWording';
 
@@ -419,6 +419,24 @@ describe('planAutoResume — the opt-in setting (#1826)', () => {
     // The line is planned again right before it is typed, so a choice taken back
     // during the wait types nothing, a permission mode included.
     expect(source).toMatch(/const line = planLine\(now\.resumeWasRunning === true\);\s*if \(!line\) return;\s*if \(!claimAutoResume/);
+  });
+});
+
+describe('mayAutoResume — a pane that shows the pill waits for the person', () => {
+  it('a choice switched on later is for the next restart, not for the pane already on offer', () => {
+    forgetAutoResumeClaims();
+    expect(mayAutoResume('p-pill', false)).toBe(false);
+    expect(mayAutoResume('p-pill', true)).toBe(false); // a later pass, the item now checked
+    expect(claimAutoResume('p-pill')).toBe(false);
+    expect(mayAutoResume('p-on', true)).toBe(true);
+    expect(mayAutoResume('p-on', true)).toBe(true); // asking alone uses nothing up
+    forgetAutoResumeClaims(); // the next daemon recovered the panes
+    expect(mayAutoResume('p-pill', true)).toBe(true);
+  });
+
+  it('the Pane effect asks it once the resume is on offer, before it plans', () => {
+    const source = readFileSync(resolve(__dirname, '../Pane.tsx'), 'utf8');
+    expect(source).toMatch(/if \(!resumeHint \|\| !mayAutoResume\(ptyId, resumeOnStartFor\(useStore\.getState\(\), \{ ptyId \}\)\.enabled\)\) return;\s*const planLine/);
   });
 });
 

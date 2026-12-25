@@ -966,6 +966,7 @@ export const pl = {
   'workspace.configureProfile': 'Konfiguruj profil…',
   'workspace.resumeAgents': 'Wznawiaj agentów po restarcie',
   'workspace.resumeAgentsHint': 'Po restarcie Claude Code i Codex same kontynuują swoje rozmowy. Karta ukryta za inną wznawia się, gdy ją otworzysz. Po włączeniu tutaj Claude Code zachowuje tryb uprawnień, w którym działał, także ten bez pytań o zgodę.',
+  'workspace.resumeAgentsInheritedHint': 'Włączone w Ustawieniach dla wszystkich obszarów roboczych. Claude Code wraca wtedy bez trybu pomijającego pytania o zgodę. Aby zachować ten tryb w tym obszarze, wyłącz tę opcję tutaj i włącz ją ponownie.',
   'workspace.resumeAgentsNoLogin': 'Agenci ruszą dalej po otwarciu wmux: nie uruchamia się on przy logowaniu.',
   'workspace.duplicate': 'Duplikuj obszar roboczy',
   'workspace.dismissQuestion': 'Odrzuć pytanie',

@@ -997,6 +997,7 @@ export const en = {
   'workspace.configureProfile': 'Configure profile…',
   'workspace.resumeAgents': 'Resume agents after a restart',
   'workspace.resumeAgentsHint': 'Claude Code and Codex go on with their conversation by themselves after a restart. A tab behind another one goes on when you open it. Turned on here, Claude Code keeps the permission mode it ran in, even one that skips its permission questions.',
+  'workspace.resumeAgentsInheritedHint': 'On for all workspaces in Settings. Claude Code then comes back without a mode that skips its permission questions. To keep that mode for this workspace, turn this off and on again.',
   'workspace.resumeAgentsNoLogin': 'The agents go on once wmux is opened: it does not start at login.',
   'workspace.duplicate': 'Duplicate workspace',
   'workspace.dismissQuestion': 'Dismiss question',

@@ -73,11 +73,17 @@ describe('workspace row — Resume agents after a restart', () => {
     act(() => useStore.setState({ claudeResumeOnStart: true }));
     await openMenu();
     expect(item()?.getAttribute('aria-checked')).toBe('true');
+    expect(item()?.title).toContain('On for all workspaces');
     await click();
     expect(choiceOf(ws.id)).toBe(false);
     await openMenu();
     expect(item()?.getAttribute('aria-checked')).toBe('false');
     expect(get).not.toHaveBeenCalled(); // switching off says nothing
+    // On again is this workspace's own choice, and the tooltip tells the two apart.
+    await click();
+    expect(choiceOf(ws.id)).toBe(true);
+    await openMenu();
+    expect(item()?.title).toContain('Turned on here');
   });
 
   it('says once that the agents wait for wmux when it does not start at login, with the way there', async () => {

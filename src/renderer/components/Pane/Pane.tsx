@@ -376,6 +376,17 @@ export function claimAutoResume(ptyId: string): boolean {
 }
 
 /**
+ * Whether the automatic resume may still act on `ptyId`, asked once its resume
+ * is on offer. The first answer "off" stands for this run: the pane shows the
+ * pill from then on, and the choice made later is for the next restart. Without
+ * it a later pass (the session poll replaces every binding) would type into it.
+ */
+export function mayAutoResume(ptyId: string, enabled: boolean): boolean {
+  if (!enabled) autoResumedPtys.add(ptyId);
+  return !autoResumedPtys.has(ptyId);
+}
+
+/**
  * Whether the recovery pill must stay hidden because the pane's agent is live:
  * process truth or OSC 133 says so (strong evidence), or the daemon's screen
  * tier sighted it there since the restart and it is still on screen (#2408).
@@ -984,7 +995,7 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
   useEffect(() => {
     const ptyId = activeSurfacePtyId;
     if (!ptyId || !resumePtyReady || supervision || chatV2OwnsPane) return;
-    if (autoResumedPtys.has(ptyId)) return;
+    if (!resumeHint || !mayAutoResume(ptyId, resumeOnStartFor(useStore.getState(), { ptyId }).enabled)) return;
     const planLine = (wasRunning: boolean) => planAutoResume({
       ...resumeOnStartFor(useStore.getState(), { ptyId }),
       agent: resumeHint,
