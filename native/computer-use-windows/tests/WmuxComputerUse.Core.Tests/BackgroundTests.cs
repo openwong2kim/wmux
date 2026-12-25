@@ -1132,4 +1132,14 @@ public class BackgroundTests
     public void ARefusedRowSaysWhatWorks(string listClassName, bool leftButton) =>
         // Main passes the text on by these words.
         Assert.Contains("only by a real click", Background.RowNeedsRealClick(listClassName, leftButton));
+
+    [Fact]
+    public void AFileIsChosenNotOpened()
+    {
+        // Not a double click: SelectionItem works there, so no real click is needed.
+        Assert.True(Background.InvokeOpensItem("DirectUIHWND"));
+        Assert.False(Background.InvokeIsDoubleClick("DirectUIHWND"));
+        Assert.False(Background.InvokeOpensItem("SysListView32"));
+        Assert.False(Background.InvokeOpensItem("Chrome_RenderWidgetHostHWND"));
+    }
 }

@@ -355,6 +355,12 @@ public static class Background
     public const string RowCanBeOpened =
         "a row of this list is chosen only by a real click; clickCount: 2 opens it while its window is in front, and to choose it ask the user to click it or to let you bring the window to the front";
 
+    /// <summary>
+    /// The list of files in Explorer and in the open and save dialogs: Invoke
+    /// opens the item (measured: a folder). SelectionItem chooses it there.
+    /// </summary>
+    public static bool InvokeOpensItem(string listClassName) => listClassName.Equals("DirectUIHWND", StringComparison.OrdinalIgnoreCase);
+
     public static bool IsListView(string className) => BaseClass(className).Equals("SysListView32", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>

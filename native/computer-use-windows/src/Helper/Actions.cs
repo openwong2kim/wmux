@@ -590,7 +590,7 @@ internal static unsafe class Actions
         {
             return pressed;
         }
-        if (type != 50002 /* CheckBox */)
+        if (type != 50002 /* CheckBox */ && !IsFileRow(el, type))
         {
             var invoke = (IUIAutomationInvokePattern*)Pattern(el, Uia.InvokePattern, IUIAutomationInvokePattern.IID_Guid);
             if (invoke != null)
@@ -687,6 +687,21 @@ internal static unsafe class Actions
             }
         }
         return null;
+    }
+
+    /// <summary>A file or folder that Invoke would open (Core Background.InvokeOpensItem).</summary>
+    private static bool IsFileRow(IUIAutomationElement* el, int type)
+    {
+        if (!Tree.IsRow(ControlTypes.Name(type))) return false;
+        try
+        {
+            var list = Uia.WindowOf(el);
+            return list != HWND.Null && Background.InvokeOpensItem(Win.ClassName(list));
+        }
+        catch (Exception e) when (e is not HelperError)
+        {
+            return false;
+        }
     }
 
     /// <summary>Invoke on a row; false when the row has none and nothing was sent.</summary>

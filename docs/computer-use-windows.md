@@ -666,6 +666,9 @@ the app. It is left out while another agent works in the window.
   Without the front (`neverFront`) a single click is refused and the answer
   says what works; `clickCount: 2` goes through Invoke while the list's
   window is in front.
+- A file or folder in Explorer, and in the open and save dialogs
+  (`DirectUIHWND`), skips Invoke too, which opens it, and is chosen through
+  SelectionItem (Core `Background.InvokeOpensItem`).
 - Foreground: the helper never uses `AttachThreadInput` or Alt-key tricks to
   take the foreground. A covered pointer target gets one UIA focus request;
   if the window still is not in front, the answer is `window_not_focused`.
