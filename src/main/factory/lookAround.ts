@@ -24,6 +24,7 @@
 //   characters and capped; at most LOOK_LIMITS.PER_LOOK per look;
 // - LOOK_LIMITS.FAILURES_OFF engine errors in a row turn it off.
 
+import { UNKNOWN_FOLDER, sanitizeConversationFolders } from '../../shared/room';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   DEFAULT_LOOK_SETTINGS,
@@ -218,7 +219,7 @@ export class LookAroundStore {
           // kept; read back, it must still be such a link.
           const link = typeof s.link === 'string' && STORED_LINK.test(s.link) ? s.link : null;
           const folders = Array.isArray(s.folders) ? s.folders.filter((f): f is string => typeof f === 'string') : [];
-          return c.ok ? [{ ...c.suggestion, ...(link ? { link } : {}), ...(s.noSearch === true ? { noSearch: true as const } : {}), ...(folders.length > 0 ? { folders } : {}) }] : [];
+          return c.ok ? [{ ...c.suggestion, ...(link ? { link } : {}), ...(s.noSearch === true ? { noSearch: true as const } : {}), ...(folders.length > 0 ? { folders } : {}), ...(s.from !== undefined ? { from: sanitizeConversationFolders(s.from) ?? [UNKNOWN_FOLDER] } : {}) }] : [];
         }).slice(-SUGGESTIONS_MAX) : [],
         dismissed: Array.isArray(r.dismissed) ? (r.dismissed as Array<{ key: unknown; until: unknown }>).flatMap((d) => (typeof d?.key === 'string' && Number.isSafeInteger(d.until) ? [{ key: oneLine(d.key, 320), until: d.until as number }] : [])).slice(-DISMISSED_MAX) : [],
         started: Array.isArray(r.started) ? (r.started as Array<{ title: unknown; at: unknown }>).flatMap((d) => (typeof d?.title === 'string' && Number.isSafeInteger(d.at) ? [{ title: oneLine(d.title, LOOK_LIMITS.TITLE_MAX), at: d.at as number }] : [])).slice(-DISMISSED_MAX) : [],
@@ -280,7 +281,7 @@ export class LookAroundStore {
 
   /** Keep a suggestion of the running look `wakeId`, for its end. `from`:
    *  what the look had read in connected folders by then. */
-  suggest(botId: string, wakeId: string, p: unknown, repoKey: string | null | undefined, from: Pick<LookSuggestion, 'noSearch' | 'folders'> = {}): { ok: true; kept: number } | { ok: false; code: 'too_many' | 'invalid'; message: string } {
+  suggest(botId: string, wakeId: string, p: unknown, repoKey: string | null | undefined, from: Pick<LookSuggestion, 'noSearch' | 'folders' | 'from'> = {}): { ok: true; kept: number } | { ok: false; code: 'too_many' | 'invalid'; message: string } {
     const run = this.pending.get(wakeId) ?? { botId, items: [] };
     if (run.botId !== botId) return { ok: false, code: 'invalid', message: 'not this bot\'s look' };
     if (run.items.length >= LOOK_LIMITS.PER_LOOK) return { ok: false, code: 'too_many', message: `a look suggests at most ${LOOK_LIMITS.PER_LOOK}` };
@@ -288,7 +289,7 @@ export class LookAroundStore {
     if (!c.ok) return { ok: false, code: 'invalid', message: c.message };
     const key = suggestionKey(c.suggestion);
     if (run.items.some((x) => suggestionKey(x) === key)) return { ok: true, kept: run.items.length };
-    run.items.push({ ...c.suggestion, ...(from.noSearch ? { noSearch: true as const } : {}), ...(from.folders?.length ? { folders: from.folders } : {}) });
+    run.items.push({ ...c.suggestion, ...(from.noSearch ? { noSearch: true as const } : {}), ...(from.folders?.length ? { folders: from.folders } : {}), ...(from.from ? { from: from.from } : {}) });
     this.pending.set(wakeId, run);
     return { ok: true, kept: run.items.length };
   }

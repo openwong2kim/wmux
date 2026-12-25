@@ -119,7 +119,7 @@ export function createLookAroundHandlers(getWindow: () => BrowserWindow | null, 
       // It stays listed until its words are sent (clearDraft with sent).
       const s = typeof id === 'string' ? c.store.find(c.bot.id, id) : null;
       if (!s) return { ok: false, code: 'not_found', message: 'That suggestion is gone.' };
-      setPendingSuggestion(c.bot.id, s.id, s.ask, deps.now(), s.noSearch === true, s.folders);
+      setPendingSuggestion(c.bot.id, s.id, s.ask, deps.now(), s.noSearch === true, s.from ?? s.folders);
       return { ok: true, ask: s.ask };
     },
     clearDraft: async (e: Ev, req: unknown): Promise<LookActionResult> => {

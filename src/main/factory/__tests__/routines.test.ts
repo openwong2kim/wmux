@@ -45,7 +45,7 @@ function track(s: RoutineStore): RoutineStore {
   return s;
 }
 
-function rig(over: { files?: boolean; bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: string, workspaceId: string, threadId: string) => string | undefined } = {}) {
+function rig(over: { files?: boolean; foldersOf?: () => string[] | null; bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: string, workspaceId: string, threadId: string) => string | undefined } = {}) {
   const bots = over.bots ?? [profile(A), profile(B)];
   const facts: FactDraft[] = [];
   const wakes: WakeEnqueueInput[] = [];
@@ -67,6 +67,7 @@ function rig(over: { files?: boolean; bots?: BotProfile[]; enabled?: boolean; re
     factLog: () => ({ append: (d) => { facts.push(d); return null; } }),
     rooms: () => ({ append: (c, extra) => { cards.push(extra?.replyTo ? { ...c, replyTo: extra.replyTo } as RoomCardInput : c); return null; } }),
     ...(over.replyTo ? { replyTo: over.replyTo } : {}),
+    ...(over.foldersOf ? { foldersOf: over.foldersOf } : {}),
     factoryEnabled: () => state.enabled,
     ...(over.files ? {
       filesFolder: (botId: string, folder: string) => (botId === A && folder === path.resolve('/d/in') ? null : 'not connected'),
@@ -99,6 +100,33 @@ describe('routine cards answer the owner message', () => {
     expect(r.cards[1]).toMatchObject({ kind: 'routine', actor: { kind: 'human' } });
     expect(r.cards[1]).not.toHaveProperty('replyTo');
     expect(asked).toHaveLength(1);
+  });
+});
+
+describe('a routine\'s cards', () => {
+  it('have its prompt only where it is set or changed, and say which folders its words come from', () => {
+    const r = rig({ foldersOf: () => ['/docs/Bills'] });
+    const made = set(r);
+    if (!made.ok) throw new Error('set failed');
+    set(r, A, { routineId: made.routine.id, title: 'Check bills' });
+    r.store.pause({ kind: 'owner' }, made.routine.id, true);
+    r.store.pause({ kind: 'owner' }, made.routine.id, false);
+    r.store.pauseFor(A, 'stop');
+    r.store.remove(A, made.routine.id);
+    const prompt = 'Read the open PRs and say what needs me.';
+    expect(r.cards.map((c) => [c.title.split(':')[0], c.body?.includes(prompt)])).toEqual([
+      ['Routine created', true], ['Routine changed', true], ['Routine paused', false], ['Routine resumed', false], ['Routine paused (stopped)', false], ['Routine deleted', false],
+    ]);
+    for (const c of r.cards) expect(c.marks).toEqual({ botId: A, conversation: `routine:${made.routine.id}`, connectedRead: ['/docs/Bills'] });
+    const clean = rig();
+    set(clean);
+    expect(clean.cards[0].marks).toBeUndefined();
+    // One that new files start: its cards too, and the one that says why it stopped.
+    const byFiles = rig({ files: true, foldersOf: () => ['/docs/Bills'] });
+    const one = set(byFiles, A, { schedule: { kind: 'files', folder: path.resolve('/d/in') } });
+    if (!one.ok) throw new Error('set failed');
+    byFiles.store.pauseFiles(one.routine.id, 'many');
+    expect(byFiles.cards.map((c) => [c.body?.includes(prompt), c.body?.includes('more names'), c.marks?.connectedRead])).toEqual([[true, false, ['/docs/Bills']], [false, true, ['/docs/Bills']]]);
   });
 });
 
