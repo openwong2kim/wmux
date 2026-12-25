@@ -414,7 +414,7 @@ describe('planAutoResume — the opt-in setting (#1826)', () => {
     // Not a subscription: flipping the switch on must not type into panes
     // that already show the pill.
     expect(source).not.toMatch(/useStore\(\(s\) => resumeOnStartFor/);
-    expect(source).toMatch(/\[activeSurfacePtyId, resumePtyReady, resumeHint, resumeBinding, supervision, chatV2OwnsPane\]\);/);
+    expect(source).toMatch(/\[ptyId, resumePtyReady, resumeHint, resumeBinding, supervision, chatV2OwnsPane\]\);/);
     expect(source).toMatch(/if \(!resumeOnStartFor\(useStore\.getState\(\), \{ ptyId \}\)\.enabled\) return;[^\n]*\n\s*if \(useStore\.getState\(\)\.resumeHintByPtyId/);
     // The line is planned again right before it is typed, so a choice taken back
     // during the wait types nothing, a permission mode included.
@@ -781,5 +781,13 @@ describe('automatic resume refused because the screen could not be read', () => 
     // A fenced tab's refusal is not tried again: the same line meets the same refusal.
     expect(source).toMatch(/releaseAutoResume\(ptyId\);[\s\S]{0,600}?const fenceRefused = notePaneFenceError\(ptyId, err\);[\s\S]{0,300}?const wait = cancelled \|\| fenceRefused \? null : autoResumeRetryDelay\(err, retries\);\s*if \(wait !== null\) \{\s*retries\+\+;\s*timer = setTimeout\(attempt, wait\);/);
     expect(source).toMatch(/let timer = setTimeout\(attempt, 400\);\s*return \(\) => \{\s*cancelled = true;\s*clearTimeout\(timer\);/);
+  });
+});
+
+describe('the automatic resume looks at the terminal the pane draws', () => {
+  it('a browser or editor beside it may have the focus', () => {
+    // The hook itself runs in Layout/__tests__/UnseenResumeHost.dynamic.test.tsx.
+    const source = readFileSync(resolve(__dirname, '../Pane.tsx'), 'utf8');
+    expect(source).toMatch(/useAutoResume\(pane, workspace, splitShownTerminal\(pane\)\);/);
   });
 });
