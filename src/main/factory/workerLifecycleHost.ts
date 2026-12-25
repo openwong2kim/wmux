@@ -8,6 +8,7 @@
 import { getConnectorStore, onConnectorLibraryChanged } from './connectorStore';
 import { getSecretUseLog, recordSignInUse } from './vaultLog';
 import { KEYS_LOCKED } from './vaultAccess';
+import { askWorkerWords } from './keyAsk';
 import { heldKeysRefusal } from './secretGrants';
 import { noteFreshShells } from './vaultHolders';
 import { isVaultLocked } from './vaultLock';
@@ -45,7 +46,7 @@ import { checkWorkers, emptyUsage, recordWorkerStateChange } from './budget';
 import { endRunsOfGoneWorkers, setWorkerStopsConfirmed, type RunEndPorts } from './workerRunEnds';
 import { runningWakeTainted } from './wakeTaint';
 import { installReportNudge, submitToWorkerPane } from './workerReportNudge';
-import { setWorkerLivePane } from './workerMessage';
+import { setWorkerLivePane, wordsTask } from './workerMessage';
 import { endedTaskNotice, setEndedTaskReportSink } from './endedTaskReport';
 import { noticeBot, type BotNoticeInput } from './botNotices';
 import { getFactLog } from './factLog';
@@ -743,6 +744,8 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
       senderConversationTainted: (botId) => conversationMarks(botId)?.tainted !== false,
       senderSignedIn: conversationSignedIn,
       senderTainted: runningWakeTainted,
+      noteFolders: (taskId, folders) => ledger.recordReadFolders(taskId, folders),
+      askWords: (botId, taskId, text) => askWorkerWords(botId, { tool: 'worker_resume', taskId, text }, wordsTask(ledger.get(taskId))),
       stoppedByOwner: (taskId) => {
         const row = ledger.get(taskId);
         return !!row && row.status === 'cancelled' && row.summary === STOPPED_BY_OWNER && row.updatedBy.kind === 'system';

@@ -353,6 +353,10 @@ export interface LedgerDispatch {
    *  conversation of its own. Its result wakes the bot in such a one too, not in
    *  the bot's own (BotRuntime.ts). Absent = none, as for a workflow's step. */
   routineRun?: RoutineRun;
+  /** A bot's task: the connected folders the conversation that started it had
+   *  read (conversationMarks.ts; empty: not known which). Its words, and its
+   *  worker's, bring that to every conversation they come into. Absent = none. */
+  readFolders?: string[];
   /** A bot's task: the connections its worker was started with (names). */
   connectors?: string[];
   /** A bot's task: which of `connectors` go through main's gateway (signed-in

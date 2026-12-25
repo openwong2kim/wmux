@@ -449,6 +449,8 @@ export interface FanOutRequest {
   handoffId?: string;
   /** A bot's fan-out: the routine run it was started in (LedgerDispatch.routineRun). */
   routineRun?: RoutineRun;
+  /** LedgerDispatch.readFolders. */
+  readFolders?: string[];
   workflow?: { id: string; step: number };
   /** Main-only verified predecessor commit; code tasks still get a branch. */
   workflowBaseSha?: string;
@@ -1025,6 +1027,7 @@ export class FanOutService {
       ...(req.threadId ? { threadId: req.threadId } : {}),
       ...(req.handoffId ? { handoffId: req.handoffId } : {}),
       ...(req.routineRun ? { routineRun: req.routineRun } : {}),
+      ...(req.readFolders ? { readFolders: req.readFolders } : {}),
       ...(req.workflow ? { workflow: req.workflow } : {}),
       ...(req.repoKey ? { repoKey: req.repoKey } : {}),
       ...(req.originPin ? { originPin: req.originPin } : {}),
@@ -1358,6 +1361,7 @@ export class FanOutService {
         ...(req.threadId ? { threadId: req.threadId } : {}),
         ...(req.handoffId ? { handoffId: req.handoffId } : {}),
       ...(req.routineRun ? { routineRun: req.routineRun } : {}),
+      ...(req.readFolders ? { readFolders: req.readFolders } : {}),
       ...(req.workflow ? { workflow: req.workflow } : {}),
         ...(req.mayLaunch ? { mayLaunch: req.mayLaunch } : {}),
         ...(req.accountPick ? { accountPick: req.accountPick } : {}),
@@ -1541,6 +1545,7 @@ export class FanOutService {
     handoffId?: string;
     /** See FanOutRequest.routineRun. */
     routineRun?: RoutineRun;
+    readFolders?: string[];
   workflow?: { id: string; step: number };
     /** See FanOutRequest.repoKey. */
     repoKey?: string;
@@ -2215,6 +2220,7 @@ export class FanOutService {
                 ...(ctx.threadId ? { threadId: ctx.threadId } : {}),
                 ...(ctx.handoffId ? { handoffId: ctx.handoffId } : {}),
                 ...(ctx.routineRun ? { routineRun: ctx.routineRun } : {}),
+                ...(ctx.readFolders ? { readFolders: ctx.readFolders } : {}),
                 ...(ctx.workflow ? { workflow: ctx.workflow } : {}),
                 ...(connectors.length > 0 ? { connectors: connectors.map((c) => c.name) } : {}),
                 ...(gatewayConnectors.length > 0 ? { gatewayConnectors } : {}),
