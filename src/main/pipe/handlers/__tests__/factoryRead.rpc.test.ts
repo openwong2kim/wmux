@@ -2,6 +2,7 @@
 // plan.propose: who may call them (a bot with the tool, scoped to its own
 // workspace's repo — Moa to any; the operator naming a workspace), and that
 // every answer is bounded.
+import { __resetConversationMarksForTesting, conversationFolders, setConversationMarkSaver, startConversation } from '../../../factory/conversationMarks';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -266,6 +267,24 @@ describe('role reads — work already under way on an issue or a PR', () => {
     const titles = async (b: BotProfile) => ((await handleIssueRead({ issueNumber: 1 }, ctxOf(b), d)) as { inProgress: InProgressAnswer }).inProgress.cards.map((c) => c.title);
     expect(await titles(LEAD_A)).toEqual([expect.stringContaining('earlier conversation')]);
     expect(await titles(TRIAGE)).toEqual(['What the page said']);
+  });
+
+  it('issue_read and pr_read bring the connected folders the cards and tasks they name came from', async () => {
+    setConversationMarkSaver(async () => undefined);
+    try {
+      for (const [read, folders] of [[handleIssueRead, ['/docs', '/letters']], [handlePrRead, ['/letters']]] as const) {
+        const d = deps({ openTasks: () => [{ ...TASK, readFolders: ['/letters'] }] });
+        (d.rooms() as RoomWriter).post({ workspaceId: 'ws-a', threadId: ISSUE_THREAD, kind: 'status', actor: { kind: 'bot', workspaceId: 'ws-a', botId: TRIAGE.id }, title: 'Acme figures', marks: { botId: TRIAGE.id, conversation: 'c', connectedRead: ['/docs'] } });
+        startConversation(LEAD_A.id, { tainted: false, signedIn: false }, { fresh: true });
+        const r = await read({ issueNumber: 1, prNumber: 3 }, ctxOf(LEAD_A), d);
+        expect(r).toMatchObject({ ok: true });
+        expect(JSON.stringify(r)).not.toContain('/letters');
+        expect(conversationFolders(LEAD_A.id)).toEqual(folders);
+      }
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('a PR a bot\'s card named that the host does not link is read fresh and kept while open', async () => {

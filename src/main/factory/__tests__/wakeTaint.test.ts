@@ -295,6 +295,16 @@ describe('a wake carrying a signed-in task\'s fact', () => {
     expect(owner.wakeSignedIn(wake(facts(['task.done:wtask-own@1'])))).toBe(false);
   });
 
+  it('brings the connected folders its task was started from, by the fact or by its id alone; so does a held request', () => {
+    const read = (id: string, folders?: string[]): LedgerEntry => ({ id, dispatch: { origin: { kind: 'bot', botId: 'bot-a' }, ...(folders ? { readFolders: folders } : {}) } } as unknown as LedgerEntry);
+    const t = make({}, [fact('f-a', 'task.done', { taskId: 'wtask-a' }), fact('f-note', 'bot.notice', { taskId: 'wtask-b' })], [], [read('wtask-a', ['/docs']), read('wtask-b', ['/letters']), read('wtask-c')]);
+    expect(t.wakeFolders(wake(facts(['f-a', 'f-note'])))).toEqual(['/docs', '/letters']);
+    expect(t.wakeFolders(wake(facts(['task.done:wtask-a@3'])))).toEqual(['/docs']);
+    expect(t.wakeFolders(wake(facts(['task.done:wtask-c@3', 'task.done:wtask-gone@1'])))).toBeNull();
+    expect(t.wakeFolders(wake({ kind: 'held_fanout', heldId: 'h', heldAt: 1, titles: ['x'], tainted: false, readFolders: [] }))).toEqual([]);
+    expect(t.wakeFolders(wake({ kind: 'human', text: 'hi', source: 'desktop' }))).toBeNull();
+  });
+
   it('a task fact that cannot be told is signed in: its row gone or unreadable', () => {
     expect(make().wakeSignedIn(wake(facts(['task.done:wtask-gone@1'])))).toBe(true);
     expect(make({ taskRow: () => { throw new Error('x'); } }).wakeSignedIn(wake(facts(['task.done:wtask-gw@1'])))).toBe(true);

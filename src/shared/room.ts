@@ -307,6 +307,15 @@ export function sanitizeRoomSources(raw: unknown, max: number = ROOM_SOURCES.MAX
   return out.size > 0 ? [...out.values()] : undefined;
 }
 
+export const CONVERSATION_FOLDERS_MAX = 20;
+
+/** The connected folders a conversation read, as a record holds them;
+ *  undefined: none is recorded. Empty: it read in one, not known which. Pure. */
+export function sanitizeConversationFolders(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return [...new Set((raw as unknown[]).filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 4096))].slice(0, CONVERSATION_FOLDERS_MAX);
+}
+
 /** RoomCard.marks: whose conversation, and what it had taken in. */
 export interface CardMarks {
   botId: string;

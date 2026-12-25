@@ -150,7 +150,7 @@ import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from '../../factory/k
 import { recordSignInUse } from '../../factory/vaultLog';
 import { getConnectorStore, isConnectionKey, type ConnectorStore } from '../../factory/connectorStore';
 import { gatewayConnectorsOf, gatewayReadyRefusal, gatewayShapeRefusal, workerGatewayOAuth, type GatewayOAuth } from '../../connectors/workerGateway';
-import { conversationMarks, conversationSignedIn, conversationTainted, noteMarkRefusal, signedInRefusal } from '../../factory/conversationMarks';
+import { conversationFolders, conversationNoted, conversationMarks, conversationSignedIn, conversationTainted, noteMarkRefusal, signedInRefusal } from '../../factory/conversationMarks';
 import { probeBotExecSupport } from '../../factory/botExecSandbox';
 import { checkConnector } from '../../connectors/checkConnector';
 import type { ConnectorCheckResult } from '../../../shared/connectorCheck';
@@ -2098,6 +2098,7 @@ export function registerFanOutRpc(
     // SHA. A signed-in request keeps the asking wake's own mark (its
     // connections taint its tasks, not the wake): a held one forced tainted
     // would be refused on its retry. It keeps the asking wake's kind with it.
+    const readFolders = bot && !workflow && conversationNoted(bot.botId, 'connectedRead') ? conversationFolders(bot.botId) : undefined;
     const heldRequest: HeldFanoutRequest | undefined = bot && !workflow ? {
       args: heldFanoutArgs(params),
       threadId: botNoticeThread,
@@ -2107,6 +2108,7 @@ export function registerFanOutRpc(
       ...(gatewayConnectors.length > 0 && botWakeKind ? { wakeKind: botWakeKind } : {}),
       askedBy: botWakeId,
       ...(botRoutineRun ? { routineRun: botRoutineRun } : {}),
+      ...(readFolders ? { readFolders } : {}),
     } : undefined;
     const requested = bot ? heldFanoutFingerprint(heldFanoutArgs(params)) : undefined;
     const before = bot && requested ? botPort?.fanoutBefore?.(bot.botId, requested) ?? null : null;
@@ -2459,6 +2461,7 @@ export function registerFanOutRpc(
       ...(bot && botWakeHandoff ? { handoffId: botWakeHandoff } : {}),
       // A workflow goes on in the bot's own conversation, step after step.
       ...(bot && botRoutineRun && !workflow ? { routineRun: botRoutineRun } : {}),
+      ...(readFolders ? { readFolders } : {}),
       ...(bot && workflow ? { workflow: { id: workflow.id, step: workflow.step }, ...(workflow.baseSha ? { workflowBaseSha: workflow.baseSha } : {}) } : {}),
       // The repository a bot's code task runs in: a merged PR ends only a task
       // of its own repository (factory/taskGate.ts), whatever the bot's

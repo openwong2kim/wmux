@@ -23,7 +23,7 @@ import { LEDGER_SUMMARY_MAX_BYTES, truncateHead, type TaskLedger } from '../../.
 import { reportOnEndedTask } from '../../factory/endedTaskReport';
 import type { NoChangesVerdict } from '../../factory/noChangesCheck';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, taskSignedIn, type GuestProvenance } from '../../factory/wakeTaint';
-import { conversationSignedIn, markConversation, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
+import { noteFoldersShown, saveConversationNotes, conversationSignedIn, markConversation, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
 
 type GetWindow = () => BrowserWindow | null;
 
@@ -207,7 +207,13 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
     // Not to a bot whose engine searches the web by itself (webApart.ts): its
     // row comes back without what the worker wrote.
     const apart = !!ctx?.bot && !!row && taskSignedIn(row) && signedInStaysOut(ctx.bot.botId);
-    const entry = apart ? withoutReport(row) : res.entry;
+    // Words from connected folders go back only once the note of them is saved.
+    let noted = true;
+    if (ctx?.bot && row?.dispatch?.readFolders) {
+      noteFoldersShown(ctx.bot.botId, row.dispatch.readFolders);
+      noted = await saveConversationNotes(ctx.bot.botId).then(() => true, () => false);
+    }
+    const entry = (apart || !noted) && row ? withoutReport(row) : res.entry;
     if (!apart && ctx?.bot && row && taskSignedIn(row) && reported) markConversation(ctx.bot.botId, 'signedIn');
     if (!res.ok) {
       refusedOnOwnTask(ledgerOf().get(taskId));

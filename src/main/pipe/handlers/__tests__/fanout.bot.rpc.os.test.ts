@@ -422,11 +422,14 @@ describe('task.fanout.start — bot origin', () => {
         expect(q.cards).toEqual([]);
         await r.flush();
         const before = r.start.mock.calls.length;
+        // What it starts, and what is held of it, carries the folders.
+        expect(r.start.mock.calls.map((c) => (c[0] as FanOutRequest).readFolders)).toEqual([['/docs'], undefined]);
 
         await noteConversationSaved(BOT_ID, ['connectedRead'], ['/docs']);
         expect(errorOf(await start(r, 4, { ...plain, prompt: 'third' })).message).toContain('connected folders');
         expect(q.cards.at(-1)).toMatchObject({ keys: [], above: [{ code: 'both', names: ['/docs'] }] });
         q.allow();
+        expect(q.held.at(-1)).toMatchObject({ readFolders: ['/docs'] });
         // Another folder read since the yes: a new question.
         await noteConversationSaved(BOT_ID, ['connectedRead'], ['/letters']);
         errorOf(await start(r, 5, { ...plain, prompt: 'third' }));

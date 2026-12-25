@@ -40,7 +40,7 @@ import type { BotDirectoryApi } from '../../factory/botStore';
 import type { RoomWriter } from '../../factory/roomWriter';
 import { DAY_MS, type TrustReadResult } from '../../factory/trustMetrics';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, lookGate, type GuestProvenance } from '../../factory/wakeTaint';
-import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, noteMarkRefusal, wordsHeldBack } from '../../factory/conversationMarks';
+import { noteFoldersShown, noteWordsShown, saveConversationNotes, TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, noteMarkRefusal, wordsHeldBack } from '../../factory/conversationMarks';
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
 import { isGithubForgeHost, type PrGate } from '../../github/PrProvider';
 import { botReviewHost } from '../../worktask/botFanoutPresets';
@@ -103,6 +103,8 @@ export interface OpenTaskRow {
   /** The bot that started it, when a bot did. */
   botId?: string;
   threadId: string;
+  /** LedgerDispatch.readFolders; never shown. */
+  readFolders?: string[];
 }
 
 export interface FactoryReadDeps {
@@ -344,7 +346,13 @@ function openTasksOn(threadIds: readonly string[], caller: Caller, scope: RepoSc
     return { tasks: [], tasksUnknown: `the open tasks could not be read: ${String(err)}`.slice(0, 300) };
   }
   const from = callerWorkspace(caller, scope);
-  return { tasks: rows.filter((t) => !crossesGuestBoundary(from, t.ownerWorkspaceId)).slice(0, FACTORY_READ_LIMITS.IN_PROGRESS_TASKS) };
+  const shown = rows.filter((t) => !crossesGuestBoundary(from, t.ownerWorkspaceId)).slice(0, FACTORY_READ_LIMITS.IN_PROGRESS_TASKS);
+  return {
+    tasks: shown.map(({ readFolders, ...t }) => {
+      if (caller.kind === 'bot' && readFolders) noteFoldersShown(caller.bot.botId, readFolders);
+      return t;
+    }),
+  };
 }
 
 /** The latest bot cards of a thread in the scope's room (guest cards left
@@ -360,6 +368,7 @@ function threadBotCards(threadId: ThreadId, caller: Caller, scope: RepoScope, de
     return { cards: [], cardsUnknown: `the thread's cards could not be read: ${String(err)}`.slice(0, 300) };
   }
   const shown = cards.filter((c) => c.actor.kind === 'bot').slice(-FACTORY_READ_LIMITS.IN_PROGRESS_CARDS);
+  if (caller.kind === 'bot') for (const c of shown) if (!wordsHeldBack(caller.bot.botId, c.marks)) noteWordsShown(caller.bot.botId, c.marks);
   return {
     cards: shown
       .map((c) => ({
@@ -436,6 +445,9 @@ export async function handlePrRead(raw: unknown, ctx: RpcContext | undefined, de
   if (!r.ok) return readFailed(r);
   const f = r.value;
   const L = FACTORY_READ_LIMITS;
+  // The open tasks already working on it.
+  const inProgress = openTasksOn([prThreadId(scope.repoKey, f.number)], caller, scope, deps);
+  if (caller.kind === 'bot') await saveConversationNotes(caller.bot.botId);
   return {
     ok: true,
     repoKey: scope.repoKey,
@@ -464,8 +476,7 @@ export async function handlePrRead(raw: unknown, ctx: RpcContext | undefined, de
       checks: f.checks.slice(0, L.PR_CHECKS).map((c) => ({ name: c.name, bucket: c.bucket, required: c.isRequired === true })),
       checksTruncated: f.checksTruncated || f.checks.length > L.PR_CHECKS,
     },
-    // The open tasks already working on it.
-    inProgress: openTasksOn([prThreadId(scope.repoKey, f.number)], caller, scope, deps),
+    inProgress,
   };
 }
 
@@ -489,6 +500,10 @@ export async function handleIssueRead(raw: unknown, ctx: RpcContext | undefined,
       const b = cut(c.body, L.ISSUE_COMMENT_BODY);
       return { author: c.author, createdAt: c.createdAt, body: b.text, ...(b.truncated || c.truncated ? { truncated: true } : {}) };
     });
+    // The work already under way on it: an open issue with a PR or a task
+    // here is being handled.
+    const inProgress = await issueInProgress(d.number, caller, scope, deps);
+    if (caller.kind === 'bot') await saveConversationNotes(caller.bot.botId);
     return {
       ok: true,
       repoKey: scope.repoKey,
@@ -499,9 +514,7 @@ export async function handleIssueRead(raw: unknown, ctx: RpcContext | undefined,
         body: body.text, bodyTruncated: body.truncated || d.bodyTruncated,
         comments, commentsTruncated: d.comments.length > L.ISSUE_COMMENTS,
       },
-      // The work already under way on it: an open issue with a PR or a task
-      // here is being handled.
-      inProgress: await issueInProgress(d.number, caller, scope, deps),
+      inProgress,
     };
   }
   const filter: IssueFilter = typeof p.label === 'string' ? { kind: 'label', label: p.label.trim() } : { kind: 'all' };

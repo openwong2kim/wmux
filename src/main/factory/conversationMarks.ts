@@ -37,7 +37,7 @@
 // readers see it, the saved record never does.
 
 import { randomUUID } from 'node:crypto';
-import type { CardMarks } from '../../shared/room';
+import { CONVERSATION_FOLDERS_MAX, type CardMarks } from '../../shared/room';
 import type { RunNote } from '../../shared/wake';
 
 export interface ConversationMarks {
@@ -75,12 +75,6 @@ const notesOf = (botId: string): Map<string, Set<ConversationNote>> => (ofWake.h
 const folders = new Map<string, Set<string>>();
 const wakeFolders = new Map<string, Set<string>>();
 const foldersOf = (botId: string): Map<string, Set<string>> => (ofWake.has(botId) ? wakeFolders : folders);
-export const CONVERSATION_FOLDERS_MAX = 20;
-
-/** Folders as a record holds them. Pure. */
-export function sanitizeConversationFolders(raw: readonly unknown[]): string[] {
-  return [...new Set(raw.filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 4096))].slice(0, CONVERSATION_FOLDERS_MAX);
-}
 /** Bots with a note that is not known to be on disk, by its latest change. */
 const unsavedNotes = new Map<string, number>();
 let noteChanges = 0;

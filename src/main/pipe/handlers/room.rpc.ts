@@ -32,6 +32,7 @@ import fs from 'node:fs';
 import { guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
 import { linkedSources, noteCardAfterSearch, sourcesTurn } from '../../factory/botWeb';
+import { getTaskLedger } from '../../deck/taskLedgerHost';
 import { conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
@@ -937,7 +938,7 @@ export function createRoomModule(
       const ports = resolve();
       if (ports.factLog) {
         offs.push(ports.factLog.subscribe((fact) => {
-          const cards = writeFactCards(writer, fact, resolve().bots, (id) => getHandoffRouter()?.get(id));
+          const cards = writeFactCards(writer, fact, resolve().bots, (id) => getHandoffRouter()?.get(id), (id) => getTaskLedger().get(id));
           // A card that ends its thread's subject (a PR merged or closed, an
           // issue closed, a task done) closes that thread's open questions.
           for (const c of cards) if (c.closes) void getHandoffRouter()?.closeThreadQuestions(c.workspaceId, c.threadId).catch(() => undefined);

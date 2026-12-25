@@ -5,7 +5,7 @@ import path from 'node:path';
 import { TaskLedger } from '../../../../daemon/ledger/TaskLedger';
 import { registerLedgerRpc } from '../ledger.rpc';
 import type { RpcContext } from '../../../../shared/rpc';
-import { __resetConversationMarksForTesting, conversationMarks, setSignedInStaysOut, startConversation } from '../../../factory/conversationMarks';
+import { conversationFolders, setConversationMarkSaver, __resetConversationMarksForTesting, conversationMarks, setSignedInStaysOut, startConversation } from '../../../factory/conversationMarks';
 
 type Handler = (params: Record<string, unknown>, ctx?: RpcContext) => Promise<unknown>;
 
@@ -119,6 +119,12 @@ describe('ledger.update', () => {
     };
     try {
       expect(await marksAfter({ taskId: 'wtask-plain', status: 'cancelled', expectedRev: 2 })).toEqual([true, false]);
+      // Started from a conversation that read connected folders: noted.
+      setConversationMarkSaver(async () => undefined);
+      await ledger.register({ id: 'wtask-docs', taskWorkspaceId: 'ws-wtask-docs', ownerWorkspaceId: 'ws-brain', title: 'd', dispatch: { origin: { kind: 'bot', botId: 'bot-0000000a' }, readFolders: ['/docs'] } });
+      await marksAfter({ taskId: 'wtask-docs', status: 'cancelled', expectedRev: 1 });
+      expect(conversationFolders('bot-0000000a')).toEqual(['/docs']);
+      setConversationMarkSaver(null);
       // Nothing reported yet: nothing to read.
       expect(await marksAfter({ taskId: 'wtask-unread', status: 'cancelled', expectedRev: 1 })).toEqual([true, false]);
       // Nor when the only words are the bot's own; refused, the row still has the worker's.

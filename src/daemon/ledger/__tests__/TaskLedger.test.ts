@@ -724,12 +724,12 @@ describe('rebindTaskWorkspace', () => {
 describe('TaskLedger — dispatch', () => {
   it('keeps a bot task\'s thread, handoff and routine, and drops a malformed id', async () => {
     const ledger = open();
-    await ledger.register({ id: 'wtask-h', taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-owner', title: 't', dispatch: { origin: { kind: 'bot', botId: 'bot-00000001', tainted: false }, threadId: 'handoff:h-1', handoffId: 'h-1', routineRun: { routineId: 'rt-1', wakeId: 'w-1' } } });
+    await ledger.register({ id: 'wtask-h', taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-owner', title: 't', dispatch: { origin: { kind: 'bot', botId: 'bot-00000001', tainted: false }, threadId: 'handoff:h-1', handoffId: 'h-1', routineRun: { routineId: 'rt-1', wakeId: 'w-1' }, readFolders: ['/docs'] } });
     await ledger.register({ id: 'wtask-x', taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-owner', title: 't', dispatch: { origin: { kind: 'bot' }, handoffId: 'not a handoff id', routineRun: { routineId: 'rt-1', wakeId: 'no such\nid' } } });
-    expect(ledger.get('wtask-h')?.dispatch).toEqual({ origin: { kind: 'bot', botId: 'bot-00000001', tainted: false }, threadId: 'handoff:h-1', handoffId: 'h-1', routineRun: { routineId: 'rt-1', wakeId: 'w-1' } });
+    expect(ledger.get('wtask-h')?.dispatch).toEqual({ origin: { kind: 'bot', botId: 'bot-00000001', tainted: false }, threadId: 'handoff:h-1', handoffId: 'h-1', routineRun: { routineId: 'rt-1', wakeId: 'w-1' }, readFolders: ['/docs'] });
     expect(ledger.get('wtask-x')?.dispatch).toEqual({ origin: { kind: 'bot' } });
     // It survives a reload.
-    expect(open().get('wtask-h')?.dispatch).toMatchObject({ handoffId: 'h-1', routineRun: { routineId: 'rt-1', wakeId: 'w-1' } });
+    expect(open().get('wtask-h')?.dispatch).toMatchObject({ handoffId: 'h-1', routineRun: { routineId: 'rt-1', wakeId: 'w-1' }, readFolders: ['/docs'] });
   });
 
   it('keeps which connections went through the signed-in gateway, only as a subset of its connections', async () => {

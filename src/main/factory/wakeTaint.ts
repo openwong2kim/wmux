@@ -430,6 +430,30 @@ export class WakeTaint {
     return unknown ? 'unknown' : false;
   }
 
+  /** The connected folders that what this wake brings came from: a task's
+   *  facts, or a request held for the bot (LedgerDispatch.readFolders). Null:
+   *  none. A task whose row cannot be read, a bot's own from before this was
+   *  kept, brings none: its taint alone. */
+  wakeFolders(item: Pick<WakeItem, 'reason'>): string[] | null {
+    const reason = item.reason;
+    if (reason.kind === 'held_fanout') return reason.readFolders ?? null;
+    if (reason.kind !== 'facts') return null;
+    const ids = Array.isArray(reason.factIds) ? reason.factIds : [];
+    const tasks = new Set(ids.map(taskIdOfFactId));
+    try {
+      for (const f of this.ports.facts(ids)) tasks.add(f.ref?.taskId ?? null);
+    } catch { /* the ids alone */ }
+    let out: Set<string> | null = null;
+    for (const id of tasks) {
+      if (!id) continue;
+      try {
+        const read = this.ports.taskRow(id)?.dispatch?.readFolders;
+        if (read) out = new Set([...(out ?? []), ...read]);
+      } catch { /* as above */ }
+    }
+    return out ? [...out] : null;
+  }
+
   private taskIdSignedIn(taskId: string): boolean {
     let row: LedgerEntry | null;
     try {
