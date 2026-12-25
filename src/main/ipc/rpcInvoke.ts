@@ -43,6 +43,7 @@ export const RENDERER_RPC_METHODS: readonly string[] = Object.freeze([
   'routine.ownerPause',
   'routine.ownerRemove',
   'routine.ownerRun',
+  'routine.ownerDropApp',
   // Access requests (preload factory.access; the Bots access card).
   'access.list',
   'access.decide',

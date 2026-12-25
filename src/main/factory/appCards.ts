@@ -17,7 +17,7 @@
 import type { BotBinding, BotProfile } from '../../shared/bot';
 import { botEngineGatesTools, botTemplate } from '../../shared/bot';
 import type { Connector } from '../../shared/botConnector';
-import type { AppCardAnswer, AppCardRequest, AppCardView, AppOffer, ConnectAppRefusal } from '../../shared/connectApp';
+import { isSignInOver, type AppCardAnswer, type AppCardRequest, type AppCardView, type AppOffer, type ConnectAppRefusal } from '../../shared/connectApp';
 import { CONNECTOR_SERVICES, type ConnectorService } from '../../shared/connectorServices';
 import type { RoomCard } from '../../shared/room';
 import type { ConnectApp } from '../connectors/connectApp';
@@ -43,6 +43,8 @@ export interface AppCardDeps {
   /** Whether a worker can run in the command sandbox here. */
   sandbox: () => Promise<{ ok: true } | { ok: false; reason: string }>;
   notice: (n: BotNoticeInput) => void;
+  /** Run a routine now: its app is signed in again. */
+  runRoutine?: (botId: string, routineId: string) => { ok: true } | { ok: false; message: string };
   services?: readonly ConnectorService[];
   platform?: NodeJS.Platform;
 }
@@ -54,7 +56,14 @@ const NOT_NOW: ReadonlySet<string> = new Set(['app.declined', 'app.declinedKept'
 const REQUEST_KINDS: ReadonlySet<RoomCard['kind']> = new Set(['login_request']);
 
 /** `signedIn`: a sign-in was made from this card. `kept`: say that it stays. */
-interface Run { botId: string; service: string; offer?: AppOffer; why?: AppCardView['why']; signedIn?: true; kept?: true; connecting?: true }
+interface Run { botId: string; service: string; offer?: AppOffer; why?: AppCardView['why']; signedIn?: true; kept?: true; connecting?: true; notRun?: string }
+
+/** The bot an app card is for: the one that asked, or the one whose routine
+ *  brought no report because a sign-in is over (appRoutines.ts). */
+function botOfCard(card: RoomCard): string | null {
+  if (card.kind === 'login_request' && card.refs?.label === 'app' && card.actor.kind === 'bot') return card.actor.botId;
+  return isSignInOver(card) ? card.refs?.botId ?? null : null;
+}
 
 export class AppCards {
   private readonly runs = new Map<string, Run>();
@@ -145,11 +154,11 @@ export class AppCards {
     if (!writer || !apps) return { ok: false, code: 'not_started', message: 'Rooms are not running yet.' };
     const card = typeof req.workspaceId === 'string' && typeof req.cardId === 'string' ? writer.get(req.workspaceId, req.cardId) : null;
     const service = this.service(card?.refs?.appId);
-    if (!card || card.kind !== 'login_request' || card.refs?.label !== 'app' || card.actor.kind !== 'bot' || !service) {
+    const botId = card ? botOfCard(card) : null;
+    if (!card || !botId || !service) {
       return { ok: false, code: 'invalid_card', message: 'no such request card' };
     }
-    if (card.state !== 'open') return this.view(card, service, { phase: 'done' });
-    const { botId } = card.actor;
+    if (card.state !== 'open' && !(card.state === undefined && isSignInOver(card))) return this.view(card, service, { phase: 'done' });
     if (!this.deps.bot(botId)) {
       // Removed since: nobody waits for the answer.
       this.cancel(card.id);
@@ -159,6 +168,11 @@ export class AppCards {
     }
     // The owner gave the bot the app on the Connectors page meanwhile.
     const has = this.given(botId, service);
+    if (has && isSignInOver(card)) {
+      // Signed in from this card: the last step ends it (connect). Elsewhere:
+      // the card stays, for its Run again.
+      return this.runs.get(card.id)?.connecting ? this.view(card, service) : this.view(card, service, { phase: 'done' });
+    }
     if (has) {
       this.cancel(card.id);
       return this.connected(card, botId, service, has.name, has.tools);
@@ -170,6 +184,8 @@ export class AppCards {
       case 'give': return this.give(card, botId, service, apps, req);
       case 'decline': {
         this.cancel(card.id);
+        // Nobody asked: the card stays, with its sign-in and Run again.
+        if (isSignInOver(card)) break;
         const words = this.runs.get(card.id)?.kept
           ? { title: `Not connected: ${service.name}. Your sign-in stays stored until you disconnect it in Connectors`, code: 'app.declinedKept' }
           : { title: `Not connected: ${service.name}`, code: 'app.declined' };
@@ -184,10 +200,10 @@ export class AppCards {
 
   private view(card: RoomCard, service: ConnectorService, fixed?: Pick<AppCardView, 'phase'>): AppCardAnswer {
     const app = { id: service.id, name: service.name, ...(service.setup !== 'oauth' ? { ownClient: true as const } : {}), ...(!service.readScopes ? { broad: true as const } : {}) };
-    const botId = card.actor.kind === 'bot' ? card.actor.botId : '';
+    const botId = botOfCard(card) ?? '';
     const bot = this.deps.bot(botId)?.name ?? '';
-    if (fixed) return { ok: true, view: { bot, app, ...fixed } };
     const run = this.runs.get(card.id);
+    if (fixed) return { ok: true, view: { bot, app, ...fixed, ...(run?.notRun ? { notRun: run.notRun } : {}) } };
     const progress = run?.connecting ? this.deps.apps()?.progress(botId, service.id) : null;
     if (progress) return { ok: true, view: { bot, app, phase: progress.phase, ...(progress.consent ? { consent: progress.consent } : {}) } };
     // Waiting for a canceled one to stop.
@@ -241,6 +257,9 @@ export class AppCards {
       if (this.runs.get(card.id) !== run) return;
       const r = await apps.connect(botId, service.id);
       if (r.ok) { ended({ offer: r.offer, ...(r.signedIn ? { signedIn: true as const } : {}) }); return; }
+      // The app of a routine is the bot's already, with its tools: signed in
+      // again is all there was to do, and the report comes now.
+      if (r.code === 'has_it' && isSignInOver(card) && this.runs.get(card.id) === run) { this.reportNow(card, botId, service.id); return; }
       // `has_it`: the next look at the card closes it (act).
       ended({ ...(r.code === 'canceled' ? {} : { why: r.code }), ...(r.signedIn ? { kept: true as const } : {}) });
     }).catch(() => ended({ why: 'unavailable' })).then(() => { if (this.tries.get(key) === tried) this.tries.delete(key); });
@@ -271,8 +290,23 @@ export class AppCards {
       if (r.code !== 'bad_tools') this.runs.set(card.id, { botId, service: service.id, why: r.code satisfies ConnectAppRefusal, ...(this.runs.get(card.id)?.signedIn ? { kept: true as const } : {}) });
       return this.view(card, service);
     }
+    if (isSignInOver(card)) {
+      this.reportNow(card, botId, service.id);
+      return this.view(card, service, { phase: 'done' });
+    }
     const name = this.deps.connectors(botId).find((c) => c.id === r.connectorId)?.name ?? service.id;
     return this.connected(card, botId, service, name, r.tools);
+  }
+
+  /** Signed in again from the card of a report that did not come: the report
+   *  comes now, and only then the card closes. One that cannot run says why, and
+   *  the card keeps its Run again. */
+  private reportNow(card: RoomCard, botId: string, service: string): void {
+    const r = (card.refs?.routineId ? this.deps.runRoutine?.(botId, card.refs.routineId) : undefined) ?? { ok: false as const, message: 'the routine is not there any more' };
+    if (r.ok) {
+      this.runs.delete(card.id);
+      this.deps.writer()?.setState(card.workspaceId, card.id, 'resolved');
+    } else this.runs.set(card.id, { botId, service, notRun: r.message });
   }
 
   private connected(card: RoomCard, botId: string, service: ConnectorService, connector: string, tools: number): AppCardAnswer {

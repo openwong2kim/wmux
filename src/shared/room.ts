@@ -293,7 +293,8 @@ export interface RoomCard {
    *  kept, which reads as unmarked. Never set by a room.post param and never
    *  shown to a bot (cardForBot) or a phone. */
   marks?: CardMarks;
-  /** Main-written, bot cards only: written in a routine's run (or on what a
+  /** Main-written, on a bot's card and on the report of a routine that reads
+   *  apps (appRoutines.ts): written in a routine's run (or on what a
    *  task of that run brought back), with the routine's title then. From the
    *  run itself, never from the bot's words. Not shown to a bot. */
   routineRun?: CardRoutineRun;

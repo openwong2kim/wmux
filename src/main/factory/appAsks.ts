@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 import type { BotBinding, BotProfile } from '../../shared/bot';
 import { botEngineGatesTools } from '../../shared/bot';
 import type { Connector } from '../../shared/botConnector';
-import { CONNECTOR_SERVICES, type ConnectorService } from '../../shared/connectorServices';
+import { CONNECTOR_SERVICES, serviceVendor, type ConnectorService } from '../../shared/connectorServices';
 import { dmThreadId, type CardKind, type RoomCard } from '../../shared/room';
 import type { AppReadCode, AppReader } from '../connectors/appReader';
 import { appAnswerMarks, isAppAnswer } from './appAnswerCard';
@@ -53,6 +53,12 @@ const no = (code: 'invalid' | 'not_now', message: string): AppAskAnswer => ({ ok
  *  own: the reader uses a sign-in. Pure. */
 const isAppOf = (c: Connector, s: ConnectorService): boolean => c.transport === 'http' && c.secrets.length === 0 && c.remote?.url === s.url && c.tools.mode === 'listed' && c.tools.allowed.length > 0;
 
+/** The bot's connection to an app, one whose sign-in works first. Pure. */
+export function appConnection(connectors: readonly Connector[], s: ConnectorService, works: (connectorId: string) => boolean): Connector | undefined {
+  const mine = connectors.filter((c) => isAppOf(c, s));
+  return mine.find((c) => works(c.id)) ?? mine[0];
+}
+
 /** The apps a bot may ask, of the connections it was given. Pure. */
 export function appsGiven(connectors: readonly Connector[], services: readonly ConnectorService[] = CONNECTOR_SERVICES, platform: NodeJS.Platform = process.platform): { id: string; name: string }[] {
   return platform === 'win32' ? [] : services.filter((s) => connectors.some((c) => isAppOf(c, s))).map(({ id, name }) => ({ id, name }));
@@ -60,7 +66,7 @@ export function appsGiven(connectors: readonly Connector[], services: readonly C
 
 /** What a bot with apps is told of them. Pure. */
 export function appsPrompt(apps: readonly { id: string; name: string }[]): string {
-  return `Your owner gave you these apps: ${apps.map((a) => `${a.name} (${a.id})`).join(', ')}. When their message asks for something that is in one of them, such as an appointment, a mail or a note, call app_ask with its id. wmux looks the message up there and gives them the answer in your 1:1. You do not see it, so never guess what it says; do not start a worker for a question alone. A worker with the connection is for work that goes on from what is there.`;
+  return `Your owner gave you these apps: ${apps.map((a) => `${a.name} (${a.id})`).join(', ')}. When their message asks for something that is in one of them, such as an appointment, a mail or a note, call app_ask with its id. wmux looks the message up there and gives them the answer in your 1:1. You do not see it, so never guess what it says; do not start a worker for a question alone. A worker with the connection is for work that goes on from what is there. For the same each day ("every morning my calendar and mail"), set a routine with these apps: wmux brings that report without you, and you are not told when one came: when their message may be about a report, call app_ask.`;
 }
 
 const LOOKING = 'app.looking';
@@ -68,7 +74,7 @@ const APP_ANSWER = 'app.answer';
 const FIRST = 'app.first';
 const LINE_KINDS: ReadonlySet<CardKind> = new Set<CardKind>(['fact']);
 /** Why there is no answer, in the English the card keeps. */
-const WHY: Readonly<Record<AppReadCode | 'quit', string>> = {
+export const APP_WHY: Readonly<Record<AppReadCode | 'quit' | 'budget', string>> = {
   busy: 'it was looking something else up',
   no_app: 'its access changed meanwhile',
   locked: 'you locked all keys and sign-ins',
@@ -80,6 +86,7 @@ const WHY: Readonly<Record<AppReadCode | 'quit', string>> = {
   no_answer: 'no answer came',
   no_claude: 'Claude cannot be used right now (its sign-in or its usage limit)',
   quit: 'wmux was closed meanwhile',
+  budget: 'the bot has used up its turns for now',
 };
 
 export class AppAsks {
@@ -105,8 +112,7 @@ export class AppAsks {
     const wake = this.deps.turn(bot.botId);
     const question = wake ? this.deps.ownerWords(bot.botId).trim() : '';
     if (!wake || !question) return no('not_now', 'an app is asked only with the owner\'s own message of this turn, and there is none: say what you would look up');
-    const mine = this.deps.connectors(bot.botId).filter((x) => isAppOf(x, service));
-    const c = mine.find((x) => this.deps.works(x.id)) ?? mine[0];
+    const c = appConnection(this.deps.connectors(bot.botId), service, this.deps.works);
     if (!c && this.deps.connectors(bot.botId).some((x) => x.remote?.url === service.url && x.secrets.length > 0)) return no('not_now', `your ${service.name} connection uses a key, and app_ask reads only with a sign-in: start a worker with it`);
     if (!c) return no('not_now', `you do not have ${service.name}: ask for it with login_request, service "app", app "${service.id}"`);
     if (!this.deps.works(c.id)) return no('not_now', `the sign-in to ${service.name} is over: tell the owner to sign in again on the Connectors page`);
@@ -139,7 +145,7 @@ export class AppAsks {
     const threadId = line.threadId;
     const refs = { appId: service.id, botId: bot.botId };
     try {
-      const r = await (this.deps.reader()?.read({ botId: bot.botId, connectorId: c.id, app: service.name, question, earlier: this.earlier(workspaceId, bot.botId, service) }));
+      const r = await (this.deps.reader()?.read({ botId: bot.botId, apps: [{ connectorId: c.id, name: service.name }], question, earlier: this.earlier(workspaceId, bot.botId, service) }));
       if (r?.costUsd !== undefined) this.deps.cost(bot.botId, r.costUsd);
       const writer = this.deps.writer();
       if (!r || !writer) return;
@@ -173,7 +179,7 @@ export class AppAsks {
     const writer = this.deps.writer();
     writer?.append({
       workspaceId, threadId: line.threadId, kind: 'fact', actor: { kind: 'system' }, refs: { appId: line.refs?.appId, botId: line.refs?.botId },
-      title: `No answer from ${app}: ${WHY[why]}`, notice: { code: 'app.notAnswered', args: { app, why } },
+      title: `No answer from ${app}: ${APP_WHY[why]}`, notice: { code: 'app.notAnswered', args: { app, why } },
     });
     writer?.setState(workspaceId, line.id, 'resolved');
   }
@@ -182,12 +188,11 @@ export class AppAsks {
    *  vendor's text would steer what is asked here. */
   private earlier(workspaceId: string, botId: string, service: ConnectorService): string[] {
     const services = this.deps.services ?? CONNECTOR_SERVICES;
-    const vendor = (s: ConnectorService | undefined): string | undefined => s?.signIn?.issuer ?? s?.url;
     const from = Math.max(this.deps.since(botId), this.now() - APP_ASK_LIMITS.EARLIER_MS);
     const { cards = [] } = this.deps.writer()?.read(workspaceId, { threadId: dmThreadId(botId), dmReader: botId, limit: APP_ASK_LIMITS.CARDS_READ }) ?? {};
     return cards
       .filter((x) => isAppAnswer(x) && x.at >= from && x.body
-        && vendor(services.find((s) => s.id === x.refs?.appId)) === vendor(service))
+        && services.some((s) => s.id === x.refs?.appId && serviceVendor(s) === serviceVendor(service)))
       .slice(-APP_ASK_LIMITS.EARLIER)
       .map((x) => (x.body ?? '').slice(0, APP_ASK_LIMITS.EARLIER_CHARS));
   }
@@ -199,7 +204,7 @@ export class AppAsks {
   /** Stop: of the bot or its turn, or on the line itself. Whether one ran. */
   stop(botId: string): boolean {
     if (!this.lines.has(botId)) return false;
-    this.deps.reader()?.stop(botId);
+    this.deps.reader()?.stop(botId, 'question');
     return true;
   }
 

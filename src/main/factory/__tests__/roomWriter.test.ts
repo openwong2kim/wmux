@@ -6,6 +6,7 @@ import type { BotProfile } from '../../../shared/bot';
 import type { Fact, FactKind } from '../../../shared/facts';
 import { ROOM_LIMITS, cardForBot, type RoomCard } from '../../../shared/room';
 import { STOPPED_BY_OWNER } from '../factoryStop';
+import { cardOfBot, cardRows } from '../botFilesList';
 import {
   RoomWriter,
   WakeOrdinals,
@@ -688,6 +689,12 @@ describe('a routine\'s run on a bot\'s card', () => {
     expect(w.append({ workspaceId: 'ws1', kind: 'status', actor: asBot, title: 'x', routineRun: null })).not.toHaveProperty('routineRun');
     expect(w.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title: 'x', routineRun: run })).not.toHaveProperty('routineRun');
     expect(w.append({ workspaceId: 'ws1', kind: 'fact', actor: SYS, title: 'x' })).not.toHaveProperty('routineRun');
+    // wmux's own card only when main names the run: a report from the owner's apps.
+    const report = w.append({ workspaceId: 'ws1', kind: 'report', actor: SYS, title: 'x', refs: { botId: 'bot-0000000a' }, routineRun: { ...run, title: 'Morning report' } })!;
+    const kept = writer().get('ws1', report.id)!;
+    expect(kept.routineRun).toEqual({ ...run, title: 'Morning report' });
+    expect([cardOfBot(kept, 'bot-0000000a'), cardOfBot(kept, 'bot-0000000b')]).toEqual([true, false]);
+    expect(cardRows([kept])).toMatchObject([{ ref: { kind: 'report', cardId: report.id }, file: { name: 'Morning report' } }]);
     expect(writer().get('ws1', card!.id)?.routineRun).toEqual({ ...run, title: 'Morning report' });
     expect(cardForBot(card!)).not.toHaveProperty('routineRun');
   });

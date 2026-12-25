@@ -1774,10 +1774,11 @@ export class BotRuntime {
           : c.notice?.code === 'handoff.sent' && c.notice.args?.hop === 'answer' ? [{ ...c, title: 'The owner answered (the question is left out)', body: answerWithoutQuestion(c.body ?? '', c.marks?.signedIn || c.marks?.maybeSignedIn ? c.marks : undefined) }] : []));
         for (const c of shown) noteWordsShown(profile.id, c.marks);
         // What its owner's apps answered is not among the ones room_read is offered for.
+        // Of a routine's report not even that it came: that says something was there.
         const answers = (tail?.cards.slice(-WAKE_THREAD_TAIL_CARDS) ?? []).filter((c) => isAppAnswer(c) && !shown.includes(c));
         if (profile.web === true) noteOwnerCards(profile.id, shown, this.deps.queue.list?.() ?? []);
         const leftOut = Math.min(tail?.cards.length ?? 0, WAKE_THREAD_TAIL_CARDS) - shown.length - answers.length;
-        if (tail) thread = { threadId: item.threadId, cards: shown, truncated: tail.truncated, ...(leftOut > 0 ? { leftOut } : {}), ...(answers.length > 0 ? { appAnswers: answers.map((c) => String(c.notice?.args?.app ?? 'an app')) } : {}), ...(shown.some(isBare) ? { titleOnly: shown.filter(isBare).map((c) => c.seq) } : {}), ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };
+        if (tail) thread = { threadId: item.threadId, cards: shown, truncated: tail.truncated, ...(leftOut > 0 ? { leftOut } : {}), ...(answers.some((c) => !c.refs?.routineId) ? { appAnswers: answers.filter((c) => !c.refs?.routineId).map((c) => String(c.notice?.args?.app ?? 'an app')) } : {}), ...(shown.some(isBare) ? { titleOnly: shown.filter(isBare).map((c) => c.seq) } : {}), ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };
       }
       if (r.kind === 'facts') {
         // What the owner said in another bot's 1:1 reaches no other bot's

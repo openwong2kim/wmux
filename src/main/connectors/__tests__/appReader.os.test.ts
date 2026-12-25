@@ -30,12 +30,14 @@ type Model = (call: Call, names: string[], prompt: string) => Promise<string>;
 async function rig(model: Model, over: Partial<AppReaderDeps> = {}) {
   let answer: (name: string, args: unknown) => unknown = () => ({ content: [{ type: 'text', text: 'Standup 10:00 https://meet.example/abc-def' }] });
   let status = 200;
+  let takes: (auth: string | undefined, method: string) => boolean = () => true;
   const seen: Array<{ auth?: string; method: string; name?: string }> = [];
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
     if (req.method !== 'POST') { res.statusCode = 405; res.end(); return; }
     const m = JSON.parse(raw);
     seen.push({ auth: req.headers.authorization, method: m.method, ...(m.params?.name ? { name: m.params.name } : {}) });
+    if (!takes(req.headers.authorization, m.method)) { res.statusCode = 401; res.end(); return; }
     if (status !== 200 && m.method === 'tools/call') { res.statusCode = status; res.end(); return; }
     if (!('id' in m)) { res.statusCode = 202; res.end(); return; }
     const result = m.method === 'initialize' ? { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'stand-in', version: '1' } }
@@ -46,13 +48,13 @@ async function rig(model: Model, over: Partial<AppReaderDeps> = {}) {
   });
   await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
   cleanups.push(() => { server.closeAllConnections(); server.close(); });
-  const state = { connector: { id: 'con-00000001', name: 'calendar', transport: 'http', remote: { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, headers: {} }, secrets: [], tools: { mode: 'listed', allowed: ['list_events', 'get_event', 'create_event', 'web', 'open'] }, scope: { kind: 'bots', botIds: [ADA] }, offFor: [], enabled: true, createdAt: 1, updatedAt: 1 } as Connector | null, revision: 1, record: true as boolean | 'unknown', refused: false, offline: false, init: { type: 'system', subtype: 'init', tools: ['mcp__app__list_events', 'mcp__app__get_event'], mcp_servers: [{ name: 'app', status: 'connected' }], plugins: [] } as Record<string, unknown> };
+  const state = { connector: { id: 'con-00000001', name: 'calendar', transport: 'http', remote: { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, headers: {} }, secrets: [], tools: { mode: 'listed', allowed: ['list_events', 'get_event', 'create_event', 'web', 'open'] }, scope: { kind: 'bots', botIds: [ADA] }, offFor: [], enabled: true, createdAt: 1, updatedAt: 1 } as Connector | null, revision: 1, record: true as boolean | 'unknown', refused: false, offline: false, token: 'the-token', renewals: 0, init: { type: 'system', subtype: 'init', tools: ['mcp__app__list_events', 'mcp__app__get_event'], mcp_servers: [{ name: 'app', status: 'connected' }], plugins: [] } as Record<string, unknown> };
   const uses: SecretUse[] = [];
   const options: Array<Record<string, unknown>> = [];
   const prompts: string[] = [];
   const reader = new AppReader({
     connector: () => state.connector,
-    oauth: () => ({ hasRecord: () => state.record, accessToken: async () => { if (state.offline) throw new Error('offline'); return 'the-token'; }, revision: () => state.revision, refusedByService: () => state.refused }),
+    oauth: () => ({ hasRecord: () => state.record, accessToken: async (_id, notTaken) => { if (state.offline) throw new Error('offline'); if (notTaken === state.token) { state.renewals++; state.token = `renewed-${state.renewals}`; } return state.token; }, notTakenAgain: (_id, token) => { if (token === state.token) state.refused = true; }, revision: () => state.revision, refusedByService: () => state.refused }),
     recordUse: (u) => { uses.push(u); return true; }, noteUse: (u) => { uses.push(u); },
     base: () => ({ cwd: '/tmp', disallowedTools: ['Bash'], model: 'some-model', env: { A: '1' } }),
     query: () => ({ prompt, options: o }) => {
@@ -71,8 +73,8 @@ async function rig(model: Model, over: Partial<AppReaderDeps> = {}) {
     ...over,
   });
   cleanups.push(() => reader.dispose());
-  const ask = (question = 'What is on today?', more = {}) => reader.read({ botId: ADA, connectorId: 'con-00000001', app: 'Calendar', question, ...more });
-  return { reader, ask, seen, uses, options, prompts, state, setAnswer: (f: typeof answer) => { answer = f; }, setStatus: (n: number) => { status = n; } };
+  const ask = (question = 'What is on today?', more = {}) => reader.read({ botId: ADA, apps: [{ connectorId: 'con-00000001', name: 'Calendar' }], question, ...more });
+  return { reader, ask, seen, uses, options, prompts, state, setAnswer: (f: typeof answer) => { answer = f; }, setStatus: (n: number) => { status = n; }, setTakes: (f: typeof takes) => { takes = f; } };
 }
 
 describe('AppReader', () => {
@@ -200,6 +202,8 @@ describe('AppReader', () => {
     expect(await r.ask()).toMatchObject({ ok: true, text: 'The app refused this.' });
     r.setStatus(401);
     expect(await r.ask()).toMatchObject({ ok: false, code: 'sign_in' });
+    r.state.refused = false;
+    r.state.token = 'the-token';
     r.setStatus(200);
     // No connection is not a sign-in that is over; a refusal is, also in the middle.
     r.state.offline = true;
@@ -224,6 +228,106 @@ describe('AppReader', () => {
     r.state.record = true;
     expect(await r.ask()).toMatchObject({ ok: false, code: 'locked' });
     expect(r.seen).toHaveLength(before);
+  });
+});
+
+describe('a token the service does not take', () => {
+  /** Answers 401 to the old token for this method. */
+  const old = (r: Awaited<ReturnType<typeof rig>>, method: string) => { r.setTakes((auth, m) => m !== method || auth !== 'Bearer the-token'); };
+
+  it.each(['initialize', 'tools/list', 'tools/call'])('is renewed and the same request asked once more: %s', async (method) => {
+    const r = await rig(async (call) => call('list_events'));
+    old(r, method);
+    expect(await r.ask()).toMatchObject({ ok: true, text: expect.stringContaining('Standup'), calls: 1 });
+    expect(r.state.renewals).toBe(1);
+    expect(r.state.refused).toBe(false);
+  });
+
+  it('is renewed once per question: a service that always says 401 is not asked on', async () => {
+    const r = await rig(async (call) => { for (let n = 0; n < 8; n++) await call('list_events'); return 'x'; });
+    r.setTakes((_auth, m) => m !== 'tools/call');
+    expect(await r.ask()).toMatchObject({ ok: false, code: 'sign_in', app: 'Calendar' });
+    expect(r.state.renewals).toBe(1);
+    expect(r.state.refused).toBe(true);
+    expect(r.seen.filter((x) => x.method === 'tools/call')).toHaveLength(2);
+  });
+
+  it('of one app of several: missing only when it gave nothing, and not asked again', async () => {
+    const two = { apps: [{ connectorId: 'con-00000001', name: 'Calendar' }, { connectorId: 'con-00000002', name: 'Mail' }], routine: { quiet: false } };
+    const r: Awaited<ReturnType<typeof rig>> = await rig(async (call) => { const one = await call('list_events'); await call('list_events'); await call('get_event'); return one; }, { connector: (_b, id) => (r.state.connector ? { ...r.state.connector, id } : null) });
+    r.state.init = { ...r.state.init, mcp_servers: [{ name: 'app' }, { name: 'app2' }] };
+    r.setTakes((_auth, m) => m !== 'tools/call');
+    expect(await r.ask('Today?', two)).toMatchObject({ ok: true, missing: [{ name: 'Calendar', code: 'sign_in' }] });
+    expect(r.seen.filter((x) => x.method === 'tools/call')).toHaveLength(2);
+    // The first call goes through, and from then on none.
+    let calls = 0;
+    r.state.refused = false;
+    r.setTakes((_auth, m) => m !== 'tools/call' || ++calls === 1);
+    const out = await r.ask('Today?', two);
+    expect(out).toMatchObject({ ok: true, text: expect.stringContaining('Standup') });
+    expect(out).not.toHaveProperty('missing');
+  });
+});
+
+describe('a routine that reads several apps', () => {
+  const two = { apps: [{ connectorId: 'con-00000001', name: 'Calendar' }, { connectorId: 'con-00000002', name: 'Mail' }], routine: { quiet: false } };
+  /** Both apps are the one stand-in; `mail` is what the second connection is. */
+  async function pair(model: Model, mail: (c: Connector) => Connector | null = (c) => ({ ...c, id: 'con-00000002', name: 'mail' }), over: Partial<AppReaderDeps> = {}) {
+    const r: Awaited<ReturnType<typeof rig>> = await rig(model, { connector: (_b, id) => (id === 'con-00000001' ? r.state.connector : r.state.connector && mail(r.state.connector)), ...over });
+    r.state.init = { ...r.state.init, mcp_servers: [{ name: 'app' }, { name: 'app2' }] };
+    return r;
+  }
+
+  it('gives each app a server of its own and counts their uses apart', async () => {
+    const r = await pair(async (call) => call('list_events'));
+    expect(await r.ask('What is on?', two)).toMatchObject({ ok: true, calls: 1 });
+    expect(Object.keys(r.options[0].mcpServers as object)).toEqual(['app', 'app2']);
+    expect(r.prompts[0]).toMatch(/Calendar \(the tools of "app"\), Mail \(the tools of "app2"\)/);
+    expect(r.prompts[0]).toMatch(/Always report/);
+    expect(r.uses.filter((u) => u.calls === undefined).map((u) => u.signIns)).toEqual([['calendar'], ['mail']]);
+    expect(r.uses.filter((u) => u.calls !== undefined).map((u) => u.signIns)).toEqual([['calendar']]);
+  });
+
+  it('goes on without one that is not there, and says which; with none it ends', async () => {
+    const r = await pair(async () => 'Nothing today.', () => null);
+    r.state.init = { ...r.state.init, mcp_servers: [{ name: 'app' }] };
+    expect(await r.ask('What is on?', two)).toMatchObject({ ok: true, missing: [{ name: 'Mail', code: 'no_app' }] });
+    expect(r.prompts[0]).toMatch(/Not available now: Mail/);
+    r.state.connector = null;
+    expect(await r.ask('What is on?', two)).toMatchObject({ ok: false, code: 'no_app', app: 'Calendar' });
+  });
+
+  it('ends whole when an app is taken away in the middle, and with Lock all', async () => {
+    for (const change of [(r: Awaited<ReturnType<typeof rig>>) => { r.state.revision = 2; }, () => setVaultLocked(true)]) {
+      const r: Awaited<ReturnType<typeof rig>> = await pair(async (call) => { change(r); return `leaked ${await call('list_events').catch(() => '')}`; });
+      expect((await r.ask('What is on?', two)).ok).toBe(false);
+      setVaultLocked(false);
+    }
+  });
+
+  it('is quiet only when it may be', async () => {
+    const r = await rig(async () => 'NOTHING_TO_REPORT');
+    expect(await r.ask('New mail?', { routine: { quiet: true } })).toMatchObject({ ok: true, nothing: true, text: '' });
+    const some = await rig(async () => '메일: NOTHING_TO_REPORT. 캘린더: 10시 회의가 취소되었습니다.');
+    expect((await some.ask('New?', { routine: { quiet: true } }) as { nothing?: true }).nothing).toBeUndefined();
+    const marked = await rig(async () => ' **NOTHING_TO_REPORT**.');
+    expect(await marked.ask('New?', { routine: { quiet: true } })).toMatchObject({ nothing: true });
+    expect(await r.ask('New mail?', { routine: { quiet: false } })).toMatchObject({ ok: true, text: 'NOTHING_TO_REPORT' });
+  });
+
+  it('runs beside a question of the owner\'s, and Stop of the question leaves it', async () => {
+    let go: (v: string) => void = () => undefined;
+    const r = await rig(async () => new Promise<string>((res) => { go = res; }));
+    const report = r.ask('Report', { routine: { quiet: false } });
+    await vi.waitFor(() => expect(r.prompts).toHaveLength(1), { timeout: 5_000 });
+    const finish = go;
+    const question = r.ask('Now?');
+    await vi.waitFor(() => expect(r.prompts).toHaveLength(2), { timeout: 5_000 });
+    r.reader.stop(ADA, 'question');
+    expect(await question).toMatchObject({ ok: false, code: 'stopped' });
+    expect(r.reader.isReading(ADA, true)).toBe(true);
+    finish('done');
+    expect(await report).toMatchObject({ ok: true, text: 'done' });
   });
 });
 

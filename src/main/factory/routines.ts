@@ -47,6 +47,7 @@
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import type { BotEventPayload, BotProfile } from '../../shared/bot';
+import { CONNECTOR_SERVICES, serviceVendor, type ConnectorService } from '../../shared/connectorServices';
 import type { FactDraft } from '../../shared/facts';
 import type { Party } from '../../shared/handoff';
 import { GENERAL_THREAD, dmThreadId, parseThreadId, type ThreadId } from '../../shared/room';
@@ -69,7 +70,7 @@ import { isClientId, oneLine, type RoomWriter } from './roomWriter';
 import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
 import type { WakeQueue } from './wakeQueue';
-import { parseOwnerAddresses, type RoutineWeb, type OwnerAddresses } from './webAddresses';
+import { ownerAddresses, parseOwnerAddresses, type RoutineWeb, type OwnerAddresses } from './webAddresses';
 import { WAKE_LIMITS, type WakeItem, type WakeState } from '../../shared/wake';
 
 export const ROUTINES_VERSION = 1 as const;
@@ -91,15 +92,44 @@ export function routinesPath(wmuxDir: string): string {
 }
 
 /** What a routine's set takes and keeps of its params. */
-export type RoutineFields = Pick<BotRoutine, 'title' | 'prompt' | 'schedule' | 'quietHours' | 'threadId'>;
+export type RoutineFields = Pick<BotRoutine, 'title' | 'prompt' | 'schedule' | 'quietHours' | 'threadId' | 'apps'>;
 
 /** A routine as stored: the shared shape plus the key it was created with. */
 interface StoredRoutine extends BotRoutine {
   clientRoutineId?: string;
+  /** The slot of a run that has begun and not ended: a quit cut it short. */
+  openRun?: number;
+  /** The owner was told that no report came, and none has come since. */
+  trouble?: true;
+}
+
+/** How a run of one ended. `part`: a report, with an app of it missing. */
+export type AppRunEnd = 'report' | 'part' | 'nothing' | 'failed' | 'stopped';
+
+/** What runs the routines that read apps (appRoutines.ts). */
+export interface AppRoutineRunner {
+  /** `manual`: the owner pressed Run. False: it cannot begin now. */
+  run(r: BotRoutine, dueAt: number, manual: boolean): boolean;
+  /** Reading now, or waiting to. */
+  isRunning(routineId: string): boolean;
+  isReading(routineId: string): boolean;
+  /** Whether one was running or waiting to. */
+  stop(routineId: string): boolean;
+}
+
+/** The apps of a routine, or why they cannot be of one. Pure. */
+export function parseRoutineApps(raw: unknown, services: readonly ConnectorService[] = CONNECTOR_SERVICES): string[] | string {
+  if (!Array.isArray(raw)) return 'apps must be a list of app ids';
+  const ids = [...new Set(raw)];
+  if (ids.length > ROUTINE_LIMITS.APPS_MAX) return `a routine reads at most ${ROUTINE_LIMITS.APPS_MAX} apps`;
+  const found = ids.map((id) => services.find((s) => s.id === id));
+  if (found.some((s) => !s)) return 'apps must be ids of apps your owner gave you';
+  if (new Set(found.map((s) => serviceVendor(s!))).size > 1) return 'one routine reads the apps of one vendor only: make one routine for each';
+  return ids as string[];
 }
 
 const PAUSE_REASONS: readonly RoutinePauseReason[] = ['bot', 'owner', 'stop', 'park', 'off', 'refused', 'files'];
-const FILES_STOPS: Readonly<Record<RoutineFilesStop, string>> = {
+export const FILES_STOPS: Readonly<Record<RoutineFilesStop, string>> = {
   disconnected: 'Its folder is not connected to the bot any more.',
   switched_off: 'The bot\'s file tools are switched off.',
   many: 'Its folder holds more names than wmux watches (20,000).',
@@ -261,6 +291,12 @@ function parseStored(raw: unknown): StoredRoutine | null {
     ? { reason: d.reason as RoutineDoneReason, at: d.at as number }
     : r.state === 'done' ? { reason: 'missed' as const, at: r.updatedAt as number } : undefined;
   const web = parseOwnerAddresses(r.web);
+  // Kept as they are, also those that cannot be read (a changed file, an app
+  // this build does not know): the run then says so. Without any the bot would
+  // be woken, which is not what was set up.
+  const listed = Array.isArray(r.apps) ? r.apps.filter((x): x is string => typeof x === 'string').slice(0, ROUTINE_LIMITS.APPS_MAX) : [];
+  const apps = r.apps === undefined || (Array.isArray(r.apps) && r.apps.length === 0) ? undefined : listed.length > 0 ? listed : ['unknown'];
+  const last = r.lastRun as { at?: unknown; ended?: unknown } | undefined;
   return {
     id: r.id,
     botId: r.botId,
@@ -269,7 +305,7 @@ function parseStored(raw: unknown): StoredRoutine | null {
     prompt,
     schedule,
     ...(quietHours ? { quietHours } : {}),
-    ...(threadId ? { threadId } : {}),
+    ...(apps?.length ? { threadId: dmThreadId(r.botId) } : threadId ? { threadId } : {}),
     state: r.state,
     ...(paused ? { paused } : {}),
     ...(done ? { done } : {}),
@@ -280,6 +316,10 @@ function parseStored(raw: unknown): StoredRoutine | null {
     ...(isClientId(r.clientRoutineId) ? { clientRoutineId: r.clientRoutineId } : {}),
     ...(r.author === 'owner' ? { author: 'owner' as const } : {}),
     ...(web ? { web } : {}),
+    ...(apps?.length ? { apps } : {}),
+    ...(last && Number.isSafeInteger(last.at) && (last.ended === 'report' || last.ended === 'nothing' || last.ended === 'failed') ? { lastRun: { at: last.at as number, ended: last.ended } } : {}),
+    ...(Number.isSafeInteger(r.openRun) ? { openRun: r.openRun as number } : {}),
+    ...(r.trouble === true ? { trouble: true as const } : {}),
   };
 }
 
@@ -291,8 +331,12 @@ function publicCopy(r: StoredRoutine): BotRoutine {
     ...(r.paused ? { paused: { ...r.paused } } : {}),
     ...(r.done ? { done: { ...r.done } } : {}),
     ...(r.web ? { web: { hosts: [...r.web.hosts], urls: [...r.web.urls] } } : {}),
+    ...(r.apps ? { apps: [...r.apps] } : {}),
+    ...(r.lastRun ? { lastRun: { ...r.lastRun } } : {}),
   };
   delete out.clientRoutineId;
+  delete out.openRun;
+  delete out.trouble;
   return out;
 }
 
@@ -325,6 +369,10 @@ export interface RoutineStoreDeps {
   replyTo?: (botId: string, workspaceId: string, threadId: ThreadId) => string | undefined;
   /** "Run bots" is on. */
   factoryEnabled: () => boolean;
+  /** Runs those that read apps. Missing: none is set, and none runs. */
+  apps?: () => AppRoutineRunner | null;
+  /** Why the bot cannot have these apps in a routine now, or null. */
+  appsProblem?: (botId: string, apps: readonly string[]) => string | null;
   /** Told after every change, for the renderer (BOT_EVENT). */
   emit?: (payload: BotEventPayload) => void;
   newId?: () => string;
@@ -334,6 +382,13 @@ export interface RoutineStoreDeps {
 }
 
 const RUN_NOT_QUEUED = 'the run was not queued';
+/** A report cut short by a quit is brought at the next start within this. */
+const OPEN_RUN_MS = 24 * 3_600_000;
+
+/** "Google Calendar, Gmail". Pure. */
+export function routineAppNames(ids: readonly string[], services: readonly ConnectorService[] = CONNECTOR_SERVICES): string {
+  return ids.map((id) => services.find((s) => s.id === id)?.name ?? id).join(', ');
+}
 
 export class RoutineStore {
   private routines: StoredRoutine[] = [];
@@ -388,7 +443,63 @@ export class RoutineStore {
    *  first look. */
   start(): void {
     this.running = true;
+    this.resumeOpen();
     this.arm();
+  }
+
+  /** The runs a quit cut short, once what runs them is up. */
+  private resumeOpen(): void {
+    const runner = this.deps.apps?.();
+    if (!runner) return;
+    // A report that a quit cut short is brought now, once; an old one is not.
+    for (const r of this.routines) {
+      const slot = r.openRun;
+      if (slot === undefined || runner.isRunning(r.id)) continue;
+      const bot = this.botOf(r.botId);
+      if (r.state === 'paused' || this.now() - slot > OPEN_RUN_MS || !bot || !this.canRun(bot) || !runner.run(publicCopy(r), slot, false)) {
+        delete r.openRun;
+        // Its one run is gone, and no later slot brings it.
+        if (r.state === 'done') {
+          r.done = { reason: 'missed', at: this.now() };
+          this.card(r, { kind: 'system' }, 'Routine missed');
+          this.changed([r.botId]);
+        }
+      }
+    }
+  }
+
+  /** How a run of a routine with apps ended (appRoutines.ts). Returns whether
+   *  the owner is to be told of a failure: once, until a report came again. */
+  appRunEnded(routineId: string, ended: AppRunEnd): boolean {
+    const r = this.routines.find((x) => x.id === routineId);
+    if (!r) return false;
+    delete r.openRun;
+    const tell = ended === 'failed' && !r.trouble;
+    if (ended !== 'stopped') {
+      r.lastRun = { at: this.now(), ended: ended === 'part' ? 'report' : ended };
+      if (ended === 'failed') r.trouble = true;
+      // The app that is missing is still to be told of only once.
+      else if (ended !== 'part') delete r.trouble;
+    }
+    this.changed([r.botId]);
+    return tell;
+  }
+
+  /** The owner takes one app from a routine. Its last one: pause or delete it. */
+  dropApp(botId: string, routineId: unknown, app: unknown): RoutineResult {
+    const r = this.routines.find((x) => x.id === routineId);
+    if (!r?.apps || r.botId !== botId || !r.apps.includes(app as string)) return { ok: false, code: 'not_found', message: 'this routine does not read that app' };
+    if (r.apps.length === 1) return bad('it reads only this app; pause or delete the routine instead');
+    r.apps = r.apps.filter((x) => x !== app);
+    r.updatedAt = this.now();
+    const slot = r.openRun;
+    const cut = this.dropQueued(r) > 0;
+    this.card(r, { kind: 'human' }, 'Routine changed');
+    // The report that was on its way comes from the others.
+    const bot = this.botOf(r.botId);
+    if (cut && slot !== undefined && bot && this.canRun(bot)) this.fire(r, bot, slot);
+    this.changed([r.botId]);
+    return { ok: true, routine: publicCopy(r) };
   }
 
   dispose(): void {
@@ -459,7 +570,8 @@ export class RoutineStore {
     return this.atCap(bot.botId) ? tooMany() : f;
   }
 
-  private fields(botId: string, params: RoutineSetParams): { ok: true; fields: RoutineFields } | Extract<RoutineResult, { ok: false }> {
+  /** `had`: the apps of the routine that is changed. */
+  private fields(botId: string, params: RoutineSetParams, had?: readonly string[]): { ok: true; fields: RoutineFields } | Extract<RoutineResult, { ok: false }> {
     const p = (params ?? {}) as Partial<RoutineSetParams>;
     const title = oneLine(p.title, ROUTINE_LIMITS.TITLE_MAX);
     if (!title) return bad(`title is required (one line, at most ${ROUTINE_LIMITS.TITLE_MAX} characters)`);
@@ -475,6 +587,22 @@ export class RoutineStore {
     if (typeof quietHours === 'string') return bad(quietHours);
     const threadId = p.threadId === undefined ? undefined : parseThreadId(p.threadId);
     if (threadId === null) return bad('threadId is not a thread id');
+    const apps = parseRoutineApps(p.apps ?? had ?? []);
+    if (typeof apps === 'string') return bad(apps);
+    if (apps.length > 0) {
+      // New files wake the bot, and a report from the apps never does.
+      if (schedule.kind === 'files') return bad('a routine that new files start reads no app: make two routines');
+      const problem = this.deps.appsProblem ? this.deps.appsProblem(botId, apps) : 'apps are not running yet';
+      if (problem) return bad(problem);
+      // A shorter one is a live check's (routineMinIntervalMs).
+      const { minIntervalMs: min } = this.deps;
+      const floor = min !== undefined && min < ROUTINE_LIMITS.MIN_INTERVAL_MS ? min : ROUTINE_LIMITS.MIN_APPS_INTERVAL_MS;
+      if (schedule.kind === 'interval' && schedule.everyMs < floor) return bad('a routine that reads apps runs at most once an hour');
+      const named = ownerAddresses(`${title}\n${prompt}`);
+      if (named.urls.length > 0) return bad('a routine that reads apps opens no web address: make another routine for the web');
+      // The report is the owner's alone.
+      return { ok: true, fields: { title, prompt, schedule, ...(quietHours ? { quietHours } : {}), threadId: dmThreadId(botId), apps } };
+    }
     return { ok: true, fields: { title, prompt, schedule, ...(quietHours ? { quietHours } : {}), ...(threadId ? { threadId } : {}) } };
   }
 
@@ -484,9 +612,9 @@ export class RoutineStore {
    *  to keep with it, given those it has; the caller's, never the bot's. */
   set(bot: { botId: string; workspaceId: string }, params: RoutineSetParams, web: (fields: RoutineFields, had?: OwnerAddresses) => RoutineWeb = (_f, had) => had): RoutineResult {
     const p = (params ?? {}) as Partial<RoutineSetParams>;
-    const f = this.fields(bot.botId, params);
+    const f = this.fields(bot.botId, params, p.routineId === undefined ? undefined : this.routines.find((x) => x.id === p.routineId && x.botId === bot.botId)?.apps);
     if (!f.ok) return f;
-    const { title, prompt, schedule, quietHours, threadId } = f.fields;
+    const { title, prompt, schedule, quietHours, threadId, apps } = f.fields;
     const now = this.now();
     if (p.clientRoutineId !== undefined && !isClientId(p.clientRoutineId)) return bad('clientRoutineId is not a valid key');
     if (p.routineId !== undefined) {
@@ -525,6 +653,7 @@ export class RoutineStore {
       ...dueAfter(schedule, now),
       ...(p.clientRoutineId ? { clientRoutineId: p.clientRoutineId } : {}),
       ...(kept ? { web: kept } : {}),
+      ...(apps ? { apps } : {}),
     };
     this.routines.push(r);
     this.card(r, { kind: 'bot', workspaceId: r.workspaceId, botId: r.botId }, 'Routine created');
@@ -544,6 +673,12 @@ export class RoutineStore {
     else delete r.quietHours;
     if (fields.threadId) r.threadId = fields.threadId;
     else delete r.threadId;
+    if (fields.apps) r.apps = fields.apps;
+    else {
+      delete r.apps;
+      delete r.lastRun;
+    }
+    delete r.trouble;
     r.updatedAt = now;
     this.dropQueued(r);
     if (r.state === 'done') {
@@ -692,12 +827,13 @@ export class RoutineStore {
     }
     // Before the done check: a one-time routine run now is done at once.
     if (this.hasLiveWake(r)) return { ok: false, code: 'already_running', message: 'this routine is already queued or running; run it again once that run ends' };
-    if (r.state === 'done') return bad('this one-time routine is done; give it a new time first');
+    // A one-time report that did not come may be asked for again.
+    if (r.state === 'done' && !(r.apps && r.lastRun?.ended === 'failed')) return bad('this one-time routine is done; give it a new time first');
     if (r.state === 'paused') return bad('this routine is paused; resume it first');
     const bot = this.botOf(r.botId);
     if (!bot || !this.canRun(bot)) return { ok: false, code: 'not_authorized', message: 'the bot cannot run now (it is off or parked, or bots are off)' };
     const now = this.now();
-    if (!this.fire(r, bot, now)) return { ok: false, code: 'not_authorized', message: RUN_NOT_QUEUED };
+    if (!this.fire(r, bot, now, true)) return { ok: false, code: 'not_authorized', message: RUN_NOT_QUEUED };
     r.lastFiredAt = now;
     // A one-time routine run now has used its one run: its slot must not fire it again later.
     if (r.schedule.kind === 'once') {
@@ -713,6 +849,8 @@ export class RoutineStore {
   /** Whether a wake of `r` is queued, parked with its bot or running. A
    *  queue that cannot list its wakes reads as none. */
   private hasLiveWake(r: StoredRoutine): boolean {
+    // One that only waits to try again gives way to the owner's Run now.
+    if (this.deps.apps?.()?.isReading(r.id)) return true;
     try {
       const q = this.deps.wakes();
       if (!q?.list) return false;
@@ -785,10 +923,11 @@ export class RoutineStore {
    *  parked with its bot is taken back (one already running goes on to its
    *  end). */
   private dropQueued(r: StoredRoutine): number {
-    let n = 0;
+    let n = this.deps.apps?.()?.stop(r.id) ? 1 : 0;
+    delete r.openRun;
     try {
       const q = this.deps.wakes();
-      if (!q?.list || !q.drop) return 0;
+      if (!q?.list || !q.drop) return n;
       for (const w of q.list({ botId: r.botId, states: ['queued', 'parked'] })) {
         if (w.reason.kind === 'routine' && w.reason.routineId === r.id && q.drop(w.id, 'withdrawn')) n++;
       }
@@ -861,6 +1000,7 @@ export class RoutineStore {
 
   /** A removed bot's routines go with it. */
   removeBot(botId: string): number {
+    for (const r of this.routines) if (r.botId === botId && r.apps) this.dropQueued(r);
     const before = this.routines.length;
     this.routines = this.routines.filter((r) => r.botId !== botId);
     const n = before - this.routines.length;
@@ -875,7 +1015,7 @@ export class RoutineStore {
     if (this.timer !== null) this.clearTimer(this.timer);
     this.timer = null;
     // A done routine is due too: it is pruned DONE_KEEP_MS after it ended.
-    const due = this.routines.flatMap((r) => r.state === 'active' && r.nextDueAt !== undefined ? [r.nextDueAt]
+    const due = this.routines.flatMap((r) => r.state === 'active' && r.nextDueAt !== undefined ? [r.apps && !this.deps.apps?.() ? this.now() + TICK_MAX_MS : r.nextDueAt]
       : r.done ? [r.done.at + DONE_KEEP_MS + 1] : []);
     if (due.length === 0) return;
     const wait = Math.min(TICK_MAX_MS, Math.max(TICK_MIN_MS, Math.min(...due) - this.now()));
@@ -890,6 +1030,7 @@ export class RoutineStore {
    *  due one-time routine fires or is missed, and is done. Returns the ids
    *  fired. */
   tick(): string[] {
+    this.resumeOpen();
     const now = this.now();
     const fired: string[] = [];
     const touched = new Set<string>();
@@ -898,6 +1039,8 @@ export class RoutineStore {
     if (touched.size > 0) this.routines = this.routines.filter((r) => !expired(r, now));
     for (const r of this.routines) {
       if (r.state !== 'active' || r.schedule.kind === 'files' || r.nextDueAt === undefined || r.nextDueAt > now) continue;
+      // What reads the apps is not up: the slot waits for it (arm).
+      if (r.apps && !this.deps.apps?.()) continue;
       touched.add(r.botId);
       const bot = this.botOf(r.botId);
       const runner = bot && this.canRun(bot) ? bot : null;
@@ -940,7 +1083,16 @@ export class RoutineStore {
     return fired;
   }
 
-  private fire(r: StoredRoutine, bot: BotProfile, dueAt: number): boolean {
+  private fire(r: StoredRoutine, bot: BotProfile, dueAt: number, manual = false): boolean {
+    if (r.apps) {
+      // No wake and no fact: nothing of it reaches the bot.
+      const before = r.openRun;
+      r.openRun = dueAt;
+      if (this.deps.apps?.()?.run(publicCopy(r), dueAt, manual)) return true;
+      if (before === undefined) delete r.openRun;
+      else r.openRun = before;
+      return false;
+    }
     const draft: FactDraft = {
       kind: 'schedule.fired',
       at: this.now(),
@@ -1035,7 +1187,7 @@ export class RoutineStore {
         kind: 'routine',
         actor,
         title: `${verb}: ${r.title}`,
-        body: `${why ? `${why}\n\n` : ''}${scheduleLabel(r.schedule)}${r.quietHours && (r.schedule.kind === 'interval' || r.schedule.kind === 'files') ? `, quiet ${r.quietHours.start}–${r.quietHours.end}` : ''}${r.schedule.kind === 'files' ? `\n${FILES_MAY}` : ''}\n\n${r.prompt}`,
+        body: `${why ? `${why}\n\n` : ''}${scheduleLabel(r.schedule)}${r.quietHours && (r.schedule.kind === 'interval' || r.schedule.kind === 'files') ? `, quiet ${r.quietHours.start}–${r.quietHours.end}` : ''}${r.schedule.kind === 'files' ? `\n${FILES_MAY}` : ''}${r.apps ? `\nReads: ${routineAppNames(r.apps)}` : ''}\n\n${r.prompt}`,
         refs: { routineId: r.id, botId: r.botId },
       }, replyTo ? { replyTo } : undefined);
     } catch (err) {

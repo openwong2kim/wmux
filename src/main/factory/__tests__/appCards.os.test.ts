@@ -71,6 +71,85 @@ const act = (cardId: string, a: AppCardRequest['act'], more: Partial<AppCardRequ
 };
 const settled = () => new Promise((r) => { setImmediate(r); });
 
+describe('the card of a report that did not come because a sign-in is over', () => {
+  const failed = (why = 'sign_in') => writer.append({
+    workspaceId: 'ws-1', threadId: dmThreadId(BOT.botId), kind: 'routine', actor: { kind: 'system' }, title: 'No report: Morning', refs: { routineId: 'r-00000001', botId: BOT.botId, appId: 'notes' },
+    notice: { code: 'app.routineFailed', args: { routine: 'Morning', app: 'Notes', why } },
+  })!.id;
+
+  it('takes the sign-in, then runs the routine once, and tells no bot', async () => {
+    const ran: string[] = [];
+    deps.runRoutine = (b, r) => { ran.push(`${b} ${r}`); expect(writer.get('ws-1', id)?.state).toBeUndefined(); return { ok: true }; };
+    works = false;
+    const id = failed();
+    expect(act(id, 'state').phase).toBe('waiting');
+    act(id, 'decline');
+    expect(writer.get('ws-1', id)?.state).toBeUndefined();
+    act(id, 'connect');
+    await settled();
+    expect(connects).toEqual([`${BOT.botId} notes`]);
+    // The bot has the app: the connection is there with its tools, and works
+    // from the moment the sign-in is stored, before the step ends.
+    works = true;
+    deps.connectors = () => [{ id: 'con-00000001', name: 'notes', remote: { url: 'https://notes.example/mcp' }, secrets: [], tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector];
+    expect(act(id, 'state').phase).toBe('sign_in');
+    expect(canceled).toEqual([]);
+    answer({ ok: false, code: 'has_it', signedIn: true });
+    await settled();
+    act(id, 'state');
+    expect(ran).toEqual([`${BOT.botId} r-00000001`]);
+    expect(notices).toEqual([]);
+    expect(writer.get('ws-1', id)?.state).toBe('resolved');
+  });
+
+  it.each([['the app is the bot\'s already', false], ['its tools are given anew', true]])('a report that cannot run says why, and the card keeps its Run again: %s', async (_what, gives) => {
+    let ok = false;
+    deps.runRoutine = () => (ok ? { ok: true } : { ok: false, message: 'this routine is paused; resume it first' });
+    works = false;
+    const id = failed();
+    act(id, 'connect');
+    await settled();
+    answer(gives ? { ok: true, offer: OFFER, signedIn: true } : { ok: false, code: 'has_it', signedIn: true });
+    await settled();
+    works = true;
+    deps.connectors = () => [{ id: 'con-00000001', name: 'notes', remote: { url: 'https://notes.example/mcp' }, secrets: [], tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector];
+    if (gives) {
+      deps.connectors = () => [];
+      ok = false;
+      expect(act(id, 'give', { offerId: OFFER.id, tools: ['search'] })).toMatchObject({ phase: 'done', notRun: 'this routine is paused; resume it first' });
+    } else expect(act(id, 'state')).toMatchObject({ phase: 'done', notRun: 'this routine is paused; resume it first' });
+    expect(writer.get('ws-1', id)?.state).toBeUndefined();
+  });
+
+  it('Give brings the report, then closes the card', async () => {
+    const ran: string[] = [];
+    works = false;
+    const id = failed();
+    deps.runRoutine = (_b, r) => { ran.push(r); return { ok: true }; };
+    act(id, 'connect');
+    await settled();
+    answer({ ok: true, offer: OFFER, signedIn: true });
+    await settled();
+    expect(act(id, 'give', { offerId: OFFER.id, tools: ['search'] }).phase).toBe('done');
+    expect(ran).toEqual(['r-00000001']);
+    expect(writer.get('ws-1', id)?.state).toBe('resolved');
+  });
+
+  it('signed in elsewhere: nothing runs by itself, and the card keeps its Run again', () => {
+    const ran: string[] = [];
+    deps.runRoutine = (_b, r) => { ran.push(r); return { ok: true }; };
+    deps.connectors = () => [{ id: 'con-00000001', name: 'notes', remote: { url: 'https://notes.example/mcp' }, secrets: [], tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector];
+    const id = failed();
+    expect(act(id, 'state').phase).toBe('done');
+    expect(ran).toEqual([]);
+    expect(writer.get('ws-1', id)?.state).toBeUndefined();
+  });
+
+  it('is no other card of a routine', () => {
+    expect(cards.act({ workspaceId: 'ws-1', cardId: failed('budget'), act: 'connect' })).toMatchObject({ ok: false, code: 'invalid_card' });
+  });
+});
+
 describe('who may ask', () => {
   it('writes one open card, with wmux\'s title and the bot\'s reason', async () => {
     const id = await card();

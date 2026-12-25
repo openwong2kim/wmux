@@ -72,22 +72,24 @@ registerToolModule({
         + 'or once ("remind me Friday 9am"; then done, or missed if wmux was off over 6 h past it) — '
         + 'or change one of yours (routine_id; a done one given a new time runs again). '
         + 'Only in a turn on the owner\'s words: set one when the owner asks for recurring or timed work. '
-        + 'In a conversation that has read outside text, a new one the owner asked for goes to their approval card instead (pending), and saves when they approve it. '
+        + 'From a conversation that has read outside text, a new one goes to the owner\'s approval card (pending). '
         + `A card in the room shows it; you keep at most ${ROUTINE_LIMITS.MAX_PER_BOT}. Returns the routine with its next due time.`,
       {
         title: z.string().min(1).max(ROUTINE_LIMITS.TITLE_MAX).describe('One line for the owner, in their language: what the routine is.'),
         prompt: z.string().min(1).max(ROUTINE_LIMITS.PROMPT_MAX).describe('What to tell yourself when it fires.'),
         schedule: SCHEDULE,
         quiet_hours: QUIET_HOURS.optional(),
+        apps: z.array(z.string().max(40)).max(ROUTINE_LIMITS.APPS_MAX).optional().describe('Your apps, of one vendor: wmux answers the prompt from them, without you.'),
         routine_id: ROUTINE_ID.optional().describe('Change this routine of yours instead of creating one.'),
         thread_id: z.string().min(1).max(240).optional().describe('The room thread its wakes run in (default "general").'),
       },
-      async ({ title, prompt, schedule, quiet_hours, routine_id, thread_id }) =>
+      async ({ title, prompt, schedule, quiet_hours, apps, routine_id, thread_id }) =>
         call(ROUTINE_RPC.set, {
           title,
           prompt,
           schedule: scheduleParam(schedule),
           ...(quiet_hours ? { quietHours: quiet_hours } : {}),
+          ...(apps ? { apps } : {}),
           ...(routine_id ? { routineId: routine_id } : {}),
           ...(thread_id ? { threadId: thread_id } : {}),
         }),
@@ -95,7 +97,7 @@ registerToolModule({
 
     host.tool(
       'routine_list',
-      'List your routines: schedule, quiet hours, state (active, paused and why, or done: fired or missed) and the next due time.',
+      'List your routines with their state and next due time.',
       {},
       async () => call(ROUTINE_RPC.list, {}),
     );

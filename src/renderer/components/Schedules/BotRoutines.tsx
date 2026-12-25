@@ -14,6 +14,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { BotRoutine, RoutineSchedule } from '../../../shared/botRoutine';
+import { CONNECTOR_SERVICES } from '../../../shared/connectorServices';
 import { t } from '../../i18n';
 import { useT } from '../../hooks/useT';
 import { useStore } from '../../stores';
@@ -29,21 +30,21 @@ interface RoutineBridge {
   listRoutines?: () => Promise<BotRoutine[]>;
   listBots?: (req?: { workspaceId?: string }) => Promise<{ bots: Array<{ bot: { id: string; name: string } }> }>;
   onBotEvent?: (cb: () => void) => () => void;
-  routineOwner?: (action: RoutineOwnerAction, botId: string, routineId: string) => Promise<{ ok: true } | { ok: false; code: string; message: string }>;
+  routineOwner?: (action: RoutineOwnerAction, botId: string, routineId: string, card?: undefined, app?: string) => Promise<{ ok: true } | { ok: false; code: string; message: string }>;
 }
 
-export type RoutineOwnerAction = 'pause' | 'resume' | 'run' | 'remove';
+export type RoutineOwnerAction = 'pause' | 'resume' | 'run' | 'remove' | 'drop-app';
 
 /** Every mounted useBotRoutines reads again after an owner action. */
 const reloaders = new Set<() => void>();
 
 /** The owner's control on one routine. A refusal is an error toast with
  *  main's reason; Run now that was queued says so. */
-export async function routineOwnerAct(action: RoutineOwnerAction, r: BotRoutine): Promise<boolean> {
+export async function routineOwnerAct(action: RoutineOwnerAction, r: BotRoutine, app?: string): Promise<boolean> {
   const b = bridge();
   if (!b?.routineOwner) return false;
   try {
-    const res = await b.routineOwner(action, r.botId, r.id);
+    const res = await (app === undefined ? b.routineOwner(action, r.botId, r.id) : b.routineOwner(action, r.botId, r.id, undefined, app));
     if (!res.ok) {
       useStore.getState().pushToast({ level: 'error', message: t('schedules.routines.error', { error: res.message }) });
       return false;
@@ -190,9 +191,9 @@ export function RoutineDetail({ routine: r, names, onEdit }: {
   const tt = useT();
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const act = (action: RoutineOwnerAction) => {
+  const act = (action: RoutineOwnerAction, app?: string) => {
     setBusy(true);
-    void routineOwnerAct(action, r).finally(() => setBusy(false));
+    void routineOwnerAct(action, r, app).finally(() => setBusy(false));
   };
   return (
     <div className="wmux-schedule-detail" data-routine-detail={r.id}>
@@ -226,10 +227,31 @@ export function RoutineDetail({ routine: r, names, onEdit }: {
         </Button>
       </header>
       {r.schedule.kind === 'files' && <FilesRoutineNotes routine={r} busy={busy} onStart={() => act('run')} />}
+      {r.apps && (
+        <section className="wmux-schedule-history" data-routine-apps>
+          <h3 className="wmux-schedule-section-title">{tt('schedules.routines.reads')}</h3>
+          <ul className="m-0 flex list-none flex-col gap-1 p-0">
+            {r.apps.map((id) => {
+              const app = CONNECTOR_SERVICES.find((s) => s.id === id)?.name ?? id;
+              return (
+                <li key={id} className="flex items-center gap-2 text-[13px] text-[var(--text-main)]">
+                  {app}
+                  {r.apps!.length > 1 && (
+                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => act('drop-app', id)} aria-label={tt('schedules.routines.dropApp', { app })} data-routine-drop-app={id}>
+                      {tt('schedules.routines.drop')}
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {r.lastRun && <p className="ui-note" data-routine-last-run>{tt(`schedules.routines.lastRun.${r.lastRun.ended}`, { when: formatWhen(r.lastRun.at, Date.now()) })}</p>}
+        </section>
+      )}
       <section className="wmux-schedule-history">
-        <h3 className="wmux-schedule-section-title">{tt('schedules.routines.prompt')}</h3>
+        <h3 className="wmux-schedule-section-title">{tt(r.apps ? 'schedules.routines.asks' : 'schedules.routines.prompt')}</h3>
         <p className="ui-note whitespace-pre-wrap" data-routine-prompt>{r.prompt}</p>
-        <p className="ui-note">{tt(r.schedule.kind === 'files' ? 'schedules.newFiles.ownerNote' : 'schedules.routines.ownerNote')}</p>
+        <p className="ui-note">{tt(r.apps ? 'schedules.routines.appsNote' : r.schedule.kind === 'files' ? 'schedules.newFiles.ownerNote' : 'schedules.routines.ownerNote')}</p>
       </section>
 
       {confirmDelete && createPortal(
