@@ -148,11 +148,15 @@ describe('what a bot reads in an app itself', () => {
   const mail = view('con-0000000d', { name: 'Mail', transport: 'http', secrets: [], remote: { url: gmail.url, headers: {} }, tools: { mode: 'listed', allowed: ['search_threads'] }, scope: { kind: 'bots', botIds: [BOT] } });
   const routine = (id: string, over: Partial<BotRoutine> = {}): BotRoutine => ({ id, botId: BOT, workspaceId: 'ws-1', title: `T-${id}`, prompt: 'x', schedule: { kind: 'daily', hour: 7, minute: 0 }, apps: ['gmail'], state: 'active', createdAt: 1, updatedAt: 1, ...over }) as BotRoutine;
   let electronAPI: unknown;
-  const show = async (over: { engine?: unknown; platform?: string; routines?: BotRoutine[]; reads?: Record<string, number>; more?: ConnectorView[] } = {}) => {
+  const asked = vi.fn();
+  const said = () => host.querySelector('[data-testid="bot-connection-off-confirm-row"]')?.textContent ?? null;
+  const again = () => { act(() => root.unmount()); root = createRoot(host); };
+  const show = async (over: { engine?: unknown; platform?: string; routines?: BotRoutine[] | 'unreadable'; reads?: Record<string, number | undefined>; more?: ConnectorView[] } = {}) => {
     electronAPI = (window as unknown as { electronAPI?: unknown }).electronAPI;
+    asked.mockImplementation(async () => ({ ok: true, apps: Object.entries(over.reads ?? { [mail.id]: undefined }).map(([connectorId, last]) => ({ connectorId, last })) }));
     (window as unknown as { electronAPI?: unknown }).electronAPI = {
       platform: over.platform ?? 'darwin',
-      factory: { appReads: async () => ({ ok: true, reads: over.reads ?? {} }), listRoutines: async () => over.routines ?? [], listBots: async () => ({ bots: [] }), onEvent: () => () => undefined },
+      factory: { appReads: asked, listRoutines: async () => { if (over.routines === 'unreadable') throw new Error('x'); return over.routines ?? []; }, listBots: async () => ({ bots: [] }), onEvent: () => () => undefined },
     };
     port.list = async () => ({ ok: true as const, connectors: [mail, ...(over.more ?? [])] });
     const mine = { bot: { id: BOT, name: 'Reviewer', engine: over.engine ?? { kind: 'claude-sdk' } } } as unknown as FactoryBotRow;
@@ -168,7 +172,7 @@ describe('what a bot reads in an app itself', () => {
     const at = new Date(); at.setHours(7, 0, 0, 0);
     act(() => root.unmount());
     root = createRoot(host);
-    await show({ reads: { Mail: at.getTime() }, routines: [routine('r-1'), routine('r-2', { state: 'paused' }), routine('r-3', { apps: ['notion'] }), routine('r-4', { botId: 'bot-0000000b' })] });
+    await show({ reads: { [mail.id]: at.getTime() }, routines: [routine('r-1'), routine('r-2', { state: 'paused' }), routine('r-3', { apps: ['notion'] }), routine('r-4', { botId: 'bot-0000000b' })] });
     expect(line()).toMatch(/^Reads when you ask · Routine: T-r-1 · Last read: .*7:00/);
   });
 
@@ -188,11 +192,56 @@ describe('what a bot reads in an app itself', () => {
     expect(line()).toBeNull();
   });
 
+  it('says it of the connection that is read, and of routines that come back by themselves', async () => {
+    const home = { ...mail, id: 'con-0000000f', name: 'Home mail' };
+    await show({ more: [home], reads: { [home.id]: undefined }, routines: [routine('r-1', { state: 'paused', paused: { reason: 'park', at: 1 } }), routine('r-2', { state: 'paused', paused: { reason: 'owner', at: 1 } as never })] });
+    expect(host.querySelectorAll('[data-bot-connection-reads]')).toHaveLength(1);
+    expect(host.querySelector('[data-bot-connection="Home mail"] [data-bot-connection-reads]')?.textContent).toBe('Reads when you ask · Routine: T-r-1');
+    expect(host.querySelector('[data-bot-connection-routine]')?.tagName).toBe('A');
+    // The one nothing is read through goes with one click, the other says what comes in its place.
+    await act(async () => box('Mail').click());
+    expect(said()).toBeNull();
+    expect(port.save).toHaveBeenCalledTimes(1);
+    await act(async () => box('Home mail').click());
+    expect(said()).toContain('T-r-1, T-r-2 will then read Gmail through Mail.');
+  });
+
+  it('says when no report comes at all, and when it could not be checked', async () => {
+    await show({ routines: [routine('r-1'), routine('r-2', { apps: ['gmail', 'google-calendar'] })] });
+    await act(async () => box('Mail').click());
+    expect(said()).toContain('T-r-2 reads Gmail. Its reports will come without Gmail and say so. T-r-1 reads only Gmail. No report');
+    again();
+    await show({ routines: 'unreadable' });
+    await act(async () => box('Mail').click());
+    expect(said()).toContain('could not check');
+    expect(port.save).not.toHaveBeenCalled();
+  });
+
+  it('stays open and says why when it could not be turned off; a held Space confirms nothing', async () => {
+    port.save.mockResolvedValueOnce({ ok: false, message: 'The disk is full.' } as never);
+    await show({ routines: [routine('r-1')] });
+    await act(async () => box('Mail').click());
+    const button = host.querySelector('[data-testid="bot-connection-off-confirm"]') as HTMLElement;
+    const held = new KeyboardEvent('keydown', { key: ' ', repeat: true, bubbles: true, cancelable: true });
+    act(() => { button.dispatchEvent(held); });
+    expect(held.defaultPrevented).toBe(true);
+    await act(async () => button.click());
+    expect(said()).toContain('The disk is full.');
+  });
+
+  it('asks main again for a change of the library only', async () => {
+    asked.mockClear();
+    await show();
+    const n = asked.mock.calls.length;
+    await show();
+    expect(asked.mock.calls.length).toBe(n);
+  });
+
   it('says what a routine loses before its app is taken away', async () => {
     await show({ routines: [routine('r-1')] });
     await act(async () => box('Mail').click());
     expect(port.save).not.toHaveBeenCalled();
-    expect(host.querySelector('[data-testid="bot-connection-off-confirm-row"]')?.textContent).toContain('T-r-1 reads Gmail.');
+    expect(host.querySelector('[data-testid="bot-connection-off-confirm-row"]')?.textContent).toContain('T-r-1 reads only Gmail.');
     await act(async () => (host.querySelector('[data-testid="bot-connection-off-cancel"]') as HTMLElement).click());
     expect(host.querySelector('[data-testid="bot-connection-off-confirm-row"]')).toBeNull();
     await act(async () => box('Mail').click());

@@ -17,9 +17,9 @@ import type { ThreadId } from './room';
 /** Main-window IPC (operator only; the main window's top frame). */
 export const BOT_ACTIVITY_IPC = { list: 'factory:bot-activity:list', reads: 'factory:bot-activity:reads' } as const;
 
-/** When the bot last read each connected app itself, by the connection's name:
- *  for the line under it in the bot's settings. */
-export type BotAppReads = { ok: true; reads: Record<string, number> } | { ok: false; error: string };
+/** The connections a bot looks things up in itself, one for each app, and when it
+ *  last did: for the line under it in the bot's settings. */
+export type BotAppReads = { ok: true; apps: { connectorId: string; last?: number }[] } | { ok: false; error: string };
 
 export const BOT_ACTIVITY_DAYS = 30;
 export const BOT_ACTIVITY_MAX = 500;
