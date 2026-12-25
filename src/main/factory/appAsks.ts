@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 import type { BotBinding, BotProfile } from '../../shared/bot';
 import { botEngineGatesTools } from '../../shared/bot';
 import type { Connector } from '../../shared/botConnector';
-import { CONNECTOR_SERVICES, serviceVendor, type ConnectorService } from '../../shared/connectorServices';
+import { CONNECTOR_SERVICES, isAppOf, serviceVendor, type ConnectorService } from '../../shared/connectorServices';
 import { dmThreadId, type CardKind, type RoomCard } from '../../shared/room';
 import type { AppReadCode, AppReader } from '../connectors/appReader';
 import { appAnswerMarks, isAppAnswer } from './appAnswerCard';
@@ -48,10 +48,6 @@ export interface AppAskDeps {
 
 export type AppAskAnswer = { ok: true; app: string; next: string } | { ok: false; code: 'invalid' | 'not_now'; message: string };
 const no = (code: 'invalid' | 'not_now', message: string): AppAskAnswer => ({ ok: false, code, message });
-
-/** A connection of a listed app with tools the owner ticked, and no key of its
- *  own: the reader uses a sign-in. Pure. */
-const isAppOf = (c: Connector, s: ConnectorService): boolean => c.transport === 'http' && c.secrets.length === 0 && c.remote?.url === s.url && c.tools.mode === 'listed' && c.tools.allowed.length > 0;
 
 /** The bot's connection to an app, one whose sign-in works first. Pure. */
 export function appConnection(connectors: readonly Connector[], s: ConnectorService, works: (connectorId: string) => boolean): Connector | undefined {

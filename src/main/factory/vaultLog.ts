@@ -210,6 +210,27 @@ export class SecretUseLog {
     };
   }
 
+  /** When a bot last read each connected app itself (`bot_read` with calls), by
+   *  the connection's name. A file that cannot be read ends the search: what is
+   *  only in older ones may not be the last. */
+  async lastReads(botId: string): Promise<Record<string, number>> {
+    const last = new Map<string, number>();
+    for (let n = 0; n < SECRET_USES_LIMITS.FILES; n += 1) {
+      let lines: UseLine[];
+      try {
+        ({ lines } = await this.linesOf(n));
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') continue;
+        break;
+      }
+      for (const l of lines) {
+        if (l.botId !== botId || l.purpose !== 'bot_read' || !(Number(l.calls) > 0)) continue;
+        for (const name of names(l.signIns)) last.set(name, Math.max(l.at, last.get(name) ?? 0));
+      }
+    }
+    return Object.fromEntries(last);
+  }
+
   /** The lines of file `n`. A rotated one is not written again: it is read
    *  once, also after it moved a number up. */
   private async linesOf(n: number): Promise<{ lines: UseLine[]; tornUpTo: number }> {

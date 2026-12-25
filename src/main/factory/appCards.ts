@@ -112,7 +112,7 @@ export class AppCards {
   /** How the bot uses an app it has. */
   private howTo(botId: string, service: ConnectorService, connector: string, byKey: boolean): string {
     const worker = `start a worker with connectors ["${connector}"] and preset "research"`;
-    // A connection with a key is not looked up in (appAsks.ts isAppOf).
+    // A connection with a key is not looked up in (connectorServices.ts isAppOf).
     if (byKey || !botEngineGatesTools(this.deps.bot(botId)?.engine)) return worker;
     return `when the owner's message asks for something in it, call app_ask with app "${service.id}"${this.alone(botId) ? '' : `; for work that goes on from what is there, ${worker}`}`;
   }
