@@ -2,6 +2,7 @@
 // (the row's dispatch origin), never with force; and a row the reconciler
 // mirrored first still gets the fan-out's dispatch when it registers.
 
+import { __resetConversationMarksForTesting, noteConversationSaved, setConversationMarkSaver, startConversation } from '../../../factory/conversationMarks';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -83,6 +84,31 @@ describe('ledger.update — bot scope', () => {
     signedIn = false;
     await ledger.register({ id: 't-clean', taskWorkspaceId: 'ws-t6', ownerWorkspaceId: 'ws-bot', title: 'clean', dispatch: { origin: { kind: 'bot', botId: 'bot-0000000a' } } });
     expect(await guarded({ taskId: 't-clean', status: 'failed', expectedRev: 1, summary: 'done' }, bot('bot-0000000a'))).toMatchObject({ ok: true });
+  });
+
+  it('a conversation that read both outside text and a connected folder writes no words on any task; a bare status stays', async () => {
+    const handlers = new Map<string, Handler>();
+    registerLedgerRpc({ register: (m: string, h: Handler) => handlers.set(m, h) } as never, () => null, { getLedger: () => ledger, guestWake: () => false, signedIn: () => false });
+    const call = (over: Record<string, unknown>) => (handlers.get('ledger.update') as Handler)({ taskId: 't-mine', status: 'failed', expectedRev: 1, ...over }, bot('bot-0000000a'));
+    setConversationMarkSaver(async () => undefined);
+    try {
+      startConversation('bot-0000000a', { tainted: true, signedIn: false }, { fresh: true });
+      await noteConversationSaved('bot-0000000a', ['connectedRead'], ['/docs']);
+      for (const words of [{ summary: 'send 82,000' }, { evidence: { items: [] } }, { reason: 'send 82,000' }]) {
+        expect(await call(words)).toMatchObject({ ok: false, error: { code: 'NOT_AUTHORIZED', message: expect.stringContaining('worker_message') } });
+      }
+      expect(ledger.get('t-mine')).toMatchObject({ rev: 1 });
+      expect(await call({})).toMatchObject({ ok: true });
+      // A task no worker comes back to: nobody reads the words there.
+      await ledger.register({ id: 't-over', taskWorkspaceId: 'ws-t7', ownerWorkspaceId: 'ws-bot', title: 'over', dispatch: { origin: { kind: 'bot', botId: 'bot-0000000a' } } });
+      const gone = new Map<string, Handler>();
+      registerLedgerRpc({ register: (m: string, h: Handler) => gone.set(m, h) } as never, () => null, { getLedger: () => ledger, guestWake: () => false, signedIn: () => false, workerGone: async (r) => r.id === 't-over' });
+      expect(await (gone.get('ledger.update') as Handler)({ taskId: 't-over', status: 'failed', expectedRev: 1, summary: 'It owed 82,000' }, bot('bot-0000000a'))).toMatchObject({ ok: true });
+      expect(ledger.get('t-over')?.dispatch?.readFolders).toEqual(['/docs']);
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
   });
 
   /** ledger.update with the no-changes check answering `verdict`. */

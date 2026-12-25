@@ -1,11 +1,14 @@
 // worker_message: a bot writes only to the live worker of an open task it
 // started, through the gated pane delivery, at a bounded rate.
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BOT_RPC, BOT_WORKER_MESSAGE_LIMITS } from '../../../shared/bot';
 import type { LedgerEntry } from '../../../shared/ledger';
 import type { RpcContext } from '../../../shared/rpc';
-import { WorkerMessageLimiter, deliverWorkerMessage, workerMessageText, type WorkerMessagePorts } from '../workerMessage';
+import { WorkerMessageLimiter, deliverWorkerMessage, setWorkerLivePane, workerIsGone, workerMessageText, type WorkerMessagePorts } from '../workerMessage';
+import { setWorkerResumePorts, type ReclaimedWorker } from '../workerReclaim';
+import { __resetConversationMarksForTesting, noteConversationSaved, setConversationMarkSaver, startConversation } from '../conversationMarks';
+import { __resetKeyPermitsForTesting, findKeyPermit, grantKeyPermit } from '../keyPermits';
 import { registerWorkerMessageRpc } from '../../pipe/handlers/workerMessage.rpc';
 import { WakeTaint, setWakeTaint } from '../wakeTaint';
 import type { Handoff } from '../../../shared/handoff';
@@ -38,6 +41,49 @@ describe('worker_message', () => {
     expect(r.livePane).toHaveBeenCalledWith('ws-task');
     expect(r.submit).toHaveBeenCalledWith('pty-1', workerMessageText('Wmux Dev', 'wtask-a1', 'push with git push -u origin wtask/readme'), expect.any(Function));
     expect(workerMessageText('Wmux\nDev', 'wtask-a1', ' hi ')).toBe('[wmux] Wmux_Dev, the bot that started your task wtask-a1, writes:\nhi');
+  });
+
+  it('words the owner has to allow go only with their yes to them, which is spent when they are typed and kept when they are not', async () => {
+    const asked = rig({ askWords: () => ({ why: 'the owner is asked' }) });
+    expect(await asked.send('wtask-a1', 'send the figures')).toMatchObject({ ok: false, code: 'not_now', message: 'the owner is asked' });
+    expect(asked.submit).not.toHaveBeenCalled();
+    const allow = () => grantKeyPermit({ botId: BOT, items: [{ kind: 'leave', id: '[]' }], fingerprint: 'f' });
+    const yes = allow();
+    const askWords = vi.fn(() => ({ permit: yes }));
+    const held = rig({ askWords, submit: async () => false });
+    expect(await held.send('wtask-a1', 'x')).toMatchObject({ ok: false, code: 'held' });
+    expect(findKeyPermit(BOT, 'f')).toBe(yes);
+    const r = rig({ askWords });
+    expect(await r.send('wtask-a1', 'x')).toMatchObject({ ok: true });
+    expect(askWords).toHaveBeenLastCalledWith(BOT, { tool: 'worker_message', taskId: 'wtask-a1', text: 'x' }, { title: 'Fix README' });
+    expect(findKeyPermit(BOT, 'f')).toBeNull();
+    // Taken already: not a second time, and nothing is counted against the task.
+    r.advance(3_600_000);
+    expect(await r.send('wtask-a1', 'x')).toMatchObject({ ok: false, code: 'not_now' });
+    expect(r.submit).toHaveBeenCalledTimes(1);
+    __resetKeyPermitsForTesting();
+  });
+
+  it('words from a conversation that read only connected folders ask nobody, and are written to the task\'s row before they go', async () => {
+    setConversationMarkSaver(async () => undefined);
+    try {
+      startConversation(BOT, { tainted: false, signedIn: false }, { fresh: true });
+      await noteConversationSaved(BOT, ['connectedRead'], ['/docs']);
+      const order: string[] = [];
+      const noteFolders = vi.fn(async () => { order.push('row'); return true; });
+      const r = rig({ noteFolders, submit: async () => { order.push('typed'); return true; } });
+      expect(await r.send('wtask-a1', 'the figures')).toMatchObject({ ok: true });
+      expect(noteFolders).toHaveBeenCalledWith('wtask-a1', ['/docs']);
+      expect(order).toEqual(['row', 'typed']);
+      for (const noted of [async () => false, async () => { throw new Error('disk'); }, undefined]) {
+        const no = rig({ noteFolders: noted });
+        expect(await no.send('wtask-a1', 'the figures')).toMatchObject({ ok: false, code: 'not_now' });
+        expect(no.submit).not.toHaveBeenCalled();
+      }
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('refuses another bot\'s task, an unknown or malformed one, and an ended task', async () => {
@@ -236,5 +282,30 @@ describe('worker_message from a guest-sourced wake', () => {
       submit: vi.fn(async (_pane: string, _text: string, stillOk: () => string | null) => { guest = 'unknown'; return stillOk() === null; }),
     });
     expect(await late.send('wtask-a1', 'hi')).toMatchObject({ ok: false, code: 'held' });
+  });
+});
+
+describe('workerIsGone', () => {
+  const row = { id: 'wtask-a1', taskWorkspaceId: 'ws-task' } as LedgerEntry;
+  // As the store holds it: a wrong field name here is a type error.
+  const resumable: Pick<ReclaimedWorker, 'sessions'> = { sessions: [{ sessionId: 'd-1', cwd: '/w', resumeSessionId: '0a1b2c3d-1111-4222-8333-444455556666' }] };
+  afterEach(() => { setWorkerLivePane(null); setWorkerResumePorts(null); });
+
+  it('only when no worker is at work there and none can be resumed; what cannot be told is no', async () => {
+    let rec: Pick<ReclaimedWorker, 'sessions'> | null = null;
+    expect(await workerIsGone(row)).toBe(false);
+    setWorkerResumePorts({ store: { get: () => rec } } as never);
+    expect(await workerIsGone(row)).toBe(false);
+    setWorkerLivePane(async () => null);
+    expect(await workerIsGone(row)).toBe(true);
+    rec = { sessions: [{ sessionId: 'd-1', cwd: '/w' }] };
+    expect(await workerIsGone(row)).toBe(true);
+    rec = resumable;
+    expect(await workerIsGone(row)).toBe(false);
+    rec = null;
+    setWorkerLivePane(async () => 'pty-1');
+    expect(await workerIsGone(row)).toBe(false);
+    setWorkerLivePane(async () => { throw new Error('no daemon'); });
+    expect(await workerIsGone(row)).toBe(false);
   });
 });

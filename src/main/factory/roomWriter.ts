@@ -54,12 +54,14 @@ import {
   type ThreadId,
   type ThreadSummary,
   type CardMarks,
+  sanitizeConversationFolders,
   sanitizeRoomSources,
   type RoomSource,
 } from '../../shared/room';
 import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
 import { formatLaneRefusal } from './laneRefusalText';
+import type { LedgerEntry } from '../../shared/ledger';
 import { cardMarksOf } from './conversationMarks';
 import { redactStoredSecrets, redactStoredSecretsDeep } from './secretRedaction';
 import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
@@ -549,7 +551,7 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
   const body = typeof c.body === 'string' ? capBody(c.body) : undefined;
   const refs = sanitizeRefs(c.refs);
   const jobChange = c.kind === 'job_changed' ? sanitizeJobChange(c.jobChange) : undefined;
-  const notice = actor.kind === 'system' ? sanitizeNotice(c.notice) : undefined;
+  const notice = actor.kind === 'system' || c.kind === 'approval' ? sanitizeNotice(c.notice) : undefined;
   const attachments = c.kind === 'human' && actor.kind === 'human' ? parseRoomAttachments(c.attachments) : undefined;
   const routed = c.kind === 'human' && actor.kind === 'human' ? sanitizeRouted(c.routed) : undefined;
   const files = actor.kind === 'bot' ? parseRoomFiles(c.files) : undefined;
@@ -594,8 +596,9 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
 /** RoomCard.marks, or undefined. */
 export function sanitizeCardMarks(value: unknown): CardMarks | undefined {
   const v = value && typeof value === 'object' ? (value as Partial<CardMarks>) : {};
-  if (typeof v.botId !== 'string' || !v.botId || typeof v.conversation !== 'string' || !v.conversation || (v.tainted !== true && v.signedIn !== true && v.maybeSignedIn !== true)) return undefined;
-  return { botId: v.botId, conversation: v.conversation, ...(v.tainted === true ? { tainted: true as const } : {}), ...(v.signedIn === true ? { signedIn: true as const } : {}), ...(v.maybeSignedIn === true ? { maybeSignedIn: true as const } : {}), ...(v.ofWake === true ? { ofWake: true as const } : {}), ...(v.routine === true ? { routine: true as const } : {}), ...(Number.isSafeInteger(v.option) && (v.option as number) > 0 ? { option: v.option } : {}) };
+  const read = sanitizeConversationFolders(v.connectedRead);
+  if (typeof v.botId !== 'string' || !v.botId || typeof v.conversation !== 'string' || !v.conversation || (v.tainted !== true && v.signedIn !== true && v.maybeSignedIn !== true && !read)) return undefined;
+  return { botId: v.botId, conversation: v.conversation, ...(v.tainted === true ? { tainted: true as const } : {}), ...(v.signedIn === true ? { signedIn: true as const } : {}), ...(v.maybeSignedIn === true ? { maybeSignedIn: true as const } : {}), ...(read ? { connectedRead: read } : {}), ...(v.ofWake === true ? { ofWake: true as const } : {}), ...(v.routine === true ? { routine: true as const } : {}), ...(Number.isSafeInteger(v.option) && (v.option as number) > 0 ? { option: v.option } : {}) };
 }
 
 /** A `guest` card's author (RoomCard.guest), or undefined. */
@@ -637,7 +640,7 @@ export interface RoomCardInput {
   jobChange?: RoomCard['jobChange'];
   /** `question` cards only (RoomCard.greeting). */
   greeting?: true;
-  /** System cards only (RoomCard.notice). */
+  /** System and approval cards only (RoomCard.notice). */
   notice?: CardNotice;
   /** The owner's `human` cards only (RoomCard.attachments): photos already
    *  in the room's store. */
@@ -898,7 +901,7 @@ export class RoomWriter {
     const body = capBody(typeof input.body === 'string' ? redactStoredSecrets(input.body) : input.body);
     const refs = sanitizeRefs(redactStoredSecretsDeep(input.refs));
     const jobChange = input.kind === 'job_changed' ? sanitizeJobChange(redactStoredSecretsDeep(input.jobChange)) : undefined;
-    const notice = actor.kind === 'system' ? sanitizeNotice(redactStoredSecretsDeep(input.notice)) : undefined;
+    const notice = actor.kind === 'system' || input.kind === 'approval' ? sanitizeNotice(redactStoredSecretsDeep(input.notice)) : undefined;
     const attachments = input.kind === 'human' && actor.kind === 'human' ? parseRoomAttachments(input.attachments) : undefined;
     const routed = input.kind === 'human' && actor.kind === 'human' ? sanitizeRouted(input.routed) : undefined;
     const files = actor.kind === 'bot' ? parseRoomFiles(input.files) : undefined;
@@ -1657,11 +1660,23 @@ const HANDOFF_CARD_FACTS: ReadonlySet<string> = new Set(['handoff.received', 'ha
 
 /** Write the system cards of one fact. Never throws. `handoffOf`:
  *  the handoff a fact names. */
-export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirectoryApi, handoffOf?: (handoffId: string) => Pick<Handoff, 'marks' | 'payload'> | null | undefined): RoomCard[] {
+/** The marks of a fact about a task that was started from a conversation that
+ *  had read connected folders: its title, and what its worker reports. */
+function taskWordMarks(fact: Fact, taskOf: ((taskId: string) => Pick<LedgerEntry, 'dispatch'> | null | undefined) | undefined): CardMarks | undefined {
+  const taskId = fact.ref?.taskId;
+  const d = taskId ? taskOf?.(taskId)?.dispatch : undefined;
+  // A verdict's own words come from its bot's conversation (PrVerdictRecord).
+  const own = fact.kind === 'verdict.recorded' ? sanitizeConversationFolders(fact.payload?.readFolders) : undefined;
+  const botId = own ? fact.ref?.botId : d?.origin.botId;
+  const read = own ? [...new Set([...own, ...(d?.readFolders ?? [])])] : d?.readFolders;
+  return read && botId ? { botId, conversation: `task:${taskId}`, connectedRead: read } : undefined;
+}
+
+export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirectoryApi, handoffOf?: (handoffId: string) => Pick<Handoff, 'marks' | 'payload'> | null | undefined, taskOf?: (taskId: string) => Pick<LedgerEntry, 'dispatch'> | null | undefined): RoomCard[] {
   // A handoff's title is its bot's words: the card keeps their marks, and the
   // words of a signed-in one, which its fact does not carry.
   const handoff = HANDOFF_CARD_FACTS.has(fact.kind) && fact.ref?.handoffId ? handoffOf?.(fact.ref.handoffId) : undefined;
-  const marks = handoff?.marks;
+  const marks = handoff?.marks ?? taskWordMarks(fact, taskOf);
   if (handoff && (marks?.signedIn || marks?.maybeSignedIn)) {
     fact = { ...fact, payload: { ...fact.payload, title: handoff.payload.title, ...(fact.payload?.answer !== undefined ? { answer: handoff.payload.body } : {}) } };
   }

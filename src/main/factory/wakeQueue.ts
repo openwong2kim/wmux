@@ -34,7 +34,7 @@ import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { BOT_ID_RE, type BotTrigger } from '../../shared/bot';
 import { RUN_NOTES, WAKE_LIMITS, isHeldWakeKind, sanitizeRoutineRun, wakeReasonDedupeKey, type RoutineRun, type WakeItem, type WakeReason, type WakeState } from '../../shared/wake';
-import { parseThreadId, type ThreadId } from '../../shared/room';
+import { parseThreadId, sanitizeConversationFolders, type ThreadId } from '../../shared/room';
 import { emitBotHook } from './botHooks';
 import { sanitizeTriggers } from './botStore';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
@@ -145,6 +145,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         ...(r.roomAnswerer !== undefined ? { roomAnswerer: r.roomAnswerer as string } : {}),
         ...(r.suggestion !== undefined ? { suggestion: r.suggestion as string } : {}),
         ...(r.noSearch === true ? { noSearch: true as const } : {}),
+        ...(sanitizeConversationFolders(r.readFolders) ? { readFolders: sanitizeConversationFolders(r.readFolders) } : {}),
         ...(r.drafted === true ? { drafted: true as const } : {}),
         ...(r.learn === true ? { learn: true as const } : {}),
         ...(r.fresh !== undefined ? { fresh: r.fresh as string } : {}),
@@ -192,6 +193,8 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         ...(r.handoffId !== undefined ? { handoffId: r.handoffId as string } : {}),
         ...(isHeldWakeKind(r.wakeKind) ? { wakeKind: r.wakeKind } : {}),
         ...(boundedId(r.askedBy) ? { askedBy: r.askedBy } : {}),
+        ...(Number.isSafeInteger(r.allowedAt) ? { allowedAt: r.allowedAt as number } : {}),
+        ...(sanitizeConversationFolders(r.readFolders) ? { readFolders: sanitizeConversationFolders(r.readFolders) } : {}),
         ...(sanitizeRoutineRun(r.routineRun) ? { routineRun: sanitizeRoutineRun(r.routineRun) } : {}),
       };
     }

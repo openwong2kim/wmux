@@ -24,7 +24,7 @@ import { __resetWebAddressesForTesting, cutPages, mayOpen, noteCutPage } from '.
 import { earlierWakes } from '../earlierRuns';
 import { runningOwnerCardProof, runningOwnerWords } from '../ownerAsked';
 import { setRoomWriter } from '../roomWriter';
-import { __resetConversationMarksForTesting, cardMarkNews, cardMarksOf, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteConversationSaved, noteMarkRefusal, noteWordsShown, routineWords, setSignedInStaysOut, signedInRefusal, startConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, cardMarkNews, cardMarksOf, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteConversationSaved, noteMarkRefusal, noteWordsShown, routineWords, setSignedInStaysOut, signedInRefusal, startConversation, conversationFolders } from '../conversationMarks';
 import { WakeTaint, expectWakeTaint, filesTurn, routineHoldsBoth, runningWakeAttended, runningWakeReads, runningWakeWrites, setWakeTaint } from '../wakeTaint';
 import { memoryWriteGate } from '../../pipe/handlers/memory.rpc';
 import { turnOnOwnerWords } from '../../pipe/handlers/routine.rpc';
@@ -555,7 +555,7 @@ describe('BotRuntime', () => {
     const runOfFact = (id: string) => tasks[/^task\.done:(.+)@/.exec(id)?.[1] ?? ''] ?? null;
     let paused = false;
     const noteStopped = vi.fn();
-    const runTasks = vi.fn(() => [{ taskId: 'news', title: 'Task news', status: 'completed' }, { taskId: 'two', title: 'The second one', status: 'working' }, { taskId: 'three', title: 'The third one', status: 'completed', summary: 'found by the third', tainted: true as const }]);
+    const runTasks = vi.fn(() => [{ taskId: 'news', title: 'Task news', status: 'completed' }, { taskId: 'two', title: 'The second one', status: 'working' }, { taskId: 'three', title: 'The third one', status: 'completed', summary: 'found by the third', tainted: true as const, readFolders: ['/docs'] }]);
     setBotRuntimePorts({
       wakeTainted: (item) => item.reason.kind === 'facts' && !item.reason.factIds[0].startsWith('task.done:other'), wakeSignedIn: () => false,
       resolveRoutine: (routineId) => ({ routineId, title: 'Morning news', prompt: 'Post three lines.', schedule: 'daily at 09:00', ...(paused ? { paused: true } : {}) }) as never,
@@ -603,12 +603,14 @@ describe('BotRuntime', () => {
     expect(prompt).toContain('Post three lines.');
     expect(prompt).toContain('words from a page');
     // And what else the run started, so nothing is started twice and the last one sees them all.
-    expect(runTasks).toHaveBeenLastCalledWith(id, tasks.news);
+    expect(runTasks).toHaveBeenLastCalledWith(id, expect.objectContaining(tasks.news));
     expect(prompt).toContain('What else that run started (2)');
     expect(prompt).toContain('found by the third');
+    // Words of the third came from a connected folder: noted before it was told of them.
+    expect(conversationFolders(id)).toEqual(['/docs']);
     expect(prompt).toContain('Some of it is still being worked on');
     // What it starts from here belongs to the routine as well, and its card reads as one.
-    expect(r.runtime.currentRoutineRun(id)).toEqual(tasks.news);
+    expect(r.runtime.currentRoutineRun(id)).toEqual({ ...tasks.news, notes: ['connectedRead'] });
     expect(cardMarksOf(id)).toMatchObject({ tainted: true, routine: true });
     await end();
     // The plain one marks the bot's own, as before.
@@ -618,7 +620,7 @@ describe('BotRuntime', () => {
     expect(r.adapters.at(-1)!.prompts.at(-1)).not.toContain('Morning news');
     await end();
     expect(r.sessions.get(id)).toMatchObject({ tainted: true });
-    expect(r.runtime.currentRoutineRun(id)).toEqual(tasks.other);
+    expect(r.runtime.currentRoutineRun(id)).toEqual({ ...tasks.other, notes: ['connectedRead', 'noSearch'] });
     // It goes on with what the run's conversation had read.
     expect(conversationNoted(id, 'noSearch')).toBe(true);
     // Clean itself, but told what a tainted one reported.
@@ -628,7 +630,7 @@ describe('BotRuntime', () => {
     const answer = must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'handoff', handoffId: 'h-answer' }, priority: 1, threadId: 'general' }));
     await settle(10);
     expect(r.queue.running(id)?.id).toBe(answer.id);
-    expect(r.runtime.currentRoutineRun(id)).toEqual(tasks.news);
+    expect(r.runtime.currentRoutineRun(id)).toEqual({ ...tasks.news, notes: ['connectedRead'] });
     const told = must(r.adapters.at(-1)!.prompts.at(-1));
     expect(told).toContain('your worker\'s task two');
     expect(told).toContain('Which of the two?');
@@ -639,7 +641,7 @@ describe('BotRuntime', () => {
     const held = must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'held_fanout', heldId: 'h', heldAt: 1, titles: ['x'], tainted: false, guest: false, routineRun: tasks.news }, priority: 1, threadId: 'general' }));
     await settle(10);
     expect(r.queue.running(id)?.id).toBe(held.id);
-    expect(r.runtime.currentRoutineRun(id)).toEqual(tasks.news);
+    expect(r.runtime.currentRoutineRun(id)).toEqual({ ...tasks.news, notes: ['connectedRead'] });
     await end();
     // A paused routine: its result is posted, nothing more is started, and workers that waited run no turn.
     paused = true;
@@ -1895,14 +1897,14 @@ describe('BotRuntime', () => {
     await settle(10);
     r.runtime.wake(id, { threadId: 'general' });
     await settle(10);
-    await noteConversationSaved(id, ['connectedRead', 'noSearch']);
+    await noteConversationSaved(id, ['connectedRead', 'noSearch'], ['/docs']);
     // Not one tick later: another store reads the file as it is now.
     const now = new BotSessionStore(botSessionsPath(dir));
     now.load();
-    expect(now.get(id)).toMatchObject({ notes: ['connectedRead', 'noSearch'] });
+    expect(now.get(id)).toMatchObject({ notes: ['connectedRead', 'noSearch'], folders: ['/docs'] });
     r.adapters.at(-1)!.end();
     await settle(10);
-    expect(r.sessions.get(id)).toMatchObject({ notes: ['connectedRead', 'noSearch'] });
+    expect(r.sessions.get(id)).toMatchObject({ notes: ['connectedRead', 'noSearch'], folders: ['/docs'] });
     r.runtime.dispose();
     await Promise.all([r.store.flush(), r.queue.flush(), r.sessions.flush()]);
     __resetConversationMarksForTesting();
@@ -3076,6 +3078,19 @@ describe('BotRuntime: a bot on Hermes whose web use is marked', () => {
     expect(prompt).not.toMatch(/Invoice 4411|Maybe a mail/);
     r.adapters.at(-1)!.end();
     await settle(10);
+  });
+
+  it('the cards of its thread from a conversation that read connected folders are noted, and saved, before it is shown them', async () => {
+    const r = rig();
+    const id = createBot(r);
+    setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false, readThreadTail: () => ({ cards: [{ version: 1, id: 'c-1', seq: 1, workspaceId: 'ws-1', threadId: 'general', kind: 'status', at: clock, title: 'Acme figures', actor: { kind: 'bot', workspaceId: 'ws-1', botId: 'bot-0000000b' }, marks: { botId: 'bot-0000000b', conversation: 'c', connectedRead: ['/docs'] } }] as never[], truncated: false }) });
+    r.runtime.wake(id, { text: 'hello', threadId: 'general' });
+    await settle(10);
+    expect(must(r.adapters.at(-1)!.prompts.at(-1))).toContain('Acme figures');
+    expect(conversationNoted(id, 'connectedRead')).toBe(true);
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    expect(r.sessions.get(id)).toMatchObject({ notes: ['connectedRead'], folders: ['/docs'] });
   });
 
   it('one from before is told as it always was, until its owner has it marked: then its saved conversation is', async () => {

@@ -238,7 +238,7 @@ export interface RoomCard {
   /** `job_changed` only: whose job changed and from what, so Undo restores
    *  `previous` (null: there was none). */
   jobChange?: { botId: string; previous: string | null; next: string | null };
-  /** Main-written, system cards only: what the card says as a stable code
+  /** Main-written, system and approval cards only: what the card says as a stable code
    *  and its values, so the reader's language words it (CardNotice). The
    *  title and body stay the English text, shown for a code the reader does
    *  not know. */
@@ -310,6 +310,15 @@ export function sanitizeRoomSources(raw: unknown, max: number = ROOM_SOURCES.MAX
   return out.size > 0 ? [...out.values()] : undefined;
 }
 
+export const CONVERSATION_FOLDERS_MAX = 20;
+
+/** The connected folders a conversation read, as a record holds them;
+ *  undefined: none is recorded. Empty: it read in one, not known which. Pure. */
+export function sanitizeConversationFolders(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return [...new Set((raw as unknown[]).filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 4096))].slice(0, CONVERSATION_FOLDERS_MAX);
+}
+
 /** RoomCard.marks: whose conversation, and what it had taken in. */
 export interface CardMarks {
   botId: string;
@@ -320,6 +329,9 @@ export interface CardMarks {
   /** It may have held a signed-in task's data (conversationMarks.ts
    *  conversationMaybeSignedIn). */
   maybeSignedIn?: true;
+  /** It had read in the owner's connected folders: which, as far as they are
+   *  known (conversationMarks.ts conversationFolders). */
+  connectedRead?: string[];
   /** One wake's own conversation (a mail, a mention, a look around), thrown
    *  away with it. */
   ofWake?: true;
