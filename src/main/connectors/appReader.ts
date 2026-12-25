@@ -110,7 +110,7 @@ export interface AppReaderDeps {
   noteUse?: (use: SecretUse) => void;
   fetch?: typeof fetch;
   now?: () => Date;
-  limits?: Partial<typeof APP_READER_LIMITS>;
+  limits?: Partial<Record<keyof typeof APP_READER_LIMITS, number>>;
 }
 
 /** Whether a listed tool may run: ticked, and marked by the service as reading,
@@ -236,7 +236,7 @@ class Ended extends Error {
 export class AppReader {
   private readonly running = new Map<string, (code: AppReadCode) => void>();
   private readonly offLock: () => void;
-  private readonly limits: { [K in keyof typeof APP_READER_LIMITS]: number };
+  private readonly limits: Record<keyof typeof APP_READER_LIMITS, number>;
 
   constructor(private readonly deps: AppReaderDeps) {
     this.limits = { ...APP_READER_LIMITS, ...deps.limits };

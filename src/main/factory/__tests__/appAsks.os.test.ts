@@ -144,7 +144,7 @@ describe('app_ask', () => {
   });
 
   it('uses the connection whose sign-in works, and sends one with a key to a worker', () => {
-    const keyed = { ...connection('calendar'), id: 'con-key', secrets: ['CAL_KEY'] };
+    const keyed: Connector = { ...connection('calendar'), id: 'con-key', secrets: [{ secret: 'CAL_KEY', as: 'header', header: 'Authorization', scheme: 'bearer' }] };
     deps.connectors = () => [keyed];
     expect(call('calendar').message).toContain('start a worker');
     expect(appsGiven([keyed], SERVICES, 'darwin')).toEqual([]);
