@@ -841,7 +841,7 @@ export function botRuntimeModule(router: FactoryRouter, deps: FactoryHostDeps, o
                 recordWorkerEnd(u, taskId, Date.now());
               });
             }
-            send({ type: 'bots-changed' });
+            send({ type: 'bots-changed', botId });
           },
           // A verify task's report wakes its verifier once, from the verify
           // gate (verifyPreset.ts) after the gate at the head is recorded.

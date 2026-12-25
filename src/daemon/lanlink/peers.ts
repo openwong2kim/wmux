@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { atomicReadJSONSync, atomicWriteJSONSync } from '../util/atomicWrite';
-import { reHardenTokenFileAcl, secureWriteTokenFile, type HardenOutcome } from '../../shared/security';
+import { reHardenTokenFile, reHardenTokenFileAcl, secureWriteTokenFile, type HardenOutcome } from '../../shared/security';
 import type { PairResult } from './pairing';
 
 export const PEER_CAP = 64;
@@ -118,12 +118,16 @@ export interface PeerStoreOptions {
   reHarden?: (filePath: string) => HardenOutcome;
   /** Test seam: override the secure (owner-DACL) machine-key write. */
   secureWrite?: (filePath: string, data: string) => void;
+  /** Test seam: override the background re-harden of a key no peer needs yet. */
+  reHardenLater?: (filePath: string) => void;
   /** How long a `lastSeenAt` refresh may sit in memory before it is written (#665). */
   seenFlushMs?: number;
 }
 
 /** Coalescing window for `lastSeenAt` writes — see PeerStore.noteSeen (#665). */
 export const SEEN_FLUSH_MS = 30_000;
+/** Past the daemon's own start: tightening an unused key must not compete with the first pane. */
+export const IDLE_KEY_HARDEN_DELAY_MS = 30_000;
 /** Backoff attempts after a failed flush, before it waits for the next record. */
 export const SEEN_FLUSH_MAX_RETRIES = 3;
 
@@ -131,11 +135,13 @@ export class PeerStore {
   private readonly dir: string;
   private readonly filePath: string;
   private readonly keyPath: string;
-  private readonly machineKey: Buffer;
+  /** Read (or made) by the first MAC, see key(). */
+  private machineKey: Buffer | null = null;
   private readonly isLive: (peerUuid: string) => boolean;
   private readonly reHarden: (filePath: string) => HardenOutcome;
   private readonly secureWrite: (filePath: string, data: string) => void;
   private readonly seenFlushMs: number;
+  private idleKeyTimer: ReturnType<typeof setTimeout> | null = null;
   /** Map-backed (C20): lookups can never traverse the prototype chain. */
   private map = new Map<string, PeerRecord>();
   /** A `lastSeenAt` refresh is live in memory but not yet on disk (#665). */
@@ -153,8 +159,29 @@ export class PeerStore {
     this.secureWrite = opts.secureWrite ?? secureWriteTokenFile;
     this.seenFlushMs = opts.seenFlushMs ?? SEEN_FLUSH_MS;
     fs.mkdirSync(this.dir, { recursive: true });
-    this.machineKey = this.loadOrCreateMachineKey();
     this.load();
+    // No peer file, so nothing needed the key. One left from an earlier start
+    // still gets its ACL tightened, off the start.
+    if (!this.machineKey && fs.existsSync(this.keyPath)) {
+      const reHardenLater = opts.reHardenLater ?? ((file) => { void reHardenTokenFile(file); });
+      this.idleKeyTimer = setTimeout(() => {
+        this.idleKeyTimer = null;
+        if (!this.machineKey) reHardenLater(this.keyPath);
+      }, IDLE_KEY_HARDEN_DELAY_MS);
+      this.idleKeyTimer.unref?.();
+    }
+  }
+
+  /**
+   * The key every MAC is computed with. Reading it re-hardens its ACL first and
+   * making it writes under an owner-only one, on Windows three child processes
+   * that block the daemon either way (65 ms on a CI machine). LAN Link is off by
+   * default and the first pane waits for the daemon's start, so that is done by
+   * the first MAC, a peer file being loaded or a pairing being saved, and not
+   * by every start. Nothing uses a key that has not been through it.
+   */
+  private key(): Buffer {
+    return (this.machineKey ??= this.loadOrCreateMachineKey());
   }
 
   /** A paired/active record, or null if missing OR burned. */
@@ -349,6 +376,7 @@ export class PeerStore {
     if (this.disposed) return;
     this.flushSeen();
     this.disposed = true;
+    if (this.idleKeyTimer) { clearTimeout(this.idleKeyTimer); this.idleKeyTimer = null; }
     this.clearSeenFlush();
   }
 
@@ -399,7 +427,7 @@ export class PeerStore {
   }
 
   private computeMac(peers: PeerRecord[]): string {
-    return crypto.createHmac('sha256', this.machineKey).update(canonical(peers)).digest('hex');
+    return crypto.createHmac('sha256', this.key()).update(canonical(peers)).digest('hex');
   }
 
   private verifyMac(file: PeerFile): boolean {
