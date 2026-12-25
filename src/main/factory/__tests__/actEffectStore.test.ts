@@ -110,6 +110,9 @@ describe('the payload rules', () => {
     expect(actTextProblem('fine\ttext\nhere', same)).toBeNull();
     expect(actTextProblem('zero\u200bwidth', same)).toMatch(/zero-width/);
     expect(actTextProblem('bell\u0007', same)).toMatch(/control/);
+    // A soft hyphen, line and paragraph separators, Hangul fillers, tag characters.
+    for (const c of ['\u00ad', '\u2028', '\u2029', '\u115f', '\u1160', '\u3164', '\uffa0', '\u{e0041}', '\u{e007f}']) expect(actTextProblem(`a${c}b`, same), c.codePointAt(0)!.toString(16)).toMatch(/hidden/);
+    expect(actTextProblem('한글, 日本語, café, 👩‍💻'.replace('\u200d', ''), same)).toBeNull();
     expect(actTextProblem('x <!-- Wmux-Approval:apr-1 -->', same)).toMatch(/wmux-approval/);
     expect(actTextProblem('token abc', (t) => t.replace('abc', '***'))).toMatch(/secret/);
   });

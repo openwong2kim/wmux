@@ -6,12 +6,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { FolderChangeStepView, FolderChangeView } from '../../../../shared/botFolderChange';
 import type { RoomCard } from '../../../../shared/room';
 import { FolderChangeAnswers, FolderChangesOpen, plainName, sizeText, stepGroups, type FolderChangePort } from '../FolderChange';
+import { PRESS_ARM_MS } from '../steadyPress';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const t = (k: string, v?: Record<string, string | number>) => (v ? `${k}${JSON.stringify(v)}` : k);
 let host: HTMLElement;
 let root: Root;
 beforeEach(() => {
+  vi.useFakeTimers();
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -19,6 +21,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.useRealTimers();
 });
 const $ = (sel: string) => host.querySelector(sel) as HTMLElement | null;
 const click = (id: string) => act(async () => $(`[data-testid="${id}"]`)?.click());
@@ -30,7 +33,9 @@ const make = (v: FolderChangeView, over: Partial<FolderChangePort> = {}) => {
   const p = { get: vi.fn(async () => ({ ok: true as const, change: v })), approve: vi.fn(async () => ({ ok: true as const, change: { ...v, state: 'applied' as const, undoUntil: 5 } })), deny: vi.fn(async () => ({ ok: true as const, change: { ...v, state: 'denied' as const } })), finish: vi.fn(), putBack: vi.fn(async () => ({ ok: true as const, change: { ...v, state: 'undone' as const } })), show: vi.fn(async () => ({ ok: true as const })), open: vi.fn(), dismiss: vi.fn(async () => ({ ok: true as const })), ...over };
   return p as unknown as FolderChangePort & typeof p;
 };
-const show = (port: FolderChangePort, props: { readOnly?: boolean; card?: RoomCard } = {}) => act(async () => root.render(<FolderChangeAnswers card={props.card ?? card()} t={t} port={port} readOnly={props.readOnly} />));
+const shown = (port: FolderChangePort, props: { readOnly?: boolean; card?: RoomCard } = {}) => act(async () => root.render(<FolderChangeAnswers card={props.card ?? card()} t={t} port={port} readOnly={props.readOnly} />));
+/** Shown for as long as its buttons wait (steadyPress.ts). */
+const show = async (...a: Parameters<typeof shown>) => { await shown(...a); await act(async () => { vi.advanceTimersByTime(PRESS_ARM_MS); }); };
 
 it('writes out what does not show in a name, and leaves plain names and other scripts as they are', () => {
   expect(plainName('bill\u202Efdp.exe')).toBe('bill[U+202E]fdp.exe');
@@ -101,4 +106,25 @@ it('Settings lists what stopped, of a removed bot too, and records that cannot b
   await click('folder-change-dismiss');
   expect(port.dismiss).toHaveBeenCalledWith('chg-00000000000000dd');
   expect(host.innerHTML).toBe('');
+});
+
+it('takes Approve only after a moment, and once the list was seen to its end; Undo at once', async () => {
+  const port = make(change());
+  await shown(port);
+  await click('folder-change-approve');
+  await click('folder-change-deny');
+  const list = $('[role="region"]')!;
+  list.style.overflowY = 'auto';
+  for (const [k, v] of Object.entries({ scrollHeight: 700, clientHeight: 320, scrollTop: 0 })) Object.defineProperty(list, k, { configurable: true, writable: true, value: v });
+  await act(async () => { vi.advanceTimersByTime(PRESS_ARM_MS); });
+  await click('folder-change-approve');
+  expect(port.approve).not.toHaveBeenCalled();
+  expect(port.deny).not.toHaveBeenCalled();
+  expect($('[data-folder-change-unseen]')).not.toBeNull();
+  list.scrollTop = 380;
+  await act(async () => { vi.advanceTimersByTime(200); });
+  await click('folder-change-approve');
+  expect(port.approve).toHaveBeenCalledTimes(1);
+  await click('folder-change-undo');
+  expect(port.putBack).toHaveBeenCalledTimes(1);
 });

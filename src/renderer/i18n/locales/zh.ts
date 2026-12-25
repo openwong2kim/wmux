@@ -2991,6 +2991,7 @@ export const zh = {
   'botsPage.askers.error.full': "此机器人已允许 50 人请求；请先移除一人。",
   'botsPage.askers.error.only-me': "要添加人员，请选择“受信任的作者”或“这些人”。",
   'room.approval.approve': "批准",
+  'room.approval.unseen': "看完全部内容后即可批准。",
   'room.approval.deny': "拒绝",
   'room.approval.always': "始终允许",
   'room.approval.alwaysTitle': '批准，并让此机器人以后在该仓库发起的合并请求不再询问即可通过（无论拉取请求由哪个工作者编写）——仅限自动合并会合并的内容（当前头部已通过验证、CI 通过、受信任的作者），不超过每日上限',

@@ -11,6 +11,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { RoomCard as RoomCardData } from '../../../../shared/room';
 import { useStore } from '../../../stores';
 import { ApprovalAnswers, ApprovePendingChip } from '../ApprovalAnswers';
+import { PRESS_ARM_MS, PRESS_STILL_MS } from '../steadyPress';
 import { approvalPhase, pendingForChip, refreshApprovals, setApprovalsApiForTests, type ApprovalView, type ApprovalsApi } from '../approvalsStore';
 import { ApprovalRules } from '../../Settings/ApprovalRules';
 
@@ -22,6 +23,7 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -31,6 +33,7 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   setApprovalsApiForTests(undefined);
 });
 
@@ -52,9 +55,15 @@ function fakeApi(requests: ApprovalView[]): ApprovalsApi & { decide: ReturnType<
   } as unknown as ApprovalsApi & { decide: ReturnType<typeof vi.fn> };
 }
 
-async function render(el: React.ReactElement) {
+async function shown(el: React.ReactElement) {
   await act(async () => root.render(el));
   await act(async () => { await refreshApprovals(); });
+}
+const pass = (ms: number) => act(async () => { vi.advanceTimersByTime(ms); });
+/** Shown for as long as its buttons wait. */
+async function render(el: React.ReactElement) {
+  await shown(el);
+  await pass(PRESS_ARM_MS);
 }
 
 describe('approvalPhase', () => {
@@ -274,5 +283,98 @@ describe('a key that asks first', () => {
     expect(container.textContent).toContain('room.approval.keyUse.closed.locked');
     expect(container.querySelector('[data-key-use-text]')).toBeNull();
     expect(container.querySelector('[data-testid="approval-approve"]')).toBeNull();
+  });
+});
+
+describe('when a press counts', () => {
+  const at = (id: string) => container.querySelector(`[data-testid="${id}"]`) as HTMLButtonElement;
+  /** A pointer's click; `.click()` is a key's. */
+  const point = (el: HTMLElement) => act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); });
+  const sized = (el: Element, over: Record<string, number>) => { for (const [k, v] of Object.entries(over)) Object.defineProperty(el, k, { configurable: true, writable: true, value: v }); };
+  const text = (style: React.CSSProperties) => createElement('div', { 'data-room-card-id': 'c1' },
+    createElement('div', { 'data-text': '', style }, 'long'), createElement(ApprovalAnswers, { card: card(), t }));
+
+  it('not in the first moment, nor in one after the card changed; no button takes the focus', async () => {
+    const api = fakeApi([req()]);
+    setApprovalsApiForTests(api);
+    await shown(createElement(ApprovalAnswers, { card: card(), t }));
+    for (const id of ['approval-deny', 'approval-always', 'approval-approve']) expect(at(id).disabled, id).toBe(true);
+    await pass(PRESS_ARM_MS - 1);
+    await act(async () => at('approval-approve').click());
+    expect(api.decide).not.toHaveBeenCalled();
+    await pass(1);
+    expect(at('approval-approve').disabled).toBe(false);
+    expect(document.activeElement).toBe(document.body);
+    await shown(createElement(ApprovalAnswers, { card: card({ body: 'another text' }), t }));
+    expect(at('approval-approve').disabled).toBe(true);
+    await pass(PRESS_ARM_MS);
+    await point(at('approval-approve'));
+    expect(api.decide).toHaveBeenCalledTimes(1);
+  });
+
+  it('not where the card moved to just now, under the pointer; a key press does', async () => {
+    const api = fakeApi([req()]);
+    setApprovalsApiForTests(api);
+    await render(createElement(ApprovalAnswers, { card: card(), t }));
+    const row = at('approval-approve').parentElement!;
+    let top = 100;
+    row.getBoundingClientRect = () => ({ left: 0, top }) as DOMRect;
+    await pass(PRESS_STILL_MS + 200);
+    top = 140;
+    await point(at('approval-approve'));
+    await pass(PRESS_STILL_MS - 100);
+    await point(at('approval-approve'));
+    expect(api.decide).not.toHaveBeenCalled();
+    await act(async () => at('approval-deny').click());
+    expect(api.decide).toHaveBeenCalledTimes(1);
+    await pass(200);
+    await point(at('approval-approve'));
+    expect(api.decide).toHaveBeenCalledTimes(2);
+  });
+
+  it('for Approve only once a long text was seen to its end, and Deny before it', async () => {
+    const api = fakeApi([req()]);
+    setApprovalsApiForTests(api);
+    await render(text({ overflowY: 'auto' }));
+    const box = container.querySelector('[data-text]')!;
+    sized(box, { scrollHeight: 900, clientHeight: 320, scrollTop: 0 });
+    await pass(200);
+    expect(at('approval-approve').disabled).toBe(true);
+    expect(at('approval-always').disabled).toBe(true);
+    expect(at('approval-deny').disabled).toBe(false);
+    expect(container.querySelector('[data-approval-unseen]')).not.toBeNull();
+    sized(box, { scrollTop: 580 });
+    await pass(200);
+    expect(at('approval-approve').disabled).toBe(false);
+    // Seen once is seen.
+    sized(box, { scrollTop: 0 });
+    await pass(200);
+    expect(at('approval-approve').disabled).toBe(false);
+    expect(container.querySelector('[data-approval-unseen]')).toBeNull();
+  });
+
+  it('not for Approve while the text is folded', async () => {
+    setApprovalsApiForTests(fakeApi([req()]));
+    await render(text({ overflowY: 'hidden' }));
+    const box = container.querySelector('[data-text]')!;
+    sized(box, { scrollHeight: 200, clientHeight: 60 });
+    await pass(200);
+    expect(at('approval-approve').disabled).toBe(true);
+    sized(box, { clientHeight: 200 });
+    await pass(200);
+    expect(at('approval-approve').disabled).toBe(false);
+  });
+
+  it('nor for the chip in its first moment, or once it stands for another request', async () => {
+    const api = fakeApi([req()]);
+    await act(async () => root.render(createElement(ApprovePendingChip, { pending: [req()], t, api })));
+    await act(async () => at('approve-pending-chip').click());
+    expect(api.decide).not.toHaveBeenCalled();
+    await pass(PRESS_ARM_MS);
+    await act(async () => root.render(createElement(ApprovePendingChip, { pending: [req(), req({ requestId: 'apr-aaaaaaaa2' })], t, api })));
+    expect(at('approve-pending-chip').disabled).toBe(true);
+    await pass(PRESS_ARM_MS);
+    await point(at('approve-pending-chip'));
+    expect(api.decide).toHaveBeenCalledTimes(2);
   });
 });

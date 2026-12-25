@@ -2853,6 +2853,7 @@ export const en = {
   'botsPage.askers.error.full': "This bot already lets 50 people ask it; remove one first.",
   'botsPage.askers.error.only-me': "Pick Trusted authors or These people to add someone.",
   'room.approval.approve': "Approve",
+  'room.approval.unseen': "Look through all of it, to its end, to approve.",
   'room.approval.deny': "Deny",
   'room.approval.always': "Always allow",
   'room.approval.alwaysTitle': "Approve, and let this bot's later merge requests on this repository go through without asking again (whoever's worker wrote the PR) — only what auto-merge would merge (a Verifier's pass at the head, CI green, a trusted author), up to the daily cap",

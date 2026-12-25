@@ -713,7 +713,7 @@ export function routineCardLines(r: ApprovalRoutine, o: { botId: string; botName
 /** Why a text an owner-asked card would show is not shown as it is saved,
  *  or null: what the card shows is what is saved, nothing hidden or cut. */
 export function ownerAskedTextProblem(text: string): string | null {
-  if (UNSHOWABLE.test(text)) return 'it holds control, bidi or zero-width characters, which the card would not show as they are saved';
+  if (UNSHOWABLE.test(text)) return 'it holds control, bidi, zero-width or other hidden characters, which the card would not show as they are saved';
   if (redactStoredSecrets(text) !== text) return 'it holds a stored secret, which the card would hide';
   const key = text.split('\n').map(secretValueKind).find((k) => k !== null);
   if (key) return `it holds a key (${key}); a secret goes through secret_request`;

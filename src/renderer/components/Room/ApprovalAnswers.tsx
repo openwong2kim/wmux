@@ -10,7 +10,8 @@
 // or why not, in main's words and never its code — a new head needs a new
 // request). Approve on an act echoes the payloadHash of the card it shows. "Started from outside text" says the bot's wake
 // carried an issue's or a PR's words. Every answer goes to main
-// (BOT_APPROVAL_IPC.decide), which decides whether it counts.
+// (BOT_APPROVAL_IPC.decide), which decides whether it counts. When a press
+// counts here: steadyPress.ts.
 import { BOT_IMPORT_APP_NAMES } from '../../../shared/botImportApps';
 import { useEffect, useState } from 'react';
 import type { ApprovalRuleNeed } from '../../../shared/botApproval';
@@ -19,6 +20,7 @@ import { useStore } from '../../stores';
 import Button from '../ui/Button';
 import { FOCUS_RING } from '../focusRing';
 import { KeyUseDetails } from './KeyUseDetails';
+import { useSteadyPress } from './steadyPress';
 import { approvalPhase, approvalsApi, refreshApprovals, useApprovals, type ApprovalView, type ApprovalsApi } from './approvalsStore';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -48,8 +50,10 @@ export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
     const timer = setInterval(() => setTick(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [phase.phase, now]);
-  if (!id) return null;
   const bridge = api === undefined ? approvalsApi() : api;
+  const canAnswer = !!bridge && !readOnly;
+  const steady = useSteadyPress(`${id} ${req?.payloadHash ?? ''} ${card.title}\n${card.body ?? ''}`, phase.phase === 'pending' && canAnswer);
+  if (!id) return null;
   const decide = async (decision: 'approve' | 'deny' | 'undo' | 'always') => {
     if (!bridge || busy) return;
     setBusy(true);
@@ -67,7 +71,6 @@ export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
       setBusy(false);
     }
   };
-  const canAnswer = !!bridge && !readOnly;
   // What an "always allow" rule from this request would still lack here.
   const needs = (req?.ruleNeeds ?? []).filter((n) => RULE_NEEDS.includes(n));
   return (
@@ -101,16 +104,17 @@ export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
         </p>
       )}
       {phase.phase === 'pending' && canAnswer && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button size="sm" variant="secondary" data-testid="approval-deny" disabled={busy} onClick={() => void decide('deny')}>{t('room.approval.deny')}</Button>
+        <div ref={steady.ref} className="flex flex-wrap items-center gap-1.5">
+          <Button size="sm" variant="secondary" data-testid="approval-deny" disabled={busy || !steady.armed} onClick={(e) => steady.press(e, () => void decide('deny'))}>{t('room.approval.deny')}</Button>
           {phase.canAlways && (
-            <Button size="sm" variant="secondary" data-testid="approval-always" disabled={busy} title={t('room.approval.alwaysTitle')} onClick={() => void decide('always')}>
+            <Button size="sm" variant="secondary" data-testid="approval-always" disabled={busy || !steady.armed || steady.unseen} title={t('room.approval.alwaysTitle')} onClick={(e) => steady.press(e, () => void decide('always'))}>
               {t('room.approval.always')}
             </Button>
           )}
-          <Button size="sm" variant="primary" data-testid="approval-approve" disabled={busy} onClick={() => void decide('approve')}>{t(req?.keyUse ? 'room.approval.keyUse.allow' : 'room.approval.approve')}</Button>
+          <Button size="sm" variant="primary" data-testid="approval-approve" disabled={busy || !steady.armed || steady.unseen} onClick={(e) => steady.press(e, () => void decide('approve'))}>{t(req?.keyUse ? 'room.approval.keyUse.allow' : 'room.approval.approve')}</Button>
         </div>
       )}
+      {phase.phase === 'pending' && canAnswer && steady.unseen && <p data-approval-unseen className="text-[11px] text-[var(--text-muted)]">{t('room.approval.unseen')}</p>}
       {phase.phase === 'pending' && canAnswer && phase.canAlways && !req?.ruleSkipped && needs.length > 0 && (
         <p data-approval-rule-needs className="text-[11px] text-[var(--text-muted)]">
           {t('room.approval.ruleNeeds', { needs: needs.map((n) => t(`room.approval.ruleNeed.${n}`)).join(t('room.approval.ruleNeedsJoin')) })}
@@ -149,6 +153,7 @@ export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
 export function ApprovePendingChip({ pending, t, api }: { pending: readonly Pick<ApprovalView, 'requestId' | 'payloadHash'>[]; t: T; api?: ApprovalsApi | null }): React.ReactElement | null {
   const [busy, setBusy] = useState(false);
   const bridge = api === undefined ? approvalsApi() : api;
+  const steady = useSteadyPress(pending.map((r) => `${r.requestId} ${r.payloadHash ?? ''}`).join(' '), !!bridge && pending.length > 0);
   if (!bridge || pending.length === 0) return null;
   const approveAll = async () => {
     if (busy) return;
@@ -163,15 +168,17 @@ export function ApprovePendingChip({ pending, t, api }: { pending: readonly Pick
     }
   };
   return (
-    <button
-      type="button"
-      data-testid="approve-pending-chip"
-      data-approve-ids={pending.map((r) => r.requestId).join(' ')}
-      disabled={busy}
-      onClick={() => void approveAll()}
-      className={`h-[26px] self-start px-2.5 rounded-[var(--chip-radius)] bg-[var(--selection)] text-[12px] text-[var(--text-main)] hover:bg-[var(--selection-hover)] hover:[--text-muted:var(--text-subtle)] disabled:opacity-60 ${FOCUS_RING}`}
-    >
-      {pending.length === 1 ? t('room.approval.chipOne') : t('room.approval.chip', { count: pending.length })}
-    </button>
+    <div ref={steady.ref} className="self-start">
+      <button
+        type="button"
+        data-testid="approve-pending-chip"
+        data-approve-ids={pending.map((r) => r.requestId).join(' ')}
+        disabled={busy || !steady.armed}
+        onClick={(e) => steady.press(e, () => void approveAll())}
+        className={`h-[26px] px-2.5 rounded-[var(--chip-radius)] bg-[var(--selection)] text-[12px] text-[var(--text-main)] hover:bg-[var(--selection-hover)] hover:[--text-muted:var(--text-subtle)] disabled:opacity-60 ${FOCUS_RING}`}
+      >
+        {pending.length === 1 ? t('room.approval.chipOne') : t('room.approval.chip', { count: pending.length })}
+      </button>
+    </div>
   );
 }

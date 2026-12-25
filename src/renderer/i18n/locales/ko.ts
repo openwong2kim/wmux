@@ -2238,6 +2238,7 @@ export const ko = {
   'botsPage.askers.error.full': "이미 50명입니다. 먼저 한 명을 빼세요.",
   'botsPage.askers.error.only-me': "사람을 넣으려면 '신뢰 작성자'나 '지정한 사람'을 고르세요.",
   'room.approval.approve': "승인",
+  'room.approval.unseen': "끝까지 살펴보면 승인할 수 있습니다.",
   'room.approval.deny': "거절",
   'room.approval.always': "항상 허용",
   'room.approval.alwaysTitle': '승인하고, 이 봇이 이 저장소에서 앞으로 요청하는 머지를 다시 묻지 않고 진행해요 (PR을 어느 워커가 만들었든) — 자동 머지가 머지할 것만 (헤드 검증 통과, CI 통과, 신뢰하는 작성자), 하루 한도까지',
