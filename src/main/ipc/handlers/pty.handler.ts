@@ -70,6 +70,7 @@ import { resolveClaudeExecutable } from '../../claude/resolveClaudeExecutable';
 import { scheduleInitialCommand } from './scheduleInitialCommand';
 import { reconnectSessionPipe } from './reconnectSessionPipe';
 import { RendererOutputFlow } from './rendererOutputFlow';
+import { SessionDeathDrain } from './sessionDeathDrain';
 import { createReplayResetGate } from './replayResetGate';
 import { createResyncNeededHandler, createSessionResync, type SessionResync } from './sessionResync';
 import { verifyLaunchLine, type LaunchLineRead } from './verifyLaunchLine';
@@ -853,7 +854,7 @@ export function missingCwdResult(resolution: ResolvedPtyCwd): { missingCwd?: str
   return resolution.missingCwd && !resolution.safeCwd ? { missingCwd: resolution.missingCwd } : {};
 }
 
-/** How long an exit waits for the output a lagging renderer left in the session's pipe. */
+/** How long an exit waits for the output still in the session's pipe. The daemon closes it right after. */
 const EXIT_OUTPUT_DRAIN_MS = 1_000;
 
 // Per main process, across handler registrations (daemon generations): a
@@ -2671,6 +2672,7 @@ export function registerPTYHandlers(
   }));
 
   // Listen for daemon session:died events and forward to renderer
+  let sessionDeaths: SessionDeathDrain<{ sessionId: string; exitCode: number | null; signal?: number }> | null = null;
   let onDaemonSessionDied: ((payload: { sessionId: string; exitCode: number | null; signal?: number }) => void) | null = null;
   if (useDaemon && daemonClient) {
     const finishSessionDied = (payload: { sessionId: string; exitCode: number | null; signal?: number }) => {
@@ -2678,6 +2680,7 @@ export function registerPTYHandlers(
       // the shell's final lines land ahead of "[Process exited...]" (same
       // drain-before-exit contract as local-mode PTYBridge).
       dataBatcher.finishSession(payload.sessionId);
+      outputFlow?.reset(payload.sessionId);
       const win = getWindow?.();
       if (win && !win.isDestroyed()) {
         win.webContents.send(IPC.PTY_EXIT, payload.sessionId, payload.exitCode ?? -1, payload.signal ?? null);
@@ -2697,13 +2700,13 @@ export function registerPTYHandlers(
       // #3049 — nor is a dead one; a pane recreated in its place records itself.
       getUserShellRecord(app.getPath('userData')).remove(payload.sessionId);
     };
+    sessionDeaths = new SessionDeathDrain(
+      (sessionId) => daemonClient.drainSessionPipe(sessionId, EXIT_OUTPUT_DRAIN_MS),
+      finishSessionDied,
+    );
     onDaemonSessionDied = (payload) => {
-      // The renderer was behind when the program ended: its last output is
-      // still in the pipe, and goes ahead of the exit marker.
-      const lagging = outputFlow?.isLagging(payload.sessionId) === true;
-      outputFlow?.reset(payload.sessionId);
-      if (!lagging) { finishSessionDied(payload); return; }
-      void daemonClient.drainSessionPipe(payload.sessionId, EXIT_OUTPUT_DRAIN_MS).then(() => finishSessionDied(payload));
+      outputFlow?.end(payload.sessionId);
+      sessionDeaths?.died(payload);
     };
     daemonClient.on('session:died', onDaemonSessionDied);
   }
@@ -2741,6 +2744,8 @@ export function registerPTYHandlers(
   let onDaemonAgentProcessExit: ((payload: { sessionId: string; slug?: string | null }) => void) | null = null;
   if (useDaemon && daemonClient) {
     onDaemonSessionRestarted = (payload) => {
+      // The death before this restart may still be reading its last output.
+      sessionDeaths?.settle(payload.sessionId);
       // The daemon stopped the dead PTY's pipe; the renderer's reconnect on
       // this restart must attach the new one, never keep main's old socket
       // (its close may not have arrived yet). The new PTY has no startup line.
@@ -2826,6 +2831,7 @@ export function registerPTYHandlers(
       // P1-3: deliver any buffered bytes while this handler generation still
       // owns the window, then stop batching — a re-registered handler gets a
       // fresh batcher, so generations can never interleave.
+      sessionDeaths?.settleAll();
       dataBatcher.dispose();
       outputFlow?.dispose();
       daemonClient.removeListener('session-pipe:open', onSessionPipeOpen);
