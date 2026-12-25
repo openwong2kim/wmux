@@ -59,7 +59,7 @@ describe('a read in a connected folder', () => {
   it('is allowed by its real path, noted first, and marks nothing', async () => {
     const p = put('docs/a/list.md');
     expect(await read(p)).toEqual({ ok: true, input: { file_path: p } });
-    expect(note).toHaveBeenCalledWith(BOT, ['connectedRead']);
+    expect(note).toHaveBeenCalledWith(BOT, ['connectedRead'], [folder.path]);
     expect(mark).not.toHaveBeenCalled();
     expect(await decideConnectedRead('Grep', { pattern: 'x', path: folder.path }, folder, ctx)).toMatchObject({ ok: true });
     expect(await decideConnectedRead('Glob', { pattern: '**/*', path: folder.path }, folder, ctx)).toMatchObject({ ok: true });
@@ -126,7 +126,7 @@ describe('a read in a connected folder', () => {
       change.note.mockClear();
       mark.mockClear();
       await go();
-      expect(change.note.mock.calls).toEqual([[BOT, ['connectedRead']], [BOT, ['connectedRead', 'noSearch']]]);
+      expect(change.note.mock.calls).toEqual([[BOT, ['connectedRead'], [folder.path]], [BOT, ['connectedRead', 'noSearch'], [folder.path]]]);
       expect(mark).toHaveBeenCalledTimes(1);
     }
   });
@@ -140,7 +140,7 @@ describe('a read in a connected folder', () => {
     list = [{ ...folder, outside: true, noSearch: true }];
     expect(await decideConnectedRead('Glob', { pattern: '*', path: folder.path }, folder, ctx)).toMatchObject({ ok: true });
     expect(mark).toHaveBeenCalledTimes(2);
-    expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead', 'noSearch']);
+    expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead', 'noSearch'], [folder.path]);
   });
 
   it('never waits for a drive that does not answer, and lets it be for a while', async () => {
@@ -304,11 +304,11 @@ it('a search of the repository that takes in connected folders leaves on the con
   expect(await noteCoveredFolders(path.join(dir, 'elsewhere'), ctx)).toBeNull();
   expect(note).not.toHaveBeenCalled();
   expect(await noteCoveredFolders(dir, ctx)).toBeNull();
-  expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead']);
+  expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead'], [folder.path]);
   expect(mark).not.toHaveBeenCalled();
   list = [{ ...folder, outside: true, noSearch: true }];
   expect(await noteCoveredFolders(dir, ctx)).toBeNull();
-  expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead', 'noSearch']);
+  expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead', 'noSearch'], [folder.path]);
   expect(mark).toHaveBeenCalledTimes(1);
   expect(await noteCoveredFolders(dir, { ...ctx, note: async () => { throw new Error('disk'); } })).toMatch(/could not save/);
 });

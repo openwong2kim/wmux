@@ -647,7 +647,7 @@ export function buildWakePrompt(input: WakePromptInput): string {
       lines.push(
         '',
         (r.allowedAt !== undefined
-          ? `The owner allowed (at ${new Date(r.allowedAt).toISOString()}) the fan-out you asked for, with the keys it names, once; other arguments are a new question to them: `
+          ? `The owner allowed (at ${new Date(r.allowedAt).toISOString()}) the fan-out you asked for, with any keys it names, once; other arguments are a new question to them: `
           : `A worker slot is free for the fan-out you asked for at ${new Date(r.heldAt).toISOString()}, when every worker slot was in use (a full slot is not a budget limit; wmux held the request): `)
           + `${r.titles.map((t) => `"${oneLineName(t)}"`).join(', ')}.`,
       );

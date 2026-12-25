@@ -1831,14 +1831,14 @@ describe('BotRuntime', () => {
     await settle(10);
     r.runtime.wake(id, { threadId: 'general' });
     await settle(10);
-    await noteConversationSaved(id, ['connectedRead', 'noSearch']);
+    await noteConversationSaved(id, ['connectedRead', 'noSearch'], ['/docs']);
     // Not one tick later: another store reads the file as it is now.
     const now = new BotSessionStore(botSessionsPath(dir));
     now.load();
-    expect(now.get(id)).toMatchObject({ notes: ['connectedRead', 'noSearch'] });
+    expect(now.get(id)).toMatchObject({ notes: ['connectedRead', 'noSearch'], folders: ['/docs'] });
     r.adapters.at(-1)!.end();
     await settle(10);
-    expect(r.sessions.get(id)).toMatchObject({ notes: ['connectedRead', 'noSearch'] });
+    expect(r.sessions.get(id)).toMatchObject({ notes: ['connectedRead', 'noSearch'], folders: ['/docs'] });
     r.runtime.dispose();
     await Promise.all([r.store.flush(), r.queue.flush(), r.sessions.flush()]);
     __resetConversationMarksForTesting();

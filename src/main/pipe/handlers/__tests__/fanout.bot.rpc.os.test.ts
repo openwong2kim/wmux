@@ -50,7 +50,7 @@ import { SecretUseLog, setSecretUseLog } from '../../../factory/vaultLog';
 import type { GatewayOAuth } from '../../../connectors/workerGateway';
 import type { Connector } from '../../../../shared/botConnector';
 import type { ConnectorCheckResult } from '../../../../shared/connectorCheck';
-import { takeMarkRefusals } from '../../../factory/conversationMarks';
+import { __resetConversationMarksForTesting, noteConversationSaved, setConversationMarkSaver, startConversation, takeMarkRefusals } from '../../../factory/conversationMarks';
 
 const REPO = nodePath.resolve('/repo');
 const WMUX_DIR = nodePath.resolve('/wmux-data');
@@ -331,13 +331,13 @@ describe('task.fanout.start — bot origin', () => {
       secrets.setRule('NPM_TOKEN', { ask: true });
       setSecretStore(secrets);
       setSecretGrantSource(() => secrets);
-      const cards: Array<{ tasks: Array<{ title: string; text: string; files?: string[] }>; payloadHash: string }> = [];
+      const cards: Array<{ tasks: Array<{ title: string; text: string; files?: string[] }>; above: Array<{ code: string }>; keys: unknown[]; payloadHash: string }> = [];
       const held: unknown[] = [];
       const asks = new KeyAsks({
         file: nodePath.join(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'wp2-fanout-asks-')), 'key-asks.json'),
         approvals: () => ({
-          askKeyUse: (_b: unknown, i: { keyUse: { tasks: (typeof cards)[number]['tasks'] }; payloadHash: string }) => {
-            cards.push({ tasks: i.keyUse.tasks, payloadHash: i.payloadHash });
+          askKeyUse: (_b: unknown, i: { keyUse: Pick<(typeof cards)[number], 'tasks' | 'above' | 'keys'>; payloadHash: string }) => {
+            cards.push({ tasks: i.keyUse.tasks, above: i.keyUse.above, keys: i.keyUse.keys, payloadHash: i.payloadHash });
             return { ok: true, request: { requestId: `apr-${cards.length}`, cardId: 'c', threadId: 'general', tainted: false } };
           },
           withdraw: () => true, lapsedKeyUse: () => undefined,
@@ -405,6 +405,47 @@ describe('task.fanout.start — bot origin', () => {
       await r.flush();
       expect(r.start).toHaveBeenCalledTimes(2);
       expect(q.cards).toHaveLength(1);
+    });
+
+    it('a conversation that read outside text and a connected folder asks before every start, with one card for both reasons; with only one of the two it does not', async () => {
+      const q = asking();
+      const plain = { secretNames: undefined };
+      const start = async (r: Rig, n: number, over: Record<string, unknown>) => { r.setWake(`w-${n}`); return r.call(ask({ idempotencyKey: `wake:w-${n}:1`, ...over }), botCtx('lead')); };
+      setConversationMarkSaver(async () => undefined);
+      try {
+        const r = rig('lead');
+        startConversation(BOT_ID, { tainted: false, signedIn: false }, { fresh: true });
+        await noteConversationSaved(BOT_ID, ['connectedRead'], ['/docs']);
+        expect(await start(r, 2, plain)).toMatchObject({ ok: true });
+        startConversation(BOT_ID, { tainted: true, signedIn: false }, { fresh: true });
+        expect(await start(r, 3, { ...plain, prompt: 'second' })).toMatchObject({ ok: true });
+        expect(q.cards).toEqual([]);
+        await r.flush();
+        const before = r.start.mock.calls.length;
+
+        await noteConversationSaved(BOT_ID, ['connectedRead'], ['/docs']);
+        expect(errorOf(await start(r, 4, { ...plain, prompt: 'third' })).message).toContain('connected folders');
+        expect(q.cards.at(-1)).toMatchObject({ keys: [], above: [{ code: 'both', names: ['/docs'] }] });
+        q.allow();
+        // Another folder read since the yes: a new question.
+        await noteConversationSaved(BOT_ID, ['connectedRead'], ['/letters']);
+        errorOf(await start(r, 5, { ...plain, prompt: 'third' }));
+        expect(q.cards).toHaveLength(2);
+        q.allow();
+        expect(await start(r, 6, { ...plain, prompt: 'third' })).toMatchObject({ ok: true });
+        await r.flush();
+        expect(r.start.mock.calls.length).toBe(before + 1);
+        // The yes was for one start.
+        errorOf(await start(r, 7, { ...plain, prompt: 'third' }));
+        expect(q.cards).toHaveLength(3);
+
+        errorOf(await start(r, 8, { prompt: 'with a key' }));
+        expect(q.cards.at(-1)).toMatchObject({ keys: [{ name: 'NPM_TOKEN' }], above: [{ code: 'messages' }, { code: 'both' }] });
+        expect(q.cards).toHaveLength(4);
+      } finally {
+        setConversationMarkSaver(null);
+        __resetConversationMarksForTesting();
+      }
     });
 
     it('a workflow step with such a key is refused, not asked about: its start could not wait', async () => {

@@ -73,7 +73,9 @@ export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
     <div data-approval-answers={id} data-approval-phase={phase.phase} className="mt-1.5 flex flex-col gap-1">
       {req?.keyUse && <KeyUseDetails use={req.keyUse} pending={phase.phase === 'pending'} t={t} />}
       {phase.phase === 'pending' && req?.keyUse?.above.map((l) => (
-        <p key={l.code} data-key-use-above={l.code} className="text-[11px] text-[var(--text-muted)]">{t(`room.approval.keyUse.${l.code}`)}</p>
+        <p key={l.code} data-key-use-above={l.code} className="text-[11px] text-[var(--text-muted)]">{l.code === 'both' ? t(l.names.length > 0 ? 'room.approval.keyUse.both' : 'room.approval.keyUse.bothUnknown', { folders: l.names.join(', ') })
+            : l.code === 'repoIn' ? t('room.approval.keyUse.repoIn', { folder: l.folder })
+              : t(`room.approval.keyUse.${l.code}`)}</p>
       ))}
       {req?.tainted && !req.keyUse && (
         <p data-approval-outside className="text-[11px] text-[var(--text-muted)]">{req.skill?.importedApp && BOT_IMPORT_APP_NAMES[req.skill.importedApp] ? t('room.approval.outsideApp', { app: BOT_IMPORT_APP_NAMES[req.skill.importedApp] }) : t(req.skill?.imported ? 'room.approval.outsideFile' : 'room.approval.outside')}</p>

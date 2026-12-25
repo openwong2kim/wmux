@@ -270,8 +270,9 @@ export interface ApprovalKeyUse {
   /** What the owner is asked about, in the bot's words. */
   subject: string;
   /** The lines right above the buttons, by their code: the bot can send its
-   *  running worker more messages and resume it; it had read outside text. */
-  above: Array<{ code: 'messages' | 'outside' }>;
+   *  running worker more messages and resume it; it had read outside text; it had read both that and these
+   *  connected folders (none named: not known which); the repository is in one. */
+  above: Array<{ code: 'messages' | 'outside' } | { code: 'both'; names: string[] } | { code: 'repoIn'; folder: string }>;
   keys: Array<{ name: string; connection?: string }>;
   /** Keys the tasks get too, which do not ask first. */
   also?: string[];
@@ -279,6 +280,8 @@ export interface ApprovalKeyUse {
   tasks: Array<{ title: string; text: string; files?: string[] }>;
   /** The fan-out preset the bot picked: how its workers run. '' : not kept. */
   preset: string;
+  /** The repository the workers run in. */
+  repo?: string;
   /** The thread the bot named for the tasks. */
   thread?: string;
   /** The commit (and review) the tasks start from, when the bot named one. */

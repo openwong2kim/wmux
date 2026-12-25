@@ -71,7 +71,7 @@ import type { BotWorkflow } from '../../shared/botWorkflow';
 import type { WakeItem, WakeReason } from '../../shared/wake';
 import { taskIdOfFactId } from './wakePrompt';
 import { factInIsland, isGuestWorkspace } from './guestWorkspaces';
-import { conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationTainted, signedInStaysOut } from './conversationMarks';
+import { conversationFolders, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationTainted, signedInStaysOut } from './conversationMarks';
 
 /** Facts whose payload is text from outside: GitHub's, or a Google account's mail and calendar. */
 export const OUTSIDE_TEXT_FACT_KINDS: ReadonlySet<FactKind> = new Set<FactKind>([
@@ -939,6 +939,14 @@ export function routineHoldsBoth(botId: string): string | null {
   return runningRoutineWake(botId) !== null
     ? 'this routine has read outside text and one of the owner\'s connected folders, and nobody watches it, so it goes to the web no more and starts no worker; finish with what you have, or tell the owner'
     : null;
+}
+
+/** Whether the bot's conversation holds both outside text and what it read in
+ *  the owner's connected folders: what it sends to a worker is then put to the
+ *  owner first (keyAsk.ts leaveReason). The folders, as far as they are known;
+ *  null: it does not. */
+export function conversationHoldsBoth(botId: string): { folders: string[] } | null {
+  return conversationNoted(botId, 'connectedRead') && conversationTainted(botId) ? { folders: conversationFolders(botId) } : null;
 }
 
 /** The id of the routine's wake `botId` is running now; null: none, or it

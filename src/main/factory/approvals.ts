@@ -1580,7 +1580,7 @@ export class ApprovalService {
   askKeyUse(bot: BotBinding, input: { keyUse: ApprovalKeyUse; payloadHash: string; title: string; notice: CardNotice }): { ok: true; request: ApprovalView; duplicate?: true } | Refusal {
     this.expire();
     const wake = this.ports.runningWake(bot.botId);
-    if (!wake) return refuse('not_running', 'the owner is asked about a key only during a wake');
+    if (!wake) return refuse('not_running', 'the owner is asked only during a wake');
     if (guestSourcedWake(wake)) return refuse('not_now', GUEST_TURN_STARTS_NO_WORKERS);
     let profile: BotProfile | null = null;
     try {
@@ -1597,7 +1597,7 @@ export class ApprovalService {
       return refuse('not_now', 'the owner said no to exactly this: do not ask again unless they bring it up');
     }
     if (mine.filter((r) => r.state === 'pending').length >= KEY_ASKS_PER_BOT) {
-      return refuse('too_many', `the owner has ${KEY_ASKS_PER_BOT} questions of yours about keys to answer first; end the turn and wait for them`);
+      return refuse('too_many', `the owner has ${KEY_ASKS_PER_BOT} questions of yours about tasks to answer first; end the turn and wait for them`);
     }
     const at = this.now();
     const record: StoredApproval = {

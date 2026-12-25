@@ -90,7 +90,7 @@ import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from
 import { endHandsOnLifecycle } from './handGrants';
 import { WEB_ADDRESS_LIMITS, cutPages, noteCutPage, noteOwnerAddresses, noteOwnerCards } from './webAddresses';
 import { clearSources } from './botWeb';
-import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, markConversationSaved, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
+import { CONVERSATION_FOLDERS_MAX, savedConversationFolders, answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, markConversationSaved, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -132,6 +132,8 @@ export interface BotSessionRecord {
   resumeAt?: string;
   /** conversationMarks.ts ConversationNote. */
   notes?: ConversationNote[];
+  /** The connected folders the conversation has read. */
+  folders?: string[];
   updatedAt: number;
 }
 
@@ -185,6 +187,7 @@ export class BotSessionStore {
         ...(r.maybeSignedIn === true ? { maybeSignedIn: true as const } : {}),
         ...(typeof r.resumeAt === 'string' && r.resumeAt && r.resumeAt.length <= 200 ? { resumeAt: r.resumeAt } : {}),
         ...(Array.isArray(r.notes) ? { notes: r.notes.filter((n): n is ConversationNote => n === 'connectedRead' || n === 'noSearch') } : {}),
+        ...(Array.isArray(r.folders) ? { folders: r.folders.filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 4096).slice(0, CONVERSATION_FOLDERS_MAX) } : {}),
         updatedAt: r.updatedAt as number,
       });
     }
@@ -512,11 +515,12 @@ export function savedMarks(rec: Pick<BotSessionRecord, 'tainted' | 'signedIn'>):
   return { tainted: tainted || rec.signedIn === true, signedIn: rec.signedIn ?? false };
 }
 
-function savedConversation(botId: string): Pick<BotSessionRecord, 'conversation' | 'maybeSignedIn' | 'cutPages' | 'notes'> {
+function savedConversation(botId: string): Pick<BotSessionRecord, 'conversation' | 'maybeSignedIn' | 'cutPages' | 'notes' | 'folders'> {
   const id = conversationId(botId);
   const notes = conversationNotes(botId);
+  const folders = savedConversationFolders(botId);
   const cut = cutPages(botId).map(redactStoredSecrets);
-  return { ...(id ? { conversation: id } : {}), ...(maybeSignedInNoted(botId) ? { maybeSignedIn: true as const } : {}), ...(cut.length > 0 ? { cutPages: cut } : {}), ...(notes.length > 0 ? { notes } : {}) };
+  return { ...(id ? { conversation: id } : {}), ...(maybeSignedInNoted(botId) ? { maybeSignedIn: true as const } : {}), ...(cut.length > 0 ? { cutPages: cut } : {}), ...(notes.length > 0 ? { notes } : {}), ...(folders.length > 0 ? { folders } : {}) };
 }
 
 /** The marks `rec` holds with `m` added (none taken away). */
@@ -1660,6 +1664,7 @@ export class BotRuntime {
       ...(saved?.conversation ? { id: saved.conversation } : {}),
       ...(saved?.maybeSignedIn ? { maybeSignedIn: true } : {}),
       ...(saved?.notes ? { notes: saved.notes } : {}),
+      ...(saved?.folders ? { folders: saved.folders } : {}),
       other: !!saved && this.lastOwn.has(profile.id) && this.lastOwn.get(profile.id) !== saved.sessionId,
     });
     for (const url of saved?.cutPages ?? []) noteCutPage(profile.id, url);

@@ -16,8 +16,10 @@
 //
 // Why a start is asked about is its caller's (AskReason): what it is about, the
 // lines right above the buttons, what the permit is for, and when the question
-// has no answer any more. A key that asks before each use is the one reason
-// there is (keyReason).
+// has no answer any more. There are two: a key that asks before each use
+// (keyReason), and a conversation that holds both outside text and what the bot
+// read in the owner's connected folders (leaveReason): the task's text could
+// carry the one out because the other said so.
 //
 // The questions live in memory, like the permits. `key-asks.json` holds only
 // which cards are open (names, titles, no text): after a restart those cards
@@ -73,6 +75,8 @@ export interface KeyAskInput {
   reason: AskReason;
   /** The fan-out's connections, as the library has them now. */
   connectors: readonly Connector[];
+  /** The repository its workers run in. */
+  repo?: string;
   /** Its tasks as their workers read them. */
   tasks: ApprovalKeyUse['tasks'];
 }
@@ -112,6 +116,22 @@ export function keyReason(a: { bot: { botId: string; name: string }; keys: reado
   };
 }
 
+/** The bot's conversation holds outside text and what it read in `folders`
+ *  (wakeTaint.ts conversationHoldsBoth). A folder read since the yes is a new
+ *  question. `repoIn`: the connected folder the task's repository is or lies in. */
+export function leaveReason(a: { bot: { name: string }; folders: readonly string[]; repoIn?: string }): AskReason {
+  const folders = [...a.folders].sort();
+  return {
+    items: [{ kind: 'leave', id: JSON.stringify(folders) }],
+    subject: 'a start from a conversation that read both outside text and their connected folders',
+    title: `Let ${a.bot.name} start this task?`,
+    notice: { code: 'start.ask', args: { bot: a.bot.name } },
+    keys: [],
+    above: [...(a.repoIn ? [{ code: 'repoIn' as const, folder: a.repoIn }] : []), { code: 'both', names: folders }],
+    closedNow: () => null,
+  };
+}
+
 /** Several reasons to ask about one start: one question, whose yes is for all
  *  of them. The first gives the title; a line two of them bring stands once;
  *  it ends when any of them has no answer any more. */
@@ -125,7 +145,8 @@ export function joinReasons(first: AskReason, ...more: readonly AskReason[]): As
     subject: all.map((r) => r.subject).join(' and '),
     keys: all.flatMap((r) => r.keys),
     ...(also.length > 0 ? { also } : {}),
-    above: [...above.values()],
+    // What the folders' line says of outside text is not said twice.
+    above: [...above.values()].filter((l) => l.code !== 'outside' || !above.has('both')),
     closedNow: () => {
       for (const r of all) {
         const closed = r.closedNow();
@@ -209,6 +230,7 @@ export class KeyAsks {
       connections: a.connectors.map((c) => ({ name: c.name, address: connectorAddress(c) })),
       tasks: a.tasks.map((t) => ({ ...t })),
       preset: args.preset?.trim() || 'default',
+      ...(a.repo ? { repo: a.repo } : {}),
       ...(args.thread_id ? { thread: args.thread_id } : {}),
       ...(args.checkout ? { checkout: args.checkout.fetch_ref ? `${args.checkout.fetch_ref} (${args.checkout.sha})` : args.checkout.sha } : {}),
     };
@@ -257,7 +279,7 @@ export class KeyAsks {
     if (keys.length > 0) this.ports.uses()?.notAllowed({ botId: r.botId, items: keys, titles: names, outcome: how === 'denied' ? 'refused' : 'lapsed' });
     if (how === 'gone' || how === 'stopped') return;
     const at = { bot: { botId: r.botId, workspaceId: r.workspaceId }, threadId: r.threadId, tainted: r.tainted };
-    if (how === 'denied') this.tell(at, r.requestId, how, `The owner did not allow ${subject} for ${titles(names)}.`, 'It did not start. Do not ask again, also not in other words, unless the owner brings it up. Go on without it, or say what cannot be done without it.');
+    if (how === 'denied') this.tell(at, r.requestId, how, `The owner did not allow ${subject} for ${titles(names)}.`, 'It did not start. Do not ask again, also not in other words, unless the owner brings it up. Go on without it, or say what cannot be done without it: you can still answer the owner in the chat.');
     else this.tell(at, r.requestId, how, `The question about ${subject} for ${titles(names)} was closed.`, `It did not start: ${CLOSED_WORDS[how]}.`);
   }
 

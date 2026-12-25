@@ -173,7 +173,7 @@ export async function decideConnectedRead(toolName: string, input: Record<string
     kept = current;
     try {
       // Before the read, and on disk: a restart must not lose them.
-      await (ctx.note ?? noteConversationSaved)(ctx.botId, ['connectedRead', ...(kept.noSearch ? ['noSearch' as const] : [])]);
+      await (ctx.note ?? noteConversationSaved)(ctx.botId, ['connectedRead', ...(kept.noSearch ? ['noSearch' as const] : [])], [folder.path]);
       if (kept.outside || sizes === null || (at.file && toolName !== 'Glob' && marks(at, ctx.records))) await (ctx.mark ?? ((id) => markConversationSaved(id, 'tainted')))(ctx.botId);
     } catch {
       return no(NOT_SAVED);
@@ -200,7 +200,7 @@ export async function noteCoveredFolders(at: string, ctx: Pick<ConnectedContext,
         for (const f of covered) noteFolderRead(ctx.botId, f.path);
         return null;
       }
-      await (ctx.note ?? noteConversationSaved)(ctx.botId, ['connectedRead', ...(noSearch ? ['noSearch' as const] : [])]);
+      await (ctx.note ?? noteConversationSaved)(ctx.botId, ['connectedRead', ...(noSearch ? ['noSearch' as const] : [])], covered.map((f) => f.path));
       if (outside) await (ctx.mark ?? ((id) => markConversationSaved(id, 'tainted')))(ctx.botId);
       kept.read = true;
       kept.noSearch ||= noSearch;

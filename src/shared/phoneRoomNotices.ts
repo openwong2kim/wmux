@@ -121,6 +121,9 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   // A bot's task needs keys the owner is asked about first (approvals.ts);
   // on an `approval` card, answered on the computer.
   'key.ask': bodied('key.ask', { bot: 'string', keys: 'string' }),
+  // The same card for a bot whose conversation read outside text and the
+  // owner's connected folders.
+  'start.ask': bodied('start.ask', { bot: 'string' }),
   'budget.held': titled('budget.held', { bot: 'string', until: 'number' }, ['room.notice.budget.held.at', 'room.notice.budget.held.manual']),
   'bot.usageLimit': titled('bot.usageLimit', { bot: 'string', until: 'number' }),
   'bot.error': titled('bot.error', { bot: 'string' }),
