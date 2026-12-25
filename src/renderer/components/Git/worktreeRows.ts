@@ -22,6 +22,8 @@ export interface DiffStat {
   deletions: number;
   /** The read failed; the stat cell degrades to a dash with this as its title. */
   error: string | null;
+  /** Submodules are checked out there, and changes inside them are not counted. */
+  submodules?: true;
 }
 
 /** A workspace whose repo resolved to one of this repo's worktrees. */
@@ -121,6 +123,7 @@ export const STALE_WORKTREE_DAYS = 14;
 //                it is a cleanup candidate (below).
 //   uncommitted  no workspace, and uncommitted changes: work nobody is on.
 //   cleanup      not the main worktree, not locked, not a merge session's,
+//                no submodules checked out in it (git removes none such),
 //                and: its workspace's PR is merged (see inUse), or no
 //                workspace and prunable (its folder is gone), or no
 //                workspace, a tree known to be clean, and detached or quiet
@@ -169,7 +172,7 @@ export function classifyWorktree(row: GitWorktreeRow, s: WorktreeSignals): Workt
   const e = row.entry;
   const clean = row.stat !== null && row.stat.error === null && row.stat.files === 0;
   const dirty = row.stat !== null && row.stat.error === null && row.stat.files > 0;
-  const removable = !row.isMain && !e.integration && e.locked === null;
+  const removable = !row.isMain && !e.integration && e.locked === null && !row.stat?.submodules;
   const agentThere = s.busyWorktrees.has(row.key);
   if (row.workspaces.length > 0 || agentThere) {
     const merged = row.workspaces.some((w) => w.pr?.state === 'merged');

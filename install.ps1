@@ -294,8 +294,8 @@ if (-not $FromSource) {
     Write-Host ""
     Write-Host "  Installation started — follow the Setup window to finish." -ForegroundColor Green
     Write-Host ""
-    Write-Host "  Note: the installer is not yet code-signed, so Windows SmartScreen may" -ForegroundColor DarkGray
-    Write-Host "        show 'unknown publisher' — click More info -> Run anyway." -ForegroundColor DarkGray
+    Write-Host "  Note: Windows SmartScreen may still warn about a new release. Click More info," -ForegroundColor DarkGray
+    Write-Host "        check that the publisher is SIGNPATH FOUNDATION, then Run anyway." -ForegroundColor DarkGray
     Write-Host ""
     Write-Host "  If the installer is blocked with NO 'Run anyway' option, Smart App Control" -ForegroundColor DarkGray
     Write-Host "  (SAC) may be enforcing on this device. Check with:" -ForegroundColor DarkGray

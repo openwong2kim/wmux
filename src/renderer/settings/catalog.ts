@@ -175,6 +175,7 @@ export const SETTINGS_CATALOG: SettingsCatalogEntry[] = [
 
   { id: 'sound', tab: 'notifications', labelKey: 'settings.sound', descKey: 'settings.soundDesc', synonyms: 'sound audio beep alarm 소리' },
   { id: 'toast', tab: 'notifications', labelKey: 'settings.toast', descKey: 'settings.toastDesc', synonyms: 'toast popup banner' },
+  { id: 'finishedpane', tab: 'notifications', labelKey: 'settings.finishedPane', descKey: 'settings.finishedPaneDesc', synonyms: 'finished done complete pane blink flash green border whole 완료 깜빡임 테두리' },
   { id: 'osnotify', tab: 'notifications', labelKey: 'settings.ring', descKey: 'settings.ringDesc', synonyms: 'system toast windows macos banner' },
   { id: 'inboxonlaunch', tab: 'notifications', labelKey: 'settings.inboxOnLaunch', descKey: 'settings.inboxOnLaunchDesc', synonyms: 'inbox catch up launch start startup first screen open 시작 수신함 따라잡기' },
   { id: 'catmute', tab: 'notifications', labelKey: 'settings.notificationCategories', descKey: 'settings.notificationCategoriesDesc', synonyms: 'mute category subagent approval' },

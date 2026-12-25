@@ -202,6 +202,9 @@ const PROTECTED_GATE_EXEMPT: ReadonlySet<string> = new Set([
   'browser.navigationPolicy.get',
 ]);
 
+/** What an agent hears about a tab that ChromeBackendClient.keepsBehind keeps out of sight. */
+const BEHIND_NOTE = "The user does not see this: their settings keep agents' work behind their windows. To show them a tab you opened, ask them to choose Show in Chrome in the pane's menu.";
+
 /** Most files one upload may set, and the longest selector it takes. */
 const UPLOAD_MAX_FILES = 64;
 const UPLOAD_MAX_SELECTOR_CHARS = 2048;
@@ -2557,6 +2560,9 @@ export function registerBrowserRpc(
   /** BrowserTabDescriptor for a chrome tab — paneId is synthetic (no pane).
    *  surfaceId is the launcher's STABLE id, never the CDP targetId (which
    *  Chrome may swap under the tab at any time). */
+  /** An agent must not say it has shown the user a tab that stays behind their windows. */
+  const unseenNote = (client: ChromeBackendClient): { note?: string } => (client.keepsBehind?.() ? { note: BEHIND_NOTE } : {});
+
   const chromeTabDescriptor = (
     t: { surfaceId: string; url: string; title?: string; owner?: LiveTabOwner },
     caller?: OpenerCaller,
@@ -3697,7 +3703,7 @@ export function registerBrowserRpc(
           // Before the descriptor is built, so the reply already reports this
           // caller as the opener of the tab it just asked for.
           if (caller.openerKey) surfaceOpeners.note(opened.surfaceId, caller.openerKey, chrome.callerPtyId);
-          return { ok: true, action: 'new', tab: chromeTabDescriptor(opened, caller) };
+          return { ok: true, action: 'new', tab: chromeTabDescriptor(opened, caller), ...unseenNote(launcher) };
         } catch (error) {
           return browserTabsError(
             'BROWSER_TAB_CREATE_FAILED',
@@ -3831,6 +3837,7 @@ export function registerBrowserRpc(
             { ...match, ...(launcher.writeScope && { owner: ownerOf(match.surfaceId) }) },
             caller,
           ),
+          ...unseenNote(launcher),
         };
       }
       // action === 'close'. Closing a tab is a write, so it goes through the
@@ -4036,7 +4043,7 @@ export function registerBrowserRpc(
       if (openerKey) surfaceOpeners.note(opened.surfaceId, openerKey, callerPtyId);
       // The launcher's stable surfaceId keeps the engine's auto-open→pin
       // contract AND survives Chrome swapping the target behind the tab.
-      return { ok: true, backend: 'chrome', surfaceId: opened.surfaceId, url: opened.url };
+      return { ok: true, backend: 'chrome', surfaceId: opened.surfaceId, url: opened.url, ...unseenNote(launcher) };
     }
     // A private open on the 'external' backend stays in the app: the OS
     // browser cannot honour "private", and the builtin webview always exists.
@@ -4464,7 +4471,7 @@ export function registerBrowserRpc(
     // (#810 scope-coverage guard).
     const { client } = await chrome();
     const opened = await keepForCaller(await client.openTab(navUrl, scope), client, ctx, 'browser.navigate');
-    return { ok: true, backend: 'chrome', surfaceId: opened.surfaceId, url: opened.url };
+    return { ok: true, backend: 'chrome', surfaceId: opened.surfaceId, url: opened.url, ...unseenNote(client) };
   });
 
   /**
@@ -4834,16 +4841,15 @@ export function registerBrowserRpc(
       };
     }
 
-    // The user's off switch, not a missing port: with no port up yet, targets
-    // are still real and callers work over the RPC lane.
-    if (webviewCdpManager.isCdpDisabled?.()) {
-      throw new Error(
-        'CDP remote debugging is unavailable: ' + (webviewCdpManager.getCdpFailureReason?.() ?? 'disabled') + '. ' +
-          'Enable it via ~/.wmux/config.json (browser.cdp.enabled = true) and restart wmux, ' +
-          'or unset the WMUX_DISABLE_CDP environment variable.',
-      );
-    }
-    const cdpPort = webviewCdpManager.getCdpPort();
+    // The user's off switch is answered like a port that is not up: the targets
+    // are real and callers work over the RPC lane. `portOff` says why, to a
+    // caller that the port is for. An error here would be retried as a passing one.
+    const portOff = webviewCdpManager.isCdpDisabled?.()
+      ? 'CDP remote debugging is unavailable: ' + (webviewCdpManager.getCdpFailureReason?.() ?? 'disabled') + '. ' +
+        'Enable it via ~/.wmux/config.json (browser.cdp.enabled = true) and restart wmux, ' +
+        'or unset the WMUX_DISABLE_CDP environment variable.'
+      : undefined;
+    const cdpPort = portOff ? 0 : webviewCdpManager.getCdpPort();
     // Main runs a browser worker's every action itself: no connection to attach with.
     const discloseAttachInfo = !ctx?.browserWorker && canDiscloseBrowserAttachInfo(ctx);
 
@@ -4895,6 +4901,7 @@ export function registerBrowserRpc(
 
     return {
       ...(discloseAttachInfo && cdpPort > 0 && { cdpPort }),
+      ...(discloseAttachInfo && portOff && { portOff }),
       ...(discloseAttachInfo && shellUrl && { shellUrl }),
       // Lets a scoped caller tell "I own no live targets" (empty + scoped) from
       // "legacy main that can't scope" (empty + unscoped). The engine gates its

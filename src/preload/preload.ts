@@ -1593,8 +1593,8 @@ const electronAPI = {
     prRerunFailed: (repoPath: string, prUrl: string, runId: string) =>
       ipcRenderer.invoke(IPC.PR_REVIEW_RERUN, repoPath, prUrl, runId) as Promise<import('../shared/prReview').PrWriteResult>,
     // Ship button: the current branch's status and its writes (each re-checked in main).
-    shipStatus: (repoPath: string) =>
-      ipcRenderer.invoke(IPC.GIT_SHIP_STATUS, repoPath) as Promise<import('../main/git/shipActions').ShipStatusResult>,
+    shipStatus: (repoPath: string, ask?: boolean) =>
+      ipcRenderer.invoke(IPC.GIT_SHIP_STATUS, repoPath, ask) as Promise<import('../main/git/shipActions').ShipStatusResult>,
     // Settings: automatic pre-commit secret check (off also uninstalls it, restoring the user's hook).
     secretHookGet: () => ipcRenderer.invoke(IPC.GIT_SECRET_HOOK_GET) as Promise<{ autoInstall: boolean }>,
     secretHookSet: (on: boolean) =>
@@ -2144,6 +2144,11 @@ const electronAPI = {
       >,
     mergeStatus: (repoPath: string) =>
       ipcRenderer.invoke(IPC.WORKTREE_MERGE_STATUS, repoPath) as Promise<
+        import('../main/ipc/handlers/worktree.handler').MergeStatusResult
+      >,
+    // Start the checks of a merge that was found on the disk.
+    mergeVerify: (repoPath: string) =>
+      ipcRenderer.invoke(IPC.WORKTREE_MERGE_VERIFY, repoPath) as Promise<
         import('../main/ipc/handlers/worktree.handler').MergeStatusResult
       >,
     mergeLand: (repoPath: string) =>

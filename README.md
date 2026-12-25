@@ -47,7 +47,7 @@ wmux is a desktop app where your AI agents work side by side, each in its own pa
 winget install openwong2kim.wmux    # or: choco install wmux
 ```
 
-<sub>Offline? [Download Setup.exe](https://github.com/openwong2kim/wmux/releases/latest). It is signed with a SignPath *test* certificate for now, so SmartScreen shows an unknown publisher ([why?](#install-help)).</sub>
+<sub>Offline? [Download Setup.exe](https://github.com/openwong2kim/wmux/releases/latest). It is signed, and Windows names the publisher as SIGNPATH FOUNDATION. SmartScreen may still warn about a new release ([what to check](#install-help)).</sub>
 
 **macOS** (Apple Silicon, macOS 13 Ventura or later) — [download the .dmg](https://github.com/openwong2kim/wmux/releases/latest) and drag wmux to Applications. It is Developer ID signed and notarized; on first launch the `wmux` CLI installs itself onto your PATH.
 
@@ -172,9 +172,9 @@ When Claude Code, Codex, Gemini CLI or Antigravity CLI (agy) hits its usage limi
 - **Which Macs are supported?** Apple Silicon (arm64) on macOS 13 (Ventura) or later. From 4.14 on, a Mac on macOS 12 is not offered updates and keeps the version it has. wmux 4.13 and earlier do not check, so on macOS 12 turn off automatic updates in wmux (or update macOS) before 4.14 arrives. The `.dmg` is Developer ID signed, notarized and stapled. Intel builds aren't produced right now; open an issue if you need one.
 - **Can I reach my panes without the iPhone app?** Yes: `wmux web` serves your live panes to any browser. It is read-only and loopback-only by default; input and network exposure are explicit opt-ins. Even read-only shows a pane's full scrollback to whoever can reach the port, so do not publish it to the open internet. See [remote workspaces](docs/how-to/remote-workspaces.md) and [the phone client contract](docs/phone-client-contract.md).
 - **Feels heavy, or a workspace switch is slow?** See [docs/performance.md](docs/performance.md).
-- **"Windows protected your PC" warning?** The release pipeline signs `Setup.exe` through [SignPath](https://signpath.io/), but with a *test* certificate while the [SignPath Foundation](https://signpath.org/) OSS certificate is pending — Windows does not trust it, so SmartScreen still reports an unknown publisher. Click **More info → Run anyway**, or install via **winget** / **Chocolatey** to skip the prompt.
+- **"Windows protected your PC" warning?** Since 4.20.0, `Setup.exe` is signed through [SignPath](https://signpath.io/) with the [SignPath Foundation](https://signpath.org/) certificate, so Windows can name its publisher. SmartScreen also goes by reputation, so it may still warn about a new release. Click **More info**, check that the publisher is **SIGNPATH FOUNDATION**, then **Run anyway**; if it names another publisher or none, do not run it, and download it again from the [releases page](https://github.com/openwong2kim/wmux/releases/latest). Or install via **winget** / **Chocolatey** to skip the prompt.
 - **Installing or updating by hand with Setup.exe?** First shut wmux down completely: right-click the tray icon → **Shut down wmux (close all sessions)**. Plain *Quit* keeps the session daemon running, and Setup.exe cannot replace a running wmux: it fails with "Failed to remove existing directory". If that already happened, wait a few seconds for wmux to exit, then run Setup.exe again. The in-app updater handles all of this for you.
-- **Installer blocked with no "Run anyway"?** **Smart App Control (SAC)** on Windows 11 can block unsigned binaries outright. Check with `Get-MpComputerStatus | Select-Object SmartAppControlState`. SAC uses cloud reputation, so blocks are often transient — retry later, use winget/choco, or build from source ([#200](https://github.com/openwong2kim/wmux/issues/200)).
+- **Installer blocked with no "Run anyway"?** **Smart App Control (SAC)** on Windows 11 can block unsigned programs outright. `Setup.exe` is signed, but the programs it installs, `wmux.exe` included, are not yet, so SAC may still block wmux. Check with `Get-MpComputerStatus | Select-Object SmartAppControlState`. SAC uses cloud reputation, so blocks are often transient — retry later, use winget/choco, or build from source ([#200](https://github.com/openwong2kim/wmux/issues/200)).
 
 **PowerShell one-liner** (downloads the prebuilt Setup.exe, verifies SHA-256, no build tools):
 ```powershell
@@ -204,7 +204,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 - **Committers and reviewers:** [openwong2kim](https://github.com/openwong2kim) (sole maintainer)
 - **Approvers:** [openwong2kim](https://github.com/openwong2kim)
 
-Every release is approved by hand before it is signed.
+Every release is approved by hand before it is signed. On Windows the signature covers the installer, `Setup.exe` (since 4.20.0); the programs it installs are not signed separately yet.
 
 **Privacy:** wmux sends no telemetry. The connections it makes on its own, and the setting that turns each one off, are listed in [PRIVACY.md](PRIVACY.md).
 
