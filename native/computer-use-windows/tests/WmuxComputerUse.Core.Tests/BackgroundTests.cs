@@ -1124,4 +1124,14 @@ public class BackgroundTests
     [InlineData("WindowsForms10.Window.8.app.0.1d1005a_r13_ad1", false)]
     public void ARowOfAWindowsListIsClickedNotInvoked(string listClassName, bool expected) =>
         Assert.Equal(expected, Background.InvokeIsDoubleClick(listClassName));
+
+    [Fact]
+    public void AFileIsChosenNotOpened()
+    {
+        // Not a double click: SelectionItem works there, so no real click is needed.
+        Assert.True(Background.InvokeOpensItem("DirectUIHWND"));
+        Assert.False(Background.InvokeIsDoubleClick("DirectUIHWND"));
+        Assert.False(Background.InvokeOpensItem("SysListView32"));
+        Assert.False(Background.InvokeOpensItem("Chrome_RenderWidgetHostHWND"));
+    }
 }
