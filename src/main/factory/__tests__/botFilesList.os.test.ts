@@ -61,7 +61,8 @@ describe('the list', () => {
     fs.unlinkSync(path.join(folder, 'gone.md'));
     fs.writeFileSync(path.join(folder, 'changed.md'), 'text of the bot, and the owner\'s');
     fs.unlinkSync(path.join(folder, 'swapped.md'));
-    fs.symlinkSync(path.join(folder, 'owners.md'), path.join(folder, 'swapped.md'));
+    // A link to a file takes a privilege on Windows.
+    if (process.platform !== 'win32') fs.symlinkSync(path.join(folder, 'owners.md'), path.join(folder, 'swapped.md'));
     expect(names(await list())).toEqual(['folder kept.md']);
   });
 
@@ -104,7 +105,7 @@ describe('one file', () => {
     expect(readBotFile({ kind: 'folder', path: 'a/report.md' }, none)).toMatchObject({ ok: true, text: '# Hi', file: { name: 'report.md', mediaType: 'text/markdown' } });
     for (const rel of ['owners.md', '../secret', 'a/../owners.md', path.join(folder, 'owners.md'), '']) expect(readBotFile({ kind: 'folder', path: rel }, none), rel).toMatchObject({ ok: false });
     fs.renameSync(path.join(folder, 'a'), path.join(dir, 'elsewhere'));
-    fs.symlinkSync(path.join(dir, 'elsewhere'), path.join(folder, 'a'));
+    fs.symlinkSync(path.join(dir, 'elsewhere'), path.join(folder, 'a'), 'junction');
     expect(readBotFile({ kind: 'folder', path: 'a/report.md' }, none)).toMatchObject({ ok: false });
   });
   it('too big to show is told so, with its size', () => {
