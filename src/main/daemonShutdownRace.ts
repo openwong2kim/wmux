@@ -19,6 +19,8 @@ export interface DaemonShutdownRaceResult {
   stateSaved?: boolean;
   /** `daemon.handOver` on macOS and Linux: the same process goes on as the next daemon. */
   samePid?: true;
+  /** The daemon said no and goes on as it was. Without it a failure is only a missing answer. */
+  refused?: true;
 }
 
 // Minimal client shape used here. Decouples this helper from DaemonClient so
@@ -50,13 +52,15 @@ export async function raceDaemonShutdown(
       }),
     ]);
     const refusal = ack as { status?: unknown; reason?: unknown } | null | undefined;
-    if (refusal?.status === 'refused') return { ok: false, error: `refused: ${String(refusal.reason)}` };
+    if (refusal?.status === 'refused') return { ok: false, refused: true, error: `refused: ${String(refusal.reason)}` };
     // Surface the B′ `stateSaved` additive when the daemon reports it —
     // only an explicit boolean passes through (pre-B′ daemons omit it).
     const reported = (ack as { stateSaved?: unknown } | null | undefined)?.stateSaved;
     return { ok: true, ...(typeof reported === 'boolean' ? { stateSaved: reported } : {}), ...((ack as { samePid?: unknown } | null | undefined)?.samePid === true ? { samePid: true as const } : {}) };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    const error = err instanceof Error ? err.message : String(err);
+    // A daemon from before the call.
+    return { ok: false, error, ...(error.includes('Unknown method') ? { refused: true as const } : {}) };
   } finally {
     if (timer) clearTimeout(timer);
   }

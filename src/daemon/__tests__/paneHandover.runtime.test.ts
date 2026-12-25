@@ -2,18 +2,24 @@
 // leaves its pane for the second, and the program in it never stops. On macOS and Linux the
 // second is the same process, after an exec. Needs the daemon bundle and the terminal core in
 // dist/, on Windows wmux-native too, as the packaged app has them side by side.
+// WMUX_PANE_HANDOVER_APP names a packaged app's program: then its daemon runs, on its Electron.
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { daemonProcessArgs } from '../../shared/daemon/daemonLauncherCore';
 
 const SUFFIX = '-handover-test';
 const home = path.join(os.homedir(), `.wmux${SUFFIX}`);
-const dist = path.join(process.cwd(), 'dist');
-const bundle = path.join(dist, 'daemon-bundle', 'index.js');
 const win = process.platform === 'win32';
+const app = process.env.WMUX_PANE_HANDOVER_APP ? path.resolve(process.env.WMUX_PANE_HANDOVER_APP) : null;
+const dist = app ? path.join(path.dirname(app), ...(process.platform === 'darwin' ? ['..', 'Resources'] : ['resources'])) : path.join(process.cwd(), 'dist');
+const bundle = path.join(dist, 'daemon-bundle', 'index.js');
+/** What runs a daemon, and as the app has it run. */
+const runtime = app ?? process.execPath;
+const asNode = app ? { ELECTRON_RUN_AS_NODE: '1' } : {};
 const ready = [bundle, path.join(dist, 'wmux-native', 'index.cjs'), ...(win ? [path.join(dist, 'native-hooks', 'wmux-native.exe')] : [])].every((f) => fs.existsSync(f));
 
 const PROGRAM = `
@@ -73,10 +79,10 @@ async function rpc<T>(method: string, params: Record<string, unknown> = {}): Pro
 }
 
 async function startDaemon(): Promise<ChildProcess> {
-  const env: NodeJS.ProcessEnv = { ...process.env, WMUX_DATA_SUFFIX: SUFFIX };
+  const env: NodeJS.ProcessEnv = { ...process.env, ...asNode, WMUX_DATA_SUFFIX: SUFFIX };
   // As the app starts it: everything is found beside the bundle.
   delete env.WMUX_TERMINAL_CORE_MODULE;
-  const child = spawn(process.execPath, [bundle], { env, stdio: 'ignore' });
+  const child = spawn(runtime, daemonProcessArgs(bundle), { env, stdio: 'ignore' });
   daemons.push(child);
   await until(() => rpc<{ pid: number }>('daemon.ping'), (p) => p.pid === child.pid, 'the daemon answers');
   return child;
@@ -104,7 +110,7 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
     const pid = Number(await until(() => fs.readFileSync(started, 'utf8').trim(), (s) => /^\d+$/.test(s), 'the program starts'));
     const before = await until(() => text(id), (s) => ticks(s).length > 30, 'its output');
 
-    const next = { file: process.execPath, args: [bundle], env: { WMUX_SPAWNED_BY_VERSION: '99.0.0' } };
+    const next = { file: runtime, args: daemonProcessArgs(bundle), env: { ...asNode, WMUX_SPAWNED_BY_VERSION: '99.0.0' } };
     expect(await rpc('daemon.handOver', win ? {} : { next })).toMatchObject({ status: 'ok', stateSaved: true, panes: 1 });
     let second = first;
     if (win) {
@@ -186,10 +192,20 @@ fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(saved));
 process.argv[1] = ${JSON.stringify(bundle)};
 require(process.argv[1]);
 `);
-      const next = { file: process.execPath, args: [file], env: { WMUX_SPAWNED_BY_VERSION: '99.0.0' } };
+      // And a helper of the daemon is still running then, which the next one has to collect.
+      const left = 'sleep 2 & echo $! > helper; echo "$WMUX_DAEMON_LEFT_CHILDREN" > children; export WMUX_DAEMON_LEFT_CHILDREN="$WMUX_DAEMON_LEFT_CHILDREN,$!"; exec "$@"';
+      const next = { file: '/bin/sh', args: ['-c', `cd '${home}'; ${left}`, 'sh', runtime, ...daemonProcessArgs(file)], env: { ...asNode, WMUX_SPAWNED_BY_VERSION: '99.0.0' } };
       expect(await rpc('daemon.handOver', { next })).toMatchObject({ status: 'ok', panes: 2 });
       await until(() => rpc<{ spawnedByVersion: string }>('daemon.ping'), (p) => p.spawnedByVersion === '99.0.0', 'the next daemon answers');
     }
     expect(await panes()).toEqual(before);
+    if (win) return;
+    // An exited child nobody collected still counts as alive.
+    await until(() => alive(Number(read('helper'))), (up) => !up, 'the helper is collected');
+    // The shells were its children too, and their exits are still the panes' to report.
+    const shells = before.map(([, pid]) => pid);
+    expect(read('children').split(',').map(Number)).toEqual(expect.arrayContaining(shells));
+    process.kill(shells[0], 'SIGKILL');
+    await until(() => rpc<Array<{ id: string; state: string; exitCode?: number | null }>>('daemon.listSessions'), (all) => all.find((x) => x.id === 'offered')?.state !== 'detached', 'its exit is reported');
   }, 120_000);
 });

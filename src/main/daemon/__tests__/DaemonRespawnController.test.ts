@@ -6,6 +6,7 @@ import {
   type DaemonReplacementHooks,
   type RespawnEvent,
 } from '../DaemonRespawnController';
+import { HANDOVER_BUDGET_MS } from '../daemonReplacement';
 import { DAEMON_PROTOCOL } from '../../../shared/daemon/daemonCompat';
 import type { DaemonClient } from '../../DaemonClient';
 import type { DaemonInfo } from '../launcher';
@@ -1096,11 +1097,36 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
     });
 
     it('is kept when it refuses to hand them over', async () => {
-      const { installed, older, hooks, h } = await start(KEPT_PONG, { handOver: async () => ({ acked: false, reason: 'refused: a chat is working' }) });
+      const { installed, older, hooks, h } = await start(KEPT_PONG, { handOver: async () => ({ acked: false, refused: true, reason: 'refused: a chat is working' }) });
       expect(installed).toBe(older);
       expect(hooks.raceShutdownCalls).toBe(0);
       expect(h.controller.keptOlderDaemon).toEqual({ version: '3.16.0' });
       expect(h.events).not.toContainEqual({ type: 'replacing' });
+    });
+
+    it('is not shut down while it may still be leaving its panes: no answer is not a no', async () => {
+      // On macOS and Linux an older daemon is never kept (no runtime of its own), so a no replaces it at once.
+      const pong = { ...KEPT_PONG, ownRuntime: false };
+      const handOver = vi.fn(async () => ({ acked: false, reason: 'daemon.handOver race timeout' }));
+      const { installed, older, hooks, h } = await start(pong, { handOver });
+      expect(handOver).toHaveBeenCalledWith(older, HANDOVER_BUDGET_MS);
+      expect(HANDOVER_BUDGET_MS).toBeGreaterThan(23_000); // the daemon's own limit, src/daemon/index.ts
+      expect(hooks.raceShutdownCalls).toBe(0);
+      expect(hooks.killCalls).toEqual([]);
+      // It goes on until it is done; the disconnect then finds the next one.
+      expect(installed).toBe(older);
+      expect(h.controller.keptOlderDaemon).toBeNull();
+    });
+
+    it('that went without an answer is left to the respawn, which finds the next one', async () => {
+      const { installed, older, fresh, hooks, h } = await start({ ...KEPT_PONG, ownRuntime: false }, {
+        handOver: async (client: unknown) => { (client as FakeDaemonClient).connected = false; return { acked: false, reason: 'the connection closed' }; },
+      });
+      expect(installed).toBeNull();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(h.controller.getClient()).toBe(fresh);
+      expect(older.isConnected).toBe(false);
+      expect(hooks.raceShutdownCalls).toBe(0);
     });
 
     it('is ended and replaced when the user asks, its panes notwithstanding', async () => {

@@ -84,13 +84,19 @@ program draw itself again.
 
 ### When panes are not moved
 
-The old daemon keeps running, as in the first stage, when any of these is live:
+The old daemon says no when any of these is live. On Windows it then keeps
+running, as in the first stage. On macOS and Linux it has no runtime of its own
+to keep, so it is replaced as before this change: the panes close and come back.
 
 - a chat agent (its pipes and its turn belong to the daemon process),
 - an automation or another run without a pane of its own,
 - a pane whose Codex runs through the daemon's relay,
 - a pane on the in-box ConPTY,
 - input a program has not read yet after a short wait.
+
+No answer is not a no: the app waits longer than the old daemon may take
+(`HANDOVER_BUDGET_MS`), and then still sends no shutdown, which would end the
+panes together with the daemon.
 
 A step that fails before the old daemon exits leaves it running as it was: it
 resumes reading. A pane the new daemon cannot adopt is recovered as after a

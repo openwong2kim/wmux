@@ -28,6 +28,11 @@ import type { ProcessLiveness } from '../../shared/processLiveness';
 // listener hands off to the normal respawn machinery.
 export const REPLACEMENT_SHUTDOWN_BUDGET_MS = 8_000;
 
+// A handover is not cut short: a shutdown sent into it would end the panes with
+// the daemon. It answers or is gone within its own limit
+// (HANDOVER_SHUTDOWN_LIMIT_MS, 20 s, after at most 3 s for the panes to stop).
+export const HANDOVER_BUDGET_MS = 30_000;
+
 export const REPLACEMENT_DEATH_POLL_INTERVAL_MS = 250;
 // Normal post-ack exit is ~1.05s (50ms ack flush + 1s force-exit timer);
 // 5s covers a hung pipe stop with margin.

@@ -42,6 +42,39 @@ impl PaneHolder {
     }
 }
 
+/// Whether `pid` is a child of this process, still running or not collected yet.
+fn is_child(pid: i32) -> bool {
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let asked = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+    unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, asked) == 0 }
+}
+
+/// This process's children. Read right before an exec: the next image knows
+/// none of them, so nobody would collect those that end.
+#[napi(catch_unwind)]
+pub fn own_children() -> Vec<u32> {
+    crate::native_transport::process_ids()
+        .into_iter()
+        .filter(|pid| *pid > 1 && is_child(*pid))
+        .map(|pid| pid as u32)
+        .collect()
+}
+
+/// Collects children of an earlier image as they end. Not for a pane's shell,
+/// whose exit its transport reports, nor for a child this image started.
+#[napi(catch_unwind)]
+pub fn collect_children(pids: Vec<u32>) {
+    let mut left: Vec<i32> = pids.into_iter().map(|pid| pid as i32).filter(|pid| *pid > 1).collect();
+    std::thread::spawn(move || loop {
+        // An error is a child that somebody else collected.
+        left.retain(|pid| unsafe { libc::waitpid(*pid, std::ptr::null_mut(), libc::WNOHANG) } == 0);
+        if left.is_empty() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    });
+}
+
 /// `hand_over`'s handles: the descriptor and the shell's pid.
 pub(crate) fn parse(handles: &[String]) -> Option<(i32, i32)> {
     let [fd, pid] = handles else { return None };
@@ -57,11 +90,9 @@ pub(crate) fn take(handles: &[String]) -> Result<(Box<dyn MasterPty + Send>, Kep
     if unsafe { libc::ptsname(fd) }.is_null() {
         return Err(format!("descriptor {fd} is no PTY"));
     }
-    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-    let asked = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
     // Owned from here, so a pane that cannot go on closes.
     let master = portable_pty::unix::adopt_master(fd).map_err(|e| e.to_string())?;
-    if unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, asked) } != 0 {
+    if !is_child(pid) {
         return Err(format!("pid {pid} is no child of this process"));
     }
     Ok((master, KeptChild { pid }))
