@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { isUncOrDevicePath } from '../../shared/cwdShape';
+import { containsControlChars, isUncOrDevicePath } from '../../shared/cwdShape';
 import { askInTurn, SilentDrive } from '../../shared/driveLanes';
 import { mayReadGitDir } from '../../shared/networkServers';
 import { answerAsync, within, type Probe, type ProbeAnswer } from './gitContextWatch';
@@ -80,6 +80,7 @@ async function foundIn(dir: string): Promise<Found> {
     // git goes no further than a `.git` file, whether it can use it or not.
     if (!text.startsWith('gitdir: ')) return 'here';
     const target = placeIn(text.slice('gitdir: '.length).replace(/[\r\n]+$/, ''), dir);
+    if (target === null) return 'unknown';
     const found = await refusalOf(target, dir) ?? await asRepository(target);
     return found === 'none' ? 'here' : found;
   }
@@ -87,8 +88,15 @@ async function foundIn(dir: string): Promise<Found> {
   return inDotGit === 'none' ? asRepository(dir) : inDotGit;
 }
 
-/** The place that a file in the folder `from` names: as it is written, as git takes it, and from there where it is relative. */
-const placeIn = (named: string, from: string): string => (isUncOrDevicePath(named) ? named : path.resolve(from, named));
+/** A name that git does not write: bytes that are no text, a drive without its root, a part that ends in a period or a space. */
+const ODD_NAME = /\uFFFD|^[^\\/]:(?![\\/])|(?:^|[\\/])(?!\.{1,2}(?:[\\/]|$))[^\\/]*[. ](?:[\\/]|$)/;
+/**
+ * The place that a file in the folder `from` names: as it is written, as git
+ * takes it, and from there where it is relative. Null for a name that git does
+ * not write.
+ */
+const placeIn = (named: string, from: string): string | null =>
+  (containsControlChars(named) || ODD_NAME.test(named) ? null : isUncOrDevicePath(named) ? named : path.resolve(from, named));
 
 /** Why `gitDir`, named by a file in `from`, is not opened; null when it is. */
 async function refusalOf(gitDir: string, from: string): Promise<RepoRefusal | null> {
@@ -114,7 +122,9 @@ async function asRepository(gitDir: string): Promise<Found> {
   if ((await ask({ op: 'stat', path: file })) !== 'missing') {
     const named = await ask({ op: 'read', path: file });
     if (named === null) return 'unknown';
-    common = placeIn(named.replace(/[\r\n]+$/, ''), gitDir);
+    const place = placeIn(named.replace(/[\r\n]+$/, ''), gitDir);
+    if (place === null) return 'unknown';
+    common = place;
     const refusal = await refusalOf(common, gitDir);
     if (refusal) return refusal;
   }
