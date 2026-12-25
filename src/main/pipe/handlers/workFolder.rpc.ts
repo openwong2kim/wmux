@@ -30,7 +30,10 @@ import { chooseRoot, readRootChoice, resetRoot } from '../../factory/botRootChoi
 import { connectedFolderHandlers, type ConnectedOwnerDeps } from '../../factory/connectedFolderOwner';
 import { BOT_CONNECTED_IPC } from '../../../shared/botConnectedFolder';
 import { botSandboxDenyRead } from '../../factory/botExecSandbox';
+import { listBotFiles, madeFilePath, readBotFile } from '../../factory/botFilesList';
 import { moveInFolder } from '../../factory/botFolderMove';
+import { getRoomWriter, type RoomWriter } from '../../factory/roomWriter';
+import type { BotFileReadResult, BotFileRef, BotFilesList } from '../../../shared/botFilesList';
 import { noticeBot } from '../../factory/botNotices';
 import { getBotStore } from '../../factory/botStore';
 import { botWorkRoot, botWorkRoots, ensureBotWorkFolder, nextWorkFolder, type WorkFolder } from '../../factory/botWorkFolder';
@@ -104,6 +107,10 @@ export interface WorkFolderIpcDeps {
   /** The folder the owner picks; null: none. */
   pick: () => Promise<string | null>;
   dropped?: typeof takeDroppedPaths;
+  /** The rooms' cards; null while the rooms are not up. */
+  room?: () => Pick<RoomWriter, 'ownerCards' | 'find'> | null;
+  /** shell.showItemInFolder. */
+  reveal?: (abs: string) => void;
 }
 
 type Sender = Parameters<typeof isMainWindowSender>[0];
@@ -132,7 +139,51 @@ export function workFolderIpcHandlers(getWindow: () => BrowserWindow | null, dep
       return { ok: false, error: 'The saved place of the bots\' files cannot be read. Use default starts over: the bots keep their folders, and a place with only deleted bots\' files is no longer kept from workers.', resettable: true };
     }
   };
+  /** A file of the bot's own folder, never made for this. */
+  const madePath = (botId: string, rel: string): string | null => {
+    const folder = deps.bot(botId)?.folder?.path;
+    return folder ? madeFilePath(getBotFileRecords(deps.wmuxDir()), botId, folder, rel) : null;
+  };
+  /** The bot may be gone: its cards stay. */
+  const fileAsked = (e: Sender, raw: unknown): { botId: string; ref: BotFileRef } | { ok: false; error: string } => {
+    if (!isMainWindowSender(e, getWindow())) return DENIED;
+    const r = raw && typeof raw === 'object' ? (raw as { botId?: unknown; ref?: unknown }) : {};
+    const ref = r.ref && typeof r.ref === 'object' ? (r.ref as Record<string, unknown>) : {};
+    if (typeof r.botId !== 'string' || !BOT_ID_RE.test(r.botId)) return NO_BOT;
+    if (ref.kind === 'folder' && typeof ref.path === 'string') return { botId: r.botId, ref: { kind: 'folder', path: ref.path } };
+    if (ref.kind === 'report' && typeof ref.workspaceId === 'string' && typeof ref.cardId === 'string') return { botId: r.botId, ref: { kind: 'report', workspaceId: ref.workspaceId, cardId: ref.cardId } };
+    return { ok: false, error: 'no such file' };
+  };
   return {
+    files: async (e: Sender, req: unknown): Promise<BotFilesList> => {
+      if (!isMainWindowSender(e, getWindow())) return DENIED;
+      const r = req && typeof req === 'object' ? (req as Record<string, unknown>) : {};
+      const { botId, workspaceId } = r;
+      if (typeof botId !== 'string' || !BOT_ID_RE.test(botId) || typeof workspaceId !== 'string') return NO_BOT;
+      const room = deps.room?.();
+      if (!room) return { ok: false, error: 'the bots are not running yet' };
+      return listBotFiles({
+        cards: room.ownerCards(workspaceId, (c) => c.actor.kind === 'bot' && c.actor.botId === botId && (!!c.files || !!c.routineRun)),
+        folder: deps.bot(botId)?.folder?.path ?? null,
+        made: getBotFileRecords(deps.wmuxDir()).made(botId),
+      });
+    },
+    fileRead: async (e: Sender, req: unknown): Promise<BotFileReadResult> => {
+      const asked = fileAsked(e, req);
+      if ('error' in asked) return asked;
+      return readBotFile(asked.ref, {
+        card: (workspaceId, cardId) => deps.room?.()?.find(workspaceId, (c) => c.id === cardId && c.actor.kind === 'bot' && c.actor.botId === asked.botId, { guests: true, owner: true }) ?? null,
+        path: (rel) => madePath(asked.botId, rel),
+      });
+    },
+    fileReveal: async (e: Sender, req: unknown): Promise<BotWorkFolderSimpleResult> => {
+      const asked = fileAsked(e, req);
+      if ('error' in asked) return asked;
+      const abs = asked.ref.kind === 'folder' ? madePath(asked.botId, asked.ref.path) : null;
+      if (!abs) return { ok: false, error: 'the file is no longer there' };
+      deps.reveal?.(abs);
+      return { ok: true };
+    },
     preview: async (e: Sender, req: unknown): Promise<BotWorkPreview> => {
       if (!isMainWindowSender(e, getWindow())) return DENIED;
       const name = req && typeof req === 'object' ? (req as { name?: unknown }).name : undefined;
@@ -240,6 +291,9 @@ function registerWorkFolderIpc(getWindow: () => BrowserWindow | null, deps: Work
   ipcMain.handle(BOT_WORK_FOLDER_IPC.root, h.root);
   ipcMain.handle(BOT_WORK_FOLDER_IPC.chooseRoot, h.chooseRoot);
   ipcMain.handle(BOT_WORK_FOLDER_IPC.resetRoot, h.resetRoot);
+  ipcMain.handle(BOT_WORK_FOLDER_IPC.files, h.files);
+  ipcMain.handle(BOT_WORK_FOLDER_IPC.fileRead, h.fileRead);
+  ipcMain.handle(BOT_WORK_FOLDER_IPC.fileReveal, h.fileReveal);
   return off;
 }
 
@@ -258,7 +312,7 @@ registerFactoryRpcModule('work-folder', (router: Pick<FactoryRouter, 'register'>
   }));
   return {
     start() {
-      offIpc = registerWorkFolderIpc(deps.getMainWindow, { wmuxDir: deps.wmuxDir, bot: (botId) => getBotStore()?.get(botId) ?? null, folder: folderOf, open: (abs) => shell.openPath(abs), held: () => (getBotStore()?.list() ?? []).flatMap((b) => (b.folder ? [path.dirname(b.folder.path)] : [])), pick: () => pickFolder(deps.getMainWindow) });
+      offIpc = registerWorkFolderIpc(deps.getMainWindow, { wmuxDir: deps.wmuxDir, bot: (botId) => getBotStore()?.get(botId) ?? null, folder: folderOf, open: (abs) => shell.openPath(abs), room: getRoomWriter, reveal: (abs) => shell.showItemInFolder(abs), held: () => (getBotStore()?.list() ?? []).flatMap((b) => (b.folder ? [path.dirname(b.folder.path)] : [])), pick: () => pickFolder(deps.getMainWindow) });
       offConnected = registerConnectedIpc(deps.getMainWindow, {
         bot: (botId) => getBotStore()?.get(botId) ?? null,
         save: (botId, folders) => getBotStore()?.setConnected(botId, folders).ok === true,

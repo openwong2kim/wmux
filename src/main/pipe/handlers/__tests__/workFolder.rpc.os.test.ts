@@ -12,7 +12,7 @@ vi.mock('electron', () => ({ app: { isPackaged: false, getAppPath: () => '/repo'
 
 import type { RpcContext } from '../../../../shared/rpc';
 import type { WakeItem, WakeReason } from '../../../../shared/wake';
-import { __resetBotFileRecordsForTesting } from '../../../factory/botFileRecords';
+import { __resetBotFileRecordsForTesting, getBotFileRecords } from '../../../factory/botFileRecords';
 import { __resetConversationMarksForTesting, startConversation } from '../../../factory/conversationMarks';
 import { WakeTaint, setWakeTaint } from '../../../factory/wakeTaint';
 import type { BrowserWindow } from 'electron';
@@ -118,6 +118,30 @@ describe('the owner\'s side', () => {
     expect(open.mock.calls).toEqual([[work]]);
     expect(await make('hermes').read(owner, { botId: BOT })).toMatchObject({ ok: true, available: false });
     expect((await make('hermes').open(owner, { botId: BOT })).ok).toBe(false);
+  });
+
+  it('lists the files of the bot named, and shows one it made in Finder, no other', async () => {
+    const reveal = vi.fn();
+    const ownerCards = vi.fn((_ws: string, match: (c: never) => boolean) => ({ cards: [
+      { id: 'c1', workspaceId: 'ws', threadId: 'general', at: 5, actor: { kind: 'bot', botId: BOT }, files: [{ id: 'f', name: 'report.md', mediaType: 'text/markdown', bytes: 3 }] },
+      { id: 'c2', workspaceId: 'ws', threadId: 'general', at: 6, actor: { kind: 'bot', botId: 'bot-0000000b' }, files: [{ id: 'g', name: 'other.md', mediaType: 'text/markdown', bytes: 3 }] },
+    ].filter((c) => match(c as never)), whole: true }));
+    const h = workFolderIpcHandlers(() => win, {
+      wmuxDir: () => dir, bot: (id) => (id === BOT ? { id: BOT, engine: { kind: 'claude-sdk' }, folder: { path: work } } as unknown as BotProfile : null),
+      folder: () => ({ ok: true, path: work }), open, held: () => [], pick: async () => null, room: () => ({ ownerCards, find: () => null }) as never, reveal,
+    });
+    expect(await h.files(owner, { botId: BOT, workspaceId: 'ws' })).toMatchObject({ ok: true, rows: [{ file: { name: 'report.md' } }] });
+    // A bot that is gone still has its cards.
+    expect(await h.files(owner, { botId: 'bot-0000000b', workspaceId: 'ws' })).toMatchObject({ ok: true, rows: [{ file: { name: 'other.md' } }] });
+    const records = getBotFileRecords(dir);
+    const abs = path.join(work, 'made.md');
+    const call = records.writing(BOT, 'made.md', abs, { outside: false, content: 'x', clean: true });
+    fs.writeFileSync(abs, 'x');
+    records.ended(BOT, 'made.md', abs, call!, 'done');
+    expect(await h.fileReveal(owner, { botId: BOT, ref: { kind: 'folder', path: 'made.md' } })).toEqual({ ok: true });
+    for (const ref of [{ kind: 'folder', path: 'a.md' }, { kind: 'folder', path: '../x' }, { kind: 'report', workspaceId: 'ws', cardId: 'c1' }, {}]) expect((await h.fileReveal(owner, { botId: BOT, ref })).ok).toBe(false);
+    expect(reveal).toHaveBeenCalledExactlyOnceWith(fs.realpathSync.native(abs));
+    expect(await h.fileRead(owner, { botId: BOT, ref: { kind: 'folder', path: 'made.md' } })).toMatchObject({ ok: true, text: 'x' });
   });
 
   it('copies in a registered drop, not a path the window names', async () => {

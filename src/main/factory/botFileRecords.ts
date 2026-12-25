@@ -226,6 +226,13 @@ export class BotFileRecords {
     return { bots: new Map(d.bots).set(botId, files), marked, dropped };
   }
 
+  /** The files the bot made that nobody else changed since, as recorded; null:
+   *  the record cannot be read. */
+  made(botId: string): BotFileRecord[] | null {
+    const d = this.load();
+    return d ? [...(d.bots.get(botId)?.values() ?? [])].filter((r) => r.made && !r.pending) : null;
+  }
+
   get(botId: string, rel: string): BotFileRecord | null {
     return this.load()?.bots.get(botId)?.get(keyOf(rel)) ?? null;
   }

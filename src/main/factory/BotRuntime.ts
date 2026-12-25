@@ -1679,6 +1679,13 @@ export class BotRuntime {
     return r.kind === 'facts' && this.deps.runOfFact ? runOfFacts(r.factIds, this.deps.runOfFact) : null;
   }
 
+  /** The routine's run a wake belongs to, for its cards (RoomCard.routineRun). */
+  cardRoutineRun(item: WakeItem): { routineId: string; wakeId: string; title: string } | null {
+    const run = this.runOfWake(item);
+    const title = run && ports.resolveRoutine?.(run.routineId)?.title;
+    return run && title ? { routineId: run.routineId, wakeId: run.wakeId, title } : null;
+  }
+
   /** The routine run whose own conversation the bot's turn is, with what that
    *  conversation has done so far, or null. */
   currentRoutineRun(botId: string): RoutineRun | null {

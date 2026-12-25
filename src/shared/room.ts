@@ -288,7 +288,13 @@ export interface RoomCard {
    *  kept, which reads as unmarked. Never set by a room.post param and never
    *  shown to a bot (cardForBot) or a phone. */
   marks?: CardMarks;
+  /** Main-written, bot cards only: written in a routine's run (or on what a
+   *  task of that run brought back), with the routine's title then. From the
+   *  run itself, never from the bot's words. Not shown to a bot. */
+  routineRun?: CardRoutineRun;
 }
+
+export interface CardRoutineRun { routineId: string; wakeId: string; title: string }
 
 export interface RoomSource { url: string; title: string }
 
@@ -340,6 +346,7 @@ export function cardForBot(card: RoomCard): RoomCard {
   const out = { ...card };
   delete out.marks;
   delete out.sources;
+  delete out.routineRun;
   return out;
 }
 

@@ -1989,6 +1989,9 @@ const electronAPI = {
       root: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.root) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
       chooseRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.chooseRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
       resetRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.resetRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
+      files: (req: import('../shared/botFilesList').BotFilesListRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.files, req) as Promise<import('../shared/botFilesList').BotFilesList>,
+      fileRead: (req: import('../shared/botFilesList').BotFileRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.fileRead, req) as Promise<import('../shared/botFilesList').BotFileReadResult>,
+      fileReveal: (req: import('../shared/botFilesList').BotFileRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.fileReveal, req) as Promise<import('../shared/botWorkFolder').BotWorkFolderSimpleResult>,
     },
     connected: {
       list: (botId: string) => ipcRenderer.invoke(BOT_CONNECTED_IPC.list, { botId }) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
