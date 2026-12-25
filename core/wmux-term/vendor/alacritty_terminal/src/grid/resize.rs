@@ -710,13 +710,17 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             if wraps(&self[line]) {
                 continue;
             }
+            let alone = line <= self.topmost_line() || !wraps(&self[line - 1i32]);
+            let end = trimmed_length(&self[line]);
+            if alone && end <= columns {
+                continue;
+            }
             let mut text = text_length(&self[line]);
             if line == cursor.line {
                 text = max(text, cursor_column);
             }
-            let alone = line <= self.topmost_line() || !wraps(&self[line - 1i32]);
             let from = if alone { max(text, columns) } else { text };
-            if from < self.columns && trimmed_length(&self[line]) > from {
+            if from < self.columns && end > from {
                 self[line].blank_from(from);
             }
         }

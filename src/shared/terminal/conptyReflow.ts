@@ -89,10 +89,12 @@ function resizeLikeConpty(buffer: XtermBuffer, resize: XtermBuffer['resize'], co
   for (let y = 0; y < lines.length; y++) {
     if (continues(y)) continue;
     const line = at(y);
+    const end = line.getTrimmedLength();
+    if (!line.isWrapped && end <= cols) continue;
     // A row that is not part of a wrapped line keeps its blanks where they fit.
     const text = Math.max(textLength(line), y === cursorRow ? buffer.x : 0);
     const from = line.isWrapped ? text : Math.max(text, cols);
-    for (let x = from, end = line.getTrimmedLength(); x < end; x++) setContent(buffer, line, x, EMPTY);
+    for (let x = from; x < end; x++) setContent(buffer, line, x, EMPTY);
   }
   // A cursor behind the text holds its place with a space while xterm rewraps.
   const held = buffer.x < old && !continues(cursorRow) && at(cursorRow).getTrimmedLength() <= buffer.x;
@@ -302,7 +304,18 @@ export function installConptyReflow(terminal: object): void {
       if (waits) this.x = this._cols;
       if (untouched) Object.assign(input, { x: this.x, y: this.y, line: this.lines.get(this.ybase + this.y) });
     }
-    if (this._cols !== cols) resizeLikeConpty(this, resize, cols);
+    if (this._cols === cols) return;
+    try {
+      resizeLikeConpty(this, resize, cols);
+    } catch (err) {
+      // A pane that kept its old width would be lost; a prompt is not worth that.
+      console.warn('[conpty] resize rule failed, the pane resizes as xterm does', err);
+      if (this._cols !== cols) resize.call(this, cols, rows);
+      this.x = Math.min(this.x, cols);
+      this.ybase = Math.max(0, Math.min(this.ybase, this.lines.length - rows));
+      this.y = Math.max(0, Math.min(this.y, rows - 1));
+      this.ydisp = Math.min(this.ydisp, this.ybase);
+    }
   };
 }
 
@@ -338,7 +351,13 @@ export function applyConptyMode(terminal: ConptyTerminal, windowsPty: XtermWindo
   onMainScreen('f', notePrompt);
   onMainScreen('J', (buffer) => { prompts.delete(buffer); inputs.delete(buffer); }); // an erased screen has no prompt
   onMainScreen('n', (buffer, params) => {
-    if (params[0] !== 6 || !breakBeforeInput(buffer)) return;
+    if (params[0] !== 6) return;
+    try {
+      if (!breakBeforeInput(buffer)) return;
+    } catch (err) {
+      console.warn('[conpty] the input row stays as it is', err);
+      return;
+    }
     // xterm repaints the rows its parser wrote; this moved others.
     core?._bufferService?._onScroll?.fire(buffer.ydisp);
     terminal.refresh?.(0, buffer._rows - 1);
