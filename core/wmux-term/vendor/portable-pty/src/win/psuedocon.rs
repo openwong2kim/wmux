@@ -173,10 +173,9 @@ impl PsuedoCon {
 
         let cwd = cmd.current_directory();
 
-        // wmux: the daemon is started detached (CREATE_NEW_PROCESS_GROUP), which
-        // makes Windows set its "ignore Ctrl+C" flag, and children inherit it: no
-        // program in a pane would stop on Ctrl+C. Clear it before the create, as
-        // node-pty does. A null handler only toggles that flag.
+        // wmux: a daemon in a process group of its own starts with Ctrl+C turned
+        // off, and so would each shell it creates. Turn it back on for this
+        // process, so the shell and what it runs stop on Ctrl+C.
         unsafe { SetConsoleCtrlHandler(None, 0) };
 
         let mut create = |flags: DWORD| unsafe {

@@ -15,7 +15,7 @@ const PING = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'pin
 
 /** SetConsoleCtrlHandler(NULL, ignore): only toggles this process's flag. */
 function setIgnoreCtrlC(ignore: boolean): void {
-  const koffi = createRequire(import.meta.url)('koffi') as {
+  const koffi = createRequire(path.resolve('package.json'))('koffi') as {
     load(name: string): { func(name: string, result: string, args: string[]): (handler: null, add: number) => number };
   };
   const set = koffi.load('kernel32.dll').func('SetConsoleCtrlHandler', 'int', ['void *', 'int']);
