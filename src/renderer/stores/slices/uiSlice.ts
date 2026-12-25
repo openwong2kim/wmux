@@ -429,6 +429,8 @@ export interface UISlice {
   // agent+model (main's input.send chokepoint). All roles unbound by default;
   // persisted like deckBrainModel. See shared/orchestratorRole.applyRoleBinding.
   orchestratorRoleBindings: OrchestratorRoleBindings;
+  /** Saved so the one-shot move to short model names cannot run twice. See SessionData. */
+  tokenProfileShortNames: boolean;
   /** Upsert one role's binding; an empty/undefined binding clears it. */
   setOrchestratorRoleBinding: (role: string, binding: RoleBinding | undefined) => void;
 
@@ -1762,6 +1764,7 @@ export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]],
   }),
 
   orchestratorRoleBindings: {},
+  tokenProfileShortNames: true,
 
   setOrchestratorRoleBinding: (role, binding) => set((state) => {
     const key = role.trim();

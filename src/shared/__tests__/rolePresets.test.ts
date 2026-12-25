@@ -23,7 +23,7 @@ describe('role presets', () => {
 
   it('fills a model only when none is chosen (owner decision B)', () => {
     expect(applyRolePreset('Builder', { agent: 'claude', model: 'claude-opus-5-5' }).model).toBe('claude-opus-5-5');
-    expect(applyRolePreset('Builder', { agent: 'claude' }).model).toBe('claude-sonnet-5-5');
+    expect(applyRolePreset('Builder', { agent: 'claude' }).model).toBe('sonnet');
     expect(applyRolePreset('Builder', { agent: 'codex' }).model).toBeUndefined();
   });
 
@@ -35,7 +35,7 @@ describe('role presets', () => {
 
   it('keeps extra args and writes effort through the agent grammar', () => {
     const claude = applyRolePreset('Builder', { agent: 'claude', args: '--verbose' });
-    expect(claude).toMatchObject({ agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high', args: '--verbose' });
+    expect(claude).toMatchObject({ agent: 'claude', model: 'sonnet', effort: 'high', args: '--verbose' });
     expect(applyRolePreset('Tester', { agent: 'codex', model: 'gpt-5.5' })).toMatchObject({ model: 'gpt-5.5', effort: 'medium' });
   });
 

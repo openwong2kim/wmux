@@ -986,6 +986,10 @@ export interface SessionData {
   /** D2 — global operator role→model enforcement map. Absent = no bindings.
    *  Keyed by role name; re-normalized on load (session.json is hand-editable). */
   orchestratorRoleBindings?: OrchestratorRoleBindings;
+  /** One-shot marker: role bindings a token profile wrote with full Claude ids
+   *  were moved to short names (tokenProfiles.ts). Absent = not yet; present =
+   *  a stored id is the person's choice. */
+  tokenProfileShortNames?: boolean;
   /** Orchestrator full-power mode (BYOB approach A) — load the user's Claude
    *  Code ecosystem (skills/CLAUDE.md/hooks) into brain turns. Absent/false =
    *  raw mode (the safe default). */

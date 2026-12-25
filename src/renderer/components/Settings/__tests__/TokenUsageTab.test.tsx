@@ -47,7 +47,7 @@ describe('TokenUsageView', () => {
     const html = render(BOUND);
     expect(html).toMatch(/data-testid="token-profile-current"[^>]*>Custom</);
     expect(html).toContain('data-testid="token-profile-apply"');
-    expect(html).toContain('Planner: claude-opus-5-5 · high → claude-sonnet-5-5 · low · tools role');
+    expect(html).toContain('Planner: Opus 5.5 · high → sonnet (latest) · low · tools role');
     expect(html).toContain('Builder: gemini-3.8-flash-high · high → gemini-3.8-flash-low · low · tools role');
     expect(html).toContain('Reviewer: gpt-6-sol · high → gpt-6-sol · low · tools role');
     expect(html).toContain('>Full<');

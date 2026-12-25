@@ -1176,6 +1176,25 @@ describe('WorkspaceSlice.loadSession — config merge (forward-compat)', () => {
   });
 });
 
+describe('loadSession — token profile on short model names', () => {
+  const session = (marker?: boolean): SessionData => ({
+    workspaces: [{ id: 'ws-1', name: 'WS', rootPane: makeBrowserSurfaceTree('https://example.com'), activePaneId: 'pane-root' }],
+    activeWorkspaceId: 'ws-1',
+    orchestratorRoleBindings: { Planner: { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high', tools: 'core' } },
+    ...(marker === undefined ? {} : { tokenProfileShortNames: marker }),
+  } as unknown as SessionData);
+  const loaded = (data: SessionData) => {
+    const store = createTestStore();
+    store.getState().loadSession(data);
+    return store.getState() as unknown as { orchestratorRoleBindings: Record<string, { model?: string }>; tokenProfileShortNames: boolean };
+  };
+
+  it('moves an earlier profile once, and keeps the same id picked after that', () => {
+    expect(loaded(session())).toMatchObject({ orchestratorRoleBindings: { Planner: { model: 'sonnet' } }, tokenProfileShortNames: true });
+    expect(loaded(session(true)).orchestratorRoleBindings.Planner.model).toBe('claude-sonnet-5-5');
+  });
+});
+
 // The terminal brain became the default orchestrator (owner decision
 // 2026-07-30). The coercion below is the whole migration: 'claude' stopped
 // being the fallback, so it has to be whitelisted explicitly or a user who
