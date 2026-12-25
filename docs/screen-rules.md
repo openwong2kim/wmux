@@ -1,15 +1,16 @@
 # Screen rules
 
 wmux reads some of an agent's state off its screen: which agent it is, whether a
-turn runs, whether a dialog waits. The patterns it reads with are data, in
-`src/shared/screenRules/rules.json`. This page is for changing one, in a release or
-without one.
+turn runs, whether a dialog waits. Most of the patterns it reads with are data, in
+`src/shared/screenRules/rules.json`. This page is for changing one of those, in a
+release or without one. The rest are code, in `AgentDetector.ts` and
+`chatScreenGate.ts`: an update cannot change them, and the cost test does not see them.
 
 ## In a release
 
 Edit the rule in `rules.json`, raise `revision`, and run
 `npx vitest run src/shared/screenRules src/main/pty`. The tests hold every pattern
-to a bounded cost: only a single character or class may repeat, no three repeats may
+in the file to a bounded cost: only a single character or class may repeat, no three repeats may
 take the same run of text, and the slowest 16 KB row it can be given must read about
 as fast as a plain search. A rule an update may change (see below) also has rows in
 `samples.json`, as its reader gets them, taken from a capture where there is one.
