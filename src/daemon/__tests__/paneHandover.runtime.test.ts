@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 const SUFFIX = '-handover-test';
 const home = path.join(os.homedir(), `.wmux${SUFFIX}`);
@@ -25,10 +25,11 @@ process.stdin.on('data', (d) => { if (String(d).includes('ping')) console.log('p
 
 const daemons: ChildProcess[] = [];
 const sockets: net.Socket[] = [];
-afterAll(() => {
-  for (const s of sockets) s.destroy();
-  for (const d of daemons) if (d.exitCode === null) d.kill();
-  try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* a handle is still open */ }
+afterEach(async () => {
+  for (const s of sockets.splice(0)) s.destroy();
+  await Promise.all(daemons.splice(0).filter((d) => d.exitCode === null && d.signalCode === null)
+    .map((d) => new Promise((resolve) => { d.once('exit', resolve); d.kill('SIGKILL'); })));
+  try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* a handle is still open */ }
 });
 
 async function until<T>(read: () => T | Promise<T>, met: (v: T) => boolean, what: string): Promise<T> {
@@ -36,10 +37,19 @@ async function until<T>(read: () => T | Promise<T>, met: (v: T) => boolean, what
   for (;;) {
     let value: T | undefined;
     try { value = await read(); if (met(value)) return value; } catch { /* not yet */ }
-    if (Date.now() > by) throw new Error(`timed out: ${what} (last: ${JSON.stringify(value)?.slice(0, 400)})`);
+    if (Date.now() > by) {
+      let log = '';
+      try { log = fs.readFileSync(path.join(home, 'daemon.log'), 'utf8').split('\n').slice(-30).join('\n'); } catch { /* none */ }
+      throw new Error(`timed out: ${what} (last: ${JSON.stringify(value)?.slice(0, 400)})\n${log}`);
+    }
     await new Promise((r) => setTimeout(r, 100));
   }
 }
+/** A pane whose root runs the program. PowerShell on Windows, since cmd.exe does not take a line of several quoted paths from an exec session. */
+const running = (...args: string[]) => win ? {
+  cmd: 'powershell.exe',
+  exec: { command: `& ${[process.execPath, ...args].map((a) => `'${a.replace(/'/g, "''")}'`).join(' ')}` },
+} : { cmd: '/bin/sh', exec: { command: [process.execPath, ...args].map((a) => `"${a}"`).join(' ') } };
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const read = (name: string): string => fs.readFileSync(path.join(home, name), 'utf8').trim();
 
@@ -90,7 +100,7 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
     fs.writeFileSync(program, PROGRAM);
     const first = await startDaemon();
     const id = 'handover-pane';
-    await rpc('daemon.createSession', { id, cmd: win ? 'cmd.exe' : '/bin/sh', cwd: home, cols: 100, rows: 30, exec: { command: `"${process.execPath}" "${program}" "${started}"` } });
+    await rpc('daemon.createSession', { id, cwd: home, cols: 100, rows: 30, ...running(program, started) });
     const pid = Number(await until(() => fs.readFileSync(started, 'utf8').trim(), (s) => /^\d+$/.test(s), 'the program starts'));
     const before = await until(() => text(id), (s) => ticks(s).length > 30, 'its output');
 
