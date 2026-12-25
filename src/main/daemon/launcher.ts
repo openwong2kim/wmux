@@ -28,6 +28,8 @@ import {
   type RecoveringWaitOutcome,
   type RecoveringWaitDeps,
   type DaemonReadinessPollOptions,
+  nextDaemonInPlace as nextDaemonInPlaceCore,
+  waitForDaemonInPlace,
 } from '../../shared/daemon/daemonLauncherCore';
 
 // Re-exported so existing importers (main/index.ts, the launcher.*.test.ts
@@ -226,10 +228,30 @@ const electronDeps: DaemonLauncherDeps = {
 };
 
 /**
+ * Before a running daemon hands its panes over: makes the copy the next one
+ * runs from, which takes seconds to minutes and would otherwise fall in the
+ * time the panes wait for it. False when it cannot be made.
+ */
+export async function prepareNextDaemon(): Promise<boolean> {
+  if (!daemonStageRoot() || !isSquirrelInstall(path.dirname(process.execPath))) return true;
+  return (await electronDeps.stageDaemonRuntime!()) !== null;
+}
+
+/**
  * `ensureDaemon()` — same zero-argument signature every existing caller
  * (main/index.ts, DaemonRespawnController) already uses, now delegating to
  * the shared, Electron-free implementation bound with the real app's deps.
  */
 export async function ensureDaemon(): Promise<DaemonInfo> {
   return ensureDaemonCore(electronDeps);
+}
+
+/** The daemon a running one can turn into on macOS and Linux (`daemon.handOver`); null on Windows, where a new process takes over. */
+export function nextDaemonInPlace(): ReturnType<typeof nextDaemonInPlaceCore> {
+  return process.platform === 'win32' ? null : nextDaemonInPlaceCore(electronDeps);
+}
+
+/** Waits for the daemon `pid` to answer as this app's, or to be gone. */
+export function waitForThisAppsDaemon(pid: number): Promise<boolean> {
+  return waitForDaemonInPlace(pid, app.getVersion());
 }

@@ -158,6 +158,8 @@ export type ReplacementOutcome =
 export interface ShutdownRpcResult {
   acked: boolean;
   stateSaved?: boolean;
+  /** The old daemon's process goes on as the next daemon (macOS, Linux). */
+  samePid?: true;
 }
 
 export interface ReplacementDeps {

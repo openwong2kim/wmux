@@ -28,7 +28,7 @@ const [core, conpty, counter, holder, ms] = process.argv.slice(2);
 const { NativeTransport, startPaneReaper, holdPanes } = require(core);
 const reaper = ms ? startPaneReaper(holder).pid : Number(holder);
 const env = Object.fromEntries(Object.entries(process.env));
-let text = '', left = false;
+let text = '', leaving = false, left = false;
 const pane = new NativeTransport(process.execPath, [counter], process.cwd(), env, 100, 30, () => pump(), conpty);
 function pump() {
   if (left) return;
@@ -36,11 +36,12 @@ function pump() {
   text += read.chunk.text;
   read.chunk.dispose();
   if (read.more) setImmediate(pump);
+  // ConPTY holds its first output for up to 3 s until a terminal answers its query, so wait for lines, not for a time.
+  if (!leaving && text.split('끝').length > 30) { leaving = true; pane.leaveOutput(); }
   if (!read.eof) return;
   left = true;
   process.stdout.write(JSON.stringify({ pid: pane.pid, text, pane: pane.handOver(reaper), held: ms ? holdPanes(Number(ms)) : null }), () => process.exit(0));
 }
-setTimeout(() => pane.leaveOutput(), 1500);
 `;
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-handover-'));
@@ -130,5 +131,39 @@ describe.skipIf(!core)('a pane moved to another process', () => {
     pty.handover!.resumeOutput();
     await until(() => numbers(text).length > numbers(left).length + 200);
     expect(text).not.toContain('\uFFFD');
+  }, 60_000);
+});
+
+describe.runIf(native && process.platform !== 'win32')('a pane kept across an exec', () => {
+  it('stays when its program has not read its input, which it still gets', async () => {
+    const pty = spawnTerminalPty('/bin/sh', ['-c', 'stty raw -echo; echo up; sleep 2; head -c 200000 | wc -c; sleep 60'], { cols: 100, rows: 30 }) as TerminalPty;
+    open.push(pty);
+    let text = '';
+    let exited = false;
+    pty.onData((d) => { text += d; });
+    pty.onExit(() => { exited = true; });
+    await until(() => text.includes('up'));
+    pty.write('a'.repeat(200_000));
+    await pty.handover!.leaveOutput();
+    await deliberateSleep(300, 'the writer must see that it was left');
+    expect(pty.handover!.handOver(process.pid)).toBeNull();
+    pty.handover!.resumeOutput();
+    await until(() => text.includes('200000'));
+    expect(exited).toBe(false);
+  }, 60_000);
+
+  it('gives up a pane nobody goes on with: its terminal closes', async () => {
+    const pty = spawnTerminalPty('/bin/sh', ['-c', 'echo up; sleep 60'], { cols: 100, rows: 30 }) as TerminalPty;
+    let text = '';
+    pty.onData((d) => { text += d; });
+    await until(() => text.includes('up'));
+    const { pid } = pty;
+    await pty.handover!.leaveOutput();
+    const pane = pty.handover!.handOver(process.pid)!;
+    pty.handover!.letGo();
+    await deliberateSleep(300, 'letting go must not end it');
+    expect(alive(pid)).toBe(true);
+    new native!.PaneHolder!(process.pid).giveUp!(pane);
+    await until(() => !alive(pid));
   }, 60_000);
 });

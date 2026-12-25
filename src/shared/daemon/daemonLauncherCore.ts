@@ -19,7 +19,7 @@ import {
 import { classifyTasklistOutput, classifyKillOutcome, type ProcessLiveness } from '../processLiveness';
 import { handleLiveness } from '../processHandleLiveness';
 import { readProcessCommandLine } from '../../main/pty/winSnapshotNative';
-import { createFileExclusive, replaceFileAtomic, unlinkIfContent } from './daemonFiles';
+import { createFileExclusive, PANE_HANDOVER_FILE, replaceFileAtomic, unlinkIfContent } from './daemonFiles';
 import { DAEMON_PROGRESS_DEFAULTS, sampleDaemonProcess, waitOutProgressingDaemon } from './daemonProgress';
 
 export interface DaemonInfo {
@@ -978,6 +978,51 @@ export function withDaemonStderrFlag(env: Record<string, string | undefined>, to
   if (toFile) next[DAEMON_STDERR_TO_FILE_ENV] = '1';
   else delete next[DAEMON_STDERR_TO_FILE_ENV];
   return next;
+}
+
+/**
+ * This app's daemon, for a running one to turn into (`daemon.handOver` on
+ * macOS and Linux): what spawnDaemon would run, and the variables it sets.
+ * The rest of the environment stays the running daemon's. Null when there is
+ * no daemon script.
+ */
+export function nextDaemonInPlace(deps: Pick<DaemonLauncherDeps, 'resolveDaemonScriptCandidates' | 'isElectronHost' | 'resolveSpawnedByVersion' | 'appSpawned'>): { file: string; args: string[]; env: Record<string, string> } | null {
+  const script = deps.resolveDaemonScriptCandidates().find((c) => fs.existsSync(c));
+  if (!script) return null;
+  return {
+    file: findNodePath(),
+    args: daemonProcessArgs(script),
+    env: {
+      [ENV_KEYS.SPAWNED_BY_VERSION]: deps.resolveSpawnedByVersion(),
+      ...(deps.appSpawned === true ? { [ENV_KEYS.APP_SPAWNED_DAEMON]: '1' } : {}),
+      ...(deps.isElectronHost() ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+    },
+  };
+}
+
+/**
+ * Waits for the daemon `pid` to have turned into the one `version` started.
+ * True once it answers, or once it is gone and a new one may be started;
+ * false when it does neither within the time any daemon start gets.
+ */
+export async function waitForDaemonInPlace(pid: number, version: string, opts: {
+  timeoutMs?: number;
+  ping?: () => Promise<DaemonPingResult | null>;
+  liveness?: (pid: number) => ProcessLiveness;
+} = {}): Promise<boolean> {
+  const ping = opts.ping ?? (async () => {
+    const pipe = readPipeNameFromFile(getWmuxDir());
+    const token = readDaemonAuthToken();
+    return pipe && token ? daemonPing(pipe, token, 2000) : null;
+  });
+  const by = Date.now() + (opts.timeoutMs ?? DAEMON_READY_HARD_CEILING_MS);
+  while (Date.now() < by) {
+    const pong = await ping();
+    if (pong?.pid === pid && pong.spawnedByVersion === version) return true;
+    if ((opts.liveness ?? checkProcessLiveness)(pid) === 'dead') return true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return false;
 }
 
 function spawnDaemon(
@@ -2042,16 +2087,25 @@ export function killDaemonByPidFile(scriptCandidates: string[] = []): boolean {
 
 /** `killDaemonByPidFile`, reporting why nothing was signalled. Never throws. */
 export function killDaemonByPidFileOutcome(scriptCandidates: string[] = []): DaemonKillOutcome {
-  let pid: number;
-  try {
-    const wmuxDir = getWmuxDir();
-    const pidStr = fs.readFileSync(path.join(wmuxDir, 'daemon.pid'), 'utf8').trim();
-    pid = parseInt(pidStr, 10);
-  } catch {
-    return 'dead'; // no pid file: no daemon recorded
-  }
-  // Relaxed mode: no image lookup, but never a kill without script identity.
-  return killVerifiedDaemonPidOutcome(pid, { definitiveOnly: false, scriptCandidates });
+  const wmuxDir = getWmuxDir();
+  // To the pane reaper a killed daemon is a crashed one, whose panes wait for
+  // the next (daemon/paneHandover.ts). This kill is meant to end them too.
+  const handover = path.join(wmuxDir, PANE_HANDOVER_FILE);
+  if (process.platform === 'win32') try { fs.writeFileSync(`${handover}.end`, ''); } catch { /* they end a minute later */ }
+  const outcome = ((): DaemonKillOutcome => {
+    let pid: number;
+    try {
+      pid = parseInt(fs.readFileSync(path.join(wmuxDir, 'daemon.pid'), 'utf8').trim(), 10);
+    } catch {
+      return 'dead'; // no pid file: no daemon recorded
+    }
+    // Relaxed mode: no image lookup, but never a kill without script identity.
+    return killVerifiedDaemonPidOutcome(pid, { definitiveOnly: false, scriptCandidates });
+  })();
+  // Panes of a daemon already gone may wait there now.
+  const waited = outcome === 'killed' || (outcome === 'dead' && fs.existsSync(handover));
+  if (!waited) try { fs.rmSync(`${handover}.end`, { force: true }); } catch { /* the next daemon removes it */ }
+  return outcome;
 }
 
 /**

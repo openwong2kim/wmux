@@ -243,6 +243,26 @@ async function copyHelper(treeFs: TreeFs, appDir: string, dir: string, warn: (ms
   }
 }
 
+/** The console host of every pane a daemon in this copy opened: beside the daemon bundle, and in the app's own node_modules. */
+const CONSOLE_HOSTS = [['resources', 'daemon-bundle'], ['resources', 'app.asar.unpacked']]
+  .map((at) => [...at, 'node_modules', 'node-pty', 'prebuilds', `win32-${process.arch}`, 'conpty', 'OpenConsole.exe']);
+
+/**
+ * Whether a pane opened from this copy still runs. It can outlive that daemon
+ * (daemon/paneHandover.ts), and its hooks name this copy's wmux.exe. Windows
+ * refuses to open a running exe for writing.
+ */
+async function panesRun(treeFs: TreeFs, dir: string): Promise<boolean> {
+  for (const host of CONSOLE_HOSTS) {
+    try {
+      await (await treeFs.promises.open(path.join(dir, ...host), 'r+')).close();
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Removes every copy but `keep`. Windows refuses to delete a running exe, so
  * a copy whose daemon still runs keeps its wmux.exe and is left whole rather
@@ -268,6 +288,7 @@ async function pruneStages(treeFs: TreeFs, stageRoot: string, keep: string, exeN
       try { await treeFs.promises.rm(full, { recursive: true, force: true }); } catch { /* retried on the next spawn */ }
       continue;
     }
+    if (await panesRun(treeFs, full)) continue;
     try { await treeFs.promises.rm(path.join(full, exeName), { force: true }); } catch { continue; }
     try { await treeFs.promises.rm(full, { recursive: true, force: true }); } catch { /* retried on the next spawn */ }
   }

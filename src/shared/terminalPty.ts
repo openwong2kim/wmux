@@ -36,7 +36,7 @@ export interface TerminalPty extends IPty {
 export interface PtyHandover {
   /** Stop reading. Resolves once everything read so far was delivered: the rest stays in the PTY. */
   leaveOutput(): Promise<void>;
-  /** After leaveOutput: copy the pane into the process `holder`. Null when this pane cannot move. */
+  /** After leaveOutput: copy the pane into the process `holder`; on macOS and Linux that is this one, across an exec. Null when this pane cannot move. */
   handOver(holder: number): HandedPane | null;
   /** After handOver, before resumeOutput: the move is off. */
   takeBack(holder: number, pane: HandedPane): void;
@@ -92,7 +92,7 @@ export function spawnTerminalPty(command: string, args: string[], options: Spawn
  *  size and the flow control only. Throws when the holder is gone or the pane is not its. */
 export function adoptTerminalPty(holder: NativePaneHolder, pane: HandedPane, command: string, options: SpawnOptions): IPty {
   const native = loadNativeTerminalCore('pane-handover-v1');
-  const result = new RustPty(command, options, (wake, cols, rows) => native.NativeTransport.adopt!(holder, pane, cols, rows, wake, bundledConpty()));
+  const result = new RustPty(command, options, (wake, cols, rows) => native.NativeTransport.adopt!(holder, pane, cols, rows, wake, globalThis.process.platform === 'win32' ? bundledConpty() : undefined));
   backends.set(result, 'rust');
   return result;
 }
