@@ -26,6 +26,8 @@ describe('createLayoutHoldReporter', () => {
     expect(state.client!.rpc.mock.calls).toEqual([['daemon.holdSession', { ids: [], layout: ['a', 'hidden', 'put-away'] }]]);
     report(layoutOf(['a']));
     expect(state.client!.rpc).toHaveBeenLastCalledWith('daemon.holdSession', { ids: [], layout: ['a', 'hidden'] });
+    report({ ...layoutOf(['a']), floatingPanePtyId: 'floating' });
+    expect(state.client!.rpc).toHaveBeenLastCalledWith('daemon.holdSession', { ids: [], layout: ['a', 'floating', 'hidden'] });
   });
 
   it('renews an unchanged layout every hour', () => {

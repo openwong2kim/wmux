@@ -354,6 +354,12 @@ describe('attach without promote (#2398)', () => {
     expect(region).toMatch(/stateWriter\.saveDebounced\(buildState\(sessionManager\)\)/);
   });
 
+  it('a promoted session starts out held by its pane, and a recovered one keeps its hold', () => {
+    expect(daemon).toContain('promotedSession.meta.heldAt = new Date().toISOString();');
+    expect(daemon).toContain('if (persisted.heldAt) managed.meta.heldAt = persisted.heldAt;');
+    expect(daemon).toContain('if (meta.heldAt) fresh.meta.heldAt = meta.heldAt;');
+  });
+
   it('daemon.attachSession leaves a pending recovery pending with promote:false', () => {
     const start = daemon.indexOf("pipeServer.onRpc('daemon.attachSession'");
     const region = daemon.slice(start, start + 1200);

@@ -11,7 +11,7 @@ interface HoldClient {
 
 /**
  * Tells the daemon which terminals the layout holds (shown, in a hidden
- * workspace, stashed), from each saved layout. The daemon keeps those longer
+ * workspace, stashed, the floating pane), from each saved layout. The daemon keeps those longer
  * when nobody is connected to them (daemon/heldSessions.ts). Sent when the
  * list changed, to a new connection, and once an hour.
  */
@@ -20,7 +20,7 @@ export function createLayoutHoldReporter(getClient: () => HoldClient | null, now
   return (data) => {
     const client = getClient();
     if (!client?.isConnected) return;
-    const layout = [...new Set(SessionManager.collectPtyIds(data))].sort();
+    const layout = [...new Set([...SessionManager.collectPtyIds(data), data.floatingPanePtyId])].filter((id): id is string => !!id).sort();
     const key = layout.join('\n');
     if (sent?.client === client && sent.key === key && now() - sent.at < LAYOUT_HOLD_RENEW_MS) return;
     const report = { client, key, at: now() };

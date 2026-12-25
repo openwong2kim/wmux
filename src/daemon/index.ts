@@ -4196,7 +4196,9 @@ function registerRpcHandlers(
         if (session.handoffFrom && !promotedSession.meta.handoffFrom) promotedSession.meta.handoffFrom = session.handoffFrom;
         if (session.paneAccount && !promotedSession.meta.paneAccount) promotedSession.meta.paneAccount = session.paneAccount;
         if (session.remoteDurable) promotedSession.meta.remoteDurable = true;
-        if (session.heldAt) promotedSession.meta.heldAt = session.heldAt;
+        // Started for a pane, which may have reported its layout while this was
+        // still suspended: a hold from now on. The next report corrects it.
+        promotedSession.meta.heldAt = new Date().toISOString();
         // A fresh start drops the binding outright. It names a conversation in
         // the directory that no longer exists, and the pane did not resume it —
         // keeping it would leave the pane advertising a resume offer for a
