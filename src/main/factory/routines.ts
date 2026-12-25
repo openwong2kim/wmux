@@ -41,12 +41,13 @@
 // A change that did not reach the file is still made in memory and retried
 // with the next write (the store keeps no history worth refusing for).
 
+import { cardMarksOf, fitOrigins } from './conversationMarks';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import type { BotEventPayload, BotProfile } from '../../shared/bot';
 import type { FactDraft } from '../../shared/facts';
 import type { Party } from '../../shared/handoff';
-import { GENERAL_THREAD, dmThreadId, parseThreadId, type ThreadId } from '../../shared/room';
+import { GENERAL_THREAD, dmThreadId, parseThreadId, type CardMarks, type ThreadId } from '../../shared/room';
 import {
   ROUTINE_ID_RE,
   ROUTINE_LIMITS,
@@ -296,6 +297,8 @@ export interface RoutineStoreDeps {
    *  running wake is about, when in that room and thread (wakeReplyTo).
    *  Missing: none. */
   replyTo?: (botId: string, workspaceId: string, threadId: ThreadId) => string | undefined;
+  /** The connected folders a routine's words come from (rememberedTexts.ts). */
+  foldersOf?: (r: Pick<BotRoutine, 'botId' | 'title' | 'prompt'>) => string[] | null;
   /** "Run bots" is on. */
   factoryEnabled: () => boolean;
   /** Told after every change, for the renderer (BOT_EVENT). */
@@ -480,7 +483,7 @@ export class RoutineStore {
       ...(kept ? { web: kept } : {}),
     };
     this.routines.push(r);
-    this.card(r, { kind: 'bot', workspaceId: r.workspaceId, botId: r.botId }, 'Routine created');
+    this.card(r, { kind: 'bot', workspaceId: r.workspaceId, botId: r.botId }, 'Routine created', true);
     this.changed([r.botId]);
     return { ok: true, routine: publicCopy(r) };
   }
@@ -504,7 +507,7 @@ export class RoutineStore {
       delete r.done;
     }
     if (r.state === 'active') r.nextDueAt = nextSlot(fields.schedule, now);
-    this.card(r, actor, 'Routine changed');
+    this.card(r, actor, 'Routine changed', true);
     this.changed([r.botId]);
   }
 
@@ -544,7 +547,7 @@ export class RoutineStore {
       author: 'owner',
     };
     this.routines.push(r);
-    this.card(r, owner, 'Routine created');
+    this.card(r, owner, 'Routine created', true);
     this.changed([r.botId]);
     return { ok: true, routine: publicCopy(r) };
   }
@@ -903,6 +906,13 @@ export class RoutineStore {
     return bot.enabled && bot.parked?.reason !== 'human' && bot.parked?.reason !== 'error' && this.deps.factoryEnabled();
   }
 
+  private marks(r: StoredRoutine, actor: Party): { marks?: CardMarks } {
+    const own = actor.kind === 'bot' ? cardMarksOf(actor.botId) : undefined;
+    const from = this.deps.foldersOf?.(r) ?? null;
+    if (!from) return own ? { marks: own } : {};
+    return { marks: { botId: r.botId, conversation: `routine:${r.id}`, ...own, connectedRead: fitOrigins([...(own?.connectedRead ?? []), ...from]) } };
+  }
+
   private botOf(botId: string): BotProfile | null {
     try {
       return this.deps.bots()?.get(botId) ?? null;
@@ -942,6 +952,7 @@ export class RoutineStore {
         title: `${retried ? ROUTINE_NOT_STARTED_TITLE.again : ROUTINE_NOT_STARTED_TITLE.first}${title}`,
         body: why,
         refs: { routineId, botId: item.botId },
+        ...(r ? this.marks(r, { kind: 'system' }) : {}),
         // No state: written open, it would be kept past the room's retention
         // and hold its thread open. Run again sets it to resolved (runAgainFromCard).
       });
@@ -950,7 +961,9 @@ export class RoutineStore {
     }
   }
 
-  private card(r: StoredRoutine, actor: Party, verb: string): void {
+  /** Its words are the bot's: only the card that sets them has the prompt, and
+   *  every one says which folders they come from. */
+  private card(r: StoredRoutine, actor: Party, verb: string, prompt = false): void {
     try {
       const threadId = (r.threadId ?? GENERAL_THREAD) as ThreadId;
       const replyTo = actor.kind === 'bot' ? this.deps.replyTo?.(actor.botId, r.workspaceId, threadId) : undefined;
@@ -960,8 +973,9 @@ export class RoutineStore {
         kind: 'routine',
         actor,
         title: `${verb}: ${r.title}`,
-        body: `${scheduleLabel(r.schedule)}${r.quietHours && r.schedule.kind === 'interval' ? `, quiet ${r.quietHours.start}–${r.quietHours.end}` : ''}\n\n${r.prompt}`,
+        body: `${scheduleLabel(r.schedule)}${r.quietHours && r.schedule.kind === 'interval' ? `, quiet ${r.quietHours.start}–${r.quietHours.end}` : ''}${prompt ? `\n\n${r.prompt}` : ''}`,
         refs: { routineId: r.id, botId: r.botId },
+        ...this.marks(r, actor),
       }, replyTo ? { replyTo } : undefined);
     } catch (err) {
       this.log(`routine card not written: ${String(err)}`);

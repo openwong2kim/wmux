@@ -2,6 +2,7 @@ import type { BotProfile } from '../../shared/bot';
 import type { SavedElsewhere } from '../../shared/botSavedFrom';
 import { WORK_ITEM_TEXT_KEYS, isOpenWorkItemStatus, type WorkItem, type WorkItemTextKey } from '../../shared/botWorkItem';
 import { storedNotes } from './botMemory';
+import { removedTexts } from './botMemoryRemoved';
 import { getBotStore } from './botStore';
 import { getBotWorkItemStore } from './botWorkItems';
 import { getRoutineStore } from './routines';
@@ -52,6 +53,10 @@ export function savedTextsOf(wmuxDir: string, botId: string): string[] {
   const bot = getBotStore()?.get(botId);
   return [
     ...(bot ? startTexts(wmuxDir, bot) : []),
+    // Whatever its engine loads now, and what a read or an undo brings back
+    // (the history has hashes only: its texts are among the removed).
+    ...storedNotes(wmuxDir, botId),
+    ...removedTexts(wmuxDir, botId),
     ...(getRoutineStore()?.list(botId) ?? []).flatMap((r) => [r.title, r.prompt]),
     ...(getBotWorkItemStore()?.read(botId)?.items ?? []).flatMap(itemTexts),
   ];

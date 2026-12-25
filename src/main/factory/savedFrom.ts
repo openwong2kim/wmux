@@ -28,9 +28,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getWmuxDir } from '../../daemon/config';
 import { atomicWriteJSONSync } from '../../daemon/util/atomicWrite/core';
+import { readOrBak } from './readOrBak';
 import { BOT_ID_RE } from '../../shared/bot';
 import { NO_SEARCH_ORIGIN, UNKNOWN_FOLDER, parseSavedTextOrigin, sanitizeConversationFolders, savedTextOrigin } from '../../shared/room';
-import { originsToSave } from './conversationMarks';
+import { fitOrigins, originsToSave } from './conversationMarks';
 
 const VERSION = 1;
 /** Per bot, before entries of texts that are gone are dropped. */
@@ -76,7 +77,7 @@ export class SavedFrom {
   private load(): Data | null {
     if (this.data) return this.data;
     try {
-      this.data = parse(JSON.parse(fs.readFileSync(this.file(), 'utf8')));
+      this.data = parse(JSON.parse(readOrBak(this.file())));
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') this.data = new Map();
     }
@@ -140,7 +141,7 @@ export class SavedFrom {
     if (!BOT_ID_RE.test(botId)) return false;
     const of = new Map(mine ?? []);
     of.delete(key);
-    of.set(key, { from: sanitizeConversationFolders([...(had?.from ?? []), ...add]) ?? [] });
+    of.set(key, { from: fitOrigins([...(had?.from ?? []), ...add], (o) => this.foldersOf(o)) });
     return this.save(botId, of);
   }
 

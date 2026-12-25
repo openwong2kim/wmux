@@ -30,7 +30,7 @@ import path from 'node:path';
 import type { RpcContext, RpcMethod } from '../../../shared/rpc';
 import { botWebApart, BOT_EVENT, BOT_ID_RE, BOT_IDENTITY_SLOTS, BOT_JOB_MAX, BOT_RPC, type BotProfile, type BotStatus } from '../../../shared/bot';
 import type { FactoryRefusal } from '../../../shared/botSurface';
-import { parseThreadId, type ThreadId } from '../../../shared/room';
+import { parseThreadId, type CardMarks, type ThreadId } from '../../../shared/room';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } from '../../factory/factoryHost';
 import { getFactLog, type FactLog } from '../../factory/factLog';
 import { getSavedFrom, savingFromConversation } from '../../factory/savedFrom';
@@ -153,7 +153,7 @@ export interface SetJobPorts {
   ownerCardId?: (botId: string) => string | null;
   /** `replyTo`: the owner card the card answers, kept only when it is a
    *  `human` card of the card's room and thread (wakeReplyTo). */
-  post: (card: { workspaceId: string; threadId?: string; actor: { kind: 'bot'; workspaceId: string; botId: string } | { kind: 'human' }; title: string; body?: string; refs: { botId: string; botIds: string[] }; jobChange: { botId: string; previous: string | null; next: string | null }; replyTo?: string }) => void;
+  post: (card: { workspaceId: string; threadId?: string; actor: { kind: 'bot'; workspaceId: string; botId: string } | { kind: 'human' }; title: string; body?: string; refs: { botId: string; botIds: string[] }; jobChange: { botId: string; previous: string | null; next: string | null }; marks?: CardMarks; replyTo?: string }) => void;
   /** The bot has a job now (set by itself or the owner): its greeting
    *  question closes (handoffRouter.ts closeIntroQuestions). */
   jobGiven?: (botId: string) => void;
@@ -351,13 +351,16 @@ export function registerBotRpcHandlers(
       }
     }
     // A job is in every later session: where its words come from goes first.
-    if (caller.kind === 'bot' && job !== null) {
-      const old = l.store.get(botId)?.job;
-      if (!savingFromConversation(botId, job, old ? [old] : [])) return refuse('not_started', 'wmux could not save where these words come from, so the job was not set; try again');
+    const old = l.store.get(botId)?.job;
+    if (typeof job === 'string') {
+      const made = old ? [old] : [];
+      if (!(caller.kind === 'bot' ? savingFromConversation(botId, job, made) : getSavedFrom().saving(botId, job, null, made))) return refuse('not_started', 'wmux could not save where these words come from, so the job was not set; try again');
     }
     const r = l.store.setJob(botId, job);
     if (!r.ok) return refuse(r.code, r.code === 'invalid_argument' ? `job must be 1-${BOT_JOB_MAX} characters, no control characters but newlines` : r.message);
     const next = r.bot.job ?? null;
+    // The card shows the job as it was as well.
+    const jobFrom = getSavedFrom().of(botId, [r.previous, next].filter((x): x is string => !!x));
     if (next !== null) setJobPorts.jobGiven?.(botId);
     if (next !== r.previous) {
       l.runtime.profileChanged(botId);
@@ -371,6 +374,7 @@ export function registerBotRpcHandlers(
         ...(next !== null ? { body: next } : {}),
         refs: { botId, botIds: [botId] },
         jobChange: { botId, previous: r.previous, next },
+        ...(caller.kind !== 'bot' && jobFrom ? { marks: { botId, conversation: `job:${botId}`, connectedRead: jobFrom } } : {}),
         ...(ownerCardId ? { replyTo: ownerCardId } : {}),
       });
     }
@@ -475,6 +479,10 @@ export function registerBotRpcHandlers(
           console.warn(`[factory] ${botId}: its conversation could not be marked: ${String(err)}`);
           return refuse('not_saved', 'wmux could not save this bot\'s conversation, so nothing changed; try again');
         }
+      }
+      // The owner's correction of a job keeps where its words come from.
+      if (typeof patch.job === 'string' && cur?.job && patch.job !== cur.job && !getSavedFrom().saving(botId, patch.job, null, [cur.job])) {
+        return refuse('not_saved', 'wmux could not save where the words of the job come from, so nothing changed; try again');
       }
       const r = l.store.update(botId, patch);
       if (!r.ok) return refuse(r.code, r.message);

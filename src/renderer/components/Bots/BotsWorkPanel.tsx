@@ -502,7 +502,7 @@ function WorkItemDetail({ item, held, botId, workspaceId, name, t, readOnly, sno
           <p className="whitespace-pre-wrap">{item.note}</p>
         </div>
       )}
-      <SavedFromLine botId={botId} texts={[item.title, item.doneMeans, item.note, item.waitingOn]} t={t} disabled={readOnly} />
+      <SavedFromLine botId={botId} texts={[item.title, item.doneMeans, item.note, item.waitingOn]} unseen={item.status === 'waiting' ? [] : [item.waitingOn]} t={t} disabled={readOnly} />
       {!readOnly && (
         picking ? (
           <div role="group" aria-label={t('botsPage.items.snoozeFor')} data-bots-work-snooze-choices className="wmux-bots-work-actions" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setPicking(false); } }}>

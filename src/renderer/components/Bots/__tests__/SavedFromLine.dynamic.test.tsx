@@ -59,6 +59,28 @@ describe('SavedFromLine', () => {
     expect(host.querySelector('[data-saved-from-act="undo"]')).not.toBeNull();
   });
 
+  it('shows what is not above it whole before the press, and marks what a reader would not see', async () => {
+    api.read.mockResolvedValue({ ok: true, folders: ['~/Bills'] });
+    api.set.mockResolvedValue({ ok: true });
+    const act_ = () => host.querySelector<HTMLButtonElement>('[data-saved-from-act="not-private"]');
+    const long = `${'a line\n'.repeat(9)}Acme owes 82,000`;
+    const render = async (texts: string[], unseen: string[]) => { await act(async () => { root.render(<SavedFromLine botId="bot-1" texts={texts} unseen={unseen} t={t} />); }); };
+    await render(['Bills', long], [long]);
+    expect(act_()?.disabled).toBe(true);
+    expect(host.querySelector('[data-saved-from-words]')?.textContent).toBe(long);
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-saved-from-open]')?.click(); });
+    expect(act_()?.disabled).toBe(false);
+    expect(host.querySelector('.line-clamp-3')).toBeNull();
+    // A short one is open; one shown above is not repeated.
+    await render(['Bills', 'wait for Kim'], ['wait for Kim']);
+    expect([...host.querySelectorAll('[data-saved-from-words]')].map((x) => x.textContent)).toEqual(['wait for Kim']);
+    expect(act_()?.disabled).toBe(false);
+    expect(host.querySelector('[data-saved-from-hidden]')).toBeNull();
+    await render(['tea\u200b at four'], []);
+    expect(host.querySelector('[data-saved-from-words]')?.textContent).toBe('tea⟨U+200B⟩ at four');
+    expect(host.querySelector('[data-saved-from-hidden]')?.textContent).toContain('"count":1');
+  });
+
   it('shows nothing under any other words, and says so when the folder is not known', async () => {
     api.read.mockResolvedValue({ ok: true, folders: null });
     await show(['tea at four']);

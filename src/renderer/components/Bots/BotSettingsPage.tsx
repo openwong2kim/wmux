@@ -396,7 +396,7 @@ export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, 
                   onKeyDown={(e) => e.stopPropagation()}
                   className={`w-full rounded-[6px] border border-[var(--line)] focus:border-[var(--line-strong)] bg-transparent px-2 py-1.5 text-[13px] text-[var(--text-main)] outline-none ${FOCUS_RING}`}
                 />
-                {bot.job && <SavedFromLine botId={id} texts={[bot.job]} t={t} disabled={readOnly} />}
+                {bot.job && <SavedFromLine botId={id} texts={[bot.job]} t={t} disabled={readOnly || form.job !== bot.job} />}
               </Row>
               <Row label={t('botsPage.profile.workspace')}><span data-bot-settings-workspace className="wmux-bot-settings-value">{workspaceName}</span></Row>
               <BotWorkFolder botId={bot.id} name={bot.name} t={t} Row={Row} />

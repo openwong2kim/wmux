@@ -194,6 +194,49 @@ describe('SavedFrom', () => {
     expect(folders(s, ...['bills are in Bills, 3 open'])).toEqual(['/docs/Bills']);
   });
 
+  it('more texts than a record names: those that are not private go first, and a conversation never gets a folder nobody can name', () => {
+    const s = new SavedFrom(dir);
+    setSavedTextFolders((o) => s.foldersOf(o));
+    try {
+      const notes = Array.from({ length: 25 }, (_, i) => `note ${i}`);
+      for (const n of notes) s.saving(BOT, n, ['/docs/Bills']);
+      s.setPrivate(BOT, notes, false);
+      const given = () => {
+        startConversation(BOT, { tainted: false, signedIn: false }, { fresh: true });
+        noteFoldersShown(BOT, s.of(BOT, notes) ?? []);
+        return conversationFolders(BOT);
+      };
+      expect(given()).toEqual([]);
+      expect(conversationNoted(BOT, 'connectedRead')).toBe(false);
+      // What it saves then is as open.
+      s.saving(BOT, 'sum', originsToSave(BOT));
+      expect(s.folders(BOT, ['sum'])).toBeNull();
+      // One among them is private again, and is the one that is kept.
+      s.setPrivate(BOT, ['note 3'], true);
+      expect(given()).toEqual(['/docs/Bills']);
+      expect(conversationRemembers(BOT)).toBe(true);
+      // Too many private ones: their folders stand for them.
+      s.setPrivate(BOT, notes, true);
+      expect(given()).toEqual(['/docs/Bills']);
+      expect(conversationRemembers(BOT)).toBe(false);
+    } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('reads the file as it was before a write that a crash cut off', () => {
+    new SavedFrom(dir).saving(BOT, 'Acme owes 82,000', ['/docs/Bills']);
+    fs.renameSync(file(), `${file()}.bak`);
+    const s = new SavedFrom(dir);
+    expect(folders(s, 'Acme owes 82,000')).toEqual(['/docs/Bills']);
+    // And the next write keeps it.
+    s.saving(BOT, 'more', ['/docs/Bills']);
+    expect(folders(new SavedFrom(dir), 'Acme owes 82,000')).toEqual(['/docs/Bills']);
+    fs.renameSync(file(), `${file()}.bak`);
+    fs.writeFileSync(`${file()}.bak`, 'x');
+    expect(new SavedFrom(dir).of(BOT, ['tea'])).toEqual(['?']);
+  });
+
   it('a record that cannot be read: any text may come from a folder, nothing that needs an entry is saved, the file stays', () => {
     fs.mkdirSync(path.dirname(file()), { recursive: true });
     fs.writeFileSync(file(), '{"version":9}');

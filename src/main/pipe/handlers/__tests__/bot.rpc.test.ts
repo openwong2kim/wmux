@@ -366,6 +366,12 @@ describe('bot.setJob', () => {
       expect(await r.call({ job: 'Remind Acme of the 82,000.' })).toMatchObject({ ok: true });
       const bot = r.store.get(r.botId);
       expect(foldersOfOrigins((bot && foldersAtStart(getWmuxDir(), bot)) ?? ['none'])).toEqual(['/docs/Bills']);
+      // The owner corrects a word: it is still from there, and so is the card that shows the job as it was.
+      expect(await (r.handlers.get('bot.update') as Handler)({ botId: r.botId, patch: { job: 'Remind Acme of the 82,500.' } }, OPERATOR)).toMatchObject({ ok: true });
+      const fixed = r.store.get(r.botId);
+      expect(foldersOfOrigins((fixed && foldersAtStart(getWmuxDir(), fixed)) ?? ['none'])).toEqual(['/docs/Bills']);
+      expect(await r.call({ botId: r.botId, job: 'Remind Acme.' }, OPERATOR)).toMatchObject({ ok: true });
+      expect(foldersOfOrigins((r.posted.at(-1) as { marks?: { connectedRead?: string[] } }).marks?.connectedRead ?? ['none'])).toEqual(['/docs/Bills']);
       r.store.setJob(r.botId, 'Keep the books.');
       const own = r.store.get(r.botId);
       expect(own && foldersAtStart(getWmuxDir(), own)).toBeNull();

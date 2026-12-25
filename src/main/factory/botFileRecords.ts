@@ -36,6 +36,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getWmuxDir } from '../../daemon/config';
 import { atomicWriteJSONSync } from '../../daemon/util/atomicWrite/core';
+import { fitOrigins } from './conversationMarks';
+import { readOrBak } from './readOrBak';
 import { BOT_ID_RE } from '../../shared/bot';
 import { UNKNOWN_FOLDER, sanitizeConversationFolders } from '../../shared/room';
 
@@ -108,7 +110,7 @@ export function contentHash(data: string | Buffer): string {
 
 const HASH_RE = /^[0-9a-f]{64}$/;
 const isFolders = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.every((f) => typeof f === 'string'));
-const both = (a: readonly string[] | undefined, b: readonly string[] | undefined): string[] | undefined => (a || b ? sanitizeConversationFolders([...(a ?? []), ...(b ?? [])]) ?? [] : undefined);
+const both = (a: readonly string[] | undefined, b: readonly string[] | undefined): string[] | undefined => (a || b ? sanitizeConversationFolders(fitOrigins([...(a ?? []), ...(b ?? [])])) ?? [] : undefined);
 const isHash = (v: unknown): v is string | null => v === null || (typeof v === 'string' && HASH_RE.test(v));
 
 /** As readContent, for a file too big to read on main's thread. */
@@ -202,7 +204,7 @@ export class BotFileRecords {
   private load(): Data | null {
     if (this.data) return this.data;
     try {
-      this.data = parse(JSON.parse(fs.readFileSync(this.file(), 'utf8')));
+      this.data = parse(JSON.parse(readOrBak(this.file())));
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') this.data = { bots: new Map(), marked: new Map(), from: new Map(), dropped: new Map(), placed: new Set() };
     }
@@ -532,6 +534,13 @@ export class BotFileRecords {
     }
   }
 
+  /** Those of every file the bot has a record of, with `out`; null: none. */
+  private anyFolders(d: Data, botId: string, out: string[] | undefined): string[] | null {
+    let all = out;
+    for (const r of d.bots.get(botId)?.values() ?? []) all = both(all, r.folders);
+    return all ?? null;
+  }
+
   /** The connected folders that reading `abs`, a file or a folder in the work
    *  folder `root`, brings words from (conversationMarks.ts foldersOfWords); null: none. */
   foldersIn(botId: string, root: string, abs: string): string[] | null {
@@ -541,17 +550,27 @@ export class BotFileRecords {
     let out: string[] | undefined;
     let left: number = BOT_FILE_RECORDS_LIMITS.WALK;
     const queue = [abs];
+    const linked = new Set<string>();
     try {
+      const inside = `${fs.realpathSync(root)}${path.sep}`;
       for (let at = queue.pop(); at !== undefined; at = queue.pop()) {
-        left -= 1;
-        // Too many to look at, or a link (it may lead to one).
+        // Too many to look at: any file this bot has a record of may be there.
+        if (--left < 0) return this.anyFolders(d, botId, out);
         const st = at === abs ? fs.statSync(at) : fs.lstatSync(at);
-          if (left < 0 || st.isSymbolicLink()) return both(out, [UNKNOWN_FOLDER]) ?? [];
+        if (st.isSymbolicLink()) {
+          // One that leads nowhere, or out of the folder, brings no file of the bot's.
+          const to = fs.existsSync(at) ? fs.realpathSync(at) : '';
+          if (to.startsWith(inside) && !linked.has(to)) {
+            linked.add(to);
+            queue.push(path.join(root, to.slice(inside.length)));
+          }
+          continue;
+        }
         if (st.isDirectory()) queue.push(...fs.readdirSync(at).map((n) => path.join(at as string, n)));
         else out = both(out, this.fileFolders(d, botId, root, at));
       }
     } catch {
-      return both(out, [UNKNOWN_FOLDER]) ?? [];
+      return this.anyFolders(d, botId, out);
     }
     return out ?? null;
   }

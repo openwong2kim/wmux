@@ -46,7 +46,7 @@ function profile(id: string, extra: Partial<BotProfile> = {}): BotProfile {
   };
 }
 
-function rig(opts: { ownerWords?: boolean; guestWake?: boolean | 'unknown'; conversationTainted?: boolean; stop?: Parameters<typeof registerRoutineHandlers>[1]['stop'] } = {}) {
+function rig(opts: { savingFrom?: Parameters<typeof registerRoutineHandlers>[1]['savingFrom']; ownerWords?: boolean; guestWake?: boolean | 'unknown'; conversationTainted?: boolean; stop?: Parameters<typeof registerRoutineHandlers>[1]['stop'] } = {}) {
   const store = new RoutineStore({
     file: routinesPath(dir),
     bots: () => ({ get: (id: string) => profile(id) }),
@@ -70,6 +70,7 @@ function rig(opts: { ownerWords?: boolean; guestWake?: boolean | 'unknown'; conv
       return `wake:w-${botId}:r1`;
     },
     ...(opts.stop ? { stop: opts.stop } : {}),
+    ...(opts.savingFrom ? { savingFrom: opts.savingFrom } : {}),
   });
   const call = (method: string, raw: unknown, ctx?: RpcContext) => (handlers.get(method) as (r: unknown, c?: RpcContext) => Promise<unknown>)(raw, ctx);
   return { store, call, keys };
@@ -108,6 +109,14 @@ describe('the owner\'s sites of a routine', () => {
 });
 
 describe('routine.set', () => {
+  it('records the title as it is kept, so a long one is known again', async () => {
+    const saved: string[] = [];
+    const r = rig({ savingFrom: (_bot, text) => { saved.push(text); return true; } });
+    const set = await r.call('routine.set', { ...params, title: `Bills ${'x'.repeat(200)}` }, asBot(A)) as { routine: { title: string; prompt: string } };
+    expect(set.routine.title.length).toBeLessThan(200);
+    expect(saved).toEqual([set.routine.title, set.routine.prompt]);
+  });
+
   it('a bot sets its own routine in a turn on the owner\'s words; the default key makes a retried turn create one', async () => {
     const r = rig();
     const first = await r.call('routine.set', params, asBot(A)) as { ok: true; routine: { id: string; botId: string } };

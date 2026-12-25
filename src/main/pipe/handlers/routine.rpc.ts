@@ -68,7 +68,7 @@ import { TICK_MIN_MS, RoutineStore, getRoutineStore, routinesPath, scheduleLabel
 import { getBotDirectory } from '../../factory/botStore';
 import { getWakeQueue, currentWakeItem, onWakeDropped } from '../../factory/wakeQueue';
 import { getFactLog } from '../../factory/factLog';
-import { getRoomWriter, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo, type RoomWriter } from '../../factory/roomWriter';
+import { getRoomWriter, oneLine, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo, type RoomWriter } from '../../factory/roomWriter';
 import { cardWords, ownerAddresses, routineAddresses, routineWeb } from '../../factory/webAddresses';
 import { getFactorySettings, getFactorySettingsStore, onFactorySettingsChanged } from '../../factory/factorySettings';
 import { setBotRuntimePorts, type BotLifecycleEvent } from '../../factory/BotRuntime';
@@ -185,7 +185,8 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     // Its runs are given these words again (savedFrom.ts); of a changed one,
     // the words it had may be in them.
     const had = typeof p.routineId === 'string' ? store.get(p.routineId) : null;
-    for (const text of [p.title, p.prompt]) {
+    // The title as the store keeps it.
+    for (const text of [oneLine(p.title, ROUTINE_LIMITS.TITLE_MAX), p.prompt]) {
       if (typeof text === 'string' && !(deps.savingFrom ?? savingFromConversation)(bot.botId, text, had?.botId === bot.botId ? [had.title, had.prompt] : [])) {
         return refuse('not_started', 'wmux could not save where these words come from, so the routine was not saved; try again');
       }
@@ -387,6 +388,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
           const writer = getRoomWriter();
           return writer ? wakeReplyTo(writer, runningWake(resolveRoomPorts(), botId), workspaceId, threadId) : undefined;
         },
+        foldersOf: (r) => getSavedFrom().of(r.botId, [r.title, r.prompt]),
         factoryEnabled: () => getFactorySettings().enabled,
         emit: (payload: BotEventPayload) => {
           const win = deps.getMainWindow();

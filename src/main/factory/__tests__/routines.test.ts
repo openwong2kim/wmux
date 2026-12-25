@@ -45,7 +45,7 @@ function track(s: RoutineStore): RoutineStore {
   return s;
 }
 
-function rig(over: { bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: string, workspaceId: string, threadId: string) => string | undefined } = {}) {
+function rig(over: { foldersOf?: () => string[] | null; bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: string, workspaceId: string, threadId: string) => string | undefined } = {}) {
   const bots = over.bots ?? [profile(A), profile(B)];
   const facts: FactDraft[] = [];
   const wakes: WakeEnqueueInput[] = [];
@@ -67,6 +67,7 @@ function rig(over: { bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: s
     factLog: () => ({ append: (d) => { facts.push(d); return null; } }),
     rooms: () => ({ append: (c, extra) => { cards.push(extra?.replyTo ? { ...c, replyTo: extra.replyTo } as RoomCardInput : c); return null; } }),
     ...(over.replyTo ? { replyTo: over.replyTo } : {}),
+    ...(over.foldersOf ? { foldersOf: over.foldersOf } : {}),
     factoryEnabled: () => state.enabled,
     emit: (e) => events.push(e),
     newId: () => `r-test${String(n += 1).padStart(6, '0')}`,
@@ -95,6 +96,27 @@ describe('routine cards answer the owner message', () => {
     expect(r.cards[1]).toMatchObject({ kind: 'routine', actor: { kind: 'human' } });
     expect(r.cards[1]).not.toHaveProperty('replyTo');
     expect(asked).toHaveLength(1);
+  });
+});
+
+describe('a routine\'s cards', () => {
+  it('have its prompt only where it is set or changed, and say which folders its words come from', () => {
+    const r = rig({ foldersOf: () => ['/docs/Bills'] });
+    const made = set(r);
+    if (!made.ok) throw new Error('set failed');
+    set(r, A, { routineId: made.routine.id, title: 'Check bills' });
+    r.store.pause({ kind: 'owner' }, made.routine.id, true);
+    r.store.pause({ kind: 'owner' }, made.routine.id, false);
+    r.store.pauseFor(A, 'stop');
+    r.store.remove(A, made.routine.id);
+    const prompt = 'Read the open PRs and say what needs me.';
+    expect(r.cards.map((c) => [c.title.split(':')[0], c.body?.includes(prompt)])).toEqual([
+      ['Routine created', true], ['Routine changed', true], ['Routine paused', false], ['Routine resumed', false], ['Routine paused (stopped)', false], ['Routine deleted', false],
+    ]);
+    for (const c of r.cards) expect(c.marks).toEqual({ botId: A, conversation: `routine:${made.routine.id}`, connectedRead: ['/docs/Bills'] });
+    const clean = rig();
+    set(clean);
+    expect(clean.cards[0].marks).toBeUndefined();
   });
 });
 

@@ -357,6 +357,22 @@ export function conversationRemembers(botId: string): boolean {
   return conversationNoted(botId, 'connectedRead') && originsOf(botId).every((o) => parseSavedTextOrigin(o)?.botId === botId);
 }
 
+/** At most as many of these origins as a record holds. Past that, those the
+ *  owner said are not private go first, the oldest of them; then each saved
+ *  text gives way to its folders, whatever is said of it later. `foldersOf`:
+ *  reads a saved text's. */
+export function fitOrigins(origins: readonly string[], foldersOf: (origin: string) => string[] | null = savedText): string[] {
+  const all = [...new Set(origins)];
+  if (all.length <= CONVERSATION_FOLDERS_MAX) return all;
+  const rule = all.filter((o) => o === NO_SEARCH_ORIGIN);
+  const isLifted = (o: string): boolean => parseSavedTextOrigin(o) !== null && foldersOf(o) === null;
+  const lifted = all.filter(isLifted);
+  const live = all.filter((o) => o !== NO_SEARCH_ORIGIN && !isLifted(o));
+  const room = CONVERSATION_FOLDERS_MAX - rule.length - live.length;
+  if (room >= 0) return [...rule, ...live, ...lifted.slice(lifted.length - room)];
+  return sanitizeConversationFolders([...rule, ...live.flatMap((o) => (parseSavedTextOrigin(o) ? foldersOf(o) ?? [] : [o]))]) ?? [];
+}
+
 /** Add them; whether anything is new. */
 function addNotes(botId: string, add: readonly ConversationNote[], read: readonly string[]): boolean {
   const had = notesOf(botId).get(botId) ?? new Set<ConversationNote>();
@@ -365,13 +381,9 @@ function addNotes(botId: string, add: readonly ConversationNote[], read: readonl
   // An older record names none: that one stays not known.
   const known = had.has('connectedRead') && originsOf(botId).length === 0 ? [UNKNOWN_FOLDER] : originsOf(botId);
   if (add.includes('connectedRead')) {
-    let all = [...new Set([...known, ...(read.length === 0 && known.length === 0 ? [UNKNOWN_FOLDER] : read)])];
+    const all = fitOrigins([...known, ...(read.length === 0 && known.length === 0 ? [UNKNOWN_FOLDER] : read)]);
     if (all.includes(NO_SEARCH_ORIGIN)) had.add('noSearch');
-    all = all.filter((o) => o !== NO_SEARCH_ORIGIN);
-    // Too many to name each saved text: their folders, whatever is said of the texts later.
-    if (all.length > CONVERSATION_FOLDERS_MAX && searchesNot(all)) had.add('noSearch');
-    if (all.length > CONVERSATION_FOLDERS_MAX) all = sanitizeConversationFolders(foldersOfOrigins(all)) ?? [];
-    foldersOf(botId).set(botId, new Set(all));
+    foldersOf(botId).set(botId, new Set(all.filter((o) => o !== NO_SEARCH_ORIGIN)));
   }
   for (const n of add) had.add(n);
   return [...had, ...originsOf(botId)].join('\n') !== before;

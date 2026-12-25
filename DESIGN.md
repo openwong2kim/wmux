@@ -993,6 +993,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   private · Undo". The same line stands under a routine's text, a work item and
   the job. Under the stores a muted "Its other words from your folders" names
   those three when they have it, each with its line. No count, colour or badge.
+  The press is for the whole text: what of it is not shown above stands under
+  the title in 12px, folded to three lines when long, with an underlined "Show
+  all" that has to be used first; a character a reader would not see is marked
+  where it sits, with a muted line that counts them.
 - **Memory upkeep (2026-12-07):** under Memory, a Memory upkeep row: the
   Switch "Tidy its notes at night" (on by default for the subscription,
   off for a Claude API key), a muted hint (the 3–6 AM window, one short
