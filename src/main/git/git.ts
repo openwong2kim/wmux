@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { getExecEnv } from '../../shared/execEnv';
 import { resolveExecutable } from '../../shared/exeSearch';
+import { gitSlots } from './gitSlots';
 
 const execFileAsync = promisify(execFile);
 
@@ -21,13 +22,13 @@ export async function git(args: string[], cwd: string, extraEnv?: NodeJS.Process
     // Absolute path found on PATH, so a git.exe inside `cwd` is never started (Windows).
     // Main's git never runs a configured fsmonitor: a worktree's config can
     // be written by the agent working in it.
-    const { stdout, stderr } = await execFileAsync(resolveExecutable('git', { env }), ['-c', 'core.fsmonitor=false', ...args], {
+    const { stdout, stderr } = await gitSlots.runAsked(() => execFileAsync(resolveExecutable('git', { env }), ['-c', 'core.fsmonitor=false', ...args], {
       cwd,
       timeout: 30000,
       windowsHide: true,
       maxBuffer: 16 * 1024 * 1024,
       env,
-    });
+    }));
     return { stdout, stderr, code: 0 };
   } catch (e) {
     const err = e as { stdout?: string; stderr?: string; code?: number };

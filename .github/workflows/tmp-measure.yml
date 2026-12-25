@@ -1,0 +1,52 @@
+name: tmp measure
+on:
+  push:
+    branches: [claude/project-thread-4v495r]
+permissions:
+  contents: read
+jobs:
+  measure:
+    name: ${{ matrix.os }} defender=${{ matrix.defender }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, defender: 'as-is' }
+          - { os: windows-latest, defender: 'on' }
+          - { os: windows-11-arm, defender: 'as-is' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Defender
+        shell: pwsh
+        run: |
+          if ('${{ matrix.defender }}' -eq 'on') {
+            Set-MpPreference -DisableRealtimeMonitoring $false
+            Get-MpPreference | Select-Object -ExpandProperty ExclusionPath | ForEach-Object { Remove-MpPreference -ExclusionPath $_ }
+            Start-Sleep 20
+          }
+          Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, AntivirusEnabled | Format-List
+          Get-MpPreference | Select-Object ExclusionPath, DisableRealtimeMonitoring | Format-List
+          git config --show-origin --get-regexp 'core\.|checkout|index' ; exit 0
+      - name: Worktrees of wmux itself
+        run: node bench/worktree-add.mjs --repo . --rounds 3 --workers 1,2,4,8
+      - name: Worktrees of 30k files
+        run: node bench/worktree-add.mjs --files 30000 --rounds 3 --workers 1,2,4,8
+      - name: npm ci (what a project's own setup costs)
+        shell: bash
+        run: |
+          npm install -g npm@11 >/dev/null
+          time npm ci --ignore-scripts >/dev/null
+          rm -rf node_modules
+          time npm ci --ignore-scripts --prefer-offline >/dev/null
+      - name: Git load
+        shell: bash
+        run: |
+          npx esbuild bench/git-load.ts --bundle --platform=node --alias:electron=node:events --outfile="$RUNNER_TEMP/limited.cjs" --log-level=error
+          sed -i 's/^export const GIT_SLOTS = .*/export const GIT_SLOTS = 10000;/' src/main/git/gitSlots.ts
+          npx esbuild bench/git-load.ts --bundle --platform=node --alias:electron=node:events --outfile="$RUNNER_TEMP/unlimited.cjs" --log-level=error
+          for b in unlimited limited; do echo "$b"; node "$RUNNER_TEMP/$b.cjs" --rounds 5 --files 15000; done

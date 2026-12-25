@@ -1,6 +1,7 @@
 import { execFile, type ExecFileOptions } from 'node:child_process';
 import { promisify } from 'node:util';
 import { resolveExecutable } from '../../shared/exeSearch';
+import { gitSlots } from '../git/gitSlots';
 import { GIT_READ_ENV, GIT_READ_SETTINGS, programArgsIn } from '../../shared/gitReads';
 import { within } from '../pty/gitContextWatch';
 import { networkRepoRefusal } from '../pty/networkRepo';
@@ -22,6 +23,10 @@ type PaneFolderOptions = ExecFileOptions & {
   /** The person asked for this folder: its repository is read wherever it is. */
   requested?: boolean;
 };
+
+/** A folder the person asked for is read at once, any other when git has room (gitSlots.ts). */
+const inTurn = <T>({ requested }: PaneFolderOptions, work: () => Promise<T>): Promise<T> =>
+  requested ? gitSlots.runAsked(work) : gitSlots.runBackground(work);
 
 /** Fails where git is not to be started. */
 async function checkFolder(cmd: string, { cwd, requested }: PaneFolderOptions): Promise<void> {
@@ -49,7 +54,9 @@ export async function execInPaneFolder(cmd: string, args: string[], opts: PaneFo
     Object.assign(env, { GIT_CONFIG_COUNT: String(n + 1), [`GIT_CONFIG_KEY_${n}`]: BARE[0], [`GIT_CONFIG_VALUE_${n}`]: BARE[1] });
   }
   // By its absolute path, as found on PATH (exeSearch.ts).
-  const { stdout } = await execFileAsync(resolveExecutable(cmd, { env }), args, { ...opts, env, encoding: 'utf8', windowsHide: true });
+  const run = () => execFileAsync(resolveExecutable(cmd, { env }), args, { ...opts, env, encoding: 'utf8', windowsHide: true });
+  // gh waits for the network, not for the disk: it takes no slot.
+  const { stdout } = await (cmd === 'git' ? inTurn(opts, run) : run());
   return { stdout };
 }
 
@@ -60,6 +67,11 @@ export async function execInPaneFolder(cmd: string, args: string[], opts: PaneFo
  */
 export async function readFilesInPaneFolder(cmd: string, args: string[], opts: PaneFolderOptions): Promise<{ stdout: string }> {
   await checkFolder(cmd, opts);
+  // One turn for both: the look's time limit does not run while this waits for it.
+  return inTurn(opts, () => lookThenRead(cmd, args, opts));
+}
+
+async function lookThenRead(cmd: string, args: string[], opts: PaneFolderOptions): Promise<{ stdout: string }> {
   let failure: unknown = Object.assign(new Error('the folder does not answer'), { code: 'ETIMEDOUT' });
   const look = programArgsIn(opts.cwd, async (a) => (await execInPaneFolder(cmd, a, opts)).stdout).catch((err: unknown) => { failure = err; });
   const programs = await within(look, SETTINGS_TIMEOUT_MS);
