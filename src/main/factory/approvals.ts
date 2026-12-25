@@ -122,7 +122,7 @@ import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
 import { botRepo } from '../../shared/repoKey';
 import { laneRefusalCodes, laneRefusalLine } from './laneRefusalText';
-import { cardMarksAfter, cardMarksOf, wordsHeldBack } from './conversationMarks';
+import { cardMarksAfter, cardMarksOf, noteWordsShown, saveConversationNotes, wordsHeldBack } from './conversationMarks';
 import { wakeReplyTo, type RoomWriter } from './roomWriter';
 import { skillFilesDiff, skillHash } from './botSkills';
 import { parseSkillFrontmatter } from './skillFrontmatter';
@@ -247,6 +247,7 @@ export function botApprovalView(r: StoredApproval, readerGuest: boolean, earlier
   delete hidden.routine;
   delete hidden.botMemory;
   delete hidden.act;
+  delete hidden.keyUse;
   return hidden;
 }
 
@@ -1946,7 +1947,9 @@ export class ApprovalService {
 
   /** A request as this bot reads it back. */
   private viewFor(bot: BotBinding, r: StoredApproval, readerGuest: boolean): ApprovalView {
-    return botApprovalView(r, readerGuest, wordsHeldBack(bot.botId, r.marks));
+    const heldBack = wordsHeldBack(bot.botId, r.marks);
+    if (!heldBack) noteWordsShown(bot.botId, r.marks);
+    return botApprovalView(r, readerGuest, heldBack);
   }
 
   /** `botApproval.list`: the caller's own requests, newest first. */
@@ -3023,6 +3026,13 @@ export function registerApprovalRpc(router: Pick<FactoryRouter, 'register'>, ser
     if (!ctx?.bot) return refuse('not_bot', 'approval_list is a bot\'s');
     const s = service();
     if (!s) return notStarted();
-    return s.listFor(ctx.bot, params(raw));
+    const listed = s.listFor(ctx.bot, params(raw));
+    // Before the words reach it (conversationMarks.ts noteFoldersShown).
+    try {
+      await saveConversationNotes(ctx.bot.botId);
+    } catch {
+      return refuse('not_now', 'wmux could not save that this conversation reads your earlier requests; try again');
+    }
+    return listed;
   });
 }

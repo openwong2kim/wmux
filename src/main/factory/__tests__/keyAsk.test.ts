@@ -323,7 +323,7 @@ describe('a key that asks first', () => {
     const second = r.start();
     expect(r.rooms.get(WS, card.cardId as string)?.state).toBe('resolved');
     expect(second.svc.get(card.requestId)).toMatchObject({ state: 'expired', keyUse: { closed: 'restart' } });
-    expect(r.notices).toMatchObject([{ botId: BOT.botId, body: expect.stringContaining('asked again') }]);
+    expect(r.notices).toMatchObject([{ botId: BOT.botId, body: expect.stringContaining('ask again with fanout_start') }]);
     expect(r.lines().at(-1)).toMatchObject({ outcome: 'lapsed', items: ['NPM_TOKEN'] });
     // Told once: the next start finds nothing.
     r.start();
@@ -567,15 +567,21 @@ describe('a key that asks first', () => {
       expect(r.rooms.get(WS, card.cardId as string)?.notice).toEqual({ code: 'message.ask', args: { bot: 'Desk' } });
       svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop');
       expect(r.held).toEqual([]);
-      expect(r.notices.at(-1)).toMatchObject({ topic: 'approval.decided', tainted: true, body: expect.stringContaining('worker_message') });
-      expect(JSON.stringify(r.notices)).not.toContain('82,000');
+      // Another conversation may hear of it: it gets the text, its task and where it comes from.
+      expect(r.notices.at(-1)).toMatchObject({ topic: 'approval.decided', tainted: true, body: expect.stringContaining('worker_message'), detail: 'the figures are 82,000', taskId: 'wtask-1', readFolders: ['/docs'] });
       expect(say('the figures are 82,000')).toEqual({ permit: expect.any(String) });
-      // Other words, or the same to another worker or with a resume: another question.
+      // The same words to the same worker with a resume: the same yes.
+      expect(asks.words(BOT.botId, { tool: 'worker_resume', taskId: 'wtask-1', text: 'the figures are 82,000' }, { title: 'x' })).toEqual({ permit: expect.any(String) });
+      // Other words, or the same to another worker: another question.
       expect(say('the figures are 82,001')).toEqual({ why: expect.any(String) });
-      expect(asks.words(BOT.botId, { tool: 'worker_resume', taskId: 'wtask-1', text: 'the figures are 82,000' }, { title: 'x' })).toEqual({ why: expect.any(String) });
+      expect(asks.words(BOT.botId, { tool: 'worker_message', taskId: 'wtask-2', text: 'the figures are 82,000' }, { title: 'x' })).toEqual({ why: expect.any(String) });
       expect(pending(svc)).toHaveLength(2);
       svc.decide({ requestId: pending(svc)[0].requestId, decision: 'deny' }, 'desktop');
       expect(r.notices.at(-1)?.body).toContain('still answer the owner in the chat');
+      // After a restart it is told to send them, not to start a worker.
+      __resetKeyPermitsForTesting(() => r.state.now);
+      r.start();
+      expect(r.notices.at(-1)?.body).toContain('ask again with worker_message');
     } finally {
       setConversationMarkSaver(null);
       __resetConversationMarksForTesting();

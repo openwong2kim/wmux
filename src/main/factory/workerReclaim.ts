@@ -1797,9 +1797,7 @@ export async function resumeWorker(
     // Before the words go: its result brings back the folders they come from.
     const from = by.kind === 'bot' && message?.trim() && ports.store.get(taskId)?.botId === by.botId ? foldersOfWords(by.botId) : null;
     if (from && !(await wroteFolders(ports, taskId, from))) return refuse('not_now', FOLDERS_NOT_WRITTEN);
-    return await resumeOnce(ports, taskId, by, message, () => {
-      // Its words go in once it is up: the owner's yes to them is spent.
-      spendKeyPermit(yes.permit);
+    const r = await resumeOnce(ports, taskId, by, message, () => {
       unbook();
       onLaunched?.();
     }, (botId) => {
@@ -1807,6 +1805,10 @@ export async function resumeWorker(
       booking.done = false;
       botStarting.set(botId, (botStarting.get(botId) ?? 0) + 1);
     }, stillOk, yes);
+    // Spent by the words, not by the start: those that did not get in may go as
+    // a message under the same yes.
+    if (r.ok && r.messageDelivered === true) spendKeyPermit(yes.permit);
+    return r;
   } finally {
     giveBackKeyPermit(yes.permit);
     unbook();

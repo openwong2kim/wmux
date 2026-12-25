@@ -145,6 +145,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         ...(r.roomAnswerer !== undefined ? { roomAnswerer: r.roomAnswerer as string } : {}),
         ...(r.suggestion !== undefined ? { suggestion: r.suggestion as string } : {}),
         ...(r.noSearch === true ? { noSearch: true as const } : {}),
+        ...(sanitizeConversationFolders(r.readFolders) ? { readFolders: sanitizeConversationFolders(r.readFolders) } : {}),
         ...(r.drafted === true ? { drafted: true as const } : {}),
         ...(r.learn === true ? { learn: true as const } : {}),
         ...(r.fresh !== undefined ? { fresh: r.fresh as string } : {}),

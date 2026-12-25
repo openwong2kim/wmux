@@ -23,7 +23,7 @@ import { LEDGER_SUMMARY_MAX_BYTES, truncateHead, type TaskLedger } from '../../.
 import { reportOnEndedTask } from '../../factory/endedTaskReport';
 import type { NoChangesVerdict } from '../../factory/noChangesCheck';
 import { GUEST_TURN_STARTS_NO_WORKERS, conversationHoldsBoth, guestOfRunningWake, taskSignedIn, type GuestProvenance } from '../../factory/wakeTaint';
-import { noteFoldersShown, saveConversationNotes, conversationSignedIn, markConversation, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
+import { foldersOfWords, noteFoldersShown, saveConversationNotes, conversationSignedIn, markConversation, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
 
 type GetWindow = () => BrowserWindow | null;
 
@@ -48,6 +48,13 @@ export interface LedgerRpcDeps {
   /** Whether a bot's live conversation holds data from a signed-in task
    *  (none: yes). Default: conversationMarks.ts. */
   signedIn?: (botId: string) => boolean;
+}
+
+/** A row as a caller gets it: where the owner's folders are is main's alone. */
+function withoutFolders(row: LedgerEntry): LedgerEntry {
+  if (!row.dispatch?.readFolders) return row;
+  const { readFolders: _own, ...dispatch } = row.dispatch;
+  return { ...row, dispatch };
 }
 
 const BOTH_WRITES_NO_WORDS = 'ledger.update: this conversation has read both outside text and one of the owner\'s connected folders, and the task\'s worker reads what is written here: leave out summary, evidence and reason (the status alone is taken), and write to the worker with worker_message, which asks the owner first';
@@ -104,7 +111,7 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
     const mine = ledger
       .list({ ...(taskId ? { id: taskId } : {}), ...(openOnly ? { openOnly: true } : {}) })
       .filter((e) => e.ownerWorkspaceId === actor.workspaceId || e.taskWorkspaceId === actor.workspaceId);
-    return { ok: true, actor, entries: mine };
+    return { ok: true, actor, entries: mine.map(withoutFolders) };
   });
 
   router.register('ledger.update', async (params, ctx) => {
@@ -192,6 +199,10 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
         return deny('FAILED_PRECONDITION', `ledger.update: the no-changes skip no longer holds (${why}); settle it failed, or have its worker report again so its work is gated`);
       }
     }
+    // Words from connected folders: the row says so before it holds them
+    // (TaskLedger.recordReadFolders), as for a message to its worker.
+    const from = ctx?.bot && (text(params.summary) || text(params.reason) || params.evidence !== undefined) ? foldersOfWords(ctx.bot.botId) : null;
+    if (from && !(await ledgerOf().recordReadFolders(taskId, from).catch(() => false))) return deny('FAILED_PRECONDITION', 'ledger.update: wmux could not save that these words come from the owner\'s connected folders; try again');
     // Judged again after the awaits, in the tick that writes.
     if (ctx?.bot && guestWake(ctx.bot.botId) !== false) return deny('NOT_AUTHORIZED', `ledger.update: ${GUEST_TURN_STARTS_NO_WORKERS}`);
     if (wordsFromBoth()) return deny('NOT_AUTHORIZED', BOTH_WRITES_NO_WORDS);
@@ -227,8 +238,8 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
       refusedOnOwnTask(ledgerOf().get(taskId));
       // A worker that named a task that is not its own is told which one is.
       const hint = res.error === 'not_found' && ownTask && ownTask.id !== taskId ? ` (your task is ${ownTask.id} at rev ${ownTask.rev})` : '';
-      return { ...deny(res.error.toUpperCase(), `ledger.update: ${res.message}${hint}`), ...(entry ? { entry } : {}) };
+      return { ...deny(res.error.toUpperCase(), `ledger.update: ${res.message}${hint}`), ...(entry ? { entry: withoutFolders(entry) } : {}) };
     }
-    return { ok: true, entry, ...(res.noop ? { noop: true } : {}) };
+    return { ok: true, entry: entry && withoutFolders(entry), ...(res.noop ? { noop: true } : {}) };
   });
 }

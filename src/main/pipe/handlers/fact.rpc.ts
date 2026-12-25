@@ -39,6 +39,8 @@ import { createFactLog, getFactLog, setFactLog, type FactLog } from '../../facto
 import { startFactIngest, type FactIngest, type FactIngestPorts } from '../../factory/factIngest';
 import { eventBus } from '../../events/EventBus';
 import { getTaskLedger } from '../../deck/taskLedgerHost';
+import { noteFoldersShown, noteWordsShown, saveConversationNotes } from '../../factory/conversationMarks';
+import { getHandoffRouter } from '../../factory/handoffRouter';
 import { onPrVerdictRecorded } from '../../github/prVerdictStore';
 import { factVisibleToBot } from '../../factory/wakeTaint';
 import { factInIsland } from '../../factory/guestWorkspaces';
@@ -147,6 +149,19 @@ export async function handleFactPoll(
       visible = visibleToBot(ctx.bot.botId);
     }
     r = log.readWhere(after, match, limit);
+  }
+  if (ctx.bot) {
+    // What a fact says of a task or a handoff may come from connected folders.
+    for (const f of r.facts) {
+      const read = [f.ref?.taskId ? getTaskLedger().get(f.ref.taskId)?.dispatch?.readFolders : undefined, f.payload?.readFolders];
+      for (const from of read) if (Array.isArray(from)) noteFoldersShown(ctx.bot.botId, from as string[]);
+      if (f.ref?.handoffId) noteWordsShown(ctx.bot.botId, getHandoffRouter()?.get(f.ref.handoffId)?.marks);
+    }
+    try {
+      await saveConversationNotes(ctx.bot.botId);
+    } catch {
+      return refuse('not_now', 'wmux could not save that this conversation reads these facts; poll again');
+    }
   }
   return { ok: true, facts: r.facts, nextSeq: r.lastSeq };
 }

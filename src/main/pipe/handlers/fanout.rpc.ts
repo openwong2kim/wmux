@@ -2098,7 +2098,7 @@ export function registerFanOutRpc(
     // SHA. A signed-in request keeps the asking wake's own mark (its
     // connections taint its tasks, not the wake): a held one forced tainted
     // would be refused on its retry. It keeps the asking wake's kind with it.
-    const readFolders = (bot && !workflow ? foldersOfWords(bot.botId) : null) ?? undefined;
+    const readFolders = (workflow ? workflow.readFolders : bot ? foldersOfWords(bot.botId) : null) ?? undefined;
     const heldRequest: HeldFanoutRequest | undefined = bot && !workflow ? {
       args: heldFanoutArgs(params),
       threadId: botNoticeThread,

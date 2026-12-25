@@ -302,6 +302,7 @@ describe('a wake carrying a signed-in task\'s fact', () => {
     expect(t.wakeFolders(wake(facts(['task.done:wtask-a@3'])))).toEqual(['/docs']);
     expect(t.wakeFolders(wake(facts(['task.done:wtask-c@3', 'task.done:wtask-gone@1'])))).toBeNull();
     expect(t.wakeFolders(wake({ kind: 'held_fanout', heldId: 'h', heldAt: 1, titles: ['x'], tainted: false, readFolders: [] }))).toEqual([]);
+    expect(t.wakeFolders(wake({ kind: 'human', text: 'go', source: 'desktop', suggestion: 'sg-1', readFolders: ['/docs'] }))).toEqual(['/docs']);
     expect(t.wakeFolders(wake({ kind: 'human', text: 'hi', source: 'desktop' }))).toBeNull();
   });
 

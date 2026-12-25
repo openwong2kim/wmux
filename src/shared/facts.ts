@@ -104,6 +104,8 @@ export interface BotNoticePayload {
   card?: boolean;
   /** It carries text from outside (detail): wakeTaint counts it. */
   tainted?: boolean;
+  /** The connected folders its words come from (LedgerDispatch.readFolders). */
+  readFolders?: string[];
   /** Guest provenance of what it tells of (wakeTaint.ts); main writes it on
    *  every notice. */
   guest?: boolean;

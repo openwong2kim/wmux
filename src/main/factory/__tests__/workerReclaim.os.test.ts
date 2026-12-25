@@ -937,12 +937,19 @@ describe('a research task (scratch folder, no worktree)', () => {
     expect(await resumeWorker({ ...base, noteFolders }, TASK, by, 'send the figures')).toMatchObject({ ok: false, code: 'not_now' });
     expect(askWords).not.toHaveBeenCalled();
     noteFolders.mockResolvedValue(true);
-    expect(await resumeWorker({ ...base, noteFolders }, TASK, by, 'send the figures')).toMatchObject({ ok: true });
+    // It started, but the words did not get in: the yes is still there for them.
+    const submit = vi.fn(async () => false);
+    const live = { ...base, noteFolders, submit, agentAlive: async () => true };
+    expect(await resumeWorker(live, TASK, by, 'send the figures')).toMatchObject({ ok: true, messageDelivered: false });
+    expect(findKeyPermit(BOT, 'f')).toBe(yes);
+    store.setState(TASK, 'stopped', 9_000);
+    submit.mockResolvedValue(true);
+    expect(await resumeWorker(live, TASK, by, 'send the figures')).toMatchObject({ ok: true, messageDelivered: true });
     expect(noteFolders).toHaveBeenLastCalledWith(TASK, ['/docs']);
     setConversationMarkSaver(null);
     __resetConversationMarksForTesting();
     expect(findKeyPermit(BOT, 'f')).toBeNull();
-    expect(askWords).toHaveBeenCalledTimes(1);
+    expect(askWords).toHaveBeenCalledTimes(2);
     __resetKeyPermitsForTesting();
     await settled(store);
   });

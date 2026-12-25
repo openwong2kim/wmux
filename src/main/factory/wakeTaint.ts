@@ -125,7 +125,7 @@ export interface WakeTaintPorts {
   /** A fan-out task's ledger row. */
   taskRow: (taskId: string) => LedgerEntry | null;
   /** Main's persisted workflow provenance, absent when its store is unavailable. */
-  workflow?: (workflowId: string) => Pick<BotWorkflow, 'revision' | 'tainted' | 'guest'> | null;
+  workflow?: (workflowId: string) => Pick<BotWorkflow, 'revision' | 'tainted' | 'guest' | 'readFolders'> | null;
   /** The wake `botId` is running now and when its turn started, or null. */
   runningWake: (botId: string) => { item: WakeItem; startedAt: number } | null;
   /** A bot's profile (its template and workspace), or null when it is not known. */
@@ -436,22 +436,31 @@ export class WakeTaint {
    *  kept, brings none: its taint alone. */
   wakeFolders(item: Pick<WakeItem, 'reason'>): string[] | null {
     const reason = item.reason;
-    if (reason.kind === 'held_fanout') return reason.readFolders ?? null;
+    if (reason.kind === 'held_fanout' || reason.kind === 'human') return reason.readFolders ?? null;
     if (reason.kind !== 'facts') return null;
     const ids = Array.isArray(reason.factIds) ? reason.factIds : [];
     const tasks = new Set(ids.map(taskIdOfFactId));
-    try {
-      for (const f of this.ports.facts(ids)) tasks.add(f.ref?.taskId ?? null);
-    } catch { /* the ids alone */ }
     let out: Set<string> | null = null;
+    const add = (read: unknown): void => {
+      if (Array.isArray(read)) out = new Set([...(out ?? []), ...(read as string[])]);
+    };
+    for (const id of ids) {
+      const wf = /^workflow\.ready:(wf-[a-f0-9]{24})@/.exec(id)?.[1];
+      if (wf) add(this.ports.workflow?.(wf)?.readFolders);
+    }
+    try {
+      for (const f of this.ports.facts(ids)) {
+        tasks.add(f.ref?.taskId ?? null);
+        add(f.payload?.readFolders);
+      }
+    } catch { /* the ids alone */ }
     for (const id of tasks) {
       if (!id) continue;
       try {
-        const read = this.ports.taskRow(id)?.dispatch?.readFolders;
-        if (read) out = new Set([...(out ?? []), ...read]);
+        add(this.ports.taskRow(id)?.dispatch?.readFolders);
       } catch { /* as above */ }
     }
-    return out ? [...out] : null;
+    return out ? [...(out as Set<string>)] : null;
   }
 
   private taskIdSignedIn(taskId: string): boolean {

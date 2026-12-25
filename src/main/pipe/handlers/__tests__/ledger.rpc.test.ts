@@ -5,7 +5,7 @@ import path from 'node:path';
 import { TaskLedger } from '../../../../daemon/ledger/TaskLedger';
 import { registerLedgerRpc } from '../ledger.rpc';
 import type { RpcContext } from '../../../../shared/rpc';
-import { conversationFolders, setConversationMarkSaver, __resetConversationMarksForTesting, conversationMarks, setSignedInStaysOut, startConversation } from '../../../factory/conversationMarks';
+import { conversationFolders, noteConversationSaved, setConversationMarkSaver, __resetConversationMarksForTesting, conversationMarks, setSignedInStaysOut, startConversation } from '../../../factory/conversationMarks';
 
 type Handler = (params: Record<string, unknown>, ctx?: RpcContext) => Promise<unknown>;
 
@@ -124,6 +124,14 @@ describe('ledger.update', () => {
       await ledger.register({ id: 'wtask-docs', taskWorkspaceId: 'ws-wtask-docs', ownerWorkspaceId: 'ws-brain', title: 'd', dispatch: { origin: { kind: 'bot', botId: 'bot-0000000a' }, readFolders: ['/docs'] } });
       await marksAfter({ taskId: 'wtask-docs', status: 'cancelled', expectedRev: 1 });
       expect(conversationFolders('bot-0000000a')).toEqual(['/docs']);
+      // Its own words from a folder: the row says so, and no caller is told where the folders are.
+      startConversation('bot-0000000a', { tainted: false, signedIn: false }, { fresh: true });
+      await noteConversationSaved('bot-0000000a', ['connectedRead'], ['/taxes']);
+      await ledger.register({ id: 'wtask-own', taskWorkspaceId: 'ws-wtask-own', ownerWorkspaceId: 'ws-brain', title: 'o', dispatch: { origin: { kind: 'bot', botId: 'bot-0000000a' } } });
+      const said = await (own.get('ledger.update') as Handler)({ taskId: 'wtask-own', status: 'cancelled', expectedRev: 1, summary: 'It owes 82,000' }, ctx);
+      expect(said).toMatchObject({ ok: true, entry: { status: 'cancelled', summary: 'It owes 82,000' } });
+      expect(JSON.stringify(said)).not.toContain('/taxes');
+      expect(ledger.get('wtask-own')?.dispatch?.readFolders).toEqual(['/taxes']);
       setConversationMarkSaver(null);
       // Nothing reported yet: nothing to read.
       expect(await marksAfter({ taskId: 'wtask-unread', status: 'cancelled', expectedRev: 1 })).toEqual([true, false]);

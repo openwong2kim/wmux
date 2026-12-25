@@ -44,6 +44,8 @@ export interface BotNoticeInput {
   repoKey?: string;
   pr?: number;
   taskId?: string;
+  /** BotNoticePayload.readFolders. */
+  readFolders?: string[];
   /** The card's stable code, so the reader's language words it (RoomCard.notice). */
   notice?: CardNotice;
 }
@@ -79,6 +81,7 @@ export function botNoticeDraft(n: BotNoticeInput, at: number): FactDraft<'bot.no
     ...(n.notice ? { notice: n.notice } : {}),
     // Text main did not write is outside text, whatever else says so.
     ...(n.tainted || detail ? { tainted: true } : {}),
+    ...(n.readFolders ? { readFolders: n.readFolders } : {}),
     // Always said, so a reader never has to guess (wakeTaint.ts factGuest).
     guest: n.guest === true,
   };

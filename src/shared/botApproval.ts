@@ -269,6 +269,8 @@ export type KeyUseClosed = 'locked' | 'key' | 'not_asked' | 'changed' | 'restart
 export interface ApprovalKeyUse {
   /** What the owner is asked about, in the bot's words. */
   subject: string;
+  /** Words to a worker, and the tool they go with; absent: a fan-out. */
+  tool?: 'worker_message' | 'worker_resume';
   /** The lines right above the buttons, by their code: the bot can send its
    *  running worker more messages and resume it; it had read outside text; it had read both that and these
    *  connected folders (none named: not known which); the repository is in one. */

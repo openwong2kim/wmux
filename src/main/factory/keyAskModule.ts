@@ -4,7 +4,7 @@
 import path from 'node:path';
 import { noticeBot } from './botNotices';
 import { getApprovalService } from './approvals';
-import { getBotStore } from './BotStore';
+import { getBotStore } from './botStore';
 import { getConnectorStore } from './connectorStore';
 import { getFactLog } from './factLog';
 import { getHeldFanouts, onHeldFanoutsForgotten, releaseHeldFanouts } from './heldFanouts';

@@ -1972,7 +1972,9 @@ export class BotRuntime {
       const from = ports.wakeFolders?.(item);
       if (from) noteFoldersShown(botId, from);
       // Its prompt tells of the run's other workers as well.
-      if (this.otherRunTasks(botId, item)?.some((t) => t.tainted)) markConversation(botId, 'tainted');
+      const others = this.otherRunTasks(botId, item);
+      if (others?.some((t) => t.tainted)) markConversation(botId, 'tainted');
+      for (const t of others ?? []) if (t.readFolders) noteFoldersShown(botId, t.readFolders);
       // What the task was given may be from a folder the run had read.
       const runNotes = cleanOwn ? RUN_NOTES.filter((n) => routineRun?.notes?.includes(n) || this.otherRunTasks(botId, item)?.some((t) => t.notes?.includes(n))) : [];
       if (runNotes.length > 0) await noteConversationSaved(botId, runNotes);
