@@ -177,7 +177,9 @@ function inTrash(q,ino,names){const f=abs(q.to),base=path.basename(f),stem=base.
   const fresh=mine.filter(e=>!names||!names.includes(path.join(e.root,e.rel[0])));
   const hit=fresh.find(e=>e.s.dev===dev&&String(e.s.ino)===ino)||(names&&(fresh.find(e=>holds(e))||fresh[0]));
   const same=hit?holds(hit):null;if(same!==null)return{root:hit.root,rel:hit.rel,ino:String(hit.s.ino),changed:!same}}
- if(ino===null)return closed?undefined:seen;
+ // Not looked into, it may hold an older one. (On Windows that is another
+ // account's bin.)
+ if(ino===null)return closed&&process.platform!=='win32'?undefined:seen;
  // The programs that sync a folder may have a Trash of their own.
  if(process.platform==='darwin'&&/[/]Library[/](Mobile Documents|CloudStorage)([/]|$)/.test(q.to.root))closed=true;
  throw new No(closed&&process.platform!=='win32'?'trash-closed':'not-in-trash',base)}

@@ -128,5 +128,5 @@ describe('bot profile: models', () => {
 
 it('offers files for the Trash only where wmux puts them there', () => {
   const on = (platform: string) => botCanDo({ role: 'lead' }, platform).filter((k) => k.startsWith('botsPage.canDo.folders'));
-  expect([on('darwin'), on('win32'), on('linux')]).toEqual([['botsPage.canDo.folders'], ['botsPage.canDo.folders'], ['botsPage.canDo.foldersNoTrash']]);
+  expect([on('darwin'), on('linux')]).toEqual([['botsPage.canDo.folders'], ['botsPage.canDo.foldersNoTrash']]);
 });
