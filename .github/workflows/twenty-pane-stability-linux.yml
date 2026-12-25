@@ -14,14 +14,19 @@ on:
         description: The released version it starts from
         type: string
         default: 4.20.0
+      packages_from:
+        description: A run whose Linux packages to use instead of building them
+        type: string
+        default: ''
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   linux-build:
     name: Build 4.21.0 (Linux)
-    if: inputs.where == 'linux'
+    if: inputs.where == 'linux' && inputs.packages_from == ''
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -77,6 +82,7 @@ jobs:
   linux:
     name: ${{ inputs.from }} to 4.21.0, way ${{ matrix.way }} (${{ matrix.os }})
     needs: linux-build
+    if: ${{ !cancelled() && inputs.where == 'linux' && (inputs.packages_from != '' || needs.linux-build.result == 'success') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -97,6 +103,8 @@ jobs:
         with:
           name: linux-new
           path: new
+          run-id: ${{ inputs.packages_from || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Prepare
         env:
           GH_TOKEN: ${{ github.token }}

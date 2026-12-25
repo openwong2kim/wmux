@@ -46,7 +46,7 @@ async function waitFor(what, fn, ms = 60_000, every = 500) {
   }
 }
 /** What a login gives a program, and nothing of the CI. */
-const env = Object.fromEntries(['HOME', 'USER', 'LOGNAME', 'LANG', 'DISPLAY', 'TMPDIR'].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
+const env = Object.fromEntries(['HOME', 'USER', 'LOGNAME', 'LANG', 'DISPLAY', 'XAUTHORITY', 'XDG_RUNTIME_DIR', 'TMPDIR'].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
 env.PATH = '/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin';
 env.SHELL = MAC ? '/bin/zsh' : '/bin/bash';
 env.LANG ??= 'en_US.UTF-8';
@@ -277,7 +277,7 @@ try {
 } catch (err) { failed = true; log(`could not go on: ${err.stack}`); await shot('stopped-here'); }
 finally {
   for (const [name, dir] of [['daemon', path.join(DATA, 'logs')], ['main', path.join(USER_DATA, 'logs')]]) for (const n of fs.existsSync(dir) ? fs.readdirSync(dir) : []) if (/\.log/.test(n)) { fs.mkdirSync(path.join(out, 'logs', name), { recursive: true }); fs.copyFileSync(path.join(dir, n), path.join(out, 'logs', name, n)); }
-  fs.cpSync(path.join(STAND_IN, 'beats'), path.join(out, 'beats'), { recursive: true, force: true });
+  if (fs.existsSync(path.join(STAND_IN, 'beats'))) fs.cpSync(path.join(STAND_IN, 'beats'), path.join(out, 'beats'), { recursive: true });
   const bad = checks.filter((c) => !c.ok);
   log(`===== ${checks.length - bad.length} of ${checks.length} as expected${bad.length ? `; UNEXPECTED: ${bad.map((c) => c.what).join('; ')}` : ''}`);
   fs.writeFileSync(path.join(out, 'log.txt'), `${lines.join('\n')}\n`);
