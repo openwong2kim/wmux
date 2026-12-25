@@ -1362,6 +1362,11 @@ impl<T: EventListener> Handler for Term<T> {
             (Line(0), self.bottommost_line())
         };
 
+        // wmux: PowerShell on ConPTY begins its input here (`note_prompt`).
+        if self.grid.conpty_rows {
+            self.grid.note_prompt();
+        }
+
         self.damage_cursor();
         self.grid.cursor.point.line = cmp::max(cmp::min(line + y_offset, max_y), Line(0));
         self.grid.cursor.point.column = cmp::min(col, self.last_column());

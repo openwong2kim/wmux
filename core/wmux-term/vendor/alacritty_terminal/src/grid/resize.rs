@@ -662,6 +662,8 @@ struct ConptyReflow {
     pending_wrap: bool,
     /// The cells in front of the row the input is in (`InputRow::offset`).
     input: usize,
+    /// The cell of it the prompt ended at (`Grid::prompt`), if in this paragraph.
+    prompt: Option<usize>,
     /// The paragraphs below the cursor's.
     below: usize,
     /// The paragraphs on the screen below its top one, that one's rows for
@@ -708,7 +710,10 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             if wraps(&self[line]) {
                 continue;
             }
-            let text = text_length(&self[line]);
+            let mut text = text_length(&self[line]);
+            if line == cursor.line {
+                text = max(text, cursor_column);
+            }
             let alone = line <= self.topmost_line() || !wraps(&self[line - 1i32]);
             let from = if alone { max(text, columns) } else { text };
             if from < self.columns && trimmed_length(&self[line]) > from {
@@ -725,7 +730,20 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
         // The input's row as the last output left it, over any number of resizes.
         let untouched = self.input_row.filter(|input| self.is_untouched(input, pending_wrap));
-        let input = untouched.map_or(offset - cursor_column, |input| input.offset);
+        let input = match (untouched, self.prompt) {
+            (Some(input), _) => input.offset,
+            // The row the prompt ended in.
+            (None, Some((line, cell))) if line == start.0 + self.history_size() as i32 => {
+                let (mut line, mut row) = (start, 0);
+                while line < cursor.line && row + wrapped_length(&self[line]) <= cell {
+                    row += wrapped_length(&self[line]);
+                    line += 1i32;
+                }
+                row
+            },
+            _ => offset - cursor_column,
+        };
+        let prompt = self.prompt.filter(|&(line, _)| line == start.0 + self.history_size() as i32);
 
         // A paragraph that began in the history begins at the top of the screen
         // for ConPTY.
@@ -771,6 +789,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             cursor: offset,
             pending_wrap,
             input,
+            prompt: prompt.map(|(_, cell)| cell),
             below,
             below_top,
             top_rows: top_rows + 1,
@@ -794,6 +813,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         while row > 0 && wraps(&rows[row - 1]) {
             row -= 1;
         }
+        let start = row;
         let mut column = before.cursor;
         loop {
             let more = wraps(&rows[row]) && row + 1 < rows.len();
@@ -830,11 +850,27 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         // ConPTY's saved cursor stays where it is on the screen.
         self.saved_cursor.point.column = min(self.saved_cursor.point.column, Column(columns - 1));
         self.display_offset = min(self.display_offset, self.history_size());
+        self.prompt = before.prompt.map(|cell| (start as i32 - gone as i32, cell));
         self.input_row = Some(InputRow {
             offset: before.input,
             cursor: (self.cursor.point, self.cursor.input_needs_wrap),
             history: self.history_size(),
         });
+    }
+
+    /// The shell places the cursor (CSI H): the first time in a paragraph, it
+    /// stands where the prompt ended (`notePrompt` in conptyReflow.ts).
+    pub(crate) fn note_prompt(&mut self) {
+        let mut line = self.cursor.point.line;
+        let mut cell = self.cursor.point.column.0 + usize::from(self.cursor.input_needs_wrap);
+        while line > self.topmost_line() && wraps(&self[line - 1i32]) {
+            line -= 1i32;
+            cell += wrapped_length(&self[line]);
+        }
+        let line = line.0 + self.history_size() as i32;
+        if self.prompt.is_none_or(|(noted, _)| noted != line) {
+            self.prompt = Some((line, cell));
+        }
     }
 
     fn is_untouched(&self, input: &InputRow, pending_wrap: bool) -> bool {
@@ -936,6 +972,9 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         }
         base = max(base, rows.len() - self.lines);
         self.raw.replace_inner(wmux_alloc::collect(rows.drain(..).rev(), REFLOW));
+        self.prompt = self.prompt.map(|(_, cell)| {
+            ((from + 1) as i32 - gone as i32, cell.saturating_sub(input.offset))
+        });
         self.cursor.point = Point::new(Line((row - base) as i32), Column(min(cursor.1, columns - 1)));
         self.cursor.input_needs_wrap = cursor.1 == columns;
         self.display_offset = min(self.display_offset, self.history_size());

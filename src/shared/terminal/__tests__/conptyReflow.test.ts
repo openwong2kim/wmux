@@ -203,6 +203,24 @@ describe('a ConPTY pane that changes its width', () => {
     expect(moved).toBeGreaterThan(40);
   });
 
+  it('a half-typed input keeps its place, on the prompt\'s row and wrapped below it', async () => {
+    // The input is drawn from the place the prompt ended, which is the first one the cursor is put.
+    const t = terminal(60, 8);
+    await write(t, PROMPT);
+    await write(t, '\x1b[1;41Hecho a rather long line of input');
+    t.resize(50, 8);
+    const whole = text(screen(t));
+    await write(t, '\x1b[6n');
+    expect(text(screen(t))).toEqual(whole); // the prompt fits its row: nothing to do
+
+    const w = terminal(30, 8);
+    await write(w, PROMPT);
+    await write(w, '\x1b[2;11Hecho a rather long line of input');
+    w.resize(60, 8);
+    await write(w, '\x1b[6n');
+    expect(text(screen(w)).slice(0, 2)).toEqual([PROMPT.slice(0, 30), `${PROMPT.slice(30)}echo a rather long line of input`]);
+  });
+
   it('also when the height changes with the width, or in between', async () => {
     const t = terminal(23, 8);
     await write(t, 'some output\r\n'.repeat(12) + PROMPT);

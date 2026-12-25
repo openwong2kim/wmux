@@ -167,6 +167,11 @@ pub struct Grid<T> {
     #[cfg_attr(feature = "serde", serde(skip))]
     input_row: Option<InputRow>,
 
+    /// wmux: on ConPTY, where the last prompt ended (`note_prompt`): the first
+    /// line of its paragraph, counted from the oldest, and its cell in it.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    prompt: Option<(i32, usize)>,
+
     /// Lines in the grid. Each row holds a list of cells corresponding to the
     /// columns in that row.
     raw: Storage<T>,
@@ -200,6 +205,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             narrowing_clipped: false,
             conpty_rows: false,
             input_row: None,
+            prompt: None,
             cursor: Cursor::default(),
             lines,
             columns,

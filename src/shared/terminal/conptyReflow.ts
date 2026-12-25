@@ -86,7 +86,8 @@ function resizeLikeConpty(buffer: XtermBuffer, resize: XtermBuffer['resize'], co
     if (continues(y)) continue;
     const line = at(y);
     // A row that is not part of a wrapped line keeps its blanks where they fit.
-    const from = line.isWrapped ? textLength(line) : Math.max(textLength(line), cols);
+    const text = Math.max(textLength(line), y === cursorRow ? buffer.x : 0);
+    const from = line.isWrapped ? text : Math.max(text, cols);
     for (let x = from, end = line.getTrimmedLength(); x < end; x++) setContent(buffer, line, x, EMPTY);
   }
   // A cursor behind the text holds its place with a space while xterm rewraps.
@@ -103,7 +104,12 @@ function resizeLikeConpty(buffer: XtermBuffer, resize: XtermBuffer['resize'], co
   // The input's row as the last output left it, over any number of resizes.
   let input = inputs.get(buffer);
   if (!input || !isUntouched(buffer, input)) {
-    input = { offset: offset - buffer.x, x: 0, y: 0, ybase: 0 };
+    const prompt = prompts.get(buffer);
+    let row = 0; // where the row begins that the input begins in
+    if (prompt?.line === first) {
+      for (let y = start; continues(y) && row + cellsOf(at(y), at(y + 1), old) <= prompt.cell; y++) row += cellsOf(at(y), at(y + 1), old);
+    } else row = offset - buffer.x;
+    input = { offset: row, x: 0, y: 0, ybase: 0 };
     inputs.set(buffer, input);
   }
 
@@ -177,19 +183,33 @@ function resizeLikeConpty(buffer: XtermBuffer, resize: XtermBuffer['resize'], co
   buffer.ydisp = follows ? base : Math.min(buffer.ydisp, base);
 }
 
-/** Where the cursor's row began in its paragraph before the resizes, and the cursor since. */
+/**
+ * Where the input begins: the cell the cursor was on when the shell first
+ * placed it (CSI H) in this line. Until then the input is still empty.
+ */
+const prompts = new WeakMap<XtermBuffer, { line: Line; cell: number }>();
+function notePrompt(buffer: XtermBuffer): void {
+  const { lines, _cols: cols } = buffer;
+  const at = (y: number): Line => lines.get(y) as Line;
+  let y = buffer.ybase + buffer.y;
+  let cell = buffer.x;
+  while (y > 0 && at(y).isWrapped) { y--; cell += cellsOf(at(y), at(y + 1), cols); }
+  if (prompts.get(buffer)?.line !== at(y)) prompts.set(buffer, { line: at(y), cell });
+}
+
+/** Where the input's row began in its line before the resizes, and the cursor since. */
 interface InputRow { offset: number; x: number; y: number; ybase: number }
 const inputs = new WeakMap<XtermBuffer, InputRow>();
 const isUntouched = (buffer: XtermBuffer, input: InputRow): boolean => buffer.x === input.x && buffer.y === input.y && buffer.ybase === input.ybase;
 
 /**
  * The first cursor question (CSI 6n) after a resize, with nothing written in
- * between. ConPTY passes it on when the program at the prompt reads the cursor
- * before it draws, as PSReadLine does (cmd's line is drawn by ConPTY, which
- * does not ask). PSReadLine draws the input where the prompt ended in its last
- * row before the resize, modulo the new width. That is right for a row that
- * wraps on its own, and falls into the prompt when the rows above it rewrap
- * with it. So that last row gets its own row back before the answer.
+ * between. It is ConPTY that asks, when a program reads the cursor; a line
+ * being typed in cmd is drawn by ConPTY itself, which does not ask. PSReadLine
+ * reads it before it draws, and then draws the input where the prompt ended in
+ * its last row before the resize, modulo the new width. That is right for a
+ * row that wraps on its own, and falls into the prompt when the rows above it
+ * rewrap with it. So that last row gets its own row back before the answer.
  */
 function breakBeforeInput(buffer: XtermBuffer): void {
   const input = inputs.get(buffer);
@@ -201,6 +221,7 @@ function breakBeforeInput(buffer: XtermBuffer): void {
   const cursorRow = buffer.ybase + buffer.y;
   let from = cursorRow;
   while (from > 0 && at(from).isWrapped) from--;
+  const first = at(from);
   let column = input.offset;
   while (from < cursorRow && column >= cellsOf(at(from), at(from + 1), cols)) {
     column -= cellsOf(at(from), at(from + 1), cols);
@@ -237,6 +258,8 @@ function breakBeforeInput(buffer: XtermBuffer): void {
   let base = Math.max(buffer.ybase - gone, row - rows + 1, 0);
   while (lines.length > base + rows && textLength(at(lines.length - 1)) === 0) lines.pop();
   base = Math.max(base, lines.length - rows);
+  const prompt = prompts.get(buffer);
+  if (prompt?.line === first) prompts.set(buffer, { line: moved[0], cell: Math.max(0, prompt.cell - input.offset) });
   buffer.x = cursor.x;
   buffer.y = row - base;
   buffer.ybase = base;
@@ -292,9 +315,15 @@ export function applyConptyMode(terminal: ConptyTerminal, windowsPty: XtermWindo
   installConptyReflow(terminal);
   if (asked.has(terminal)) return;
   asked.add(terminal);
-  terminal.parser?.registerCsiHandler({ final: 'n' }, (params) => {
-    const buffer = (terminal as { _core?: { buffers?: { active?: XtermBuffer } } })._core?.buffers?.active;
-    if (params[0] === 6 && buffer?._hasScrollback) breakBeforeInput(buffer);
-    return false; // xterm answers
-  });
+  // Before xterm's own handlers, which still run.
+  const onMainScreen = (final: string, act: (buffer: XtermBuffer, params: (number | number[])[]) => void): void => {
+    terminal.parser?.registerCsiHandler({ final }, (params) => {
+      const buffer = (terminal as { _core?: { buffers?: { active?: XtermBuffer } } })._core?.buffers?.active;
+      if (buffer?._hasScrollback) act(buffer, params);
+      return false;
+    });
+  };
+  onMainScreen('H', notePrompt);
+  onMainScreen('f', notePrompt);
+  onMainScreen('n', (buffer, params) => { if (params[0] === 6) breakBeforeInput(buffer); });
 }
