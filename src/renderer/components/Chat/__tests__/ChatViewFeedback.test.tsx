@@ -47,9 +47,41 @@ const type = async (text: string) => {
 };
 const key = async (init: KeyboardEventInit) => act(async () => { input().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })); });
 const submit = async () => act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+const chips = () => [...host.querySelectorAll('.wmux-chat-attachment-name')].map((n) => n.textContent);
 const preview = (path: string) => ({ ok: true, path, name: path.split('/').pop(), bytes: 10, thumbnail: `data:image/png;base64,${path.length}` });
 
 describe('composer attachments', () => {
+  it('names a document in the message, sends a picture as one, and shows the document as a chip', async () => {
+    const send = vi.fn(async () => ({ result: 'sent' }));
+    const attachment = vi.fn(async ({ path }: { path: string }) => (path.endsWith('.pdf') ? { ...preview(path), thumbnail: '', kind: 'file' } : preview(path)));
+    vi.stubGlobal('electronAPI', { platform: 'darwin', pty: { list: async () => [] }, chat: { send, attachment } });
+    await render();
+    await act(async () => { deliverChatDrop('pty-1', ['/tmp/보고서(최종).pdf', '/tmp/a.png']); });
+    expect(chips()).toEqual(['보고서(최종).pdf', 'a.png']);
+    await type('Read it');
+    await submit();
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ text: 'Read it\n\nAttached file (JSON-quoted path):\n"/tmp/보고서(최종).pdf"', attachments: ['/tmp/a.png'] }));
+    const bubble = host.querySelector('.wmux-chat-pending')!;
+    expect(bubble.textContent).toContain('보고서(최종).pdf');
+    expect(bubble.querySelector('.wmux-chat-user-text')!.textContent).toBe('Read it');
+    expect(bubble.querySelector('button[title*="pdf"]')).toBeNull();
+  });
+
+  it('takes a document but no picture for an agent without pictures, and neither once the agent has ended', async () => {
+    const attachment = vi.fn(async ({ path }: { path: string }) => (path.endsWith('.txt') ? { ...preview(path), kind: 'file' } : preview(path)));
+    vi.stubGlobal('electronAPI', { chat: { attachment } });
+    fixture.extra = idle(claude({ images: false }));
+    await render();
+    await act(async () => { deliverChatDrop('pty-1', ['/tmp/a.txt', '/tmp/a.png']); });
+    expect(chips()).toEqual(['a.txt']);
+    expect(host.textContent).toContain('chat.attach.unsupported');
+    fixture.extra = { ...idle(), agentAlive: false };
+    await render();
+    await act(async () => { deliverChatDrop('pty-1', ['/tmp/b.txt']); });
+    expect(chips()).toEqual(['a.txt']);
+    expect(host.textContent).toContain('chat.attach.notNow');
+  });
+
   it('takes an image dropped before the conversation was read, without saying it cannot', async () => {
     vi.stubGlobal('electronAPI', { chat: { attachment: vi.fn(async ({ path }: { path: string }) => preview(path)) } });
     fixture.extra = { available: false, reason: 'loading', agentSessionId: undefined };
@@ -94,12 +126,12 @@ describe('composer attachments', () => {
 
   it('refuses images for an agent that cannot take them', async () => {
     fixture.extra = idle({ ...claude({ images: false, queue: false }), agent: 'codex' });
-    const attachment = vi.fn();
+    const attachment = vi.fn(async ({ path }: { path: string }) => preview(path));
     vi.stubGlobal('electronAPI', { chat: { send: vi.fn(), attachment } });
     await render();
     await act(async () => { deliverChatDrop('pty-1', ['/tmp/a.png']); });
     expect(host.querySelector('[role="alert"]')!.textContent).toBe('chat.attach.unsupported');
-    expect(attachment).not.toHaveBeenCalled();
+    expect(chips()).toEqual([]);
   });
 
   it('shows the image a recorded user message carried', async () => {

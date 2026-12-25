@@ -1,6 +1,7 @@
 import type { ChatAttachmentPreview } from '../../../shared/transcript/turnEvents';
 
-export interface ChatAttachment { path: string; name: string; thumbnail: string }
+/** `kind` is set for anything but a picture. */
+export interface ChatAttachment { path: string; name: string; thumbnail: string; kind?: 'file' }
 
 /**
  * A file dropped on a pane in Chat view belongs to that pane's composer, not

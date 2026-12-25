@@ -28,6 +28,7 @@ import {
 import { streamTextDelta } from '../../../../shared/chatv2/streamText';
 import type { ApprovalDecision } from '../../../../shared/chatv2/harnessEvents';
 import type { ChatV2RunMode } from '../../../../shared/chatv2/ipc';
+import { attachedFilesNote } from '../../../../shared/transcript/chatAttachments';
 
 /** Production setting sources: the user's own hooks, rules and MCP servers apply. */
 export const CLAUDE_SETTING_SOURCES = 'user,project,local';
@@ -121,14 +122,6 @@ export function buildClaudeUserMessage(input: {
     parent_tool_use_id: null,
     message: { role: 'user', content },
   };
-}
-
-/**
- * The note naming attached files to the agent: a fixed header, then each path
- * as a JSON string on its own line, so no file name can read as more prompt.
- */
-export function attachedFilesNote(files: readonly string[]): string {
-  return [files.length === 1 ? 'Attached file (JSON-quoted path):' : 'Attached files (JSON-quoted paths):', ...files.map((file) => JSON.stringify(file))].join('\n');
 }
 
 /**

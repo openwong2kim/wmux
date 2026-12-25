@@ -23,7 +23,8 @@ describe('chat composer attachment preview', () => {
     expect(await previewChatAttachment(file('a.webp', 10))).toMatchObject({ ok: true, thumbnail: '' });
   });
   it('says why a file is refused', async () => {
-    expect(await previewChatAttachment(file('notes.txt', 10))).toEqual({ ok: false, reason: 'type' });
+    const notes = file('notes.txt', 10);
+    expect(await previewChatAttachment(notes)).toEqual({ ok: true, path: notes, name: 'notes.txt', bytes: 10, thumbnail: '', kind: 'file' });
     expect(await previewChatAttachment(path.join(dir, 'gone.png'))).toEqual({ ok: false, reason: 'missing' });
     expect(await previewChatAttachment('relative.png')).toEqual({ ok: false, reason: 'missing' });
     const big = path.join(dir, 'big.png'); fs.writeFileSync(big, ''); fs.truncateSync(big, 10 * 1024 * 1024 + 1);

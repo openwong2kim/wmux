@@ -2230,6 +2230,7 @@ button.wmux-fleet-device-fold:hover, button.wmux-fleet-device-fold[aria-selected
 /* Chat composer attachments, queued sends and Stop (2026-09-25). */
 .wmux-chat-attachments { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 2px 0; }
 .wmux-chat-attachment { display: inline-flex; align-items: center; gap: 8px; max-width: 240px; height: 40px; padding: 0 4px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--bg-surface); color: var(--text-main); font-size: 12px; }
+.wmux-chat-attachment-file { display: flex; flex-shrink: 0; color: var(--text-muted); }
 .wmux-chat-attachment img, .wmux-chat-attachment-blank { flex-shrink: 0; width: 30px; height: 30px; border-radius: 7px; object-fit: cover; background: var(--bg-mantle); }
 .wmux-chat-attachment-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wmux-chat-attachment button { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 24px; height: 24px; border-radius: 6px; color: var(--text-sub); }

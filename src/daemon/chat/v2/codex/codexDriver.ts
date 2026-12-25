@@ -24,10 +24,11 @@ import { CHATV2_PROVIDER_SESSION_ID } from '../../../../shared/chatv2/ipc';
 import { formQuestions, replyFromAnswers } from '../../../../shared/chatv2/questions';
 import type { TurnOutcome } from '../../../../shared/chatv2/session';
 import { questionPromptTitle } from '../../../../shared/chatv2/userQuestion';
+import { attachedFilesNote } from '../../../../shared/transcript/chatAttachments';
 import type { NativeDecisionOutcome, NativeDecisionReply } from '../../../approvals/types';
 import { whichOnPath } from '../../../web/agentLaunch';
 import { ChildBackend } from '../childBackend';
-import { asRecord, attachedFilesNote, parseJsonLine } from '../claude/claudeProtocol';
+import { asRecord, parseJsonLine } from '../claude/claudeProtocol';
 import type { ChatV2Driver, ChatV2DriverSink, ChatV2DriverStart, ChatV2DriverTurn } from '../types';
 import {
   CODEX_APPROVAL_POLICY,

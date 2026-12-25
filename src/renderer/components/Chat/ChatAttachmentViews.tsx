@@ -1,17 +1,30 @@
 import { useEffect, useState } from 'react';
 import { useT } from '../../hooks/useT';
+import { IconFile } from '../icons';
 import { previewAttachment, type ChatAttachment } from './chatAttachments';
 import { validChatImagePath } from '../../../shared/transcript/chatAttachments';
 
 const baseName = (path: string) => path.split(/[\\/]/).pop() || path;
 
-/** Staged composer images: removable with × (or Backspace at the start of the input). */
+function FileGlyph() {
+  return <span className="wmux-chat-attachment-file" aria-hidden="true"><IconFile size={14} /></span>;
+}
+
+/** Documents a sent message named. Never opened on click: the path comes from the transcript. */
+export function ChatSentFiles({ files }: { files: readonly string[] }) {
+  if (!files.length) return null;
+  return <div className="wmux-chat-images">
+    {files.map((file) => <span key={file} className="wmux-chat-attachment" title={file}><FileGlyph /><span className="wmux-chat-attachment-name">{baseName(file)}</span></span>)}
+  </div>;
+}
+
+/** Staged composer files: removable with × (or Backspace at the start of the input). */
 export function ChatAttachmentChips({ items, onRemove }: { items: readonly ChatAttachment[]; onRemove: (path: string) => void }) {
   const t = useT();
   if (!items.length) return null;
   return <div className="wmux-chat-attachments" role="list" aria-label={t('chat.attachments')}>
     {items.map((item) => <span key={item.path} role="listitem" className="wmux-chat-attachment" title={item.path}>
-      {item.thumbnail ? <img src={item.thumbnail} alt="" /> : <span className="wmux-chat-attachment-blank" aria-hidden="true" />}
+      {item.thumbnail ? <img src={item.thumbnail} alt="" /> : item.kind === 'file' ? <FileGlyph /> : <span className="wmux-chat-attachment-blank" aria-hidden="true" />}
       <span className="wmux-chat-attachment-name">{item.name}</span>
       <button type="button" aria-label={t('chat.attach.remove', { name: item.name })} title={t('chat.attach.remove', { name: item.name })}
         onClick={() => onRemove(item.path)}>

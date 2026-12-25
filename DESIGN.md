@@ -3566,7 +3566,9 @@ message editing and voice controls are hidden until supported.
 
 Chat feedback (2026-09-25, owner-approved): a file dropped or pasted into Chat
 view becomes a composer chip (thumbnail, name, × or Backspace removes it) and the
-sent message shows the picture; a refused file says why in one line. While a turn
+sent message shows the picture; any other file wears a muted file glyph instead of
+a thumbnail, in the sent message too, where it does not open on click; a refused
+file says why in one line. While a turn
 runs, a neutral Stop button (never amber; Esc in an empty composer, never during
 IME composition, except while an approval is pinned, when Esc denies it) reads Stopping…, then Stopped or "kept running". A message sent
 mid-turn to Claude shows as Queued until it runs (chat 2: in the dock above the

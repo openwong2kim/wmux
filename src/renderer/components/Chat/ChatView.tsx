@@ -15,8 +15,10 @@ import type { TerminalLaunchAgent, TerminalLaunchMode } from '../../../shared/tr
 import { Thread } from './assistant-ui/Thread';
 import type { TurnEvent } from '../../../shared/transcript/turnEvents';
 import { registerChatDropTarget, withoutImageTokens, type ChatAttachment } from './chatAttachments';
-import { ChatAttachmentChips, ChatSentImages } from './ChatAttachmentViews';
-import { CHAT_ATTACHMENT_LIMIT } from '../../../shared/transcript/chatAttachments';
+import { ChatAttachmentChips, ChatSentFiles, ChatSentImages } from './ChatAttachmentViews';
+import { imagePathForPane } from '../../../shared/imagePaste';
+import { ptyShell } from '../../utils/panePaths';
+import { attachedFilesNote, CHAT_ATTACHMENT_LIMIT, splitAttachedFiles } from '../../../shared/transcript/chatAttachments';
 import { useComposerDraft } from './chatDrafts';
 
 // Drafts (chatDrafts.ts) and attachments survive view/workspace changes, but
@@ -75,6 +77,8 @@ function ChatThread({ ptyId, data, onTerminal }: { ptyId: string; data: ReturnTy
   const interrupt = window.electronAPI?.chat?.interrupt;
   const canStop = !!capabilities?.cancel && !!interrupt;
   const canAttach = !!capabilities?.images && !!window.electronAPI?.chat?.attachment;
+  // Any other file is only named in the message, which every agent here can be sent.
+  const canName = !!capabilities?.send && data.status.agentAlive === true;
   const draftKey = `${ptyId}:${data.status.agentSessionId ?? 'new'}`;
   const [attachments, setAttachments] = useState<ChatAttachment[]>(() => attachmentDrafts.get(draftKey) ?? []);
   const [attachError, setAttachError] = useState('');
@@ -91,21 +95,22 @@ function ChatThread({ ptyId, data, onTerminal }: { ptyId: string; data: ReturnTy
   }, [pending, draftKey]);
   const addPaths = useCallback(async (paths: string[]) => {
     const preview = window.electronAPI?.chat?.attachment;
-    if (!canAttach || !preview) { setAttachError(t('chat.attach.unsupported')); return; }
+    if (!canName || !preview) { setAttachError(t('chat.attach.notNow')); return; }
     setAttachError('');
     for (const path of paths) {
       const result = await preview({ path }).catch(() => ({ ok: false, reason: 'missing' } as const));
       const name = path.split(/[\\/]/).pop() || path;
       if (!result.ok) { setAttachError(t(`chat.attach.${result.reason}`, { name })); continue; }
+      if (result.kind !== 'file' && !canAttach) { setAttachError(t('chat.attach.unsupported')); continue; }
       let full = false;
       setAttachments((current) => {
         if (current.some((item) => item.path === result.path)) return current;
         if (current.length >= CHAT_ATTACHMENT_LIMIT) { full = true; return current; }
-        return [...current, { path: result.path, name: result.name, thumbnail: result.thumbnail }];
+        return [...current, { path: result.path, name: result.name, thumbnail: result.thumbnail, ...(result.kind ? { kind: result.kind } : {}) }];
       });
       if (full) setAttachError(t('chat.attach.limit', { count: CHAT_ATTACHMENT_LIMIT }));
     }
-  }, [canAttach, t]);
+  }, [canAttach, canName, t]);
   const addPathsRef = useRef(addPaths);
   addPathsRef.current = addPaths;
   // Until the first status is read, what the agent takes is not known: a drop waits.
@@ -170,8 +175,8 @@ function ChatThread({ ptyId, data, onTerminal }: { ptyId: string; data: ReturnTy
   useEffect(() => {
     if (sendState && latestUser !== sentAfterUser.current) { setSendState(null); setSendEffect(null); }
   }, [latestUser, sendState]);
-  const onNew = useCallback(async (message: AppendMessage) => {
-    const text = message.content.filter((part) => part.type === 'text').map((part) => part.text).join('\n');
+  const onNew = useCallback(async (typed: AppendMessage) => {
+    const text = typed.content.filter((part) => part.type === 'text').map((part) => part.text).join('\n');
     if (text.trim() === '/' || text.trim() === '$') throw new MessageNotSentError(t('chat.skillsHint'));
     if (canLaunch && launch) {
       if (inFlight.current || data.loading) throw new MessageNotSentError(t('chat.sendUnavailable'));
@@ -192,11 +197,16 @@ function ChatThread({ ptyId, data, onTerminal }: { ptyId: string; data: ReturnTy
     }
     sentAfterUser.current = latestUser;
     inFlight.current = true; setSending(true); setSendState(null); setSendEffect(null);
-    const images = attachments;
+    const images = attachments.filter((item) => item.kind !== 'file');
     const before = new Set(data.events.filter((e) => e.kind === 'user_text').map((e) => e.id));
     try {
+      const files = attachments.filter((item) => item.kind === 'file').map((item) => item.path);
+      // A WSL agent finds a Windows drive under /mnt only.
+      const shell = files.length ? (await ptyShell(ptyId)).shell : undefined;
+      const seen = files.map((file) => imagePathForPane(file, { platform: window.electronAPI.platform, shellPath: shell }));
+      const message = files.length ? `${text}\n\n${attachedFilesNote(seen)}` : text;
       // The time prefix lets the daemon refuse this id once its receipt is pruned.
-      const response = await window.electronAPI.chat.send({ ptyId, agentSessionId: data.status.agentSessionId, text,
+      const response = await window.electronAPI.chat.send({ ptyId, agentSessionId: data.status.agentSessionId, text: message,
         ...((managed || data.status.terminal) ? { requestId: `${Date.now()}-${crypto.randomUUID()}` } : {}),
         ...(images.length ? { attachments: images.map((image) => image.path) } : {}) });
       if (response.result !== 'sent') {
@@ -210,8 +220,8 @@ function ChatThread({ ptyId, data, onTerminal }: { ptyId: string; data: ReturnTy
         throw new MessageNotSentError(t(state === 'refused' && refusedKey ? refusedKey : `chat.send.${state}`));
       }
       setSendState('sent');
-      setAttachments((current) => current.filter((item) => !images.includes(item)));
-      setPending((current) => [...current, { id: crypto.randomUUID(), text, images, queued: busy || response.queued === true, before }].slice(-8));
+      setAttachments((current) => current.filter((item) => !attachments.includes(item)));
+      setPending((current) => [...current, { id: crypto.randomUUID(), text: message, images, queued: busy || response.queued === true, before }].slice(-8));
     } catch (error) {
       if (error instanceof MessageNotSentError) throw error;
       setSendState('error');
@@ -259,7 +269,8 @@ function ChatThread({ ptyId, data, onTerminal }: { ptyId: string; data: ReturnTy
       </button>}
       pending={pending.map((item) => <div key={item.id} className="wmux-chat-message wmux-chat-user wmux-chat-pending">
         <ChatSentImages images={item.images} />
-        <UserText>{item.text}</UserText>
+        <ChatSentFiles files={splitAttachedFiles(item.text).files} />
+        <UserText>{splitAttachedFiles(item.text).text}</UserText>
         <p className="wmux-chat-pending-caption">{t(item.queued ? 'chat.queued' : 'chat.pendingSent')}</p>
       </div>)}
       composerOptions={canLaunch && <div className="wmux-chat-launch-options">
