@@ -343,11 +343,14 @@ public static class Background
         return end > winForms.Length ? className[winForms.Length..end] : className[winForms.Length..];
     }
 
-    /// <summary>Main passes it on to the agent when it names the field (ComputerService), so it says what works.</summary>
-    public static string RowNeedsRealClick(string listClassName) =>
-        BaseClass(listClassName).Equals("ComboLBox", StringComparison.OrdinalIgnoreCase)
-            ? "an entry of an open combo box is chosen only by a real click"
-            : RowCanBeOpened;
+    /// <summary>Main passes these on to the agent by the words "only by a real click" (ComputerService), so they say what works.</summary>
+    public static string RowNeedsRealClick(string listClassName, bool leftButton) =>
+        BaseClass(listClassName).Equals("ComboLBox", StringComparison.OrdinalIgnoreCase) ? ComboEntry
+        : leftButton ? RowCanBeOpened
+        : "a row of this list is right-clicked only by a real click; ask the user to do it or to let you bring the window to the front";
+
+    public const string ComboEntry =
+        "an entry of an open combo box is chosen only by a real click; ask the user to choose it or to let you bring the window to the front";
 
     public const string RowCanBeOpened =
         "a row of this list is chosen only by a real click; clickCount: 2 opens it while its window is in front, and to choose it ask the user to click it or to let you bring the window to the front";

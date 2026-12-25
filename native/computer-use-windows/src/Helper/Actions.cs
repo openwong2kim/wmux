@@ -727,7 +727,7 @@ internal static unsafe class Actions
     /// Where to click a row of a list whose rows take Invoke for a double
     /// click (Core Background.InvokeIsDoubleClick): on what shows of it, and
     /// where the list takes a click for the row. Null for anything else, also
-    /// when it cannot be read.
+    /// when it cannot be told what it is.
     /// </summary>
     private static RowSpot? RowPoint(IUIAutomationElement* el)
     {
@@ -741,11 +741,19 @@ internal static unsafe class Actions
             list = Uia.WindowOf(el);
             className = list == HWND.Null ? "" : Win.ClassName(list);
             if (!Background.InvokeIsDoubleClick(className)) return null;
-            frame = Uia.ToRect(el->CurrentBoundingRectangle);
         }
         catch (Exception e) when (e is not HelperError)
         {
             return null;
+        }
+        try
+        {
+            frame = Uia.ToRect(el->CurrentBoundingRectangle);
+        }
+        catch (Exception e) when (e is not HelperError)
+        {
+            // Known to be such a row: never on to Invoke.
+            throw new HelperError("element_stale", "that row could not be read any more; nothing was clicked. Call getAppState again");
         }
         if (!PInvoke.IsWindowVisible(list)) throw new HelperError("element_stale", "that list is closed now; nothing was clicked. Open it and call getAppState again");
         var seen = frame.Intersection(RowsArea(list));
@@ -939,16 +947,16 @@ internal static unsafe class Actions
         {
             // Never Invoke for a single click: Background.InvokeIsDoubleClick.
             (x, y) = (spot.X, spot.Y);
-            if (refuse && button == 0 && mods.Count == 0)
+            if (refuse)
             {
                 // Without the front, opening is what is left, and only where the window has it already.
-                if (count == 2 && Allowance(p).Toolkits && Focus.InFront(target) && OpenRow(target, (IUIAutomationElement*)element))
+                if (button == 0 && mods.Count == 0 && count == 2 && Allowance(p).Toolkits && Focus.InFront(target) && OpenRow(target, (IUIAutomationElement*)element))
                 {
                     BackgroundInput.ForgetClick(target);
                     Overlay.Press(marker.Id, x, y);
                     return Result("accessibility", false, "background", "opened through accessibility (Invoke), which these lists take for a double click");
                 }
-                throw new HelperError("needs_foreground", $"this needs real input ({Background.RowNeedsRealClick(Win.ClassName(spot.List))}); nothing was sent");
+                throw new HelperError("needs_foreground", $"this needs real input ({Background.RowNeedsRealClick(Win.ClassName(spot.List), button == 0)}); nothing was sent");
             }
         }
         else if (element != 0 && button == 0 && count == 1 && mods.Count == 0)
@@ -990,8 +998,8 @@ internal static unsafe class Actions
         {
             // Background first; RequirePointer (which may raise the window) only on the real-input path.
             Input.ThrowIfStopping();
-            var posted = BackgroundInput.Click(target, x, y, button, count, mods.Count, Allowance(p));
-            if (AfterBackground("click", posted, refuse, sentAtStart, target) is { } result)
+            // Never posted for a row: these lists take no posted click, and what lies over one might.
+            if (row == null && AfterBackground("click", BackgroundInput.Click(target, x, y, button, count, mods.Count, Allowance(p)), refuse, sentAtStart, target) is { } result)
             {
                 Overlay.Press(marker.Id, x, y);
                 if (postedForPattern && result["delivery"]?.GetValue<string>() == "background" && result["note"] is null)
@@ -1005,6 +1013,7 @@ internal static unsafe class Actions
                 }
                 return result;
             }
+            if (row != null) BackgroundInput.ForgetClick(target);
             // Real input: a ring where the user's own pointer goes.
             var preflight = Focus.RequirePointer(target, x, y);
             Overlay.Show(marker, MarkerVerb.Clicking, target, (x, y), realInput: true);
