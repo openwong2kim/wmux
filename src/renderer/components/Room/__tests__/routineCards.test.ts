@@ -11,7 +11,7 @@ import { CONNECTOR_SERVICES } from '../../../../shared/connectorServices';
 import { AppRoutines } from '../../../../main/factory/appRoutines';
 import type { RoomCardInput } from '../../../../main/factory/roomWriter';
 import { FILES_STOPS, RoutineStore, routinesPath } from '../../../../main/factory/routines';
-import type { WakeItem } from '../../../../main/factory/wakeQueue';
+import type { WakeItem } from '../../../../shared/wake';
 import { loadLocale, setLocale, t } from '../../../i18n';
 import { routineCardText } from '../roomFormat';
 
