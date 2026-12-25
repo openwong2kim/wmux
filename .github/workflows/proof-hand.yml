@@ -29,3 +29,6 @@ jobs:
           WMUX_REQUIRE_RUST_CORE: '1'
       - if: steps.core.outcome != 'success'
         run: exit 1
+      - if: always()
+        run: npm run build:daemon && WMUX_REQUIRE_PANE_HANDOVER=1 WMUX_TERMINAL_CORE_MODULE="$(cygpath -w "$PWD/dist/wmux-native/index.cjs")" npx vitest run --config vitest.runtime.config.ts --reporter=verbose src/daemon/__tests__/paneHandover.runtime.test.ts || { tail -n 80 "$TEMP"/wmux-test-*/.wmux-handover-test/daemon*.log; exit 1; }
+        shell: bash
