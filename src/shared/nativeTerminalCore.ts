@@ -62,6 +62,10 @@ export interface NativeTerminalCore {
   standByForCrash?(ms: number, file: string, daemonJob?: string): void;
   /** The process that keeps an earlier daemon's panes. Throws when `pid` is not the one created at `created`. */
   PaneHolder?: new (pid: number, created?: string) => NativePaneHolder;
+  /** macOS and Linux: this process's children, read before it turns into the next daemon; and what
+   *  collects those of an earlier image as they end, which Node there knows nothing of. */
+  ownChildren?(): number[];
+  collectChildren?(pids: number[]): void;
   /** The running reaper's pid, null when none runs. */
   paneReaperPid?(): number | null;
   nativeCoreAbiVersion(): number;

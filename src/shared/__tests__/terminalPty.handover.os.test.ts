@@ -187,6 +187,27 @@ describe.runIf(native && process.platform !== 'win32')('a pane kept across an ex
     await until(() => !alive(pid));
   }, 60_000);
 
+  // Node waits for the children it started itself, so after an exec nobody would.
+  it('the next image collects the children it was left', async () => {
+    const script = path.join(dir, 'children.cjs');
+    fs.writeFileSync(script, `
+const core = require(process.argv[2]);
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+if (!process.env.LEFT) {
+  const { pid } = require('child_process').spawn('sleep', ['1']);
+  process.execve(process.execPath, process.argv, { ...process.env, LEFT: core.ownChildren().join(), CHILD: String(pid) });
+}
+const child = Number(process.env.CHILD);
+const left = process.env.LEFT.split(',').map(Number);
+if (!left.includes(child) || left.includes(process.ppid) || !alive(child)) process.exit(2);
+core.collectChildren(left);
+const by = Date.now() + 20_000;
+setInterval(() => { if (!alive(child)) process.exit(0); if (Date.now() > by) process.exit(3); }, 100);
+`);
+    const child = spawn(process.execPath, [script, nativeCorePath()], { stdio: 'inherit' });
+    expect(await new Promise((resolve) => child.once('close', resolve))).toBe(0);
+  }, 60_000);
+
   // Else the terminal never hangs up, and on macOS its programs cannot finish
   // their exit (paneHangup.engines.os.test.ts sees that there).
   it.runIf(process.platform === 'linux')('a closed pane keeps no descriptor of its terminal', async () => {

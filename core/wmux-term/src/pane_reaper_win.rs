@@ -283,8 +283,8 @@ pub(crate) fn hand_over(id: u64, job: &Arc<RawJob>, shell: Handle, console: Opti
     };
     if let Some(running) = &mut state.running {
         send_pane(running, id, job, &held);
-        if state.stand_by.is_some() {
-            send_whole(running, id, job, &held);
+        if let Some(by) = &state.stand_by {
+            send_whole(running, by, id, job, &held);
         }
     }
     state.panes.insert(id, held);
@@ -369,18 +369,23 @@ fn send_stand_by(state: &mut Reaper) {
     );
     for (id, held) in &state.panes {
         if let Some(job) = held.job.upgrade() {
-            send_whole(running, *id, &job, held);
+            send_whole(running, by, *id, &job, held);
         }
     }
 }
 
 /// All of a pane, for `stand_by`. A pane it cannot be given ends with a crash
-/// as before.
-fn send_whole(running: &mut Running, id: u64, job: &RawJob, held: &Held) {
+/// as before, and the next daemon restores it. So does one whose shell Windows
+/// did not let out of the daemon's job, since that job's members end first.
+fn send_whole(running: &mut Running, by: &StandBy, id: u64, job: &RawJob, held: &Held) {
     let Some([control, host, output, input]) = &held.console else {
         return;
     };
     if !running.broke_away || running.stuck {
+        return;
+    }
+    let shell = held.shell.as_raw_handle();
+    if by.job.as_ref().is_some_and(|own| own.holds(shell)) {
         return;
     }
     let ours = [
@@ -388,7 +393,7 @@ fn send_whole(running: &mut Running, id: u64, job: &RawJob, held: &Held) {
         host.as_raw_handle(),
         output.as_raw_handle(),
         input.as_raw_handle(),
-        held.shell.as_raw_handle(),
+        shell,
         job.handle(),
     ];
     let target = running.process.as_raw_handle();

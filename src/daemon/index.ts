@@ -2353,10 +2353,25 @@ function releaseLock(): void {
   releaseDaemonFiles(wmuxDir, process.pid, writtenPipeName);
 }
 
+/** The children of the daemon that turned into this one (macOS, Linux). Taken out of the environment, which every pane gets. */
+const LEFT_CHILDREN_ENV = 'WMUX_DAEMON_LEFT_CHILDREN';
+const leftChildren = (process.env[LEFT_CHILDREN_ENV] ?? '').split(',').map(Number).filter((pid) => Number.isInteger(pid) && pid > 1);
+delete process.env[LEFT_CHILDREN_ENV];
+
+/** Until the next daemon is up, nobody may take the silence for a dead one and start another. */
+function keepLockForNext(): void {
+  try { fs.writeFileSync(BOOT_MARKER_FILE, String(process.pid)); } catch { /* the lock still holds */ }
+}
+
+/** How long a daemon that leaves its panes may take to save them. Below the app's wait for its answer (HANDOVER_BUDGET_MS). */
+const HANDOVER_SHUTDOWN_LIMIT_MS = 20_000;
+
 /** Turn into the next daemon, panes and all (paneHandover.ts). Never returns: Node ends the process when it cannot. */
 function becomeNextDaemon(next: NextDaemon): void {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries({ ...process.env, ...next.env })) if (value !== undefined) env[key] = value;
+  // Helpers of this daemon that still run or were not collected yet: the next one does it.
+  try { env[LEFT_CHILDREN_ENV] = loadNativeTerminalCore('pane-handover-v1').ownChildren?.().join(',') ?? ''; } catch { /* they stay until that daemon ends */ }
   process.execve!(next.file, [next.file, ...next.args], env);
 }
 
@@ -2627,6 +2642,10 @@ async function recoverSessions(
   // Before anything below starts a shell.
   const adoptedIds = left ? await adoptPanes(left, stateWriter, state.sessions, sessionManager, processMonitor) : new Set<string>();
   for (const id of adoptedIds) recoveredIds.add(id);
+  if (leftChildren.length > 0) {
+    const shells = new Set([...adoptedIds].map((id) => sessionManager.getSession(id)?.meta.pid));
+    try { loadNativeTerminalCore('pane-handover-v1').collectChildren?.(leftChildren.filter((pid) => !shells.has(pid))); } catch { /* they stay until this daemon ends */ }
+  }
   if (adoptedIds.size > 0) changed = true;
 
   for (const session of state.sessions) {
@@ -2992,7 +3011,8 @@ async function recoverSessions(
       // raw mid-turn mark is never carried), or a continue an earlier recovery
       // still owed. On the meta, so every save keeps it until spent.
       // A pane that never stopped is owed nothing: its turn runs on.
-      if (adoptedIds.has(persisted.id)) {
+      // Its shell may still wait for the agent of an earlier restart, though.
+      if (adoptedIds.has(persisted.id) && !persisted.resumeOffered) {
         if (persisted.turnRunningSince !== undefined) managed.meta.turnRunningSince = persisted.turnRunningSince;
       } else if (recordWasMidTurn(persisted, Date.now())) managed.meta.resumeContinuePending = true;
     }
@@ -3021,7 +3041,11 @@ async function recoverSessions(
   // markers onto managed.meta, so the live meta is the single source that reflects
   // every capture path. Exec/supervised panes are excluded — they already
   // auto-resume via execLaunchCommand (Feature ①).
-  for (const recoveredId of recoveredIds) if (!adoptedIds.has(recoveredId)) finishRecoveredPane(sessionManager, recoveredId);
+  // A pane that was taken over runs on; only an offer it still held is made again.
+  const offeredIds = new Set(state.sessions.filter((s) => s.resumeOffered).map((s) => s.id));
+  for (const recoveredId of recoveredIds) {
+    if (!adoptedIds.has(recoveredId) || offeredIds.has(recoveredId)) finishRecoveredPane(sessionManager, recoveredId);
+  }
 
   // Clean up orphaned buffer files. Preserve buffers for both the
   // recovered sessions and the cap-skipped suspended ones — the latter
@@ -9064,7 +9088,13 @@ function registerRpcHandlers(
       sessionPipes,
       processMonitor,
       watchdog,
-      { skipPipeStop: true, skipExit: true, letGo, keepLock: next !== undefined },
+      { skipPipeStop: true, skipExit: true, letGo, keepLock: next !== undefined, late: () => {
+        // The panes were left already, so the next daemon has them; at worst it reads the last snapshot of their text.
+        if (!next) return;
+        stateWriter.saveImmediate({ version: 1, sessions: sessionsToSave(sessionManager), bootId: cachedBootId ?? getBootIdSync() });
+        keepLockForNext();
+        becomeNextDaemon(next);
+      } },
     );
     // ack flushes after this return; then the pipe + process tear down.
     //
@@ -10582,7 +10612,8 @@ function paneLiveAgent(sessionManager: DaemonSessionManager, agentProcessTracker
 }
 
 function sessionsToSave(sessionManager: DaemonSessionManager): DaemonSession[] {
-  const managed = sessionManager.listSessions();
+  const managed = sessionManager.listSessions().map((s) => (
+    recoveredAgentShellIds.has(s.id) || recoveredCustomAgents.has(s.id) ? { ...s, resumeOffered: true as const } : s));
   diskOnlySessions = retireAdopted(managed, diskOnlySessions);
   return withDiskOnlySessions(managed, diskOnlySessions);
 }
@@ -10644,8 +10675,9 @@ async function shutdown(
   sessionPipes: Map<string, SessionPipe>,
   processMonitor: ProcessMonitor,
   watchdog: Watchdog,
-  /** `letGo`: the panes were left for the next daemon, so nothing here may end them. `keepLock`: that is this process. */
-  opts: { skipPipeStop?: boolean; skipExit?: boolean; letGo?: () => void; keepLock?: boolean } = {},
+  /** `letGo`: the panes were left for the next daemon, so nothing here may end them. `keepLock`: that is this process.
+   *  `late`: what to do instead of giving up when this takes too long. */
+  opts: { skipPipeStop?: boolean; skipExit?: boolean; letGo?: () => void; keepLock?: boolean; late?: () => void } = {},
 ): Promise<{ stateSaved: boolean }> {
   if (shuttingDown) return { stateSaved: false };
   shuttingDown = true;
@@ -10721,13 +10753,16 @@ async function shutdown(
   for (const t of interruptedTimers.values()) clearTimeout(t);
   interruptedTimers.clear();
 
-  // Hard timeout guard — force exit if shutdown hangs
+  // Hard timeout guard — force exit if shutdown hangs. Saving many panes can
+  // take longer than that, and a handover that is cut short would end them.
+  const limitMs = opts.letGo ? HANDOVER_SHUTDOWN_LIMIT_MS : 10_000;
   const shutdownTimeout = setTimeout(() => {
-    log('error', 'Shutdown timed out after 10s — forcing exit');
-    noteExitReason('shutdown timed out after 10s');
+    log('error', `Shutdown timed out after ${limitMs / 1000}s — forcing exit`);
+    noteExitReason(`shutdown timed out after ${limitMs / 1000}s`);
+    if (opts.late) opts.late();
     releaseLock();
     process.exit(1);
-  }, 10_000);
+  }, limitMs);
   shutdownTimeout.unref();
 
   // Phase-level latency instrumentation. The 4 s race budget on the main
@@ -10814,7 +10849,8 @@ async function shutdown(
         log('info', `Suspended session ${managed.meta.id} (buffer: ${sizeAtDump} bytes)`);
       }).catch((err) => {
         log('warn', `Failed to dump buffer for ${managed.meta.id}:`, err);
-        managed.meta.state = 'dead';
+        // A pane left for the next daemon still runs: it goes on there without its scrollback.
+        managed.meta.state = opts.letGo ? 'suspended' : 'dead';
       }),
     );
   }
@@ -10867,8 +10903,7 @@ async function shutdown(
   }
 
   if (!opts.keepLock) releaseLock();
-  // Until it is up, nobody may take the silence for a dead daemon and start another.
-  else try { fs.writeFileSync(BOOT_MARKER_FILE, String(process.pid)); } catch { /* the lock still holds */ }
+  else keepLockForNext();
   log('info', `Daemon stopped (total shutdown ${Date.now() - shutdownStartedAt}ms)`);
 
   // Clear the hard-timeout guard now that shutdown has reached its end.

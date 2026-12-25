@@ -1977,6 +1977,32 @@ fn observe_exit(pid: i32) -> std::io::Result<()> {
     }
 }
 
+/// Every process id there is, exited ones nobody collected yet included.
+#[cfg(unix)]
+pub(crate) fn process_ids() -> Vec<i32> {
+    #[cfg(target_os = "linux")]
+    return std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+        .collect();
+    #[cfg(target_os = "macos")]
+    {
+        let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+        if count <= 0 {
+            return Vec::new();
+        }
+        let mut values = vec![0i32; count as usize + 128];
+        let count = unsafe {
+            libc::proc_listallpids(values.as_mut_ptr().cast(), (values.len() * 4) as i32)
+        };
+        values.truncate((count.max(0) as usize).min(values.len()));
+        values
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    Vec::new()
+}
+
 /// portable-pty creates a fresh Unix session. Only processes still in that
 /// owned session are terminated; detached services with a new SID are separate.
 /// The root PID is not reaped until this scan finishes, so its SID cannot be reused.
@@ -1991,28 +2017,7 @@ fn signal_session(session: i32, signal: i32) {
     if session <= 0 {
         return;
     }
-    #[cfg(target_os = "linux")]
-    let pids: Vec<i32> = std::fs::read_dir("/proc")
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
-        .collect();
-    #[cfg(target_os = "macos")]
-    let pids = {
-        let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
-        if count <= 0 {
-            return;
-        }
-        let mut values = vec![0i32; count as usize + 128];
-        let count = unsafe {
-            libc::proc_listallpids(values.as_mut_ptr().cast(), (values.len() * 4) as i32)
-        };
-        values.truncate((count.max(0) as usize).min(values.len()));
-        values
-    };
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    let pids = Vec::<i32>::new();
-    for pid in pids {
+    for pid in process_ids() {
         if pid > 0 && pid != session && unsafe { libc::getsid(pid) } == session {
             unsafe {
                 libc::kill(pid, signal);

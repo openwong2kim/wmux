@@ -5,7 +5,7 @@ import Dialog, { DialogFooter, DialogHeader } from '../ui/Dialog';
 import { SettingRow } from './SettingsLayout';
 
 /** Shown only while the app is attached to an older daemon that an update kept
- *  for its running panes: which version it is, and a restart that ends it. */
+ *  for its running panes: which version it is, and a restart that moves the panes off it or, where that fails, ends them. */
 export function KeptDaemonRow() {
   const t = useT();
   const [version, setVersion] = useState<string | null>(null);

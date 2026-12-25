@@ -2,18 +2,24 @@
 // leaves its pane for the second, and the program in it never stops. On macOS and Linux the
 // second is the same process, after an exec. Needs the daemon bundle and the terminal core in
 // dist/, on Windows wmux-native too, as the packaged app has them side by side.
+// WMUX_PANE_HANDOVER_APP names a packaged app's program: then its daemon runs, on its Electron.
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { daemonProcessArgs } from '../../shared/daemon/daemonLauncherCore';
 
 const SUFFIX = '-handover-test';
 const home = path.join(os.homedir(), `.wmux${SUFFIX}`);
-const dist = path.join(process.cwd(), 'dist');
-const bundle = path.join(dist, 'daemon-bundle', 'index.js');
 const win = process.platform === 'win32';
+const app = process.env.WMUX_PANE_HANDOVER_APP ? path.resolve(process.env.WMUX_PANE_HANDOVER_APP) : null;
+const dist = app ? path.join(path.dirname(app), ...(process.platform === 'darwin' ? ['..', 'Resources'] : ['resources'])) : path.join(process.cwd(), 'dist');
+const bundle = path.join(dist, 'daemon-bundle', 'index.js');
+/** What runs a daemon, and as the app has it run. */
+const runtime = app ?? process.execPath;
+const asNode = app ? { ELECTRON_RUN_AS_NODE: '1' } : {};
 const ready = [bundle, path.join(dist, 'wmux-native', 'index.cjs'), ...(win ? [path.join(dist, 'native-hooks', 'wmux-native.exe')] : [])].every((f) => fs.existsSync(f));
 
 const PROGRAM = `
@@ -73,10 +79,10 @@ async function rpc<T>(method: string, params: Record<string, unknown> = {}): Pro
 }
 
 async function startDaemon(): Promise<ChildProcess> {
-  const env: NodeJS.ProcessEnv = { ...process.env, WMUX_DATA_SUFFIX: SUFFIX };
+  const env: NodeJS.ProcessEnv = { ...process.env, ...asNode, WMUX_DATA_SUFFIX: SUFFIX };
   // As the app starts it: everything is found beside the bundle.
   delete env.WMUX_TERMINAL_CORE_MODULE;
-  const child = spawn(process.execPath, [bundle], { env, stdio: 'ignore' });
+  const child = spawn(runtime, daemonProcessArgs(bundle), { env, stdio: 'ignore' });
   daemons.push(child);
   await until(() => rpc<{ pid: number }>('daemon.ping'), (p) => p.pid === child.pid, 'the daemon answers');
   return child;
@@ -104,7 +110,7 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
     const pid = Number(await until(() => fs.readFileSync(started, 'utf8').trim(), (s) => /^\d+$/.test(s), 'the program starts'));
     const before = await until(() => text(id), (s) => ticks(s).length > 30, 'its output');
 
-    const next = { file: process.execPath, args: [bundle], env: { WMUX_SPAWNED_BY_VERSION: '99.0.0' } };
+    const next = { file: runtime, args: daemonProcessArgs(bundle), env: { ...asNode, WMUX_SPAWNED_BY_VERSION: '99.0.0' } };
     expect(await rpc('daemon.handOver', win ? {} : { next })).toMatchObject({ status: 'ok', stateSaved: true, panes: 1 });
     let second = first;
     if (win) {
@@ -172,5 +178,62 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
     second.kill();
     await until(() => alive(pid), (up) => !up, 'a second crash soon after ends the pane');
     expect(fs.existsSync(path.join(home, 'pane-handover.json'))).toBe(false);
+  }, 120_000);
+
+  it('keeps a resume offer nobody has used yet, and makes none for a pane that never had one', async () => {
+    fs.mkdirSync(home, { recursive: true });
+    const state = path.join(home, 'sessions.json');
+    /** What an agent that ran in the pane leaves in its record. */
+    const ranClaude = (id: string): void => {
+      const saved = JSON.parse(fs.readFileSync(state, 'utf8')) as { sessions: Array<{ id: string; lastDetectedAgent?: string }> };
+      saved.sessions.find((s) => s.id === id)!.lastDetectedAgent = 'claude';
+      fs.writeFileSync(state, JSON.stringify(saved));
+    };
+    const panes = async (): Promise<Array<[string, number, string | undefined]>> => (
+      await rpc<Array<{ id: string; pid: number; resumeAgent?: string }>>('daemon.listSessions')
+    ).map((s): [string, number, string | undefined] => [s.id, s.pid, s.resumeAgent]).sort();
+    const shell = win ? 'powershell.exe' : '/bin/sh';
+
+    const stopped = await startDaemon();
+    await rpc('daemon.createSession', { id: 'offered', cmd: shell, cwd: home, cols: 100, rows: 30 });
+    await rpc('daemon.shutdown');
+    await until(() => stopped.exitCode, (code) => code !== null, 'the daemon ends');
+    ranClaude('offered');
+
+    const first = await startDaemon();
+    await rpc('daemon.createSession', { id: 'runs-on', cmd: shell, cwd: home, cols: 100, rows: 30 });
+    const before = await panes();
+    expect(before).toEqual([['offered', expect.any(Number), 'claude'], ['runs-on', expect.any(Number), undefined]]);
+    if (win) {
+      expect(await rpc('daemon.handOver')).toMatchObject({ status: 'ok', panes: 2 });
+      await until(() => first.exitCode, (code) => code === 0, 'the first daemon ends');
+      ranClaude('runs-on');
+      await startDaemon();
+    } else {
+      // Here the next daemon starts at once, so it writes the record itself, first of all.
+      const file = path.join(home, 'next.cjs');
+      fs.writeFileSync(file, `
+const fs = require('fs');
+const saved = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, 'utf8'));
+saved.sessions.find((s) => s.id === 'runs-on').lastDetectedAgent = 'claude';
+fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(saved));
+process.argv[1] = ${JSON.stringify(bundle)};
+require(process.argv[1]);
+`);
+      // And a helper of the daemon is still running then, which the next one has to collect.
+      const left = 'sleep 2 & echo $! > helper; echo "$WMUX_DAEMON_LEFT_CHILDREN" > children; export WMUX_DAEMON_LEFT_CHILDREN="$WMUX_DAEMON_LEFT_CHILDREN,$!"; exec "$@"';
+      const next = { file: '/bin/sh', args: ['-c', `cd '${home}'; ${left}`, 'sh', runtime, ...daemonProcessArgs(file)], env: { ...asNode, WMUX_SPAWNED_BY_VERSION: '99.0.0' } };
+      expect(await rpc('daemon.handOver', { next })).toMatchObject({ status: 'ok', panes: 2 });
+      await until(() => rpc<{ spawnedByVersion: string }>('daemon.ping'), (p) => p.spawnedByVersion === '99.0.0', 'the next daemon answers');
+    }
+    expect(await panes()).toEqual(before);
+    if (win) return;
+    // An exited child nobody collected still counts as alive.
+    await until(() => alive(Number(read('helper'))), (up) => !up, 'the helper is collected');
+    // The shells were its children too, and their exits are still the panes' to report.
+    const shells = before.map(([, pid]) => pid);
+    expect(read('children').split(',').map(Number)).toEqual(expect.arrayContaining(shells));
+    process.kill(shells[0], 'SIGKILL');
+    await until(() => rpc<Array<{ id: string; state: string; exitCode?: number | null }>>('daemon.listSessions'), (all) => all.find((x) => x.id === 'offered')?.state !== 'detached', 'its exit is reported');
   }, 120_000);
 });

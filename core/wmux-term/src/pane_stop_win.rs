@@ -678,6 +678,14 @@ impl RawJob {
         self.0
     }
 
+    /// Whether `process` is a member, and so ends with this job; false when
+    /// that cannot be read.
+    #[allow(dead_code)] // the daemon's side only
+    pub(crate) fn holds(&self, process: Handle) -> bool {
+        let mut member = 0;
+        unsafe { IsProcessInJob(process, self.0, &mut member) != 0 && member != 0 }
+    }
+
     /// Own `job`, a job handle this process was given (the pane reaper's
     /// copy), closing it on drop.
     ///
@@ -792,6 +800,15 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert!(alive(&mut gui), "the GUI program outlives the job");
         let _ = gui.kill();
+    }
+
+    #[test]
+    fn a_job_holds_its_members_only() {
+        let (job, other) = (pane_job(), pane_job());
+        let member = windowless(&job);
+        assert!(job.holds(member.as_raw_handle() as _));
+        assert!(!other.holds(member.as_raw_handle() as _));
+        assert!(!job.holds(std::ptr::null_mut()));
     }
 
     /// A pid read from the job can change hands before it is opened: a
