@@ -24,7 +24,7 @@ const OPENER = `
 const [core, conpty, counter, holder] = process.argv.slice(2);
 const { NativeTransport } = require(core);
 const env = Object.fromEntries(Object.entries(process.env));
-let text = '', left = false;
+let text = '', leaving = false, left = false;
 const pane = new NativeTransport(process.execPath, [counter], process.cwd(), env, 100, 30, () => pump(), conpty);
 function pump() {
   if (left) return;
@@ -32,11 +32,12 @@ function pump() {
   text += read.chunk.text;
   read.chunk.dispose();
   if (read.more) setImmediate(pump);
+  // ConPTY holds its first output for up to 3 s until a terminal answers its query, so wait for lines, not for a time.
+  if (!leaving && text.split('끝').length > 30) { leaving = true; pane.leaveOutput(); }
   if (!read.eof) return;
   left = true;
   process.stdout.write(JSON.stringify({ pid: pane.pid, text, pane: pane.handOver(Number(holder)) }), () => process.exit(0));
 }
-setTimeout(() => pane.leaveOutput(), 1500);
 `;
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-handover-'));
