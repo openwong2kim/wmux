@@ -138,6 +138,15 @@ export function factAddressee(f: Pick<Fact, 'kind' | 'ref'>): string | null {
   return DIRECTED_FACT_KINDS.has(f.kind) && typeof f.ref?.botId === 'string' && f.ref.botId ? f.ref.botId : null;
 }
 
+/** A fact as a bot reads it: without `reach` (ledger.ts taskReach), which is
+ *  for the owner's Activity list. Pure. */
+export function factForBot<F extends Pick<Fact, 'payload'>>(f: F): F {
+  if (!f.payload || !('reach' in f.payload)) return f;
+  const payload = { ...f.payload };
+  delete payload.reach;
+  return { ...f, payload };
+}
+
 /** A fact before the log assigns id, seq and key. */
 export type FactDraft<K extends FactKind = FactKind> = Omit<Fact<K>, 'id' | 'seq' | 'dedupeKey'>;
 

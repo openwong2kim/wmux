@@ -128,7 +128,7 @@ export function factFromLedgerTransition(t: LedgerTransition): FactDraft | null 
       status: t.to,
       from: t.from,
       by: t.by.kind,
-      // The kinds only: other bots read this fact, so no connection's name.
+      // For the owner's list; a bot reads the fact without it (factForBot).
       ...(reach ? { reach } : {}),
       // A signed-in task's summary is what its worker read with the owner's
       // sign-in: it reaches its bot in that bot's own wake (the task's row),

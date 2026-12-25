@@ -50,6 +50,13 @@ describe('fact.poll', () => {
     }
   });
 
+  it('a bot reads a task\'s fact without what its worker could reach; the operator reads it', async () => {
+    log.append({ ...draft('t1', 'ws-a'), payload: { title: 'Bags', reach: ['web'] } });
+    const payload = async (ctx: RpcContext) => (await handleFactPoll(log, { sinceSeq: 0 }, ctx, () => null, () => false) as { facts: { payload: unknown }[] }).facts[0].payload;
+    expect(await payload(bot(LEAD))).toEqual({ title: 'Bags' });
+    expect(await payload(OPERATOR)).toEqual({ title: 'Bags', reach: ['web'] });
+  });
+
   it('a bot sees only its own workspace; a Coordinator (by its live profile) and the operator see all', async () => {
     log.append(draft('t1', 'ws-a'));
     log.append(draft('t2', 'ws-b'));
