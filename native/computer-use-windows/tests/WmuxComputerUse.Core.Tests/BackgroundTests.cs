@@ -1143,6 +1143,14 @@ public class BackgroundTests
         // Also for a window that says 96 there.
         Assert.Equal(expected, Background.RowStart(checkBoxes, screenDpi));
 
+    [Theory]
+    [InlineData("ListBox", true)]
+    [InlineData("SysListView32", true)]
+    [InlineData("WindowsForms10.SysListView32.app.0.62e1f5_r10_ad1", true)]
+    [InlineData("SysTreeView32", false)] // its items have a handle
+    [InlineData("DirectUIHWND", false)]
+    public void KnowsWhichRowsAreOnlyANumber(string className, bool expected) => Assert.Equal(expected, Background.RowsAreKnownByPlace(className));
+
     [Fact]
     public void AFileIsChosenNotOpened()
     {
