@@ -3328,6 +3328,7 @@ export const ko = {
   'bots.memory.clearFailed': "기억을 비우지 못했습니다.",
   'botsPage.canDo.files': "자기 작업 폴더에서 파일을 읽고, 쓰고, 정리",
   'botsPage.canDo.folders': "연결한 폴더에 새 파일과 이동을 제안 (제안마다 직접 승인)",
+  'botsPage.canDo.apps': "맡긴 앱에서 질문의 답 찾기(봇은 답을 보지 못합니다)",
   'botsPage.canDo.filesSort': "자기 작업 폴더에서 파일을 옮기고, 이름을 바꾸고, 정리하고, 휴지통에 넣기",
   'bots.memory.canDo': "다음 세션을 위한 메모와, 내가 알려 준 나에 대한 내용을 기억",
   'bots.commands.label': "명령",

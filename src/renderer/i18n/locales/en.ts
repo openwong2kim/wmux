@@ -3943,6 +3943,7 @@ export const en = {
   'bots.memory.clearFailed': "The memory could not be cleared.",
   'botsPage.canDo.files': "Read, write and sort files in its own work folder",
   'botsPage.canDo.folders': "Propose new files and moves in the folders you connect; you approve each proposal",
+  'botsPage.canDo.apps': "Look your questions up in the apps you give it (it does not see the answer)",
   'botsPage.canDo.filesSort': "Move, rename and sort files in its own work folder, and put them into the Trash",
   'bots.memory.canDo': "Keep notes for its later sessions, and what you tell it about yourself",
   'bots.commands.label': "Commands",

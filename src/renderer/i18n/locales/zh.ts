@@ -4062,6 +4062,7 @@ export const zh = {
   'bots.memory.clearFailed': "无法清空记忆。",
   'botsPage.canDo.files': "在自己的工作文件夹中读取、写入和整理文件",
   'botsPage.canDo.folders': "在你连接的文件夹中提议新文件和移动；每次提议都由你批准",
+  'botsPage.canDo.apps': "在你交给它的应用中查找你的问题（它看不到答案）",
   'botsPage.canDo.filesSort': "在自己的工作文件夹中移动、重命名和整理文件，并将其放入废纸篓",
   'bots.memory.canDo': "为之后的会话记笔记,并记住你告诉它的关于你的内容",
   'bots.commands.label': "命令",
