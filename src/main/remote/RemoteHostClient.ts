@@ -40,6 +40,7 @@ import {
   clampRemoteGeometry,
   remoteId,
 } from '../../shared/remoteLimits';
+import type { XtermWindowsPty } from '../../shared/conptyWindows';
 import { readBoundedJson } from './readBoundedJson';
 import { SseFrameSplitter } from './sseFrameSplitter';
 
@@ -50,6 +51,8 @@ export interface RemoteMetaEvent {
   snapshotB64: string;
   truncated?: boolean;
   omittedBytes?: number;
+  /** The pane runs on ConPTY (a Windows host): the mirror resizes by its rules. */
+  windowsPty?: XtermWindowsPty;
 }
 
 /**
@@ -62,6 +65,8 @@ export interface RemoteResizeEvent {
   attachId: string;
   cols: number;
   rows: number;
+  /** As in {@link RemoteMetaEvent}. */
+  windowsPty?: XtermWindowsPty;
 }
 
 export interface RemoteDataEvent {
@@ -214,7 +219,7 @@ interface Attachment {
   // its own and is dispatched as a resize instead — holding it here for a
   // partner that never comes is how a resize used to reach the mirror as
   // nothing at all.
-  pendingMeta: { cols: number; rows: number; truncated?: boolean; omittedBytes?: number } | null;
+  pendingMeta: { cols: number; rows: number; truncated?: boolean; omittedBytes?: number; windowsPty?: XtermWindowsPty } | null;
   reconnectAttempt: number;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
   detached: boolean;
@@ -387,7 +392,14 @@ class StreamFrameTooLargeError extends Error {
   }
 }
 
-type MetaFrame = { cols: number; rows: number; truncated?: boolean; omittedBytes?: number; resize?: boolean };
+type MetaFrame = { cols: number; rows: number; truncated?: boolean; omittedBytes?: number; resize?: boolean; windowsPty?: XtermWindowsPty };
+
+/** The host's ConPTY mode, only when it is one. */
+function parseWindowsPty(raw: unknown): XtermWindowsPty | undefined {
+  const pty = raw as { backend?: unknown; buildNumber?: unknown } | null | undefined;
+  if (pty?.backend !== 'conpty') return undefined;
+  return { backend: 'conpty', ...(Number.isSafeInteger(pty.buildNumber) ? { buildNumber: pty.buildNumber as number } : {}) };
+}
 
 /** A `meta` frame's fields, typed and bounded: geometry clamped into
  *  1..geometryMax, the optional flags kept only when well-formed. Null when
@@ -398,6 +410,7 @@ function parseMetaFrame(raw: unknown): MetaFrame | null {
   const cols = clampRemoteDimension(r.cols);
   const rows = clampRemoteDimension(r.rows);
   if (cols === null || rows === null) return null;
+  const windowsPty = parseWindowsPty(r.windowsPty);
   return {
     cols,
     rows,
@@ -406,6 +419,7 @@ function parseMetaFrame(raw: unknown): MetaFrame | null {
       ? { omittedBytes: r.omittedBytes }
       : {}),
     ...(r.resize === true ? { resize: true } : {}),
+    ...(windowsPty ? { windowsPty } : {}),
   };
 }
 
@@ -1058,6 +1072,7 @@ export class RemoteHostClient implements RemotePaneEvents {
           snapshotB64: data,
           ...(meta.truncated !== undefined ? { truncated: meta.truncated } : {}),
           ...(meta.omittedBytes !== undefined ? { omittedBytes: meta.omittedBytes } : {}),
+          ...(meta.windowsPty ? { windowsPty: meta.windowsPty } : {}),
         };
         for (const cb of this.metaCbs) cb(evt);
         return;
@@ -1087,11 +1102,12 @@ export class RemoteHostClient implements RemotePaneEvents {
     this.dispatchResize(attachment, held);
   }
 
-  private dispatchResize(attachment: Attachment, geometry: { cols: number; rows: number }): void {
+  private dispatchResize(attachment: Attachment, geometry: { cols: number; rows: number; windowsPty?: XtermWindowsPty }): void {
     const evt: RemoteResizeEvent = {
       attachId: attachment.attachId,
       cols: geometry.cols,
       rows: geometry.rows,
+      ...(geometry.windowsPty ? { windowsPty: geometry.windowsPty } : {}),
     };
     for (const cb of this.resizeCbs) cb(evt);
   }

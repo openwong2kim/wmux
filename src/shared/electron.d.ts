@@ -538,12 +538,12 @@ declare global {
           { ok: true; cols: number; rows: number } | { ok: false; reason: string }
         >;
         onPaneMeta: (
-          callback: (e: { attachId: string; cols: number; rows: number; snapshotB64: string; truncated?: boolean; omittedBytes?: number }) => void,
+          callback: (e: { attachId: string; cols: number; rows: number; snapshotB64: string; truncated?: boolean; omittedBytes?: number; windowsPty?: import('./conptyWindows').XtermWindowsPty }) => void,
         ) => () => void;
         /** Geometry-only: the remote pane was resized while attached. Re-grid
          *  and keep what is on screen — unlike onPaneMeta, nothing is reset. */
         onPaneResize: (
-          callback: (e: { attachId: string; cols: number; rows: number }) => void,
+          callback: (e: { attachId: string; cols: number; rows: number; windowsPty?: import('./conptyWindows').XtermWindowsPty }) => void,
         ) => () => void;
         onPaneData: (callback: (e: { attachId: string; dataB64: string }) => void) => () => void;
         onPaneExit: (callback: (e: { attachId: string }) => void) => () => void;
