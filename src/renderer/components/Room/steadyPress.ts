@@ -16,16 +16,25 @@ const LOOK_MS = 200;
 /** Less than a line: a rounding, not a text that goes on. */
 const SLACK_PX = 8;
 
-/** Whether part of the card's text has not been on the screen: folded, or in a
- *  box that was not scrolled to its end. `read`: the boxes that were. */
-export function hasUnseen(card: Element, read: WeakSet<Element>): boolean {
-  let unseen = false;
-  for (const el of card.querySelectorAll('*')) {
-    if (el.scrollHeight - el.clientHeight <= SLACK_PX || el.clientHeight < 2 * SLACK_PX || el instanceof HTMLTextAreaElement) continue;
-    const { overflowY, webkitLineClamp } = getComputedStyle(el);
-    const box = overflowY === 'auto' || overflowY === 'scroll';
-    if (box && el.scrollTop + el.clientHeight >= el.scrollHeight - SLACK_PX) read.add(el);
-    if (box ? !read.has(el) : overflowY === 'hidden' || (!!webkitLineClamp && webkitLineClamp !== 'none')) unseen = true;
+/** The parts that hold what is approved and can be longer than they show: a
+ *  code block, a task's text, a list of files. Nothing else on a card counts
+ *  (a cut name, a picture): there the owner could not scroll or open anything. */
+const BOXES = '[data-brain-md-code] pre, [data-key-use-text], [data-approval-list]';
+
+/** Whether a part of the text was not on the screen yet: behind "Show more", a
+ *  task's text that is closed, or the rest of a box that was not scrolled to its
+ *  end. `read`: the texts of the boxes that were, kept while a box is closed. */
+export function hasUnseen(card: Element, read: Set<string>): boolean {
+  let unseen = card.querySelector('[data-key-use-toggle][aria-expanded="false"]') !== null;
+  const body = card.querySelector('[data-card-body]');
+  if (body && card.querySelector('[data-card-more][aria-expanded="false"]') && body.scrollHeight - body.clientHeight > SLACK_PX) unseen = true;
+  for (const el of card.querySelectorAll(BOXES)) {
+    const more = el.scrollHeight - el.clientHeight;
+    // Only what the owner can scroll.
+    if (more <= SLACK_PX || !/^(auto|scroll)$/.test(getComputedStyle(el).overflowY)) continue;
+    const text = el.textContent ?? '';
+    if (el.scrollTop >= more - SLACK_PX) read.add(text);
+    if (!read.has(text)) unseen = true;
   }
   return unseen;
 }
@@ -47,7 +56,7 @@ export function useSteadyPress(key: string, on: boolean): SteadyPress {
   const [armed, setArmed] = useState(false);
   const [unseen, setUnseen] = useState(false);
   const place = useRef<{ left: number; top: number; since: number } | null>(null);
-  const read = useRef(new WeakSet<Element>());
+  const read = useRef(new Set<string>());
   const look = useCallback(() => {
     const el = ref.current;
     if (!el) return;
@@ -60,7 +69,7 @@ export function useSteadyPress(key: string, on: boolean): SteadyPress {
     if (!on) return undefined;
     setArmed(false);
     place.current = null;
-    read.current = new WeakSet();
+    read.current = new Set();
     look();
     const arm = setTimeout(() => setArmed(true), PRESS_ARM_MS);
     const timer = setInterval(look, LOOK_MS);

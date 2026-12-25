@@ -145,7 +145,7 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
           {[...(runs > 0 ? [t('room.folderChange.countRuns', { count: runs })] : []), ...(alike > 0 ? [t('room.folderChange.countAlike', { count: alike })] : [])].join(' · ')}
         </p>
       )}
-      <div role="region" aria-label={t('room.folderChange.steps', { count: v.steps.length })} tabIndex={0} className={`max-h-[320px] overflow-y-auto pr-3 ${FOCUS_RING}`}>
+      <div role="region" data-approval-list aria-label={t('room.folderChange.steps', { count: v.steps.length })} tabIndex={0} className={`max-h-[320px] overflow-y-auto pr-3 ${FOCUS_RING}`}>
         {stepGroups(v.steps).map((g) => (
           <section key={g.folder} data-folder-change-group className="mb-1.5">
             <div className="break-all font-mono text-[11px] text-[var(--text-sub)]">
@@ -167,7 +167,7 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
             {button('deny', 'secondary', () => port.deny(v.id), !steady.armed)}
             {button('approve', 'primary', () => port.approve({ id: v.id, hash: v.hash }), !steady.armed || steady.unseen)}
           </div>
-          {steady.unseen && <p data-folder-change-unseen className="text-[11px] text-[var(--text-muted)]">{t('room.approval.unseen')}</p>}
+          {steady.unseen && <p data-approval-unseen className="text-[11px] text-[var(--text-muted)]">{t('room.approval.unseen')}</p>}
         </>
       )}
       {(v.state === 'applying' || v.state === 'undoing') && <p role="status" className={said}>{t(`room.folderChange.state.${v.state}`)}</p>}

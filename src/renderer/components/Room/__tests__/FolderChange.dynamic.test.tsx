@@ -120,7 +120,7 @@ it('takes Approve only after a moment, and once the list was seen to its end; Un
   await click('folder-change-approve');
   expect(port.approve).not.toHaveBeenCalled();
   expect(port.deny).not.toHaveBeenCalled();
-  expect($('[data-folder-change-unseen]')).not.toBeNull();
+  expect($('[data-approval-unseen]')).not.toBeNull();
   list.scrollTop = 380;
   await act(async () => { vi.advanceTimersByTime(200); });
   await click('folder-change-approve');

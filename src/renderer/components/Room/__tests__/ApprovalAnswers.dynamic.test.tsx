@@ -291,8 +291,8 @@ describe('when a press counts', () => {
   /** A pointer's click; `.click()` is a key's. */
   const point = (el: HTMLElement) => act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); });
   const sized = (el: Element, over: Record<string, number>) => { for (const [k, v] of Object.entries(over)) Object.defineProperty(el, k, { configurable: true, writable: true, value: v }); };
-  const text = (style: React.CSSProperties) => createElement('div', { 'data-room-card-id': 'c1' },
-    createElement('div', { 'data-text': '', style }, 'long'), createElement(ApprovalAnswers, { card: card(), t }));
+  const text = (style: React.CSSProperties, mark: Record<string, string> = { 'data-approval-list': '' }) => createElement('div', { 'data-room-card-id': 'c1' },
+    createElement('div', { 'data-text': '', ...mark, style }, 'long'), createElement(ApprovalAnswers, { card: card(), t }));
 
   it('not in the first moment, nor in one after the card changed; no button takes the focus', async () => {
     const api = fakeApi([req()]);
@@ -353,14 +353,31 @@ describe('when a press counts', () => {
     expect(container.querySelector('[data-approval-unseen]')).toBeNull();
   });
 
-  it('not for Approve while the text is folded', async () => {
+  it('not for Approve while the text is behind "Show more"', async () => {
     setApprovalsApiForTests(fakeApi([req()]));
-    await render(text({ overflowY: 'hidden' }));
-    const box = container.querySelector('[data-text]')!;
-    sized(box, { scrollHeight: 200, clientHeight: 60 });
+    const folded = (open: boolean) => createElement('div', { 'data-room-card-id': 'c1' },
+      createElement('div', { 'data-card-body': '' }, 'long'), createElement('button', { 'data-card-more': '', 'aria-expanded': open }), createElement(ApprovalAnswers, { card: card(), t }));
+    await render(folded(false));
+    await pass(200);
+    // It shows whole although it could fold.
+    expect(at('approval-approve').disabled).toBe(false);
+    sized(container.querySelector('[data-card-body]') as Element, { scrollHeight: 200, clientHeight: 60 });
     await pass(200);
     expect(at('approval-approve').disabled).toBe(true);
-    sized(box, { clientHeight: 200 });
+    await shown(folded(true));
+    await pass(200);
+    expect(at('approval-approve').disabled).toBe(false);
+  });
+
+  it('a part nobody can scroll or open never holds Approve back', async () => {
+    setApprovalsApiForTests(fakeApi([req()]));
+    await render(text({ overflowY: 'hidden' }));
+    sized(container.querySelector('[data-text]') as Element, { scrollHeight: 200, clientHeight: 60 });
+    await pass(200);
+    expect(at('approval-approve').disabled).toBe(false);
+    // Nor a box that is not part of what is approved.
+    await render(text({ overflowY: 'auto' }, { 'data-other': '' }));
+    sized(container.querySelector('[data-text]') as Element, { scrollHeight: 200, clientHeight: 60 });
     await pass(200);
     expect(at('approval-approve').disabled).toBe(false);
   });
