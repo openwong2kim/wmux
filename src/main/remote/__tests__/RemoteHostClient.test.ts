@@ -497,6 +497,23 @@ describe('RemoteHostClient', () => {
       expect(metaEvent?.omittedBytes).toBe(42);
     });
 
+    it('says that a pane runs on ConPTY, and only then', async () => {
+      const body =
+        'event: meta\ndata: {"cols":80,"rows":24,"windowsPty":{"backend":"conpty","buildNumber":22621,"x":1}}\n\n' +
+        'event: snapshot\ndata: c25hcHNob3Q=\n\n' +
+        'event: meta\ndata: {"cols":40,"rows":24,"resize":true,"windowsPty":{"backend":"conpty","buildNumber":"new"}}\n\n' +
+        'event: meta\ndata: {"cols":50,"rows":24,"resize":true}\n\n' +
+        'event: meta\ndata: {"cols":60,"rows":24,"resize":true,"windowsPty":{"backend":"winpty"}}\n\n';
+      const client = new RemoteHostClient(host, vi.fn(async () => sseResponse([body])) as unknown as typeof fetch);
+      const got: unknown[] = [];
+      client.onMeta((e) => got.push(e.windowsPty));
+      client.onResize((e) => got.push('windowsPty' in e ? e.windowsPty : 'none'));
+      client.attach('sess-1');
+      await vi.waitFor(() => expect(got.slice(0, 4)).toEqual([
+        { backend: 'conpty', buildNumber: 22621 }, { backend: 'conpty' }, 'none', 'none',
+      ]), { timeout: 5_000 });
+    });
+
     it('skips comment frames (heartbeat ": ping")', async () => {
       const body = META_SNAPSHOT + ': ping\n\n' + 'event: data\ndata: aGVsbG8=\n\n';
       const fetchImpl = vi.fn(async () => sseResponse([body]));
