@@ -29,6 +29,9 @@ export interface ConnectorService {
    *  Google, in several guides (2026-12-25). */
   accessPage?: string;
 }
+/** Whose service it is: those of one sign-in belong together. Pure. */
+export const serviceVendor = (s: Pick<ConnectorService, 'signIn' | 'url'>): string => s.signIn?.issuer ?? s.url;
+
 export const CONNECTOR_SERVICES: readonly ConnectorService[] = [
   {"id": "gmail", "name": "Gmail", "category": "communication", "url": "https://gmailmcp.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "accessPage": "https://myaccount.google.com/connections"},
   {"id": "google-calendar", "name": "Google Calendar", "category": "productivity", "url": "https://calendarmcp.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "accessPage": "https://myaccount.google.com/connections"},

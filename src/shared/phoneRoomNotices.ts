@@ -54,7 +54,7 @@ const taskNamed = (code: string, args: PhoneNoticeCode['args'] = {}, more: reado
 
 /** Why a question to an app has no answer (the notice `app.notAnswered`,
  *  main/factory/appAsks.ts): `quit`, wmux ended meanwhile. */
-export const APP_NOT_ANSWERED: readonly string[] = ['busy', 'no_app', 'locked', 'sign_in', 'no_tools', 'unavailable', 'stopped', 'timeout', 'no_answer', 'no_claude', 'quit'];
+export const APP_NOT_ANSWERED: readonly string[] = ['busy', 'no_app', 'locked', 'sign_in', 'no_tools', 'unavailable', 'stopped', 'timeout', 'no_answer', 'no_claude', 'quit', 'budget'];
 
 /** Every notice code the factory writes, as the phone may receive it. */
 export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> = {
@@ -193,6 +193,11 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'app.answer': titled('app.answer', { app: 'string' }),
   'app.cut': titled('app.cut', { app: 'string' }),
   'app.notAnswered': { args: { app: 'string', why: 'string' }, titles: APP_NOT_ANSWERED.map((w) => `room.notice.app.notAnswered.${w}`) },
+  // A routine that reads apps (appRoutines.ts): its report (the body), also one
+  // that came later than its time, and why there is none (a sentence per `why`).
+  'app.report': titled('app.report', { routine: 'string', app: 'string' }),
+  'app.reportLate': titled('app.reportLate', { routine: 'string', app: 'string', when: 'string' }),
+  'app.routineFailed': titled('app.routineFailed', { routine: 'string', app: 'string', why: 'string' }, ['room.notice.app.routineFailed.signIn', ...APP_NOT_ANSWERED.map((w) => `room.notice.app.notAnswered.${w}`)]),
   // A bot on My Hermes: a wake not sent to it, one title per `refusal`
   // (myHermesTurn.ts), and a cancelled turn that did not end in time (myHermesHost.ts).
   'wake.refused': { args: { refusal: 'string' }, titles: OWN_HERMES_REFUSALS.map((r) => `room.notice.wake.refused.${r}`) },

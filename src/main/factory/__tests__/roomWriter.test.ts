@@ -6,6 +6,7 @@ import type { BotProfile } from '../../../shared/bot';
 import type { Fact, FactKind } from '../../../shared/facts';
 import { ROOM_LIMITS, cardForBot, type RoomCard } from '../../../shared/room';
 import { STOPPED_BY_OWNER } from '../factoryStop';
+import { cardOfBot, cardRows } from '../botFilesList';
 import {
   RoomWriter,
   WakeOrdinals,
@@ -237,6 +238,28 @@ describe('RoomWriter store', () => {
     expect(writer({ limits: { maxCards: 3 } }).read('ws1').cards.map((c) => c.id)).toContain(open.id);
     // Next seq never goes back after a cap.
     expect(w.append({ workspaceId: 'ws1', kind: 'status', actor: SYS, title: 's5' })!.seq).toBe(7);
+  });
+
+  it('says up to when cards may be missing: dropped for the count, or a line it could not read', () => {
+    const lost = (w: RoomWriter) => w.ownerCards('ws1', () => true).lostUpTo;
+    const w = writer({ limits: { maxCards: 3, compactSlack: 4 } });
+    for (let i = 0; i < 3; i += 1) { now += 1000; w.append({ workspaceId: 'ws1', kind: 'status', actor: SYS, title: `s${i}` }); }
+    expect(lost(w)).toBe(0);
+    const first = w.read('ws1').cards[0].at;
+    now += 1000;
+    w.append({ workspaceId: 'ws1', kind: 'status', actor: SYS, title: 's3' });
+    expect(lost(w)).toBe(first);
+    expect(lost(writer())).toBe(first);
+    const file = path.join(dir, 'ws1.jsonl');
+    const lines = fs.readFileSync(file, 'utf8').trim().split('\n');
+    fs.writeFileSync(file, [...lines.slice(0, -1), '{torn', lines.at(-1), ''].join('\n'));
+    // As of the start that found it: the next line may be an old card's newer version.
+    now += 1000;
+    const found = now;
+    expect(lost(writer())).toBe(found);
+    // Later starts do not move it on.
+    now += 5000;
+    expect(lost(writer())).toBe(found);
   });
 
   it('skips torn and foreign lines on load', () => {
@@ -700,6 +723,12 @@ describe('a routine\'s run on a bot\'s card', () => {
     expect(w.append({ workspaceId: 'ws1', kind: 'status', actor: asBot, title: 'x', routineRun: null })).not.toHaveProperty('routineRun');
     expect(w.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title: 'x', routineRun: run })).not.toHaveProperty('routineRun');
     expect(w.append({ workspaceId: 'ws1', kind: 'fact', actor: SYS, title: 'x' })).not.toHaveProperty('routineRun');
+    // wmux's own card only when main names the run: a report from the owner's apps.
+    const report = w.append({ workspaceId: 'ws1', kind: 'report', actor: SYS, title: 'x', refs: { botId: 'bot-0000000a' }, routineRun: { ...run, title: 'Morning report' } })!;
+    const kept = writer().get('ws1', report.id)!;
+    expect(kept.routineRun).toEqual({ ...run, title: 'Morning report' });
+    expect([cardOfBot(kept, 'bot-0000000a'), cardOfBot(kept, 'bot-0000000b')]).toEqual([true, false]);
+    expect(cardRows([kept])).toMatchObject([{ ref: { kind: 'report', cardId: report.id }, file: { name: 'Morning report' } }]);
     expect(writer().get('ws1', card!.id)?.routineRun).toEqual({ ...run, title: 'Morning report' });
     expect(cardForBot(card!)).not.toHaveProperty('routineRun');
   });

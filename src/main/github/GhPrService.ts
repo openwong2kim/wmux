@@ -10,6 +10,7 @@
 // (TaskPrService G3), ENOENT → 프로세스 수명 동안 조용히 미가용
 // (PrStatusCache.ghAvailable 패턴), never-throw.
 import { FAILED_CONCLUSIONS } from '../metadata/PrStatusCache';
+import { NO_COMMAND_HOOKS } from '../../shared/gitReads';
 import { hasReviewGuideMarker } from '../../shared/prReviewGuide';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -54,6 +55,7 @@ function cacheKey(repoPath: string): string {
 
 const GH_ENV: NodeJS.ProcessEnv = {
   ...process.env,
+  ...NO_COMMAND_HOOKS,
   PATH: cliPath(),
   GH_PROMPT_DISABLED: '1',
   GH_PAGER: 'cat',

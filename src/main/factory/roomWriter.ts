@@ -591,7 +591,7 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
   if (c.kind === 'guest' && !guest) return null;
   const reactions = sanitizeReactions(c.reactions, (id) => BOT_ID_RE.test(id));
   const marks = sanitizeCardMarks(c.marks);
-  const routineRun = actor.kind === 'bot' ? sanitizeRoutineRun(c.routineRun) : undefined;
+  const routineRun = actor.kind === 'bot' || actor.kind === 'system' ? sanitizeRoutineRun(c.routineRun) : undefined;
   return {
     version: 1,
     id: c.id,
@@ -734,6 +734,9 @@ interface RoomState {
   readThrough: Record<string, number>;
   /** The room's file was there but could not be read: it started empty. */
   unreadable?: true;
+  /** Cards of up to then may be missing: dropped past the cap, or a line
+   *  that could not be read. Kept in the seq mark's line. */
+  lostUpTo: number;
 }
 
 export interface RoomWriterOptions {
@@ -841,6 +844,8 @@ export class RoomWriter {
       }
     }
     let highWater = 0;
+    let lostUpTo = 0;
+    let torn = false;
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       lines += 1;
@@ -848,20 +853,30 @@ export class RoomWriter {
       try {
         raw = JSON.parse(line);
       } catch {
+        torn = true;
         continue;
       }
       const mark = seqMark(raw);
       if (mark !== null) {
         highWater = Math.max(highWater, mark);
+        const lost = (raw as { lostUpTo?: unknown }).lostUpTo;
+        if (typeof lost === 'number' && Number.isFinite(lost)) lostUpTo = Math.max(lostUpTo, lost);
         continue;
       }
       const card = parseCardLine(raw, workspaceId);
       if (card) byId.set(card.id, card);
+      else torn = true;
     }
+    // Of when is not known: the next line may be an old card's newer version.
+    if (torn) lostUpTo = this.now();
     const cutoff = this.now() - ROOM_LIMITS.RETAIN_DAYS * DAY_MS;
     let cards = [...byId.values()].filter((c) => c.at >= cutoff || c.state === 'open');
     cards.sort((a, b) => a.seq - b.seq);
-    if (cards.length > this.maxCards) cards = capCards(cards, this.maxCards);
+    if (cards.length > this.maxCards) {
+      const all = cards;
+      cards = capCards(all, this.maxCards);
+      lostUpTo = Math.max(lostUpTo, droppedUpTo(all, cards));
+    }
     const state: RoomState = {
       cards,
       byId: new Map(cards.map((c) => [c.id, c])),
@@ -870,9 +885,11 @@ export class RoomWriter {
       seenFacts: new Set(cards.filter((c) => c.refs?.factId).map(factCardKey).slice(-ROOM_STORE_LIMITS.SEEN_FACTS)),
       byClientId: new Map(cards.filter((c) => c.clientPostId).map((c) => [c.clientPostId as string, c.id])),
       readThrough: this.loadReadThrough(workspaceId),
+      lostUpTo,
       ...(unreadable ? { unreadable: true as const } : {}),
     };
-    if (state.lines - state.cards.length >= this.compactSlack || state.cards.length < byId.size) {
+    // Once for a damaged line, too: read again, it would count as of then.
+    if (torn || state.lines - state.cards.length >= this.compactSlack || state.cards.length < byId.size) {
       this.compact(workspaceId, state);
     }
     return state;
@@ -883,7 +900,7 @@ export class RoomWriter {
       fs.mkdirSync(this.opts.dir, { recursive: true });
       // The seq high-water mark goes first, so a room emptied by retention
       // never hands out a seq a reader already passed.
-      const lines = [JSON.stringify({ version: 1, seqMark: state.nextSeq - 1 }), ...state.cards.map((c) => JSON.stringify(c))];
+      const lines = [JSON.stringify({ version: 1, seqMark: state.nextSeq - 1, ...(state.lostUpTo > 0 ? { lostUpTo: state.lostUpTo } : {}) }), ...state.cards.map((c) => JSON.stringify(c))];
       atomicWriteTextSync(this.file(workspaceId), `${lines.join('\n')}\n`);
       state.lines = lines.length;
     } catch (err) {
@@ -907,7 +924,9 @@ export class RoomWriter {
   /** Cap and compact after a successful write. */
   private afterWrite(workspaceId: string, state: RoomState): void {
     if (state.cards.length > this.maxCards) {
-      state.cards = capCards(state.cards, this.maxCards);
+      const all = state.cards;
+      state.cards = capCards(all, this.maxCards);
+      state.lostUpTo = Math.max(state.lostUpTo, droppedUpTo(all, state.cards));
       state.byId = new Map(state.cards.map((c) => [c.id, c]));
       this.compact(workspaceId, state);
     } else if (state.lines - state.cards.length >= this.compactSlack) {
@@ -946,7 +965,8 @@ export class RoomWriter {
     // A system card derived from a guest-sourced item passes its origin too.
     const fromGuestTurn = input.origin === 'guest' || (input.origin === undefined && actor.kind === 'bot' && guestSourcedTurn(actor));
     const marks = input.marks !== undefined ? input.marks : actor.kind === 'bot' ? cardMarksOf(actor.botId) : undefined;
-    const routineRun = actor.kind !== 'bot' ? undefined : input.routineRun !== undefined ? sanitizeRoutineRun(input.routineRun) : routineRunNow(actor.botId);
+    // A system card's only when main names it: the report of a routine that reads apps.
+    const routineRun = actor.kind === 'system' ? sanitizeRoutineRun(redactStoredSecretsDeep(input.routineRun)) : actor.kind !== 'bot' ? undefined : input.routineRun !== undefined ? sanitizeRoutineRun(input.routineRun) : routineRunNow(actor.botId);
     // A fact delivered twice (a re-subscribe, a replay) writes one card.
     const factKey = refs?.factId ? factCardKey({ refs, threadId, kind: input.kind }) : null;
     if (factKey && state.seenFacts.has(factKey)) return null;
@@ -1157,9 +1177,9 @@ export class RoomWriter {
    *  inbox, main/factory/inboxSources.ts). Never handed to a bot. `whole`
    *  is false when the room's file could not be read: the cards written
    *  since are listed, the older ones are unknown, not none. */
-  ownerCards(workspaceId: string, match: (c: RoomCard) => boolean): { cards: RoomCard[]; whole: boolean } {
+  ownerCards(workspaceId: string, match: (c: RoomCard) => boolean): { cards: RoomCard[]; whole: boolean; lostUpTo: number } {
     const state = this.room(workspaceId);
-    return { cards: redactStoredSecretsDeep((state?.cards ?? []).filter(match)), whole: state?.unreadable !== true };
+    return { cards: redactStoredSecretsDeep((state?.cards ?? []).filter(match)), whole: state?.unreadable !== true, lostUpTo: state?.lostUpTo ?? 0 };
   }
 
   /** The first card of the room that matches, newest first. An external
@@ -1335,6 +1355,12 @@ function sanitizeRouted(raw: unknown): RoomCard['routed'] {
 }
 
 /** Keep `max` cards: open ones first, then the newest; seq order kept. */
+/** The time of the newest card `kept` lacks. */
+function droppedUpTo(all: readonly RoomCard[], kept: readonly RoomCard[]): number {
+  const ids = new Set(kept.map((c) => c.id));
+  return all.reduce((at, c) => (ids.has(c.id) ? at : Math.max(at, c.at)), 0);
+}
+
 function capCards(cards: RoomCard[], max: number): RoomCard[] {
   const open = cards.filter((c) => c.state === 'open');
   const rest = cards.filter((c) => c.state !== 'open');

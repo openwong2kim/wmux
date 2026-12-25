@@ -1209,9 +1209,13 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   line says so ("Looking in Google Calendar") with **Stop** (secondary, sm)
   under it; it goes once the look-up ends. The answer is a system line too
   ("From Google Calendar"), never the bot's bubble, since the bot has not
-  seen it: its text shows whole, in the size and ink of a message, and none of these lines is ever
-  one of "3 events". It counts as unread and is the chat's preview, as a
-  bot's message is. Without an answer one line says why.
+  seen it: its text shows whole, in the size and ink of a message, and none
+  of these lines is ever one of "3 events". It counts as unread and is the
+  chat's preview, as a bot's message is. Without an answer one line says why.
+  The report of a routine that reads apps is the same line ("Morning report ·
+  from Google Calendar, Gmail"; later than its time: "for 07:00"). One that
+  did not come says why, with **Sign in again** (primary) when that is it,
+  and **Run again** (secondary) beside it.
 - **Threads (owner decision 2026-10-14):** a thread other than General shows
   in the timeline as its first card (its root) — a system line (a task's
   start) as much as a message — carrying the thread's chip when its name
@@ -1432,7 +1436,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   muted line. Read on open and on every bot event.
 - **Files (2026-12-25):** what a bot made, in one list in the same side
   panel, opened by a **Files** text button beside Work. The panel's head
-  holds a segmented control, **Items | Files**, in the title's place (an
+  holds a segmented control, **Items | Files | Activity**, in the title's place (an
   item's detail and a file keep their Back and title). In a chat
   column under 560px (a side panel open, or a narrow window) one of the two
   buttons stays: Work, or Files while the files show; the control leads to
@@ -1446,6 +1450,19 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   bot's folder has **Show in folder** where a message's file has Save a copy.
   A last muted line says how far back it goes. No count or dot on either
   button: nothing here waits for the owner. Not on the phone.
+- **Activity (2026-12-25):** the third part of that control: what the bot did
+  in the last 30 days, from records wmux keeps anyway. Under the head one
+  28px line, **Went out** with a switch, then the groups of Files. A row is
+  one plain sentence in 13px ("Finished: <task>", "Merged #12", "Made
+  report.md") over its 11px muted detail and time; no glyph, no status
+  colour. It leads to the page on GitHub, the task's thread, the file or the
+  routines' settings; one with nowhere to go is text without a hover fill.
+  Three or more files, key uses or runs of one routine in a row fold into
+  one with a chevron. With **Went out** on, one muted line stands above the
+  rows: "wmux posted or published nothing for this bot in the last 30 days"
+  when there is no row, and at most one reason, the strongest, why wmux
+  cannot tell more; with a gap in its records only the gap. Never a warning
+  per row. Not for a removed bot, not on the phone.
 - **Work items in the chat (owner decision 2026-12-22):** each item also
   shows in the bot's 1:1 as one card at the time the bot added it, drawn as
   the item stands now, so a change updates the same card in place and adds

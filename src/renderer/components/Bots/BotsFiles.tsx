@@ -164,13 +164,14 @@ function FileBody({ read, t, htmlView, htmlDoc, inFolder }: { read: Extract<BotF
 
 /** A bot's file beside its chat: a 44px header (the name, the size, Save a
  *  copy and Close) and the file under it. Escape or Close closes it. */
-export default function BotsFilePanel({ open, api, t, onClose, onBack, style }: {
+export default function BotsFilePanel({ open, api, t, onClose, onBack, backLabel = t('botsPage.files.back'), style }: {
   open: OpenRoomFile;
   api?: RoomsApi | null;
   t: T;
   onClose: () => void;
   /** To the list it was opened from. */
   onBack?: () => void;
+  backLabel?: string;
   /** The panel's width beside the chat (the splitter's). */
   style?: React.CSSProperties;
 }) {
@@ -260,7 +261,7 @@ export default function BotsFilePanel({ open, api, t, onClose, onBack, style }: 
     <aside ref={asideRef} className="wmux-bots-side" data-bots-file-panel={file.id} aria-label={t('botsPage.file.panel', { name: file.name })} style={style}>
       <div className="wmux-bots-worker-head">
         {onBack && (
-          <button type="button" data-bots-file-back onClick={onBack} aria-label={t('botsPage.files.back')} title={t('botsPage.files.back')} className={`wmux-bots-icon-button ${FOCUS_RING}`}>
+          <button type="button" data-bots-file-back onClick={onBack} aria-label={backLabel} title={backLabel} className={`wmux-bots-icon-button ${FOCUS_RING}`}>
             <IconChevronDir dir="left" size={14} />
           </button>
         )}

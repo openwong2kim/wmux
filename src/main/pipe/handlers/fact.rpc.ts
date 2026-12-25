@@ -23,6 +23,7 @@ import {
   FACT_LIMITS,
   FACT_RPC,
   factAddressee,
+  factForBot,
   isFactKind,
   type Fact,
   type FactActor,
@@ -164,7 +165,7 @@ export async function handleFactPoll(
       return refuse('not_now', 'wmux could not save that this conversation reads these facts; poll again');
     }
   }
-  return { ok: true, facts: r.facts, nextSeq: r.lastSeq };
+  return { ok: true, facts: ctx.bot ? r.facts.map(factForBot) : r.facts, nextSeq: r.lastSeq };
 }
 
 const REF_NUMBERS = new Set(['pr', 'issue']);

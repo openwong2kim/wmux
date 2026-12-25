@@ -17,7 +17,7 @@ import { GROUP_ROUND_LIMITS, REACTION_EMOJI } from '../../shared/botGroupProtoco
 import { effectiveJob } from './roles/templates';
 import type { StartedItem } from './earlierRuns';
 import type { OwnerAddresses } from './webAddresses';
-import type { Fact } from '../../shared/facts';
+import { factForBot, type Fact } from '../../shared/facts';
 import { isGuestSourcedCard, type RoomCard, type ThreadId } from '../../shared/room';
 import { botFanoutIdempotencyKey, type RoutineRun, type WakeItem } from '../../shared/wake';
 import { DEFAULT_BOT_WORKER_AGENT, botWorkerAgentLabel } from '../../shared/botWorkerAgent';
@@ -441,7 +441,7 @@ function mentionFactLine(f: Fact): string {
 
 function factBlock(f: Fact): string {
   return fenceData(
-    JSON.stringify({ kind: f.kind, at: new Date(f.at).toISOString(), repoKey: f.repoKey, ref: f.ref, payload: f.payload }, null, 2),
+    JSON.stringify({ kind: f.kind, at: new Date(f.at).toISOString(), repoKey: f.repoKey, ref: f.ref, payload: factForBot(f).payload }, null, 2),
     'fact',
   );
 }
