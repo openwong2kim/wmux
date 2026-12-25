@@ -9,19 +9,21 @@ vi.mock('electron', () => ({
   BrowserWindow: { getFocusedWindow: vi.fn(), getAllWindows: vi.fn(() => []) },
 }));
 import { FsJobQueue } from '../fsWrite.rpc';
+import { TrashRefused } from '../../../systemTrash';
 let root: string;
 let src: string;
 let dest: string;
 let home: string;
 let queue: FsJobQueue;
 const trash = vi.fn(async (p: string) => { void p; });
+const put = (p: string, before: () => Promise<void>) => before().then(() => trash(p));
 beforeEach(() => {
   root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-fswrite-')));
   src = path.join(root, 'src'); dest = path.join(root, 'dest'); home = path.join(root, 'home');
   for (const dir of [src, dest, path.join(home, '.ssh')]) fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(src, 'a'), Buffer.alloc(1024 * 1024, 'a'));
   vi.spyOn(os, 'homedir').mockReturnValue(home);
-  trash.mockClear(); queue = new FsJobQueue(trash);
+  trash.mockClear(); queue = new FsJobQueue(put);
 });
 afterEach(() => { vi.restoreAllMocks(); fs.rmSync(root, { recursive: true, force: true }); });
 async function finish(result: Awaited<ReturnType<FsJobQueue['start']>>) {
@@ -125,6 +127,18 @@ describe('filesystem write jobs', () => {
     const job = await finish(await queue.start('copy', { sources: [src], destDir: dest, conflict: 'fail' }));
     expect(job.state).toBe('failed');
     expect(fs.existsSync(path.join(dest, 'src'))).toBe(false);
+  });
+  it('says that a file larger than the Recycle Bin takes stays, or that it cannot tell', async () => {
+    for (const [code, reason] of [['too-large', 'too-large-for-trash'], ['unknown', 'trash-unknown']] as const) {
+      trash.mockRejectedValueOnce(new TrashRefused(code));
+      expect(await finish(await queue.start('trash', { paths: [path.join(src, 'a')] }))).toMatchObject({ state: 'failed', errors: [{ reason }] });
+    }
+  });
+  it('is made without arguments, as at the start of wmux, and checks again right before the Trash', async () => {
+    expect(new FsJobQueue().status('x')).toMatchObject({ ok: false });
+    queue = new FsJobQueue(async (p, before) => { fs.mkdirSync(path.join(p, '.ssh')); vi.spyOn(os, 'homedir').mockReturnValue(p); await before(); await trash(p); });
+    expect((await finish(await queue.start('trash', { paths: [src] }))).state).toBe('failed');
+    expect(trash).not.toHaveBeenCalled();
   });
   it('trashes canonical paths through the injected OS operation', async () => {
     const job = await finish(await queue.start('trash', { paths: [path.join(src, '..', 'src', 'a')] }));

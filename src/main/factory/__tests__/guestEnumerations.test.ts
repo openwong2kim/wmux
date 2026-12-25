@@ -95,6 +95,7 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
   'src/main/pipe/handlers/botSecret.rpc.ts#handleSecretList': { kind: 'not-bots', why: 'the secret store' },
   'src/main/pipe/handlers/botSecret.rpc.ts#ownerAllowSecret': { kind: 'not-bots', why: 'the secret store' },
   'src/main/pipe/handlers/botSecret.rpc.ts#createSecretModule': { kind: 'owner', why: 'the owner opened a key: each bot\'s own open requests for it close, and that bot alone is told' },
+  'src/main/pipe/handlers/botSecret.rpc.ts#start': { kind: 'not-bots', why: 'the workspaces with bots, for closing lines of app look-ups a quit cut short' },
   'src/main/pipe/handlers/botSecret.rpc.ts#registerSecretIpc': { kind: 'not-bots', why: 'the secret store' },
   'src/main/pipe/handlers/connector.rpc.ts#existingBotIds': { kind: 'owner', why: 'bot ids for the owner\'s connector grants' },
   'src/main/pipe/handlers/connector.rpc.ts#listConnectors': { kind: 'not-bots', why: 'the connector store' },
@@ -118,6 +119,9 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
 
 const ROOM_READ_CALLERS: Record<string, Why> = {
   'src/main/pipe/handlers/skill.rpc.ts#closeSkillLine': { kind: 'owner', why: 'main closes its own line by id; no text leaves the room' },
+  'src/main/factory/appAsks.ts#AppAsks.run': { kind: 'one-workspace', why: 'whether the asking bot\'s own line about an app stands already' },
+  'src/main/factory/appAsks.ts#AppAsks.earlier': { kind: 'one-workspace', why: 'main\'s own answer cards in the asking bot\'s 1:1, for the closed look-up; not the bot' },
+  'src/main/factory/appAsks.ts#AppAsks.sweep': { kind: 'not-bots', why: 'main closes its own open lines after a quit; no text leaves the room' },
   'src/main/factory/appCards.ts#AppCards.act': { kind: 'one-workspace', why: 'the request\'s own card' },
   'src/main/factory/appCards.ts#AppCards.ask': { kind: 'one-workspace', why: 'the asking bot\'s own open cards, and the owner\'s card its wake runs on' },
   'src/main/factory/approvals.ts#ApprovalService.closeCard': { kind: 'one-workspace', why: 'the request\'s own card' },

@@ -4,10 +4,10 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { shell } from 'electron';
 import { holdsRefusedRoot, insideRefusedByIdentity, isPluginRefusedPath, resolvePluginPath, type LinkFate } from './fsRefusals';
 import { validatePathParam } from './fs.rpc';
 import type { RpcRouter } from '../RpcRouter';
+import { TrashRefused, trashItem as systemTrashItem } from '../../systemTrash';
 
 type Kind = 'copy' | 'move' | 'trash';
 /** What each job does to a link in its sources (see holdsRefusedRoot). */
@@ -27,6 +27,7 @@ export interface FsJob {
 class Refusal extends Error {}
 const fail = (reason: string): never => { throw new Refusal(reason); };
 const reasonOf = (e: unknown) => e instanceof Refusal ? e.message
+  : e instanceof TrashRefused ? (e.code === 'too-large' ? 'too-large-for-trash' : 'trash-unknown')
   : ({ EEXIST: 'exists', ENOENT: 'unavailable', EACCES: 'denied', EPERM: 'denied', ENOTDIR: 'not-a-directory' }[(e as NodeJS.ErrnoException)?.code ?? ''] ?? 'failed');
 const validName = (s: unknown): s is string => typeof s === 'string' && s.length > 0 && !/[\\/\0]/.test(s) && s !== '.' && s !== '..';
 const overlaps = (a: string, b: string) => {
@@ -75,7 +76,7 @@ async function accessible(input: unknown, missing = false): Promise<string> {
 interface RecordJob { job: FsJob; controller: AbortController; locks: string[]; finished?: number }
 export class FsJobQueue {
   private jobs = new Map<string, RecordJob>();
-  constructor(private trashItem: (p: string) => Promise<void> = (p) => shell.trashItem(p), private now = Date.now) {}
+  constructor(private trashItem: (p: string, before: () => Promise<void>) => Promise<void> = systemTrashItem, private now = Date.now) {}
 
   private prune() {
     for (const [id, r] of this.jobs) if (r.finished !== undefined && this.now() - r.finished >= 600_000) this.jobs.delete(id);
@@ -185,7 +186,8 @@ export class FsJobQueue {
           if (job.kind === 'trash') {
             const target = await accessible(src);
             await this.clear(target, 'removed');
-            await this.trashItem(target);
+            // Again right before: finding out whether the Trash takes it may take a while.
+            await this.trashItem(target, async () => { controller.signal.throwIfAborted(); await this.clear(target, 'removed'); });
             job.doneBytes += totals[i].bytes; job.doneItems += totals[i].items;
           } else {
             const dest = path.join(destDir ?? fail('invalid'), path.basename(src));

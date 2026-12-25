@@ -51,6 +51,7 @@
 // nothing on it is counted.
 
 import { dmThreadBot, dmThreadId, groupThreadGroup, isOwnerOnlyCard, type RoomCard, type ThreadId, type ThreadSummary } from '../../../shared/room';
+import { isAppReply } from '../../../shared/connectApp';
 import { DEFAULT_BOT_BUDGETS, type BotProfile } from '../../../shared/bot';
 import { workflowsWaitingOnOwner, type WorkflowView } from '../../../shared/botWorkflow';
 import type { BotGroup } from '../../../shared/botGroup';
@@ -589,9 +590,10 @@ export function botWorkerTree(
 }
 
 /** The newest message, a bot's or the owner's: wmux's own lines (a relay
- *  hop, a task's start) are never a conversation's preview. */
+ *  hop, a task's start) are never a conversation's preview, but for what an
+ *  app answered the owner. */
 function lastOf(cards: readonly RoomCard[]): RoomCard | null {
-  for (let i = cards.length - 1; i >= 0; i--) if (cards[i].actor.kind !== 'system') return cards[i];
+  for (let i = cards.length - 1; i >= 0; i--) if (cards[i].actor.kind !== 'system' || isAppReply(cards[i])) return cards[i];
   return null;
 }
 
