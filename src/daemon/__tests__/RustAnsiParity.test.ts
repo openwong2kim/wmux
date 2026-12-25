@@ -605,8 +605,46 @@ const conpty: Case[] = [
   resizedThrough('conpty-pending-wrap-widened', [20, 6], [['p'.repeat(20), [30, 6]]], 'x'),
   resizedThrough('conpty-wide-glyph-at-the-edge', [20, 6], [[cutAtNine, [10, 6]], ['', [20, 6]]], 'x'),
   resizedThrough('conpty-korean-prompt', [40, 6], [['C:\\work\\\ud55c\uae00 \ud3f4\ub354\\\ub2e4\ub978 \ud3f4\ub354>', [13, 6]], ['', [27, 6]]], 'x'),
+  resizedThrough('conpty-exactly-full', [60, 6], [[PROMPT, [20, 6]]], 'x'),
+  resizedThrough('conpty-exactly-full-widened', [60, 6], [[PROMPT, [20, 6]], ['dir', [50, 6]]], 'x'),
+  resizedThrough('conpty-trailing-blanks', [60, 6], [[`${'word '.repeat(6)}${' '.repeat(20)}\r\n\x1b[44mblue${' '.repeat(40)}\x1b[0m\r\n${PROMPT}`, [31, 6]], ['', [50, 6]]], 'x'),
+  resizedThrough('conpty-wider-with-history', [20, 6], [[`${longRows}\r\nok\r\n${PROMPT}`, [60, 6]]], '\r\nout'),
+  resizedThrough('conpty-saved-cursor', [60, 6], [[`${longRows}\r\n\x1b[2;4H\x1b7\x1b[6;1H${PROMPT}`, [20, 6]]], '\x1b8S'),
+  // The cursor question PowerShell brings (breakBeforeInput), and what it draws then.
+  resizedThrough('conpty-asked-wider', [21, 6], [[PROMPT, [60, 6]], ['\x1b[6n', [60, 6]]], 'x'),
+  resizedThrough('conpty-asked-narrower', [31, 6], [[`ok\r\n${PROMPT}`, [17, 6]]], '\x1b[6nx'),
+  resizedThrough('conpty-asked-at-the-bottom', [31, 6], [[`${longRows}\r\n${PROMPT}`, [17, 6]]], '\x1b[6nx\r\nout'),
+  resizedThrough('conpty-asked-after-two-widths', [31, 8], [[PROMPT, [23, 8]], ['', [60, 8]]], '\x1b[6nx'),
+  resizedThrough('conpty-asked-then-resized', [31, 8], [[PROMPT, [50, 8]], ['\x1b[6nx', [19, 8]], ['', [44, 8]]], 'y'),
+  resizedThrough('conpty-asked-after-other-heights', [31, 8], [[`${longRows}\r\n${PROMPT}`, [23, 5]], ['', [23, 9]], ['', [60, 7]]], '\x1b[6nx'),
+  resizedThrough('conpty-asked-with-input-that-wraps', [60, 8], [[`${PROMPT}\x1b[1;41Hecho a rather long line of input`, [50, 8]]], '\x1b[6nx'),
+  resizedThrough('conpty-asked-with-prompt-and-input-wrapped', [30, 8], [[`${PROMPT}\x1b[2;11Hecho a rather long line of input`, [60, 8]], ['\x1b[6nx', [26, 8]]], '\x1b[6nx'),
+  resizedThrough('conpty-wide-glyph-rewritten-behind-a-gap', [30, 4], [[`${'\ud55c\uae00 '.repeat(5)}abc\ub2e4\ub978\r\ub354`, [24, 4]]], 'x'),
+  resizedThrough('conpty-asked-in-front-of-the-input', [21, 8], [[`${PROMPT}\x1b[2;1H`, [60, 8]]], '\x1b[6nx'),
+  // Only CSI H and CSI f place the input; a themed prompt moves by column, too.
+  resizedThrough('conpty-asked-themed-prompt', [30, 8], [[`PS\x1b[3G${PROMPT.slice(2)}\x1b[2;11Hdir`, [60, 8]]], '\x1b[6nx'),
+  resizedThrough('conpty-asked-after-an-erased-screen', [30, 8], [[`ok> \x1b[1;5Hcls\x1b[2J\x1b[H\r${PROMPT}\x1b[2;11Hdir`, [60, 8]]], '\x1b[6nx'),
+  resizedThrough('conpty-no-break-space', [30, 8], [[`${'b'.repeat(28)}\u00a0\r\n${PROMPT}`, [14, 8]]], 'x'),
+  resizedThrough('conpty-erased-glyph-behind-a-gap', [10, 6], [['aaaaaaaaa\ud55c\x1b[2;1H\x1b[2X\r\nout', [10, 5]]], ''),
+  resizedThrough('conpty-asked-after-output', [31, 8], [[PROMPT, [50, 8]], ['z', [50, 8]]], '\x1b[6nx'),
+  resizedThrough('conpty-asked-korean', [21, 8], [['C:\\work\\\ud55c\uae00 \ud3f4\ub354\\\ub2e4\ub978 \ud3f4\ub354> \ud55c', [40, 8]]], '\x1b[6nx'),
   resizedThrough('conpty-narrow-and-short', [60, 10], [[`${longRows}\r\n${PROMPT}`, [20, 5]], ['', [60, 10]]], 'x'),
 ].map((c) => ({ ...c, req: { ...c.req, windowsPty: { backend: 'conpty', buildNumber: 22621 } } }));
+
+/** Seeded screens, widths and cursor questions on a ConPTY pane, with output in between or not. */
+const conptyRandom: Case[] = Array.from({ length: 60 }, (_, seed) => {
+  let state = (seed + 1) * 7919;
+  const pick = (n: number): number => { state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff; return (state >> 8) % n; };
+  const words = ['ab ', 'longer-word ', '\ud55c\uae00 ', 'x', '\ub2e4\ub978\ud3f4\ub354', '\x1b[31mred\x1b[0m '];
+  const line = (n: number): string => Array.from({ length: pick(n) }, () => words[pick(words.length)]).join('');
+  const rows = 4 + pick(8);
+  const output = (): string => [...Array.from({ length: pick(rows + 3) }, () => line(12)), line(9)].join('\r\n')
+    + (pick(4) === 0 ? `\x1b[${1 + pick(rows)};${1 + pick(12)}H` : '');
+  const steps = Array.from({ length: 2 + pick(4) }, (_step, i): [string, [number, number]] =>
+    [i === 0 || pick(2) === 0 ? output() : ['', '\x1b[6n', `\x1b[6n\x1b[${1 + pick(rows)};${1 + pick(12)}H${line(5)}`][pick(3)], [12 + pick(40), pick(3) === 0 ? 4 + pick(8) : rows]]);
+  const c = resizedThrough(`conpty-random-${seed}`, [12 + pick(40), rows], steps, `${pick(2) === 0 ? '\x1b[6n' : ''}typed`);
+  return { ...c, req: { ...c.req, windowsPty: { backend: 'conpty', buildNumber: 22621 } } };
+});
 
 const claude: Case = { name: 'claude-code-capture', backend: 'rust',
   req: { cols: 80, rows: 30, scrollback: 1000, initial: Buffer.from(CLAUDE_WRAPPED_REPLY_80x30, 'base64') } };
@@ -615,7 +653,7 @@ describe.skipIf(!available)('Rust ANSI snapshot rendered parity', { timeout: 30_
   beforeEach(() => vi.stubEnv('WMUX_RUST_SNAPSHOT_MODULE', modulePath));
   afterEach(() => vi.unstubAllEnvs());
 
-  it.each([...accepted, ...refused, ...leftAlt, ...seams, ...lineFeeds, ...erases, ...others, ...resizes, ...wideEdges, ...conpty, ...corpus(), claude].map(c => [c.name, c] as const))('%s', async (_name, c) => {
+  it.each([...accepted, ...refused, ...leftAlt, ...seams, ...lineFeeds, ...erases, ...others, ...resizes, ...wideEdges, ...conpty, ...conptyRandom, ...corpus(), claude].map(c => [c.name, c] as const))('%s', async (_name, c) => {
     await expectParity(c);
   });
 

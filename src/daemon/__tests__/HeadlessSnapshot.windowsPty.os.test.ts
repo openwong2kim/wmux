@@ -174,27 +174,31 @@ describe('daemon.serializeSession carries the session\'s ConPTY mode', () => {
 });
 
 describe('a prompt that wraps, in a pane that changes its width', () => {
-  const recorded = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'conptyPromptResize.json'), 'utf8')) as {
-    cols: number; rows: number; steps: Array<{ cols: number } | { at: string; data: string; screen: string[] }>;
-  };
-  /** The last lines on screen, wrapped rows joined. */
-  const lastLines = (t: Terminal): string[] => {
-    const lines: string[] = [];
-    const b = t.buffer.active;
-    for (let i = 0; i < b.length; i++) {
-      const row = b.getLine(i);
-      if (row?.isWrapped && lines.length > 0) lines[lines.length - 1] += row.translateToString(true);
-      else lines.push(row?.translateToString(true) ?? '');
-    }
-    return lines.map((l) => l.trimEnd()).filter(Boolean).slice(-3);
+  type Step = { data: string } | { cols: number; rows: number } | { reply: string } | { at: string; typed: string };
+  const { sessions } = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'conptyPromptResize.json'), 'utf8')) as {
+    sessions: Array<{ name: string; cols: number; rows: number; steps: Step[] }>;
   };
 
-  it('keeps the whole prompt and puts typed text where Windows shows it', async () => {
-    const t = viewer(recorded.cols, recorded.rows, CONPTY);
-    for (const step of recorded.steps) {
-      if ('cols' in step) { t.resize(step.cols, recorded.rows); continue; }
-      await writeTerminal(t, step.data);
-      expect(lastLines(t), step.at).toEqual(step.screen);
+  it.each(sessions)('$name: the prompt stays whole, the input stands behind it, and so does the cursor', async ({ cols, rows, steps }) => {
+    const t = viewer(cols, rows, CONPTY);
+    const replies: string[] = [];
+    t.onData((data) => { if (data.endsWith('R')) replies.push(data); });
+    for (const step of steps) {
+      if ('cols' in step) t.resize(step.cols, step.rows);
+      else if ('data' in step) await writeTerminal(t, step.data);
+      else if ('reply' in step) expect(replies.shift(), 'the cursor ConPTY is told').toBe(step.reply);
+      else {
+        const b = t.buffer.active;
+        const cells = (from: number, to: number): string => {
+          let s = '';
+          for (let y = from; y < b.length && y <= to; y++) s += b.getLine(y)?.translateToString(true, 0, y === b.baseY + b.cursorY && to === y ? b.cursorX : undefined) ?? '';
+          return s.replace(/ /g, '');
+        };
+        const cursorRow = b.baseY + b.cursorY;
+        const input = step.typed.replace(/ /g, '');
+        // Up to the cursor: the folder's last letters, the prompt's end, the input.
+        expect(cells(Math.max(0, cursorRow - 4), cursorRow), step.at).toMatch(new RegExp(`(one-row|that-fits|\uc774\ub984)>${input}$`));
+      }
     }
   });
 });

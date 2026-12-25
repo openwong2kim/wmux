@@ -1,124 +1,349 @@
 {
- "about": "Windows PowerShell 5.1 on the bundled ConPTY (GitHub windows-latest, 10.0.26100), recorded while its pane changed width. `screen`: the last lines, wrapped rows joined, that the in-box ConPTY, which repaints everything on a resize, showed at the same step.",
- "cols": 80,
- "rows": 16,
- "steps": [
+ "about": "Real shells on the bundled ConPTY while the pane changes its width (GitHub windows-latest, 10.0.26100). `reply`: what wmux answered to a cursor question in the data before it. `at`: a moment of rest, with the unfinished input.",
+ "sessions": [
   {
-   "at": "start",
-   "data": "\u001b[1t\u001b[c\u001b[?1004h\u001b[?9001h\u001b]0;Administrator: C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\u001b\\PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row> ",
-   "screen": [
-    "PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row>"
+   "name": "cmd, a prompt that fits its row before",
+   "cols": 80,
+   "rows": 16,
+   "steps": [
+    {
+     "data": "\u001b[1t\u001b[c\u001b[?1004h\u001b[?9001h\u001b[?7l\u001b[?7hMicrosoft Windows [Version 10.0.26100.34034]\r\n(c) Microsoft Corporation. All rights reserved.\r\n\u001b]0;Administrator: C:\\Windows\\SYSTEM32\\cmd.exe\u001b\\\r\nC:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\a-folder-that-fits>"
+    },
+    {
+     "at": "start",
+     "typed": ""
+    },
+    {
+     "cols": 41,
+     "rows": 16
+    },
+    {
+     "at": "41 columns",
+     "typed": ""
+    },
+    {
+     "data": "\u001b[7;16He\u001b[7;17H\u001b[7;17Hc\u001b[7;18H\u001b[7;18Hh\u001b[7;19H\u001b[7;19Ho\u001b[7;20H\u001b[7;20H \u001b[7;21H\u001b[7;21Hi\u001b[7;22H\u001b[7;22Hn\u001b[7;23H\u001b[7;23H \u001b[7;24H\u001b[7;24Ht\u001b[7;25H\u001b[7;25Hh\u001b[7;26H\u001b[7;26He\u001b[7;27H\u001b[7;27H \u001b[7;28H\u001b[7;28Hn\u001b[7;29H\u001b[7;29He\u001b[7;30H\u001b[7;30Hw\u001b[7;31H\u001b[7;31H \u001b[7;32H\u001b[7;32Hw\u001b[7;33H\u001b[7;33Hi\u001b[7;34H\u001b[7;34Hd\u001b[7;35H\u001b[7;35Ht\u001b[7;36H\u001b[7;36Hh\u001b[7;37H"
+    },
+    {
+     "at": "typed \"echo in the new width\"",
+     "typed": "echo in the new width"
+    },
+    {
+     "data": "\u001b[7;37H\r\n\u001b]0;Administrator: C:\\Windows\\SYSTEM32\\cmd.exe - echo  in the new width\u001b\\in the new width\r\n\u001b]0;Administrator: C:\\Windows\\SYSTEM32\\cmd.exe\u001b\\\r\nC:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\a-folder-that-fits>\u001b[6n"
+    },
+    {
+     "reply": "\u001b[11;16R"
+    },
+    {
+     "data": "\u001b[11;16H"
+    },
+    {
+     "at": "typed \"\\r\"",
+     "typed": ""
+    },
+    {
+     "cols": 80,
+     "rows": 16
+    },
+    {
+     "at": "80 columns",
+     "typed": ""
+    },
+    {
+     "data": "\u001b[7;57He\u001b[7;58H\u001b[7;58Hc\u001b[7;59H\u001b[7;59Hh\u001b[7;60H\u001b[7;60Ho\u001b[7;61H\u001b[7;61H \u001b[7;62H\u001b[7;62Hb\u001b[7;63H\u001b[7;63Ha\u001b[7;64H\u001b[7;64Hc\u001b[7;65H\u001b[7;65Hk\u001b[7;66H\u001b[7;66H \u001b[7;67H\u001b[7;67Ha\u001b[7;68H\u001b[7;68Hg\u001b[7;69H\u001b[7;69Ha\u001b[7;70H\u001b[7;70Hi\u001b[7;71H\u001b[7;71Hn\u001b[7;72H"
+    },
+    {
+     "at": "typed \"echo back again\"",
+     "typed": "echo back again"
+    },
+    {
+     "data": "\u001b[7;72H\r\n\u001b]0;Administrator: C:\\Windows\\SYSTEM32\\cmd.exe - echo  back again\u001b\\back again\r\n\u001b]0;Administrator: C:\\Windows\\SYSTEM32\\cmd.exe\u001b\\\r\nC:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\a-folder-that-fits>\u001b[6n"
+    },
+    {
+     "reply": "\u001b[10;57R"
+    },
+    {
+     "data": "\u001b[10;57H"
+    },
+    {
+     "at": "typed \"\\r\"",
+     "typed": ""
+    }
    ]
   },
   {
-   "at": "after a command",
-   "data": "\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93me\u001b[39;49m\u001b[0m\u001b[2;14H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mec\u001b[39;49m\u001b[0m\u001b[2;15H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mech\u001b[39;49m\u001b[0m\u001b[2;16H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[39;49m\u001b[0m\u001b[2;17H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[39;49m\u001b[0m\u001b[2;18H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mo\u001b[39;49m\u001b[0m\u001b[2;19H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mon\u001b[39;49m\u001b[0m\u001b[2;20H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[39;49m\u001b[0m\u001b[2;21H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[39;49m\u001b[0m\u001b[2;22H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mt\u001b[39;49m\u001b[0m\u001b[2;23H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mtw\u001b[39;49m\u001b[0m\u001b[2;24H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mtwo\u001b[39;49m\u001b[0m\u001b[2;25H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mtwo\u001b[0m\u001b[39;49m \u001b[39;49m\u001b[0m\u001b[2;26H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mtwo\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mt\u001b[39;49m\u001b[0m\u001b[2;27H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mtwo\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mth\u001b[39;49m\u001b[0m\u001b[2;28H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mtwo\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthr\u001b[39;49m\u001b[0m\u001b[2;29H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mtwo\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthre\u001b[39;49m\u001b[0m\u001b[2;30H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mtwo\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthree\u001b[39;49m\u001b[0m\u001b[2;31H\u001b[?25h\r\n\u001b[0m\u001b[0mone\r\ntwo\r\nthree\r\nPS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row> ",
-   "screen": [
-    "two",
-    "three",
-    "PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row>"
+   "name": "PowerShell 5.1, a prompt that fits its row before",
+   "cols": 80,
+   "rows": 16,
+   "steps": [
+    {
+     "data": "\u001b[1t\u001b[c\u001b[?1004h\u001b[?9001h\u001b]0;Administrator: C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\u001b\\PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-folder-that-fits> "
+    },
+    {
+     "at": "start",
+     "typed": ""
+    },
+    {
+     "cols": 41,
+     "rows": 16
+    },
+    {
+     "at": "41 columns",
+     "typed": ""
+    },
+    {
+     "data": "\u001b[6n"
+    },
+    {
+     "reply": "\u001b[2;23R"
+    },
+    {
+     "data": "\u001b[2;23H\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93me\u001b[0m\u001b[97;2;3mcho back again\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;24H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mec\u001b[0m\u001b[97;2;3mho back again\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;25H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mech\u001b[0m\u001b[97;2;3mo back again\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;26H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[97;2;3m back again\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;27H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3mback again\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;28H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mi\u001b[0m\u001b[97;2;3mn the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;29H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[97;2;3m the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;30H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3mthe new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;31H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mt\u001b[0m\u001b[97;2;3mhe new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;32H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mth\u001b[0m\u001b[97;2;3me new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;33H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[97;2;3m new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;34H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3mnew width\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;35H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mn\u001b[0m\u001b[97;2;3mew width\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;36H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mne\u001b[0m\u001b[97;2;3mw width\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;37H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[97;2;3m width\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;38H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3mwidth\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;39H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mw\u001b[0m\u001b[97;2;3midth\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;40H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mwi\u001b[0m\u001b[97;2;3mdth\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;41H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mwid\u001b[0m\u001b[97;2;3mth\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;1H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mwidt\u001b[0m\u001b[97;2;3mh\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;2H\u001b[?25h\u001b[?25l\u001b[2;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mwidth\u001b[39;49m\u001b[0m\u001b[3;3H\u001b[?25h"
+    },
+    {
+     "at": "typed \"echo in the new width\"",
+     "typed": "echo in the new width"
+    },
+    {
+     "data": "\r\n\u001b[0m\u001b[0min\r\nthe\r\nnew\r\nwidth\r\nPS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-folder-that-fits> "
+    },
+    {
+     "at": "typed \"\\r\"",
+     "typed": ""
+    },
+    {
+     "cols": 80,
+     "rows": 16
+    },
+    {
+     "at": "80 columns",
+     "typed": ""
+    },
+    {
+     "data": "\u001b[6n"
+    },
+    {
+     "reply": "\u001b[8;23R"
+    },
+    {
+     "data": "\u001b[8;23H\u001b[?25l\u001b[8;23H\u001b[0m\u001b[93me\u001b[0m\u001b[97;2;3mcho in the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;24H\u001b[?25h\u001b[?25l\u001b[8;23H\u001b[0m\u001b[93mec\u001b[0m\u001b[97;2;3mho in the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;25H\u001b[?25h\u001b[?25l\u001b[8;23H\u001b[0m\u001b[93mech\u001b[0m\u001b[97;2;3mo in the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;26H\u001b[?25h\u001b[?25l\u001b[8;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[97;2;3m in the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;27H\u001b[?25h\u001b[?25l\u001b[8;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3min the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;28H\u001b[?25h\u001b[?25l\u001b[8;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mb\u001b[0m\u001b[97;2;3mack again\u001b[0m\u001b[39;49m      \u001b[0m\u001b[8;29H\u001b[?25h\u001b[?25l\u001b[8;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mba\u001b[0m\u001b[97;2;3mck again\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;30H\u001b[?25h\u001b[?25l\u001b[8;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mbac\u001b[0m\u001b[97;2;3mk again\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;31H\u001b[?25h\u001b[?25l\u001b[8;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[97;2;3m again\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;32H\u001b[?25h\u001b[?25l\u001b[8;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3magain\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;33H\u001b[?25h\u001b[?25l\u001b[8;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[39;49m \u001b[0m\u001b[37ma\u001b[0m\u001b[97;2;3mgain\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;34H\u001b[?25h\u001b[?25l\u001b[8;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mag\u001b[0m\u001b[97;2;3main\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;35H\u001b[?25h\u001b[?25l\u001b[8;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[39;49m \u001b[0m\u001b[37maga\u001b[0m\u001b[97;2;3min\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;36H\u001b[?25h\u001b[?25l\u001b[8;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[39;49m \u001b[0m\u001b[37magai\u001b[0m\u001b[97;2;3mn\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;37H\u001b[?25h\u001b[?25l\u001b[8;23H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[39;49m \u001b[0m\u001b[37magain\u001b[39;49m\u001b[0m\u001b[8;38H\u001b[?25h"
+    },
+    {
+     "at": "typed \"echo back again\"",
+     "typed": "echo back again"
+    },
+    {
+     "data": "\r\n\u001b[0m\u001b[0mback\r\nagain\r\nPS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-folder-that-fits> "
+    },
+    {
+     "at": "typed \"\\r\"",
+     "typed": ""
+    }
    ]
   },
   {
-   "cols": 41
-  },
-  {
-   "at": "narrow",
-   "data": "",
-   "screen": [
-    "two",
-    "three",
-    "PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row>"
+   "name": "PowerShell 7, a prompt that was wrapped before",
+   "cols": 80,
+   "rows": 16,
+   "steps": [
+    {
+     "data": "\u001b[1t\u001b[c\u001b[?1004h\u001b[?9001h\u001b]0;Administrator: C:\\Program Files\\PowerShell\\7\\pwsh.exe\u001b\\PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row> "
+    },
+    {
+     "at": "start",
+     "typed": ""
+    },
+    {
+     "cols": 50,
+     "rows": 16
+    },
+    {
+     "at": "50 columns",
+     "typed": ""
+    },
+    {
+     "data": "\u001b[6n"
+    },
+    {
+     "reply": "\u001b[3;13R"
+    },
+    {
+     "data": "\u001b[3;13H\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93me\u001b[0m\u001b[97;2;3mcho back again\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;14H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mec\u001b[0m\u001b[97;2;3mho back again\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;15H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mech\u001b[0m\u001b[97;2;3mo back again\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;16H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[97;2;3m back again\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;17H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3mback again\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;18H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mi\u001b[0m\u001b[97;2;3mn the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;19H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[97;2;3m the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;20H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3mthe new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;21H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mt\u001b[0m\u001b[97;2;3mhe new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;22H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mth\u001b[0m\u001b[97;2;3me new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;23H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[97;2;3m new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;24H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3mnew width\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;25H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mn\u001b[0m\u001b[97;2;3mew width\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;26H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mne\u001b[0m\u001b[97;2;3mw width\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;27H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[97;2;3m width\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;28H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3mwidth\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;29H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mw\u001b[0m\u001b[97;2;3midth\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;30H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mwi\u001b[0m\u001b[97;2;3mdth\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;31H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mwid\u001b[0m\u001b[97;2;3mth\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;32H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mwidt\u001b[0m\u001b[97;2;3mh\u001b[0m\u001b[39;49m\u001b[0m\u001b[3;33H\u001b[?25h\u001b[?25l\u001b[3;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mwidth\u001b[39;49m\u001b[0m\u001b[3;34H\u001b[?25h"
+    },
+    {
+     "at": "typed \"echo in the new width\"",
+     "typed": "echo in the new width"
+    },
+    {
+     "data": "\r\n\u001b[0m\u001b[0min\r\nthe\r\nnew\r\nwidth\r\nPS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row> "
+    },
+    {
+     "at": "typed \"\\r\"",
+     "typed": ""
+    },
+    {
+     "cols": 80,
+     "rows": 16
+    },
+    {
+     "at": "80 columns",
+     "typed": ""
+    },
+    {
+     "data": "\u001b[6n"
+    },
+    {
+     "reply": "\u001b[8;43R"
+    },
+    {
+     "data": "\u001b[8;43H\u001b[?25l\u001b[8;43H\u001b[0m\u001b[93me\u001b[0m\u001b[97;2;3mcho in the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;44H\u001b[?25h\u001b[?25l\u001b[8;43H\u001b[0m\u001b[93mec\u001b[0m\u001b[97;2;3mho in the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;45H\u001b[?25h\u001b[?25l\u001b[8;43H\u001b[0m\u001b[93mech\u001b[0m\u001b[97;2;3mo in the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;46H\u001b[?25h\u001b[?25l\u001b[8;43H\u001b[0m\u001b[93mecho\u001b[0m\u001b[97;2;3m in the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;47H\u001b[?25h\u001b[?25l\u001b[8;43H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3min the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;48H\u001b[?25h\u001b[?25l\u001b[8;43H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mb\u001b[0m\u001b[97;2;3mack again\u001b[0m\u001b[39;49m      \u001b[0m\u001b[8;49H\u001b[?25h\u001b[?25l\u001b[8;43H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mba\u001b[0m\u001b[97;2;3mck again\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;50H\u001b[?25h\u001b[?25l\u001b[8;43H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mbac\u001b[0m\u001b[97;2;3mk again\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;51H\u001b[?25h\u001b[?25l\u001b[8;43H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[97;2;3m again\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;52H\u001b[?25h\u001b[?25l\u001b[8;43H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3magain\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;53H\u001b[?25h\u001b[?25l\u001b[8;43H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[39;49m \u001b[0m\u001b[37ma\u001b[0m\u001b[97;2;3mgain\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;54H\u001b[?25h\u001b[?25l\u001b[8;43H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mag\u001b[0m\u001b[97;2;3main\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;55H\u001b[?25h\u001b[?25l\u001b[8;43H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[39;49m \u001b[0m\u001b[37maga\u001b[0m\u001b[97;2;3min\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;56H\u001b[?25h\u001b[?25l\u001b[8;43H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[39;49m \u001b[0m\u001b[37magai\u001b[0m\u001b[97;2;3mn\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;57H\u001b[?25h\u001b[?25l\u001b[8;43H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[39;49m \u001b[0m\u001b[37magain\u001b[39;49m\u001b[0m\u001b[8;58H\u001b[?25h"
+    },
+    {
+     "at": "typed \"echo back again\"",
+     "typed": "echo back again"
+    },
+    {
+     "data": "\r\n\u001b[0m\u001b[0mback\r\nagain\r\nPS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row> "
+    },
+    {
+     "at": "typed \"\\r\"",
+     "typed": ""
+    }
    ]
   },
   {
-   "at": "typed narrow",
-   "data": "\u001b[6n\u001b[9;13H\u001b[?25l\u001b[9;13H\u001b[0m\u001b[93me\u001b[0m\u001b[97;2;3mcho one two three\u001b[0m\u001b[39;49m\u001b[0m\u001b[9;14H\u001b[?25h\u001b[?25l\u001b[9;13H\u001b[0m\u001b[93mec\u001b[0m\u001b[97;2;3mho one two three\u001b[0m\u001b[39;49m\u001b[0m\u001b[9;15H\u001b[?25h\u001b[?25l\u001b[9;13H\u001b[0m\u001b[93mech\u001b[0m\u001b[97;2;3mo one two three\u001b[0m\u001b[39;49m\u001b[0m\u001b[9;16H\u001b[?25h\u001b[?25l\u001b[9;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[97;2;3m one two three\u001b[0m\u001b[39;49m\u001b[0m\u001b[9;17H\u001b[?25h\u001b[?25l\u001b[9;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3mone two three\u001b[0m\u001b[39;49m\u001b[0m\u001b[9;18H\u001b[?25h\u001b[?25l\u001b[9;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mn\u001b[39;49m            \u001b[0m\u001b[9;19H\u001b[?25h\u001b[?25l\u001b[9;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mna\u001b[39;49m\u001b[0m\u001b[9;20H\u001b[?25h\u001b[?25l\u001b[9;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnar\u001b[39;49m\u001b[0m\u001b[9;21H\u001b[?25h\u001b[?25l\u001b[9;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnarr\u001b[39;49m\u001b[0m\u001b[9;22H\u001b[?25h\u001b[?25l\u001b[9;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnarro\u001b[39;49m\u001b[0m\u001b[9;23H\u001b[?25h\u001b[?25l\u001b[9;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnarrow\u001b[39;49m\u001b[0m\u001b[9;24H\u001b[?25h",
-   "screen": [
-    "two",
-    "three",
-    "PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row>   echo narrow"
+   "name": "PowerShell 5.1, three widths, the prompt exactly fills its rows at one of them",
+   "cols": 80,
+   "rows": 16,
+   "steps": [
+    {
+     "data": "\u001b[1t\u001b[c\u001b[?1004h\u001b[?9001h\u001b]0;Administrator: C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\u001b\\PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row> "
+    },
+    {
+     "at": "start",
+     "typed": ""
+    },
+    {
+     "data": "\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93me\u001b[0m\u001b[97;2;3mcho wide\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;14H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mec\u001b[0m\u001b[97;2;3mho wide\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;15H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mech\u001b[0m\u001b[97;2;3mo wide\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;16H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[97;2;3m wide\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;17H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3mwide\u001b[0m\u001b[39;49m\u001b[0m\u001b[2;18H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mo\u001b[39;49m   \u001b[0m\u001b[2;19H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mon\u001b[39;49m\u001b[0m\u001b[2;20H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[39;49m\u001b[0m\u001b[2;21H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[39;49m\u001b[0m\u001b[2;22H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mt\u001b[39;49m\u001b[0m\u001b[2;23H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mtw\u001b[39;49m\u001b[0m\u001b[2;24H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mtwo\u001b[39;49m\u001b[0m\u001b[2;25H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mtwo\u001b[0m\u001b[39;49m \u001b[39;49m\u001b[0m\u001b[2;26H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mtwo\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mt\u001b[39;49m\u001b[0m\u001b[2;27H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mtwo\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mth\u001b[39;49m\u001b[0m\u001b[2;28H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mtwo\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthr\u001b[39;49m\u001b[0m\u001b[2;29H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mtwo\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthre\u001b[39;49m\u001b[0m\u001b[2;30H\u001b[?25h\u001b[?25l\u001b[2;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mone\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mtwo\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthree\u001b[39;49m\u001b[0m\u001b[2;31H\u001b[?25h\r\n\u001b[0m\u001b[0mone\r\ntwo\r\nthree\r\nPS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row> "
+    },
+    {
+     "at": "typed \"echo one two three\\r\"",
+     "typed": ""
+    },
+    {
+     "cols": 41,
+     "rows": 16
+    },
+    {
+     "at": "41 columns",
+     "typed": ""
+    },
+    {
+     "cols": 23,
+     "rows": 16
+    },
+    {
+     "at": "23 columns",
+     "typed": ""
+    },
+    {
+     "cols": 80,
+     "rows": 16
+    },
+    {
+     "at": "80 columns",
+     "typed": ""
+    },
+    {
+     "data": "\u001b[6n"
+    },
+    {
+     "reply": "\u001b[7;13R"
+    },
+    {
+     "data": "\u001b[7;13H\u001b[?25l\u001b[7;13H\u001b[0m\u001b[93me\u001b[0m\u001b[97;2;3mcho one two three\u001b[0m\u001b[39;49m\u001b[0m\u001b[7;14H\u001b[?25h\u001b[?25l\u001b[7;13H\u001b[0m\u001b[93mec\u001b[0m\u001b[97;2;3mho one two three\u001b[0m\u001b[39;49m\u001b[0m\u001b[7;15H\u001b[?25h\u001b[?25l\u001b[7;13H\u001b[0m\u001b[93mech\u001b[0m\u001b[97;2;3mo one two three\u001b[0m\u001b[39;49m\u001b[0m\u001b[7;16H\u001b[?25h\u001b[?25l\u001b[7;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[97;2;3m one two three\u001b[0m\u001b[39;49m\u001b[0m\u001b[7;17H\u001b[?25h\u001b[?25l\u001b[7;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3mone two three\u001b[0m\u001b[39;49m\u001b[0m\u001b[7;18H\u001b[?25h\u001b[?25l\u001b[7;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mw\u001b[0m\u001b[97;2;3mide\u001b[0m\u001b[39;49m         \u001b[0m\u001b[7;19H\u001b[?25h\u001b[?25l\u001b[7;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mwi\u001b[0m\u001b[97;2;3mde\u001b[0m\u001b[39;49m\u001b[0m\u001b[7;20H\u001b[?25h\u001b[?25l\u001b[7;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mwid\u001b[0m\u001b[97;2;3me\u001b[0m\u001b[39;49m\u001b[0m\u001b[7;21H\u001b[?25h\u001b[?25l\u001b[7;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mwide\u001b[39;49m\u001b[0m\u001b[7;22H\u001b[?25h"
+    },
+    {
+     "at": "typed \"echo wide\"",
+     "typed": "echo wide"
+    },
+    {
+     "data": "\r\n\u001b[0m\u001b[0mwide\r\nPS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row> "
+    },
+    {
+     "at": "typed \"\\r\"",
+     "typed": ""
+    }
    ]
   },
   {
-   "at": "entered narrow",
-   "data": "\r\n\u001b[0m\u001b[0mnarrow\r\nPS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row> ",
-   "screen": [
-    "PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row>   echo narrow",
-    "narrow",
-    "PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row>"
-   ]
-  },
-  {
-   "cols": 23
-  },
-  {
-   "at": "narrower, untouched",
-   "data": "",
-   "screen": [
-    "PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row>   echo narrow",
-    "narrow",
-    "PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row>"
-   ]
-  },
-  {
-   "cols": 80
-  },
-  {
-   "at": "wide again",
-   "data": "",
-   "screen": [
-    "PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row>   echo narrow",
-    "narrow",
-    "PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row>"
-   ]
-  },
-  {
-   "at": "typed wide",
-   "data": "\u001b[6n\u001b[10;11H\u001b[?25l\u001b[10;11H\u001b[0m\u001b[93me\u001b[0m\u001b[97;2;3mcho narrow\u001b[0m\u001b[39;49m\u001b[0m\u001b[10;12H\u001b[?25h\u001b[?25l\u001b[10;11H\u001b[0m\u001b[93mec\u001b[0m\u001b[97;2;3mho narrow\u001b[0m\u001b[39;49m\u001b[0m\u001b[10;13H\u001b[?25h\u001b[?25l\u001b[10;11H\u001b[0m\u001b[93mech\u001b[0m\u001b[97;2;3mo narrow\u001b[0m\u001b[39;49m\u001b[0m\u001b[10;14H\u001b[?25h\u001b[?25l\u001b[10;11H\u001b[0m\u001b[93mecho\u001b[0m\u001b[97;2;3m narrow\u001b[0m\u001b[39;49m\u001b[0m\u001b[10;15H\u001b[?25h\u001b[?25l\u001b[10;11H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3mnarrow\u001b[0m\u001b[39;49m\u001b[0m\u001b[10;16H\u001b[?25h\u001b[?25l\u001b[10;11H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mw\u001b[39;49m     \u001b[0m\u001b[10;17H\u001b[?25h\u001b[?25l\u001b[10;11H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mwi\u001b[39;49m\u001b[0m\u001b[10;18H\u001b[?25h\u001b[?25l\u001b[10;11H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mwid\u001b[39;49m\u001b[0m\u001b[10;19H\u001b[?25h\u001b[?25l\u001b[10;11H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mwide\u001b[39;49m\u001b[0m\u001b[10;20H\u001b[?25h",
-   "screen": [
-    "PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row>   echo narrow",
-    "narrow",
-    "PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-rowecho wide"
-   ]
-  },
-  {
-   "at": "entered wide",
-   "data": "\r\n\u001b[0m\u001b[0mwide\r\nPS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row> ",
-   "screen": [
-    "PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-rowecho wide",
-    "wide",
-    "PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row>"
-   ]
-  },
-  {
-   "at": "half typed",
-   "data": "\u001b[?25l\u001b[13;13H\u001b[0m\u001b[93me\u001b[0m\u001b[97;2;3mcho narrow\u001b[0m\u001b[39;49m\u001b[0m\u001b[13;14H\u001b[?25h\u001b[?25l\u001b[13;13H\u001b[0m\u001b[93mec\u001b[0m\u001b[97;2;3mho narrow\u001b[0m\u001b[39;49m\u001b[0m\u001b[13;15H\u001b[?25h\u001b[?25l\u001b[13;13H\u001b[0m\u001b[93mech\u001b[0m\u001b[97;2;3mo narrow\u001b[0m\u001b[39;49m\u001b[0m\u001b[13;16H\u001b[?25h\u001b[?25l\u001b[13;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[97;2;3m narrow\u001b[0m\u001b[39;49m\u001b[0m\u001b[13;17H\u001b[?25h\u001b[?25l\u001b[13;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3mnarrow\u001b[0m\u001b[39;49m\u001b[0m\u001b[13;18H\u001b[?25h\u001b[?25l\u001b[13;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mh\u001b[39;49m     \u001b[0m\u001b[13;19H\u001b[?25h\u001b[?25l\u001b[13;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mha\u001b[39;49m\u001b[0m\u001b[13;20H\u001b[?25h\u001b[?25l\u001b[13;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mhal\u001b[39;49m\u001b[0m\u001b[13;21H\u001b[?25h\u001b[?25l\u001b[13;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mhalf\u001b[39;49m\u001b[0m\u001b[13;22H\u001b[?25h\u001b[?25l\u001b[13;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mhalf\u001b[0m\u001b[39;49m \u001b[39;49m\u001b[0m\u001b[13;23H\u001b[?25h\u001b[?25l\u001b[13;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mhalf\u001b[0m\u001b[39;49m \u001b[0m\u001b[37ma\u001b[39;49m\u001b[0m\u001b[13;24H\u001b[?25h\u001b[?25l\u001b[13;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mhalf\u001b[0m\u001b[39;49m \u001b[0m\u001b[37ma\u001b[0m\u001b[39;49m \u001b[39;49m\u001b[0m\u001b[13;25H\u001b[?25h\u001b[?25l\u001b[13;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mhalf\u001b[0m\u001b[39;49m \u001b[0m\u001b[37ma\u001b[0m\u001b[39;49m \u001b[0m\u001b[37ml\u001b[39;49m\u001b[0m\u001b[13;26H\u001b[?25h\u001b[?25l\u001b[13;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mhalf\u001b[0m\u001b[39;49m \u001b[0m\u001b[37ma\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mli\u001b[39;49m\u001b[0m\u001b[13;27H\u001b[?25h",
-   "screen": [
-    "PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-rowecho wide",
-    "wide",
-    "PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row> echo half a li"
-   ]
-  },
-  {
-   "cols": 30
-  },
-  {
-   "at": "narrow with half a line",
-   "data": "",
-   "screen": [
-    "PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-rowecho wide",
-    "wide",
-    "PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row> echo half a li"
-   ]
-  },
-  {
-   "at": "finished it",
-   "data": "\u001b[6n\u001b[16;27H\u001b[?25l\u001b[16;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mhalf\u001b[0m\u001b[39;49m \u001b[0m\u001b[37ma\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mlin\u001b[39;49m\u001b[0m\u001b[16;28H\u001b[?25h\u001b[?25l\u001b[16;13H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mhalf\u001b[0m\u001b[39;49m \u001b[0m\u001b[37ma\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mline\u001b[39;49m\u001b[0m\u001b[16;29H\u001b[?25h\r\n\u001b[0m\u001b[0mhalf\r\na\r\nline\r\nPS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row> ",
-   "screen": [
-    "a",
-    "line",
-    "PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\that-does-not-fit-in-one-row>"
+   "name": "PowerShell 7, a Korean path",
+   "cols": 80,
+   "rows": 16,
+   "steps": [
+    {
+     "data": "\u001b[1t\u001b[c\u001b[?1004h\u001b[?9001h\u001b]0;Administrator: C:\\Program Files\\PowerShell\\7\\pwsh.exe\u001b\\PS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\\ud55c\uae00 \ud3f4\ub354 \uc774\ub984\\\ub2e4\ub978 \ud3f4\ub354 \uc774\ub984> "
+    },
+    {
+     "at": "start",
+     "typed": ""
+    },
+    {
+     "cols": 33,
+     "rows": 16
+    },
+    {
+     "at": "33 columns",
+     "typed": ""
+    },
+    {
+     "data": "\u001b[6n"
+    },
+    {
+     "reply": "\u001b[4;15R"
+    },
+    {
+     "data": "\u001b[4;15H\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93me\u001b[0m\u001b[97;2;3mcho wide\u001b[0m\u001b[39;49m\u001b[0m\u001b[4;16H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mec\u001b[0m\u001b[97;2;3mho wide\u001b[0m\u001b[39;49m\u001b[0m\u001b[4;17H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mech\u001b[0m\u001b[97;2;3mo wide\u001b[0m\u001b[39;49m\u001b[0m\u001b[4;18H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mecho\u001b[0m\u001b[97;2;3m wide\u001b[0m\u001b[39;49m\u001b[0m\u001b[4;19H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3mwide\u001b[0m\u001b[39;49m\u001b[0m\u001b[4;20H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mi\u001b[0m\u001b[97;2;3mn the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[4;21H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[97;2;3m the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[4;22H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3mthe new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[4;23H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mt\u001b[0m\u001b[97;2;3mhe new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[4;24H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mth\u001b[0m\u001b[97;2;3me new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[4;25H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[97;2;3m new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[4;26H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3mnew width\u001b[0m\u001b[39;49m\u001b[0m\u001b[4;27H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mn\u001b[0m\u001b[97;2;3mew width\u001b[0m\u001b[39;49m\u001b[0m\u001b[4;28H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mne\u001b[0m\u001b[97;2;3mw width\u001b[0m\u001b[39;49m\u001b[0m\u001b[4;29H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[97;2;3m width\u001b[0m\u001b[39;49m\u001b[0m\u001b[4;30H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3mwidth\u001b[0m\u001b[39;49m\u001b[0m\u001b[4;31H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mw\u001b[0m\u001b[97;2;3midth\u001b[0m\u001b[39;49m\u001b[0m\u001b[4;32H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mwi\u001b[0m\u001b[97;2;3mdth\u001b[0m\u001b[39;49m\u001b[0m\u001b[4;33H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mwid\u001b[0m\u001b[97;2;3mth\u001b[0m\u001b[39;49m\u001b[0m\u001b[5;1H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mwidt\u001b[0m\u001b[97;2;3mh\u001b[0m\u001b[39;49m\u001b[0m\u001b[5;2H\u001b[?25h\u001b[?25l\u001b[4;15H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37min\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mthe\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mnew\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mwidth\u001b[39;49m\u001b[0m\u001b[5;3H\u001b[?25h"
+    },
+    {
+     "at": "typed \"echo in the new width\"",
+     "typed": "echo in the new width"
+    },
+    {
+     "data": "\r\n\u001b[0m\u001b[0min\r\nthe\r\nnew\r\nwidth\r\nPS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\\ud55c\uae00 \ud3f4\ub354 \uc774\ub984\\\ub2e4\ub978 \ud3f4\ub354 \uc774\ub984> "
+    },
+    {
+     "at": "typed \"\\r\"",
+     "typed": ""
+    },
+    {
+     "cols": 80,
+     "rows": 16
+    },
+    {
+     "at": "80 columns",
+     "typed": ""
+    },
+    {
+     "data": "\u001b[6n"
+    },
+    {
+     "reply": "\u001b[8;28R"
+    },
+    {
+     "data": "\u001b[8;28H\u001b[?25l\u001b[8;28H\u001b[0m\u001b[93me\u001b[0m\u001b[97;2;3mcho in the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;29H\u001b[?25h\u001b[?25l\u001b[8;28H\u001b[0m\u001b[93mec\u001b[0m\u001b[97;2;3mho in the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;30H\u001b[?25h\u001b[?25l\u001b[8;28H\u001b[0m\u001b[93mech\u001b[0m\u001b[97;2;3mo in the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;31H\u001b[?25h\u001b[?25l\u001b[8;28H\u001b[0m\u001b[93mecho\u001b[0m\u001b[97;2;3m in the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;32H\u001b[?25h\u001b[?25l\u001b[8;28H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3min the new width\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;33H\u001b[?25h\u001b[?25l\u001b[8;28H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mb\u001b[0m\u001b[97;2;3mack again\u001b[0m\u001b[39;49m      \u001b[0m\u001b[8;34H\u001b[?25h\u001b[?25l\u001b[8;28H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mba\u001b[0m\u001b[97;2;3mck again\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;35H\u001b[?25h\u001b[?25l\u001b[8;28H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mbac\u001b[0m\u001b[97;2;3mk again\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;36H\u001b[?25h\u001b[?25l\u001b[8;28H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[97;2;3m again\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;37H\u001b[?25h\u001b[?25l\u001b[8;28H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[39;49m \u001b[0m\u001b[97;2;3magain\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;38H\u001b[?25h\u001b[?25l\u001b[8;28H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[39;49m \u001b[0m\u001b[37ma\u001b[0m\u001b[97;2;3mgain\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;39H\u001b[?25h\u001b[?25l\u001b[8;28H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mag\u001b[0m\u001b[97;2;3main\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;40H\u001b[?25h\u001b[?25l\u001b[8;28H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[39;49m \u001b[0m\u001b[37maga\u001b[0m\u001b[97;2;3min\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;41H\u001b[?25h\u001b[?25l\u001b[8;28H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[39;49m \u001b[0m\u001b[37magai\u001b[0m\u001b[97;2;3mn\u001b[0m\u001b[39;49m\u001b[0m\u001b[8;42H\u001b[?25h\u001b[?25l\u001b[8;28H\u001b[0m\u001b[93mecho\u001b[0m\u001b[39;49m \u001b[0m\u001b[37mback\u001b[0m\u001b[39;49m \u001b[0m\u001b[37magain\u001b[39;49m\u001b[0m\u001b[8;43H\u001b[?25h"
+    },
+    {
+     "at": "typed \"echo back again\"",
+     "typed": "echo back again"
+    },
+    {
+     "data": "\r\n\u001b[0m\u001b[0mback\r\nagain\r\nPS C:\\Users\\runneradmin\\AppData\\Local\\Temp\\a-long-folder-name\\\ud55c\uae00 \ud3f4\ub354 \uc774\ub984\\\ub2e4\ub978 \ud3f4\ub354 \uc774\ub984> "
+    },
+    {
+     "at": "typed \"\\r\"",
+     "typed": ""
+    }
    ]
   }
  ]
