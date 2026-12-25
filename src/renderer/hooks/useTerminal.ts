@@ -16,7 +16,8 @@ import { isPrefixTrigger, resolveShortcut } from '../../shared/keymap';
 import { mentionKeyClaim } from '../utils/agentMention';
 import { activeShortcutBindings, defaultShortcutBindings, shortcutPressGuard } from '../utils/shortcutBindings';
 import { isPcRailAction, pcRailClaimsKey } from '../components/PcRail/pcRailModel';
-import { xtermConptyOptions, xtermWindowsPty } from '../../shared/conptyWindows';
+import { xtermWindowsPty } from '../../shared/conptyWindows';
+import { applyConptyMode } from '../../shared/terminal/conptyReflow';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { useStore } from '../stores';
 import { claimsBookmarkKey, keepAcrossRepaint as keepBookmarksAcrossRepaint } from '../components/Terminal/scrollbackBookmarks';
@@ -1981,6 +1982,11 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     }
     const TerminalClass = (wongtty?.Terminal ?? Terminal) as typeof Terminal;
     let terminal: Terminal;
+    // The browser build shows panes of a daemon that may run on another OS: a
+    // pane's stream says whether it is a ConPTY (web/main.tsx).
+    const windowsPty = typeof (window.electronAPI as { hostPlatform?: unknown }).hostPlatform === 'function'
+      ? undefined
+      : xtermWindowsPty(window.electronAPI.platform, window.electronAPI.windowsBuildNumber);
     try {
     terminal = adopted ? adopted.terminal : new TerminalClass({
       // A fixed grid is applied at construction, before the first byte of the
@@ -2043,8 +2049,9 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       // comes from OpenConsole, not the kernel, so 22621 is a capability
       // token here, not an OS claim.
       // The daemon's restore snapshot takes the same value (ManagedSession.windowsPty).
-      ...xtermConptyOptions(xtermWindowsPty(window.electronAPI.platform, window.electronAPI.windowsBuildNumber)),
+      ...(windowsPty ? { windowsPty } : {}),
     });
+    applyConptyMode(terminal, windowsPty);
     } catch (err) {
       if (!wongtty) throw err;
       failWongttyMount(err);

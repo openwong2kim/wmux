@@ -17,7 +17,8 @@ import { getAnsiSnapshotBackendDiagnostics } from '../AnsiSnapshotBackend';
 import { RingBuffer } from '../RingBuffer';
 import { serializeSession } from '../sessionSerialize';
 import { snapshotTestTerminal, writeTerminal } from '../snapshotTestTerminal';
-import { xtermConptyOptions, xtermWindowsPty, type XtermWindowsPty } from '../../shared/conptyWindows';
+import { xtermWindowsPty, type XtermWindowsPty } from '../../shared/conptyWindows';
+import { applyConptyMode } from '../../shared/terminal/conptyReflow';
 import { available, modulePath } from './_rustParity';
 
 const CONPTY = xtermWindowsPty('win32', 26200) as XtermWindowsPty;
@@ -25,7 +26,7 @@ const CONPTY = xtermWindowsPty('win32', 26200) as XtermWindowsPty;
 /** A terminal configured like the renderer's (useTerminal), with or without the ConPTY mode. */
 function viewer(cols: number, rows: number, windowsPty: XtermWindowsPty | undefined): Terminal {
   const t = snapshotTestTerminal(cols, rows);
-  Object.assign(t.options, xtermConptyOptions(windowsPty));
+  applyConptyMode(t, windowsPty);
   return t;
 }
 

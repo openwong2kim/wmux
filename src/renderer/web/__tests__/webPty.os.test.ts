@@ -255,7 +255,7 @@ describe('snapshot → replay contract', () => {
 
   it('applies a mid-stream resize at once and keeps the snapshot gate', async () => {
     const applied: unknown[] = [];
-    const { hub } = make({ deps: { applyGeometry: (id, g) => applied.push([id, g]) } });
+    const { hub } = make({ deps: { applyGeometry: (...args) => applied.push(args) } });
     await showLive(hub, 'a');
     const es = FakeEventSource.all[0];
     es.emit('meta', JSON.stringify({ cols: 80, rows: 24, commandRunning: false }));
@@ -263,6 +263,8 @@ describe('snapshot → replay contract', () => {
     es.emit('meta', JSON.stringify({ cols: 100, rows: 30, resize: true }));
     expect(hub.geometryOf('a')).toEqual({ cols: 100, rows: 30 });
     expect(applied).toEqual([['a', { cols: 80, rows: 24 }], ['a', { cols: 100, rows: 30 }]]);
+    es.emit('meta', JSON.stringify({ cols: 90, rows: 30, resize: true, windowsPty: { backend: 'conpty', buildNumber: 22621 } }));
+    expect(applied[2]).toEqual(['a', { cols: 90, rows: 30 }, { backend: 'conpty', buildNumber: 22621 }]);
     expect(await hub.pty.list()).toEqual([{ id: 'a', commandRunning: false }]);
   });
 });
