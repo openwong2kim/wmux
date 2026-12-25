@@ -119,6 +119,7 @@ vi.mock('node:fs', async () => {
 
 import { GitContextWatcher, parseHead, resolveRepoState, type GitWatchFactory, type ProbeIo } from '../gitContextWatch';
 import { networkRepoRefusal } from '../networkRepo';
+import { aDriveIsSilent } from '../../daemon/silentDrive';
 import { GitSyncStatusCache } from '../../metadata/GitSyncStatusCache';
 import { GIT_BRANCH_MISS_TTL_MS, MetadataCollector } from '../../metadata/MetadataCollector';
 import { execInPaneFolder, readFilesInPaneFolder } from '../../metadata/paneFolderExec';
@@ -547,5 +548,49 @@ describe('every other repository is read as before', () => {
 
   it('git is asked for the branch of a repository in the reftable format', () => {
     expect(parseHead('ref: refs/heads/.invalid\n')).toBeNull();
+  });
+});
+
+describe('whether a drive that a pane is in does not answer', () => {
+  /** The drives in `silent` answer nothing until the returned function is called. */
+  const goSilent = (...silent: string[]) => {
+    for (const s of silent) disk.silent.add(s);
+    return async () => {
+      disk.silent.clear();
+      for (const { go } of disk.waiting.splice(0)) go();
+      await vi.waitFor(async () => { if (await aDriveIsSilent(silent.map((s) => `${s}\\x`))) throw new Error('not back yet'); }, { timeout: 5_000 });
+    };
+  };
+
+  it('is asked of the drive a link leads to, and holds up no question to the one the link is on', async () => {
+    disk.files.set('C:\\work\\src\\a.txt', 'a');
+    disk.files.set('Z:\\repo\\a.txt', 'a');
+    disk.links.set('C:\\work\\nas', 'Z:\\repo');
+    expect(await aDriveIsSilent(['C:\\work\\nas', 'C:\\work\\src'])).toBe(false);
+    const back = goSilent('Z:');
+    expect(await aDriveIsSilent(['C:\\work\\nas', 'C:\\work\\src'])).toBe(true);
+    expect(await networkRepoRefusal('C:\\work\\src')).toBeNull();
+    // One question is open, however many folders are on that drive and however often it is asked.
+    expect(await aDriveIsSilent(['Z:\\repo', 'z:\\other', 'Z:\\'])).toBe(true);
+    expect(disk.waiting).toHaveLength(1);
+    await back();
+    expect(await aDriveIsSilent(['C:\\work\\nas'])).toBe(false);
+  });
+
+  it('is asked of a drive itself when a pane is at its top', async () => {
+    disk.files.set('Z:\\a.txt', 'a');
+    const back = goSilent('Z:');
+    expect(await aDriveIsSilent(['Z:\\'])).toBe(true);
+    await back();
+  });
+
+  it('is never asked of an address, a WSL share or a Linux folder', async () => {
+    disk.files.set('C:\\work\\src\\a.txt', 'a');
+    disk.links.set('C:\\work\\nas', '\\\\elsewhere\\share');
+    const folders = ['C:\\work\\nas', '\\\\nas\\Team Files\\repo', '//nas/team', '\\\\wsl.localhost\\Ubuntu\\home', '\\\\?\\C:\\repo', '/home/u/app', '~\\app', 'path'];
+    disk.silent.add('\\\\');
+    expect(await aDriveIsSilent(folders)).toBe(false);
+    disk.silent.clear();
+    expect(askedOffDrives()).toEqual([]);
   });
 });

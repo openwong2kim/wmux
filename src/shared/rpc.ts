@@ -853,6 +853,7 @@ export type RpcMethod =
   | 'bot.park'
   | 'bot.resume'
   | 'bot.interrupt'
+  | 'bot.addNow'
   | 'room.post'
   | 'room.read'
   | 'room.search'
@@ -1221,6 +1222,7 @@ export const ALL_RPC_METHODS = [
   'bot.park',
   'bot.resume',
   'bot.interrupt',
+  'bot.addNow',
   'room.post',
   'room.read',
   'room.search',

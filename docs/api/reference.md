@@ -410,6 +410,7 @@ Total: **345** methods (`ALL_RPC_METHODS` in
 | `bot.park` | `wmux.internal` |  |
 | `bot.resume` | `wmux.internal` |  |
 | `bot.interrupt` | `wmux.internal` |  |
+| `bot.addNow` | `wmux.internal` |  |
 | `room.post` | `wmux.internal` |  |
 | `room.read` | `wmux.internal` |  |
 | `room.search` | `wmux.internal` |  |

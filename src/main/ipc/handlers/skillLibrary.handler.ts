@@ -5,13 +5,14 @@
 // text. What was read waits in main under a token bound to the window.
 
 import { dialog, ipcMain, type BrowserWindow, type OpenDialogOptions } from 'electron';
-import { BOT_SKILL_IPC, type SkillKeepResult, type SkillLibraryResult, type SkillPickResult } from '../../../shared/botSkill';
+import { BOT_SKILL_IPC, type BotSkillsOverview, type SkillKeepResult, type SkillLibraryResult, type SkillOverviewResult, type SkillPickResult } from '../../../shared/botSkill';
 import { SkillDrafts, readSkillSource, type SkillLibrary } from '../../factory/skillLibrary';
 import { isMainWindowSender } from '../mainWindowSender';
 import { wrapHandler } from '../wrapHandler';
 
 export interface SkillLibraryDeps {
   library: () => SkillLibrary | null;
+  overview: () => BotSkillsOverview[] | Promise<BotSkillsOverview[]>;
   pick?: (win: BrowserWindow | null, what: 'file' | 'folder') => Promise<string | null>;
   drafts?: SkillDrafts;
 }
@@ -32,7 +33,7 @@ async function pickInDialog(win: BrowserWindow | null, what: 'file' | 'folder'):
 
 export function registerSkillLibraryIpc(getWindow: () => BrowserWindow | null, deps: SkillLibraryDeps): () => void {
   const drafts = deps.drafts ?? new SkillDrafts();
-  const channels = [BOT_SKILL_IPC.library, BOT_SKILL_IPC.libraryPick, BOT_SKILL_IPC.libraryKeep, BOT_SKILL_IPC.libraryRemove];
+  const channels = [BOT_SKILL_IPC.overview, BOT_SKILL_IPC.library, BOT_SKILL_IPC.libraryPick, BOT_SKILL_IPC.libraryKeep, BOT_SKILL_IPC.libraryRemove];
   for (const c of channels) ipcMain.removeHandler(c);
   const handle = <R>(channel: string, run: (lib: SkillLibrary, req: Record<string, unknown>, sender: number) => R | Promise<R>): void => {
     ipcMain.handle(channel, wrapHandler(channel, async (e, req: unknown) => {
@@ -47,6 +48,7 @@ export function registerSkillLibraryIpc(getWindow: () => BrowserWindow | null, d
       }
     }));
   };
+  handle<SkillOverviewResult>(BOT_SKILL_IPC.overview, async () => ({ ok: true, bots: await deps.overview() }));
   handle<SkillLibraryResult>(BOT_SKILL_IPC.library, (lib) => ({ ok: true, skills: lib.list(), ...(lib.unread > 0 ? { unread: lib.unread } : {}) }));
   handle<SkillPickResult>(BOT_SKILL_IPC.libraryPick, async (lib, req, sender) => {
     const picked = await (deps.pick ?? pickInDialog)(getWindow(), req.what === 'folder' ? 'folder' : 'file');

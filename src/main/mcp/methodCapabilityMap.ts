@@ -705,6 +705,7 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   'bot.park':          { capability: 'wmux.internal' },
   'bot.resume':        { capability: 'wmux.internal' },
   'bot.interrupt':     { capability: 'wmux.internal' },
+  'bot.addNow':        { capability: 'wmux.internal' },
   'room.post':         { capability: 'wmux.internal' },
   'room.read':         { capability: 'wmux.internal' },
   'room.search':       { capability: 'wmux.internal' },

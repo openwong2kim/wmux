@@ -2222,6 +2222,9 @@ export function registerPTYHandlers(
         .map(s => ({
           id: s.id,
           shell: s.cmd,
+          // A dropped file from Explorer's WSL folder is typed by its Linux path
+          // only in a pane of the same distribution.
+          ...(validWslTarget(s.wslTarget) ? { wslDistro: s.wslTarget.distribution } : {}),
           state: s.state,
           ...(s.cwd ? { cwd: s.cwd } : {}),
           ...(includeDead && s.state === 'dead' && s.spawnCwd ? { spawnCwd: s.spawnCwd } : {}),

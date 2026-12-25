@@ -11,7 +11,7 @@ import type { PTYManager } from '../../../pty/PTYManager';
 import type { DaemonClient } from '../../../DaemonClient';
 import type { TaskLedger } from '../../../../daemon/ledger/TaskLedger';
 import { __resetHandForTesting, getHandGrants, getHandReads } from '../../../factory/handGrants';
-import { __resetConversationMarksForTesting, conversationSignedIn, conversationTainted, endConversation, markConversation, startConversation } from '../../../factory/conversationMarks';
+import { __resetConversationMarksForTesting, conversationSignedIn, conversationTainted, endConversation, markConversation, setSignedInStaysOut, startConversation } from '../../../factory/conversationMarks';
 
 const { sendToRendererMock } = vi.hoisted(() => ({ sendToRendererMock: vi.fn() }));
 vi.mock('../_bridge', () => ({ sendToRenderer: sendToRendererMock }));
@@ -180,6 +180,18 @@ describe('input.readScreen — a handed pane', () => {
     expect(getHandReads().onlyHandedMarks(BOT.botId)).toBe(true);
     // Still the handed read's own mark: Drive back into that pane holds.
     expect(getHandReads().mayDrive(BOT.botId, 'pty-api', conversationTainted(BOT.botId))).toEqual({ ok: true });
+  });
+
+  it('a bot that goes to the web by itself does not read a handed pane of a signed-in task', async () => {
+    hand('drive');
+    const router = wire();
+    setSignedInStaysOut(() => true);
+    expect((await read(router, { ptyId: '#api' })).ok).toBe(true);
+    devSignedIn = true;
+    const r = await read(router, { ptyId: '#api' });
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).not.toContain('SCREEN OF');
+    expect(conversationSignedIn(BOT.botId)).toBe(false);
   });
 
   it('an error read of a handed pane counts as nothing', async () => {

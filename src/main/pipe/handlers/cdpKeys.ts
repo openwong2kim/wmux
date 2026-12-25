@@ -13,6 +13,8 @@
 
 import type { PageKey } from '../../browser-session/pageTyping';
 
+export const ALT_BIT = 1;
+
 /** CDP Input.dispatchKeyEvent modifier bitmask. */
 const MODIFIER_BITS: Record<string, number> = {
   alt: 1,
@@ -24,6 +26,23 @@ const MODIFIER_BITS: Record<string, number> = {
   command: 4,
   shift: 8,
 };
+
+/** A name's own entry in a table, never one every object inherits. */
+const own = <V>(table: Record<string, V>, name: string): V | undefined => (Object.hasOwn(table, name) ? table[name] : undefined);
+
+/** The bitmask of the keys held during a mouse gesture, by name; undefined for
+ *  none. Told with the mouse event itself, so no key is pressed. */
+export function heldKeyBits(names: unknown): number | undefined {
+  if (names === undefined) return undefined;
+  if (!Array.isArray(names)) throw new Error('"modifiers" must be a list of Alt, Control, Meta, Shift');
+  let bits = 0;
+  for (const name of names) {
+    const bit = typeof name === 'string' ? own(MODIFIER_BITS, name.toLowerCase()) : undefined;
+    if (bit === undefined) throw new Error(`unknown modifier "${String(name)}"; use Alt, Control, Meta or Shift`);
+    bits |= bit;
+  }
+  return bits || undefined;
+}
 
 interface NamedKey {
   key: string;
@@ -52,6 +71,11 @@ const NAMED_KEYS: Record<string, NamedKey> = {
   end: { key: 'End', code: 'End', vk: 35 },
   pageup: { key: 'PageUp', code: 'PageUp', vk: 33 },
   pagedown: { key: 'PageDown', code: 'PageDown', vk: 34 },
+  numpadenter: { key: 'Enter', code: 'NumpadEnter', vk: 13, text: '\r' },
+  shift: { key: 'Shift', code: 'ShiftLeft', vk: 16 },
+  control: { key: 'Control', code: 'ControlLeft', vk: 17 },
+  alt: { key: 'Alt', code: 'AltLeft', vk: 18 },
+  meta: { key: 'Meta', code: 'MetaLeft', vk: 91 },
 };
 // F1–F12 (virtual key codes 112–123).
 for (let i = 1; i <= 12; i++) {
@@ -99,7 +123,7 @@ export function parseKeyPress(key: string): KeyDispatch {
 
   let modifiers = 0;
   for (const m of modParts) {
-    const bit = MODIFIER_BITS[m.toLowerCase()];
+    const bit = own(MODIFIER_BITS, m.toLowerCase());
     if (bit === undefined) {
       throw new Error(`parseKeyPress: unknown modifier "${m}" in "${key}"`);
     }
@@ -110,7 +134,7 @@ export function parseKeyPress(key: string): KeyDispatch {
   // matching how browser automation treats these combos. (Panel review.)
   const isShortcut = (modifiers & (1 | 2 | 4)) !== 0;
 
-  const named = NAMED_KEYS[base.toLowerCase()];
+  const named = own(NAMED_KEYS, base.toLowerCase());
   if (named) {
     const shared: Record<string, unknown> = {
       key: named.key,
@@ -167,10 +191,16 @@ const ELECTRON_NAMES: Record<string, string> = { ArrowUp: 'Up', ArrowDown: 'Down
 /** What Shift makes of a key that is not a letter, on a US keyboard. */
 const SHIFTED: Record<string, string> = Object.fromEntries([..."1234567890-=[]\\;',./`"].map((c, i) => [c, '!@#$%^&*()_+{}|:"<>?~'[i]]));
 
+/** Playwright's names for the other keys that type, on a US keyboard. */
+const TYPING_KEYS: Record<string, string> = {
+  Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Backquote: '`',
+};
+
 /** The same key for an in-app page (browser-session/pageTyping.ts). */
 export function parsePageKey(key: string): PageKey {
-  // Playwright's names for the keys that type: KeyA, Digit1.
-  const { keyDown } = parseKeyPress(key.replace(/(^|\+)(?:Key([A-Z])|Digit(\d))$/, (_m, plus: string, letter?: string, digit?: string) => plus + (letter?.toLowerCase() ?? digit)));
+  // Playwright's names for the keys that type: KeyA, Digit1, Minus.
+  const { keyDown } = parseKeyPress(key.replace(/(^|\+)(?:Key([A-Z])|Digit(\d)|([A-Z][A-Za-z]+))$/, (m, plus: string, letter?: string, digit?: string, name?: string) => (
+    name !== undefined && !Object.hasOwn(TYPING_KEYS, name) ? m : plus + (letter?.toLowerCase() ?? digit ?? TYPING_KEYS[name as string]))));
   let name = keyDown.key as string;
   let text = keyDown.text as string | undefined;
   const bits = (keyDown.modifiers as number | undefined) ?? 0;

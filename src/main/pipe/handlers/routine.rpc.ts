@@ -433,6 +433,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
             ? {
                 routineId: r.id,
                 title: r.title,
+                ...(r.state === 'paused' ? { paused: true as const } : {}),
                 prompt: r.prompt,
                 schedule: scheduleLabel(r.schedule),
                 botId: r.botId,

@@ -86,6 +86,7 @@ function makeHarness(
     replacement?: DaemonReplacementHooks;
     watchDaemonExit?: DaemonRespawnDeps['watchDaemonExit'];
     sampleDaemon?: DaemonRespawnDeps['sampleDaemon'];
+    silentDrive?: DaemonRespawnDeps['silentDrive'];
     findHangDump?: DaemonRespawnDeps['findHangDump'];
   } = {},
 ): Harness {
@@ -118,6 +119,7 @@ function makeHarness(
     replacement: opts.replacement,
     watchDaemonExit: opts.watchDaemonExit,
     sampleDaemon: opts.sampleDaemon,
+    silentDrive: opts.silentDrive,
     findHangDump: opts.findHangDump,
   };
 
@@ -782,6 +784,45 @@ describe('DaemonRespawnController health probe', () => {
       expect(h.deps.onUninstall).toHaveBeenCalled();
       expect(c1.disconnectSyncCalls).toBe(1);
       expect(h.logs.some((l) => l.level === 'error' && l.msg.includes('no CPU time for the whole budget'))).toBe(true);
+    });
+
+    it('a daemon without CPU time is kept while a drive is silent, and respawned when the budget after that runs out', async () => {
+      let silent = true;
+      const silentDrive = vi.fn(async () => silent);
+      const h = makeHarness({
+        config: { healthIntervalMs: 1000, healthTimeoutMs: 100, hangFailureThreshold: 3, baseBackoffMs: 50, budget: 5, progress },
+        sampleDaemon: async () => ({ alive: true, cpuMs: 40, startedAt: 'T0', underPressure: false }),
+        silentDrive,
+      });
+      const c1 = new FakeDaemonClient();
+      h.clientQueue.push(c1, new FakeDaemonClient());
+      failingPings(c1);
+      await h.controller.bootstrap();
+      expect(silentDrive).not.toHaveBeenCalled(); // asked only once an answer is missing
+      for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(1000);
+      expect(h.deps.onUninstall).not.toHaveBeenCalled();
+      expect(h.ensureDaemonCalls).toBe(1);
+      expect(h.logs.some((l) => l.level === 'warn' && l.msg.includes('a drive that a pane is in does not answer either'))).toBe(true);
+      // The drive is back and the daemon still does not answer.
+      silent = false;
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(h.deps.onUninstall).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(h.deps.onUninstall).toHaveBeenCalled();
+    });
+
+    it('a question to the drives that fails is no silent drive', async () => {
+      const h = makeHarness({
+        config: { healthIntervalMs: 1000, healthTimeoutMs: 100, hangFailureThreshold: 3, baseBackoffMs: 50, budget: 5, progress },
+        sampleDaemon: async () => ({ alive: true, cpuMs: 40, startedAt: 'T0', underPressure: false }),
+        silentDrive: async () => { throw new Error('no'); },
+      });
+      const c1 = new FakeDaemonClient();
+      h.clientQueue.push(c1, new FakeDaemonClient());
+      failingPings(c1);
+      await h.controller.bootstrap();
+      for (let i = 0; i < 6; i++) await vi.advanceTimersByTimeAsync(1000);
+      expect(h.deps.onUninstall).toHaveBeenCalled();
     });
 
     it('a daemon whose pid was handed on to another busy process is gone, not progressing: respawned at the threshold', async () => {

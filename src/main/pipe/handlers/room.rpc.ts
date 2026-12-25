@@ -32,7 +32,7 @@ import fs from 'node:fs';
 import { filesTurn, guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
 import { linkedSources, noteCardAfterSearch, sourcesTurn } from '../../factory/botWeb';
-import { cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal } from '../../factory/conversationMarks';
+import { cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
 import { isBotRole, isCoordinatorBot } from '../../../shared/bot';
@@ -477,6 +477,8 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     ...(p.clientPostId ? { clientPostId: p.clientPostId } : {}),
     source: 'desktop',
     ...(photos ? { attachments: photos } : {}),
+    // Told by the main window's composer only, like the photos.
+    ...(ctx?.operator === true && (p as { learn?: unknown }).learn === true ? { learn: true as const } : {}),
   });
   // The owner hears "sent" once the wakes are on disk: a restart then still
   // runs them. A failed write is retryable with the same clientPostId (the
@@ -504,6 +506,9 @@ export async function postTurnText(
   text: string,
   since: number,
   deps: RoomHandlerDeps,
+  /** The thread of a message added to the turn (BotRuntime.ts addNow), which
+   *  may not be the wake's own. */
+  addedIn?: ThreadId,
 ): Promise<unknown> {
   const writer = deps.writer();
   // Processed whole, then shortened into a title and a body. A reaction
@@ -513,7 +518,7 @@ export async function postTurnText(
   // A conversation that holds data from a signed-in task answers in the
   // bot's own 1:1, where the owner sees it (room.post refuses any other).
   const signedIn = (deps.signedIn ?? conversationSignedIn)(profile.id) !== false;
-  const threadId = signedIn ? dmThreadId(profile.id) : runningWakeThread(deps.ports(), profile.id) ?? GENERAL_THREAD;
+  const threadId = signedIn ? dmThreadId(profile.id) : addedIn ?? runningWakeThread(deps.ports(), profile.id) ?? GENERAL_THREAD;
   // A card the bot wrote in this thread during the turn (a room_post, a
   // question, a handoff), or in an earlier attempt of the same wake (a
   // retried room_post returns that card), already answered: nothing more.
@@ -530,7 +535,7 @@ export async function postTurnText(
   // A first line longer than a title keeps the whole text in the body.
   const body = line.length > title.length ? trimmed : (nl < 0 ? '' : trimmed.slice(nl + 1).trim());
   return handleRoomPost(
-    { kind: 'status', title, ...(body ? { body } : {}), ...(signedIn ? { threadId } : {}), clientPostId: `wake:${item.id}:text` },
+    { kind: 'status', title, ...(body ? { body } : {}), ...(signedIn || addedIn ? { threadId } : {}), clientPostId: `wake:${item.id}:text` },
     { origin: 'local', bot: { workspaceId: profile.workspaceId, botId: profile.id, role: profile.role } },
     deps,
   );
@@ -745,7 +750,10 @@ async function onceMarked<T>(botId: string, result: T): Promise<T | FactoryRefus
 
 /** Set the marks reading these cards brings on the bot's conversation, before
  *  they are returned to it. */
-function markReader<T extends Pick<RoomCard, 'marks'>>(botId: string, cards: T[]): T[] {
+function markReader<T extends Pick<RoomCard, 'marks'>>(botId: string, all: T[]): T[] {
+  // A bot whose engine searches the web by itself reads none that hold a
+  // signed-in task's data (webApart.ts).
+  const cards = signedInStaysOut(botId) ? all.filter((c) => cardMarkNews(botId, c.marks) !== 'signedIn') : all;
   for (const c of cards) {
     const news = cardMarkNews(botId, c.marks);
     if (news) markConversation(botId, news);
@@ -917,7 +925,7 @@ export function createRoomModule(
       // know which files the kept cards still list.
       getRoomFileStore()?.sweep();
       setBotRuntimePorts({
-        postTurnText: (profile, item, text, since) => postTurnText(profile, item, text, since, { writer: getRoomWriter, ports: resolve, wmuxDir: deps.wmuxDir }),
+        postTurnText: (profile, item, text, since, threadId) => postTurnText(profile, item, text, since, { writer: getRoomWriter, ports: resolve, wmuxDir: deps.wmuxDir }, threadId),
         endGroupTurn: (profile, item, text, since) => endGroupTurn(profile, item, text, since, { writer: getRoomWriter, ports: resolve, wmuxDir: deps.wmuxDir }),
       });
       const ports = resolve();

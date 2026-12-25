@@ -17,7 +17,7 @@ import type { WakeItem } from '../../../shared/wake';
 import { ApprovalService, ownerAskedLines, routineCardLines } from '../approvals';
 import { readMemoryView, updateMemory } from '../botMemory';
 import { TAINTED_CONVERSATION_SAVES_NOTHING } from '../conversationMarks';
-import { OWNER_EXCERPT_MAX, ownerCardProof, type OwnerCardProof } from '../ownerAsked';
+import { OWNER_EXCERPT_MAX, addNowOf, ownerCardProof, type OwnerCardProof } from '../ownerAsked';
 import { RoomWriter } from '../roomWriter';
 import { BotSkillStore } from '../botSkills';
 import { SKILL_CHANGE_REFUSED, registerSkillHandlers, skillApprovalHost } from '../../pipe/handlers/skill.rpc';
@@ -94,6 +94,7 @@ function rig(opts: { signedIn?: boolean; wakeTainted?: boolean; guest?: boolean 
     wakeTainted: () => opts.wakeTainted ?? false,
     guestWake: () => opts.guest ?? false,
     ownerCard: () => state.proof,
+    ownerWords: () => 'learn this',
   });
   const teach = (raw: Record<string, unknown> = {}) => (handlers.get('skill.propose') as (r: unknown, c?: RpcContext) => Promise<Record<string, unknown>>)({ name: 'report', content: SKILL, reason: 'you asked', ...raw }, asBot);
   const setRoutine = (raw: Record<string, unknown>) => (handlers.get('routine.set') as (r: unknown, c?: RpcContext) => Promise<Record<string, unknown>>)(raw, asBot);
@@ -473,5 +474,60 @@ describe('a note the owner asked for in a tainted conversation', () => {
     expect(r.approvalCards()[0].body).toContain('```text\ncall me Kim\n```');
     expect(r.svc.decide({ requestId: id, decision: 'approve' }, 'desktop')).toMatchObject({ ok: true });
     expect(r.svc.decide({ requestId: id, decision: 'undo' }, 'desktop')).toMatchObject({ ok: false, code: 'too_late' });
+  });
+});
+
+describe('a skill too long for a card, asked for by the owner', () => {
+  const files = (more = '') => ({ content: SKILL, references: [{ name: 'more.md', content: `Details.${more}` }] });
+  const ask = (more = '') => ({ action: 'skill' as const, skill: { name: 'report', hash: 'h', version: '1.0.0' }, files: files(more) });
+  const long = (r: ReturnType<typeof rig>, more = '') => r.svc.longSkillOwnerAsked({ workspaceId: WS, botId: A, role: 'lead' }, ask(more), must(r.state.proof));
+  const must = <T,>(v: T | null | undefined): T => { if (v == null) throw new Error('missing'); return v; };
+
+  it('is held to what a card is: the turn of the message, and texts that show as they are saved', () => {
+    const r = rig();
+    r.ownerSays('learn this page');
+    expect(long(r)).toMatchObject({ ok: true, wakeId: r.state.wakeId });
+    expect(r.approvalCards()).toEqual([]);
+    expect(long(r, '\u202e')).toMatchObject({ ok: false, code: 'invalid' });
+    r.state.wakeId = 'w-later';
+    expect(long(r)).toMatchObject({ ok: false, code: 'not_running' });
+  });
+
+  it('is refused where the same message had a card already', async () => {
+    const r = rig();
+    r.ownerSays('learn how I report');
+    expect(await r.teach()).toMatchObject({ ok: true });
+    expect(long(r)).toMatchObject({ ok: false, code: 'too_many' });
+  });
+});
+
+describe('addNowOf', () => {
+  it('only the owner\'s own message in the bot\'s 1:1, and a run they started, take part in Add now', () => {
+    const dm = dmThreadId(A);
+    const cards = new Map<string, Partial<RoomCard>>([
+      ['mine', { id: 'mine', kind: 'human', actor: { kind: 'human' }, threadId: dm, title: 'x' }],
+      ['photo', { id: 'photo', kind: 'human', actor: { kind: 'human' }, threadId: dm, title: 'x', attachments: [{}] as never }],
+      ['bots', { id: 'bots', kind: 'status', actor: { kind: 'bot', workspaceId: WS, botId: A }, threadId: dm, title: 'x' }],
+      ['general', { id: 'general', kind: 'human', actor: { kind: 'human' }, threadId: 'general', title: 'x' }],
+    ]);
+    const writer = { get: (_ws: string, id: string) => (cards.get(id) as RoomCard | undefined) ?? null };
+    const human = (id: string, over: Record<string, unknown> = {}, threadId: string = dm) => ({ id: 'w-1', workspaceId: WS, threadId, reason: { kind: 'human', text: 'words', source: 'desktop', clientMessageId: id, ...over } }) as WakeItem;
+    const of = (item: WakeItem, wakes: WakeItem[] = []) => addNowOf(item, A, writer, wakes);
+    expect(of(human('mine'))).toEqual({ message: 'words' });
+    // The turn itself may carry photos or be a new conversation's; such a message is not added.
+    expect(of(human('photo'))).toEqual({ message: null });
+    expect(of(human('mine', { fresh: 'c-1' }))).toEqual({ message: null });
+    expect(of({ ...human('mine'), threadId: undefined, reason: { kind: 'manual', by: 'human' } })).toEqual({ message: null });
+    // Not theirs, not here, not to this bot alone, or drafted from what a bot read.
+    expect(of(human('bots'))).toBeNull();
+    expect(of(human('gone'))).toBeNull();
+    expect(of(human('general', {}, 'general'))).toBeNull();
+    expect(of(human('mine', { room: true }))).toBeNull();
+    expect(of(human('mine', { suggestion: { id: 's' } }))).toBeNull();
+    expect(of(human('mine'), [human('mine', { suggestion: { id: 's' } })])).toBeNull();
+    expect(of(human('mine', {}, dmThreadId('bot-0000000b')))).toBeNull();
+    for (const reason of [{ kind: 'routine', routineId: 'r', dueAt: 1 }, { kind: 'facts', factIds: ['f'], trigger: { kind: 'task.done' } }, { kind: 'mention', cardId: 'mine', handoffId: 'h', fromBotId: A }]) {
+      expect(of({ ...human('mine'), reason } as WakeItem)).toBeNull();
+    }
   });
 });

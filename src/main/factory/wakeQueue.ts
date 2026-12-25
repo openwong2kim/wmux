@@ -33,7 +33,7 @@ import { isGuestId, sanitizeGuestName } from '../../shared/guestBots';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { BOT_ID_RE, type BotTrigger } from '../../shared/bot';
-import { WAKE_LIMITS, isHeldWakeKind, wakeReasonDedupeKey, type WakeItem, type WakeReason, type WakeState } from '../../shared/wake';
+import { RUN_NOTES, WAKE_LIMITS, isHeldWakeKind, sanitizeRoutineRun, wakeReasonDedupeKey, type RoutineRun, type WakeItem, type WakeReason, type WakeState } from '../../shared/wake';
 import { parseThreadId, type ThreadId } from '../../shared/room';
 import { emitBotHook } from './botHooks';
 import { sanitizeTriggers } from './botStore';
@@ -130,7 +130,9 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
       if (r.suggestion !== undefined && !boundedId(r.suggestion)) return null;
       if (r.noSearch !== undefined && r.noSearch !== true) return null;
       if (r.fresh !== undefined && !boundedId(r.fresh)) return null;
+      if (r.takenBy !== undefined && !boundedId(r.takenBy)) return null;
       if (r.drafted !== undefined && r.drafted !== true) return null;
+      if (r.learn !== undefined && r.learn !== true) return null;
       return {
         kind: 'human',
         text: r.text,
@@ -144,7 +146,9 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         ...(r.suggestion !== undefined ? { suggestion: r.suggestion as string } : {}),
         ...(r.noSearch === true ? { noSearch: true as const } : {}),
         ...(r.drafted === true ? { drafted: true as const } : {}),
+        ...(r.learn === true ? { learn: true as const } : {}),
         ...(r.fresh !== undefined ? { fresh: r.fresh as string } : {}),
+        ...(r.takenBy !== undefined ? { takenBy: r.takenBy as string } : {}),
       };
     }
     case 'schedule':
@@ -188,6 +192,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         ...(r.handoffId !== undefined ? { handoffId: r.handoffId as string } : {}),
         ...(isHeldWakeKind(r.wakeKind) ? { wakeKind: r.wakeKind } : {}),
         ...(boundedId(r.askedBy) ? { askedBy: r.askedBy } : {}),
+        ...(sanitizeRoutineRun(r.routineRun) ? { routineRun: sanitizeRoutineRun(r.routineRun) } : {}),
       };
     }
     default:
@@ -267,8 +272,21 @@ export interface WakeQueueOptions {
    *  is dropped `cross_workspace`: a bot runs in its own workspace only,
    *  which keeps a guest workspace an island. Absent: not checked. */
   botWorkspace?: (botId: string) => string | null;
+  /** The routine run a fact's task was started in (LedgerDispatch.routineRun),
+   *  or null: such facts share a wake only with that run's, since it has a
+   *  conversation of its own. Absent: none has one. */
+  runOfFact?: (factId: string) => RoutineRun | null;
   /** Called after every change (the runtime re-schedules on it). */
   onChange?: () => void;
+}
+
+/** The one routine run every fact's task was started in, or null. */
+export function runOfFacts(factIds: readonly string[], of: (factId: string) => RoutineRun | null): RoutineRun | null {
+  const runs = factIds.map(of);
+  const first = runs[0];
+  if (!first || !runs.every((r) => r?.routineId === first.routineId && r.wakeId === first.wakeId)) return null;
+  const notes = RUN_NOTES.filter((n) => runs.some((r) => r?.notes?.includes(n)));
+  return { routineId: first.routineId, wakeId: first.wakeId, ...(notes.length > 0 ? { notes } : {}) };
 }
 
 export function wakeQueuePath(wmuxDir: string): string {
@@ -400,6 +418,7 @@ export class WakeQueue implements WakeSinkApi {
         (i) => i.state === 'queued'
           && i.reason.kind === 'facts'
           && triggerKey(i.reason.trigger) === key
+          && this.runKey(i.reason.factIds) === this.runKey(fresh)
           && i.threadId === threadId
           && i.reason.factIds.length + fresh.length <= max,
       );
@@ -505,13 +524,32 @@ export class WakeQueue implements WakeSinkApi {
   /** The item the bot is running now, or null. */
   running(botId: string): WakeItem | null {
     const i = this.items.find((x) => x.botId === botId && x.state === 'running');
-    return i ? copyItem(i) : null;
+    if (!i) return null;
+    const item = copyItem(i);
+    const told = this.toldOf.get(botId);
+    if (told?.id === i.id && told.attempt === i.attempts && item.reason.kind === 'facts') item.reason.factIds = [...told.factIds];
+    return item;
+  }
+
+  /** The facts of a running wake its bot is told of, when not all are
+   *  (webApart.ts): what its turn does belongs to those. The wake itself keeps
+   *  them all, so none is queued again. In memory, for that attempt. */
+  tellOnly(id: string, factIds: readonly string[]): void {
+    const i = this.items.find((x) => x.id === id && x.state === 'running');
+    if (i) this.toldOf.set(i.botId, { id, attempt: i.attempts, factIds: [...factIds] });
   }
 
   /** Bots that have at least one queued item. */
   botsWithQueued(): string[] {
     return [...new Set(this.items.filter((i) => i.state === 'queued').map((i) => i.botId))];
   }
+
+  private runKey(factIds: readonly string[]): string {
+    return JSON.stringify(this.opts.runOfFact ? runOfFacts(factIds, this.opts.runOfFact) : null);
+  }
+
+  /** tellOnly, by bot. */
+  private readonly toldOf = new Map<string, { id: string; attempt: number; factIds: string[] }>();
 
   /** Running wakes that run no attempt more (endRunningGuestWakes): a retry
    *  or park drops them. In memory: a running wake is interrupted on restart. */
@@ -563,6 +601,21 @@ export class WakeQueue implements WakeSinkApi {
   finish(id: string): WakeItem | null {
     return this.transition(id, ['running'], (i) => {
       i.state = 'done';
+    });
+  }
+
+  /** queued → done or interrupted: the owner's message went into the turn that
+   *  ended so (BotRuntime.ts addNow). */
+  finishAdded(id: string, state: 'done' | 'interrupted'): WakeItem | null {
+    return this.transition(id, ['queued'], (i) => {
+      i.state = state;
+    });
+  }
+
+  /** The turn of wake `by` took the queued message in and did not finish. */
+  noteTakenBy(id: string, by: string): void {
+    this.transition(id, ['queued'], (i) => {
+      if (i.reason.kind === 'human') i.reason.takenBy = by;
     });
   }
 
