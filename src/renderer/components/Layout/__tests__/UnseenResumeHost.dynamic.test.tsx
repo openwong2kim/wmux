@@ -12,10 +12,12 @@ import { createLeafPane, createWorkspace, type PaneLeaf, type Workspace } from '
 
 const mounted: string[] = [];
 let created = '';
+let throwing = '';
 vi.mock('../../Terminal/Terminal', async () => {
   const { useEffect } = await import('react');
   return {
     default: function TerminalMock({ ptyId, surfaceId, onPtyCreated }: { ptyId?: string; surfaceId: string; onPtyCreated: (id: string) => void }) {
+      if (surfaceId === throwing) throw new Error('no renderer');
       useEffect(() => {
         mounted.push(surfaceId);
         return () => { mounted.splice(mounted.indexOf(surfaceId), 1); };
@@ -29,7 +31,7 @@ vi.mock('../../Terminal/Terminal', async () => {
   };
 });
 
-import { UNSEEN_RESUME_LIMIT, UNSEEN_RESUME_TIMEOUT_MS, UnseenResumeHost } from '../UnseenResumeHost';
+import { UNSEEN_RESUME_LIMIT, UNSEEN_RESUME_SETTLE_MS, UNSEEN_RESUME_TIMEOUT_MS, UnseenResumeHost } from '../UnseenResumeHost';
 import { forgetAutoResumeClaims } from '../../Pane/Pane';
 import { useStore } from '../../../stores';
 
@@ -45,6 +47,7 @@ let list: ReturnType<typeof vi.fn>;
 let writeLaunch: ReturnType<typeof vi.fn>;
 let sessions: Listed[];
 let connected: ((info?: { replaced?: boolean }) => void) | undefined;
+let daemonUp: boolean;
 
 function leaf(n: number, ptyId = `p${n}`): PaneLeaf {
   const pane = createLeafPane();
@@ -84,12 +87,14 @@ beforeEach(() => {
   useStore.setState({ ...useStore.getInitialState(), paneGate: 'ready' } as never);
   forgetAutoResumeClaims();
   created = '';
+  throwing = '';
+  daemonUp = true;
   connected = undefined;
   writeLaunch = vi.fn().mockResolvedValue(undefined);
   list = vi.fn(async () => sessions);
   (window as unknown as { electronAPI: unknown }).electronAPI = {
     pty: { list, writeLaunch },
-    daemon: { onConnected: (cb: typeof connected) => { connected = cb; return () => undefined; } },
+    daemon: { whenReady: async () => ({ connected: daemonUp }), onDisconnected: () => () => undefined, onConnected: (cb: typeof connected) => { connected = cb; return () => undefined; } },
   };
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -109,6 +114,9 @@ describe('UnseenResumeHost', () => {
     expect(mounted).toEqual(['s1']);
     await pass(500);
     expect(lines()).toEqual([ownLine(1)]);
+    // The terminal answers the queries the agent starts with, so it stays a while.
+    expect(mounted).toEqual(['s1']);
+    await pass(UNSEEN_RESUME_SETTLE_MS);
     expect(mounted).toEqual([]);
   });
 
@@ -178,6 +186,71 @@ describe('UnseenResumeHost', () => {
     expect(mounted).toEqual([`s${count}`]);
   });
 
+  it('a typed line gives the place on while its terminal stays', async () => {
+    const count = UNSEEN_RESUME_LIMIT + 1;
+    const all = Array.from({ length: count }, (_, i) => workspace(`w${i + 1}`, leaf(i + 1), true));
+    seed(all, all.map((_, i) => i + 1));
+    await mount();
+    await pass(500);
+    expect(mounted).toHaveLength(count);
+    await pass(500);
+    expect(lines()).toHaveLength(count);
+  });
+
+  it('a terminal that throws gives its place up too', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const all = Array.from({ length: UNSEEN_RESUME_LIMIT + 1 }, (_, i) => workspace(`w${i + 1}`, leaf(i + 1), true));
+    seed(all, all.map((_, i) => i + 1));
+    writeLaunch.mockImplementation(() => new Promise(() => undefined));
+    throwing = 's1';
+    await mount();
+    expect(mounted).not.toContain(`s${UNSEEN_RESUME_LIMIT + 1}`);
+    await pass(UNSEEN_RESUME_TIMEOUT_MS + 10);
+    expect(mounted).toContain(`s${UNSEEN_RESUME_LIMIT + 1}`);
+    log.mockRestore();
+  });
+
+  it('mounts each pane once when another daemon connects while some still wait', async () => {
+    const all = Array.from({ length: UNSEEN_RESUME_LIMIT + 1 }, (_, i) => workspace(`w${i + 1}`, leaf(i + 1), true));
+    seed(all, all.map((_, i) => i + 1));
+    writeLaunch.mockImplementation(() => new Promise(() => undefined));
+    await mount();
+    forgetAutoResumeClaims();
+    await act(async () => { connected?.({ replaced: true }); });
+    await pass(UNSEEN_RESUME_TIMEOUT_MS + 10);
+    expect(new Set(mounted).size).toBe(mounted.length);
+  });
+
+  it('a waiting pane the person opens is left to itself for good', async () => {
+    const marked = workspace('marked', leaf(1), true);
+    seed([marked], [1]);
+    writeLaunch.mockImplementation(() => new Promise(() => undefined));
+    await mount();
+    const grid = useStore.getState().multiviewIds;
+    act(() => useStore.setState({ multiviewIds: [...grid, marked.id] }));
+    expect(mounted).toEqual([]);
+    act(() => useStore.setState({ multiviewIds: grid }));
+    await pass(500);
+    expect(mounted).toEqual([]);
+  });
+
+  it('gives no place to a conversation whose folder is gone, or to a supervised pane', async () => {
+    seed([workspace('gone', leaf(1), true), workspace('supervised', leaf(2), true)], [1, 2], {
+      supervisionByPtyId: { p2: { status: 'armed', restartCount: 0 } },
+    });
+    act(() => useStore.setState((s) => { s.resumeBindingByPtyId.p1 = { ...binding(1), cwdMissing: true } as never; }));
+    await mount();
+    expect(mounted).toEqual([]);
+  });
+
+  it('mounts nothing without a daemon: a local session would lose its output', async () => {
+    daemonUp = false;
+    seed([workspace('marked', leaf(1), true)], [1]);
+    await mount();
+    await pass(500);
+    expect(mounted).toEqual([]);
+  });
+
   it('starts a replaced session of an unseen pane and resumes in the new shell', async () => {
     const pane = leaf(1, '');
     pane.surfaces[0].pendingRecovery = { sourceSessionId: 'dead', cwd: '/repo', resumeAgent: 'claude', resumeBinding: binding(1) } as never;
@@ -187,7 +260,21 @@ describe('UnseenResumeHost', () => {
     await mount();
     await pass(500);
     expect(lines()).toEqual([ownLine(1)]);
-    expect(mounted).toEqual([]);
+  });
+
+  it('stays with a pane whose session dies while it is mounted, and resumes in the new shell', async () => {
+    const marked = workspace('marked', leaf(1), true);
+    seed([marked], [1]);
+    created = 'p1b';
+    await mount();
+    expect(mounted).toEqual(['s1']);
+    sessions = [{ id: 'p1b', state: 'attached' }];
+    act(() => {
+      useStore.getState().stageDeadPaneRecovery('s1', { sourceSessionId: 'p1', cwd: '/repo', resumeAgent: 'claude', resumeBinding: binding(1) } as never, 'p1');
+      useStore.getState().updateSurfacePtyId((marked.rootPane as PaneLeaf).id, 's1', '');
+    });
+    await pass(500);
+    expect(lines()).toEqual([`p1b: claude --resume ${sid(1)}`]);
   });
 
   it('starts a stored session only for an exact conversation, and asks for them only when it could matter', async () => {
@@ -199,6 +286,16 @@ describe('UnseenResumeHost', () => {
     ];
     await mount();
     expect(list).toHaveBeenCalledWith({ includeSuspended: true });
+    expect(mounted).toEqual(['s1']);
+  });
+
+  it('asks again when the list of stored sessions fails', async () => {
+    seed([workspace('a', leaf(1), true)], []);
+    sessions = [{ id: 'p1', state: 'suspended', resumeBinding: binding(1) }];
+    list.mockRejectedValueOnce(new Error('timeout'));
+    await mount();
+    expect(mounted).toEqual([]);
+    await pass(1_100);
     expect(mounted).toEqual(['s1']);
   });
 

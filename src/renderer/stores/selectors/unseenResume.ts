@@ -8,7 +8,6 @@ import { getLeafPanes } from '../../../shared/paneUtils';
 import { isShadowWorkspaceId } from '../../../shared/pcRail';
 import { isTerminalSurfaceType, splitShownTerminal } from '../../components/Pane/surfaceKinds';
 import { selectWorkerPanelHost } from '../slices/roomSlice';
-import { resumesOnStart, type ResumeHint } from './surfaceShown';
 
 type MountState = Pick<StoreState, 'workspaces' | 'activeWorkspaceId' | 'multiviewIds' | 'parkedWorkspaceIds' | 'appRoute' | 'botsWorkerPanel'>;
 
@@ -37,24 +36,4 @@ export function unseenPanes(state: MountState): UnseenPane[] {
       return surface && isTerminalSurfaceType(surface.surfaceType) ? [{ workspace, pane, surface }] : [];
     });
   });
-}
-
-/**
- * Whether the pane has an exact conversation to go on with. The same rule a
- * hidden mounted pane starts its shell by (`resumesOnStart`, #2398): a plain
- * shell, or a conversation wmux cannot name, never starts unseen.
- * `suspended`: the sessions the daemon keeps stored, by pty id. They carry no
- * offer yet; it comes with the answer to their start.
- */
-export function hasUnseenResume(
-  state: Pick<StoreState, 'resumeHintByPtyId' | 'resumeBindingByPtyId' | 'agentAliveByPtyId' | 'commandRunningByPtyId'>,
-  surface: Surface,
-  suspended: Readonly<Record<string, ResumeHint>>,
-): boolean {
-  const ptyId = surface.ptyId;
-  if (!ptyId) return resumesOnStart(surface.pendingRecovery, true);
-  // A hint outlives an app restart while the resumed agent runs in the daemon.
-  if (state.agentAliveByPtyId[ptyId] === true || state.commandRunningByPtyId[ptyId] === true) return false;
-  const agent = state.resumeHintByPtyId[ptyId];
-  return resumesOnStart(agent ? { resumeAgent: agent, resumeBinding: state.resumeBindingByPtyId[ptyId] } : suspended[ptyId], true);
 }
