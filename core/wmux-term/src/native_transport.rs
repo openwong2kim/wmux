@@ -33,7 +33,13 @@ struct Wake {
     callback: ThreadsafeFunction<(), (), (), napi::Status, false, false, 1>,
     gate: Arc<WakeGate>,
 }
-impl Wake {
+/// `Wake` as the transport keeps it. Behind a trait object, a unit test's
+/// transport (which has none) does not link the callback's Node-API symbols,
+/// which only a Node process provides.
+trait Notify: Send + Sync {
+    fn notify(&self);
+}
+impl Notify for Wake {
     fn notify(&self) {
         if !self.gate.arm() {
             return;
@@ -440,7 +446,7 @@ pub struct NativeTransport {
     #[cfg(windows)]
     reader: Option<std::thread::JoinHandle<()>>,
     /// For a reader started again (`resume_output`).
-    wake: Option<Arc<Wake>>,
+    wake: Option<Arc<dyn Notify>>,
     #[cfg(unix)]
     io: Option<Arc<UnixIo>>,
     receiver: Option<Receiver<Vec<u8>>>,
