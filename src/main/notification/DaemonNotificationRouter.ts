@@ -1,3 +1,4 @@
+import { UNATTENDED_QUESTION } from '../../shared/screenRules/unattended';
 import { HOOK_ACTIVITY_KINDS } from '../../shared/hooks/hookActivityKinds';
 import { isInternalForkPayload } from '../../shared/hooks/internalFork';
 import type { BrowserWindow } from 'electron';
@@ -1156,6 +1157,8 @@ export class DaemonNotificationRouter {
           // so the renderer builds the pane auto-name `(<agent>)` suffix. ev.agent
           // is the display name; mirrors the PTYBridge local-mode broadcast.
           agentSlug: statusSlug ?? null,
+          // What it waits for, in words: no hook reports this question.
+          ...(ev.status === 'awaiting_input' && ev.message === UNATTENDED_QUESTION ? { pendingQuestion: UNATTENDED_QUESTION } : {}),
         });
         // #935 direction 3: recorded at the broadcastMetadataUpdate funnel —
         // withheld statuses never reach `agentStatus` in that payload, so

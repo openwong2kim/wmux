@@ -32,6 +32,7 @@ function rig(over: Partial<HandSendPorts> = {}, level: 'watch' | 'drive' = 'driv
     holdsBoth: () => false,
     approvalPress: () => false,
     bypass: async () => false,
+    apps: () => [],
     paneWorkspace: async () => 'ws-dev',
     submit,
     ...over,
@@ -188,13 +189,21 @@ describe('deliverHandSend', () => {
     expect(await deliverHandSend(late.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'gate' });
   });
 
+  it('types nothing to an agent that can use an app the bot does not have', async () => {
+    const had = rig({ apps: (id, botId) => (id === 'pty-api' && botId === A ? ['Gmail'] : []) });
+    expect(await deliverHandSend(had.ports, A, { pane: '#api', text: 'read my mail' })).toMatchObject({ ok: false, code: 'drive_refused', message: expect.stringContaining('ask the owner to give you Gmail') });
+    expect(had.submit).not.toHaveBeenCalled();
+  });
+
   it('stops before the paste when the turn changed or the agent switched to bypassed prompts during the wait', async () => {
-    for (const change of ['turn', 'bypass'] as const) {
+    for (const change of ['turn', 'bypass', 'app'] as const) {
       let wake = 'w-1';
       let bypass = false;
-      const r = rig({ wakeId: () => wake, bypass: async () => bypass });
+      let app = false;
+      const r = rig({ wakeId: () => wake, bypass: async () => bypass, apps: () => (app ? ['Gmail'] : []) });
       r.submit.mockImplementation(async (_p: string, _t: string, opts: { guardKey: string }) => {
         if (change === 'turn') wake = 'w-2';
+        else if (change === 'app') app = true;
         else bypass = true;
         const why = (await getDeliveryCheck(opts.guardKey)?.beforePaste?.()) ?? null;
         return (why ? { ok: false, reason: 'guard_refused', detail: why } : { ok: true }) as GatedSubmitResult;

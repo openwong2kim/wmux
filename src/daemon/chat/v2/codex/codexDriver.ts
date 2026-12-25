@@ -37,10 +37,11 @@ import {
   CODEX_MIN_VERSION,
   CODEX_SANDBOX,
   CODEX_CLIENT_NAME,
+  CODEX_PROCESS_MARKER,
+  CODEX_SPAWN_ARGS,
   changeTitle,
   changesKey,
   codexQuestions,
-  codexSpawnArgs,
   codexVersionFromUserAgent,
   codexVersionSupported,
   commandSummary,
@@ -98,10 +99,11 @@ export interface CodexDriverOptions {
 
 export class CodexDriver implements ChatV2Driver {
   readonly agent = 'codex' as const;
+  /** Codex picks its own thread id, so the sweep cannot match the conversation's. */
+  readonly marker = CODEX_PROCESS_MARKER;
   private readonly backend: ChildBackend;
   private sink: ChatV2DriverSink | null = null;
   private cwd = '';
-  private processMarker: string | undefined;
   private threadId = '';
   private nextRpcId = 0;
   private revisions = 0;
@@ -147,24 +149,16 @@ export class CodexDriver implements ChatV2Driver {
     return this.backend.pid;
   }
 
-  /** The chat record id on the launch line: Codex picks its own thread id, so the sweep matches this. */
-  get marker(): string | undefined {
-    return this.processMarker;
-  }
-
   async start(spec: ChatV2DriverStart, sink: ChatV2DriverSink): Promise<void> {
     if (this.sink) throw new Error('Driver already started');
     if (spec.mode === 'bypass') throw new Error('Codex chat always asks before it runs a command or changes a file; it has no bypass mode.');
-    const marker = spec.chatSessionId ?? '';
-    if (!CHATV2_PROVIDER_SESSION_ID.test(marker)) throw new Error('Codex chat needs the chat record id to start.');
     this.sink = sink;
     this.cwd = spec.cwd;
     const command = this.options.command
       ?? (process.platform === 'win32' ? 'codex' : await whichOnPath('codex', spec.env.PATH ?? ''));
     if (this.stopping) throw new Error('Codex was stopped during startup.');
     if (!command) throw new Error('Codex is not installed: `codex` was not found on PATH.');
-    this.processMarker = marker;
-    await this.backend.start(command, codexSpawnArgs(marker), spec.cwd, spec.env, {
+    await this.backend.start(command, [...CODEX_SPAWN_ARGS], spec.cwd, spec.env, {
       line: (line) => this.handleLine(line),
       exit: (info) => this.handleExit(info),
       stderr: (chunk) => { this.stderrTail = (this.stderrTail + chunk).slice(-STDERR_TAIL_BYTES); },

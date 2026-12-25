@@ -662,7 +662,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   indented row each on a `--stroke` guide under the avatar — the Sidebar's
   status mark (running a muted dot, waiting on the owner the attention
   ring, an error a cross, done a check, a task the owner stopped no mark
-  and the neutral word "Cancelled"), the fan-out mark and the task's
+  and the neutral word "Cancelled"; one still starting the running dot and
+  "Starting…"; one no task is known of no mark and "Not running", never a
+  check), the fan-out mark and the task's
   title in 12px, what a worker waiting on input asks in the needs-you text,
   and under it the branch with its `+N −N` diff counts. Live workers come
   first, then ended tasks (done, failed or cancelled) while their workspace is still
@@ -826,8 +828,11 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   alert dialog: one grouped row per thing it reaches, and where it reaches
   far, a muted "This connection reaches far." and what to narrow, with Edit
   connection… (words only, no tone colour); an untick, or a connection with
-  no tool picked, acts at once; Add connection opens the dialog scoped to
-  this bot; the recipe's
+  no tool picked, acts at once; under an app the bot looks things up in
+  itself, one muted 11px line: "Reads when you ask", the routines that read it
+  (each a link to it in Schedules) and when it last did; an untick of one a
+  routine reads asks in place, with the primary; Add connection opens the
+  dialog scoped to this bot; the recipe's
   checklist), **Memory & skills** (Skills and Memory, below), **What it can
   do** (by engine, below) and **Stop or remove** (New conversation, Stop,
   Delete bot, below). A My Hermes bot shows no Work or
@@ -1209,9 +1214,13 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   line says so ("Looking in Google Calendar") with **Stop** (secondary, sm)
   under it; it goes once the look-up ends. The answer is a system line too
   ("From Google Calendar"), never the bot's bubble, since the bot has not
-  seen it: its text shows whole, in the size and ink of a message, and none of these lines is ever
-  one of "3 events". It counts as unread and is the chat's preview, as a
-  bot's message is. Without an answer one line says why.
+  seen it: its text shows whole, in the size and ink of a message, and none
+  of these lines is ever one of "3 events". It counts as unread and is the
+  chat's preview, as a bot's message is. Without an answer one line says why.
+  The report of a routine that reads apps is the same line ("Morning report ·
+  from Google Calendar, Gmail"; later than its time: "for 07:00"). One that
+  did not come says why, with **Sign in again** (primary) when that is it,
+  and **Run again** (secondary) beside it.
 - **Threads (owner decision 2026-10-14):** a thread other than General shows
   in the timeline as its first card (its root) — a system line (a task's
   start) as much as a message — carrying the thread's chip when its name
@@ -1295,7 +1304,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   turn, and the muted line under it says "Added", or "Will run next" when it
   came too late. Waiting stays the default. Not on My Hermes. The workers themselves are rows
   under their bot in the list (above), not here; the rail keeps only the
-  tasks the list cannot show — waiting for an agent slot, or done and
+  tasks the list cannot show — waiting for an agent slot, being started with
+  no workspace open yet ("Starting…"), or done and
   resumable with their pane cleared — one 28px row each with Resume; three
   rows, then "+N more". No spinner or shimmer. With nothing working it is
   not drawn.
@@ -1432,7 +1442,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   muted line. Read on open and on every bot event.
 - **Files (2026-12-25):** what a bot made, in one list in the same side
   panel, opened by a **Files** text button beside Work. The panel's head
-  holds a segmented control, **Items | Files**, in the title's place (an
+  holds a segmented control, **Items | Files | Activity**, in the title's place (an
   item's detail and a file keep their Back and title). In a chat
   column under 560px (a side panel open, or a narrow window) one of the two
   buttons stays: Work, or Files while the files show; the control leads to
@@ -1446,6 +1456,19 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   bot's folder has **Show in folder** where a message's file has Save a copy.
   A last muted line says how far back it goes. No count or dot on either
   button: nothing here waits for the owner. Not on the phone.
+- **Activity (2026-12-25):** the third part of that control: what the bot did
+  in the last 30 days, from records wmux keeps anyway. Under the head one
+  28px line, **Went out** with a switch, then the groups of Files. A row is
+  one plain sentence in 13px ("Finished: <task>", "Merged #12", "Made
+  report.md") over its 11px muted detail and time; no glyph, no status
+  colour. It leads to the page on GitHub, the task's thread, the file or the
+  routines' settings; one with nowhere to go is text without a hover fill.
+  Three or more files, key uses or runs of one routine in a row fold into
+  one with a chevron. With **Went out** on, one muted line stands above the
+  rows: "wmux posted or published nothing for this bot in the last 30 days"
+  when there is no row, and at most one reason, the strongest, why wmux
+  cannot tell more; with a gap in its records only the gap. Never a warning
+  per row. Not for a removed bot, not on the phone.
 - **Work items in the chat (owner decision 2026-12-22):** each item also
   shows in the bot's 1:1 as one card at the time the bot added it, drawn as
   the item stands now, so a change updates the same card in place and adds
@@ -1578,10 +1601,17 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   main-text 11px line each when a double click runs it and when its name looks
   like one already there, and a muted one when it holds outside text. "Show in folder" is the only
   link; nothing opens a file. While it waits: Deny (secondary) and Approve
-  (the one primary). Stopped part way: one red line with why, Put back and
-  Finish (secondary). Done: "Done" in `--accent-green`, Undo (secondary) with
-  one muted line on what Undo does and until when. Colour carries the state
-  only. What has no card any more (of a removed bot, or a record that cannot
+  (the one primary). Stopped part way: why, in red, under the file where
+  it stopped, and one red line that names it (or says why, where it is about no
+  file), Put back and Finish (secondary). Done: "Done" in `--accent-green`, Undo (secondary) with
+  one muted line on what Undo does and until when. Files for the Trash stand
+  last, grouped by the folder they are in with "to the Trash" in words beside
+  it, and are counted first in the main-text line above the steps; they have no
+  colour or icon of their own. In a synced or shared folder one main-text line
+  says that they go for the others too. Where wmux may not look
+  into the Trash, one muted line above Undo says so for all of them, and a
+  ghost button beside Undo deletes the copies kept for it, with their size.
+  Colour carries the state only. What has no card any more (of a removed bot, or a record that cannot
   be read) is a stacked row in Settings › Bots, there only while there is one.
 - **Grant confirm (pending owner approval, 2026-12-07):** the connection
   tick's quiet alert dialog shape (480px): title "Let <identity> wake
@@ -1613,8 +1643,13 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   shows and GitHub does not. A text that would not fit the card is refused
   to the bot, never cut. When the bot's conversation holds a signed-in
   task's data, one more plain line asks the owner to check the text shares
-  none of it. The code blocks are the chat's own (Copy, the 320px cap);
-  nothing is tinted. A comment or a new issue has Approve / Deny only, and
+  none of it. The code blocks are the chat's own (Copy, the 320px cap), with
+  long lines wrapped; nothing is tinted. On the computer, the buttons of every approval
+  card (the chip too) are off for 1.5 s after it came or
+  changed, a click counts where they stood still for half a second, and
+  Approve waits, with one muted 11px line, until each part the owner can
+  scroll or open was seen to its end (`Room/steadyPress.ts`); the chip counts
+  only the requests whose card has nothing left to read. No button takes the focus. A comment or a new issue has Approve / Deny only, and
   only these card buttons (desktop or phone) approve it: typed words and
   the chip do not, and an approval carries the card's payload hash, so a
   phone that cannot show the text answers "Approve on the desktop". Once

@@ -68,6 +68,7 @@ import { DictationButton, dictationAvailable } from '../Dictation/DictationButto
 import { getBotWorkFolderPort, putDrop, putSaid } from './BotWorkFolder';
 import { CardPhotos, ROOM_PHOTO_LIMIT, isRoomPhotoPath, photoOnlyCard, registerBotsDropTarget } from './BotsPhotos';
 import BotsFilePanel, { CardFiles, type OpenRoomFile } from './BotsFiles';
+import BotsActivityPanel from './BotsActivity';
 import BotsFilesPanel, { SideTabs, type SideView } from './BotsFilesList';
 import { CardSources } from './CardSources';
 import { renderBrainMarkdown, type MarkdownOptions } from '../shared/BrainMarkdown';
@@ -82,8 +83,9 @@ import { CardAnswers, useWorkspaceNames } from '../Room/CardAnswers';
 import { RoutineRunAgain } from '../Room/RoutineRunAgain';
 import { RunInNewConversation } from '../Room/RunInNewConversation';
 import { isNotStartedCard } from '../../../shared/botRoutine';
+import { isAppText, isSignInOver } from '../../../shared/connectApp';
 import { ApprovePendingChip } from '../Room/ApprovalAnswers';
-import { openConnectors, stopAppLook } from '../Room/AppRequest';
+import { AppRequestAnswers, openConnectors, stopAppLook } from '../Room/AppRequest';
 import { pendingForChip, useApprovals } from '../Room/approvalsStore';
 import { PresenceDot, botPresence } from '../Room/BotChips';
 import { deliveryLine, deliveryTaken, photoPostParams, roomLead, roomPostParams, sentFrom, useMentionPicks, type SentTo } from '../Room/RoomComposer';
@@ -735,7 +737,7 @@ function WorkRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 'wo
  *  there is none, stands below it. */
 const lookedUp = (c: RoomCardData): boolean => c.actor.kind === 'system' && c.notice?.code === 'app.looking' && c.state !== 'open';
 /** What the owner asked an app for is never one of "3 events". */
-const APP_LINES: ReadonlySet<string> = new Set(['app.looking', 'app.answer', 'app.cut', 'app.notAnswered']);
+const APP_LINES: ReadonlySet<string> = new Set(['app.looking', 'app.answer', 'app.cut', 'app.notAnswered', 'app.report', 'app.reportLate', 'app.routineFailed']);
 
 function SystemGroup({ cards: all, thread, ctx }: { cards: RoomCardData[]; thread?: ThreadView; ctx: RowCtx }) {
   const [open, setOpen] = useState(false);
@@ -988,14 +990,18 @@ function TurnLine({ row, ahead, addable, t, now, readOnly }: { row: FactoryBotRo
   );
 }
 
-/** A rail task's state in words: waiting for a slot, or how it ended
+/** A rail task's state in words: waiting for a slot, being started, open
+ *  with its worker's pane gone, or how it ended
  *  (cancelled, failed, in review, done), and whether its worker can resume. */
 function taskRailState(task: BotTaskView, t: T): string {
   if (task.stage === 'waiting_slot') return t('botsPage.worker.waitingSlot');
+  if (task.stage === 'starting') return t('botsPage.worker.starting');
   const state = task.stage === 'cancelled' ? 'taskStatus.cancelled'
     : task.stage === 'failed' ? 'botsPage.worker.failed'
       : task.stage === 'coded' ? 'botsPage.worker.inReview'
-        : null;
+        : task.stage === 'needs_input' ? 'botsPage.worker.needsInput'
+          : task.stage === 'working' ? 'botsPage.worker.notRunning'
+            : null;
   if (!state) return t(task.worker === 'resumable' ? 'botsPage.worker.resumable' : 'botsPage.worker.done');
   return task.worker === 'resumable' ? `${t(state)} · ${t('botsPage.worker.canResume')}` : t(state);
 }
@@ -1023,12 +1029,12 @@ function TaskRow({ task, t, resumePort, readOnly, shownId, onOpen }: { task: Bot
     live.current.mounted = true;
     return () => { live.current.mounted = false; };
   }, []);
-  const waiting = task.stage === 'waiting_slot';
+  const waiting = task.stage === 'waiting_slot' || task.stage === 'starting';
   const resumable = task.worker === 'resumable';
   const paneWorkspaceId = task.workerWorkspaceId ?? task.taskWorkspaceId;
   const paneOpen = useStore((s) => !!paneWorkspaceId && s.workspaces.some((w) => w.id === paneWorkspaceId));
   return (
-    <div className="wmux-bots-rail-row" data-bots-task={task.taskId} data-task-state={waiting ? 'waiting_slot' : resumable ? 'resumable' : 'done'}>
+    <div className="wmux-bots-rail-row" data-bots-task={task.taskId} data-task-state={waiting ? task.stage : resumable ? 'resumable' : 'done'}>
       <span aria-hidden="true" className="inline-block h-[6px] w-[6px] shrink-0 rounded-full border-[1.5px] border-[var(--text-muted)]" />
       <span className="min-w-0 flex-1 truncate text-[12px]" title={[task.title, error ?? taskRailState(task, t), connectorCallsLabel(task.connectorCalls, t)].filter(Boolean).join(' · ')}>
         <span className="text-[var(--text-main)]">{task.title}</span>
@@ -1377,7 +1383,7 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
   const { title, body } = ownerCardText(card, botNames, undefined, t);
   // What the button of a held-back bot's card does shows whole.
   // So does what the owner asked an app for.
-  const foldable = !isRerunCard(card) && card.notice?.code !== 'app.answer' && (body.length > SYSTEM_FOLD_CHARS || body.includes('\n'));
+  const foldable = !isRerunCard(card) && !isAppText(card) && (body.length > SYSTEM_FOLD_CHARS || body.includes('\n'));
   const word = card.kind === 'refusal' || card.kind === 'budget' ? kindLabel(card.kind, t) : null;
   const chip = !isConversationThread(card.threadId) && card.threadId !== hideThread;
   // One alignment per line: a bare line is centred; one with evidence under
@@ -1397,7 +1403,7 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
           <span className="shrink-0 tabular-nums" title={fullTime(card.at)}>· {clockTime(card.at)}</span>
         </div>
         {body && (
-          <div data-card-body data-clamped={foldable && !expanded ? 'true' : undefined} className={card.notice?.code === 'app.answer' ? 'wmux-bots-prose mt-1 text-left' : `mt-0.5 text-left text-[12px] leading-relaxed text-[var(--text-sub)] break-words ${foldable && !expanded ? 'max-h-[39px] overflow-hidden' : ''}`}>
+          <div data-card-body data-clamped={foldable && !expanded ? 'true' : undefined} className={isAppText(card) ? 'wmux-bots-prose mt-1 text-left' : `mt-0.5 text-left text-[12px] leading-relaxed text-[var(--text-sub)] break-words ${foldable && !expanded ? 'max-h-[39px] overflow-hidden' : ''}`}>
             {renderBrainMarkdown(body, { links: true, richCode: true, strictEmphasis: true })}
           </div>
         )}
@@ -1447,7 +1453,10 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
           </div>
         )}
         {applied && <ApplyResultLine result={applied} t={t} />}
-        <RoutineRunAgain card={card} t={t} readOnly={readOnly} />
+        <div className="flex flex-wrap items-start gap-x-1.5">
+          {isSignInOver(card) && !readOnly && card.state !== 'resolved' && <AppRequestAnswers card={card} t={t} />}
+          <RoutineRunAgain card={card} t={t} readOnly={readOnly} />
+        </div>
         <RunInNewConversation card={card} t={t} readOnly={readOnly} />
         {reviewing && skillReview && skillPort && <SkillWindow req={{ kind: 'review', id: skillReview }} port={skillPort} t={t} onClose={() => setReviewing(false)} />}
         {reviewing && tidyBot && <TidyReviewFromChat botId={tidyBot} t={t} onClose={() => setReviewing(false)} />}
@@ -1547,6 +1556,7 @@ function ApplyResultLine({ result, t }: { result: FactoryTaskApplyResult; t: T }
 }
 
 function workerState(worker: BotWorker): string {
+  if (worker.firstQuestion) return 'botsPage.worker.firstQuestion';
   if (worker.needsInput) return 'botsPage.worker.needsInput';
   return worker.waiting ? 'botsPage.worker.waiting' : 'botsPage.worker.running';
 }
@@ -2585,6 +2595,9 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   /** The Files list's filter: kept while a file of it is shown. */
   const [filesFilter, setFilesFilter] = useState('');
   const filesReturn = useRef<string | null>(null);
+  /** The list a file was opened from: Back leads there. */
+  const listedIn = useRef<SideView>('files');
+  const [activityOut, setActivityOut] = useState(false);
   // Whether the panel's own control was used to change it: the focus stays there.
   const byTabs = useRef(false);
   const [prefill, setPrefill] = useState<{ text: string; nonce: number; suggested?: true } | undefined>(undefined);
@@ -2883,9 +2896,10 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     return tasks.filter((task) => {
       const pane = task.workerWorkspaceId ?? task.taskWorkspaceId;
       const ended = task.status === 'completed' || task.status === 'cancelled' || task.status === 'failed';
+      if (task.stage === 'starting') return !tree.some((r) => r.taskId === task.taskId);
       return task.stage === 'waiting_slot' || (!ended && (!pane || !open.has(pane)));
     });
-  }, [tasks, openWorkspaceIds]);
+  }, [tasks, tree, openWorkspaceIds]);
   // PR and issue links become chips: titled from a thread this conversation
   // holds, which they open beside the chat.
   const markdown = useChatMarkdown(bots, cards, roomThreads, onThread);
@@ -2942,6 +2956,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const threadShown = openThread ? threadCards(roomCards, openThread.workspaceId, openThread.threadId) : null;
   const workPanel = workOpen && conversation.kind === 'bot' && !removedBot;
   const filesPanel = side === 'files' && conversation.kind === 'bot';
+  const activityPanel = side === 'activity' && conversation.kind === 'bot' && !removedBot;
   const sideTabs = removedBot || !side ? undefined : <SideTabs value={side} focus={byTabs.current} t={t} onChange={(v) => { setItemAsk(null); byTabs.current = true; filesReturn.current = null; setSide(v); }} />;
   // An item's question: its thread opens in the side panel; a question asked
   // in the 1:1 itself is scrolled to in the chat, the Work panel staying.
@@ -2971,7 +2986,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const empty = shownItems.length === 0;
 
   return (
-    <div ref={areaRef} className="wmux-bots-chat-area" data-worker-open={shownId || openThread || openFile || workPanel || filesPanel ? 'true' : undefined}>
+    <div ref={areaRef} className="wmux-bots-chat-area" data-worker-open={shownId || openThread || openFile || workPanel || filesPanel || activityPanel ? 'true' : undefined}>
     <section className="wmux-bots-chat" data-bots-chat={conversation.id} aria-label={title}>
       <div className="wmux-bots-chat-head">
         <button type="button" data-bots-back onClick={onBack} aria-label={t('botsPage.back')} title={t('botsPage.back')} className={`wmux-bots-back ${FOCUS_RING}`}>
@@ -3106,7 +3121,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         )}
       </div>
     </section>
-    {((openThread && threadShown) || (shownId && shown) || openFile || workPanel || filesPanel) && <SideSplitter areaRef={areaRef} split={split} t={t} onChange={onSplit} />}
+    {((openThread && threadShown) || (shownId && shown) || openFile || workPanel || filesPanel || activityPanel) && <SideSplitter areaRef={areaRef} split={split} t={t} onChange={onSplit} />}
     {openThread && threadShown && (
       <BotsThreadPanel
         key={`${openThread.workspaceId}:${openThread.threadId}`}
@@ -3131,7 +3146,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         api={api}
         t={t}
         onClose={() => setOpenFile(null)}
-        {...(openFile.listed && { onBack: () => { filesReturn.current = openFile.file.id; setOpenFile(null); byTabs.current = false; setSide('files'); } })}
+        {...(openFile.listed && { onBack: () => { filesReturn.current = openFile.file.id; setOpenFile(null); byTabs.current = false; setSide(listedIn.current); }, ...(listedIn.current === 'activity' && { backLabel: t('botsPage.activity.back') }) })}
         style={sideStyle}
       />
     )}
@@ -3161,7 +3176,25 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         tabs={sideTabs}
         filter={filesFilter}
         onFilter={setFilesFilter}
-        onOpen={onOpenFile}
+        onOpen={(open) => { listedIn.current = 'files'; onOpenFile(open); }}
+        returnTo={filesReturn.current}
+        onClose={() => setSide(null)}
+        style={sideStyle}
+      />
+    )}
+    {activityPanel && conversation.kind === 'bot' && (
+      <BotsActivityPanel
+        key={conversation.row.bot.id}
+        botId={conversation.row.bot.id}
+        workspaceId={conversation.row.bot.workspaceId}
+        name={title}
+        t={t}
+        tabs={sideTabs}
+        out={activityOut}
+        onOut={setActivityOut}
+        onOpenFile={(open) => { listedIn.current = 'activity'; onOpenFile(open); }}
+        onOpenThread={onThread}
+        {...(onOpenSettings && { onOpenSettings })}
         returnTo={filesReturn.current}
         onClose={() => setSide(null)}
         style={sideStyle}
@@ -3313,7 +3346,7 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[13px] text-[var(--text-main)]">{r.name}</span>
                         <span className={`block truncate text-[12px] ${r.cls === 'error' ? 'text-[var(--accent-red)]' : 'text-[var(--attention-text)]'}`}>
-                          {r.cls === 'error' ? t('botsPage.needsYou.workerError') : (r.needsInput && r.summary) || t('botsPage.needsYou.workerWaits')}
+                          {r.cls === 'error' ? t('botsPage.needsYou.workerError') : r.firstQuestion ? t('botsPage.worker.firstQuestion') : (r.needsInput && r.summary) || t('botsPage.needsYou.workerWaits')}
                         </span>
                       </span>
                       <button type="button" data-bots-needs-worker-open={r.workspaceId} onClick={() => onOpenWorker(bot.id, r.workspaceId)} className={`wmux-bots-work-link ${FOCUS_RING}`}>

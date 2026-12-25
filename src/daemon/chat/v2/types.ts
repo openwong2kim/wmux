@@ -62,15 +62,9 @@ export interface ChatV2DriverStart {
    * The agent conversation id (`CHATV2_PROVIDER_SESSION_ID`). `new`: start a
    * conversation with this id (Claude `--session-id`); `resume`: continue it
    * (Claude `--resume`). Either way it appears in the agent's argv, which is
-   * the marker the orphan sweep matches.
+   * the marker the orphan sweep matches, unless the driver names another (`marker`).
    */
   providerSession: { id: string; mode: 'new' | 'resume' };
-  /**
-   * The chat record's id (`CHATV2_PROVIDER_SESSION_ID` shape). A driver whose
-   * agent picks its own conversation id (Codex) puts this in argv as the
-   * orphan sweep's marker instead, and reports it as `marker`.
-   */
-  chatSessionId?: string;
 }
 
 /**
@@ -192,7 +186,7 @@ export interface ChatV2ProcessIdentity {
   pid: number;
   /** As `getProcessStartTime` reports it; compared with `sameProcessStartTime`. */
   startTime: string;
-  /** Must appear in the process command line: the provider session id. */
+  /** Must appear in the process command line: the provider session id, or the driver's own `marker`. */
   marker: string;
 }
 

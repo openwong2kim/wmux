@@ -15,21 +15,24 @@ describe.skipIf(process.platform === 'win32')('bash.sh', () => {
   /** The hook at one prompt in `/c/work`, with stand-ins for git and for what Git Bash's own `pwd` adds. */
   const prompt = (env: Record<string, string>): string => execFileSync('bash', ['--noprofile', '--norc', '-c', `
     pwd() { if [ "$1" = -W ]; then echo C:/work/repo; else builtin pwd "$@"; fi; }
-    git() { echo from-git; }
+    git() { echo "from-git$COMMAND_HOOK_LOCK"; }
     . '${HOOKS}/bash.sh'
     PWD=/c/work/repo
     __wmux_prompt_hook
+    git
   `], { encoding: 'utf8', env: { PATH: process.env.PATH, HOSTNAME: os.hostname(), ...env } });
   const folder = (out: string) => parseOsc7Cwd(out.split('\x1b]7;')[1]?.split('\x07')[0] ?? '');
 
   it('in Git Bash reports the folder by its Windows name, and no branch', () => {
     const out = prompt({ MSYSTEM: 'MINGW64' });
     expect(folder(out)).toBe('C:\\work\\repo');
-    expect(out).not.toContain('from-git');
+    expect(out).not.toContain('7727;');
   });
 
-  it('anywhere else reports the branch as before', () => {
-    expect(prompt({})).toContain('\x1b]7727;from-git\x07');
+  it('anywhere else reports the branch as before, with no hook around that one command', () => {
+    const out = prompt({});
+    expect(out).toContain('\x1b]7727;from-gittrue\x07');
+    expect(out.endsWith('from-git\n')).toBe(true);
   });
 });
 

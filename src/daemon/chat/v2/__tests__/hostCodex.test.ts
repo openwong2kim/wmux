@@ -24,7 +24,7 @@ let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chatv2-host-codex-')); });
 afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
-function rig(options: { owners?: (call: number) => string[]; nativeOn?: boolean; commandLine?: string; settingsUpdate?: 'ok' | 'refuse'; failWrite?: FakeCodex['failWrite'] } = {}) {
+function rig(options: { owners?: (call: number) => string[]; nativeOn?: boolean; commandLine?: string; startTime?: string; settingsUpdate?: 'ok' | 'refuse'; failWrite?: FakeCodex['failWrite'] } = {}) {
   let ownerCalls = 0;
   const killed: number[] = [];
   const clock = { now: 100_000 };
@@ -49,7 +49,7 @@ function rig(options: { owners?: (call: number) => string[]; nativeOn?: boolean;
     paneFree: async () => true,
     writeToPane: () => true,
     sendTo: () => true,
-    processIdentity: async () => ({ startTime: 'start-1', commandLine: options.commandLine ?? '' }),
+    processIdentity: async () => ({ startTime: options.startTime ?? 'start-1', commandLine: options.commandLine ?? '' }),
     killTree: async (pid) => { killed.push(pid); },
     processProbe: () => 'gone',
     codexThreadOwners: (threadId) => (threadId === THREAD_ID ? options.owners?.(++ownerCalls) ?? [] : []),
@@ -300,7 +300,7 @@ describe('chat v2 host: a Codex chat', () => {
     await r.host.dispose();
   });
 
-  it('a daemon that starts again stops the app-server the last one left, by the chat id in its argv', async () => {
+  it('a daemon that starts again stops the app-server the last one left, and no other process', async () => {
     const first = rig();
     const b = await first.create();
     // A card left open in the transcript, its id a bare 3.
@@ -308,11 +308,29 @@ describe('chat v2 host: a Codex chat', () => {
     first.fake().note('item/started', { item: { type: 'commandExecution', id: 'call_1', command: 'ls', status: 'inProgress' } });
     first.fake().request(3, 'item/commandExecution/requestApproval', { itemId: 'call_1', command: 'ls', availableDecisions: ['accept', 'decline'] });
     await until(() => first.pending().length === 1);
-    const saved = JSON.parse(fs.readFileSync(path.join(dir, 'chat-sessions', 'v2', `${b.chatSessionId}.json`), 'utf8')) as { process?: { pid: number; marker: string } };
-    expect(saved.process?.marker).toBe(b.chatSessionId);
+    const file = path.join(dir, 'chat-sessions', 'v2', `${b.chatSessionId}.json`);
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as { process?: { pid: number; startTime: string; marker: string } };
+    expect(saved.process).toEqual({ pid: expect.any(Number), startTime: 'start-1', marker: 'app-server' });
     const pid = saved.process?.pid;
     // The daemon dies: nothing is disposed, the record keeps the process.
-    const again = rig({ commandLine: `codex -c wmux_chat_session="${b.chatSessionId}" app-server --listen stdio://` });
+    const restart = async (options: Parameters<typeof rig>[0], process = saved.process) => {
+      // Each start clears the process from the record: put it back as the dead daemon left it.
+      fs.writeFileSync(file, JSON.stringify({ ...saved, process }));
+      const next = rig(options);
+      await next.host.start();
+      await next.host.dispose();
+      return next.killed;
+    };
+    const line = 'codex app-server --listen stdio://';
+    // The pid now belongs to another app-server, or to another program.
+    expect(await restart({ commandLine: line, startTime: 'start-2' })).toEqual([]);
+    expect(await restart({ commandLine: 'codex resume' })).toEqual([]);
+    // A record of the release before: its marker is the chat id, on that release's launch line.
+    const before = { pid: pid!, startTime: 'start-1', marker: b.chatSessionId };
+    expect(await restart({ commandLine: `codex -c wmux_chat_session="${b.chatSessionId}" ${line.slice(6)}` }, before)).toEqual([pid]);
+    expect(await restart({ commandLine: line }, before)).toEqual([]);
+    fs.writeFileSync(file, JSON.stringify(saved));
+    const again = rig({ commandLine: line });
     // A terminal Codex card on this pane under the same bare id: not the dead process's.
     const relayCard = await again.registry.noteNativeDecision({
       sessionId: PANE, agent: 'codex', native: { adapter: 'codex', requestId: '3', threadId: THREAD_ID, relayId: 'relay-1' },
@@ -321,13 +339,9 @@ describe('chat v2 host: a Codex chat', () => {
     await again.host.start();
     expect(again.killed).toEqual([pid]);
     expect(again.pending().map((p) => p.id)).toEqual([relayCard]);
-    const other = rig({ commandLine: 'codex app-server --listen stdio://' });
-    await other.host.start();
-    expect(other.killed).toEqual([]);
     // Every host this test started is stopped before the folder is removed:
     // dispose() waits for the write-back of the records each one loaded. One
-    // at a time, since all three hold the same record.
-    await other.host.dispose();
+    // at a time, since both hold the same record.
     await again.host.dispose();
     await first.host.dispose();
   });

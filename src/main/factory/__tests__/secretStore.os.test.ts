@@ -737,6 +737,89 @@ describe('a key\'s rule', () => {
     expect(fs.statSync(newest).size).toBeGreaterThan(SECRET_USES_LIMITS.FILE_MAX_BYTES);
   });
 
+  it('tells when a bot last read each app itself: only reads that ran, its own, and nothing older than a file it cannot read', async () => {
+    const d = path.join(dir, 'reads');
+    fs.mkdirSync(d);
+    let at = 1_000;
+    const uses = new SecretUseLog(d, () => at++, fs, () => undefined);
+    expect(await uses.lastReads(A)).toEqual({});
+    const read = (botId: string, name: string, calls?: number) => uses.record({ actor: 'bot', purpose: 'bot_read', botId, signIns: [name], ...(calls === undefined ? {} : { calls }) });
+    read(A, 'Mail', 2);
+    read(A, 'Mail', 1);
+    // Before a read there is a line too, and one that called nothing read nothing.
+    read(A, 'Mail');
+    read(A, 'Calendar', 0);
+    read('bot-0000000f', 'Calendar', 1);
+    uses.record({ actor: 'bot', purpose: 'worker_connection', botId: A, taskId: 't1', signIns: ['Notes'] });
+    expect(await uses.lastReads(A)).toEqual({ Mail: 1_001 });
+    fs.writeFileSync(path.join(d, 'uses.2.jsonl'), `${JSON.stringify({ id: 'o', at: 5, botId: A, purpose: 'bot_read', signIns: ['Drive'], calls: 1 })}\n`);
+    expect(await uses.lastReads(A)).toEqual({ Mail: 1_001, Drive: 5 });
+    fs.mkdirSync(path.join(d, 'uses.1.jsonl'));
+    expect(await uses.lastReads(A)).toEqual({ Mail: 1_001 });
+  });
+
+  it('tells what one bot\'s workers were given, over all its files, and where that begins', async () => {
+    const d = path.join(dir, 'uses');
+    fs.mkdirSync(d);
+    let at = 1_000;
+    const uses = new SecretUseLog(d, () => at++, fs, () => undefined);
+    expect(await uses.usesOfBot(A, 0)).toEqual({ uses: [] });
+    uses.record({ actor: 'bot', purpose: 'worker', botId: A, taskId: 't1', title: 'One', items: ['K1'] });
+    const lost = uses.record({ actor: 'bot', purpose: 'worker', botId: A, taskId: 't2', items: ['K2'] });
+    uses.launchFailed(lost as string);
+    uses.record({ actor: 'bot', purpose: 'worker_connection', botId: A, taskId: 't1', signIns: ['Mail'] });
+    uses.record({ actor: 'bot', purpose: 'tool_list', botId: A, signIns: ['Mail'] });
+    uses.record({ actor: 'owner', purpose: 'terminal', items: ['K3'] });
+    uses.record({ actor: 'bot', purpose: 'worker', botId: 'bot-0000000f', taskId: 't9', items: ['K9'] });
+    uses.notAllowed({ botId: A, items: ['K4'], titles: ['No'], outcome: 'refused' });
+    const both = [{ at: 1_003, taskId: 't1', items: [], signIns: ['Mail'] }, { at: 1_000, taskId: 't1', title: 'One', items: ['K1'], signIns: [] }];
+    expect(await uses.usesOfBot(A, 0)).toEqual({ uses: both });
+    expect((await uses.usesOfBot(A, 1_001)).uses).toHaveLength(1);
+    const file = (n: number) => path.join(d, `uses.${n}.jsonl`);
+    for (let n = 1; n < SECRET_USES_LIMITS.FILES; n += 1) fs.writeFileSync(file(n), `${JSON.stringify({ id: `f${n}`, at: 900 - n })}\n`);
+    expect(await uses.usesOfBot(A, 0)).toEqual({ uses: both, since: 896 });
+    expect((await uses.usesOfBot(A, 950)).since).toBeUndefined();
+    // A rotated file is read once, also after it moved a number up.
+    const read: string[] = [];
+    let opened = (_name: string): void => undefined;
+    const real = fs.promises.open;
+    const open = vi.spyOn(fs.promises, 'open').mockImplementation(async (...args) => {
+      const handle = await real(...args);
+      const name = path.basename(String(args[0]));
+      const readFile = handle.readFile.bind(handle);
+      handle.readFile = ((...a: Parameters<typeof readFile>) => { read.push(name); return readFile(...a); }) as typeof handle.readFile;
+      opened(name);
+      return handle;
+    });
+    fs.renameSync(file(4), path.join(d, 'gone'));
+    fs.renameSync(file(3), file(4));
+    expect((await uses.usesOfBot(A, 0)).uses).toEqual(both);
+    expect(read).toEqual(['uses.jsonl']);
+    fs.renameSync(path.join(d, 'gone'), file(3));
+    // One replaced between its opening and its reading is not remembered as the other.
+    const line = (id: string) => `${JSON.stringify({ id, at: 800, actor: 'bot', purpose: 'worker', botId: A, taskId: id })}\n`;
+    fs.writeFileSync(file(1), line('first'));
+    opened = (name) => {
+      if (name !== 'uses.1.jsonl') return;
+      opened = () => undefined;
+      fs.renameSync(file(1), path.join(d, 'moved'));
+      fs.writeFileSync(file(1), line('second'));
+    };
+    const fresh = new SecretUseLog(d, () => at++, fs, () => undefined);
+    const of = async () => (await fresh.usesOfBot(A, 0)).uses.map((u) => u.taskId).filter((id) => id !== 't1');
+    expect(await of()).toEqual(['first']);
+    expect(await of()).toEqual(['second']);
+    open.mockRestore();
+    // A damaged line counts up to the next one written, or else the file's last write.
+    fs.writeFileSync(file(2), `cut sho\n${JSON.stringify({ id: 'n', at: 950 })}\n`);
+    expect(await fresh.usesOfBot(A, 940)).toMatchObject({ since: 950 });
+    expect(await fresh.usesOfBot(A, 960)).not.toHaveProperty('since');
+    fs.appendFileSync(file(2), 'cut sho');
+    const last = await fresh.usesOfBot(A, 0);
+    expect(last.since).toBe(fs.statSync(file(2)).mtimeMs);
+    expect(last).not.toHaveProperty('unread');
+  });
+
   it('a move cut short leaves a gap the next one fills, and no older file is lost to it', () => {
     const d = path.join(dir, 'uses');
     fs.mkdirSync(d);

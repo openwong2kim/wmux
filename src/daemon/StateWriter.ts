@@ -16,7 +16,7 @@ import { stripCredentialValues } from '../shared/envFilter';
 import { isPidAlive } from './phantomExit';
 import { isUsableResumeBinding, isPlausibleResumeSessionId } from '../shared/agentResume';
 import { healCrossProviderBinding } from './transcript/healResumeBinding';
-import { suspendedClockMs } from './heldSessions';
+import { suspendedClockMs, LAYOUT_HELD_TTL_HOURS } from './heldSessions';
 import { REMOTE_DURABLE_MARKER, REMOTE_DURABLE_TTL_HOURS } from '../shared/sshPcContract';
 
 /**
@@ -127,10 +127,22 @@ const DETACHED_TTL_HOURS_DEFAULT = 8;
  * carries REMOTE_DURABLE_MARKER and gets REMOTE_DURABLE_TTL_HOURS instead: a
  * remote client is normally detached for a whole night, and reaping its shell
  * at 8 h would end the work it came back for. Still bounded, so abandoned
- * remote shells age out. Shared by this load path and the daemon's hourly sweep.
+ * remote shells age out. A pane the layout holds (`heldAt`) gets a week for the
+ * same reason: wmux is closed for the night and its agent waits in silence.
  */
-export function detachedTtlHoursFor(session: Pick<DaemonSession, typeof REMOTE_DURABLE_MARKER>, detachedTtlHours: number): number {
-  return session[REMOTE_DURABLE_MARKER] ? Math.max(detachedTtlHours, REMOTE_DURABLE_TTL_HOURS) : detachedTtlHours;
+export function detachedTtlHoursFor(session: Pick<DaemonSession, typeof REMOTE_DURABLE_MARKER | 'heldAt'>, detachedTtlHours: number): number {
+  return Math.max(
+    detachedTtlHours,
+    session[REMOTE_DURABLE_MARKER] ? REMOTE_DURABLE_TTL_HOURS : 0,
+    session.heldAt ? LAYOUT_HELD_TTL_HOURS : 0,
+  );
+}
+
+/** Whether a detached session is past its retention. Shared by the load path and the daemon's hourly sweep. */
+export function detachedExpired(
+  session: Pick<DaemonSession, typeof REMOTE_DURABLE_MARKER | 'heldAt' | 'lastActivity'>, detachedTtlHours: number, nowMs: number,
+): boolean {
+  return nowMs - suspendedClockMs(session) >= detachedTtlHoursFor(session, detachedTtlHours) * 60 * 60 * 1000;
 }
 
 // #1305: retention bound for a SUSPENDED entry that carries `recoveryError` —
@@ -521,7 +533,7 @@ export class StateWriter {
         // plain shell has supervision without exec), so both must exempt —
         // matches the supervised-unit predicate in agentResume.ts.
         if (s.exec || s.supervision) return true;
-        return sinceMs < detachedTtlHoursFor(s, this.detachedTtlHours) * 60 * 60 * 1000;
+        return !detachedExpired(s, this.detachedTtlHours, now);
       }
       return true; // attached: in active use, never TTL-reaped
     });

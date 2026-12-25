@@ -29,7 +29,7 @@ import { onBotRemoved } from './BotRuntime';
 import { getBotFileRecords } from './botFileRecords';
 import { unlistedHeads, type BotCommandRule } from './botCommandAllow';
 import { parseCommandLine } from './botCommandFloor';
-import { BOT_COMMAND_LOG_TEXT_MAX, BotCommandLog } from './botCommandLog';
+import { BOT_COMMAND_LOG_TEXT_MAX, BotCommandLog, setBotCommandLog } from './botCommandLog';
 import { botCommandRuleRefusal, botCommandRuleText, getBotCommandRulesStore, type BotCommandRulesStore } from './botCommandRules';
 import { setBotExecDecisionSink } from './botExec';
 import { probeBotExecSupport, type BotExecSupport } from './botExecSandbox';
@@ -280,6 +280,7 @@ registerFactoryRpcModule('bot-commands', (_router, deps: FactoryHostDeps) => {
     start() {
       const current = new BotCommandLog(deps.wmuxDir());
       log = current;
+      setBotCommandLog(current);
       setBotExecDecisionSink((botId, rec) => {
         if (current.record(botId, rec)) soon(botId);
       });
@@ -310,6 +311,7 @@ registerFactoryRpcModule('bot-commands', (_router, deps: FactoryHostDeps) => {
       for (const t of timers.values()) clearTimeout(t);
       timers.clear();
       log = null;
+      setBotCommandLog(null);
     },
   };
 });

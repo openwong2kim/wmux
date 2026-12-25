@@ -83,7 +83,7 @@ import { CLAUDE_EFFORT_LEVELS } from '../../shared/claudeModels';
 import { isFactKind, type FactFilter } from '../../shared/facts';
 import { normalizeRepoKey } from '../../shared/repoKey';
 import { isOriginPin } from '../../shared/originPin';
-import { emptyUsage, pruneUsage, sanitizeUsage, type BotUsage } from './budget';
+import { emptyUsage, noteSent, pruneUsage, sanitizeUsage, SENT_KEEP_MS, type BotUsage } from './budget';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
 import { LEGACY_TRIAGE_TRIGGERS, LEGACY_VERIFIER_TRIGGERS, defaultTriggers } from './roleDefaults';
 import { parseBotAvatar } from './botAvatar';
@@ -637,7 +637,13 @@ export class BotStore implements BotDirectoryApi {
     const usage = raw.usage && typeof raw.usage === 'object' && !Array.isArray(raw.usage)
       ? (raw.usage as Record<string, unknown>)
       : {};
-    for (const id of this.bots.keys()) this.usage.set(id, sanitizeUsage(usage[id]));
+    for (const id of this.bots.keys()) {
+      const u = sanitizeUsage(usage[id]);
+      this.usage.set(id, u);
+      // What it found missing counts as of now, once: written back at once.
+      const kept = (usage[id] as { sent?: { lostUpTo?: unknown; webUses?: { from?: unknown } } } | undefined)?.sent;
+      if (u.sent?.lostUpTo !== kept?.lostUpTo || u.sent?.webUses?.from !== kept?.webUses?.from) migrated = true;
+    }
     if (migrated) void this.persister.schedule().catch((err) => console.warn(`[factory] bots.json write failed: ${String(err)}`));
   }
 
@@ -833,7 +839,8 @@ export class BotStore implements BotDirectoryApi {
     const guestRule = this.guestRuleRefusal(bot, null);
     if (guestRule) return refuse('invalid_argument', guestRule);
     this.bots.set(id, bot);
-    this.usage.set(id, emptyUsage());
+    const has = normalizeRepoKey(repo?.repoKey);
+    this.usage.set(id, { ...emptyUsage(), sent: { from: now, webUses: { from: now, searches: [], pages: [] }, ...(has ? { repo: { repo: has, from: now } } : {}) } });
     this.changed();
     return { ok: true, bot: copyProfile(bot) };
   }
@@ -972,6 +979,20 @@ export class BotStore implements BotDirectoryApi {
     if (guestRule) return refuse('invalid_argument', guestRule);
     next.updatedAt = this.now();
     this.bots.set(botId, next);
+    // What it could reach until now, for the Activity list.
+    const left = normalizeRepoKey(cur.repo?.repoKey);
+    const usage = this.usage.get(botId) ?? emptyUsage();
+    if (cur.engine.kind !== 'claude-sdk' && next.engine.kind === 'claude-sdk') noteSent(usage, { ownTools: next.updatedAt });
+    const came = normalizeRepoKey(next.repo?.repoKey);
+    if (left !== came) {
+      const { repo: had, repos = [], ...sent } = usage.sent ?? {};
+      usage.sent = {
+        ...sent,
+        repos: [...repos.filter((r) => r.until > next.updatedAt - SENT_KEEP_MS), ...(had ? [{ ...had, until: next.updatedAt }] : [])],
+        ...(came ? { repo: { repo: came, from: next.updatedAt } } : {}),
+      };
+    }
+    this.usage.set(botId, usage);
     this.changed();
     return { ok: true, bot: copyProfile(next) };
   }
