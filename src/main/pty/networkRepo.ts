@@ -36,7 +36,9 @@ const ask = (probe: Probe): Promise<ProbeAnswer> =>
 
 /** From `startDir` up, through the folders it is really in, as far as git goes. */
 async function lookUp(startDir: string): Promise<Found> {
-  const dir = await withoutLinks(startDir);
+  const named = placeIn(startDir, '');
+  if (named === null) return 'unknown';
+  const dir = await withoutLinks(named);
   const found = await walkUp(dir);
   if (found !== 'none') return found;
   // A drive letter can stand for a folder. What is above that counts too.
@@ -60,9 +62,13 @@ export async function withoutLinks(dir: string): Promise<string> {
   throw new Error('too many links');
 }
 
+/** From this length of a folder's path on, git does not see all files of a repository in it, and may go on up. */
+const LONG_PATH = 260 - '/.git/commondir'.length;
+
 async function walkUp(dir: string): Promise<Found> {
   for (;;) {
     const found = await foundIn(dir);
+    if (found === 'here' && dir.length >= LONG_PATH) return 'unknown';
     const up = path.dirname(dir);
     if (found !== 'none' || up === dir) return found;
     dir = up;
@@ -93,7 +99,7 @@ const ODD_NAME = /\uFFFD|^[^\\/]:(?![\\/])|(?:^|[\\/])(?!\.{1,2}(?:[\\/]|$))[^\\
 /**
  * The place that a file in the folder `from` names: as it is written, as git
  * takes it, and from there where it is relative. Null for a name that git does
- * not write.
+ * not write. A pane's own folder is taken the same way.
  */
 const placeIn = (named: string, from: string): string | null =>
   (containsControlChars(named) || ODD_NAME.test(named) ? null : isUncOrDevicePath(named) ? named : path.resolve(from, named));
