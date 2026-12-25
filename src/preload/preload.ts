@@ -1846,16 +1846,19 @@ const electronAPI = {
     // The owner's controls for one routine of a bot (routine.ownerPause /
     // ownerRun / ownerRemove as the operator): the result, or why not.
     routineOwner: async (
-      action: 'pause' | 'resume' | 'run' | 'remove',
+      action: 'pause' | 'resume' | 'run' | 'remove' | 'drop-app',
       botId: string,
       routineId: string,
       /** Run only: the "Couldn't start" card it was asked from (resolved once it runs). */
       card?: { workspaceId: string; cardId: string },
+      /** drop-app only: the app the routine reads no more. */
+      app?: string,
     ): Promise<{ ok: true } | { ok: false; code: string; message: string }> => {
       const resp = (await (action === 'run'
         ? ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerRun', { botId, routineId, ...(card ? { workspaceId: card.workspaceId, cardId: card.cardId } : {}) })
         : action === 'remove'
           ? ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerRemove', { botId, routineId })
+          : action === 'drop-app' ? ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerDropApp', { botId, routineId, app })
           : ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerPause', { botId, routineId, paused: action === 'pause' }))) as { ok?: unknown; error?: unknown; result?: { ok?: unknown; code?: unknown; message?: unknown } } | null;
       if (resp?.ok === true && resp.result?.ok === true) return { ok: true };
       const r = resp?.ok === true ? resp.result : undefined;

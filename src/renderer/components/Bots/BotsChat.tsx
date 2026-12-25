@@ -83,8 +83,9 @@ import { CardAnswers, useWorkspaceNames } from '../Room/CardAnswers';
 import { RoutineRunAgain } from '../Room/RoutineRunAgain';
 import { RunInNewConversation } from '../Room/RunInNewConversation';
 import { isNotStartedCard } from '../../../shared/botRoutine';
+import { isAppText, isSignInOver } from '../../../shared/connectApp';
 import { ApprovePendingChip } from '../Room/ApprovalAnswers';
-import { openConnectors, stopAppLook } from '../Room/AppRequest';
+import { AppRequestAnswers, openConnectors, stopAppLook } from '../Room/AppRequest';
 import { pendingForChip, useApprovals } from '../Room/approvalsStore';
 import { PresenceDot, botPresence } from '../Room/BotChips';
 import { deliveryLine, deliveryTaken, photoPostParams, roomLead, roomPostParams, sentFrom, useMentionPicks, type SentTo } from '../Room/RoomComposer';
@@ -736,7 +737,7 @@ function WorkRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 'wo
  *  there is none, stands below it. */
 const lookedUp = (c: RoomCardData): boolean => c.actor.kind === 'system' && c.notice?.code === 'app.looking' && c.state !== 'open';
 /** What the owner asked an app for is never one of "3 events". */
-const APP_LINES: ReadonlySet<string> = new Set(['app.looking', 'app.answer', 'app.cut', 'app.notAnswered']);
+const APP_LINES: ReadonlySet<string> = new Set(['app.looking', 'app.answer', 'app.cut', 'app.notAnswered', 'app.report', 'app.reportLate', 'app.routineFailed']);
 
 function SystemGroup({ cards: all, thread, ctx }: { cards: RoomCardData[]; thread?: ThreadView; ctx: RowCtx }) {
   const [open, setOpen] = useState(false);
@@ -1378,7 +1379,7 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
   const { title, body } = ownerCardText(card, botNames, undefined, t);
   // What the button of a held-back bot's card does shows whole.
   // So does what the owner asked an app for.
-  const foldable = !isRerunCard(card) && card.notice?.code !== 'app.answer' && (body.length > SYSTEM_FOLD_CHARS || body.includes('\n'));
+  const foldable = !isRerunCard(card) && !isAppText(card) && (body.length > SYSTEM_FOLD_CHARS || body.includes('\n'));
   const word = card.kind === 'refusal' || card.kind === 'budget' ? kindLabel(card.kind, t) : null;
   const chip = !isConversationThread(card.threadId) && card.threadId !== hideThread;
   // One alignment per line: a bare line is centred; one with evidence under
@@ -1398,7 +1399,7 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
           <span className="shrink-0 tabular-nums" title={fullTime(card.at)}>· {clockTime(card.at)}</span>
         </div>
         {body && (
-          <div data-card-body data-clamped={foldable && !expanded ? 'true' : undefined} className={card.notice?.code === 'app.answer' ? 'wmux-bots-prose mt-1 text-left' : `mt-0.5 text-left text-[12px] leading-relaxed text-[var(--text-sub)] break-words ${foldable && !expanded ? 'max-h-[39px] overflow-hidden' : ''}`}>
+          <div data-card-body data-clamped={foldable && !expanded ? 'true' : undefined} className={isAppText(card) ? 'wmux-bots-prose mt-1 text-left' : `mt-0.5 text-left text-[12px] leading-relaxed text-[var(--text-sub)] break-words ${foldable && !expanded ? 'max-h-[39px] overflow-hidden' : ''}`}>
             {renderBrainMarkdown(body, { links: true, richCode: true, strictEmphasis: true })}
           </div>
         )}
@@ -1448,7 +1449,10 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
           </div>
         )}
         {applied && <ApplyResultLine result={applied} t={t} />}
-        <RoutineRunAgain card={card} t={t} readOnly={readOnly} />
+        <div className="flex flex-wrap items-start gap-x-1.5">
+          {isSignInOver(card) && !readOnly && card.state !== 'resolved' && <AppRequestAnswers card={card} t={t} />}
+          <RoutineRunAgain card={card} t={t} readOnly={readOnly} />
+        </div>
         <RunInNewConversation card={card} t={t} readOnly={readOnly} />
         {reviewing && skillReview && skillPort && <SkillWindow req={{ kind: 'review', id: skillReview }} port={skillPort} t={t} onClose={() => setReviewing(false)} />}
         {reviewing && tidyBot && <TidyReviewFromChat botId={tidyBot} t={t} onClose={() => setReviewing(false)} />}
