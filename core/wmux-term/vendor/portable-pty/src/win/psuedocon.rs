@@ -15,6 +15,7 @@ use winapi::um::winbase::{CREATE_BREAKAWAY_FROM_JOB, CREATE_SUSPENDED};
 use std::{mem, ptr};
 use winapi::shared::minwindef::DWORD;
 use winapi::shared::winerror::{ERROR_ACCESS_DENIED, HRESULT, S_OK};
+use winapi::um::consoleapi::SetConsoleCtrlHandler;
 use winapi::um::handleapi::*;
 use winapi::um::processthreadsapi::*;
 use winapi::um::winbase::{
@@ -171,6 +172,12 @@ impl PsuedoCon {
         let cmd_os = OsString::from_wide(&cmdline);
 
         let cwd = cmd.current_directory();
+
+        // wmux: the daemon is started detached (CREATE_NEW_PROCESS_GROUP), which
+        // makes Windows set its "ignore Ctrl+C" flag, and children inherit it: no
+        // program in a pane would stop on Ctrl+C. Clear it before the create, as
+        // node-pty does. A null handler only toggles that flag.
+        unsafe { SetConsoleCtrlHandler(None, 0) };
 
         let mut create = |flags: DWORD| unsafe {
             CreateProcessW(
