@@ -100,7 +100,7 @@ jobs:
         run: |
           sudo bash -c 'grep -rlE "packages\.microsoft\.com|dl\.google\.com" /etc/apt/sources.list.d/ 2>/dev/null | xargs -r rm -f'
           sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y xvfb rpm imagemagick
+          sudo apt-get -o Acquire::Retries=3 install -y xvfb rpm imagemagick zenity
           npm ci --ignore-scripts
           mkdir -p out "$EV"
           printf '#!/bin/sh\nexec xvfb-run -a -s "-screen 0 1600x1000x24" "$@"\n' | sudo tee /usr/local/bin/on-screen > /dev/null
@@ -180,29 +180,69 @@ jobs:
 
       - name: c1. The AppImage as a user starts it, without the FUSE 2 library
         id: c1
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.os != 'ubuntu-24.04' }}
         run: |
           sudo apt-get remove -y 'libfuse2*' || true
           $SCREEN node scripts/linux-open-smoke.mjs --app packages/*.AppImage --cli "$(cat /tmp/cli-path)" --out "$EV/c-appimage/start"
 
       - name: c2. The AppImage with --appimage-extract-and-run
         id: c2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.os != 'ubuntu-24.04' }}
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: $SCREEN node scripts/linux-open-smoke.mjs --app packages/*.AppImage --cli "$(cat /tmp/cli-path)" --out "$EV/c-appimage/extract-and-run"
 
-      - name: c3. If that failed, once more without Chromium's sandbox
+      - name: c3. The AppImage without Chromium's sandbox, by the person's choice
         id: c3
-        if: ${{ !cancelled() && (steps.c1.outcome == 'failure' || steps.c2.outcome == 'failure') }}
+        if: ${{ !cancelled() }}
         run: $SCREEN node scripts/linux-open-smoke.mjs --app packages/*.AppImage --cli "$(cat /tmp/cli-path)" --out "$EV/c-appimage/no-sandbox" --arg --no-sandbox
 
       - name: c4. The same with --appimage-extract-and-run
         id: c4
-        if: ${{ !cancelled() && steps.c2.outcome == 'failure' }}
+        if: ${{ !cancelled() }}
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: $SCREEN node scripts/linux-open-smoke.mjs --app packages/*.AppImage --cli "$(cat /tmp/cli-path)" --out "$EV/c-appimage/extract-and-run-no-sandbox" --arg --no-sandbox
+
+      # Ubuntu 24.04: no sandbox for it, so a dialog and the same text on stderr.
+      - name: c5. Where it cannot start, it says why
+        id: c5
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-24.04' }}
+        run: |
+          mkdir -p "$EV/c-appimage/says-why"
+          export W="$EV/c-appimage/says-why"
+          on-screen bash -c './packages/*.AppImage 2> "$W/stderr.txt" & app=$!; sleep 8; import -window root "$W/dialog.png"; pgrep -ax zenity | cut -c1-300 | tee "$W/dialog.txt"; pkill -x zenity; wait $app; echo "exit code $?" | tee "$W/exit.txt"'
+          cat "$W/stderr.txt"
+          grep -q 'Install the .deb' "$W/stderr.txt"; grep -q zenity "$W/dialog.txt"; grep -qx 'exit code 1' "$W/exit.txt"
+          ! grep -q FATAL "$W/stderr.txt"
+
+      - name: c6. As root
+        id: c6
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$EV/c-appimage/root"
+          code=0; sudo env -u DISPLAY ./packages/*.AppImage 2> "$EV/c-appimage/root/stderr.txt" || code=$?
+          cat "$EV/c-appimage/root/stderr.txt"; echo "exit code $code"
+          [ "$code" = 1 ] && grep -q 'as your own user' "$EV/c-appimage/root/stderr.txt"
+
+      - name: c7. Unpacked, its helper given its rights
+        id: c7
+        if: ${{ !cancelled() }}
+        run: |
+          helper=$(find extracted -name chrome-sandbox)
+          sudo chown root:root "$helper" && sudo chmod 4755 "$helper"
+          $SCREEN node scripts/linux-open-smoke.mjs --app extracted/squashfs-root/AppRun --cli "$(cat /tmp/cli-path)" --out "$EV/c-appimage/unpacked"
+
+      # A person may have allowed this one file: then it must start, not refuse.
+      - name: c8. The AppImage allowed by an AppArmor profile
+        id: c8
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-24.04' }}
+        run: |
+          file=$(realpath packages/*.AppImage)
+          printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile wmux-appimage "%s" flags=(unconfined) {\n  userns,\n}\n' "$file" | sudo tee /etc/apparmor.d/wmux-appimage
+          sudo apparmor_parser -r /etc/apparmor.d/wmux-appimage
+          $SCREEN node scripts/linux-open-smoke.mjs --app "$file" --cli "$(cat /tmp/cli-path)" --out "$EV/c-appimage/allowed-by-profile"
+          sudo apparmor_parser -R /etc/apparmor.d/wmux-appimage
 
       - name: e. The .rpm, its requirements and files
         id: e
