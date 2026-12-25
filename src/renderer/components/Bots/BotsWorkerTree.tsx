@@ -114,6 +114,7 @@ function TreeRow({ row, selected, t, onOpen }: { row: BotTreeRow; selected: bool
   // part of the button's label.
   const label = [treeRowLabel(row, t), connectorCallsLabel(row.connectorCalls, t), prGradesLabel(row.prGrades, Date.now(), t)].filter(Boolean).join(' · ');
   const needsYou = row.state === 'needsYou';
+  const asks = row.firstQuestion ? state : row.summary;
   return (
     <button
       type="button"
@@ -137,8 +138,8 @@ function TreeRow({ row, selected, t, onOpen }: { row: BotTreeRow; selected: bool
           <span className={`min-w-0 truncate text-[12px] ${selected ? 'font-[var(--title-weight,500)] text-[var(--text-main)]' : row.state === 'done' || row.state === 'failed' || row.state === 'cancelled' ? 'text-[var(--text-sub)]' : 'text-[var(--text-main)]'}`}>{row.title}</span>
         </span>
         {/* What a worker waiting on input asks, in the needs-you text. */}
-        {row.summary && (
-          <span data-bots-worker-summary title={row.summary} className="mt-0.5 block truncate text-[11px] text-[var(--attention-text)]">{row.summary}</span>
+        {asks && (
+          <span data-bots-worker-summary title={asks} className="mt-0.5 block truncate text-[11px] text-[var(--attention-text)]">{asks}</span>
         )}
         {row.state === 'running' && <WorkerRowNow workspaceId={row.workspaceId} targets={!!row.targets} t={t} />}
         {/* A reported non-code task's evidence, as the rail says it. */}
