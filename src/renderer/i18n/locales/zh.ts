@@ -2699,6 +2699,7 @@ export const zh = {
   'botsPage.worker.running': "工作者运行中",
   'botsPage.worker.waiting': "工作者在等你",
   'botsPage.worker.needsInput': "工作者需要输入",
+  'botsPage.worker.firstQuestion': "Claude 询问一次：是否可以不再询问直接工作",
   'botsPage.worker.open': "打开",
   'botsPage.worker.openName': "打开 {name}",
   'botsPage.worker.resumable': "已完成 · 可恢复",

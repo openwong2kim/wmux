@@ -28,8 +28,11 @@ import type { BotFolder } from '../../../shared/botFolder';
 import { buildBots, botsRooms, EMPTY_BOTS, latestThreadOf, roomCardsByWorkspace, type BotsModel, type RemovedBotRef } from './botsModel';
 import { useBotWorkflows, type WorkflowOwner } from './useBotWorkflows';
 import { selectBotTaskOwners } from '../Sidebar/botTasks';
+import { getWorkspaceLeafPanes } from '../../../shared/paneUtils';
+import { UNATTENDED_QUESTION } from '../../../shared/screenRules/unattended';
 import { displayWorkspaceName } from '../../utils/fanoutProvenance';
 
+const NO_QUESTIONS: Record<string, true> = {};
 const NO_CLASSES: Record<string, FleetAttentionClass> = {};
 
 /** Bot workers' attention classes (open workspaces only); the same object
@@ -40,6 +43,18 @@ export function selectBotWorkerClasses(state: StoreState): Record<string, FleetA
   const classes = selectWorkspaceAttentionClasses(state);
   const out: Record<string, FleetAttentionClass> = {};
   for (const id of ids) if (classes[id]) out[id] = classes[id];
+  return out;
+}
+
+/** The bot workers' workspaces where a claude stands at its first question. */
+export function selectBotFirstQuestions(state: StoreState): Record<string, true> {
+  const asking = Object.keys(state.surfacePendingQuestion).filter((ptyId) => state.surfacePendingQuestion[ptyId] === UNATTENDED_QUESTION);
+  if (asking.length === 0) return NO_QUESTIONS;
+  const owners = selectBotTaskOwners(state);
+  const out: Record<string, true> = {};
+  for (const w of state.workspaces) {
+    if (owners[w.id] && getWorkspaceLeafPanes(w).some((p) => p.surfaces.some((s) => asking.includes(s.ptyId)))) out[w.id] = true;
+  }
   return out;
 }
 
@@ -75,6 +90,7 @@ export function useBots(port?: FactoryBotPort, groupPort?: BotGroupPort, folderP
   const botTaskOf = useStore(selectBotTaskOwners);
   const taskIdOf = useStore((s) => s.fanoutTaskId);
   const workerClass = useStore(useShallow(selectBotWorkerClasses));
+  const firstQuestion = useStore(useShallow(selectBotFirstQuestions));
   const names = useStore(useShallow(selectWorkspaceIdName));
   const on = !!status?.enabled;
   const { groups, listed: groupsListed } = useBotGroups(groupPort);
@@ -95,12 +111,13 @@ export function useBots(port?: FactoryBotPort, groupPort?: BotGroupPort, folderP
       botTaskOf,
       taskIdOf,
       workerClass,
+      firstQuestion,
       workspaceName: (id) => byId.get(id) ?? null,
       readOnly: !on,
       removed,
       workflows,
     });
-  }, [status, on, bots, groups, timelines, previews, threads, botTaskOf, taskIdOf, workerClass, names, removed, workflows]);
+  }, [status, on, bots, groups, timelines, previews, threads, botTaskOf, taskIdOf, workerClass, firstQuestion, names, removed, workflows]);
   return { status, bots, model, on, listed, groups, groupsListed, folders, reloadFolders };
 }
 
