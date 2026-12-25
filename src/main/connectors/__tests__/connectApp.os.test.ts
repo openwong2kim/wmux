@@ -36,6 +36,9 @@ async function standIn() {
   let takes: string | undefined;
   let grants = 0;
   const tokenIds: Array<string | null> = [];
+  /** Clients whose tool calls it refuses, as Google does: the list is open. */
+  const unmarked = new Map<string, 401 | 403>();
+  const called: string[] = [];
   let mcp = 200;
   let refresh: 'ok' | 'refused' | 'broken' = 'ok';
   const seen: string[] = [];
@@ -57,6 +60,12 @@ async function standIn() {
       if (takes !== undefined && req.headers.authorization !== `Bearer ${takes}`) { res.statusCode = 401; return send({}); }
       if (mcp !== 200) { res.statusCode = mcp; return send({}); }
       const m = JSON.parse(raw);
+      if (m.method === 'tools/call') {
+        called.push(m.params.name);
+        const no = unmarked.get(tokenIds[Number(/access-token-(\d+)$/.exec(req.headers.authorization ?? '')?.[1]) - 1] ?? '');
+        if (no) { res.statusCode = no; return send({}); }
+        return send({ jsonrpc: '2.0', id: m.id, result: { isError: true, content: [{ type: 'text', text: 'an argument is missing' }] } });
+      }
       if (!('id' in m)) { res.statusCode = 202; return res.end(); }
       return send({ jsonrpc: '2.0', id: m.id, result: m.method === 'initialize'
         ? { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'stand-in', version: '1' } }
@@ -67,7 +76,7 @@ async function standIn() {
   await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
   cleanups.push(() => { server.closeAllConnections(); server.close(); });
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { origin, seen, tokenIds, setTools: (t: unknown[]) => { tools = t; }, setTakes: (t: string) => { takes = t; }, setMcp: (n: number) => { mcp = n; }, setRefresh: (m: typeof refresh) => { refresh = m; } };
+  return { origin, seen, tokenIds, unmarked, called, setTools: (t: unknown[]) => { tools = t; }, setTakes: (t: string) => { takes = t; }, setMcp: (n: number) => { mcp = n; }, setRefresh: (m: typeof refresh) => { refresh = m; } };
 }
 
 async function freePort(): Promise<number> {
@@ -87,7 +96,7 @@ async function rig() {
     id: 'pages', name: 'Pages', category: 'productivity', url: `${s.origin}/mcp`, documentation: 'https://pages.example', setup: 'oauth',
     signIn: { issuer: s.origin, authorizationOrigin: s.origin, tokenOrigin: s.origin }, readScopes: ['read'],
   };
-  const mail: ConnectorService = { ...service, id: 'mail', name: 'Mail', url: `${OWN}/mcp`, setup: 'google', signIn: { issuer: OWN, authorizationOrigin: OWN, tokenOrigin: OWN } };
+  const mail: ConnectorService = { ...service, id: 'mail', name: 'Mail', url: `${OWN}/mcp`, setup: 'google', signIn: { issuer: OWN, authorizationOrigin: OWN, tokenOrigin: OWN }, tryTool: 'search' };
   const ownClient = { clientId: 'mine', clientSecret: 'my-secret-value', issuer: OWN, tokenEndpoint: `${OWN}/token`, callbackPort: 0, tokenAuthMethod: 'client_secret_post' as const, offlineAccess: true };
   const asked: string[] = [];
   let person: 'allows' | 'waits' = 'allows';
@@ -112,8 +121,8 @@ async function rig() {
   const app = new ConnectApp({
     get platform() { return platform; },
     store: () => store, oauth: () => oauth, now: () => now,
-    services: [service, mail, { ...mail, id: 'dates', name: 'Dates', url: `${OWN}/mcp/dates` }, { ...service, id: 'chat', url: 'https://chat.example/mcp', setup: 'slack' }],
-    listTools: (c) => listWithSignIn(oauth, { ...c, remote: { ...c.remote!, url: c.remote!.url.replace(OWN, s.origin) } }),
+    services: [service, mail, { ...mail, id: 'dates', name: 'Dates', url: `${OWN}/mcp/dates` }, { ...service, id: 'chat', url: 'https://chat.example/mcp', setup: 'slack' }, { ...mail, id: 'classes', url: `${OWN}/mcp/classes`, preview: true }],
+    listTools: (c, tryTool) => listWithSignIn(oauth, { ...c, remote: { ...c.remote!, url: c.remote!.url.replace(OWN, s.origin) } }, tryTool),
   });
   const offered = async (bot = ADA) => { const r = await app.connect(bot, 'pages'); if (!r.ok) throw new Error(r.code); return r.offer; };
   const own = (extra: Partial<Connector>) => { const r = store.save({ name: 'mine', transport: 'http', remote: { url: service.url, headers: {} }, secrets: [], tools: { mode: 'listed', allowed: [] }, scope: { kind: 'bots', botIds: [] }, enabled: true, ...extra } as Parameters<ConnectorStore['save']>[0]); if (!r.ok) throw new Error(r.message); return r.connector; };
@@ -347,5 +356,37 @@ describe('ConnectApp', () => {
     const r = await rig();
     r.s.setTakes('none');
     expect(await r.app.connect(ADA, 'mail', { ...r.ownClient, callbackPort: await freePort() })).toEqual({ ok: false, code: 'client_refused', signedIn: true });
+  });
+
+  it.each([401, 403] as const)('does not offer an app whose tools a client may not use (%i), and signs in with the next one given', async (status) => {
+    const r = await rig();
+    const bad = { ...r.ownClient, clientId: 'unmarked', callbackPort: await freePort() };
+    r.s.unmarked.set('unmarked', status);
+    expect(await r.app.connect(ADA, 'mail', bad)).toEqual({ ok: false, code: 'client_refused', signedIn: true });
+    expect(r.s.called).toEqual(['search']);
+    // Its sign-in is stored, and the new client is not passed over for it.
+    const good = { ...bad, clientId: 'marked' };
+    const next = await r.app.connect(ADA, 'mail', good);
+    expect(next).toMatchObject({ ok: true, signedIn: true });
+    expect(r.s.tokenIds).toEqual(['unmarked', 'marked']);
+    // The same one given again needs no other sign-in.
+    expect(await r.app.connect(ADA, 'mail', good)).toMatchObject({ ok: true });
+    expect(r.asked).toHaveLength(2);
+  });
+
+  it('takes a client that worked before one that was refused', async () => {
+    const r = await rig();
+    r.s.unmarked.set('unmarked', 403);
+    const port = await freePort();
+    await r.app.connect(ADA, 'mail', { ...r.ownClient, clientId: 'unmarked', callbackPort: port });
+    expect(r.app.clientFrom(ADA, 'dates')).toBe('mail');
+    expect(await r.app.connect(ADA, 'dates', { ...r.ownClient, clientId: 'marked', callbackPort: port })).toMatchObject({ ok: true });
+    expect(r.app.clientFrom(BEN, 'mail')).toBe('dates');
+  });
+
+  it('leaves a service outside the guided setup to the Connectors page', async () => {
+    const r = await rig();
+    expect(await r.app.connect(ADA, 'classes', r.ownClient)).toEqual({ ok: false, code: 'own_client' });
+    expect(r.store.list()).toEqual([]);
   });
 });

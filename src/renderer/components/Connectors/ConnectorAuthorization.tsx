@@ -87,7 +87,7 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
     {!autoStart && status !== 'authorizing' && status !== 'confirm' && <details className="w-full" open={manual}>
       <summary>{t('connectors.oauth.advanced')}</summary>
       <label><input type="checkbox" checked={manual} onChange={(e) => setManual(e.target.checked)} /> {t('connectors.oauth.useClient')}</label>
-      {manual && <OAuthClientFields value={client} initial={initialOAuthClient(endpoint)} onChange={setClient} />}
+      {manual && <OAuthClientFields value={client} endpoint={endpoint} onChange={setClient} />}
     </details>}
     <span role="status">{t(`connectors.oauth.${status}`)}</span>
     {held.ended && status === 'signed-out' && <div className="flex w-full flex-wrap items-center gap-2">

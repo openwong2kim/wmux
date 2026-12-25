@@ -19,7 +19,7 @@ import { botTemplate } from '../../shared/bot';
 import type { Connector } from '../../shared/botConnector';
 import type { AppCardAnswer, AppCardRequest, AppCardView, AppOffer, ConnectAppRefusal } from '../../shared/connectApp';
 import type { ConnectorOAuthClient } from '../../shared/connectorOAuth';
-import { CONNECTOR_SERVICES, googleClient, type ConnectorService } from '../../shared/connectorServices';
+import { CONNECTOR_SERVICES, googleClient, guidedByGoogle, type ConnectorService } from '../../shared/connectorServices';
 import type { RoomCard } from '../../shared/room';
 import type { ConnectApp } from '../connectors/connectApp';
 import type { BotNoticeInput } from './botNotices';
@@ -135,7 +135,7 @@ export class AppCards {
     switch (req.act) {
       case 'connect':
         if (req.clientId !== undefined || req.clientSecret !== undefined) {
-          const client = service.setup === 'google' ? googleClient(req.clientId, req.clientSecret) : undefined;
+          const client = guidedByGoogle(service) ? googleClient(req.clientId, req.clientSecret) : undefined;
           if (!client) { this.runs.set(card.id, { botId, service: service.id, why: 'bad_client' }); break; }
           this.clients.set(card.id, client);
         }
@@ -163,7 +163,7 @@ export class AppCards {
   }
 
   private view(card: RoomCard, service: ConnectorService, fixed?: Pick<AppCardView, 'phase'>): AppCardAnswer {
-    const app = { id: service.id, name: service.name, ...(service.setup !== 'oauth' ? { ownClient: true as const } : {}), ...(service.setup === 'google' ? { guide: true as const } : {}), ...(!service.readScopes ? { broad: true as const } : {}) };
+    const app = { id: service.id, name: service.name, ...(service.setup !== 'oauth' ? { ownClient: true as const } : {}), ...(guidedByGoogle(service) ? { guide: true as const } : {}), ...(!service.readScopes ? { broad: true as const } : {}) };
     const botId = card.actor.kind === 'bot' ? card.actor.botId : '';
     const bot = this.deps.bot(botId)?.name ?? '';
     if (fixed) return { ok: true, view: { bot, app, ...fixed } };

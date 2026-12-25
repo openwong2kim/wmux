@@ -295,20 +295,21 @@ export class ConnectorOAuth {
     try { return (await refresh).tokens.access_token; }
     finally { if (this.refreshing.get(id) === refresh) this.refreshing.delete(id); }
   }
-  /** The owner's own client for this issuer, from a stored sign-in (`id`'s
-   *  first), and whose it is: one client serves every service of an issuer.
-   *  With its secret: it never leaves main. */
-  ownerClient(issuer: string, id?: string): { client: ConnectorOAuthClient; from: string } | undefined {
+  /** The owner's own clients for this issuer, from the stored sign-ins, and
+   *  whose each is: one client serves every service of an issuer. With their
+   *  secrets: they never leave main. */
+  ownerClients(issuer: string): Array<{ client: ConnectorOAuthClient; from: string }> {
+    const found: Array<{ client: ConnectorOAuthClient; from: string }> = [];
     let ids: string[];
-    try { ids = this.options.store.ids(); } catch { return undefined; }
-    for (const from of [...(id && ids.includes(id) ? [id] : []), ...ids]) {
+    try { ids = this.options.store.ids(); } catch { return found; }
+    for (const from of ids) {
       try {
         const client = this.options.store.read(from, null)?.suppliedClient;
         // Its scopes were that service's.
-        if (client?.issuer === issuer) { const { scope: _scope, ...rest } = client; return { client: rest, from }; }
+        if (client?.issuer === issuer) { const { scope: _scope, ...rest } = client; found.push({ client: rest, from }); }
       } catch { /* one that cannot be read is not used */ }
     }
-    return undefined;
+    return found;
   }
   /** Whether the service took the stored sign-in no more at its last refresh. */
   refusedByService(id: string): boolean { return this.refused.has(id); }

@@ -1,7 +1,7 @@
 import { useT } from '../../hooks/useT';
 import Input from '../ui/Input';
 import type { ConnectorOAuthClient } from '../../../shared/connectorOAuth';
-import { OWN_CLIENT_PORT, connectorServiceAt } from '../../../shared/connectorServices';
+import { OWN_CLIENT_PORT, connectorServiceAt, guidedByGoogle } from '../../../shared/connectorServices';
 import GoogleClientGuide from './GoogleClientGuide';
 
 export function initialOAuthClient(endpoint: string): ConnectorOAuthClient {
@@ -15,11 +15,11 @@ export function initialOAuthClient(endpoint: string): ConnectorOAuthClient {
     offlineAccess: google,
   };
 }
-export default function OAuthClientFields({ value, initial, onChange }: { value: ConnectorOAuthClient; /** What the fields started with (initialOAuthClient). */ initial?: ConnectorOAuthClient; onChange: (value: ConnectorOAuthClient) => void }) {
+export default function OAuthClientFields({ value, endpoint, onChange }: { value: ConnectorOAuthClient; endpoint?: string; onChange: (value: ConnectorOAuthClient) => void }) {
   const t = useT();
   const update = (key: keyof ConnectorOAuthClient, next: string | number | boolean) => onChange({ ...value, [key]: next });
   // Google: the guide asks for the two values, the rest is filled in and folded.
-  const google = initial?.issuer === 'https://accounts.google.com';
+  const google = guidedByGoogle(connectorServiceAt(endpoint));
   const fields = <>
     {!google && <p>{t('connectors.oauth.clientHint')}</p>}
     {(google ? ['issuer', 'tokenEndpoint', 'scope'] as const : ['clientId', 'clientSecret', 'issuer', 'tokenEndpoint', 'scope'] as const).map((key) => <label key={key}>

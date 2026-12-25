@@ -3369,7 +3369,7 @@ export const pl = {
   'appRequest.clientPasted': "Używa dwóch wklejonych wartości.",
   'appRequest.otherValues': "Wpisz inne wartości",
   'appRequest.why.bad_client': "To nie są dwie wartości klienta Google. Identyfikator klienta kończy się na .apps.googleusercontent.com.",
-  'appRequest.why.client_refused': "Zalogowano, ale Google odrzucił tego klienta. Może mu brakować oznaczenia dla agentów: utwórz nowego z włączoną opcją \"Use this client for an AI-powered agent\" i wpisz jego wartości.",
+  'appRequest.why.client_refused': "Zalogowano, ale Google nie pozwala temu klientowi na odczyt. Może mu brakować oznaczenia dla agentów albo ta usługa jest wyłączona w jego projekcie: utwórz nowego według kroków powyżej, z włączoną opcją \"Use this client for an AI-powered agent\", i wpisz jego wartości.",
   'googleGuide.open': "Otwórz konfigurację Google, zaloguj się na konto, które ma być odczytywane, i wybierz \"Create a new project\".",
   'googleGuide.openButton': "Otwórz konfigurację Google",
   'googleGuide.address': "W sekcji \"Authorized redirect URIs\" naciśnij \"+ Add URI\" i wklej ten adres. Zostaw włączoną opcję \"Use this client for an AI-powered agent\", zaakceptuj warunki i naciśnij \"Continue\".",

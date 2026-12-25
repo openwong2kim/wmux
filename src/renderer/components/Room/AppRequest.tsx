@@ -17,6 +17,7 @@ import Checkbox from '../ui/Checkbox';
 import { CONNECTORS_ROW } from '../Plugins/connectorsRow';
 import { getFactoryBotPort } from './factoryPorts';
 import { useFactoryBots } from './useFactoryBots';
+import { googleClient } from '../../../shared/connectorServices';
 import { Detail } from './OwnerRequestAnswers';
 import GoogleClientGuide, { type GoogleClientValues } from '../Connectors/GoogleClientGuide';
 
@@ -108,6 +109,7 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
   const [busy, setBusy] = useState(false);
   const [values, setValues] = useState<GoogleClientValues>({ clientId: '', clientSecret: '' });
   const [otherValues, setOtherValues] = useState(false);
+  const [typo, setTypo] = useState(false);
   const { phase, offer, consent } = view;
   const offerId = offer?.id;
   useEffect(() => { setOff(new Set()); }, [offerId]);
@@ -121,11 +123,16 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
   const guide = view.app.guide === true && (!view.client || otherValues || view.why === 'bad_client' || view.why === 'client_refused');
   const connect = async () => {
     if (!guide) { await act('connect'); return; }
-    const sent = values;
-    // The secret leaves the window here and is not kept.
-    setValues({ clientId: sent.clientId, clientSecret: '' });
+    // Read here first: the service may show the secret only once, so a slip in
+    // the ID must not cost it.
+    const wrong = !googleClient(values.clientId, values.clientSecret);
+    setTypo(wrong);
+    if (wrong) return;
+    const next = await act('connect', values);
+    if (!next || next.why === 'bad_client') return;
+    // Main has them now, and the window keeps no secret.
+    setValues({ clientId: '', clientSecret: '' });
     setOtherValues(false);
-    await act('connect', sent);
   };
   const toPage = (view.app.ownClient === true && !view.app.guide) || view.why === 'review' || (view.why === 'own_client' && !view.app.guide);
   let body: React.ReactNode;
@@ -155,13 +162,14 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
         {view.app.guide && !guide && (
           <div className="flex flex-wrap items-center gap-2">
             <p className={TEXT} data-testid="app-request-client">{view.client?.from ? t('appRequest.clientFrom', { name: view.client.from }) : t('appRequest.clientPasted')}</p>
-            {!view.client?.from && <Button size="sm" variant="secondary" data-testid="app-request-other-values" onClick={() => setOtherValues(true)}>{t('appRequest.otherValues')}</Button>}
+            <Button size="sm" variant="secondary" data-testid="app-request-other-values" onClick={() => setOtherValues(true)}>{t('appRequest.otherValues')}</Button>
           </div>
         )}
         {guide && <p className={TEXT} data-testid="app-request-setup">{t('appRequest.googleSetup', { app })}</p>}
         {guide && <GoogleClientGuide value={values} onChange={setValues} />}
         {view.kept && <p className={TEXT} data-testid="app-request-kept">{t('appRequest.kept', { app })}</p>}
-        {view.why && <p role="status" className="m-0 text-[13px] text-[var(--text-main)]" data-testid="app-request-why">{t(`appRequest.why.${view.why}`, { app, bot })}</p>}
+        {typo && guide && <p role="status" className="m-0 text-[13px] text-[var(--text-main)]" data-testid="app-request-typo">{t('appRequest.why.bad_client')}</p>}
+        {view.why && !(typo && guide) && <p role="status" className="m-0 text-[13px] text-[var(--text-main)]" data-testid="app-request-why">{t(`appRequest.why.${view.why}`, { app, bot })}</p>}
       </>
     );
     primary = toPage

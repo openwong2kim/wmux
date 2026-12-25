@@ -28,6 +28,14 @@ async function serve(mode: 'ok' | 'auth' | 'redirect' | 'slow' | 'cycle' | 'larg
   return { c, methods, headers };
 }
 describe('MCP connector discovery against a live local HTTP server', () => {
+  it('calls the one tool it is asked to try, and only a tool marked as reading', async () => {
+    const { c, methods } = await serve();
+    // The stand-in answers that call with no tool result: no refusal.
+    expect(await checkConnector(c, {}, undefined, undefined, 'read_mail')).toMatchObject({ status: 'ready', toolCount: 2 });
+    expect(methods.filter((m) => m === 'tools/call')).toHaveLength(1);
+    for (const name of ['send_mail', 'unknown']) expect(await checkConnector(c, {}, undefined, undefined, name)).toMatchObject({ status: 'ready' });
+    expect(methods.filter((m) => m === 'tools/call')).toHaveLength(1);
+  });
   it('initializes and lists tools without executing a tool', async () => {
     const { c, methods, headers } = await serve();
     const r = await checkConnector(c, { Authorization: 'Bearer local-test-only' });

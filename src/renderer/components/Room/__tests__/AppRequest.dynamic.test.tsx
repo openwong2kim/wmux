@@ -114,6 +114,14 @@ describe('a card for an app', () => {
     const type = async (id: string, text: string) => act(async () => { const input = at(id) as HTMLInputElement; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text); input.dispatchEvent(new Event('input', { bubbles: true })); });
     await type('google-guide-id', '1-a.apps.googleusercontent.com'); await type('google-guide-secret', 'GOCSPX-12345678');
     expect(at('google-guide-secret')!.getAttribute('type')).toBe('password');
+    // A slip in the ID is said here: nothing is sent, and the secret stays.
+    await type('google-guide-id', '1-a.apps.googleusercontent');
+    const before = sent.length;
+    await press('app-request-connect');
+    expect(sent).toHaveLength(before);
+    expect(at('app-request-typo')).not.toBeNull();
+    expect((at('google-guide-secret') as HTMLInputElement).value).toBe('GOCSPX-12345678');
+    await type('google-guide-id', '1-a.apps.googleusercontent.com');
     view = { bot: 'Ada', app: google, phase: 'waiting', why: 'not_signed_in', client: {} };
     await press('app-request-connect');
     expect(sent.at(-1)).toMatchObject({ act: 'connect', clientId: '1-a.apps.googleusercontent.com', clientSecret: 'GOCSPX-12345678' });
@@ -133,6 +141,9 @@ describe('a card for an app', () => {
     await open();
     expect(at('google-guide')).toBeNull();
     expect(at('app-request-client')?.textContent).toBe('Uses the Google client you made for gmail.');
+    // It may be gone at Google by now.
+    await press('app-request-other-values');
+    expect(at('google-guide')).not.toBeNull();
   });
 
   it('shows the addresses wmux does not know before the browser opens', async () => {

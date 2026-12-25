@@ -3543,7 +3543,7 @@ export const zh = {
   'appRequest.clientPasted': "使用你粘贴的两个值。",
   'appRequest.otherValues': "输入其他值",
   'appRequest.why.bad_client': "这不是 Google 客户端的两个值。客户端 ID 以 .apps.googleusercontent.com 结尾。",
-  'appRequest.why.client_refused': "你已登录，但 Google 拒绝了此客户端。它可能缺少代理标记：请新建一个开启了“Use this client for an AI-powered agent”的客户端，并输入它的值。",
+  'appRequest.why.client_refused': "你已登录，但 Google 不允许此客户端读取。它可能缺少代理标记，或其项目中未启用此服务：请按上面的步骤新建一个开启了“Use this client for an AI-powered agent”的客户端，并输入它的值。",
   'googleGuide.open': "打开 Google 的设置页面，用要读取的账户登录，然后选择“Create a new project”。",
   'googleGuide.openButton': "打开 Google 设置",
   'googleGuide.address': "在“Authorized redirect URIs”下点击“+ Add URI”并粘贴此地址。保持“Use this client for an AI-powered agent”开启，同意条款，然后点击“Continue”。",

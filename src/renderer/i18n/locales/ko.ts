@@ -2809,7 +2809,7 @@ export const ko = {
   'appRequest.clientPasted': "붙여 넣은 두 값을 씁니다.",
   'appRequest.otherValues': "다른 값 입력",
   'appRequest.why.bad_client': "Google 클라이언트의 값이 아닙니다. 클라이언트 ID는 .apps.googleusercontent.com으로 끝납니다.",
-  'appRequest.why.client_refused': "로그인은 되었지만 Google이 이 클라이언트를 거부했습니다. 에이전트용 표시가 빠졌을 수 있습니다. \"Use this client for an AI-powered agent\"를 켠 클라이언트를 새로 만들고 그 값을 입력하세요.",
+  'appRequest.why.client_refused': "로그인은 되었지만 Google이 이 클라이언트로 읽는 것을 허용하지 않았습니다. 에이전트용 표시가 빠졌거나, 프로젝트에서 이 서비스가 꺼져 있을 수 있습니다. 위 단계대로 \"Use this client for an AI-powered agent\"를 켠 클라이언트를 새로 만들고 그 값을 입력하세요.",
   'googleGuide.open': "Google 설정 화면을 열고, 봇이 읽을 계정으로 로그인한 뒤 \"Create a new project\"를 고르세요.",
   'googleGuide.openButton': "Google 설정 열기",
   'googleGuide.address': "\"Authorized redirect URIs\"에서 \"+ Add URI\"를 누르고 이 주소를 붙여 넣으세요. \"Use this client for an AI-powered agent\"는 켜 둔 채 약관에 동의하고 \"Continue\"를 누르세요.",
