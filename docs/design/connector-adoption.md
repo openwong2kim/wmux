@@ -192,7 +192,8 @@ random state and authorization issuer, and consumes a callback once. Discovery
 requires metadata issuer matching the discovered authorization server. Remote
 servers cannot direct HTTP discovery to a local service. Requests refuse
 redirects, have a 10-second network deadline and a 1 MiB response limit. An
-interactive attempt expires after ten minutes; refresh has a 15-second deadline.
+interactive attempt expires after ten minutes (two with a registered client,
+which holds its fixed callback port); refresh has a 15-second deadline.
 
 The catalog (src/shared/connectorServices.ts) holds where each service signs in:
 its issuer and the origins of its sign-in page and token endpoint, from the

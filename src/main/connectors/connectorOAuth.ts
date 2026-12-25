@@ -236,7 +236,8 @@ export class ConnectorOAuth {
       if (this.waiting.get(id) !== turn) return this.status(id);
       this.waiting.delete(id);
     }
-    if (this.active.has(id) || this.active.size >= 4) return { status: 'busy' };
+    // Counted apart from refreshes, which a sign-in left open must not stop.
+    if (this.active.has(id) || this.active.size - this.refreshing.size >= 4) return { status: 'busy' };
     this.ended.delete(id);
     try { await this.run(id, true, undefined, suppliedClient, changes); return { ...this.status(id), status: 'authorized' }; }
     catch { return { status: 'failed' }; }
@@ -252,7 +253,7 @@ export class ConnectorOAuth {
     // several bot workers' gateways may hold the same connection.
     const pending = this.refreshing.get(id);
     if (pending) return (await pending).tokens.access_token;
-    if (this.active.has(id) || this.active.size >= 4) throw new Error('Authorization busy');
+    if (this.active.has(id) || this.refreshing.size >= 4) throw new Error('Authorization busy');
     const refresh = this.run(id, false, saved);
     this.refreshing.set(id, refresh);
     try { return (await refresh).tokens.access_token; }
@@ -283,7 +284,7 @@ export class ConnectorOAuth {
     const controller = new AbortController();
     this.active.set(id, controller);
     if (interactive && suppliedClient) this.signingIn.set(id, clientKey(suppliedClient.clientId, suppliedClient.issuer));
-    const timer = setTimeout(() => controller.abort(), this.options.timeoutMs ?? (interactive ? 600_000 : 15_000));
+    const timer = setTimeout(() => controller.abort(), this.options.timeoutMs ?? (!interactive ? 15_000 : suppliedClient ? 120_000 : 600_000));
     const valid = () => {
       if (controller.signal.aborted || this.ending.has(id) || this.active.get(id) !== controller || connectorAddressKey(this.options.getConnector(id)) !== snapshot) throw new Error('Authorization changed');
     };
