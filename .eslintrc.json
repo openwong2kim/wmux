@@ -225,6 +225,8 @@
     },
     {
       "files": [
+        "src/main/connectors/appReader.ts",
+        "src/main/connectors/__tests__/appReader.os.test.ts",
         "src/main/connectors/checkConnector.ts",
         "src/main/connectors/connectorOAuth.ts",
         "src/main/connectors/oauthStore.ts",
@@ -236,7 +238,7 @@
           "error",
           {
             "ignore": [
-              "^@modelcontextprotocol/sdk/(?:(?:client|server)/(?:index|streamableHttp|auth)|types)\\.js$"
+              "^@modelcontextprotocol/sdk/(?:(?:client|server)/(?:index|streamableHttp|auth)|types|server/mcp|inMemory)\\.js$"
             ]
           }
         ]

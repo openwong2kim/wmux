@@ -46,6 +46,7 @@
 // processes were confirmed gone are counted, and a turn that could not be
 // interrupted or a gate that could not be cancelled makes the stop partial.
 
+import { botHalted } from './botHalts';
 import { getHandGrants } from './handGrants';
 import type { LedgerEntry } from '../../shared/ledger';
 import type { LedgerListFilter, LedgerUpdateInput, LedgerUpdateResult } from '../../daemon/ledger/TaskLedger';
@@ -417,6 +418,8 @@ export async function stopFactoryWork(ports: FactoryStopPorts, scope: { botId?: 
       }
       lateStops.set(botId, { until: now + LATE_STOP_WINDOW_MS, taskIds: taskIds ? new Set(taskIds) : null });
     }
+    // What the bot had looked up beside its turn, also when no turn runs.
+    botHalted(botId);
     if (!runtime) continue;
     // Before the interrupt, so nothing queued starts once the turn ends.
     if (rest) {

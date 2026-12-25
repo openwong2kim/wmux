@@ -36,6 +36,9 @@ export const BOT_SECRET_RPC = {
   list: 'botSecret.list',
   /** `login_request`: ask the owner to log in to a service. */
   loginRequest: 'botLogin.request',
+  /** `app_ask`: have the owner's question looked up in an app they gave it
+   *  (main/factory/appAsks.ts). */
+  appAsk: 'botApp.ask',
 } as const;
 
 /** Main-window IPC (operator only; the main window's top frame). */

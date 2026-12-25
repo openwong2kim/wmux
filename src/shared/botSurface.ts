@@ -92,7 +92,7 @@ export const FACTORY_RPC_METHODS: readonly RpcMethod[] = [
   // A bot's own work items (shared/botWorkItem.ts).
   WORK_ITEM_RPC,
   BOT_APPROVAL_RPC.request, BOT_APPROVAL_RPC.list,
-  BOT_SECRET_RPC.request, BOT_SECRET_RPC.list, BOT_SECRET_RPC.loginRequest,
+  BOT_SECRET_RPC.request, BOT_SECRET_RPC.list, BOT_SECRET_RPC.loginRequest, BOT_SECRET_RPC.appAsk,
   // A bot's own skills (shared/botSkill.ts).
   BOT_SKILL_RPC.propose, BOT_SKILL_RPC.read,
   // A bot's own notes and the owner's profile (shared/botMemory.ts).
@@ -153,6 +153,7 @@ export const BOT_TOOL_RPC = {
   secret_request: [BOT_SECRET_RPC.request],
   secret_list: [BOT_SECRET_RPC.list],
   login_request: [BOT_SECRET_RPC.loginRequest],
+  app_ask: [BOT_SECRET_RPC.appAsk],
   skill_propose: [BOT_SKILL_RPC.propose],
   skill_read: [BOT_SKILL_RPC.read],
   memory_update: [BOT_MEMORY_RPC.update],
@@ -290,7 +291,7 @@ export const SHARED_SURFACE_TOOLS: readonly BotToolName[] = [
   // outputs main records
   'pr_verdict', 'plan_propose',
   // owner-held acts
-  'approval_request', 'approval_list', 'secret_request', 'secret_list', 'login_request',
+  'approval_request', 'approval_list', 'secret_request', 'secret_list', 'login_request', 'app_ask',
   // feed
   'fact_poll',
   // a look around's suggestions (a look turn only)

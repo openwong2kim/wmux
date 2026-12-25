@@ -48,7 +48,7 @@ const CLEAN_ONLY_TOOLS: readonly BotToolName[] = [
   'memory_update',
   // A guest's wake has no work folder.
   'folder_move', 'folder_propose',
-  'secret_request', 'secret_list', 'login_request',
+  'secret_request', 'secret_list', 'login_request', 'app_ask',
   // A look around's suggestions: a look turn only (lookGate).
   'look_suggest',
   // Web pages: none in a turn on a guest's words.

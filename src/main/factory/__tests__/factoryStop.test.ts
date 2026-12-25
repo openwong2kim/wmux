@@ -2,6 +2,7 @@
 // cancelled ("stopped by owner") without waking their bots, running gates
 // cancelled, worker processes stopped; idempotent; the main window only.
 import * as fs from 'node:fs';
+import { onBotHalted } from '../botHalts';
 import { __resetHandForTesting, getHandGrants } from '../handGrants';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -111,6 +112,17 @@ describe('stopFactoryWork', () => {
     const r = await stopFactoryWork({ ...p, runtime: () => ({ ...runtime, rest: (id: string) => id === LEAD }) });
     expect(pauseRoutines).toHaveBeenCalledWith(undefined, new Set([LEAD]));
     expect(r.botsRested).toBe(1);
+  });
+
+  it('reaches what runs beside a bot whose turn is over, and one listener that fails keeps no other from it', async () => {
+    const heard: Array<string | null> = [];
+    const off = [onBotHalted(() => { throw new Error('no'); }), onBotHalted((id) => heard.push(id))];
+    const { p } = ports({ runtime: () => ({ currentTurn: () => null, interrupt: () => ({ ok: false, code: 'not_running' }) }) });
+    await stopFactoryWork(p, { botId: TRIAGE });
+    expect(heard).toEqual([TRIAGE]);
+    await stopFactoryWork(p, {});
+    expect(heard).toEqual([TRIAGE, LEAD, TRIAGE]);
+    off.forEach((f) => f());
   });
 
   it('takes back the panes the owner handed the stopped bot, and only that bot\'s', async () => {

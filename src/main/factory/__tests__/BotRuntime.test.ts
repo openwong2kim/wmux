@@ -9,6 +9,10 @@ import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrainAdapter, BrainEvent, BrainSendOptions, BrainStartOptions } from '../../deck/BrainAdapter';
 import { BOT_SESSIONS_VERSION, BotRuntime, BotSessionStore, savedMarks, type BotRuntimeDeps, CONTEXT_WAIT_MS, onBotRemoved, isImageApiError, ROOM_RUN_STAGGER_MS, TRANSIENT_RETRY_BASE_MS, TRANSIENT_RETRY_MAX, botSessionsPath, isTransientEngineError, roomRunOf, setBotRuntime, setBotRuntimePorts, usageLimitNoticeOf, usageLimitParkUntil, USAGE_LIMIT_MIN_PARK_MS, __resetBotRuntimePortsForTesting } from '../BotRuntime';
+import { threadTail } from '../factoryWiring';
+import { dmThreadId } from '../../../shared/room';
+import { AppAsks } from '../appAsks';
+import { CONNECTOR_SERVICES } from '../../../shared/connectorServices';
 import { HERMES_NOT_READY_LEAD, HERMES_NOT_YET_LEAD } from '../engineError';
 import type { BotEngineFactory, BotEngineSpawnInput } from '../botEngines';
 import { appRequestTurn } from '../../pipe/handlers/botSecret.rpc';
@@ -24,7 +28,7 @@ import { getHandReads } from '../handGrants';
 import { __resetWebAddressesForTesting, cutPages, mayOpen, noteCutPage } from '../webAddresses';
 import { earlierWakes } from '../earlierRuns';
 import { runningOwnerCardProof, runningOwnerWords } from '../ownerAsked';
-import { setRoomWriter } from '../roomWriter';
+import { RoomWriter, setRoomWriter } from '../roomWriter';
 import { __resetConversationMarksForTesting, cardMarkNews, cardMarksOf, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteConversationSaved, noteMarkRefusal, noteWordsShown, routineWords, setSignedInStaysOut, signedInRefusal, startConversation, conversationFolders } from '../conversationMarks';
 import { WakeTaint, expectWakeTaint, filesTurn, routineHoldsBoth, runningWakeAttended, runningWakeReads, runningWakeWrites, setWakeTaint } from '../wakeTaint';
 import { memoryWriteGate } from '../../pipe/handlers/memory.rpc';
@@ -2015,6 +2019,33 @@ describe('BotRuntime', () => {
     expect(conversationId(id)).toBe(now);
     const resumed = String(again.adapters.at(-1)!.prompts.at(-1));
     expect(seen(resumed)).toEqual([1, 3, 4, 5, 7, 8]);
+  });
+
+  it('the next prompt holds no word of what an app answered the owner, says it is there, and offers no way to it but app_ask', async () => {
+    const writer = new RoomWriter({ dir: path.join(dir, 'app-rooms') });
+    setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false, readThreadTail: (ws, thread, n, opts) => threadTail(writer, ws, thread, n, opts) });
+    const r = rig();
+    const id = createBot(r);
+    const service = CONNECTOR_SERVICES.find((s) => s.id === 'google-calendar')!;
+    const asks = new AppAsks({
+      writer: () => writer, workspaces: () => [], since: () => 0, cost: () => undefined, locked: () => false, works: () => true, turn: () => 'w-1', ownerWords: () => 'What is today?', platform: 'darwin',
+      bot: () => r.store.get(id),
+      connectors: () => [{ id: 'con-1', transport: 'http', secrets: [], remote: { url: service.url, headers: {} }, tools: { mode: 'listed', allowed: ['list_events'] } } as never],
+      reader: () => ({ isReading: () => false, stop: () => undefined, read: async () => ({ ok: true, text: 'Zahnarzt QUOKKA 17:30', cut: true, calls: 1, tools: ['list_events'] }) } as never),
+    });
+    const prompt = async () => { must(r.runtime.wake(id, { threadId: dmThreadId(id) })); await settle(10); const a = r.adapters.at(-1)!; const text = a.prompts.join('\n'); a.end(); await settle(10); return text; };
+    expect(asks.ask({ workspaceId: 'ws-1', botId: id, role: 'lead' }, service.id).ok).toBe(true);
+    await settle(10);
+    expect(writer.read('ws-1', { threadId: dmThreadId(id) }).cards.some((c) => c.body?.includes('QUOKKA'))).toBe(true);
+    const text = await prompt();
+    expect(text).not.toMatch(/QUOKKA|Zahnarzt|17:30/);
+    expect(text).toContain('from their apps (Google Calendar)');
+    expect(text).toContain('app_ask');
+    expect(text).not.toContain('earlier message(s)');
+    // Its conversation holds nothing of the app, now and after the next turn.
+    expect(conversationMarks(id)).toEqual({ tainted: false, signedIn: false });
+    expect(await prompt()).not.toContain('QUOKKA');
+    expect(conversationMarks(id)).toEqual({ tainted: false, signedIn: false });
   });
 
   it('a threaded wake carries the last cards of its thread through the readThreadTail port', async () => {
