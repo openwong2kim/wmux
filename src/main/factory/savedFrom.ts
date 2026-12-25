@@ -31,7 +31,15 @@ import { atomicWriteJSONSync } from '../../daemon/util/atomicWrite/core';
 import { readOrBak } from './readOrBak';
 import { BOT_ID_RE } from '../../shared/bot';
 import { NO_SEARCH_ORIGIN, UNKNOWN_FOLDER, parseSavedTextOrigin, sanitizeConversationFolders, savedTextOrigin } from '../../shared/room';
+import { getBotStore } from './botStore';
 import { fitOrigins, originsToSave } from './conversationMarks';
+
+/** Where a bot's saved words come from when the record cannot say: from a
+ *  folder that is not known, and from one kept out of web searches when the
+ *  owner ever kept one of this bot's so. */
+export function unknownOrigins(botId: string): string[] {
+  return [UNKNOWN_FOLDER, ...(getBotStore()?.get(botId)?.keptFromSearch ? [NO_SEARCH_ORIGIN] : [])];
+}
 
 const VERSION = 1;
 /** Per bot, before entries of texts that are gone are dropped. */
@@ -154,7 +162,7 @@ export class SavedFrom {
    *  not private. One that is gone from the record: not known which. */
   foldersOf(origin: string): string[] | null {
     const e = this.entryOf(origin);
-    if (!e) return [UNKNOWN_FOLDER];
+    if (!e) return unknownOrigins(parseSavedTextOrigin(origin)?.botId ?? '');
     return e.notPrivate ? null : foldersIn(e);
   }
 
@@ -164,7 +172,7 @@ export class SavedFrom {
   of(botId: string, texts: readonly string[]): string[] | null {
     if (texts.length === 0) return null;
     const d = this.load();
-    if (!d) return [UNKNOWN_FOLDER];
+    if (!d) return unknownOrigins(botId);
     const out = new Set<string>();
     for (const t of texts) {
       const key = hashOf(t);

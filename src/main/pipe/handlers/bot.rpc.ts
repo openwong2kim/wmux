@@ -120,6 +120,7 @@ export function pipeProfile(bot: BotProfile, opts: { forBot?: boolean } = {}): B
   const out = { ...bot };
   delete out.avatar;
   delete out.connected;
+  delete out.keptFromSearch;
   if (opts.forBot) {
     delete out.googleRules;
     delete out.folder;

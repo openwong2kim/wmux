@@ -38,6 +38,7 @@ import { getWmuxDir } from '../../daemon/config';
 import { atomicWriteJSONSync } from '../../daemon/util/atomicWrite/core';
 import { fitOrigins } from './conversationMarks';
 import { readOrBak } from './readOrBak';
+import { unknownOrigins } from './savedFrom';
 import { BOT_ID_RE } from '../../shared/bot';
 import { UNKNOWN_FOLDER, sanitizeConversationFolders } from '../../shared/room';
 
@@ -545,7 +546,7 @@ export class BotFileRecords {
    *  folder `root`, brings words from (conversationMarks.ts foldersOfWords); null: none. */
   foldersIn(botId: string, root: string, abs: string): string[] | null {
     const d = this.load();
-    if (!d) return [UNKNOWN_FOLDER];
+    if (!d) return unknownOrigins(botId);
     if (d.from.size === 0 && ![...(d.bots.get(botId)?.values() ?? [])].some((r) => r.folders)) return null;
     let out: string[] | undefined;
     let left: number = BOT_FILE_RECORDS_LIMITS.WALK;

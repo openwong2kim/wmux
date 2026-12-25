@@ -3,6 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { __resetConversationMarksForTesting, cardMarksOf, conversationFolders, conversationNoted, conversationRemembers, foldersOfOrigins, foldersOfWords, noteFoldersShown, noteWordsShown, originsToSave, readNoSearch, setSavedTextFolders, startConversation } from '../conversationMarks';
+import { BotStore, botsFilePath, setBotStore } from '../botStore';
 import { NO_SEARCH_ORIGIN, sanitizeConversationFolders } from '../../../shared/room';
 import { SAVED_FROM_MAX, SavedFrom, setKeptTexts } from '../savedFrom';
 
@@ -247,6 +248,39 @@ describe('SavedFrom', () => {
     expect(s.saving(BOT, 'x', null)).toBe(true);
     expect(s.setPrivate(BOT, ['x'], false)).toBe(false);
     expect(fs.readFileSync(file(), 'utf8')).toBe('{"version":9}');
+  });
+
+  it('when the record cannot say, searches stop only for a bot with a folder that is, or was, kept out of them', async () => {
+    fs.mkdirSync(path.dirname(file()), { recursive: true });
+    fs.writeFileSync(file(), '{"version":9}');
+    const s = new SavedFrom(dir);
+    setSavedTextFolders((o) => s.foldersOf(o));
+    const bots = () => { const b = new BotStore(botsFilePath(dir)); b.load(); return b; };
+    const store = bots();
+    setBotStore(store);
+    const made = store.create({ workspaceId: 'ws-1', name: 'Desk' });
+    if (!made.ok) throw new Error('create');
+    const id = made.bot.id;
+    const searches = (origins: string[] | null) => {
+      startConversation(id, { tainted: false, signedIn: false }, { fresh: true });
+      noteFoldersShown(id, origins ?? []);
+      return [conversationFolders(id), !conversationNoted(id, 'noSearch')];
+    };
+    const gone = [`saved:${id}:${'f'.repeat(64)}`];
+    try {
+      store.setConnected(id, [{ path: '/docs/Bills', access: 'read' }]);
+      expect([searches(s.of(id, ['x'])), searches(gone)]).toEqual([[['?'], true], [['?'], true]]);
+      store.setConnected(id, [{ path: '/docs/Bills', access: 'read', noSearch: true }]);
+      expect([searches(s.of(id, ['x'])), searches(gone)]).toEqual([[['?'], false], [['?'], false]]);
+      // Disconnected since, and after a restart.
+      store.setConnected(id, []);
+      await store.flush();
+      setBotStore(bots());
+      expect([searches(s.of(id, ['x'])), searches(gone)]).toEqual([[['?'], false], [['?'], false]]);
+    } finally {
+      setBotStore(null);
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('drops the oldest entries past the limit, never one whose text is kept or which another names, and those of bots that are gone', () => {
