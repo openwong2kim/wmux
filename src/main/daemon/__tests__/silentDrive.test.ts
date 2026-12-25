@@ -65,6 +65,25 @@ describe('aDriveIsSilent', () => {
     }
   });
 
+  it('is not so on a drive that answers one question after the other, slowly, and takes no longer than a look may', async () => {
+    vi.mocked(fs.promises.stat).mockImplementation((() => new Promise((resolve) => setTimeout(resolve, SILENT_DRIVE_MS / 2, {}))) as unknown as typeof fs.promises.stat);
+    const answered: boolean[] = [];
+    void aDriveIsSilent(Array.from({ length: 20 }, (_, i) => `/Volumes/slow/${i}`)).then((is) => { answered.push(is); });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(answered).toEqual([false]);
+    await vi.advanceTimersByTimeAsync(20 * SILENT_DRIVE_MS);
+  });
+
+  it('is so when one is silent beside a slow one', async () => {
+    vi.mocked(fs.promises.stat).mockImplementation(((dir: string) => (dir.startsWith('/Volumes/nas')
+      ? new Promise((resolve) => owed.push(() => resolve({}))) : new Promise((resolve) => setTimeout(resolve, SILENT_DRIVE_MS / 2, {})))) as unknown as typeof fs.promises.stat);
+    const answered: boolean[] = [];
+    void aDriveIsSilent([...Array.from({ length: 20 }, (_, i) => `/Volumes/slow/${i}`), '/Volumes/nas/a']).then((is) => { answered.push(is); });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(answered).toEqual([true]);
+    await vi.advanceTimersByTimeAsync(20 * SILENT_DRIVE_MS);
+  });
+
   it('is not so when each answers, whatever it says, or when there is no folder', async () => {
     expect(await answerFor('/Users/me/gone', '/tmp/x')).toBe(false);
     expect(await answerFor()).toBe(false);

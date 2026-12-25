@@ -252,6 +252,30 @@ describe('PaneSupervisor', () => {
       expect(sup.getRuntime('s')?.restartCount).toBe(1);
     });
 
+    it('leaves a restart that still waits behind when it is stopped and re-armed, and charges it to nobody', async () => {
+      const { sup, deps, advance } = makeHarness();
+      const waiting: Array<{ isCurrent: () => boolean; done: () => void; fail: (err: Error) => void }> = [];
+      deps.restartSession.mockImplementation((_id: string, isCurrent: () => boolean) =>
+        new Promise<void>((done, fail) => { waiting.push({ isCurrent, done, fail }); }));
+      sup.arm('s', POLICY);
+      sup.onSessionDied({ id: 's', exitCode: 1 });
+      advance(1_000);
+      expect(waiting.map((w) => w.isCurrent())).toEqual([true]);
+      sup.stop('s');
+      expect(waiting.map((w) => w.isCurrent())).toEqual([false]);
+      sup.rearm('s');
+      expect(waiting.map((w) => w.isCurrent())).toEqual([false, true]);
+      waiting[1].done();
+      waiting[0].fail(new Error('not to be started any more'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(restartedEvents(deps)).toHaveLength(1);
+      expect(sup.getRuntime('s')).toMatchObject({ status: 'armed', consecutiveFailures: 0, lastExit: { exitCode: 1 } });
+      // Nothing is started beside the unit that runs.
+      advance(600_000);
+      expect(waiting).toHaveLength(2);
+      expect(sup.getRuntime('s')?.status).toBe('armed');
+    });
+
     it('stays silent when the pane is closed while an async restart is in flight', async () => {
       const { sup, deps, advance } = makeHarness();
       let resolve!: () => void;

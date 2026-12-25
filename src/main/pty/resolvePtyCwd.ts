@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { isLinuxCwd, isWslShell } from '../../shared/wsl';
 import path from 'node:path';
 import type { DeadPaneRecovery } from '../../shared/ptyRecovery';
+import { DRIVE_PATIENCE_MS, folderAnswers } from './networkRepo';
 
 export type PtyCwdSource = 'requested' | 'recovery-spawnCwd' | 'recovery-cwd' | 'recovery-home';
 
@@ -10,9 +11,10 @@ export interface ResolvedPtyCwd {
   safeCwd?: string;
   source: PtyCwdSource;
   /**
-   * #3443 — the folder this create wanted that no longer exists, set only
-   * when no folder validated and the pane starts in home instead. A UNC path
-   * or a file is dropped too, but is not "gone", so it is not named here.
+   * #3443 — the folder this create wanted that no longer exists, or whose
+   * drive does not answer, set only when no folder validated and the pane
+   * starts in home instead. A UNC path or a file is dropped too, but is not
+   * "gone", so it is not named here.
    */
   missingCwd?: string;
 }
@@ -100,12 +102,17 @@ export function resolvePtyCreateCwd(
   };
 }
 
-/** WSL recovery uses the last Linux cwd; legacy spawnCwd may be Windows home. */
-export function resolvePtyCreateCwdForShell(
+/**
+ * WSL recovery uses the last Linux cwd; legacy spawnCwd may be Windows home.
+ * Looking at a folder, or starting a shell in it, holds up everything else for
+ * as long as its drive is silent. So the drive is asked first, and a folder on
+ * one that does not answer counts as missing.
+ */
+export async function resolvePtyCreateCwdForShell(
   requestedCwd: string | undefined,
   recovery: Pick<DeadPaneRecovery, 'spawnCwd' | 'cwd'> | undefined,
   shell?: string,
-): ResolvedPtyCwd {
+): Promise<ResolvedPtyCwd> {
   if (isWslShell(shell) && recovery !== undefined) {
     if (isLinuxCwd(recovery.cwd)) {
       return { incomingCwd: recovery.cwd, safeCwd: recovery.cwd, source: 'recovery-cwd' };
@@ -114,5 +121,17 @@ export function resolvePtyCreateCwdForShell(
       return { incomingCwd: recovery.spawnCwd, safeCwd: recovery.spawnCwd, source: 'recovery-spawnCwd' };
     }
   }
-  return resolvePtyCreateCwd(requestedCwd, recovery, (cwd) => validatePtyCwdForShell(cwd, shell));
+  const until = Date.now() + DRIVE_PATIENCE_MS;
+  const silent = new Set<string | undefined>();
+  for (const cwd of recovery === undefined ? [requestedCwd] : [recovery.cwd, recovery.spawnCwd]) {
+    // Not looked at in any case: a network address, and a folder inside a distro.
+    if (!cwd || path.resolve(cwd).startsWith('\\\\') || (isWslShell(shell) && isLinuxCwd(cwd))) continue;
+    if (!(await folderAnswers(cwd, Math.max(0, until - Date.now())))) silent.add(cwd);
+    else if (validatePtyCwd(cwd)) break;
+  }
+  return resolvePtyCreateCwd(
+    requestedCwd, recovery,
+    (cwd) => (silent.has(cwd) ? undefined : validatePtyCwdForShell(cwd, shell)),
+    (cwd) => silent.has(cwd) || isMissingFolder(cwd),
+  );
 }

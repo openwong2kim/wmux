@@ -125,7 +125,7 @@ import { DictationHost } from '../Dictation/DictationHost';
 import { dictationAvailable } from '../Dictation/DictationButton';
 import AttachRemoteModal from '../Sidebar/AttachRemoteModal';
 import PhonePairDialog from '../StatusBar/PhonePairDialog';
-import { probeProjectConfig, maybeAutoApplyProjectLayout, workspaceProbeCwd } from '../../utils/projectConfigProbe';
+import { maybeAutoApplyProjectLayout, probeProjectConfigUntilAnswered, workspaceProbeCwd } from '../../utils/projectConfigProbe';
 import { serializeTerminalBuffer } from '../../utils/scrollbackDump';
 import { isDaemonModeActive, setDaemonModeActive } from '../../daemon/daemonMode';
 import { noteDaemonConnected, noteDaemonDisconnected, noteDaemonGaveUp, noteDaemonReconnecting, notePaneReattached, notePaneWriteDropped, setDaemonLinkSurfaceResolver, type DaemonPaneRef } from '../../daemon/daemonLinkNotice';
@@ -2226,7 +2226,7 @@ export default function AppLayout() {
       if (probedCwdRef.current.get(ws.id) === cwd) continue;
       probedCwdRef.current.set(ws.id, cwd);
       const wsId = ws.id;
-      void probeProjectConfig(wsId).then((result) => {
+      void probeProjectConfigUntilAnswered(wsId, cwd).then((result) => {
         if (!result?.found) return;
         maybeAutoApplyProjectLayout(wsId);
         const toastKey = `${wsId}:${result.root}`;

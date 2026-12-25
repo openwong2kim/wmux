@@ -495,7 +495,7 @@ async function stageCreate(options: PtyCreateOptions | undefined, botWorker: Bot
         const fence = { env: paneFenceSpawnEnv(staged) };
         // The folder the create resolves to (a dead pane's respawn included),
         // which paneFenceCwdRefusal checks again once the create runs.
-        const folder = resolvePtyCreateCwdForShell(typeof staged.cwd === 'string' ? staged.cwd : undefined, staged.recoveryCwds, shellPath).safeCwd;
+        const folder = (await resolvePtyCreateCwdForShell(typeof staged.cwd === 'string' ? staged.cwd : undefined, staged.recoveryCwds, shellPath)).safeCwd;
         fenced = paneFenceLaunch(paneLine, folder ? path.resolve(folder) : undefined, { wsl }, { fence, ...(support !== undefined ? { support } : {}) });
       } catch (err) {
         throw new Error(`PTY_CREATE: ${(err as Error).message}`);
@@ -871,6 +871,8 @@ export function registerPTYHandlers(
   } = {},
 ): () => void {
   const useDaemon = daemonClient?.isConnected ?? false;
+  /** Other handlers have taken over from these. */
+  let replaced = false;
   // A bot worker's launch writes its own wmux server entry (botWorkerMcp.ts).
   setWorkerMcpResolvers({ entry: currentMcpEntry, registeredLevel: registeredClaudeLevel });
 
@@ -1197,7 +1199,7 @@ export function registerPTYHandlers(
           ? resolveSupervisionPolicy(options.supervision)
           : undefined;
 
-      const cwdResolution = resolvePtyCreateCwdForShell(options?.cwd, options?.recoveryCwds, shell);
+      const cwdResolution = await resolvePtyCreateCwdForShell(options?.cwd, options?.recoveryCwds, shell);
       // A bot's worker starts in the folder its rules or settings were checked in.
       const codexCwdRefusal = guardedCodexCwdRefusal(options, cwdResolution) ?? guardedClaudeCwdRefusal(staged.launch, cwdResolution) ?? paneFenceCwdRefusal(paneFence?.record, cwdResolution);
       if (codexCwdRefusal) throw failCreate(codexCwdRefusal);
@@ -1658,7 +1660,9 @@ export function registerPTYHandlers(
       // spawn even when the caller omitted one.
       const shell = options?.shell
         || (process.platform === 'win32' ? new ShellDetector().getDefault() : (process.env.SHELL || '/bin/bash'));
-      const cwdResolution = resolvePtyCreateCwdForShell(options?.cwd, options?.recoveryCwds, shell);
+      const cwdResolution = await resolvePtyCreateCwdForShell(options?.cwd, options?.recoveryCwds, shell);
+      // That can take a while. What is typed goes to the daemon's panes now, never to a shell started here.
+      if (replaced) throw new Error('PTY_CREATE: the daemon is back; the pane starts there when it is tried again');
       // A bot's worker starts in the folder its rules or settings were checked in.
       const codexCwdRefusal = guardedCodexCwdRefusal(options, cwdResolution) ?? guardedClaudeCwdRefusal(staged.launch, cwdResolution) ?? paneFenceCwdRefusal(paneFence?.record, cwdResolution);
       if (codexCwdRefusal) throw new Error(codexCwdRefusal);
@@ -2770,6 +2774,7 @@ export function registerPTYHandlers(
 
   // Cleanup function
   return () => {
+    replaced = true;
     sessionPromptScheduler.stop();
     ipcMain.removeHandler(IPC.PTY_CREATE);
     ipcMain.removeAllListeners(IPC.PTY_WRITE);

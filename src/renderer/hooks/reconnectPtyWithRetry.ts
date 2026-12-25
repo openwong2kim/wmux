@@ -1,5 +1,6 @@
 import type { DeadPaneRecovery } from '../../shared/ptyRecovery';
 import type { ResumeBinding } from '../../shared/agentResume';
+import type { DriveTrouble } from '../../shared/suspendedSession';
 
 /**
  * RCA A1 — reconnect a live daemon session with retry, distinguishing
@@ -42,8 +43,10 @@ export interface ReconnectResult {
    * banner offers a fresh start in the home directory alongside Retry.
    */
   cwdMissing?: boolean;
-  /** The pane stayed pending because the drive of its folder does not answer: it may try again by itself. */
-  driveSilent?: boolean;
+  /** The pane stayed pending because of the drive its folder is on: it may try again by itself. */
+  drive?: DriveTrouble;
+  /** The folder that cannot be entered. */
+  folder?: string;
   recovery?: DeadPaneRecovery;
   /**
    * #2398 — asked without promote (the pane is hidden) and the session is
@@ -72,7 +75,8 @@ export interface ReconnectSettleInfo {
    */
   promoted?: boolean;
   cwdMissing?: boolean;
-  driveSilent?: boolean;
+  drive?: DriveTrouble;
+  folder?: string;
   rateLimited?: boolean;
   /** Retries ran out; the id is kept unconfirmed (#2398). */
   unconfirmed?: boolean;
@@ -183,7 +187,7 @@ export async function reconnectPtyWithRetry(
       if (isCurrent()) {
         deps.onRecoveryError?.(
           result.error || 'WSL recovery failed. Check the target and retry.',
-          { cwdMissing: result.cwdMissing === true, ...(result.driveSilent ? { driveSilent: true } : {}), ...(started ? { promoted: true } : {}) },
+          { cwdMissing: result.cwdMissing === true, ...(result.drive ? { drive: result.drive } : {}), ...(result.folder ? { folder: result.folder } : {}), ...(started ? { promoted: true } : {}) },
         );
       }
       return null; // Keep the original id, binding and scrollback. Retry is explicit.

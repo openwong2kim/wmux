@@ -134,7 +134,7 @@ export function detachedTtlHoursFor(session: Pick<DaemonSession, typeof REMOTE_D
 }
 
 // #1305: retention bound for a SUSPENDED entry that carries `recoveryError` —
-// a WSL pane whose recovery failed and which is waiting for an explicit user
+// a pane whose recovery failed (WSL, or its drive) and which is waiting for a
 // Retry or close (#1263). Those entries are exempt from suspendedTtlHours,
 // because aging one out discards the only saved conversation binding and
 // buffer-dump reference the pane has. Exempt used to mean immortal: if the

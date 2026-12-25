@@ -100,7 +100,7 @@ describe('promoting a held user shell', () => {
   });
 
   it('finishes as boot recovery does, so its resume offer is the one boot would have given', () => {
-    const held = promote.slice(promote.indexOf('if (!startFresh && heldStart) {'), promote.indexOf('} else if (!startFresh) {'));
+    const held = promote.slice(promote.indexOf('if (!startFresh && (heldStart || waitedForDrive.has(sessionId))) {'), promote.indexOf('} else if (!startFresh) {'));
     expect(held).toMatch(/if \(recordWasMidTurn\(session, Date\.now\(\)\)\) promotedSession\.meta\.resumeContinuePending = true;/);
     expect(held.indexOf('ingestResumeSpool(sessionManager, stateWriter);')).toBeLessThan(held.indexOf('finishRecoveredPane(sessionManager, sessionId);'));
     expect(held.indexOf('finishRecoveredPane(sessionManager, sessionId);')).toBeGreaterThan(0);
@@ -109,7 +109,7 @@ describe('promoting a held user shell', () => {
   it('a start that fails releases the hold and keeps an ordinary pending recovery with its error, never a dead pane', () => {
     const at = promote.indexOf('if (heldStart && !shuttingDown && sessionManager.isStartPending(sessionId)) {');
     expect(at).toBeGreaterThan(0);
-    const failed = promote.slice(at, promote.indexOf('return { ok: false, error: { code: isWslCwdMissingError(err)', at));
+    const failed = promote.slice(at, promote.indexOf('const code = isWslCwdMissingError(err)', at));
     expect(failed).toMatch(/const record = sessionManager\.dropPendingRecovery\(sessionId\);\s*if \(record\) \{\s*sessionManager\.keepPendingRecovery\(record, msg\);\s*stateWriter\.saveImmediate\(buildState\(sessionManager\)\);/);
     // Its record and scrollback stay: no tombstone, and main is not told it died.
     expect(failed).not.toMatch(/'dead'/);

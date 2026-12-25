@@ -21,7 +21,7 @@ vi.mock('@xterm/addon-webgl', () => ({
   WebglAddon: class { constructor() { throw new Error('no WebGL in jsdom'); } },
 }));
 
-type ReconnectAnswer = { success: boolean; promoted?: boolean; deferred?: boolean; recoveryPending?: boolean; driveSilent?: boolean; transient?: boolean; error?: string; resumeAgent?: string; resumeBinding?: { agent: string; sessionId: string; cwd: string } };
+type ReconnectAnswer = { success: boolean; promoted?: boolean; deferred?: boolean; recoveryPending?: boolean; cwdMissing?: boolean; drive?: 'silent' | 'missing'; folder?: string; transient?: boolean; error?: string; resumeAgent?: string; resumeBinding?: { agent: string; sessionId: string; cwd: string } };
 const reconnect = vi.fn<(id: string, opts?: { promote?: boolean; joinOnly?: boolean }) => Promise<ReconnectAnswer>>(async () => ({ success: true }));
 const unsub = () => () => undefined;
 // The pane's own triggers, fired by hand: a supervised restart, its Retry.
@@ -561,7 +561,7 @@ describe('resume on start for a hidden suspended session (#2398 §6-4 option B)'
 // is back, so the pane asks again by itself, beside its Retry.
 describe('a pane that is kept until its drive answers', { timeout: 60_000 }, () => {
   const binding = { agent: 'claude', sessionId: '0c8f6a52-6c1b-4b6e-9a51-2f0d3c4b5a69', cwd: 'Z:\\repo' };
-  const silent: ReconnectAnswer = { success: false, recoveryPending: true, driveSilent: true, error: 'Z:\\repo is not available: its drive does not answer.' };
+  const silent: ReconnectAnswer = { success: false, recoveryPending: true, cwdMissing: true, drive: 'silent', folder: 'Z:\\repo', error: 'Z:\\repo is not available: its drive does not answer.' };
   const back: ReconnectAnswer = { success: true, promoted: true, resumeAgent: 'claude', resumeBinding: binding };
   let isBack = false;
   beforeEach(() => {
@@ -573,19 +573,20 @@ describe('a pane that is kept until its drive answers', { timeout: 60_000 }, () 
   afterEach(() => { vi.useRealTimers(); });
   const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
-  it('starts by itself once it does, with the offer to resume its agent', async () => {
-    reconnect.mockImplementation(async () => (isBack ? back : silent));
-    await render('p-kept', true);
+  it.each(['silent', 'missing'] as const)('starts by itself once it is no longer %s, with the offer to resume its agent', async (drive) => {
+    const id = `p-kept-${drive}`;
+    reconnect.mockImplementation(async () => (isBack ? back : { ...silent, drive }));
+    await render(id, true);
     expect(promoteFlags()).toEqual([true]);
     await pass(30_000);
     const asked = reconnect.mock.calls.length;
     expect(asked).toBeGreaterThan(2);
-    expect(useStore.getState().resumeHintByPtyId['p-kept']).toBeUndefined();
+    expect(useStore.getState().resumeHintByPtyId[id]).toBeUndefined();
     isBack = true;
     await pass(12_000);
     expect(reconnect).toHaveBeenCalledTimes(asked + 1);
-    expect(useStore.getState().resumeHintByPtyId['p-kept']).toBe('claude');
-    expect(useStore.getState().resumeBindingByPtyId['p-kept']).toEqual(binding);
+    expect(useStore.getState().resumeHintByPtyId[id]).toBe('claude');
+    expect(useStore.getState().resumeBindingByPtyId[id]).toEqual(binding);
     // Attached: nothing more is asked.
     await pass(60_000);
     expect(reconnect).toHaveBeenCalledTimes(asked + 1);

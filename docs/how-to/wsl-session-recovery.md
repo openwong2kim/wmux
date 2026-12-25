@@ -23,7 +23,7 @@ budget; simultaneous requests for the same target and directory share the pendin
 probe. Completed results are not cached, so a deleted directory or changed Linux
 user is detected on the next attempt.
 
-If recovery fails, the pane shows the error and **Retry connection**. The original
+If recovery fails, the pane shows the error and **Retry**. The original
 pane ID, conversation binding and buffer remain saved across further restarts,
 outliving the ordinary 7-day suspended-session retention. Fix the distro/directory
 and retry; closing the pane explicitly discards the pending recovery. A missing
@@ -31,7 +31,7 @@ exec-session directory also keeps the pane pending instead of running `--resume`
 in another project.
 
 When the directory itself is gone, the pane says so and offers **Start fresh in
-home** beside Retry, because retrying reopens the same missing directory and
+home folder** beside Retry, because retrying reopens the same missing directory and
 fails the same way for as long as it is missing. Starting fresh keeps the pane's
 ID and its saved buffer and gives up exactly the two things that cannot be
 honoured: it opens your home directory instead, and runs the pane's original

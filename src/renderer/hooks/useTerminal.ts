@@ -11,6 +11,7 @@ import { createEngineDeferral } from '../terminal/wongtty/engineDeferral';
 import { serializeForTransplant } from '../terminal/wongtty/transplant';
 import { SearchAddon } from '@xterm/addon-search';
 import { applyUnicodeWidthModel } from '../../shared/terminalUnicode';
+import type { AgentSlug } from '../../shared/agentIdentity';
 import { isSafeGeometry } from '../../shared/terminalGeometry';
 import { isPrefixTrigger, resolveShortcut } from '../../shared/keymap';
 import { mentionKeyClaim } from '../utils/agentMention';
@@ -1025,7 +1026,7 @@ interface UseTerminalOptions {
   scrollbackFile?: string;
   /** Called once when the first chunk of PTY data is received (useful for hiding restore overlays) */
   onFirstData?: () => void;
-  onRecoveryError?: (message: string | null, info?: { cwdMissing?: boolean; driveSilent?: boolean }) => void;
+  onRecoveryError?: (message: string | null, info?: ReconnectSettleInfo) => void;
   /** Called on right-click to show context menu */
   onContextMenu?: (e: ContextMenuEvent) => void;
   /**
@@ -4909,7 +4910,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     // A rate-limited (or, #2398, an exhausted) give-up keeps the session but no
     // daemon:connected is coming (the daemon never disconnected), so try again
     // on a slow timer until it attaches or this effect is torn down. So does a
-    // pane whose drive does not answer: nothing tells that it is back.
+    // pane that waits for its drive: nothing tells that it is back.
     let slowRetry: ReturnType<typeof setTimeout> | null = null;
     // #2398 — the attempt in flight, and how a settle records a session left
     // suspended while hidden (deferred): the first show promotes it, as does
@@ -5009,7 +5010,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         noteDeferred(info?.deferred === true, info?.resume, !stopKey || paneOwed);
         lastAttemptStarted = info?.promoted === true;
         if (stopKey) stopKeyFoundNotRunning = info?.deferred === true || awaitingRetry || lastAttemptStarted;
-        if ((info?.rateLimited || info?.unconfirmed || info?.awaitingReconcile || info?.driveSilent) && slowRetry === null) {
+        if ((info?.rateLimited || info?.unconfirmed || info?.awaitingReconcile || info?.drive) && slowRetry === null) {
           slowRetry = setTimeout(() => { slowRetry = null; void reattach('rate-limit-retry'); }, 8000 + Math.random() * 4000);
         }
         onRecoveryErrorRef.current?.(message, info);

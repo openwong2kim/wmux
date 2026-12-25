@@ -36,9 +36,11 @@ export interface PaneSupervisorDeps {
    * createSession replay of meta incl. exec + processMonitor re-watch +
    * persist). Owned by daemon/index.ts. May throw (or return a promise that
    * rejects) on spawn failure — the supervisor treats either as a failed
-   * (short) start and backs off.
+   * (short) start and backs off. One that waits before it starts anything asks
+   * `isCurrent` first: supervision was stopped or re-armed, or the pane closed,
+   * where that is false.
    */
-  restartSession(id: string): void | Promise<void>;
+  restartSession(id: string, isCurrent: () => boolean): void | Promise<void>;
   /** True when the session currently holds no live PTY (dead tombstone or gone). */
   isSessionDead(id: string): boolean;
   /** pipeServer.broadcast — supervision events for main/renderer surfaces. */
@@ -64,6 +66,8 @@ interface SupervisedEntry {
   startedAt: number;
   timer?: NodeJS.Timeout;
   nextRestartAt?: number;
+  /** Counts the restarts, and the stops: only the latest is current. */
+  run: number;
 }
 
 export class PaneSupervisor {
@@ -91,6 +95,7 @@ export class PaneSupervisor {
       restartCount: 0,
       consecutiveFailures: 0,
       startedAt: this.now(),
+      run: 0,
     });
   }
 
@@ -120,6 +125,7 @@ export class PaneSupervisor {
       entry.timer = undefined;
       entry.nextRestartAt = undefined;
     }
+    entry.run++;
     this.setStopped(id, entry, 'manual-stop');
     return true;
   }
@@ -235,21 +241,23 @@ export class PaneSupervisor {
   private fireRestart(id: string, entry: SupervisedEntry): void {
     entry.restartCount++;
     entry.startedAt = this.now();
+    const run = ++entry.run;
+    const isCurrent = (): boolean => this.entries.get(id) === entry && entry.run === run;
     const fail = (err: unknown): void => {
       // Spawn failure (e.g. transient ConPTY error 87) — a failed start in
       // the start-limit sense. Re-enter the death path with a synthetic
       // failure so the same backoff/guard machinery applies.
       const msg = err instanceof Error ? err.message : String(err);
       this.deps.log('error', `[supervisor] restart of ${id} failed: ${msg}`);
-      // An async restart can settle after the pane was closed or re-armed;
-      // its failure must not be charged to a different (or no) entry.
-      if (this.entries.get(id) !== entry) return;
+      // An async restart can settle after the pane was closed, or supervision
+      // stopped or re-armed: its failure must not be charged to a later one.
+      if (!isCurrent()) return;
       // startedAt was just stamped → uptime 0 → counts as a short run.
       this.onSessionDied({ id, exitCode: null });
     };
     let pending: void | Promise<void>;
     try {
-      pending = this.deps.restartSession(id);
+      pending = this.deps.restartSession(id, isCurrent);
     } catch (err) {
       fail(err);
       return;

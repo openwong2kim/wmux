@@ -66,14 +66,28 @@ export function promoteOutcome(result: { ok: boolean; notInFlight?: boolean }): 
   return result.ok ? 'attach' : 'failed';
 }
 
-/**
- * What the pane of a failed start does with it: whether it offers the home
- * folder beside Retry, as its own cannot be entered, and whether it tries again
- * by itself, as it does until a silent drive is back.
- */
-export function failedStart(error: { code?: string } | undefined): { cwdMissing: boolean; driveSilent?: true } {
-  const driveSilent = error?.code === 'DRIVE_SILENT';
-  return { cwdMissing: driveSilent || error?.code === 'CWD_MISSING', ...(driveSilent ? { driveSilent } : {}) };
+/** Why a stored pane waits for its drive: that does not answer, or is not connected. */
+export type DriveTrouble = 'silent' | 'missing';
+/** The code of daemon.promoteSession's answer for each. */
+export const DRIVE_CODE = { silent: 'DRIVE_SILENT', missing: 'DRIVE_MISSING' } as const satisfies Record<DriveTrouble, string>;
+
+export interface FailedStart {
+  /** Its folder cannot be entered: the pane offers the home folder beside Retry. */
+  cwdMissing: boolean;
+  /** It waits for its drive: the pane tries again by itself. */
+  drive?: DriveTrouble;
+  /** That folder. */
+  folder?: string;
+}
+
+/** What the pane of a failed start does with it. */
+export function failedStart(error: { code?: string; folder?: string } | undefined): FailedStart {
+  const drive = (['silent', 'missing'] as const).find((trouble) => DRIVE_CODE[trouble] === error?.code);
+  return {
+    cwdMissing: drive !== undefined || error?.code === 'CWD_MISSING',
+    ...(drive ? { drive } : {}),
+    ...(error?.folder ? { folder: error.folder } : {}),
+  };
 }
 
 /**

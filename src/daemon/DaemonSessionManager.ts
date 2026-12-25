@@ -45,7 +45,7 @@ import { getWindowsDefaultShell, resolveBareShellName, resolveLaunchableWindowsE
 import { ENV_KEYS } from '../shared/constants';
 import { containsControlChars } from '../shared/cwdShape';
 import { createDefaultConfig } from './config';
-import { PaneDriveSilent } from './paneDrive';
+import { PaneWaitsForDrive } from './paneDrive';
 import { ringBytes } from './ringLimits';
 import { getProcessCreatedAtFt, getProcessStartTime, isPhantomExit, isPidAlive } from './phantomExit';
 import { kernelStartOf } from '../shared/processStartTime';
@@ -628,7 +628,7 @@ export class DaemonSessionManager extends EventEmitter {
       const wsl = isWslShell(cmd)
         ? await resolveWslCwd(cmd, params.cwd, params.wslTarget, undefined, params.args)
         : undefined;
-      if (params.cwd && !(await this.driveAnswers({ cmd, cwd: params.cwd }))) throw new PaneDriveSilent(params.cwd);
+      if (params.cwd && !(await this.driveAnswers({ cmd, cwd: params.cwd }))) throw new PaneWaitsForDrive(params.cwd, 'silent');
       await params.beforeSpawn?.();
       if (this.pendingCreates.get(params.id) !== token) throw new Error('Session creation cancelled');
       const prepared = this.prepareSpawn({ ...params, cmd }, wsl);

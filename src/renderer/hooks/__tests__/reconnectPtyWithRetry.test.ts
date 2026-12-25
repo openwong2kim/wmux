@@ -193,11 +193,11 @@ describe('reconnectPtyWithRetry (RCA A1 non-destructive contract)', () => {
    expect(clearPtyId).not.toHaveBeenCalled();
  });
 
- it('says of a silent drive that the pane may try again by itself', async () => {
+ it.each(['silent', 'missing'] as const)('says of a drive (%s) that the pane may try again by itself, and which folder waits', async (drive) => {
    const onRecoveryError = vi.fn(); const clearPtyId = vi.fn();
-   const reconnect = vi.fn(async () => ({ success: false, recoveryPending: true, cwdMissing: true, driveSilent: true, error: 'Z:\\repo is not available: its drive does not answer.' }));
+   const reconnect = vi.fn(async () => ({ success: false, recoveryPending: true, cwdMissing: true, drive, folder: 'Z:\\repo', error: 'Z:\\repo is not available: its drive does not answer.' }));
    await reconnectPtyWithRetry('saved-pane', alwaysCurrent, { reconnect, clearPtyId, onRecoveryError, sleep: noSleep });
-   expect(onRecoveryError).toHaveBeenLastCalledWith('Z:\\repo is not available: its drive does not answer.', { cwdMissing: true, driveSilent: true });
+   expect(onRecoveryError).toHaveBeenLastCalledWith('Z:\\repo is not available: its drive does not answer.', { cwdMissing: true, drive, folder: 'Z:\\repo' });
    expect(clearPtyId).not.toHaveBeenCalled();
  });
 

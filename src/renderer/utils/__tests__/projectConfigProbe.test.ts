@@ -5,7 +5,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { useStore } from '../../stores';
-import { decideProjectTrust, maybeAutoApplyProjectLayout } from '../projectConfigProbe';
+import { applyProjectLayoutFresh, decideProjectTrust, maybeAutoApplyProjectLayout, PROBE_AGAIN_MS, probeProjectConfig, probeProjectConfigUntilAnswered } from '../projectConfigProbe';
 import { createLeafPane } from '../../../shared/types';
 import type { ProjectConfigState } from '../../../shared/wmuxProjectConfig';
 
@@ -28,6 +28,71 @@ beforeEach(() => {
 afterEach(() => {
   delete (window as unknown as { electronAPI?: unknown }).electronAPI;
   useStore.setState(saved);
+});
+
+describe('probeProjectConfig', () => {
+  it('drops the answer for a folder the workspace has left meanwhile', async () => {
+    // A drive that does not answer is waited for: the next folder's answer comes first.
+    let late: (found: ProjectConfigState) => void = () => undefined;
+    get.mockImplementationOnce(() => new Promise((r) => { late = r as typeof late; }));
+    const first = probeProjectConfig('ws-1');
+    useStore.setState({ workspaces: [{ id: 'ws-1', name: 'shop', metadata: { cwd: '/dev/other' } }] } as never);
+    const second = { ...state, root: '/dev/other' };
+    get.mockResolvedValueOnce(second);
+    expect(await probeProjectConfig('ws-1')).toBe(second);
+    late({ found: false });
+    expect(await first).toBeNull();
+    expect(useStore.getState().projectConfigs['ws-1']).toBe(second);
+  });
+});
+
+describe('applyProjectLayoutFresh', () => {
+  it('applies nothing, and says why, when the file could not be read again or is another one now', async () => {
+    const pushToast = vi.fn();
+    const before = useStore.getState().pushToast;
+    useStore.setState({ pushToast });
+    try {
+      get.mockRejectedValueOnce(new Error('The drive of this folder does not answer.'));
+      expect(await applyProjectLayoutFresh('ws-1')).toBe(false);
+      expect(pushToast).toHaveBeenLastCalledWith({ level: 'warn', message: 'wmux.json could not be read — try again' });
+      get.mockResolvedValueOnce({ ...state, trust: 'stale' });
+      expect(await applyProjectLayoutFresh('ws-1')).toBe(false);
+      expect(pushToast).toHaveBeenLastCalledWith({ level: 'warn', message: expect.stringContaining('changed or is no longer trusted') });
+    } finally { useStore.setState({ pushToast: before }); }
+  });
+});
+
+describe('probeProjectConfigUntilAnswered', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  const silent = () => get.mockRejectedValueOnce(new Error('The drive of this folder does not answer.'));
+
+  it('asks again until the drive is back', async () => {
+    silent();
+    silent();
+    get.mockResolvedValueOnce(state);
+    const found = probeProjectConfigUntilAnswered('ws-1', '/dev/shop');
+    await vi.advanceTimersByTimeAsync(PROBE_AGAIN_MS);
+    expect(get).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(PROBE_AGAIN_MS);
+    expect(await found).toBe(state);
+    expect(useStore.getState().projectConfigs['ws-1']).toBe(state);
+    await vi.advanceTimersByTimeAsync(PROBE_AGAIN_MS);
+    expect(get).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ['went to another folder', [{ id: 'ws-1', name: 'shop', metadata: { cwd: '/dev/other' } }]],
+    ['was closed', []],
+  ])('ends when the workspace %s', async (_name, workspaces) => {
+    silent();
+    const found = probeProjectConfigUntilAnswered('ws-1', '/dev/shop');
+    await vi.advanceTimersByTimeAsync(PROBE_AGAIN_MS / 2);
+    useStore.setState({ workspaces } as never);
+    await vi.advanceTimersByTimeAsync(PROBE_AGAIN_MS);
+    expect(await found).toBeNull();
+    expect(get).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('decideProjectTrust', () => {

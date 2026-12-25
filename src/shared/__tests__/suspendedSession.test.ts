@@ -73,9 +73,12 @@ describe('pty:reconnect on the promote answer', () => {
 });
 
 describe('failedStart', () => {
-  it('offers the home folder where the pane\'s own cannot be entered, and another try by itself for a silent drive', () => {
+  it('offers the home folder where the pane\'s own cannot be entered, and says which, and what of its drive', () => {
+    expect(failedStart({ code: 'CWD_MISSING', folder: '/home/me/x' })).toEqual({ cwdMissing: true, folder: '/home/me/x' });
+    // From a daemon that does not name it yet.
     expect(failedStart({ code: 'CWD_MISSING' })).toEqual({ cwdMissing: true });
-    expect(failedStart({ code: 'DRIVE_SILENT' })).toEqual({ cwdMissing: true, driveSilent: true });
+    expect(failedStart({ code: 'DRIVE_SILENT', folder: 'Z:\\x' })).toEqual({ cwdMissing: true, drive: 'silent', folder: 'Z:\\x' });
+    expect(failedStart({ code: 'DRIVE_MISSING', folder: 'Z:\\x' })).toEqual({ cwdMissing: true, drive: 'missing', folder: 'Z:\\x' });
     for (const error of [{ code: 'SPAWN_FAILED' }, {}, undefined]) expect(failedStart(error)).toEqual({ cwdMissing: false });
   });
 });

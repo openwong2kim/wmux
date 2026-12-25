@@ -1882,6 +1882,16 @@ button.wmux-fleet-device-fold:hover, button.wmux-fleet-device-fold[aria-selected
   .wmux-link-notice .ui-row-text { flex-basis: calc(100% - 28px); min-width: min-content; }
   .wmux-link-notice .ui-row-action { min-width: 0; margin: 0 0 0 28px; padding-left: 0; border-left: 0; }
 }
+/* The card of a pane that could not start (Terminal/RecoveryCard.tsx): up to
+ * two actions side by side, under the text unless the pane is wide. */
+.wmux-recovery-card { container: wmux-recovery-card / inline-size; }
+.wmux-recovery-card .ui-row-action { gap: 6px; }
+@container wmux-recovery-card (max-width: 719px) {
+  .wmux-recovery-card > .ui-row { flex-wrap: wrap; align-items: flex-start; }
+  .wmux-recovery-card .ui-row-text { flex-basis: calc(100% - 28px); min-width: 0; }
+  .wmux-recovery-card .ui-row-action { flex: 1 1 calc(100% - 28px); flex-wrap: wrap; justify-content: flex-start; min-width: 0; margin: 0 0 0 28px; padding-left: 0; border-left: 0; }
+  .wmux-recovery-card .ui-btn { white-space: normal; text-align: start; }
+}
 /* Remote pairing's firewall and port notices (Remote/FirewallNotice.tsx).
  * Several actions sit side by side; in a narrow surface (the Share & pair
  * popover, Settings) they wrap under the text, without the divider, as the

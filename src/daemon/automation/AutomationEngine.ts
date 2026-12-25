@@ -57,6 +57,8 @@ import { AUTOMATION_TICK_MS, nextOccurrenceAfter, planDue } from '../../shared/a
 import { classifyLaunchScreen, FIRST_RUN_DISMISS_KEY, FIRST_RUN_MAX_ANSWERS } from '../../shared/agentFirstRun';
 import type { SessionPromptScheduleResult } from '../../shared/sessionPromptSchedule';
 import type { AgentStatus } from '../../shared/types';
+import { DRIVE_PATIENCE_MS, folderAnswers } from '../../main/pty/networkRepo';
+import { DRIVE_SILENT_TEXT } from '../../shared/driveLanes';
 import {
   changesWhatRuns,
   effectiveMode,
@@ -1043,6 +1045,7 @@ export class AutomationEngine {
       return;
     }
     try {
+      if (!(await folderAnswers(action.cwd, DRIVE_PATIENCE_MS))) throw new Error(DRIVE_SILENT_TEXT);
       if (!isDirectory(action.cwd)) throw new Error('Folder is missing');
       const base = await this.ports.buildBaseCommand(
         { agent: action.agent, ...(action.model ? { model: action.model } : {}), ...(action.effort ? { effort: action.effort } : {}) },

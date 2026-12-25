@@ -112,7 +112,7 @@ describe('#1002 — pane-restructure terminal adoption (source-level)', () => {
     // so without this the pane would wait for a manual Retry. Since #2398 an
     // exhausted reattach keeps its id unconfirmed too, and so does one waiting
     // on a reconcile that may not resolve it; both retry the same way.
-    expect(src).toMatch(/if \(\(info\?\.rateLimited \|\| info\?\.unconfirmed \|\| info\?\.awaitingReconcile \|\| info\?\.driveSilent\) && slowRetry === null\) \{\s*slowRetry = setTimeout\(\(\) => \{ slowRetry = null; void reattach\('rate-limit-retry'\); \}/);
+    expect(src).toMatch(/if \(\(info\?\.rateLimited \|\| info\?\.unconfirmed \|\| info\?\.awaitingReconcile \|\| info\?\.drive\) && slowRetry === null\) \{\s*slowRetry = setTimeout\(\(\) => \{ slowRetry = null; void reattach\('rate-limit-retry'\); \}/);
     expect(src).toMatch(/if \(slowRetry !== null\) clearTimeout\(slowRetry\);\s*if \(off\) off\(\);/);
   });
 

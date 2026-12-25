@@ -9,6 +9,7 @@ import { ipcMain } from 'electron';
 import { IPC } from '../../../shared/constants';
 import { wrapHandler } from '../wrapHandler';
 import { getProjectConfigStore, type ProjectConfigState } from '../../project/ProjectConfigStore';
+import { DRIVE_PATIENCE_MS, folderAnswers } from '../../pty/networkRepo';
 import type { ProjectConfigText } from '../../../shared/wmuxProjectConfig';
 import {
   parseWorkspacePrepSettings,
@@ -57,7 +58,7 @@ export function registerProjectConfigHandlers(): () => void {
     cwd: unknown,
   ): Promise<ProjectConfigText | null> => {
     if (typeof cwd !== 'string' || cwd.length === 0 || cwd.length > MAX_PATH_LEN) return null;
-    return getProjectConfigStore().readText(cwd);
+    return await folderAnswers(cwd, DRIVE_PATIENCE_MS) ? getProjectConfigStore().readText(cwd) : null;
   }));
 
   ipcMain.removeHandler(IPC.PROJECT_CONFIG_SET_TRUST);

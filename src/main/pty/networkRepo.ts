@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { containsControlChars, isUncOrDevicePath } from '../../shared/cwdShape';
-import { askInTurn, SilentDrive } from '../../shared/driveLanes';
+import { askInTurn, driveOf, SilentDrive } from '../../shared/driveLanes';
 import { mayReadGitDir } from '../../shared/networkServers';
+import type { DriveTrouble } from '../../shared/suspendedSession';
 import { answerAsync, within, type Probe, type ProbeAnswer } from './gitContextWatch';
 
 // Asked before wmux starts git or gh in a pane's folder on its own: would git
@@ -33,36 +34,53 @@ export async function networkRepoRefusal(startDir: string): Promise<RepoRefusal 
 
 /** What a drive gets that has to start up, or to connect, first. For something that waits alone, with nothing else held up. */
 export const DRIVE_PATIENCE_MS = 30_000;
-/** How soon it is asked again meanwhile, and how soon where the wait has no end. */
+/** How soon it is asked again meanwhile. */
 const AGAIN_MS = 250;
-const AGAIN_LONG_MS = 5_000;
 /** What a look fails with where the drive does answer. */
 const OF_THE_FOLDER = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP', 'ENAMETOOLONG', 'EINVAL']);
 
+/** On a Mac: where a disk or a server is while it is connected. */
+const VOLUME = /^\/Volumes\/[^/]+/;
+
 /**
- * Whether the drive `dir` is really on answers, asked off this thread. It comes
- * before wmux looks at a folder directly, or starts a program in it: both hold
- * this thread up for as long as the drive is silent. True for a folder that is
- * not there, or may not be read, as well; and for a network address, which is
- * not asked about. A drive that does not answer, or cannot be reached, is asked
- * again for `patience` milliseconds, or for as long as that says so.
+ * What is wrong with the drive `dir` is really on, asked off this thread:
+ * `silent` where it does not answer or cannot be reached, `missing` where there
+ * is none, as for a disk that is not plugged in. Null where it can be used,
+ * also when the folder itself is not there or may not be read; for a network
+ * address, which is not asked about; and outside Windows for anything but a
+ * folder on a volume of a Mac.
  */
-export async function folderAnswers(dir: string, patience: number | (() => boolean) = 0): Promise<boolean> {
-  if (process.platform !== 'win32' || isUncOrDevicePath(dir)) return true;
-  const end = typeof patience === 'number' ? Date.now() + patience : 0;
-  const goesOn = typeof patience === 'number' ? () => Date.now() < end : patience;
-  for (;;) {
-    const answers = await withoutLinks(path.resolve(dir))
-      .then((at) => askInTurn(driveOf(at), () => fs.promises.stat(at)))
-      .then(() => true, (err: NodeJS.ErrnoException) => OF_THE_FOLDER.has(err.code ?? ''));
-    if (answers) return true;
-    if (!goesOn()) return false;
-    await new Promise((resolve) => setTimeout(resolve, end ? AGAIN_MS : AGAIN_LONG_MS));
+export async function driveTrouble(dir: string): Promise<DriveTrouble | null> {
+  const windows = process.platform === 'win32';
+  if (windows ? isUncOrDevicePath(dir) : process.platform !== 'darwin' || !VOLUME.test(dir)) return null;
+  try {
+    const at = windows ? await placeOnDrive(dir) : dir;
+    const isThere = (place: string): Promise<boolean> => askInTurn(driveOf(at), () => fs.promises.stat(place)).then(() => true, (err: NodeJS.ErrnoException) => {
+      if (err.code === 'ENOENT') return false;
+      throw err;
+    });
+    return await isThere(at) || await isThere(windows ? path.parse(at).root : (VOLUME.exec(at) as RegExpExecArray)[0]) ? null : 'missing';
+  } catch (err) {
+    return OF_THE_FOLDER.has((err as NodeJS.ErrnoException).code ?? '') ? null : 'silent';
   }
 }
 
-/** The drive or share a path is on. */
-const driveOf = (at: string): string => path.parse(at).root.toLowerCase();
+/**
+ * Whether the drive `dir` is really on answers. It comes before wmux looks at a
+ * folder directly, or starts a program in it: both hold this thread up for as
+ * long as the drive is silent. True for a folder that is not there, or whose
+ * drive is not. A drive that does not answer is asked again for `patience`
+ * milliseconds.
+ */
+export async function folderAnswers(dir: string, patience = 0): Promise<boolean> {
+  if (process.platform !== 'win32') return true;
+  const end = Date.now() + patience;
+  while (await driveTrouble(dir) === 'silent') {
+    if (Date.now() >= end) return false;
+    await new Promise((resolve) => setTimeout(resolve, AGAIN_MS));
+  }
+  return true;
+}
 
 /** The questions of the looks that are under way. Looks at once share the ones about the folders above. */
 const asking = new Map<string, Promise<ProbeAnswer>>();
@@ -86,6 +104,16 @@ async function lookUp(startDir: string): Promise<Found> {
   // A drive letter can stand for a folder. What is above that counts too.
   const behind = await ask({ op: 'realpath', path: path.parse(dir).root });
   return behind === null || path.dirname(behind) === behind ? 'none' : walkUp(path.dirname(behind));
+}
+
+/**
+ * Where a question about the drive of `dir` goes: the folder it is really in.
+ * Its name is taken as in a look; of one that is not taken, the drive it starts
+ * on is asked about, and nothing else.
+ */
+export async function placeOnDrive(dir: string): Promise<string> {
+  const place = placeIn(dir, '');
+  return place === null ? path.parse(path.resolve(dir)).root : withoutLinks(place);
 }
 
 /** Links on the way are read, not followed: the question is for the drive they lead to. */

@@ -26,13 +26,33 @@ export async function probeProjectConfig(workspaceId: string): Promise<ProjectCo
   }
   try {
     const result = await window.electronAPI.projectConfig.get(cwd);
-    // Workspace may have closed during the await — a stale transient entry is
-    // harmless, but don't resurrect one for a removed workspace.
-    if (!useStore.getState().workspaces.some((w) => w.id === workspaceId)) return null;
+    // The workspace may have closed during the await, or gone to another
+    // folder: main waits for a drive that does not answer, so that one's
+    // answer can be here already.
+    const now = useStore.getState().workspaces.find((w) => w.id === workspaceId);
+    if (!now || workspaceProbeCwd(now) !== cwd) return null;
     useStore.getState().setProjectConfig(workspaceId, result);
     return result;
   } catch {
     return null;
+  }
+}
+
+/** How soon a probe that came to nothing is made again; main has waited for the drive before. */
+export const PROBE_AGAIN_MS = 5_000;
+
+/**
+ * probeProjectConfig for the folder a workspace has come to, made again while
+ * its drive does not answer: nothing tells the window that it is back. Null
+ * once the workspace is closed, or in another folder.
+ */
+export async function probeProjectConfigUntilAnswered(workspaceId: string, cwd: string): Promise<ProjectConfigState | null> {
+  for (;;) {
+    const result = await probeProjectConfig(workspaceId);
+    if (result) return result;
+    await new Promise((resolve) => setTimeout(resolve, PROBE_AGAIN_MS));
+    const ws = useStore.getState().workspaces.find((w) => w.id === workspaceId);
+    if (!ws || workspaceProbeCwd(ws) !== cwd) return null;
   }
 }
 
@@ -97,7 +117,7 @@ export function applyProjectLayoutNow(workspaceId: string): boolean {
 export async function applyProjectLayoutFresh(workspaceId: string): Promise<boolean> {
   const fresh = await probeProjectConfig(workspaceId);
   if (fresh?.trust !== 'trusted') {
-    useStore.getState().pushToast({ level: 'warn', message: 'wmux.json changed or is no longer trusted — review it from the sidebar badge' });
+    useStore.getState().pushToast({ level: 'warn', message: fresh ? 'wmux.json changed or is no longer trusted — review it from the sidebar badge' : 'wmux.json could not be read — try again' });
     return false;
   }
   return applyProjectLayoutNow(workspaceId);

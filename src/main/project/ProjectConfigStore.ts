@@ -22,6 +22,8 @@ import * as path from 'path';
 import { createHash } from 'crypto';
 import { atomicWriteJSON, atomicReadJSON } from '../../daemon/util/atomicWrite';
 import { getWmuxHomeDir } from '../../shared/constants';
+import { DRIVE_SILENT_TEXT } from '../../shared/driveLanes';
+import { DRIVE_PATIENCE_MS, folderAnswers } from '../pty/networkRepo';
 import {
   normalizeWmuxProjectConfig,
   PROJECT_CONFIG_MAX_FILE_BYTES,
@@ -254,6 +256,9 @@ export class ProjectConfigStore {
 
   async getState(cwd: string): Promise<ProjectConfigState> {
     if (typeof cwd !== 'string' || cwd.trim().length === 0) return { found: false };
+    // Asked for every folder a workspace goes to. The looks below hold this
+    // thread up, so a drive that does not answer is not looked at.
+    if (!(await folderAnswers(cwd.trim(), DRIVE_PATIENCE_MS))) throw new Error(DRIVE_SILENT_TEXT);
     const dir = this.findConfigDir(cwd.trim());
     if (dir === null) return { found: false };
     const read = this.readConfig(dir);

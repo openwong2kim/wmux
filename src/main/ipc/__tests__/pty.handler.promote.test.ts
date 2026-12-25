@@ -145,14 +145,14 @@ describe('daemon.promoteSession — guards', () => {
   });
 
   it('reports a spawn failure as a structured error instead of throwing at the pipe', () => {
-    expect(promoteRegion()).toMatch(/return \{ ok: false, error: \{ code: [^\n]*'SPAWN_FAILED', message: msg \} \}/);
+    expect(promoteRegion()).toMatch(/const code = [^\n]*'SPAWN_FAILED';\s+return \{ ok: false, error: \{ code, message: msg,/);
   });
 
   // #1305 — a missing directory is the one failure a Retry cannot clear, and
   // the renderer offers the start-fresh action on this code alone. Classified
   // from the probe's own marker (see shared/wsl.ts), never from the message.
   it('separates a missing working directory from every other spawn failure', () => {
-    expect(promoteRegion()).toMatch(/code: isWslCwdMissingError\(err\) \? 'CWD_MISSING' : silent \? 'DRIVE_SILENT' : 'SPAWN_FAILED'/);
+    expect(promoteRegion()).toMatch(/const code = isWslCwdMissingError\(err\) \? 'CWD_MISSING' : drive \? DRIVE_CODE\[drive\] : 'SPAWN_FAILED';/);
   });
 
   it('a fresh start drops the directory AND the resume, and never happens by default', () => {

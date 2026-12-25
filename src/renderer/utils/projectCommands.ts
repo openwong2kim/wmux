@@ -35,10 +35,10 @@ export async function runProjectCommand(
     readWorkspaceShellCatalog(profileAtRead),
     probeProjectConfig(workspaceId),
   ]);
-  if (probed && probed.trust !== 'trusted') {
+  if (probed?.trust !== 'trusted') {
     useStore.getState().pushToast({
       level: 'warn',
-      message: 'wmux.json changed or is no longer trusted — review it from the sidebar badge',
+      message: probed ? 'wmux.json changed or is no longer trusted — review it from the sidebar badge' : 'wmux.json could not be read — try again',
     });
     return { ok: false, reason: 'untrusted' };
   }

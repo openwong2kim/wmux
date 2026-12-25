@@ -244,7 +244,8 @@ import { runWslAccountCopy } from './wslAccountCopy';
 import { CommandStartAgentProbe } from './commandStartAgentProbe';
 import { resolveCanonicalAgentIdentity, detectorSuppressedBy, reportedAgentName, provesLiveAgent, type CanonicalAgentIdentity, recordPaneIdentity } from './canonicalAgent';
 import { inspectLaunchPresence } from './launchPresence';
-import { PaneDriveSilent, paneDriveAnswers } from './paneDrive';
+import { PaneWaitsForDrive, paneDriveAnswers, paneDriveTrouble } from './paneDrive';
+import { DRIVE_CODE, type DriveTrouble } from '../shared/suspendedSession';
 import { promptLineState } from '../shared/promptLineState';
 import { parseWriteExpectation, writeIfUnchanged } from './writeIfUnchanged';
 import { Watchdog } from './Watchdog';
@@ -1470,6 +1471,8 @@ const recoveredWasRunning = new Set<string>();
 // #3443 — a recovered plain pane's folder that was gone, so it started in home.
 // Listed as `lostCwd`; the renderer tells the pane once.
 const recoveredLostCwd = new Map<string, string>();
+/** Panes the start of the daemon left for later because of their drive: each comes back as it would have then. */
+const waitedForDrive = new Set<string>();
 // Panes recovered this boot whose last agent was one of the operator's custom
 // agents (customAgentResume.ts): listed as `resumeCustomAgent` until that agent
 // starts again or the session ends. A registry agent's offer wins when it is newer.
@@ -2611,18 +2614,21 @@ async function recoverSessions(
     }
 
     // A look at its folder, or a start in it, would hold every pane up for as
-    // long as the drive is silent. The pane waits instead, as a WSL one does,
-    // with its folder and its conversation.
-    const keepForDrive = (): void => {
+    // long as the drive is silent; without the drive its folder would be lost.
+    // The pane waits instead, as a WSL one does, with its folder and its
+    // conversation.
+    const keepForDrive = (trouble: DriveTrouble): void => {
       session.bufferDumpPath ??= stateWriter.getBufferDumpPath(session.id);
       session.state = 'suspended';
       sessionManager.keepPendingRecovery(session, session.recoveryError);
-      log('warn', `[recovery] ${session.id}: the drive of ${JSON.stringify(session.cwd)} does not answer; kept until it does`);
+      waitedForDrive.add(session.id);
+      log('warn', `[recovery] ${session.id} is kept until its drive is back (${trouble}): ${JSON.stringify(session.cwd)}`);
       changed = true;
     };
-    if (!(await paneDriveAnswers(session))) {
+    const trouble = await paneDriveTrouble(session);
+    if (trouble) {
       await leftoverShells.get(session.id);
-      keepForDrive();
+      keepForDrive(trouble);
       continue;
     }
 
@@ -2736,8 +2742,8 @@ async function recoverSessions(
         changed = true;
         log('info', `Recovered session ${session.id} in ${cwd}`);
       } catch (err) {
-        if (err instanceof PaneDriveSilent) {
-          keepForDrive();
+        if (err instanceof PaneWaitsForDrive) {
+          keepForDrive(err.trouble);
           continue;
         }
         log('error', `Failed to recover session ${session.id}:`, err);
@@ -2800,6 +2806,11 @@ async function recoverSessions(
           log('info', `Recovered session ${session.id} from snapshot in ${cwd}`);
           continue;
         } catch (err) {
+          // Its scrollback waits with it: the attempt below is for a pane without any.
+          if (err instanceof PaneWaitsForDrive) {
+            keepForDrive(err.trouble);
+            continue;
+          }
           log('error', `Failed to recover session ${session.id} from snapshot:`, err);
         }
       }
@@ -2849,8 +2860,8 @@ async function recoverSessions(
         changed = true;
         log('info', `Recovered session ${session.id} without scrollback in ${cwd}`);
       } catch (err) {
-        if (err instanceof PaneDriveSilent) {
-          keepForDrive();
+        if (err instanceof PaneWaitsForDrive) {
+          keepForDrive(err.trouble);
           continue;
         }
         log('error', `Failed to recover session ${session.id}:`, err);
@@ -2979,6 +2990,7 @@ async function restartSupervisedSession(
   sessionManager: DaemonSessionManager,
   stateWriter: StateWriter,
   processMonitor: ProcessMonitor,
+  isCurrent: () => boolean,
 ): Promise<void> {
   const managed = sessionManager.getSession(id);
   if (!managed) throw new Error(`restart: session '${id}' not found`);
@@ -2989,9 +3001,8 @@ async function restartSupervisedSession(
   const meta = managed.meta;
   // It waits for its drive however long that takes: a start meanwhile would
   // hold every pane up, and one that fails counts against the unit.
-  const wanted = (): boolean => !shuttingDown && sessionManager.getSession(id) === managed
-    && meta.state === 'dead' && meta.supervision?.status !== 'stopped';
-  await paneDriveAnswers(meta, wanted);
+  const wanted = (): boolean => !shuttingDown && isCurrent() && sessionManager.getSession(id) === managed && meta.state === 'dead';
+  await paneDriveTrouble(meta, wanted);
   if (!wanted()) throw new Error(`restart: session '${id}' is not to be started any more`);
   const replay = {
     id: meta.id,
@@ -4153,7 +4164,8 @@ function registerRpcHandlers(
       const stored = (): boolean => !shuttingDown
         && (sessionManager.getPendingRecovery(sessionId) !== undefined || diskOnlySessions.some((s) => s.id === sessionId));
       const wasStored = stored();
-      if (!startFresh && !(await paneDriveAnswers(session))) throw new PaneDriveSilent(session.cwd);
+      const trouble = startFresh ? null : await paneDriveTrouble(session);
+      if (trouble) throw new PaneWaitsForDrive(session.cwd, trouble);
       if (wasStored && !stored()) {
         return { ok: false, error: { code: 'NOT_FOUND', message: `Session ${sessionId} was closed meanwhile` } };
       }
@@ -4243,10 +4255,11 @@ function registerRpcHandlers(
           promotedSession.meta.codexRelayResume = session.codexRelayResume;
           promotedSession.meta.lastCustomAgent = session.lastCustomAgent;
         }
-        if (!startFresh && heldStart) {
+        if (!startFresh && (heldStart || waitedForDrive.has(sessionId))) {
           // #3049 — a held user shell finishes as boot recovery would have
           // finished it (the turn mark off the old record, the spool, the
-          // offer), so it keeps the resume pill it would have had.
+          // offer), so it keeps the resume pill it would have had. So does a
+          // pane that waited for its drive.
           if (recordWasMidTurn(session, Date.now())) promotedSession.meta.resumeContinuePending = true;
           ingestResumeSpool(sessionManager, stateWriter);
           finishRecoveredPane(sessionManager, sessionId);
@@ -4268,6 +4281,7 @@ function registerRpcHandlers(
         }
       }
       if (promoted.supervision) paneSupervisor.arm(sessionId, promoted.supervision, promoted.supervision.status);
+      waitedForDrive.delete(sessionId);
       stateWriter.saveImmediate(buildState(sessionManager));
 
       if (session.bufferDumpPath) {
@@ -4278,9 +4292,10 @@ function registerRpcHandlers(
       return { ok: true, alreadyActive: false, ...(credentialEnv ? { credentialsApplied: true as const } : {}) };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const silent = err instanceof PaneDriveSilent;
-      // The window asks again every few seconds while the drive is silent.
-      const told = silent && session.recoveryError === msg;
+      const drive = err instanceof PaneWaitsForDrive ? err.trouble : null;
+      if (drive) waitedForDrive.add(sessionId);
+      // The window asks again every few seconds until the drive is back.
+      const told = drive !== null && session.recoveryError === msg;
       if (!told) log('error', `[promote] Failed to promote session ${sessionId}: ${msg}`);
       // No terminal core: the placeholder stays held (no clock, no TTL), with
       // its scrollback, whatever kind of session it was. The pane shows why.
@@ -4291,7 +4306,7 @@ function registerRpcHandlers(
         }
         return { ok: false, error: { code: TERMINAL_CORE_MISSING, message: msg } };
       }
-      if ((isWslShell(session.cmd) || silent) && !told && !shuttingDown && sessionManager.getPendingRecovery(sessionId)) {
+      if ((isWslShell(session.cmd) || drive) && !told && !shuttingDown && sessionManager.getPendingRecovery(sessionId)) {
         sessionManager.keepPendingRecovery(session, msg);
         stateWriter.saveImmediate(buildState(sessionManager));
       }
@@ -4309,8 +4324,9 @@ function registerRpcHandlers(
       }
       // #1305 — CWD_MISSING is not SPAWN_FAILED with a different sentence: it
       // is the one failure Retry cannot clear, and the renderer offers the
-      // start-fresh action on it, and on DRIVE_SILENT, which may take long.
-      return { ok: false, error: { code: isWslCwdMissingError(err) ? 'CWD_MISSING' : silent ? 'DRIVE_SILENT' : 'SPAWN_FAILED', message: msg } };
+      // start-fresh action on it, and on a drive's codes, which may take long.
+      const code = isWslCwdMissingError(err) ? 'CWD_MISSING' : drive ? DRIVE_CODE[drive] : 'SPAWN_FAILED';
+      return { ok: false, error: { code, message: msg, ...(code === 'SPAWN_FAILED' ? {} : { folder: session.cwd }) } };
     }
   };
   // #2398 — answers `joined` to a caller that joined the background start.
@@ -4366,11 +4382,21 @@ function registerRpcHandlers(
       });
       const selected = selectRecoverableSessions(pending, Math.min(loadConfig().session.maxSessions, MAX_RECOVER_SESSIONS));
       for (const session of pending.filter(s => selected.recoverableIds.has(s.id))) {
-        // Nobody has to look at it, so nobody asks again: it waits for its drive.
         const kept = (): boolean => !shuttingDown && sessionManager.getPendingRecovery(session.id) !== undefined;
-        promotions.push(paneDriveAnswers(session, kept)
-          .then((answers) => (answers && kept() ? promoteOnce(session.id, false, 'background') : undefined))
-          .catch(err => log('error', `WSL background recovery ${session.id}:`, err)));
+        const start = () => (kept() ? promoteOnce(session.id, false, 'background') : undefined);
+        const failed = (err: unknown) => log('error', `WSL background recovery ${session.id}:`, err);
+        promotions.push(paneDriveTrouble(session).then((trouble) => {
+          if (!trouble) return start();
+          const record = kept() ? sessionManager.getPendingRecovery(session.id) : undefined;
+          if (!record) return undefined;
+          // Retained as any start that has failed: no window holds it.
+          sessionManager.keepPendingRecovery(record, new PaneWaitsForDrive(record.cwd, trouble).message);
+          stateWriter.saveDebounced(buildState(sessionManager));
+          // Nobody has to look at it, so nobody asks again: it waits for its
+          // drive, and the recovery of the others is done without it.
+          void paneDriveTrouble(session, kept).then(start).catch(failed);
+          return undefined;
+        }).catch(failed));
       }
     } catch (err) {
       log('error', 'WSL background recovery could not start:', err);
@@ -13100,7 +13126,7 @@ async function main(): Promise<void> {
   // X8 pane supervisor — the daemon-side init system for supervised exec
   // panes. Created before recovery so recovered sessions can be re-armed.
   const paneSupervisor = new PaneSupervisor({
-    restartSession: (id) => restartSupervisedSession(id, sessionManager, stateWriter, processMonitor),
+    restartSession: (id, isCurrent) => restartSupervisedSession(id, sessionManager, stateWriter, processMonitor, isCurrent),
     isSessionDead: (id) => {
       const m = sessionManager.getSession(id);
       return !m || m.meta.state === 'dead';

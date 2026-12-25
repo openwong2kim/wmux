@@ -8,6 +8,12 @@ import { AUTOMATION_RUNS_FILE, AUTOMATIONS_FILE, snapshotPath } from '../store';
 import { trackedTempDir } from '../../../test-utils/trackedTempDir';
 import { FolderTrustRefusedError } from '../../folderTrustState';
 
+const drive = vi.hoisted(() => ({ answers: true, patience: [] as unknown[] }));
+vi.mock('../../../main/pty/networkRepo', () => ({
+  DRIVE_PATIENCE_MS: 30_000,
+  folderAnswers: async (_dir: string, patience: unknown) => { drive.patience.push(patience); return drive.answers; },
+}));
+
 const MIN = 60_000;
 
 // Every engine a case makes is stopped after it (a started one keeps timers
@@ -1159,6 +1165,29 @@ describe('AutomationEngine — failure breaker', () => {
   async function failures(b: Breaker, n: number): Promise<void> {
     for (let i = 0; i < n; i++) expect(await scheduled(b)).toMatchObject({ state: 'failed', reason: 'launch_failed' });
   }
+
+  it('a run in a folder whose drive does not answer fails without a look at it', async () => {
+    const isDirectory = vi.fn(() => true);
+    const log = vi.fn();
+    const b = await breaker({ ports: { isDirectory, log } });
+    drive.answers = false;
+    try {
+      await failures(b, 1);
+    } finally {
+      drive.answers = true;
+    }
+    expect(isDirectory).not.toHaveBeenCalled();
+    const said = () => log.mock.calls.map(([, line]) => String(line)).filter((line) => line.includes('launch refused')).at(-1);
+    expect(said()).toMatch(/The drive of this folder does not answer\.$/);
+    isDirectory.mockReturnValueOnce(false);
+    await failures(b, 1);
+    expect(said()).toMatch(/Folder is missing$/);
+    isDirectory.mockClear();
+    // A disk that sleeps, as at night, gets the time to start up.
+    expect(drive.patience.at(-1)).toBe(30_000);
+    expect((await scheduled(b)).state).toBe('running');
+    expect(isDirectory).toHaveBeenCalled();
+  });
 
   /** A scheduled run that launches fully and is left running. */
   async function live(b: Breaker): Promise<AutomationRun> {

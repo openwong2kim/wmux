@@ -13,7 +13,10 @@ export const SILENT_DRIVE_MS = 3_000;
 export const DRIVE_SILENT_TEXT = 'The drive of this folder does not answer.';
 /** How many questions are open at once, to all drives but wmux's own. While that many are silent, no other is asked. */
 const OPEN_MAX = 3;
-const OWN_DRIVE = path.parse(os.homedir()).root.toLowerCase();
+
+/** What a path is on: its drive or share, elsewhere its first two folders, as in `/Volumes/x` and `/mnt/x`. */
+export const driveOf = (at: string): string => (process.platform === 'win32' ? path.parse(at).root.toLowerCase() : at.split('/', 3).join('/'));
+const OWN_DRIVE = driveOf(os.homedir());
 
 /** What a question to a silent drive fails with. */
 export class SilentDrive extends Error {

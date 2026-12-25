@@ -1,13 +1,9 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import { within } from '../main/pty/gitContextWatch';
-import { askInTurn } from '../shared/driveLanes';
+import { askInTurn, driveOf } from '../shared/driveLanes';
 
 /** How long an answer is good for a list without waiting for a newer one: lists come every few seconds. */
 const FRESH_MS = 30_000;
-
-/** The drive a folder is on: its letter, elsewhere the first two names, as in `/Volumes/x` and `/mnt/x`. */
-const driveOf = (dir: string): string => (process.platform === 'win32' ? path.parse(dir).root.toLowerCase() : dir.split('/', 3).join('/'));
 
 /**
  * Which folders are gone, as their drives last answered. A list of the panes

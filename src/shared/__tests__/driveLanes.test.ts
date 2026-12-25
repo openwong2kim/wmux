@@ -1,7 +1,6 @@
 import os from 'node:os';
-import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { askInTurn, SILENT_DRIVE_MS, SilentDrive } from '../driveLanes';
+import { askInTurn, driveOf, SILENT_DRIVE_MS, SilentDrive } from '../driveLanes';
 
 /** Questions that are answered when the test says so. */
 function drives() {
@@ -97,7 +96,8 @@ describe('askInTurn', () => {
 
   it('keeps a place for the drive wmux itself is on', async () => {
     const d = drives();
-    const own = path.parse(os.homedir()).root.toLowerCase();
+    // By the name every caller gives it.
+    const own = driveOf(os.homedir());
     const others = ['a', 'b', 'c', 'd'].map((name) => outcome(d.ask(name, name)));
     const here = outcome(d.ask(own, 'own'));
     await soon();

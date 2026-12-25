@@ -17,6 +17,6 @@ describe('Terminal.tsx — the refused-create alert wins over the link notice', 
   });
 
   it('the link notice yields to the recovery and refused-create alerts', () => {
-    expect(src).toMatch(/\{!recoveryError && !createRefused && linkNotice && ownerSurfaceId && <DaemonLinkNotice /);
+    expect(src).toMatch(/\{!recoveryProblem && !createRefused && linkNotice && ownerSurfaceId && <DaemonLinkNotice /);
   });
 });

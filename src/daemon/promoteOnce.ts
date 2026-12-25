@@ -27,7 +27,8 @@ export type PromoteResult = {
    * that joined an attempt started without them (the fallback) does not.
    */
   credentialsApplied?: true;
-  error?: { code: string; message: string };
+  /** `folder`: the one that cannot be entered now. */
+  error?: { code: string; message: string; folder?: string };
 };
 
 /** Who started an attempt: the boot background start, or an RPC caller. */

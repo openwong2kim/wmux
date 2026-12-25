@@ -1,5 +1,6 @@
 import { lazy, Suspense, useRef, useEffect, useState, useCallback, useContext, useMemo, useSyncExternalStore } from 'react';
 import { useTerminal, copySelectionWithFeedback, getPaneSyncUi, subscribePaneSyncUi, type ContextMenuEvent, type PaneSyncUiState } from '../../hooks/useTerminal';
+import type { ReconnectSettleInfo } from '../../hooks/reconnectPtyWithRetry';
 import { handoffTargetForPty, isOurHandoffDrag, takeHandoffDrop } from '../Git/handoffDrag';
 import { useStore } from '../../stores';
 import { t } from '../../i18n';
@@ -27,6 +28,7 @@ import { getTabMoveDrag } from '../../utils/tabMoveDrag';
 import { paneBodyEdgeAt } from '../Pane/paneDrag';
 import { getPaneLinkNotice, notePaneUserInput, subscribeDaemonLinkNotice } from '../../daemon/daemonLinkNotice';
 import DaemonLinkNotice from './DaemonLinkNotice';
+import RecoveryCard, { RefusedCard, type RecoveryProblem } from './RecoveryCard';
 import { PaneDictationChip } from '../Dictation/PaneDictationChip';
 import { dictationAvailable } from '../Dictation/DictationButton';
 import '@xterm/xterm/css/xterm.css';
@@ -265,20 +267,11 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
   const railCovered = useContext(RailCoveredContext);
   const deskVisible = isWorkspaceVisible && shown;
   const isVisible = deskVisible && !railCovered;
-  const [recoveryError, setRecoveryError] = useState<string | null>(null);
-  // #1305 — the failure Retry cannot clear: the pane's WSL directory is gone,
-  // so every attempt reopens the same missing directory. Tracked separately
-  // from the message because it is what decides whether a second action exists,
-  // and the message is agent/distro text that must never be parsed for it.
-  const [recoveryCwdMissing, setRecoveryCwdMissing] = useState(false);
-  /** Its drive does not answer: useTerminal tries again until it does. */
-  const [recoveryDriveSilent, setRecoveryDriveSilent] = useState(false);
+  const [recoveryProblem, setRecoveryProblem] = useState<RecoveryProblem | null>(null);
   const [retryingRecovery, setRetryingRecovery] = useState(false);
-  useEffect(() => { setRecoveryError(null); setRecoveryCwdMissing(false); }, [ptyId]);
-  const handleRecoveryError = useCallback((message: string | null, info?: { cwdMissing?: boolean; driveSilent?: boolean }) => {
-    setRecoveryError(message);
-    setRecoveryCwdMissing(message !== null && info?.cwdMissing === true);
-    setRecoveryDriveSilent(info?.driveSilent === true);
+  useEffect(() => { setRecoveryProblem(null); }, [ptyId]);
+  const handleRecoveryError = useCallback((message: string | null, info?: ReconnectSettleInfo) => {
+    setRecoveryProblem(message === null ? null : { ...info, message });
   }, []);
   const retryRecovery = async () => {
     if (!ptyId || retryingRecovery) return;
@@ -286,7 +279,7 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
     try {
       // Reuse the hook's full attach path, including geometry and unmuting.
       await retryConnection();
-    } catch (error) { setRecoveryError(String(error)); }
+    } catch (error) { setRecoveryProblem((was) => ({ message: String(error), cwdMissing: was?.cwdMissing })); }
     finally { setRetryingRecovery(false); }
   };
   /**
@@ -301,13 +294,13 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
     try {
       const promoted = await window.electronAPI.pty.promote(ptyId, { fresh: true });
       if (!promoted.success) {
-        setRecoveryError(promoted.error || 'Could not start a fresh session in the home directory.');
+        setRecoveryProblem({ message: promoted.error || 'Could not start a fresh session in the home directory.', cwdMissing: true });
         return;
       }
       // The pane exists again under its own id; attach to it the way Retry
       // does, which is also what clears this banner on success.
       await retryConnection();
-    } catch (error) { setRecoveryError(String(error)); }
+    } catch (error) { setRecoveryProblem({ message: String(error), cwdMissing: true }); }
     finally { setRetryingRecovery(false); }
   };
   // The same resolution useActivePaneFocus drives DOM focus from, so it
@@ -534,49 +527,20 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
           </Suspense>
         </div>
       )}
-      {recoveryError && (
-        <div role="alert" className="absolute inset-x-2 top-2 z-20 rounded border border-[var(--border)] bg-[var(--bg-base)] p-3 text-sm text-[var(--text-primary)]">
-          <p className="break-words">{recoveryError}</p>
-          <p className="mt-1 text-[var(--text-muted)]">Your session and saved scrollback are retained.{recoveryDriveSilent && ' This pane starts by itself once the drive answers.'}</p>
-          {/* Two neutral actions, never an accent one: the banner is already an
-              alert, and a filled warm button here would spend the surface's one
-              primary on the riskier of the two (DESIGN.md — amber diet, one
-              filled button per surface). Order carries the hierarchy instead:
-              Retry is the default, starting fresh is the deliberate second. */}
-          <div className="mt-2 flex gap-2">
-            <button type="button" disabled={retryingRecovery} onClick={() => void retryRecovery()}
-              className="rounded border border-[var(--border)] px-3 py-1 disabled:opacity-50">
-              {retryingRecovery ? 'Reconnecting…' : 'Retry connection'}
-            </button>
-            {recoveryCwdMissing && (
-              <button type="button" disabled={retryingRecovery} onClick={() => void startFreshRecovery()}
-                title="Reopen this pane in your home directory, without resuming the recorded conversation"
-                className="rounded border border-[var(--border)] px-3 py-1 text-[var(--text-muted)] disabled:opacity-50">
-                Start fresh in home
-              </button>
-            )}
-          </div>
-        </div>
+      {recoveryProblem && (
+        <RecoveryCard problem={recoveryProblem} retrying={retryingRecovery}
+          onRetry={() => void retryRecovery()} onStartFresh={() => void startFreshRecovery()} />
       )}
       {/* #2398 — a refused create: the reason and the one way to try again.
-          Same alert shape as the recovery banner above; a refused create
-          never fires again by itself. */}
+          Same shape as the recovery card above; a refused create never
+          fires again by itself. */}
       {createRefused && createAttempt?.state === 'createFailed' && (
-        <div role="alert" className="absolute inset-x-2 top-2 z-20 rounded border border-[var(--border)] bg-[var(--bg-base)] p-3 text-sm text-[var(--text-primary)]">
-          <p className="break-words">{t('terminal.createFailed')}</p>
-          <p className="mt-1 break-words text-[var(--text-muted)]">{createAttempt.error}</p>
-          <div className="mt-2 flex gap-2">
-            <button type="button" onClick={() => selfCreateRef.current?.(true)}
-              className="rounded border border-[var(--border)] px-3 py-1">
-              {t('terminal.retryCreate')}
-            </button>
-          </div>
-        </div>
+        <RefusedCard message={createAttempt.error} onRetry={() => selfCreateRef.current?.(true)} />
       )}
       {/* Daemon link notice; the recovery alert and the refused-create alert
           above win when both apply (they carry the actions, and share its
           place). */}
-      {!recoveryError && !createRefused && linkNotice && ownerSurfaceId && <DaemonLinkNotice notice={linkNotice} surfaceId={ownerSurfaceId} />}
+      {!recoveryProblem && !createRefused && linkNotice && ownerSurfaceId && <DaemonLinkNotice notice={linkNotice} surfaceId={ownerSurfaceId} />}
       {/* #2398 — a hidden blank surface whose shell has not started: one muted
           line, the same shape as the restore overlay (no wash — DESIGN.md). */}
       {notStarted && !restoring && (
@@ -597,7 +561,7 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
           #2398: the same chip says "reattaching…" while the binding is
           unconfirmed; once the reattach gives up, the banner above (with
           Retry) says it instead. */}
-      {(syncState || (unconfirmed && !recoveryError)) && (
+      {(syncState || (unconfirmed && !recoveryProblem)) && (
         <div className="absolute top-1 right-2 z-10 pointer-events-none px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--bg-secondary)] text-[var(--text-muted)] border border-[var(--border)] opacity-90">
           {syncState === 'syncing' ? t('terminal.catchingUp') : syncState ? t('terminal.staleScreen') : t('terminal.reattaching')}
         </div>

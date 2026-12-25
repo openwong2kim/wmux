@@ -97,15 +97,15 @@ describe('resolvePtyCreateCwd', () => {
 
 
 describe.runIf(process.platform === 'win32')('WSL cwd handoff', () => {
-  it('keeps Linux paths for distro-side validation', () => {
+  it('keeps Linux paths for distro-side validation', async () => {
     const stat = vi.spyOn(fs, 'statSync');
-    expect(resolvePtyCreateCwdForShell('/home/user/project', undefined, 'wsl.exe').safeCwd).toBe('/home/user/project');
+    expect((await resolvePtyCreateCwdForShell('/home/user/project', undefined, 'wsl.exe')).safeCwd).toBe('/home/user/project');
     expect(stat).not.toHaveBeenCalled();
   });
 
-  it('recovers the last Linux cwd instead of the legacy Windows spawn directory', () => {
+  it('recovers the last Linux cwd instead of the legacy Windows spawn directory', async () => {
     const stat = vi.spyOn(fs, 'statSync');
-    expect(resolvePtyCreateCwdForShell(undefined, {
+    expect(await resolvePtyCreateCwdForShell(undefined, {
       spawnCwd: 'C:\\Users\\user', cwd: '~/project',
     }, 'wsl.exe')).toEqual({ incomingCwd: '~/project', safeCwd: '~/project', source: 'recovery-cwd' });
     expect(stat).not.toHaveBeenCalled();

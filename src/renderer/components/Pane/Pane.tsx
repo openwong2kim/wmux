@@ -15,6 +15,7 @@ import { onTerminalRegistered, terminalRegistry } from '../../hooks/useTerminal'
 import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
 import TerminalComponent from '../Terminal/Terminal';
+import { RefusedCard } from '../Terminal/RecoveryCard';
 import { ChatV2Overlay, useChatSurfaceView } from '../ChatV2/ChatSurface';
 import { ChatViewFirstAskCard } from '../Chat/ChatViewFirstAskCard';
 import { forgetChatV2PaneIfClosed, usePaneChatV2Binding } from '../ChatV2/useChatV2';
@@ -1813,7 +1814,6 @@ export function SplitSurfaceView({
 }) {
   const chatViewEnabled = useStore((s) => s.chatViewEnabled);
   const updateRemoteSurfaceTitle = useStore((s) => s.updateRemoteSurfaceTitle);
-  const t = useT();
   // #2398 — the empty-leaf funnel's create for this leaf, keyed by leaf id.
   const leafCreate = useStore((s) => s.ptyCreateByKey?.[pane.id]);
   useClearRefusalWhenFilled(pane.id, pane.surfaces.length > 0, leafCreate?.state === 'createFailed');
@@ -1824,14 +1824,9 @@ export function SplitSurfaceView({
       // which runs the same request again (its seeds were used up by the first
       // attempt), or clears the refusal so the funnel creates once more.
       return (
-        <div {...bodyProps} role="alert" className="flex-1 min-h-0 min-w-0 relative overflow-clip flex flex-col items-center justify-center gap-2 p-4 text-sm text-[var(--text-primary)]">
+        <div {...bodyProps} className="flex-1 min-h-0 min-w-0 relative overflow-clip">
           <TabDragShields workspaceId={workspaceId} />
-          <p className="text-center break-words">{t('terminal.createFailed')}</p>
-          <p className="text-center break-words text-[var(--text-muted)]">{leafCreate.error}</p>
-          <button type="button" onClick={() => { ptyLifecycle.retry(pane.id); }}
-            className="rounded border border-[var(--border)] px-3 py-1">
-            {t('terminal.retryCreate')}
-          </button>
+          <RefusedCard message={leafCreate.error} onRetry={() => { ptyLifecycle.retry(pane.id); }} />
         </div>
       );
     }
