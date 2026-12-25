@@ -1,0 +1,10 @@
+import fs from 'node:fs';
+const [file, minMs='4', from='0', to='1e9'] = process.argv.slice(2);
+const p = JSON.parse(fs.readFileSync(file,'utf8'));
+const N = new Map(p.nodes.map(n=>[n.id,{...n,self:0,total:0}]));
+let t=p.startTime; p.samples.forEach((id,i)=>{ t+=p.timeDeltas[i]; const ms=(t-p.startTime)/1000; if(ms>=+from&&ms<=+to) N.get(id).self+=(p.timeDeltas[i+1]??0)/1000; });
+const roll=n=>{ n.total=n.self; for(const c of n.children??[]) n.total+=roll(N.get(c)); return n.total; };
+const root=N.get(p.nodes[0].id); roll(root);
+const nm=n=>`${n.callFrame.functionName||'(anon)'} ${n.callFrame.url.split(/[\\/]/).slice(-2).join('/')}:${n.callFrame.lineNumber+1}`;
+const out=(n,d)=>{ if(n.total<+minMs||d>40) return; console.log(' '.repeat(d)+n.total.toFixed(1)+' ('+n.self.toFixed(1)+') '+nm(n)); (n.children??[]).map(c=>N.get(c)).sort((a,b)=>b.total-a.total).forEach(c=>out(c,d+1)); };
+out(root,0);
