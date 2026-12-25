@@ -49,12 +49,12 @@ import {
   taskOriginThread,
   type CardKind,
   type CardNotice,
+  type CardRoutineRun,
   type RoomCard,
   type RoomSearchHit,
   type ThreadId,
   type ThreadSummary,
   type CardMarks,
-  type CardRoutineRun,
   sanitizeRoomSources,
   type RoomSource,
 } from '../../shared/room';
