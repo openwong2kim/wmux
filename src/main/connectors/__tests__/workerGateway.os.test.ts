@@ -33,7 +33,7 @@ import {
   type WorkerGatewayDeps,
 } from '../workerGateway';
 import { isBotSecretName, sanitizeSecretEnv } from '../../../shared/botSecret';
-import type { Connector } from '../../../shared/botConnector';
+import { connectorsForBot, type Connector } from '../../../shared/botConnector';
 import type { LedgerEntry } from '../../../shared/ledger';
 
 const cleanups: Array<() => void | Promise<void>> = [];
@@ -401,6 +401,30 @@ describe('WorkerGatewayRegistry', () => {
     expect(r.notice).toHaveBeenLastCalledWith({ botId: 'bot-00000001', taskId: 'wtask-3', connectorName: 'notion', reason: 'changed' });
   });
 
+  it('goes on for one bot when another is given the connection, and ends at once for the one it is taken from', async () => {
+    const A = 'bot-00000001'; const B = 'bot-00000002';
+    const r: Awaited<ReturnType<typeof rig>> = await rig({ deps: { forBot: (id) => connectorsForBot([r.connector()!], id) } });
+    const give = (botIds: string[], updatedAt: number) => { r.setConnector({ ...r.connector()!, scope: { kind: 'bots', botIds }, updatedAt }); r.registry.libraryChanged(); };
+    const worker = async (botId: string, taskId: string) => {
+      const open = await r.registry.open({ botId, taskId, connectors: [r.connector()!] });
+      open.bind(`daemon-${taskId}`);
+      return clientFor(open.routes.notion.url, open.env[open.routes.notion.envName]);
+    };
+    const read = { name: 'read_page', arguments: {} };
+    const a = await worker(A, 'wtask-1');
+    give([A, B], 2);
+    expect((await a.callTool(read)).isError).toBeFalsy();
+    const b = await worker(B, 'wtask-2');
+    give([B], 3);
+    await expect(a.callTool(read)).rejects.toThrow();
+    expect(r.notice).toHaveBeenCalledWith({ botId: A, taskId: 'wtask-1', connectorName: 'notion', reason: 'changed' });
+    expect((await b.callTool(read)).isError).toBeFalsy();
+    // Another tool, address, header or limit is another connection.
+    r.setConnector({ ...r.connector()!, tools: { mode: 'listed', allowed: ['read_page', 'send_mail'] } });
+    expect(await b.callTool(read).then((x) => x.isError === true, () => true)).toBe(true);
+    expect(r.up.calls).toHaveLength(2);
+  });
+
   it('opens nothing on Windows, without a sign-in, past its cap, or for a connection changed since', async () => {
     const win = await rig({ platform: 'win32' });
     await expect(win.registry.open({ botId: 'bot-00000001', taskId: 'wtask-1', connectors: [win.connector()!] })).rejects.toThrow(/Windows/);
@@ -410,7 +434,7 @@ describe('WorkerGatewayRegistry', () => {
     const r = await rig();
     const many = Array.from({ length: WORKER_GATEWAY_LIMITS.LEASES_MAX + 1 }, () => r.connector()!);
     await expect(r.registry.open({ botId: 'bot-00000001', taskId: 'wtask-1', connectors: many })).rejects.toThrow(/at most/);
-    await expect(r.registry.open({ botId: 'bot-00000001', taskId: 'wtask-1', connectors: [{ ...r.connector()!, updatedAt: 2 }] })).rejects.toThrow(/changed/);
+    await expect(r.registry.open({ botId: 'bot-00000001', taskId: 'wtask-1', connectors: [{ ...r.connector()!, tools: { mode: 'listed', allowed: ['send_mail'] } }] })).rejects.toThrow(/changed/);
   });
 
   it('records one use per lease, and opens none when it cannot', async () => {

@@ -2,7 +2,17 @@
 export const CONNECTOR_OAUTH_IPC = 'connectors:oauth';
 export type ConnectorOAuthAction = 'status' | 'approve' | 'connect' | 'disconnect' | 'cancel';
 export type ConnectorOAuthStatus = 'signed-out' | 'confirm' | 'authorizing' | 'authorized' | 'expired' | 'failed' | 'unavailable' | 'busy';
-export interface ConnectorOAuthResult { status: ConnectorOAuthStatus; consent?: { id: string; resource: string; issuer: string; authorizationOrigin: string } }
+export interface ConnectorOAuthResult { status: ConnectorOAuthStatus; consent?: { id: string; resource: string; issuer: string; authorizationOrigin: string };
+  /** The rights the stored sign-in has beyond what was asked for. */
+  wider?: string[];
+  /** How many of them are not in `wider`. */
+  widerMore?: number;
+  /** Made by an earlier version, which asked a service that only reads for
+   *  more (ConnectorService.readsOnly): signing in again drops that. */
+  older?: true;
+  /** The stored sign-in was made to change things too. */
+  changes?: true;
+}
 
 /** Sent only on explicit sign-in. Persisted only in the encrypted OAuth record. */
 export interface ConnectorOAuthClient {

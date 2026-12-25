@@ -152,6 +152,10 @@ export const pl = {
   "connectors.oauth.busy": "Autoryzacja w toku",
   "connectors.oauth.signIn": "Zaloguj przez przeglądarkę",
   "connectors.oauth.disconnect": "Odłącz konto",
+  "connectors.oauth.changes": "Zezwól też na zmiany w tej usłudze (dla narzędzi używanych we własnych terminalach)",
+  "connectors.oauth.wider": "Usługa przyznała więcej uprawnień, niż prosił wmux: {rights}. Bot nadal dostaje tylko wybrane narzędzia.",
+  "connectors.oauth.widerMore": "Usługa przyznała więcej uprawnień, niż prosił wmux: {rights} i jeszcze {count}. Bot nadal dostaje tylko wybrane narzędzia.",
+  "connectors.oauth.older": "To logowanie pochodzi z wcześniejszej wersji i może też odczytywać tajne dane projektu. Zaloguj się ponownie, aby używać logowania bez tego uprawnienia.",
 
   "connectors.registry": "Rejestr MCP",
   "connectors.registryHint": "Przeglądaj opublikowane serwery MCP różnych usług. Wpis nie gwarantuje zgodności. Przed włączeniem sprawdź adres, konto i uprawnienia narzędzi.",
