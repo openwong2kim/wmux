@@ -9,6 +9,7 @@ import { FOLDER_CHANGE_LIMITS, type FolderChangeView } from '../../../shared/bot
 import { deliberateSleep } from '../../../test-utils/waitFor';
 import { BotFileRecords, contentHash } from '../botFileRecords';
 import type { BotFilesContext } from '../botFiles';
+import { en } from '../../../renderer/i18n/locales/en';
 import { APPLIER_MARK, APPLIER_SCRIPT, openApplier } from '../folderApplier';
 import { applierStillRuns, FolderChanges, type FolderChangeDeps } from '../folderChanges';
 
@@ -214,7 +215,7 @@ describe('a proposal', () => {
     await c.putBack(v.id);
     expect(c.outcomes(BOT, 'w3').map((o) => o.state)).toEqual(['undone']);
     const w = await proposed(c, steps);
-    await c.withdraw(w.id, 'its card could not be shown to you');
+    await c.withdraw(w.id, 'no-card');
     expect(c.get(w.id)).toMatchObject({ state: 'expired', message: 'its card could not be shown to you' });
   });
 
@@ -667,6 +668,25 @@ describe('at work', () => {
     fs.rmdirSync(path.join(down, 'sub'));
     expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'undone' } });
     expect([tree(), fs.readdirSync(bin)]).toEqual([start, []]);
+  });
+
+  it('gives each reason with its code, kept over a restart, and every code of the store has words in the owner\'s window', async () => {
+    const { c } = withTrash({ trash: async () => { throw new Error('no Trash'); } });
+    const file = put(path.join(down, 'a.txt'), 'a');
+    const v = await proposed(c, [{ trash: file }]);
+    await c.approve(v.id, v.hash);
+    await free(c);
+    const again = withTrash().c;
+    await again.load();
+    expect(again.get(v.id)).toMatchObject({ message: expect.stringContaining('nothing was deleted'), messageCode: { code: 'no-trash', at: 'a.txt' }, steps: [{ whyCode: { code: 'no-trash' } }] });
+    expect(await again.approve(v.id, v.hash)).toMatchObject({ ok: false, code: 'not-waiting' });
+    const store = fs.readFileSync(path.join(process.cwd(), 'src/main/factory/folderChanges.ts'), 'utf8');
+    const list = store.slice(store.indexOf('const REASONS'), store.indexOf('interface Reason '));
+    const codes = [...list.matchAll(/^ {2}'?([\w-]+)'?: /gm)].map((m) => m[1]).filter((k) => !['EACCES', 'EPERM'].includes(k));
+    expect(codes.length).toBeGreaterThan(40);
+    expect(codes.filter((k) => !(`room.folderChange.why.${k}` in en))).toEqual([]);
+    const card = fs.readFileSync(path.join(process.cwd(), 'src/renderer/components/Room/FolderChange.tsx'), 'utf8');
+    expect(codes.filter((k) => !card.includes(`'${k}'`))).toEqual([]);
   });
 
   it('takes no folder, no closed or read-only place, nothing changed since the card, and nothing the owner denied', async () => {

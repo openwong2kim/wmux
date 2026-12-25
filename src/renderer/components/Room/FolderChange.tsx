@@ -10,7 +10,8 @@
 // stopped, Put back and Finish; for a done one, Undo. Putting back works while
 // the bots are paused too. A file is shown in its folder, never opened.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { FolderChangeAnswer, FolderChangeOpen, FolderChangeStepView, FolderChangeView } from '../../../shared/botFolderChange';
+import type { FolderChangeAnswer, FolderChangeOpen, FolderChangeReason, FolderChangeStepView, FolderChangeView } from '../../../shared/botFolderChange';
+import { APPLIER_BIG_MB } from '../../../shared/botFolderChange';
 import type { RoomCard } from '../../../shared/room';
 import Button from '../ui/Button';
 import { FOCUS_RING } from '../focusRing';
@@ -44,6 +45,25 @@ export function plainName(s: string): string {
 /** plainName inside a sentence: what it holds does not turn the words around it
  *  (as <bdi> does for a name alone). */
 const inWords = (s: string): string => `\u2068${plainName(s)}\u2069`;
+
+/** The reasons that have words here; any other is said as main says it, in
+ *  English. */
+const WORDED: ReadonlySet<string> = new Set([
+  'timeout', 'gone', 'volume', 'link', 'not-folder', 'package', 'missing', 'not-file',
+  'hard-link', 'not-downloaded', 'downloading', 'open', 'taken', 'changed', 'aside', 'records',
+  'no-trash', 'big-for-trash', 'locked', 'beside', 'no-room', 'trash-newer', 'not-in-trash', 'trash-closed',
+  'ENOSPC', 'EROFS', 'EBUSY', 'ended', 'wmux-ended', 'journal', 'off', 'disconnected',
+  'folders-changed', 'no-search', 'not-shown', 'no-card', 'not-waiting', 'look-again', 'unfinished', 'busy',
+  'drive-waits', 'nothing-to-finish', 'being-put-back', 'nothing-to-put-back', 'nothing-to-delete', 'not-saved',
+]);
+
+/** Why something was not done. `own`: the file it is said under. Pure. */
+export function reasonText(t: T, r: FolderChangeReason | undefined, english: string, own?: string): string {
+  const code = r && (r.code === 'EACCES' || r.code === 'EPERM' ? 'denied' : WORDED.has(r.code) ? r.code : null);
+  if (!r || !code) return plainName(english);
+  const words = t(`room.folderChange.why.${code}`, { mb: APPLIER_BIG_MB });
+  return [r.at, r.name].filter((n, i, all): n is string => !!n && n !== own && all.indexOf(n) === i && r.code !== 'gone').map((n) => `${inWords(n)}: `).join('') + words;
+}
 
 const nameOf = (p: string): string => p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1);
 
@@ -93,7 +113,7 @@ function StepRow({ step, t, onShow }: { step: FolderChangeStepView; t: T; onShow
         {step.alike && <div data-folder-step-alike className={flag}>{t(step.newFolder ? 'room.folderChange.alikeFolder' : 'room.folderChange.alike', { name: inWords(step.alike) })}</div>}
         {step.moreNames && !step.alike && <div className={line}>{t('room.folderChange.moreNames')}</div>}
         {step.outside && <div data-folder-step-outside className={line}>{t('room.folderChange.stepOutside')}</div>}
-        {step.why && <div data-folder-step-why className="break-words text-[11px] text-[var(--accent-red)]"><bdi>{plainName(step.why)}</bdi></div>}
+        {step.why && <div data-folder-step-why className="break-words text-[11px] text-[var(--accent-red)]">{reasonText(t, step.whyCode, step.why, name)}</div>}
       </div>
       {onShow && (
         <button type="button" data-testid="folder-step-show" aria-label={t('room.folderChange.showOf', { name: plainName(name) })} onClick={onShow} className={`shrink-0 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] ${FOCUS_RING}`}>
@@ -121,7 +141,7 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
     setError(null);
     try {
       const r = await ask();
-      if (!r.ok) setError(r.error);
+      if (!r.ok) setError(reasonText(t, 'code' in r && r.code ? { code: r.code } : undefined, r.error));
       else if ('change' in r) onChange(r.change);
     } catch {
       setError(t('room.folderChange.failed'));
@@ -137,6 +157,8 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
   const runs = v.steps.filter((s) => s.runs).length;
   const alike = v.steps.filter((s) => s.alike).length;
   const trash = v.steps.filter((s) => s.op === 'trash').length;
+  // Why is said under the file already.
+  const at = v.steps.some((s) => s.why && nameOf(s.to) === v.messageCode?.at) ? v.messageCode?.at : undefined;
   const copies = v.steps.reduce((n, s) => n + (s.unseen === 'copy' ? s.size : 0), 0);
   const settled = v.state === 'denied' || v.state === 'expired' || v.state === 'replaced' || v.state === 'refused' || v.state === 'undone';
   return (
@@ -174,7 +196,7 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
       {(v.state === 'applying' || v.state === 'undoing') && <p role="status" className={said}>{t(`room.folderChange.state.${v.state}`)}</p>}
       {v.state === 'stopped' && (
         <>
-          <p data-folder-change-message className="break-words text-[12px] text-[var(--accent-red)]">{t('room.folderChange.state.stopped', { reason: plainName(v.message ?? '') })}</p>
+          <p data-folder-change-message className="break-words text-[12px] text-[var(--accent-red)]">{at ? t('room.folderChange.state.stoppedAt', { name: inWords(at) }) : t('room.folderChange.state.stopped', { reason: v.messageCode ? reasonText(t, v.messageCode, v.message ?? '') : `${plainName(v.message ?? '')}.` })}</p>
           {port && (
             <div className="flex flex-wrap items-center gap-1.5">
               {button('putBack', 'secondary', () => port.putBack(v.id))}
@@ -199,8 +221,8 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
           )}
         </>
       )}
-      {settled && <p data-folder-change-message className="break-words text-[12px] text-[var(--text-muted)]">{t(`room.folderChange.state.${v.state}`)}{(v.state === 'refused' || v.state === 'expired') && v.message ? ` ${plainName(v.message)}` : ''}</p>}
-      {error && <p role="alert" className="break-words text-[11px] text-[var(--accent-red)]">{plainName(error)}</p>}
+      {settled && <p data-folder-change-message className="break-words text-[12px] text-[var(--text-muted)]">{t(`room.folderChange.state.${v.state}`)}{(v.state === 'refused' || v.state === 'expired') && v.message ? ` ${reasonText(t, v.messageCode, v.message)}` : ''}</p>}
+      {error && <p role="alert" className="break-words text-[11px] text-[var(--accent-red)]">{error}</p>}
     </div>
   );
 }

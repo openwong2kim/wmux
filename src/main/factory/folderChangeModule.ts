@@ -216,7 +216,7 @@ registerFactoryRpcModule('folder-changes', (router, deps) => {
     const r = await all.propose(raw, { botId, wmuxDir: deps.wmuxDir(), folder: folder.path, hidden: botCwd(deps.wmuxDir(), botId), records: getBotFileRecords(deps.wmuxDir()) });
     if (!r.ok) return refuse('invalid', r.error);
     if (!showChange(getRoomWriter(), bot(botId), r.change)) {
-      await all.withdraw(r.change.id, 'its card could not be shown to you').catch(() => undefined);
+      await all.withdraw(r.change.id, 'no-card').catch(() => undefined);
       return refuse('not_started', 'the owner\'s card could not be written, so nothing waits; try again later');
     }
     return { ok: true, id: r.change.id, steps: r.change.steps.length, message: 'It waits for the owner on a card in your chat. Nothing is done yet.' };

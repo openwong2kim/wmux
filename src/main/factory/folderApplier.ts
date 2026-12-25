@@ -23,13 +23,14 @@
 // and time when it is too big to read whole).
 
 import { spawn } from 'node:child_process';
+import { APPLIER_BIG_MB } from '../../shared/botFolderChange';
 
 export const APPLIER_LIMITS = Object.freeze({
   OPEN_MS: 10_000,
   /** One step, or one look at a file. */
   STEP_MS: 120_000,
   /** Files up to this size are compared by content. */
-  HASH_BYTES: 200 * 1024 * 1024,
+  HASH_BYTES: APPLIER_BIG_MB * 1024 * 1024,
   /** Names in a folder that are compared with a new one. */
   NAMES: 5_000,
 });

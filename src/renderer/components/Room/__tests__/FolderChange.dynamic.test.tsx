@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { FolderChangeStepView, FolderChangeView } from '../../../../shared/botFolderChange';
 import type { RoomCard } from '../../../../shared/room';
-import { FolderChangeAnswers, FolderChangesOpen, plainName, sizeText, stepGroups, type FolderChangePort } from '../FolderChange';
+import { FolderChangeAnswers, FolderChangesOpen, plainName, reasonText, sizeText, stepGroups, type FolderChangePort } from '../FolderChange';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const t = (k: string, v?: Record<string, string | number>) => (v ? `${k}${JSON.stringify(v)}` : k);
@@ -57,6 +57,28 @@ it('shows outside text first, whole paths, the flags, and the bot\'s words last;
   expect($('[data-folder-change-state]')?.dataset.folderChangeState).toBe('applied');
   await click('folder-change-undo');
   expect(port.putBack).toHaveBeenCalledTimes(1);
+});
+
+it('says a reason in the owner\'s language, by its code; one it does not know as main says it', () => {
+  expect(reasonText(t, { code: 'changed' }, 'it was changed since', 'a.pdf')).toBe('room.folderChange.why.changed{"mb":200}');
+  // About another name than the file it stands under.
+  expect(reasonText(t, { code: 'beside', name: 'a (before).pdf' }, 'x', 'a.pdf')).toBe('\u2068a (before).pdf\u2069: room.folderChange.why.beside{"mb":200}');
+  expect(reasonText(t, { code: 'taken', name: 'a.pdf', at: 'a.pdf' }, 'x')).toBe('\u2068a.pdf\u2069: room.folderChange.why.taken{"mb":200}');
+  expect(reasonText(t, { code: 'EPERM' }, 'x')).toContain('why.denied');
+  expect([reasonText(t, { code: 'EXYZ' }, 'the system said EXYZ'), reasonText(t, undefined, 'the drive is full')]).toEqual(['the system said EXYZ', 'the drive is full']);
+});
+
+it('says why once: under the file where it stopped, and below only where', async () => {
+  const stopped = change({ state: 'stopped', message: 'a.pdf: it was changed since', messageCode: { code: 'changed', at: 'a.pdf' }, steps: [step({ why: 'it was changed since', whyCode: { code: 'changed' } })] });
+  await show(make(stopped));
+  expect($('[data-folder-step-why]')?.textContent).toContain('why.changed');
+  expect($('[data-folder-change-message]')?.textContent).toBe('room.folderChange.state.stoppedAt{"name":"\u2068a.pdf\u2069"}');
+  // Of no file: it is said below.
+  await show(make(change({ state: 'stopped', message: 'the drive does not answer', messageCode: { code: 'timeout' } })), { card: card({ changedSeq: 9 }) });
+  expect($('[data-folder-change-message]')?.textContent).toContain('why.timeout');
+  await show(make(change({ state: 'pending' }), { approve: vi.fn(async () => ({ ok: false as const, error: 'x', code: 'busy' })) }), { card: card({ changedSeq: 10 }) });
+  await click('folder-change-approve');
+  expect($('[role="alert"]')?.textContent).toContain('why.busy');
 });
 
 it('files for the Trash stand last, by the folder they are in, said in words and counted first', async () => {

@@ -37,7 +37,7 @@ import { atomicWriteJSON } from '../../daemon/util/atomicWrite';
 import { BOT_ID_RE } from '../../shared/bot';
 import type { ConnectedFolder } from '../../shared/botConnectedFolder';
 import { withoutHiddenText } from '../../shared/botTextScan';
-import { FOLDER_CHANGE_LIMITS, type FolderChangeResult, type FolderChangeState, type FolderChangeView } from '../../shared/botFolderChange';
+import { FOLDER_CHANGE_LIMITS, type FolderChangeReason, type FolderChangeResult, type FolderChangeState, type FolderChangeView } from '../../shared/botFolderChange';
 import { homeShortPath } from './botCreate';
 import { BOT_SWITCHED_OFF } from './botExec';
 import { outsideNameRefusal, runsOnOpen, strict, wakeWrites, workPath, type BotFilesContext } from './botFiles';
@@ -81,6 +81,7 @@ interface Step extends ApplierStep {
   /** Left, and it had not come to its end. */
   half?: true;
   why?: string;
+  whyCode?: FolderChangeReason;
 }
 
 interface Change {
@@ -96,6 +97,7 @@ interface Change {
   why?: 'text' | 'routine' | 'both';
   hash: string;
   message?: string;
+  messageCode?: FolderChangeReason;
   /** Its last process. */
   pid?: number;
   /** When it came to its state. */
@@ -138,7 +140,10 @@ const namesOf = (p: string): string[] => path.normalize(p).split(/[\\/]+/).filte
 const keyOf = (p: string): string => path.normalize(p).normalize('NFC').toLowerCase();
 const FINAL: ReadonlySet<FolderChangeState> = new Set(['denied', 'expired', 'replaced', 'refused', 'undone']);
 
-const DISK: Readonly<Record<string, string>> = {
+/** Why something was not done, by its code: English, as it is stored and as a bot
+ *  reads it. The owner's window words the code in its own language
+ *  (`room.folderChange.why.*`). */
+const REASONS: Readonly<Record<string, string>> = {
   timeout: 'the drive does not answer',
   gone: 'the folder is not there any more; is its drive on?',
   volume: 'the folders are on different drives, and a file is moved only within one',
@@ -169,8 +174,32 @@ const DISK: Readonly<Record<string, string>> = {
   EPERM: 'the system does not allow it',
   EBUSY: 'a program has it open',
   ended: 'the work was ended',
+  'wmux-ended': 'wmux ended while it was at work',
+  journal: 'wmux could not save its journal',
+  off: BOT_SWITCHED_OFF,
+  disconnected: 'the folder is not connected any more, or read only',
+  'folders-changed': 'the connected folders changed since',
+  'no-search': 'its folder is kept out of web searches and the other one is not, so the file stays; the owner can move it, or switch that on there',
+  'not-shown': 'it is not what was shown any more',
+  'no-card': 'its card could not be shown to you',
+  'not-waiting': 'it is not waiting any more',
+  'look-again': 'that is not what was shown; look at it again',
+  unfinished: 'an earlier change in this folder stopped half way; finish it or put it back first, on its card or in Settings, Bots',
+  busy: 'another change is at work in this folder; try again in a moment',
+  'drive-waits': 'an earlier change still waits for the drive; try again later, or restart the computer',
+  'nothing-to-finish': 'there is nothing to finish',
+  'being-put-back': 'it was being put back; put it back',
+  'nothing-to-put-back': 'there is nothing to put back',
+  'nothing-to-delete': 'there is nothing to delete now',
+  'not-saved': 'wmux could not save that; try again',
 };
-const said = (r: Extract<ApplierAnswer, { ok: false }>): string => `${r.what && r.code !== 'gone' ? `${r.what}: ` : ''}${DISK[r.code] ?? `the system said ${r.code}`}`;
+interface Reason extends FolderChangeReason { text: string }
+/** `name`: the file or folder it is about, when that is not the step's own. */
+const because = (code: string, name?: string): Reason => ({ code, ...(name ? { name } : {}), text: `${name && code !== 'gone' ? `${name}: ` : ''}${REASONS[code] ?? `the system said ${code}`}` });
+const why = (r: Extract<ApplierAnswer, { ok: false }>): Reason => because(r.code, r.what);
+/** Of the file `at`. */
+const of = (at: string, r: Reason): Reason => ({ ...r, at: path.posix.basename(at), text: `${at}: ${r.text}` });
+const codeOf = ({ code, name, at }: Reason): FolderChangeReason => ({ code, ...(name ? { name } : {}), ...(at ? { at } : {}) });
 
 /** Whether the process `pid` is still the one that worked on `id`. What cannot
  *  be told counts as yes. */
@@ -194,14 +223,17 @@ const isPlace = (v: unknown): v is Place => {
   return !!p && typeof p.root === 'string' && path.isAbsolute(p.root) && Array.isArray(p.rel) && p.rel.length > 0 && p.rel.every((n) => typeof n === 'string' && n !== '' && n !== '.' && n !== '..' && !/[\\/\0]/.test(n));
 };
 
+const isCode = (v: unknown): boolean => v === undefined || (!!v && typeof v === 'object' && ['code', 'name', 'at'].every((k) => { const x = (v as Record<string, unknown>)[k]; return typeof x === 'string' || (k !== 'code' && x === undefined); }));
+
 /** null: not one this build can read. */
 function parse(raw: unknown, id: string): Change | null {
   const c = raw as Partial<Change> | null;
   if (!c || typeof c !== 'object' || c.version !== VERSION || c.id !== id || typeof c.botId !== 'string' || !BOT_ID_RE.test(c.botId)) return null;
   if (!Number.isSafeInteger(c.at) || !Number.isSafeInteger(c.since) || typeof c.hash !== 'string' || typeof c.outside !== 'boolean' || (c.why !== undefined && !['text', 'routine', 'both'].includes(c.why)) || !Array.isArray(c.roots) || !Array.isArray(c.steps)) return null;
   if (!['pending', 'applying', 'stopped', 'applied', 'undoing'].includes(c.state as string) && !FINAL.has(c.state as FolderChangeState)) return null;
+  if (!isCode(c.messageCode)) return null;
   for (const s of c.steps as Array<Partial<Step> | null>) {
-    if (!s || !['put', 'move', 'trash'].includes(s.op as string) || !isPlace(s.to) || (s.op !== 'put') !== isPlace(s.from) || (s.ino !== undefined && typeof s.ino !== 'string') || typeof s.id !== 'string' || !/^\.wmux-[0-9a-f]{16}-\d+\.tmp$/.test(s.tmp ?? '')) return null;
+    if (!s || !isCode(s.whyCode) || !['put', 'move', 'trash'].includes(s.op as string) || !isPlace(s.to) || (s.op !== 'put') !== isPlace(s.from) || (s.ino !== undefined && typeof s.ino !== 'string') || typeof s.id !== 'string' || !/^\.wmux-[0-9a-f]{16}-\d+\.tmp$/.test(s.tmp ?? '')) return null;
     if (![s.to, ...(s.from ? [s.from] : [])].every((p) => (c.roots as string[]).includes(p.root)) || !Number.isSafeInteger(s.dirs) || !Number.isSafeInteger(s.size)) return null;
     if (!['todo', 'doing', 'done', 'undoing', 'undone', 'left'].includes(s.status as string)) return null;
   }
@@ -261,7 +293,7 @@ export class FolderChanges {
         continue;
       }
       this.all.set(id, c);
-      if (c.state === 'applying' || c.state === 'undoing') await this.to(c, 'stopped', 'wmux ended while it was at work').catch(() => undefined);
+      if (c.state === 'applying' || c.state === 'undoing') await this.to(c, 'stopped', because('wmux-ended')).catch(() => undefined);
     }
     await this.prune();
   }
@@ -392,7 +424,7 @@ export class FolderChanges {
       const froze = await this.freeze(steps, making, ctx, outside);
       if (froze) return no(froze);
       const looked = await this.look(id, roots, steps);
-      if (looked) return no(looked);
+      if (looked) return no(looked.text);
       if (steps.reduce((n, s) => n + (s.op === 'trash' ? s.size : 0), 0) > FOLDER_CHANGE_LIMITS.TRASH_BYTES) return no(`the files for the Trash have at most ${FOLDER_CHANGE_LIMITS.TRASH_BYTES / 1024 / 1024} MB together; propose the rest after this one is answered`);
       for (const s of steps) {
         // As the disk spells them: a short name for a closed one is closed.
@@ -465,7 +497,7 @@ export class FolderChanges {
 
   /** A folder's own rule goes where its files go. */
   private rulesRefusal(botId: string, from: Place, to: Place): string | null {
-    return this.rulesOf(botId, from.root)?.noSearch && !this.rulesOf(botId, to.root)?.noSearch ? 'its folder is kept out of web searches and the other one is not, so the file stays; the owner can move it, or switch that on there' : null;
+    return this.rulesOf(botId, from.root)?.noSearch && !this.rulesOf(botId, to.root)?.noSearch ? REASONS['no-search'] : null;
   }
 
   /** A step that was looked at: may it be, by its names and by what the file
@@ -514,7 +546,7 @@ export class FolderChanges {
 
   /** Look at every step in the folders, changing nothing; why one cannot be
    *  done, or null. A step that has no `id` yet takes what is there. */
-  private async look(id: string, roots: readonly string[], steps: readonly Step[]): Promise<string | null> {
+  private async look(id: string, roots: readonly string[], steps: readonly Step[]): Promise<Reason | null> {
     const applier = (this.deps.open ?? openApplier)(id);
     try {
       return await this.lookWith(applier, roots, steps);
@@ -523,15 +555,15 @@ export class FolderChanges {
     }
   }
 
-  private async lookWith(applier: Applier, roots: readonly string[], steps: readonly Step[]): Promise<string | null> {
+  private async lookWith(applier: Applier, roots: readonly string[], steps: readonly Step[]): Promise<Reason | null> {
     const open = await applier.ask({ cmd: 'open', roots: [...roots] });
-    if (!open.ok) return said(open);
+    if (!open.ok) return why(open);
     for (const s of steps) {
       const r = await applier.ask({ cmd: 'check', step: wire(s) }, APPLIER_LIMITS.STEP_MS);
-      if (!r.ok) return `${relOf(s.from ?? s.to)}: ${said(r)}`;
+      if (!r.ok) return of(relOf(s.from ?? s.to), why(r));
       if (s.op !== 'put') {
         if (r.ino) s.ino = r.ino;
-        if (s.id !== '' && s.id !== r.id) return `${relOf(s.from as Place)}: ${DISK.changed}`;
+        if (s.id !== '' && s.id !== r.id) return of(relOf(s.from as Place), because('changed'));
         s.id = r.id as string;
         s.size = r.size as number;
         (s.from as Place).rel = r.from as string[];
@@ -550,14 +582,14 @@ export class FolderChanges {
 
   async deny(id: string): Promise<FolderChangeResult> {
     const c = this.all.get(id);
-    if (c?.state !== 'pending') return no('it is not waiting any more');
+    if (c?.state !== 'pending') return not('not-waiting');
     return this.settle(() => this.end(c, 'denied'), c);
   }
 
   /** The owner never saw it: it ends, and says why. */
-  async withdraw(id: string, why: string): Promise<void> {
+  async withdraw(id: string, code: string): Promise<void> {
     const c = this.all.get(id);
-    if (c?.state === 'pending') await this.end(c, 'expired', why);
+    if (c?.state === 'pending') await this.end(c, 'expired', because(code));
   }
 
   /** What was decided since the bot was last told, for the prompt of `wakeId`
@@ -575,22 +607,26 @@ export class FolderChanges {
   /** `hash`: what the owner saw. */
   async approve(id: string, hash: string): Promise<FolderChangeResult> {
     const c = this.all.get(id);
-    if (c?.state !== 'pending') return no('it is not waiting any more');
-    if (hash !== c.hash || hashOf(c) !== c.hash) return no('that is not what was shown; look at it again');
+    if (c?.state !== 'pending') return not('not-waiting');
+    if (hash !== c.hash || hashOf(c) !== c.hash) return not('look-again');
     if (this.now() - c.at >= FOLDER_CHANGE_LIMITS.PENDING_MS) return this.settle(() => this.end(c, 'expired'), c);
     const unfinished = [...this.all.values()].find((o) => o.state === 'stopped' && overlap(o.roots, c.roots));
-    if (unfinished) return no('an earlier change in this folder stopped half way; finish it or put it back first, on its card or in Settings, Bots');
+    if (unfinished) return not('unfinished');
     if (this.unreadable.size > 0) return no(`the record of an earlier change cannot be read, and it may have stopped half way; see Settings, Bots: ${this.unreadablePaths().join(', ')}`);
     return this.work(c, async (applier) => {
-      let why = this.stillMay(c) ?? await this.lookWith(applier, c.roots, c.steps);
+      let reason = this.stillMay(c) ?? await this.lookWith(applier, c.roots, c.steps);
       // It was denied, replaced or let go of meanwhile. From here to 'applying'
       // nothing waits.
       if (c.state !== 'pending') return;
-      why ??= this.stillMay(c);
-      for (const s of c.steps) why ??= this.stepRefusal(c.botId, s, c.outside);
-      if (!why && hashOf(c) !== c.hash) why = 'it is not what was shown any more';
-      if (why) {
-        await this.end(c, 'refused', why);
+      reason ??= this.stillMay(c);
+      for (const s of c.steps) {
+        const rule = this.stepRefusal(c.botId, s, c.outside);
+        // The rules of names have no code of their own: said in English.
+        if (rule) reason ??= { code: 'rule', text: rule };
+      }
+      if (!reason && hashOf(c) !== c.hash) reason = because('not-shown');
+      if (reason) {
+        await this.end(c, 'refused', reason);
         return;
       }
       await this.apply(c, applier);
@@ -600,17 +636,17 @@ export class FolderChanges {
   /** Go on with one that stopped. */
   async finish(id: string): Promise<FolderChangeResult> {
     const c = this.all.get(id);
-    if (c?.state !== 'stopped') return no('there is nothing to finish');
-    if (c.steps.some(takenBack)) return no('it was being put back; put it back');
-    const why = this.stillMay(c);
-    return why ? no(why) : this.work(c, (applier) => this.apply(c, applier));
+    if (c?.state !== 'stopped') return not('nothing-to-finish');
+    if (c.steps.some(takenBack)) return not('being-put-back');
+    const reason = this.stillMay(c);
+    return reason ? not(reason.code) : this.work(c, (applier) => this.apply(c, applier));
   }
 
   /** Take back one that stopped, or that was applied (Undo). What was changed
    *  since is left, and named. Also after the folder was disconnected. */
   async putBack(id: string): Promise<FolderChangeResult> {
     const c = this.all.get(id);
-    if (c?.state !== 'stopped' && c?.state !== 'applied') return no('there is nothing to put back');
+    if (c?.state !== 'stopped' && c?.state !== 'applied') return not('nothing-to-put-back');
     return this.work(c, (applier) => this.takeBack(c, applier));
   }
 
@@ -618,7 +654,7 @@ export class FolderChanges {
    *  stays there. */
   async release(id: string): Promise<FolderChangeResult> {
     const c = this.all.get(id);
-    if (c?.state !== 'applied' || this.busy.has(id)) return no('there is nothing to delete now');
+    if (c?.state !== 'applied' || this.busy.has(id)) return not('nothing-to-delete');
     return this.settle(async () => {
       for (const s of c.steps) if (s.op === 'trash' && (s.status === 'done' || s.status === 'left')) await this.dropCopy(c, s);
       this.tell(c);
@@ -633,7 +669,7 @@ export class FolderChanges {
 
   /** The owner disconnected a folder, or set it to read only. */
   async folderClosed(botId: string): Promise<void> {
-    for (const c of [...this.all.values()]) if (c.botId === botId && c.state === 'pending' && this.stillMay(c, true)) await this.end(c, 'expired', 'the folder was disconnected').catch(() => undefined);
+    for (const c of [...this.all.values()]) if (c.botId === botId && c.state === 'pending' && this.stillMay(c, true)) await this.end(c, 'expired', because('disconnected')).catch(() => undefined);
   }
 
   /** Let go of what is old: proposals nobody decided on, then records past
@@ -661,15 +697,14 @@ export class FolderChanges {
 
   // ── At work ───────────────────────────────────────────────────────────────
 
-  private stillMay(c: Change, foldersOnly = false): string | null {
-    if (!foldersOnly && !this.deps.enabled(c.botId)) return BOT_SWITCHED_OFF;
+  private stillMay(c: Change, foldersOnly = false): Reason | null {
+    if (!foldersOnly && !this.deps.enabled(c.botId)) return because('off');
     const now = this.deps.connected(c.botId);
-    if (!c.roots.every((r) => now.some((f) => f.path === r && f.access !== 'read'))) return 'the folder is not connected any more, or read only';
+    if (!c.roots.every((r) => now.some((f) => f.path === r && f.access !== 'read'))) return because('disconnected');
     for (const s of c.steps) {
       // A folder inside it, connected since, has rules of its own.
-      if ([s.to, ...(s.from ? [s.from] : [])].some((p) => deepest(abs(p), now.map((f) => ({ root: f.path })))?.root !== p.root)) return 'the connected folders changed since';
-      const why = s.from ? this.rulesRefusal(c.botId, s.from, s.to) : null;
-      if (why) return why;
+      if ([s.to, ...(s.from ? [s.from] : [])].some((p) => deepest(abs(p), now.map((f) => ({ root: f.path })))?.root !== p.root)) return because('folders-changed');
+      if (s.from && this.rulesRefusal(c.botId, s.from, s.to)) return because('no-search');
     }
     return null;
   }
@@ -677,14 +712,14 @@ export class FolderChanges {
   /** Run `job` with a process of its own, when no other one is at work in
    *  these folders. */
   private async work(c: Change, job: (applier: Applier) => Promise<void>): Promise<FolderChangeResult> {
-    if ([...this.busy.values()].some((roots) => overlap(roots, c.roots))) return no('another change is at work in this folder; try again in a moment');
+    if ([...this.busy.values()].some((roots) => overlap(roots, c.roots))) return not('busy');
     this.busy.set(c.id, c.roots);
     let applier: Applier | null = null;
     try {
       // One of an earlier run of wmux, stuck in the disk, may still wake up.
       for (const o of this.all.values()) {
         if (o.pid === undefined || !overlap(o.roots, c.roots)) continue;
-        if (await (this.deps.stillRuns ?? applierStillRuns)(o.pid, o.id)) return no('an earlier change still waits for the drive; try again later, or restart the computer');
+        if (await (this.deps.stillRuns ?? applierStillRuns)(o.pid, o.id)) return not('drive-waits');
         delete o.pid;
       }
       applier = (this.deps.open ?? openApplier)(c.id);
@@ -694,8 +729,8 @@ export class FolderChanges {
       return { ok: true, change: view(c) };
     } catch (err) {
       console.warn(`[factory] folder change ${c.id}: ${String(err)}`);
-      if (c.state === 'applying' || c.state === 'undoing') await this.to(c, 'stopped', 'wmux could not save its journal').catch(() => { c.state = 'stopped'; });
-      return no('wmux could not save its journal, so it stopped');
+      if (c.state === 'applying' || c.state === 'undoing') await this.to(c, 'stopped', because('journal')).catch(() => { c.state = 'stopped'; });
+      return not('journal');
     } finally {
       const over = (): void => { this.busy.delete(c.id); };
       if (applier) {
@@ -709,21 +744,21 @@ export class FolderChanges {
   private async apply(c: Change, applier: Applier): Promise<void> {
     await this.to(c, 'applying');
     const open = await applier.ask({ cmd: 'open', roots: [...c.roots] });
-    if (!open.ok) return this.to(c, 'stopped', said(open));
+    if (!open.ok) return this.to(c, 'stopped', why(open));
     for (const s of c.steps) {
       if (s.status === 'done') continue;
-      const why = this.stillMay(c);
-      if (why) return this.to(c, 'stopped', why);
+      const reason = this.stillMay(c);
+      if (reason) return this.to(c, 'stopped', reason);
       if (this.carriesOutside(c.botId, s)) s.outside = true;
-      if (s.outside && s.op !== 'trash' && !this.deps.records.placeOutside(abs(s.to), s.id.length === 64 ? { hash: s.id, size: s.size } : null)) return this.to(c, 'stopped', 'wmux could not save its records');
+      if (s.outside && s.op !== 'trash' && !this.deps.records.placeOutside(abs(s.to), s.id.length === 64 ? { hash: s.id, size: s.size } : null)) return this.to(c, 'stopped', because('records'));
       const begun = s.status === 'doing';
       s.status = 'doing';
-      delete s.why;
+      say(s, null);
       await this.save(c);
       const r = s.op === 'trash' ? await this.discard(c, s, applier, begun) : await applier.ask({ cmd: 'do', step: wire(s) });
       if (!r.ok) {
-        s.why = said(r);
-        return this.to(c, 'stopped', `${relOf(s.to)}: ${s.why}`);
+        say(s, why(r));
+        return this.to(c, 'stopped', of(relOf(s.to), why(r)));
       }
       s.status = 'done';
       await this.save(c);
@@ -761,7 +796,7 @@ export class FolderChanges {
   private async isGone(c: Change, s: Step, r: Extract<ApplierAnswer, { ok: true }>): Promise<ApplierAnswer> {
     if (r.unseen) s.unseen = true;
     else await this.dropCopy(c, s);
-    if (r.changed) s.why = DISK['trash-newer'];
+    if (r.changed) say(s, because('trash-newer'));
     return r;
   }
 
@@ -841,18 +876,18 @@ export class FolderChanges {
   private async takeBack(c: Change, applier: Applier): Promise<void> {
     await this.to(c, 'undoing');
     const open = await applier.ask({ cmd: 'open', roots: [...c.roots] });
-    if (!open.ok) return this.to(c, 'stopped', said(open));
+    if (!open.ok) return this.to(c, 'stopped', why(open));
     for (const s of [...c.steps].reverse()) {
       if (s.status === 'todo' || s.status === 'undone') continue;
       const forward = s.status === 'doing' || s.half === true;
       if (!forward) s.status = 'undoing';
-      delete s.why;
+      say(s, null);
       await this.save(c);
       const r = await this.back(c, s, applier, forward);
       if (!r.ok) {
-        s.why = said(r);
+        say(s, why(r));
         // The drive, not the file: the rest would say the same.
-        if (['timeout', 'gone', 'ended', 'spawn', 'error', 'EIO', 'ENXIO'].includes(r.code)) return this.to(c, 'stopped', s.why);
+        if (['timeout', 'gone', 'ended', 'spawn', 'error', 'EIO', 'ENXIO'].includes(r.code)) return this.to(c, 'stopped', why(r));
         if (forward && (s.status as Step['status']) !== 'undoing') s.half = true;
         s.status = 'left';
       } else {
@@ -864,7 +899,7 @@ export class FolderChanges {
     }
     const left = c.steps.filter((s) => s.status === 'left').length;
     // What is left can be tried again: its file may only be open now.
-    if (left > 0) return this.to(c, 'applied', `${left} of ${c.steps.length} could not be put back`);
+    if (left > 0) return this.to(c, 'applied', { code: 'part', text: `${left} of ${c.steps.length} could not be put back` });
     await this.to(c, 'undone');
     for (const kept of ['new', 'old']) await fs.promises.rm(path.join(this.dir, c.id, kept), { recursive: true, force: true }).catch(() => undefined);
   }
@@ -879,7 +914,7 @@ export class FolderChanges {
         if (!s.frozen) return { ok: false, code: 'taken' };
         const kept = await this.copyBeside(c, s, applier);
         if (!kept.ok) return kept;
-        s.why = said({ ok: false, code: 'beside', what: kept.name });
+        say(s, because('beside', kept.name));
         return at;
       }
       if (at.state === 'after') {
@@ -958,19 +993,23 @@ export class FolderChanges {
     await mine;
   }
 
-  private async to(c: Change, state: FolderChangeState, message?: string): Promise<void> {
+  private async to(c: Change, state: FolderChangeState, reason?: Reason): Promise<void> {
     c.state = state;
     c.since = this.now();
     delete c.toldIn;
-    if (message) c.message = message;
-    else delete c.message;
+    delete c.message;
+    delete c.messageCode;
+    if (reason) {
+      c.message = reason.text;
+      c.messageCode = codeOf(reason);
+    }
     await this.save(c);
     this.tell(c);
   }
 
   /** It ends without anything done: its new files go. */
-  private async end(c: Change, state: FolderChangeState, message?: string): Promise<void> {
-    await this.to(c, state, message);
+  private async end(c: Change, state: FolderChangeState, reason?: Reason): Promise<void> {
+    await this.to(c, state, reason);
     await fs.promises.rm(path.join(this.dir, c.id, 'new'), { recursive: true, force: true }).catch(() => undefined);
   }
 
@@ -979,7 +1018,7 @@ export class FolderChanges {
       await run();
       return { ok: true, change: view(c) };
     } catch {
-      return no('wmux could not save that; try again');
+      return not('not-saved');
     }
   }
 
@@ -996,6 +1035,13 @@ export class FolderChanges {
 const ends = (s: Step): Place[] => (s.op === 'trash' || !s.from ? [s.to] : [s.to, s.from]);
 const takenBack = (s: Step): boolean => s.status === 'undoing' || s.status === 'undone' || s.status === 'left';
 const no = (error: string): FolderChangeResult => ({ ok: false, error });
+/** To the owner, by a code of REASONS. */
+const not = (code: string): FolderChangeResult => ({ ok: false, error: REASONS[code], code });
+const say = (s: Step, r: Reason | null): void => {
+  delete s.why;
+  delete s.whyCode;
+  if (r) Object.assign(s, { why: r.text, whyCode: codeOf(r) });
+};
 const overlap = (a: readonly string[], b: readonly string[]): boolean => a.some((x) => b.some((y) => within(x, y) || within(y, x)));
 const wire = (s: Step): ApplierStep => ({ op: s.op, ...(s.frozen ? { frozen: s.frozen } : {}), ...(s.from ? { from: s.from } : {}), to: s.to, id: s.id, tmp: s.tmp });
 
@@ -1007,11 +1053,12 @@ function view(c: Change): FolderChangeView {
   const folder = (p: string): string => homeShortPath(path.dirname(p), os.homedir());
   return {
     id: c.id, botId: c.botId, at: c.at, state: c.state, outside: c.outside, hash: c.hash,
-    steps: c.steps.map((s) => ({ op: s.op, from: s.from ? abs(s.from) : s.source ?? '', to: abs(s.to), fromFolder: s.from ? folder(abs(s.from)) : '', toFolder: folder(abs(s.to)), size: s.size, newFolder: s.dirs > 0, outside: s.outside === true, runs: s.op !== 'trash' && runsOnOpen(relOf(s.to)), ...(s.unseen ? { unseen: s.frozen ? 'copy' as const : 'gone' as const } : {}), ...(s.alike ? { alike: s.alike } : {}), ...(s.moreNames ? { moreNames: true as const } : {}), done: s.status === 'done' || s.status === 'left', ...(s.why ? { why: s.why } : {}) })),
+    steps: c.steps.map((s) => ({ op: s.op, from: s.from ? abs(s.from) : s.source ?? '', to: abs(s.to), fromFolder: s.from ? folder(abs(s.from)) : '', toFolder: folder(abs(s.to)), size: s.size, newFolder: s.dirs > 0, outside: s.outside === true, runs: s.op !== 'trash' && runsOnOpen(relOf(s.to)), ...(s.unseen ? { unseen: s.frozen ? 'copy' as const : 'gone' as const } : {}), ...(s.alike ? { alike: s.alike } : {}), ...(s.moreNames ? { moreNames: true as const } : {}), done: s.status === 'done' || s.status === 'left', ...(s.why ? { why: s.why } : {}), ...(s.whyCode ? { whyCode: s.whyCode } : {}) })),
     ...(c.steps.some((s) => s.op === 'trash' && looksSynced(abs(s.to))) ? { synced: true as const } : {}),
     ...(c.why ? { why: c.why } : {}),
     ...(c.reason ? { reason: c.reason } : {}),
     ...(c.message ? { message: c.message } : {}),
+    ...(c.messageCode ? { messageCode: c.messageCode } : {}),
     canFinish: c.state === 'stopped' && !c.steps.some(takenBack),
     ...(c.state === 'applied' ? { undoUntil: c.since + FOLDER_CHANGE_LIMITS.KEEP_MS } : {}),
   };

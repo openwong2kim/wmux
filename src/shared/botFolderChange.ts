@@ -21,6 +21,9 @@ export const FOLDER_CHANGE_LIMITS = Object.freeze({
   KEEP_MS: 30 * 24 * 3_600_000,
 });
 
+/** A larger file is known by its size and date, and no copy of it is kept. */
+export const APPLIER_BIG_MB = 200;
+
 export const FOLDER_CHANGE_RPC = { propose: 'folder.propose' } as const;
 
 export interface FolderProposeParams {
@@ -37,6 +40,11 @@ export interface FolderProposeParams {
  *  the owner chooses Finish or Put back. `refused`: something had changed since
  *  it was proposed, and nothing was done. */
 export type FolderChangeState = 'pending' | 'denied' | 'expired' | 'replaced' | 'refused' | 'applying' | 'stopped' | 'applied' | 'undoing' | 'undone';
+
+/** Why something was not done, for the owner's window to word: `name` is the
+ *  file or folder it is about, when that is not the step's own; `at` the file
+ *  of the step where the change stopped or was refused. */
+export interface FolderChangeReason { code: string; name?: string; at?: string }
 
 export interface FolderChangeStepView {
   op: 'put' | 'move' | 'trash';
@@ -63,8 +71,10 @@ export interface FolderChangeStepView {
   /** Of a `trash`: gone from its place, and wmux may not look into the Trash.
    *  `copy`: a copy is kept for Undo; `gone`: the owner had it deleted. */
   unseen?: 'copy' | 'gone';
-  /** Why it is not as it should be, after an Undo or a stop. */
+  /** Why it is not as it should be, after an Undo or a stop: in English, and its
+   *  code. */
   why?: string;
+  whyCode?: FolderChangeReason;
 }
 
 export interface FolderChangeView {
@@ -84,6 +94,7 @@ export interface FolderChangeView {
   hash: string;
   /** Why it stopped or was refused, or what an Undo left. */
   message?: string;
+  messageCode?: FolderChangeReason;
   /** Where the steps of a stopped one can go on. */
   canFinish: boolean;
   /** A file for the Trash is in a folder that is synced: it goes elsewhere too. */
@@ -117,8 +128,8 @@ export const BOT_FOLDER_CHANGE_IPC = {
 } as const;
 
 /** `gone`: there is no such change (any more). */
-export type FolderChangeAnswer = { ok: true; change: FolderChangeView } | { ok: false; error: string; gone?: true };
+export type FolderChangeAnswer = { ok: true; change: FolderChangeView } | { ok: false; error: string; code?: string; gone?: true };
 export type FolderChangeOpen = { ok: true; changes: Array<FolderChangeView & { bot: string | null }>; unreadable: Array<{ id: string; path: string }> } | { ok: false; error: string };
 
 
-export type FolderChangeResult = { ok: true; change: FolderChangeView } | { ok: false; error: string };
+export type FolderChangeResult = { ok: true; change: FolderChangeView } | { ok: false; error: string; code?: string };
