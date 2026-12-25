@@ -219,7 +219,8 @@ const ACTION_WORDS: Readonly<Record<string, string>> = {
 };
 
 /** The approval requests a wake shows: pending and approved ones, and the
- *  ones settled within the window, newest change first. Pure. */
+ *  ones settled within the window, newest change first. Not the questions
+ *  about keys: their bot is woken with each answer (keyAsk.ts). Pure. */
 export function wakeApprovals(ports: WakeContextPorts, profile: BotProfile, now: number): WakeApprovalSummary[] {
   let rows: ReturnType<NonNullable<WakeContextPorts['approvals']>> = [];
   try {
@@ -228,6 +229,7 @@ export function wakeApprovals(ports: WakeContextPorts, profile: BotProfile, now:
     rows = [];
   }
   return rows
+    .filter((r) => r.action !== 'key_use')
     .filter((r) => r.state === 'pending' || r.state === 'approved' || now - r.updatedAt <= WAKE_CONTEXT_LIMITS.APPROVAL_WINDOW_MS)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, WAKE_CONTEXT_LIMITS.APPROVALS)

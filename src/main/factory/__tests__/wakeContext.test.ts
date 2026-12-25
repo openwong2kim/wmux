@@ -137,6 +137,8 @@ describe('wakeContext', () => {
       { action: 'merge', prNumber: 1, repoKey: 'k', state: 'executed', botId: 'bot-0000000b', createdAt: 1, updatedAt: now - 60_000 },
       { action: 'merge', prNumber: 2, repoKey: 'k', state: 'pending', botId: me.id, createdAt: 1, updatedAt: 5 },
       { action: 'merge', prNumber: 3, repoKey: 'k', state: 'denied', botId: me.id, createdAt: 1, updatedAt: now - 2 * 24 * 3_600_000 },
+      // A question about a key: its bot is woken with the answer.
+      { action: 'key_use', repoKey: '', state: 'approved', botId: me.id, createdAt: 1, updatedAt: now },
       { action: 'issue_close', issueNumber: 4, repoKey: 'k', state: 'refused', refusal: 'x', botId: 'bot-0000000z', createdAt: 1, updatedAt: now - 1000 },
     ];
     expect(wakeApprovals(ports([], { approvals: () => rows }), me, now)).toEqual([

@@ -21,6 +21,10 @@
 // The mark goes onto a path before the write and comes off only once a whole
 // new content is there: a write that never lands takes no mark away.
 //
+// A file main put into, or moved within, the owner's connected folders
+// (folderChanges.ts) is no work folder's: when it carries outside text its whole
+// path is kept too (`placed`), so that it stays known after the owner changed it.
+//
 // All in `<wmuxDir>/factory/bot-files.json`. One that cannot be read means:
 // every read marks, nothing is written, and the file is left as it is.
 
@@ -79,6 +83,9 @@ interface Data {
   /** Per bot: the size of files it made whose records made room for others.
    *  They still count (madeBytes). */
   dropped: Map<string, number>;
+  /** By keyOf: whole paths in connected folders of files with outside text.
+   *  Never dropped. */
+  placed: Set<string>;
 }
 
 /** One spelling for a path on file systems that ignore case or compose
@@ -130,9 +137,10 @@ function isRecord(raw: unknown): raw is BotFileRecord {
 
 /** null: not a file this build can read. */
 function parse(raw: unknown): Data | null {
-  const d = raw as { version?: unknown; bots?: unknown; marked?: unknown; dropped?: unknown } | null;
+  const d = raw as { version?: unknown; bots?: unknown; marked?: unknown; dropped?: unknown; placed?: unknown } | null;
   if (!d || typeof d !== 'object' || d.version !== VERSION || !d.bots || typeof d.bots !== 'object' || !Array.isArray(d.marked)) return null;
-  const out: Data = { bots: new Map(), marked: new Map(), dropped: new Map() };
+  if (d.placed !== undefined && !(Array.isArray(d.placed) && d.placed.every((p) => typeof p === 'string'))) return null;
+  const out: Data = { bots: new Map(), marked: new Map(), dropped: new Map(), placed: new Set((d.placed ?? []) as string[]) };
   for (const [botId, files] of Object.entries(d.bots)) {
     if (!BOT_ID_RE.test(botId) || !Array.isArray(files) || !files.every(isRecord)) return null;
     out.bots.set(botId, new Map(files.map((r) => [keyOf(r.path), r])));
@@ -179,7 +187,7 @@ export class BotFileRecords {
     try {
       this.data = parse(JSON.parse(fs.readFileSync(this.file(), 'utf8')));
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') this.data = { bots: new Map(), marked: new Map(), dropped: new Map() };
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') this.data = { bots: new Map(), marked: new Map(), dropped: new Map(), placed: new Set() };
     }
     return this.data;
   }
@@ -193,6 +201,7 @@ export class BotFileRecords {
         bots: Object.fromEntries([...next.bots].map(([id, files]) => [id, [...files.values()]])),
         marked: [...next.marked],
         ...(next.dropped.size > 0 ? { dropped: Object.fromEntries(next.dropped) } : {}),
+        ...(next.placed.size > 0 ? { placed: [...next.placed] } : {}),
       }, { durable: true });
       this.data = next;
       this.unsaved = false;
@@ -223,7 +232,7 @@ export class BotFileRecords {
       marked = new Map(marked).set(content.hash, content.size);
     }
     const dropped = gone > 0 ? new Map(d.dropped).set(botId, (d.dropped.get(botId) ?? 0) + gone) : d.dropped;
-    return { bots: new Map(d.bots).set(botId, files), marked, dropped };
+    return { ...d, bots: new Map(d.bots).set(botId, files), marked, dropped };
   }
 
   /** The files the bot made that nobody else changed since, as recorded; null:
@@ -401,6 +410,26 @@ export class BotFileRecords {
 
   isMarked(hash: string): boolean {
     return this.load()?.marked.has(hash) ?? true;
+  }
+
+  /** Before a file with outside text is there: its whole path, and its content
+   *  where that is known, on disk. False: it may not be put there. */
+  placeOutside(abs: string, content: { hash: string; size: number } | null): boolean {
+    const d = this.load();
+    if (!d) return false;
+    const placed = new Set(d.placed).add(keyOf(abs));
+    const marked = content && content.size > 0 ? new Map(d.marked).set(content.hash, content.size) : d.marked;
+    if (placed.size === d.placed.size && marked.size === d.marked.size) return true;
+    return placed.size <= BOT_FILE_RECORDS_LIMITS.MARKED && marked.size <= BOT_FILE_RECORDS_LIMITS.MARKED && this.save({ ...d, placed, marked });
+  }
+
+  /** Whether such a file was put at `abs`, or, `below`, at or under it. True
+   *  when it cannot be told. */
+  placedOutside(abs: string, below = false): boolean {
+    const d = this.load();
+    if (!d) return true;
+    const key = keyOf(abs);
+    return d.placed.has(key) || (below && [...d.placed].some((p) => p.startsWith(`${key}/`)));
   }
 
   /** Whether reading the file `abs` (`rel` below the bot's folder `root`)

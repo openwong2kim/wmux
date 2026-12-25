@@ -230,6 +230,16 @@ describe('OwnerRequestAnswers', () => {
     expect(ruled).toEqual([{ name: 'NPM_TOKEN', bots: null }]);
   });
 
+  it('Settings › Bots turns "Ask me before each use" on for one key, and says what it does not cover', async () => {
+    act(() => root.render(<BotSecretsSection t={t} port={secretPort} now={2} />));
+    await flush();
+    const ask = container.querySelector('[data-testid="factory-key-ask-NPM_TOKEN"]') as HTMLButtonElement;
+    expect([ask.getAttribute('aria-checked'), ask.getAttribute('aria-label')]).toEqual(['false', 'settings.factory.keyAskNamed:{"name":"NPM_TOKEN"}']);
+    expect(container.textContent).toContain('settings.factory.keyAskNote');
+    await act(async () => ask.click());
+    expect(ruled).toEqual([{ name: 'NPM_TOKEN', ask: true }]);
+  });
+
   it('the lock switch waits for the first read, and a failed one says so instead of showing the keys as unlocked', async () => {
     let answer: (r: Awaited<ReturnType<BotSecretPort['list']>>) => void = () => undefined;
     const port = (list: BotSecretPort['list']): BotSecretPort => ({ ...secretPort, list });

@@ -178,7 +178,7 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['gate.skipped', false], ['gate.busy', true], ['gate.noBase', true], ['gate.refused', false],
   ['gate.notRunNoBot', true], ['gate.notRunNoWorktree', true], ['gate.notRunNoBaseRef', true],
   ['research.completed', true], ['research.unverified', true], ['research.notCompleted', false], ['task.merged', true],
-  ['budget.exhausted', true], ['budget.held', true], ['bot.usageLimit', false], ['workers.full', true], ['workers.off', true],
+  ['budget.exhausted', true], ['budget.held', true], ['bot.usageLimit', false], ['workers.full', true], ['workers.off', true], ['key.ask', true],
   ['task.done', false], ['task.reported', false], ['task.failed', false], ['task.cancelled', false],
   ['task.apart', false], ['task.apartEmpty', false], ['task.apartWaiting', false], ['task.apartUnknown', false], ['wake.apart', false], ['routine.workersDropped', false],
   ['task.stoppedByOwner', false], ['task.inputRequired', false], ['task.keptFolderCleaned', true],
@@ -197,6 +197,8 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['wake.refused', false], ['turn.unsettled', false],
   // freshRun.ts.
   ['conversation.refused', true],
+  // folderChangeModule.ts.
+  ['folder.change', true],
 ]);
 
 /** The notice codes whose title names their subject by a `title` arg, with
@@ -305,8 +307,9 @@ function budgetNoticeKeys(code: string, args: Readonly<Record<string, string | n
 /** A system card's words in the reader's language, from its stable code
  *  (RoomCard.notice); null for a card with none or a code this build does
  *  not know (its English title and body are shown). Pure over `t`. */
-export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'>, t: T, now: number = Date.now()): { title: string; body: string } | null {
-  const notice = card.actor.kind === 'system' ? card.notice : undefined;
+export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & Partial<Pick<RoomCard, 'kind'>>, t: T, now: number = Date.now()): { title: string; body: string } | null {
+  // Main writes the notice: on its own cards, and on an approval card.
+  const notice = card.actor.kind === 'system' || card.kind === 'approval' ? card.notice : undefined;
   const wordedBody = notice ? NOTICE_CODES.get(notice.code) : undefined;
   if (!notice || wordedBody === undefined) return null;
   const args = notice.args ?? {};
@@ -342,6 +345,8 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'>, t:
   if (args.cause !== undefined) vars.cause = t(`room.notice.worker.startFailed.cause.${args.cause}`);
   const budget = budgetNoticeKeys(notice.code, args);
   if (budget) return { title: t(budget.title, vars), body: t(budget.body, vars) };
+  // Its body sends the phone's reader to the computer, where this is.
+  if (notice.code === 'key.ask') return { title: t(`room.notice.${notice.code}`, vars), body: t('room.approval.keyUse.once') };
   // One title per whose slots are full.
   if (notice.code === 'workers.full') {
     if (args.scope === undefined) return null;
@@ -366,7 +371,10 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'>, t:
   const titleKey = UNTITLED_NOTICE_CODES.has(notice.code) && args.title === undefined ? `${key}.untitled`
     // A no-changes skip names its task (a card written before it did does not).
     : notice.code === 'gate.skipped' && typeof args.title === 'string' ? `${key}.titled`
-      : key;
+      // Only what there is: no "0 new".
+      : notice.code === 'folder.change' && args.puts === 0 ? `${key}.moves`
+        : notice.code === 'folder.change' && args.moves === 0 ? `${key}.puts`
+          : key;
   const bodyKey = args.kind === 'research' && (RESUMABLE_NOTICE_CODES.has(notice.code) || notice.code === 'task.keptFolderCleaned') ? `${key}.body.research`
     // A research report with its graded evidence says how much was verified
     // (a card written before the grade has no counts).

@@ -38,6 +38,7 @@ import type { BotFileReadResult, BotFileRef, BotFilesList } from '../../../share
 import { noticeBot } from '../../factory/botNotices';
 import { getBotStore } from '../../factory/botStore';
 import { botWorkRoot, botWorkRoots, ensureBotWorkFolder, nextWorkFolder, type WorkFolder } from '../../factory/botWorkFolder';
+import { folderClosed } from '../../factory/folderChanges';
 import { registerFactoryRpcModule, type FactoryRouter } from '../../factory/factoryHost';
 import { getFactLog } from '../../factory/factLog';
 import { guestGateProvenance, lookGate } from '../../factory/wakeTaint';
@@ -328,7 +329,11 @@ registerFactoryRpcModule('work-folder', (router: Pick<FactoryRouter, 'register'>
         },
         pick: () => askFolder(deps.getMainWindow),
         places: () => guardedPlaces(deps.wmuxDir()),
-        disconnected: (botId, folder) => getLookAround()?.forgetFolder(botId, folder),
+        disconnected: (botId, folder) => {
+          getLookAround()?.forgetFolder(botId, folder);
+          folderClosed(botId);
+        },
+        readOnly: folderClosed,
       });
       setRoutineWriteNotice((botId, wakeId, reason) => {
         const bot = getBotStore()?.get(botId);

@@ -118,9 +118,14 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   // A fan-out of a bot with no worker slots at all (the first run's): nothing
   // started and nothing waits (roomWriter.ts).
   'workers.off': bodied('workers.off', { bot: 'string' }),
+  // A bot's task needs keys the owner is asked about first (approvals.ts);
+  // on an `approval` card, answered on the computer.
+  'key.ask': bodied('key.ask', { bot: 'string', keys: 'string' }),
   'budget.held': titled('budget.held', { bot: 'string', until: 'number' }, ['room.notice.budget.held.at', 'room.notice.budget.held.manual']),
   'bot.usageLimit': titled('bot.usageLimit', { bot: 'string', until: 'number' }),
   'bot.error': titled('bot.error', { bot: 'string' }),
+  // A change a bot proposes in connected folders (folderChangeModule.ts).
+  'folder.change': bodied('folder.change', { bot: 'string', puts: 'number', moves: 'number' }, [`${k('folder.change')}.moves`, `${k('folder.change')}.puts`]),
   'conversation.refused': bodied('conversation.refused', { bot: 'string' }),
   'bot.signedOut': titled('bot.signedOut', { bot: 'string' }),
   // A task's end (roomWriter.ts).

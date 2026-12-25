@@ -16,6 +16,7 @@
 
 import path from 'node:path';
 import { ipcMain, type BrowserWindow } from 'electron';
+import { getKeyAsks } from '../../factory/keyAsk';
 import { BOT_EVENT } from '../../../shared/bot';
 import {
   CONNECTOR_ID_RE,
@@ -254,6 +255,8 @@ export function createConnectorModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'g
         onChange: () => {
           const win = deps.getMainWindow();
           if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, { type: 'connectors-changed' });
+          // A question about a key says where its connection leads.
+          getKeyAsks()?.sync();
         },
       });
       store.load();

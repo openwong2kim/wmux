@@ -155,12 +155,13 @@ export type CardKind =
   | 'job_changed'     // a bot's job changed (RoomCard.jobChange) with Undo
   | 'guest'           // an outside agent's message (shared/guestBots.ts), always external
   // Main-written, the owner's only (OWNER_ONLY_CARD_KINDS):
-  | 'access_request'; // people a bot did not let ask it (refs.accessRequestId) with Allow / Deny / Not now
+  | 'access_request' // people a bot did not let ask it (refs.accessRequestId) with Allow / Deny / Not now
+  | 'folder_change'; // what a bot proposes to change in connected folders (refs.folderChangeId)
 
 /** Card kinds only the owner reads: no bot reader of a room gets them
  *  (RoomWriter's read, find, search and openCards leave them out unless the
  *  caller is the owner's view). */
-export const OWNER_ONLY_CARD_KINDS: ReadonlySet<CardKind> = new Set<CardKind>(['access_request']);
+export const OWNER_ONLY_CARD_KINDS: ReadonlySet<CardKind> = new Set<CardKind>(['access_request', 'folder_change']);
 
 /** Whether only the owner reads this card. Pure. */
 export function isOwnerOnlyCard(card: Pick<RoomCard, 'kind'>): boolean {
@@ -213,6 +214,8 @@ export interface RoomCard {
      *  (main/factory/accessRequests.ts); later requests of the same bot may
      *  join it, each naming the card. */
     accessRequestId?: string;
+    /** `folder_change` card: the change (main/factory/folderChanges.ts). */
+    folderChangeId?: string;
     /** Main-written, on a Finished / Stopped pointer card written where the
      *  owner asked for work that ran in a thread no conversation opened
      *  (Handoff.askedIn): the pointer links that thread without tying it to
@@ -235,7 +238,7 @@ export interface RoomCard {
   /** `job_changed` only: whose job changed and from what, so Undo restores
    *  `previous` (null: there was none). */
   jobChange?: { botId: string; previous: string | null; next: string | null };
-  /** Main-written, system cards only: what the card says as a stable code
+  /** Main-written, system and approval cards only: what the card says as a stable code
    *  and its values, so the reader's language words it (CardNotice). The
    *  title and body stay the English text, shown for a code the reader does
    *  not know. */
