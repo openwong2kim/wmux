@@ -2540,6 +2540,23 @@ describe('external guests and the bot\'s conversation', () => {
     expect(r.adapters[2].started?.resumeSessionId).toBe('sess-1');
   });
 
+  it('the owner\'s next message brings what became of the folder changes the bot proposed; no other wake does', async () => {
+    const r = rig();
+    const id = createBot(r);
+    const asked = vi.fn((_botId: string, wakeId: string) => [`The owner denied it (${wakeId}).`]);
+    setBotRuntimePorts({ wakeGuest: (item) => (item.reason.kind === 'handoff' ? 'unknown' : false), folderOutcomes: asked });
+    must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 1, threadId: 'general', reason: { kind: 'handoff', handoffId: 'h-1' } }));
+    r.runtime.kick();
+    await settle();
+    r.adapters[0].end();
+    await settle();
+    expect(asked).not.toHaveBeenCalled();
+    r.runtime.wake(id, { text: 'and now?' });
+    await settle();
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(r.adapters[r.adapters.length - 1].prompts.join('\n')).toContain(`The owner denied it (${asked.mock.calls[0][1]}).`);
+  });
+
   it('the owner\'s message stops a running look; the look is reported interrupted and the message runs', async () => {
     const r = rig();
     const id = createBot(r);

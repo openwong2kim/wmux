@@ -92,7 +92,7 @@ export interface BotNoticePayload {
    *  its own Hermes ACP process (myHermesHost.ts).
    *  `app.answered`: the owner answered the bot's card for an app
    *  (appCards.ts). */
-  topic: 'worker.started' | 'worker.start_failed' | 'worker.report_after_end' | 'worker.paused' | 'worker.connection_lost' | 'approval.decided' | 'pr.merged' | 'wake.refused' | 'turn.unsettled' | 'google.paused' | 'look.off' | 'routine.write_refused' | 'app.answered';
+  topic: 'worker.started' | 'worker.start_failed' | 'worker.report_after_end' | 'worker.paused' | 'worker.connection_lost' | 'approval.decided' | 'pr.merged' | 'wake.refused' | 'turn.unsettled' | 'google.paused' | 'look.off' | 'routine.write_refused' | 'folder.decided' | 'app.answered';
   /** One line, main's words. */
   title: string;
   /** More of main's words (optional). */

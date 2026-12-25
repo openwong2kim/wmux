@@ -249,6 +249,30 @@ describe('a search result from a connected folder', () => {
   });
 });
 
+it('a file main put there with outside text marks the conversation by its place, after the owner changed it too, by Read, Grep and the repository\'s way', async () => {
+  const records = new BotFileRecords(path.join(dir, 'data'));
+  const p = put('docs/in/news.md', 'from the web');
+  const own = put('docs/own.md', 'the owner\'s');
+  expect(records.placeOutside(p, { hash: contentHash('from the web'), size: 12 })).toBe(true);
+  fs.appendFileSync(p, ' and a line of mine');
+  const c = { ...ctx, records };
+  expect(await read(own, c)).toMatchObject({ ok: true });
+  expect(mark).not.toHaveBeenCalled();
+  expect(await read(p, c)).toMatchObject({ ok: true });
+  expect(mark).toHaveBeenCalledTimes(1);
+  expect(await checkConnectedSearch({ mode: 'files_with_matches', filenames: [p], numFiles: 1 }, folder, { path: folder.path, file: false }, c)).toMatchObject({ ok: true });
+  expect(mark).toHaveBeenCalledTimes(2);
+  // Also once the folder is disconnected.
+  list = [];
+  for (const [at, n] of [[own, 2], [p, 3], [folder.path, 4]] as const) {
+    expect(await noteCoveredFolders(at, c)).toBeNull();
+    expect(mark, at).toHaveBeenCalledTimes(n);
+  }
+  // Records that cannot be read mark everything.
+  fs.writeFileSync(path.join(dir, 'data', 'factory', 'bot-files.json'), '{');
+  expect(new BotFileRecords(path.join(dir, 'data')).placedOutside(own)).toBe(true);
+});
+
 it('a suggestion carries what its look had read by then: the folders, by either way in, and the note', async () => {
   const p = put('docs/a.md');
   setWakeQueue({ running: () => ({ id: 'w-look' }) } as never);
@@ -388,6 +412,20 @@ describe('the owner\'s handlers', () => {
     expect(await h.connect(sender, { botId: BOT })).toMatchObject({ ok: true, folders: [{ path: folder.path, outside: false }] });
     expect(bot.connected).toEqual([{ path: folder.path, access: 'ask' }]);
     expect(await h.connect(sender, { botId: BOT })).toMatchObject({ ok: false, error: expect.stringContaining('already') });
+  });
+
+  it('set one to read only, which is told, and to ask again; nothing else is taken', async () => {
+    const readOnly = vi.fn();
+    const h = make({ readOnly });
+    await h.connect(sender, { botId: BOT });
+    expect(await h.set(sender, { botId: BOT, path: folder.path, access: 'write' })).toMatchObject({ ok: false });
+    expect(await h.set(sender, { botId: BOT, path: folder.path, noSearch: true })).toMatchObject({ ok: true, folders: [{ access: 'ask' }] });
+    expect(readOnly).not.toHaveBeenCalled();
+    expect(await h.set(sender, { botId: BOT, path: folder.path, access: 'read' })).toMatchObject({ ok: true, folders: [{ access: 'read', noSearch: true }] });
+    expect(readOnly).toHaveBeenCalledWith(BOT);
+    await h.set(sender, { botId: BOT, path: folder.path, access: 'ask' });
+    expect(bot.connected).toEqual([{ path: folder.path, access: 'ask', noSearch: true }]);
+    expect(readOnly).toHaveBeenCalledTimes(1);
   });
 
   it('keep what a form picked until its bot is made, then connect it as the bot is by then', async () => {

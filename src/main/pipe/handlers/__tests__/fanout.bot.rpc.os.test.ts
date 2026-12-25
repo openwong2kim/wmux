@@ -9,7 +9,7 @@ import { getWorkflowFanout } from '../../../factory/workflowFanout';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as nodePath from 'node:path';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RpcContext } from '../../../../shared/rpc';
 
 vi.mock('../_bridge', () => ({ sendToRenderer: vi.fn() }));
@@ -44,6 +44,8 @@ import type { BotWorkerStartOutcome } from '../../../factory/botNotices';
 import { SecretStore, setSecretStore } from '../../../factory/secretStore';
 import { ConnectorStore } from '../../../factory/connectorStore';
 import { setSecretGrantSource } from '../../../factory/secretGrants';
+import { KeyAsks, setKeyAsks } from '../../../factory/keyAsk';
+import { __resetKeyPermitsForTesting, keyPermitCovers } from '../../../factory/keyPermits';
 import { SecretUseLog, setSecretUseLog } from '../../../factory/vaultLog';
 import type { GatewayOAuth } from '../../../connectors/workerGateway';
 import type { Connector } from '../../../../shared/botConnector';
@@ -314,6 +316,115 @@ describe('task.fanout.start — bot origin', () => {
       setSecretGrantSource(null);
       setSecretStore(null);
     }
+  });
+
+  describe('a key the owner is asked about first', () => {
+    /** The key store, and the questions with the approval store's part faked:
+     *  `allow` is the owner's Allow. */
+    function asking() {
+      const secrets = new SecretStore({
+        file: nodePath.join(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'wp2-fanout-ask-')), 'secrets.json'),
+        crypto: { state: () => 'ok', encrypt: (p) => Buffer.from(p), decrypt: (c) => c.toString() },
+      });
+      secrets.load();
+      secrets.set('NPM_TOKEN', 'npm_plain_value_123456');
+      secrets.setRule('NPM_TOKEN', { ask: true });
+      setSecretStore(secrets);
+      setSecretGrantSource(() => secrets);
+      const cards: Array<{ tasks: Array<{ title: string; text: string; files?: string[] }>; payloadHash: string }> = [];
+      const held: unknown[] = [];
+      const asks = new KeyAsks({
+        file: nodePath.join(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'wp2-fanout-asks-')), 'key-asks.json'),
+        approvals: () => ({
+          askKeyUse: (_b: unknown, i: { keyUse: { tasks: (typeof cards)[number]['tasks'] }; payloadHash: string }) => {
+            cards.push({ tasks: i.keyUse.tasks, payloadHash: i.payloadHash });
+            return { ok: true, request: { requestId: `apr-${cards.length}`, cardId: 'c', threadId: 'general', tainted: false } };
+          },
+          withdraw: () => true, lapsedKeyUse: () => undefined,
+        }) as never,
+        store: () => secrets, uses: () => null, connectors: () => [], hold: (i) => { held.push(i); return true; }, notice: () => undefined,
+      });
+      setKeyAsks(asks);
+      return { cards, held, allow: () => asks.approve({ requestId: `apr-${cards.length}` }) };
+    }
+    const ask = (over: Record<string, unknown> = {}) => ({ idempotencyKey: 'wake:w-1:1', titles: ['publish'], prompt: 'npm publish', preset: 'repro', secretNames: ['NPM_TOKEN'], ...over });
+    afterEach(() => {
+      setKeyAsks(null);
+      setSecretGrantSource(null);
+      setSecretStore(null);
+      __resetKeyPermitsForTesting();
+    });
+
+    it('starts nothing until they allow it; then the same request starts with their yes, and once', async () => {
+      const q = asking();
+      const r = rig('lead');
+      const first = errorOf(await r.call(ask({ taskPrompts: ['with tag beta'], files: [['package.json']] }), botCtx('lead')));
+      expect(first).toMatchObject({ code: 'FAILED_PRECONDITION', message: expect.stringContaining('End the turn') });
+      expect(r.start).not.toHaveBeenCalled();
+      // The card has the text as the worker reads it.
+      expect(q.cards[0].tasks).toEqual([{ title: 'publish', text: 'npm publish\n\nwith tag beta', files: ['package.json'] }]);
+      expect(q.allow()).toMatchObject({ ok: true, held: true });
+      expect(q.held).toMatchObject([{ botId: BOT_ID, args: { titles: ['publish'], secret_names: ['NPM_TOKEN'] } }]);
+      // Other arguments are a new question.
+      errorOf(await r.call(ask(), botCtx('lead')));
+      expect(q.cards).toHaveLength(2);
+      expect(r.start).not.toHaveBeenCalled();
+
+      r.setWake('w-2');
+      const same = { taskPrompts: ['with tag beta'], files: [['package.json']] };
+      const covered: boolean[] = [];
+      const started = r.start.getMockImplementation() as (req: FanOutRequest) => Promise<FanOutResult>;
+      r.start.mockImplementationOnce((req: FanOutRequest) => {
+        covered.push(keyPermitCovers(req.keyPermit, BOT_ID, 'NPM_TOKEN'));
+        return started(req);
+      });
+      expect(await r.call(ask({ idempotencyKey: 'wake:w-2:1', ...same }), botCtx('lead'))).toMatchObject({ ok: true });
+      await r.flush();
+      expect((r.start.mock.calls[0][0] as FanOutRequest).secretNames).toEqual(['NPM_TOKEN']);
+      expect(covered).toEqual([true]);
+      // The worker started, though this test hands out no key: the yes is spent.
+      r.setWake('w-3');
+      errorOf(await r.call(ask({ idempotencyKey: 'wake:w-3:1', ...same }), botCtx('lead')));
+      expect(q.cards).toHaveLength(3);
+    });
+
+    it('a yes is not used up by full worker slots, nor by a launch that never started', async () => {
+      const q = asking();
+      const r = rig('lead');
+      errorOf(await r.call(ask(), botCtx('lead')));
+      q.allow();
+      r.setOpen({ bot: 99, factory: 99 });
+      expect(errorOf(await r.call(ask(), botCtx('lead'))).code).toBe('RESOURCE_EXHAUSTED');
+      r.setOpen({ bot: 0, factory: 0 });
+      r.start.mockImplementationOnce(async (req: FanOutRequest) => ({ ok: false, error: 'no worktree', tasks: req.titles.map((title, index) => ({ index, title, ok: false, error: 'no worktree' })) }));
+      expect(await r.call(ask(), botCtx('lead'))).toMatchObject({ ok: true });
+      await r.flush();
+      expect(r.start).toHaveBeenCalledTimes(1);
+      r.setWake('w-2');
+      expect(await r.call(ask({ idempotencyKey: 'wake:w-2:1' }), botCtx('lead'))).toMatchObject({ ok: true });
+      await r.flush();
+      expect(r.start).toHaveBeenCalledTimes(2);
+      expect(q.cards).toHaveLength(1);
+    });
+
+    it('a workflow step with such a key is refused, not asked about: its start could not wait', async () => {
+      const q = asking();
+      const r = rig('maintainer', {}, { builtinPresets: true });
+      const binding = { id: 'wf-' + 'a'.repeat(24), step: 0, repoKey: 'o/r', tainted: false, onStartFailed: vi.fn() };
+      expect(await getWorkflowFanout()!(ask({ preset: 'default' }), botCtx('maintainer'), binding)).toMatchObject({ ok: false, error: { message: expect.stringContaining('not possible here') } });
+      expect(q.cards).toEqual([]);
+      expect(r.start).not.toHaveBeenCalled();
+    });
+
+    it('what the card does not show is not taken, and without the questions running the key stays here', async () => {
+      const q = asking();
+      const r = rig('lead');
+      expect(errorOf(await r.call(ask({ dependsOn: [[]] }), botCtx('lead'))).message).toContain('dependsOn');
+      setKeyAsks(null);
+      expect(errorOf(await r.call(ask(), botCtx('lead'))).message).toContain('not possible here');
+      expect(q.cards).toEqual([]);
+      expect(r.start).not.toHaveBeenCalled();
+    });
   });
 
   describe('connections', () => {

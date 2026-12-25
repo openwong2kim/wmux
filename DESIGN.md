@@ -1075,8 +1075,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
 - **Connected folders:** under the work folder, one line per folder the
   owner connected (the path on a main-text mono line, a muted Rules and a
   muted Disconnect that acts at once), then a secondary "Connect a folder…".
-  Rules opens the folder's two switches under its line, each with a muted
-  hint; one that came on by itself (Downloads) is shown open, with one muted
+  Rules opens, under its line, "Changes there" (Read only / Ask me first, a
+  segmented control) and the folder's two switches, each with a muted hint; one that came on by itself (Downloads) is shown open, with one muted
   line that says why. A folder that is not taken is one red line. Add bot and
   the first screen have the same button under where the bot works, with a mono
   line and a muted Remove per picked folder; the rules stay on the bot's page.
@@ -1527,6 +1527,27 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   a new card comes at most once an hour per bot, six an hour in all. The
   card's body is the phone's read-only line and is not drawn on the
   desktop. Bots never read these cards.
+- **Folder change card (pending owner approval, 2026-12-25):** wmux's own
+  card in a bot's 1:1, kind `folder_change`, for new files and moves the bot
+  proposes in the owner's connected folders. Like the access request card it is
+  a message bubble named "wmux", and everything under its title comes from the
+  change main holds. In this order: when outside text or a routine was
+  involved, one main-text line that says which; a main-text line that counts
+  the steps a double click runs and those that look like something already
+  there, if any; the steps, grouped by the folder
+  they go to (its whole path in 11px mono, `~` for the home folder, "new folder" in words), at most
+  320px high and scrolled inside; the bot's reason in quotes, muted, called the
+  bot's words. A step is the file's name in 12px mono, wrapped and never cut,
+  with what does not show in it written out ([U+202E]), then one muted 11px
+  line (new or moved from where, its old name, its ending, its size), a
+  main-text 11px line each when a double click runs it and when its name looks
+  like one already there, and a muted one when it holds outside text. "Show in folder" is the only
+  link; nothing opens a file. While it waits: Deny (secondary) and Approve
+  (the one primary). Stopped part way: one red line with why, Put back and
+  Finish (secondary). Done: "Done" in `--accent-green`, Undo (secondary) with
+  one muted line on what Undo does and until when. Colour carries the state
+  only. What has no card any more (of a removed bot, or a record that cannot
+  be read) is a stacked row in Settings › Bots, there only while there is one.
 - **Grant confirm (pending owner approval, 2026-12-07):** the connection
   tick's quiet alert dialog shape (480px): title "Let <identity> wake
   <bot>?", one muted tier line under it ("This reaches far: its workers
@@ -1568,6 +1589,20 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   interrupted try; then "Done" in `--accent-green` (an outcome card links
   the comment or issue) or "Not done: <why, in words>" in
   `--accent-red`. Colour carries the state only: no wash, no tinted card.
+- **A key that asks first, on its approval card (2026-12-25):** the card
+  is titled with the bot's name and names the keys (mono), any other keys the
+  task gets without asking ("Also gets"), the kind of worker in words, each
+  connection the task gets with the address or program it leads to, and the
+  tasks, under one line that marks them as the bot's words. While the card
+  waits, each task's whole text is open under its title as plain text in a
+  bordered box (12 lines, then it scrolls, with "More lines below: n" under
+  it); a text button folds it, and an answered card starts folded. Nothing is
+  cut, and a text that could not be shown whole is refused to the bot instead.
+  Two muted 11px lines sit right above the buttons: that the bot can send its
+  running worker more messages and resume it, and, when it had read outside
+  text, that it did. Deny and **Allow once**; no Always allow. A question
+  that can no longer be answered (keys locked, the key removed, a connection
+  changed, wmux restarted) loses its buttons and says why in one muted line.
 - **Bots off (owner decision 2026-10-15):** the page and its rail item
   exist only while the bots are on. They are turned on in Settings › Bots
   (the "Bots on" switch, whose description says it adds Bots to the

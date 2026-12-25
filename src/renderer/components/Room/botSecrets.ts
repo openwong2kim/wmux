@@ -38,7 +38,7 @@ export interface BotSecretPort {
   set(req: { name: string; value: string; workspaceId?: string; cardId?: string }): Promise<SecretSetResult>;
   state(name: string, botId?: string): Promise<SecretStateResult>;
   allow(req: { workspaceId: string; cardId: string }): Promise<SecretDeclineResult>;
-  rule(req: { name: string; bots?: string[] | null; endsAt?: number | null }): Promise<SecretSetResult>;
+  rule(req: { name: string; bots?: string[] | null; endsAt?: number | null; ask?: boolean }): Promise<SecretSetResult>;
   decline(req: { workspaceId: string; cardId: string }): Promise<SecretDeclineResult>;
   lock(on: boolean): Promise<KeysLockResult>;
   stopHolders(): Promise<StopHoldersResult>;
@@ -51,7 +51,7 @@ interface SecretsBridge {
   set?: (req: { name: string; value: string; workspaceId?: string; cardId?: string }) => Promise<SecretSetResult>;
   state?: (name: string, botId?: string) => Promise<SecretStateResult>;
   allow?: (req: { workspaceId: string; cardId: string }) => Promise<SecretDeclineResult>;
-  rule?: (req: { name: string; bots?: string[] | null; endsAt?: number | null }) => Promise<SecretSetResult>;
+  rule?: (req: { name: string; bots?: string[] | null; endsAt?: number | null; ask?: boolean }) => Promise<SecretSetResult>;
   decline?: (req: { workspaceId: string; cardId: string }) => Promise<SecretDeclineResult>;
   lock?: (on: boolean) => Promise<KeysLockResult>;
   stopHolders?: () => Promise<StopHoldersResult>;

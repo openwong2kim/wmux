@@ -7,8 +7,9 @@ import { BOT_ID_RE } from '../../shared/bot';
 import type { ConnectorKeyRefusal } from '../../shared/connectorCheck';
 
 /** `bots`: only these bots (an empty list: none). `endsAt` (ms): not used
- *  from then on; setting the computer's clock back revives it (accepted). */
-export interface SecretRule { bots?: string[]; endsAt?: number }
+ *  from then on; setting the computer's clock back revives it (accepted).
+ *  `ask`: the owner is asked before each use by a bot (keyAsk.ts). */
+export interface SecretRule { bots?: string[]; endsAt?: number; ask?: true }
 
 export const RULE_BOTS_MAX = 64;
 
@@ -17,13 +18,14 @@ export const RULE_BOTS_MAX = 64;
 export function parseSecretRule(raw: unknown): SecretRule | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
-  if (Object.keys(r).some((k) => k !== 'bots' && k !== 'endsAt')) return null;
+  if (Object.keys(r).some((k) => k !== 'bots' && k !== 'endsAt' && k !== 'ask')) return null;
   if (r.bots !== undefined && !(Array.isArray(r.bots) && r.bots.length <= RULE_BOTS_MAX && r.bots.every((b) => typeof b === 'string' && BOT_ID_RE.test(b)))) return null;
   if (r.endsAt !== undefined && !(typeof r.endsAt === 'number' && Number.isSafeInteger(r.endsAt) && r.endsAt > 0)) return null;
-  return { ...(r.bots !== undefined ? { bots: [...(r.bots as string[])] } : {}), ...(r.endsAt !== undefined ? { endsAt: r.endsAt as number } : {}) };
+  if (r.ask !== undefined && r.ask !== true) return null;
+  return { ...(r.bots !== undefined ? { bots: [...(r.bots as string[])] } : {}), ...(r.endsAt !== undefined ? { endsAt: r.endsAt as number } : {}), ...(r.ask === true ? { ask: true as const } : {}) };
 }
 
-export type SecretRefusalCode = 'locked' | 'missing' | 'not_yours' | 'ended' | 'rules_unreadable' | 'unknown_rule' | 'log_unwritable' | 'not_running';
+export type SecretRefusalCode = 'locked' | 'missing' | 'not_yours' | 'ended' | 'rules_unreadable' | 'unknown_rule' | 'log_unwritable' | 'not_running' | 'asks';
 
 export interface SecretRefusal { code: SecretRefusalCode; names: string[] }
 
@@ -72,6 +74,7 @@ export function secretRefusalText(r: SecretRefusal, connectionNames: readonly st
     case 'unknown_rule': return `kept by a rule this wmux does not know, set by a newer version: ${names} (${tell})`;
     case 'rules_unreadable': return `not given out, because the file of the keys' rules (factory/secret-rules.json) cannot be read: ${names} (${tell})`;
     case 'log_unwritable': return `not given out, because the record of their use (factory/secret-uses) cannot be written, for example on a full disk: ${names} (${tell})`;
+    case 'asks': return `the owner is asked before each use: ${names} (do not ask with secret_request; start the task with fanout_start: wmux then shows the owner a card with the task's whole text, and wakes you once they allow it)`;
     case 'not_running': return 'the key store is not running';
   }
 }

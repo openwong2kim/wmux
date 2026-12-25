@@ -89,7 +89,7 @@ const URL_MAX = 500;
 export const CARD_KINDS: readonly CardKind[] = [
   'fact', 'dispatch', 'status', 'triage', 'verdict', 'report', 'plan', 'proposal', 'opinion',
   'question', 'human', 'refusal', 'budget',
-  'approval', 'routine', 'secret_request', 'login_request', 'job_changed', 'guest', 'access_request',
+  'approval', 'routine', 'secret_request', 'login_request', 'job_changed', 'guest', 'access_request', 'folder_change',
 ];
 
 // ── Ports (design §14; resolved at module start, wired by the factory host) ─
@@ -494,6 +494,7 @@ export function sanitizeRefs(value: unknown): RoomCard['refs'] | undefined {
   if (isBotSecretName(r.secretName)) out.secretName = r.secretName;
   if (typeof r.appId === 'string' && /^[a-z0-9-]{1,40}$/.test(r.appId)) out.appId = r.appId;
   if (typeof r.accessRequestId === 'string' && ACCESS_REQUEST_ID_RE.test(r.accessRequestId)) out.accessRequestId = r.accessRequestId;
+  if (typeof r.folderChangeId === 'string' && /^chg-[0-9a-f]{16}$/.test(r.folderChangeId)) out.folderChangeId = r.folderChangeId;
   if (r.pointer === 'askedIn') out.pointer = 'askedIn';
   // The subject thread a card links (an approval card's PR thread).
   const linked = parseThreadId(r.threadId);
@@ -549,7 +550,7 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
   const body = typeof c.body === 'string' ? capBody(c.body) : undefined;
   const refs = sanitizeRefs(c.refs);
   const jobChange = c.kind === 'job_changed' ? sanitizeJobChange(c.jobChange) : undefined;
-  const notice = actor.kind === 'system' ? sanitizeNotice(c.notice) : undefined;
+  const notice = actor.kind === 'system' || c.kind === 'approval' ? sanitizeNotice(c.notice) : undefined;
   const attachments = c.kind === 'human' && actor.kind === 'human' ? parseRoomAttachments(c.attachments) : undefined;
   const routed = c.kind === 'human' && actor.kind === 'human' ? sanitizeRouted(c.routed) : undefined;
   const files = actor.kind === 'bot' ? parseRoomFiles(c.files) : undefined;
@@ -637,7 +638,7 @@ export interface RoomCardInput {
   jobChange?: RoomCard['jobChange'];
   /** `question` cards only (RoomCard.greeting). */
   greeting?: true;
-  /** System cards only (RoomCard.notice). */
+  /** System and approval cards only (RoomCard.notice). */
   notice?: CardNotice;
   /** The owner's `human` cards only (RoomCard.attachments): photos already
    *  in the room's store. */
@@ -898,7 +899,7 @@ export class RoomWriter {
     const body = capBody(typeof input.body === 'string' ? redactStoredSecrets(input.body) : input.body);
     const refs = sanitizeRefs(redactStoredSecretsDeep(input.refs));
     const jobChange = input.kind === 'job_changed' ? sanitizeJobChange(redactStoredSecretsDeep(input.jobChange)) : undefined;
-    const notice = actor.kind === 'system' ? sanitizeNotice(redactStoredSecretsDeep(input.notice)) : undefined;
+    const notice = actor.kind === 'system' || input.kind === 'approval' ? sanitizeNotice(redactStoredSecretsDeep(input.notice)) : undefined;
     const attachments = input.kind === 'human' && actor.kind === 'human' ? parseRoomAttachments(input.attachments) : undefined;
     const routed = input.kind === 'human' && actor.kind === 'human' ? sanitizeRouted(input.routed) : undefined;
     const files = actor.kind === 'bot' ? parseRoomFiles(input.files) : undefined;
