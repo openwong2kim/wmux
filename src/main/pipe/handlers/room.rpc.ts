@@ -29,11 +29,14 @@
 // Any other caller — no bot binding and not the operator — is refused.
 
 import fs from 'node:fs';
-import { guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
+import { filesTurn, guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
+import { botCommandsEnabled } from '../../factory/botCommandRules';
+import { botWorkRoots } from '../../factory/botWorkFolder';
+import { decideConnectedRead, within, type ConnectedDecision } from '../../factory/connectedFolders';
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
 import { linkedSources, noteCardAfterSearch, sourcesTurn } from '../../factory/botWeb';
 import { getTaskLedger } from '../../deck/taskLedgerHost';
-import { conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
+import { noteConversationSaved, conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
 import { isBotRole, isCoordinatorBot } from '../../../shared/bot';
@@ -158,6 +161,8 @@ export interface RoomHandlerDeps {
   files?: () => RoomFileStore | null;
   /** The folders a bot's `files` may come from. Default: botFileRoots. */
   fileRoots?: (bot: BotBinding) => Promise<BotFileRoots>;
+  /** Tests: the check of a file in the folder whose new files started the turn. */
+  readWatched?: (bot: BotBinding, source: string, folder: string) => Promise<ConnectedDecision>;
   /** The guest provenance of the bot's running wake. Default: wakeTaint.ts's
    *  tracker (guestOfRunningWake). */
   guestWake?: (botId: string) => GuestProvenance;
@@ -257,23 +262,44 @@ async function markFromFile(botId: string, work: string, source: string, deps: R
     const real = fs.realpathSync.native(source);
     const rel = path.relative(root, real);
     if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return true;
-    if (!getBotFileRecords(deps.wmuxDir()).fileMarks(botId, root, rel, real)) return true;
-    await markConversationSaved(botId, 'tainted');
+    const records = getBotFileRecords(deps.wmuxDir());
+    const from = records.foldersIn(botId, root, real);
+    if (from) await noteConversationSaved(botId, ['connectedRead'], from);
+    if (records.fileMarks(botId, root, rel, real)) await markConversationSaved(botId, 'tainted');
     return true;
   } catch {
     return false;
   }
 }
 
-/** Copy the files a bot named into the room's file store, all or none. */
+/** A post's file in the folder whose new files started the turn: under the
+ *  rules of a Read there. */
+async function readWatched(bot: BotBinding, source: string, folder: string, deps: RoomHandlerDeps): Promise<ConnectedDecision> {
+  const profile = (): BotProfile | null => deps.ports().bots?.get(bot.botId) ?? null;
+  const f = profile()?.connected?.find((c) => c.path === folder);
+  if (!f) return { ok: false, reason: 'the owner disconnected that folder' };
+  const work = profile()?.folder?.path;
+  return decideConnectedRead('Read', { file_path: source }, f, {
+    botId: bot.botId, records: getBotFileRecords(deps.wmuxDir()), now: () => profile()?.connected ?? [],
+    closed: () => [...(work ? [path.dirname(work)] : []), ...botWorkRoots(undefined, undefined, deps.wmuxDir())], enabled: () => botCommandsEnabled(bot.botId),
+  });
+}
+
+/** Copy the files a bot named into the room's file store, all or none. `only`:
+ *  new files started the turn, so they come from that folder or the bot's work
+ *  folder. */
 async function copyBotFiles(
   bot: BotBinding,
   paths: readonly string[],
   deps: RoomHandlerDeps,
+  only: { folder: string | null } | null,
 ): Promise<{ ok: true; files: RoomFile[]; store: RoomFileStore } | FactoryRefusal<'file' | 'not_started'>> {
   const store = deps.files ? deps.files() : getRoomFileStore();
   if (!store) return refusal('not_started', 'the room\'s file store is not running yet');
-  const where = await (deps.fileRoots ? deps.fileRoots(bot) : botFileRoots(bot, deps));
+  const all = await (deps.fileRoots ? deps.fileRoots(bot) : botFileRoots(bot, deps));
+  const where: BotFileRoots = only
+    ? { roots: [], owned: (all.owned ?? []).filter((o) => o.dir === all.work), base: only.folder ?? all.work, work: all.work }
+    : all;
   const files: RoomFile[] = [];
   for (const [index, given] of paths.entries()) {
     let source: string | null = path.isAbsolute(given) ? given : where.base ? path.resolve(where.base, given) : null;
@@ -282,8 +308,17 @@ async function copyBotFiles(
       return refusal('file', `${fileLabel(index, given)}: a relative path is read from your repository or work folder, and you have none; give an absolute path`);
     }
     source = path.normalize(source);
+    const watched = only?.folder && within(only.folder, source) ? only.folder : null;
+    if (watched) {
+      const d = await (deps.readWatched ?? ((b, s, f) => readWatched(b, s, f, deps)))(bot, source, watched);
+      if (!d.ok) {
+        store.remove(bot.workspaceId, files.map((f) => f.id));
+        return refusal('file', `${fileLabel(index, given)}: ${d.reason}. Nothing was posted.`);
+      }
+      source = String(d.input.file_path);
+    }
     // Checked again here, with nothing awaited before the copy.
-    const roots = [...where.roots, ...(where.owned ?? []).filter((o) => ownedDir(o.dir, o.parent)).map((o) => o.dir)];
+    const roots = watched ? [watched] : [...where.roots, ...(where.owned ?? []).filter((o) => ownedDir(o.dir, o.parent)).map((o) => o.dir)];
     const r = store.copyIn(bot.workspaceId, source, roots);
     if (r.ok && where.work && !(await markFromFile(bot.botId, where.work, source, deps))) {
       store.remove(bot.workspaceId, [...files.map((f) => f.id), r.file.id]);
@@ -291,6 +326,7 @@ async function copyBotFiles(
     }
     if (!r.ok) {
       store.remove(bot.workspaceId, files.map((f) => f.id));
+      if (only && r.reason === 'outside') return refusal('file', `${fileLabel(index, given)}: in a turn that new files started, a post takes files only from ${only.folder ? JSON.stringify(only.folder) : 'their folder'} and your work folder. Nothing was posted.`);
       const unread = r.reason === 'outside' && where.tasksUnread ? ' (your task folders could not be listed just now; try again)' : '';
       return refusal('file', `${fileLabel(index, given)}: ${r.message}${unread}. Nothing was posted.`);
     }
@@ -376,6 +412,12 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       if (threadId !== dmThreadId(bot.botId)) return refusal('not_now', `a bot on My Hermes posts only in its 1:1 with the owner (thread_id "dm:${bot.botId}")`);
       if (mentions?.some((m) => m !== bot.botId)) return refusal('not_now', 'a bot on My Hermes mentions no other bot');
     }
+    // New files started this turn: what a name asks for reaches the owner alone.
+    const newFiles = filesTurn(bot.botId);
+    if (newFiles) {
+      if (threadId !== dmThreadId(bot.botId)) return refusal('not_now', `in a turn that new files started you post only in your 1:1 with the owner (thread_id "dm:${bot.botId}")`);
+      if (mentions?.some((m) => m !== bot.botId)) return refusal('not_now', 'in a turn that new files started you mention no other bot');
+    }
     const wake = runningWake(ports, bot.botId);
     // Decided now, before the file copy waits: the card keeps its wake's
     // provenance even if that wake ends meanwhile.
@@ -403,7 +445,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       // Files come from the repository or a worker's folder: not in a wake
       // not known clean.
       if (fromGuest) return refusal('not_now', `files: ${GUEST_TURN_SURFACE_REFUSAL}`);
-      const c = await copyBotFiles(bot, filePaths as string[], deps);
+      const c = await copyBotFiles(bot, filePaths as string[], deps, newFiles);
       if (!c.ok) return c;
       copied = c;
     }

@@ -459,11 +459,11 @@ internal static unsafe class Actions
         Keys.Lookup(key) ?? throw new HelperError("invalid_argument", $"\"{(key.Length > 20 ? key[..20] : key)}\" is not a canonical key name");
 
     /// <summary>A screen pixel for an element (its fresh frame, clipped to the window) or a window point.</summary>
-    private static (double X, double Y, nint Element) ScreenPoint(Snapshot snap, int? index, (double X, double Y)? point)
+    private static (double X, double Y, nint Element) ScreenPoint(Snapshot snap, int? index, (double X, double Y)? point, bool anyRow = false)
     {
         if (index is int i)
         {
-            var el = snap.Element(i);
+            var el = snap.Element(i, anyRow);
             Rect frame;
             try
             {
@@ -1731,7 +1731,7 @@ internal static unsafe class Actions
             "right" => (1, 0),
             _ => throw new HelperError("invalid_argument", "direction must be up, down, left or right"),
         };
-        var (x, y, _) = ScreenPoint(snap, p.Int("index"), p.Point("point"));
+        var (x, y, _) = ScreenPoint(snap, p.Int("index"), p.Point("point"), anyRow: true);
         // The agent's pointer moves to the point (Overlay.cs: a posted command, no wait).
         Overlay.Show(marker, MarkerVerb.Scrolling, target, (x, y));
         // A vertical wheel over an Edit or RichEdit control is posted

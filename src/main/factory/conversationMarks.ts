@@ -37,7 +37,7 @@
 // readers see it, the saved record never does.
 
 import { randomUUID } from 'node:crypto';
-import { CONVERSATION_FOLDERS_MAX, type CardMarks } from '../../shared/room';
+import { CONVERSATION_FOLDERS_MAX, NO_SEARCH_ORIGIN, UNKNOWN_FOLDER, parseSavedTextOrigin, sanitizeConversationFolders, type CardMarks } from '../../shared/room';
 import type { RunNote } from '../../shared/wake';
 
 export interface ConversationMarks {
@@ -135,7 +135,7 @@ export function cardMarksOf(botId: string): CardMarks | undefined {
   const signedIn = m?.signedIn === true || heldForWake.has(botId);
   const maybe = maybeSignedInNoted(botId);
   const tainted = signedIn || m?.tainted === true;
-  const read = conversationNoted(botId, 'connectedRead') ? conversationFolders(botId) : undefined;
+  const read = foldersOfWords(botId) ?? undefined;
   if (!conversation || (!tainted && !maybe && !read)) return undefined;
   return { botId, conversation, ...(tainted ? { tainted: true as const } : {}), ...(signedIn ? { signedIn: true as const } : {}), ...(maybe ? { maybeSignedIn: true as const } : {}), ...(read ? { connectedRead: read } : {}), ...(ofWake.has(botId) ? { ofWake: true as const } : {}), ...(routineOwn.has(botId) ? { routine: true as const } : {}) };
 }
@@ -265,6 +265,12 @@ export function noteWordsShown(botId: string, s: CardMarks | undefined): void {
   if (maybeSignedInWords(botId, s)) noteMaybeSignedIn(botId);
 }
 
+/** Whether words with these marks would bring the bot's live conversation a
+ *  folder it does not have from there. */
+export function bringsFolders(botId: string, s: CardMarks | undefined): boolean {
+  return s?.connectedRead?.some((o) => !originsOf(botId).includes(o) && foldersOfOrigins([o]).length > 0) === true;
+}
+
 /** Whether noteMaybeSignedIn holds for the live conversation, for its saved
  *  record. */
 export function maybeSignedInNoted(botId: string): boolean {
@@ -273,7 +279,19 @@ export function maybeSignedInNoted(botId: string): boolean {
 
 /** Whether the bot's live conversation has the note. */
 export function conversationNoted(botId: string, note: ConversationNote): boolean {
-  return notesOf(botId).get(botId)?.has(note) === true;
+  const has = notesOf(botId).get(botId)?.has(note) === true;
+  if (note === 'noSearch') return has || searchesNot(originsOf(botId));
+  return has && foldersOfOrigins(originsOf(botId)).length > 0;
+}
+
+/** Whether the owner keeps what one of these saved texts comes from out of web
+ *  searches, as things stand now. */
+const searchesNot = (origins: readonly string[]): boolean => origins.some((o) => parseSavedTextOrigin(o) !== null && savedText(o)?.includes(NO_SEARCH_ORIGIN) === true);
+
+/** The same of its own, whatever is said of the texts it was given: for a
+ *  record that names those as well. */
+export function readNoSearch(botId: string): boolean {
+  return notesOf(botId).get(botId)?.has('noSearch') === true;
 }
 
 /** All of them, for its saved record. */
@@ -281,21 +299,48 @@ export function conversationNotes(botId: string): ConversationNote[] {
   return ofWake.has(botId) ? [] : [...(notes.get(botId) ?? [])];
 }
 
-/** The connected folders the bot's live conversation has read, as far as they
- *  are known. */
-export function conversationFolders(botId: string): string[] {
-  return [...(foldersOf(botId).get(botId) ?? [])];
+const originsOf = (botId: string): string[] => [...(foldersOf(botId).get(botId) ?? [])];
+
+let savedText: (origin: string) => string[] | null = () => [UNKNOWN_FOLDER];
+/** Reads the folders of a saved text's origin (savedFrom.ts); null: the owner
+ *  said that text is not private. */
+export function setSavedTextFolders(fn: ((origin: string) => string[] | null) | null): void {
+  savedText = fn ?? (() => [UNKNOWN_FOLDER]);
 }
 
-/** Those its words to a worker come from (LedgerDispatch.readFolders); null:
- *  it has read in none. */
+/** The folders behind them, as things stand now: none for a saved text the
+ *  owner has said is not private. An empty list is of an older record, which
+ *  named none. */
+export function foldersOfOrigins(origins: readonly string[]): string[] {
+  if (origins.length === 0) return [UNKNOWN_FOLDER];
+  return [...new Set(origins.flatMap((o) => (parseSavedTextOrigin(o) ? savedText(o) ?? [] : [o])))].filter((o) => o !== NO_SEARCH_ORIGIN);
+}
+
+/** The connected folders the bot's live conversation has read
+ *  (UNKNOWN_FOLDER among them: one that is not known). */
+export function conversationFolders(botId: string): string[] {
+  return notesOf(botId).get(botId)?.has('connectedRead') ? foldersOfOrigins(originsOf(botId)) : [];
+}
+
+/** Where its words come from, for a record that goes with them
+ *  (LedgerDispatch.readFolders); null: from no folder. A saved text is named
+ *  also while the owner says it is not private: they may take that back. What
+ *  decides something asks conversationNoted. */
 export function foldersOfWords(botId: string): string[] | null {
-  return conversationNoted(botId, 'connectedRead') ? conversationFolders(botId) : null;
+  return notesOf(botId).get(botId)?.has('connectedRead') ? sanitizeConversationFolders(originsOf(botId)) ?? null : null;
+}
+
+/** The same for a text or a file it saves, which has no notes beside it. */
+export function originsToSave(botId: string): string[] | null {
+  const from = foldersOfWords(botId);
+  // Of a full list a saved text may be dropped, and what it says with it.
+  const noSearch = readNoSearch(botId) || ((from?.length ?? 0) >= CONVERSATION_FOLDERS_MAX && conversationNoted(botId, 'noSearch'));
+  return noSearch ? [NO_SEARCH_ORIGIN, ...(from ?? [UNKNOWN_FOLDER])] : from;
 }
 
 /** The same for its saved record. */
 export function savedConversationFolders(botId: string): string[] {
-  return ofWake.has(botId) ? [] : conversationFolders(botId);
+  return ofWake.has(botId) ? [] : originsOf(botId);
 }
 
 /** Words that came from connected folders are in the bot's live conversation
@@ -306,16 +351,42 @@ export function noteFoldersShown(botId: string, read: readonly string[]): void {
   if (addNotes(botId, ['connectedRead'], read) && !ofWake.has(botId)) unsavedNotes.set(botId, ++noteChanges);
 }
 
+/** Whether all the live conversation has of connected folders is what the bot
+ *  itself saved of them earlier. */
+export function conversationRemembers(botId: string): boolean {
+  return conversationNoted(botId, 'connectedRead') && originsOf(botId).every((o) => parseSavedTextOrigin(o)?.botId === botId);
+}
+
+/** At most as many of these origins as a record holds. Past that, those the
+ *  owner said are not private go first, the oldest of them; then each saved
+ *  text gives way to its folders, whatever is said of it later. `foldersOf`:
+ *  reads a saved text's. */
+export function fitOrigins(origins: readonly string[], foldersOf: (origin: string) => string[] | null = savedText): string[] {
+  const all = [...new Set(origins)];
+  if (all.length <= CONVERSATION_FOLDERS_MAX) return all;
+  const rule = all.filter((o) => o === NO_SEARCH_ORIGIN);
+  const isLifted = (o: string): boolean => parseSavedTextOrigin(o) !== null && foldersOf(o) === null;
+  const lifted = all.filter(isLifted);
+  const live = all.filter((o) => o !== NO_SEARCH_ORIGIN && !isLifted(o));
+  const room = CONVERSATION_FOLDERS_MAX - rule.length - live.length;
+  if (room >= 0) return [...rule, ...live, ...lifted.slice(lifted.length - room)];
+  return sanitizeConversationFolders([...rule, ...live.flatMap((o) => (parseSavedTextOrigin(o) ? foldersOf(o) ?? [] : [o]))]) ?? [];
+}
+
 /** Add them; whether anything is new. */
 function addNotes(botId: string, add: readonly ConversationNote[], read: readonly string[]): boolean {
   const had = notesOf(botId).get(botId) ?? new Set<ConversationNote>();
   notesOf(botId).set(botId, had);
-  const known = foldersOf(botId).get(botId) ?? new Set<string>();
-  foldersOf(botId).set(botId, known);
-  const before = had.size + known.size;
+  const before = [...had, ...originsOf(botId)].join('\n');
+  // An older record names none: that one stays not known.
+  const known = had.has('connectedRead') && originsOf(botId).length === 0 ? [UNKNOWN_FOLDER] : originsOf(botId);
+  if (add.includes('connectedRead')) {
+    const all = fitOrigins([...known, ...(read.length === 0 && known.length === 0 ? [UNKNOWN_FOLDER] : read)]);
+    if (all.includes(NO_SEARCH_ORIGIN)) had.add('noSearch');
+    foldersOf(botId).set(botId, new Set(all.filter((o) => o !== NO_SEARCH_ORIGIN)));
+  }
   for (const n of add) had.add(n);
-  for (const f of read) if (known.size < CONVERSATION_FOLDERS_MAX) known.add(f);
-  return had.size + known.size > before;
+  return [...had, ...originsOf(botId)].join('\n') !== before;
 }
 
 /** Whether a note of the bot's conversation is not known to be on disk. */

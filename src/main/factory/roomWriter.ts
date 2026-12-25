@@ -63,7 +63,7 @@ import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
 import { formatLaneRefusal } from './laneRefusalText';
 import type { LedgerEntry } from '../../shared/ledger';
-import { cardMarksOf } from './conversationMarks';
+import { fitOrigins, cardMarksOf } from './conversationMarks';
 import { redactStoredSecrets, redactStoredSecretsDeep } from './secretRedaction';
 import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
 import type { BotGroup } from '../../shared/botGroup';
@@ -862,10 +862,9 @@ export class RoomWriter {
       }
       const card = parseCardLine(raw, workspaceId);
       if (card) byId.set(card.id, card);
-      // Written before the next card that can be read.
-      if (card && torn) lostUpTo = Math.max(lostUpTo, card.at);
-      torn = !card;
+      else torn = true;
     }
+    // Of when is not known: the next line may be an old card's newer version.
     if (torn) lostUpTo = this.now();
     const cutoff = this.now() - ROOM_LIMITS.RETAIN_DAYS * DAY_MS;
     let cards = [...byId.values()].filter((c) => c.at >= cutoff || c.state === 'open');
@@ -886,7 +885,8 @@ export class RoomWriter {
       lostUpTo,
       ...(unreadable ? { unreadable: true as const } : {}),
     };
-    if (state.lines - state.cards.length >= this.compactSlack || state.cards.length < byId.size) {
+    // Once for a damaged line, too: read again, it would count as of then.
+    if (torn || state.lines - state.cards.length >= this.compactSlack || state.cards.length < byId.size) {
       this.compact(workspaceId, state);
     }
     return state;
@@ -1727,7 +1727,7 @@ function taskWordMarks(fact: Fact, taskOf: ((taskId: string) => Pick<LedgerEntry
   // A verdict's own words come from its bot's conversation (PrVerdictRecord).
   const own = fact.kind === 'verdict.recorded' ? sanitizeConversationFolders(fact.payload?.readFolders) : undefined;
   const botId = own ? fact.ref?.botId : d?.origin.botId;
-  const read = own ? [...new Set([...own, ...(d?.readFolders ?? [])])] : d?.readFolders;
+  const read = own ? fitOrigins([...own, ...(d?.readFolders ?? [])]) : d?.readFolders;
   return read && botId ? { botId, conversation: `task:${taskId}`, connectedRead: read } : undefined;
 }
 

@@ -99,7 +99,7 @@ export async function keepResearchResults(
       at = { rel: path.relative(to.folder, abs), abs };
       // Known by content before it is there: whatever happens to the record of
       // its path meanwhile (a turn that begins, the bot deleted), it is marked.
-      call = to.records.writing(to.botId, at.rel, abs, { outside: true, holds: content });
+      call = to.records.writing(to.botId, at.rel, abs, { outside: true, folders: entry.dispatch?.readFolders ?? null, holds: content });
       if (!call) return { put, done: false };
       // Its own from here: another file that took the name meanwhile fails this.
       await (await fs.promises.open(abs, 'wx')).close();

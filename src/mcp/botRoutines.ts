@@ -33,14 +33,19 @@ const SCHEDULE = z
       // wmux parses it (local time when there is no offset) and holds the range.
       at: z.string().min(16).max(40).describe('ISO 8601, e.g. "2026-10-23T09:00" (local) or with an offset; within a year.'),
     }),
+    z.object({
+      kind: z.literal('files'),
+      folder: z.string().min(1).max(1000).describe('A connected folder.'),
+      endings: z.array(z.string().regex(/^[A-Za-z0-9]{1,12}$/)).min(1).max(20).optional().describe('e.g. ["pdf"]'),
+    }),
   ])
-  .describe('Every N minutes, daily at a local time, or once at a date and time.');
+  .describe('Every N minutes, daily at a local time, once at a date and time, or when new files come.');
 
 const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 
 const QUIET_HOURS = z
   .object({ start: HHMM, end: HHMM })
-  .describe('Interval only: runs in this local HH:MM window are skipped (22:00-07:00 wraps midnight). A change without it clears it.');
+  .describe('Interval runs in this local HH:MM window are skipped (22:00-07:00 wraps midnight); new files wait. A change without it clears it.');
 
 type ScheduleArg = z.infer<typeof SCHEDULE>;
 
@@ -48,7 +53,8 @@ function scheduleParam(s: ScheduleArg): Record<string, unknown> {
   return s.kind === 'interval'
     ? { kind: 'interval', everyMs: s.every_minutes * 60_000 }
     : s.kind === 'once' ? { kind: 'once', at: s.at }
-      : { kind: 'daily', hour: s.hour, minute: s.minute, ...(s.weekdays ? { weekdays: s.weekdays } : {}) };
+      : s.kind === 'files' ? { kind: 'files', folder: s.folder, ...(s.endings ? { endings: s.endings } : {}) }
+        : { kind: 'daily', hour: s.hour, minute: s.minute, ...(s.weekdays ? { weekdays: s.weekdays } : {}) };
 }
 
 registerToolModule({

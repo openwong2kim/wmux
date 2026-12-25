@@ -18,6 +18,9 @@ type Ok = Extract<BotActivityList, { ok: true }>;
 const PLAIN: BotActivitySources['bot'] = { id: BOT, engine: { kind: 'claude-sdk' }, createdAt: 1 };
 const PR7 = new Map([['a', { number: 7, repo: 'github.com/o/r' }]]);
 
+const had = (repo: string, from = 1, until = Infinity) => ({ repo, from, until });
+const HAD = [had('github.com/o/r')];
+
 let seq = 0;
 const fact = (kind: Fact['kind'], at: number, ref: Fact['ref'], payload: Record<string, unknown>, more: Partial<Fact> = {}): Fact =>
   ({ id: `f-${seq += 1}`, seq, kind, at, dedupeKey: `${kind}:${seq}`, ref, payload, ...more });
@@ -33,7 +36,7 @@ const card = (more: Partial<RoomCard>): RoomCard =>
 function sources(over: Partial<BotActivitySources> & { room?: RoomCard[]; whole?: boolean; lostUpTo?: number } = {}): BotActivitySources {
   const { room = [], whole = true, lostUpTo = 0, ...rest } = over;
   return {
-    now: NOW, bot: PLAIN, could: { from: 1 }, repos: new Set(['github.com/o/r']), facts: { facts: [], since: AFTER }, tasks: { rows: [], whole: true }, prs: new Map(), pushed: () => null, acts: { sent: [], lostUpTo: 0 }, merges: [],
+    now: NOW, bot: PLAIN, could: { from: 1 }, repos: HAD, facts: { facts: [], since: AFTER }, tasks: { rows: [], whole: true }, prs: new Map(), pushed: () => null, pushedAt: () => undefined, acts: { sent: [], lostUpTo: 0 }, merges: [],
     keys: { uses: [] }, commands: { at: [] }, made: [], sizeOf: async () => 5, guests: { list: [], kept: 16, since: 0 },
     cards: (_ws, match) => ({ cards: room.filter(match), whole, lostUpTo }), ...rest,
   };
@@ -75,6 +78,10 @@ describe('Nothing went out', () => {
     ['a push record that could not be read', { facts: { facts: [task('a', ['code'])], since: AFTER }, pushed: () => 'unknown' }, { tasks: ['code'], cut: [{ what: 'pushes' }] }],
     ['no fact log', { facts: null }, { cut: [{ what: 'tasks' }] }],
     ['approvals that could not be read', { acts: null }, { cut: [{ what: 'acts' }] }],
+    ['an act outbox that could not be read', { acts: { sent: [], lostUpTo: 0, unread: true } }, { cut: [{ what: 'acts' }] }],
+    ['pushes and pull requests dropped for their number', { could: { from: 1, lostUpTo: NOW - DAY } }, { cut: [{ what: 'tasks', since: NOW - DAY }] }],
+    ['a worker that ran again and pushed, of when is not known', { could: { from: 1, workers: [{ taskId: 'old', at: NOW - DAY }] }, pushed: () => 'c'.repeat(40) }, { tasks: [], cut: [{ what: 'pushes' }] }],
+    ['a worker that ran again and had pushed long before', { could: { from: 1, workers: [{ taskId: 'old', at: NOW - DAY }] }, pushed: () => 'c'.repeat(40), pushedAt: () => AFTER - 1 }, { tasks: [] }],
     ['a merge outbox that is not up', { merges: null }, { cut: [{ what: 'acts' }] }],
     ['requests dropped for their number', { acts: { sent: [], lostUpTo: NOW - DAY } }, { cut: [{ what: 'acts', since: NOW - DAY }] }],
     ['a guest list that was damaged', { guests: { list: [], kept: 16, since: NOW - DAY } }, { cut: [{ what: 'guests', since: NOW - DAY }] }],
@@ -112,8 +119,8 @@ describe('what went out', () => {
 
   it('a branch main pushed is a row, with no pull request seen, also of a task long forgotten', async () => {
     const pushed = (id: string) => (id === 'none' ? null : 'c'.repeat(40));
-    const r = await list({ facts: { facts: [task('a', ['code'])], since: AFTER }, could: { from: 1, workers: [{ taskId: 'a', at: NOW - 9 }, { taskId: 'old', at: NOW - 5 }, { taskId: 'older', at: AFTER - 1 }] }, pushed });
-    expect(r.rows).toMatchObject([{ kind: 'act', act: 'push', at: NOW - 5, out: true }, { kind: 'task', taskId: 'a', out: true, pushed: true }]);
+    const r = await list({ facts: { facts: [task('a', ['code'])], since: AFTER }, could: { from: 1, workers: [{ taskId: 'a', at: NOW - 9 }, { taskId: 'old', at: NOW - 5 }, { taskId: 'older', at: AFTER - 1 }] }, pushed, pushedAt: (id) => (id === 'old' ? NOW - 6 : undefined) });
+    expect(r.rows).toMatchObject([{ kind: 'act', act: 'push', at: NOW - 6, out: true }, { kind: 'task', taskId: 'a', out: true, pushed: true }]);
     expect(r.rows).toHaveLength(2);
     // What the forgotten one sent besides is not known; the code of `a` is.
     expect(r.notes).toEqual({ tasks: [] });
@@ -150,13 +157,26 @@ describe('what went out', () => {
 
   it('a merge by the merge lane in the bot\'s repository', async () => {
     const lane = (repoKey: string, approvedBy = 'lane') => fact('merge.done', NOW - DAY, { pr: 5, headSha: 'a' }, { approvedBy }, { repoKey });
-    const match = activityFact(BOT, new Set(['github.com/o/r']));
+    const match = activityFact(BOT, HAD);
     const seen = [lane('o/r'), lane('o/other'), lane('o/r', 'owner')].filter(match);
     expect(seen).toHaveLength(1);
-    expect([lane('o/r')].filter(activityFact(BOT, new Set()))).toEqual([]);
+    expect([lane('o/r')].filter(activityFact(BOT, []))).toEqual([]);
     expect((await list({ facts: { facts: seen, since: AFTER } })).rows).toMatchObject([{ kind: 'act', act: 'merge', by: 'lane', number: 5, out: true }]);
     const effect = (status: string, repoKey = 'o/r') => ({ id: `e-${status}-${repoKey}`, approvedBy: 'lane', status, repoKey, prNumber: 6, updatedAt: NOW - DAY }) as never;
-    expect((await list({ merges: [effect('uncertain'), effect('done'), effect('uncertain', 'o/other')] })).rows).toMatchObject([{ number: 6, by: 'lane', unconfirmed: true }]);
+    expect((await list({ merges: [effect('uncertain'), effect('refused'), effect('uncertain', 'o/other')] })).rows).toMatchObject([{ number: 6, by: 'lane', unconfirmed: true }]);
+    // One that is done and lost its fact is listed; one that has its fact, once.
+    const done = await list({ merges: [effect('done')] });
+    expect(done.rows).toMatchObject([{ number: 6, by: 'lane', out: true }]);
+    expect(done.rows[0]).not.toHaveProperty('unconfirmed');
+    expect((await list({ facts: { facts: [{ ...lane('o/r'), ref: { pr: 6, headSha: 'a' } }], since: AFTER }, merges: [effect('done')] })).rows).toHaveLength(1);
+  });
+
+  it('a merge of the lane is the bot\'s only while it had the repository', async () => {
+    const lane = (at: number) => fact('merge.done', at, { pr: 5, headSha: 'a' }, { approvedBy: 'lane' }, { repoKey: 'o/r' });
+    const spans = [had('github.com/o/r', NOW - 5 * DAY, NOW - 2 * DAY)];
+    expect([NOW - 6 * DAY, NOW - 3 * DAY, NOW - DAY].map((at) => activityFact(BOT, spans)(lane(at)))).toEqual([false, true, false]);
+    const effect = (id: string, at: number) => ({ id, approvedBy: 'lane', status: 'done', repoKey: 'o/r', prNumber: at === NOW - DAY ? 7 : 6, updatedAt: at }) as never;
+    expect((await list({ repos: spans, merges: [effect('a', NOW - DAY), effect('b', NOW - 3 * DAY)] })).rows).toMatchObject([{ id: 'b' }]);
   });
 
   it('what it said where a guest read along, only while the guest was there', async () => {
@@ -167,6 +187,9 @@ describe('what went out', () => {
     expect(during.rows).toMatchObject([{ kind: 'guest', name: 'Ada', out: true, at: NOW - 3 * DAY }]);
     const gone = await list({ room, guests: { list: [guest({ revokedAt: new Date(NOW - 4 * DAY).toISOString() })], kept: 16, since: 0 } });
     expect(gone.rows).toEqual([]);
+    // A plan or a question of the bot's is not shown to a guest.
+    const hidden = await list({ room: [card({ threadId, kind: 'plan' }), card({ threadId, kind: 'question' })], guests: { list: [guest({})], kept: 16, since: 0 } });
+    expect(hidden.rows).toEqual([]);
     // As many removed ones as are kept: older ones may be missing.
     const full = await list({ guests: { list: [guest({ revokedAt: new Date(NOW - 4 * DAY).toISOString() })], kept: 1, since: 0 } });
     expect(full.notes.cut).toEqual([{ what: 'guests', since: NOW - 4 * DAY }]);
@@ -226,5 +249,11 @@ describe('the other rows', () => {
     expect(r.more).toBe(true);
     expect(r.rows).toHaveLength(BOT_ACTIVITY_MAX);
     expect(r.rows.at(-1)).toMatchObject({ kind: 'act', out: true });
+  });
+
+  it('says that only the newest are shown also when it was files that were left out', async () => {
+    const made = (n: number) => Array.from({ length: n }, (_, i) => ({ path: `f${i}.md`, hash: null, outside: false, at: NOW - i, made: true as const }));
+    expect(await list({ made: made(BOT_ACTIVITY_MAX) })).not.toHaveProperty('more');
+    expect(await list({ made: made(BOT_ACTIVITY_MAX + 1) })).toMatchObject({ more: true });
   });
 });

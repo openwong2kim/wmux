@@ -204,12 +204,21 @@ export class SecretUseLog {
   /** The lines of file `n`. A rotated one is not written again: it is read
    *  once, also after it moved a number up. */
   private async linesOf(n: number): Promise<{ lines: UseLine[]; torn: boolean }> {
-    const st = await fs.promises.stat(this.file(n));
-    const key = `${st.ino}:${st.size}:${st.mtimeMs}`;
-    const known = n > 0 ? this.rotated.get(key) : undefined;
-    if (known) return known;
+    // One handle for both: a rotation in between would name another file's.
+    const fh = await fs.promises.open(this.file(n), 'r');
+    let key: string;
+    let text: string;
+    try {
+      const st = await fh.stat();
+      key = `${st.ino}:${st.size}:${st.mtimeMs}`;
+      const known = n > 0 ? this.rotated.get(key) : undefined;
+      if (known) return known;
+      text = await fh.readFile('utf8');
+    } finally {
+      await fh.close();
+    }
     const read: { lines: UseLine[]; torn: boolean } = { lines: [], torn: false };
-    for (const line of (await fs.promises.readFile(this.file(n), 'utf8')).split('\n')) {
+    for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       try {
         const l = JSON.parse(line) as UseLine;

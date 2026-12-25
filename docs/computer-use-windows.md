@@ -138,7 +138,12 @@ monitors at negative coordinates work.
   children on the first query, the helper waits briefly and queries once
   more.
 - Staleness: an indexed action re-reads that element's RuntimeId and process
-  id; a mismatch is `element_stale`. Before a pattern call the element's
+  id; a mismatch is `element_stale`. The rows of a classic list box or list
+  view have only their number as an id, so there the row's text must be the
+  same too (Core `Background.RowsAreKnownByPlace`): a new row on top would
+  otherwise turn the click onto another row. A scroll does not mind which row
+  is there. Two neighbours with the same text cannot be told apart. Before a
+  pattern call the element's
   top-level window must also be the target window, or a window of the
   target process that the target window owns (through up to 16 GW_OWNER
   steps). A menu flyout lives in such a window: Notepad's File menu is a

@@ -11,6 +11,7 @@ import {
 } from '../shared/browserBackend';
 import { WORKFLOW_OWNER_IPC } from '../shared/botWorkflow';
 import { WORK_ITEM_OWNER_IPC } from '../shared/botWorkItem';
+import { SAVED_FROM_IPC, type SavedFromBridge } from '../shared/botSavedFrom';
 import type { BrokerSetting, BrokerSettingPayload } from '../shared/mcpBroker';
 import type { TerminalCoreSettings } from '../shared/terminalCoreSettings';
 import type { LabsSettings, LabsStatus } from '../shared/labsSettings';
@@ -1861,6 +1862,14 @@ const electronAPI = {
       const r = resp?.ok === true ? resp.result : undefined;
       return { ok: false, code: typeof r?.code === 'string' ? r.code : 'failed', message: typeof r?.message === 'string' ? r.message : typeof resp?.error === 'string' ? resp.error : 'not done' };
     },
+    // A routine of the owner's that new files start (routine.ownerSet as the
+    // operator): made, or changed with its id.
+    routineSet: async (params: import('../shared/botRoutine').RoutineOwnerSetParams): Promise<{ ok: true; id: string } | { ok: false; message: string }> => {
+      const resp = (await ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerSet', params)) as { ok?: unknown; error?: unknown; result?: { ok?: unknown; message?: unknown; routine?: { id?: unknown } } } | null;
+      const r = resp?.ok === true ? resp.result : undefined;
+      if (r?.ok === true && typeof r.routine?.id === 'string') return { ok: true, id: r.routine.id };
+      return { ok: false, message: typeof r?.message === 'string' ? r.message : typeof resp?.error === 'string' ? resp.error : 'not done' };
+    },
     // Access requests (renderer/components/Room/accessRequestsStore.ts):
     // the asks bots dropped because of who asked, and the owner's answer.
     access: {
@@ -1961,6 +1970,12 @@ const electronAPI = {
     // A bot's notes and the owner's profile (renderer/components/Bots/
     // BotMemory.tsx): read, and the owner's Remove and Clear; changes arrive
     // as BOT_EVENT {type:'memory-changed'}.
+    // Which connected folders a bot's saved words come from (shared/botSavedFrom.ts).
+    savedFrom: {
+      read: (req) => ipcRenderer.invoke(SAVED_FROM_IPC.read, req),
+      set: (req) => ipcRenderer.invoke(SAVED_FROM_IPC.set, req),
+      elsewhere: (botId) => ipcRenderer.invoke(SAVED_FROM_IPC.elsewhere, { botId }),
+    } satisfies SavedFromBridge as SavedFromBridge,
     memory: {
       read: (botId: string) => ipcRenderer.invoke(BOT_MEMORY_IPC.read, { botId }) as Promise<import('../shared/botMemory').MemoryReadResult>,
       remove: (req: import('../shared/botMemory').MemoryRemoveRequest) =>

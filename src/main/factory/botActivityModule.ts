@@ -16,12 +16,12 @@ import { isMainWindowSender } from '../ipc/mainWindowSender';
 import { taskPushRecordOf } from '../worktask/taskPushRecord';
 import { wrapHandler } from '../ipc/wrapHandler';
 import { getApprovalService } from './approvals';
-import { activityFact, listBotActivity } from './botActivity';
+import { activityFact, listBotActivity, type RepoSpan } from './botActivity';
 import { getBotCommandLog } from './botCommandLog';
 import { getBotFileRecords } from './botFileRecords';
 import { getBotStore, type BotStore } from './botStore';
 import { liveTaskPrs } from './botTasks';
-import { noteSent, SENT_KEEP_MS, type BotSentRecord } from './budget';
+import { cappedSent, noteSent, SENT_KEEP_MS, type BotSentRecord } from './budget';
 import { getFactLog, FACT_MEMORY_MAX, type FactLog } from './factLog';
 import { registerFactoryRpcModule, type FactoryHostDeps } from './factoryHost';
 import { mergeEffects } from './mergeLaneHost';
@@ -45,24 +45,31 @@ function tasksOf(botId: string): { rows: LedgerEntry[]; whole: boolean } {
   }
 }
 
-/** The repositories a bot had since `after`. */
-function reposOf(bot: BotProfile, could: BotSentRecord, after: number): Set<string> {
-  const now = botRepo(bot)?.repoKey;
-  return new Set([...(now ? [now] : []), ...(could.repos ?? []).filter((r) => r.until >= after).map((r) => r.repo)]);
+/** The repositories a bot had, one after the other. */
+export function reposOf(bot: BotProfile, could: BotSentRecord): RepoSpan[] {
+  const spans: RepoSpan[] = [];
+  let from = bot.createdAt;
+  for (const r of [...(could.repos ?? [])].sort((a, b) => a.until - b.until)) {
+    spans.push({ repo: r.repo, from, until: r.until });
+    from = r.until;
+  }
+  const now = normalizeRepoKey(botRepo(bot)?.repoKey);
+  return now ? [...spans, { repo: now, from, until: Infinity }] : spans;
 }
 
 /** Keep the pull requests of a bot's tasks: a task's row in the ledger, and
  *  with it its branch, goes days after it ended. */
 export async function rememberPrs(bot: BotProfile, tasks: readonly LedgerEntry[], store: Pick<BotStore, 'usageOf' | 'mutateUsage'>, now: number, prsOf: typeof liveTaskPrs = liveTaskPrs): Promise<NonNullable<BotSentRecord['prs']>> {
   const found = await prsOf(bot, tasks.map((r) => r.id));
-  const known = (store.usageOf(bot.id).sent?.prs ?? []).filter((p) => p.at > now - SENT_KEEP_MS);
+  const sent = store.usageOf(bot.id).sent;
+  const known = (sent?.prs ?? []).filter((p) => p.at > now - SENT_KEEP_MS);
   const fresh = tasks.flatMap((r) => {
     const pr = found.get(r.id);
     const repo = normalizeRepoKey(r.dispatch?.repoKey ?? bot.repo?.repoKey);
     return pr && repo && !known.some((p) => p.taskId === r.id && p.number === pr.number) ? [{ taskId: r.id, number: pr.number, repo, at: now }] : [];
   });
   const prs = [...known.filter((p) => !fresh.some((f) => f.taskId === p.taskId)), ...fresh];
-  if (fresh.length > 0) store.mutateUsage(bot.id, (u) => { u.sent = { ...u.sent, prs }; });
+  if (fresh.length > 0) store.mutateUsage(bot.id, (u) => { u.sent = cappedSent({ ...u.sent, ...(sent?.lostUpTo && { lostUpTo: sent.lostUpTo }), prs }); });
   return prs;
 }
 
@@ -82,7 +89,7 @@ async function activityOf(bot: BotProfile, deps: Pick<FactoryHostDeps, 'wmuxDir'
     getSecretUseLog()?.usesOfBot(bot.id, after) ?? null,
     listGuestBots(deps.getDaemonClient()),
   ]);
-  const repos = reposOf(bot, could, after);
+  const repos = reposOf(bot, could);
   const folder = bot.folder?.path;
   return listBotActivity({
     now,
@@ -92,6 +99,7 @@ async function activityOf(bot: BotProfile, deps: Pick<FactoryHostDeps, 'wmuxDir'
     facts: factsOf(activityFact(bot.id, repos)),
     tasks,
     pushed: (taskId) => taskPushRecordOf(deps.wmuxDir()).get(taskId),
+    pushedAt: (taskId) => taskPushRecordOf(deps.wmuxDir()).at(taskId),
     prs: new Map(prs.map((p) => [p.taskId, p])),
     acts: getApprovalService()?.sentFor(bot.id) ?? null,
     merges: mergeEffects(),

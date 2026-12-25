@@ -71,7 +71,7 @@ import type { BotWorkflow } from '../../shared/botWorkflow';
 import type { WakeItem, WakeReason } from '../../shared/wake';
 import { taskIdOfFactId } from './wakePrompt';
 import { factInIsland, isGuestWorkspace } from './guestWorkspaces';
-import { CONVERSATION_FOLDERS_MAX, sanitizeConversationFolders } from '../../shared/room';
+import { sanitizeConversationFolders } from '../../shared/room';
 import { conversationFolders, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationTainted, signedInStaysOut } from './conversationMarks';
 
 /** Facts whose payload is text from outside: GitHub's, or a Google account's mail and calendar. */
@@ -858,6 +858,28 @@ export function lookGate(botId: string): boolean {
   }
 }
 
+/** The folder of the running turns that new files started, by wake
+ *  (BotRuntime.ts), from before their prompt goes out. */
+const filesTurns = new Map<string, string>();
+export function noteFilesTurn(wakeId: string, folder: string | null): void {
+  if (folder === null) filesTurns.delete(wakeId);
+  else filesTurns.set(wakeId, folder);
+}
+
+/** Whether new files started the wake `botId` is running now, and the folder
+ *  they came into (null: not known, so none is read). RpcRouter, room.post and
+ *  ClaudeSdkAdapter hold it to that folder and to the owner. */
+export function filesTurn(botId: string): { folder: string | null } | null {
+  const c = current;
+  if (!c) return null;
+  try {
+    const item = c.runningWake(botId)?.item;
+    return item?.reason.kind === 'routine' && item.reason.files === true ? { folder: filesTurns.get(item.id) ?? null } : null;
+  } catch {
+    return { folder: null };
+  }
+}
+
 /** Whether the wake `botId` is running now is tainted; true when it cannot
  *  be told (no tracker, no running wake). */
 export function runningWakeTainted(botId: string): boolean {
@@ -978,15 +1000,14 @@ export function routineHoldsBoth(botId: string, ownRepo?: string): string | null
 
 /** Whether the bot's conversation holds both outside text and what it read in
  *  the owner's connected folders: what it sends to a worker is then put to the
- *  owner first (keyAsk.ts leaveReason). The folders, as far as they are known;
- *  null: it does not. `ownRepo`: the bot's repository, for words to a worker
+ *  owner first (keyAsk.ts leaveReason). The folders (UNKNOWN_FOLDER: one
+ *  that is not known); null: it does not. `ownRepo`: the bot's repository, for words to a worker
  *  that works in it: what was read there does not count (ownRepo.ts), but a
  *  folder of its own inside it does: git may not have it. */
 export function conversationHoldsBoth(botId: string, ownRepo?: string): { folders: string[] } | null {
   if (!conversationNoted(botId, 'connectedRead') || !conversationTainted(botId)) return null;
   const folders = conversationFolders(botId);
-  // Which ones is not known, or not of all of them.
-  if (!ownRepo || folders.length === 0 || folders.length >= CONVERSATION_FOLDERS_MAX) return { folders };
+  if (!ownRepo) return { folders };
   const others = folders.filter((f) => f !== ownRepo);
   return others.length > 0 ? { folders: others } : null;
 }

@@ -24,7 +24,7 @@ const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export type TaskPushLookup = string | null | 'unknown';
 
 export class TaskPushRecord {
-  private readonly heads = new Map<string, string>();
+  private readonly heads = new Map<string, { sha: string; at?: number }>();
   private loaded = false;
   private unreadable = false;
   /** Pushes under way, per task: what lands is not known until they end. */
@@ -48,12 +48,12 @@ export class TaskPushRecord {
       return;
     }
     for (const p of raw.pushes.slice(-MAX)) {
-      const { taskId, sha } = (p ?? {}) as { taskId?: unknown; sha?: unknown };
+      const { taskId, sha, at } = (p ?? {}) as { taskId?: unknown; sha?: unknown; at?: unknown };
       if (typeof taskId !== 'string' || taskId.length === 0 || taskId.length > 200 || typeof sha !== 'string' || !SHA_RE.test(sha)) {
         this.unreadable = true;
         return;
       }
-      this.heads.set(taskId, sha);
+      this.heads.set(taskId, { sha, ...(typeof at === 'number' && Number.isFinite(at) ? { at } : {}) });
     }
   }
 
@@ -63,7 +63,13 @@ export class TaskPushRecord {
   get(taskId: string): TaskPushLookup {
     this.load();
     if (this.unreadable || this.inflight.has(taskId)) return 'unknown';
-    return this.heads.get(taskId) ?? null;
+    return this.heads.get(taskId)?.sha ?? null;
+  }
+
+  /** When that was; undefined: no push, or one of before this was kept. */
+  at(taskId: string): number | undefined {
+    this.load();
+    return this.heads.get(taskId)?.at;
   }
 
   /** A push of the task starts; `end` it (in a finally) once it is over. */
@@ -86,11 +92,11 @@ export class TaskPushRecord {
       return;
     }
     this.heads.delete(taskId);
-    this.heads.set(taskId, sha);
+    this.heads.set(taskId, { sha, at: Date.now() });
     while (this.heads.size > MAX) this.heads.delete(this.heads.keys().next().value as string);
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      atomicWriteJSONSync(this.file, { version: 1, pushes: [...this.heads].map(([id, head]) => ({ taskId: id, sha: head })) });
+      atomicWriteJSONSync(this.file, { version: 1, pushes: [...this.heads].map(([id, head]) => ({ taskId: id, ...head })) });
     } catch (err) {
       console.warn(`[worktask] task push record not written: ${String(err)}`);
     }

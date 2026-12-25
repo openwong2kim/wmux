@@ -231,6 +231,24 @@ export const LOOK_SAFE_BUILTIN_TOOLS: ReadonlySet<string> = new Set<string>(['Re
 /** What a look is told when a call is refused. */
 export const LOOK_TURN_SURFACE_REFUSAL = 'looking around can only read; suggest this as a next step with look_suggest instead';
 
+/** What a bot may call in a turn started by new files in a connected folder
+ *  (main/factory/wakeTaint.ts filesTurn), whose names somebody else may have
+ *  chosen: talk with the owner in its own 1:1 (room.post holds that), read the
+ *  room, and propose a change there. RpcRouter refuses every other method. */
+export const FILES_SAFE_RPC: ReadonlySet<string> = new Set<string>([
+  ...BOT_BASE_RPC,
+  ROOM_RPC.post,
+  ROOM_RPC.read,
+  ROOM_RPC.search,
+  BOT_RPC.list,
+  ROUTINE_RPC.list,
+  FACT_RPC.poll,
+  FOLDER_CHANGE_RPC.propose,
+]);
+
+/** What such a turn is told when a call is refused. */
+export const FILES_TURN_SURFACE_REFUSAL = 'new files started this turn: it reads their folder, proposes changes there with folder_propose and tells the owner in your 1:1, and nothing else';
+
 /** What RpcRouter answers a bot call refused by GUEST_SAFE_RPC. */
 export const GUEST_TURN_SURFACE_REFUSAL = 'this turn comes from an external guest\'s message (or wmux cannot tell where it came from); in such a turn a bot talks in its room and reads what the turn may see, and nothing else; tell the owner what you would do';
 
@@ -367,7 +385,7 @@ export interface BotRefusal {
   method: string;
   /** `guest`: the method is not in GUEST_SAFE_RPC and the bot's wake is not
    *  known clean. `look`: not in LOOK_SAFE_RPC, in a look around. */
-  reason: 'teardown' | 'surface' | 'guest' | 'look';
+  reason: 'teardown' | 'surface' | 'guest' | 'look' | 'files';
 }
 
 // ── Typed refusals of factory RPC handlers ──────────────────────────────────

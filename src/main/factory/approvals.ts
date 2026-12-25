@@ -133,7 +133,7 @@ import type { BotDirectoryApi } from './triggerEngine';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRecord } from './wakeTaint';
 import { guestSide } from './guestWorkspaces';
 import { CONTEXT_FENCE_INFO, PAYLOAD_FENCE_INFO, UNSHOWABLE, actContentKey, actTextProblem, bodyWithMarker, fencedLines, normalizeActText, payloadHashOf } from './actPayload';
-import { nextSlot, scheduleLabel } from './routines';
+import { FILES_MAY, nextSlot, scheduleLabel } from './routines';
 import type { OwnerCardProof } from './ownerAsked';
 import { actEffectId, actRowClaimed, draftUndecided, type ActEffect, type ActEffectStatus } from './actEffectStore';
 import type { IssueFacts, PullFacts } from './actExecutor';
@@ -691,15 +691,16 @@ function hhmm(at: number): string {
  *  title and the whole prompt, each fenced. Pure. */
 export function routineCardLines(r: ApprovalRoutine, o: { botId: string; botName: string; now: number; timeZone: string }): string[] {
   const s = r.schedule;
-  const next = s.kind === 'interval' ? `first run ${scheduleLabel(s).replace(/^every /, '')} after you approve` : `next run ${hhmm(nextSlot(s, o.now))}`;
-  const thread = !r.threadId || r.threadId === GENERAL_THREAD ? 'General' : r.threadId === dmThreadId(o.botId) ? `your 1:1 with ${o.botName}` : r.threadId;
+  const next = s.kind === 'interval' ? `first run ${scheduleLabel(s).replace(/^every /, '')} after you approve` : s.kind === 'files' ? 'from now on' : `next run ${hhmm(nextSlot(s, o.now))}`;
+  const thread = s.kind === 'files' ? `your 1:1 with ${o.botName}` : !r.threadId || r.threadId === GENERAL_THREAD ? 'General' : r.threadId === dmThreadId(o.botId) ? `your 1:1 with ${o.botName}` : r.threadId;
   return [
     '',
     `Approve to save this routine; Deny drops it. Each run wakes ${o.botName} afresh, with the prompt below as its instructions.`,
     '',
     `Schedule: ${scheduleLabel(s)} (${o.timeZone} time); ${next}`,
-    `Quiet hours: ${r.quietHours ? `${r.quietHours.start}–${r.quietHours.end} (runs inside it are skipped)` : 'none'}`,
+    `Quiet hours: ${r.quietHours ? `${r.quietHours.start}–${r.quietHours.end} ${s.kind === 'files' ? '(new files wait until they end)' : '(runs inside it are skipped)'}` : 'none'}`,
     `Runs in: ${thread}`,
+    ...(s.kind === 'files' ? [FILES_MAY] : []),
     '',
     'Title:',
     ...textBlock(r.title),
@@ -1996,16 +1997,19 @@ export class ApprovalService {
 
   /** What main did on GitHub for a bot, and what may have reached it
    *  (`unconfirmed`), whatever its request says now. Requests of up to
-   *  `lostUpTo` may be missing. */
-  sentFor(botId: string): { sent: Array<{ request: ApprovalView; unconfirmed?: true }>; lostUpTo: number } {
+   *  `lostUpTo` may be missing; `unread`: an act's outbox could not be read,
+   *  so one of these may have reached it. */
+  sentFor(botId: string): { sent: Array<{ request: ApprovalView; unconfirmed?: true }>; lostUpTo: number; unread?: true } {
     this.expire();
     const sent: Array<{ request: ApprovalView; unconfirmed?: true }> = [];
+    let unread = false;
     for (const r of this.requests.values()) {
       if (r.botId !== botId) continue;
+      if (r.act && r.state !== 'executed' && !this.actsReadable(r)) unread = true;
       if (r.state === 'executed' && (r.action === 'merge' || r.act)) sent.push({ request: approvalView(r) });
       else if (r.act ? this.actMaybeSent(r) : r.action === 'merge' && this.mergeMaybeSent(r)) sent.push({ request: approvalView(r), unconfirmed: true });
     }
-    return { sent, lostUpTo: this.evictedAt };
+    return { sent, lostUpTo: this.evictedAt, ...(unread ? { unread: true as const } : {}) };
   }
 
   private mergeMaybeSent(r: StoredApproval): boolean {
@@ -2022,8 +2026,18 @@ export class ApprovalService {
   private actMaybeSent(r: StoredApproval): boolean {
     const row = this.actEffect(r);
     if (r.result || (row && (row.draftId !== undefined || !['pending', 'refused'].includes(row.status)))) return true;
-    // Its draft may be there still; one that stalled had been tried.
-    return r.state === 'refused' && laneRefusalCodes(r.refusal ?? '').some((c) => (isDraftCode(c) && c !== 'draft-gone') || c === 'approval-stale');
+    // Its draft may be there still. (`approval-stale`: nothing of it is.)
+    return r.state === 'refused' && laneRefusalCodes(r.refusal ?? '').some((c) => isDraftCode(c) && c !== 'draft-gone');
+  }
+
+  private actsReadable(r: Pick<StoredApproval, 'requestId'>): boolean {
+    try {
+      const host = this.ports.acts?.();
+      host?.effect(actEffectId(r.requestId));
+      return !!host;
+    } catch {
+      return false;
+    }
   }
 
   /** An act request's outbox row, or null. */

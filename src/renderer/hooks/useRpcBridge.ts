@@ -1820,7 +1820,7 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
       requireApproval: params.requireApproval !== false,
       taskAsk: params.taskAsk === true,
     });
-    if (verdict.outcome === 'auto') {
+    if (verdict.outcome === 'auto' && params.allowed !== true) {
       useStore.getState().pushToast({
         message: taskCount === 1
           ? t('fanout.autoRunToastOne', { repo: repoPath })

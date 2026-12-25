@@ -439,6 +439,10 @@ describe('task.fanout.start — bot origin', () => {
         expect(await start(r, 6, { ...plain, prompt: 'third' })).toMatchObject({ ok: true });
         await r.flush();
         expect(r.start.mock.calls.length).toBe(before + 1);
+        // The owner allowed it: it is not told as one nobody was asked about.
+        const told = vi.mocked(sendToRenderer).mock.calls.filter((c) => c[1] === 'fanout.requestApproval').map((c) => (c[2] as { allowed?: boolean }).allowed);
+        expect(told.at(-1)).toBe(true);
+        expect(told.slice(0, -1).some(Boolean)).toBe(false);
         // The yes was for one start.
         errorOf(await start(r, 7, { ...plain, prompt: 'third' }));
         expect(q.cards).toHaveLength(3);

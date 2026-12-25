@@ -67,6 +67,13 @@ describe('the decision log', () => {
     fs.writeFileSync(botCommandLogFile(dir, B) as string, '{"version":99}');
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     expect(log.ran(B)).toEqual({ at: [], unread: true });
+    // One entry it could not read, or none at all where they belong.
+    for (const entries of [[{}], 'x']) {
+      fs.writeFileSync(botCommandLogFile(dir, B) as string, JSON.stringify({ version: 1, entries }));
+      expect(newLog().ran(B)).toEqual({ at: [], unread: true });
+    }
+    fs.writeFileSync(botCommandLogFile(dir, B) as string, JSON.stringify({ version: 1, entries: [] }));
+    expect(newLog().ran(B)).toEqual({ at: [] });
   });
 
   it('keeps each bot\'s decisions apart', async () => {
