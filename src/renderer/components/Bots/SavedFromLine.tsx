@@ -64,7 +64,7 @@ export function SavedFromLine({ botId, texts, t, disabled = false, label }: {
       {label && <span className="block break-words text-[12px] text-[var(--text-main)]">{label}</span>}
       <span className="break-words">{said}</span>
       {' · '}
-      <button type="button" data-saved-from-act={undo ? 'undo' : 'not-private'} disabled={busy || disabled} title={undo ? undefined : t('bots.savedFrom.notPrivateTitle')} onClick={() => void press(undo)} className={`rounded-[4px] hover:text-[var(--text-main)] disabled:opacity-50 ${FOCUS_RING}`}>
+      <button type="button" data-saved-from-act={undo ? 'undo' : 'not-private'} disabled={busy || disabled} title={undo ? undefined : t('bots.savedFrom.notPrivateTitle')} onClick={() => void press(undo)} className={`rounded-[4px] underline hover:text-[var(--text-main)] disabled:opacity-50 ${FOCUS_RING}`}>
         {t(undo ? 'bots.savedFrom.undo' : 'bots.savedFrom.notPrivate')}
       </button>
       {failed && <span role="alert" className="text-[var(--accent-red)]">{` ${t('bots.savedFrom.failed')}`}</span>}

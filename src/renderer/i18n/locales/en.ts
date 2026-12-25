@@ -3861,7 +3861,7 @@ export const en = {
   'bots.savedFrom.folder': "From your folder {folders}",
   'bots.savedFrom.folders': "From your folders {folders}",
   'bots.savedFrom.unknown': "From a folder you connected",
-  'bots.savedFrom.notPrivate': "Not private",
+  'bots.savedFrom.notPrivate': "Mark as not private",
   'bots.savedFrom.notPrivateTitle': "The bot no longer counts exactly these words as private",
   'bots.savedFrom.done': "Not private",
   'bots.savedFrom.elsewhere': "Its other words from your folders",
