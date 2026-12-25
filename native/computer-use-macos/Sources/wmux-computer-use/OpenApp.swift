@@ -1,5 +1,6 @@
 // openApp (optional method): launch the app if it is not running, bring it to
-// the foreground, and make sure it has a window.
+// the foreground, and make sure it has a window. While the screen is locked it
+// only starts the app (LockedScreen).
 //
 // The reopen event (kAEReopenApplication, what a Dock click sends) is
 // delivered by LaunchServices: opening an app that is already running
@@ -8,6 +9,7 @@
 // Apple Events without `com.apple.security.automation.apple-events`.
 
 import AppKit
+import ComputerUseCore
 
 enum OpenApp {
     /// Inside main's 8 s default helper timeout.
@@ -28,6 +30,13 @@ enum OpenApp {
         }
 
         try AwayFront.shared.require()
+        if Session.isLocked {
+            let opened = try await LockedScreen.open(running: running?.app) {
+                guard let url else { throw HelperError("app_not_found", "no app matches \"\(s.prefix(80))\"") }
+                return try await launch(url, name: url.deletingPathExtension().lastPathComponent, inFront: false)
+            }
+            return ["app": ResolvedApp(app: opened.app).json, "window": NSNull(), "note": opened.note]
+        }
         let app: NSRunningApplication
         if let url {
             app = try await launch(url, name: running?.name ?? url.deletingPathExtension().lastPathComponent)
@@ -101,10 +110,10 @@ enum OpenApp {
     /// NSWorkspace.openApplication with activation, bounded by launchBudget.
     /// A launch that takes longer may still be under way: an instance of the
     /// bundle that is already running by then is used instead of failing.
-    private static func launch(_ url: URL, name: String) async throws -> NSRunningApplication {
+    private static func launch(_ url: URL, name: String, inFront: Bool = true) async throws -> NSRunningApplication {
         let config = NSWorkspace.OpenConfiguration()
         // The person may come back while it starts; `open` brings it forward itself.
-        config.activates = !AwayFront.shared.onlyWhileAway
+        config.activates = inFront && !AwayFront.shared.onlyWhileAway
         config.addsToRecentItems = false
         config.promptsUserIfNeeded = false
         let result: Result<NSRunningApplication, HelperError> = await withCheckedContinuation { cont in

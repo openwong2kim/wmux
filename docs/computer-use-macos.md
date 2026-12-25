@@ -394,8 +394,8 @@ is not re-walked.
 
 While the screen is locked, AX reports no windows for any app and the lock
 screen owns the keyboard. Every method except `capabilities`, `listApps`,
-`releaseInput` and `configure` then answers `window_not_focused` and says
-the screen is locked.
+`releaseInput`, `configure`, `markerWait`, `markerClear` and `openApp`
+(below) then answers `window_not_focused` and says the screen is locked.
 
 ## Without the front
 
@@ -465,6 +465,13 @@ listed in `capabilities.actions`. It needs Accessibility.
 - The result is `{app, window}`, with the window brought forward as above.
   `window` is `null` when the app still has none (a menu-bar-only app). The
   whole call stays inside main's 8 s helper timeout.
+- While the screen is locked it only starts the app, without activating it,
+  and looks for no window. An app that runs already is left as it is. The
+  result is `{app, window: null, note}`; `note` says which of the two it was,
+  and that the windows can be used once the person unlocks the screen. The
+  blocklist and the front settings apply as ever. With "Ask before each app"
+  on, nothing is asked yet, as there is no window to ask about: the person is
+  asked at the first look at the app.
 
 ## Agent overlay
 

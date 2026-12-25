@@ -507,9 +507,10 @@ export interface HelperMethods {
    * brings it to the foreground, and makes sure it has a window (reopens one
    * when it has none). `app` is a listApps id, a bundle id, an app name or an
    * absolute .app path. `window` is null only when the app has no window even
-   * after reopening (a menu-bar-only app).
+   * after reopening (a menu-bar-only app), or while the screen is locked: then
+   * the app is only started, and `note` says so.
    */
-  openApp: { params: { app: string; awayMs?: number; marker?: AgentMarker }; result: { app: AppInfo; window: WindowInfo | null } };
+  openApp: { params: { app: string; awayMs?: number; marker?: AgentMarker }; result: { app: AppInfo; window: WindowInfo | null; note?: string } };
   /**
    * Optional (OPTIONAL_HELPER_METHODS). Runtime switches main pushes after the
    * hello and whenever Settings change. `overlay`: draw the agent cursor and

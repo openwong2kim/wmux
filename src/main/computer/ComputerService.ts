@@ -1191,7 +1191,7 @@ export class ComputerService {
    * selector is checked against the blocklist before anything launches, and
    * the app the helper opened is checked again after.
    */
-  async openApp(agent: ComputerAgent, params: { app: string }): Promise<{ app: AppInfo; window: (WindowInfo & { usedBy?: string }) | null }> {
+  async openApp(agent: ComputerAgent, params: { app: string }): Promise<{ app: AppInfo; window: (WindowInfo & { usedBy?: string }) | null; note?: string }> {
     let requested = false;
     try {
       return await this.dispatchOpenApp(agent, params, () => { requested = true; });
@@ -1204,7 +1204,7 @@ export class ComputerService {
     agent: ComputerAgent,
     params: { app: string },
     onLaunch: () => void,
-  ): Promise<{ app: AppInfo; window: (WindowInfo & { usedBy?: string }) | null }> {
+  ): Promise<{ app: AppInfo; window: (WindowInfo & { usedBy?: string }) | null; note?: string }> {
     const helper = this.ensureReady();
     if (!this.deps.stopKey.arm()) fail('stop_key_unavailable', STOP_KEY_UNAVAILABLE);
     const paneEnds = this.owners.paneEnds(agent);
@@ -1276,6 +1276,9 @@ export class ComputerService {
       if (usedBy) return { ...opened, window: { ...opened.window, usedBy } };
       // The agent put this window in front itself, so it is not asked about it.
       this.settleUse(this.useWindow(agent, opened.app, opened.window, true, paneEnds), true);
+    } else if (askPerApp && this.grants.get(grantKey(agent, opened.app.id)) === false) {
+      // No window to ask about, but the person said no to this app before.
+      fail('app_blocked', `the user declined computer use of ${opened.app.name} for this agent`);
     }
     return opened;
   }

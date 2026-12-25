@@ -113,8 +113,7 @@ final class Server {
 
     private func dispatch(_ method: String, _ p: JSON) async throws -> Any {
         // Never type into the lock screen, and say why windows "vanished".
-        // The overlay-only methods too: they send no input.
-        if !["capabilities", "listApps", "releaseInput", "configure", "markerWait", "markerClear"].contains(method) {
+        if !LockedScreen.answers(method) {
             try Session.requireUnlocked()
         }
         // The agent this request is drawn for (protocol `marker`); without
