@@ -138,6 +138,16 @@ internal static unsafe class Native
         return GetForegroundWindow() == window;
     }
 
+    [DllImport("user32.dll")] private static extern bool PeekMessageW(out Message message, nint window, uint first, uint last, uint remove);
+    [StructLayout(LayoutKind.Sequential)] private struct Message { public nint Window; public uint Id; public nint W, L; public uint Time; public Point At; public uint Private; }
+
+    /// <summary>Handles only messages other threads send, for so long; the queue waits.</summary>
+    public static void AnswerSentMessages(int ms)
+    {
+        const uint sentOnly = 0x40u << 16; // PM_QS_SENDMESSAGE, PM_NOREMOVE
+        for (long end = Environment.TickCount64 + ms; Environment.TickCount64 < end; Thread.Sleep(1)) PeekMessageW(out _, 0, 0, 0, sentOnly);
+    }
+
     /// <summary>A real popup menu; returns when it is closed.</summary>
     public static void Menu(nint window, int x, int y)
     {

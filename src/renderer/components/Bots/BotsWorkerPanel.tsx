@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../../stores';
 import { focusNotificationTarget } from '../../hooks/useNotificationListener';
 import PaneContainer from '../Pane/PaneContainer';
+import { WorkerPanelNow } from './WorkerNow';
 import Button from '../ui/Button';
 import Popover from '../ui/Popover';
 import { FOCUS_RING } from '../focusRing';
@@ -161,7 +162,7 @@ function PanelMenu({ workspaceId, t, onResume, onStop }: { workspaceId: string; 
   );
 }
 
-export default function BotsWorkerPanel({ workspaceId, hosted, name, state, attention, t, onClose, onResume, stop, style }: {
+export default function BotsWorkerPanel({ workspaceId, hosted, name, state, attention, running = false, targets = false, t, onClose, onResume, stop, style }: {
   workspaceId: string;
   /** The panel hosts the workspace's panes (selectWorkerPanelHost); false:
    *  it stays on Workspaces and the panel offers the way there. */
@@ -172,6 +173,10 @@ export default function BotsWorkerPanel({ workspaceId, hosted, name, state, atte
   state: string | null;
   /** The worker waits on the owner: the state is the needs-you text. */
   attention: boolean;
+  /** It is at work: its line now shows, and its steps are read again. */
+  running?: boolean;
+  /** What it acts on may be shown (BotTreeRow.targets). */
+  targets?: boolean;
   t: T;
   onClose: () => void;
   /** Resumes an ended task's stopped worker (absent: not resumable). */
@@ -223,6 +228,7 @@ export default function BotsWorkerPanel({ workspaceId, hosted, name, state, atte
       {stop && confirmStop === stop.taskId && (
         <StopWorkerConfirm task={name} taskId={stop.taskId} stopTask={stop.stopTask} t={t} onClose={() => closeStop(stop.taskId, workspaceId)} />
       )}
+      <WorkerPanelNow key={workspaceId} workspaceId={workspaceId} running={running} targets={targets} t={t} />
       {/* The terminal right under the header: the pane's tab strip and its
           split, browser and zoom controls are Workspaces' (bots.css hides
           them here — this panel only views the worker). */}

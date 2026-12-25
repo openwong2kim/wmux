@@ -247,6 +247,12 @@ export interface RpcContext {
    */
   operator?: true;
   /**
+   * The person's own input into a browser tab, from their phone. Pausing the
+   * agents on a tab or taking it over holds agents back, not the person. Set
+   * beside `operator` by the phone's dispatch alone, never from request JSON.
+   */
+  person?: true;
+  /**
    * True when the request entered through a TRUSTED in-process first-party
    * surface (renderer operator or plugin host), NOT the external local wire
    * (named pipe + loopback TCP). The router derives it from either the explicit

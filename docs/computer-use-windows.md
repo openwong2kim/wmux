@@ -667,7 +667,8 @@ the app. It is left out while another agent works in the window.
   takes only part of a notch's batch, the error says the cursor may have
   been left at the point. An app that reads the cursor position itself while it
   handles the wheel, instead of the message's point, would see the user's
-  position. A `click` leaves the cursor at the click, as a user's would.
+  position. A `click` leaves the cursor at the click, as a user's would;
+  when the front goes back to the user's window, the cursor goes back too.
 - `type`: Unicode key events (`KEYEVENTF_UNICODE`) in chunks of at most 16
   UTF-16 units, never splitting a surrogate pair or a grapheme; newline and
   tab are Enter and Tab presses. **The clipboard is never used**, whatever
@@ -790,7 +791,14 @@ the user had in front gets it back once the action is done (Core
 - **Giving it back:** when the action sent input of its own,
   `SendMessageTimeout(WM_NULL)` to the target first, at most 200 ms, so it
   has handled our input (a click or a UIA call can activate it a moment
-  after the call returns); then the checks above, then
+  after the call returns). A program answers it between two events of its
+  queue, so after a click or a wheel turn it is sent once per event and twice
+  more (`ForegroundReturn.RoundTrips`), at most 1 s in all. After one answer
+  the program may still have the button's release before it, with the front
+  and the pointer gone by then, and WinForms raises no Click. A program that
+  answers while it still handles the press has the mouse captured, so it gets
+  up to 400 ms until it lets go. When the user starts to type or move the
+  mouse meanwhile, the front goes back at once. Then the checks above, then
   `SetForegroundWindow` to the previous window, only if its handle still
   names the same window (the pid and class `Begin` saw), and the
   foreground is read back before the note says it went back. The cursor

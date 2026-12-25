@@ -63,6 +63,8 @@ function makeProps(overrides: Partial<NotificationsViewProps> = {}): Notificatio
     onChangePaneGlowOpacity: noopNum,
     paneFlashEnabled: true,
     onChangePaneFlashEnabled: noopBool,
+    finishedPaneMode: 'border',
+    onChangeFinishedPaneMode: noop,
     taskbarFlashEnabled: true,
     onChangeTaskbarFlashEnabled: noopBool,
     taskbarBadgeEnabled: true,
@@ -103,7 +105,8 @@ describe('NotificationsView — initial render', () => {
     expect(html).toContain('settings.taskbarFlashDesc');
     // Sound has one row: no separate sound-choice radio group.
     expect(html).not.toContain('notification-sound-choice-row');
-    expect(html).not.toContain('role="radiogroup"');
+    // The one radio group is the finished pane's.
+    expect(html.match(/role="radiogroup"/g)).toHaveLength(1);
   });
 
   it('shows one sound switch, on only while sound is enabled and the cue is not "none"', () => {
@@ -151,6 +154,12 @@ describe('NotificationsView — initial render', () => {
 describe('NotificationsView — child rows follow the pane ring', () => {
   const switchTag = (html: string, label: string): string =>
     html.match(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>`))?.[0] ?? '';
+
+  it('offers the three looks of a finished pane, the border first, also with the ring off', () => {
+    const html = renderToStaticMarkup(createElement(NotificationsView, makeProps({ paneRingEnabled: false, finishedPaneMode: 'pane-three' })));
+    expect([...html.matchAll(/settings\.finishedPane(Border|Three|Whole)/g)].map((m) => m[1])).toEqual(['Border', 'Three', 'Whole']);
+    expect(html).toMatch(/aria-(checked|pressed|selected)="true"[^>]*>(?:<[^>]*>)*settings\.finishedPaneThree/);
+  });
 
   it('disables the flash switch while the pane ring is off, and only then', () => {
     const off = renderToStaticMarkup(createElement(NotificationsView, makeProps({ paneRingEnabled: false })));

@@ -251,6 +251,7 @@ const chat: ChatBridgeApi = {
   },
   status: (id) => ipcRenderer.invoke(CHAT_IPC.status, id),
   snapshot: (id, before) => ipcRenderer.invoke(CHAT_IPC.snapshot, id, before),
+  steps: (id) => ipcRenderer.invoke(CHAT_IPC.steps, id),
   subscribe: (id) => ipcRenderer.invoke(CHAT_IPC.subscribe, id),
   unsubscribe: (id) => ipcRenderer.invoke(CHAT_IPC.unsubscribe, id),
   codeBlock: (args) => ipcRenderer.invoke(CHAT_IPC.codeBlock, args),
@@ -1593,8 +1594,8 @@ const electronAPI = {
     prRerunFailed: (repoPath: string, prUrl: string, runId: string) =>
       ipcRenderer.invoke(IPC.PR_REVIEW_RERUN, repoPath, prUrl, runId) as Promise<import('../shared/prReview').PrWriteResult>,
     // Ship button: the current branch's status and its writes (each re-checked in main).
-    shipStatus: (repoPath: string) =>
-      ipcRenderer.invoke(IPC.GIT_SHIP_STATUS, repoPath) as Promise<import('../main/git/shipActions').ShipStatusResult>,
+    shipStatus: (repoPath: string, ask?: boolean) =>
+      ipcRenderer.invoke(IPC.GIT_SHIP_STATUS, repoPath, ask) as Promise<import('../main/git/shipActions').ShipStatusResult>,
     // Settings: automatic pre-commit secret check (off also uninstalls it, restoring the user's hook).
     secretHookGet: () => ipcRenderer.invoke(IPC.GIT_SECRET_HOOK_GET) as Promise<{ autoInstall: boolean }>,
     secretHookSet: (on: boolean) =>
@@ -1930,6 +1931,16 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_SKILL_IPC.archive, req) as Promise<import('../shared/botSkill').SkillArchiveResult>,
       offer: (req: import('../shared/botSkill').SkillOfferRequest) =>
         ipcRenderer.invoke(BOT_SKILL_IPC.offer, req) as Promise<import('../shared/botSkill').SkillOfferResult>,
+      windowOpen: (req: import('../shared/botSkill').SkillWindowOpenRequest) =>
+        ipcRenderer.invoke(BOT_SKILL_IPC.windowOpen, req) as Promise<import('../shared/botSkill').SkillWindowOpenResult>,
+      windowDecide: (req: import('../shared/botSkill').SkillWindowDecideRequest) =>
+        ipcRenderer.invoke(BOT_SKILL_IPC.windowDecide, req) as Promise<import('../shared/botSkill').SkillWindowDecideResult>,
+      library: () => ipcRenderer.invoke(BOT_SKILL_IPC.library, {}) as Promise<import('../shared/botSkill').SkillLibraryResult>,
+      libraryPick: (req: import('../shared/botSkill').SkillPickRequest) =>
+        ipcRenderer.invoke(BOT_SKILL_IPC.libraryPick, req) as Promise<import('../shared/botSkill').SkillPickResult>,
+      libraryKeep: (req: import('../shared/botSkill').SkillKeepRequest) =>
+        ipcRenderer.invoke(BOT_SKILL_IPC.libraryKeep, req) as Promise<import('../shared/botSkill').SkillKeepResult>,
+      libraryRemove: (id: string) => ipcRenderer.invoke(BOT_SKILL_IPC.libraryRemove, { id }) as Promise<import('../shared/botSkill').SkillLibraryResult>,
     },
     // A bot's notes and the owner's profile (renderer/components/Bots/
     // BotMemory.tsx): read, and the owner's Remove and Clear; changes arrive
@@ -2146,6 +2157,11 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.WORKTREE_MERGE_STATUS, repoPath) as Promise<
         import('../main/ipc/handlers/worktree.handler').MergeStatusResult
       >,
+    // Start the checks of a merge that was found on the disk.
+    mergeVerify: (repoPath: string) =>
+      ipcRenderer.invoke(IPC.WORKTREE_MERGE_VERIFY, repoPath) as Promise<
+        import('../main/ipc/handlers/worktree.handler').MergeStatusResult
+      >,
     mergeLand: (repoPath: string) =>
       ipcRenderer.invoke(IPC.WORKTREE_MERGE_LAND, repoPath) as Promise<
         import('../main/ipc/handlers/worktree.handler').MergeActionResult
@@ -2177,9 +2193,10 @@ const electronAPI = {
         import('../shared/diffParse').DiffStatusResult | import('../shared/diffParse').DiffReadError
       >,
     // 워크스페이스 diff — 임의 cwd를 자기 worktree toplevel로 정규화(비-git이면 ok:false).
-    resolveRepo: (cwd: string) =>
-      ipcRenderer.invoke(IPC.DIFF_RESOLVE_REPO, cwd) as Promise<
-        { ok: true; repoPath: string } | { ok: false }
+    // `requested`: the person asked for it, so its repository is read wherever it is.
+    resolveRepo: (cwd: string, requested = false) =>
+      ipcRenderer.invoke(IPC.DIFF_RESOLVE_REPO, cwd, requested) as Promise<
+        { ok: true; repoPath: string } | { ok: false; unread?: true }
       >,
     // Git page — the repos in a non-repo folder's subfolders (#2438).
     scanRepos: (cwd: string) =>

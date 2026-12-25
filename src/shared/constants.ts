@@ -549,6 +549,7 @@ export const IPC = {
   // Git 탭 머지 세션 — 격리 integration 워크트리 기반(start/status/land/discard)
   WORKTREE_MERGE_START: 'worktree:mergeStart',
   WORKTREE_MERGE_STATUS: 'worktree:mergeStatus',
+  WORKTREE_MERGE_VERIFY: 'worktree:mergeVerify',
   WORKTREE_MERGE_LAND: 'worktree:mergeLand',
   WORKTREE_MERGE_DISCARD: 'worktree:mergeDiscard',
   // Sibling worktree collision watch: renderer sends pane folders + setting,

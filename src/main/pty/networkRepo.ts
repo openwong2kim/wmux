@@ -1,0 +1,123 @@
+import path from 'node:path';
+import { isUncOrDevicePath } from '../../shared/cwdShape';
+import { askInTurn, SilentDrive } from '../../shared/driveLanes';
+import { mayReadGitDir } from '../../shared/networkServers';
+import { answerAsync, within, type Probe, type ProbeAnswer } from './gitContextWatch';
+
+// Asked before wmux starts git or gh in a pane's folder on its own: would git
+// come to a repository at a network address that is not opened
+// (networkServers.ts)? Reads the files git finds its repository by, never such
+// an address.
+
+/** How long a look may take in all. */
+const LOOK_MS = 10_000;
+
+/**
+ * Why git is not started in a folder: its repository is at a network address
+ * that is not opened; a drive on the way does not answer, and git would wait
+ * on it too; or it cannot be told, as a file on the way cannot be read or the
+ * person's drives are not known.
+ */
+export type RepoRefusal = 'network' | 'silent' | 'unknown';
+/** What git makes of a folder: no repository, or one it goes no further than. */
+type Found = 'none' | 'here' | RepoRefusal;
+
+/** Why git is not to be started in `startDir`; null when it may be, as always off Windows. */
+export async function networkRepoRefusal(startDir: string): Promise<RepoRefusal | null> {
+  if (process.platform !== 'win32') return null;
+  const look = lookUp(startDir).catch((err: unknown): Found => (err instanceof SilentDrive ? 'silent' : 'unknown'));
+  const found = await within(look, LOOK_MS) ?? 'silent';
+  return found === 'none' || found === 'here' ? null : found;
+}
+
+/** Asked in the lane of the drive or share the path is on. */
+const ask = (probe: Probe): Promise<ProbeAnswer> =>
+  askInTurn(path.parse(probe.path).root.toLowerCase(), () => answerAsync(probe));
+
+/** From `startDir` up, through the folders it is really in, as far as git goes. */
+async function lookUp(startDir: string): Promise<Found> {
+  const dir = await withoutLinks(startDir);
+  const found = await walkUp(dir);
+  if (found !== 'none') return found;
+  // A drive letter can stand for a folder. What is above that counts too.
+  const behind = await ask({ op: 'realpath', path: path.parse(dir).root });
+  return behind === null || path.dirname(behind) === behind ? 'none' : walkUp(path.dirname(behind));
+}
+
+/** Links on the way are read, not followed: the question is for the drive they lead to. */
+async function withoutLinks(dir: string): Promise<string> {
+  for (let links = 0; links < 40; links++) {
+    const { root } = path.parse(dir);
+    const names = dir.slice(root.length).split(/[\\/]+/).filter(Boolean);
+    let to: string | null = null;
+    for (let i = 1; to === null && i <= names.length; i++) {
+      const at = path.join(root, ...names.slice(0, i));
+      to = await ask({ op: 'readlink', path: at });
+      if (to !== null) dir = path.resolve(path.dirname(at), to, ...names.slice(i));
+    }
+    if (to === null) return dir;
+  }
+  throw new Error('too many links');
+}
+
+async function walkUp(dir: string): Promise<Found> {
+  for (;;) {
+    const found = await foundIn(dir);
+    const up = path.dirname(dir);
+    if (found !== 'none' || up === dir) return found;
+    dir = up;
+  }
+}
+
+/** What git finds in `dir`: its `.git`, else `dir` as a bare repository. */
+async function foundIn(dir: string): Promise<Found> {
+  const dotGit = path.join(dir, '.git');
+  const kind = await ask({ op: 'stat', path: dotGit });
+  if (kind === 'error') return 'unknown';
+  if (kind === 'file') {
+    const text = await ask({ op: 'read', path: dotGit });
+    if (text === null) return 'unknown';
+    // git goes no further than a `.git` file, whether it can use it or not.
+    if (!text.startsWith('gitdir: ')) return 'here';
+    const target = path.resolve(dir, text.slice('gitdir: '.length).replace(/[\r\n]+$/, ''));
+    const found = await refusalOf(target, dir) ?? await asRepository(target);
+    return found === 'none' ? 'here' : found;
+  }
+  const inDotGit = kind === 'missing' ? 'none' : await asRepository(dotGit);
+  return inDotGit === 'none' ? asRepository(dir) : inDotGit;
+}
+
+/** Why `gitDir`, named by a file in `from`, is not opened; null when it is. */
+async function refusalOf(gitDir: string, from: string): Promise<RepoRefusal | null> {
+  // By its real path a folder on a mapped drive is on that drive's server.
+  const at = isUncOrDevicePath(gitDir) ? await ask({ op: 'realpath', path: from }) : null;
+  const may = await mayReadGitDir(gitDir, at ?? from);
+  return may ? null : may === undefined ? 'unknown' : 'network';
+}
+
+/** git's own test of a git dir: a valid `HEAD`, then `objects` and `refs`, which are where a `commondir` file says. */
+async function asRepository(gitDir: string): Promise<Found> {
+  const headFile = path.join(gitDir, 'HEAD');
+  const kind = await ask({ op: 'stat', path: headFile });
+  if (kind === 'missing' || kind === 'dir') return 'none';
+  const head = kind === 'file' ? await ask({ op: 'read', path: headFile }) : null;
+  if (head === null) return 'unknown';
+  // git reads this much of it.
+  const start = head.slice(0, 255);
+  if (!/^ref:[ \t\n\r]*refs\//.test(start) && !/^[0-9a-f]{40}/i.test(start)) return 'none';
+
+  const file = path.join(gitDir, 'commondir');
+  let common = gitDir;
+  if ((await ask({ op: 'stat', path: file })) !== 'missing') {
+    const named = await ask({ op: 'read', path: file });
+    if (named === null) return 'unknown';
+    common = path.resolve(gitDir, named.replace(/[\r\n]+$/, ''));
+    const refusal = await refusalOf(common, gitDir);
+    if (refusal) return refusal;
+  }
+  for (const part of ['objects', 'refs']) {
+    const st = await ask({ op: 'stat', path: path.join(common, part) });
+    if (st === 'missing' || st === 'error') return 'none';
+  }
+  return 'here';
+}

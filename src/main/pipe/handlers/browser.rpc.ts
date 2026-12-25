@@ -159,6 +159,7 @@ import type { BrowserAgentControl } from '../../browser-session/BrowserAgentCont
 import { heldBrowserSurfaceRefusal } from './surface.rpc';
 import { agentControlRefusal } from '../../../shared/browserAgentControl';
 import { getWmuxDir } from '../../../daemon/config';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
 import { topWorld } from '../../phone/PhoneBrowserFocus';
 import {
@@ -200,6 +201,9 @@ const PROTECTED_GATE_EXEMPT: ReadonlySet<string> = new Set([
   // page is reached and nothing is pane-specific.
   'browser.navigationPolicy.get',
 ]);
+
+/** What an agent hears about a tab that ChromeBackendClient.keepsBehind keeps out of sight. */
+const BEHIND_NOTE = "The user does not see this: their settings keep agents' work behind their windows. To show them a tab you opened, ask them to choose Show in Chrome in the pane's menu.";
 
 /** Most files one upload may set, and the longest selector it takes. */
 const UPLOAD_MAX_FILES = 64;
@@ -300,6 +304,7 @@ export async function setFilesInIsolatedWorld(
         return { uploaded: false, missing: value === 'anchor' ? 'near' : value === 'many' ? 'ambiguous' : 'match' };
       }
       if (gaveUp) return { uploaded: false, missing: 'unanswered', waitedMs: timeoutMs };
+      stopIfHeld();
       sent = true;
       await send('DOM.setFileInputFiles', { files, objectId: result.objectId });
       return { uploaded: true, count: files.length };
@@ -1182,6 +1187,7 @@ export async function resetDevicePreset(wc: WebContents): Promise<string[]> {
   // The page's media queries and `ontouchstart` checks already ran under the
   // preset, so their results cannot be trusted without a fresh evaluation.
   let reloaded = true;
+  stopIfHeld();
   try {
     wc.reload();
   } catch {
@@ -1249,13 +1255,61 @@ function scaleRect(rect: PixelRect, scale: number): PixelRect {
   };
 }
 
-/** Sends one CDP Input event, its points in CSS pixels (viewInput). */
-function sendInput(wc: WebContents, method: string, params: Record<string, unknown>): Promise<unknown> {
+/** For the agent action running here: whether the user has stopped it since it
+ *  began (BrowserAgentControl.watch). None outside a leased call. */
+const stoppedInCall = new AsyncLocalStorage<() => Error | null>();
+
+/**
+ * Call right before anything that acts on the page, with no await in between.
+ * An action checks its target, walks the pointer and waits on the page after
+ * main let it in, and the user can take the tab over in the middle of that.
+ */
+function stopIfHeld(): void {
+  const stopped = stoppedInCall.getStore()?.();
+  if (stopped) throw stopped;
+}
+
+/** Sends one CDP Input event, its points in CSS pixels (viewInput). A release
+ *  goes out in any case: the button must not stay down. */
+async function sendInput(wc: WebContents, method: string, params: Record<string, unknown>): Promise<unknown> {
+  if (params.type !== 'mouseReleased') stopIfHeld();
   return wc.debugger.sendCommand(method, viewInput(wc, method, params));
 }
 
+let undoneDrags = 0;
+
+/**
+ * Ends a drag that must not go on: back to where it was picked up, so that a
+ * page that follows the pointer drops nothing elsewhere, and let go there
+ * without the click a press and a release on one element would make.
+ */
+async function undoDrag(wc: WebContents, from: Point): Promise<void> {
+  // Its own: two drags may be undone at once, and each takes away what it put in.
+  const guard = `window.__wmuxNoClick${++undoneDrags}`;
+  const raw = (method: string, params: Record<string, unknown>) => wc.debugger.sendCommand(method, viewInput(wc, method, params)).catch(() => undefined);
+  await raw('Runtime.evaluate', { expression: `void addEventListener('click', ${guard} = (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, true)` });
+  await raw('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y, button: 'left', buttons: 1 });
+  await raw('Input.dispatchMouseEvent', { type: 'mouseReleased', x: from.x, y: from.y, button: 'left', buttons: 0, clickCount: 1 });
+  await raw('Runtime.evaluate', { expression: `removeEventListener('click', ${guard}, true); delete ${guard}` });
+}
+
+/** The same for touch: a finger that is down when the user stops the action is
+ *  taken off without the tap or the drop. */
 function touchSenderFor(wc: WebContents): TouchSender {
-  return { send: (method: string, params?: unknown) => wc.debugger.sendCommand(method, viewInput(wc, method, params as Record<string, unknown>)) };
+  let down = false;
+  return {
+    send: async (method: string, params?: unknown) => {
+      const event = params as Record<string, unknown>;
+      try {
+        stopIfHeld();
+      } catch (stopped) {
+        if (down) await wc.debugger.sendCommand(method, { type: 'touchCancel', touchPoints: [] });
+        throw stopped;
+      }
+      down = event.type !== 'touchEnd';
+      return wc.debugger.sendCommand(method, viewInput(wc, method, event));
+    },
+  };
 }
 
 /**
@@ -1310,7 +1364,7 @@ function typingPageOf(wc: WebContents): TypingPage {
   ) as Promise<unknown>;
   let frames = frameSessionsByGuest.get(wc);
   if (!frames) frameSessionsByGuest.set(wc, frames = new FrameSessions(wc.debugger));
-  return { contents: wc, send, worlds: frameWorldsOf(wc), frames };
+  return { contents: wc, send, worlds: frameWorldsOf(wc), frames, stopIfHeld };
 }
 
 /** The frame a call names, from its params, or undefined for the top document. */
@@ -1843,7 +1897,7 @@ export function registerBrowserRpc(
   // Agent control of in-app browser tabs (Stop / Take over in the pane). Asked
   // before an agent action takes its lease on a resolved surface; absent means
   // every tab is under agent control, as before.
-  agentControl?: Pick<BrowserAgentControl, 'refusal' | 'forget' | 'list'>,
+  agentControl?: Pick<BrowserAgentControl, 'refusal' | 'watch' | 'forget' | 'list'>,
 ): HelpRequests {
   const getActivePartition = (): string => profileManager.getActiveProfile().partition;
   /** The partition a new tab of this caller gets: a browser worker's is its
@@ -2506,6 +2560,9 @@ export function registerBrowserRpc(
   /** BrowserTabDescriptor for a chrome tab — paneId is synthetic (no pane).
    *  surfaceId is the launcher's STABLE id, never the CDP targetId (which
    *  Chrome may swap under the tab at any time). */
+  /** An agent must not say it has shown the user a tab that stays behind their windows. */
+  const unseenNote = (client: ChromeBackendClient): { note?: string } => (client.keepsBehind?.() ? { note: BEHIND_NOTE } : {});
+
   const chromeTabDescriptor = (
     t: { surfaceId: string; url: string; title?: string; owner?: LiveTabOwner },
     caller?: OpenerCaller,
@@ -2551,6 +2608,7 @@ export function registerBrowserRpc(
     surfaceId: string | undefined,
     workspaceId: string | undefined,
     method: string,
+    control: typeof agentControl | null = agentControl,
   ): Promise<string | undefined> => {
     // Non-builtin backends never own builtin surfaces: without an explicit
     // surfaceId the default-target lookup must not grab another workspace's
@@ -2558,7 +2616,7 @@ export function registerBrowserRpc(
     if (backend() !== 'builtin' && !surfaceId) return undefined;
     // A named tab the user paused or took over is refused before the wake
     // below, so a discarded tab is not reloaded just to be refused.
-    const namedHold = surfaceId ? agentControl?.refusal(surfaceId, method) : null;
+    const namedHold = surfaceId ? control?.refusal(surfaceId, method) : null;
     if (namedHold) throw namedHold;
     let resolved = webviewCdpManager.getTarget(surfaceId, workspaceId)?.surfaceId;
     if (!resolved) {
@@ -2743,10 +2801,12 @@ export function registerBrowserRpc(
   // and guarantees one decision — and at most one audit entry — per RPC.
   const registerLeased = (
     method: Parameters<RpcRouter['register']>[0],
+    // `resolved`: the live tab the call came in for, the one its stop is watched on.
     handler: (
       params: Record<string, unknown>,
       scope: string | undefined,
       ctx?: RpcContext,
+      resolved?: string,
     ) => Promise<unknown>,
     // #517 backend fork: what to do when no builtin target resolves while the
     // backend is 'external'. Default is the fail-closed contract error; the
@@ -2779,11 +2839,23 @@ export function registerBrowserRpc(
       // (codex P1 — otherwise the default MCP path fails once the only pane is
       // discarded). In EXTERNAL mode the default lookup is blocked entirely —
       // see resolveTargetSurface.
-      const resolved = await resolveTargetSurface(surfaceId, scope, method);
+      // The person on their phone is not an agent: a tab they paused or took
+      // over is theirs to use.
+      const control = ctx?.person ? undefined : agentControl;
+      // From before the wake below: the user can take a named tab over and hand
+      // it back while it is made.
+      const named = surfaceId ? control?.watch(surfaceId) : undefined;
+      const resolved = await resolveTargetSurface(surfaceId, scope, method, control ?? null);
       // The user paused or took over this tab: refuse before the lease, so the
       // refused call never lights the "agent is driving" marker either.
-      const userHold = resolved ? agentControl?.refusal(resolved, method) : null;
+      const userHold = resolved ? control?.refusal(resolved, method) : null;
       if (userHold) throw userHold;
+      const early = named?.();
+      if (early) throw early;
+      // A named tab that has not registered yet can be taken over all the same.
+      const watched = resolved ?? surfaceId;
+      const stopped = named ?? (watched ? control?.watch(watched) : undefined);
+      const run = () => (stopped ? stoppedInCall.run(stopped, () => handler(params, scope, ctx, resolved ?? undefined)) : handler(params, scope, ctx, resolved ?? undefined));
       if (!resolved) {
         if (backend() === 'external') {
           if (externalFallback) return externalFallback(params);
@@ -2793,7 +2865,7 @@ export function registerBrowserRpc(
           if (chromeFallback) return chromeFallback(params, scope, chrome, ctx);
           throw new Error(CHROME_BACKEND_RPC_UNSUPPORTED_MESSAGE);
         }
-        return handler(params, scope, ctx);
+        return run();
       }
       return webviewCdpManager.withAutomationLease(resolved, async () => {
         // A dialog this input raises may use the answer the agent armed for it.
@@ -2801,7 +2873,7 @@ export function registerBrowserRpc(
           ? webviewCdpManager.beginDialogDispatch?.(resolved)
           : undefined;
         try {
-          return await handler(params, scope, ctx);
+          return await run();
         } finally {
           endDispatch?.();
         }
@@ -3631,7 +3703,7 @@ export function registerBrowserRpc(
           // Before the descriptor is built, so the reply already reports this
           // caller as the opener of the tab it just asked for.
           if (caller.openerKey) surfaceOpeners.note(opened.surfaceId, caller.openerKey, chrome.callerPtyId);
-          return { ok: true, action: 'new', tab: chromeTabDescriptor(opened, caller) };
+          return { ok: true, action: 'new', tab: chromeTabDescriptor(opened, caller), ...unseenNote(launcher) };
         } catch (error) {
           return browserTabsError(
             'BROWSER_TAB_CREATE_FAILED',
@@ -3765,6 +3837,7 @@ export function registerBrowserRpc(
             { ...match, ...(launcher.writeScope && { owner: ownerOf(match.surfaceId) }) },
             caller,
           ),
+          ...unseenNote(launcher),
         };
       }
       // action === 'close'. Closing a tab is a write, so it goes through the
@@ -3970,7 +4043,7 @@ export function registerBrowserRpc(
       if (openerKey) surfaceOpeners.note(opened.surfaceId, openerKey, callerPtyId);
       // The launcher's stable surfaceId keeps the engine's auto-open→pin
       // contract AND survives Chrome swapping the target behind the tab.
-      return { ok: true, backend: 'chrome', surfaceId: opened.surfaceId, url: opened.url };
+      return { ok: true, backend: 'chrome', surfaceId: opened.surfaceId, url: opened.url, ...unseenNote(launcher) };
     }
     // A private open on the 'external' backend stays in the app: the OS
     // browser cannot honour "private", and the builtin webview always exists.
@@ -4315,17 +4388,23 @@ export function registerBrowserRpc(
     }
     return params['url'];
   };
-  registerLeased('browser.navigate', async (params, scope, ctx) => {
+  registerLeased('browser.navigate', async (params, scope, ctx, watched) => {
     const navUrl = requireNavigateUrl(params);
     await validateUrl(navUrl, 'browser.navigate', navigationPolicy());
-    const surfaceId = typeof params['surfaceId'] === 'string' ? params['surfaceId'] : undefined;
+    // The tab the call came in for, whose stop is watched, also when the wait
+    // above made another one the default.
+    const surfaceId = typeof params['surfaceId'] === 'string' ? params['surfaceId'] : watched;
 
     // Asked again after the wait above: a bot's tab may have loaded meanwhile.
     const refused = ctx?.browserWorker ? null : botTabRefusal('browser.navigate', params, ctx);
     if (refused) throw refused;
+    stopIfHeld();
 
     // Try CDP direct navigation first
     const target = webviewCdpManager.getTarget(surfaceId, scope);
+    // It may be one that has only just registered.
+    const held = target && !ctx?.person && agentControl?.refusal(target.surfaceId, 'browser.navigate');
+    if (held) throw held;
     if (target) {
       try {
         const wc = webContents.fromId(target.webContentsId);
@@ -4334,6 +4413,8 @@ export function registerBrowserRpc(
           return { ok: true, url: navUrl };
         }
       } catch (err) {
+        // A load the user stopped fails here too: not to be started again.
+        stopIfHeld();
         // A page that would not load is the answer, not a reason to try the
         // other transport to the same guest — see NavigationFailedError.
         if (err instanceof NavigationFailedError) throw err;
@@ -4390,7 +4471,7 @@ export function registerBrowserRpc(
     // (#810 scope-coverage guard).
     const { client } = await chrome();
     const opened = await keepForCaller(await client.openTab(navUrl, scope), client, ctx, 'browser.navigate');
-    return { ok: true, backend: 'chrome', surfaceId: opened.surfaceId, url: opened.url };
+    return { ok: true, backend: 'chrome', surfaceId: opened.surfaceId, url: opened.url, ...unseenNote(client) };
   });
 
   /**
@@ -4760,16 +4841,15 @@ export function registerBrowserRpc(
       };
     }
 
-    // The user's off switch, not a missing port: with no port up yet, targets
-    // are still real and callers work over the RPC lane.
-    if (webviewCdpManager.isCdpDisabled?.()) {
-      throw new Error(
-        'CDP remote debugging is unavailable: ' + (webviewCdpManager.getCdpFailureReason?.() ?? 'disabled') + '. ' +
-          'Enable it via ~/.wmux/config.json (browser.cdp.enabled = true) and restart wmux, ' +
-          'or unset the WMUX_DISABLE_CDP environment variable.',
-      );
-    }
-    const cdpPort = webviewCdpManager.getCdpPort();
+    // The user's off switch is answered like a port that is not up: the targets
+    // are real and callers work over the RPC lane. `portOff` says why, to a
+    // caller that the port is for. An error here would be retried as a passing one.
+    const portOff = webviewCdpManager.isCdpDisabled?.()
+      ? 'CDP remote debugging is unavailable: ' + (webviewCdpManager.getCdpFailureReason?.() ?? 'disabled') + '. ' +
+        'Enable it via ~/.wmux/config.json (browser.cdp.enabled = true) and restart wmux, ' +
+        'or unset the WMUX_DISABLE_CDP environment variable.'
+      : undefined;
+    const cdpPort = portOff ? 0 : webviewCdpManager.getCdpPort();
     // Main runs a browser worker's every action itself: no connection to attach with.
     const discloseAttachInfo = !ctx?.browserWorker && canDiscloseBrowserAttachInfo(ctx);
 
@@ -4821,6 +4901,7 @@ export function registerBrowserRpc(
 
     return {
       ...(discloseAttachInfo && cdpPort > 0 && { cdpPort }),
+      ...(discloseAttachInfo && portOff && { portOff }),
       ...(discloseAttachInfo && shellUrl && { shellUrl }),
       // Lets a scoped caller tell "I own no live targets" (empty + scoped) from
       // "legacy main that can't scope" (empty + unscoped). The engine gates its
@@ -5085,6 +5166,7 @@ export function registerBrowserRpc(
     } catch (err) {
       if (timeout !== undefined) throw new Error(`evaluate failed: ${err instanceof Error ? err.message : String(err)}`);
       // Fallback to executeJavaScript
+      stopIfHeld();
       try {
         const result = await wc.executeJavaScript(expression);
         return { value: result };
@@ -5467,10 +5549,17 @@ export function registerBrowserRpc(
     });
     // Held-button moves: the drag itself, not a hover, so the button is named
     // on every intermediate event.
-    for (const point of pointerPath(from, to)) {
-      await sendInput(wc, 'Input.dispatchMouseEvent', {
-        type: 'mouseMoved', x: point.x, y: point.y, button: 'left', buttons: 1,
-      });
+    try {
+      for (const point of pointerPath(from, to)) {
+        await sendInput(wc, 'Input.dispatchMouseEvent', {
+          type: 'mouseMoved', x: point.x, y: point.y, button: 'left', buttons: 1,
+        });
+      }
+      stopIfHeld();
+    } catch (error) {
+      await undoDrag(wc, from);
+      setPointerPosition(wc, target.webContentsId, from);
+      throw error;
     }
     await sendInput(wc, 'Input.dispatchMouseEvent', {
       type: 'mouseReleased', x: to.x, y: to.y, button: 'left', buttons: 0, clickCount: 1,

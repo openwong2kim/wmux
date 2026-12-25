@@ -65,7 +65,8 @@ function prompt {
             $oscPrefix += "$esc]7;$uri$bel"
 
             # --- OSC 7727: Git branch (best-effort) ---
-            $gitExe = Get-Command git -ErrorAction SilentlyContinue
+            # Not on Windows: there it comes from wmux's own watcher.
+            $gitExe = if ($env:OS -ne 'Windows_NT') { Get-Command git -ErrorAction SilentlyContinue }
             if ($gitExe) {
                 $branch = & git rev-parse --abbrev-ref HEAD 2>$null
                 if ($LASTEXITCODE -eq 0 -and $branch) {

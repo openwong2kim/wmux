@@ -57,6 +57,12 @@ describe('inboxItems', () => {
     expect(items[0].outside).toBe(true);
   });
 
+  it('a long skill that waits to be read is a to-do until it is decided', () => {
+    const line = card({ kind: 'fact', actor: { kind: 'system' }, title: 'A skill waits for you to read it: report 1.0.0', refs: { botId: 'bot-a' }, notice: { code: 'skill.toRead', args: { skill: 'report' } }, state: 'open' });
+    expect(inboxItems(ports({ roomCards: [line] })).items).toMatchObject([{ kind: 'card', cardKind: 'approval', todo: true, botId: 'bot-a', target: { cardId: line.id } }]);
+    expect(inboxItems(ports({ roomCards: [{ ...line, state: 'resolved' }] })).items).toEqual([]);
+  });
+
   it('lists a routine\'s "Couldn\'t start" card as news until it ages out', () => {
     const notStarted = card({ kind: 'routine', actor: { kind: 'system' }, title: "Couldn't start: nightly tests", refs: { routineId: 'r-abcdefgh', botId: 'bot-a' } });
     const other = card({ kind: 'routine', actor: { kind: 'system' }, title: 'Routine missed: nightly tests', refs: { routineId: 'r-abcdefgh', botId: 'bot-a' } });

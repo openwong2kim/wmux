@@ -24,6 +24,7 @@ import * as fs from 'node:fs';
 import * as crypto from 'node:crypto';
 import * as os from 'node:os';
 import { getWmuxHomeDir } from '../../shared/constants';
+import { mayReadGitDir } from '../../shared/networkServers';
 import { getExecEnv } from '../../shared/execEnv';
 import { wslShareToLinux } from '../../shared/wslPaths';
 import { isWmuxTaskLock, WMUX_TASK_LOCK_REASON } from './taskWorktreeLock';
@@ -243,9 +244,10 @@ function strictlyInside(child: string, parent: string): boolean {
  * when it does not: none, or a gitfile naming a git dir that is gone (the
  * marker of the worktree git just dropped). A `.git` folder is a repository
  * of its own; a gitfile naming a git dir that exists is a live checkout (the
- * path reused for another worktree); one that cannot be read is not known.
+ * path reused for another worktree); one that cannot be read, or that names a
+ * network address, is not known.
  */
-function leftoverGitEntry(folder: string): string | null {
+export async function leftoverGitEntry(folder: string): Promise<string | null> {
   const marker = path.join(folder, '.git');
   let st: fs.Stats;
   try {
@@ -257,7 +259,9 @@ function leftoverGitEntry(folder: string): string | null {
   try {
     const m = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(marker, 'utf8'));
     if (!m) return 'its .git file cannot be read';
-    return fs.existsSync(path.resolve(folder, m[1])) ? 'its .git file names a git dir that exists (a live checkout)' : null;
+    const gitDir = path.resolve(folder, m[1]);
+    if (!await mayReadGitDir(gitDir, folder)) return 'its .git file names a git dir at a network address, which is not read';
+    return fs.existsSync(gitDir) ? 'its .git file names a git dir that exists (a live checkout)' : null;
   } catch (err) {
     return (err as Error).message;
   }
@@ -1095,7 +1099,7 @@ export class TaskWorktreeManager {
     if (sameCanonical(real, repoReal) || strictlyInside(repoReal, real) || strictlyInside(real, repoReal)) {
       return { ok: false, error: 'the leftover folder was kept: it is, or holds, or sits in the repository' };
     }
-    const gitEntry = leftoverGitEntry(real);
+    const gitEntry = await leftoverGitEntry(real);
     const registered = await this.listsWorktree(rec.repoRoot, repoReal, real);
     // A folder git still lists (a locked worktree git refused to remove) is a
     // worktree, not a leftover, whatever its .git holds: its record ends.

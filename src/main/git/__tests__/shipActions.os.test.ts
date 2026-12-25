@@ -24,8 +24,9 @@ function make(answer: (cmd: string, args: string[]) => string | Error, exists: (
   });
   const prOf = vi.fn(async () => ({ number: 3, state: 'open' as const, checks: null, url: 'https://github.com/o/r/pull/3' }));
   const forgetPr = vi.fn();
+  const clock = { now: 1_000 };
   // The secret check's reads answer an empty, clean change.
-  return { svc: new ShipActions(run as never, prOf, forgetPr, () => 1_000, exists, () => async () => true), calls, prOf, forgetPr };
+  return { svc: new ShipActions(run as never, prOf, forgetPr, () => clock.now, exists, () => async () => true, run as never), calls, prOf, forgetPr, clock };
 }
 
 /** A fake git that answers the pin checks with `head` on `branch`. */
@@ -82,20 +83,29 @@ describe('ShipActions.status', () => {
     expect(prOf).toHaveBeenCalledWith('/repo', 'feat/x');
   });
 
-  it('without origin/HEAD asks the remote once (cached), and says unknown when it cannot', async () => {
-    let symref: string | Error = `ref: refs/heads/trunk\tHEAD\n`;
-    const { svc, calls } = make((_c, args) => {
+  it('without origin/HEAD asks the remote only on a press, and believes the answer for ten minutes', async () => {
+    let symref: string | Error = new Error('unreachable');
+    const { svc, calls, clock } = make((_c, args) => {
       if (args[0] === 'status') return STATUS.split('\n').slice(0, 4).join('\n');
       if (args[0] === 'symbolic-ref') return new Error('not a symbolic ref');
       if (args[0] === 'ls-remote') return symref;
       return '';
     });
-    expect((await svc.status('/repo') as { status: ShipStatus }).status.defaultBranch).toBe('trunk');
-    await svc.status('/repo');
-    expect(calls.filter((c) => c.args[0] === 'ls-remote')).toHaveLength(1);
-    symref = new Error('unreachable');
-    const other = await svc.status('/other');
-    expect((other as { status: ShipStatus }).status.defaultBranch).toBeNull();
+    const defaultBranch = async (...args: [ask?: boolean]) => (await svc.status('/repo', ...args) as { status: ShipStatus }).status.defaultBranch;
+    const asked = () => calls.filter((c) => c.args[0] === 'ls-remote').length;
+    expect(await defaultBranch()).toBeUndefined();
+    expect(asked()).toBe(0);
+    // One that did not tell is asked again at the next press.
+    expect(await defaultBranch(true)).toBeNull();
+    expect(await defaultBranch()).toBeUndefined();
+    symref = `ref: refs/heads/trunk\tHEAD\n`;
+    expect(await defaultBranch(true)).toBe('trunk');
+    expect(asked()).toBe(2);
+    clock.now += 10 * 60_000 - 1;
+    expect([await defaultBranch(), await defaultBranch(true)]).toEqual(['trunk', 'trunk']);
+    clock.now += 1;
+    expect(await defaultBranch()).toBeUndefined();
+    expect(asked()).toBe(2);
   });
 });
 
@@ -222,6 +232,14 @@ describe('checkWrite (the handler guard)', () => {
   it('a merge session running on disk blocks a write', async () => {
     const r = await checkWrite('/repo', 'commit', EXPECT, deps(status(), true));
     expect(r).toEqual({ ok: false, error: 'cannot commit now: merge-active' });
+  });
+
+  it('asks the remote for its default branch before a PR, not before a commit or a push', async () => {
+    const asked: boolean[] = [];
+    const ports = { ...deps(status()), status: async (_cwd: string, ask: boolean) => { asked.push(ask); return { ok: true as const, status: status({ defaultBranch: ask ? 'feat/x' : undefined }) }; } };
+    for (const action of ['commit', 'push'] as const) await checkWrite('/repo', action, EXPECT, ports);
+    expect(await checkWrite('/repo', 'createPr', EXPECT, ports)).toEqual({ ok: false, error: 'cannot createPr now: default-branch' });
+    expect(asked).toEqual([false, false, true]);
   });
 
   it('conflicts block a commit; a clean, pinned commit passes', async () => {

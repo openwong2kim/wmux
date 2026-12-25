@@ -536,6 +536,18 @@ describe('chrome backend', () => {
     const sel = (await dispatch(router, 'browser.tabs', { action: 'select', surfaceId: 'lt-2', workspaceId: 'ws-1' })).result as { ok: boolean };
     expect(sel.ok).toBe(true);
     expect(live.selectSurface).toHaveBeenCalledWith('lt-2');
+    expect(sel).not.toHaveProperty('note');
+
+    // While agents' tabs stay behind the user's windows, every answer says so.
+    Object.assign(live, { keepsBehind: () => true });
+    for (const [method, params] of [
+      ['browser.tabs', { action: 'select', surfaceId: 'lt-2' }],
+      ['browser.tabs', { action: 'new', url: 'https://c.test/' }],
+      ['browser.open', { url: 'https://d.test/' }],
+    ] as const) {
+      const { result } = await dispatch(router, method, { ...params, workspaceId: 'ws-1' });
+      expect(result).toMatchObject({ ok: true, note: expect.stringContaining('The user does not see this') });
+    }
   });
 
   it('chrome mode without a wired launcher fails with a clear message', async () => {
