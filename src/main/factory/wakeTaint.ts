@@ -71,8 +71,8 @@ import type { BotWorkflow } from '../../shared/botWorkflow';
 import type { WakeItem, WakeReason } from '../../shared/wake';
 import { taskIdOfFactId } from './wakePrompt';
 import { factInIsland, isGuestWorkspace } from './guestWorkspaces';
+import { conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationTainted, signedInStaysOut, conversationFolders } from './conversationMarks';
 import { CONVERSATION_FOLDERS_MAX, sanitizeConversationFolders } from '../../shared/room';
-import { conversationFolders, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationTainted, signedInStaysOut } from './conversationMarks';
 
 /** Facts whose payload is text from outside: GitHub's, or a Google account's mail and calendar. */
 export const OUTSIDE_TEXT_FACT_KINDS: ReadonlySet<FactKind> = new Set<FactKind>([
@@ -855,6 +855,28 @@ export function lookGate(botId: string): boolean {
     return c.runningWake(botId)?.item.reason.kind === 'look';
   } catch {
     return true;
+  }
+}
+
+/** The folder of the running turns that new files started, by wake
+ *  (BotRuntime.ts), from before their prompt goes out. */
+const filesTurns = new Map<string, string>();
+export function noteFilesTurn(wakeId: string, folder: string | null): void {
+  if (folder === null) filesTurns.delete(wakeId);
+  else filesTurns.set(wakeId, folder);
+}
+
+/** Whether new files started the wake `botId` is running now, and the folder
+ *  they came into (null: not known, so none is read). RpcRouter, room.post and
+ *  ClaudeSdkAdapter hold it to that folder and to the owner. */
+export function filesTurn(botId: string): { folder: string | null } | null {
+  const c = current;
+  if (!c) return null;
+  try {
+    const item = c.runningWake(botId)?.item;
+    return item?.reason.kind === 'routine' && item.reason.files === true ? { folder: filesTurns.get(item.id) ?? null } : null;
+  } catch {
+    return { folder: null };
   }
 }
 

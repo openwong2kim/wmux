@@ -40,7 +40,7 @@ import { BOT_REPO_GIT_PROMPT, BOT_REPO_GIT_SERVER, isBotRepoGitTool } from '../f
 import { createBotRepoGitServer } from '../factory/botRepoGitServer';
 import { redactStoredSecretsDeep } from '../factory/secretRedaction';
 import { BOT_WEB_PROMPT, BOT_WEB_SEARCH_TOOL, BotWebGate, noteSearchResults } from '../factory/botWeb';
-import { guestGateProvenance, lookGate, runningWakeAttended } from '../factory/wakeTaint';
+import { filesTurn, guestGateProvenance, lookGate, runningWakeAttended } from '../factory/wakeTaint';
 import { BOT_FILE_TOOLS, botFilesPrompt, decideBotFileTool, isInFolder, sayRoutineRefusal, settleBotCommand, touchesWorkFolders, workPath, type BotFilesContext, type BotFilesDecision } from '../factory/botFiles';
 import { getBotFileRecords, type WriteEnd } from '../factory/botFileRecords';
 import { sweepOwnersVersions } from '../factory/botFileCopies';
@@ -53,7 +53,7 @@ import { botCommandRulesFor, botCommandsEnabled } from '../factory/botCommandRul
 import { claudeNotFoundMessage } from '../factory/engineError';
 import type { BotClaudeAuth } from '../factory/claudeApiKey';
 import type { BotBinding } from '../../shared/bot';
-import { GUEST_SAFE_BUILTIN_TOOLS, GUEST_TURN_SURFACE_REFUSAL, LOOK_SAFE_BUILTIN_TOOLS, LOOK_TURN_SURFACE_REFUSAL, SHARED_SURFACE } from '../../shared/botSurface';
+import { FILES_TURN_SURFACE_REFUSAL, GUEST_SAFE_BUILTIN_TOOLS, GUEST_TURN_SURFACE_REFUSAL, LOOK_SAFE_BUILTIN_TOOLS, LOOK_TURN_SURFACE_REFUSAL, SHARED_SURFACE } from '../../shared/botSurface';
 import { evaluateCommanderToolPermission } from './commanderToolSandbox';
 import { BotToolGuard, botToolNamingRule } from './botToolGuard';
 import { COMMANDER_MODE_ARG, COMMANDER_TOOL_SURFACE, COMMANDER_ONLY_TOOLS } from '../../shared/commanderSurface';
@@ -1060,11 +1060,11 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       ? { botId, records: files?.records ?? getBotFileRecords(bot.wmuxDir), now: () => bot.connected?.() ?? [], closed: botPlaces, enabled: execEnabled }
       : null;
     /** The connected folder a call's path lies in: the deepest place wins, the
-     *  repository on a tie. */
-    const connectedOf = (toolName: string, input: Record<string, unknown>): ConnectedFolder | null => {
+     *  repository on a tie. `connectedOnly`: of the connected folders alone. */
+    const connectedOf = (toolName: string, input: Record<string, unknown>, connectedOnly = false): ConnectedFolder | null => {
       const given = toolName === 'Read' ? input.file_path : input.path;
       if (connected.length === 0 || typeof given !== 'string' || !path.isAbsolute(given)) return null;
-      const places: Array<{ root: string; folder?: ConnectedFolder }> = [...(root ? [{ root }] : []), ...(files ? [{ root: files.folder }] : []), ...connected.map((f) => ({ root: f.path, folder: f }))];
+      const places: Array<{ root: string; folder?: ConnectedFolder }> = [...(root && !connectedOnly ? [{ root }] : []), ...(files && !connectedOnly ? [{ root: files.folder }] : []), ...connected.map((f) => ({ root: f.path, folder: f }))];
       return deepest(given, places)?.folder ?? null;
     };
     /** A repository read that touches connected folders leaves on the
@@ -1108,7 +1108,12 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         logBotExecDecision(botId, toolName, d);
         return d.ok ? { ok: true, input: d.input } : { ok: false, reason: d.reason };
       }
-      const inConnected = connectedCtx && BOT_REPO_READ_TOOLS.includes(toolName) ? connectedOf(toolName, input) : null;
+      // Started by new files: it reads their folder, and sees the names in the
+      // bot's other connected ones, where they may belong.
+      const only = BOT_REPO_READ_TOOLS.includes(toolName) ? filesTurn(botId) : null;
+      // Also where the bot's repository is that folder, or lies in it.
+      const inConnected = connectedCtx && BOT_REPO_READ_TOOLS.includes(toolName) ? connectedOf(toolName, input, only !== null) : null;
+      if (only && (!inConnected || (toolName !== 'Glob' && inConnected.path !== only.folder))) return { ok: false, reason: `in this turn, which new files started, Read and Grep work only in ${only.folder ? JSON.stringify(only.folder) : 'their folder'}, and Glob only in connected folders` };
       if (connectedCtx && inConnected) return decideConnectedRead(toolName, input, inConnected, connectedCtx);
       if (!files) return (await noted(toolName, repoRead(toolName, input))) ?? { ok: false, reason: connected.length > 0 ? 'give the whole path of a file or folder in a connected folder' : `${toolName} is not available to bots` };
       if (toolName === 'Write' || toolName === 'Edit') {
@@ -1346,6 +1351,8 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       if (!GUEST_SAFE_BUILTIN_TOOLS.has(toolName) && guestGateProvenance(botId) !== false) return `wmux: ${GUEST_TURN_SURFACE_REFUSAL}`;
       // A look around: reads in its repository only, and its git server.
       if (lookGate(botId) && !LOOK_SAFE_BUILTIN_TOOLS.has(toolName) && !isBotRepoGitTool(toolName)) return `wmux: ${LOOK_TURN_SURFACE_REFUSAL}`;
+      // Started by new files: reads in connected folders only (first(), below).
+      if (!LOOK_SAFE_BUILTIN_TOOLS.has(toolName) && filesTurn(botId)) return `wmux: ${FILES_TURN_SURFACE_REFUSAL}`;
       return null;
     };
     const inner = options.canUseTool as ((toolName: string, input: Record<string, unknown>, ...rest: unknown[]) => Promise<unknown>) | undefined;

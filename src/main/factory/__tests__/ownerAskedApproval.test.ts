@@ -383,6 +383,15 @@ describe('a routine the owner asked for in a tainted conversation', () => {
     expect(r.svc.get(id)?.state).toBe('pending');
   });
 
+  it('one that new files start says where it runs, that quiet hours hold files, and what a run may do; it fits too', () => {
+    const lines = routineCardLines(
+      { title: 't'.repeat(ROUTINE_LIMITS.TITLE_MAX), prompt: 'p'.repeat(ROUTINE_LIMITS.PROMPT_MAX), schedule: { kind: 'files', folder: `/${'d'.repeat(999)}`, endings: Array.from({ length: 20 }, () => 'abcdefghijkl') }, quietHours: { start: '22:00', end: '07:00' }, threadId: 'general' },
+      { botId: A, botName: 'n'.repeat(64), now: NOW, timeZone: 'America/Argentina/ComodRivadavia' },
+    );
+    expect(lines).toEqual(expect.arrayContaining([expect.stringMatching(/^Runs in: your 1:1 with n/), expect.stringContaining('new files wait until they end'), expect.stringContaining('without your approval')]));
+    expect(['Dev asks: Set up this routine you asked for.', ...ownerAskedLines('o'.repeat(OWNER_EXCERPT_MAX)), ...lines].join('\n').length).toBeLessThan(ROOM_LIMITS.CARD_BODY_MAX);
+  });
+
   it('fits whole on one card at its longest', () => {
     const lines = [
       'Dev asks: Set up this routine you asked for.',

@@ -2,7 +2,8 @@
 //
 // shared/botConnectedFolder.ts, through the preload bridge
 // `electronAPI.factory.connected` (main-window IPC). One line per folder: its
-// path, Rules and Disconnect; Rules opens what the bot may do there and its two
+// path, "When new files come" (the Schedules page's form for it,
+// Schedules/FilesRoutine.tsx), Rules and Disconnect; Rules opens what the bot may do there and its two
 // switches. Main asks for the
 // folder in the system's own dialog and says why one is not taken. The new-bot
 // forms pick folders the same way (useNewBotFolders, NewBotFolders): main keeps
@@ -12,6 +13,7 @@ import Button from '../ui/Button';
 import SegmentedControl from '../ui/SegmentedControl';
 import Switch from '../ui/Switch';
 import { FOCUS_RING } from '../focusRing';
+import { useStore } from '../../stores';
 import type { BotConnectedPick, BotConnectedSetRequest, BotConnectedView } from '../../../shared/botConnectedFolder';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -87,6 +89,7 @@ export function BotConnectedFolders({ botId, t, Row, port: p = getBotConnectedPo
               <li key={f.path} data-bot-connected-folder={f.path}>
                 <div className="flex items-center gap-3">
                   <span className="min-w-0 flex-1 truncate font-mono text-[var(--text-main)]" title={f.path}>{f.shown}</span>
+                  <button type="button" aria-label={`${t('schedules.newFiles.title')}: ${f.shown}`} data-testid="bot-connected-new-files" className={textButton} onClick={() => useStore.getState().openNewFilesRoutine({ botId, folder: f.path })}>{t('schedules.newFiles.title')}</button>
                   <button type="button" aria-expanded={open === f.path} aria-label={t('bots.connected.rulesOf', { folder: f.shown })} data-testid="bot-connected-rules" className={textButton} onClick={() => setOpen(open === f.path ? null : f.path)}>{t('bots.connected.rules')}</button>
                   <button type="button" disabled={busy} aria-label={t('bots.connected.disconnectOf', { folder: f.shown })} data-testid="bot-connected-disconnect" className={textButton} onClick={() => act(() => p.disconnect({ botId, path: f.path }), undefined, 'disconnected')}>{t('bots.connected.disconnect')}</button>
                 </div>

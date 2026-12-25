@@ -48,12 +48,16 @@
 // Anyone else is refused. Before the module started every method answers
 // `not_started`.
 //
+// A `files` routine (new files in a connected folder, factory/fileWatch.ts) is
+// not set through any of these yet: the store refuses the kind.
+//
 // start() loads routines.json, starts the timer that fires them, lets the
 // bot runtime show a routine in its wake and tell this module about parks,
 // off switches and removals, and pauses / resumes routines with the "Run
 // bots" switch.
 
 import path from 'node:path';
+import { powerMonitor } from 'electron';
 import { BOT_EVENT, BOT_RPC, BOT_ID_RE, isOwnHermesEngine, type BotBinding, type BotEventPayload, type BotProfile } from '../../../shared/bot';
 import { ROUTINE_RPC, ROUTINE_LIMITS, type RoutineOwnerSetParams, type RoutineSetParams } from '../../../shared/botRoutine';
 import { dmThreadId, parseThreadId } from '../../../shared/room';
@@ -64,7 +68,10 @@ import { sameRequestBefore } from '../../factory/earlierRuns';
 import { getApprovalService, type ApprovalRoutineHost, type ApprovalService } from '../../factory/approvals';
 import { runningOwnerCardProof, runningOwnerWords, turnOnOwnerWords, type OwnerCardProof } from '../../factory/ownerAsked';
 import { TICK_MIN_MS, RoutineStore, getRoutineStore, routinesPath, scheduleLabel, setRoutineStore } from '../../factory/routines';
-import { getBotDirectory } from '../../factory/botStore';
+import { getBotDirectory, getBotStore } from '../../factory/botStore';
+import { botCommandsEnabled } from '../../factory/botCommandRules';
+import { FileWatch, setFileWatch, type FileWatchDeps, type WatchedFolder } from '../../factory/fileWatch';
+import { getFolderChanges, onFolderClosed } from '../../factory/folderChanges';
 import { getWakeQueue, onWakeDropped } from '../../factory/wakeQueue';
 import { getFactLog } from '../../factory/factLog';
 import { getRoomWriter, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo, type RoomWriter } from '../../factory/roomWriter';
@@ -126,7 +133,7 @@ export interface RoutineHandlerDeps {
 }
 
 /** The bot an owner routine call names, or why not. Without `anyEngine`
- *  (ownerSet) it must be on My Hermes. */
+ *  (ownerSet, but for new files) it must be on My Hermes. */
 function ownerRoutineBot(raw: Record<string, unknown>, ctx: RpcContext | undefined, deps: RoutineHandlerDeps, anyEngine = false): { ok: true; bot: BotProfile } | Refusal {
   if (ctx?.operator !== true) return refuse('not_authorized', 'only the owner, in the wmux window, manages these routines');
   const botId = raw.botId;
@@ -181,7 +188,8 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
 
   router.register(ROUTINE_RPC.ownerSet, async (raw, ctx?: RpcContext) => {
     const p = obj(raw);
-    const who = ownerRoutineBot(p, ctx, deps);
+    // New files start one for any bot that has the folder connected.
+    const who = ownerRoutineBot(p, ctx, deps, obj(p.schedule).kind === 'files');
     if (!who.ok) return who;
     const store = deps.store();
     if (!store) return NOT_STARTED;
@@ -335,13 +343,48 @@ export function onBotLifecycle(
   }
 }
 
+/** The folder of a bot's `files` routine as its profile has it now; null while
+ *  the bots are not loaded. */
+export function watchedFolder(botId: string, folder: string, bot: (id: string) => BotProfile | null = (id) => getBotStore()?.get(id) ?? null, enabled: (botId: string) => boolean = botCommandsEnabled): WatchedFolder {
+  const b = bot(botId);
+  if (!b) return null;
+  const f = b.engine.kind === 'claude-sdk' ? b.connected?.find((c) => c.path === folder) : undefined;
+  if (!f) return { ok: false, why: 'disconnected' };
+  if (!enabled(botId)) return { ok: false, why: 'switched_off' };
+  return { ok: true, noSearch: f.noSearch === true, readOnly: f.access === 'read' };
+}
+
+/** Why new files in `folder` cannot start a routine of this bot, or null. */
+export function filesFolderRefusal(botId: string, folder: string, at: (botId: string, folder: string) => WatchedFolder = watchedFolder): string | null {
+  const f = at(botId, folder);
+  if (f?.ok) return null;
+  if (f?.why === 'switched_off') return 'the bot\'s file tools are switched off, so it can do nothing with new files';
+  return `${JSON.stringify(folder)} is not a folder connected to this bot; give the whole path of one that is`;
+}
+
+const watchedRoutines = (of: () => RoutineStore): FileWatchDeps['routines'] => ({
+  list: (botId) => of().list(botId),
+  fireFiles: (id, dueAt) => of().fireFiles(id, dueAt),
+  pauseFiles: (id, why) => of().pauseFiles(id, why),
+});
+
 export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMainWindow'>): { start(): void; dispose(): void } {
   let off: (() => void) | null = null;
   return {
     start() {
       if (getRoutineStore()) return;
-      const store = new RoutineStore({
+      const files: FileWatch = new FileWatch({
+        dir: path.join(path.dirname(routinesPath(deps.wmuxDir())), 'file-watch'),
+        routines: watchedRoutines(() => store),
+        wakes: getWakeQueue,
+        folder: watchedFolder,
+        changes: getFolderChanges,
+        counted: (botId) => store.filesCounted(botId),
+      });
+      const store: RoutineStore = new RoutineStore({
         file: routinesPath(deps.wmuxDir()),
+        watch: { changed: () => files.changed(), counts: (id) => files.counts(id), startMissed: (id) => files.startMissed(id) },
+        filesFolder: filesFolderRefusal,
         minIntervalMs: routineMinIntervalMs(),
         bots: getBotDirectory,
         wakes: getWakeQueue,
@@ -364,6 +407,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
         return;
       }
       setRoutineStore(store);
+      setFileWatch(files);
       setBotRuntimePorts({
         resolveRoutine: (routineId) => {
           const r = getRoutineStore()?.get(routineId);
@@ -382,6 +426,8 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
               }
             : null;
         },
+        routineFiles: (routineId, dueAt) => files.forWake(routineId, dueAt),
+        routineFilesCut: (routineId, dueAt) => files.cut(routineId, dueAt),
         onBotLifecycle: (botId, event) => onBotLifecycle(getRoutineStore(), botId, event),
         pauseRefusedRoutine: (botId, routineId) => getRoutineStore()?.pauseRefused(botId, routineId) ?? false,
       });
@@ -395,13 +441,19 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
         if (firstResume) clearTimeout(firstResume);
         firstResume = null;
         if (!getFactorySettingsStore()) {
-          if (started) store.dispose();
+          if (started) {
+            store.dispose();
+            files.dispose();
+          }
           started = false;
           return;
         }
         const starting = !started;
         started = true;
-        if (starting) store.start();
+        if (starting) {
+          store.start();
+          files.start();
+        }
         if (!getFactorySettings().enabled) store.pauseFor(undefined, 'off');
         // At the start the rooms are not up yet, and a one-time routine whose
         // time passed says so in its bot's room: resume at the first tick.
@@ -412,7 +464,21 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
       const offSwitch = onFactorySettingsChanged(syncSwitch);
       // A routine wake the queue dropped by its own rule gets its card.
       const offDropped = onWakeDropped((item) => getRoutineStore()?.couldNotStart(item));
-      off = () => { offSwitch(); offDropped(); if (firstResume) clearTimeout(firstResume); };
+      const offClosed = onFolderClosed(() => files.changed());
+      const sleep = (): void => files.sleep(true);
+      const wake = (): void => files.sleep(false);
+      powerMonitor.on('suspend', sleep);
+      powerMonitor.on('resume', wake);
+      off = () => {
+        offSwitch();
+        offDropped();
+        offClosed();
+        powerMonitor.off('suspend', sleep);
+        powerMonitor.off('resume', wake);
+        files.dispose();
+        setFileWatch(null);
+        if (firstResume) clearTimeout(firstResume);
+      };
     },
     dispose() {
       off?.();
