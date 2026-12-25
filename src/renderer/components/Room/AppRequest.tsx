@@ -18,9 +18,10 @@ import { CONNECTORS_ROW } from '../Plugins/connectorsRow';
 import { getFactoryBotPort } from './factoryPorts';
 import { useFactoryBots } from './useFactoryBots';
 import { Detail } from './OwnerRequestAnswers';
+import GoogleClientGuide, { type GoogleClientValues } from '../Connectors/GoogleClientGuide';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
-type Press = (act: AppCardRequest['act'], more?: Pick<AppCardRequest, 'consentId' | 'offerId' | 'tools'>) => Promise<AppCardView | null>;
+type Press = (act: AppCardRequest['act'], more?: Pick<AppCardRequest, 'consentId' | 'offerId' | 'tools' | 'clientId' | 'clientSecret'>) => Promise<AppCardView | null>;
 
 const POLL_MS = 1000;
 
@@ -105,6 +106,8 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
   const app = view.app.name;
   const [off, setOff] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [values, setValues] = useState<GoogleClientValues>({ clientId: '', clientSecret: '' });
+  const [otherValues, setOtherValues] = useState(false);
   const { phase, offer, consent } = view;
   const offerId = offer?.id;
   useEffect(() => { setOff(new Set()); }, [offerId]);
@@ -114,7 +117,17 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
     try { return await press(...a); } finally { setBusy(false); }
   };
   const picked = (offer?.tools ?? []).map((x) => x.name).filter((n) => offer?.fixed || !off.has(n));
-  const toPage = view.app.ownClient === true || view.why === 'review' || view.why === 'own_client';
+  // The setup at Google: until main has the owner's client, or when that one was refused.
+  const guide = view.app.guide === true && (!view.client || otherValues || view.why === 'bad_client' || view.why === 'client_refused');
+  const connect = async () => {
+    if (!guide) { await act('connect'); return; }
+    const sent = values;
+    // The secret leaves the window here and is not kept.
+    setValues({ clientId: sent.clientId, clientSecret: '' });
+    setOtherValues(false);
+    await act('connect', sent);
+  };
+  const toPage = (view.app.ownClient === true && !view.app.guide) || view.why === 'review' || (view.why === 'own_client' && !view.app.guide);
   let body: React.ReactNode;
   let primary: React.ReactNode = null;
   if (phase === 'offer' && offer) {
@@ -137,15 +150,23 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
       <>
         <p className={TEXT}>{t('appRequest.what', { app, bot })}</p>
         <p className={TEXT}>{t(view.signedIn ? 'appRequest.accountThere' : 'appRequest.account', { app, bot })}</p>
-        {view.app.ownClient && <p className={TEXT} data-testid="app-request-setup">{t('appRequest.setup', { app })}</p>}
+        {view.app.ownClient && !view.app.guide && <p className={TEXT} data-testid="app-request-setup">{t('appRequest.setup', { app })}</p>}
         {!view.app.ownClient && !view.signedIn && view.app.broad && <p className={TEXT}>{t('appRequest.broad', { app, bot })}</p>}
+        {view.app.guide && !guide && (
+          <div className="flex flex-wrap items-center gap-2">
+            <p className={TEXT} data-testid="app-request-client">{view.client?.from ? t('appRequest.clientFrom', { name: view.client.from }) : t('appRequest.clientPasted')}</p>
+            {!view.client?.from && <Button size="sm" variant="secondary" data-testid="app-request-other-values" onClick={() => setOtherValues(true)}>{t('appRequest.otherValues')}</Button>}
+          </div>
+        )}
+        {guide && <p className={TEXT} data-testid="app-request-setup">{t('appRequest.googleSetup', { app })}</p>}
+        {guide && <GoogleClientGuide value={values} onChange={setValues} />}
         {view.kept && <p className={TEXT} data-testid="app-request-kept">{t('appRequest.kept', { app })}</p>}
         {view.why && <p role="status" className="m-0 text-[13px] text-[var(--text-main)]" data-testid="app-request-why">{t(`appRequest.why.${view.why}`, { app, bot })}</p>}
       </>
     );
     primary = toPage
       ? <Button variant="primary" size="md" data-testid="app-request-page" onClick={() => { onClose(); openConnectors(); }}>{t('appRequest.openPage')}</Button>
-      : <Button variant="primary" size="md" disabled={busy} data-testid="app-request-connect" onClick={() => void act('connect')}>{t(view.why ? 'appRequest.again' : 'appRequest.connect')}</Button>;
+      : <Button variant="primary" size="md" disabled={busy || (guide && (!values.clientId.trim() || !values.clientSecret.trim()))} data-testid="app-request-connect" onClick={() => void connect()}>{t(view.why ? 'appRequest.again' : 'appRequest.connect')}</Button>;
   }
   const running = phase === 'sign_in' || phase === 'confirm' || phase === 'tools';
   return (
