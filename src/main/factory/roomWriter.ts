@@ -89,7 +89,7 @@ const URL_MAX = 500;
 export const CARD_KINDS: readonly CardKind[] = [
   'fact', 'dispatch', 'status', 'triage', 'verdict', 'report', 'plan', 'proposal', 'opinion',
   'question', 'human', 'refusal', 'budget',
-  'approval', 'routine', 'secret_request', 'login_request', 'job_changed', 'guest', 'access_request',
+  'approval', 'routine', 'secret_request', 'login_request', 'job_changed', 'guest', 'access_request', 'folder_change',
 ];
 
 // ── Ports (design §14; resolved at module start, wired by the factory host) ─
@@ -493,6 +493,7 @@ export function sanitizeRefs(value: unknown): RoomCard['refs'] | undefined {
   }
   if (isBotSecretName(r.secretName)) out.secretName = r.secretName;
   if (typeof r.accessRequestId === 'string' && ACCESS_REQUEST_ID_RE.test(r.accessRequestId)) out.accessRequestId = r.accessRequestId;
+  if (typeof r.folderChangeId === 'string' && /^chg-[0-9a-f]{16}$/.test(r.folderChangeId)) out.folderChangeId = r.folderChangeId;
   if (r.pointer === 'askedIn') out.pointer = 'askedIn';
   // The subject thread a card links (an approval card's PR thread).
   const linked = parseThreadId(r.threadId);

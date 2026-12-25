@@ -23,8 +23,8 @@ afterEach(() => {
 });
 const $ = (sel: string) => host.querySelector(sel) as HTMLElement | null;
 const click = (sel: string) => act(async () => $(sel)!.click());
-const docs = { path: '/h/Documents', shown: '~/Documents', outside: false, noSearch: false };
-const downloads = { path: '/h/Downloads', shown: '~/Downloads', outside: true, noSearch: false };
+const docs = { path: '/h/Documents', shown: '~/Documents', outside: false, noSearch: false, access: 'ask' as 'ask' | 'read' };
+const downloads = { path: '/h/Downloads', shown: '~/Downloads', outside: true, noSearch: false, access: 'ask' as 'ask' | 'read' };
 const view = (folders: Array<typeof docs>, over: object = {}): BotConnectedView => ({ ok: true, available: true, folders, ...over });
 const show = (port: Partial<BotConnectedPort>) => act(async () => root.render(<BotConnectedFolders botId={BOT} t={t} Row={Row} port={{ list: async () => view([]), connect: vi.fn(), set: vi.fn(), disconnect: vi.fn(), ...port } as BotConnectedPort} />));
 
@@ -55,6 +55,8 @@ it('sets a switch of one folder and lets it go', async () => {
   await click('[data-testid="bot-connected-noSearch"]');
   expect(set).toHaveBeenCalledWith({ botId: BOT, path: '/h/Documents', noSearch: true });
   expect($('[data-testid="bot-connected-noSearch"]')?.getAttribute('aria-checked')).toBe('true');
+  await click('[data-testid="bot-connected-access"] [role="radio"]');
+  expect(set).toHaveBeenLastCalledWith({ botId: BOT, path: '/h/Documents', access: 'read' });
   await click('[data-testid="bot-connected-disconnect"]');
   expect(disconnect).toHaveBeenCalledWith({ botId: BOT, path: '/h/Documents' });
   expect($('[data-bot-connected-folder]')).toBeNull();
