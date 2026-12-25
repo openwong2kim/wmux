@@ -332,6 +332,63 @@ describe('BASH_INIT — prompt markers on every bash, command state only once C 
   });
 });
 
+describe('BASH_INIT — the login files in Git Bash', () => {
+  /** What ran, in order, of the rc files in a home folder. */
+  function run(files: Record<string, string>, env: Record<string, string>, input = ''): { ran: string[]; out: string } {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-bash-login-'));
+    try {
+      const rc = path.join(dir, 'init.bash');
+      fs.writeFileSync(rc, BASH_INIT);
+      for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), `echo "RAN ${name}"\n${body}\n`);
+      const out = spawnSync(realBash?.bin ?? '', ['--rcfile', rc, '-i'], {
+        input: `echo "LEFT [\${CHERE_INVOKING-}\${MSYS2_PATH_TYPE-}\${!__wmux_@}]"\n${input}\n`,
+        encoding: 'utf-8',
+        env: { HOME: dir, PATH: '/usr/bin:/bin', TERM: 'dumb', ...env },
+        cwd: '/',
+        timeout: 5_000,
+      });
+      expect(out.stdout).toContain('LEFT [__wmux_last_exit]');
+      return { ran: [...out.stdout.matchAll(/RAN (\S+)/g)].map((m) => m[1]), out: out.stdout };
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const ran = (files: Record<string, string>, env: Record<string, string>) => run(files, env).ran;
+  const git = { MSYSTEM: 'MINGW64' };
+  const loadsRc = 'test -f ~/.bashrc && . ~/.bashrc';
+
+  it.skipIf(!realBash)('reads the first login file, and .bashrc once', () => {
+    expect(ran({ '.bash_profile': loadsRc, '.profile': '', '.bashrc': '' }, git)).toEqual(['.bash_profile', '.bashrc']);
+    expect(ran({ '.bash_profile': '. ~/.profile', '.profile': loadsRc, '.bashrc': '' }, git)).toEqual(['.bash_profile', '.profile', '.bashrc']);
+    expect(ran({ '.bash_login': '', '.profile': '', '.bashrc': '' }, git)).toEqual(['.bash_login', '.bashrc']);
+    expect(ran({ '.bash_profile': '# .bashrc is not read here', '.bashrc': '' }, git)).toEqual(['.bash_profile', '.bashrc']);
+    expect(ran({ '.bashrc': '' }, git)).toEqual(['.bashrc']);
+  });
+
+  it.skipIf(!realBash)('goes by whether .bashrc ran, not by what the login file says', () => {
+    // Named, but not loaded.
+    for (const body of ["alias rc='vim ~/.bashrc'", 'shopt -q login_shell && . ~/.bashrc', '[ "$TERM_PROGRAM" = other ] && . ~/.bashrc']) {
+      expect(ran({ '.bash_profile': body, '.bashrc': '' }, git), body).toEqual(['.bash_profile', '.bashrc']);
+    }
+    // Loaded, but not by name, or from a function, or left early.
+    for (const body of ['. ~/.init', 'for f in ~/.bash*rc; do . "$f"; done', 'load() { . ~/.bashrc; }; load', 'cd ~ && . ./.bashrc']) {
+      expect(ran({ '.bash_profile': body, '.init': loadsRc, '.bashrc': 'return 0' }, git).filter((f) => f === '.bashrc'), body).toHaveLength(1);
+    }
+  });
+
+  it.skipIf(!realBash)('keeps the folder and the account the pane was given, and a trap of the login file', () => {
+    const files = { '.bash_profile': 'cd ~; export CLAUDE_CONFIG_DIR=/theirs CODEX_HOME=/theirs OTHER=/theirs; trap \'last=1\' DEBUG' };
+    const show = 'echo "NOW $PWD $CLAUDE_CONFIG_DIR $CODEX_HOME $OTHER"; trap -p DEBUG';
+    expect(run(files, { ...git, CLAUDE_CONFIG_DIR: '/given' }, show).out).toMatch(/NOW \/ \/given \/theirs \/theirs\ntrap -- 'last=1' DEBUG/);
+    expect(run({ '.bash_profile': '' }, git, 'trap -p DEBUG; echo "OPTS $-"').out).not.toMatch(/__wmux_rc|OPTS \S*T/);
+  });
+
+  it.skipIf(!realBash)('reads only .bashrc in any other bash', () => {
+    expect(ran({ '.bash_profile': loadsRc, '.profile': '', '.bashrc': '' }, {})).toEqual(['.bashrc']);
+    expect(ran({ '.bash_profile': '' }, {})).toEqual([]);
+  });
+});
+
 // Issue #1267: the wrapper snapshots $? as its very first statement but used
 // to delegate to the wrapped prompt ~10 statements later — and in PowerShell
 // EVERY statement resets $? to true. So any prompt engine that reads $? to
