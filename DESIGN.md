@@ -987,6 +987,16 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   profile?", "Change this in your profile?" or "Remove this from your
   profile?", the exact entry fenced, replace showing Now and Becomes),
   approved on the card only, as a skill is.
+  Under a note the bot saved after it read a folder the owner connected stands
+  one muted 11px line, "From your folder Bills · Mark as not private": the last
+  words are an underlined text button, one press and no confirm, and the line then reads "Not
+  private · Undo". The same line stands under a routine's text, a work item and
+  the job. Under the stores a muted "Its other words from your folders" names
+  those three when they have it, each with its line. No count, colour or badge.
+  The press is for the whole text: what of it is not shown above stands under
+  the title in 12px, folded to three lines when long, with an underlined "Show
+  all" that has to be used first; a character a reader would not see is marked
+  where it sits, with a muted line that counts them.
 - **Memory upkeep (2026-12-07):** under Memory, a Memory upkeep row: the
   Switch "Tidy its notes at night" (on by default for the subscription,
   off for a Claude API key), a muted hint (the 3–6 AM window, one short
@@ -1073,8 +1083,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   a secondary "Put in its folder" beside them. Delete bot's confirm
   says the folder stays. No fills, no chips.
 - **Connected folders:** under the work folder, one line per folder the
-  owner connected (the path on a main-text mono line, a muted Rules and a
-  muted Disconnect that acts at once), then a secondary "Connect a folder…".
+  owner connected (the path on a main-text mono line, a muted "When new
+  files come" that opens that form on Schedules with the bot and the folder
+  filled in, a muted Rules and a muted Disconnect that acts at once), then a secondary "Connect a folder…".
   Rules opens, under its line, "Changes there" (Read only / Ask me first, a
   segmented control) and the folder's two switches, each with a muted hint; one that came on by itself (Downloads) is shown open, with one muted
   line that says why. A folder that is not taken is one red line. Add bot and
@@ -1640,6 +1651,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   goes to a worker that can use the web and names the folders; a second one
   before it when the repository lies in a connected folder. With a key that
   asks as well it stays one card. No warning colour.
+  When the bot has not read the folder in this conversation and only remembers
+  something from it, the line says that instead, and ends in the underlined
+  "Open its memory", which opens the bot's settings at Memory; the question
+  stays open.
 - **Bots off (owner decision 2026-10-15):** the page and its rail item
   exist only while the bots are on. They are turned on in Settings › Bots
   (the "Bots on" switch, whose description says it adds Bots to the
@@ -1805,14 +1820,24 @@ as always.
   `ui-note` line under its row: "Ran in the shared default Chrome profile".
 - **Bot routines:** under the schedules, a muted "Bot routines" heading and
   one row per routine a bot keeps for itself (its title over a muted
-  `bot · schedule · next run` line; a paused one dimmed, with why). Not drawn
-  when there are none. A row selects like a schedule row, and the main pane
+  `bot · schedule · next run` line; a paused one dimmed, with why). As soon as
+  a bot has a connected folder, a row above them, "When new files come" (the
+  New schedule row's look), opens a form in the main pane for a routine that
+  new files start: the bot, one of its connected folders, file endings
+  (optional), what the bot should do, the name (it follows the first line),
+  one `ui-note` sentence of what such a run may do, Cancel and Create. The
+  section is not drawn with neither a routine nor such a bot. A row selects like a schedule row, and the main pane
   shows the routine in the Detail grammar: its title, the muted
   `bot · schedule · state` line, then Run now (secondary; an active routine
   only), Pause or Resume (ghost) and Delete (ghost). Under them, "What the
   bot is told" with its prompt, and one `ui-note` line saying the bot keeps
   it and the owner can run, pause or delete it here. A bot still sets and
-  changes them in chat. Delete opens the same alertdialog as a schedule's:
+  changes them in chat; one the owner made in the form has Edit (ghost). A
+  routine that new files start has no Run now, but a "New files" part above
+  what the bot is told: why its folder cannot be read now (an error line, only
+  while it lasts), how many files wait, how many came while wmux was not
+  watching with "Start with them" (secondary, small) beside it, and the
+  sentence of what a run may do. Delete opens the same alertdialog as a schedule's:
   "Delete this routine?", one line that only that routine is removed and
   the bot is not changed, Cancel and Delete (danger). A refused action is an
   error toast with the reason; Run now that was queued says "Routine

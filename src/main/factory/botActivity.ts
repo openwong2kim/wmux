@@ -11,7 +11,7 @@ import { withoutHiddenText } from '../../shared/botTextScan';
 import type { ActAction } from '../../shared/botApproval';
 import type { BotProfile } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
-import type { GuestBotView } from '../../shared/guestBots';
+import { guestSeesCard, type GuestBotView } from '../../shared/guestBots';
 import { TASK_REACH, taskReach, type LedgerEntry, type TaskReach } from '../../shared/ledger';
 import { redactSecrets } from '../../shared/redactSecrets';
 import { normalizeRepoKey } from '../../shared/repoKey';
@@ -32,23 +32,32 @@ const TITLE_MAX = 200;
 /** factoryStop.ts STOPPED_BY_OWNER, as a task's fact carries it. */
 const STOPPED = 'stopped by owner';
 
+/** A repository a bot had, from when until when. */
+export interface RepoSpan {
+  repo: string;
+  from: number;
+  until: number;
+}
+
 export interface BotActivitySources {
   now: number;
   bot: Pick<BotProfile, 'id' | 'engine' | 'web' | 'createdAt'>;
   /** What it could send by itself (budget.ts). */
   could: BotSentRecord;
-  /** The repositories it had in these days. */
-  repos: ReadonlySet<string>;
+  /** The repositories it had in these days, and when. */
+  repos: readonly RepoSpan[];
   /** The bot's facts and the merge lane's, oldest first; null: no log. */
   facts: { facts: readonly Fact[]; since: number } | null;
   /** Its rows in the task ledger; not `whole`: some could not be read. */
   tasks: { rows: readonly LedgerEntry[]; whole: boolean };
   /** The commit main last pushed for a task (taskPushRecord.ts). */
   pushed: (taskId: string) => TaskPushLookup;
+  /** When; undefined: not kept. */
+  pushedAt: (taskId: string) => number | undefined;
   /** The pull request of a task, by task id. */
   prs: ReadonlyMap<string, { number: number; repo: string }>;
   /** ApprovalService.sentFor; null: approvals are off (unreadable). */
-  acts: { sent: ReadonlyArray<{ request: ApprovalView; unconfirmed?: true }>; lostUpTo: number } | null;
+  acts: { sent: ReadonlyArray<{ request: ApprovalView; unconfirmed?: true }>; lostUpTo: number; unread?: true } | null;
   /** The merge outbox; null: it is not up. */
   merges: readonly MergeEffect[] | null;
   keys: { uses: readonly BotKeyUse[]; since?: number; unread?: true } | null;
@@ -77,10 +86,13 @@ const prLink = (repo: string, n: number): string | undefined => (repo.startsWith
 const isReach = (v: unknown): v is TaskReach[] => Array.isArray(v) && v.length > 0 && v.every((r) => (TASK_REACH as readonly unknown[]).includes(r));
 const dayOf = (at: number): string => new Date(at).toDateString();
 
+/** Whether the bot had the repository then. */
+const hadRepo = (repos: readonly RepoSpan[], repo: string | null, at: number): boolean => repos.some((r) => r.repo === repo && at >= r.from && at <= r.until);
+
 /** The facts the list reads. Pure. */
-export function activityFact(botId: string, repos: ReadonlySet<string>): (f: Fact) => boolean {
+export function activityFact(botId: string, repos: readonly RepoSpan[]): (f: Fact) => boolean {
   return (f) => ((f.kind === 'task.done' || f.kind === 'task.failed' || f.kind === 'schedule.fired') && f.ref?.botId === botId)
-    || (f.kind === 'merge.done' && f.payload.approvedBy === 'lane' && repos.has(normalizeRepoKey(f.repoKey) ?? ''));
+    || (f.kind === 'merge.done' && f.payload.approvedBy === 'lane' && hadRepo(repos, normalizeRepoKey(f.repoKey), f.at));
 }
 
 /** What of a task wmux saw go out, as its row says it. */
@@ -104,6 +116,7 @@ export async function listBotActivity(s: BotActivitySources): Promise<BotActivit
   const ended = new Map<string, Fact>();
   const live = new Map(s.tasks.rows.map((r) => [r.id, r]));
   let unknownBefore = 0;
+  const merged = new Set<string>();
   for (const f of s.facts?.facts ?? []) {
     if (f.at < after) continue;
     if (f.kind === 'schedule.fired') {
@@ -111,6 +124,7 @@ export async function listBotActivity(s: BotActivitySources): Promise<BotActivit
       if (typeof routineId === 'string') rows.push({ id: f.id, at: f.at, kind: 'routine', routineId, title: activityText(f.payload.title) });
     } else if (f.kind === 'merge.done') {
       const repo = normalizeRepoKey(f.repoKey);
+      if (repo && f.ref?.pr) merged.add(`${repo}#${f.ref.pr}`);
       if (repo && f.ref?.pr) rows.push({ id: f.id, at: f.at, out: true, kind: 'act', act: 'merge', number: f.ref.pr, repo, ...link(prLink(repo, f.ref.pr)), by: 'lane' });
     } else if (f.ref?.taskId) {
       ended.set(f.ref.taskId, f);
@@ -122,7 +136,7 @@ export async function listBotActivity(s: BotActivitySources): Promise<BotActivit
     push.set(taskId, seen);
     return seen;
   };
-  const isPushed = (taskId: string): boolean => ![null, 'unknown'].includes(pushOf(taskId));
+  const isPushed = (taskId: string): boolean => ![null, 'unknown'].includes(pushOf(taskId)) && (s.pushedAt(taskId) ?? s.now) >= after;
   /** What of a task wmux saw go out. */
   const seenOut = (taskId: string): Partial<Extract<BotActivityRow, { kind: 'task' }>> => {
     const pr = s.prs.get(taskId);
@@ -164,10 +178,14 @@ export async function listBotActivity(s: BotActivitySources): Promise<BotActivit
     if (w.at < after || ended.has(w.taskId) || (row && row.updatedAt >= after)) continue;
     if (row && taskReach(row)) count(w.taskId, taskReach(row), w.at);
     else ranAgain = true;
-    if (isPushed(w.taskId)) rows.push({ id: `push:${w.taskId}`, at: w.at, out: true, kind: 'act', act: 'push' });
+    if (!isPushed(w.taskId)) continue;
+    const at = s.pushedAt(w.taskId);
+    // Of when is not known: perhaps long before these days.
+    if (at === undefined) push.set(w.taskId, 'unknown');
+    else rows.push({ id: `push:${w.taskId}`, at, out: true, kind: 'act', act: 'push' });
   }
   if (!s.facts || !s.tasks.whole) short('tasks');
-  else short('tasks', s.facts.since);
+  else short('tasks', Math.max(s.facts.since, s.could.lostUpTo ?? 0));
   if ([...push.values()].includes('unknown')) short('pushes');
   if (reach.size > 0 || ranAgain) notes.tasks = TASK_REACH.filter((r): r is Exclude<TaskReach, 'research'> => r !== 'research' && reach.has(r));
   const from = s.could.from ?? s.now;
@@ -175,7 +193,7 @@ export async function listBotActivity(s: BotActivitySources): Promise<BotActivit
   if (unknownBefore > 0) notes.unknownBefore = unknownBefore;
 
   // What main did for it on GitHub.
-  if (!s.acts || !s.merges) short('acts');
+  if (!s.acts || s.acts.unread || !s.merges) short('acts');
   else short('acts', s.acts.lostUpTo);
   for (const { request: r, unconfirmed } of s.acts?.sent ?? []) {
     if (r.updatedAt < after) continue;
@@ -188,11 +206,12 @@ export async function listBotActivity(s: BotActivitySources): Promise<BotActivit
       ...(unconfirmed ? { unconfirmed } : {}),
     });
   }
-  // A merge of the lane whose end is not known has no fact.
+  // A merge of the lane whose end is not known has no fact, and one that is
+  // done may have lost its own.
   for (const e of s.merges ?? []) {
     const repo = normalizeRepoKey(e.repoKey);
-    if (e.approvedBy !== 'lane' || (e.status !== 'inFlight' && e.status !== 'uncertain') || e.updatedAt < after || !repo || !s.repos.has(repo)) continue;
-    rows.push({ id: e.id, at: e.updatedAt, out: true, kind: 'act', act: 'merge', number: e.prNumber, repo, ...link(prLink(repo, e.prNumber)), by: 'lane', unconfirmed: true });
+    if (e.approvedBy !== 'lane' || !['inFlight', 'uncertain', 'done'].includes(e.status) || e.updatedAt < after || !repo || !hadRepo(s.repos, repo, e.updatedAt) || merged.has(`${repo}#${e.prNumber}`)) continue;
+    rows.push({ id: e.id, at: e.updatedAt, out: true, kind: 'act', act: 'merge', number: e.prNumber, repo, ...link(prLink(repo, e.prNumber)), by: 'lane', ...(e.status === 'done' ? {} : { unconfirmed: true as const }) });
   }
 
   // Keys and sign-ins, one row for each task.
@@ -222,7 +241,8 @@ export async function listBotActivity(s: BotActivitySources): Promise<BotActivit
 
   // Files it made in its work folder.
   if (!s.made) short('files');
-  const made = [...(s.made ?? [])].filter((f) => f.at >= after).sort((a, b) => b.at - a.at).slice(0, BOT_ACTIVITY_MAX);
+  const allMade = (s.made ?? []).filter((f) => f.at >= after).sort((a, b) => b.at - a.at);
+  const made = allMade.slice(0, BOT_ACTIVITY_MAX);
   rows.push(...await Promise.all(made.map(async (f): Promise<BotActivityRow> => {
     const bytes = await s.sizeOf(f.path);
     return { id: `file:${f.path}`, at: f.at, kind: 'file', path: f.path, name: activityText(f.path.split('/').at(-1)), ...(bytes === null ? {} : { file: { mediaType: roomFileMediaType(f.path), bytes } }) };
@@ -239,7 +259,7 @@ export async function listBotActivity(s: BotActivitySources): Promise<BotActivit
       const from = Math.max(after, Date.parse(g.createdAt) || 0);
       const to = g.revokedAt ? Date.parse(g.revokedAt) : s.now;
       if (to < after) continue;
-      const said = s.cards(g.scope.workspaceId, (c) => c.threadId === g.scope.threadId && c.actor.kind === 'bot' && c.actor.botId === botId && c.at >= from && c.at <= to);
+      const said = s.cards(g.scope.workspaceId, (c) => c.threadId === g.scope.threadId && c.actor.kind === 'bot' && c.actor.botId === botId && guestSeesCard(c, from) && c.at <= to);
       whole &&= said.whole;
       lostUpTo = Math.max(lostUpTo, said.lostUpTo);
       const at = said.cards.reduce((m, c) => Math.max(m, c.at), 0);
@@ -270,5 +290,5 @@ export async function listBotActivity(s: BotActivitySources): Promise<BotActivit
   // What went out is never what is left out.
   let room = BOT_ACTIVITY_MAX - rows.filter((r) => r.out).length;
   const kept = rows.filter((r) => r.out || (room -= 1) >= 0);
-  return { ok: true, rows: kept, ...(kept.length < rows.length ? { more: true as const } : {}), notes };
+  return { ok: true, rows: kept, ...(kept.length < rows.length || made.length < allMade.length ? { more: true as const } : {}), notes };
 }

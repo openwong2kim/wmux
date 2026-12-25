@@ -60,10 +60,27 @@ export interface BotSentRecord {
   repos?: Array<{ repo: string; until: number }>;
   /** The pull requests its tasks opened, as main saw them. */
   prs?: Array<{ taskId: string; number: number; repo: string; at: number }>;
+  /** Of these three, some up to then are missing. */
+  lostUpTo?: number;
 }
 
 export const SENT_KEEP_MS = 31 * DAY_MS;
 const SENT_LIST_MAX = 500;
+
+/** The record with its lists at their most, saying up to when that cost it
+ *  something. */
+export function cappedSent(sent: BotSentRecord): BotSentRecord {
+  const out = { ...sent };
+  const cap = <T>(list: T[] | undefined, at: (x: T) => number): T[] | undefined => {
+    if (!list || list.length <= SENT_LIST_MAX) return list;
+    out.lostUpTo = Math.max(out.lostUpTo ?? 0, ...list.slice(0, -SENT_LIST_MAX).map(at));
+    return list.slice(-SENT_LIST_MAX);
+  };
+  const workers = cap(sent.workers, (w) => w.at);
+  const repos = cap(sent.repos, (r) => r.until);
+  const prs = cap(sent.prs, (p) => p.at);
+  return { ...out, ...(workers && { workers }), ...(repos && { repos }), ...(prs && { prs }) };
+}
 
 /** Change a bot's record of what it could send. */
 export function noteSent(usage: BotUsage, change: Partial<Pick<BotSentRecord, 'from' | 'ownTools' | 'panes'>>): void {
@@ -74,7 +91,7 @@ export function noteSent(usage: BotUsage, change: Partial<Pick<BotSentRecord, 'f
  *  its task's fact was written. */
 function noteWorkerSent(usage: BotUsage, taskId: string, now: number): void {
   const kept = (usage.sent?.workers ?? []).filter((w) => w.taskId !== taskId && w.at > now - SENT_KEEP_MS);
-  usage.sent = { ...usage.sent, workers: [...kept, { taskId, at: now }].slice(-SENT_LIST_MAX) };
+  usage.sent = cappedSent({ ...usage.sent, workers: [...kept, { taskId, at: now }] });
 }
 
 /** A search or an opened page of the bot's own, by its time. */
@@ -89,23 +106,31 @@ function noteWeb(usage: BotUsage, what: 'searches' | 'pages', now: number): void
 function sanitizeSent(raw: unknown): BotSentRecord | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const r = raw as Record<string, unknown>;
-  const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x) => !!x && typeof x === 'object').slice(-SENT_LIST_MAX) : []);
   const out: BotSentRecord = {};
-  for (const k of ['from', 'web', 'ownTools', 'panes'] as const) if (Number.isSafeInteger(r[k])) out[k] = r[k] as number;
-  const repos = list(r.repos).filter((x) => typeof x.repo === 'string' && Number.isSafeInteger(x.until)).map((x) => ({ repo: x.repo as string, until: x.until as number }));
-  const prs = list(r.prs).filter((x) => typeof x.taskId === 'string' && typeof x.repo === 'string' && Number.isSafeInteger(x.number) && Number.isSafeInteger(x.at))
+  // What is not one of its entries says that one is missing, not of when.
+  const entries = (v: unknown, ok: (x: Record<string, unknown>) => boolean): Record<string, unknown>[] => {
+    const all: unknown[] = v === undefined ? [] : Array.isArray(v) ? v : [null];
+    const good = all.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && ok(x as Record<string, unknown>));
+    if (good.length < all.length) out.lostUpTo = Date.now();
+    return good;
+  };
+  for (const k of ['from', 'web', 'ownTools', 'panes', 'lostUpTo'] as const) if (Number.isSafeInteger(r[k])) out[k] = r[k] as number;
+  const repos = entries(r.repos, (x) => typeof x.repo === 'string' && Number.isSafeInteger(x.until)).map((x) => ({ repo: x.repo as string, until: x.until as number }));
+  const prs = entries(r.prs, (x) => typeof x.taskId === 'string' && typeof x.repo === 'string' && Number.isSafeInteger(x.number) && Number.isSafeInteger(x.at))
     .map((x) => ({ taskId: x.taskId as string, number: x.number as number, repo: x.repo as string, at: x.at as number }));
-  const workers = list(r.workers).filter((x) => typeof x.taskId === 'string' && Number.isSafeInteger(x.at)).map((x) => ({ taskId: x.taskId as string, at: x.at as number }));
+  const workers = entries(r.workers, (x) => typeof x.taskId === 'string' && Number.isSafeInteger(x.at)).map((x) => ({ taskId: x.taskId as string, at: x.at as number }));
   if (workers.length > 0) out.workers = workers;
   const uses = r.webUses as Record<string, unknown> | null | undefined;
   if (uses && typeof uses === 'object' && Number.isSafeInteger(uses.from)) {
     // As many as a day's limit lets a bot make while they are kept.
     const times = (v: unknown, perDay: number): number[] => (Array.isArray(v) ? v.filter((t): t is number => Number.isSafeInteger(t)).slice(-perDay * 32) : []);
-    out.webUses = { from: uses.from as number, searches: times(uses.searches, BOT_SEARCHES_PER_DAY), pages: times(uses.pages, BOT_PAGES_PER_DAY) };
+    // One that cannot be read says that some are missing: whole from now on.
+    const whole = [uses.searches, uses.pages].every((v) => Array.isArray(v) && v.every((t) => Number.isSafeInteger(t)));
+    out.webUses = { from: whole ? uses.from as number : Date.now(), searches: times(uses.searches, BOT_SEARCHES_PER_DAY), pages: times(uses.pages, BOT_PAGES_PER_DAY) };
   }
   if (repos.length > 0) out.repos = repos;
   if (prs.length > 0) out.prs = prs;
-  return Object.keys(out).length > 0 ? out : undefined;
+  return Object.keys(out).length > 0 ? cappedSent(out) : undefined;
 }
 
 /** Web searches a bot may make in any 24 hours. */

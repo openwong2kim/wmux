@@ -13,6 +13,8 @@ import type { LedgerEntry } from '../../../shared/ledger';
 import type { RpcContext } from '../../../shared/rpc';
 import type { FactoryRouter } from '../factoryHost';
 import type { GuestProvenance } from '../wakeTaint';
+import { __resetConversationMarksForTesting, conversationFolders, conversationNoted, conversationRemembers, foldersOfOrigins, noteConversationSaved, setConversationMarkSaver, setSavedTextFolders, startConversation } from '../conversationMarks';
+import { getSavedFrom } from '../savedFrom';
 
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp', isPackaged: false, on: vi.fn() }, ipcMain: { handle: vi.fn(), on: vi.fn() } }));
 
@@ -65,6 +67,9 @@ function harness(store = new BotWorkItemStore(dir)) {
   const call = (params: Record<string, unknown>, ctx = context) => handlers.get(WORK_ITEM_RPC)!(params, ctx) as Promise<Record<string, any>>;
   return { store, call, ports };
 }
+
+beforeEach(() => setSavedTextFolders((o) => getSavedFrom().foldersOf(o)));
+afterEach(() => setSavedTextFolders(null));
 
 describe('work_item text from wakes that took in outside text', () => {
   it('refuses add and every text field from a tainted wake, and still allows a status move', async () => {
@@ -441,5 +446,44 @@ describe('work_item list with closed', () => {
     expect((await call({ action: 'add', title: 'a' })).ok).toBe(true);
     expect(await call({ action: 'list' })).toMatchObject({ ok: true, closed: 0 });
     expect(await call({ action: 'list', closed: 'yes' })).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT' });
+  });
+});
+
+describe('work_item words from the owner\'s connected folders', () => {
+  const fresh = () => startConversation(BOT, { tainted: false, signedIn: false }, { fresh: true });
+  const folders = () => (conversationNoted(BOT, 'connectedRead') ? conversationFolders(BOT) : null);
+  beforeEach(() => { setConversationMarkSaver(async () => undefined); fresh(); });
+  afterEach(() => { setConversationMarkSaver(null); __resetConversationMarksForTesting(); });
+
+  it('bring the folders to the conversation that is given the item, also closed; a changed one keeps them; others bring none', async () => {
+    const { call } = harness();
+    await call({ action: 'add', title: 'Ship the parser' });
+    await call({ action: 'list' });
+    expect(folders()).toBeNull();
+    await noteConversationSaved(BOT, ['connectedRead'], ['/docs/Bills']);
+    expect(await call({ action: 'add', title: 'Remind Acme', note: 'owes 82,000' })).toMatchObject({ ok: true });
+    fresh();
+    await call({ action: 'list' });
+    expect([folders(), conversationRemembers(BOT)]).toEqual([['/docs/Bills'], true]);
+    // Changed in a conversation that read nothing.
+    fresh();
+    await call({ action: 'update', n: 2, note: 'owes 82,000 since May' });
+    fresh();
+    expect(foldersOfOrigins(getSavedFrom().of(BOT, ['owes 82,000 since May']) ?? ['none'])).toEqual(['/docs/Bills']);
+    await call({ action: 'close', n: 2 });
+    fresh();
+    await call({ action: 'list', closed: true });
+    expect(folders()).toEqual(['/docs/Bills']);
+  });
+
+  it('are not given when that could not be saved', async () => {
+    const { call } = harness();
+    await noteConversationSaved(BOT, ['connectedRead'], ['/docs/Bills']);
+    await call({ action: 'add', title: 'Remind Acme of the 82,000' });
+    fresh();
+    setConversationMarkSaver(async () => { throw new Error('disk'); });
+    const r = await call({ action: 'list' });
+    expect(r).toMatchObject({ ok: false });
+    expect(JSON.stringify(r)).not.toContain('82,000');
   });
 });

@@ -8,7 +8,7 @@ import type { BotProfile } from '../../../shared/bot';
 import { BotFileRecords, contentHash } from '../botFileRecords';
 import { checkConnectedSearch, closedNameOf, connectedDenyRules, decideConnectedRead, deepest, isDownloads, noteCoveredFolders, placeRefusal, type ConnectedContext, type PlaceContext } from '../connectedFolders';
 import { connectedFolderHandlers } from '../connectedFolderOwner';
-import { __resetConversationMarksForTesting, noteConversationSaved, setConversationMarkSaver, startConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, noteFoldersShown, noteConversationSaved, setConversationMarkSaver, startConversation } from '../conversationMarks';
 import { LookAroundStore } from '../lookAround';
 import { setWakeQueue } from '../wakeQueue';
 import { handleLookSuggest } from '../../pipe/handlers/look.rpc';
@@ -287,11 +287,15 @@ it('a suggestion carries what its look had read by then: the folders, by either 
   const p = put('docs/a.md');
   setWakeQueue({ running: () => ({ id: 'w-look' }) } as never);
   const store = new LookAroundStore({ file: path.join(dir, 'look.json') });
+  const note = `saved:${BOT}:${'a'.repeat(64)}`;
   let connected = [folder, { ...folder, path: path.join(dir, 'other') }];
   const suggest = (title: string) => handleLookSuggest({ title, why: 'w', ask: `do ${title}` }, { bot: { botId: BOT } } as never, { store: () => store, bot: () => ({ connected }) as never, wakeId: () => 'w-look', isLook: () => true });
   try {
     startConversation(BOT, { tainted: false, signedIn: false }, { ofWake: true });
     expect(suggest('before')).toMatchObject({ ok: true });
+    // From a note of its own: known by where its words come from alone.
+    noteFoldersShown(BOT, [note]);
+    expect(suggest('remembered')).toMatchObject({ ok: true });
     list = [{ ...folder, noSearch: true }];
     const real = { ...ctx, note: undefined, mark: undefined };
     expect(await decideConnectedRead('Read', { file_path: p }, folder, real)).toMatchObject({ ok: true });
@@ -303,7 +307,8 @@ it('a suggestion carries what its look had read by then: the folders, by either 
     connected = connected.slice(1);
     expect(suggest('late')).toMatchObject({ ok: false, message: expect.stringContaining('disconnected') });
     store.ended(BOT, 'w-look', 'done', 0);
-    expect(store.suggestions(BOT).map((s) => [s.title, s.noSearch, s.folders])).toEqual([['before', undefined, undefined], ['after', true, [folder.path]], ['both', true, [folder.path, path.join(dir, 'other')]]]);
+    expect(store.suggestions(BOT).map((s) => s.from)).toEqual([undefined, [note], [note, folder.path], [note, folder.path, path.join(dir, 'other')]]);
+    expect(store.suggestions(BOT).map((s) => [s.title, s.noSearch, s.folders])).toEqual([['before', undefined, undefined], ['remembered', undefined, undefined], ['after', true, [folder.path]], ['both', true, [folder.path, path.join(dir, 'other')]]]);
     await store.flush();
   } finally {
     setWakeQueue(null);

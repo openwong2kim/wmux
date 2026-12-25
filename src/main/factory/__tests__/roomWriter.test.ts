@@ -240,7 +240,13 @@ describe('RoomWriter store', () => {
     const file = path.join(dir, 'ws1.jsonl');
     const lines = fs.readFileSync(file, 'utf8').trim().split('\n');
     fs.writeFileSync(file, [...lines.slice(0, -1), '{torn', lines.at(-1), ''].join('\n'));
-    expect(lost(writer())).toBe(now);
+    // As of the start that found it: the next line may be an old card's newer version.
+    now += 1000;
+    const found = now;
+    expect(lost(writer())).toBe(found);
+    // Later starts do not move it on.
+    now += 5000;
+    expect(lost(writer())).toBe(found);
   });
 
   it('skips torn and foreign lines on load', () => {

@@ -21,6 +21,9 @@
 // The mark goes onto a path before the write and comes off only once a whole
 // new content is there: a write that never lands takes no mark away.
 //
+// The same is kept of the folders the owner connected that a file's words come
+// from (`folders`, `from`): whoever reads the file has read in those too.
+//
 // A file main put into, or moved within, the owner's connected folders
 // (folderChanges.ts) is no work folder's: when it carries outside text its whole
 // path is kept too (`placed`), so that it stays known after the owner changed it.
@@ -33,7 +36,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getWmuxDir } from '../../daemon/config';
 import { atomicWriteJSONSync } from '../../daemon/util/atomicWrite/core';
+import { fitOrigins } from './conversationMarks';
+import { readOrBak } from './readOrBak';
+import { unknownOrigins } from './savedFrom';
 import { BOT_ID_RE } from '../../shared/bot';
+import { UNKNOWN_FOLDER, sanitizeConversationFolders } from '../../shared/room';
 
 const VERSION = 1;
 export const BOT_FILE_RECORDS_LIMITS = Object.freeze({
@@ -56,6 +63,8 @@ export interface BotFileRecord {
   size?: number;
   /** Written in a conversation that had taken in outside text. */
   outside: boolean;
+  /** The connected folders its words come from. */
+  folders?: string[];
   at: number;
   /** A write that has not been seen to end. */
   pending?: PendingWrite;
@@ -68,6 +77,8 @@ export interface PendingWrite {
   next: string | null;
   /** `next` is the whole content, from a conversation without outside text. */
   clean?: true;
+  /** With `clean`: the folders of the conversation that wrote it. */
+  folders?: string[];
   /** The record before it; null: none. */
   prior: BotFileRecord | null;
 }
@@ -80,6 +91,8 @@ interface Data {
   bots: Map<string, Map<string, BotFileRecord>>;
   /** sha256 of marked content → its size. */
   marked: Map<string, number>;
+  /** sha256 of content from connected folders → its size and those. */
+  from: Map<string, { size: number; folders: string[] }>;
   /** Per bot: the size of files it made whose records made room for others.
    *  They still count (madeBytes). */
   dropped: Map<string, number>;
@@ -97,6 +110,8 @@ export function contentHash(data: string | Buffer): string {
 }
 
 const HASH_RE = /^[0-9a-f]{64}$/;
+const isFolders = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.every((f) => typeof f === 'string'));
+const both = (a: readonly string[] | undefined, b: readonly string[] | undefined): string[] | undefined => (a || b ? sanitizeConversationFolders(fitOrigins([...(a ?? []), ...(b ?? [])])) ?? [] : undefined);
 const isHash = (v: unknown): v is string | null => v === null || (typeof v === 'string' && HASH_RE.test(v));
 
 /** As readContent, for a file too big to read on main's thread. */
@@ -126,21 +141,21 @@ export function readContent(abs: string): { hash: string; size: number } | null 
 
 function isPending(raw: unknown): raw is PendingWrite {
   const p = raw as Partial<PendingWrite> | null;
-  return !!p && typeof p === 'object' && isHash(p.was) && isHash(p.next) && (p.clean === undefined || p.clean === true) && (p.prior === null || (isRecord(p.prior) && p.prior.pending === undefined));
+  return !!p && typeof p === 'object' && isHash(p.was) && isHash(p.next) && (p.clean === undefined || p.clean === true) && isFolders(p.folders) && (p.prior === null || (isRecord(p.prior) && p.prior.pending === undefined));
 }
 
 function isRecord(raw: unknown): raw is BotFileRecord {
   const r = raw as Partial<BotFileRecord> | null;
   return !!r && typeof r === 'object' && typeof r.path === 'string' && r.path.length > 0 && typeof r.outside === 'boolean' && Number.isSafeInteger(r.at)
-    && isHash(r.hash) && (r.made === undefined || r.made === true) && (r.size === undefined || Number.isSafeInteger(r.size)) && (r.pending === undefined || isPending(r.pending));
+    && isHash(r.hash) && isFolders(r.folders) && (r.made === undefined || r.made === true) && (r.size === undefined || Number.isSafeInteger(r.size)) && (r.pending === undefined || isPending(r.pending));
 }
 
 /** null: not a file this build can read. */
 function parse(raw: unknown): Data | null {
-  const d = raw as { version?: unknown; bots?: unknown; marked?: unknown; dropped?: unknown; placed?: unknown } | null;
+  const d = raw as { version?: unknown; bots?: unknown; marked?: unknown; from?: unknown; dropped?: unknown; placed?: unknown } | null;
   if (!d || typeof d !== 'object' || d.version !== VERSION || !d.bots || typeof d.bots !== 'object' || !Array.isArray(d.marked)) return null;
   if (d.placed !== undefined && !(Array.isArray(d.placed) && d.placed.every((p) => typeof p === 'string'))) return null;
-  const out: Data = { bots: new Map(), marked: new Map(), dropped: new Map(), placed: new Set((d.placed ?? []) as string[]) };
+  const out: Data = { bots: new Map(), marked: new Map(), from: new Map(), dropped: new Map(), placed: new Set((d.placed ?? []) as string[]) };
   for (const [botId, files] of Object.entries(d.bots)) {
     if (!BOT_ID_RE.test(botId) || !Array.isArray(files) || !files.every(isRecord)) return null;
     out.bots.set(botId, new Map(files.map((r) => [keyOf(r.path), r])));
@@ -148,6 +163,11 @@ function parse(raw: unknown): Data | null {
   for (const m of d.marked as unknown[]) {
     if (!Array.isArray(m) || typeof m[0] !== 'string' || !HASH_RE.test(m[0]) || !Number.isSafeInteger(m[1])) return null;
     out.marked.set(m[0], m[1] as number);
+  }
+  if (d.from !== undefined && !Array.isArray(d.from)) return null;
+  for (const m of (d.from ?? []) as unknown[]) {
+    if (!Array.isArray(m) || typeof m[0] !== 'string' || !HASH_RE.test(m[0]) || !Number.isSafeInteger(m[1]) || !Array.isArray(m[2]) || !isFolders(m[2])) return null;
+    out.from.set(m[0], { size: m[1] as number, folders: m[2] as string[] });
   }
   for (const [botId, n] of Object.entries(d.dropped ?? {})) if (Number.isSafeInteger(n) && (n as number) > 0) out.dropped.set(botId, n as number);
   return out;
@@ -185,9 +205,9 @@ export class BotFileRecords {
   private load(): Data | null {
     if (this.data) return this.data;
     try {
-      this.data = parse(JSON.parse(fs.readFileSync(this.file(), 'utf8')));
+      this.data = parse(JSON.parse(readOrBak(this.file())));
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') this.data = { bots: new Map(), marked: new Map(), dropped: new Map(), placed: new Set() };
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') this.data = { bots: new Map(), marked: new Map(), from: new Map(), dropped: new Map(), placed: new Set() };
     }
     return this.data;
   }
@@ -200,6 +220,7 @@ export class BotFileRecords {
         version: VERSION,
         bots: Object.fromEntries([...next.bots].map(([id, files]) => [id, [...files.values()]])),
         marked: [...next.marked],
+        ...(next.from.size > 0 ? { from: [...next.from].map(([h, c]) => [h, c.size, c.folders]) } : {}),
         ...(next.dropped.size > 0 ? { dropped: Object.fromEntries(next.dropped) } : {}),
         ...(next.placed.size > 0 ? { placed: [...next.placed] } : {}),
       }, { durable: true });
@@ -212,7 +233,8 @@ export class BotFileRecords {
     }
   }
 
-  private put(d: Data, botId: string, r: BotFileRecord, content?: { hash: string; size: number }): Data | null {
+  /** `of`: what `content` holds, where it is not what the record says. */
+  private put(d: Data, botId: string, r: BotFileRecord, content?: { hash: string; size: number }, of: Pick<BotFileRecord, 'outside' | 'folders'> = r): Data | null {
     const files = new Map(d.bots.get(botId) ?? []);
     const key = keyOf(r.path);
     files.delete(key);
@@ -220,19 +242,31 @@ export class BotFileRecords {
     let gone = 0;
     for (const [k, f] of files) {
       if (files.size <= BOT_FILE_RECORDS_LIMITS.PATHS_PER_BOT) break;
-      if (f.outside || k === key) continue;
+      if (f.outside || f.folders || k === key) continue;
+      files.delete(k);
+      if (f.made) gone += f.size ?? 0;
+    }
+    // Then those of folders alone that are known by their content as well.
+    for (const [k, f] of files) {
+      if (files.size <= BOT_FILE_RECORDS_LIMITS.PATHS_PER_BOT) break;
+      if (f.outside || f.pending || k === key || f.hash === null || !d.from.has(f.hash)) continue;
       files.delete(k);
       if (f.made) gone += f.size ?? 0;
     }
     if (files.size > BOT_FILE_RECORDS_LIMITS.PATHS_PER_BOT) return null;
     let marked = d.marked;
     // An empty file holds no text, and every empty file is the same.
-    if (r.outside && content && content.size > 0 && !marked.has(content.hash)) {
+    if (of.outside && content && content.size > 0 && !marked.has(content.hash)) {
       if (marked.size >= BOT_FILE_RECORDS_LIMITS.MARKED) return null;
       marked = new Map(marked).set(content.hash, content.size);
     }
+    let from = d.from;
+    if (of.folders && content && content.size > 0) {
+      if (from.size >= BOT_FILE_RECORDS_LIMITS.MARKED && !from.has(content.hash)) return null;
+      from = new Map(from).set(content.hash, { size: content.size, folders: both(from.get(content.hash)?.folders, of.folders) ?? [] });
+    }
     const dropped = gone > 0 ? new Map(d.dropped).set(botId, (d.dropped.get(botId) ?? 0) + gone) : d.dropped;
-    return { ...d, bots: new Map(d.bots).set(botId, files), marked, dropped };
+    return { ...d, bots: new Map(d.bots).set(botId, files), marked, from, dropped };
   }
 
   /** The files the bot made that nobody else changed since, as recorded; null:
@@ -251,18 +285,20 @@ export class BotFileRecords {
    *  what that is by hash; `clean`:
    *  that is what the bot wrote whole, from a conversation without outside
    *  text. Null: it may not run. The mark only goes on here. */
-  writing(botId: string, rel: string, abs: string, w: { outside: boolean; content?: string; holds?: { hash: string; size: number }; clean?: boolean }): PendingWrite | null {
+  writing(botId: string, rel: string, abs: string, w: { outside: boolean; folders?: readonly string[] | null; content?: string; holds?: { hash: string; size: number }; clean?: boolean }): PendingWrite | null {
     const d = this.load();
     if (!d || !BOT_ID_RE.test(botId)) return null;
     const before = this.get(botId, rel);
     // One write may start while another of the same file runs: what was before
     // both is not known then.
     const { pending: unfinished, ...rest } = before ?? ({} as BotFileRecord);
-    const prior: BotFileRecord | null = !before ? null : unfinished ? { path: rest.path, hash: null, outside: rest.outside, at: rest.at } : before;
+    const prior: BotFileRecord | null = !before ? null : unfinished ? { path: rest.path, hash: null, outside: rest.outside, ...(rest.folders ? { folders: rest.folders } : {}), at: rest.at } : before;
     const next = w.holds ? w.holds : w.content === undefined ? null : { hash: contentHash(w.content), size: Buffer.byteLength(w.content) };
-    const pending: PendingWrite = { was: readContent(abs)?.hash ?? null, next: next?.hash ?? null, ...(w.clean && next ? { clean: true as const } : {}), prior };
+    const pending: PendingWrite = { was: readContent(abs)?.hash ?? null, next: next?.hash ?? null, ...(w.clean && next ? { clean: true as const, ...(w.folders ? { folders: [...w.folders] } : {}) } : {}), prior };
     const outside = w.outside || before?.outside === true;
-    const data = this.put(d, botId, { path: rel.split(path.sep).join('/'), hash: null, outside, at: this.now(), pending }, !w.clean && outside && next ? next : undefined);
+    const folders = both(before?.folders, w.folders ?? undefined);
+    const whole = pending.clean ? pending.folders : folders;
+    const data = this.put(d, botId, { path: rel.split(path.sep).join('/'), hash: null, outside, ...(folders ? { folders } : {}), at: this.now(), pending }, next ?? undefined, { outside: !w.clean && outside, ...(whole ? { folders: whole } : {}) });
     return data !== null && this.save(data) ? pending : null;
   }
 
@@ -285,12 +321,14 @@ export class BotFileRecords {
     }
     // Gone, or changed by somebody else meanwhile: nothing here is the bot's.
     if (!now) {
-      this.settleAs(d, botId, { path: r.path, hash: call.next, outside: r.outside, at: r.at });
+      this.settleAs(d, botId, { path: r.path, hash: call.next, outside: r.outside, ...(r.folders ? { folders: r.folders } : {}), at: r.at });
       return;
     }
-    const outside = r.outside && !(landed && call.clean && now.hash === call.next);
+    const whole = landed && call.clean === true && now.hash === call.next;
+    const outside = r.outside && !whole;
+    const folders = whole ? call.folders : r.folders;
     const made = landed && (call.was === null || (call.prior?.made === true && call.prior.hash === call.was));
-    this.settleAs(d, botId, { path: r.path, hash: now.hash, ...(made ? { made: true as const, size: now.size } : {}), outside, at: r.at }, now);
+    this.settleAs(d, botId, { path: r.path, hash: now.hash, ...(made ? { made: true as const, size: now.size } : {}), outside, ...(folders ? { folders } : {}), at: r.at }, now);
   }
 
   private settleAs(d: Data, botId: string, r: BotFileRecord, content?: { hash: string; size: number }): void {
@@ -323,8 +361,10 @@ export class BotFileRecords {
   remember(botId: string, root: string, abs: string): boolean {
     const d = this.load();
     if (!d) return false;
-    if (d.marked.size === 0 && ![...(d.bots.get(botId)?.values() ?? [])].some((r) => r.outside)) return true;
+    if (d.marked.size === 0 && d.from.size === 0 && ![...(d.bots.get(botId)?.values() ?? [])].some((r) => r.outside || r.folders)) return true;
     const marked = new Map(d.marked);
+    const from = new Map(d.from);
+    let more = false;
     let left: number = BOT_FILE_RECORDS_LIMITS.WALK;
     const queue = [abs];
     try {
@@ -333,17 +373,25 @@ export class BotFileRecords {
         if (left < 0) return false;
         const st = fs.lstatSync(at);
         if (st.isDirectory()) queue.push(...fs.readdirSync(at).map((n) => path.join(at as string, n)));
-        else if (st.isFile() && this.fileMarks(botId, root, path.relative(root, at), at)) {
+        else if (st.isFile()) {
+          const outside = this.fileMarks(botId, root, path.relative(root, at), at);
+          const folders = this.fileFolders(d, botId, root, at);
+          if (!outside && !folders) continue;
           const c = readContent(at);
           if (!c) return false;
-          if (c.size > 0) marked.set(c.hash, c.size);
+          if (c.size === 0) continue;
+          if (outside) marked.set(c.hash, c.size);
+          if (folders && from.get(c.hash)?.folders.join('\0') !== folders.join('\0')) {
+            from.set(c.hash, { size: c.size, folders: both(from.get(c.hash)?.folders, folders) ?? [] });
+            more = true;
+          }
         }
       }
     } catch {
       return false;
     }
-    if (marked.size === d.marked.size) return true;
-    return marked.size <= BOT_FILE_RECORDS_LIMITS.MARKED && this.save({ ...d, marked });
+    if (marked.size === d.marked.size && !more) return true;
+    return Math.max(marked.size, from.size) <= BOT_FILE_RECORDS_LIMITS.MARKED && this.save({ ...d, marked, from });
   }
 
   /** A file or folder moved within the work folder: its records go along,
@@ -475,6 +523,64 @@ export class BotFileRecords {
       return true;
     }
     return false;
+  }
+
+  /** Those of one file, by its path, then by its content. */
+  private fileFolders(d: Data, botId: string, root: string, abs: string): string[] | undefined {
+    const files = d.bots.get(botId);
+    const here = files?.get(keyOf(path.relative(root, abs)))?.folders;
+    if (here) return here;
+    // As in fileMarks: a file on its way may be this one.
+    for (const r of files?.values() ?? []) if (r.folders && r.pending && r.pending.was !== null && !fs.existsSync(path.join(root, r.path))) return r.folders;
+    if (d.from.size === 0) return undefined;
+    try {
+      const size = fs.statSync(abs).size;
+      if (size === 0 || ![...d.from.values()].some((c) => c.size === size)) return undefined;
+      return d.from.get(contentHash(fs.readFileSync(abs)))?.folders;
+    } catch {
+      return [UNKNOWN_FOLDER];
+    }
+  }
+
+  /** Those of every file the bot has a record of, with `out`; null: none. */
+  private anyFolders(d: Data, botId: string, out: string[] | undefined): string[] | null {
+    let all = out;
+    for (const r of d.bots.get(botId)?.values() ?? []) all = both(all, r.folders);
+    return all ?? null;
+  }
+
+  /** The connected folders that reading `abs`, a file or a folder in the work
+   *  folder `root`, brings words from (conversationMarks.ts foldersOfWords); null: none. */
+  foldersIn(botId: string, root: string, abs: string): string[] | null {
+    const d = this.load();
+    if (!d) return unknownOrigins(botId);
+    if (d.from.size === 0 && ![...(d.bots.get(botId)?.values() ?? [])].some((r) => r.folders)) return null;
+    let out: string[] | undefined;
+    let left: number = BOT_FILE_RECORDS_LIMITS.WALK;
+    const queue = [abs];
+    const linked = new Set<string>();
+    try {
+      const inside = `${fs.realpathSync(root)}${path.sep}`;
+      for (let at = queue.pop(); at !== undefined; at = queue.pop()) {
+        // Too many to look at: any file this bot has a record of may be there.
+        if (--left < 0) return this.anyFolders(d, botId, out);
+        const st = at === abs ? fs.statSync(at) : fs.lstatSync(at);
+        if (st.isSymbolicLink()) {
+          // One that leads nowhere, or out of the folder, brings no file of the bot's.
+          const to = fs.existsSync(at) ? fs.realpathSync(at) : '';
+          if (to.startsWith(inside) && !linked.has(to)) {
+            linked.add(to);
+            queue.push(path.join(root, to.slice(inside.length)));
+          }
+          continue;
+        }
+        if (st.isDirectory()) queue.push(...fs.readdirSync(at).map((n) => path.join(at as string, n)));
+        else out = both(out, this.fileFolders(d, botId, root, at));
+      }
+    } catch {
+      return this.anyFolders(d, botId, out);
+    }
+    return out ?? null;
   }
 
   /** The bot is gone: its paths with it. The marked contents stay: its

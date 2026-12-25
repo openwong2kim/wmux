@@ -37,6 +37,8 @@
 // Anyone else is refused. Before the module started every method answers
 // `not_started`.
 
+import { UNKNOWN_FOLDER } from '../../../shared/room';
+import os from 'node:os';
 import { ipcMain, type BrowserWindow } from 'electron';
 import { BOT_EVENT, type BotBinding, type BotEventPayload } from '../../../shared/bot';
 import { TidyRunner, sdkTidyAsk } from '../../factory/botMemoryTidyRun';
@@ -49,6 +51,8 @@ import { resolveClaudeExecutable } from '../../claude/resolveClaudeExecutable';
 import { resolveBackgroundLaunch } from '../../account/backgroundLaunchAccount';
 import { dmThreadId } from '../../../shared/room';
 import { MEMORY_TIDY_IPC } from '../../../shared/botMemoryTidy';
+import { SAVED_FROM_IPC, SAVED_FROM_TEXTS_MAX } from '../../../shared/botSavedFrom';
+import { homeShortPath } from '../../factory/botCreate';
 import { botClaudeAuthMode } from '../../../shared/factorySettings';
 import { getFactorySettings } from '../../factory/factorySettings';
 import { forgetApprovedEntry, forgetTidyStateOf, forgetTidyStateOfRemovedBots, getTidyRunner, markNotesSeen, readTidyStatus, recordApprovedEntry, setTidyEnabled } from '../../factory/botMemoryTidy';
@@ -56,14 +60,16 @@ import { BOT_MEMORY_IPC, BOT_MEMORY_RPC, MEMORY_READ_REMOVED, MEMORY_TARGETS, RE
 import type { RpcContext } from '../../../shared/rpc';
 import type { WakeReason } from '../../../shared/wake';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
-import { applyMemoryChange, clearMemory, entriesUsage, forgetMemoryOfRemovedBots, loadable, planMemoryChange, readMemoryView, readTidyInput, readHistoryView, removeMemoryEntry, removeTidyRow, undoHistoryRow, undoTidyRun, updateMemory } from '../../factory/botMemory';
+import { storedNotes, applyMemoryChange, clearMemory, entriesUsage, forgetMemoryOfRemovedBots, loadable, planMemoryChange, readMemoryView, readTidyInput, readHistoryView, removeMemoryEntry, removeTidyRow, undoHistoryRow, undoTidyRun, updateMemory } from '../../factory/botMemory';
 import { expireHistory } from '../../factory/botMemoryHistory';
 import { getApprovalService, ownerAskedTextProblem, type ApprovalOwnerProfileHost, type OwnerAsk } from '../../factory/approvals';
 import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
 import { guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
 import { getBotRuntime, onBotRemoved } from '../../factory/BotRuntime';
-import { expireRemovedNotes, readRemovedNotes } from '../../factory/botMemoryRemoved';
-import { conversationMarks, conversationSignedIn, noteMarkRefusal, type ConversationMarks } from '../../factory/conversationMarks';
+import { expireRemovedNotes, readRemovedNotes, removedTexts } from '../../factory/botMemoryRemoved';
+import { noteFoldersShown, saveConversationNotes, conversationMarks, conversationSignedIn, noteMarkRefusal, type ConversationMarks } from '../../factory/conversationMarks';
+import { getSavedFrom, savingFromConversation, setKeptTexts } from '../../factory/savedFrom';
+import { savedElsewhere, savedTextsOf } from '../../factory/rememberedTexts';
 import { sameRequestBefore } from '../../factory/earlierRuns';
 import { summarizeHandoff } from '../../factory/handoffRouter';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
@@ -212,7 +218,10 @@ export function handleMemoryUpdate(raw: unknown, ctx: RpcContext | undefined, de
   // On the owner's own words a removal is theirs: purged, never kept, and
   // its card approval goes with it.
   const before = gate.ownerWords === true && p.target === 'memory' ? readMemoryView(wmuxDir, 'memory', bot.botId).entries : [];
-  const res = updateMemory(wmuxDir, p.target, bot.botId, { action: p.action, text: p.text, match: p.match }, { ownerAsked: gate.ownerWords === true });
+  const res = updateMemory(wmuxDir, p.target, bot.botId, { action: p.action, text: p.text, match: p.match }, {
+    ownerAsked: gate.ownerWords === true,
+    record: (text, made) => savingFromConversation(bot.botId, text, made, wmuxDir),
+  });
   if (res.ok && !res.unchanged) for (const gone of before.filter((e) => !res.entries.includes(e))) forgetApproval(wmuxDir, bot.botId, gone);
   if (res.ok && !res.unchanged) {
     try {
@@ -307,7 +316,23 @@ export function ownerProfileApprovalHost(wmuxDir: () => string | null, emit: (pa
 }
 
 export function registerMemoryHandlers(router: Pick<FactoryRouter, 'register'>, deps: MemoryHandlerDeps): void {
-  router.register(BOT_MEMORY_RPC.update, async (raw, ctx?: RpcContext) => handleMemoryUpdate(raw, ctx, deps));
+  router.register(BOT_MEMORY_RPC.update, async (raw, ctx?: RpcContext) => {
+    // Every answer shows the notes, one saved since the session started too,
+    // and `removed` those that left them.
+    const dir = deps.wmuxDir();
+    if (ctx?.bot && dir) {
+      const { botId } = ctx.bot;
+      const gone = obj(raw).action === MEMORY_READ_REMOVED ? removedTexts(dir, botId) : [];
+      const from = getSavedFrom(dir).of(botId, [...storedNotes(dir, botId), ...gone]);
+      if (from) noteFoldersShown(botId, from);
+      try {
+        await saveConversationNotes(botId);
+      } catch {
+        return refuse('write_failed', 'wmux could not save that this conversation reads your notes; try again');
+      }
+    }
+    return handleMemoryUpdate(raw, ctx, deps);
+  });
 }
 
 /** The approval of a removed entry (or all, on Clear) goes; the removal
@@ -322,7 +347,7 @@ function forgetApproval(dir: string, botId: string, text?: string): void {
 
 /** The owner's read, remove and clear, for the main window. Never throws. */
 export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: Pick<MemoryHandlerDeps, 'wmuxDir' | 'emit'>): () => void {
-  const channels = [...Object.values(BOT_MEMORY_IPC), ...Object.values(MEMORY_TIDY_IPC)];
+  const channels = [...Object.values(BOT_MEMORY_IPC), ...Object.values(MEMORY_TIDY_IPC), ...Object.values(SAVED_FROM_IPC)];
   for (const c of channels) ipcMain.removeHandler(c);
   const denied = { ok: false, error: 'only the wmux window may do this' } as const;
   const notRunning = { ok: false, error: 'memory is not running yet' } as const;
@@ -344,6 +369,30 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
     } catch {
       return { ok: false, error: 'The memory could not be read.' };
     }
+  });
+  // Where the words under a line come from (savedFrom.ts).
+  const savedFrom = (e: Parameters<typeof isMainWindowSender>[0], req: unknown): { dir: string; botId: string; texts: string[] } | null => {
+    const dir = deps.wmuxDir();
+    const { botId, texts } = obj(req);
+    if (!isMainWindowSender(e, getWindow()) || !dir || typeof botId !== 'string') return null;
+    return { dir, botId, texts: Array.isArray(texts) ? texts.filter((x): x is string => typeof x === 'string').slice(0, SAVED_FROM_TEXTS_MAX) : [] };
+  };
+  ipcMain.handle(SAVED_FROM_IPC.read, async (e, req: unknown) => {
+    const r = savedFrom(e, req);
+    if (!r) return { ok: false };
+    const from = getSavedFrom(r.dir).folders(r.botId, r.texts);
+    return { ok: true, folders: from ? from.filter((f) => f !== UNKNOWN_FOLDER).map((f) => homeShortPath(f, os.homedir())) : null };
+  });
+  ipcMain.handle(SAVED_FROM_IPC.set, async (e, req: unknown) => {
+    const r = savedFrom(e, req);
+    const isPrivate = obj(req).private;
+    const ok = !!r && typeof isPrivate === 'boolean' && getSavedFrom(r.dir).setPrivate(r.botId, r.texts, isPrivate);
+    if (r && ok) changed(r.botId);
+    return { ok };
+  });
+  ipcMain.handle(SAVED_FROM_IPC.elsewhere, async (e, req: unknown) => {
+    const r = savedFrom(e, req);
+    return r ? savedElsewhere(r.dir, r.botId) : [];
   });
   ipcMain.handle(BOT_MEMORY_IPC.remove, async (e, req: unknown) => {
     if (!isMainWindowSender(e, getWindow())) return denied;
@@ -492,6 +541,8 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
   return {
     start() {
       state.dir = deps.wmuxDir();
+      const dir = state.dir;
+      setKeptTexts(dir ? (botId) => savedTextsOf(dir, botId) : null);
       // Removed notes and history rows past their 30 days go even for a bot that writes
       // nothing: now, then every hour.
       const expire = (): void => {
@@ -523,6 +574,7 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
         if (!bots || !dir) return;
         const n = forgetMemoryOfRemovedBots(dir, (id) => !!bots.get(id));
         forgetTidyStateOfRemovedBots(dir, (id) => !!bots.get(id));
+        getSavedFrom(dir).keepOnly((id) => !!bots.get(id));
         if (n > 0) console.log(`[factory] memory: the notes of ${n} deleted bot(s) removed`);
       }).catch((err) => console.warn(`[factory] memory: deleted bots not checked: ${String(err)}`));
     },
@@ -537,6 +589,7 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
       offRemoved = null;
       profileHost = null;
       state.dir = null;
+      setKeptTexts(null);
     },
   };
 }

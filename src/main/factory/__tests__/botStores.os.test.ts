@@ -70,6 +70,13 @@ describe('BotStore', () => {
     clock += 31 * 24 * 3600_000 + 1;
     change((u) => { takePage(u, clock); });
     expect(s.usageOf(r.bot.id).sent?.webUses).toEqual({ from: 1_000_000, searches: [], pages: [1_000_002, clock] });
+    // A damaged count is whole only from now on, and a damaged list says so.
+    const start = Date.now();
+    change((u) => { u.sent = { from: 1, webUses: { from: 1, searches: ['x', 5] as never, pages: [6] }, prs: [{}] as never }; });
+    const sent = s.usageOf(r.bot.id).sent;
+    expect(sent).toMatchObject({ webUses: { searches: [5], pages: [6] } });
+    expect(sent?.webUses?.from).toBeGreaterThanOrEqual(start);
+    expect(sent?.lostUpTo).toBeGreaterThanOrEqual(start);
   });
 
   it('keeps when a worker of each task last ran, a resume long after its task included', () => {

@@ -739,7 +739,7 @@ describe('TaskLedger — dispatch', () => {
     expect(await ledger.recordReadFolders('wtask-x', [])).toBe(true);
     expect(await ledger.recordReadFolders('wtask-x', ['/letters'])).toBe(true);
     expect(await ledger.recordReadFolders('wtask-gone', ['/letters'])).toBe(false);
-    expect(open().get('wtask-x')).toMatchObject({ rev: 1, dispatch: { readFolders: ['/letters'] } });
+    expect(open().get('wtask-x')).toMatchObject({ rev: 1, dispatch: { readFolders: ['?', '/letters'] } });
     // It survives a reload.
     expect(open().get('wtask-h')?.dispatch).toMatchObject({ handoffId: 'h-1', routineRun: { routineId: 'rt-1', wakeId: 'w-1' }, readFolders: ['/docs'] });
   });

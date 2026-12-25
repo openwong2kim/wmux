@@ -277,6 +277,28 @@ export class FolderChanges {
     return c ? view(c) : null;
   }
 
+  /** Whether a change of the bot waits for the owner, or is at work, in or
+   *  around `folder`. */
+  waitsIn(botId: string, folder: string): boolean {
+    return [...this.all.values()].some((c) => c.botId === botId && ['pending', 'applying', 'stopped', 'undoing'].includes(c.state) && overlap(c.roots, [folder]));
+  }
+
+  /** The files that a step of any bot's change took from a path or put there,
+   *  from the moment it began: asked by the path, as it is now. */
+  placed(): (p: string) => ReadonlyArray<{ id: string; size: number }> {
+    const at = new Map<string, Array<{ id: string; size: number }>>();
+    for (const c of this.all.values()) {
+      for (const s of c.steps) {
+        if (s.status === 'todo') continue;
+        for (const e of [s.to, ...(s.from ? [s.from] : [])]) {
+          const key = keyOf(abs(e));
+          at.set(key, [...(at.get(key) ?? []), { id: s.id, size: s.size }]);
+        }
+      }
+    }
+    return (p) => at.get(keyOf(p)) ?? [];
+  }
+
   // ── The bot ───────────────────────────────────────────────────────────────
 
   async propose(raw: unknown, ctx: BotFilesContext): Promise<FolderChangeResult> {
@@ -803,6 +825,15 @@ function view(c: Change): FolderChangeView {
     canFinish: c.state === 'stopped' && !c.steps.some(takenBack),
     ...(c.state === 'applied' ? { undoUntil: c.since + FOLDER_CHANGE_LIMITS.KEEP_MS } : {}),
   };
+}
+
+let current: FolderChanges | null = null;
+/** Set once the store is read (null when it is let go). */
+export function setFolderChanges(all: FolderChanges | null): void {
+  current = all;
+}
+export function getFolderChanges(): FolderChanges | null {
+  return current;
 }
 
 /** Told when the owner disconnects a folder or sets it to read only. */

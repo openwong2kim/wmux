@@ -243,7 +243,8 @@ describe('handChangeReporter', () => {
   it('pushes every change and posts a 1:1 line only when a hand-off is made or ends, naming the panes', () => {
     const sent: unknown[] = [];
     const posted: string[] = [];
-    const report = handChangeReporter({ send: (p) => sent.push(p), post: (_b, l) => posted.push(l) });
+    const drives: boolean[] = [];
+    const report = handChangeReporter({ send: (p) => sent.push(p), post: (_b, l, d) => { posted.push(l); drives.push(d); } });
     const until = new Date(2026, 11, 9, 15, 0).getTime();
     const grant = { grantId: 'g-1', botId: BOT, workspaceId: 'ws', createdAt: 0, until, log: [], panes: [{ ptyId: 'p1', level: 'drive' as const, tag: 'api' }, { ptyId: 'p2', level: 'watch' as const }] };
     report(BOT, grant, { kind: 'granted' });
@@ -259,6 +260,8 @@ describe('handChangeReporter', () => {
       '#api is yours again: the agent in it changed.',
       'a pane is yours again: you took it back.',
     ]);
+    // The last one it could only read.
+    expect(drives).toEqual([true, true, true, false]);
     expect(handLine(grant, { kind: 'logged' }, [])).toBeNull();
   });
 });

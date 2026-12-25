@@ -310,7 +310,7 @@ describe('wholeSince', () => {
     expect(make().wholeSince()).toBe(START);
   });
 
-  it('is the next readable line after a corrupt one, and stays so after a restart', () => {
+  it('is the start that found a damaged line, whatever the next line says, and does not move with later starts', () => {
     const log = make();
     log.append(taskDone('t1', { at: NOW - 9 * DAY }));
     log.append(taskDone('t2', { at: NOW - 5 * DAY }));
@@ -319,10 +319,29 @@ describe('wholeSince', () => {
     const [a, b, c] = lines();
     fs.writeFileSync(path.join(dir, FACTS_FILENAME), [a, 'not json', b, c, ''].join('\n'));
     const again = make();
-    expect(again.wholeSince()).toBe(NOW - 5 * DAY);
+    expect(again.wholeSince()).toBe(NOW);
     again.dispose();
-    fs.writeFileSync(path.join(dir, FACTS_FILENAME), [b, c, ''].join('\n'));
-    expect(make().wholeSince()).toBe(NOW - 5 * DAY);
+    expect(lines()).toHaveLength(3);
+    expect(make({ now: () => NOW + 3 * DAY }).wholeSince()).toBe(NOW);
+  });
+
+  it('is saved when a fact could not be written, though the app then crashes', () => {
+    vi.useFakeTimers();
+    try {
+      const log = make();
+      log.append(taskDone('t1'));
+      const full = (): never => { throw new Error('disk full'); };
+      const spies = [vi.spyOn(fsModule, 'writeSync').mockImplementation(full), vi.spyOn(fsModule, 'writeFileSync').mockImplementation(full)];
+      expect(log.append(taskDone('t2'))).toBeNull();
+      // The mark cannot be saved at first, either.
+      vi.advanceTimersByTime(1_500);
+      spies.forEach((x) => x.mockRestore());
+      vi.advanceTimersByTime(5_000);
+      // No dispose: a crash.
+      expect(make({ now: () => NOW + DAY }).wholeSince()).toBe(NOW);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('is saved before the start drops the damaged line with the old ones, though the app then crashes', () => {
@@ -338,7 +357,7 @@ describe('wholeSince', () => {
     make(later);
     expect(lines()).toHaveLength(1);
     // No dispose: a crash. The next start still knows.
-    expect(make(later).wholeSince()).toBe(NOW - 5 * DAY);
+    expect(make({ now: () => NOW + 4 * DAY }).wholeSince()).toBe(NOW + 2 * DAY);
   });
 
   it('is now when the file could not be read', () => {

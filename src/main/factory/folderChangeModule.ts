@@ -27,7 +27,7 @@ import { botWorkRoots, ensureBotWorkFolder } from './botWorkFolder';
 import { conversationNoted } from './conversationMarks';
 import { registerFactoryRpcModule } from './factoryHost';
 import { getFactLog } from './factLog';
-import { FolderChanges, onFolderClosed } from './folderChanges';
+import { FolderChanges, onFolderClosed, setFolderChanges } from './folderChanges';
 import { getRoomWriter, type RoomWriter } from './roomWriter';
 import { getWakeQueue } from './wakeQueue';
 import { guestGateProvenance, lookGate } from './wakeTaint';
@@ -185,6 +185,7 @@ registerFactoryRpcModule('folder-changes', (router, deps) => {
     const all = store;
     reading ??= all.load().then(() => {
       read = true;
+      setFolderChanges(all);
       const writer = getRoomWriter();
       if (writer) reconcileCards(writer, getBotStore()?.list() ?? [], all.list());
       return all;
@@ -236,6 +237,7 @@ registerFactoryRpcModule('folder-changes', (router, deps) => {
       void changes().catch(log);
     },
     dispose() {
+      setFolderChanges(null);
       for (const f of off.splice(0)) f();
     },
   };
