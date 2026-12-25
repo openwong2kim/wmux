@@ -434,9 +434,9 @@ describe('mayAutoResume — a pane that shows the pill waits for the person', ()
     expect(mayAutoResume('p-pill', true)).toBe(true);
   });
 
-  it('the Pane effect asks it once the resume is on offer, before it plans', () => {
+  it('the Pane effect asks it once the resume is on offer, before the shell is ready', () => {
     const source = readFileSync(resolve(__dirname, '../Pane.tsx'), 'utf8');
-    expect(source).toMatch(/if \(!resumeHint \|\| !mayAutoResume\(ptyId, resumeOnStartFor\(useStore\.getState\(\), \{ ptyId \}\)\.enabled\)\) return;\s*const planLine/);
+    expect(source).toMatch(/if \(!ptyId \|\| !resumeHint \|\| !mayAutoResume\(ptyId, resumeOnStartFor\(useStore\.getState\(\), \{ ptyId \}\)\.enabled\)\) return;\s*if \(!resumePtyReady /);
   });
 });
 

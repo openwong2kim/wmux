@@ -24,7 +24,7 @@ import TerminalComponent from '../Terminal/Terminal';
 /** How many start at once; the next one waits for a place. */
 export const UNSEEN_RESUME_LIMIT = 3;
 /** A pane that has not resumed by then (a folder-trust prompt, a session that
- *  does not start) gives its place up. Showing it offers the pill, as always. */
+ *  does not start) gives its place up. Shown later it resumes in its own pane, as always. */
 export const UNSEEN_RESUME_TIMEOUT_MS = 60_000;
 /** How long the terminal stays after the line is typed, no longer in a place:
  *  it is the only one that answers the queries an agent starts with. */

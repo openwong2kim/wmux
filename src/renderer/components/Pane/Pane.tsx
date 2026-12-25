@@ -548,8 +548,10 @@ export function useAutoResume(pane: PaneLeaf, workspace: Pick<Workspace, 'metada
     workspace.metadata?.cwd,
   ];
   useEffect(() => {
-    if (!ptyId || !resumePtyReady || supervision || chatV2OwnsPane) return;
-    if (!resumeHint || !mayAutoResume(ptyId, resumeOnStartFor(useStore.getState(), { ptyId }).enabled)) return;
+    // Answered as soon as the offer is there, before the shell is ready: the
+    // pill shows by then, and a choice made after it is for the next restart.
+    if (!ptyId || !resumeHint || !mayAutoResume(ptyId, resumeOnStartFor(useStore.getState(), { ptyId }).enabled)) return;
+    if (!resumePtyReady || supervision || chatV2OwnsPane) return;
     const planLine = (wasRunning: boolean) => planAutoResume({
       ...resumeOnStartFor(useStore.getState(), { ptyId }),
       agent: resumeHint,

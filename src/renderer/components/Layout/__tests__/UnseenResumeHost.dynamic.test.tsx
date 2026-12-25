@@ -257,6 +257,22 @@ describe('UnseenResumeHost', () => {
     expect(lines()).toEqual([ownLine(1)]);
   });
 
+  it('a pane on offer before its shell is ready keeps the choice of that moment', async () => {
+    const shown = workspace('shown', leaf(1));
+    seed([shown], [1]);
+    function OwnPane() {
+      const ws = useStore((s) => s.workspaces.find((w) => w.id === shown.id))!;
+      const own = ws.rootPane as PaneLeaf;
+      useAutoResume(own, ws, splitShownTerminal(own));
+      return null;
+    }
+    await act(async () => { root.render(<OwnPane />); });
+    act(() => useStore.getState().setWorkspaceResumeAgents(shown.id, true));
+    act(() => useStore.setState((s) => { s.ptyReadyByPtyId.p1 = true as never; }));
+    await pass(5_000);
+    expect(lines()).toEqual([]);
+  });
+
   it('gives no place to a conversation whose folder is gone, or to a supervised pane', async () => {
     seed([workspace('gone', leaf(1), true), workspace('supervised', leaf(2), true)], [1, 2], {
       supervisionByPtyId: { p2: { status: 'armed', restartCount: 0 } },
