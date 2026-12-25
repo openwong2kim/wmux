@@ -61,6 +61,8 @@ describe('ShipButton', () => {
     act(() => primary().click());
     const box = document.querySelector('[data-git-ship-text]') as HTMLTextAreaElement;
     expect(document.querySelector('[data-testid="git-ship-commit"]')?.textContent).toContain('2 changed file');
+    // Typing goes into the message right away, not to the close button.
+    expect(document.activeElement).toBe(box);
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
     act(() => {
       setter.call(box, 'fix: thing');
