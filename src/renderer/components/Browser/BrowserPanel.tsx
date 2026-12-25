@@ -94,6 +94,11 @@ export function resolveHandoffTarget(
   return shown && agent ? [leaf.id, shown.id, shown.ptyId, agent.name] : null;
 }
 
+/** The page's id in main; undefined until it is attached. */
+function pageIdOf(webview: Electron.WebviewTag | null): number | undefined {
+  try { return webview?.getWebContentsId(); } catch { return undefined; }
+}
+
 export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, partition, isActive, visible, isZoomHidden, isWorkspaceVisible, occluded, onClose }: BrowserPanelProps) {
   const t = useT();
   const updateBrowserUrl = useStore((s) => s.updateBrowserUrl);
@@ -102,7 +107,9 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
   // A download an agent's step began, which main stopped: said here until the
   // page changes or it is closed, so that the page does not seem broken.
   const [stoppedDownload, setStoppedDownload] = useState<string | null>(null);
-  useEffect(() => window.electronAPI?.browser?.agentControl?.onDownloadStopped?.((id, name) => { if (id === surfaceId) setStoppedDownload(name); }), [surfaceId]);
+  useEffect(() => window.electronAPI?.browser?.agentControl?.onDownloadStopped?.((id, name, pageId) => {
+    if (id === surfaceId || (id === null && pageIdOf(webviewRef.current) === pageId)) setStoppedDownload(name);
+  }), [surfaceId]);
   useEffect(() => { setStoppedDownload(null); }, [currentUrl]);
   const [isLoading, setIsLoading] = useState(false);
   const [canGoBack, setCanGoBack] = useState(false);

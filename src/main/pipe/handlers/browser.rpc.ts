@@ -2762,7 +2762,7 @@ export function registerBrowserRpc(
     personHas: (surfaceId) => !!agentControl?.refusal(surfaceId, 'browser.lease.acquire') || helpRequests.listPending().some((r) => r.surfaceId === surfaceId),
     stopped: (surfaceId, webContentsId, download) => {
       captureManager.noteDownload(webContentsId, download);
-      getWindow()?.webContents.send(BROWSER_AGENT_CONTROL_IPC.downloadStopped, surfaceId, download.name);
+      getWindow()?.webContents.send(BROWSER_AGENT_CONTROL_IPC.downloadStopped, surfaceId ?? null, download.name, webContentsId);
     },
   });
   webviewCdpManager.setCaptureAttach((webContentsId) => {
@@ -3938,6 +3938,7 @@ export function registerBrowserRpc(
       const userHold = agentControl?.refusal(surfaceId, 'browser_tabs close');
       if (userHold) return browserTabsError('BROWSER_TABS_SCOPE_REFUSED', userHold.message);
     }
+    if (action === 'new' && url !== undefined && openerKeyOf(params)) webviewCdpManager.noteAgentOpening?.(url);
     const rendered = await sendToRenderer(getWindow, 'browser.tabs', {
       action,
       workspaceId,
@@ -4105,6 +4106,7 @@ export function registerBrowserRpc(
           }
           return { ok: true, surfaceId: reusable.surfaceId, url: url ?? reusable.url, reused: true };
         }
+        if (url && openerKey) webviewCdpManager.noteAgentOpening?.(url);
         const created = await sendToRenderer(getWindow, 'browser.tabs', {
           action: 'new',
           workspaceId,
@@ -4127,6 +4129,7 @@ export function registerBrowserRpc(
         return { ok: true, surfaceId: tab.surfaceId, url: typeof tab.url === 'string' ? tab.url : url };
       }
     }
+    if (url && openerKey) webviewCdpManager.noteAgentOpening?.(url);
     const opened = await sendToRenderer(getWindow, 'browser.open', {
       partition: wantPrivate ? PRIVATE_BROWSER_PARTITION : partitionFor(ctx),
       ...(url && { url }),

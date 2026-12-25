@@ -45,7 +45,7 @@ export interface LentLiveTab {
 }
 
 export const BROWSER_AGENT_CONTROL_IPC = {
-  /** main → renderer: a download an agent's step began was stopped (surfaceId, file name). */
+  /** main → renderer: a download an agent's step began was stopped (surfaceId or null, file name, webContentsId). */
   downloadStopped: 'browser:agent-control:download-stopped',
   /** renderer → main: every surface whose state is not the idle default. */
   list: 'browser:agent-control:list',

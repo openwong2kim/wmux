@@ -13,6 +13,9 @@ import { flattenAgentText } from '../../shared/assistantPreview';
 
 /** A server often takes a moment before it answers a click with a file. */
 export const AFTER_ACTION_MS = 2_000;
+/** A new tab opened at a file never loads a page, so nothing says which tab it
+ *  is: known by its address, for as long as a slow server may take. */
+const OPENING_MS = 30_000;
 const NAME_MAX = 80;
 
 export interface StoppedDownload {
@@ -29,15 +32,22 @@ export interface GuestDownloadsDeps {
   askedFor: (surfaceId: string) => boolean;
   /** A person has the tab: they took it over, or do a step the agent asked of them. */
   personHas: (surfaceId: string) => boolean;
-  stopped: (surfaceId: string, page: WebContents, download: StoppedDownload) => void;
+  /** No `surfaceId`: a new tab that has loaded nothing yet. */
+  stopped: (surfaceId: string | undefined, page: WebContents, download: StoppedDownload) => void;
   now?: () => number;
 }
 
 const INPUT: ReadonlySet<string> = new Set(['mouseDown', 'rawKeyDown', 'keyDown', 'touchStart', 'gestureTap']);
 
+const plainUrl = (url: string): string => {
+  try { return new URL(url).href; } catch { return url; }
+};
+
 export class GuestDownloads {
   private readonly tabs = new Map<string, { actions: number; endedAt: number; personAt: number }>();
   private readonly sessions = new WeakSet<Session>();
+  /** Addresses agents had new tabs opened at. */
+  private opened: Array<{ url: string; at: number }> = [];
 
   constructor(private readonly deps: GuestDownloadsDeps) {}
 
@@ -58,6 +68,12 @@ export class GuestDownloads {
     tab.actions = actions;
   }
 
+  /** Call before an agent's new tab is opened. */
+  noteOpening(url: string): void {
+    const now = this.now();
+    this.opened = [...this.opened.filter((o) => now - o.at < OPENING_MS), { url: plainUrl(url), at: now }];
+  }
+
   /** Call once for each page a tab gets. */
   watch(surfaceId: string, page: WebContents): void {
     page.on('input-event', (_event, input) => {
@@ -65,11 +81,18 @@ export class GuestDownloads {
       const tab = this.tab(surfaceId);
       if (tab.actions === 0) tab.personAt = this.now();
     });
-    if (this.sessions.has(page.session)) return;
-    this.sessions.add(page.session);
-    page.session.on('will-download', (event, item, from) => {
-      const id = from && this.deps.tabOf(from);
-      if (!id || !this.agentBegan(id)) return;
+    this.watchSession(page.session);
+  }
+
+  /** Call for each new page, before it loads anything. */
+  watchSession(session: Session): void {
+    if (this.sessions.has(session)) return;
+    this.sessions.add(session);
+    session.on('will-download', (event, item, from) => {
+      // Refused already: a bot's own tab (botBrowserSession.ts).
+      if (!from || event.defaultPrevented) return;
+      const id = this.deps.tabOf(from);
+      if (!(id ? this.agentBegan(id) : this.agentOpened(item.getURLChain()[0]))) return;
       event.preventDefault();
       let host = '';
       try { host = new URL(item.getURL()).host; } catch { /* none to name */ }
@@ -80,6 +103,13 @@ export class GuestDownloads {
 
   forget(surfaceId: string): void {
     this.tabs.delete(surfaceId);
+  }
+
+  /** Each opening counts once. */
+  private agentOpened(url: string | undefined): boolean {
+    const at = url === undefined ? -1 : this.opened.findIndex((o) => o.url === plainUrl(url) && this.now() - o.at < OPENING_MS);
+    if (at >= 0) this.opened.splice(at, 1);
+    return at >= 0;
   }
 
   private agentBegan(surfaceId: string): boolean {

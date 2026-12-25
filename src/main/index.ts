@@ -3878,6 +3878,7 @@ app.on('ready', async () => {
 app.on('web-contents-created', (_event, contents) => {
   if (contents.getType() !== 'webview' || isHtmlPreviewContents(contents)) return;
   applyGuestRules(contents);
+  webviewCdpManager.watchDownloads(contents);
 });
 
 app.on('window-all-closed', () => {

@@ -1,5 +1,5 @@
 import { botOfContents } from './botBrowserSession';
-import { webContents } from 'electron';
+import { webContents, type WebContents } from 'electron';
 import { randomUUID } from 'crypto';
 import { GuestDialogs, type GuestDialogNote } from './guestDialogs';
 import { GuestDownloads, type StoppedDownload } from './guestDownloads';
@@ -161,7 +161,7 @@ export class WebviewCdpManager {
     this.leaseObserver = fn;
   }
 
-  private downloadHooks: { personHas: (surfaceId: string) => boolean; stopped: (surfaceId: string, webContentsId: number, download: StoppedDownload) => void } | null = null;
+  private downloadHooks: { personHas: (surfaceId: string) => boolean; stopped: (surfaceId: string | undefined, webContentsId: number, download: StoppedDownload) => void } | null = null;
 
   /** Who has a tab, and where a stopped download of an agent's is told. */
   setDownloadHooks(hooks: NonNullable<WebviewCdpManager['downloadHooks']>): void {
@@ -175,6 +175,16 @@ export class WebviewCdpManager {
     personHas: (surfaceId) => this.downloadHooks?.personHas(surfaceId) ?? false,
     stopped: (surfaceId, page, download) => this.downloadHooks?.stopped(surfaceId, page.id, download),
   });
+
+  /** Before a page of the in-app browser loads anything (guestDownloads.ts). */
+  watchDownloads(page: WebContents): void {
+    this.downloads.watchSession(page.session);
+  }
+
+  /** Before an agent's new tab is opened at `url`. */
+  noteAgentOpening(url: string): void {
+    this.downloads.noteOpening(url);
+  }
 
   private notifyLeases(surfaceId: string, leases: number): void {
     this.downloads.noteActions(surfaceId, leases);

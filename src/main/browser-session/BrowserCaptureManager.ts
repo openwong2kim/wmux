@@ -193,6 +193,8 @@ export class BrowserCaptureManager {
    * and attaching the message listener on first call. Returns null if the
    * webContents is gone or the domains cannot be enabled.
    */
+  private readonly earlyDownloads = new Map<number, LifecycleEntry>();
+
   async ensure(webContentsId: number): Promise<CaptureState | null> {
     const existing = this.states.get(webContentsId);
     if (existing && existing.enabled) return existing;
@@ -265,6 +267,11 @@ export class BrowserCaptureManager {
     dbg.on('message', state.onMessage);
     dbg.on('detach', state.onDetach);
     this.states.set(webContentsId, state);
+    const early = this.earlyDownloads.get(webContentsId);
+    if (early) {
+      this.earlyDownloads.delete(webContentsId);
+      this.pushLifecycle(state, early);
+    }
 
     try {
       await dbg.sendCommand('Runtime.enable');
@@ -462,8 +469,14 @@ export class BrowserCaptureManager {
 
   /** Report a stopped download in the next tool result, if this guest is captured. */
   noteDownload(webContentsId: number, download: StoppedDownload): void {
+    const entry: LifecycleEntry = { type: 'download', ts: Date.now(), download };
     const state = this.states.get(webContentsId);
-    if (state) this.pushLifecycle(state, { type: 'download', ts: Date.now(), download });
+    if (state) this.pushLifecycle(state, entry);
+    // A new tab opened at a file: told once the tab has a page.
+    else {
+      this.earlyDownloads.set(webContentsId, entry);
+      if (this.earlyDownloads.size > MAX_PENDING_CLOSURES) this.earlyDownloads.delete(this.earlyDownloads.keys().next().value as number);
+    }
   }
 
   private pushLifecycle(state: CaptureState, entry: LifecycleEntry): void {

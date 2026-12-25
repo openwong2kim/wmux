@@ -13,7 +13,7 @@ function rig(over: { asked?: boolean; person?: boolean } = {}) {
   downloads.watch('s', page);
   const begins = (url = 'https://files.example/a/report.zip', name = 'report.zip', from: WebContents | null = page) => {
     const event = { preventDefault: vi.fn() };
-    onSession['will-download'](event as never, { getURL: () => url, getFilename: () => name } as never, from as never);
+    onSession['will-download'](event as never, { getURL: () => url, getURLChain: () => [url], getFilename: () => name } as never, from as never);
     return event.preventDefault.mock.calls.length > 0;
   };
   return { page, downloads, stopped, begins, pass: (ms: number) => { now += ms; }, input: (type: string) => on['input-event']({} as never, { type } as never), acts: () => { downloads.noteActions('s', 1); downloads.noteActions('s', 0); } };
@@ -57,6 +57,21 @@ describe('a download in an in-app tab', () => {
     r.downloads.noteActions('s', 1);
     expect(r.begins(undefined, undefined, { id: 8 } as WebContents)).toBe(false);
     expect(r.begins(undefined, undefined, null)).toBe(false);
+  });
+
+  it('is stopped in a new tab an agent had opened at the file, once, and not in one of a person\'s', () => {
+    const r = rig();
+    const fresh = { id: 9 } as WebContents;
+    const url = 'https://files.example/a b.zip';
+    expect(r.begins(url, 'a b.zip', fresh)).toBe(false);
+    r.downloads.noteOpening(url);
+    expect(r.begins('https://files.example/other.zip', 'other.zip', fresh)).toBe(false);
+    expect(r.begins('https://files.example/a%20b.zip', 'a b.zip', fresh)).toBe(true);
+    expect(r.stopped).toEqual([{ name: 'a b.zip', host: 'files.example' }]);
+    expect(r.begins(url, 'a b.zip', fresh)).toBe(false);
+    r.downloads.noteOpening(url);
+    r.pass(30_000);
+    expect(r.begins(url, 'a b.zip', fresh)).toBe(false);
   });
 
   it('is named in one plain line, and its session is watched once', () => {
