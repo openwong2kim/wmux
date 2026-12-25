@@ -3,7 +3,7 @@
 use std::cmp::{Ordering, max, min};
 use std::mem;
 
-use crate::index::{Boundary, Column, Line};
+use crate::index::{Boundary, Column, Line, Point};
 use crate::term::cell::{Flags, ResetDiscriminant};
 
 use crate::grid::row::Row;
@@ -13,7 +13,7 @@ use crate::wmux_alloc::{self, REFLOW, ROW};
 impl<T: GridCell + Default + PartialEq> Grid<T> {
     // wmux: xterm's default reflowCursorLine=false leaves the entire cursor
     // paragraph in place. Storage indices run from the bottom towards history.
-    // Under ConPTY's rules it is true, and no paragraph stays: an empty range.
+    // Under ConPTY's rules no paragraph stays: an empty range.
     fn cursor_paragraph(&self) -> std::ops::RangeInclusive<usize> {
         if self.conpty_rows {
             #[allow(clippy::reversed_empty_ranges)]
@@ -184,6 +184,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
     /// Grow number of columns in each row, reflowing if necessary.
     fn grow_columns(&mut self, reflow: bool, columns: usize) {
+        let conpty = (reflow && self.conpty_rows).then(|| self.before_conpty_reflow(columns));
         let cursor_paragraph = self.cursor_paragraph();
         // wmux: what xterm's widening reads (see the end of this function).
         let history_before = self.history_size();
@@ -263,9 +264,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
             let cursor_buffer_line = self.lines - self.cursor.point.line.0 as usize - 1;
 
-            // wmux: under ConPTY's rules the cursor does not shape the reflow;
-            // its row is set by xterm's rule at the end.
-            if i == cursor_buffer_line && reflow && !self.conpty_rows {
+            if i == cursor_buffer_line && reflow && conpty.is_none() {
                 // Resize cursor's line and reflow the cursor if necessary.
                 let mut target = self.cursor.point.sub(self, Boundary::Cursor, num_wrapped);
 
@@ -306,6 +305,14 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             }
 
             wmux_alloc::push(&mut reversed, row, REFLOW);
+        }
+
+        if let Some(conpty) = conpty {
+            for row in reversed.iter_mut() {
+                row.grow(columns);
+            }
+            self.finish_conpty_reflow(reversed, conpty);
+            return;
         }
 
         let removed = total_before.saturating_sub(reversed.len());
@@ -371,6 +378,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
     /// Shrink number of columns in each row, reflowing if necessary.
     fn shrink_columns(&mut self, reflow: bool, columns: usize) {
+        let conpty = (reflow && self.conpty_rows).then(|| self.before_conpty_reflow(columns));
         let cursor_paragraph = self.cursor_paragraph();
         // wmux: what xterm's narrowing reads (see the end of this function).
         let history_before = self.history_size();
@@ -399,16 +407,16 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         );
         // wmux: the paragraphs xterm leaves as they are, and whether its
         // narrowing drops rows of one it reflowed (`narrowing_plan`).
-        let plan = if reflow {
+        let plan = if reflow && conpty.is_none() {
             narrowing_plan(&rows, old_columns, columns, self.lines, self.max_scroll_limit,
-                cursor_line_before.0.max(0) as usize, &cursor_paragraph, self.conpty_rows)
+                cursor_line_before.0.max(0) as usize, &cursor_paragraph)
         } else {
             NarrowingPlan::default()
         };
         // xterm reflows the cursor's paragraph like any other once its cursor
         // row moved off it: the cursor does not shape the reflow then (its row
         // and column are set below, as xterm sets them).
-        if plan.cursor_reflowed || (reflow && self.conpty_rows) {
+        if plan.cursor_reflowed {
             self.cursor.point.column = Column(0);
         }
         let unreflowed = |i: usize| {
@@ -575,6 +583,11 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             }
         }
 
+        if let Some(conpty) = conpty {
+            self.finish_conpty_reflow(new_raw, conpty);
+            return;
+        }
+
         // Reverse iterator and use it as the new grid storage.
         let mut reversed: Vec<Row<T>> = wmux_alloc::collect(new_raw.drain(..).rev(), REFLOW);
         let added = reversed.len().saturating_sub(total_before);
@@ -632,6 +645,177 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
     }
 }
 
+/// wmux: what `finish_conpty_reflow` needs from before the reflow.
+struct ConptyReflow {
+    /// The cursor as a cell of its paragraph, and that it waits to wrap.
+    cursor: usize,
+    pending_wrap: bool,
+    /// The paragraphs below the cursor's.
+    below: usize,
+    /// The paragraphs on the screen below its top one, that one's rows for
+    /// ConPTY, and the cursor's row in it when it is there.
+    below_top: usize,
+    top_rows: usize,
+    top_cursor_row: Option<usize>,
+}
+
+/// wmux: does the row go on in the next one?
+fn wraps<T: GridCell>(row: &Row<T>) -> bool {
+    row.last().is_some_and(|cell| cell.flags().contains(Flags::WRAPLINE))
+}
+
+/// wmux: up to the last cell that is not blank, whatever its colours.
+fn text_length<T: GridCell>(row: &Row<T>) -> usize {
+    match (0..row.len()).rev().find(|&x| !row[Column(x)].is_blank()) {
+        Some(x) if row[Column(x)].flags().contains(Flags::WIDE_CHAR) => x + 2,
+        Some(x) => x + 1,
+        None => 0,
+    }
+}
+
+/// wmux: the cells a row gives to its paragraph, which goes on in the next one:
+/// a fullwidth glyph that did not fit leaves its last cell out.
+fn wrapped_length<T: GridCell>(row: &Row<T>) -> usize {
+    let spacer =
+        row.last().is_some_and(|cell| cell.flags().contains(Flags::LEADING_WIDE_CHAR_SPACER));
+    row.len() - usize::from(spacer)
+}
+
+/// wmux: a width change on a ConPTY pane, as ConPTY does it. The rule and its
+/// reasons are in src/shared/terminal/conptyReflow.ts, which does the same to
+/// xterm.js; the parity suites compare the two.
+impl<T: GridCell + Default + PartialEq> Grid<T> {
+    fn before_conpty_reflow(&mut self, columns: usize) -> ConptyReflow {
+        let lines = self.lines as i32;
+        let cursor = self.cursor.point;
+        let pending_wrap = mem::take(&mut self.cursor.input_needs_wrap);
+        let cursor_column = cursor.column.0 + usize::from(pending_wrap);
+
+        // Trailing blanks never wrap onto a row of their own.
+        for line in (0..lines).map(Line) {
+            if wraps(&self[line]) {
+                continue;
+            }
+            let text = text_length(&self[line]);
+            let alone = line <= self.topmost_line() || !wraps(&self[line - 1i32]);
+            let from = if alone { max(text, columns) } else { text };
+            if from < self.columns && trimmed_length(&self[line]) > from {
+                self[line].blank_from(from);
+            }
+        }
+
+        let mut start = cursor.line;
+        let mut offset = cursor_column;
+        while start > self.topmost_line() && wraps(&self[start - 1i32]) {
+            start -= 1i32;
+            offset += wrapped_length(&self[start]);
+        }
+
+        // A paragraph that began in the history begins at the top of the screen
+        // for ConPTY.
+        let (mut top_rows, mut column, mut top_cursor_row) = (0, 0, None);
+        for line in (0..lines).map(Line) {
+            let row = &self[line];
+            let more = wraps(row) && line.0 + 1 < lines;
+            let mut cells = if more { wrapped_length(row) } else { trimmed_length(row) };
+            if line == cursor.line && !more && !pending_wrap {
+                cells = max(cells, cursor_column + 1);
+            }
+            for x in 0..cells {
+                let flags = row[Column(x)].flags();
+                if flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    continue;
+                }
+                let width = if flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
+                if column + width > columns {
+                    top_rows += 1;
+                    column = 0;
+                }
+                if line == cursor.line && x == cursor_column {
+                    top_cursor_row = Some(top_rows);
+                }
+                column += width;
+            }
+            if line == cursor.line && top_cursor_row.is_none() {
+                top_cursor_row = Some(top_rows);
+            }
+            if !more {
+                break;
+            }
+        }
+
+        let paragraphs = |from: i32| {
+            (from..lines).filter(|&l| l + 1 == lines || !wraps(&self[Line(l)])).count()
+        };
+        let below = paragraphs(cursor.line.0) - 1;
+        let below_top = paragraphs(0) - 1;
+        // The reflow itself must not move the cursor.
+        self.cursor.point = Point::new(self.bottommost_line(), Column(0));
+        ConptyReflow {
+            cursor: offset,
+            pending_wrap,
+            below,
+            below_top,
+            top_rows: top_rows + 1,
+            top_cursor_row,
+        }
+    }
+
+    /// `rows`: the reflowed rows, the oldest first.
+    fn finish_conpty_reflow(&mut self, mut rows: Vec<Row<T>>, before: ConptyReflow) {
+        let columns = self.columns;
+        // The last row of the paragraph with `below` paragraphs under it.
+        let paragraph_end = |rows: &[Row<T>], below: usize| {
+            (0..rows.len())
+                .rev()
+                .filter(|&i| i + 1 == rows.len() || !wraps(&rows[i]))
+                .nth(below)
+                .unwrap_or(0)
+        };
+
+        let mut row = paragraph_end(&rows, before.below);
+        while row > 0 && wraps(&rows[row - 1]) {
+            row -= 1;
+        }
+        let mut column = before.cursor;
+        loop {
+            let more = wraps(&rows[row]) && row + 1 < rows.len();
+            let cells = if more { wrapped_length(&rows[row]) } else { columns };
+            if column < cells || (!more && before.pending_wrap && column == columns) {
+                break;
+            }
+            if !more {
+                // The cell under the cursor counts as text: it wraps too.
+                rows[row].put_wrap();
+                wmux_alloc::reserve(&mut rows, 1, REFLOW);
+                rows.insert(row + 1, Row::new(columns));
+            }
+            column -= cells;
+            row += 1;
+        }
+
+        // ConPTY has no history: its rows begin with the screen's.
+        let conpty_row = before.top_cursor_row.unwrap_or_else(|| {
+            row + before.top_rows - (paragraph_end(&rows, before.below_top) + 1)
+        });
+        let last = (row..rows.len()).rev().find(|&i| text_length(&rows[i]) > 0).unwrap_or(row);
+        // More rows than the screen has: the top ones leave it, but never the cursor's.
+        let needed = conpty_row + last - row + 1;
+        let line = min(conpty_row - min(conpty_row, needed.saturating_sub(self.lines)), row);
+
+        let total = row - line + self.lines;
+        wmux_alloc::resize_with(&mut rows, total, || Row::new(columns), REFLOW);
+        let gone = total.saturating_sub(self.max_scroll_limit + self.lines);
+        self.raw.replace_inner(wmux_alloc::collect(rows.drain(gone..).rev(), REFLOW));
+
+        self.cursor.point = Point::new(Line(line as i32), Column(min(column, columns - 1)));
+        self.cursor.input_needs_wrap = column == columns;
+        // ConPTY's saved cursor stays where it is on the screen.
+        self.saved_cursor.point.column = min(self.saved_cursor.point.column, Column(columns - 1));
+        self.display_offset = min(self.display_offset, self.history_size());
+    }
+}
+
 /// wmux: what xterm's narrowing does that this grid's reflow alone does not
 /// (`Buffer.ts` `_reflowSmaller`, lines 369-490 in 6.1.0-beta.336), read
 /// before the reflow runs. Row indices count from the bottom row, as storage
@@ -649,7 +833,7 @@ struct NarrowingPlan {
 }
 
 /// xterm walks the paragraphs from the bottom and leaves the one its cursor
-/// row is in unreflowed (unless `reflow_cursor_line`). Every row a lower
+/// row is in unreflowed (`reflowCursorLine` false). Every row a lower
 /// paragraph adds moves that row down first: with no history the cursor
 /// moves down while there is room, dropping the buffer's last row each time
 /// (`lines.pop()`); otherwise the viewport moves down (`ybase++`). So the row
@@ -666,7 +850,6 @@ fn narrowing_plan<T: GridCell>(
     max_scroll_limit: usize,
     cursor_line: usize,
     cursor_paragraph: &std::ops::RangeInclusive<usize>,
-    reflow_cursor_line: bool,
 ) -> NarrowingPlan {
     let mut plan = NarrowingPlan::default();
     let total = rows.len();
@@ -703,7 +886,7 @@ fn narrowing_plan<T: GridCell>(
         }
         if reflows(lo, hi) {
             let at = (total - 1) as isize - (ybase + y) as isize;
-            if !reflow_cursor_line && (lo as isize..=hi as isize).contains(&at) {
+            if (lo as isize..=hi as isize).contains(&at) {
                 wmux_alloc::push(&mut plan.skipped, lo..=hi, REFLOW);
             } else {
                 plan.cursor_reflowed |= cursor_paragraph.contains(&lo);

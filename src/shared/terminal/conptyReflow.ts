@@ -20,7 +20,7 @@
  */
 import type { XtermWindowsPty } from '../conptyWindows';
 
-interface Cell { content: number }
+interface Cell { content: number; fg: number; bg: number }
 interface Line {
   isWrapped: boolean;
   getWidth(x: number): number;
@@ -31,7 +31,7 @@ interface Line {
   setCell(x: number, cell: Cell): void;
 }
 interface XtermBuffer {
-  x: number; y: number; ybase: number; ydisp: number;
+  x: number; y: number; ybase: number; ydisp: number; savedY: number;
   _cols: number; _rows: number; _hasScrollback: boolean;
   _optionsService: { rawOptions: { reflowCursorLine?: boolean; windowsPty?: { backend?: string; buildNumber?: number } } };
   lines: { length: number; maxLength: number; get(index: number): Line | undefined; push(line: Line): void; pop(): Line | undefined };
@@ -43,11 +43,17 @@ interface XtermBuffer {
 // xterm's cell content: the width in bits 22-23, the code point below.
 const EMPTY = 1 << 22;
 const SPACE = EMPTY | 0x20;
+// The colour bits of its `bg`, without the attributes.
+const COLOR = 0x3ffffff;
 const DEFAULT_ATTR = { fg: 0, bg: 0, extended: {} };
 
 function setContent(buffer: XtermBuffer, line: Line, x: number, content: number): void {
   const cell = line.loadCell(x, buffer.getNullCell());
   cell.content = content;
+  if (content === EMPTY) { // as an erase in the cell's background leaves it
+    cell.fg = 0;
+    cell.bg &= COLOR;
+  }
   line.setCell(x, cell);
   cell.content = EMPTY; // getNullCell() hands out one shared cell
 }
@@ -71,11 +77,14 @@ function resizeLikeConpty(buffer: XtermBuffer, resize: XtermBuffer['resize'], co
   const top = buffer.ybase;
   const cursorRow = top + buffer.y;
   const follows = buffer.ydisp === buffer.ybase;
+  const savedRow = buffer.savedY - top;
 
   for (let y = top; y < lines.length; y++) {
     if (continues(y)) continue;
     const line = at(y);
-    for (let x = textLength(line), end = line.getTrimmedLength(); x < end; x++) setContent(buffer, line, x, EMPTY);
+    // A row that is not part of a wrapped line keeps its blanks where they fit.
+    const from = line.isWrapped ? textLength(line) : Math.max(textLength(line), cols);
+    for (let x = from, end = line.getTrimmedLength(); x < end; x++) setContent(buffer, line, x, EMPTY);
   }
   // A cursor behind the text holds its place with a space while xterm rewraps.
   const held = buffer.x < old && !continues(cursorRow) && at(cursorRow).getTrimmedLength() <= buffer.x;
@@ -153,6 +162,7 @@ function resizeLikeConpty(buffer: XtermBuffer, resize: XtermBuffer['resize'], co
   buffer.x = x;
   buffer.y = row - base;
   buffer.ybase = base;
+  buffer.savedY = Math.max(0, base + savedRow); // ConPTY's stays where it is on the screen
   buffer.ydisp = follows ? base : Math.min(buffer.ydisp, base);
 }
 
