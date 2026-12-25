@@ -9,6 +9,7 @@
   let prefix = '', prefixTime = 0;
   const pending = new Map();
   const ROW = 26;
+  const REASONS = { 'too-large-for-trash': 'too large for the Recycle Bin, so it stays', 'trash-unknown': 'cannot tell whether the Recycle Bin takes it, so it stays' };
   const node = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
   const button = (text, action, title) => { const b = node('button', text); b.type = 'button'; b.onclick = () => safely(async () => { await action(); if (!modal) page.focus(); }); if (title) b.title = title; return b; };
   async function safely(action) { try { await action(); } catch (e) { notice.textContent = e.message; } }
@@ -216,7 +217,7 @@
         const { job: j } = await checked('fs.job.status', { jobId: result.jobId });
         bar.value = j.totalBytes ? j.doneBytes / j.totalBytes : j.totalItems ? j.doneItems / j.totalItems : 0;
         status.textContent = `${j.state} · ${j.doneItems}/${j.totalItems} items · ${j.doneBytes}/${j.totalBytes} bytes`;
-        file.textContent = j.current || ''; errors.textContent = j.errors.map((e) => `${e.path}: ${e.reason}`).join('\n');
+        file.textContent = j.current || ''; errors.textContent = j.errors.map((e) => `${e.path}: ${REASONS[e.reason] || e.reason}`).join('\n');
         if (j.state !== 'running') break;
         await new Promise((r) => setTimeout(r, 200));
       }
