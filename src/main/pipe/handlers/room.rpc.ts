@@ -29,6 +29,7 @@
 // Any other caller — no bot binding and not the operator — is refused.
 
 import fs from 'node:fs';
+import { getAppAsks } from '../../factory/appAsks';
 import { filesTurn, guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
 import { botCommandsEnabled } from '../../factory/botCommandRules';
 import { botWorkRoots } from '../../factory/botWorkFolder';
@@ -975,6 +976,7 @@ export function createRoomModule(
       });
       setRoomWriter(writer);
       noteRoomCardChanged();
+      getAppAsks()?.sweep();
       // The first sweep of the bots' stored files: it needs the writer to
       // know which files the kept cards still list.
       getRoomFileStore()?.sweep();
