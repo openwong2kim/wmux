@@ -3571,6 +3571,10 @@ app.on('ready', async () => {
         const r = await raceDaemonShutdown(client, timeoutMs);
         return { acked: r.ok, stateSaved: r.stateSaved };
       },
+      handOver: async (client, timeoutMs) => {
+        const r = await raceDaemonShutdown(client, timeoutMs, 'daemon.handOver');
+        return { acked: r.ok, stateSaved: r.stateSaved, reason: r.error };
+      },
       checkLiveness: checkProcessLiveness,
       killVerifiedPid: (pid) => killVerifiedDaemonPid(pid, { definitiveOnly: true }),
       // #545 — tasklist-independent confirmation that the old daemon finished

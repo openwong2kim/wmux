@@ -1042,9 +1042,9 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       status: 'ok', pid: 4242, spawnedByVersion: '3.16.0', channelsEpoch: 2,
       daemonProtocol: DAEMON_PROTOCOL, ownRuntime: true, liveSessions: 3,
     };
-    const start = async (pong: Record<string, unknown>) => {
+    const start = async (pong: Record<string, unknown>, more: Partial<DaemonReplacementHooks> = {}) => {
       let ensureCall = 0;
-      const hooks = makeReplacementHooks();
+      const hooks = Object.assign(makeReplacementHooks(), more);
       const h = makeHarness({
         replacement: hooks,
         config: { healthIntervalMs: 0 },
@@ -1065,6 +1065,24 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       expect(installed).toBe(older);
       expect(hooks.raceShutdownCalls).toBe(0);
       expect(h.ensureDaemonCalls).toBe(1);
+      expect(h.events).not.toContainEqual({ type: 'replacing' });
+    });
+
+    it('hands its panes to a new daemon when it can, and then is not kept', async () => {
+      const handOver = vi.fn(async () => ({ acked: true, stateSaved: true }));
+      const { installed, older, fresh, hooks, h } = await start(KEPT_PONG, { handOver });
+      expect(handOver).toHaveBeenCalledWith(older, expect.any(Number));
+      expect(installed).toBe(fresh);
+      expect(hooks.raceShutdownCalls).toBe(0);
+      expect(h.controller.keptOlderDaemon).toBeNull();
+      expect(older.disconnectCalls).toBe(1);
+    });
+
+    it('is kept when it refuses to hand them over', async () => {
+      const { installed, older, hooks, h } = await start(KEPT_PONG, { handOver: async () => ({ acked: false, reason: 'refused: a chat is working' }) });
+      expect(installed).toBe(older);
+      expect(hooks.raceShutdownCalls).toBe(0);
+      expect(h.controller.keptOlderDaemon).toEqual({ version: '3.16.0' });
       expect(h.events).not.toContainEqual({ type: 'replacing' });
     });
 

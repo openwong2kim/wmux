@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { raceDaemonShutdown, type DaemonShutdownClient } from '../daemonShutdownRace';
 
 // Phase A — A3 (before-quit) and A5 (session-end) test. The helper itself is
@@ -61,5 +61,13 @@ describe('raceDaemonShutdown', () => {
     // If the timer were leaked, this test would still pass but vitest's
     // open-handle detection or process exit hooks would flag it. Document
     // the contract in the assertion message.
+  });
+
+  it('asks for a handover instead, and reads a refusal as not done', async () => {
+    const rpc = vi.fn(async (): Promise<unknown> => ({ status: 'refused', reason: 'a chat is working' }));
+    expect(await raceDaemonShutdown({ rpc }, 100, 'daemon.handOver')).toEqual({ ok: false, error: 'refused: a chat is working' });
+    expect(rpc).toHaveBeenCalledWith('daemon.handOver', {}, { timeoutMs: 100 });
+    rpc.mockResolvedValue({ status: 'ok', stateSaved: true, panes: 2 });
+    expect(await raceDaemonShutdown({ rpc }, 100, 'daemon.handOver')).toEqual({ ok: true, stateSaved: true });
   });
 });
