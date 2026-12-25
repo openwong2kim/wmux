@@ -30,7 +30,7 @@ import { botWorkerAgentPromptNote } from '../../shared/codexWorkerGuard';
 import { DEFAULT_RESEARCH_CRITERIA } from '../../shared/nonCodeTaskEvidence';
 import { ensureSecretHook } from '../git/secretHookHost';
 import { beginBotWorkerSpawn } from '../agents/botWorkerMergeGuard';
-import { mintSecretGrant, revokeSecretGrant } from '../factory/secretGrants';
+import { mintSecretGrant, revokeSecretGrant, type ResumedBy } from '../factory/secretGrants';
 import { getSecretUseLog, signInNotUsed } from '../factory/vaultLog';
 import { isVaultLocked } from '../factory/vaultLock';
 import { connectorsStillForBot } from '../factory/connectorStore';
@@ -449,6 +449,8 @@ export interface FanOutRequest {
   handoffId?: string;
   /** A bot's fan-out: the routine run it was started in (LedgerDispatch.routineRun). */
   routineRun?: RoutineRun;
+  /** LedgerDispatch.readFolders. */
+  readFolders?: string[];
   workflow?: { id: string; step: number };
   /** Main-only verified predecessor commit; code tasks still get a branch. */
   workflowBaseSha?: string;
@@ -469,6 +471,9 @@ export interface FanOutRequest {
    *  (factory/secretGrants.ts); a name no longer stored at launch time leaves
    *  that task not launched. Ignored for any caller but a bot. */
   secretNames?: string[];
+  /** A bot's fan-out with keys the owner is asked about first: their yes
+   *  (factory/keyPermits.ts), without which such a key is not given. */
+  keyPermit?: string;
   /** A bot's fan-out: the connections each worker loads, as main resolved
    *  them when the fan-out was accepted (shared/botConnector.ts). Their keys
    *  join the task's grant; the records are what each worker launches with.
@@ -1022,6 +1027,7 @@ export class FanOutService {
       ...(req.threadId ? { threadId: req.threadId } : {}),
       ...(req.handoffId ? { handoffId: req.handoffId } : {}),
       ...(req.routineRun ? { routineRun: req.routineRun } : {}),
+      ...(req.readFolders ? { readFolders: req.readFolders } : {}),
       ...(req.workflow ? { workflow: req.workflow } : {}),
       ...(req.repoKey ? { repoKey: req.repoKey } : {}),
       ...(req.originPin ? { originPin: req.originPin } : {}),
@@ -1029,6 +1035,7 @@ export class FanOutService {
       ...(req.accountPick ? { accountPick: req.accountPick } : {}),
       ...(req.awaitLaunchSlot ? { awaitLaunchSlot: req.awaitLaunchSlot } : {}),
       ...(req.secretNames && req.secretNames.length > 0 ? { secretNames: req.secretNames } : {}),
+      ...(req.keyPermit ? { keyPermit: req.keyPermit } : {}),
       ...(req.connectors && req.connectors.length > 0 ? { connectors: req.connectors } : {}),
       ...(req.gatewayConnectors && req.gatewayConnectors.length > 0 ? { gatewayConnectors: req.gatewayConnectors } : {}),
       workerMode,
@@ -1354,11 +1361,13 @@ export class FanOutService {
         ...(req.threadId ? { threadId: req.threadId } : {}),
         ...(req.handoffId ? { handoffId: req.handoffId } : {}),
       ...(req.routineRun ? { routineRun: req.routineRun } : {}),
+      ...(req.readFolders ? { readFolders: req.readFolders } : {}),
       ...(req.workflow ? { workflow: req.workflow } : {}),
         ...(req.mayLaunch ? { mayLaunch: req.mayLaunch } : {}),
         ...(req.accountPick ? { accountPick: req.accountPick } : {}),
         ...(req.awaitLaunchSlot ? { awaitLaunchSlot: req.awaitLaunchSlot } : {}),
         ...(req.secretNames && req.secretNames.length > 0 ? { secretNames: req.secretNames } : {}),
+        ...(req.keyPermit ? { keyPermit: req.keyPermit } : {}),
         ...(req.connectors && req.connectors.length > 0 ? { connectors: req.connectors } : {}),
         ...(req.gatewayConnectors && req.gatewayConnectors.length > 0 ? { gatewayConnectors: req.gatewayConnectors } : {}),
         workerMode,
@@ -1536,6 +1545,7 @@ export class FanOutService {
     handoffId?: string;
     /** See FanOutRequest.routineRun. */
     routineRun?: RoutineRun;
+    readFolders?: string[];
   workflow?: { id: string; step: number };
     /** See FanOutRequest.repoKey. */
     repoKey?: string;
@@ -1549,6 +1559,7 @@ export class FanOutService {
     awaitLaunchSlot?: (task: { taskId: string; title: string }) => Promise<LaunchSlot>;
     /** See FanOutRequest.secretNames. */
     secretNames?: string[];
+    keyPermit?: string;
     /** See FanOutRequest.connectors. */
     connectors?: Connector[];
     /** See FanOutRequest.gatewayConnectors. */
@@ -2010,7 +2021,7 @@ export class FanOutService {
       const minted = !withKeys
         ? !isVaultLocked() && getSecretUseLog()?.writable() ? { ok: true as const, id: null } : { ok: false as const, reason: signInNotUsed() }
         : botId
-        ? mintSecretGrant({ botId, taskId, ownerWorkspaceId: ctx.verifiedWorkspaceId, cwd, names: ctx.secretNames ?? [], connectionNames: connectorKeys, title: ctx.title })
+        ? mintSecretGrant({ botId, taskId, ownerWorkspaceId: ctx.verifiedWorkspaceId, cwd, names: ctx.secretNames ?? [], connectionNames: connectorKeys, title: ctx.title, connections: connectors, ...(ctx.keyPermit ? { keyPermit: ctx.keyPermit } : {}) })
         : { ok: false as const, reason: 'only a bot\'s worker gets keys' };
       if (minted.ok) secretGrant = minted.id;
       else {
@@ -2209,6 +2220,7 @@ export class FanOutService {
                 ...(ctx.threadId ? { threadId: ctx.threadId } : {}),
                 ...(ctx.handoffId ? { handoffId: ctx.handoffId } : {}),
                 ...(ctx.routineRun ? { routineRun: ctx.routineRun } : {}),
+                ...(ctx.readFolders ? { readFolders: ctx.readFolders } : {}),
                 ...(ctx.workflow ? { workflow: ctx.workflow } : {}),
                 ...(connectors.length > 0 ? { connectors: connectors.map((c) => c.name) } : {}),
                 ...(gatewayConnectors.length > 0 ? { gatewayConnectors } : {}),
@@ -2568,6 +2580,8 @@ export class FanOutService {
     /** The task's signed-in connections (its ledger row): each must still be
      *  among `connectors`, and gets a new gateway lease in the new pane. */
     gatewayConnectors?: string[];
+    /** Who starts it again (factory/secretGrants.ts). Absent: the bot. */
+    resumedBy?: ResumedBy;
   }): Promise<{ workspaceId: string; ptyId: string } | { error: string }> {
     const connectors = input.connectors ?? [];
     const gatewayConnectors = input.gatewayConnectors ?? [];
@@ -2579,7 +2593,7 @@ export class FanOutService {
     const origin: FanoutOrigin = { kind: 'bot', botId: input.botId, tainted: input.tainted || connectors.length > 0, guest: false, ...(gatewayConnectors.length > 0 ? { gatewayConnectors: [...gatewayConnectors] } : {}) };
     const keys = [...new Set(connectors.flatMap((c) => c.secrets.map((s) => s.secret)))];
     const minted = keys.length > 0
-      ? mintSecretGrant({ botId: input.botId, taskId: input.taskId, ownerWorkspaceId: input.ownerWorkspaceId, cwd: input.cwd, names: [], connectionNames: keys, title: input.title, resume: true })
+      ? mintSecretGrant({ botId: input.botId, taskId: input.taskId, ownerWorkspaceId: input.ownerWorkspaceId, cwd: input.cwd, names: [], connectionNames: keys, title: input.title, resume: true, resumedBy: input.resumedBy ?? 'bot', connections: connectors })
       : null;
     if (minted && !minted.ok) return { error: minted.reason };
     const secretGrant = minted?.ok ? minted.id : null;

@@ -59,7 +59,7 @@ describe('a read in a connected folder', () => {
   it('is allowed by its real path, noted first, and marks nothing', async () => {
     const p = put('docs/a/list.md');
     expect(await read(p)).toEqual({ ok: true, input: { file_path: p } });
-    expect(note).toHaveBeenCalledWith(BOT, ['connectedRead']);
+    expect(note).toHaveBeenCalledWith(BOT, ['connectedRead'], [folder.path]);
     expect(mark).not.toHaveBeenCalled();
     expect(await decideConnectedRead('Grep', { pattern: 'x', path: folder.path }, folder, ctx)).toMatchObject({ ok: true });
     expect(await decideConnectedRead('Glob', { pattern: '**/*', path: folder.path }, folder, ctx)).toMatchObject({ ok: true });
@@ -126,9 +126,19 @@ describe('a read in a connected folder', () => {
       change.note.mockClear();
       mark.mockClear();
       await go();
-      expect(change.note.mock.calls).toEqual([[BOT, ['connectedRead']], [BOT, ['connectedRead', 'noSearch']]]);
+      expect(change.note.mock.calls).toEqual([[BOT, ['connectedRead'], [folder.path]], [BOT, ['connectedRead', 'noSearch'], [folder.path]]]);
       expect(mark).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it('names the bot\'s own repository for what is read in it, and the folder around it for the rest', async () => {
+    const repo = path.join(folder.path, 'app');
+    await noteCoveredFolders(path.join(repo, 'src', 'a.ts'), { ...ctx, repo });
+    expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead'], [repo]);
+    await noteCoveredFolders(folder.path, { ...ctx, repo });
+    expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead'], [folder.path]);
+    await noteCoveredFolders(path.join(folder.path, 'app2'), { ...ctx, repo });
+    expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead'], [folder.path]);
   });
 
   it('marks where the owner said so, and where the content is known as outside text', async () => {
@@ -140,7 +150,7 @@ describe('a read in a connected folder', () => {
     list = [{ ...folder, outside: true, noSearch: true }];
     expect(await decideConnectedRead('Glob', { pattern: '*', path: folder.path }, folder, ctx)).toMatchObject({ ok: true });
     expect(mark).toHaveBeenCalledTimes(2);
-    expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead', 'noSearch']);
+    expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead', 'noSearch'], [folder.path]);
   });
 
   it('never waits for a drive that does not answer, and lets it be for a while', async () => {
@@ -249,6 +259,30 @@ describe('a search result from a connected folder', () => {
   });
 });
 
+it('a file main put there with outside text marks the conversation by its place, after the owner changed it too, by Read, Grep and the repository\'s way', async () => {
+  const records = new BotFileRecords(path.join(dir, 'data'));
+  const p = put('docs/in/news.md', 'from the web');
+  const own = put('docs/own.md', 'the owner\'s');
+  expect(records.placeOutside(p, { hash: contentHash('from the web'), size: 12 })).toBe(true);
+  fs.appendFileSync(p, ' and a line of mine');
+  const c = { ...ctx, records };
+  expect(await read(own, c)).toMatchObject({ ok: true });
+  expect(mark).not.toHaveBeenCalled();
+  expect(await read(p, c)).toMatchObject({ ok: true });
+  expect(mark).toHaveBeenCalledTimes(1);
+  expect(await checkConnectedSearch({ mode: 'files_with_matches', filenames: [p], numFiles: 1 }, folder, { path: folder.path, file: false }, c)).toMatchObject({ ok: true });
+  expect(mark).toHaveBeenCalledTimes(2);
+  // Also once the folder is disconnected.
+  list = [];
+  for (const [at, n] of [[own, 2], [p, 3], [folder.path, 4]] as const) {
+    expect(await noteCoveredFolders(at, c)).toBeNull();
+    expect(mark, at).toHaveBeenCalledTimes(n);
+  }
+  // Records that cannot be read mark everything.
+  fs.writeFileSync(path.join(dir, 'data', 'factory', 'bot-files.json'), '{');
+  expect(new BotFileRecords(path.join(dir, 'data')).placedOutside(own)).toBe(true);
+});
+
 it('a suggestion carries what its look had read by then: the folders, by either way in, and the note', async () => {
   const p = put('docs/a.md');
   setWakeQueue({ running: () => ({ id: 'w-look' }) } as never);
@@ -304,11 +338,11 @@ it('a search of the repository that takes in connected folders leaves on the con
   expect(await noteCoveredFolders(path.join(dir, 'elsewhere'), ctx)).toBeNull();
   expect(note).not.toHaveBeenCalled();
   expect(await noteCoveredFolders(dir, ctx)).toBeNull();
-  expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead']);
+  expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead'], [folder.path]);
   expect(mark).not.toHaveBeenCalled();
   list = [{ ...folder, outside: true, noSearch: true }];
   expect(await noteCoveredFolders(dir, ctx)).toBeNull();
-  expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead', 'noSearch']);
+  expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead', 'noSearch'], [folder.path]);
   expect(mark).toHaveBeenCalledTimes(1);
   expect(await noteCoveredFolders(dir, { ...ctx, note: async () => { throw new Error('disk'); } })).toMatch(/could not save/);
 });
@@ -388,6 +422,20 @@ describe('the owner\'s handlers', () => {
     expect(await h.connect(sender, { botId: BOT })).toMatchObject({ ok: true, folders: [{ path: folder.path, outside: false }] });
     expect(bot.connected).toEqual([{ path: folder.path, access: 'ask' }]);
     expect(await h.connect(sender, { botId: BOT })).toMatchObject({ ok: false, error: expect.stringContaining('already') });
+  });
+
+  it('set one to read only, which is told, and to ask again; nothing else is taken', async () => {
+    const readOnly = vi.fn();
+    const h = make({ readOnly });
+    await h.connect(sender, { botId: BOT });
+    expect(await h.set(sender, { botId: BOT, path: folder.path, access: 'write' })).toMatchObject({ ok: false });
+    expect(await h.set(sender, { botId: BOT, path: folder.path, noSearch: true })).toMatchObject({ ok: true, folders: [{ access: 'ask' }] });
+    expect(readOnly).not.toHaveBeenCalled();
+    expect(await h.set(sender, { botId: BOT, path: folder.path, access: 'read' })).toMatchObject({ ok: true, folders: [{ access: 'read', noSearch: true }] });
+    expect(readOnly).toHaveBeenCalledWith(BOT);
+    await h.set(sender, { botId: BOT, path: folder.path, access: 'ask' });
+    expect(bot.connected).toEqual([{ path: folder.path, access: 'ask', noSearch: true }]);
+    expect(readOnly).toHaveBeenCalledTimes(1);
   });
 
   it('keep what a form picked until its bot is made, then connect it as the bot is by then', async () => {

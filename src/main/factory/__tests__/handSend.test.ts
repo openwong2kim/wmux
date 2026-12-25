@@ -29,6 +29,7 @@ function rig(over: Partial<HandSendPorts> = {}, level: 'watch' | 'drive' = 'driv
     wake: () => ({ ok: true }),
     wakeId: () => 'w-1',
     conversationTainted: () => false,
+    holdsBoth: () => false,
     approvalPress: () => false,
     bypass: async () => false,
     paneWorkspace: async () => 'ws-dev',
@@ -171,6 +172,20 @@ describe('deliverHandSend', () => {
       expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toEqual({ ok: true });
       expect(r.submit).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('sends nothing from a conversation that holds outside text and a connected folder, also when it comes to that while the send waits', async () => {
+    const r = rig({ holdsBoth: () => true });
+    expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'tainted', message: expect.stringContaining('connected folders') });
+    expect(r.submit).not.toHaveBeenCalled();
+    let both = false;
+    const late = rig({ holdsBoth: () => both });
+    late.submit.mockImplementation(async (_p: string, _t: string, opts: { guardKey: string }) => {
+      both = true;
+      const why = (await getDeliveryCheck(opts.guardKey)?.beforePaste?.()) ?? null;
+      return (why ? { ok: false, reason: 'guard_refused', detail: why } : { ok: true }) as GatedSubmitResult;
+    });
+    expect(await deliverHandSend(late.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'gate' });
   });
 
   it('stops before the paste when the turn changed or the agent switched to bypassed prompts during the wait', async () => {

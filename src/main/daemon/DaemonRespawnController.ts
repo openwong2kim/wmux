@@ -78,6 +78,12 @@ export interface DaemonRespawnDeps {
    * absent means every hang is respawned, as before.
    */
   sampleDaemon?: (pid: number) => Promise<DaemonProcessSample>;
+  /**
+   * Whether a drive the daemon may be waiting for does not answer, asked with
+   * each look at its process. It is not respawned meanwhile. Optional: absent
+   * means none.
+   */
+  silentDrive?: () => Promise<boolean>;
   /** Test seam: the file this daemon wrote about its hang (src/daemon/hangWatchdog.ts); production reads the log folder. */
   findHangDump?: (pid: number) => string | null;
 }
@@ -709,6 +715,10 @@ export class DaemonRespawnController {
           this.deps.logger.warn('daemon not answering but its CPU time is still rising — slow, not hung; not respawning it');
           return;
         }
+        if (progress === 'waiting') {
+          this.deps.logger.warn('daemon not answering, and a drive that a pane is in does not answer either — not respawning it while that lasts');
+          return;
+        }
         // A read that failed (likeliest when the system is short of memory) is no verdict: held within the same budget.
         if (progress === 'unknown') {
           this.deps.logger.warn('daemon not answering and its CPU time cannot be read right now — not respawning it until the budget runs out');
@@ -766,7 +776,11 @@ export class DaemonRespawnController {
   private async observeProgress(pid: number | null): Promise<DaemonProgress | null> {
     const sample = this.deps.sampleDaemon;
     if (pid === null || !sample) return null;
-    return this.progress.observe(pid, await sample(pid).catch(() => UNREADABLE_SAMPLE), Date.now());
+    const [seen, silentDrive] = await Promise.all([
+      sample(pid).catch(() => UNREADABLE_SAMPLE),
+      this.deps.silentDrive?.().catch(() => false),
+    ]);
+    return this.progress.observe(pid, { ...seen, silentDrive }, Date.now());
   }
 
   private handleDisconnect(reason: string): void {

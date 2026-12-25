@@ -199,6 +199,7 @@ describe('factFromVerdict / factFromMergeEffect / factFromBotRefusal', () => {
     const d = factFromVerdict(verdict());
     expect(d).toMatchObject({ workspaceId: 'ws-v', actor: { kind: 'bot', id: 'bot-v' }, ref: { taskId: 'wtask-9' } });
     expect(keyOf(d)).toBe(`verdict.recorded:github.com/o/r#3:${SHA}:bot-v`);
+    expect(factFromVerdict(verdict({ readFolders: ['/docs'] }))?.payload).toMatchObject({ readFolders: ['/docs'] });
   });
 
   it('a pane verdict keys on its workspace', () => {

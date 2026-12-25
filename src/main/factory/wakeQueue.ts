@@ -34,7 +34,7 @@ import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { BOT_ID_RE, type BotTrigger } from '../../shared/bot';
 import { RUN_NOTES, WAKE_LIMITS, isHeldWakeKind, sanitizeRoutineRun, wakeReasonDedupeKey, type RoutineRun, type WakeItem, type WakeReason, type WakeState } from '../../shared/wake';
-import { parseThreadId, type ThreadId } from '../../shared/room';
+import { parseThreadId, sanitizeConversationFolders, type ThreadId } from '../../shared/room';
 import { emitBotHook } from './botHooks';
 import { sanitizeTriggers } from './botStore';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
@@ -73,8 +73,9 @@ export interface WakeEnqueueInput {
 /** How far past PER_BOT_QUEUE_CAP an `overCap` wake may go, by reason kind.
  *  A handoff of this kind is an answer: one per question, and a workspace
  *  holds at most 20 open questions (HANDOFF_STORE_LIMITS.OPEN_ASKS_PER_WORKSPACE).
- *  Human messages are rare; a few are enough. Other kinds get no reserve. */
-export const OVER_CAP_RESERVE: Readonly<Partial<Record<WakeReason['kind'], number>>> = { handoff: 20, human: 8 };
+ *  Human messages are rare; a few are enough. `facts`: the owner's answer to a
+ *  bot's card for an app (appCards.ts OPEN_PER_BOT). Other kinds get no reserve. */
+export const OVER_CAP_RESERVE: Readonly<Partial<Record<WakeReason['kind'], number>>> = { handoff: 20, human: 8, facts: 3 };
 
 export type WakeDropCode = NonNullable<WakeItem['dropped']>['code'];
 
@@ -97,7 +98,8 @@ const LIVE: ReadonlySet<WakeState> = new Set(['queued', 'running']);
 const keyOf = wakeReasonDedupeKey;
 
 function triggerKey(t: BotTrigger): string {
-  return JSON.stringify([t.kind, t.filter ?? null]);
+  // One that takes a single fact is joined by no other, and joins none.
+  return JSON.stringify([t.kind, t.filter ?? null, ...(t.batch?.max === 1 ? ['alone'] : [])]);
 }
 
 function boundedId(v: unknown): v is string {
@@ -145,6 +147,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         ...(r.roomAnswerer !== undefined ? { roomAnswerer: r.roomAnswerer as string } : {}),
         ...(r.suggestion !== undefined ? { suggestion: r.suggestion as string } : {}),
         ...(r.noSearch === true ? { noSearch: true as const } : {}),
+        ...(sanitizeConversationFolders(r.readFolders) ? { readFolders: sanitizeConversationFolders(r.readFolders) } : {}),
         ...(r.drafted === true ? { drafted: true as const } : {}),
         ...(r.learn === true ? { learn: true as const } : {}),
         ...(r.fresh !== undefined ? { fresh: r.fresh as string } : {}),
@@ -191,6 +194,8 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         ...(r.handoffId !== undefined ? { handoffId: r.handoffId as string } : {}),
         ...(isHeldWakeKind(r.wakeKind) ? { wakeKind: r.wakeKind } : {}),
         ...(boundedId(r.askedBy) ? { askedBy: r.askedBy } : {}),
+        ...(Number.isSafeInteger(r.allowedAt) ? { allowedAt: r.allowedAt as number } : {}),
+        ...(sanitizeConversationFolders(r.readFolders) ? { readFolders: sanitizeConversationFolders(r.readFolders) } : {}),
         ...(sanitizeRoutineRun(r.routineRun) ? { routineRun: sanitizeRoutineRun(r.routineRun) } : {}),
       };
     }

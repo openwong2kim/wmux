@@ -53,17 +53,31 @@ import {
   type RoomWriter,
 } from '../../factory/roomWriter';
 import { SecretStore, electronSecretCrypto, getSecretStore, setSecretStore, type SecretCrypto } from '../../factory/secretStore';
+import { getKeyAsks } from '../../factory/keyAsk';
 import { setSecretGrantSource } from '../../factory/secretGrants';
 import { secretRefusalText } from '../../factory/vaultAccess';
 import { SECRET_USES_DIRNAME, SecretUseLog, setSecretUseLog } from '../../factory/vaultLog';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
 import { getConnectorStore, isConnectionKey } from '../../factory/connectorStore';
-import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
-import { conversationSignedIn, signedInRefusal } from '../../factory/conversationMarks';
+import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeAttended, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
+import { conversationSignedIn, conversationTainted, signedInRefusal } from '../../factory/conversationMarks';
+import { getBotRuntime } from '../../factory/BotRuntime';
+import { AppCards, getAppCards, setAppCards } from '../../factory/appCards';
+import { noticeBot } from '../../factory/botNotices';
+import { currentWakeItem, getWakeQueue } from '../../factory/wakeQueue';
+import { turnOnOwnerWords } from '../../factory/ownerAsked';
+import { getFactLog } from '../../factory/factLog';
+import { probeBotExecSupport } from '../../factory/botExecSandbox';
+import { isVaultLocked } from '../../factory/vaultLock';
+import { getConnectApp } from '../../connectors/connectApp';
+import { resolveClaudeExecutable } from '../../claude/resolveClaudeExecutable';
+import { APP_CARD_IPC, type AppCardRequest } from '../../../shared/connectApp';
 
 export const SECRETS_FILENAME = 'secrets.json';
 const URL_MAX = 500;
-const LOGIN_SERVICES: readonly LoginService[] = ['github', 'claude', 'website'];
+/** The logins of ownerLogin; an app has a card of its own (appCards.ts). */
+type OwnLogin = Exclude<LoginService, 'app'>;
+const LOGIN_SERVICES: readonly OwnLogin[] = ['github', 'claude', 'website'];
 
 // The caller rules of room.rpc.ts, restated here so this module registers
 // before the rooms module (importing room.rpc.ts would register it first).
@@ -98,6 +112,8 @@ export interface SecretHandlerDeps {
   /** Whether the bot's live conversation holds data from a signed-in task
    *  (none: yes). Default: conversationMarks.ts. */
   signedIn?: (botId: string) => boolean;
+  /** The cards for apps. Default: the running ones (appCards.ts). */
+  appCards?: () => Pick<AppCards, 'ask'> | null;
   /** The hosts of the bot's own connections (their addresses). Default:
    *  the connection library. */
   connectionHosts?: (botId: string) => readonly string[];
@@ -233,14 +249,14 @@ export function loginPageUrl(raw: unknown): string | null {
 }
 
 /** What a login is to, in words: the service's name, a website's host. */
-const SERVICE_NAMES: Readonly<Record<Exclude<LoginService, 'website'>, string>> = { github: 'GitHub', claude: 'Claude' };
+const SERVICE_NAMES: Readonly<Record<Exclude<OwnLogin, 'website'>, string>> = { github: 'GitHub', claude: 'Claude' };
 
-function loginTarget(service: LoginService, url: string | null | undefined): string {
+function loginTarget(service: OwnLogin, url: string | null | undefined): string {
   if (service !== 'website') return SERVICE_NAMES[service];
   return url ? new URL(url).hostname : 'the website';
 }
 
-function loginTitle(service: LoginService, url: string | null): string {
+function loginTitle(service: OwnLogin, url: string | null): string {
   return `Log in to ${loginTarget(service, url)}`;
 }
 
@@ -256,8 +272,10 @@ export function handleLoginRequest(raw: unknown, ctx: RpcContext | undefined, de
   const writer = deps.writer();
   if (!writer) return notStarted();
   const p = params(raw);
-  if (!(LOGIN_SERVICES as readonly unknown[]).includes(p.service)) return refusal('invalid', 'service is github, claude or website');
-  const service = p.service as LoginService;
+  if (p.service === 'app') return requestApp(bot, p, writer, deps);
+  if (!(LOGIN_SERVICES as readonly unknown[]).includes(p.service)) return refusal('invalid', 'service is github, claude, website or app');
+  const service = p.service as OwnLogin;
+  if (p.app !== undefined) return refusal('invalid', 'app is for service "app" only');
   let url: string | null = null;
   if (service === 'website') {
     url = loginPageUrl(p.url);
@@ -295,6 +313,48 @@ export function handleLoginRequest(raw: unknown, ctx: RpcContext | undefined, de
   });
   if (!r.ok) return refusal('invalid', r.message);
   return { ok: true, cardId: r.card.id, threadId: r.card.threadId, ...(r.duplicate ? { duplicate: true } : {}) };
+}
+
+/** `botLogin.request` for an app of wmux's list: a card the owner connects it
+ *  from (appCards.ts). */
+async function requestApp(bot: BotBinding, p: Record<string, unknown>, writer: RoomWriter, deps: SecretHandlerDeps): Promise<unknown> {
+  if (p.url !== undefined) return refusal('invalid', 'an app is named by its id, never by an address');
+  if (typeof p.why !== 'string' || !p.why.trim() || p.why.length > BOT_SECRET_LIMITS.WHY_MAX) {
+    return refusal('invalid', `why is required (at most ${BOT_SECRET_LIMITS.WHY_MAX} characters)`);
+  }
+  const apps = (deps.appCards ?? getAppCards)();
+  if (!apps) return refusal('not_started', 'apps are not running yet');
+  const why = p.why.trim();
+  // First, whatever comes of it: a retried turn counts its posts the same way.
+  const place = botCardPlace(p, deps.ports(), bot, writer, deps, 'ask for an app');
+  if ('ok' in place) return place;
+  const r = await apps.ask(bot, p.app, (service) => {
+    const posted = writer.post({
+      workspaceId: bot.workspaceId,
+      threadId: place.threadId,
+      kind: 'login_request',
+      actor: { kind: 'bot', workspaceId: bot.workspaceId, botId: bot.botId },
+      title: `Connect ${service.name}`,
+      body: why,
+      refs: { label: 'app', appId: service.id },
+      state: 'open',
+      ...(place.replyTo ? { replyTo: place.replyTo } : {}),
+      ...(place.clientPostId ? { clientPostId: place.clientPostId } : {}),
+    });
+    return posted.ok ? { ok: true as const, card: posted.card } : refusal('invalid', posted.message);
+  });
+  if (!r.ok) return refusal(r.code, r.message);
+  if ('open' in r) return { ok: true, cardId: r.open.id, threadId: r.open.threadId, duplicate: true };
+  if (!r.written.ok) return r.written;
+  return { ok: true, cardId: r.written.card.id, threadId: r.written.card.threadId, next: 'End the turn: you are woken once the owner has answered.' };
+}
+
+/** The running wake a bot may ask for an app in: on the owner's words, clean,
+ *  and not stopped by them (a stopped turn's wake runs until its engine ends). */
+export function appRequestTurn(botId: string): string | null {
+  const wake = currentWakeItem(botId);
+  if (!wake || getBotRuntime()?.turnStopped(botId)) return null;
+  return runningWakeAttended(botId) || (turnOnOwnerWords(botId) && !runningWakeTainted(botId) && !conversationTainted(botId)) ? wake.id : null;
 }
 
 export function registerSecretHandlers(router: Pick<FactoryRouter, 'register'>, deps: SecretHandlerDeps): void {
@@ -525,8 +585,9 @@ function settleRequestsNowAllowed(store: SecretStore, writer: RoomWriter, deps: 
   }
 }
 
-/** FACTORY secret rule: which bots may use a stored key, and until when. A
- *  connection's key takes an end date only: its connection says which bots. */
+/** FACTORY secret rule: which bots may use a stored key, until when, and
+ *  whether the owner is asked before each use. A connection's key takes no
+ *  list of bots: its connection says which. */
 export function ownerSetSecretRule(raw: unknown, deps: OwnerSecretDeps): OwnerSecretResult {
   const store = deps.store();
   if (!store) return { ok: false, code: 'not_started', message: 'The key store is not running yet.' };
@@ -534,13 +595,14 @@ export function ownerSetSecretRule(raw: unknown, deps: OwnerSecretDeps): OwnerSe
   if (typeof p.name !== 'string') return { ok: false, code: 'invalid', message: 'name is required' };
   if (p.bots !== undefined && p.bots !== null && !Array.isArray(p.bots)) return { ok: false, code: 'invalid', message: 'bots is a list, or null for every bot' };
   if (p.endsAt !== undefined && p.endsAt !== null && typeof p.endsAt !== 'number') return { ok: false, code: 'invalid', message: 'endsAt is a time, or null for none' };
+  if (p.ask !== undefined && typeof p.ask !== 'boolean') return { ok: false, code: 'invalid', message: 'ask is true or false' };
   const name = p.name;
   const connection = (deps.isConnectionKey ?? ((n: string) => isConnectionKey(n)))(name);
   if (Array.isArray(p.bots) && connection) {
     return { ok: false, code: 'connection_key', message: `${p.name} is a connection's key. Choose its bots on the connection.` };
   }
   const waiting = connection ? [] : (deps.bots?.() ?? []).filter((b) => !['missing', undefined].includes(store.accessRefusal({ botId: b.id, names: [name] })?.code));
-  const r = store.setRule(p.name, { ...(p.bots !== undefined ? { bots: p.bots as string[] | null } : {}), ...(p.endsAt !== undefined ? { endsAt: p.endsAt as number | null } : {}) });
+  const r = store.setRule(p.name, { ...(p.bots !== undefined ? { bots: p.bots as string[] | null } : {}), ...(p.endsAt !== undefined ? { endsAt: p.endsAt as number | null } : {}), ...(p.ask !== undefined ? { ask: p.ask } : {}) });
   if (!r.ok) return { ok: false, code: r.code, message: r.message };
   const writer = deps.writer();
   if (writer) {
@@ -584,7 +646,7 @@ export async function ownerLogin(raw: unknown, deps: OwnerSecretDeps, checks: Lo
   const p = params(raw);
   const card = openRequestCard(writer, p.workspaceId, p.cardId, 'login_request');
   if (typeof card === 'string') return { ok: false, code: 'invalid_card', message: card };
-  const service = card.refs?.label as LoginService | undefined;
+  const service = card.refs?.label as OwnLogin | undefined;
   if (!service || !(LOGIN_SERVICES as readonly string[]).includes(service)) return { ok: false, code: 'invalid_card', message: 'the card names no service' };
   let signedIn = false;
   if (service === 'website') signedIn = p.done === true;
@@ -666,8 +728,11 @@ export function registerSecretIpc(getWindow: () => BrowserWindow | null, deps: O
   ipcMain.handle(BOT_SECRET_IPC.rule, guard((req) => ownerSetSecretRule(req, deps)));
   ipcMain.handle(BOT_SECRET_IPC.delete, guard((req) => ownerDeleteSecret(req, deps)));
   ipcMain.handle(BOT_SECRET_IPC.login, guard((req) => ownerLogin(req, deps, checks)));
+  ipcMain.removeHandler(APP_CARD_IPC);
+  ipcMain.handle(APP_CARD_IPC, guard((req) => (getAppCards()?.act(params(req) as unknown as AppCardRequest) ?? { ok: false as const, code: 'not_started', message: 'Rooms are not running yet.' })));
   return () => {
     for (const c of channels) ipcMain.removeHandler(c);
+    ipcMain.removeHandler(APP_CARD_IPC);
   };
 }
 
@@ -705,6 +770,8 @@ export function createSecretModule(
         onChange: () => {
           const win = deps.getMainWindow();
           if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, { type: 'secrets-changed' });
+          // A question about a key that changed may have no answer any more.
+          getKeyAsks()?.sync();
         },
       });
       store.load();
@@ -712,10 +779,25 @@ export function createSecretModule(
       setSecretGrantSource(getSecretStore);
       setSecretUseLog(uses);
       offIpc = registerSecretIpc(deps.getMainWindow, handlerDeps);
+      setAppCards(new AppCards({
+        writer: getRoomWriter,
+        apps: getConnectApp,
+        bot: (id) => getBotStore()?.get(id) ?? null,
+        connectors: (id) => getConnectorStore()?.forBot(id) ?? [],
+        turn: appRequestTurn,
+        tainted: conversationTainted,
+        signedIn: conversationSignedIn,
+        ownerCard: (id) => runningWake(resolveRoomPorts(), id)?.ownerCardId,
+        locked: isVaultLocked,
+        sandbox: () => probeBotExecSupport(resolveClaudeExecutable()),
+        notice: (n) => void noticeBot({ factLog: getFactLog, wakes: getWakeQueue }, n),
+      }));
     },
     dispose() {
       offIpc?.();
       offIpc = null;
+      getAppCards()?.stop();
+      setAppCards(null);
       setSecretGrantSource(null);
       setSecretUseLog(null);
       setSecretStore(null);

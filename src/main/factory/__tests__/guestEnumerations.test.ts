@@ -49,6 +49,7 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
   'src/main/factory/BotRuntime.ts#BotRuntime.sweepLimitParks': { kind: 'one-workspace', why: 'each bot\'s own park; reads nothing of another' },
   'src/main/ipc/handlers/botPackage.handler.ts#createBotPackageHandlers': { kind: 'owner', why: 'main window only: marks the bots found in OpenClaw and Hermes as already brought over or used by a bot here; sends only those bots\' id and name' },
   'src/main/pipe/handlers/memory.rpc.ts#createTidyRunner': { kind: 'one-workspace', why: 'listEnabled leaves out guest workspaces; each bot\'s tidy-up reads only its own notes' },
+  'src/main/factory/folderChangeModule.ts#changes': { kind: 'owner', why: 'the owner\'s cards after a start: each change a bot proposed has its open card in that bot\'s 1:1; nothing of the list is shown or handed to a bot' },
   'src/main/pipe/handlers/workFolder.rpc.ts#start': { kind: 'owner', why: 'the owner\'s settings, main window only: where the bots\' work folders are, so that a reset keeps workers out of every one, a guest workspace\'s too; shown to nobody' },
   'src/main/pipe/handlers/skill.rpc.ts#start': { kind: 'owner', why: 'the owner\'s Skills page, main window only: which bot has which skill, by name and version' },
   'src/main/index.ts#appInit': { kind: 'owner', why: 'app start: the ids of deleted bots, to remove what their own browser profiles left on this disk; shown to nobody' },
@@ -117,6 +118,8 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
 
 const ROOM_READ_CALLERS: Record<string, Why> = {
   'src/main/pipe/handlers/skill.rpc.ts#closeSkillLine': { kind: 'owner', why: 'main closes its own line by id; no text leaves the room' },
+  'src/main/factory/appCards.ts#AppCards.act': { kind: 'one-workspace', why: 'the request\'s own card' },
+  'src/main/factory/appCards.ts#AppCards.ask': { kind: 'one-workspace', why: 'the asking bot\'s own open cards, and the owner\'s card its wake runs on' },
   'src/main/factory/approvals.ts#ApprovalService.closeCard': { kind: 'one-workspace', why: 'the request\'s own card' },
   'src/main/factory/triggerEngine.ts#close': { kind: 'one-workspace', why: 'an access request\'s own card, in its bot\'s own room' },
   'src/main/factory/triggerEngine.ts#refresh': { kind: 'one-workspace', why: 'an access request\'s own card, in its bot\'s own room' },

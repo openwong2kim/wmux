@@ -72,6 +72,23 @@ describe('typing into an in-app tab', () => {
     expect(listeners).toEqual([]);
   });
 
+  it('presses no Alt+Enter on a link, which would save it, and any other Enter there', async () => {
+    const enter = (modifiers: Array<'alt' | 'meta'>) => ({ cdp: { key: 'Enter' }, keyCode: 'Enter', modifiers });
+    const on = (link: boolean) => {
+      const p = page();
+      const answer = p.send.getMockImplementation() as CdpSend;
+      p.send.mockImplementation(async (method: string, params?: Record<string, unknown>) => (String(params?.expression).includes("hasAttribute('href')") ? { result: { value: link } } : answer(method, params)));
+      return p;
+    };
+    const link = on(true);
+    await expect(pressPageKey(link.page, enter(['alt']))).rejects.toThrow('would save it as a file');
+    expect(link.contents.sendInputEvent).not.toHaveBeenCalled();
+    for (const [there, keys] of [[on(true), []], [on(true), ['meta']], [on(false), ['alt']]] as const) {
+      await pressPageKey(there.page, enter([...keys]));
+      expect(there.order).toContain('keyDown Enter');
+    }
+  });
+
   it('a key that types nothing sends no character', async () => {
     const p = page();
     await pressPageKey(p.page, { cdp: {}, keyCode: 'Tab', modifiers: [] });

@@ -367,7 +367,7 @@ describe('resume of a cleared worker', () => {
     expect(res).toMatchObject({ ok: true, sessionId: 'daemon-2', resumeSessionId: UUID, workspaceId: 'ws-new' });
     expect(r.respawn).toHaveBeenCalledWith({
       taskId: TASK, botId: BOT, ownerWorkspaceId: 'ws-owner', title: 'perf-A', cwd: wt,
-      line: `claude --resume ${UUID} --dangerously-skip-permissions`, permissionMode: 'bypassPermissions',
+      line: `claude --resume ${UUID} --dangerously-skip-permissions`, permissionMode: 'bypassPermissions', resumedBy: 'owner',
     });
     expect(r.typeLine).not.toHaveBeenCalled();
     const rec = store.get(TASK);

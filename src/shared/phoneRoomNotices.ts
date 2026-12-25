@@ -118,9 +118,19 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   // A fan-out of a bot with no worker slots at all (the first run's): nothing
   // started and nothing waits (roomWriter.ts).
   'workers.off': bodied('workers.off', { bot: 'string' }),
+  // A bot's task needs keys the owner is asked about first (approvals.ts);
+  // on an `approval` card, answered on the computer.
+  'key.ask': bodied('key.ask', { bot: 'string', keys: 'string' }),
+  // The same card for a bot whose conversation read outside text and the
+  // owner's connected folders.
+  'start.ask': bodied('start.ask', { bot: 'string' }),
+  'message.ask': bodied('message.ask', { bot: 'string' }),
+  'resume.ask': bodied('resume.ask', { bot: 'string' }),
   'budget.held': titled('budget.held', { bot: 'string', until: 'number' }, ['room.notice.budget.held.at', 'room.notice.budget.held.manual']),
   'bot.usageLimit': titled('bot.usageLimit', { bot: 'string', until: 'number' }),
   'bot.error': titled('bot.error', { bot: 'string' }),
+  // A change a bot proposes in connected folders (folderChangeModule.ts).
+  'folder.change': bodied('folder.change', { bot: 'string', puts: 'number', moves: 'number' }, [`${k('folder.change')}.moves`, `${k('folder.change')}.puts`]),
   'conversation.refused': bodied('conversation.refused', { bot: 'string' }),
   'bot.signedOut': titled('bot.signedOut', { bot: 'string' }),
   // A task's end (roomWriter.ts).
@@ -167,6 +177,10 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   // The owner let the bot use a stored key it asked for, or did not.
   'secret.allowed': titled('secret.allowed', { name: 'string' }),
   'secret.refused': titled('secret.refused', { name: 'string' }),
+  // The owner answered a bot's card for an app (appCards.ts).
+  'app.connected': titled('app.connected', { app: 'string', count: 'number' }),
+  'app.declined': titled('app.declined', { app: 'string' }),
+  'app.declinedKept': titled('app.declinedKept', { app: 'string' }),
   // A bot on My Hermes: a wake not sent to it, one title per `refusal`
   // (myHermesTurn.ts), and a cancelled turn that did not end in time (myHermesHost.ts).
   'wake.refused': { args: { refusal: 'string' }, titles: OWN_HERMES_REFUSALS.map((r) => `room.notice.wake.refused.${r}`) },

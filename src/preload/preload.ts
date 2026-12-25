@@ -33,6 +33,7 @@ import { ROOM_EVENT } from '../shared/room';
 import { BOT_EVENT } from '../shared/bot';
 import { BOT_APPROVAL_IPC } from '../shared/botApproval';
 import { BOT_SECRET_IPC } from '../shared/botSecret';
+import { APP_CARD_IPC } from '../shared/connectApp';
 import { BOT_HAND_IPC } from '../shared/botHand';
 import { CONNECTOR_IPC } from '../shared/botConnector';
 import { GUEST_BOT_IPC } from '../shared/guestBots';
@@ -40,6 +41,7 @@ import { BOT_SKILL_IPC } from '../shared/botSkill';
 import { BOT_MEMORY_IPC } from '../shared/botMemory';
 import { BOT_WORK_FOLDER_IPC } from '../shared/botWorkFolder';
 import { BOT_CONNECTED_IPC } from '../shared/botConnectedFolder';
+import { BOT_FOLDER_CHANGE_IPC } from '../shared/botFolderChange';
 import { MEMORY_TIDY_IPC } from '../shared/botMemoryTidy';
 import { BOT_COMMAND_IPC } from '../shared/botCommand';
 import { BOT_GROUP_IPC } from '../shared/botGroup';
@@ -1492,6 +1494,13 @@ const electronAPI = {
         ipcRenderer.on(BROWSER_AGENT_CONTROL_IPC.changed, listener);
         return () => { ipcRenderer.removeListener(BROWSER_AGENT_CONTROL_IPC.changed, listener); };
       },
+      personActs: (surfaceId: string): Promise<unknown> => ipcRenderer.invoke(BROWSER_AGENT_CONTROL_IPC.personActs, surfaceId),
+      /** `surfaceId` null: a tab main does not know yet, by its page's id. */
+      onDownloadStopped: (callback: (surfaceId: string | null, name: string, webContentsId: number) => void) => {
+        const listener = (_e: Electron.IpcRendererEvent, surfaceId: string | null, name: string, webContentsId: number) => callback(surfaceId, name, webContentsId);
+        ipcRenderer.on(BROWSER_AGENT_CONTROL_IPC.downloadStopped, listener);
+        return () => { ipcRenderer.removeListener(BROWSER_AGENT_CONTROL_IPC.downloadStopped, listener); };
+      },
       // Live Chrome: the user's own tabs lent to a workspace, and Return to me.
       lentTabs: (workspaceId: string): Promise<{ ok: boolean; tabs?: LentLiveTab[]; error?: string }> =>
         ipcRenderer.invoke(BROWSER_AGENT_CONTROL_IPC.lentTabs, { workspaceId }),
@@ -1882,13 +1891,16 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_SECRET_IPC.decline, req) as Promise<import('../renderer/components/Room/botSecrets').SecretDeclineResult>,
       allow: (req: { workspaceId: string; cardId: string }) =>
         ipcRenderer.invoke(BOT_SECRET_IPC.allow, req) as Promise<import('../renderer/components/Room/botSecrets').SecretDeclineResult>,
-      rule: (req: { name: string; bots?: string[] | null; endsAt?: number | null }) =>
+      rule: (req: { name: string; bots?: string[] | null; endsAt?: number | null; ask?: boolean }) =>
         ipcRenderer.invoke(BOT_SECRET_IPC.rule, req) as Promise<import('../renderer/components/Room/botSecrets').SecretSetResult>,
       lock: (on: boolean) => ipcRenderer.invoke(BOT_SECRET_IPC.lock, { on }) as Promise<import('../renderer/components/Room/botSecrets').KeysLockResult>,
       stopHolders: () => ipcRenderer.invoke(BOT_SECRET_IPC.stopHolders) as Promise<import('../renderer/components/Room/botSecrets').StopHoldersResult>,
       delete: (name: string) => ipcRenderer.invoke(BOT_SECRET_IPC.delete, { name }) as Promise<{ ok: boolean }>,
       login: (req: { workspaceId: string; cardId: string; done?: boolean }) =>
         ipcRenderer.invoke(BOT_SECRET_IPC.login, req) as Promise<import('../renderer/components/Room/botSecrets').LoginResult>,
+      // An app card's answer (shared/connectApp.ts).
+      appCard: (req: import('../shared/connectApp').AppCardRequest) =>
+        ipcRenderer.invoke(APP_CARD_IPC, req) as Promise<import('../shared/connectApp').AppCardAnswer>,
     },
     // The connection library (renderer/components/Room/botConnectors.ts):
     // a key's value goes out once, in save; nothing reads one back.
@@ -1989,6 +2001,20 @@ const electronAPI = {
       root: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.root) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
       chooseRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.chooseRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
       resetRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.resetRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
+      files: (req: import('../shared/botFilesList').BotFilesListRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.files, req) as Promise<import('../shared/botFilesList').BotFilesList>,
+      fileRead: (req: import('../shared/botFilesList').BotFileRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.fileRead, req) as Promise<import('../shared/botFilesList').BotFileReadResult>,
+      fileReveal: (req: import('../shared/botFilesList').BotFileRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.fileReveal, req) as Promise<import('../shared/botWorkFolder').BotWorkFolderSimpleResult>,
+    },
+    // Proposed changes in connected folders (renderer/components/Room/FolderChange.tsx).
+    folderChange: {
+      get: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.get, { id }) as Promise<import('../shared/botFolderChange').FolderChangeAnswer>,
+      approve: (req: { id: string; hash: string }) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.approve, req) as Promise<import('../shared/botFolderChange').FolderChangeAnswer>,
+      deny: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.deny, { id }) as Promise<import('../shared/botFolderChange').FolderChangeAnswer>,
+      finish: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.finish, { id }) as Promise<import('../shared/botFolderChange').FolderChangeAnswer>,
+      putBack: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.putBack, { id }) as Promise<import('../shared/botFolderChange').FolderChangeAnswer>,
+      show: (req: { id: string; step: number }) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.show, req) as Promise<{ ok: true } | { ok: false; error: string }>,
+      open: () => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.open) as Promise<import('../shared/botFolderChange').FolderChangeOpen>,
+      dismiss: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.dismiss, { id }) as Promise<{ ok: true } | { ok: false; error: string }>,
     },
     connected: {
       list: (botId: string) => ipcRenderer.invoke(BOT_CONNECTED_IPC.list, { botId }) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
@@ -2316,7 +2342,7 @@ const electronAPI = {
     targets: () => ipcRenderer.invoke(`${CONNECTOR_TERMINAL_IPC}:targets`) as Promise<ConnectorTerminalContext | null>,
   },
   connectorOAuth: {
-    action: (action: ConnectorOAuthAction, id: string, consentId?: string, client?: ConnectorOAuthClient) => ipcRenderer.invoke(CONNECTOR_OAUTH_IPC, action, id, consentId, client) as Promise<ConnectorOAuthResult>,
+    action: (action: ConnectorOAuthAction, id: string, consentId?: string, client?: ConnectorOAuthClient, changes?: true) => ipcRenderer.invoke(CONNECTOR_OAUTH_IPC, action, id, consentId, client, changes) as Promise<ConnectorOAuthResult>,
   },
   connectorCatalog: {
     list: (search: string, cursor?: string) => ipcRenderer.invoke(CONNECTOR_CATALOG_IPC, search, cursor) as Promise<ConnectorCatalogResult>,

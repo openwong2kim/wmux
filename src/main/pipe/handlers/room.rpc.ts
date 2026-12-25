@@ -32,7 +32,8 @@ import fs from 'node:fs';
 import { guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
 import { linkedSources, noteCardAfterSearch, sourcesTurn } from '../../factory/botWeb';
-import { cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
+import { getTaskLedger } from '../../deck/taskLedgerHost';
+import { conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
 import { isBotRole, isCoordinatorBot } from '../../../shared/bot';
@@ -81,6 +82,7 @@ import {
   isRoomWorkspaceId,
   oneLine,
   resolveRoomPorts,
+  routineRunNow,
   runningWake,
   runningWakeThread,
   sanitizeRefs,
@@ -379,6 +381,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     // provenance even if that wake ends meanwhile.
     const fromGuest = isGuestSourcedTurn(bot.botId);
     const asked = cardMarksOf(bot.botId);
+    const routineRun = routineRunNow(bot.botId) ?? null;
     const turn = sourcesTurn(bot.botId);
     const clientPostId = p.clientPostId ?? wakeOrdinals.next(wake, 'post');
     // A card the bot names no parent for answers the owner message its wake
@@ -420,6 +423,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       ...(sources ? { sources } : {}),
       origin: fromGuest ? 'guest' as const : 'clean' as const,
       marks: cardMarksAfter(bot.botId, asked) ?? null,
+      routineRun,
       ...(groupTurn ? { groupTurn: true as const } : {}),
     });
     // Copies no card took (a refused post, or one that found its card) go.
@@ -728,7 +732,8 @@ export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: 
   const brought = caller.kind === 'bot' && page.cards.some((c) => routineWords(caller.bot.botId, c.marks));
   if (caller.kind === 'bot') page.cards = markReader(caller.bot.botId, page.cards).map(cardForBot);
   const result: RoomReadResult = { ok: true, workspaceId: ws, threadId, ...page };
-  return caller.kind === 'bot' && brought ? onceMarked(caller.bot.botId, result) : result;
+  if (caller.kind !== 'bot') return result;
+  return brought ? onceMarked(caller.bot.botId, result) : onceNoted(caller.bot.botId, result);
 }
 
 /** Words a routine wrote after it went to the web are handed to the bot's own
@@ -736,11 +741,22 @@ export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: 
 async function onceMarked<T>(botId: string, result: T): Promise<T | FactoryRefusal> {
   try {
     await markConversationSaved(botId, 'tainted');
+    await saveConversationNotes(botId);
     return result;
   } catch (err) {
     console.warn(`[factory] a routine's cards not read by ${botId}: its conversation could not be saved: ${String(err)}`);
     return refusal('not_now', 'a routine of yours wrote some of these cards after it went to the web, and wmux could not save that this conversation reads them; try again');
   }
+}
+
+/** Words from the owner's connected folders are handed to a conversation only
+ *  once its note of them is on disk (conversationMarks.ts noteFoldersShown). */
+function onceNoted<T>(botId: string, result: T): T | Promise<T | FactoryRefusal> {
+  if (!conversationNotesUnsaved(botId)) return result;
+  return saveConversationNotes(botId).then(() => result, (err: unknown) => {
+    console.warn(`[factory] cards not read by ${botId}: its conversation could not be saved: ${String(err)}`);
+    return refusal('not_now', 'some of these cards come from a conversation that read the owner\'s connected folders, and wmux could not save that this one reads them; try again');
+  });
 }
 
 /** Set the marks reading these cards brings on the bot's conversation, before
@@ -789,7 +805,8 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
   const brought = caller.kind === 'bot' && page.hits.some((h) => routineWords(caller.bot.botId, h.marks));
   if (caller.kind === 'bot') page.hits = markReader(caller.bot.botId, page.hits).map((h) => { const out = { ...h }; delete out.marks; return out; });
   const result: RoomSearchResult = { ok: true, workspaceId: ws, ...page };
-  return caller.kind === 'bot' && brought ? onceMarked(caller.bot.botId, result) : result;
+  if (caller.kind !== 'bot') return result;
+  return brought ? onceMarked(caller.bot.botId, result) : onceNoted(caller.bot.botId, result);
 }
 
 export function handleRoomThreads(raw: unknown, ctx: RpcContext | undefined, deps: RoomHandlerDeps): unknown {
@@ -849,6 +866,8 @@ export async function handleRoomResolve(raw: unknown, ctx: RpcContext | undefine
   if (card.state !== 'open') return refusal('not_pending', 'the card is not open');
   // Its answers belong to its requests (access.decide), which close it.
   if (card.kind === 'access_request') return refusal('invalid', 'an access request is answered with access.decide');
+  // Only its card, which shows every step, answers it.
+  if (card.kind === 'folder_change') return refusal('invalid', 'a folder change is answered on its card on the computer');
   if (card.kind === 'question') {
     const decisionId = card.refs?.decisionId;
     if (!decisionId) return refusal('not_pending', 'the question has no decision');
@@ -924,7 +943,7 @@ export function createRoomModule(
       const ports = resolve();
       if (ports.factLog) {
         offs.push(ports.factLog.subscribe((fact) => {
-          const cards = writeFactCards(writer, fact, resolve().bots, (id) => getHandoffRouter()?.get(id));
+          const cards = writeFactCards(writer, fact, resolve().bots, (id) => getHandoffRouter()?.get(id), (id) => getTaskLedger().get(id));
           // A card that ends its thread's subject (a PR merged or closed, an
           // issue closed, a task done) closes that thread's open questions.
           for (const c of cards) if (c.closes) void getHandoffRouter()?.closeThreadQuestions(c.workspaceId, c.threadId).catch(() => undefined);

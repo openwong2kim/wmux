@@ -38,7 +38,7 @@ import type { BrainEvent } from '../BrainAdapter';
 import type { BotBinding } from '../../../shared/bot';
 import type { BotClaudeAuth } from '../../factory/claudeApiKey';
 import { WakeTaint, setWakeTaint } from '../../factory/wakeTaint';
-import { __resetConversationMarksForTesting, conversationNoted, setConversationMarkSaver, startConversation } from '../../factory/conversationMarks';
+import { __resetConversationMarksForTesting, conversationFolders, conversationNoted, setConversationMarkSaver, startConversation } from '../../factory/conversationMarks';
 import { foldersRead, noteFolderRead } from '../../factory/lookReads';
 import { BotCommandRulesStore, __setBotCommandRulesStoreForTesting, botCommandRulesPath, getBotCommandRulesStore } from '../../factory/botCommandRules';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
@@ -154,6 +154,13 @@ describe('connected folders', () => {
     expect((o.sandbox as SandboxShape).filesystem.denyRead).toContain(docs);
     expect((o.sandbox as SandboxShape).filesystem.allowRead).toEqual([work]);
     expect(o.systemPrompt).toContain(docs);
+    // It proposes changes there, unless every folder is read only.
+    expect(o.allowedTools).toContain('mcp__wmux__folder_propose');
+    expect(o.systemPrompt).toContain('You may propose');
+    list = [{ path: docs, access: 'read' }];
+    const read = await botOptions({ exec: true, connected: () => list });
+    expect([read.allowedTools, read.disallowedTools].map((l) => (l as string[]).includes('mcp__wmux__folder_propose'))).toEqual([false, true]);
+    expect(read.systemPrompt).not.toContain('may propose');
     // Let go in the middle of the turn: at once.
     list = [];
     expect(await ask('Read', { file_path: path.join(docs, 'a.md') })).toMatchObject({ permissionDecision: 'deny' });
@@ -170,6 +177,16 @@ describe('connected folders', () => {
     // One let go closes nothing.
     list = [];
     expect(await ls()).toMatchObject({ permissionDecision: 'allow' });
+  });
+
+  it('that hold the repository are noted by its git reads as by a Read, under the repository\'s own name', async () => {
+    const app = path.join(docs, 'app');
+    for (const [tool_name, tool_input] of [['mcp__wmux_repo__git_show', { rev: 'abc1234', path: 'a.md' }], ['mcp__wmux_repo__git_diff', { base: 'main', head: 'abc1234' }]] as const) {
+      startConversation(BINDING.botId, { tainted: false, signedIn: false }, { fresh: true });
+      const o = await botOptions({ repoRoot: app, connected: () => list });
+      expect(decision(await preHook(o)({ tool_name, tool_input, tool_use_id: `g-${tool_name}` }))).toMatchObject({ permissionDecision: 'allow' });
+      expect(conversationFolders(BINDING.botId), tool_name).toEqual([app]);
+    }
   });
 
   it('that hold the repository list no closed name in a Glob', async () => {
@@ -281,7 +298,7 @@ describe('bot options with commands', () => {
     const o = await botOptions({ exec: true });
     expect(o.tools).toEqual(['Read', 'Grep', 'Glob', 'Write', 'Edit', 'Bash']);
     expect((o.allowedTools as string[]).every((t) => t.startsWith('mcp__wmux__'))).toBe(true);
-    expect(o.disallowedTools).toEqual([...BOT_DISALLOWED_TOOLS, 'WebSearch', 'mcp__wmux__web_read']);
+    expect(o.disallowedTools).toEqual([...BOT_DISALLOWED_TOOLS, 'WebSearch', 'mcp__wmux__web_read', 'mcp__wmux__folder_propose']);
     expect(o.disallowedTools).toEqual(expect.arrayContaining(['Agent', 'Task', 'NotebookEdit', 'WebFetch', 'WebSearch']));
     expect(o.cwd).toBe(botDir);
     const sandbox = o.sandbox as SandboxShape;
@@ -390,7 +407,7 @@ describe('bot options with commands', () => {
     try {
       const o = await botOptions({ exec: true, repoRoot: repo });
       expect(o.tools).toEqual(['Read', 'Grep', 'Glob', 'Write', 'Edit', 'Bash']);
-      expect(o.disallowedTools).toEqual([...BOT_DISALLOWED_TOOLS, 'WebSearch', 'mcp__wmux__web_read']);
+      expect(o.disallowedTools).toEqual([...BOT_DISALLOWED_TOOLS, 'WebSearch', 'mcp__wmux__web_read', 'mcp__wmux__folder_propose']);
       const pre = preHook(o);
       expect(await pre({ tool_name: 'Read', tool_input: { file_path: 'a.ts' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow', updatedInput: { file_path: path.join(repo, 'a.ts') } } });
       expect(await pre({ tool_name: 'Read', tool_input: { file_path: path.join(botDir, 'notes.md') } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow' } });

@@ -7,7 +7,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { Connector } from '../../shared/botConnector';
-import { isConnectorUrl } from '../../shared/botConnector';
+import { connectorLeaseKey, isConnectorUrl } from '../../shared/botConnector';
 
 interface Options {
   getConnector: () => Connector | undefined;
@@ -31,10 +31,10 @@ interface Options {
 export async function createTerminalGateway(options: Options): Promise<{ url: string; token: string; close: () => void }> {
   const selected = options.getConnector();
   if (!selected?.enabled || selected.transport !== 'http' || !selected.remote || !isConnectorUrl(selected.remote.url)) throw new Error('Connection unavailable');
-  const snapshot = JSON.stringify(selected);
+  const snapshot = connectorLeaseKey(selected);
   const revision = options.authorizationRevision();
   const valid = () => {
-    if (closed || JSON.stringify(options.getConnector()) !== snapshot || options.authorizationRevision() !== revision) throw new Error('Connection changed');
+    if (closed || connectorLeaseKey(options.getConnector()) !== snapshot || options.authorizationRevision() !== revision) throw new Error('Connection changed');
   };
   const permits = (name: string) => selected.tools.mode === 'all' ? !selected.tools.blocked.includes(name) : selected.tools.allowed.includes(name);
   const endpoint = selected.remote.url;

@@ -61,7 +61,7 @@
 // those same wakes (the queue keys each by the clientPostId and keeps that
 // record for HUMAN_RETRY_WINDOW_MS).
 
-import { messageFromSuggestion, suggestionOnWake } from './lookPending';
+import { draftFolders, messageFromSuggestion, suggestionOnWake } from './lookPending';
 import type { BotProfile, BotRole } from '../../shared/bot';
 import { BOT_ID_RE, botTakesTurns, isBotRole, isCoordinatorBot } from '../../shared/bot';
 import type { FactDraft } from '../../shared/facts';
@@ -250,7 +250,7 @@ export function postHumanMessage(writer: RoomWriter, ports: Partial<FactoryRoomP
         reason: {
           kind: 'human',
           ...suggestion,
-          ...(drafted ? { drafted: true as const } : {}),
+          ...(drafted ? { drafted: true as const, ...draftFolders(said, all) } : {}),
           ...(input.learn ? { learn: true as const } : {}),
           // Processed whole, shortened last.
           text: redactStoredSecrets(said).slice(0, HUMAN_WAKE_TEXT_MAX),

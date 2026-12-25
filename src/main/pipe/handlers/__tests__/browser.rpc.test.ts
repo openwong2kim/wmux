@@ -1827,6 +1827,18 @@ describe('registerBrowserRpc — browser.open / browser.close scoping (#922 PR-C
     expect(mockWebContents.sendInputEvent.mock.calls.map(([e]) => [e.type, e.modifiers])).toEqual([['keyDown', ['control']], ['keyUp', ['control']]]);
   });
 
+  it.for<[string, unknown[]]>([
+    ['Minus', [['keyDown', '-', []], ['char', '-', []], ['keyUp', '-', []]]],
+    ['Shift+Equal', [['keyDown', '+', ['shift']], ['char', '+', ['shift']], ['keyUp', '+', ['shift']]]],
+    ['NumpadEnter', [['keyDown', 'Enter', []], ['char', '\r', []], ['keyUp', 'Enter', []]]],
+    ['Shift', [['keyDown', 'Shift', []], ['keyUp', 'Shift', []]]],
+  ])('browser.press.cdp gives the page the key named %s', async ([key, events]) => {
+    oneFrame();
+    const response = await register().dispatch({ id: '17', method: 'browser.press.cdp', params: { key } });
+    expect(response.ok).toBe(true);
+    expect(mockWebContents.sendInputEvent.mock.calls.map(([e]) => [e.type, e.keyCode, e.modifiers])).toEqual(events);
+  });
+
   it('browser.press.cdp: a key the page gave no sign of is a success that says so', async () => {
     oneFrame(false);
     const response = await register().dispatch({ id: '16', method: 'browser.press.cdp', params: { key: 'Enter' } });

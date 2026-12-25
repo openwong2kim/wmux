@@ -16,7 +16,7 @@ import type { Fact, FactDraft } from '../../../shared/facts';
 import type { MergeEffect } from '../../../shared/moaDecision';
 import type { PrLaneFacts } from '../../../shared/prReview';
 import type { RpcContext } from '../../../shared/rpc';
-import { __resetConversationMarksForTesting, conversationMaybeSignedIn, conversationMarks, startConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, conversationFolders, conversationMaybeSignedIn, conversationMarks, noteConversationSaved, setConversationMarkSaver, startConversation } from '../conversationMarks';
 import { EARLIER_REASON_HIDDEN, ApprovalService, GUEST_REASON_HIDDEN, registerApprovalRpc, ruleCovers, typedApprovalSourceAllowed, typedApprovalTargets, withoutOwnerQuotes, type ApprovalActHost, type ApprovalMergeHost, type ApprovalPorts, type ApprovalWake, type StoredApproval } from '../approvals';
 import type { BotNoticeInput } from '../botNotices';
 import { RoomWriter } from '../roomWriter';
@@ -132,6 +132,23 @@ describe('approval requests (bot side)', () => {
       expect(req).toMatchObject({ tainted: true });
       expect(r.writer.read(WS).cards.find((c) => c.id === req.cardId)).toBeUndefined();
       expect(r.writer.get(WS, req.cardId as string)?.origin).toBe('guest');
+    }
+  });
+
+  it('a request made from a connected folder brings that folder to the conversation that lists it', async () => {
+    setConversationMarkSaver(async () => undefined);
+    try {
+      const r = rig();
+      startConversation(DEV.id, { tainted: false, signedIn: false }, { fresh: true });
+      await noteConversationSaved(DEV.id, ['connectedRead'], ['/docs']);
+      await r.ask(DEV, { action: 'merge', prNumber: 1, reason: 'Acme owes 82,000' });
+      startConversation(DEV.id, { tainted: true, signedIn: false }, { fresh: true });
+      expect(conversationFolders(DEV.id)).toEqual([]);
+      expect(JSON.stringify(r.svc.listFor(binding(DEV), {}))).toContain('82,000');
+      expect(conversationFolders(DEV.id)).toEqual(['/docs']);
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
     }
   });
 

@@ -42,7 +42,7 @@ export interface WakeTaskSummary {
 }
 
 /** A task a routine's run started; `tainted`: its report is outside text. */
-export type RunTask = Pick<WakeTaskSummary, 'taskId' | 'title' | 'status' | 'summary'> & { tainted?: true; notes?: RoutineRun['notes'] };
+export type RunTask = Pick<WakeTaskSummary, 'taskId' | 'title' | 'status' | 'summary'> & { tainted?: true; notes?: RoutineRun['notes']; readFolders?: string[] };
 
 /** What wakeTaskFiles adds to a task's summary. */
 export type WakeTaskFiles = Required<Pick<WakeTaskSummary, 'files'>> & Pick<WakeTaskSummary, 'filesLeftOut' | 'threadId'>;
@@ -219,6 +219,8 @@ export interface WakePromptInput {
   /** Keys the owner deleted that the bot asked for or last used
    *  (wakeContext.ts); `connector`: a connection's key. */
   deletedKeys?: ReadonlyArray<{ name: string; connector?: true }>;
+  /** What became of the folder changes it proposed (BotRuntimePorts.folderOutcomes). */
+  folderOutcomes?: readonly string[];
   /** The group chat the wake's thread is (wakeContext.ts): its roster is
    *  the group's members only. */
   group?: WakeGroup | null;
@@ -492,6 +494,7 @@ export function buildWakePrompt(input: WakePromptInput): string {
       fenceData(archived.join('\n'), 'archived-skills'),
     );
   }
+  lines.push(...(input.folderOutcomes ?? []));
   for (const key of input.deletedKeys ?? []) {
     lines.push(key.connector
       ? `The owner deleted the key ${key.name} of a connection; the connection cannot use it until the owner enters it again in Settings › Bots › Connections (secret_request cannot replace a connection's key). Tell the owner if you still need it.`
@@ -646,7 +649,9 @@ export function buildWakePrompt(input: WakePromptInput): string {
       const key = botFanoutIdempotencyKey(item.id, 1);
       lines.push(
         '',
-        `A worker slot is free for the fan-out you asked for at ${new Date(r.heldAt).toISOString()}, when every worker slot was in use (a full slot is not a budget limit; wmux held the request): `
+        (r.allowedAt !== undefined
+          ? `The owner allowed (at ${new Date(r.allowedAt).toISOString()}) the fan-out you asked for, with any keys it names, once; other arguments are a new question to them: `
+          : `A worker slot is free for the fan-out you asked for at ${new Date(r.heldAt).toISOString()}, when every worker slot was in use (a full slot is not a budget limit; wmux held the request): `)
           + `${r.titles.map((t) => `"${oneLineName(t)}"`).join(', ')}.`,
       );
       if (r.args) {
@@ -847,13 +852,14 @@ function runLines(routine: WakeRoutineSummary | null, others: readonly RunTask[]
   return out;
 }
 
-/** A `bot.notice` fact: main's own words, plain; a quoted error is data. */
+/** A `bot.notice` fact: main's own words, plain; a quoted error, or the
+ *  text the owner allowed (keyAsk.ts), is data. */
 function noticeLines(f: Fact): string[] {
   const p = f.payload ?? {};
   const title = typeof p.title === 'string' ? p.title : 'notice';
   const out = [`Notice from wmux: ${title}`];
   if (typeof p.body === 'string' && p.body) out.push(p.body);
-  if (typeof p.detail === 'string' && p.detail) out.push(fenceData(p.detail, 'error'));
+  if (typeof p.detail === 'string' && p.detail) out.push(fenceData(p.detail, p.topic === 'approval.decided' ? 'text' : 'error'));
   return out;
 }
 

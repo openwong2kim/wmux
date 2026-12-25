@@ -1,6 +1,7 @@
 // What a wake prompt says about the room right now: approvals as they stand,
 // the other bots' replies to a room message, the language, the clock.
 
+import { __resetConversationMarksForTesting, conversationFolders, startConversation } from '../conversationMarks';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_BOT_BUDGETS, type BotProfile } from '../../../shared/bot';
 import type { RoomCard, ThreadId } from '../../../shared/room';
@@ -137,6 +138,8 @@ describe('wakeContext', () => {
       { action: 'merge', prNumber: 1, repoKey: 'k', state: 'executed', botId: 'bot-0000000b', createdAt: 1, updatedAt: now - 60_000 },
       { action: 'merge', prNumber: 2, repoKey: 'k', state: 'pending', botId: me.id, createdAt: 1, updatedAt: 5 },
       { action: 'merge', prNumber: 3, repoKey: 'k', state: 'denied', botId: me.id, createdAt: 1, updatedAt: now - 2 * 24 * 3_600_000 },
+      // A question about a key: its bot is woken with the answer.
+      { action: 'key_use', repoKey: '', state: 'approved', botId: me.id, createdAt: 1, updatedAt: now },
       { action: 'issue_close', issueNumber: 4, repoKey: 'k', state: 'refused', refusal: 'x', botId: 'bot-0000000z', createdAt: 1, updatedAt: now - 1000 },
     ];
     expect(wakeApprovals(ports([], { approvals: () => rows }), me, now)).toEqual([
@@ -161,6 +164,11 @@ describe('wakeContext', () => {
     // One that may hold such data is left out only when it is from before a new conversation.
     const maybe = [msg, said('bot-0000000b', 'About that mail', { marks: { botId: 'bot-0000000b', conversation: 'c', maybeSignedIn: true } })];
     expect([0, Number.MAX_SAFE_INTEGER].map((renewedAt) => wakeRunReplies(ports(maybe), me, room, renewedAt).length)).toEqual([1, 0]);
+    // One from a conversation that read connected folders brings that here.
+    startConversation(me.id, { tainted: false, signedIn: false }, { fresh: true });
+    wakeRunReplies(ports([msg, said('bot-0000000b', 'The receipts', { marks: { botId: 'bot-0000000b', conversation: 'c', connectedRead: ['/docs'] } })]), me, room);
+    expect(conversationFolders(me.id)).toEqual(['/docs']);
+    __resetConversationMarksForTesting();
     // The reply that mentioned this bot is marked for it.
     expect(replies.map((r) => r.toYou ?? false)).toEqual([false, true]);
     expect(wakeRunReplies(ports(cards), me, wake({ kind: 'human', text: 'Hi', source: 'desktop', clientMessageId: 'cp-1' }, 'general'))).toEqual([]);

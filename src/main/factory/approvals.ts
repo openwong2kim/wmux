@@ -95,6 +95,7 @@ import {
   type ApprovalAct,
   type ApprovalActRepo,
   type ApprovalAction,
+  type ApprovalKeyUse,
   type ApprovalReleaseAct,
   type ApprovalApprover,
   type ApprovalDecideRequest,
@@ -103,6 +104,7 @@ import {
   type ApprovalRule,
   type ApprovalRuleNeed,
   type ApprovalState,
+  type KeyUseClosed,
 } from '../../shared/botApproval';
 import type { FactoryRefusal } from '../../shared/botSurface';
 import { SKILL_CARD_LINES } from '../../shared/botSkill';
@@ -110,7 +112,7 @@ import type { Fact, FactDraft } from '../../shared/facts';
 import type { MergeEffect } from '../../shared/moaDecision';
 import type { PrLaneFacts } from '../../shared/prReview';
 import type { RpcContext } from '../../shared/rpc';
-import { GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, dmThreadId, issueThreadId, type CardMarks, parseThreadId, prThreadId, type RoomCard, type ThreadId } from '../../shared/room';
+import { type CardNotice, GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, dmThreadId, issueThreadId, type CardMarks, parseThreadId, prThreadId, type RoomCard, type ThreadId } from '../../shared/room';
 import { secretValueKind } from '../../shared/secretGuard';
 import type { FactoryRouter } from './factoryHost';
 import { factFromMergeEffect } from './factIngest';
@@ -120,7 +122,7 @@ import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
 import { botRepo } from '../../shared/repoKey';
 import { laneRefusalCodes, laneRefusalLine } from './laneRefusalText';
-import { cardMarksAfter, cardMarksOf, wordsHeldBack } from './conversationMarks';
+import { cardMarksAfter, cardMarksOf, noteWordsShown, saveConversationNotes, wordsHeldBack } from './conversationMarks';
 import { wakeReplyTo, type RoomWriter } from './roomWriter';
 import { skillFilesDiff, skillHash } from './botSkills';
 import { parseSkillFrontmatter } from './skillFrontmatter';
@@ -245,6 +247,7 @@ export function botApprovalView(r: StoredApproval, readerGuest: boolean, earlier
   delete hidden.routine;
   delete hidden.botMemory;
   delete hidden.act;
+  delete hidden.keyUse;
   return hidden;
 }
 
@@ -261,6 +264,9 @@ export interface ApprovalWake {
   guest?: boolean | 'unknown';
   /** The wake carries the owner's own message. */
   ownerWords?: boolean;
+  /** When they wrote the newest message its turn works on, one that joined it
+   *  while it ran included (Add now); absent: none. */
+  ownerWordsAt?: number;
   /** The owner card that started the wake (RunningWake.ownerCardId): the
    *  request's card answers it when it lands in that card's thread. */
   ownerCardId?: string;
@@ -346,6 +352,8 @@ export interface ApprovalPorts {
    *  on the card, checked again as of now, and returns why it cannot, or
    *  null once it is saved. */
   routines?: () => ApprovalRoutineHost | null;
+  /** The questions about keys, for `key_use` requests (keyAsk.ts). */
+  keyUse?: () => ApprovalKeyUseHost | null;
   /** The act outbox, for ACT_ACTIONS requests. Absent: none is asked for. */
   acts?: () => ApprovalActHost | null;
   now?: () => number;
@@ -369,6 +377,18 @@ export interface ApprovalOwnerProfileHost {
 export interface ApprovalRoutineHost {
   approve(r: StoredApproval): string | null;
 }
+
+/** What a `key_use` request's end does: `approve` allows that one fan-out,
+ *  checked again as of now; `ended` hears of every other end. */
+export interface ApprovalKeyUseHost {
+  approve(r: StoredApproval): { ok: true; held: boolean } | { ok: false; why: string; closed: KeyUseClosed };
+  ended(r: StoredApproval, how: 'denied' | 'gone' | KeyUseClosed): void;
+}
+
+/** Actions whose requests live in memory only. */
+const UNSTORED_ACTIONS: ReadonlySet<ApprovalAction> = new Set<ApprovalAction>(['native_tool', 'key_use']);
+/** Questions about keys one bot has open at once. */
+export const KEY_ASKS_PER_BOT = 3;
 
 /** What the owner asked a bot for in a conversation that took in outside
  *  text (proposeOwnerAsked). */
@@ -555,6 +575,7 @@ const ACTION_TITLE: Readonly<Record<ApprovalAction, string>> = {
   skill: 'Load the skill',
   owner_profile: 'Change',
   native_tool: 'Run',
+  key_use: 'Use',
   routine: 'Set up the routine',
   bot_memory: 'Change',
 };
@@ -573,7 +594,8 @@ function prName(repoKey: string, n: number): string {
   return isGitlabRepoKey(repoKey) ? `MR !${n}` : `PR #${n}`;
 }
 
-function subject(r: Pick<ApprovalRequest, 'action' | 'repoKey' | 'prNumber' | 'issueNumber' | 'skill' | 'act' | 'routine'>): string {
+function subject(r: Pick<ApprovalRequest, 'action' | 'repoKey' | 'prNumber' | 'issueNumber' | 'skill' | 'act' | 'routine' | 'keyUse'>): string {
+  if (r.keyUse) return r.keyUse.keys.map((k) => k.name).join(', ');
   if (r.skill) return `${r.skill.name} ${r.skill.version}`;
   if (r.act?.kind === 'release') return `${r.repoKey} (${r.act.tagName})`;
   if (r.action === 'owner_profile') return 'your profile';
@@ -910,9 +932,10 @@ export class ApprovalService {
   private save(): boolean {
     try {
       fs.mkdirSync(path.dirname(this.ports.file), { recursive: true });
-      // A `native_tool` request lives only while its turn waits; an older
-      // build reading the file would refuse the unknown action.
-      atomicWriteJSONSync(this.ports.file, { version: 1, requests: [...this.requests.values()].filter((r) => r.action !== 'native_tool'), rules: [...this.rules.values()] });
+      // A `native_tool` request lives only while its turn waits and a
+      // `key_use` one only in this run; an older build reading the file would
+      // refuse the unknown action.
+      atomicWriteJSONSync(this.ports.file, { version: 1, requests: [...this.requests.values()].filter((r) => !UNSTORED_ACTIONS.has(r.action)), rules: [...this.rules.values()] });
       return true;
     } catch (err) {
       this.log(`[factory] approvals not written: ${String(err)}`);
@@ -973,6 +996,7 @@ export class ApprovalService {
     const act = action as ApprovalAction;
     if (CARD_ONLY_ACTIONS.has(act)) {
       return refuse('invalid', act === 'skill' ? 'a skill is proposed with skill_propose'
+        : act === 'key_use' ? 'the owner is asked about a key when you start the task with fanout_start'
         : act === 'native_tool' ? 'a command approval comes from the bot\'s own engine, not approval_request'
           : act === 'routine' ? 'a routine is proposed with routine_set'
             : act === 'bot_memory' ? 'a change to your notes is proposed with memory_update target memory'
@@ -1554,6 +1578,72 @@ export class ApprovalService {
     if (r.action === 'native_tool') this.nativeWaiters.get(r.requestId)?.(approved);
   }
 
+  /** A bot's fan-out carries keys the owner is asked about first (keyAsk.ts):
+   *  one `key_use` request. The same fan-out waiting already is that request;
+   *  one the owner said no to is not asked again unless they wrote since. */
+  askKeyUse(bot: BotBinding, input: { keyUse: ApprovalKeyUse; payloadHash: string; title: string; notice: CardNotice }): { ok: true; request: ApprovalView; duplicate?: true } | Refusal {
+    this.expire();
+    const wake = this.ports.runningWake(bot.botId);
+    if (!wake) return refuse('not_running', 'the owner is asked only during a wake');
+    if (guestSourcedWake(wake)) return refuse('not_now', GUEST_TURN_STARTS_NO_WORKERS);
+    let profile: BotProfile | null = null;
+    try {
+      profile = this.ports.bots()?.get(bot.botId) ?? null;
+    } catch {
+      profile = null;
+    }
+    if (!profile || !profile.enabled || profile.workspaceId !== bot.workspaceId) return refuse('not_bot', 'this bot is not running in the factory');
+    const mine = [...this.requests.values()].filter((r) => r.action === 'key_use' && r.botId === bot.botId);
+    const same = mine.filter((r) => r.payloadHash === input.payloadHash);
+    const open = same.find((r) => r.state === 'pending');
+    if (open) return { ok: true, request: approvalView(open), duplicate: true };
+    // A message they wrote before the no, and that waited, brings nothing up.
+    if (same.some((r) => r.state === 'denied' && (wake.ownerWordsAt ?? 0) <= (r.decidedAt ?? r.updatedAt))) {
+      return refuse('not_now', 'the owner said no to exactly this: do not ask again unless they bring it up');
+    }
+    if (mine.filter((r) => r.state === 'pending').length >= KEY_ASKS_PER_BOT) {
+      return refuse('too_many', `the owner has ${KEY_ASKS_PER_BOT} questions of yours about tasks to answer first; end the turn and wait for them`);
+    }
+    const at = this.now();
+    const record: StoredApproval = {
+      requestId: newRequestId(), action: 'key_use', repoKey: '', repoPath: '',
+      keyUse: input.keyUse, payloadHash: input.payloadHash,
+      botId: bot.botId, workspaceId: bot.workspaceId, threadId: this.conversationThread(bot.botId, wake),
+      reason: `it wants to start a task that needs your yes: ${input.keyUse.subject}.`,
+      tainted: wake.tainted, guest: false, wakeId: wake.wakeId, ...storedMarks(bot.botId),
+      state: 'pending', clientRequestId: `key:${wake.wakeId}:${input.payloadHash.slice(0, 16)}:${at}`, createdAt: at, updatedAt: at,
+    };
+    const card = this.postCard(record, profile, wake, ['', 'Answer it in wmux on the computer, where the whole task is shown.'], { title: input.title, notice: input.notice });
+    if (!card) return refuse('write_failed', 'the card could not be written, so the owner was not asked');
+    const stored: StoredApproval = { ...record, cardId: card.id };
+    this.requests.set(stored.requestId, stored);
+    this.changed(stored.workspaceId);
+    return { ok: true, request: approvalView(stored) };
+  }
+
+  /** A `key_use` question the last run left open: its card closes and says
+   *  why. */
+  lapsedKeyUse(q: { requestId: string; cardId: string; botId: string; workspaceId: string; threadId: ThreadId; tainted: boolean; at: number; keyUse: ApprovalKeyUse }): void {
+    const r: StoredApproval = {
+      requestId: q.requestId, cardId: q.cardId, action: 'key_use', repoKey: '', repoPath: '', keyUse: q.keyUse,
+      botId: q.botId, workspaceId: q.workspaceId, threadId: q.threadId, reason: '', tainted: q.tainted, guest: false,
+      state: 'expired', clientRequestId: `key:${q.requestId}`, createdAt: q.at, updatedAt: this.now(),
+    };
+    this.requests.set(r.requestId, r);
+    this.closeCard(r);
+    this.changed(r.workspaceId);
+  }
+
+  /** A `key_use` request ended without a yes. */
+  private keyUseEnded(r: StoredApproval, how: 'denied' | 'gone' | KeyUseClosed): void {
+    if (r.action !== 'key_use') return;
+    try {
+      this.ports.keyUse?.()?.ended(r, how);
+    } catch (err) {
+      this.log(`[factory] the end of key question ${r.requestId} was not noted: ${String(err)}`);
+    }
+  }
+
   /** A bot's change to the owner's profile (the memory module, from
    *  `memory_update` target `user`): one `owner_profile` request whose card
    *  shows the exact change. The same change waiting already is that
@@ -1750,6 +1840,7 @@ export class ApprovalService {
     this.clearTimer(r.requestId);
     this.closeCard(next);
     if (next.action === 'skill') this.skillDenied(next);
+    this.keyUseEnded(next, 'gone');
     this.changed(next.workspaceId);
     return true;
   }
@@ -1776,17 +1867,20 @@ export class ApprovalService {
   /** A pending request whose subject went away (a skill proposal replaced
    *  or archived): it expires, its card closes, nobody is told.
    *  `unwritten`: what it would approve could not be written, so its key is
-   *  given up and the same ask may be made again. */
-  withdraw(requestId: string, opts: { unwritten?: boolean } = {}): boolean {
+   *  given up and the same ask may be made again. `closed`: why a question
+   *  about a key closes. */
+  withdraw(requestId: string, opts: { unwritten?: boolean; closed?: KeyUseClosed } = {}): boolean {
     const r = this.requests.get(requestId);
     if (!r || r.state !== 'pending') return false;
     const next: StoredApproval = {
       ...r, state: 'expired', updatedAt: this.now(),
       ...(opts.unwritten ? { clientRequestId: `unwritten:${r.requestId}` } : {}),
+      ...(opts.closed && r.keyUse ? { keyUse: { ...r.keyUse, closed: opts.closed } } : {}),
     };
     if (!this.put(next)) return false;
     this.closeCard(next);
     this.answerNativeTool(next, false);
+    this.keyUseEnded(next, opts.closed ?? 'time');
     this.changed(next.workspaceId);
     return true;
   }
@@ -1854,7 +1948,9 @@ export class ApprovalService {
 
   /** A request as this bot reads it back. */
   private viewFor(bot: BotBinding, r: StoredApproval, readerGuest: boolean): ApprovalView {
-    return botApprovalView(r, readerGuest, wordsHeldBack(bot.botId, r.marks));
+    const heldBack = wordsHeldBack(bot.botId, r.marks);
+    if (!heldBack) noteWordsShown(bot.botId, r.marks);
+    return botApprovalView(r, readerGuest, heldBack);
   }
 
   /** `botApproval.list`: the caller's own requests, newest first. */
@@ -1872,7 +1968,7 @@ export class ApprovalService {
       readerGuest = false;
     }
     const rows = [...this.requests.values()]
-      .filter((r) => r.botId === bot.botId && r.action !== 'native_tool' && (!want || want.includes(r.state)))
+      .filter((r) => r.botId === bot.botId && !UNSTORED_ACTIONS.has(r.action) && (!want || want.includes(r.state)))
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(0, limit)
       .map((r) => this.viewFor(bot, r, readerGuest));
@@ -1951,7 +2047,7 @@ export class ApprovalService {
         if (cur.payloadHash !== undefined && typeof p.payloadHash !== 'string') {
           return refuse('client_update_required', 'this app version cannot show this act: update the app, or approve it on the desktop');
         }
-        if (cur.act && p.payloadHash !== undefined && p.payloadHash !== cur.payloadHash) {
+        if ((cur.act || cur.keyUse) && p.payloadHash !== undefined && p.payloadHash !== cur.payloadHash) {
           return refuse('changed', 'the card changed since you read it: read it again before you approve');
         }
         return this.approve(cur, 'owner', via);
@@ -1981,6 +2077,7 @@ export class ApprovalService {
         this.changed(next.workspaceId);
         // A native tool hears the answer in its own turn.
         if (next.action === 'native_tool') this.answerNativeTool(next, false);
+        else if (next.action === 'key_use') this.keyUseEnded(next, 'denied');
         else if (next.skill?.template) this.tellDecided(next, `The owner turned down the skill ${subject(next)} ${bundledFromWords(next.skill)}.`, 'Do not propose it yourself unless the owner asks for it.');
         else if (next.skill?.imported) this.tellDecided(next, `The owner turned down the skill ${subject(next)} that came with ${importedFromWords(next.skill)}.`, 'Do not propose it yourself unless the owner asks for it.');
         else this.tellDecided(next, `The owner denied: ${ACTION_TITLE[next.action]} ${subject(next)}.`, 'Do not ask for it again unless the owner says so.');
@@ -1991,6 +2088,7 @@ export class ApprovalService {
         // An approved skill is loaded already; the profile's Archive unloads it.
         if (cur.action === 'skill') return refuse('too_late', 'the skill is loaded; archive it from the bot\'s profile');
         if (cur.action === 'native_tool') return refuse('too_late', 'the tool was told already');
+        if (cur.action === 'key_use') return refuse('too_late', 'the bot was told already; stop its worker on the Bots page');
         // Approving saved it already: there is no window to take it back in.
         if (cur.action === 'owner_profile' || cur.action === 'bot_memory' || cur.action === 'routine') return refuse('too_late', 'it is saved already; change it from the bot\'s profile or the Schedules page');
         if (cur.act) {
@@ -2026,8 +2124,10 @@ export class ApprovalService {
     if (memory && !profileHost) return refuse('not_started', 'memory is not running yet');
     const routineHost = cur.action === 'routine' ? this.ports.routines?.() ?? null : null;
     if (cur.action === 'routine' && !routineHost) return refuse('not_started', 'routines are not running yet');
+    const keyHost = cur.action === 'key_use' ? this.ports.keyUse?.() ?? null : null;
+    if (cur.action === 'key_use' && !keyHost) return refuse('not_started', 'the key store is not running yet');
     // What it saves runs in the bot's later turns.
-    if ((cur.action === 'routine' || cur.action === 'bot_memory') && !this.botEnabled(cur)) return refuse('not_now', 'the bot is switched off: switch it on, then approve');
+    if ((cur.action === 'routine' || cur.action === 'bot_memory' || cur.action === 'key_use') && !this.botEnabled(cur)) return refuse('not_now', 'the bot is switched off: switch it on, then approve');
     const at = this.now();
     const next: StoredApproval = {
       ...cur,
@@ -2086,6 +2186,22 @@ export class ApprovalService {
         return refuse('stale', why);
       }
     }
+    if (keyHost) {
+      let res: ReturnType<ApprovalKeyUseHost['approve']>;
+      try {
+        res = keyHost.approve(next);
+      } catch (err) {
+        res = { ok: false, why: `it could not be allowed: ${String(err)}`, closed: 'key' };
+      }
+      if (!res.ok) {
+        const moot: StoredApproval = { ...cur, state: 'expired', updatedAt: this.now(), ...(cur.keyUse ? { keyUse: { ...cur.keyUse, closed: res.closed } } : {}) };
+        this.put(moot);
+        this.closeCard(moot);
+        this.keyUseEnded(moot, res.closed);
+        this.changed(cur.workspaceId);
+        return refuse('stale', res.why);
+      }
+    }
     this.log(`[factory] approval ${cur.requestId} approved by ${approver} (${by})`);
     // Decided: the card stops waiting on the owner (its Undo reads the request).
     this.closeCard(next);
@@ -2105,6 +2221,8 @@ export class ApprovalService {
       // Nothing is left to do or undo: the card keeps the answer.
       this.requests.delete(next.requestId);
       this.changed(next.workspaceId);
+    } else if (next.action === 'key_use') {
+      // The bot hears of it with the request itself (keyAsk.ts).
     } else if (next.act) {
       this.tellDecided(next, `The owner approved: ${ACTION_TITLE[next.action]} ${subject(next)}.`, `wmux carries it out after a ${Math.round(APPROVAL_UNDO_MS / 1000)} s Undo window, and tells you how it went.`);
     } else if (next.action !== 'merge') {
@@ -2719,7 +2837,7 @@ export class ApprovalService {
     const old = [...this.requests.values()].filter((r) => ends(r) && at - r.updatedAt >= APPROVAL_LIMITS.RETAIN_MS);
     if (stale.length === 0 && old.length === 0 && this.requests.size <= APPROVAL_LIMITS.REQUESTS_MAX) return;
     const ok = this.commit(() => {
-      for (const r of stale) this.requests.set(r.requestId, { ...r, state: 'expired', updatedAt: at });
+      for (const r of stale) this.requests.set(r.requestId, { ...r, state: 'expired', updatedAt: at, ...(r.keyUse ? { keyUse: { ...r.keyUse, closed: 'time' as const } } : {}) });
       for (const r of old) this.requests.delete(r.requestId);
       const settled = [...this.requests.values()].filter(ends).sort((a, b) => a.updatedAt - b.updatedAt);
       while (this.requests.size > APPROVAL_LIMITS.REQUESTS_MAX && settled.length > 0) this.requests.delete((settled.shift() as StoredApproval).requestId);
@@ -2732,6 +2850,7 @@ export class ApprovalService {
         this.closeCard(r);
         if (r.action === 'skill') this.skillDenied(r);
         this.answerNativeTool(r, false);
+        this.keyUseEnded(r, 'time');
       }
     }
   }
@@ -2768,11 +2887,11 @@ export class ApprovalService {
 
   /** `wake` null: a request the owner's own act made, with no bot turn
    *  behind it (proposeTemplateSkill): no reply-to, never guest. */
-  private postCard(r: StoredApproval, profile: BotProfile, wake: ApprovalWake | null, changeLines?: readonly string[]): RoomCard | null {
+  private postCard(r: StoredApproval, profile: BotProfile, wake: ApprovalWake | null, changeLines?: readonly string[], worded?: { title: string; notice: CardNotice }): RoomCard | null {
     const writer = this.ports.rooms();
     if (!writer) return null;
     const replyTo = wakeReplyTo(writer, wake, r.workspaceId, r.threadId);
-    const what = r.skill
+    const what = worded ? worded.title : r.skill
       ? `${r.skill.update ? 'Update the skill' : 'Add the skill'} ${subject(r)}?`
       : r.ownerProfile ? OWNER_PROFILE_TITLE[r.ownerProfile.action]
       : r.botMemory ? BOT_MEMORY_TITLE[r.botMemory.action]
@@ -2806,6 +2925,7 @@ export class ApprovalService {
       ...(replyTo ? { replyTo } : {}),
       clientPostId: `approval:${r.requestId}`,
       marks: r.marks ?? null,
+      ...(worded ? { notice: worded.notice } : {}),
       ...(wake && guestSourcedWake(wake) ? { origin: 'guest' as const } : {}),
     });
     return res.ok ? res.card : null;
@@ -2907,6 +3027,13 @@ export function registerApprovalRpc(router: Pick<FactoryRouter, 'register'>, ser
     if (!ctx?.bot) return refuse('not_bot', 'approval_list is a bot\'s');
     const s = service();
     if (!s) return notStarted();
-    return s.listFor(ctx.bot, params(raw));
+    const listed = s.listFor(ctx.bot, params(raw));
+    // Before the words reach it (conversationMarks.ts noteFoldersShown).
+    try {
+      await saveConversationNotes(ctx.bot.botId);
+    } catch {
+      return refuse('not_now', 'wmux could not save that this conversation reads your earlier requests; try again');
+    }
+    return listed;
   });
 }

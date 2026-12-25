@@ -1075,8 +1075,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
 - **Connected folders:** under the work folder, one line per folder the
   owner connected (the path on a main-text mono line, a muted Rules and a
   muted Disconnect that acts at once), then a secondary "Connect a folder…".
-  Rules opens the folder's two switches under its line, each with a muted
-  hint; one that came on by itself (Downloads) is shown open, with one muted
+  Rules opens, under its line, "Changes there" (Read only / Ask me first, a
+  segmented control) and the folder's two switches, each with a muted hint; one that came on by itself (Downloads) is shown open, with one muted
   line that says why. A folder that is not taken is one red line. Add bot and
   the first screen have the same button under where the bot works, with a mono
   line and a muted Remove per picked folder; the rules stay on the bot's page.
@@ -1155,7 +1155,15 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   enter it in Settings › Bots › Connections, and the one button is Close
   request, stored or not. A key stored for other bots has no Enter key
   either: one muted line says so, then **Allow this bot** (the primary)
-  and **Don't allow** (secondary); nothing is typed again. Settings › Bots ›
+  and **Don't allow** (secondary); nothing is typed again. A request for an
+  app takes **Connect…** (the primary; Go on… while a step runs, Pick tools…
+  once the list is there) and **Not now** (secondary, also in the dialog).
+  Its dialog (460px) says in wmux's words what the bot would get and which
+  account is used, follows the steps (the browser, the addresses wmux does
+  not know, reading the tools), then lists the reading tools with a tick each,
+  all ticked, and one sub line with the number left out; the bot's reason is
+  the last line, labelled as its own. An app that needs a setup first says so
+  there, and its primary is Open Connectors. Settings › Bots ›
   Keys starts with one switch, **Lock all keys**, which acts at once both
   ways; while it is on, one 12px sub line says how many workers already hold
   a key, with **Stop them** (confirmed in place). The dialog says what the key is
@@ -1351,7 +1359,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   window. A drag moves a guide and applies the width on release, so the
   terminal is resized once. A bot worker's launch line clears the screen
   before it runs, so the panel starts at the agent's own screen. Under a 720px chat area the panel covers the chat until Close.
-  One side panel at a time: a worker's, a thread's or the bot's Work.
+  One side panel at a time: a worker's, a thread's, or the bot's Work or
+  Files.
   A file a bot attached opens in that side panel from its chip (44px header:
   the name, "· its size", Save a copy, Close). An HTML file opens as Preview,
   the same Preview / Code control in the header before Save a copy, the page
@@ -1403,6 +1412,22 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   (waiting or stale); a snoozed one shows Unsnooze. A move refused because
   the item changed meanwhile reads the list again and says so in one
   muted line. Read on open and on every bot event.
+- **Files (2026-12-25):** what a bot made, in one list in the same side
+  panel, opened by a **Files** text button beside Work. The panel's head
+  holds a segmented control, **Items | Files**, in the title's place (an
+  item's detail and a file keep their Back and title). In a chat
+  column under 560px (a side panel open, or a narrow window) one of the two
+  buttons stays: Work, or Files while the files show; the control leads to
+  the other. A removed bot has Files alone. Under the head a 28px filter (name or
+  folder), then groups: Today, Yesterday, Last 7 days, then by month (12px/500
+  `--text-sub`, no counts). A row: the file glyph, the name in 13px, the size
+  muted at the right; under it in 11px muted where it is ("In the chat", "In a
+  group chat", "In its folder", "In <folder>", "Report") and when. A
+  routine's report that is a message shows under its routine's name. A row
+  opens the file in the panel's place with a back chevron; a file of the
+  bot's folder has **Show in folder** where a message's file has Save a copy.
+  A last muted line says how far back it goes. No count or dot on either
+  button: nothing here waits for the owner. Not on the phone.
 - **Work items in the chat (owner decision 2026-12-22):** each item also
   shows in the bot's 1:1 as one card at the time the bot added it, drawn as
   the item stands now, so a change updates the same card in place and adds
@@ -1519,6 +1544,27 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   a new card comes at most once an hour per bot, six an hour in all. The
   card's body is the phone's read-only line and is not drawn on the
   desktop. Bots never read these cards.
+- **Folder change card (pending owner approval, 2026-12-25):** wmux's own
+  card in a bot's 1:1, kind `folder_change`, for new files and moves the bot
+  proposes in the owner's connected folders. Like the access request card it is
+  a message bubble named "wmux", and everything under its title comes from the
+  change main holds. In this order: when outside text or a routine was
+  involved, one main-text line that says which; a main-text line that counts
+  the steps a double click runs and those that look like something already
+  there, if any; the steps, grouped by the folder
+  they go to (its whole path in 11px mono, `~` for the home folder, "new folder" in words), at most
+  320px high and scrolled inside; the bot's reason in quotes, muted, called the
+  bot's words. A step is the file's name in 12px mono, wrapped and never cut,
+  with what does not show in it written out ([U+202E]), then one muted 11px
+  line (new or moved from where, its old name, its ending, its size), a
+  main-text 11px line each when a double click runs it and when its name looks
+  like one already there, and a muted one when it holds outside text. "Show in folder" is the only
+  link; nothing opens a file. While it waits: Deny (secondary) and Approve
+  (the one primary). Stopped part way: one red line with why, Put back and
+  Finish (secondary). Done: "Done" in `--accent-green`, Undo (secondary) with
+  one muted line on what Undo does and until when. Colour carries the state
+  only. What has no card any more (of a removed bot, or a record that cannot
+  be read) is a stacked row in Settings › Bots, there only while there is one.
 - **Grant confirm (pending owner approval, 2026-12-07):** the connection
   tick's quiet alert dialog shape (480px): title "Let <identity> wake
   <bot>?", one muted tier line under it ("This reaches far: its workers
@@ -1560,6 +1606,27 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   interrupted try; then "Done" in `--accent-green` (an outcome card links
   the comment or issue) or "Not done: <why, in words>" in
   `--accent-red`. Colour carries the state only: no wash, no tinted card.
+- **A key that asks first, on its approval card (2026-12-25):** the card
+  is titled with the bot's name and names the keys (mono), any other keys the
+  task gets without asking ("Also gets"), the kind of worker in words, each
+  connection the task gets with the address or program it leads to, and the
+  tasks, under one line that marks them as the bot's words. While the card
+  waits, each task's whole text is open under its title as plain text in a
+  bordered box (12 lines, then it scrolls, with "More lines below: n" under
+  it); a text button folds it, and an answered card starts folded. Nothing is
+  cut, and a text that could not be shown whole is refused to the bot instead.
+  Two muted 11px lines sit right above the buttons: that the bot can send its
+  running worker more messages and resume it, and, when it had read outside
+  text, that it did. Deny and **Allow once**; no Always allow. A question
+  that can no longer be answered (keys locked, the key removed, a connection
+  changed, wmux restarted) loses its buttons and says why in one muted line.
+  The same card asks before a bot whose conversation has read both outside
+  text and a connected folder starts a worker, writes to one, or resumes one
+  with words ("Let Desk start this task?"): no key line, the repository when
+  there is one, and right above the buttons one muted line that says the text
+  goes to a worker that can use the web and names the folders; a second one
+  before it when the repository lies in a connected folder. With a key that
+  asks as well it stays one card. No warning colour.
 - **Bots off (owner decision 2026-10-15):** the page and its rail item
   exist only while the bots are on. They are turned on in Settings › Bots
   (the "Bots on" switch, whose description says it adds Bots to the

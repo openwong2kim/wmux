@@ -27,6 +27,8 @@ export interface ConnectedOwnerDeps {
   places: () => Pick<PlaceContext, 'secrets' | 'workRoots' | 'platform'>;
   /** A folder was disconnected. */
   disconnected?: (botId: string, path: string) => void;
+  /** A folder was set to read only. */
+  readOnly?: (botId: string) => void;
   probe?: typeof probeFolder;
   home?: string;
 }
@@ -45,7 +47,7 @@ export function connectedFolderHandlers(getWindow: () => BrowserWindow | null, d
     return {
       ok: true,
       available: bot.engine.kind === 'claude-sdk',
-      folders: (bot.connected ?? []).map((f) => ({ path: f.path, shown: homeShortPath(f.path, home), outside: f.outside === true, noSearch: f.noSearch === true })),
+      folders: (bot.connected ?? []).map((f) => ({ path: f.path, shown: homeShortPath(f.path, home), outside: f.outside === true, noSearch: f.noSearch === true, access: f.access === 'read' ? 'read' as const : 'ask' as const })),
       ...(note ? { note } : {}),
     };
   };
@@ -159,15 +161,18 @@ export function connectedFolderHandlers(getWindow: () => BrowserWindow | null, d
     set: async (e: Sender, req: unknown): Promise<BotConnectedView> => {
       const n = named(e, req);
       if ('error' in n) return n;
-      const { path: which, outside, noSearch } = n.req;
+      const { path: which, outside, noSearch, access } = n.req;
       const had = n.bot.connected ?? [];
       if (!had.some((f) => f.path === which)) return fail('That folder is not connected.');
       if ([outside, noSearch].some((v) => v !== undefined && typeof v !== 'boolean')) return fail('A switch is on or off.');
-      return keep(n.bot.id, had.map((f) => {
+      if (access !== undefined && access !== 'read' && access !== 'ask') return fail('A folder is read only, or changes there are asked for.');
+      const done = keep(n.bot.id, had.map((f) => {
         if (f.path !== which) return f;
         const on = { outside: outside ?? f.outside === true, noSearch: noSearch ?? f.noSearch === true };
-        return { path: f.path, access: f.access, ...(on.outside ? { outside: true as const } : {}), ...(on.noSearch ? { noSearch: true as const } : {}) };
+        return { path: f.path, access: access ?? f.access, ...(on.outside ? { outside: true as const } : {}), ...(on.noSearch ? { noSearch: true as const } : {}) };
       }));
+      if (access === 'read' && deps.bot(n.bot.id)?.connected?.some((f) => f.path === which && f.access === 'read')) deps.readOnly?.(n.bot.id);
+      return done;
     },
     disconnect: async (e: Sender, req: unknown): Promise<BotConnectedView> => {
       const n = named(e, req);

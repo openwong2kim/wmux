@@ -71,6 +71,13 @@ const PAGES = {
     `${button('source', 'position:fixed;left:40px;top:100px')}${button('target', 'position:fixed;left:40px;top:400px')}<script>let over = '';` +
     ' addEventListener("pointermove", (e) => { if (e.buttons) over = document.elementFromPoint(e.clientX, e.clientY)?.id || "nothing"; });' +
     ' addEventListener("pointerup", () => log.push("dropped on " + over)); addEventListener("click", (e) => log.push("clicked " + e.target.id));</script>',
+  heldKeys:
+    `${button('source', 'position:fixed;left:40px;top:100px')}${button('target', 'position:fixed;left:40px;top:400px')}<script>log.length = 0;` +
+    ' for (const type of ["mousedown", "mousemove", "mouseup", "click", "keydown", "keyup"]) addEventListener(type, (e) => { if (type !== "mousemove" || e.buttons)' +
+    ' log.push([type, e.shiftKey && "shift", e.altKey && "alt", e.metaKey && "meta", e.ctrlKey && "control"].filter(Boolean).join(" ")); });</script>',
+  links:
+    '<div id="plain" style="height:40px">x</div><a id="link" href="#to" style="display:block;height:40px"><b id="inner">x</b></a><x-box id="box" style="display:block;height:40px"></x-box><iframe id="frame" srcdoc="x" style="display:block;height:40px"></iframe><a id="bare" style="display:block;height:40px">x</a>' +
+    '<script>log.length = 0; addEventListener("click", (e) => { e.preventDefault(); log.push("click"); }); box.attachShadow({ mode: "open" }).innerHTML = "<a href=#to style=display:block;height:40px>x</a>";</script>',
   movesOnHover:
     SIDEBAR + `<div id="space" style="height:100px"></div>${button('target', '')}<script>source.addEventListener("mouseenter", () => { space.style.height = "300px"; })</script>`,
 };
@@ -110,7 +117,7 @@ function serve(req: IncomingMessage, res: ServerResponse): void {
 for (const mode of MODES) {
   const h = harnessFor(mode, { suiteName: 'browser.drag.cdp', serve });
 
-  const drag = async (layout: Layout) => {
+  const drag = async (layout: Layout, method = 'browser.drag.cdp', more: object = {}) => {
     const context = await (h.browser() as unknown as Browser).newContext({ viewport: { width: 800, height: 600 } });
     try {
       const page = await context.newPage();
@@ -119,8 +126,8 @@ for (const mode of MODES) {
       current.cdp = await context.newCDPSession(page);
       const response = await router.dispatch({
         id: 'drag',
-        method: 'browser.drag.cdp' as RpcMethod,
-        params: { sourceSelector: '#source', targetSelector: '#target', workspaceId: 'ws-a' },
+        method: method as RpcMethod,
+        params: { ...(method === 'browser.drag.cdp' ? { sourceSelector: '#source', targetSelector: '#target' } : { selector: '#source' }), workspaceId: 'ws-a', ...more },
       });
       await page.waitForTimeout(200);
       return { ok: response.ok, error: response.ok ? '' : response.error, log: await page.evaluate(() => (window as unknown as { log: string[] }).log), scrolled: await page.evaluate(() => scrollY) };
@@ -130,6 +137,29 @@ for (const mode of MODES) {
   };
 
   describe(`browser.drag.cdp ${mode.name}`, { timeout: 120_000 }, () => {
+    it('tells the held keys with the mouse gesture, and presses none', async (ctx) => {
+      if (h.skipUnless(ctx)) return;
+      const page = { gap: 0, apart: 0, page: 'heldKeys' } as const;
+      const events = async (method: string, more: object) => (await drag(page, method, more)).log.filter((l) => !l.startsWith('pointer') && !/^(?:down|up) /.test(l));
+      expect(await events('browser.click.cdp', { modifiers: ['Shift', 'Alt'] })).toEqual(['mousedown shift alt', 'mouseup shift alt', 'click shift alt']);
+      expect(await events('browser.click.cdp', {})).toEqual(['mousedown', 'mouseup', 'click']);
+      const dragged = await events('browser.drag.cdp', { modifiers: ['Meta'] });
+      expect(dragged.length).toBeGreaterThan(3);
+      expect(dragged.filter((l) => !l.endsWith(' meta'))).toEqual([]);
+      expect(await drag(page, 'browser.click.cdp', { modifiers: ['Hyper'] })).toMatchObject({ ok: false, log: [] });
+    });
+
+    it('refuses Alt on a link, whatever part of it is named, and clicks elsewhere', async (ctx) => {
+      if (h.skipUnless(ctx)) return;
+      const click = async (id: string, ...modifiers: string[]) => {
+        const { ok, error, log } = await drag({ gap: 0, apart: 0, page: 'links' }, 'browser.click.cdp', { selector: `#${id}`, modifiers });
+        return ok ? log.filter((l) => l === 'click') : error;
+      };
+      for (const id of ['link', 'inner', 'box', 'frame']) expect(await click(id, 'Alt'), id).toContain('would save it as a file');
+      for (const id of ['plain', 'bare']) expect(await click(id, 'Alt'), id).toEqual(['click']);
+      expect(await click('link', 'Shift')).toEqual(['click']);
+    });
+
     it('a drag the user stops is dropped where it began, and is no click there', async (ctx) => {
       if (h.skipUnless(ctx)) return;
       const whole: string[] = [];

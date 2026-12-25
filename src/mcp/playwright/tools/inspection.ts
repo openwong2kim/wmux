@@ -1106,7 +1106,7 @@ export function registerInspectionTools(server: McpServer, deps: BrowserToolDeps
           isError: true,
         };
       }
-    }),
+    }, { step: true }),
   );
 
   // -----------------------------------------------------------------------

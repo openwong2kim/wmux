@@ -766,6 +766,10 @@ export class HandoffRouter {
       .map((id) => this.records.get(id))
       .filter((x): x is Handoff => !!x && (x.kind === 'dispatch' || x.kind === 'result'))
       .slice(-10)
+      .map((x) => {
+        if (h.to.kind === 'bot') noteWordsShown(h.to.botId, x.marks);
+        return x;
+      })
       .map((x) => `${this.partyLabel(x.from)} → ${this.partyLabel(x.to)}: ${x.relay ? 'dispatch (sent on by wmux)' : x.kind} "${h.to.kind === 'bot' && cardMarkNews(h.to.botId, x.marks) === 'signedIn' ? '(left out)' : x.payload.title}"`);
     return trail.length > 0 ? { trail } : {};
   }

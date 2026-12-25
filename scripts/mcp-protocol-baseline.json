@@ -219,9 +219,9 @@
   },
   "botProfiles": {
     "lead": {
-      "maxListBytes": 43600,
-      "wireResultSha256": "11a7f8ade7a3d97d7b83acfcc66bded855411169e0216c6d3d19edaedae02794",
-      "instructionSha256": "96cb344b8bb345155294294ee1733c56fec1e1e8a2490237b7e5438093ce2bf7",
+      "maxListBytes": 44600,
+      "wireResultSha256": "82af05d201ebab64151944156f54e57bcda8f0dfcc2cf7736f0611a29267ea60",
+      "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",
         "workspace_list",
@@ -253,6 +253,7 @@
         "skill_read",
         "memory_update",
         "folder_move",
+        "folder_propose",
         "look_suggest",
         "worker_resume",
         "worker_message",
@@ -268,9 +269,9 @@
       ]
     },
     "triage": {
-      "maxListBytes": 43600,
-      "wireResultSha256": "11a7f8ade7a3d97d7b83acfcc66bded855411169e0216c6d3d19edaedae02794",
-      "instructionSha256": "96cb344b8bb345155294294ee1733c56fec1e1e8a2490237b7e5438093ce2bf7",
+      "maxListBytes": 44600,
+      "wireResultSha256": "82af05d201ebab64151944156f54e57bcda8f0dfcc2cf7736f0611a29267ea60",
+      "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",
         "workspace_list",
@@ -302,6 +303,7 @@
         "skill_read",
         "memory_update",
         "folder_move",
+        "folder_propose",
         "look_suggest",
         "worker_resume",
         "worker_message",
@@ -317,9 +319,9 @@
       ]
     },
     "verifier": {
-      "maxListBytes": 43600,
-      "wireResultSha256": "11a7f8ade7a3d97d7b83acfcc66bded855411169e0216c6d3d19edaedae02794",
-      "instructionSha256": "96cb344b8bb345155294294ee1733c56fec1e1e8a2490237b7e5438093ce2bf7",
+      "maxListBytes": 44600,
+      "wireResultSha256": "82af05d201ebab64151944156f54e57bcda8f0dfcc2cf7736f0611a29267ea60",
+      "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",
         "workspace_list",
@@ -351,6 +353,7 @@
         "skill_read",
         "memory_update",
         "folder_move",
+        "folder_propose",
         "look_suggest",
         "worker_resume",
         "worker_message",
@@ -366,9 +369,9 @@
       ]
     },
     "maintainer": {
-      "maxListBytes": 43600,
-      "wireResultSha256": "11a7f8ade7a3d97d7b83acfcc66bded855411169e0216c6d3d19edaedae02794",
-      "instructionSha256": "96cb344b8bb345155294294ee1733c56fec1e1e8a2490237b7e5438093ce2bf7",
+      "maxListBytes": 44600,
+      "wireResultSha256": "82af05d201ebab64151944156f54e57bcda8f0dfcc2cf7736f0611a29267ea60",
+      "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",
         "workspace_list",
@@ -400,6 +403,7 @@
         "skill_read",
         "memory_update",
         "folder_move",
+        "folder_propose",
         "look_suggest",
         "worker_resume",
         "worker_message",
@@ -415,9 +419,9 @@
       ]
     },
     "moa": {
-      "maxListBytes": 43600,
-      "wireResultSha256": "11a7f8ade7a3d97d7b83acfcc66bded855411169e0216c6d3d19edaedae02794",
-      "instructionSha256": "96cb344b8bb345155294294ee1733c56fec1e1e8a2490237b7e5438093ce2bf7",
+      "maxListBytes": 44600,
+      "wireResultSha256": "82af05d201ebab64151944156f54e57bcda8f0dfcc2cf7736f0611a29267ea60",
+      "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",
         "workspace_list",
@@ -449,6 +453,7 @@
         "skill_read",
         "memory_update",
         "folder_move",
+        "folder_propose",
         "look_suggest",
         "worker_resume",
         "worker_message",

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { isUncOrDevicePath } from '../../shared/cwdShape';
+import { containsControlChars, isUncOrDevicePath } from '../../shared/cwdShape';
 import { askInTurn, SilentDrive } from '../../shared/driveLanes';
 import { mayReadGitDir } from '../../shared/networkServers';
 import { answerAsync, within, type Probe, type ProbeAnswer } from './gitContextWatch';
@@ -36,7 +36,9 @@ const ask = (probe: Probe): Promise<ProbeAnswer> =>
 
 /** From `startDir` up, through the folders it is really in, as far as git goes. */
 async function lookUp(startDir: string): Promise<Found> {
-  const dir = await withoutLinks(startDir);
+  const named = placeIn(startDir, '');
+  if (named === null) return 'unknown';
+  const dir = await withoutLinks(named);
   const found = await walkUp(dir);
   if (found !== 'none') return found;
   // A drive letter can stand for a folder. What is above that counts too.
@@ -45,7 +47,7 @@ async function lookUp(startDir: string): Promise<Found> {
 }
 
 /** Links on the way are read, not followed: the question is for the drive they lead to. */
-async function withoutLinks(dir: string): Promise<string> {
+export async function withoutLinks(dir: string): Promise<string> {
   for (let links = 0; links < 40; links++) {
     const { root } = path.parse(dir);
     const names = dir.slice(root.length).split(/[\\/]+/).filter(Boolean);
@@ -60,9 +62,13 @@ async function withoutLinks(dir: string): Promise<string> {
   throw new Error('too many links');
 }
 
+/** From this length of a folder's path on, git does not see all files of a repository in it, and may go on up. */
+const LONG_PATH = 260 - '/.git/commondir'.length;
+
 async function walkUp(dir: string): Promise<Found> {
   for (;;) {
     const found = await foundIn(dir);
+    if (found === 'here' && dir.length >= LONG_PATH) return 'unknown';
     const up = path.dirname(dir);
     if (found !== 'none' || up === dir) return found;
     dir = up;
@@ -79,13 +85,24 @@ async function foundIn(dir: string): Promise<Found> {
     if (text === null) return 'unknown';
     // git goes no further than a `.git` file, whether it can use it or not.
     if (!text.startsWith('gitdir: ')) return 'here';
-    const target = path.resolve(dir, text.slice('gitdir: '.length).replace(/[\r\n]+$/, ''));
+    const target = placeIn(text.slice('gitdir: '.length).replace(/[\r\n]+$/, ''), dir);
+    if (target === null) return 'unknown';
     const found = await refusalOf(target, dir) ?? await asRepository(target);
     return found === 'none' ? 'here' : found;
   }
   const inDotGit = kind === 'missing' ? 'none' : await asRepository(dotGit);
   return inDotGit === 'none' ? asRepository(dir) : inDotGit;
 }
+
+/** A name that git does not write: bytes that are no text, a drive without its root, a part that ends in a period or a space. */
+const ODD_NAME = /\uFFFD|^[^\\/]:(?![\\/])|(?:^|[\\/])(?!\.{1,2}(?:[\\/]|$))[^\\/]*[. ](?:[\\/]|$)/;
+/**
+ * The place that a file in the folder `from` names: as it is written, as git
+ * takes it, and from there where it is relative. Null for a name that git does
+ * not write. A pane's own folder is taken the same way.
+ */
+const placeIn = (named: string, from: string): string | null =>
+  (containsControlChars(named) || ODD_NAME.test(named) ? null : isUncOrDevicePath(named) ? named : path.resolve(from, named));
 
 /** Why `gitDir`, named by a file in `from`, is not opened; null when it is. */
 async function refusalOf(gitDir: string, from: string): Promise<RepoRefusal | null> {
@@ -111,7 +128,9 @@ async function asRepository(gitDir: string): Promise<Found> {
   if ((await ask({ op: 'stat', path: file })) !== 'missing') {
     const named = await ask({ op: 'read', path: file });
     if (named === null) return 'unknown';
-    common = path.resolve(gitDir, named.replace(/[\r\n]+$/, ''));
+    const place = placeIn(named.replace(/[\r\n]+$/, ''), gitDir);
+    if (place === null) return 'unknown';
+    common = place;
     const refusal = await refusalOf(common, gitDir);
     if (refusal) return refusal;
   }

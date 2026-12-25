@@ -4,6 +4,7 @@
 // Each lane rule runs for a Windows and a macOS helper; which actions take the
 // lease up front follows the helper's OS (foregroundCertain).
 
+import { readFileSync } from 'node:fs';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ComputerError, formatComputerError } from '../../../shared/computer/errors';
@@ -689,6 +690,19 @@ describe.each(HELPER_OSES)('Settings › Bring windows to the front ($os helper)
     done(oldest(pending));
     await second;
     expect(controlCalls.map((c) => c.params.tryBackground)).toEqual([undefined, true]);
+  });
+
+  it('never: says what works for a row of a list, and for an entry of a combo box', async () => {
+    const { service, pending, snapshotId } = await setUp('never');
+    const source = readFileSync(path.join(__dirname, '../../../../native/computer-use-windows/src/Core/Background.cs'), 'utf8');
+    for (const name of ['RowCanBeOpened', 'ComboEntry']) {
+      const text = new RegExp(`string ${name} =\\s*"([^"]+)"`).exec(source)![1];
+      const click = track(service.control(AGENT_A, { action: 'click', snapshotId, index: 1 }));
+      await settle();
+      oldest(pending).reject(new ComputerError('needs_foreground', `this needs real input (${text}); nothing was sent`, 'not_delivered'));
+      await settle();
+      expect(click.error).toMatchObject({ ...refused, message: expect.stringContaining(`Nothing was sent: ${text}`) });
+    }
   });
 
   it('asks again when the request\'s turn has come, for real input only', async () => {

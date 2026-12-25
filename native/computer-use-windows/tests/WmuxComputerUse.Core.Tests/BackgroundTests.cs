@@ -1110,4 +1110,54 @@ public class BackgroundTests
     {
         Assert.Equal(press, Background.DefaultActionIsPress(controlType, defaultAction));
     }
+
+    [Theory]
+    [InlineData("ListBox", true)]
+    [InlineData("ComboLBox", true)]
+    [InlineData("SysListView32", true)]
+    [InlineData("WindowsForms10.LISTBOX.app.0.62e1f5_r10_ad1", true)]
+    [InlineData("WindowsForms10.SysListView32.app.0.62e1f5_r10_ad1", true)]
+    // A tree has no Invoke; elsewhere Invoke is a press.
+    [InlineData("SysTreeView32", false)]
+    [InlineData("Chrome_RenderWidgetHostHWND", false)]
+    [InlineData("HwndWrapper[App;;1]", false)]
+    [InlineData("WindowsForms10.Window.8.app.0.1d1005a_r13_ad1", false)]
+    public void ARowOfAWindowsListIsClickedNotInvoked(string listClassName, bool expected) =>
+        Assert.Equal(expected, Background.InvokeIsDoubleClick(listClassName));
+
+    [Theory]
+    [InlineData("SysListView32", true)]
+    [InlineData("SysListView32", false)]
+    [InlineData("ComboLBox", true)]
+    public void ARefusedRowSaysWhatWorks(string listClassName, bool leftButton) =>
+        // Main passes the text on by these words.
+        Assert.Contains("only by a real click", Background.RowNeedsRealClick(listClassName, leftButton));
+
+    [Theory]
+    [InlineData(true, 96u, 28)]
+    [InlineData(true, 144u, 42)]
+    [InlineData(true, 192u, 56)]
+    [InlineData(false, 144u, 12)]
+    [InlineData(true, 0u, 28)]
+    public void TheClickOnARowFollowsTheScreensScaling(bool checkBoxes, uint screenDpi, double expected) =>
+        // Also for a window that says 96 there.
+        Assert.Equal(expected, Background.RowStart(checkBoxes, screenDpi));
+
+    [Theory]
+    [InlineData("ListBox", true)]
+    [InlineData("SysListView32", true)]
+    [InlineData("WindowsForms10.SysListView32.app.0.62e1f5_r10_ad1", true)]
+    [InlineData("SysTreeView32", false)] // its items have a handle
+    [InlineData("DirectUIHWND", false)]
+    public void KnowsWhichRowsAreOnlyANumber(string className, bool expected) => Assert.Equal(expected, Background.RowsAreKnownByPlace(className));
+
+    [Fact]
+    public void AFileIsChosenNotOpened()
+    {
+        // Not a double click: SelectionItem works there, so no real click is needed.
+        Assert.True(Background.InvokeOpensItem("DirectUIHWND"));
+        Assert.False(Background.InvokeIsDoubleClick("DirectUIHWND"));
+        Assert.False(Background.InvokeOpensItem("SysListView32"));
+        Assert.False(Background.InvokeOpensItem("Chrome_RenderWidgetHostHWND"));
+    }
 }

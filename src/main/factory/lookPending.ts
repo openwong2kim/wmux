@@ -20,7 +20,7 @@ import { sharesDraftWords } from '../../shared/botLookAround';
 /** How long a started suggestion's words mark the owner's messages. */
 export const LOOK_PENDING_MS = 24 * 3_600_000;
 
-interface Started { suggestionId: string; ask: string; at: number; noSearch?: true }
+interface Started { suggestionId: string; ask: string; at: number; noSearch?: true; folders?: readonly string[] }
 
 /** The drafts in the box, per bot (several Starts add up). */
 const pending = new Map<string, Started[]>();
@@ -36,8 +36,8 @@ function live(botId: string, now: number): Started[] {
 
 /** The owner started `suggestionId` of `botId`; `ask` is in the box now.
  *  `noSearch`: as on the suggestion (shared/botLookAround.ts). */
-export function setPendingSuggestion(botId: string, suggestionId: string, ask: string, now = Date.now(), noSearch = false): void {
-  const s: Started = { suggestionId, ask, at: now, ...(noSearch ? { noSearch: true as const } : {}) };
+export function setPendingSuggestion(botId: string, suggestionId: string, ask: string, now = Date.now(), noSearch = false, folders?: readonly string[]): void {
+  const s: Started = { suggestionId, ask, at: now, ...(noSearch ? { noSearch: true as const } : {}), ...(folders?.length ? { folders } : {}) };
   pending.set(botId, [...(pending.get(botId) ?? []).filter((x) => x.suggestionId !== suggestionId), s]);
   asks.set(botId, [...live(botId, now).filter((x) => x.suggestionId !== suggestionId), s]);
 }
@@ -65,11 +65,11 @@ export function suggestionOfMessage(botId: string, text: string, now = Date.now(
 
 /** What the owner's message `text` to `botId` puts on its `human` wake: the
  *  suggestion it carries, and `noSearch` when any it may carry has it. */
-export function suggestionOnWake(botId: string, text: string, now = Date.now()): { suggestion?: string; noSearch?: true } {
+export function suggestionOnWake(botId: string, text: string, now = Date.now()): { suggestion?: string; noSearch?: true; readFolders?: string[] } {
   const suggestion = suggestionOfMessage(botId, text, now);
   if (!suggestion) return {};
   const noSearch = pending.get(botId)?.some((x) => x.noSearch) || live(botId, now).some((x) => x.noSearch && sharesDraftWords(x.ask, text));
-  return { suggestion, ...(noSearch ? { noSearch: true as const } : {}) };
+  return { suggestion, ...(noSearch ? { noSearch: true as const } : {}), ...draftFolders(text, [botId], now) };
 }
 
 /** Whether an owner message came from a started suggestion: a draft waits
@@ -77,6 +77,13 @@ export function suggestionOnWake(botId: string, text: string, now = Date.now()):
 export function messageFromSuggestion(text: string, botIds: readonly string[], now = Date.now()): boolean {
   if (botIds.some((id) => hasPendingSuggestion(id))) return true;
   return [...asks.keys()].some((id) => live(id, now).some((x) => sharesDraftWords(x.ask, text)));
+}
+
+/** The connected folders the suggestions in an owner message came from: those
+ *  drafted for one of `botIds`, or whose words it holds (any bot's). */
+export function draftFolders(text: string, botIds: readonly string[], now = Date.now()): { readFolders?: string[] } {
+  const from = [...botIds.flatMap((id) => pending.get(id) ?? []), ...[...asks.keys()].flatMap((id) => live(id, now).filter((x) => sharesDraftWords(x.ask, text)))].filter((x) => x.folders);
+  return from.length > 0 ? { readFolders: [...new Set(from.flatMap((x) => x.folders ?? []))] } : {};
 }
 
 /** Test-only. */

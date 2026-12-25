@@ -83,6 +83,7 @@ import { clearEphemeralClipboard } from './ipc/handlers/clipboard.handler';
 import { registerConnectorTerminalHandlers } from './ipc/handlers/connectorTerminal.handler';
 import { registerConnectorOAuthHandlers } from './ipc/handlers/connectorOAuth.handler';
 import { setWorkerGatewayOAuth } from './connectors/workerGateway';
+import { installConnectApp } from './connectors/connectApp';
 import { registerConnectorCatalogHandlers } from './ipc/handlers/connectorCatalog.handler';
 import { registerSecurityNoticeHandlers } from './notification/securityNotices';
 import { registerConnectorCheckHandlers } from './ipc/handlers/connectorCheck.handler';
@@ -152,6 +153,7 @@ import { appAccountVault } from './account/accountVault';
 import { IPC, getWmuxHomeDir, dataSuffix } from '../shared/constants';
 import { HookSignalRouter } from './hooks/HookSignalRouter';
 import { sampleDaemonProcess } from '../shared/daemon/daemonProgress';
+import { aDriveIsSilent } from './daemon/silentDrive';
 import { SignalLatencyMeter } from './hooks/SignalLatencyMeter';
 import { activeDevicePreset, registerBrowserRpc, resetDevicePreset, type CallerBrowserProtection } from './pipe/handlers/browser.rpc';
 import { registerA2aRpc } from './pipe/handlers/a2a.rpc';
@@ -356,7 +358,7 @@ import { metadataStore } from './metadata/MetadataStore';
 import { collectLegacyMetadata } from './metadata/legacyMigration';
 import { sessionManager, registerSessionHandlers } from './ipc/handlers/session.handler';
 import { eventBus } from './events/EventBus';
-import { broadcastMetadataUpdate, currentPrOfPty, getCwd, resetPollCacheOnRendererLoad } from './ipc/handlers/metadata.handler';
+import { broadcastMetadataUpdate, currentPrOfPty, getCwd, paneFolders, resetPollCacheOnRendererLoad } from './ipc/handlers/metadata.handler';
 import { broadcastSettledIdle } from './notification/turnSettle';
 import { readOrchRole } from '../shared/orchestratorRole';
 import { selfCheckPeerPid } from '../shared/peerPid';
@@ -1195,6 +1197,7 @@ registerSessionHandlers(() => daemonClient?.isConnected === true);
 const connectorOAuth = registerConnectorOAuthHandlers(() => mainWindow);
 // Bots' workers reach signed-in connections only through main's gateway.
 setWorkerGatewayOAuth(connectorOAuth.service);
+installConnectApp(connectorOAuth.service);
 const cleanupConnectorTerminal = registerConnectorTerminalHandlers(() => mainWindow, connectorOAuth.service, () => daemonClient);
 const cleanupConnectorChecks = registerConnectorCheckHandlers(() => mainWindow, connectorOAuth.service);
 const cleanupConnectorCatalog = registerConnectorCatalogHandlers(() => mainWindow);
@@ -2318,6 +2321,7 @@ registerBrowserConsentRpc(rpcRouter, {
 registerBrowserAgentControlIpc(ipcMain, {
   getWindow: () => mainWindow,
   control: browserAgentControl,
+  personActs: (surfaceId) => webviewCdpManager.personActs(surfaceId),
   live: {
     list: (workspaceId) => chromeRegistry.listLiveBorrows(workspaceId),
     returnTab: (workspaceId, surfaceId) => chromeRegistry.returnLiveBorrow(workspaceId, surfaceId),
@@ -3094,6 +3098,8 @@ app.on('ready', async () => {
     // A daemon that stops answering but still uses CPU is slow (a system short
     // of memory), not hung: it is not respawned, which would end every PTY it holds.
     sampleDaemon: sampleDaemonProcess,
+    // Nor is one that may be waiting for a drive: that ends when the drive is back.
+    silentDrive: () => aDriveIsSilent(paneFolders()),
     createClient: (pipeName, token) => new DaemonClient(pipeName, token),
     onInstall: async (client) => {
       daemonClient = client;
@@ -3878,6 +3884,7 @@ app.on('ready', async () => {
 app.on('web-contents-created', (_event, contents) => {
   if (contents.getType() !== 'webview' || isHtmlPreviewContents(contents)) return;
   applyGuestRules(contents);
+  webviewCdpManager.watchDownloads(contents);
 });
 
 app.on('window-all-closed', () => {

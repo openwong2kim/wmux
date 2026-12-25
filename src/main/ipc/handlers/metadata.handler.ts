@@ -816,6 +816,11 @@ export function getCwd(ptyId: string): string | undefined {
   return cwdMap.get(ptyId);
 }
 
+/** The folders of all panes, known here also while the daemon does not answer. */
+export function paneFolders(): string[] {
+  return [...cwdMap.values()];
+}
+
 export function getBranch(ptyId: string): string | undefined {
   return branchMap.get(ptyId);
 }
