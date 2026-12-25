@@ -219,8 +219,8 @@
   },
   "botProfiles": {
     "lead": {
-      "maxListBytes": 44600,
-      "wireResultSha256": "82af05d201ebab64151944156f54e57bcda8f0dfcc2cf7736f0611a29267ea60",
+      "maxListBytes": 45200,
+      "wireResultSha256": "c323d569806c63d5212e8445338f1faf33b2d97924834eb6023c42608239c984",
       "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",
@@ -269,8 +269,8 @@
       ]
     },
     "triage": {
-      "maxListBytes": 44600,
-      "wireResultSha256": "82af05d201ebab64151944156f54e57bcda8f0dfcc2cf7736f0611a29267ea60",
+      "maxListBytes": 45200,
+      "wireResultSha256": "c323d569806c63d5212e8445338f1faf33b2d97924834eb6023c42608239c984",
       "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",
@@ -319,8 +319,8 @@
       ]
     },
     "verifier": {
-      "maxListBytes": 44600,
-      "wireResultSha256": "82af05d201ebab64151944156f54e57bcda8f0dfcc2cf7736f0611a29267ea60",
+      "maxListBytes": 45200,
+      "wireResultSha256": "c323d569806c63d5212e8445338f1faf33b2d97924834eb6023c42608239c984",
       "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",
@@ -369,8 +369,8 @@
       ]
     },
     "maintainer": {
-      "maxListBytes": 44600,
-      "wireResultSha256": "82af05d201ebab64151944156f54e57bcda8f0dfcc2cf7736f0611a29267ea60",
+      "maxListBytes": 45200,
+      "wireResultSha256": "c323d569806c63d5212e8445338f1faf33b2d97924834eb6023c42608239c984",
       "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",
@@ -419,8 +419,8 @@
       ]
     },
     "moa": {
-      "maxListBytes": 44600,
-      "wireResultSha256": "82af05d201ebab64151944156f54e57bcda8f0dfcc2cf7736f0611a29267ea60",
+      "maxListBytes": 45200,
+      "wireResultSha256": "c323d569806c63d5212e8445338f1faf33b2d97924834eb6023c42608239c984",
       "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",

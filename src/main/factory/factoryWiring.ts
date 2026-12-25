@@ -111,6 +111,7 @@ import { liveNoChangesCheck } from './noChangesCheck';
 import { TaskBranchCache, setBotTaskSources } from './botTasks';
 import { WORKSPACES_LOADING, installLateStopSweep, setFactoryStopPorts, type FactoryStopPorts } from './factoryStop';
 import { getRoutineStore } from './routines';
+import { fileWatchReady } from './fileWatch';
 import { noteRoutineStopped, routineStopped } from './routineRuns';
 import { getGroupStore } from './groupStore';
 import { getAgentSlots } from './agentSlots';
@@ -897,7 +898,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
     // at launch waits for its handoff, thread and routine to be readable.
     // The taint tracker too: no turn's conversation is marked by a guess
     // (BotRuntime.ts taintReady waits for it past this wait as well).
-    contextReady: () => getRoomWriter() !== null && getHandoffRouter() !== null && getRoutineStore() !== null && getWakeTaint() !== null,
+    contextReady: () => getRoomWriter() !== null && getHandoffRouter() !== null && getRoutineStore() !== null && getWakeTaint() !== null && fileWatchReady(),
     // A bot on My Hermes (myHermesTurn.ts): its 1:1 chat must hold no other
     // bot's or guest's card, and a wake it is not sent says why there.
     postApartResults: (profile, item, factIds, files) => postApartResults({

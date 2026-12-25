@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectedFolder } from '../../../shared/botConnectedFolder';
 import { FOLDER_CHANGE_LIMITS, type FolderChangeView } from '../../../shared/botFolderChange';
 import { deliberateSleep } from '../../../test-utils/waitFor';
-import { BotFileRecords } from '../botFileRecords';
+import { BotFileRecords, contentHash } from '../botFileRecords';
 import type { BotFilesContext } from '../botFiles';
 import { APPLIER_MARK, APPLIER_SCRIPT, openApplier } from '../folderApplier';
 import { applierStillRuns, FolderChanges, type FolderChangeDeps } from '../folderChanges';
@@ -84,6 +84,25 @@ describe('a proposal', () => {
     expect(trashed).toEqual(['sums (Desk).csv']);
     // The folders it made went with it.
     expect(fs.existsSync(path.join(docs, 'Bills'))).toBe(false);
+  });
+
+  it('says whether one waits in or around a folder, and names both ends of a step from its beginning on, also after Undo', async () => {
+    const from = put(path.join(down, 'bill.pdf'), 'bill');
+    const to = path.join(docs, 'Bills', 'bill.pdf');
+    let during: readonly unknown[] = [];
+    const c = make();
+    const v = await proposed(c, [{ move: from, to }]);
+    expect([c.waitsIn(BOT, down), c.waitsIn(BOT, path.join(docs, 'Bills')), c.waitsIn(BOT, path.join(dir, 'elsewhere')), c.waitsIn('bot-0000000b', down)]).toEqual([true, true, false, false]);
+    // Nothing was done there yet.
+    expect(c.placed()(from)).toEqual([]);
+    const save = (c as unknown as { save: (x: { steps: Array<{ status: string }> }) => Promise<void> }).save.bind(c);
+    vi.spyOn(c as unknown as { save: typeof save }, 'save').mockImplementation(async (x) => { if (x.steps[0].status === 'doing') during = c.placed()(to); await save(x); });
+    expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'applied' } });
+    const one = [{ id: contentHash('bill'), size: 4 }];
+    expect([during, c.placed()(from), c.placed()(to), c.waitsIn(BOT, down)]).toEqual([one, one, one, false]);
+    await free(c);
+    await c.putBack(v.id);
+    expect(c.placed()(from)).toEqual(one);
   });
 
   it('is only for a turn that may write, folders not set to read only, and names that are open there, old and new', async () => {
