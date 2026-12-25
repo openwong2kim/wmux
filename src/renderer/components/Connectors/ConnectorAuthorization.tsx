@@ -19,6 +19,8 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
   const [changes, setChanges] = useState<boolean | null>(null);
   const [held, setHeld] = useState<Pick<ConnectorOAuthResult, 'wider' | 'widerMore' | 'older' | 'changes'>>({});
   const service = connectorServiceAt(endpoint);
+  // What Disconnect brought, until something else is done here.
+  const [ended, setEnded] = useState<ConnectorOAuthResult['ended']>();
   const canNarrow = !!service?.readScopes && !service.readsOnly;
   const askChanges = canNarrow && (changes ?? held.changes === true);
   const generation = useRef(0);
@@ -58,8 +60,11 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
     const supplied = value === 'connect' && manual ? parseConnectorOAuthClient(client) : undefined;
     if (value === 'connect' && manual && !supplied) { setStatus('failed'); return; }
     const attempt = value === 'approve' ? generation.current : ++generation.current;
+    setEnded(undefined);
     onChange();
     if (value === 'connect') setStatus('authorizing');
+    // Gone here at once; the service's answer follows.
+    if (value === 'disconnect') setStatus('signed-out');
     try {
       const result = value === 'approve'
         ? await window.electronAPI.connectorOAuth.action(value, id, consent?.id)
@@ -68,7 +73,7 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
           : await window.electronAPI.connectorOAuth.action(value, id);
       if (generation.current === attempt && !(value === 'approve' && settledAttempt.current === attempt)) {
         if (value === 'connect') settledAttempt.current = attempt;
-        show(result);
+        show(result); if (value === 'disconnect') setEnded(result.ended);
       }
     } catch { if (generation.current === attempt) { if (value === 'connect') settledAttempt.current = attempt; setStatus('failed'); } }
     finally { if (supplied) setClient((prior) => ({ ...prior, clientSecret: '' })); }
@@ -85,6 +90,7 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
       {manual && <OAuthClientFields value={client} onChange={setClient} />}
     </details>}
     <span role="status">{t(`connectors.oauth.${status}`)}</span>
+    {ended && status === 'signed-out' && <p className="w-full" data-testid="connector-ended">{t(`connectors.oauth.ended.${ended}`)}</p>}
     {!!held.wider?.length && (status === 'authorized' || status === 'expired') && <p className="w-full break-words" data-testid="connector-wider">{t(held.widerMore ? 'connectors.oauth.widerMore' : 'connectors.oauth.wider', { rights: held.wider.join(', '), count: held.widerMore ?? 0 })}</p>}
     {held.older && (status === 'authorized' || status === 'expired') && <p className="w-full" data-testid="connector-older">{t('connectors.oauth.older')}</p>}
     {canNarrow && (!autoStart || held.changes) && status !== 'authorizing' && status !== 'confirm' && <label className="flex w-full cursor-pointer items-center gap-2"><Checkbox data-testid="connector-changes" aria-label={t('connectors.oauth.changes')} checked={askChanges} onCheckedChange={setChanges} />{t('connectors.oauth.changes')}</label>}

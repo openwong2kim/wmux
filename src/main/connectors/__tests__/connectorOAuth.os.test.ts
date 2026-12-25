@@ -14,7 +14,7 @@ import type { SecretCrypto } from '../../factory/secretStore';
 const resources: Array<() => void> = [];
 afterEach(() => { for (const clean of resources.splice(0).reverse()) clean(); });
 const crypto: SecretCrypto = { state: () => 'ok', encrypt: (s) => Buffer.from(Buffer.from(s).toString('base64')), decrypt: (b) => Buffer.from(b.toString(), 'base64').toString() };
-async function fixture(timeoutMs?: number, scopes: { offered?: string[]; read?: string[]; readsOnly?: true; granted?: string; known?: Partial<NonNullable<ConnectorService['signIn']>> } = {}) {
+async function fixture(timeoutMs?: number, scopes: { offered?: string[]; revocation?: string; read?: string[]; readsOnly?: true; granted?: string; known?: Partial<NonNullable<ConnectorService['signIn']>> } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-oauth-'));
   resources.push(() => fs.rmSync(dir, { recursive: true, force: true }));
   let origin = '';
@@ -23,6 +23,8 @@ async function fixture(timeoutMs?: number, scopes: { offered?: string[]; read?: 
   let refreshes = 0;
   let registrations = 0;
   let registeredScope: string | undefined;
+  const revoked: Array<Record<string, string>> = [];
+  let revoke: { status: number; body?: unknown } | 'silent' = { status: 200 };
   let registrationExtra: Record<string, unknown> = {};
   let mode: 'ok' | 'invalid-grant' | 'delay' = 'ok';
   let finishToken: (() => void) | undefined;
@@ -32,9 +34,10 @@ async function fixture(timeoutMs?: number, scopes: { offered?: string[]; read?: 
     res.setHeader('Content-Type', 'application/json');
     const send = (body: unknown) => res.end(JSON.stringify(body));
     if (req.url?.startsWith('/.well-known/oauth-protected-resource')) return send({ resource: `${origin}/mcp`, authorization_servers: [origin], scopes_supported: scopes.offered ?? ['read'] });
-    if (req.url?.startsWith('/.well-known/oauth-authorization-server')) return send({ issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token`, registration_endpoint: `${origin}/register`, response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'], authorization_response_iss_parameter_supported: true });
+    if (req.url?.startsWith('/.well-known/oauth-authorization-server')) return send({ issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token`, registration_endpoint: `${origin}/register`, ...(scopes.revocation ? { revocation_endpoint: scopes.revocation.replace('ORIGIN', origin) } : {}), response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'], authorization_response_iss_parameter_supported: true });
     let body = ''; for await (const b of req) body += b;
     if (req.url === '/register') { registrations++; const metadata = JSON.parse(body); registeredScope = metadata.scope; redirect = metadata.redirect_uris[0]; return send({ ...metadata, client_id: 'test-client', ...registrationExtra }); }
+    if (req.url === '/revoke') { revoked.push({ ...Object.fromEntries(new URLSearchParams(body)), ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}) }); if (revoke !== 'silent') { res.statusCode = revoke.status; send(revoke.body ?? {}); } return; }
     if (req.url === '/token') {
       tokenStarted();
       const params = new URLSearchParams(body);
@@ -56,7 +59,7 @@ async function fixture(timeoutMs?: number, scopes: { offered?: string[]; read?: 
   let opened!: (url: URL) => Promise<void>;
   const store = new ConnectorOAuthStore(dir, crypto);
   const service = () => (scopes.read || scopes.known ? { ...(scopes.read ? { readScopes: scopes.read } : {}), ...(scopes.readsOnly ? { readsOnly: true as const } : {}), ...(scopes.known ? { signIn: { issuer: origin, authorizationOrigin: origin, tokenOrigin: origin, ...scopes.known } } : {}) } : undefined);
-  const manager = new ConnectorOAuth({ timeoutMs, service, store, getConnector: () => connector, openBrowser: async (raw) => {
+  const manager = new ConnectorOAuth({ timeoutMs, revokeTimeoutMs: 300, service, store, getConnector: () => connector, openBrowser: async (raw) => {
     const url = new URL(raw); challenge = url.searchParams.get('code_challenge') ?? '';
     await opened(url);
   } });
@@ -69,7 +72,7 @@ async function fixture(timeoutMs?: number, scopes: { offered?: string[]; read?: 
     return fetch(target);
   };
   opened = async (url) => { await callback(url); };
-  return { manager, store, setApprove: (value: boolean) => { approve = value; }, dir, origin, callback, tokenRequest, id: 'con-12345678', setOpen: (fn: typeof opened) => { opened = fn; }, setMode: (value: typeof mode) => { mode = value; }, setRegistration: (value: Record<string, unknown>) => { registrationExtra = value; }, release: () => finishToken?.(), remove: () => { connector = undefined; }, change: (c: Partial<Connector>) => { if (connector) connector = { ...connector, ...c }; }, getConnector: () => connector, refreshes: () => refreshes, registrations: () => registrations, registeredScope: () => registeredScope };
+  return { manager, store, setApprove: (value: boolean) => { approve = value; }, dir, origin, callback, tokenRequest, id: 'con-12345678', setOpen: (fn: typeof opened) => { opened = fn; }, setMode: (value: typeof mode) => { mode = value; }, setRegistration: (value: Record<string, unknown>) => { registrationExtra = value; }, release: () => finishToken?.(), remove: () => { connector = undefined; }, change: (c: Partial<Connector>) => { if (connector) connector = { ...connector, ...c }; }, getConnector: () => connector, refreshes: () => refreshes, registrations: () => registrations, registeredScope: () => registeredScope, revoked, setRevoke: (value: typeof revoke) => { revoke = value; } };
 }
 it('authorizes with state and PKCE, persists encrypted credentials and refreshes after restart', async () => {
   const f = await fixture();
@@ -338,4 +341,57 @@ it('names at most ten further rights, shortened, and counts the rest', async () 
   expect(wider).toHaveLength(10);
   expect(wider![0]).toBe(`${many[0].slice(0, 60)}…`);
   expect(widerMore).toBe(2);
+});
+
+const REVOKES = { revocation: 'ORIGIN/revoke' };
+it('ends a sign-in here and at the service, the lasting token first', async () => {
+  const f = await fixture(undefined, REVOKES); await f.manager.connect(f.id);
+  const told = f.manager.disconnectAndTell(f.id);
+  // Gone here before the service was asked.
+  expect(f.manager.status(f.id)).toEqual({ status: 'signed-out' });
+  expect(f.store.read(f.id, null)).toBeUndefined();
+  expect(await told).toEqual({ status: 'signed-out', ended: 'yes' });
+  expect(f.revoked).toEqual([
+    { token: 'refresh-token-0', token_type_hint: 'refresh_token', client_id: 'test-client' },
+    { token: 'access-token-0', token_type_hint: 'access_token', client_id: 'test-client' },
+  ]);
+  expect(await f.manager.disconnectAndTell(f.id)).toEqual({ status: 'signed-out' });
+});
+it.each([
+  ['no address for it', {}, { status: 200 }, 0, 'unconfirmed'],
+  ['an address on another host', { revocation: 'https://elsewhere.example/revoke' }, { status: 200 }, 0, 'unconfirmed'],
+  ['a refusal', REVOKES, { status: 400, body: { error: 'invalid_request' } }, 2, 'unconfirmed'],
+  ['no answer', REVOKES, 'silent', 1, 'unconfirmed'],
+] as const)('says what is known when the service has %s, and is signed out here', async (_what, opts, answer, asked, ended) => {
+  const f = await fixture(undefined, { ...opts }); await f.manager.connect(f.id);
+  f.setRevoke(answer as Parameters<typeof f.setRevoke>[0]);
+  expect(await f.manager.disconnectAndTell(f.id)).toEqual({ status: 'signed-out', ended });
+  expect(f.revoked).toHaveLength(asked);
+});
+it('ends the tokens a refresh under way brings, not the ones they replace', async () => {
+  const f = await fixture(undefined, REVOKES); await f.manager.connect(f.id);
+  const saved = f.store.read(f.id, null)!;
+  f.store.write(f.id, { ...saved, expiresAt: 0 }); f.setMode('delay');
+  const token = f.manager.accessToken(f.id).catch(() => 'refused');
+  await vi.waitFor(() => expect(f.refreshes()).toBe(1), { timeout: 5_000 });
+  const told = f.manager.disconnectAndTell(f.id);
+  expect(f.manager.status(f.id).status).not.toBe('authorized');
+  f.release();
+  expect(await told).toEqual({ status: 'signed-out', ended: 'yes' });
+  expect(await token).toBe('refused');
+  expect(f.revoked.map((r) => r.token)).toEqual(['refresh-token-1', 'access-token-1']);
+  expect(f.store.read(f.id, null)).toBeUndefined();
+});
+it('does not ask the service when another connection signs in with the same client of the owner', async () => {
+  const f = await fixture(undefined, REVOKES); await f.manager.connect(f.id);
+  const saved = f.store.read(f.id, null)!;
+  const own = { ...saved, suppliedClient: { clientId: 'test-client', issuer: f.origin, tokenEndpoint: `${f.origin}/token`, callbackPort: 42813, tokenAuthMethod: 'none' as const } };
+  f.store.write(f.id, own); f.store.write('con-87654321', { ...own, endpoint: 'https://calendar.example/mcp' });
+  expect(await f.manager.disconnectAndTell(f.id)).toEqual({ status: 'signed-out', ended: 'shared' });
+  expect(f.revoked).toEqual([]);
+});
+it('a connection that is removed is ended at the service too', async () => {
+  const f = await fixture(undefined, REVOKES); await f.manager.connect(f.id);
+  f.remove(); f.manager.reconcile();
+  await vi.waitFor(() => expect(f.revoked).toHaveLength(2), { timeout: 5_000 });
 });

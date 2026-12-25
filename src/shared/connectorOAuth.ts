@@ -10,6 +10,11 @@ export interface ConnectorOAuthResult { status: ConnectorOAuthStatus; consent?: 
   /** Made by an earlier version, which asked a service that only reads for
    *  more (ConnectorService.readsOnly): signing in again drops that. */
   older?: true;
+  /** After Disconnect, whether the service ended the access too:
+   *  `unconfirmed`, it names no address for that or did not say so; `shared`,
+   *  not asked, since another connection signs in with the same OAuth client
+   *  and could lose its access with it. */
+  ended?: 'yes' | 'unconfirmed' | 'shared';
   /** The stored sign-in was made to change things too. */
   changes?: true;
 }

@@ -33,7 +33,7 @@ export function registerConnectorOAuthHandlers(getWindow: () => BrowserWindow | 
         if (client !== undefined && !parsed) return { status: 'failed' };
         return service.connect(id, parsed, changes === true);
       }
-      case 'disconnect': return service.disconnect(id);
+      case 'disconnect': return service.disconnectAndTell(id);
       case 'cancel': return service.cancel(id);
       default: return { status: 'unavailable' };
     }

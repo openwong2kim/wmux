@@ -204,6 +204,15 @@ changes there". The rights asked for are stored with the sign-in, and rights the
 service gave beyond them are named on its row. None of this was tried with an
 account at these services.
 
+Disconnecting, removing a connection or changing its address removes the stored
+sign-in here first. Then wmux asks the service once to end it (RFC 7009): only at
+the revocation address found at the sign-in and only on the token address's
+host, the refresh token before the access token, 10 seconds in all, no redirect.
+A refresh under way runs out first, so that its new tokens are the ones ended.
+The row says whether the service confirmed it. A service is not asked when
+another connection signs in with the same registered client of the owner, since
+that may end both. Signing in again does not end the earlier sign-in there.
+
 Client information and tokens remain in main and are saved together using the
 existing Electron safeStorage crypto adapter in one 0600 encrypted file per
 connection, under connector-oauth. No plaintext fallback is allowed. Credentials

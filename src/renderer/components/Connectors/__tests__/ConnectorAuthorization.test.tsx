@@ -136,3 +136,15 @@ it('from the catalog, a sign-in that allows changes is renewed only after the ow
   await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === en['connectors.oauth.signIn'])!.click());
   expect(action).toHaveBeenLastCalledWith('connect', 'con-12345678');
 });
+it('shows a disconnected account as gone at once, then what the service said', async () => {
+  let answer!: (r: ConnectorOAuthResult) => void;
+  const action = vi.fn((value: string): Promise<ConnectorOAuthResult> => (value === 'disconnect' ? new Promise((r) => { answer = r; }) : Promise.resolve({ status: 'authorized' })));
+  vi.stubGlobal('electronAPI', { connectorOAuth: { action } });
+  host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+  await act(async () => root.render(<ConnectorAuthorization id="con-12345678" fingerprint="one" onChange={() => undefined} />));
+  await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === en['connectors.oauth.disconnect'])!.click());
+  expect(host.textContent).toContain(en['connectors.oauth.signed-out']);
+  expect(host.querySelector('[data-testid="connector-ended"]')).toBeNull();
+  await act(async () => answer({ status: 'signed-out', ended: 'unconfirmed' }));
+  expect(host.querySelector('[data-testid="connector-ended"]')?.textContent).toBe(en['connectors.oauth.ended.unconfirmed']);
+});
