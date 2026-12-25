@@ -12862,11 +12862,12 @@ async function main(): Promise<void> {
             const outcome = await queuedScreenText(sessionManager, sessionId);
             const kind = screenQuestionOf({
               trust: seen.state,
+              ...(seen.reason ? { trustReason: seen.reason } : {}),
               recordKind: asking ? QUESTION_RECORD_KIND : null,
               screen: outcome?.ok ? outcome.rows.map((r) => r.text).join('\n') : null,
               usageLimited: false,
             });
-            return kind === 'none' || kind === 'unknown' ? 'dialog' : kind;
+            return kind === 'none' || kind === 'unknown' || kind === 'unattended' ? 'dialog' : kind;
           },
           // The picker an answer from the asking PC is typed into, read as the answer reads it (headlessAnswer.ts).
           pickerOnScreen: async (sessionId) => {

@@ -117,6 +117,35 @@ describe('botWorkers', () => {
   });
 });
 
+describe('a worker whose claude stands at its first question', () => {
+  it('waits on the owner, whatever its attention class reads, and says why', () => {
+    const of = (firstQuestion: Record<string, true>) => buildBots(input({ botTaskOf: { t1: LEAD, t2: LEAD }, workerClass: { t1: 'running', t2: 'running' }, firstQuestion, workspaceName: (id) => id }))
+      .conversations.find((c) => c.id === `bot:${LEAD}`)!;
+    const asking = of({ t1: true });
+    if (asking.kind !== 'bot') throw new Error('not a bot');
+    expect(asking.workers.map((w) => [w.workspaceId, w.waiting, !!w.firstQuestion])).toEqual([['t1', true, true], ['t2', false, false]]);
+    expect(asking.tree.map((r) => [r.workspaceId, r.state, !!r.firstQuestion])).toEqual([['t1', 'needsYou', true], ['t2', 'running', false]]);
+    expect(asking.needsYou).toBe(of({}).needsYou + 1);
+  });
+
+  it('says so in place of "Starting…", as one row with its task', () => {
+    const starting = { taskId: 's1', taskWorkspaceId: '', ownerWorkspaceId: 'w1', botId: LEAD, title: 'Fix it', status: 'working' as const, stage: 'starting' as const, updatedAt: 1 };
+    for (const workerClass of [{}, { t1: 'running' as const }, { t1: 'needsYou' as const }]) {
+      const of = (firstQuestion: Record<string, true>) => {
+        const base = input({ botTaskOf: { t1: LEAD }, taskIdOf: { t1: 's1' }, workerClass, firstQuestion, workspaceName: (id) => id });
+        const c = buildBots({ ...base, bots: base.bots.map((b) => (b.bot.id === LEAD ? { ...b, tasks: [starting] } : b)) }).conversations.find((x) => x.id === `bot:${LEAD}`)!;
+        if (c.kind !== 'bot') throw new Error('not a bot');
+        return c;
+      };
+      expect(of({ t1: true }).tree.map((r) => [r.workspaceId, r.title, r.state, !!r.firstQuestion, r.taskId])).toEqual([['t1', 'Fix it', 'needsYou', true, 's1']]);
+      expect(of({ t1: true }).workers).toHaveLength(1);
+    }
+    const quiet = input({ botTaskOf: { t1: LEAD }, taskIdOf: { t1: 's1' }, workspaceName: (id) => id });
+    const c = buildBots({ ...quiet, bots: quiet.bots.map((b) => (b.bot.id === LEAD ? { ...b, tasks: [starting] } : b)) }).conversations.find((x) => x.id === `bot:${LEAD}`)!;
+    expect(c.kind === 'bot' && c.tree.map((r) => r.state)).toEqual(['starting']);
+  });
+});
+
 describe('botWorkers from the bot\'s tasks', () => {
   const view = (taskId: string, taskWorkspaceId: string, stage: 'starting' | 'working' | 'needs_input' | 'coded' | 'closed', over: Record<string, unknown> = {}) => ({
     taskId, taskWorkspaceId, ownerWorkspaceId: 'w1', botId: LEAD, title: `task ${taskId}`, status: 'working' as const, stage, updatedAt: 1, ...over,

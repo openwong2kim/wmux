@@ -78,6 +78,8 @@ export interface BotWorker {
   /** The task's ledger says its worker asked for input (a stopped agent's
    *  pane reads idle, so this is the stage, not the attention class). */
   needsInput?: boolean;
+  /** Its claude stands at its first question: may it work without asking. */
+  firstQuestion?: boolean;
   /** The bot's task, when the worker is known from its ledger row. */
   taskId?: string;
   /** The task's latest summary (for a worker waiting on input: what it
@@ -167,6 +169,8 @@ export interface BotTreeRow {
   folderKept?: boolean;
   /** The task's ledger says its worker asked for input. */
   needsInput?: boolean;
+  /** Its claude stands at its first question: may it work without asking. */
+  firstQuestion?: boolean;
   /** What a worker waiting on input waits for (its task's summary). */
   summary?: string;
   /** A reported non-code task's evidence grade (BotTaskView.verification). */
@@ -207,6 +211,8 @@ export interface BotsInput {
   taskIdOf?: Readonly<Record<string, string>>;
   /** Task workspace id → its attention class; open workspaces only. */
   workerClass: Readonly<Record<string, FleetAttentionClass | undefined>>;
+  /** The workspaces where a claude stands at its first question. */
+  firstQuestion?: Readonly<Record<string, true>>;
   workspaceName: (workspaceId: string) => string | null;
   /** The bots are paused: the page is read-only, so nothing waits on it. */
   readOnly?: boolean;
@@ -547,6 +553,7 @@ export function botWorkerTree(
     resumable: false,
     ...(w.taskId && tasks.some((task) => task.taskId === w.taskId && WORKING_STAGE.has(task.stage)) ? { stoppable: true as const } : {}),
     ...(w.needsInput ? { needsInput: true } : {}),
+    ...(w.firstQuestion ? { firstQuestion: true } : {}),
     ...(w.needsInput && w.summary ? { summary: w.summary } : {}),
     ...(verificationOf(w.taskId) ? { verification: verificationOf(w.taskId) } : {}),
     ...(callsOf(w.taskId) ? { connectorCalls: callsOf(w.taskId) } : {}),
@@ -618,6 +625,10 @@ export function stoppedByError(bot: Pick<BotProfile, 'enabled' | 'parked'>): boo
 
 /** The conversations, newest first. */
 export function buildBots(input: BotsInput): BotsModel {
+  // A worker at claude's first question waits, whatever else is known of its pane.
+  const workerClass: BotsInput['workerClass'] = input.firstQuestion
+    ? { ...input.workerClass, ...Object.fromEntries(Object.keys(input.firstQuestion).map((id) => [id, input.workerClass[id] === 'error' ? 'error' as const : 'needsYou' as const])) }
+    : input.workerClass;
   const bots = [...input.bots].sort((a, b) => a.bot.createdAt - b.bot.createdAt || a.bot.id.localeCompare(b.bot.id));
   const groups = input.groups ?? [];
   // One row per group chat the owner made; no workspace has one by itself.
@@ -682,7 +693,12 @@ export function buildBots(input: BotsInput): BotsModel {
       ...own.filter(waitsHere).map((card) => ({ card, conversationId: ownId })),
       ...inGroups.filter((g) => waitsHere(g.card)),
     ].sort((a, b) => b.card.at - a.card.at || b.card.seq - a.card.seq);
-    const workers = botWorkers(row.bot.id, input.botTaskOf, input.workerClass, input.workspaceName, row.tasks);
+    const workers = botWorkers(row.bot.id, input.botTaskOf, workerClass, input.workspaceName, row.tasks).map((w) => {
+      // One that waits before its task has a row is that task's worker, not a
+      // second one beside its "Starting…".
+      const starting = w.taskId ? undefined : row.tasks?.find((task) => task.stage === 'starting' && task.taskId === input.taskIdOf?.[w.workspaceId]);
+      return { ...w, ...(starting ? { taskId: starting.taskId, name: starting.title } : {}), ...(input.firstQuestion?.[w.workspaceId] ? { waiting: true, firstQuestion: true } : {}) };
+    });
     // A waiting worker whose question the bot already asked counts once.
     const askedTasks = openQuestionTasks(asked, row.bot.id, input.threads);
     const held = input.readOnly ? [] : waitingWorkers(workers, askedTasks);
@@ -718,7 +734,7 @@ export function buildBots(input: BotsInput): BotsModel {
       openQuestions,
       openApprovals,
       workers,
-      tree: botWorkerTree(row.bot.id, workers, row.tasks, input.workspaceName, input.botTaskOf, input.workerClass, input.taskIdOf),
+      tree: botWorkerTree(row.bot.id, workers, row.tasks, input.workspaceName, input.botTaskOf, workerClass, input.taskIdOf),
       lone,
       ...(needsAt ? { needsAt } : {}),
       ...(lastGroupPost && (!last || lastGroupPost.card.at > last.at) ? { elsewhere: lastGroupPost } : {}),
