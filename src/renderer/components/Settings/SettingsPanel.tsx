@@ -1,5 +1,6 @@
 import type { FinishedPaneMode } from '../../../shared/finishedPane';
 import { TerminalEngineSetting } from './TerminalEngineSetting';
+import { KeptDaemonRow } from './KeptDaemonRow';
 import { PR_FIX_CYCLE_CAP_MAX, PR_FIX_CYCLE_CAP_MIN } from '../../../shared/prFixCycleCap';
 import { REVIEW_NUDGE_HOLD_MINUTES_MAX, REVIEW_NUDGE_HOLD_MINUTES_MIN } from '../../../shared/reviewNudgeHold';
 import { DEFAULT_FANOUT_ACCOUNT_POOL_SETTINGS, normalizeFanoutAccountPoolSettings, type FanoutAccountPoolSettings } from '../../../shared/fanoutAccountPool';
@@ -1743,6 +1744,7 @@ function TabGeneral() {
           />
         </SettingRow>
         <UpdateStatus />
+        <KeptDaemonRow />
         <SettingRow id="spellcheck" label={t('settings.spellcheck')} description={t('settings.spellcheckDesc')}>
           <Toggle checked={spellcheckEnabled} onChange={setSpellcheckEnabled} label={t('settings.spellcheck')} />
         </SettingRow>

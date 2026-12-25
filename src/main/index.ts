@@ -1148,6 +1148,11 @@ ipcMain.handle(IPC.PORTABLE_DATA_NOTICE_CLAIM, () =>
   claimPortableDataNotice(portableDataForced, path.join(getWmuxHomeDir(), 'portable-notice-shown')),
 );
 
+// The older daemon the app stayed attached to after an update, and the user's
+// word to end it. Outside the handler swap too: the restart itself swaps them.
+ipcMain.handle(IPC.DAEMON_KEPT_OLDER, () => daemonRespawnController?.keptOlderDaemon ?? null);
+ipcMain.handle(IPC.DAEMON_RESTART_KEPT, () => daemonRespawnController?.restartKeptDaemon() ?? false);
+
 ipcMain.handle('daemon:get-ready-state', async () => {
   if (!daemonReadyDecided) {
     await new Promise<void>((resolve) => {

@@ -2478,6 +2478,10 @@ const electronAPI = {
      * promise would deadlock here because the event was already
      * consumed by the previous (now-destroyed) preload instance.
      */
+    /** The older daemon the app stayed attached to after an update, or null. */
+    keptOlder: (): Promise<{ version: string } | null> => ipcRenderer.invoke(IPC.DAEMON_KEPT_OLDER),
+    /** End that daemon and start this version's own; its panes close and are restored. */
+    restartKept: (): Promise<boolean> => ipcRenderer.invoke(IPC.DAEMON_RESTART_KEPT),
     whenReady: (): Promise<{ connected: boolean }> =>
       ipcRenderer.invoke('daemon:get-ready-state') as Promise<{ connected: boolean }>,
   },

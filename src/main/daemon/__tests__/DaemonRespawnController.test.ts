@@ -1068,6 +1068,33 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       expect(h.events).not.toContainEqual({ type: 'replacing' });
     });
 
+    it('is ended and replaced when the user asks, its panes notwithstanding', async () => {
+      const { older, fresh, hooks, h } = await start(KEPT_PONG);
+      expect(h.controller.keptOlderDaemon).toEqual({ version: '3.16.0' });
+      const again = new FakeDaemonClient();
+      again.rpcImpl = async () => KEPT_PONG;
+      h.clientQueue.length = 0;
+      h.clientQueue.push(again, fresh);
+      h.deps.ensureDaemon = async () => (hooks.raceShutdownCalls === 0
+        ? { pid: 4242, authToken: 'tok', pipeName: 'pipe', spawned: false }
+        : { pid: 5000, authToken: 'tok2', pipeName: 'pipe', spawned: true });
+
+      expect(h.controller.restartKeptDaemon()).toBe(true);
+      expect(h.controller.restartKeptDaemon()).toBe(false); // already under way
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(hooks.raceShutdownCalls).toBe(1);
+      expect(h.controller.getClient()).toBe(fresh);
+      expect(h.controller.keptOlderDaemon).toBeNull();
+      expect(older.isConnected).toBe(false);
+    });
+
+    it('has nothing to end when the daemon is this app\'s own', async () => {
+      const { h } = await start({ ...KEPT_PONG, spawnedByVersion: '3.17.0' });
+      expect(h.controller.keptOlderDaemon).toBeNull();
+      expect(h.controller.restartKeptDaemon()).toBe(false);
+    });
+
     it.each([
       ['no pane runs in it', { liveSessions: 0 }],
       ['it runs from the installed files', { ownRuntime: false }],

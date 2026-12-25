@@ -4945,6 +4945,13 @@ export const pl = {
   'settings.currentVersion': 'Bieżąca',
   'settings.latestVersion': 'Najnowsza',
   'settings.updateReady': 'Aktualizacja gotowa',
+  'settings.keptDaemon': "Terminale nadal działają w wersji sprzed aktualizacji",
+  'settings.keptDaemonDesc': "Wersja {version} pozostaje, aby otwarte panele działały dalej. Zostanie zastąpiona, gdy wmux uruchomi się bez otwartych paneli albo gdy uruchomisz ją ponownie.",
+  'settings.keptDaemonRestart': "Uruchom terminale ponownie…",
+  'settings.keptDaemonConfirmTitle': "Uruchomić terminale ponownie?",
+  'settings.keptDaemonConfirmBody': "Wszystkie panele zostaną zamknięte i wrócą ze swoją treścią, ale to, co w nich teraz działa, zakończy się, także agenci i serwery.",
+  'settings.keptDaemonConfirm': "Uruchom terminale ponownie",
+  'daemon.keptOlderToast': "Zaktualizowano wmux, a panele działają dalej. Usługa terminali to nadal wersja {version}; uruchom ją ponownie w Ustawienia › Ogólne, gdy będzie wygodnie.",
   'settings.updateEndsSessions': 'Instalacja zamyka każdy panel.',
   'settings.updateVerifyFailed':
     'Nie udało się zweryfikować opublikowanej aktualizacji {version}, więc nie została zainstalowana. wmux spróbuje ponownie, gdy wydanie się zmieni.',

@@ -5082,6 +5082,13 @@ export const ko = {
   'channels.memberLiveTitle': '에이전트 판이 살아 있습니다',
   'channels.memberStaleTitle': '에이전트 판이 사라졌거나 재시작 중입니다',
   'channels.joinedToast': '{workspace}을(를) #{channel}에 추가했습니다',
+  'settings.keptDaemon': "터미널은 아직 업데이트 전 버전에서 돌고 있습니다",
+  'settings.keptDaemonDesc': "열려 있는 판이 계속 돌도록 {version} 버전을 유지합니다. 열린 판이 없을 때 wmux를 시작하거나 직접 다시 시작하면 새 버전으로 바뀝니다.",
+  'settings.keptDaemonRestart': "터미널 다시 시작…",
+  'settings.keptDaemonConfirmTitle': "터미널을 다시 시작할까요?",
+  'settings.keptDaemonConfirmBody': "모든 판이 닫혔다가 내용과 함께 돌아오지만, 지금 돌고 있는 에이전트와 서버는 모두 끝납니다.",
+  'settings.keptDaemonConfirm': "터미널 다시 시작",
+  'daemon.keptOlderToast': "wmux가 업데이트됐고 판은 계속 돌고 있습니다. 터미널 서비스는 아직 {version} 버전이니, 편할 때 설정 › 일반에서 다시 시작하세요.",
   'daemon.replacingToast':
     '백그라운드 데몬을 이 버전으로 업데이트하는 중입니다 — 판이 잠시 멈췄다가 자동으로 복원될 수 있습니다.',
   'daemon.linkReconnecting': "백그라운드 데몬과 연결이 끊겼습니다. 다시 연결하는 중…",

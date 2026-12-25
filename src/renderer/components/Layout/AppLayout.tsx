@@ -1872,6 +1872,14 @@ export default function AppLayout() {
     const offReplacing = window.electronAPI.daemon.onReplacing(() => {
       useStore.getState().pushToast({ level: 'info', message: t('daemon.replacingToast') });
     });
+    // An update kept the older daemon for its running panes (daemonCompat.ts):
+    // said once per start, with where to restart it.
+    void window.electronAPI.daemon.whenReady()
+      .then(() => window.electronAPI.daemon.keptOlder?.())
+      .then((kept) => {
+        if (kept) useStore.getState().pushToast({ level: 'info', message: t('daemon.keptOlderToast', { version: kept.version }) });
+      })
+      .catch(() => undefined);
     return () => {
       offConnected();
       offDisconnected();

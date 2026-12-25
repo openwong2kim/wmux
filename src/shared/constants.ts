@@ -454,6 +454,8 @@ export const IPC = {
   REVIEW_NUDGE_HOLD_MINUTES: 'settings:review-nudge-hold-minutes',
   // Settings › Language and updates "Spell check" (main/spellcheckSetting.ts).
   SPELLCHECK_ENABLED: 'settings:spellcheck-enabled',
+  DAEMON_KEPT_OLDER: 'daemon:kept-older',
+  DAEMON_RESTART_KEPT: 'daemon:restart-kept',
   TERMINAL_CORE_SETTINGS_GET: 'settings:terminal-core:get',
   LABS_SETTINGS_GET: 'settings:labs:get',
   LABS_SETTINGS_SET: 'settings:labs:set',
