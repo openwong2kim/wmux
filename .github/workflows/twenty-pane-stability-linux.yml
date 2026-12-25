@@ -107,10 +107,8 @@ jobs:
           sudo chmod 755 /usr/local/bin/on-screen
           tar -C out -xf packages/folder.tar
           chmod +x packages/*.AppImage
-          # Ubuntu 24.04 desktops refuse a program without a profile its own
-          # sandbox namespaces; make sure this runner does too.
+          # Left as the system has it: 1 on Ubuntu 24.04, as on its desktops, 0 on 22.04.
           { lsb_release -ds; sysctl kernel.apparmor_restrict_unprivileged_userns || true; } | tee "$EV/system.txt"
-          if sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1 | tee -a "$EV/system.txt"; fi
 
       - name: a. First-run scenario on the packaged folder
         id: a
@@ -198,6 +196,13 @@ jobs:
         id: c3
         if: ${{ !cancelled() && (steps.c1.outcome == 'failure' || steps.c2.outcome == 'failure') }}
         run: $SCREEN node scripts/linux-open-smoke.mjs --app packages/*.AppImage --cli "$(cat /tmp/cli-path)" --out "$EV/c-appimage/no-sandbox" --arg --no-sandbox
+
+      - name: c4. The same with --appimage-extract-and-run
+        id: c4
+        if: ${{ !cancelled() && steps.c2.outcome == 'failure' }}
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: $SCREEN node scripts/linux-open-smoke.mjs --app packages/*.AppImage --cli "$(cat /tmp/cli-path)" --out "$EV/c-appimage/extract-and-run-no-sandbox" --arg --no-sandbox
 
       - name: e. The .rpm, its requirements and files
         id: e
