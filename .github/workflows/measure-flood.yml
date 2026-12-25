@@ -3,7 +3,7 @@ name: Measure flood (temporary)
 on:
   push:
     branches: ['claude/project-thread-wez4z4']
-    paths: ['.github/workflows/measure-flood.yml', 'scripts/measure-flood.mjs']
+    paths: ['.github/workflows/measure-flood.yml', 'scripts/measure-flood.mjs', 'scripts/measure-ctrlc*']
 permissions:
   contents: read
 concurrency:
@@ -39,21 +39,12 @@ jobs:
           sudo chown root:root out/wmux-linux-x64/chrome-sandbox
           sudo chmod 4755 out/wmux-linux-x64/chrome-sandbox
           xvfb-run -a -s '-screen 0 1920x1080x24' node scripts/measure-flood.mjs --out out/measure
-      - if: runner.os == 'Windows'
-        name: Cold start with and without a compile cache for the daemon, interleaved
+      - name: Bare ConPTY control
         continue-on-error: true
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force out/measure, cc | Out-Null
-          $cc = (Resolve-Path cc).Path
-          foreach ($round in 1, 2) { foreach ($v in 'base', 'cache') {
-            if ($v -eq 'cache') { $env:NODE_COMPILE_CACHE = $cc } else { Remove-Item Env:NODE_COMPILE_CACHE -ErrorAction SilentlyContinue }
-            node scripts/perf-bench.mjs --mode ci --cold-runs 5 --skip-ram --skip-input --skip-frame-budget --skip-ime --skip-webgl-recovery --skip-hidden-flood --json "out/measure/flood-cold-$v-r$round.json" 2>&1 | Select-Object -Last 5
-          } }
-          Remove-Item Env:NODE_COMPILE_CACHE -ErrorAction SilentlyContinue
-          "cache files: " + (Get-ChildItem cc -Recurse -File | Measure-Object -Property Length -Sum | ForEach-Object { "$($_.Count) $($_.Sum)" })
-      - if: runner.os != 'Linux'
-        run: node scripts/measure-flood.mjs --out out/measure
+        timeout-minutes: 12
+        run: node scripts/measure-ctrlc-control.cjs
+      - timeout-minutes: 20
+        run: node scripts/measure-ctrlc.mjs --out out/measure
       - if: always()
         shell: bash
         run: |
