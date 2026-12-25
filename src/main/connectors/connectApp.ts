@@ -329,9 +329,16 @@ export async function listWithSignIn(oauth: Pick<ConnectorOAuth, 'accessToken' |
 }
 
 let running: ConnectApp | null = null;
+let signIns: ConnectorOAuth | null = null;
+
+/** The app's one sign-in service, or null before it is there. */
+export function getConnectorSignIns(): ConnectorOAuth | null {
+  return signIns;
+}
 
 /** The app's own (main/index.ts), with the one sign-in service. */
 export function installConnectApp(oauth: ConnectorOAuth): void {
+  signIns = oauth;
   running = new ConnectApp({ store: getConnectorStore, oauth: () => oauth, listTools: (c, tryTool) => listWithSignIn(oauth, c, tryTool) });
 }
 

@@ -744,6 +744,7 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   'botSecret.request':   { capability: 'wmux.internal' },
   'botSecret.list':      { capability: 'wmux.internal' },
   'botLogin.request':    { capability: 'wmux.internal' },
+  'botApp.ask':          { capability: 'wmux.internal' },
   'skill.propose':       { capability: 'wmux.internal' },
   'skill.read':          { capability: 'wmux.internal' },
   'memory.update':       { capability: 'wmux.internal' },

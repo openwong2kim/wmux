@@ -896,6 +896,7 @@ export type RpcMethod =
   | 'botSecret.request'
   | 'botSecret.list'
   | 'botLogin.request'
+  | 'botApp.ask'
   // A bot's own skills (shared/botSkill.ts): propose one for the owner's
   // approval, read an approved one.
   | 'skill.propose'
@@ -1259,6 +1260,7 @@ export const ALL_RPC_METHODS = [
   'botSecret.request',
   'botSecret.list',
   'botLogin.request',
+  'botApp.ask',
   'skill.propose',
   'skill.read',
   'memory.update',

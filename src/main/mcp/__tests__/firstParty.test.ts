@@ -200,6 +200,7 @@ describe('FIRST_PARTY_METHODS source invariant', () => {
       'botSecret.request',
       'botSecret.list',
       'botLogin.request',
+      'botApp.ask',
       // A bot's own skills: a proposal only waits for the owner's card.
       'skill.propose',
       'skill.read',

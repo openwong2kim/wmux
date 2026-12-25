@@ -9,7 +9,7 @@
 // pressed. Closing the dialog stops nothing.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RoomCard } from '../../../shared/room';
-import type { AppCardAnswer, AppCardRequest, AppCardView, AppOffer } from '../../../shared/connectApp';
+import { APP_LOOK_STOP_ACT, type AppCardAnswer, type AppCardRequest, type AppCardView, type AppOffer } from '../../../shared/connectApp';
 import { useStore } from '../../stores';
 import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
 import Button from '../ui/Button';
@@ -20,6 +20,11 @@ import { useFactoryBots } from './useFactoryBots';
 import { googleClient } from '../../../shared/connectorServices';
 import { Detail } from './OwnerRequestAnswers';
 import GoogleClientGuide, { type GoogleClientValues } from '../Connectors/GoogleClientGuide';
+
+/** Stop on the line of an app being looked up. */
+export async function stopAppLook(card: Pick<RoomCard, 'workspaceId' | 'id'>): Promise<void> {
+  await bridge()?.({ workspaceId: card.workspaceId, cardId: card.id, act: APP_LOOK_STOP_ACT }).catch(() => undefined);
+}
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 type Press = (act: AppCardRequest['act'], more?: Pick<AppCardRequest, 'consentId' | 'offerId' | 'tools' | 'clientId' | 'clientSecret'>) => Promise<AppCardView | null>;

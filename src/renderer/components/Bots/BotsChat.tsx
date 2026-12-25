@@ -82,6 +82,7 @@ import { RoutineRunAgain } from '../Room/RoutineRunAgain';
 import { RunInNewConversation } from '../Room/RunInNewConversation';
 import { isNotStartedCard } from '../../../shared/botRoutine';
 import { ApprovePendingChip } from '../Room/ApprovalAnswers';
+import { stopAppLook } from '../Room/AppRequest';
 import { pendingForChip, useApprovals } from '../Room/approvalsStore';
 import { PresenceDot, botPresence } from '../Room/BotChips';
 import { deliveryLine, deliveryTaken, photoPostParams, roomLead, roomPostParams, sentFrom, useMentionPicks, type SentTo } from '../Room/RoomComposer';
@@ -1360,14 +1361,18 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
   const skillPort = card.actor.kind === 'system' && card.notice?.code === 'skill.toRead' && card.state !== 'resolved' && !readOnly ? skillWindowPort() : null;
   const skillReview = skillPort && typeof card.notice?.args?.review === 'string' ? card.notice.args.review : null;
   const [reviewing, setReviewing] = useState(false);
+  // An app being looked up: its line has Stop, and goes once the answer is there.
+  const looking = card.actor.kind === 'system' && card.notice?.code === 'app.looking';
   const { title, body } = ownerCardText(card, botNames, undefined, t);
   // What the button of a held-back bot's card does shows whole.
-  const foldable = !isRerunCard(card) && (body.length > SYSTEM_FOLD_CHARS || body.includes('\n'));
+  // So does what the owner asked an app for.
+  const foldable = !isRerunCard(card) && card.notice?.code !== 'app.answer' && (body.length > SYSTEM_FOLD_CHARS || body.includes('\n'));
   const word = card.kind === 'refusal' || card.kind === 'budget' ? kindLabel(card.kind, t) : null;
   const chip = !isConversationThread(card.threadId) && card.threadId !== hideThread;
   // One alignment per line: a bare line is centred; one with evidence under
   // it reads left, header and chip with it.
   const align = body ? 'justify-start' : 'justify-center';
+  if (looking && card.state !== 'open') return null;
   return (
     <div className="wmux-bots-row wmux-bots-row-system" data-room-card-id={card.id} data-bots-bubble="system" data-card-kind={card.kind} data-system-align={body ? 'start' : 'center'}>
       <div className={`wmux-bots-system${body ? ' is-detailed' : ''}`}>
@@ -1381,8 +1386,13 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
             {renderBrainMarkdown(body, { links: true, richCode: true, strictEmphasis: true })}
           </div>
         )}
-        {(foldable || chip || onResume || onApply || tidyBot || signInBot || skillReview) && (
+        {(foldable || chip || onResume || onApply || tidyBot || signInBot || skillReview || (looking && !readOnly)) && (
           <div className={`mt-0.5 flex items-center ${align} gap-2`}>
+            {looking && !readOnly && (
+              <Button size="sm" variant="secondary" data-bots-card-stop-look onClick={() => { void stopAppLook(card); }}>
+                {t('botsPage.chat.stopTurn')}
+              </Button>
+            )}
             {signInBot && (
               <Button size="sm" variant="secondary" data-bots-card-signin onClick={() => { void signIn(signInBot, t); }}>
                 {t('room.signIn')}

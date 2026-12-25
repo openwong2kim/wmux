@@ -1,0 +1,193 @@
+// ─── app_ask: a bot has the owner's question looked up in a connected app ──
+//
+// The bot names only the app. The question is the owner's own message of this
+// turn; connectors/appReader.ts answers it in a closed call, and the answer
+// goes on a card in the bot's 1:1 with the owner. The bot does not see it: the
+// card's marks keep it out of every prompt, and its next prompt says only that
+// it is there (wakePrompt.ts). So the bot's conversation holds nothing of the
+// app, and goes on as before.
+//
+// In the chat: a line "Looking in …" (open while it runs, with Stop), then the
+// answer, or why there is none. A quit in between is said at the next start.
+
+import type { BotBinding, BotProfile } from '../../shared/bot';
+import { botEngineGatesTools } from '../../shared/bot';
+import type { Connector } from '../../shared/botConnector';
+import { CONNECTOR_SERVICES, type ConnectorService } from '../../shared/connectorServices';
+import { dmThreadId, type CardKind, type RoomCard } from '../../shared/room';
+import { newAppReadId, type AppReadCode, type AppReader } from '../connectors/appReader';
+import { appAnswerMarks, isAppAnswer } from './appAnswerCard';
+import type { RoomWriter } from './roomWriter';
+
+/** Earlier answers a follow-up is shown: so many, so long, so old. */
+export const APP_ASK_LIMITS = { EARLIER: 3, EARLIER_CHARS: 4_000, EARLIER_MS: 24 * 3_600_000, CARDS_READ: 40 } as const;
+
+export interface AppAskDeps {
+  writer: () => Pick<RoomWriter, 'post' | 'append' | 'setState' | 'openCards' | 'read' | 'get'> | null;
+  reader: () => Pick<AppReader, 'read' | 'stop' | 'isReading'> | null;
+  bot: (botId: string) => Pick<BotProfile, 'enabled' | 'engine' | 'workspaceId'> | null;
+  connectors: (botId: string) => readonly Connector[];
+  /** Whether the connection's sign-in works, as far as is known. */
+  works: (connectorId: string) => boolean;
+  /** The running wake's id, when it is on the owner's words. */
+  turn: (botId: string) => string | null;
+  /** What the owner wrote in it, or ''. */
+  ownerWords: (botId: string) => string;
+  locked: () => boolean;
+  /** What it came to counts in the bot's budget. */
+  cost: (botId: string, usd: number) => void;
+  /** The workspaces that have bots. */
+  workspaces: () => readonly string[];
+  /** When the bot's conversation last began. */
+  since: (botId: string) => number;
+  services?: readonly ConnectorService[];
+  platform?: NodeJS.Platform;
+  now?: () => number;
+}
+
+export type AppAskAnswer = { ok: true; app: string; next: string } | { ok: false; code: 'invalid' | 'not_now'; message: string };
+const no = (code: 'invalid' | 'not_now', message: string): AppAskAnswer => ({ ok: false, code, message });
+
+const LOOKING = 'app.looking';
+const APP_ANSWER = 'app.answer';
+const LINE_KINDS: ReadonlySet<CardKind> = new Set<CardKind>(['fact']);
+/** Why there is no answer, in the English the card keeps. */
+const WHY: Readonly<Record<AppReadCode | 'quit', string>> = {
+  busy: 'it was looking something else up',
+  no_app: 'its access changed meanwhile',
+  locked: 'you locked all keys and sign-ins',
+  sign_in: 'the sign-in is over; sign in again on the Connectors page',
+  no_tools: 'none of its tools here is marked as reading only',
+  unavailable: 'the app could not be reached',
+  stopped: 'you stopped it',
+  timeout: 'it took too long',
+  no_answer: 'no answer came',
+  no_claude: 'Claude cannot be used right now (its sign-in or its usage limit)',
+  quit: 'wmux was closed meanwhile',
+};
+
+export class AppAsks {
+  /** The wake each bot last asked in, and the apps it asked there. */
+  private readonly asked = new Map<string, { wake: string; apps: Set<string> }>();
+  /** The open line of each bot that looks something up. */
+  private readonly lines = new Map<string, string>();
+
+  constructor(private readonly deps: AppAskDeps) {}
+
+  private now(): number { return (this.deps.now ?? Date.now)(); }
+
+  ask(bot: BotBinding, appId: unknown): AppAskAnswer {
+    const services = this.deps.services ?? CONNECTOR_SERVICES;
+    const service = services.find((s) => s.id === appId);
+    if (!service) return no('invalid', `app is one of: ${services.map((s) => s.id).join(', ')}`);
+    if ((this.deps.platform ?? process.platform) === 'win32') return no('not_now', 'apps are not read on Windows yet: say so to the owner');
+    const profile = this.deps.bot(bot.botId);
+    if (!profile?.enabled) return no('not_now', 'this bot is not running');
+    if (!botEngineGatesTools(profile.engine)) return no('not_now', 'this is for bots on Claude: start a worker with the connection instead');
+    if (this.deps.locked()) return no('not_now', 'the owner has locked all keys and sign-ins for now');
+    const wake = this.deps.turn(bot.botId);
+    const question = wake ? this.deps.ownerWords(bot.botId).trim() : '';
+    if (!wake || !question) return no('not_now', 'an app is asked only with the owner\'s own message of this turn, and there is none: say what you would look up');
+    const c = this.deps.connectors(bot.botId).find((x) => x.transport === 'http' && x.remote?.url === service.url && x.tools.mode === 'listed' && x.tools.allowed.length > 0);
+    if (!c) return no('not_now', `you do not have ${service.name}: ask for it with login_request, service "app", app "${service.id}"`);
+    if (!this.deps.works(c.id)) return no('not_now', `the sign-in to ${service.name} is over: tell the owner to sign in again on the Connectors page`);
+    const before = this.asked.get(bot.botId);
+    if (before?.wake === wake && before.apps.has(service.id)) return no('not_now', `${service.name} was asked with this message already: its answer goes to the owner`);
+    const reader = this.deps.reader();
+    const writer = this.deps.writer();
+    if (!reader || !writer) return no('not_now', 'apps are not running yet');
+    if (reader.isReading(bot.botId)) return no('not_now', 'one app at a time: another one is being looked up; say so, and that they can ask again');
+    const threadId = dmThreadId(bot.botId);
+    const line = writer.append({
+      workspaceId: profile.workspaceId, threadId, kind: 'fact', actor: { kind: 'system' }, state: 'open',
+      title: `Looking in ${service.name}`, notice: { code: LOOKING, args: { app: service.name } }, refs: { appId: service.id, botId: bot.botId },
+    });
+    if (!line) return no('not_now', 'the room could not be written: try again');
+    this.asked.set(bot.botId, { wake, apps: new Set([...(before?.wake === wake ? before.apps : []), service.id]) });
+    this.lines.set(bot.botId, line.id);
+    void this.run(bot, profile.workspaceId, service, c, question, line).catch((err) => console.warn(`[factory] app_ask of ${bot.botId}: ${err instanceof Error ? err.message : 'failed'}`));
+    return {
+      ok: true, app: service.name,
+      next: `The owner gets the answer from ${service.name} in your 1:1 with them. You do not see it, so do not guess it or promise what it says. End the turn, or go on with what else they asked.`,
+    };
+  }
+
+  private async run(bot: BotBinding, workspaceId: string, service: ConnectorService, c: Connector, question: string, line: RoomCard): Promise<void> {
+    const threadId = line.threadId;
+    const refs = { appId: service.id, botId: bot.botId };
+    try {
+      const r = await (this.deps.reader()?.read({ botId: bot.botId, connectorId: c.id, app: service.name, question, earlier: this.earlier(workspaceId, bot.botId, service) }));
+      if (r?.costUsd !== undefined) this.deps.cost(bot.botId, r.costUsd);
+      const writer = this.deps.writer();
+      if (!r || !writer) return;
+      if (!r.ok) { this.notAnswered(workspaceId, line, service.name, r.code); return; }
+      const posted = writer.post({
+        workspaceId, threadId, kind: 'fact', actor: { kind: 'system' },
+        title: `From ${service.name}`, body: r.text, refs, notice: { code: APP_ANSWER, args: { app: service.name } }, marks: appAnswerMarks(bot.botId, newAppReadId()), clientPostId: `app-answer:${line.id}`,
+      });
+      if (!posted.ok) { this.notAnswered(workspaceId, line, service.name, 'unavailable'); return; }
+      if (r.cut || r.leftOut) {
+        writer.append({
+          workspaceId, threadId, kind: 'fact', actor: { kind: 'system' }, refs,
+          title: `Not everything from ${service.name} fitted; ask for less at once for the rest`, notice: { code: 'app.cut', args: { app: service.name } },
+        });
+      }
+      writer.setState(workspaceId, line.id, 'resolved');
+    } finally {
+      if (this.lines.get(bot.botId) === line.id) this.lines.delete(bot.botId);
+    }
+  }
+
+  private notAnswered(workspaceId: string, line: RoomCard, app: string, why: AppReadCode | 'quit'): void {
+    const writer = this.deps.writer();
+    writer?.append({
+      workspaceId, threadId: line.threadId, kind: 'fact', actor: { kind: 'system' }, refs: { appId: line.refs?.appId, botId: line.refs?.botId },
+      title: `No answer from ${app}: ${WHY[why]}`, notice: { code: 'app.notAnswered', args: { app, why } },
+    });
+    writer?.setState(workspaceId, line.id, 'resolved');
+  }
+
+  /** The latest answers of the same vendor in this 1:1, oldest first: another
+   *  vendor's text would steer what is asked here. */
+  private earlier(workspaceId: string, botId: string, service: ConnectorService): string[] {
+    const services = this.deps.services ?? CONNECTOR_SERVICES;
+    const vendor = (s: ConnectorService | undefined): string | undefined => s?.signIn?.issuer ?? s?.url;
+    const from = Math.max(this.deps.since(botId), this.now() - APP_ASK_LIMITS.EARLIER_MS);
+    const { cards = [] } = this.deps.writer()?.read(workspaceId, { threadId: dmThreadId(botId), dmReader: botId, limit: APP_ASK_LIMITS.CARDS_READ }) ?? {};
+    return cards
+      .filter((x) => isAppAnswer(x) && x.at >= from && x.body
+        && vendor(services.find((s) => s.id === x.refs?.appId)) === vendor(service))
+      .slice(-APP_ASK_LIMITS.EARLIER)
+      .map((x) => (x.body ?? '').slice(0, APP_ASK_LIMITS.EARLIER_CHARS));
+  }
+
+  stopAll(): void {
+    for (const botId of [...this.lines.keys()]) this.stop(botId);
+  }
+
+  /** Stop: of the bot or its turn, or on the line itself. Whether one ran. */
+  stop(botId: string): boolean {
+    if (!this.lines.has(botId)) return false;
+    this.deps.reader()?.stop(botId);
+    return true;
+  }
+
+  /** The owner pressed Stop on a line. */
+  stopLine(cardId: unknown): boolean {
+    for (const [botId, id] of this.lines) if (id === cardId) return this.stop(botId);
+    return false;
+  }
+
+  /** At the start: what a quit cut short is said, once. */
+  sweep(): void {
+    for (const ws of new Set(this.deps.workspaces())) {
+      for (const card of this.deps.writer()?.openCards(ws, LINE_KINDS) ?? []) {
+        if (card.actor.kind === 'system' && card.notice?.code === LOOKING && ![...this.lines.values()].includes(card.id)) this.notAnswered(ws, card, String(card.notice?.args?.app ?? 'the app'), 'quit');
+      }
+    }
+  }
+}
+
+let current: AppAsks | null = null;
+export function getAppAsks(): AppAsks | null { return current; }
+export function setAppAsks(next: AppAsks | null): void { current = next; }

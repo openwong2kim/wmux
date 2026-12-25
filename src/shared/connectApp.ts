@@ -74,7 +74,10 @@ export interface AppProgress { phase: 'sign_in' | 'confirm' | 'tools'; consent?:
 /** Main-window IPC ({workspaceId, cardId, act, ...}); answers AppCardAnswer. */
 export const APP_CARD_IPC = 'factory:app-card';
 /** `state` reads; the others are what the owner pressed. */
-export type AppCardAct = 'state' | 'connect' | 'approve' | 'cancel' | 'give' | 'decline';
+/** Stop on the line of an app that is being looked up ({workspaceId,
+ *  cardId}, main/factory/appAsks.ts); answers `{ok}`. */
+export const APP_LOOK_STOP_ACT = 'stop_look';
+export type AppCardAct = 'state' | 'connect' | 'approve' | 'cancel' | 'give' | 'decline' | typeof APP_LOOK_STOP_ACT;
 
 export interface AppCardRequest {
   workspaceId: string;

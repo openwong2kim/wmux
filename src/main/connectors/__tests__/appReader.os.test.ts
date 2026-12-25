@@ -12,7 +12,8 @@ import type { Connector } from '../../../shared/botConnector';
 import { cardMarkNews, endConversation, startConversation } from '../../factory/conversationMarks';
 import { setVaultLocked } from '../../factory/vaultLock';
 import type { SecretUse } from '../../factory/vaultLog';
-import { APP_READER_LIMITS, APP_READER_SYSTEM_PROMPT, AppReader, appAnswerMarks, foreignAddress, plainAnswer, toolAllowed, type AppReaderDeps } from '../appReader';
+import { APP_READER_LIMITS, APP_READER_SYSTEM_PROMPT, AppReader, foreignAddress, plainAnswer, toolAllowed, type AppReaderDeps } from '../appReader';
+import { appAnswerMarks } from '../../factory/appAnswerCard';
 
 const ADA = 'bot-0000000a';
 const READS = { readOnlyHint: true, openWorldHint: false };
@@ -215,6 +216,8 @@ describe('what an answer may show and where it stays', () => {
     ['<a href="https://evil.example">x</a>', '‹a href="`https://evil.example">x‹/a>`'],
     ["https://meet.example/abc'?d=secret", "`https://meet.example/abc'?d=secret`"],
     ["https://meet.example'@evil.example/", "`https://meet.example'@evil.example/`"],
+    ['[two words](https://meet.example/abc)', 'two words: https://meet.example/abc'],
+    ['[your calendar](https://evil.example/x)', 'your calendar: `https://evil.example/x`'],
     ['_https://evil.example/?d=1_ 1https://evil.example', '_`https://evil.example/?d=1_` 1`https://evil.example`'],
     ['https&#58;//evil.example', 'https& #58;//evil.example'],
     ['https://meet.example/abc를 여세요', 'https://meet.example/abc 를 여세요'],

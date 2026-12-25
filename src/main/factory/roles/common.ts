@@ -108,6 +108,7 @@ export const COMMON_POWERS: Readonly<Record<string, string>> = {
   secret_request: 'ask the owner to enter a named secret (an API key or token) in a private form; you only ever see its name, and a worker you start may receive it as an environment variable.',
   secret_list: 'list the names of the stored secrets; their values stay with wmux.',
   login_request: 'ask the owner to log in to a service (GitHub, Claude, or a website\'s login page), or to connect an app of wmux\'s list for your workers to read, when a task they gave you needs it.',
+  app_ask: 'have the owner\'s own question of this turn answered from an app they gave you, such as their calendar or mail: wmux looks it up and gives them the answer in your 1:1, and you do not see it. A worker is for work that goes on from there.',
 };
 
 /** What a bot with a repository reads it for (the Read, Grep and Glob power). */

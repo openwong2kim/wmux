@@ -6,7 +6,7 @@
 // instead of the bot's own (as factory/botCommandReviewer.ts). The bot's
 // lasting conversation never takes in what it read: the answer goes on a card
 // for the owner, marked so that no prompt shows it and reading it counts as
-// reading signed-in data (appAnswerMarks).
+// reading signed-in data (factory/appAnswerCard.ts).
 //
 // Main holds the sign-in and makes every call to the service. The model
 // reaches it through a small MCP server inside main: no port, no bearer,
@@ -32,7 +32,6 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { CallToolRequestSchema, CallToolResultSchema, ListToolsRequestSchema, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js';
 import { connectorLeaseKey, isConnectorUrl, type Connector } from '../../shared/botConnector';
 import { withoutHiddenText } from '../../shared/botTextScan';
-import type { CardMarks } from '../../shared/room';
 import type { ReviewerQueryFn, ReviewerSpawnBase } from '../factory/botCommandReviewer';
 import { isVaultLocked, onVaultLocked } from '../factory/vaultLock';
 import { noteSignInUsed, recordSignInUse, type SecretUse } from '../factory/vaultLog';
@@ -84,7 +83,9 @@ export interface AppReadRequest {
 }
 
 export type AppReadCode =
-  | 'busy' | 'no_app' | 'locked' | 'sign_in' | 'no_tools' | 'unavailable' | 'stopped' | 'timeout' | 'no_answer';
+  | 'busy' | 'no_app' | 'locked' | 'sign_in' | 'no_tools' | 'unavailable' | 'stopped' | 'timeout' | 'no_answer'
+  /** Claude has no sign-in for it now, or is over its limit. */
+  | 'no_claude';
 
 /** `leftOut`: ticked reading tools that could not be offered here. */
 export interface AppReadStats { calls: number; tools: string[]; leftOut?: number; costUsd?: number }
@@ -93,13 +94,15 @@ export type AppReadOutcome =
   | ({ ok: true; text: string; cut?: true } & AppReadStats)
   | ({ ok: false; code: AppReadCode } & AppReadStats);
 
+export type AppReaderBase = ReviewerSpawnBase & { model?: string };
+
 export interface AppReaderDeps {
   /** The connection as the bot has it now, or null (ConnectorStore.forBot). */
   connector: (botId: string, connectorId: string) => Connector | null;
   oauth: () => Pick<ConnectorOAuth, 'hasRecord' | 'accessToken' | 'revision' | 'refusedByService'> | null;
   query: () => Promise<ReviewerQueryFn> | ReviewerQueryFn;
-  /** The bot's own sign-in and claude, and its model. */
-  base: (botId: string) => ReviewerSpawnBase & { model?: string };
+  /** The bot's own sign-in and claude, and its model; null: none now. */
+  base: (botId: string) => AppReaderBase | null | Promise<AppReaderBase | null>;
   recordUse?: (use: SecretUse) => boolean;
   noteUse?: (use: SecretUse) => void;
   fetch?: typeof fetch;
@@ -209,13 +212,6 @@ export function plainAnswer(text: string, seen: ReadonlySet<string>): string {
     if (ascii.length < core.length && whole(ascii) && !/:\/\//.test(core.slice(ascii.length))) return `${lead}${ascii} ${core.slice(ascii.length)}${tail}`;
     return `${lead}\`${core}\`${tail}`;
   }).join('');
-}
-
-/** The marks of the card an answer goes on. Never a live conversation's id and
- *  not `ofWake`: no prompt shows the card, and a bot that reads it has read
- *  signed-in data in full (conversationMarks.ts cardMarkNews). */
-export function appAnswerMarks(botId: string, readId: string): CardMarks {
-  return { botId, conversation: `app:${readId}`, tainted: true, signedIn: true };
 }
 
 const said = (text: string): CallToolResult => ({ isError: true, content: [{ type: 'text', text }] });
@@ -454,7 +450,10 @@ export class AppReader {
     const query = await this.deps.query();
     if (abort.signal.aborted) throw new Ended('stopped');
     const names = new Set(tools.map((t) => `mcp__${SERVER}__${t.name}`));
-    const { model, ...base } = this.deps.base(req.botId);
+    const spawn = await this.deps.base(req.botId);
+    if (!spawn) throw new Ended('no_claude');
+    if (abort.signal.aborted) throw new Ended('stopped');
+    const { model, ...base } = spawn;
     const own = new AbortController();
     const handle = query({
       prompt: appReaderMessage(req, question, (this.deps.now ?? (() => new Date()))(), stats.leftOut),

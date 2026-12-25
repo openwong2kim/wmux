@@ -15,7 +15,7 @@ function compact(o: Record<string, unknown>): Record<string, unknown> {
 
 registerToolModule({
   name: 'factory-secret-tools',
-  tools: ['secret_request', 'secret_list', 'login_request'],
+  tools: ['secret_request', 'secret_list', 'login_request', 'app_ask'],
   register(host, deps) {
     const call = async (method: Parameters<typeof deps.callRpc>[0], params: Record<string, unknown>) => ({
       ...(await deps.callRpc(method, compact(params))),
@@ -51,6 +51,13 @@ registerToolModule({
         why: z.string().min(1).max(BOT_SECRET_LIMITS.WHY_MAX),
       },
       async ({ service, url, app, why }) => call(BOT_SECRET_RPC.loginRequest, { service, url, app, why }),
+    );
+
+    host.tool(
+      'app_ask',
+      'Have the owner\'s message of this turn answered from an app they gave you (calendar, mail, ...). wmux looks it up and gives them the answer in your 1:1; you do not see it.',
+      { app: z.string().max(40).describe('Its id, e.g. google-calendar.') },
+      async ({ app }) => call(BOT_SECRET_RPC.appAsk, { app }),
     );
   },
 });
