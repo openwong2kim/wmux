@@ -175,7 +175,7 @@ export default function BotsFilesPanel({ botId, workspaceId, name, t, tabs, filt
                   <ul className="wmux-bots-work-rows">
                     {g.rows.map((row) => {
                       const place = placeOf(row, t);
-                      const at = new Date(row.at).toLocaleString(getLocale(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+                      const at = new Date(row.at).toLocaleString(getLocale(), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
                       return (
                         <li key={keyOf(row)}>
                           <button type="button" data-bots-files-row={row.ref.kind} data-bots-files-id={keyOf(row)} title={row.ref.kind === 'folder' ? row.ref.path : row.file.name} onClick={(e) => open(row, e.currentTarget)} className={`wmux-bots-work-row ${FOCUS_RING}`}>

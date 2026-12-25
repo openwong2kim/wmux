@@ -49,6 +49,8 @@ describe('the list', () => {
     const { el, show } = await mount(panel({ onOpen }), answers({ ok: true, rows: ROWS }));
     expect([...el.querySelectorAll('[data-bots-files-group]')].map((g) => g.getAttribute('data-bots-files-group'))).toEqual(['today', 'week', '2026-11']);
     expect(rowsOf(el).map((r) => r.lastElementChild!.textContent!.split(' · ')[0])).toEqual(['botsPage.files.inFolder', 'botsPage.files.inChat', 'botsPage.files.report', 'botsPage.files.inNamed(2026-11-15 Printers)']);
+    // As the chat's own dates write it: no leading zero.
+    expect(rowsOf(el)[0].lastElementChild!.textContent).toMatch(/\D9:00/);
     act(() => rowsOf(el)[1].click());
     act(() => rowsOf(el)[3].click());
     expect(onOpen.mock.calls.map(([o]) => [o.listed, o.file.id, o.made])).toEqual([

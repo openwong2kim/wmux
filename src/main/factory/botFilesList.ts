@@ -11,6 +11,10 @@
 // What a command of the bot's wrote is in no record, so not here either: the
 // list says so. A folder that is not there (its drive is away) is not empty.
 //
+// The list and what it opens are for the owner's window alone (the main
+// window's IPC): no tool, fact or prompt hands any of it to a bot, since a
+// signed-in task's file on a message is in it like any other.
+//
 // A folder file is opened only when its record is there, by the checks a
 // write goes through (botFolderPath.ts) and without following a link.
 
