@@ -1,6 +1,6 @@
 import type { AgentStatus } from '../../shared/types';
 import type { ChatInterruptResult } from '../../shared/transcript/turnEvents';
-import { screenBlocksChatSend, screenShowsRunningTurn, screenShowsTurnEnding, titleShowsFinishedTurn, titleShowsRunningTurn } from './chatScreenGate';
+import { screenBlocksChatSend, screenShowsRunningTurn, screenShowsTurnEnding, titleShowsFinishedTurn, titleShowsRunningTurn, type TitleEvidence } from './chatScreenGate';
 
 /** One ESC per pane within this window, whatever wrote the last one. */
 export const INTERRUPT_COOLDOWN_MS = 2000;
@@ -27,12 +27,17 @@ export interface ChatInterruptDeps {
   /** When a lone ESC last reached the pane from any source (0 = never). */
   lastEscAt?: () => number;
   now?: () => number;
+  /**
+   * An ESC in this turn may have closed a menu only. True lets another follow
+   * after the cooldown while the agent shows, newer than that ESC, that it works.
+   */
+  again?: boolean;
   /** The turn the caller means; any other running turn is refused. */
   expectedTurnId?: string;
   /** Called after the screen read, before the write; false writes nothing. */
   authorized?: () => Promise<boolean>;
   /** The pane's latest window title and when it was set; read synchronously right before the write. */
-  readTitle?: () => { title: string; at: number } | null;
+  readTitle?: () => TitleEvidence | null;
   /** Synchronous last step before the ESC (e.g. a durable receipt), given the turn aimed at; false writes nothing. */
   beforeWrite?: (turn: { id: string; startedAt: number }) => boolean;
   /**
@@ -61,7 +66,8 @@ export interface ChatInterruptDeps {
  * the screen read, or a fresh running spinner as its latest window title (the
  * only sign left while answer text streams), and nothing saying the turn just
  * ended (an idle title set during this turn, Claude's Stop-hook row). One ESC
- * per turn and per cooldown is all a pane gets. Every check repeats after the
+ * per turn and per cooldown is all a pane gets, unless the caller asks for
+ * another (`again`). Every check repeats after the
  * last await (the screen read), right before the write.
  */
 export async function interruptChatTurn(agentSessionId: string, deps: ChatInterruptDeps): Promise<ChatInterruptVerdict> {
@@ -81,7 +87,7 @@ export async function interruptChatTurn(agentSessionId: string, deps: ChatInterr
     // No episode, or one without a start, cannot hold the once-per-turn latch.
     if (!turn || turn.state !== 'running' || turn.startedAt === undefined) return 'not_running';
     const escAt = deps.lastEscAt?.() ?? 0;
-    if (escAt > 0 && escAt >= turn.startedAt) return 'already_interrupted';
+    if (escAt > 0 && escAt >= turn.startedAt && !deps.again) return 'already_interrupted';
     if (escAt > 0 && now() - escAt < INTERRUPT_COOLDOWN_MS) return 'cooldown';
     target = { id: turn.id, startedAt: turn.startedAt };
     return null;
@@ -108,10 +114,16 @@ export async function interruptChatTurn(agentSessionId: string, deps: ChatInterr
     if (expected !== undefined && target.id !== expected) return 'not_running';
     // The hook's `running` can outlive the turn; the agent's own row and title
     // cannot. The title is read synchronously, with nothing between it and the write.
-    let title: { title: string; at: number } | null = null;
+    let title: TitleEvidence | null = null;
     try { title = deps.readTitle?.() ?? null; } catch { /* no title = no title evidence */ }
     if (titleShowsFinishedTurn(title, slug, target.startedAt) || screenShowsTurnEnding(rows, slug)) return 'not_running';
-    if (!screenShowsRunningTurn(rows, slug) && !titleShowsRunningTurn(title, slug, now())) return 'not_running';
+    // After an ESC in this turn, a spinner title from right then may be the
+    // stopped turn's last one. The agent's own `working` report is not: it
+    // reports a turn cut short.
+    const escAt = deps.lastEscAt?.() ?? 0;
+    const lastOfStopped = escAt >= target.startedAt && title?.program?.state !== 'working'
+      && (title?.at ?? 0) <= escAt + INTERRUPT_COOLDOWN_MS / 2;
+    if (!screenShowsRunningTurn(rows, slug) && (lastOfStopped || !titleShowsRunningTurn(title, slug, now()))) return 'not_running';
     return null;
   };
   const second = await lastGate();

@@ -31,6 +31,15 @@ type StopState = 'stopping' | 'stopped' | 'kept' | 'not_running' | 'blocked' | '
 const STOP_CONFIRM_MS = 10_000;
 const STOP_NOTICE_MS = 8_000;
 const sameMessage = (a: string, b: string) => withoutImageTokens(a).replace(/\s+/g, ' ') === withoutImageTokens(b).replace(/\s+/g, ' ');
+/** The row the agent writes for `text`: the words, or a slash command, whose label the daemon cuts at 120 characters (parseEntry). */
+const records = (event: TurnEvent, text: string) => {
+  if (event.kind === 'user_text') return sameMessage(event.text, text);
+  if (event.kind !== 'meta' || event.subtype !== 'slash_command') return false;
+  if (event.label.length < 120) return sameMessage(event.label, text);
+  const words = (value: string) => withoutImageTokens(value).replace(/\s+/g, ' ');
+  // The cut may run through an image token.
+  return words(text).startsWith(words(event.label.replace(/\[[^\]]*$/, '')));
+};
 const lastAborted = (events: readonly TurnEvent[]) => [...events].reverse().find((e) => e.kind === 'meta' && e.subtype === 'turn_aborted')?.id;
 
 export default function ChatView({ ptyId, active, onTerminal }: { ptyId: string; active: boolean; onTerminal: () => void }) {
@@ -123,7 +132,7 @@ function ChatThread({ ptyId, data, onTerminal }: { ptyId: string; data: ReturnTy
     setPending((current) => {
       const settled = new Set<string>();
       const next = current.filter((item) => {
-        const row = data.events.find((e) => e.kind === 'user_text' && !item.before.has(e.id) && !settled.has(e.id) && sameMessage(e.text, item.text));
+        const row = data.events.find((e) => !item.before.has(e.id) && !settled.has(e.id) && records(e, item.text));
         if (row) settled.add(row.id);
         return !row;
       });
@@ -138,7 +147,8 @@ function ChatThread({ ptyId, data, onTerminal }: { ptyId: string; data: ReturnTy
     setStopState('stopping');
     try {
       const { result } = await interrupt({ ptyId, agentSessionId });
-      if (result !== 'sent') setStopState(result === 'not_running' || result === 'blocked' ? result : 'failed');
+      // The turn may have ended, and said so, while the daemon waited out an earlier Esc.
+      if (result !== 'sent') setStopState((state) => state !== 'stopping' ? state : result === 'not_running' || result === 'blocked' ? result : 'failed');
     } catch { setStopState('failed'); }
   }, [interrupt, data.status.agentSessionId, stopState, aborted, ptyId]);
   // Stopping… ends on the agent's own record of the interrupt or the turn ending,
@@ -158,6 +168,8 @@ function ChatThread({ ptyId, data, onTerminal }: { ptyId: string; data: ReturnTy
     return () => clearTimeout(timer);
   }, [stopState]);
   const latestUser = [...data.events].reverse().find((event) => event.kind === 'user_text')?.id;
+  // What the person sent last, a slash command included.
+  const latestSent = [...data.events].reverse().find((event) => event.kind === 'user_text' || event.kind === 'meta' && event.subtype === 'slash_command')?.id;
   // The tail page is cut by bytes, so a reply can arrive without the prompt
   // that produced it. Page back, bounded, until the thread opens on a request.
   const autoEarlier = useRef(0);
@@ -168,8 +180,8 @@ function ChatThread({ ptyId, data, onTerminal }: { ptyId: string; data: ReturnTy
     void loadEarlier();
   }, [latestUser, hasMore, loading, loadingEarlier, error, data.events.length, loadEarlier]);
   useEffect(() => {
-    if (sendState && latestUser !== sentAfterUser.current) { setSendState(null); setSendEffect(null); }
-  }, [latestUser, sendState]);
+    if (sendState && latestSent !== sentAfterUser.current) { setSendState(null); setSendEffect(null); }
+  }, [latestSent, sendState]);
   const onNew = useCallback(async (message: AppendMessage) => {
     const text = message.content.filter((part) => part.type === 'text').map((part) => part.text).join('\n');
     if (text.trim() === '/' || text.trim() === '$') throw new MessageNotSentError(t('chat.skillsHint'));
@@ -190,10 +202,10 @@ function ChatThread({ ptyId, data, onTerminal }: { ptyId: string; data: ReturnTy
     if (inFlight.current || readOnly || (busy && !canQueue) || blocked || uncertain || data.status.agentAlive === false || data.error || !data.status.agentSessionId || !data.status.available) {
       throw new MessageNotSentError(t('chat.sendUnavailable'));
     }
-    sentAfterUser.current = latestUser;
+    sentAfterUser.current = latestSent;
     inFlight.current = true; setSending(true); setSendState(null); setSendEffect(null);
     const images = attachments;
-    const before = new Set(data.events.filter((e) => e.kind === 'user_text').map((e) => e.id));
+    const before = new Set(data.events.filter((e) => e.kind === 'user_text' || e.kind === 'meta').map((e) => e.id));
     try {
       // The time prefix lets the daemon refuse this id once its receipt is pruned.
       const response = await window.electronAPI.chat.send({ ptyId, agentSessionId: data.status.agentSessionId, text,
@@ -217,7 +229,7 @@ function ChatThread({ ptyId, data, onTerminal }: { ptyId: string; data: ReturnTy
       setSendState('error');
       throw new MessageNotSentError(t('chat.send.error'));
     } finally { inFlight.current = false; setSending(false); }
-  }, [canLaunch, launch, launchAgent, launchMode, data.loading, data.retry, data.events, readOnly, busy, canQueue, attachments, blocked, uncertain, data.status.agentAlive, data.error, data.status.agentSessionId, data.status.available, latestUser, ptyId, t, managed]);
+  }, [canLaunch, launch, launchAgent, launchMode, data.loading, data.retry, data.events, readOnly, busy, canQueue, attachments, blocked, uncertain, data.status.agentAlive, data.error, data.status.agentSessionId, data.status.available, latestSent, ptyId, t, managed]);
   // assistant-ui only learns about our own send. A turn the agent is running is
   // shown by the working row; telling the runtime would inject an empty
   // optimistic reply row and make Enter insert a newline instead of sending.

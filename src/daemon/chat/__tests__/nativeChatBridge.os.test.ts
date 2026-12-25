@@ -1271,8 +1271,9 @@ describe('cancel', () => {
     const req = phoneCancel();
     expect(await bridge.cancel(req)).toEqual({ clientCancelId: req.clientCancelId, replayed: false, effect: 'uncertain', turnId: 't1:n.3', error: 'cancel-failed' });
     expect(await bridge.cancel(req)).toMatchObject({ replayed: true, effect: 'uncertain', error: 'cancel-failed' });
-    // The maybe-written ESC holds the latch: no second ESC this turn, from anyone.
+    // The maybe-written ESC holds the latch: no second ESC from the phone this turn, and none from the desktop at once.
     expect(await bridge.cancel(phoneCancel())).toMatchObject({ error: 'turn-already-interrupted' });
+    f.state.agent.agentStatus = 'complete';
     expect(await bridge.desktopInterrupt('pane', 'conv')).toBe('not_running');
   });
 
@@ -1304,11 +1305,22 @@ describe('cancel', () => {
     expect(await bridge.cancel(req)).toMatchObject({ effect: 'interrupt-requested', replayed: false });
   });
 
-  it('desktop cooldown reads as not_running, never the prompt notice', async () => {
-    const f = running();
-    f.shell.escAt = Date.now() - 500;
-    f.state.agent.turn = { id: 't1:n.3', state: 'running', startedAt: f.shell.escAt + 100 };
-    expect(await f.bridge.desktopInterrupt('pane', 'conv')).toBe('not_running');
+  it('desktop Stop waits out an earlier ESC, then stops that turn, or finds it ended or replaced', async () => {
+    const stopAfter = async (during: (f: ReturnType<typeof running>) => void) => {
+      const f = running(); const waited: number[] = [];
+      // It closed a menu, or stopped the turn before this one.
+      f.shell.escAt = Date.now() - 500;
+      f.state.agent.turn = { id: 't1:n.3', state: 'running', startedAt: f.shell.escAt + 100 };
+      const bridge = createChatBridge({ ...f.deps, delay: async (ms) => { waited.push(ms); f.shell.escAt -= ms; during(f); } });
+      const result = await bridge.desktopInterrupt('pane', 'conv');
+      expect(waited).toHaveLength(1);
+      expect(waited[0]).toBeGreaterThan(1_000); expect(waited[0]).toBeLessThanOrEqual(1_500);
+      return { result, written: f.written };
+    };
+    expect(await stopAfter(() => undefined)).toEqual({ result: 'sent', written: ['\x1b'] });
+    expect(await stopAfter((f) => { f.state.agent.agentStatus = 'complete'; })).toEqual({ result: 'not_running', written: [] });
+    expect(await stopAfter((f) => { f.state.agent.turn = { id: 't1:n.4', state: 'running', startedAt: Date.now() }; })).toEqual({ result: 'not_running', written: [] });
+    expect(await stopAfter((f) => { f.shell.escAt = Date.now(); })).toEqual({ result: 'not_running', written: [] });
   });
 
   it('a receipt that cannot be stored refuses before the ESC', async () => {
@@ -1392,8 +1404,9 @@ describe('cancel', () => {
     expect(await desktop).toBe('sent');
     expect(await phone).toMatchObject({ error: 'chat-busy', effect: 'none' });
     expect(f.written).toEqual(['\x1b']);
-    // Sequential: the phone finds the turn's ESC, the desktop hears not_running.
+    // Sequential: the phone finds the turn's ESC, the desktop finds the turn over.
     expect(await bridge.cancel(phoneCancel())).toMatchObject({ error: 'turn-already-interrupted' });
+    f.state.agent.agentStatus = 'complete';
     expect(await bridge.desktopInterrupt('pane', 'conv')).toBe('not_running');
     expect(f.written).toEqual(['\x1b']);
   });
@@ -1976,6 +1989,7 @@ describe('cancel outcome (Codex native turn/interrupt)', () => {
     // The episode still reads running for a moment after the stop.
     const again = await f.bridge.cancel({ ...f.req, clientCancelId: msgId() });
     expect(again).toMatchObject({ effect: 'none', error: 'turn-already-interrupted' });
+    f.state.agent.agentStatus = 'complete';
     expect(await f.bridge.desktopInterrupt('pane', 'conv')).toBe('not_running');
     expect(escs(f)).toBe(0);
     expect(f.relay.interrupts).toBe(1);

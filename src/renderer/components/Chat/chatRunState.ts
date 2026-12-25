@@ -28,6 +28,8 @@ export function chatRunState(args: {
   if (last?.kind === 'assistant_text' && last.turnComplete) return 'complete';
   if (args.status === 'running') return 'working';
   if (!args.events.length) return 'ready';
+  // A command the CLI answered itself (/model) opens no turn: nothing is outstanding.
+  if (last?.kind === 'meta' && (last.subtype === 'slash_command' || last.subtype === 'command_output')) return 'ready';
   const lastUser = args.events.map((e) => e.kind).lastIndexOf('user_text');
   const hasReply = args.events.slice(lastUser + 1).some((e) => e.kind === 'assistant_text' && !e.thinking);
   if (args.status === 'complete' && hasReply) return 'complete';

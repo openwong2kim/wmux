@@ -225,6 +225,31 @@ describe('sending while the agent works', () => {
     await render();
     expect(host.querySelectorAll('.wmux-chat-pending')).toHaveLength(0);
   });
+  it('settles the bubble of a slash command on its command row, not on an earlier one', async () => {
+    const command = (id: string, label: string) => ({ id, kind: 'meta', subtype: 'slash_command', label });
+    const reply = (id: string) => ({ id, kind: 'assistant_text', text: 'hello', turnComplete: true });
+    const long = `/greet ${'you '.repeat(40)}`;
+    fixture.events = [{ id: 'u1', kind: 'user_text', text: 'first' }, reply('a1'), command('m1', '/greet you'), reply('a2')];
+    vi.stubGlobal('electronAPI', { chat: { send: vi.fn(async () => ({ result: 'sent' })), interrupt: vi.fn() } });
+    await render();
+    await type('/greet you'); await key({ key: 'Enter' });
+    expect(host.querySelectorAll('.wmux-chat-pending')).toHaveLength(1);
+    fixture.events = [...fixture.events, command('m2', '/greet you'), reply('a3')];
+    await render();
+    expect(host.querySelectorAll('.wmux-chat-pending')).toHaveLength(0);
+    await type(long); await key({ key: 'Enter' });
+    expect(host.querySelectorAll('.wmux-chat-pending')).toHaveLength(1);
+    fixture.events = [...fixture.events, command('m3', long.trim().slice(0, 120))];
+    await render();
+    expect(host.querySelectorAll('.wmux-chat-pending')).toHaveLength(0);
+    // The label has one space after the name, and may be cut inside an image token.
+    const args = 'word '.repeat(21);
+    await type(`/greet  ${args}and more`); await key({ key: 'Enter' });
+    expect(host.querySelectorAll('.wmux-chat-pending')).toHaveLength(1);
+    fixture.events = [...fixture.events, command('m4', `/greet ${args}[Image #1] and more`.slice(0, 120))];
+    await render();
+    expect(host.querySelectorAll('.wmux-chat-pending')).toHaveLength(0);
+  });
 });
 
 describe('approval hint', () => {
