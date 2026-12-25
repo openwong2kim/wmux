@@ -660,8 +660,8 @@ the app. It is left out while another agent works in the window.
   view "chosen, click, double click, activate"; WinForms list box "click,
   chosen, double click"; WinForms list view "chosen, activate".
   SelectionItem changes a list box without telling its program. So the click
-  is real input on what shows of the row inside its list, and only if the
-  list itself is at that point. In a details view without full-row select
+  is real input on what shows of the row inside its list and on the screen,
+  and only if the list itself is at that point. In a details view without full-row select
   it goes to the start of the row, as only the icon and label there take it.
   How far in follows the scaling of the screen (Core `Background.RowStart`);
   at 175 % a point by the DPI of the program itself ticked the check box.

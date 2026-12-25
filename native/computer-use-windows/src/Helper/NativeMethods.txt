@@ -89,6 +89,7 @@ ScreenToClient
 GetClientRect
 GetLastInputInfo
 MonitorFromPoint
+MonitorFromRect
 IVirtualDesktopManager
 OpenInputDesktop
 CloseDesktop

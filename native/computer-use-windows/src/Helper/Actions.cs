@@ -163,9 +163,12 @@ internal static unsafe class Focus
         var point = new System.Drawing.Point((int)Math.Round(x), (int)Math.Round(y));
         if (PInvoke.MonitorFromPoint(point, Windows.Win32.Graphics.Gdi.MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONULL).IsNull)
         {
-            throw new HelperError("action_not_supported", "that point is outside the screen, because the window reaches over its edge; nothing was sent. Ask the user to move the window onto the screen, then call getAppState again");
+            throw OffScreen();
         }
     }
+
+    public static HelperError OffScreen() => new("action_not_supported",
+        "that point is outside the screen, because the window reaches over its edge; nothing was sent. Ask the user to move the window onto the screen, then call getAppState again");
 
     /// <summary>The fast pointer check, run under the input lock immediately before SendInput.</summary>
     public static void PointerPreflight(ControlTarget target, double x, double y)
@@ -789,6 +792,7 @@ internal static unsafe class Actions
         if (!PInvoke.IsWindowVisible(list)) throw new HelperError("element_stale", "that list is closed now; nothing was clicked. Open it and call getAppState again");
         var seen = frame.Intersection(RowsArea(list));
         if (seen.IsEmpty) throw new HelperError("action_not_supported", "that row is out of view in its list now; scroll the list and call getAppState again");
+        seen = OnScreen(seen);
         double x = seen.X + seen.Width / 2;
         if (Background.IsListView(className) && ((uint)PInvoke.GetWindowLongPtr(list, WINDOW_LONG_PTR_INDEX.GWL_STYLE) & LvsTypeMask) == LvsReport)
         {
@@ -801,12 +805,23 @@ internal static unsafe class Actions
             {
                 // Only the icon and the label of the first column take the click; a check box before them would be ticked.
                 x = frame.X + Background.RowStart((styles & LvsExCheckBoxes) != 0, Capture.MonitorDpi(list));
-                if (x < seen.X || x >= seen.Right) throw new HelperError("action_not_supported", "the start of that row, which takes the click, is out of view; scroll the list sideways and call getAppState again");
+                if (x < seen.X || x >= seen.Right) throw new HelperError("action_not_supported", "the start of that row, which takes the click, is out of view; scroll the list sideways, or ask the user to move the window if it reaches over the edge of the screen, and call getAppState again");
             }
         }
         double y = seen.Y + seen.Height / 2;
         Wire.Log($"click: a row at {frame.X},{frame.Y} {frame.Width}x{frame.Height}, clicked at {x},{y}");
         return new RowSpot(x, y, list);
+    }
+
+    /// <summary>What of it is on a screen. The screen is the one it is on, not the list's: a window can stand across two.</summary>
+    private static Rect OnScreen(Rect seen)
+    {
+        var rect = new RECT((int)Math.Floor(seen.X), (int)Math.Floor(seen.Y), (int)Math.Ceiling(seen.Right), (int)Math.Ceiling(seen.Bottom));
+        var monitor = PInvoke.MonitorFromRect(&rect, Windows.Win32.Graphics.Gdi.MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONULL);
+        var info = new Windows.Win32.Graphics.Gdi.MONITORINFO { cbSize = (uint)sizeof(Windows.Win32.Graphics.Gdi.MONITORINFO) };
+        if (monitor.IsNull || !PInvoke.GetMonitorInfo(monitor, &info)) throw Focus.OffScreen();
+        var m = info.rcMonitor;
+        return seen.Intersection(new Rect(m.left, m.top, m.right - m.left, m.bottom - m.top));
     }
 
     /// <summary>Where a list shows its rows: inside its borders and scroll bars, below its column header, and not beyond the windows it is in.</summary>
