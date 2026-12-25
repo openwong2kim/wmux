@@ -8990,7 +8990,10 @@ function registerRpcHandlers(
   // process.exit to setImmediate so the RPC ack actually flushes back to
   // the caller. Callers (e.g., main before-quit / WM_ENDSESSION) can
   // await this with a per-call timeoutMs override (DaemonClient.rpc opt).
-  const shutdownForRpc = async (signal: string, letGo?: () => void): Promise<{ status: 'ok'; stateSaved: boolean }> => {
+  let ending: Promise<{ status: 'ok'; stateSaved: boolean }> | null = null;
+  // A second request joins the first: answered on its own, it would end the process before the first had saved.
+  const shutdownForRpc = (signal: string, letGo?: () => void): Promise<{ status: 'ok'; stateSaved: boolean }> => (ending ??= endForRpc(signal, letGo));
+  const endForRpc = async (signal: string, letGo?: () => void): Promise<{ status: 'ok'; stateSaved: boolean }> => {
     const { stateSaved } = await shutdown(
       signal,
       sessionManager,
@@ -9072,7 +9075,7 @@ function registerRpcHandlers(
       let native;
       try { native = loadNativeTerminalCore('pane-handover-v1'); } catch { reason = 'this build cannot move panes'; }
       if (native) {
-        const left = await leavePanes({ panes: live, native, file: HANDOVER_FILE });
+        const left = await leavePanes({ panes: live, native, file: HANDOVER_FILE, stopping: () => shuttingDown });
         if (left.ok) {
           log('info', `[handover] left ${left.panes} pane(s) for the next daemon`);
           return { ...(await shutdownForRpc('rpc.handOver', left.letGo)), panes: left.panes };
