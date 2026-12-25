@@ -3980,7 +3980,7 @@ export const en = {
   'bots.commands.risk.low': "low risk",
   'bots.commands.risk.medium': "medium risk",
   'bots.commands.risk.high': "high risk",
-  'bots.commands.runsCodeWarning': "This lets the bot run code from files in its folder, which the bot can change. It still runs in the sandbox: no network, and no files outside the bot's folder.",
+  'bots.commands.runsCodeWarning': "This lets the bot run code from files in its folder, which the bot can change. It still runs in the sandbox: no network, and no files outside the bot's folder. wmux does not know when a file it writes that way holds something from a folder you connected.",
   'bots.commands.allowAnyway': "Allow anyway",
   'settings.factory.keyDeleteConfirm': "Delete {name}? Workers already running keep it until they stop.",
   'settings.factory.bots': "Bots",

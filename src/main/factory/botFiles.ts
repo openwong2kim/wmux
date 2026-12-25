@@ -28,7 +28,7 @@ import { keepOwnersVersion } from './botFileCopies';
 import type { BotFileRecords, WriteEnd } from './botFileRecords';
 import { checkBotFolderPath, type BotFolderCheck, type BotFolderDeps } from './botFolderPath';
 import { evaluateBotRepoRead } from './botRepoRead';
-import { conversationNoted, foldersOfWords, conversationMaybeSignedIn, markConversationSaved, noteMarkRefusal, signedInRefusal, noteConversationSaved } from './conversationMarks';
+import { conversationNoted, originsToSave, conversationMaybeSignedIn, markConversationSaved, noteMarkRefusal, signedInRefusal, noteConversationSaved } from './conversationMarks';
 import { runningRoutineWake, runningWakeWrites, type WakeWrites } from './wakeTaint';
 import { keepBeforeCommand } from './botCommandChanges';
 
@@ -327,7 +327,7 @@ async function decide(toolName: string, input: Record<string, unknown>, ctx: Bot
   const over = overWakeLimit(ctx, may, Buffer.byteLength(after ?? ''), there && ctx.records.get(ctx.botId, rel)?.made ? fs.statSync(at.real).size : 0);
   if (over) return refuse(over);
   const kept = toolName === 'Edit' ? ctx.records.foldersIn(ctx.botId, ctx.folder, at.real) : null;
-  const mine = foldersOfWords(ctx.botId);
+  const mine = originsToSave(ctx.botId);
   const call = ctx.records.writing(ctx.botId, rel, at.real, {
     folders: kept || mine ? [...(kept ?? []), ...(mine ?? [])] : null,
     // What an Edit leaves in place may be outside text that came by a copy.

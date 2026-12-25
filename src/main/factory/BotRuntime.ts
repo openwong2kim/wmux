@@ -90,7 +90,7 @@ import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from
 import { endHandsOnLifecycle } from './handGrants';
 import { WEB_ADDRESS_LIMITS, cutPages, noteCutPage, noteOwnerAddresses, noteOwnerCards } from './webAddresses';
 import { clearSources } from './botWeb';
-import { bringsFolders, noteFoldersShown, saveConversationNotes, savedConversationFolders, answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, markConversationSaved, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
+import { bringsFolders, readNoSearch, noteFoldersShown, saveConversationNotes, savedConversationFolders, answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, markConversationSaved, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -1704,7 +1704,7 @@ export class BotRuntime {
   currentRoutineRun(botId: string): RoutineRun | null {
     const run = this.running.get(botId)?.routineRun;
     if (!run) return null;
-    const notes = RUN_NOTES.filter((n) => conversationNoted(botId, n));
+    const notes = RUN_NOTES.filter((n) => (n === 'noSearch' ? readNoSearch(botId) : conversationNoted(botId, n)));
     return { routineId: run.routineId, wakeId: run.wakeId, ...(notes.length > 0 ? { notes } : {}) };
   }
 

@@ -22,7 +22,7 @@ import { getBotRuntime, onBotRemoved, setBotRuntimePorts } from '../../factory/B
 import { getFactLog } from '../../factory/factLog';
 import { getFactorySettings } from '../../factory/factorySettings';
 import { isGuestWorkspace } from '../../factory/guestWorkspaces';
-import { foldersOfWords, conversationNoted } from '../../factory/conversationMarks';
+import { foldersOfWords, readNoSearch } from '../../factory/conversationMarks';
 import { LookAroundStore } from '../../factory/lookAround';
 import { foldersRead } from '../../factory/lookReads';
 import { noticeBot } from '../../factory/botNotices';
@@ -76,7 +76,7 @@ export function handleLookSuggest(raw: unknown, ctx: RpcContext | undefined, dep
   const folders = foldersRead(botId, wakeId);
   // forgetFolder cleared what this look had suggested; nothing is added to it.
   if (folders.some((f) => !bot.connected?.some((c) => c.path === f))) return { ok: false, code: 'invalid', message: 'the owner disconnected a folder this look has read, so it suggests nothing more; finish' };
-  return s.suggest(botId, wakeId, raw, bot.repo?.repoKey, { ...(conversationNoted(botId, 'noSearch') ? { noSearch: true as const } : {}), folders, from: foldersOfWords(botId) ?? undefined });
+  return s.suggest(botId, wakeId, raw, bot.repo?.repoKey, { ...(readNoSearch(botId) ? { noSearch: true as const } : {}), folders, from: foldersOfWords(botId) ?? undefined });
 }
 
 export function registerLookHandlers(router: Pick<FactoryRouter, 'register'>, deps: LookDeps): void {

@@ -29,14 +29,14 @@ import path from 'node:path';
 import { getWmuxDir } from '../../daemon/config';
 import { atomicWriteJSONSync } from '../../daemon/util/atomicWrite/core';
 import { BOT_ID_RE } from '../../shared/bot';
-import { UNKNOWN_FOLDER, parseSavedTextOrigin, sanitizeConversationFolders, savedTextOrigin } from '../../shared/room';
-import { foldersOfWords } from './conversationMarks';
+import { NO_SEARCH_ORIGIN, UNKNOWN_FOLDER, parseSavedTextOrigin, sanitizeConversationFolders, savedTextOrigin } from '../../shared/room';
+import { originsToSave } from './conversationMarks';
 
 const VERSION = 1;
 /** Per bot, before entries of texts that are gone are dropped. */
 export const SAVED_FROM_MAX = 5000;
 
-/** `from`: folders, and texts it was remembered from. */
+/** `from`: folders, texts it was remembered from, and NO_SEARCH_ORIGIN. */
 interface Entry { from: string[]; notPrivate?: true }
 type Data = Map<string, Map<string, Entry>>;
 
@@ -118,7 +118,7 @@ export class SavedFrom {
   }
 
   /** `text` is about to be saved. `from`: where the words of the conversation
-   *  that saves it come from (foldersOfWords), null when from no folder;
+   *  that saves it come from (originsToSave), null when from no folder;
    *  `made`: the saved texts it is made of, whose folders it takes over, also
    *  of one the owner said is not private: that was about that text only.
    *  False: it may not be saved. */
@@ -149,7 +149,7 @@ export class SavedFrom {
     return at ? this.load()?.get(at.botId)?.get(at.hash) : undefined;
   }
 
-  /** The folders of a saved text's origin; null: the owner said that text is
+  /** The folders of a saved text's origin, and NO_SEARCH_ORIGIN; null: the owner said that text is
    *  not private. One that is gone from the record: not known which. */
   foldersOf(origin: string): string[] | null {
     const e = this.entryOf(origin);
@@ -177,7 +177,7 @@ export class SavedFrom {
 
   /** The folders behind them, as things stand now; null: none. */
   folders(botId: string, texts: readonly string[]): string[] | null {
-    const from = this.of(botId, texts)?.flatMap((o) => (parseSavedTextOrigin(o) ? this.foldersOf(o) ?? [] : [o])) ?? [];
+    const from = this.of(botId, texts)?.flatMap((o) => (parseSavedTextOrigin(o) ? this.foldersOf(o) ?? [] : [o])).filter((f) => f !== NO_SEARCH_ORIGIN) ?? [];
     return from.length > 0 ? [...new Set(from)] : null;
   }
 
@@ -213,7 +213,7 @@ export function getSavedFrom(wmuxDir: string = getWmuxDir()): SavedFrom {
 /** A bot's conversation saves `text`, made of the saved texts `made`: its
  *  entry. False: it may not be saved. */
 export function savingFromConversation(botId: string, text: string, made: readonly string[] = [], wmuxDir?: string): boolean {
-  return getSavedFrom(wmuxDir).saving(botId, text, foldersOfWords(botId), made);
+  return getSavedFrom(wmuxDir).saving(botId, text, originsToSave(botId), made);
 }
 
 let kept: ((botId: string) => readonly string[]) | null = null;

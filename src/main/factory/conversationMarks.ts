@@ -37,7 +37,7 @@
 // readers see it, the saved record never does.
 
 import { randomUUID } from 'node:crypto';
-import { CONVERSATION_FOLDERS_MAX, UNKNOWN_FOLDER, parseSavedTextOrigin, sanitizeConversationFolders, type CardMarks } from '../../shared/room';
+import { CONVERSATION_FOLDERS_MAX, NO_SEARCH_ORIGIN, UNKNOWN_FOLDER, parseSavedTextOrigin, sanitizeConversationFolders, type CardMarks } from '../../shared/room';
 import type { RunNote } from '../../shared/wake';
 
 export interface ConversationMarks {
@@ -279,8 +279,19 @@ export function maybeSignedInNoted(botId: string): boolean {
 
 /** Whether the bot's live conversation has the note. */
 export function conversationNoted(botId: string, note: ConversationNote): boolean {
-  if (notesOf(botId).get(botId)?.has(note) !== true) return false;
-  return note !== 'connectedRead' || foldersOfOrigins(originsOf(botId)).length > 0;
+  const has = notesOf(botId).get(botId)?.has(note) === true;
+  if (note === 'noSearch') return has || searchesNot(originsOf(botId));
+  return has && foldersOfOrigins(originsOf(botId)).length > 0;
+}
+
+/** Whether the owner keeps what one of these saved texts comes from out of web
+ *  searches, as things stand now. */
+const searchesNot = (origins: readonly string[]): boolean => origins.some((o) => parseSavedTextOrigin(o) !== null && savedText(o)?.includes(NO_SEARCH_ORIGIN) === true);
+
+/** The same of its own, whatever is said of the texts it was given: for a
+ *  record that names those as well. */
+export function readNoSearch(botId: string): boolean {
+  return notesOf(botId).get(botId)?.has('noSearch') === true;
 }
 
 /** All of them, for its saved record. */
@@ -302,7 +313,7 @@ export function setSavedTextFolders(fn: ((origin: string) => string[] | null) | 
  *  named none. */
 export function foldersOfOrigins(origins: readonly string[]): string[] {
   if (origins.length === 0) return [UNKNOWN_FOLDER];
-  return [...new Set(origins.flatMap((o) => (parseSavedTextOrigin(o) ? savedText(o) ?? [] : [o])))];
+  return [...new Set(origins.flatMap((o) => (parseSavedTextOrigin(o) ? savedText(o) ?? [] : [o])))].filter((o) => o !== NO_SEARCH_ORIGIN);
 }
 
 /** The connected folders the bot's live conversation has read
@@ -317,6 +328,14 @@ export function conversationFolders(botId: string): string[] {
  *  decides something asks conversationNoted. */
 export function foldersOfWords(botId: string): string[] | null {
   return notesOf(botId).get(botId)?.has('connectedRead') ? sanitizeConversationFolders(originsOf(botId)) ?? null : null;
+}
+
+/** The same for a text or a file it saves, which has no notes beside it. */
+export function originsToSave(botId: string): string[] | null {
+  const from = foldersOfWords(botId);
+  // Of a full list a saved text may be dropped, and what it says with it.
+  const noSearch = readNoSearch(botId) || ((from?.length ?? 0) >= CONVERSATION_FOLDERS_MAX && conversationNoted(botId, 'noSearch'));
+  return noSearch ? [NO_SEARCH_ORIGIN, ...(from ?? [UNKNOWN_FOLDER])] : from;
 }
 
 /** The same for its saved record. */
@@ -347,7 +366,10 @@ function addNotes(botId: string, add: readonly ConversationNote[], read: readonl
   const known = had.has('connectedRead') && originsOf(botId).length === 0 ? [UNKNOWN_FOLDER] : originsOf(botId);
   if (add.includes('connectedRead')) {
     let all = [...new Set([...known, ...(read.length === 0 && known.length === 0 ? [UNKNOWN_FOLDER] : read)])];
+    if (all.includes(NO_SEARCH_ORIGIN)) had.add('noSearch');
+    all = all.filter((o) => o !== NO_SEARCH_ORIGIN);
     // Too many to name each saved text: their folders, whatever is said of the texts later.
+    if (all.length > CONVERSATION_FOLDERS_MAX && searchesNot(all)) had.add('noSearch');
     if (all.length > CONVERSATION_FOLDERS_MAX) all = sanitizeConversationFolders(foldersOfOrigins(all)) ?? [];
     foldersOf(botId).set(botId, new Set(all));
   }

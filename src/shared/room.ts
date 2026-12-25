@@ -313,6 +313,10 @@ export function sanitizeRoomSources(raw: unknown, max: number = ROOM_SOURCES.MAX
 export const CONVERSATION_FOLDERS_MAX = 20;
 /** One of them, where it is not known which. */
 export const UNKNOWN_FOLDER = '?';
+/** Beside the folders of a text or a file that a bot saved: one of them is kept
+ *  out of web searches (ConnectedFolder.noSearch). A conversation takes it as
+ *  its note and never names it among its own (conversationMarks.ts). */
+export const NO_SEARCH_ORIGIN = '!no-search';
 const SAVED_TEXT_RE = /^saved:(bot-[0-9a-f]{8}):([0-9a-f]{64})$/;
 
 /** Where words come from that a bot saved after it read a folder: that text,
@@ -330,8 +334,10 @@ export function parseSavedTextOrigin(origin: string): { botId: string; hash: str
 export function sanitizeConversationFolders(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const all = [...new Set((raw as unknown[]).filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 4096))];
-  if (all.length === 0) return [UNKNOWN_FOLDER];
-  return all.length <= CONVERSATION_FOLDERS_MAX ? all : [UNKNOWN_FOLDER, ...all.filter((f) => f !== UNKNOWN_FOLDER).slice(0, CONVERSATION_FOLDERS_MAX - 1)];
+  if (!all.some((f) => f !== NO_SEARCH_ORIGIN)) return [UNKNOWN_FOLDER, ...all];
+  if (all.length <= CONVERSATION_FOLDERS_MAX) return all;
+  const kept = [UNKNOWN_FOLDER, ...(all.includes(NO_SEARCH_ORIGIN) ? [NO_SEARCH_ORIGIN] : [])];
+  return [...kept, ...all.filter((f) => !kept.includes(f)).slice(0, CONVERSATION_FOLDERS_MAX - kept.length)];
 }
 
 /** RoomCard.marks: whose conversation, and what it had taken in. */

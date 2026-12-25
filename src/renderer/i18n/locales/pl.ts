@@ -3925,7 +3925,7 @@ export const pl = {
   'bots.commands.risk.low': "niskie ryzyko",
   'bots.commands.risk.medium': "średnie ryzyko",
   'bots.commands.risk.high': "wysokie ryzyko",
-  'bots.commands.runsCodeWarning': "Bot będzie mógł uruchamiać kod z plików w swoim folderze, które sam może zmieniać. Nadal działa w piaskownicy: bez sieci i bez plików spoza folderu bota.",
+  'bots.commands.runsCodeWarning': "Bot będzie mógł uruchamiać kod z plików w swoim folderze, które sam może zmieniać. Nadal działa w piaskownicy: bez sieci i bez plików spoza folderu bota. wmux nie wie, czy plik zapisany w ten sposób zawiera coś z podłączonego folderu.",
   'bots.commands.allowAnyway': "Zezwól mimo to",
   'settings.factory.keyDeleteConfirm': "Usunąć {name}? Działające workery zachowają go do zatrzymania.",
   'settings.factory.bots': "Boty",

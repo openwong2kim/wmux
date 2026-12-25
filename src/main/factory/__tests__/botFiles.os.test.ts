@@ -625,6 +625,23 @@ describe('files with words from the owner\'s connected folders', () => {
     expect(await bash('cat sums.md')).toMatchObject({ ok: false });
   });
 
+  it('bring along that the owner keeps one out of web searches, also after a change', async () => {
+    await noteConversationSaved(BOT, ['connectedRead', 'noSearch'], [BILLS]);
+    await write('sums.md', 'Acme owes 82,000');
+    expect(await readIn('sums.md')).toEqual([BILLS]);
+    expect(conversationNoted(BOT, 'noSearch')).toBe(true);
+    fresh();
+    const d = await tool('Edit', { file_path: at('sums.md'), old_string: 'owes', new_string: 'paid' });
+    put('sums.md', 'Acme paid 82,000');
+    if (d.ok) d.ended?.('done');
+    expect(await readIn('sums.md')).toEqual([BILLS]);
+    expect(conversationNoted(BOT, 'noSearch')).toBe(true);
+    fresh();
+    await write('plain.md', 'tea at four');
+    await readIn('plain.md');
+    expect(conversationNoted(BOT, 'noSearch')).toBe(false);
+  });
+
   it('are known after a move, a copy and a change, until the whole of it is new', async () => {
     await noteConversationSaved(BOT, ['connectedRead'], [BILLS]);
     await write('sums.md', 'Acme owes 82,000');

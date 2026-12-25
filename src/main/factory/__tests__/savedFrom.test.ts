@@ -2,7 +2,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { __resetConversationMarksForTesting, cardMarksOf, conversationFolders, conversationNoted, conversationRemembers, foldersOfOrigins, foldersOfWords, noteFoldersShown, noteWordsShown, setSavedTextFolders, startConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, cardMarksOf, conversationFolders, conversationNoted, conversationRemembers, foldersOfOrigins, foldersOfWords, noteFoldersShown, noteWordsShown, originsToSave, readNoSearch, setSavedTextFolders, startConversation } from '../conversationMarks';
+import { NO_SEARCH_ORIGIN, sanitizeConversationFolders } from '../../../shared/room';
 import { SAVED_FROM_MAX, SavedFrom, setKeptTexts } from '../savedFrom';
 
 const BOT = 'bot-0000000a';
@@ -133,6 +134,44 @@ describe('SavedFrom', () => {
       const broken = new SavedFrom(dir);
       setSavedTextFolders((o) => broken.foldersOf(o));
       expect([conversationFolders(BOT), broken.of(BOT, ['note'])]).toEqual([['?'], ['?']]);
+    } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('what comes from a folder kept out of web searches keeps that too, until the owner says the text is not private', () => {
+    const s = new SavedFrom(dir);
+    setSavedTextFolders((o) => s.foldersOf(o));
+    const given = (texts: string[]) => {
+      startConversation(BOT, { tainted: false, signedIn: false }, { fresh: true });
+      noteFoldersShown(BOT, s.of(BOT, texts) ?? []);
+      return [conversationNoted(BOT, 'noSearch'), readNoSearch(BOT), conversationFolders(BOT)];
+    };
+    try {
+      startConversation(BOT, { tainted: false, signedIn: false }, { fresh: true });
+      noteFoldersShown(BOT, ['/docs/Letters']);
+      s.saving(BOT, 'open', originsToSave(BOT));
+      noteFoldersShown(BOT, [NO_SEARCH_ORIGIN, '/docs/Bills']);
+      s.saving(BOT, 'kept', originsToSave(BOT));
+      expect(given(['open'])).toEqual([false, false, ['/docs/Letters']]);
+      expect(given(['kept'])).toEqual([true, false, ['/docs/Letters', '/docs/Bills']]);
+      // The line under it names the folders alone.
+      expect(s.folders(BOT, ['kept'])).toEqual(['/docs/Letters', '/docs/Bills']);
+      // What is saved while it is only remembered follows it, and so does this conversation.
+      s.saving(BOT, 'later', originsToSave(BOT));
+      s.setPrivate(BOT, ['kept'], false);
+      expect(conversationNoted(BOT, 'noSearch')).toBe(false);
+      expect(given(['later'])).toEqual([false, false, []]);
+      s.setPrivate(BOT, ['kept'], true);
+      expect(conversationNoted(BOT, 'noSearch')).toBe(true);
+      expect(new SavedFrom(dir).folders(BOT, ['later'])).toEqual(['/docs/Letters', '/docs/Bills']);
+      // One that read the folder itself has it whatever is said of the text.
+      given(['kept']);
+      noteFoldersShown(BOT, [NO_SEARCH_ORIGIN, '/docs/Bills']);
+      s.setPrivate(BOT, ['kept'], false);
+      expect(conversationNoted(BOT, 'noSearch')).toBe(true);
+      // More than a list holds: it is not what is dropped.
+      expect(sanitizeConversationFolders([...Array.from({ length: 30 }, (_, i) => `/docs/${i}`), NO_SEARCH_ORIGIN])).toContain(NO_SEARCH_ORIGIN);
     } finally {
       __resetConversationMarksForTesting();
     }
