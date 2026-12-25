@@ -14,7 +14,7 @@ vi.mock('../../wmux-client', () => ({
   sendRpc: (...args: unknown[]) => mockSendRpc(...args),
 }));
 
-import { withAutomationLease } from '../automationLease';
+import { leasedMutation, withAutomationLease } from '../automationLease';
 import { __resetSurfaceRoutingForTesting } from '../surfaceRouting';
 import { getSnapshotBaseline, setSnapshotBaseline, snapshotSurfaceKey } from '../snapshotCache';
 
@@ -71,8 +71,12 @@ describe('withAutomationLease lifecycle injection', () => {
     const body = async () => ({ content: [] });
     await withAutomationLease(deps, undefined, body);
     await withAutomationLease(deps, undefined, body, { download: true });
+    await leasedMutation(deps, undefined, body);
+    const steps = mockSendRpc.mock.calls.filter(([m]) => m === 'browser.lease.acquire').map(([, q]) => (q as { step?: boolean }).step);
+    // A look at the page is no step: a download then is not the agent's.
+    expect(steps).toEqual([undefined, undefined, true]);
     const asked = mockSendRpc.mock.calls.filter(([m]) => m === 'browser.lease.acquire').map(([, q]) => (q as { download?: boolean }).download);
-    expect(asked).toEqual([undefined, true]);
+    expect(asked).toEqual([undefined, true, undefined]);
   });
 
   it('reports a dialog main answered as a [modal] note, not a browser event', async () => {

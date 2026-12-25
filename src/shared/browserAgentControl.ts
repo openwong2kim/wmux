@@ -45,6 +45,8 @@ export interface LentLiveTab {
 }
 
 export const BROWSER_AGENT_CONTROL_IPC = {
+  /** renderer → main: the person used the tab's own bar (surfaceId). */
+  personActs: 'browser:agent-control:person-acts',
   /** main → renderer: a download an agent's step began was stopped (surfaceId or null, file name, webContentsId). */
   downloadStopped: 'browser:agent-control:download-stopped',
   /** renderer → main: every surface whose state is not the idle default. */

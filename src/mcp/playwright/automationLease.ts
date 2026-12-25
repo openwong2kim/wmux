@@ -600,6 +600,9 @@ export interface AutomationLeaseOpts<T> {
   redundantNavigationUrl?: (result: T) => string | undefined;
   /** A download tool: main lets the tab's downloads through while it runs. */
   download?: boolean;
+  /** The tool acts on the page itself: a download that begins is its own.
+   *  Set by leasedMutation. */
+  step?: boolean;
 }
 
 /**
@@ -667,7 +670,7 @@ export async function withAutomationLease<T>(
     const res = await sendScopedBrowserRpc<{ token: string | null }>(
       'browser.lease.acquire',
       routed,
-      { authorize: true, ...(opts?.download && { download: true }) },
+      { authorize: true, ...(opts?.download && { download: true }), ...(opts?.step && { step: true }) },
     );
     protection = readAuthorization(res);
     if (protection) rememberProtection(routed.workspaceId, protection.protected);
@@ -707,7 +710,7 @@ export async function withAutomationLease<T>(
     const lateWatch: { stop: (() => void) | null } = { stop: null };
     const lateTimer = setInterval(() => {
       if (done || lateToken) return;
-      sendScopedBrowserRpc<{ token: string | null }>('browser.lease.acquire', scope, { authorize: true, ...(opts?.download && { download: true }) })
+      sendScopedBrowserRpc<{ token: string | null }>('browser.lease.acquire', scope, { authorize: true, ...(opts?.download && { download: true }), ...(opts?.step && { step: true }) })
         .then((r) => {
           // The protection answer is re-read on every late acquire: a pane
           // that became protected (or changed epoch) under this operation
@@ -832,7 +835,7 @@ export async function leasedMutation<T extends CallToolResult>(
         settled = scope;
         return body(scope, effect);
       },
-      opts,
+      { ...opts, step: true },
     );
   } catch (error) {
     const failed = withEffectTrailer(

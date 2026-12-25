@@ -355,6 +355,11 @@ const DIALOG_RAISING_METHODS: ReadonlySet<string> = new Set([
   'browser.drag.cdp',
 ]);
 
+/** Calls that can begin a download in the tab (guestDownloads.ts). */
+const DOWNLOAD_BEGINNING_METHODS: ReadonlySet<string> = new Set([
+  ...DIALOG_RAISING_METHODS, 'browser.navigate', 'browser.goBack', 'browser.evaluate', 'browser.upload.cdp',
+]);
+
 /**
  * Memory writes that complete earlier work (a recorded flow being saved, a
  * replay's outcome). On a protected pane each must name the policy epoch its
@@ -2880,10 +2885,14 @@ export function registerBrowserRpc(
         const endDispatch = DIALOG_RAISING_METHODS.has(method)
           ? webviewCdpManager.beginDialogDispatch?.(resolved)
           : undefined;
+        // The owner's own, from their phone, is theirs.
+        if (ctx?.person) webviewCdpManager.personActs?.(resolved);
+        const endStep = !ctx?.person && DOWNLOAD_BEGINNING_METHODS.has(method) ? webviewCdpManager.beginAgentStep?.(resolved) : undefined;
         try {
           return await run();
         } finally {
           endDispatch?.();
+          endStep?.();
         }
       });
     });
@@ -3566,7 +3575,7 @@ export function registerBrowserRpc(
       const resolvedForAuth = await resolveTargetSurface(surfaceId, scope, 'browser.lease.acquire');
       const userHold = resolvedForAuth ? agentControl?.refusal(resolvedForAuth, 'browser.lease.acquire') : null;
       if (userHold) throw userHold;
-      return { token: resolvedForAuth ? webviewCdpManager.acquireRpcLease(resolvedForAuth, params['download'] === true) : null, policy };
+      return { token: resolvedForAuth ? webviewCdpManager.acquireRpcLease(resolvedForAuth, { download: params['download'] === true, step: params['step'] === true }) : null, policy };
     }
     // Wake a discarded guest so out-of-process (Playwright) automation gets a
     // live target under its lease (#517 slice C). Without surfaceId this
@@ -3938,7 +3947,7 @@ export function registerBrowserRpc(
       const userHold = agentControl?.refusal(surfaceId, 'browser_tabs close');
       if (userHold) return browserTabsError('BROWSER_TABS_SCOPE_REFUSED', userHold.message);
     }
-    if (action === 'new' && url !== undefined && openerKeyOf(params)) webviewCdpManager.noteAgentOpening?.(url);
+    const undoOpening = action === 'new' && url !== undefined && openerKeyOf(params) ? webviewCdpManager.noteAgentOpening?.(url) : undefined;
     const rendered = await sendToRenderer(getWindow, 'browser.tabs', {
       action,
       workspaceId,
@@ -3947,6 +3956,7 @@ export function registerBrowserRpc(
       ...(action === 'new' && { partition: partitionFor(ctx) }),
       ...((action === 'select' || action === 'close') && botTabsOf(ctx)),
     });
+    if ((rendered as { ok?: unknown } | null | undefined)?.ok !== true) undoOpening?.();
     // A bot's tabs are listed to that bot's worker and the owner, and the
     // worker sees no other.
     const listed = (rendered as { tabs?: Array<{ botId?: unknown }> } | null | undefined)?.tabs;
@@ -4091,6 +4101,7 @@ export function registerBrowserRpc(
         if (reusable.kind === 'mine') {
           surfaceOpeners.note(reusable.surfaceId, openerKey);
           if (url) {
+            const undoOpening = webviewCdpManager.noteAgentOpening?.(url);
             const navigated = await sendToRenderer(getWindow, 'browser.navigate', {
               url,
               workspaceId,
@@ -4102,11 +4113,14 @@ export function registerBrowserRpc(
             // with a url the surface never loaded is the kind of quiet lie
             // that costs an agent a whole flow.
             const failure = (navigated as { error?: unknown } | null | undefined)?.error;
-            if (typeof failure === 'string') return { error: failure };
+            if (typeof failure === 'string') {
+              undoOpening?.();
+              return { error: failure };
+            }
           }
           return { ok: true, surfaceId: reusable.surfaceId, url: url ?? reusable.url, reused: true };
         }
-        if (url && openerKey) webviewCdpManager.noteAgentOpening?.(url);
+        const undoOpening = url && openerKey ? webviewCdpManager.noteAgentOpening?.(url) : undefined;
         const created = await sendToRenderer(getWindow, 'browser.tabs', {
           action: 'new',
           workspaceId,
@@ -4117,6 +4131,7 @@ export function registerBrowserRpc(
           ? (created as { tab?: { surfaceId?: unknown; url?: unknown } }).tab
           : undefined;
         if (typeof tab?.surfaceId !== 'string') {
+          undoOpening?.();
           // Falling through to the reuse path here would open the very surface
           // this branch exists to protect, so the failure is reported instead.
           return {
@@ -4129,7 +4144,7 @@ export function registerBrowserRpc(
         return { ok: true, surfaceId: tab.surfaceId, url: typeof tab.url === 'string' ? tab.url : url };
       }
     }
-    if (url && openerKey) webviewCdpManager.noteAgentOpening?.(url);
+    const undoOpening = url && openerKey ? webviewCdpManager.noteAgentOpening?.(url) : undefined;
     const opened = await sendToRenderer(getWindow, 'browser.open', {
       partition: wantPrivate ? PRIVATE_BROWSER_PARTITION : partitionFor(ctx),
       ...(url && { url }),
@@ -4155,6 +4170,7 @@ export function registerBrowserRpc(
     // away from those, and re-stamping one here would be how a race turns into
     // a stolen tab.
     const openedSurfaceId = (opened as { surfaceId?: unknown } | null | undefined)?.surfaceId;
+    if (typeof openedSurfaceId !== 'string') undoOpening?.();
     if (
       openerKey
       && typeof openedSurfaceId === 'string'

@@ -1491,6 +1491,7 @@ const electronAPI = {
         ipcRenderer.on(BROWSER_AGENT_CONTROL_IPC.changed, listener);
         return () => { ipcRenderer.removeListener(BROWSER_AGENT_CONTROL_IPC.changed, listener); };
       },
+      personActs: (surfaceId: string): Promise<unknown> => ipcRenderer.invoke(BROWSER_AGENT_CONTROL_IPC.personActs, surfaceId),
       /** `surfaceId` null: a tab main does not know yet, by its page's id. */
       onDownloadStopped: (callback: (surfaceId: string | null, name: string, webContentsId: number) => void) => {
         const listener = (_e: Electron.IpcRendererEvent, surfaceId: string | null, name: string, webContentsId: number) => callback(surfaceId, name, webContentsId);

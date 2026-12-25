@@ -412,17 +412,23 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
     return () => document.removeEventListener(BROWSER_ZOOM_EVENT, onZoomEvent);
   }, [surfaceId, isReady]);
 
+  // From the tab's own bar: main cannot see that it was the person.
+  const personActs = useCallback(() => { void window.electronAPI?.browser?.agentControl?.personActs?.(surfaceId); }, [surfaceId]);
+
   const handleBack = useCallback(() => {
+    personActs();
     webviewRef.current?.goBack();
-  }, []);
+  }, [personActs]);
 
   const handleForward = useCallback(() => {
+    personActs();
     webviewRef.current?.goForward();
-  }, []);
+  }, [personActs]);
 
   const handleRefresh = useCallback(() => {
+    personActs();
     webviewRef.current?.reload();
-  }, []);
+  }, [personActs]);
 
   // Inspector: inject/remove highlight overlay into webview
   // `domReady`: called from a dom-ready listener, which can hold a closure from
@@ -704,7 +710,7 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
         inspecting={inspecting}
         surfaceId={surfaceId}
         agentStatusHidden={!!helpRequest}
-        onNavigate={handleNavigate}
+        onNavigate={(url) => { personActs(); handleNavigate(url); }}
         onBack={handleBack}
         onForward={handleForward}
         onRefresh={handleRefresh}

@@ -2318,6 +2318,7 @@ registerBrowserConsentRpc(rpcRouter, {
 registerBrowserAgentControlIpc(ipcMain, {
   getWindow: () => mainWindow,
   control: browserAgentControl,
+  personActs: (surfaceId) => webviewCdpManager.personActs(surfaceId),
   live: {
     list: (workspaceId) => chromeRegistry.listLiveBorrows(workspaceId),
     returnTab: (workspaceId, surfaceId) => chromeRegistry.returnLiveBorrow(workspaceId, surfaceId),

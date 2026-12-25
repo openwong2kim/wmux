@@ -130,7 +130,7 @@ export class WebviewCdpManager {
   private guestState = new Map<string, GuestState>();
   // RPC-held leases (token → expiry timer + surfaceId), for automation that
   // drives the guest outside main (Playwright in the MCP process).
-  private rpcLeases = new Map<string, { surfaceId: string; gen: number; timer: NodeJS.Timeout; download: boolean }>();
+  private rpcLeases = new Map<string, { surfaceId: string; gen: number; timer: NodeJS.Timeout; download: boolean; endStep?: () => void }>();
   // RPC leases the user ended from the browser pane (Stop / Take over), kept
   // for one TTL so the holder's next renew learns why instead of "unknown".
   private revokedRpcLeases = new Map<string, { error: Error; timer: NodeJS.Timeout }>();
@@ -181,13 +181,21 @@ export class WebviewCdpManager {
     this.downloads.watchSession(page.session);
   }
 
-  /** Before an agent's new tab is opened at `url`. */
-  noteAgentOpening(url: string): void {
-    this.downloads.noteOpening(url);
+  /** Before a tab is opened at `url` for an agent; the answer takes it back. */
+  noteAgentOpening(url: string): () => void {
+    return this.downloads.noteOpening(url);
+  }
+
+  /** A step of an agent's that can begin a download; call the answer at its end. */
+  beginAgentStep(surfaceId: string): () => void {
+    return this.downloads.beginStep(surfaceId);
+  }
+
+  personActs(surfaceId: string): void {
+    this.downloads.personActs(surfaceId);
   }
 
   private notifyLeases(surfaceId: string, leases: number): void {
-    this.downloads.noteActions(surfaceId, leases);
     try {
       this.leaseObserver?.(surfaceId, leases);
     } catch {
@@ -479,6 +487,7 @@ export class WebviewCdpManager {
     for (const [token, lease] of this.rpcLeases) {
       if (lease.surfaceId === surfaceId) {
         clearTimeout(lease.timer);
+        lease.endStep?.();
         this.rpcLeases.delete(token);
         this.wakeRpcLeaseWatchers(token);
       }
@@ -736,9 +745,10 @@ export class WebviewCdpManager {
    * Token-based lease for out-of-process automation (Playwright in the MCP
    * process, via browser.lease.* RPC). TTL-bounded so a dead holder cannot
    * pin a guest unthrottled forever; long ops renew. `download`: a download
-   * tool holds it, so the tab's downloads are the ones it asked for.
+   * tool holds it, so the tab's downloads are the ones it asked for. `step`: the
+   * tool acts on the page (beginAgentStep).
    */
-  acquireRpcLease(surfaceId: string, download = false): string {
+  acquireRpcLease(surfaceId: string, { download = false, step = false } = {}): string {
     // Bearer capability (codex P2, PR #528): a guessable counter would let any
     // browser.read-capable client release someone else's lease and strip the
     // full-speed exemption from an in-flight hidden-guest op.
@@ -746,7 +756,7 @@ export class WebviewCdpManager {
     const gen = this.acquireAutomationLease(surfaceId);
     const timer = setTimeout(() => this.releaseRpcLease(token), RPC_LEASE_TTL_MS);
     timer.unref?.();
-    this.rpcLeases.set(token, { surfaceId, gen, timer, download });
+    this.rpcLeases.set(token, { surfaceId, gen, timer, download, ...(step && { endStep: this.downloads.beginStep(surfaceId) }) });
     return token;
   }
 
@@ -768,6 +778,7 @@ export class WebviewCdpManager {
     const lease = this.rpcLeases.get(token);
     if (!lease) return false;
     clearTimeout(lease.timer);
+    lease.endStep?.();
     this.rpcLeases.delete(token);
     this.releaseAutomationLease(lease.surfaceId, lease.gen);
     this.wakeRpcLeaseWatchers(token);
@@ -784,6 +795,7 @@ export class WebviewCdpManager {
     for (const [token, lease] of [...this.rpcLeases]) {
       if (lease.surfaceId !== surfaceId) continue;
       clearTimeout(lease.timer);
+      lease.endStep?.();
       this.rpcLeases.delete(token);
       this.releaseAutomationLease(lease.surfaceId, lease.gen);
       const timer = setTimeout(() => this.revokedRpcLeases.delete(token), RPC_LEASE_TTL_MS);

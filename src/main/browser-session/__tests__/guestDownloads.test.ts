@@ -1,7 +1,7 @@
 // Which downloads of an in-app tab are an agent's, and are stopped.
 import { describe, expect, it, vi } from 'vitest';
 import type { WebContents } from 'electron';
-import { AFTER_ACTION_MS, GuestDownloads, type StoppedDownload } from '../guestDownloads';
+import { AFTER_STEP_MS, GuestDownloads, type StoppedDownload } from '../guestDownloads';
 
 function rig(over: { asked?: boolean; person?: boolean } = {}) {
   const on: Record<string, (...args: never[]) => void> = {};
@@ -16,17 +16,18 @@ function rig(over: { asked?: boolean; person?: boolean } = {}) {
     onSession['will-download'](event as never, { getURL: () => url, getURLChain: () => [url], getFilename: () => name } as never, from as never);
     return event.preventDefault.mock.calls.length > 0;
   };
-  return { page, downloads, stopped, begins, pass: (ms: number) => { now += ms; }, input: (type: string) => on['input-event']({} as never, { type } as never), acts: () => { downloads.noteActions('s', 1); downloads.noteActions('s', 0); } };
+  return { page, downloads, stopped, begins, pass: (ms: number) => { now += ms; }, input: (type: string) => on['input-event']({} as never, { type } as never), acts: () => downloads.beginStep('s')() };
 }
 
 describe('a download in an in-app tab', () => {
   it('is stopped while an agent acts there and just after', () => {
     const r = rig();
-    r.downloads.noteActions('s', 1);
+    const end = r.downloads.beginStep('s');
     r.input('mouseDown'); // the agent's own click
     expect(r.begins()).toBe(true);
-    r.downloads.noteActions('s', 0);
-    r.pass(AFTER_ACTION_MS - 1);
+    end();
+    end();
+    r.pass(AFTER_STEP_MS - 1);
     expect(r.begins()).toBe(true);
     expect(r.stopped).toEqual([{ name: 'report.zip', host: 'files.example' }, { name: 'report.zip', host: 'files.example' }]);
     r.pass(1);
@@ -50,13 +51,30 @@ describe('a download in an in-app tab', () => {
 
   it('goes on when a download tool asked for it, when the person has the tab, and in a tab these rules are not for', () => {
     for (const r of [rig({ asked: true }), rig({ person: true })]) {
-      r.downloads.noteActions('s', 1);
+      r.downloads.beginStep('s');
       expect(r.begins()).toBe(false);
     }
     const r = rig();
-    r.downloads.noteActions('s', 1);
+    r.downloads.beginStep('s');
     expect(r.begins(undefined, undefined, { id: 8 } as WebContents)).toBe(false);
     expect(r.begins(undefined, undefined, null)).toBe(false);
+  });
+
+  it('is the person\'s when they used the tab\'s own bar after the step', () => {
+    const r = rig();
+    r.acts();
+    r.pass(200);
+    r.downloads.personActs('s');
+    expect(r.begins()).toBe(false);
+  });
+
+  it('is stopped in a known tab an agent opened at the file, and an opening that failed counts for nothing', () => {
+    const r = rig();
+    r.downloads.noteOpening('https://files.example/a/report.zip');
+    r.pass(5_000);
+    expect(r.begins()).toBe(true);
+    r.downloads.noteOpening('https://files.example/a/report.zip')();
+    expect(r.begins()).toBe(false);
   });
 
   it('is stopped in a new tab an agent had opened at the file, once, and not in one of a person\'s', () => {
@@ -78,7 +96,7 @@ describe('a download in an in-app tab', () => {
     const r = rig();
     r.downloads.watch('s', r.page);
     expect(vi.mocked(r.page.session.on)).toHaveBeenCalledTimes(1);
-    r.downloads.noteActions('s', 1);
+    r.downloads.beginStep('s');
     r.begins('blob:https://a.example/1', `in"voice\u202egpj.\n${'x'.repeat(100)}`);
     expect(r.stopped[0].name).toMatch(/^invoicegpj\. x+…$/);
     expect(Array.from(r.stopped[0].name)).toHaveLength(80);
