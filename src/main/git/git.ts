@@ -2,12 +2,16 @@
 // cwd 고정, 타임아웃·버퍼 캡. throw 대신 stdout/stderr/code 반환 계약:
 // 호출부가 git 실패를 표시용 에러로 강등할 수 있어야 하므로(fail-soft 표면),
 // execFile의 throw를 여기서 흡수한다.
-import { execFile } from 'node:child_process';
+import { execFile, type ExecFileOptions } from 'node:child_process';
 import { promisify } from 'node:util';
+import { gitSlots } from './gitSlots';
 import { getExecEnv } from '../../shared/execEnv';
 import { resolveExecutable } from '../../shared/exeSearch';
 
-const execFileAsync = promisify(execFile);
+const start = promisify(execFile);
+/** Counted with the git that runs, and never waiting (gitSlots.ts). */
+const execFileAsync = (cmd: string, args: string[], opts: ExecFileOptions) =>
+  gitSlots.runAsked(() => start(cmd, args, { ...opts, encoding: 'utf8' }));
 
 export interface GitResult {
   readonly stdout: string;

@@ -15,6 +15,7 @@
 
 import path from 'node:path';
 import { git, type GitResult } from '../git/git';
+import { gitSlots } from '../git/gitSlots';
 import { isOriginPin } from '../../shared/originPin';
 import { dropGlabSubfolder, forgeHosts, type ForgeHosts } from '../../shared/forgeHosts';
 
@@ -172,12 +173,15 @@ export async function readRawOriginUrl(run: (args: string[], cwd: string) => Pro
 
 /** Main's git in a worker's worktree for a read (status, rev-parse,
  *  hash-object): the config check first; a refusal comes back as a failed
- *  call with the reason. */
+ *  call with the reason. A work gate asks: it takes turns with the other
+ *  reads nobody pressed for (git/gitSlots.ts). */
 export async function runWorkerGitRead(args: string[], cwd: string): Promise<GitResult> {
   const run = (a: string[]) => git(a, cwd);
-  const pre = await workerGitPreflight(run, 'read');
-  if (!pre.ok) return { stdout: '', stderr: pre.error, code: 1 };
-  return run(args);
+  return gitSlots.runBackground(async () => {
+    const pre = await workerGitPreflight(run, 'read');
+    if (!pre.ok) return { stdout: '', stderr: pre.error, code: 1 };
+    return run(args);
+  });
 }
 
 /** Read the worktree's config and refuse what main does not run git with. */
