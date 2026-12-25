@@ -57,7 +57,7 @@ function fill(template: string, vars: Record<string, number>): string {
 }
 
 /** The locale's string lookup, falling back key by key to English. */
-async function translator(locale: string): Promise<(key: TranslationKey) => string> {
+export async function translator(locale: string): Promise<(key: TranslationKey) => string> {
   const en = await LOADERS.en();
   let table: LocaleTable = en;
   if (locale !== 'en' && LOADERS[locale]) {

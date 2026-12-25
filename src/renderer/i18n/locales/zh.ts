@@ -3484,6 +3484,7 @@ export const zh = {
   'room.notice.app.declined': "未连接：{app}",
   'room.notice.app.declinedKept': "未连接：{app}。在“连接器”中断开之前，你的登录会一直保存",
   'room.notice.app.first': "{bot} 现在会自行查找 {app}",
+  'botsPage.app.linkLeftOut': "（已省略链接：{app} 中没有该地址）",
   'botsPage.chat.appAccess': "更改",
   'room.notice.app.looking': "正在 {app} 中查找",
   'room.notice.app.answer': "来自 {app}",

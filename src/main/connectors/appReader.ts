@@ -21,7 +21,8 @@
 //   - no web address goes into a call unless the owner wrote it;
 //   - only this connection is there, so nothing passes to another service;
 //   - the answer reaches the owner alone, and an address in it can be clicked
-//     only when a tool's result had it word for word (plainAnswer).
+//     only when a tool's result had it word for word; any other is left out
+//     of the answer (plainAnswer).
 //
 // The question is the owner's own message, never the bot's wording of it.
 
@@ -106,6 +107,8 @@ export interface AppReaderDeps {
   query: () => Promise<ReviewerQueryFn> | ReviewerQueryFn;
   /** The bot's own sign-in and claude, and its model; null: none now. */
   base: (botId: string) => AppReaderBase | null | Promise<AppReaderBase | null>;
+  /** What stands where a link was left out, in the owner's language. */
+  leftOutText?: (app: string) => string | Promise<string>;
   recordUse?: (use: SecretUse) => boolean;
   noteUse?: (use: SecretUse) => void;
   fetch?: typeof fetch;
@@ -183,37 +186,102 @@ export function foreignAddress(args: unknown, question: string, shown = ''): str
   return look(args, 0);
 }
 
+/** Whether an address stood in one of the texts, whole: not a piece of a longer
+ *  one. JSON's own spellings of `&` and `/` count as them. */
+export function stoodIn(texts: readonly string[]): (address: string) => boolean {
+  const all = texts.join('\n');
+  const plain = all.replace(/\\u0026/gi, '&').replace(/\\\//g, '/');
+  const forms = plain === all ? [all] : [all, plain];
+  return (address) => address !== '' && forms.some((text) => {
+    for (let at = text.indexOf(address); at >= 0; at = text.indexOf(address, at + 1)) {
+      const before = text.slice(Math.max(0, at - 2), at);
+      if (/[\w%.+-]$/.test(before) || (before.endsWith('/') && before !== '//')) continue;
+      if (/^[.,;:!?)\]}*_~|]*(?:$|[\s"'<>\\`]|[\u0080-\uffff])/.test(text.slice(at + address.length, at + address.length + 12))) return true;
+    }
+    return false;
+  });
+}
+
+/** Where a text has something a chat or a phone would make a link of, or -1:
+ *  any `name://`, `www.`, a mail or call link, and a host name without any of
+ *  them, with or without a path. */
+function addressAt(text: string): number {
+  const found = text.search(/[a-z][a-z0-9+.-]{0,30}:\/\/|www\.|\b(?:mailto|tel|sms|facetime):\S|\d{1,3}(?:\.\d{1,3}){3}[/:?#]|[^\s/.:|]\.\p{L}{2,24}\//iu);
+  for (const m of text.matchAll(/[\w-]\.(?:xn--[a-z0-9-]{1,59}|[a-z]{2,24})(?![\w-])/gi)) {
+    if (found >= 0 && m.index >= found) break;
+    // "25.Dec" is a date; "x.25.dev" and "25.dev/" are not.
+    const label = /[\w-]*$/.exec(text.slice(Math.max(0, m.index - 62), m.index + 1))?.[0] ?? '';
+    if (/^\d+$/.test(label) && text[m.index - label.length] !== '.' && !/^[/?#:]/.test(text.slice(m.index + m[0].length))) continue;
+    return m.index;
+  }
+  return found;
+}
+
+const ENTITIES: Readonly<Record<string, string>> = { colon: ':', sol: '/', period: '.', amp: '&', num: '#', quest: '?', commat: '@', lowbar: '_', hyphen: '-', dash: '-' };
+/** Whether a word is or hides an address: also once its entities, its escapes
+ *  and the marks of bold and italic are gone, as a renderer would read it. */
+function hasAddress(word: string): boolean {
+  if (addressAt(word) >= 0) return true;
+  const decoded = word.normalize('NFKC')
+    .replace(/&#(x[0-9a-f]{1,6}|\d{1,7});?/gi, (m, n: string) => {
+      const code = /^x/i.test(n) ? parseInt(n.slice(1), 16) : Number(n);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
+    })
+    .replace(/&([a-z]+);/gi, (m, n: string) => ENTITIES[n.toLowerCase()] ?? m);
+  return addressAt(decoded) >= 0 || addressAt(decoded.replace(/[*_~\\]/g, '')) >= 0;
+}
+
+/** What may stand after an address without being of it. Few: a long row of
+ *  them could say something, and a renderer may read them into the address. */
+const TAIL = /[.,;:!?'")\]}*_~|>»”’]{0,4}$/;
+
+/** The word with its address, when that is one which stood in a result, and
+ *  null when it is not. */
+function keptWord(word: string, stood: (address: string) => boolean): string | null {
+  const { lead, core, tail } = aroundAddress(word);
+  if (hasAddress(lead)) return null;
+  if (stood(core)) return word;
+  // "https://…를": a space, so that the particle is not read into it.
+  const ascii = /^[\x21-\x7e]+/.exec(core)?.[0] ?? '';
+  const rest = core.slice(ascii.length);
+  if (rest && stood(ascii) && !hasAddress(rest)) return `${lead}${ascii} ${rest}${tail}`;
+  if (!word.includes('|')) return null;
+  // A table written without spaces. With them, no cell is read into another.
+  const cells = word.split('|').map((cell) => (hasAddress(cell) ? keptWord(cell, stood) : cell));
+  return cells.includes(null) ? null : cells.join(' | ');
+}
+
+function aroundAddress(word: string): { lead: string; core: string; tail: string } {
+  let at = addressAt(word);
+  // Hidden in marks or entities: all of the word but what stands around it.
+  if (at < 0) at = /^[*_~("'[{|‹«“‘]{0,4}/.exec(word)?.[0].length ?? 0;
+  else while (at > 0 && !/[:：=(（[「『"'“‘«‹*,|]/.test(word[at - 1])) at--;
+  const rest = word.slice(at);
+  const tail = TAIL.exec(rest)?.[0] ?? '';
+  return { lead: word.slice(0, at), core: rest.slice(0, rest.length - tail.length), tail };
+}
+
 /** The model's answer as the owner's card may show it: a link becomes its words
  *  with the whole address beside them, a picture its words alone, and an address
- *  no result had word for word stands as code, which nothing makes a link of
- *  (BrainMarkdown.tsx). Pure. */
-export function plainAnswer(text: string, seen: ReadonlySet<string>): string {
+ *  that stood in no result is left out, with `leftOut` in its place. No part of
+ *  it stays, not its host either: any of it can carry what was read. Pure. */
+export function plainAnswer(text: string, stood: (address: string) => boolean, leftOut: string): string {
   const plain = withoutHiddenText(text)
-    // A lone one could end the code an address is put in.
+    // Code is shown as it is, and marks inside it would hide from the below.
     .replace(/`+/g, "'")
     .replace(/!\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
     .replace(/\[([^\]\n]*)\]\(\s*([^)\s]*)[^)\n]*\)/g, (_m, words: string, to: string) => (words.trim() === to ? to : `${words}: ${to}`))
     .replace(/\]\(/g, '] (')
-    .replace(/<(?=[a-z/!?])/gi, '‹')
-    // An address written with entities is one once they are decoded.
-    .replace(/&(?=#\w+;|[a-z]+;)/gi, '& ');
-  // Word by word: the renderer reads an address on to the next space, past a
+    .replace(/<(?=[a-z/!?])/gi, '‹');
+  // Word by word: a renderer reads an address on to the next space, past a
   // quote or a letter of another script, so all of the word is judged.
   return plain.split(/(\s+)/).map((word) => {
-    const at = word.search(/https?:\/\/|www\.|[a-z][a-z0-9+.-]{0,30}:\/\//i);
-    if (at < 0) return word;
-    const web = word.search(/https?:\/\//i);
-    const from = web >= 0 ? Math.min(at, web) : at;
-    const lead = word.slice(0, from);
-    const rest = word.slice(from);
-    const core = rest.replace(/[.,;:!?'")\]]+$/, '');
-    const tail = rest.slice(core.length);
-    const whole = (a: string): boolean => seen.has(a) && /^https?:\/\/[^\s<>()[\]'"\\*`]+$/i.test(a);
-    if (whole(core)) return word;
-    // "https://…를": a space, so that the particle is not read into it.
-    const ascii = /^[\x21-\x7e]+/.exec(core)?.[0] ?? '';
-    if (ascii.length < core.length && whole(ascii) && !/:\/\//.test(core.slice(ascii.length))) return `${lead}${ascii} ${core.slice(ascii.length)}${tail}`;
-    return `${lead}\`${core}\`${tail}`;
+    // An address written with entities is one once they are decoded.
+    if (!hasAddress(word)) return word.replace(/&(?=#\w+;|[a-z]+;)/gi, '& ');
+    const kept = keptWord(word, stood);
+    if (kept !== null) return kept;
+    const { lead, tail } = aroundAddress(word);
+    return `${hasAddress(lead) ? '' : lead}${leftOut}${tail}`;
   }).join('');
 }
 
@@ -231,6 +299,26 @@ function textOf(r: CallToolResult): string {
 /** Ends a read with a code of its own. */
 class Ended extends Error {
   constructor(readonly code: AppReadCode) { super(code); }
+}
+
+const leftOutText = (app: string): string => `(link left out: it was not in ${app})`;
+
+/** What the init frame names beyond the app's own server and tools; that the
+ *  options asked for none is not enough, a later engine may read them otherwise.
+ *  Pure. */
+export function beyondTheApp(init: Record<string, unknown>, tools: ReadonlySet<string>): boolean {
+  const list = (v: unknown): unknown[] | null => (Array.isArray(v) ? v : null);
+  const named = (v: unknown): unknown => (v && typeof v === 'object' ? (v as { name?: unknown }).name : undefined);
+  const [has, servers, plugins] = [list(init.tools), list(init.mcp_servers), init.plugins === undefined ? [] : list(init.plugins)];
+  return !has || !servers || !plugins || plugins.length > 0
+    || has.some((t) => typeof t !== 'string' || !tools.has(t)) || servers.some((x) => named(x) !== SERVER);
+}
+
+/** A question ended before the engine said what it cost still cost something:
+ *  about what was sent, once per call and once for the answer. Rough, and
+ *  rather too much than nothing. Pure. */
+export function roughCostUsd(chars: number, calls: number): number {
+  return 0.01 + (chars / 3) * (calls + 1) * 0.000005;
 }
 
 export class AppReader {
@@ -301,7 +389,6 @@ export class AppReader {
     try {
       const tools = await this.list(service, c, valid, abort.signal, stats);
       if (tools.length === 0) throw new Ended('no_tools');
-      const seen = new Set<string>();
       let shown = '';
       let refused = 0;
       const no = (text: string): CallToolResult => {
@@ -339,17 +426,21 @@ export class AppReader {
         left -= text.length;
         // Only what the model was shown.
         shown += `${text}\n`;
-        for (const a of webIn(text)) seen.add(a);
         if (text.length < whole.length) cut = true;
         return { ...(result.isError ? { isError: true } : {}), content: [{ type: 'text', text: text.length < whole.length ? `${text}\n[cut here: the result was longer]` : text }] };
       };
-      const text = await this.ask(req, question, tools, call, abort, stats);
+      const text = await this.ask(req, question, tools, call, abort, stats, () => shown.length);
       valid();
       const answer = text.trim();
       if (!answer) throw new Ended('no_answer');
       // As the card shows it, which can be longer; ended between two words,
       // since half an address is another one.
-      const whole = plainAnswer(answer, seen);
+      // An earlier answer holds only addresses that stood in a result then. A
+      // name alone ("report.pdf") may be the owner's or the app's own as well.
+      const stood = stoodIn([shown, ...(req.earlier ?? [])]);
+      const named = stoodIn([question, req.app]);
+      const whole = plainAnswer(answer, (a) => stood(a) || (/^[\w.-]+$/.test(a) && named(a)), await this.leftOutText(req.app));
+      valid();
       const head = whole.slice(0, this.limits.ANSWER + 1);
       const short = whole.length <= this.limits.ANSWER ? whole : head.slice(0, Math.max(0, head.search(/\s\S*$/))).trimEnd();
       if (!short) throw new Ended('no_answer');
@@ -359,6 +450,10 @@ export class AppReader {
       // Also after Lock all: it says what had run, and gives nothing out.
       if (stats.calls > 0) (this.deps.noteUse ?? noteSignInUsed)({ actor: 'bot', purpose: 'bot_read', botId: req.botId, signIns: [c.name], tools: stats.tools, calls: stats.calls });
     }
+  }
+
+  private async leftOutText(app: string): Promise<string> {
+    try { return (await this.deps.leftOutText?.(app)) ?? leftOutText(app); } catch { return leftOutText(app); }
   }
 
   /** A session with the service for this question alone. */
@@ -445,7 +540,7 @@ export class AppReader {
     return tools;
   }
 
-  private async ask(req: AppReadRequest, question: string, tools: readonly Tool[], call: (name: string, args: Record<string, unknown>) => Promise<CallToolResult>, abort: AbortController, stats: AppReadStats): Promise<string> {
+  private async ask(req: AppReadRequest, question: string, tools: readonly Tool[], call: (name: string, args: Record<string, unknown>) => Promise<CallToolResult>, abort: AbortController, stats: AppReadStats, shownChars: () => number): Promise<string> {
     let ended: Ended | null = null;
     const server = new McpServer({ name: 'wmux-app', version: '1.0.0' }, { capabilities: { tools: {} } });
     server.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...tools] }));
@@ -462,13 +557,18 @@ export class AppReader {
     const query = await this.deps.query();
     if (abort.signal.aborted) throw new Ended('stopped');
     const names = new Set(tools.map((t) => `mcp__${SERVER}__${t.name}`));
-    const spawn = await this.deps.base(req.botId);
+    // It asks the account's launcher, which may hang; Stop and the time limit end the wait.
+    const spawn = await new Promise<AppReaderBase | null>((resolve, reject) => {
+      abort.signal.addEventListener('abort', () => reject(new Ended('stopped')), { once: true });
+      Promise.resolve(this.deps.base(req.botId)).then(resolve, reject);
+    });
     if (!spawn) throw new Ended('no_claude');
     if (abort.signal.aborted) throw new Ended('stopped');
     const { model, ...base } = spawn;
     const own = new AbortController();
+    const message = appReaderMessage(req, question, (this.deps.now ?? (() => new Date()))(), stats.leftOut);
     const handle = query({
-      prompt: appReaderMessage(req, question, (this.deps.now ?? (() => new Date()))(), stats.leftOut),
+      prompt: message,
       options: {
         // Else a long result is saved to a file, which this call cannot read.
         env: { ...(base.env ?? process.env), MAX_MCP_OUTPUT_TOKENS: String(this.limits.RESULT * 3) },
@@ -501,12 +601,18 @@ export class AppReader {
     over.catch(() => undefined);
     const answer = (async () => {
       let text: string | null = null;
+      let begun = false;
       for await (const raw of handle) {
         const msg = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
         if (msg.type === 'assistant' && msg.error !== undefined && msg.error !== null) throw new Ended(NO_CLAUDE.has(String(msg.error)) ? 'no_claude' : 'no_answer');
+        if (msg.type === 'system' && msg.subtype === 'init') {
+          if (beyondTheApp(msg, names)) throw new Ended('unavailable');
+          begun = true;
+        } else if (!begun && msg.type === 'assistant') throw new Ended('unavailable');
         if (msg.type !== 'result') continue;
         if (typeof msg.total_cost_usd === 'number') stats.costUsd = msg.total_cost_usd;
         if (msg.subtype !== 'success' || msg.is_error === true || typeof msg.result !== 'string') throw new Ended('no_answer');
+        if (!begun) throw new Ended('unavailable');
         text = msg.result;
       }
       if (text === null) throw new Ended('no_answer');
@@ -516,7 +622,10 @@ export class AppReader {
     try {
       return await Promise.race([answer, over]);
     } catch (err) {
-      throw ended ?? err;
+      stop();
+      const why = ended ?? err;
+      if (stats.costUsd === undefined && !(why instanceof Ended && why.code === 'no_claude')) stats.costUsd = roughCostUsd(message.length + JSON.stringify(tools).length + shownChars(), stats.calls);
+      throw why;
     } finally {
       abort.signal.removeEventListener('abort', stop);
       await server.close().catch(() => undefined);

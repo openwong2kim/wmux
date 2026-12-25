@@ -3295,6 +3295,7 @@ export const pl = {
   'room.notice.app.declined': "Nie połączono: {app}",
   'room.notice.app.declinedKept': "Nie połączono: {app}. Logowanie pozostaje zapisane, dopóki nie rozłączysz go w Konektorach",
   'room.notice.app.first': "{bot} sam czyta teraz {app}",
+  'botsPage.app.linkLeftOut': "(pominięto link: nie było go w aplikacji {app})",
   'botsPage.chat.appAccess': "Zmień",
   'room.notice.app.looking': "Szukam w: {app}",
   'room.notice.app.answer': "Z aplikacji {app}",

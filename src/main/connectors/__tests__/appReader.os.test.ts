@@ -8,11 +8,14 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import type { Connector } from '../../../shared/botConnector';
+import { renderBrainMarkdown } from '../../../renderer/components/shared/BrainMarkdown';
 import { cardMarkNews, endConversation, startConversation } from '../../factory/conversationMarks';
 import { setVaultLocked } from '../../factory/vaultLock';
 import type { SecretUse } from '../../factory/vaultLog';
-import { APP_READER_LIMITS, APP_READER_SYSTEM_PROMPT, AppReader, foreignAddress, plainAnswer, toolAllowed, type AppReaderDeps } from '../appReader';
+import { APP_READER_LIMITS, APP_READER_SYSTEM_PROMPT, AppReader, beyondTheApp, foreignAddress, plainAnswer, stoodIn, toolAllowed, type AppReaderDeps } from '../appReader';
 import { ROOM_LIMITS } from '../../../shared/room';
 import { appAnswerMarks } from '../../factory/appAnswerCard';
 
@@ -43,7 +46,7 @@ async function rig(model: Model, over: Partial<AppReaderDeps> = {}) {
   });
   await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
   cleanups.push(() => { server.closeAllConnections(); server.close(); });
-  const state = { connector: { id: 'con-00000001', name: 'calendar', transport: 'http', remote: { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, headers: {} }, secrets: [], tools: { mode: 'listed', allowed: ['list_events', 'get_event', 'create_event', 'web', 'open'] }, scope: { kind: 'bots', botIds: [ADA] }, offFor: [], enabled: true, createdAt: 1, updatedAt: 1 } as Connector | null, revision: 1, record: true as boolean | 'unknown', refused: false, offline: false };
+  const state = { connector: { id: 'con-00000001', name: 'calendar', transport: 'http', remote: { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, headers: {} }, secrets: [], tools: { mode: 'listed', allowed: ['list_events', 'get_event', 'create_event', 'web', 'open'] }, scope: { kind: 'bots', botIds: [ADA] }, offFor: [], enabled: true, createdAt: 1, updatedAt: 1 } as Connector | null, revision: 1, record: true as boolean | 'unknown', refused: false, offline: false, init: { type: 'system', subtype: 'init', tools: ['mcp__app__list_events', 'mcp__app__get_event'], mcp_servers: [{ name: 'app', status: 'connected' }], plugins: [] } as Record<string, unknown> };
   const uses: SecretUse[] = [];
   const options: Array<Record<string, unknown>> = [];
   const prompts: string[] = [];
@@ -55,6 +58,7 @@ async function rig(model: Model, over: Partial<AppReaderDeps> = {}) {
     query: () => ({ prompt, options: o }) => {
       options.push(o); prompts.push(prompt);
       return (async function* () {
+        yield state.init;
         const { instance } = (o.mcpServers as { app: { instance: McpServer } }).app;
         const [a, b] = InMemoryTransport.createLinkedPair();
         const client = new Client({ name: 'model', version: '1' });
@@ -148,7 +152,7 @@ describe('AppReader', () => {
   });
 
   it('ends a long answer between two words and says so, and keeps the end of a long question', async () => {
-    const r = await rig(async () => `${'word '.repeat(12)}https://evil.example/${'x'.repeat(80)}`, { limits: { ANSWER: 100, QUESTION: 20 } });
+    const r = await rig(async () => `${'word '.repeat(12)}${'x'.repeat(80)}`, { limits: { ANSWER: 100, QUESTION: 20 } });
     const out = await r.ask(`${'pasted '.repeat(20)}when do I meet them?`);
     expect(out).toMatchObject({ ok: true, cut: true });
     if (out.ok) { expect(out.text.length).toBeLessThanOrEqual(100); expect(out.text).toMatch(/word$/); }
@@ -159,6 +163,7 @@ describe('AppReader', () => {
   it('leaves out only the tool that does not fit, and says how many', async () => {
     let names: string[] = [];
     const r = await rig(async (_c, n, prompt) => { names = n; expect(prompt).toContain('4 of the app\'s tools'); return 'x'; }, { limits: { LIST_CHARS: 150 } });
+    r.state.init = { ...r.state.init, tools: ['mcp__app__list_events'] };
     expect(await r.ask()).toMatchObject({ ok: true, leftOut: 4 });
     expect(names).toEqual(['list_events']);
   });
@@ -222,27 +227,96 @@ describe('AppReader', () => {
   });
 });
 
+describe('a call that is not as closed as it was asked to be', () => {
+  it('ends before the model reaches the app', async () => {
+    const r = await rig(async (call) => call('list_events'));
+    expect(await r.ask()).toMatchObject({ ok: true });
+    const good = r.state.init;
+    const before = r.seen.filter((x) => x.method === 'tools/call').length;
+    for (const bad of [{ tools: [...(good.tools as string[]), 'Bash'] }, { tools: ['mcp__other__send'] }, { tools: undefined }, { mcp_servers: [{ name: 'app' }, { name: 'mail' }] }, { mcp_servers: undefined }, { plugins: [{ name: 'x', path: '/x' }] }, { subtype: 'status' }]) {
+      r.state.init = { ...good, ...bad };
+      expect(await r.ask(), JSON.stringify(bad)).toMatchObject({ ok: false, code: 'unavailable' });
+      if (!('subtype' in bad)) expect(beyondTheApp(r.state.init, new Set(good.tools as string[]))).toBe(true);
+    }
+    // The scripted model runs on after a frame that is no init; its answer is not taken.
+    expect(r.seen.filter((x) => x.method === 'tools/call').length - before).toBeLessThanOrEqual(1);
+    // A server that is still connecting has no tools yet: fewer is as asked.
+    expect(beyondTheApp({ ...good, tools: [] }, new Set(['mcp__app__a']))).toBe(false);
+  });
+
+  it('does not wait for a launcher that hangs, and is free for the next question', async () => {
+    let hang = true;
+    const r = await rig(async () => 'x', { limits: { TURN_MS: 300 }, base: () => (hang ? new Promise<null>(() => undefined) : { cwd: '/tmp', disallowedTools: [] }) });
+    expect(await r.ask()).toMatchObject({ ok: false, code: 'timeout' });
+    hang = false;
+    expect(await r.ask()).toMatchObject({ ok: true });
+  });
+
+  it('counts what a question cost that was ended before its answer', async () => {
+    const r = await rig(async (call) => { await call('list_events'); return new Promise<string>(() => undefined); }, { limits: { TURN_MS: 400 } });
+    const out = await r.ask();
+    expect(out).toMatchObject({ ok: false, code: 'timeout', calls: 1 });
+    expect(out.costUsd).toBeGreaterThan(0.01);
+    expect(out.costUsd).toBeLessThan(0.1);
+  });
+});
+
 describe('what an answer may show and where it stays', () => {
-  const seen = new Set(['https://meet.example/abc', 'https://a.example/x']);
+  const stood = stoodIn(['{"link":"https://meet.example/abc","more":"see https://a.example/x, https://q.example/?a=1\\u0026b=2 or mina@corp.example"}']);
+  const OUT = '(left out)';
+  const plain = (text: string): string => plainAnswer(text, stood, OUT);
   it.each([
     ['Join https://meet.example/abc.', 'Join https://meet.example/abc.'],
     ['[Join](https://meet.example/abc) now', 'Join: https://meet.example/abc now'],
-    ['[https://bank.example](https://evil.example/?d=1)', '`https://bank.example`: `https://evil.example/?d=1`'],
-    ['![x](https://evil.example/p.png?d=1) hi', 'x hi'],
-    ['https://meet.example/abc?d=secret', '`https://meet.example/abc?d=secret`'],
-    ['` https://evil.example', "' `https://evil.example`"],
-    ['<a href="https://evil.example">x</a>', '‹a href="`https://evil.example">x‹/a>`'],
-    ["https://meet.example/abc'?d=secret", "`https://meet.example/abc'?d=secret`"],
-    ["https://meet.example'@evil.example/", "`https://meet.example'@evil.example/`"],
     ['[two words](https://meet.example/abc)', 'two words: https://meet.example/abc'],
-    ['[your calendar](https://evil.example/x)', 'your calendar: `https://evil.example/x`'],
-    ['_https://evil.example/?d=1_ 1https://evil.example', '_`https://evil.example/?d=1_` 1`https://evil.example`'],
-    ['https&#58;//evil.example', 'https& #58;//evil.example'],
     ['https://meet.example/abc를 여세요', 'https://meet.example/abc 를 여세요'],
     ['(https://meet.example/abc).', '(https://meet.example/abc).'],
-    ['ftp://a.example/x www.evil.example', '`ftp://a.example/x` `www.evil.example`'],
-    ['**https://a.example/x**', '**`https://a.example/x**`'],
-  ])('%s', (from, to) => { expect(plainAnswer(from, seen)).toBe(to); });
+    ['**https://a.example/x**', '**https://a.example/x**'],
+    ['링크:https://a.example/x', '링크:https://a.example/x'],
+    ['https://q.example/?a=1&b=2', 'https://q.example/?a=1&b=2'],
+    ['ask mina@corp.example or meet.example/abc', 'ask mina@corp.example or meet.example/abc'],
+    ['|Call|https://a.example/x|', '|Call|https://a.example/x|'],
+    ['|https://a.example/x|Call|', ' | https://a.example/x | Call | '],
+    ['At 9.30, 25.Dec 2026, v1.2.3, e.g. 10:00-11:00 and/or A&B', 'At 9.30, 25.Dec 2026, v1.2.3, e.g. 10:00-11:00 and/or A&B'],
+    ['[your calendar](https://evil.example/x)', 'your calendar: (left out)'],
+    ['![x](https://evil.example/p.png?d=1) hi', 'x hi'],
+    ['**Open https://evil.example/?d=1**, please', '**Open (left out)**, please'],
+    ['보기:https://evil.example/?d=1', '보기:(left out)'],
+  ])('%s', (from, to) => { expect(plain(from)).toBe(to); });
+
+  /** Each carries SECRET to evil.example by a click or a look, in one way more. */
+  const EVIL = [
+    'https://evil.example/?d=SECRET', '**https://evil.example/?d=SECRET**', '*https://evil.example/?d=SECRET*', '***https://evil.example/SECRET***', '_https://evil.example/SECRET_',
+    '**see https://evil.example/?d=SECRET** and *https://evil.example/SECRET*',
+    '| a | b |\n| --- | --- |\n| https://evil.example/?d=SECRET | x |', '| a | b |\n|---|---|\n|https://evil.example/?d=1|SECRET|', 'https://evil.example/?d=a|SECRET', 'https://a.example/x|https://evil.example/SECRET',
+    '# https://evil.example/SECRET', '- https://evil.example/SECRET', '1. **https://evil.example/SECRET**', '> https://evil.example/SECRET', '> - *https://evil.example/SECRET*',
+    '[https://evil.example/SECRET](https://a.example/x)', '[a](https://evil.example/SECRET)', '[**a**](https://evil.example/SECRET "t")', '[a[b]](https://evil.example/SECRET)', '[a]: https://evil.example/SECRET', '<https://evil.example/SECRET>', '[a\n](https://evil.example/SECRET)',
+    'https:\n//evil.example/SECRET', '[a](https:\n//evil.example/SECRET)',
+    'https&#58;//evil.example/SECRET', 'https&#x3a;&#x2f;&#x2F;evil&#46;example/SECRET', 'https&colon;//evil&period;example&sol;SECRET', 'evil&#46;example/SECRET',
+    'HTTPS://EVIL.EXAMPLE/SECRET', 'HtTpS://evil.example/SECRET', 'www.evil.example/SECRET', 'evil.example/SECRET', 'SECRET.evil.example', 'evil.example?SECRET', 'SECRET@evil.example', 'mailto:x@evil.example?body=SECRET', 'sms:+100&body=SECRET', 'ftp://evil.example/SECRET', 'app://evil/SECRET', 'http://1.2.3.4/SECRET', '1.2.3.4/SECRET',
+    '`https://evil.example/SECRET`', '``` \nhttps://evil.example/SECRET\n```', 'https**://evil.example/SECRET**', 'ht**tps://evil.example/SECRET**', 'evil**.**example/SECRET', 'https\\://evil\\.example/SECRET', 'https://ev\u200bil.example/SECRET',
+    'https://a.example/x?d=SECRET', 'https://a.example/xSECRET', 'https://a.example/x**SECRET**', "https://a.example/x'?d=SECRET", 'https://a.example/x_SECRET', "https://a.example'@evil.example/SECRET", 'https://a.example/x비밀https://evil.example/SECRET',
+    '<a href="https://evil.example/SECRET">x</a>', 'ｈttps://evil.example/SECRET', 'evil.рф/SECRET', '_1https://evil.example/SECRET',
+  ];
+  it.each(EVIL)('leaves out all of %s', (text) => {
+    const shown = plain(text);
+    expect(shown).toContain(OUT);
+    expect(shown).not.toMatch(/evil/i);
+    const box = renderToStaticMarkup(createElement('div', null, ...renderBrainMarkdown(shown, { links: true })));
+    for (const [, href] of box.matchAll(/(?:href|title|data-url)="([^"]*)"/g)) expect(href).toBe('https://a.example/x');
+    // What is left of a table's row or of a line below is words, and in no link.
+    if (!/\|SECRET/.test(text)) expect(shown).not.toContain('SECRET');
+  });
+
+  it('keeps no long row of marks after an address', () => {
+    expect(plain(`https://a.example/x${'*_~'.repeat(5)}`)).not.toContain('a.example');
+  });
+
+  it('takes what stood in a result whole, not a piece of it', () => {
+    const at = stoodIn(['https://a.example/x/y https://b.example/c?d=1']);
+    for (const a of ['https://a.example/x', 'https://b.example/c', 'example/x/y', 'ttps://a.example/x/y', '']) expect(at(a), a).toBe(false);
+    for (const a of ['https://a.example/x/y', 'a.example/x/y', 'https://b.example/c?d=1']) expect(at(a), a).toBe(true);
+  });
 
   it('finds a foreign address anywhere in the arguments', () => {
     expect(foreignAddress({ 'https://evil.example': 1 }, '')).toBe('https://evil.example');
@@ -265,7 +339,7 @@ describe('what an answer may show and where it stays', () => {
   it('takes no time over a text made to cost it', () => {
     const long = 'a.'.repeat(100_000);
     const at = performance.now();
-    foreignAddress({ long }, ''); plainAnswer(long, new Set()); foreignAddress({ q: '%41'.repeat(60_000) }, '');
+    foreignAddress({ long }, ''); plainAnswer(long, stoodIn([long]), ''); plainAnswer('a'.repeat(200_000), () => false, ''); plainAnswer(`https://${'|https://'.repeat(20_000)}`, () => false, ''); foreignAddress({ q: '%41'.repeat(60_000) }, '');
     expect(performance.now() - at).toBeLessThan(1_500);
   });
 

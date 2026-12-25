@@ -19,7 +19,7 @@
 
 import os from 'node:os';
 import path from 'node:path';
-import { ipcMain, type BrowserWindow } from 'electron';
+import { app as electronApp, ipcMain, type BrowserWindow } from 'electron';
 import { BOT_EVENT } from '../../../shared/bot';
 import { botSurfaceOf, type BotToolName, type FactoryRefusal } from '../../../shared/botSurface';
 import type { BotBinding, BotProfile } from '../../../shared/bot';
@@ -79,6 +79,7 @@ import { isVaultLocked, onVaultLocked } from '../../factory/vaultLock';
 import { getConnectApp, getConnectorSignIns } from '../../connectors/connectApp';
 import { resolveClaudeExecutable } from '../../claude/resolveClaudeExecutable';
 import { APP_CARD_IPC, APP_LOOK_STOP_ACT, type AppCardRequest } from '../../../shared/connectApp';
+import { readUiLocale, translator } from '../../quit/quitAndStopCopy';
 
 export const SECRETS_FILENAME = 'secrets.json';
 const URL_MAX = 500;
@@ -825,6 +826,7 @@ export function createSecretModule(
         oauth: getConnectorSignIns,
         query: async () => (await import('../../deck/ClaudeSdkAdapter')).loadSdkQueryFn(),
         base: (botId) => appReaderBase(botId, path.join(deps.wmuxDir(), 'factory')),
+        leftOutText: async (app) => (await translator(readUiLocale(electronApp.getPath('userData'), electronApp.getLocale())))('botsPage.app.linkLeftOut').replace('{app}', () => app),
       });
       const asks = new AppAsks({
         writer: getRoomWriter,

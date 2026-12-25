@@ -3350,6 +3350,7 @@ export const en = {
   'room.notice.app.declined': "Not connected: {app}",
   'room.notice.app.declinedKept': "Not connected: {app}. Your sign-in stays stored until you disconnect it in Connectors",
   'room.notice.app.first': "{bot} now reads {app} itself",
+  'botsPage.app.linkLeftOut': "(link left out: it was not in {app})",
   'botsPage.chat.appAccess': "Change",
   'room.notice.app.looking': "Looking in {app}",
   'room.notice.app.answer': "From {app}",

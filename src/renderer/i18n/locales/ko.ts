@@ -2735,6 +2735,7 @@ export const ko = {
   'room.notice.app.declined': "연결하지 않음: {app}",
   'room.notice.app.declinedKept': "연결하지 않음: {app}. 로그인은 커넥터에서 해제할 때까지 저장됩니다",
   'room.notice.app.first': "이제 {bot} 봇이 {app}에서 직접 찾습니다",
+  'botsPage.app.linkLeftOut': "(링크 생략: {app}에 없던 주소입니다)",
   'botsPage.chat.appAccess': "변경",
   'room.notice.app.looking': "{app}에서 찾는 중",
   'room.notice.app.answer': "{app}에서 찾은 내용",
