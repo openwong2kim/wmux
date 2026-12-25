@@ -1432,10 +1432,40 @@ async function main() {
   fs.writeFileSync(path.join(inst.home, 'slow.cjs'), PRODUCER.replace('setImmediate(next)', 'setTimeout(next,32)'));
   await callPaced(inst.main, 'input.send', { ptyId: p0.ptyId, text: shellPrepCommand(PLATFORM), submit: true, raw: true });
   await sleep(12000);
-  for (const [kind, how] of [['nodeSlow', 'key'], ['shell', 'key'], ['native', 'key'], ['node', 'key'], ['node', 'write']]) for (const rep of [0, 1]) {
-    try { const r = await one(p0, wsId, kind, how, js, rep); R.runs.push(r); console.log('[ctrlC2]', JSON.stringify(r)); } catch (e) { R.runs.push({ kind, how, rep, error: e.message }); console.log('[ctrlC2] error', kind, how, e.message); }
-    fs.writeFileSync(path.join(outDir, `flood-ctrlc-${PLATFORM}.json`), JSON.stringify(R));
+  // Is Ctrl+C dead only under output, or always? Read and clear the inherited
+  // "ignore Ctrl+C" bit (RTL_USER_PROCESS_PARAMETERS.ConsoleFlags & 1) between rounds.
+  const idle = path.join(inst.home, 'idle.cjs');
+  fs.writeFileSync(idle, `const fs=require('fs');const out=process.argv[4];const st=(k)=>fs.appendFileSync(out,JSON.stringify({k,t:Date.now(),n:process.pid})+'\\n');process.on('SIGINT',()=>{st('sigint');process.exit(0);});st('start');setInterval(()=>{},1000);`);
+  const slow = path.join(inst.home, 'slow.cjs');
+  const helper = path.join(inst.home, 'cc.ps1');
+  fs.writeFileSync(helper, `Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(IntPtr h, bool add); [DllImport("ntdll.dll")] public static extern IntPtr RtlGetCurrentPeb();'
+function cflags { $p=[Runtime.InteropServices.Marshal]::ReadIntPtr([W.K]::RtlGetCurrentPeb(),0x20); [Runtime.InteropServices.Marshal]::ReadInt32($p,0x18) }
+"$($PSVersionTable.PSVersion) flags=$(cflags)" | Out-File -Encoding ascii '${path.join(inst.home, 'flags-before.txt')}'
+if ($env:CC_CLEAR) { [void][W.K]::SetConsoleCtrlHandler([IntPtr]::Zero,$false); "flags=$(cflags)" | Out-File -Encoding ascii '${path.join(inst.home, 'flags-after.txt')}' }
+`);
+  const type = (text) => callPaced(inst.main, 'input.send', { ptyId: p0.ptyId, text, submit: true, raw: true });
+  const read = (n) => { try { return fs.readFileSync(path.join(inst.home, n), 'utf8').trim(); } catch { return null; } };
+  async function stopTest(label, script) {
+    const file = path.join(inst.home, `s-${label}.log`);
+    await focusActiveTerminal(inst, p0.id, wsId);
+    await type(`& '${process.execPath}' '${script}' endless 0 '${file}'`);
+    await waitFor('producer', () => readStamps(file).length > 0, 30000, 20);
+    await sleep(3000);
+    const t = Date.now(); await inst.page.keyboard.press('Control+C');
+    const st = await waitFor('stop', () => readStamps(file).find((x) => x.k === 'sigint'), 10000, 5).catch(() => null);
+    if (!st) { try { process.kill(readStamps(file)[0].n); } catch { /* gone */ } }
+    await sleep(3000);
+    const r = { label, stopMs: st ? st.t - t : null }; R.runs.push(r); console.log('[calm]', JSON.stringify(r));
   }
+  const load = async (clear) => { await type(`${clear ? '$env:CC_CLEAR=1; ' : ''}Set-ExecutionPolicy -Scope Process Bypass -Force; . '${helper}'`); await sleep(8000); console.log('[calm] flags', read('flags-before.txt'), '|', read('flags-after.txt')); };
+  await stopTest('idle-asis', idle);
+  await stopTest('slow-asis', slow);
+  await load(false);
+  await load(true);
+  await stopTest('idle-cleared', idle);
+  await stopTest('slow-cleared', slow);
+  await stopTest('fast-cleared', js);
+  console.log('[calm] screen', JSON.stringify((await screen(p0.ptyId, 12)).slice(-600)));
   await shutdownInstance(inst);
   process.exit(0);
 }

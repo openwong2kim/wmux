@@ -27,8 +27,16 @@ async function one(useConptyDll, shellFirst, script, name) {
   if (shellFirst) { await sleep(5000); pty.write("& '" + process.execPath + "' '" + script + "' endless 0 '" + f + "'\r"); }
   for (let i = 0; i < 300 && bytes < 200000; i++) await sleep(100);
   await sleep(3000); const b1 = bytes, t = Date.now(); pty.write('\x03'); let stop = null;
-  while (Date.now() - t < 45000 && stop === null) { await sleep(20); try { const l = fs.readFileSync(f, 'utf8').trim().split('\n').map(JSON.parse).find((x) => x.k === 'sigint'); if (l) stop = l.t - t; } catch { } }
+  while (Date.now() - t < 10000 && stop === null) { await sleep(20); try { const l = fs.readFileSync(f, 'utf8').trim().split('\n').map(JSON.parse).find((x) => x.k === 'sigint'); if (l) stop = l.t - t; } catch { } }
   console.log('[control]', JSON.stringify({ name, useConptyDll, shellFirst, MiBps: Math.round(b1 / 1048576 / 3 * 10) / 10, stopMs: stop, afterKeyMiB: Math.round((bytes - b1) / 104857.6) / 10 }));
   try { pty.kill(); } catch { }
 }
-(async () => { for (const dll of [true, false]) for (const sh of [false, true]) for (const [s, n] of [[js, 'fast'], [slow, 'slow']]) { try { await one(dll, sh, s, `${n}-${dll}-${sh}`); } catch (e) { console.log('[control] error', e.message); } } process.exit(0); })();
+// Same bare PTY, but from a parent started the way wmux starts its daemon (detached).
+if (process.argv[2] !== 'child') {
+  const { spawnSync, spawn } = require('node:child_process');
+  (async () => { for (const detached of [false, true]) {
+    const log = path.join(dir, `out-${detached}.txt`); const fd = fs.openSync(log, 'a');
+    const c = spawn(process.execPath, [__filename, 'child'], { detached, stdio: ['ignore', fd, fd], windowsHide: true });
+    await new Promise((r) => c.on('exit', r)); console.log(`detached=${detached}\n` + fs.readFileSync(log, 'utf8'));
+  } process.exit(0); })();
+} else (async () => { for (const sh of [false, true]) { try { await one(true, sh, slow, `slow-${sh}`); } catch (e) { console.log('[control] error', e.message); } } process.exit(0); })();
