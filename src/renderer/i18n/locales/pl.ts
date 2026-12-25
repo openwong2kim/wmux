@@ -3332,7 +3332,7 @@ export const pl = {
   'room.notice.app.notAnswered.no_app': "Brak odpowiedzi z {app}: dostęp bota zmienił się w międzyczasie",
   'room.notice.app.notAnswered.locked': "Brak odpowiedzi z {app}: wszystkie klucze i logowania są zablokowane",
   'room.notice.app.notAnswered.sign_in': "Brak odpowiedzi z {app}: logowanie wygasło. Zaloguj się ponownie w Konektorach",
-  'room.notice.app.notAnswered.no_tools': "Brak odpowiedzi z {app}: aplikacja nie oznacza swoich narzędzi wystarczająco jasno, by czytać je tutaj. Worker może ich użyć",
+  'room.notice.app.notAnswered.no_tools': "Brak odpowiedzi z {app}: aplikacja nie oznacza swoich narzędzi wystarczająco jasno, by czytać je tutaj",
   'room.notice.app.notAnswered.unavailable': "Brak odpowiedzi z {app}: nie można się połączyć",
   'room.notice.app.notAnswered.stopped': "Brak odpowiedzi z {app}: zatrzymano na Twoje żądanie",
   'room.notice.app.notAnswered.timeout': "Brak odpowiedzi z {app}: trwało to zbyt długo",

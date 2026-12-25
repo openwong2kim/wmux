@@ -204,6 +204,25 @@ describe('who may ask', () => {
     expect((await ask('notes')).message).not.toContain('worker');
   });
 
+  it('knows whether a worker can run before it answers for a card of before a restart', async () => {
+    const id = await card();
+    for (const ok of [true, false]) {
+      deps.sandbox = async () => (ok ? { ok: true } : { ok: false, reason: 'no bwrap' });
+      const fresh = await new AppCards(deps).answer({ workspaceId: 'ws-1', cardId: id, act: 'state' });
+      expect(fresh.ok && fresh.view.noWorkers).toBe(ok ? undefined : true);
+    }
+  });
+
+  it('sends a bot whose connection has a key to a worker, not to app_ask', async () => {
+    const has = (secrets: string[]) => () => [{ id: 'con-00000001', name: 'notes', secrets, remote: { url: 'https://notes.example/mcp', headers: {} }, tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector];
+    deps.connectors = has(['NOTES_KEY']);
+    const byKey = (await ask('notes')).message;
+    expect(byKey).toContain('start a worker with connectors ["notes"]');
+    expect(byKey).not.toContain('app_ask');
+    deps.connectors = has([]);
+    expect((await ask('notes')).message).toContain('app_ask');
+  });
+
   it('says both uses where a worker can run', async () => {
     const id = await card();
     const view = act(id, 'state');

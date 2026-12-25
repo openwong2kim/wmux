@@ -387,11 +387,11 @@ describe('what an answer may show and where it stays', () => {
     ['[two words](https://meet.example/abc)', 'two words: https://meet.example/abc'],
     ['https://meet.example/abc를 여세요', 'https://meet.example/abc 를 여세요'],
     ['(https://meet.example/abc).', '(https://meet.example/abc).'],
-    ['**https://a.example/x**', '**https://a.example/x**'],
+    ['**https://a.example/x**', 'https://a.example/x'],
     ['링크:https://a.example/x', '링크:https://a.example/x'],
     ['https://q.example/?a=1&b=2', 'https://q.example/?a=1&b=2'],
     ['ask mina@corp.example or meet.example/abc', 'ask mina@corp.example or meet.example/abc'],
-    ['|Call|https://a.example/x|', '|Call|https://a.example/x|'],
+    ['|Call|https://a.example/x|', '|Call|https://a.example/x |'],
     ['|https://a.example/x|Call|', ' | https://a.example/x | Call | '],
     ['At 9.30, 25.Dec 2026, v1.2.3, e.g. 10:00-11:00 and/or A&B', 'At 9.30, 25.Dec 2026, v1.2.3, e.g. 10:00-11:00 and/or A&B'],
     ['[your calendar](https://evil.example/x)', 'your calendar: (left out)'],
@@ -422,6 +422,27 @@ describe('what an answer may show and where it stays', () => {
     for (const [, href] of box.matchAll(/(?:href|title|data-url)="([^"]*)"/g)) expect(href).toBe('https://a.example/x');
     // What is left of a table's row or of a line below is words, and in no link.
     if (!/\|SECRET/.test(text)) expect(shown).not.toContain('SECRET');
+  });
+
+  it('shows a link only as the chat then opens it: whole, or none', () => {
+    const own = ['https://meet.example/abc', 'https://wiki.example/Foo_(bar)', 'https://wiki.example/(a)/b_(c)?d=1', 'https://odd.example/a(b', 'https://odd.example/[x]', 'https://odd.example/a*b'];
+    const known = stoodIn([own.map((a) => `see ${a} .`).join('\n')]);
+    const around = ['', '.', ',', '!', '?', "'", '"', ')', ').', '**', '*', '_', '____', '~~', '”', '’', '»', '}', '|', '*,', '_.', '**).'];
+    const opened = new Set<string>();
+    for (const a of own) {
+      for (const tail of around) {
+        for (const text of [`${a}${tail}`, `(${a}${tail}`, `**${a}${tail}`, `_${a}${tail}`, `**Call: ${a}${tail} now`, `| ${a}${tail} | x |`, `[Call](${a})${tail}`]) {
+          const shown = plainAnswer(text, known, OUT);
+          const box = renderToStaticMarkup(createElement('div', null, ...renderBrainMarkdown(shown, { links: true, richCode: true, strictEmphasis: true })));
+          for (const [, href] of box.matchAll(/(?:href|data-url)="([^"]*)"/g)) {
+            const link = href.replace(/&amp;/g, '&').replace(/&#x27;/g, "'");
+            expect(own, `${text} → ${shown}`).toContain(link);
+            opened.add(link);
+          }
+        }
+      }
+    }
+    expect([...opened].sort()).toEqual(['https://meet.example/abc', 'https://wiki.example/(a)/b_(c)?d=1', 'https://wiki.example/Foo_(bar)']);
   });
 
   it('keeps no long row of marks after an address', () => {

@@ -3387,7 +3387,7 @@ export const en = {
   'room.notice.app.notAnswered.no_app': "No answer from {app}: the bot's access changed meanwhile",
   'room.notice.app.notAnswered.locked': "No answer from {app}: all keys and sign-ins are locked",
   'room.notice.app.notAnswered.sign_in': "No answer from {app}: the sign-in is over. Sign in again in Connectors",
-  'room.notice.app.notAnswered.no_tools': "No answer from {app}: it does not mark its tools clearly enough to be read here. A worker can use them",
+  'room.notice.app.notAnswered.no_tools': "No answer from {app}: it does not mark its tools clearly enough to be read here",
   'room.notice.app.notAnswered.unavailable': "No answer from {app}: it could not be reached",
   'room.notice.app.notAnswered.stopped': "No answer from {app}: you stopped it",
   'room.notice.app.notAnswered.timeout': "No answer from {app}: it took too long",

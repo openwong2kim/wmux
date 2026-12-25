@@ -350,8 +350,11 @@ export const BOT_TEARDOWN_DENY: ReadonlySet<string> = COMMANDER_TEARDOWN_DENY;
 /** The tools of a `room-post` bot (a bot on My Hermes): `room_post` only. */
 export const ROOM_POST_SURFACE_TOOLS: ReadonlySet<string> = new Set<string>(['room_post']);
 
-/** The tools of a `no-web` bot (a Hermes bot wmux runs): all but `web_read`. */
-export const NO_WEB_SURFACE_TOOLS: ReadonlySet<string> = new Set<string>(SHARED_SURFACE_TOOLS.filter((t) => t !== 'web_read'));
+/** What only a bot on Claude does itself: read a page, look into an app. */
+const CLAUDE_ONLY: readonly BotToolName[] = ['web_read', 'app_ask'];
+
+/** The tools of a `no-web` bot (a Hermes bot wmux runs): all but those. */
+export const NO_WEB_SURFACE_TOOLS: ReadonlySet<string> = new Set<string>(SHARED_SURFACE_TOOLS.filter((t) => !CLAUDE_ONLY.includes(t)));
 
 /** The methods a `room-post` bot token reaches: its MCP child's handshake
  *  (BOT_BASE_RPC) and `room.post`. */
@@ -359,7 +362,7 @@ export const ROOM_POST_SURFACE_RPC: ReadonlySet<string> = new Set<string>([...BO
 
 /** The tools a bot MCP server lists for `narrowing` (`--bot-surface=`):
  *  the shared surface when absent, `room_post` for `room-post`, all but
- *  `web_read` for `no-web`, and nothing for any other value. Pure. */
+ *  `web_read` and `app_ask` for `no-web`, and nothing for any other value. Pure. */
 export function botSurfaceTools(narrowing: string | undefined): ReadonlySet<string> {
   if (narrowing === undefined) return SHARED_SURFACE.tools;
   if (narrowing === 'no-web') return NO_WEB_SURFACE_TOOLS;
@@ -374,7 +377,7 @@ export function botSurfaceRefusal(role: BotRole, method: string, narrowing?: Bot
   // A binding whose tag is no role is malformed: nothing passes.
   if (!isBotRole(role) || !SHARED_SURFACE.rpc.has(method)) return 'surface';
   if (narrowing === 'room-post' && !ROOM_POST_SURFACE_RPC.has(method)) return 'surface';
-  if (narrowing === 'no-web' && (BOT_TOOL_RPC.web_read as readonly string[]).includes(method)) return 'surface';
+  if (narrowing === 'no-web' && CLAUDE_ONLY.some((t) => (BOT_TOOL_RPC[t] as readonly string[]).includes(method))) return 'surface';
   return null;
 }
 

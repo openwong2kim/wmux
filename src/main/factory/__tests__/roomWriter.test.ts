@@ -140,6 +140,18 @@ describe('RoomWriter store', () => {
     expect(reloaded).toMatchObject({ ok: true, duplicate: true });
   });
 
+  it('a clientPostId another used gives nobody their card', () => {
+    const w = writer();
+    const ada = { kind: 'bot' as const, workspaceId: 'ws1', botId: 'bot-0000aaaa' };
+    const post = (actor: Parameters<typeof w.post>[0]['actor'], clientPostId: string) => w.post({ workspaceId: 'ws1', kind: 'status', actor, title: `of ${actor.kind}`, clientPostId });
+    expect(post(SYS, 'app-answer:c-1').ok).toBe(true);
+    expect(post(ada, 'k-1').ok).toBe(true);
+    for (const [actor, key] of [[ada, 'app-answer:c-1'], [{ kind: 'human' as const }, 'k-1'], [{ ...ada, botId: 'bot-0000bbbb' }, 'k-1']] as const) {
+      expect(post(actor, key)).toEqual({ ok: false, code: 'invalid', message: 'that clientPostId is already used in this room' });
+    }
+    expect(post(ada, 'k-1')).toMatchObject({ ok: true, duplicate: true, card: { title: 'of bot' } });
+  });
+
   it('a guest card\'s clientPostId returns it only to another guest post', () => {
     const w = writer();
     const guest = { workspaceId: 'ws1', kind: 'guest' as const, actor: SYS, title: 'External guest: G', body: 'GUEST-WORDS', guest: { guestId: '0b5f6a7e-1c2d-4e3f-8a9b-0c1d2e3f4a5b', name: 'G' }, clientPostId: 'guest:g:m1' };

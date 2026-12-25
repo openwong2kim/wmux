@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BotBinding } from '../../../shared/bot';
 import type { Connector } from '../../../shared/botConnector';
 import type { ConnectorService } from '../../../shared/connectorServices';
@@ -182,6 +182,36 @@ describe('app_ask', () => {
     expect(asks.stopLine(line)).toBe(false);
     nextWake('wake-2'); call('calendar'); asks.stopAll();
     expect(stopped).toEqual([ADA.botId, ADA.botId]);
+  });
+
+  it('a Stop of one turn leaves what another turn looks up', async () => {
+    call('calendar');
+    expect(asks.stop(ADA.botId, 'wake-0')).toBe(false);
+    expect(stopped).toEqual([]);
+    expect(asks.stop(ADA.botId, 'wake-1')).toBe(true);
+    await settled();
+    expect(cards().at(-1)!.notice?.args).toMatchObject({ why: 'stopped' });
+  });
+
+  it('never says "No answer" after an answer that was saved', async () => {
+    call('calendar');
+    const setState = vi.spyOn(writer, 'setState').mockReturnValue(null);
+    await done('Dentist at 17:30.');
+    setState.mockRestore();
+    expect(cards().map((c) => [c.notice?.code, c.state])).toEqual([['app.looking', 'open'], ['app.answer', undefined]]);
+    new AppAsks(deps).sweep();
+    expect(cards().map((c) => [c.notice?.code, c.state])).toEqual([['app.looking', 'resolved'], ['app.answer', undefined]]);
+  });
+
+  it('keeps its line open until why there is no answer is saved', async () => {
+    call('calendar');
+    const post = vi.spyOn(writer, 'post').mockReturnValue({ ok: false, code: 'invalid', message: 'disk full' });
+    finish({ ok: false, code: 'timeout', calls: 0, tools: [] });
+    await settled();
+    expect(cards()).toMatchObject([{ state: 'open' }]);
+    post.mockRestore();
+    new AppAsks(deps).sweep();
+    expect(cards()).toMatchObject([{ state: 'resolved' }, { notice: { code: 'app.notAnswered', args: { why: 'quit' } } }]);
   });
 
   it('after a quit says once that it was not answered, and leaves a running one alone', async () => {

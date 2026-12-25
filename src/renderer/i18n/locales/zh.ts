@@ -3521,7 +3521,7 @@ export const zh = {
   'room.notice.app.notAnswered.no_app': "{app} 没有答复：机器人的访问权限在此期间已更改",
   'room.notice.app.notAnswered.locked': "{app} 没有答复：所有密钥和登录都已锁定",
   'room.notice.app.notAnswered.sign_in': "{app} 没有答复：登录已失效。请在“连接器”中重新登录",
-  'room.notice.app.notAnswered.no_tools': "{app} 没有答复：该应用对其工具的标注不够明确，无法在此读取。工作者可以使用",
+  'room.notice.app.notAnswered.no_tools': "{app} 没有答复：该应用对其工具的标注不够明确，无法在此读取",
   'room.notice.app.notAnswered.unavailable': "{app} 没有答复：无法连接到该应用",
   'room.notice.app.notAnswered.stopped': "{app} 没有答复：你已将其停止",
   'room.notice.app.notAnswered.timeout': "{app} 没有答复：耗时过长",

@@ -31,6 +31,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { CallToolRequestSchema, CallToolResultSchema, ListToolsRequestSchema, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js';
 import { connectorLeaseKey, isConnectorUrl, type Connector } from '../../shared/botConnector';
+import { chatUrlAt } from '../../shared/chatLinks';
 import { withoutHiddenText } from '../../shared/botTextScan';
 import type { ReviewerQueryFn, ReviewerSpawnBase } from '../factory/botCommandReviewer';
 import { isVaultLocked, onVaultLocked } from '../factory/vaultLock';
@@ -248,16 +249,33 @@ function hasAddress(word: string): boolean {
  *  them could say something, and a renderer may read them into the address. */
 const TAIL = /[.,;:!?'")\]}*_~|>»”’]{0,4}$/;
 
+/** An address and what stands after it, so that the chat's own link is that
+ *  address and no more: marks it would read into it are dropped, anything else
+ *  goes after a space. Null when the chat would end it early, or a mark inside
+ *  could be read as one of bold: a cut address opens another page. */
+function withTail(core: string, tail: string): string | null {
+  if (!/^https?:/i.test(core)) return core + tail;
+  if (chatUrlAt(core) !== core || core.includes('*')) return null;
+  if (chatUrlAt(core + tail) === core) return core + tail;
+  const rest = tail.replace(/[*_~]/g, '');
+  return chatUrlAt(core + rest) === core ? core + rest : `${core} ${rest}`;
+}
+
 /** The word with its address, when that is one which stood in a result, and
  *  null when it is not. */
 function keptWord(word: string, stood: (address: string) => boolean): string | null {
   const { lead, core, tail } = aroundAddress(word);
   if (hasAddress(lead)) return null;
-  if (stood(core)) return word;
+  if (stood(core)) {
+    const shown = withTail(core, tail);
+    if (shown === null) return null;
+    // Marks that were dropped after it are not left standing before it.
+    return `${shown.startsWith(core + tail) ? lead : lead.replace(/[*_~]+$/, '')}${shown}`;
+  }
   // "https://…를": a space, so that the particle is not read into it.
   const ascii = /^[\x21-\x7e]+/.exec(core)?.[0] ?? '';
   const rest = core.slice(ascii.length);
-  if (rest && stood(ascii) && !hasAddress(rest)) return `${lead}${ascii} ${rest}${tail}`;
+  if (rest && stood(ascii) && withTail(ascii, '') !== null && !hasAddress(rest)) return `${lead}${ascii} ${rest}${tail}`;
   if (!word.includes('|')) return null;
   // A table written without spaces. With them, no cell is read into another.
   const cells = word.split('|').map((cell) => (hasAddress(cell) ? keptWord(cell, stood) : cell));
@@ -270,8 +288,14 @@ function aroundAddress(word: string): { lead: string; core: string; tail: string
   if (at < 0) at = /^[*_~("'[{|‹«“‘]{0,4}/.exec(word)?.[0].length ?? 0;
   else while (at > 0 && !/[:：=(（[「『"'“‘«‹*,|]/.test(word[at - 1])) at--;
   const rest = word.slice(at);
-  const tail = TAIL.exec(rest)?.[0] ?? '';
-  return { lead: word.slice(0, at), core: rest.slice(0, rest.length - tail.length), tail };
+  let tail = TAIL.exec(rest)?.[0] ?? '';
+  let core = rest.slice(0, rest.length - tail.length);
+  // "/wiki/Foo_(bar)": the bracket closes one inside the address.
+  if (tail.startsWith(')') && core.split('(').length > core.split(')').length) {
+    core += ')';
+    tail = tail.slice(1);
+  }
+  return { lead: word.slice(0, at), core, tail };
 }
 
 /** The model's answer as the owner's card may show it: a link becomes its words

@@ -770,7 +770,7 @@ export function registerSecretIpc(getWindow: () => BrowserWindow | null, deps: O
   ipcMain.handle(BOT_SECRET_IPC.delete, guard((req) => ownerDeleteSecret(req, deps)));
   ipcMain.handle(BOT_SECRET_IPC.login, guard((req) => ownerLogin(req, deps, checks)));
   ipcMain.removeHandler(APP_CARD_IPC);
-  ipcMain.handle(APP_CARD_IPC, guard((req) => (params(req).act === APP_LOOK_STOP_ACT ? { ok: getAppAsks()?.stopLine(params(req).cardId) === true } : getAppCards()?.act(params(req) as unknown as AppCardRequest) ?? { ok: false as const, code: 'not_started', message: 'Rooms are not running yet.' })));
+  ipcMain.handle(APP_CARD_IPC, guard(async (req) => (params(req).act === APP_LOOK_STOP_ACT ? { ok: getAppAsks()?.stopLine(params(req).cardId) === true } : await getAppCards()?.answer(params(req) as unknown as AppCardRequest) ?? { ok: false as const, code: 'not_started', message: 'Rooms are not running yet.' })));
   return () => {
     for (const c of channels) ipcMain.removeHandler(c);
     ipcMain.removeHandler(APP_CARD_IPC);
@@ -845,7 +845,7 @@ export function createSecretModule(
         since: (id) => getBotRuntime()?.conversationSince(id) ?? 0,
       });
       setAppAsks(asks);
-      const offHalt = onBotHalted((id) => (id === null ? asks.stopAll() : asks.stop(id)));
+      const offHalt = onBotHalted((id, wakeId) => { if (id === null) asks.stopAll(); else asks.stop(id, wakeId); });
       // The routines that read apps (routine.rpc.ts asks for this one). A bot's
       // stop, park and removal reach them through the routine store.
       const reports = new AppRoutines({
