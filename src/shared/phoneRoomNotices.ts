@@ -158,6 +158,10 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   // The owner let the bot use a stored key it asked for, or did not.
   'secret.allowed': titled('secret.allowed', { name: 'string' }),
   'secret.refused': titled('secret.refused', { name: 'string' }),
+  // The owner answered a bot's card for an app (appCards.ts).
+  'app.connected': titled('app.connected', { app: 'string', count: 'number' }),
+  'app.declined': titled('app.declined', { app: 'string' }),
+  'app.declinedKept': titled('app.declinedKept', { app: 'string' }),
   // A bot on My Hermes: a wake not sent to it, one title per `refusal`
   // (myHermesTurn.ts), and a cancelled turn that did not end in time (myHermesHost.ts).
   'wake.refused': { args: { refusal: 'string' }, titles: OWN_HERMES_REFUSALS.map((r) => `room.notice.wake.refused.${r}`) },

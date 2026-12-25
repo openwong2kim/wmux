@@ -492,6 +492,7 @@ export function sanitizeRefs(value: unknown): RoomCard['refs'] | undefined {
     if (ids.length > 0) out.botIds = ids;
   }
   if (isBotSecretName(r.secretName)) out.secretName = r.secretName;
+  if (typeof r.appId === 'string' && /^[a-z0-9-]{1,40}$/.test(r.appId)) out.appId = r.appId;
   if (typeof r.accessRequestId === 'string' && ACCESS_REQUEST_ID_RE.test(r.accessRequestId)) out.accessRequestId = r.accessRequestId;
   if (r.pointer === 'askedIn') out.pointer = 'askedIn';
   // The subject thread a card links (an approval card's PR thread).

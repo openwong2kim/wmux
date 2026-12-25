@@ -27,6 +27,7 @@ import { openUrlInBrowserPane } from '../../utils/browserPaneActions';
 import { getFactoryBotPort } from './factoryPorts';
 import { useFactoryBots } from './useFactoryBots';
 import { getBotSecretPort, type BotSecretPort } from './botSecrets';
+import { AppRequestAnswers } from './AppRequest';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -52,7 +53,7 @@ function useBotName(card: RoomCard, t: T): string {
 }
 
 /** One labelled line of the request, its text plain. */
-function Detail({ label, children, mono }: { label: string; children: string; mono?: boolean }) {
+export function Detail({ label, children, mono }: { label: string; children: string; mono?: boolean }) {
   return (
     <div className="flex flex-col gap-0.5">
       <span className="text-[11px] text-[var(--text-sub)]">{label}</span>
@@ -276,7 +277,7 @@ export function LoginRequestDialog({ card, t, onClose, port = getBotSecretPort()
     primary = opened
       ? <Button variant="primary" size="md" disabled={busy} data-testid="login-request-done" onClick={() => void check(true)}>{t('botSecret.loginDone')}</Button>
       : <Button variant="primary" size="md" data-testid="login-request-open" onClick={() => { openUrlInBrowserPane(url); setOpened(true); }}>{t('botSecret.loginOpen')}</Button>;
-  } else if (service && service !== 'website') {
+  } else if (service && service !== 'website' && service !== 'app') {
     // Claude Code (the remaining service).
     body = (
       <>
@@ -321,6 +322,7 @@ export function OwnerRequestAnswers({ card, t }: { card: RoomCard; t: T }): Reac
   const port = getBotSecretPort();
   const key = useAskedKey(card, port);
   if (!isOwnerRequestCard(card)) return null;
+  if (card.refs?.label === 'app') return <AppRequestAnswers card={card} t={t} />;
   const secret = card.kind === 'secret_request';
   const decline = async (): Promise<string | null> => {
     try {

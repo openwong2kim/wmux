@@ -27,9 +27,10 @@ import { CONNECTOR_LIMITS, CONNECTOR_TOOL_RE, type Connector } from '../../share
 import type { ConnectorCheckResult } from '../../shared/connectorCheck';
 import { CONNECTOR_SERVICES, serviceConnectorDraft, type ConnectorService } from '../../shared/connectorServices';
 import type { ConnectorStore } from '../factory/connectorStore';
-import type { ConnectorOAuthResult } from '../../shared/connectorOAuth';
+import type { AppOffer, AppProgress, ConnectAppRefusal } from '../../shared/connectApp';
 import { checkConnector } from './checkConnector';
 import type { ConnectorOAuth } from './connectorOAuth';
+import { getConnectorStore } from '../factory/connectorStore';
 import { recordSignInUse } from '../factory/vaultLog';
 import { onVaultLocked } from '../factory/vaultLock';
 
@@ -39,71 +40,13 @@ export const CONNECT_APP_LIMITS = {
   OFFERS_MAX: 32,
 } as const;
 
-export type ConnectAppRefusal =
-  /** No service of the catalog. */
-  | 'unknown_app'
-  /** No bot can use a signed-in connection on this system (Windows). */
-  | 'platform'
-  /** It signs in with the owner's own OAuth client. */
-  | 'own_client'
-  /** The owner set its connection up in another way: they look at it. */
-  | 'review'
-  /** The bot has it, with tools. */
-  | 'has_it'
-  | 'busy'
-  /** The library or the secure store cannot be used now. */
-  | 'unavailable'
-  | 'canceled'
-  /** Not signed in: refused, or timed out. */
-  | 'not_signed_in'
-  /** Its tools could not be read. */
-  | 'no_list'
-  /** It marks no tool as reading. */
-  | 'no_tools'
-  /** No such offer, or it is too old. */
-  | 'no_offer'
-  /** The connection or its sign-in is another one by now. */
-  | 'changed'
-  /** Tools that are not of the offer, or none. */
-  | 'bad_tools';
-
-export interface AppOffer {
-  id: string;
-  botId: string;
-  service: string;
-  connectorId: string;
-  /** The connection's name: with several for one service, which one it is. */
-  connector: string;
-  /** The tools to pick from; `title` is the service's own text. */
-  tools: Array<{ name: string; title?: string }>;
-  /** The connection has these tools already: they are not picked here. */
-  fixed?: true;
-  /** Its tools that are left out: they may change things, or a worker cannot
-   *  name them. */
-  leftOut: number;
-  /** Reading tools beyond the most a connection holds. */
-  beyond?: number;
-  /** The other bots that have this connection. */
-  alsoFor: string[];
-  /** The sign-in itself may change things at the service: the owner's
-   *  terminals asked for that, or it has no reading rights apart, or it gave
-   *  more than asked (`wider`). The bot still gets the tools above only. */
-  mayChange?: true;
-  wider?: string[];
-}
-
-/** Where a request under way stands. `confirm`: the service signs in at other
- *  addresses than the catalog knows, and the browser opens once the owner
- *  approves them (`approve`). */
-export interface AppProgress { phase: 'sign_in' | 'confirm' | 'tools'; consent?: ConnectorOAuthResult['consent'] }
-
-/** `signedIn`: it ended, and the sign-in made for it stays stored. */
-export type ConnectAppResult = { ok: true; offer: AppOffer } | { ok: false; code: ConnectAppRefusal; signedIn?: true };
+/** `signedIn`: a sign-in was made for it, which stays stored however it ends. */
+export type ConnectAppResult = { ok: true; offer: AppOffer; signedIn?: true } | { ok: false; code: ConnectAppRefusal; signedIn?: true };
 export type GiveAppResult = { ok: true; connectorId: string; tools: number } | { ok: false; code: ConnectAppRefusal };
 
 export interface ConnectAppDeps {
   store: () => Pick<ConnectorStore, 'list' | 'get' | 'save' | 'remove' | 'writeRefusal'> | null;
-  oauth: () => Pick<ConnectorOAuth, 'hasRecord' | 'status' | 'connect' | 'approve' | 'cancel' | 'revision'> | null;
+  oauth: () => Pick<ConnectorOAuth, 'hasRecord' | 'status' | 'connect' | 'approve' | 'cancel' | 'revision' | 'refusedByService'> | null;
   /** The service's tools with the sign-in, recorded before it is used
    *  (vaultLog.ts); null when it may not be used now. `auth-required` only when
    *  the service takes the sign-in no more; a throw is a failure. */
@@ -141,6 +84,30 @@ export class ConnectApp {
     return (this.deps.now ?? Date.now)();
   }
 
+  /** The connection for the bot, of those these steps may use: its own first,
+   *  so that it is not given another account beside it, then a signed-in one. */
+  private pick(botId: string, service: ConnectorService): { there: number; c?: Connector } {
+    const oauth = this.deps.oauth();
+    const there = (this.deps.store()?.list() ?? []).filter((c) => c.transport === 'http' && c.remote?.url === service.url);
+    const usable = there.filter((c) => !ownerSetItUp(c, botId));
+    const c = usable.find((x) => x.scope.kind === 'bots' && x.scope.botIds.includes(botId))
+      ?? usable.find((x) => oauth?.hasRecord(x.id) === true) ?? usable[0];
+    return { there: there.length, ...(c ? { c } : {}) };
+  }
+
+  /** Whether the connection's sign-in works, as far as is known here. */
+  works(connectorId: string): boolean {
+    const oauth = this.deps.oauth();
+    return !!oauth && oauth.hasRecord(connectorId) === true && !oauth.refusedByService(connectorId);
+  }
+
+  /** Whether Connect uses a stored sign-in, with no browser. */
+  signedIn(botId: string, serviceId: string): boolean {
+    const service = (this.deps.services ?? CONNECTOR_SERVICES).find((s) => s.id === serviceId);
+    const id = service && this.pick(botId, service).c?.id;
+    return !!id && this.works(id) && !this.deps.oauth()?.status(id).older;
+  }
+
   /** Steps 1 to 3. Opens the browser only when no sign-in is stored. */
   async connect(botId: string, serviceId: string): Promise<ConnectAppResult> {
     const service = (this.deps.services ?? CONNECTOR_SERVICES).find((s) => s.id === serviceId);
@@ -154,7 +121,7 @@ export class ConnectApp {
     try {
       const r = await this.steps(botId, service, run);
       const end: ConnectAppResult = run.canceled ? refuse('canceled') : r;
-      return !end.ok && run.signedIn ? { ...end, signedIn: true } : end;
+      return run.signedIn ? { ...end, signedIn: true } : end;
     } catch {
       return refuse('unavailable');
     } finally {
@@ -167,13 +134,10 @@ export class ConnectApp {
     const oauth = this.deps.oauth();
     if (!store || !oauth || store.writeRefusal()) return refuse('unavailable');
     const library = store.list();
-    const there = library.filter((c) => c.transport === 'http' && c.remote?.url === service.url);
-    const usable = there.filter((c) => !ownerSetItUp(c, botId));
-    if (there.length > 0 && usable.length === 0) return refuse('review');
+    const choice = this.pick(botId, service);
+    if (choice.there > 0 && !choice.c) return refuse('review');
     let made: Connector | undefined;
-    // The bot's own first, so that it is not given another account beside it.
-    let c = usable.find((x) => x.scope.kind === 'bots' && x.scope.botIds.includes(botId))
-      ?? usable.find((x) => oauth.hasRecord(x.id) === true) ?? usable[0];
+    let { c } = choice;
     if (!c) {
       const names = new Set(library.map((x) => x.name));
       let name = service.id;
@@ -288,7 +252,7 @@ export class ConnectApp {
   progress(botId: string, serviceId: string): AppProgress | null {
     const run = this.underWay.get(`${botId} ${serviceId}`);
     if (!run) return null;
-    if (!run.signingIn || !run.id) return { phase: 'tools' };
+    if (!run.signingIn || !run.id) return { phase: 'tools', ...(run.signedIn ? { signedIn: true as const } : {}) };
     const s = this.deps.oauth()?.status(run.id);
     return s?.status === 'confirm' && s.consent ? { phase: 'confirm', consent: s.consent } : { phase: 'sign_in' };
   }
@@ -328,4 +292,15 @@ export async function listWithSignIn(oauth: Pick<ConnectorOAuth, 'accessToken' |
   } finally {
     off();
   }
+}
+
+let running: ConnectApp | null = null;
+
+/** The app's own (main/index.ts), with the one sign-in service. */
+export function installConnectApp(oauth: ConnectorOAuth): void {
+  running = new ConnectApp({ store: getConnectorStore, oauth: () => oauth, listTools: (c) => listWithSignIn(oauth, c) });
+}
+
+export function getConnectApp(): ConnectApp | null {
+  return running;
 }
