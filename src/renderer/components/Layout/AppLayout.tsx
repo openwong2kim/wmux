@@ -437,6 +437,7 @@ function buildSessionData(dumped: Map<string, boolean>): SessionData {
     deckBrainEffort: state.deckBrainEffort || undefined,
     orchestratorRoleBindings:
       Object.keys(state.orchestratorRoleBindings).length > 0 ? state.orchestratorRoleBindings : undefined,
+    tokenProfileShortNames: state.tokenProfileShortNames,
     // Persisted explicitly (not `|| undefined`): an explicit false survives
     // serialization, so a future default flip can't resurrect full power for
     // a user who deliberately turned it off (CodeRabbit, PR #474).

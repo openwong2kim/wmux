@@ -3,6 +3,7 @@ import { clampPrFixCycleCap } from '../../../shared/prFixCycleCap';
 import { clampReviewNudgeHoldMinutes } from '../../../shared/reviewNudgeHold';
 import type { StateCreator } from 'zustand';
 import { sanitizeClaudeEffort } from '../../../shared/claudeModels';
+import { moveTokenProfileToShortNames } from '../../../shared/tokenProfiles';
 import type { StoreState } from '../index';
 import { createWorkspace, clonePaneTreeFresh, assignPaneOrdinals, generateId, BUILTIN_TEMPLATES, DEFAULT_PREFIX_CONFIG, buildDefaultCustomKeybindings, upgradeDefaultKeybindingsForPlatform, TERMINAL_STATES, NOTIFICATION_CATEGORIES, type ArchivedWorkspace, type Pane, type PaneLeaf, PROMPT_CACHE_TTL_MAX_MINUTES, type PromptCacheTtlMinutes, type SessionData, type StashedPane, type SurfaceHandoff, type Workspace, type WorkspaceMetadata, type WorkspaceProfile } from '../../../shared/types';
 import { normalizeStarPromptState } from '../../../shared/starPrompt';
@@ -1719,7 +1720,9 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
       if (typeof data.deckBrainModel === 'string') state.deckBrainModel = data.deckBrainModel;
       state.deckBrainEffort = sanitizeClaudeEffort(data.deckBrainEffort);
       // D2 — re-normalize on load (session.json is hand-editable / untrusted).
-      state.orchestratorRoleBindings = normalizeRoleBindings(data.orchestratorRoleBindings);
+      const roleBindings = normalizeRoleBindings(data.orchestratorRoleBindings);
+      state.orchestratorRoleBindings = data.tokenProfileShortNames === true ? roleBindings : moveTokenProfileToShortNames(roleBindings);
+      state.tokenProfileShortNames = true;
       // Fail closed to raw mode: only an explicit true enables full power.
       state.deckBrainFullPower = data.deckBrainFullPower === true;
       // Brain vendor. Fail closed to the default: only known ids are restored.
