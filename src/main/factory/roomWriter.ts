@@ -549,7 +549,7 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
   const body = typeof c.body === 'string' ? capBody(c.body) : undefined;
   const refs = sanitizeRefs(c.refs);
   const jobChange = c.kind === 'job_changed' ? sanitizeJobChange(c.jobChange) : undefined;
-  const notice = actor.kind === 'system' ? sanitizeNotice(c.notice) : undefined;
+  const notice = actor.kind === 'system' || c.kind === 'approval' ? sanitizeNotice(c.notice) : undefined;
   const attachments = c.kind === 'human' && actor.kind === 'human' ? parseRoomAttachments(c.attachments) : undefined;
   const routed = c.kind === 'human' && actor.kind === 'human' ? sanitizeRouted(c.routed) : undefined;
   const files = actor.kind === 'bot' ? parseRoomFiles(c.files) : undefined;
@@ -637,7 +637,7 @@ export interface RoomCardInput {
   jobChange?: RoomCard['jobChange'];
   /** `question` cards only (RoomCard.greeting). */
   greeting?: true;
-  /** System cards only (RoomCard.notice). */
+  /** System and approval cards only (RoomCard.notice). */
   notice?: CardNotice;
   /** The owner's `human` cards only (RoomCard.attachments): photos already
    *  in the room's store. */
@@ -898,7 +898,7 @@ export class RoomWriter {
     const body = capBody(typeof input.body === 'string' ? redactStoredSecrets(input.body) : input.body);
     const refs = sanitizeRefs(redactStoredSecretsDeep(input.refs));
     const jobChange = input.kind === 'job_changed' ? sanitizeJobChange(redactStoredSecretsDeep(input.jobChange)) : undefined;
-    const notice = actor.kind === 'system' ? sanitizeNotice(redactStoredSecretsDeep(input.notice)) : undefined;
+    const notice = actor.kind === 'system' || input.kind === 'approval' ? sanitizeNotice(redactStoredSecretsDeep(input.notice)) : undefined;
     const attachments = input.kind === 'human' && actor.kind === 'human' ? parseRoomAttachments(input.attachments) : undefined;
     const routed = input.kind === 'human' && actor.kind === 'human' ? sanitizeRouted(input.routed) : undefined;
     const files = actor.kind === 'bot' ? parseRoomFiles(input.files) : undefined;

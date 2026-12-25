@@ -25,6 +25,7 @@ const CARD_ONLY_SUBJECT: Partial<Record<ApprovalAction, string>> = {
   bot_memory: 'a change to a bot\'s notes',
   routine: 'a routine',
   native_tool: 'a command',
+  key_use: 'the use of a key',
 };
 
 /** A paired device's id as the daemon sends it (a log tag only). */

@@ -17,6 +17,7 @@ import type { ApprovalRuleNeed } from '../../../shared/botApproval';
 import type { RoomCard as RoomCardData } from '../../../shared/room';
 import Button from '../ui/Button';
 import { FOCUS_RING } from '../focusRing';
+import { KeyUseDetails } from './KeyUseDetails';
 import { approvalPhase, approvalsApi, refreshApprovals, useApprovals, type ApprovalView, type ApprovalsApi } from './approvalsStore';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -70,7 +71,11 @@ export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
   const needs = (req?.ruleNeeds ?? []).filter((n) => RULE_NEEDS.includes(n));
   return (
     <div data-approval-answers={id} data-approval-phase={phase.phase} className="mt-1.5 flex flex-col gap-1">
-      {req?.tainted && (
+      {req?.keyUse && <KeyUseDetails use={req.keyUse} pending={phase.phase === 'pending'} t={t} />}
+      {phase.phase === 'pending' && req?.keyUse?.above.map((l) => (
+        <p key={l.code} data-key-use-above={l.code} className="text-[11px] text-[var(--text-muted)]">{t(`room.approval.keyUse.${l.code}`)}</p>
+      ))}
+      {req?.tainted && !req.keyUse && (
         <p data-approval-outside className="text-[11px] text-[var(--text-muted)]">{req.skill?.importedApp && BOT_IMPORT_APP_NAMES[req.skill.importedApp] ? t('room.approval.outsideApp', { app: BOT_IMPORT_APP_NAMES[req.skill.importedApp] }) : t(req.skill?.imported ? 'room.approval.outsideFile' : 'room.approval.outside')}</p>
       )}
       {phase.phase === 'pending' && req?.ruleSkipped && (req.ruleSkippedCondition || req.ruleSkippedText?.trim()) && (
@@ -90,7 +95,7 @@ export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
               {t('room.approval.always')}
             </Button>
           )}
-          <Button size="sm" variant="primary" data-testid="approval-approve" disabled={busy} onClick={() => void decide('approve')}>{t('room.approval.approve')}</Button>
+          <Button size="sm" variant="primary" data-testid="approval-approve" disabled={busy} onClick={() => void decide('approve')}>{t(req?.keyUse ? 'room.approval.keyUse.allow' : 'room.approval.approve')}</Button>
         </div>
       )}
       {phase.phase === 'pending' && canAnswer && phase.canAlways && !req?.ruleSkipped && needs.length > 0 && (
@@ -107,7 +112,7 @@ export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
       {phase.phase === 'merging' && <p className="text-[12px] text-[var(--text-sub)]">{t('room.approval.merging')}</p>}
       {phase.phase === 'running' && <p className="text-[12px] text-[var(--text-sub)]">{t(phase.checking ? 'room.approval.actChecking' : 'room.approval.actRunning')}</p>}
       {phase.phase === 'approved' && (
-        <p className="text-[12px] text-[var(--text-sub)]">{t(phase.byRule ? 'room.approval.approvedByRule' : 'room.approval.approved')}{phase.recordedOnly ? ` · ${t('room.approval.recordedOnly')}` : ''}</p>
+        <p className="text-[12px] text-[var(--text-sub)]">{t(phase.byRule ? 'room.approval.approvedByRule' : req?.keyUse ? 'room.approval.keyUse.allowed' : 'room.approval.approved')}{phase.recordedOnly ? ` · ${t('room.approval.recordedOnly')}` : ''}</p>
       )}
       {phase.phase === 'executed' && (
         <p className="text-[12px] text-[var(--accent-green)]">{t(phase.act ? 'room.approval.actDone' : phase.byRule ? 'room.approval.mergedByRule' : 'room.approval.merged')}</p>
@@ -120,7 +125,7 @@ export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
         </p>
       )}
       {phase.phase === 'denied' && <p className="text-[12px] text-[var(--text-muted)]">{t('room.approval.denied')}</p>}
-      {phase.phase === 'expired' && <p className="text-[12px] text-[var(--text-muted)]">{t('room.approval.expired')}</p>}
+      {phase.phase === 'expired' && <p className="text-[12px] text-[var(--text-muted)]">{t(req?.keyUse?.closed ? `room.approval.keyUse.closed.${req.keyUse.closed}` : 'room.approval.expired')}</p>}
       {error && <p role="alert" className="text-[11px] text-[var(--accent-red)]">{error}</p>}
     </div>
   );

@@ -142,7 +142,10 @@ import { LOOK_TURN_SURFACE_REFUSAL, SHARED_SURFACE } from '../../../shared/botSu
 import { WAKE_LIMITS, botFanoutIdempotencyKey, type HeldFanoutArgs, type HeldWakeKind, type WakeItem } from '../../../shared/wake';
 import { getBotStore } from '../../factory/botStore';
 import { withBotWorkerAgent } from '../../../shared/botWorkerAgent';
-import { parseSecretNames, secretNamesRefusal } from '../../factory/secretGrants';
+import { keysAskedAbout, parseSecretNames, secretNamesRefusal } from '../../factory/secretGrants';
+import { getSecretStore } from '../../factory/secretStore';
+import { getKeyAsks, keyReason, type KeyAskInput } from '../../factory/keyAsk';
+import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from '../../factory/keyPermits';
 import { recordSignInUse } from '../../factory/vaultLog';
 import { getConnectorStore, isConnectionKey, type ConnectorStore } from '../../factory/connectorStore';
 import { gatewayConnectorsOf, gatewayReadyRefusal, gatewayShapeRefusal, workerGatewayOAuth, type GatewayOAuth } from '../../connectors/workerGateway';
@@ -870,6 +873,10 @@ export interface FanOutBotPort {
    *  (factory/botNotices.ts noticeWorkerStarts). Absent: nobody is told. */
   workerStartOutcome?(botId: string, outcome: BotWorkerStartOutcome): void;
 }
+
+/** What a fan-out the owner is asked about may carry: its key and caller,
+ *  and what its card shows (heldFanoutArgs). */
+const KEY_ASK_PARAMS: ReadonlySet<string> = new Set(['idempotencyKey', 'senderPtyId', 'titles', 'prompt', 'taskPrompts', 'preset', 'files', 'checkout', 'secretNames', 'connectors', 'threadId']);
 
 /** A fan-out held for a worker slot: the bot's arguments, and where its
  *  wake runs. */
@@ -1706,6 +1713,11 @@ export function registerFanOutRpc(
     // Whether that wake, or the conversation it runs in, carried outside
     // text: its tasks are marked tainted.
     let botWakeTainted = false;
+    // The same without what its own connections add: whether the asking wake
+    // or its conversation had read outside text.
+    let botReadOutside = false;
+    // The owner's yes to the keys this fan-out carries (factory/keyPermits.ts).
+    let keyPermit: string | null = null;
     // The wake's own mark, without its conversation's (a signed-in task's
     // check reads the two apart, gatewayShapeRefusal).
     let botWakeOwnTainted = false;
@@ -1772,6 +1784,7 @@ export function registerFanOutRpc(
       // earlier wake brought into the conversation is still in it.
       botWakeOwnTainted = botPort.currentWakeTainted(bot.botId) !== false || botTemplate(botProfile) === 'researcher' || workflow?.tainted === true;
       botWakeTainted = botWakeOwnTainted || (deps.conversationTainted ?? conversationTainted)(bot.botId) !== false;
+      botReadOutside = botWakeTainted;
       botWakeKind = botPort.currentWakeKind?.(bot.botId) ?? null;
       botWakeHandoff = botPort.currentWakeHandoff?.(bot.botId) ?? undefined;
       botRoutineRun = botPort.currentRoutineRun?.(bot.botId) ?? undefined;
@@ -1831,7 +1844,8 @@ export function registerFanOutRpc(
       // A connection's key reaches a worker only through its connection.
       const owned = names.filter((n) => isConnectionKey(n));
       if (owned.length > 0) return deny('INVALID_ARGUMENT', `not a key you can hand to a worker: ${owned.join(', ')}`);
-      const refusal = secretNamesRefusal({ botId: bot.botId, names });
+      // A key the owner is asked about first: asked once the request is whole (below).
+      const refusal = secretNamesRefusal({ botId: bot.botId, names, allowed: () => true });
       if (refusal) return deny('INVALID_ARGUMENT', refusal.message);
       secretNames = names;
     }
@@ -1872,7 +1886,7 @@ export function registerFanOutRpc(
         return deny('INVALID_ARGUMENT', `a task carries at most ${BOT_SECRET_LIMITS.NAMES_PER_FANOUT} keys, its connections' (and one per signed-in connection) included`);
       }
       if (keys.length > 0) {
-        const refusal = secretNamesRefusal({ botId: bot.botId, names: [], connectionNames: keys });
+        const refusal = secretNamesRefusal({ botId: bot.botId, names: [], connectionNames: keys, allowed: () => true });
         if (refusal) return deny('FAILED_PRECONDITION', refusal.message);
       }
       // Its tools return outside text: the task counts as started from it.
@@ -2140,6 +2154,30 @@ export function registerFanOutRpc(
         if (full && full.running >= full.limit) botPort.workersFull(bot, full);
         return deny('RESOURCE_EXHAUSTED', `this bot runs at most ${most} worker${most === 1 ? '' : 's'} at once: start at most ${most} task${most === 1 ? '' : 's'} per fan-out`);
       }
+      // Keys the owner is asked about first (factory/keyAsk.ts): without
+      // their yes to exactly this fan-out nothing starts, and they are asked.
+      // Before the slots, so that a bot is not woken for a free one only to
+      // ask. A workflow carries no keys, and its start could not wait.
+      const connectionKeys = (connectors ?? []).flatMap((c) => c.secrets.map((x) => x.secret));
+      const askedKeys = keysAskedAbout({ botId: bot.botId, names: secretNames ?? [], connectionNames: connectionKeys });
+      if (askedKeys.length > 0) {
+        const asks = getKeyAsks();
+        if (!asks || !heldRequest) return deny('FAILED_PRECONDITION', `the owner is asked before each use of ${askedKeys.join(', ')}, which is not possible here`);
+        // The card shows all of what the bot asked for, so nothing else is taken.
+        const unshown = Object.keys(params).filter((p) => !KEY_ASK_PARAMS.has(p));
+        if (unshown.length > 0) return deny('INVALID_ARGUMENT', `a task with ${askedKeys.join(', ')} is shown to the owner first, and takes no ${unshown.join(', ')}`);
+        const question: KeyAskInput = {
+          bot, request: { ...heldRequest, tainted: botReadOutside },
+          reason: keyReason({ bot: { botId: bot.botId, name: botProfile.name }, keys: [...new Set(askedKeys)], all: [...(secretNames ?? []), ...connectionKeys], connectors: connectors ?? [], readOutside: botReadOutside }, getSecretStore),
+          connectors: connectors ?? [],
+          tasks: parsed.titles.map((title, k) => ({
+            title, text: [sharedPrompt, parsed.taskPrompts[k]].filter((p) => p.length > 0).join('\n\n'),
+            ...(graph.files[k]?.length ? { files: [...graph.files[k]] } : {}),
+          })),
+        };
+        keyPermit = asks.permitFor(question);
+        if (!keyPermit) return deny('FAILED_PRECONDITION', asks.ask(question));
+      }
       if (full) {
         const held = botPort.workersFull(bot, full, heldRequest);
         const note = full.scope === 'bot'
@@ -2215,6 +2253,17 @@ export function registerFanOutRpc(
     // A task's own fan-out is also booked against its tree's live budget.
     const reservation = guards.reserve(key, parsed.titles.length, { ownerWorkspaceId: callerWorkspaceId, ...(bot ? { botId: bot.botId } : {}), ...(nested ? { root: nested.root } : {}) });
     if (!reservation.ok) return deny('RESOURCE_EXHAUSTED', reservation.message);
+    /** Nothing starts under this key: its booking goes, and the owner's yes
+     *  to its keys may be used by the next try. */
+    const releaseKey = (): void => {
+      guards.release(key);
+      giveBackKeyPermit(keyPermit);
+    };
+    // The owner's yes is this fan-out's from this tick on.
+    if (keyPermit && !useKeyPermit(keyPermit, key)) {
+      guards.release(key);
+      return deny('FAILED_PRECONDITION', 'the owner\'s yes to the keys of this task is no longer good; start it again and they are asked');
+    }
     if (bot) botPort?.recordFanoutKey(key, requested);
     // A held fan-out's wake booked its workers: the slot it was handed is
     // this booking's now (factory/heldFanouts.ts).
@@ -2293,7 +2342,7 @@ export function registerFanOutRpc(
       // otherwise a transient renderer miss would brick it until eviction.
       pending.delete(key);
       if (bot) botPort?.fanoutSettled?.(key, []);
-      guards.release(key);
+      releaseKey();
       return deny(preflight.code, preflight.message);
     }
     const callerRepoRoot = preflight.root;
@@ -2307,7 +2356,7 @@ export function registerFanOutRpc(
       if (refusal) {
         pending.delete(key);
         if (bot) botPort?.fanoutSettled?.(key, []);
-        guards.release(key);
+        releaseKey();
         return deny('FAILED_PRECONDITION', refusal);
       }
     }
@@ -2324,7 +2373,7 @@ export function registerFanOutRpc(
       if (notReady) {
         pending.delete(key);
         if (bot) botPort?.fanoutSettled?.(key, []);
-        guards.release(key);
+        releaseKey();
         return deny('FAILED_PRECONDITION', notReady);
       }
     }
@@ -2404,6 +2453,7 @@ export function registerFanOutRpc(
       // An owner's code task: its origin's, which task_fetch reads.
       ...(ownerRepoKey ? { repoKey: ownerRepoKey } : {}),
       ...(bot && secretNames ? { secretNames } : {}),
+      ...(keyPermit ? { keyPermit } : {}),
       ...(bot && connectors ? { connectors } : {}),
       ...(bot && gatewayConnectors.length > 0 ? { gatewayConnectors: gatewayConnectors.map((c) => c.name) } : {}),
     };
@@ -2492,7 +2542,7 @@ export function registerFanOutRpc(
           const reason: FanOutDenyReason =
             !verdict ? 'unavailable' : verdict.outcome === 'timeout' ? 'timeout' : 'declined';
           settle(key, { phase: 'denied', reason });
-          guards.release(key);
+          releaseKey();
           console.warn(`[fanout.rpc] fan-out ${key} denied (${reason})`);
           tellBot(noneStarted(fanoutDenialText(reason)));
           return;
@@ -2512,14 +2562,14 @@ export function registerFanOutRpc(
         const botRefusal = bot && botPort ? botPort.launchRefusal(bot.botId, botWakeId) : null;
         if (botRefusal) {
           settle(key, { phase: 'denied', reason: 'unavailable' });
-          guards.release(key);
+          releaseKey();
           console.warn(`[fanout.rpc] bot fan-out ${key} not launched: ${botRefusal}`);
           workflow?.onStartFailed(botRefusal);
           return;
         }
         if (!('root' in atApproval) || atApproval.root !== callerRepoRoot) {
           settle(key, { phase: 'denied', reason: 'repo-moved' });
-          guards.release(key);
+          releaseKey();
           console.warn(`[fanout.rpc] fan-out ${key} denied (repo-moved)`);
           tellBot(noneStarted(fanoutDenialText('repo-moved')));
           return;
@@ -2542,7 +2592,7 @@ export function registerFanOutRpc(
           .find((v) => !v.ok);
         if (customRefusal && !customRefusal.ok) {
           settle(key, { phase: 'denied', reason: 'custom-agent' });
-          guards.release(key);
+          releaseKey();
           console.warn(`[fanout.rpc] fan-out ${key} not launched: ${customRefusal.error}`);
           tellBot(noneStarted(fanoutDenialText('custom-agent')));
           return;
@@ -2552,7 +2602,7 @@ export function registerFanOutRpc(
         if (atLaunch) {
           const why = reserveRefusal(atLaunch, true);
           settle(key, { phase: 'denied', reason: 'usage-reserve', untilMs: atLaunch.untilMs, ...(reserveHeld ? { held: true } : {}) });
-          guards.release(key);
+          releaseKey();
           console.warn(`[fanout.rpc] fan-out ${key} not launched: the usage reserve holds its account`);
           tellBot(noneStarted(why));
           return;
@@ -2669,7 +2719,7 @@ export function registerFanOutRpc(
           });
         } catch (err) {
           settle(key, { phase: 'denied', reason: 'audit-unavailable' });
-          guards.release(key);
+          releaseKey();
           console.warn(`[fanout.rpc] fan-out ${key} denied (audit-unavailable): ${String(err)}`);
           tellBot(noneStarted(fanoutDenialText('audit-unavailable')));
           return;
@@ -2764,6 +2814,8 @@ export function registerFanOutRpc(
             },
           });
           holdsDependents = result.tasks.some((t) => t.pending);
+          // A started worker is what the owner's yes was for (counted as below).
+          if (result.tasks.some((t) => !!(t.workspaceId && t.taskId) && !t.launchFailed && !t.setupFailed)) spendKeyPermit(keyPermit);
           // Every task that started or could not start (a bot fan-out has no
           // dependents); a fan-out that failed before its tasks, all of them.
           tellBot(result.tasks.length === 0
@@ -2829,14 +2881,18 @@ export function registerFanOutRpc(
           // tasks that did start are counted by their open workspaces. Tasks
           // waiting on dependencies keep their booking: the service settles
           // each one as it launches or is dropped.
-          if (!holdsDependents) guards.settleStarted(key);
+          if (!holdsDependents) {
+            guards.settleStarted(key);
+            // Not when a worker started or a key went out under it.
+            giveBackKeyPermit(keyPermit);
+          }
         }
       } catch (err) {
         // Anything that throws before the spawn (a renderer round-trip, a git
         // call in the repo re-derivation) must not leave the key awaiting and
         // its cap reservation held until the app restarts.
         if (!terminal.has(key)) settle(key, { phase: 'denied', reason: 'unavailable' });
-        guards.release(key);
+        releaseKey();
         // ...nor booked as spawning, past commitStart.
         guards.settleStarted(key);
         console.error(`[fanout.rpc] fan-out ${key} aborted:`, err);
