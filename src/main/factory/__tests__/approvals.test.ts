@@ -1100,9 +1100,9 @@ describe('native tool requests (a Hermes bot asks mid-turn)', () => {
     r.svc.decide({ requestId: req?.requestId, decision: 'deny' }, 'desktop');
     await answer;
     notices.length = 0;
-    for (const [command, why] of [['echo '.repeat(3_000), 'put it into a script file'], ['echo \u202e/pmt/ fr- mr', 'do not show'], ['echo a\u200bb', 'do not show'], ['echo a\u{e0101}b', 'do not show'], [' ', 'empty']]) {
+    for (const [command, why] of [['echo '.repeat(3_000), 'put it into a script file'], ['echo \u202e/pmt/ fr- mr', 'do not show'], ['echo a\u200bb', 'do not show'], ['echo a\u{e0101}b', 'do not show']]) {
       await expect(r.svc.askNativeTool(binding(DEV), { title: 'x', command }, { timeoutMs: 60_000 })).resolves.toBe(false);
-      expect(notices.at(-1), command.slice(0, 12)).toMatchObject({ botId: DEV.id, topic: 'approval.decided', body: expect.stringContaining(why) });
+      expect(notices.at(-1), command.slice(0, 12)).toMatchObject({ botId: DEV.id, topic: 'approval.decided', quiet: true, card: true, body: expect.stringContaining(why) });
     }
     expect(new Set(notices.map((n) => n.key)).size).toBe(1);
     expect(r.svc.listForOperator(WS).some((x) => x.action === 'native_tool' && x.state === 'pending')).toBe(false);

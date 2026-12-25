@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import { AcpBrainAdapter, type AcpHermesPolicy } from '../AcpBrainAdapter';
+import { AcpBrainAdapter, editAsked, type AcpHermesPolicy } from '../AcpBrainAdapter';
 import { HERMES_MCP_MISSING_LEAD, HERMES_TOOLS_CHANGED_LEAD, HERMES_WEB_UNSAVED_LEAD, HERMES_TOOLS_UNREAD_LEAD } from '../../factory/engineError';
 import { commanderTokenWorkspace, resolveCommanderToken } from '../commanderTrust';
 import * as fs from 'node:fs';
@@ -476,6 +476,14 @@ const permRequest = (id: string, toolCallId: string, kind: string, command?: str
 });
 const answerOf = (child: FakeChild, id: string) =>
   (child.sent.find((s) => s.msg.id === id && s.msg.method === undefined)?.msg.result as Record<string, unknown> | undefined)?.outcome;
+
+describe('what a request without a command would do', () => {
+  it('is its title and each change, or what it was called with, whole', () => {
+    expect(editAsked('Edit a.sh', [{ type: 'content' }, { type: 'diff', path: '/w/a.sh', oldText: 'old', newText: 'new\nmore' }], { path: 'x' })).toBe('Edit a.sh\n\n/w/a.sh\n- old\n+ new\n+ more');
+    expect(editAsked('Edit a.sh', undefined, { path: '/w/a.sh', text: 'new' })).toBe('Edit a.sh\n\n{\n  "path": "/w/a.sh",\n  "text": "new"\n}');
+    expect(editAsked('Edit a.sh', undefined, {})).toBe('Edit a.sh');
+  });
+});
 
 describe('AcpBrainAdapter (Hermes preset)', () => {
   it('cards only command approvals: clarify, model confirmation and a second request are rejected at once; approve answers allow_once', async () => {

@@ -116,7 +116,7 @@ import { type CardNotice, GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, dmThreadId, 
 import { secretValueKind } from '../../shared/secretGuard';
 import type { FactoryRouter } from './factoryHost';
 import { factFromMergeEffect } from './factIngest';
-import { withoutHiddenText } from '../../shared/botTextScan';
+import { hasHiddenText, withoutHiddenText } from '../../shared/botTextScan';
 import { fenceFor } from '../../shared/markdownFence';
 import { redactStoredSecrets } from './secretRedaction';
 import { normalizeRepoKey } from './repoWatch';
@@ -1279,7 +1279,7 @@ export class ApprovalService {
       ? releaseCardLines(actPin, fields, { login, facts: ask, signedIn: actPin.mode === 'release' && signedIn })
       : actPin.kind !== 'release' ? actCardLines(actPin, fields, { login, repoKey, signedIn: TEXT_ACT_ACTIONS.has(act) && signedIn }) : [];
     // A name of the repository's own (a branch, a workflow) too.
-    if (lines.some(hidesText)) return refuse('invalid', 'a name on the owner\'s card holds characters that do not show; the owner has to do this on GitHub');
+    if (lines.some(hasHiddenText)) return refuse('invalid', 'a name on the owner\'s card holds characters that do not show; the owner has to do this on GitHub');
     // Measured as the room stores it: the owner reads all of what they approve.
     if (redactStoredSecrets([askLine(profile, reason), ...lines].join('\n')).length > ROOM_LIMITS.CARD_BODY_MAX) {
       return refuse('invalid', 'the text does not fit on the owner\'s card; write a shorter one');
@@ -1536,18 +1536,23 @@ export class ApprovalService {
     const reason = 'Hermes wants to run a command it flags as needing your approval.';
     const fence = fenceFor(command);
     const lines = ['', 'Approve to let it run this once; Deny refuses it. No answer in a few minutes refuses it too.', '', `${fence}text`, command, fence];
-    // The card shows the command that runs, all of it and as it is.
-    const problem = !command.trim() ? 'it is empty'
-      : redactStoredSecrets(command) !== command ? 'it holds a stored key\'s value, which the card would hide: use the key\'s name from the environment'
-      : hidesText(command) ? 'it holds characters that do not show: write it again without them'
-      : [askLine(profile, reason), ...lines].join('\n').length > ROOM_LIMITS.CARD_BODY_MAX ? 'it does not fit on the owner\'s card: put it into a script file in your work folder and run that' : null;
+    if (!command.trim()) return Promise.resolve(false);
+    // The card shows what runs, all of it and as it is.
+    const problem: { code: string; owner: string; bot: string } | null = redactStoredSecrets(command) !== command
+      ? { code: 'command.key', owner: 'it holds a saved key', bot: 'it holds a stored key\'s value: use the key\'s name from the environment' }
+      : hidesText(command) ? { code: 'command.hidden', owner: 'it holds characters that do not show', bot: 'it holds characters that do not show: write it again without them' }
+      : [askLine(profile, reason), ...lines].join('\n').length > ROOM_LIMITS.CARD_BODY_MAX
+        ? { code: 'command.long', owner: 'it is too long for a card', bot: 'it is too long for one: put it into a script file in your work folder and run that' } : null;
     if (problem) {
-      // Hermes takes a yes or a no only; the reason comes to the bot once a turn.
+      // Hermes takes a yes or a no only. The owner sees why in the chat, and the
+      // bot reads it with its next turn: quiet, so a command that is tried again
+      // starts no turn of its own.
       const guest = guestSourcedWake(wake);
       this.notice({
-        botId: bot.botId, workspaceId: bot.workspaceId, key: `native:${wake.wakeId}`, topic: 'approval.decided',
-        title: 'A command of yours did not run: the owner could not be asked about it.', body: `The command cannot go on the owner's card: ${problem}.`,
-        threadId: this.conversationThread(bot.botId, wake), repoKey: '', ...(guest ? { guest: true, tainted: true } : {}),
+        botId: bot.botId, workspaceId: bot.workspaceId, key: `native:${wake.wakeId}`, topic: 'approval.decided', quiet: true, card: true,
+        title: `Not run: a command from Hermes; ${problem.owner}`, notice: { code: problem.code, args: {} },
+        body: `Your command did not run: the owner is asked on a card, and ${problem.bot}.`,
+        threadId: this.conversationThread(bot.botId, wake), ...(guest ? { guest: true, tainted: true } : {}),
       });
       return Promise.resolve(false);
     }

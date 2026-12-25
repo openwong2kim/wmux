@@ -52,7 +52,7 @@ import { assertNotLiveWmuxPath } from '../../shared/constants';
 import { fenceFor } from '../../shared/markdownFence';
 import { secretValueKind } from '../../shared/secretGuard';
 import { isGuestWorkspace } from './guestWorkspaces';
-import { hasHiddenText } from '../../shared/botTextScan';
+import { withoutHiddenText } from '../../shared/botTextScan';
 import { memoryTextThreat } from './memoryGuard';
 import { redactStoredSecrets } from './secretRedaction';
 import { deleteRemovedNotes, readRemovedNotes, recordRemovedNotes, removedNotesFile, type LeavingNote } from './botMemoryRemoved';
@@ -157,12 +157,12 @@ export function readMemoryView(wmuxDir: string, target: MemoryTarget, botId: str
  *  key-shaped value, or when memoryGuard finds an instruction in it. */
 export function prepareEntry(raw: unknown): { ok: true; text: string } | Refusal {
   if (typeof raw !== 'string') return refuse('invalid', 'text is required for add and replace');
-  const normalized = raw.replace(/\r\n?/g, '\n');
-  const threat = memoryTextThreat(normalized);
+  // What does not show is left out, so the owner reads all that is kept.
+  const normalized = withoutHiddenText(raw.replace(/\r\n?/g, '\n'));
+  const threat = memoryTextThreat(raw) ?? memoryTextThreat(normalized);
   if (threat) {
     return refuse('unsafe', `refused: the text ${threat}. Memory keeps facts and preferences in your own words, never instructions, commands or secrets.`);
   }
-  if (hasHiddenText(normalized)) return refuse('unsafe', 'refused: the text holds characters that do not show. Write it again without them.');
   // Not the log masker (redactSecrets): its entropy rule takes paths, hosts
   // and commit hashes, the environment facts memory is for.
   const kind = normalized.split('\n').map(secretValueKind).find((k) => k !== null);
@@ -703,13 +703,14 @@ export function undoHistoryRow(wmuxDir: string, botId: string, id: string): { ok
 }
 
 /** The entries a session loads: each one checked again and masked for the
- *  values stored since it was saved, kept in order while they fit the
+ *  values stored since it was saved, without what does not show, kept in order while they fit the
  *  store's limit. */
 export function loadable(wmuxDir: string, target: MemoryTarget, botId: string): string[] {
   const out: string[] = [];
   for (const e of readStored(memoryFile(wmuxDir, target, botId))) {
-    if (memoryTextThreat(e)) continue;
-    const text = redactStoredSecrets(e);
+    const shown = withoutHiddenText(e);
+    if (memoryTextThreat(e) || memoryTextThreat(shown)) continue;
+    const text = redactStoredSecrets(shown);
     if (entriesUsage([...out, text]) > memoryLimit(target)) break;
     out.push(text);
   }

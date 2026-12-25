@@ -194,6 +194,9 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'app.notAnswered': { args: { app: 'string', why: 'string' }, titles: APP_NOT_ANSWERED.map((w) => `room.notice.app.notAnswered.${w}`) },
   // A bot on My Hermes: a wake not sent to it, one title per `refusal`
   // (myHermesTurn.ts), and a cancelled turn that did not end in time (myHermesHost.ts).
+  'command.long': titled('command.long'),
+  'command.hidden': titled('command.hidden'),
+  'command.key': titled('command.key'),
   'wake.refused': { args: { refusal: 'string' }, titles: OWN_HERMES_REFUSALS.map((r) => `room.notice.wake.refused.${r}`) },
   'turn.unsettled': titled('turn.unsettled'),
 };

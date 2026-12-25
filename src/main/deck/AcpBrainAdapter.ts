@@ -201,6 +201,17 @@ function textOfContent(content: unknown): string {
   return out;
 }
 
+/** What a request without a command would do, for the owner's card: its title,
+ *  then each change as the protocol gives it (a file, what goes, what comes),
+ *  or else what it was called with, whole. Pure. */
+export function editAsked(title: string, content: unknown, raw: Record<string, unknown>): string {
+  const lines = (sign: string, v: unknown): string[] => (typeof v === 'string' && v ? v.split('\n').map((l) => `${sign} ${l}`) : []);
+  const diffs = (Array.isArray(content) ? content : []).filter((c): c is Record<string, unknown> => !!c && typeof c === 'object' && (c as { type?: unknown }).type === 'diff');
+  const said = diffs.length > 0 ? diffs.flatMap((d) => ['', String(d.path ?? ''), ...lines('-', d.oldText), ...lines('+', d.newText)])
+    : Object.keys(raw).length > 0 ? ['', JSON.stringify(raw, null, 2)] : [];
+  return [title, ...said].join('\n').trim();
+}
+
 export class AcpBrainAdapter implements BrainAdapter {
   private readonly deps: AcpBrainAdapterDeps;
   private readonly _commanderToken: string;
@@ -533,7 +544,7 @@ export class AcpBrainAdapter implements BrainAdapter {
     const allowId = optionId('allow_once');
     const raw = (tc.rawInput && typeof tc.rawInput === 'object' ? tc.rawInput : {}) as Record<string, unknown>;
     const title = typeof tc.title === 'string' ? tc.title : '';
-    const command = typeof raw.command === 'string' && raw.command ? raw.command : title;
+    const command = typeof raw.command === 'string' && raw.command ? raw.command : editAsked(title, tc.content, raw);
     const abort = new AbortController();
     const pending = { id, rejectId, abort };
     this.pendingPermission = pending;
