@@ -87,7 +87,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         // wmux: a height change is no output (`break_before_input`).
         self.input_row = input.map(|input| InputRow {
             cursor: (self.cursor.point, pending_wrap),
-            history: self.history_size(),
+            line: self.line_number(self.cursor.point.line),
             ..input
         });
 
@@ -734,9 +734,9 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             (Some(input), _) => input.offset,
             // The cursor is in front of the input: no break.
             (None, Some((line, cell)))
-                if line == start.0 + self.history_size() as i32 && offset < cell => 0,
+                if line == self.line_number(start) && offset < cell => 0,
             // The row the prompt ended in.
-            (None, Some((line, cell))) if line == start.0 + self.history_size() as i32 => {
+            (None, Some((line, cell))) if line == self.line_number(start) => {
                 let (mut line, mut row) = (start, 0);
                 while line < cursor.line && row + wrapped_length(&self[line]) <= cell {
                     row += wrapped_length(&self[line]);
@@ -746,7 +746,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             },
             _ => offset - cursor_column,
         };
-        let prompt = self.prompt.filter(|&(line, _)| line == start.0 + self.history_size() as i32);
+        let prompt = self.prompt.filter(|&(line, _)| line == self.line_number(start));
 
         // A paragraph that began in the history begins at the top of the screen
         // for ConPTY.
@@ -853,24 +853,37 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         // ConPTY's saved cursor stays where it is on the screen.
         self.saved_cursor.point.column = min(self.saved_cursor.point.column, Column(columns - 1));
         self.display_offset = min(self.display_offset, self.history_size());
-        self.prompt = before.prompt.map(|cell| (start as i32 - gone as i32, cell));
+        // `start` counts from the oldest row, `gone` of which leave.
+        self.dropped += gone;
+        self.prompt = before.prompt.map(|cell| (start + self.dropped - gone, cell));
         self.input_row = Some(InputRow {
             offset: before.input,
             cursor: (self.cursor.point, self.cursor.input_needs_wrap),
-            history: self.history_size(),
+            line: self.line_number(self.cursor.point.line),
         });
     }
 
     /// The shell places the cursor (CSI H): the first time in a paragraph, it
     /// stands where the prompt ended (`notePrompt` in conptyReflow.ts).
-    pub(crate) fn note_prompt(&mut self) {
+    pub(crate) fn note_prompt(&mut self, home: bool) {
+        if home {
+            self.prompt = None; // a screen is begun anew, there is no input here
+            return;
+        }
         let mut line = self.cursor.point.line;
         let mut cell = self.cursor.point.column.0 + usize::from(self.cursor.input_needs_wrap);
-        while line > self.topmost_line() && wraps(&self[line - 1i32]) {
+        for rows in 0.. {
+            if line == self.topmost_line() || !wraps(&self[line - 1i32]) {
+                break;
+            }
+            // The rows a prompt with its input may span.
+            if rows == 50 {
+                return;
+            }
             line -= 1i32;
             cell += wrapped_length(&self[line]);
         }
-        let line = line.0 + self.history_size() as i32;
+        let line = self.line_number(line);
         // At cell 0 no prompt ended: PSReadLine parks the cursor on the next
         // row when the input fills one.
         if cell > 0 && self.prompt.is_none_or(|(noted, _)| noted != line) {
@@ -878,8 +891,20 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         }
     }
 
+    /// The screen was erased, and the prompt with it.
+    pub(crate) fn forget_prompt(&mut self) {
+        self.prompt = None;
+        self.input_row = None;
+    }
+
+    /// Counted from the first line there ever was, so it stays with a line.
+    fn line_number(&self, line: Line) -> usize {
+        self.dropped + (line.0 + self.history_size() as i32) as usize
+    }
+
     fn is_untouched(&self, input: &InputRow, pending_wrap: bool) -> bool {
-        input.cursor == (self.cursor.point, pending_wrap) && input.history == self.history_size()
+        input.cursor == (self.cursor.point, pending_wrap)
+            && input.line == self.line_number(self.cursor.point.line)
     }
 
     /// The first cursor question after a resize, with nothing written in
@@ -977,8 +1002,10 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         }
         base = max(base, rows.len() - self.lines);
         self.raw.replace_inner(wmux_alloc::collect(rows.drain(..).rev(), REFLOW));
+        // `from` counts from the oldest row, `gone` of which have left.
+        self.dropped += gone;
         self.prompt = self.prompt.map(|(_, cell)| {
-            ((from + 1) as i32 - gone as i32, cell.saturating_sub(input.offset))
+            (from + 1 + self.dropped - gone, cell.saturating_sub(input.offset))
         });
         self.cursor.point = Point::new(Line((row - base) as i32), Column(min(cursor.1, columns - 1)));
         self.cursor.input_needs_wrap = cursor.1 == columns;

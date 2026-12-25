@@ -120,9 +120,9 @@ pub enum Scroll {
 struct InputRow {
     /// The cells of the cursor's paragraph in front of its row then.
     offset: usize,
-    /// The cursor and the history since, which any output changes.
+    /// The cursor and its line's number since, which any output changes.
     cursor: (Point, bool),
-    history: usize,
+    line: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -167,10 +167,15 @@ pub struct Grid<T> {
     #[cfg_attr(feature = "serde", serde(skip))]
     input_row: Option<InputRow>,
 
-    /// wmux: on ConPTY, where the last prompt ended (`note_prompt`): the first
-    /// line of its paragraph, counted from the oldest, and its cell in it.
+    /// wmux: on ConPTY, where the last prompt ended (`note_prompt`): the number
+    /// of its paragraph's first line, and its cell in it.
     #[cfg_attr(feature = "serde", serde(skip))]
-    prompt: Option<(i32, usize)>,
+    prompt: Option<(usize, usize)>,
+
+    /// wmux: the rows that left the history at its cap: with them a line keeps
+    /// its number (`line_number`).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    dropped: usize,
 
     /// Lines in the grid. Each row holds a list of cells corresponding to the
     /// columns in that row.
@@ -206,6 +211,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             conpty_rows: false,
             input_row: None,
             prompt: None,
+            dropped: 0,
             cursor: Cursor::default(),
             lines,
             columns,
@@ -333,6 +339,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         // Only rotate the entire history if the active region starts at the top.
         if region.start == 0 {
             // Create scrollback for the new lines.
+            let kept = self.max_scroll_limit - self.history_size();
+            self.dropped += positions.saturating_sub(kept);
             self.increase_scroll_limit(positions);
 
             // Swap the lines fixed at the top to their target positions after rotation.

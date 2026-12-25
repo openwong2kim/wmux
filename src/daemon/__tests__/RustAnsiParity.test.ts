@@ -621,6 +621,11 @@ const conpty: Case[] = [
   resizedThrough('conpty-asked-with-prompt-and-input-wrapped', [30, 8], [[`${PROMPT}\x1b[2;11Hecho a rather long line of input`, [60, 8]], ['\x1b[6nx', [26, 8]]], '\x1b[6nx'),
   resizedThrough('conpty-wide-glyph-rewritten-behind-a-gap', [30, 4], [[`${'\ud55c\uae00 '.repeat(5)}abc\ub2e4\ub978\r\ub354`, [24, 4]]], 'x'),
   resizedThrough('conpty-asked-in-front-of-the-input', [21, 8], [[`${PROMPT}\x1b[2;1H`, [60, 8]]], '\x1b[6nx'),
+  // Only CSI H and CSI f place the input; a themed prompt moves by column, too.
+  resizedThrough('conpty-asked-themed-prompt', [30, 8], [[`PS\x1b[3G${PROMPT.slice(2)}\x1b[2;11Hdir`, [60, 8]]], '\x1b[6nx'),
+  resizedThrough('conpty-asked-after-an-erased-screen', [30, 8], [[`ok> \x1b[1;5Hcls\x1b[2J\x1b[H\r${PROMPT}\x1b[2;11Hdir`, [60, 8]]], '\x1b[6nx'),
+  resizedThrough('conpty-no-break-space', [30, 8], [[`${'b'.repeat(28)}\u00a0\r\n${PROMPT}`, [14, 8]]], 'x'),
+  resizedThrough('conpty-erased-glyph-behind-a-gap', [10, 6], [['aaaaaaaaa\ud55c\x1b[2;1H\x1b[2X\r\nout', [10, 5]]], ''),
   resizedThrough('conpty-asked-after-output', [31, 8], [[PROMPT, [50, 8]], ['z', [50, 8]]], '\x1b[6nx'),
   resizedThrough('conpty-asked-korean', [21, 8], [['C:\\work\\\ud55c\uae00 \ud3f4\ub354\\\ub2e4\ub978 \ud3f4\ub354> \ud55c', [40, 8]]], '\x1b[6nx'),
   resizedThrough('conpty-narrow-and-short', [60, 10], [[`${longRows}\r\n${PROMPT}`, [20, 5]], ['', [60, 10]]], 'x'),

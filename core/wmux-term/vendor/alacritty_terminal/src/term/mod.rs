@@ -1105,6 +1105,26 @@ impl<T> Term<T> {
         cursor_cell.extra = extra;
     }
 
+    /// wmux: upstream's `goto`, which the other cursor moves use too.
+    #[inline]
+    fn put_cursor(&mut self, line: i32, col: usize) {
+        let line = Line(line);
+        let col = Column(col);
+
+        trace!("Going to: line={line}, col={col}");
+        let (y_offset, max_y) = if self.mode.contains(TermMode::ORIGIN) {
+            (self.scroll_region.start, self.scroll_region.end - 1)
+        } else {
+            (Line(0), self.bottommost_line())
+        };
+
+        self.damage_cursor();
+        self.grid.cursor.point.line = cmp::max(cmp::min(line + y_offset, max_y), Line(0));
+        self.grid.cursor.point.column = cmp::min(col, self.last_column());
+        self.damage_cursor();
+        self.grid.cursor.input_needs_wrap = false;
+    }
+
     /// wmux: the row above `line` no longer wraps into it: xterm clears
     /// `line`'s isWrapped (EL 2, EL 0 from column 0, ED). Not a write, so a
     /// widen's empty cells on that row stay empty (`Row::take_wrap`).
@@ -1356,38 +1376,23 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn goto(&mut self, line: i32, col: usize) {
-        let line = Line(line);
-        let col = Column(col);
-
-        trace!("Going to: line={line}, col={col}");
-        let (y_offset, max_y) = if self.mode.contains(TermMode::ORIGIN) {
-            (self.scroll_region.start, self.scroll_region.end - 1)
-        } else {
-            (Line(0), self.bottommost_line())
-        };
-
         // wmux: PowerShell on ConPTY begins its input here (`note_prompt`).
         if self.grid.conpty_rows {
-            self.grid.note_prompt();
+            self.grid.note_prompt(line == 0 && col == 0);
         }
-
-        self.damage_cursor();
-        self.grid.cursor.point.line = cmp::max(cmp::min(line + y_offset, max_y), Line(0));
-        self.grid.cursor.point.column = cmp::min(col, self.last_column());
-        self.damage_cursor();
-        self.grid.cursor.input_needs_wrap = false;
+        self.put_cursor(line, col);
     }
 
     #[inline]
     fn goto_line(&mut self, line: i32) {
         trace!("Going to line: {line}");
-        self.goto(line, self.grid.cursor.point.column.0)
+        self.put_cursor(line, self.grid.cursor.point.column.0)
     }
 
     #[inline]
     fn goto_col(&mut self, col: usize) {
         trace!("Going to column: {col}");
-        self.goto(self.grid.cursor.point.line.0, col)
+        self.put_cursor(self.grid.cursor.point.line.0, col)
     }
 
     #[inline]
@@ -1419,7 +1424,7 @@ impl<T: EventListener> Handler for Term<T> {
 
         let line = self.grid.cursor.point.line - lines;
         let column = self.grid.cursor.point.column;
-        self.goto(line.0, column.0)
+        self.put_cursor(line.0, column.0)
     }
 
     #[inline]
@@ -1428,7 +1433,7 @@ impl<T: EventListener> Handler for Term<T> {
 
         let line = self.grid.cursor.point.line + lines;
         let column = self.grid.cursor.point.column;
-        self.goto(line.0, column.0)
+        self.put_cursor(line.0, column.0)
     }
 
     #[inline]
@@ -1554,7 +1559,7 @@ impl<T: EventListener> Handler for Term<T> {
         trace!("Moving down and cr: {lines}");
 
         let line = self.grid.cursor.point.line + lines;
-        self.goto(line.0, 0)
+        self.put_cursor(line.0, 0)
     }
 
     #[inline]
@@ -1562,7 +1567,7 @@ impl<T: EventListener> Handler for Term<T> {
         trace!("Moving up and cr: {lines}");
 
         let line = self.grid.cursor.point.line - lines;
-        self.goto(line.0, 0)
+        self.put_cursor(line.0, 0)
     }
 
     /// Insert tab at cursor position.
@@ -2011,6 +2016,9 @@ impl<T: EventListener> Handler for Term<T> {
     #[inline]
     fn clear_screen(&mut self, mode: ansi::ClearMode) {
         trace!("Clearing screen: {mode:?}");
+        if self.grid.conpty_rows {
+            self.grid.forget_prompt();
+        }
         let bg = self.grid.cursor.template.bg;
 
         let screen_lines = self.screen_lines();
@@ -2273,7 +2281,7 @@ impl<T: EventListener> Handler for Term<T> {
             NamedPrivateMode::LineWrap => self.mode.insert(TermMode::LINE_WRAP),
             NamedPrivateMode::Origin => {
                 self.mode.insert(TermMode::ORIGIN);
-                self.goto(0, 0);
+                self.put_cursor(0, 0);
             },
             NamedPrivateMode::ColumnMode => self.deccolm(),
             NamedPrivateMode::BlinkingCursor => {
@@ -2465,7 +2473,7 @@ impl<T: EventListener> Handler for Term<T> {
         let screen_lines = Line(self.screen_lines() as i32);
         self.scroll_region.start = cmp::min(start, screen_lines);
         self.scroll_region.end = cmp::min(end, screen_lines);
-        self.goto(0, 0);
+        self.put_cursor(0, 0);
     }
 
     #[inline]
