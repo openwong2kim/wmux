@@ -12,6 +12,7 @@ extern "system" {
 #[link(name = "user32")]
 extern "system" {
     fn SetForegroundWindow(h: H) -> i32; fn GetForegroundWindow() -> H; fn ShowWindow(h: H, c: i32) -> i32; fn SendInput(n: u32, i: *const [u32; 10], s: i32) -> u32;
+    fn EnumWindows(f: unsafe extern "system" fn(H, isize) -> i32, l: isize) -> i32; fn IsWindowVisible(h: H) -> i32; fn GetWindowTextLengthW(h: H) -> i32; fn SystemParametersInfoW(a: u32, u: u32, p: H, f: u32) -> i32;
     fn GetWindowThreadProcessId(h: H, p: *mut u32) -> u32; fn AttachThreadInput(a: u32, b: u32, on: i32) -> i32; fn PostMessageW(h: H, m: u32, w: usize, l: isize) -> i32; fn VkKeyScanW(c: u16) -> i16; fn MapVirtualKeyW(c: u32, t: u32) -> u32;
 }
 unsafe fn key(vk: u16, unicode: u16, up: bool, ext: bool) {
@@ -22,11 +23,13 @@ unsafe fn key(vk: u16, unicode: u16, up: bool, ext: bool) {
     if SendInput(1, &i, 40) != 1 { eprintln!("SendInput failed {}", GetLastError()); std::process::exit(3); }
     sleep(Duration::from_millis(12));
 }
+static mut WANT: u32 = 0; static mut FOUND: H = null_mut();
+unsafe extern "system" fn each(h: H, _: isize) -> i32 { let mut p = 0; GetWindowThreadProcessId(h, &mut p); if p == WANT && IsWindowVisible(h) != 0 && GetWindowTextLengthW(h) > 0 { FOUND = h; return 0; } 1 }
 fn main() {
-    let a: Vec<String> = std::env::args().collect(); let pid: u32 = a[1].parse().unwrap();
+    let a: Vec<String> = std::env::args().collect(); let window = a[1].starts_with('@'); let pid: u32 = a[1].trim_start_matches('@').parse().unwrap();
     unsafe {
         FreeConsole();
-        if AttachConsole(pid) == 0 { eprintln!("attach failed {}", GetLastError()); std::process::exit(2); }
+        if !window && AttachConsole(pid) == 0 { eprintln!("attach failed {}", GetLastError()); std::process::exit(2); }
         SetConsoleCtrlHandler(null_mut(), 1);
         if a[2] == "read" {
             let n: Vec<u16> = "CONOUT$\0".encode_utf16().collect(); let h = CreateFileW(n.as_ptr(), 0xC000_0000, 3, null_mut(), 3, 0, null_mut());
@@ -35,10 +38,12 @@ fn main() {
             // Attached to that console, stdout still is the pipe we were given.
             print!("{}", text.trim_end()); return;
         }
-        let w = GetConsoleWindow();
+        let w = if window { WANT = pid; EnumWindows(each, 0); FOUND } else { GetConsoleWindow() };
+        // Off that console again, or its Ctrl+C ends this helper with the key still down.
+        FreeConsole(); if w.is_null() { eprintln!("no window"); std::process::exit(5); }
         if a[2] == "close" { PostMessageW(w, 0x10, 0, 0); return; }
-        ShowWindow(w, 9);
-        let fg = GetWindowThreadProcessId(GetForegroundWindow(), null_mut()); let me = GetCurrentThreadId(); AttachThreadInput(me, fg, 1); key(0x12, 0, false, false); SetForegroundWindow(w); key(0x12, 0, true, false); AttachThreadInput(me, fg, 0);
+        if !window { ShowWindow(w, 9); } SystemParametersInfoW(0x2001, 0, null_mut(), 0); SetForegroundWindow(w); sleep(Duration::from_millis(120));
+        if GetForegroundWindow() != w { let fg = GetWindowThreadProcessId(GetForegroundWindow(), null_mut()); let me = GetCurrentThreadId(); AttachThreadInput(me, fg, 1); key(0x12, 0, false, false); SetForegroundWindow(w); key(0x12, 0, true, false); AttachThreadInput(me, fg, 0); }
         sleep(Duration::from_millis(200)); if GetForegroundWindow() != w { eprintln!("not in front"); std::process::exit(4); }
         for spec in &a[3..] {
             if let Some(t) = spec.strip_prefix("text:") { for c in t.encode_utf16() { let s = VkKeyScanW(c); if s == -1 { key(0, c, false, false); key(0, c, true, false); } else { if s & 0x100 != 0 { key(0x10, 0, false, false); } if s & 0x600 == 0x600 { key(0, c, false, false); key(0, c, true, false); } else { key(s as u16 & 255, 0, false, false); key(s as u16 & 255, 0, true, false); } if s & 0x100 != 0 { key(0x10, 0, true, false); } } } continue; }
