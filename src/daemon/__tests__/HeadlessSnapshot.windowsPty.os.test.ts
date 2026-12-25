@@ -8,6 +8,8 @@
  * Seeded and deterministic. The rules only differ when the cursor is on the
  * bottom row with history above the screen at the moment the pane grows.
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Terminal } from '@xterm/headless';
 import { generateSnapshotUnqueued } from '../HeadlessSnapshot';
@@ -16,6 +18,7 @@ import { RingBuffer } from '../RingBuffer';
 import { serializeSession } from '../sessionSerialize';
 import { snapshotTestTerminal, writeTerminal } from '../snapshotTestTerminal';
 import { xtermWindowsPty, type XtermWindowsPty } from '../../shared/conptyWindows';
+import { applyConptyMode } from '../../shared/terminal/conptyReflow';
 import { available, modulePath } from './_rustParity';
 
 const CONPTY = xtermWindowsPty('win32', 26200) as XtermWindowsPty;
@@ -23,7 +26,7 @@ const CONPTY = xtermWindowsPty('win32', 26200) as XtermWindowsPty;
 /** A terminal configured like the renderer's (useTerminal), with or without the ConPTY mode. */
 function viewer(cols: number, rows: number, windowsPty: XtermWindowsPty | undefined): Terminal {
   const t = snapshotTestTerminal(cols, rows);
-  if (windowsPty) t.options.windowsPty = windowsPty;
+  applyConptyMode(t, windowsPty);
   return t;
 }
 
@@ -167,5 +170,35 @@ describe('daemon.serializeSession carries the session\'s ConPTY mode', () => {
     const b = viewer(c.cols, c.to, CONPTY);
     await writeTerminal(b, Buffer.from(out.payloadBase64, 'base64'));
     expect(view(b)).toEqual(view(await live(c, history, CONPTY)));
+  });
+});
+
+describe('a prompt that wraps, in a pane that changes its width', () => {
+  type Step = { data: string } | { cols: number; rows: number } | { reply: string } | { at: string; typed: string };
+  const { sessions } = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'conptyPromptResize.json'), 'utf8')) as {
+    sessions: Array<{ name: string; cols: number; rows: number; steps: Step[] }>;
+  };
+
+  it.each(sessions)('$name: the prompt stays whole, the input stands behind it, and so does the cursor', async ({ cols, rows, steps }) => {
+    const t = viewer(cols, rows, CONPTY);
+    const replies: string[] = [];
+    t.onData((data) => { if (data.endsWith('R')) replies.push(data); });
+    for (const step of steps) {
+      if ('cols' in step) t.resize(step.cols, step.rows);
+      else if ('data' in step) await writeTerminal(t, step.data);
+      else if ('reply' in step) expect(replies.shift(), 'the cursor ConPTY is told').toBe(step.reply);
+      else {
+        const b = t.buffer.active;
+        const cells = (from: number, to: number): string => {
+          let s = '';
+          for (let y = from; y < b.length && y <= to; y++) s += b.getLine(y)?.translateToString(true, 0, y === b.baseY + b.cursorY && to === y ? b.cursorX : undefined) ?? '';
+          return s.replace(/ /g, '');
+        };
+        const cursorRow = b.baseY + b.cursorY;
+        const input = step.typed.replace(/ /g, '');
+        // Up to the cursor: the folder's last letters, the prompt's end, the input.
+        expect(cells(Math.max(0, cursorRow - 4), cursorRow), step.at).toMatch(new RegExp(`(one-row|that-fits|\uc774\ub984)>${input}$`));
+      }
+    }
   });
 });

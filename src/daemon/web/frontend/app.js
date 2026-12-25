@@ -219,12 +219,14 @@
   /** Apply the switch a snapshot `meta` carries; true when it carried one. */
   /**
    * The session's ConPTY mode from a stream meta: set on the viewer before it
-   * resizes, so a taller pane adds blank rows as ConPTY does and as the
-   * daemon's snapshot of the pane does.
+   * resizes, so a resize does what ConPTY does and what the daemon's snapshot
+   * of the pane does (src/shared/terminal/conptyReflow.ts).
    */
   function applyWindowsPty(t, m) {
     if (!t || !m || !m.windowsPty || typeof m.windowsPty !== 'object') return;
-    t.options.windowsPty = m.windowsPty;
+    var shared = window.wmuxTerminalShared;
+    if (shared && shared.applyConptyMode) shared.applyConptyMode(t, m.windowsPty);
+    else t.options.windowsPty = m.windowsPty;
   }
 
   function inlineImagesFromMeta(m) {

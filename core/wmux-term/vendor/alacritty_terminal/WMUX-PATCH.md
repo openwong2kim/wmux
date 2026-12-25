@@ -30,6 +30,16 @@ Local changes:
   history row is dropped at the scrollback cap. With `Grid::conpty_rows` set
   (`Term::set_conpty_rows`, xterm's `windowsPty` mode) history is never pulled
   down: xterm then always adds blank rows (`Buffer.ts` `resize`).
+- `src/grid/resize.rs` `before_conpty_reflow`, `finish_conpty_reflow`: with
+  `Grid::conpty_rows` set, a width change reflows every paragraph, the cursor's
+  too, and puts the cursor back on its character and the screen on the rows
+  ConPTY keeps. None of xterm's cursor rules below apply then.
+  `break_before_input` (called by `src/term/mod.rs` `device_status` for
+  `CSI 6 n`) gives the input's row its own row back before the first cursor
+  report after a resize. Both follow src/shared/terminal/conptyReflow.ts, which
+  gives the reasons and does the same to xterm; `RustAnsiParity.test.ts`
+  compares the two. `Row::blank_from` and `GridCell::is_blank` serve them.
+  Added 2026-12-25.
 - `src/grid/resize.rs` `shrink_columns`: after the reflow, the cursor row
   follows xterm's rule rather than its content (`Buffer.ts` `_reflowSmaller`,
   the viewport adjustment at lines 466-486 in 6.1.0-beta.336). With no history,
