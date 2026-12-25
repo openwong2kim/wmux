@@ -59,7 +59,7 @@ describe('screen rules file', () => {
     const slow: string[] = [];
     for (const { table, id, rule } of rows) {
       const re = new RegExp(rule.pattern, rule.flags);
-      for (const row of worstRows(rule.pattern)) {
+      for (const row of worstRows(rule.pattern, rule.flags)) {
         expect(row.length).toBeLessThanOrEqual(ROW_MAX_LENGTH);
         const took = time(re, row);
         if (took > 3 * plain) slow.push(`${table}/${id}: ${(took / plain).toFixed(1)}x on ${JSON.stringify(row.slice(0, 40))}`);
@@ -80,6 +80,13 @@ describe('patternProblem', () => {
     ['x\\p{L}', 'uses a Unicode property'],
     ['a{1,5000}', 'repeats more than 1000 times'],
     ['x' + 'a*'.repeat(40), 'has more than 32 open repeats'],
+    // Each repeat has a class of its own, and `x` is in all of them.
+    ['^[ax]*[Ax]*[1x]*[.x]*y', 'has too many repeats that can take the same text'],
+    ['^[ab]*ab[ab]*ab[ab]*y', 'has too many repeats that can take the same text'],
+    ['^\\w*(?:-|\\s?)\\w*[^)]*!', 'has too many repeats that can take the same text'],
+    // Not tied to the start of the row, so every character may be where it begins.
+    ['\\s*\\s*y', 'has too many repeats that can take the same text'],
+    ['[ab]{1,2}'.repeat(50), 'has too many repeats that can take the same text'],
     ['x'.repeat(600), 'must be 1 to 512 characters'],
     ['', 'must be 1 to 512 characters'],
     ['a(', 'is not a valid pattern'],
@@ -94,19 +101,22 @@ describe('patternProblem', () => {
   });
 
   it('allows the shapes the readers need', () => {
-    for (const source of ['^[\\s│]*Do\\s*you\\?$', '(?<=\\(\\d+[smh]\\b[^()]*)·', '^─{8,}$', '(?:a+|b{2,10})?c', '[\\](*+]x', '\\x1b\\]0;[^\\x07]*x']) {
+    for (const source of ['^[\\s│]*Do\\s*you\\?$', '(?<=\\(\\d+[smh]\\b[^()]*)·', '^─{8,}$', '(?:a+|b{2,10})?c', '^a*xb*xa*y', '^\\s*esc\\s*to\\s*cancel', '[\\](*+]x', '\\x1b\\]0;[^\\x07]*x']) {
       expect(patternProblem(source), source).toBeNull();
     }
   });
 
-  it('builds rows that make an allowed but slow pattern show it', () => {
-    const slow = 'x\\s*\\s*\\s*y';
+  it.each([
+    ['one repeat tried from every character', '[ab]+c', '[ab]c'],
+    ['two that share a character', '^[ax]*[Ax]*y', '^[ax]*[AX]*y'],
+    ['two that share the text between them', '^[ab1]*ab[Aab]*y', '^[ab1]*ab[A]*y'],
+  ])('builds rows that make an allowed but slow pattern show it: %s', (_name, slow, quick) => {
     expect(patternProblem(slow)).toBeNull();
-    const time = (source: string): number => Math.max(...worstRows(source, 1_500).map((row) => {
+    const time = (source: string): number => Math.max(...worstRows(source, '', 8_000).map((row) => {
       const from = performance.now();
       new RegExp(source).test(row);
       return performance.now() - from;
     }));
-    expect(time(slow)).toBeGreaterThan(20 * time('x\\s*y'));
+    expect(time(slow)).toBeGreaterThan(20 * time(quick));
   });
 });

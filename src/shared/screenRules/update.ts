@@ -5,16 +5,21 @@
 // every rule it does not name stays as bundled. It is taken whole or not at
 // all, and with none in force the readers have the bundled rules.
 //
-// Not every rule can be updated (updatable): one that decides when wmux types
-// into a pane or presses a key is changed only by a release, and so is one
-// whose reader looks for fixed words first, which a new pattern alone would
-// not reach.
+// Not every rule can be updated (updatable). One that takes part in when wmux
+// types into a pane or presses a key is changed only by a release. So is one a
+// new pattern alone would not repair, because code beside it looks for fixed
+// words or a locked rule reads the same dialog: such an update would be taken
+// and do nothing.
+//
+// An update adds wording and never takes any away: people run old versions of
+// an agent too, so each new pattern must still match the rows in samples.json.
 import { patternProblem } from './patternCost';
 import { APPROVAL_RULES } from './approval';
 import { IDENTITY_RULES } from './identity';
 import { PROMPT_READY_RULES } from './promptReady';
+import samples from './samples.json';
 import { SPINNER_RULES } from './spinner';
-import { SCREEN_RULES_FILE, type ScreenRule, type ScreenRuleTable } from './table';
+import { SCREEN_RULES_FILE, type ScreenRule, type ScreenRuleData, type ScreenRuleTable } from './table';
 import { TRUST_PROMPT_RULES } from './trustPrompt';
 
 export interface ScreenRuleUpdate {
@@ -50,10 +55,18 @@ const TABLES: Record<ScreenRuleTable, Readonly<Record<string, ScreenRule>>> = {
 const UPDATABLE_READERS: Record<ScreenRuleTable, readonly string[]> = {
   approval: ['line'],
   identity: ['gate', 'chrome'],
-  promptReady: ['line'],
-  spinner: ['line', 'gate', 'wait'],
-  trustPrompt: ['ready', 'line', 'chrome'],
+  // `line` too: its match reads as `waiting`, on which a queued prompt is typed (daemon/sessionPromptDelivery).
+  promptReady: [],
+  // Not `gate`: Stop and Rewind read it before they press Esc (daemon/transcript: chatScreenGate, interruptChatTurn, openClaudeRewind).
+  spinner: ['line', 'wait'],
+  // Not `ready`: it only asks for a read of the screen, which goes by the `screen` rules and the detector's own hint words.
+  trustPrompt: ['line', 'chrome'],
 };
+/** On a pane Claude owns the detector reads these questions with words of its own (scanDialog), not with the rule. */
+const SCANNED_QUESTIONS = new Set(['approval/claude.line.proceed', 'approval/claude.line.editQuestion', 'approval/claude.line.editVerb']);
+/** Per updatable rule, rows its agent draws (recorded where a capture has one), in the form its reader gets them. */
+export const SCREEN_RULE_SAMPLES: Readonly<Record<string, readonly string[]>> = samples;
+const ALL_SAMPLES: readonly string[] = Object.values(samples).flat();
 /** checkGates looks for these agents' fixed words before their patterns. */
 const FIXED_WORD_GATES = new Set(['claude', 'kiro', 'grok']);
 
@@ -72,12 +85,19 @@ function find(key: string): { table: ScreenRuleTable; id: string; rule: ScreenRu
   return { table, id, rule: TABLES[table][id] };
 }
 
+/** The rule's pattern as this release has it, whatever is in force. */
+function bundledPattern(key: string): RegExp {
+  const at = key.indexOf('/');
+  const { pattern, flags } = (SCREEN_RULES_FILE.tables[key.slice(0, at) as ScreenRuleTable] as Record<string, ScreenRuleData>)[key.slice(at + 1)];
+  return new RegExp(pattern, flags);
+}
+
 /** Whether an update may replace the rule. */
 export function updatable(key: string): boolean {
   const found = find(key);
   if (!found) return false;
   const { table, id, rule } = found;
-  return UPDATABLE_READERS[table].includes(rule.reader) && !(table === 'identity' && FIXED_WORD_GATES.has(id.split('.')[0]));
+  return UPDATABLE_READERS[table].includes(rule.reader) && !SCANNED_QUESTIONS.has(key) && !(table === 'identity' && FIXED_WORD_GATES.has(id.split('.')[0]));
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -110,6 +130,11 @@ export function parseScreenRulesUpdate(raw: unknown): ParsedScreenRulesUpdate {
     const re = new RegExp(pattern, flags);
     if (!match.every((row) => re.test(row))) return refuse(`${key} does not match its own example`);
     if ([...skip, ...PLAIN_ROWS].some((row) => re.test(row))) return refuse(`${key} matches a row it must not`);
+    const sample = SCREEN_RULE_SAMPLES[key].find((row) => !re.test(row));
+    if (sample !== undefined) return refuse(`${key} no longer matches a row it is for: ${JSON.stringify(sample)}`);
+    const was = bundledPattern(key);
+    const other = ALL_SAMPLES.find((row) => re.test(row) && !was.test(row));
+    if (other !== undefined) return refuse(`${key} matches a row of another rule: ${JSON.stringify(other)}`);
   }
   return { ok: true, update: raw as unknown as ScreenRulesUpdate };
 }

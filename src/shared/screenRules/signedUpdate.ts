@@ -45,7 +45,7 @@ export function signedBytes(payload: string): Buffer {
 
 /** Whether the patterns get through the slowest rows they can be given within the budget. A pattern that does not return is stopped. */
 export function patternsAreFast(update: ScreenRulesUpdate, budgetMs = COST_BUDGET_MS): boolean {
-  const rules = Object.values(update.rules).map(({ pattern, flags = '' }) => ({ pattern, flags, rows: worstRows(pattern) }));
+  const rules = Object.values(update.rules).map(({ pattern, flags = '' }) => ({ pattern, flags, rows: worstRows(pattern, flags) }));
   try {
     // A regular expression cannot be interrupted from its own thread, except by the time limit on a script.
     vm.runInNewContext(

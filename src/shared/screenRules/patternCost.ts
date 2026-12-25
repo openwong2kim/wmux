@@ -4,10 +4,14 @@
 // Two checks, both pure:
 //   - patternProblem: the shapes that can blow up are not allowed at all. Only
 //     a single character or class may repeat, so no repeat sits inside another
-//     and no alternation is retried; what is left is polynomial in the row;
+//     and no alternation is retried; what is left is polynomial in the row, its
+//     power set by how many repeats can divide one run of text between them
+//     (sharedRuns). A third repeat on the same run is not allowed either: it takes
+//     minutes over a full row;
 //   - worstRows: rows built from the pattern to make what is left as slow as it
-//     gets, each repeat fed a long run of what it takes and then refused. The
-//     caller times the pattern over them (rules.test.ts for the bundled rules).
+//     gets, each repeat fed a long run of what it takes, and each two that share
+//     text a run of that, then refused. The caller times the pattern over them
+//     (rules.test.ts for the bundled rules).
 
 /** Longest pattern. The longest bundled one is under 150. */
 export const PATTERN_MAX_LENGTH = 512;
@@ -15,6 +19,8 @@ export const PATTERN_MAX_LENGTH = 512;
 export const PATTERN_MAX_REPEATS = 32;
 /** Highest count in a bounded repeat. */
 export const PATTERN_MAX_COUNT = 1000;
+/** Most ways the repeats of one pattern may divide a full row: a run two of them share, and some short repeats beside it. */
+const WAYS_MAX = 100 * 16 * 1024;
 /** No row the readers match is longer: the detector's buffer cut (AgentDetector MAX_BUFFER). */
 export const ROW_MAX_LENGTH = 16 * 1024;
 
@@ -22,7 +28,7 @@ type Node =
   /** One character, an escape or a class: `text` is its source. */
   | { type: 'char'; text: string }
   /** An assertion that takes no characters (`^`, `$`, `\b`). */
-  | { type: 'edge' }
+  | { type: 'edge'; text: string }
   | { type: 'group'; branches: Node[][]; capture: boolean; look: '' | 'ahead' | 'behind' | 'not' }
   | { type: 'repeat'; of: Node; min: number; max: number };
 
@@ -47,7 +53,7 @@ function parse(source: string): Node[][] {
     return out;
   };
   const atom = (ch: string): Node => {
-    if (ch === '^' || ch === '$') return { type: 'edge' };
+    if (ch === '^' || ch === '$') return { type: 'edge', text: ch };
     if (ch === '[') {
       const from = at - 1;
       while (at < source.length && source[at] !== ']') at += source[at] === '\\' ? 2 : 1;
@@ -58,7 +64,7 @@ function parse(source: string): Node[][] {
       const from = at - 1;
       const kind = source[at];
       at += 1;
-      if (kind === 'b' || kind === 'B') return { type: 'edge' };
+      if (kind === 'b' || kind === 'B') return { type: 'edge', text: ch + kind };
       if (/[1-9k]/.test(kind)) throw new PatternError('a backreference');
       if (/[pP]/.test(kind)) throw new PatternError('a Unicode property');
       if (kind === 'x') at += 2;
@@ -125,6 +131,7 @@ export function patternProblem(source: string, flags = ''): string | null {
     throw error;
   }
   if (repeats > PATTERN_MAX_REPEATS) return `has more than ${PATTERN_MAX_REPEATS} open repeats`;
+  if (sharedRuns(source, flags).ways > WAYS_MAX) return 'has too many repeats that can take the same text';
   return new RegExp(source, flags).test('') ? 'matches an empty row' : null;
 }
 
@@ -138,6 +145,144 @@ function memberOf(text: string): string {
   if (listed) return listed;
   for (let code = 0; code < 0x10000; code += 1) if (re.test(String.fromCharCode(code))) return String.fromCharCode(code);
   return ' ';
+}
+
+/** One place in the pattern: what it may read there again and again, and where it can go on to. */
+interface Place {
+  /** The class a repeat here takes, and how often at most; null: none. */
+  loop: { text: string; max: number } | null;
+  /** The text that leads here. */
+  lead: string;
+  /** Without reading anything (`text` null), or by reading one character of `text`. */
+  next: { to: number; text: string | null }[];
+}
+
+/**
+ * The pattern as places in reading order, every step going to a later one. A
+ * pattern that is not tied to the row's start may begin anywhere, which reads
+ * as a repeat of any character before it. The inside of a lookaround is on the
+ * way, and may be skipped.
+ */
+function places(source: string): Place[] {
+  const parsed = parse(source);
+  const out: Place[] = [];
+  const place = (lead: string): number => out.push({ loop: null, lead, next: [] }) - 1;
+  const step = (from: number, to: number, text: string | null): void => { out[from].next.push({ to, text }); };
+  const sequence = (nodes: readonly Node[], start: number): number => nodes.reduce(add, start);
+  const add = (from: number, node: Node): number => {
+    if (node.type === 'edge') return from;
+    const { lead } = out[from];
+    if (node.type === 'char') {
+      const to = place(lead + memberOf(node.text));
+      step(from, to, node.text);
+      return to;
+    }
+    if (node.type === 'repeat') {
+      if (node.max > 1 && node.of.type === 'char') {
+        // Its least count is read on the way in.
+        const at = node.min > 0 ? add(from, node.of) : place(lead);
+        if (node.min === 0) step(from, at, null);
+        const loop = place(out[at].lead);
+        step(at, loop, null);
+        out[loop].loop = { text: node.of.text, max: node.max };
+        const to = place(out[loop].lead);
+        step(loop, to, null);
+        return to;
+      }
+      const end = add(from, node.of);
+      const to = place(lead);
+      step(end, to, null);
+      if (node.min === 0) step(from, to, null);
+      return to;
+    }
+    const ends = node.branches.map((branch) => {
+      const at = place(lead);
+      step(from, at, null);
+      return sequence(branch, at);
+    });
+    const to = place(node.look ? lead : out[ends[0]].lead);
+    for (const end of ends) step(end, to, null);
+    if (node.look) step(from, to, null);
+    return to;
+  };
+  const start = place('');
+  if (!parsed.every(([first]) => first?.type === 'edge' && first.text === '^')) out[start].loop = { text: '[^]', max: Infinity };
+  const first = place('');
+  step(start, first, null);
+  for (const branch of parsed) {
+    const at = place('');
+    step(first, at, null);
+    sequence(branch, at);
+  }
+  return out;
+}
+
+/**
+ * Characters enough to tell any two classes of the pattern apart: a class is a
+ * set of ranges, so two that overlap share an end of one, or a neighbor of it.
+ */
+function edgesOf(source: string): string[] {
+  const codes = new Set<number>([...CANDIDATES].map((ch) => ch.charCodeAt(0)));
+  for (const ch of [...source.replace(/\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})/g, (_all, u: string, x: string) => String.fromCharCode(parseInt(u ?? x, 16)))]) {
+    for (let i = 0; i < ch.length; i += 1) for (const by of [-1, 0, 1]) codes.add(Math.min(0xffff, Math.max(0, ch.charCodeAt(i) + by)));
+  }
+  for (const ch of ['\n', '\r', '\u00a0', '\u2028', '\ufeff']) codes.add(ch.charCodeAt(0));
+  return [...codes].map((code) => String.fromCharCode(code));
+}
+
+/**
+ * Where two repeats can divide one run of text between them in many ways: the
+ * same text is taken by either, and by all that stands between them. Each such
+ * pair on one path through the pattern multiplies the work by the length they
+ * can share; `ways` is the most that comes to on one path, over a full row.
+ */
+function sharedRuns(source: string, flags = ''): { ways: number; runs: { lead: string; run: string }[] } {
+  const all = places(source);
+  const edges = edgesOf(source);
+  const sets = new Map<string, ReadonlySet<string>>();
+  const setOf = (text: string): ReadonlySet<string> => {
+    let set = sets.get(text);
+    if (!set) {
+      const re = new RegExp(`^(?:${/^[[\\.]/.test(text) ? text : text.replace(/[$()*+?{}|/^\]]/, '\\$&')})$`, flags);
+      set = new Set(edges.filter((ch) => re.test(ch)));
+      sets.set(text, set);
+    }
+    return set;
+  };
+  const runs: { lead: string; run: string }[] = [];
+  // Every step goes to a later place, so one pass in order settles each.
+  const ways = all.map(() => 1);
+  all.forEach((from, i) => {
+    for (const { to } of from.next) ways[to] = Math.max(ways[to], ways[i]);
+    if (from.loop === null) return;
+    for (let j = i + 1; j < all.length; j += 1) {
+      const { loop } = all[j];
+      if (loop === null) continue;
+      const taken = setOf(from.loop.text);
+      const shared = new Set([...setOf(loop.text)].filter((ch) => taken.has(ch)));
+      if (!shared.size) continue;
+      const run = between(all, i, j, (text) => [...setOf(text)].find((ch) => shared.has(ch)));
+      if (run === null) continue;
+      ways[j] = Math.max(ways[j], ways[i] * Math.min(from.loop.max, loop.max, ROW_MAX_LENGTH));
+      runs.push({ lead: from.lead, run: run || [...shared][0] });
+    }
+  });
+  return { ways: Math.max(...ways), runs };
+}
+
+/** The text read from one place to a later one when every step on the way can be read by `pick`, or null. */
+function between(all: readonly Place[], from: number, to: number, pick: (text: string) => string | undefined): string | null {
+  const read: (string | undefined)[] = [];
+  read[from] = '';
+  for (let i = from; i < to; i += 1) {
+    const so = read[i];
+    if (so === undefined) continue;
+    for (const { to: next, text } of all[i].next) {
+      const ch = text === null ? '' : pick(text);
+      if (ch !== undefined && read[next] === undefined) read[next] = so + ch;
+    }
+  }
+  return read[to] ?? null;
 }
 
 /** The shortest text the nodes take, by their first branch. */
@@ -165,10 +310,11 @@ function* repeatsOf(branches: Node[][], lead = ''): Generator<{ lead: string; pu
 
 /**
  * Rows of `length` characters on which the pattern works hardest: up to each
- * repeat and then a long run of what it takes, the run alone, and the way in
- * over and over, each ended by a character no rule takes.
+ * repeat and then a long run of what it takes, the run alone, the way in over
+ * and over, and the runs two repeats share, each ended by a character no rule
+ * takes.
  */
-export function worstRows(source: string, length = ROW_MAX_LENGTH): string[] {
+export function worstRows(source: string, flags = '', length = ROW_MAX_LENGTH): string[] {
   const rows = new Set<string>();
   const end = '\u0000';
   const add = (row: string): void => { rows.add(row.slice(0, length - 1) + end); };
@@ -176,6 +322,10 @@ export function worstRows(source: string, length = ROW_MAX_LENGTH): string[] {
     add(lead + pump.repeat(length));
     add(pump.repeat(length));
     add((lead + pump).repeat(Math.ceil(length / (lead.length + 1))));
+  }
+  for (const { lead, run } of sharedRuns(source, flags).runs) {
+    add(lead + run.repeat(length));
+    add(run.repeat(length));
   }
   const all = shortest(parse(source)[0]);
   if (all) add(all.repeat(Math.ceil(length / all.length)));
