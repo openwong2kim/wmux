@@ -205,6 +205,9 @@ export class ConnectorOAuth {
       const entry = { client, done: asked.then((said) => { if (this.endings.get(id) === entry) { this.endings.delete(id); tell(said); } }) };
       this.endings.set(id, entry);
       tell('asking');
+    } else if (this.signingIn.has(id)) {
+      // A sign-in under way may still bring tokens: its end says what came of them.
+      this.ended.set(id, { ended: 'asking' });
     }
     return removed ? this.goneStatus(id) : { status: 'failed' };
   }
@@ -347,6 +350,7 @@ export class ConnectorOAuth {
     const revocation = (): OAuthRecord['revocation'] => (revokeAt && method ? { url: revokeAt, auth: method(tokenAuth) } : saved?.revocation);
     // The code is being exchanged; tokens the service gave but nothing kept.
     let exchanging = false;
+    let late: ConnectorOAuthResult['ended'];
     let received: OAuthTokens | undefined;
     let refreshSent = false;
     const service = this.service(endpoint);
@@ -506,12 +510,19 @@ export class ConnectorOAuth {
       return record;
     } catch (error) {
       if (refreshSent) this.lost.add(id);
-      if (interactive && received && client && !this.clientInUse(id, clientKey(client.client_id, received.issuer), !!suppliedClient, true)) {
-        await this.revokeAtService({ endpoint, client, revocation: revocation() }, received).catch(() => false);
+      if (interactive && received && client) {
+        late = this.clientInUse(id, clientKey(client.client_id, received.issuer), !!suppliedClient, true) ? 'shared'
+          : await this.revokeAtService({ endpoint, client, revocation: revocation() }, received).catch(() => false) ? 'yes' : 'unconfirmed';
       }
       throw error;
     } finally {
       this.consent.delete(id);
+      // Disconnected meanwhile (disconnect): with no tokens there is nothing to say.
+      if (this.ended.get(id)?.ended === 'asking' && !this.endings.has(id)) {
+        const page = this.service(endpoint)?.accessPage;
+        if (late) this.ended.set(id, { ended: late, ...(page ? { page } : {}) });
+        else this.ended.delete(id);
+      }
       clearTimeout(timer); controller.abort(); callback?.close();
       if (this.active.get(id) === controller) { this.active.delete(id); this.signingIn.delete(id); }
     }

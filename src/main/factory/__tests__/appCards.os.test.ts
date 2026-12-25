@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_BOT_BUDGETS, type BotBinding } from '../../../shared/bot';
 import type { Connector } from '../../../shared/botConnector';
-import type { AppCardRequest, AppOffer } from '../../../shared/connectApp';
+import type { AppCardRequest, AppOffer, AppProgress } from '../../../shared/connectApp';
 import type { ConnectorService } from '../../../shared/connectorServices';
 import { dmThreadId } from '../../../shared/room';
 import type { RpcContext } from '../../../shared/rpc';
@@ -31,26 +31,27 @@ let given: GiveAppResult;
 let signedIn: boolean;
 let canceled: string[];
 let works: boolean;
+let progress: AppProgress | null;
 let deps: AppCardDeps;
 let cards: AppCards;
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-app-card-'));
   writer = new RoomWriter({ dir: path.join(dir, 'rooms'), now: () => now });
-  notices = []; connects = []; canceled = []; now = 1_000; signedIn = false; works = true;
+  notices = []; connects = []; canceled = []; now = 1_000; signedIn = false; works = true; progress = { phase: 'sign_in' };
   given = { ok: true, connectorId: 'con-00000001', tools: 2 };
   deps = {
     writer: () => writer,
     apps: () => ({
       connect: (b, s) => { connects.push(`${b} ${s}`); return new Promise((r) => { answer = r; }); },
       signedIn: () => signedIn, works: () => works,
-      progress: () => ({ phase: 'sign_in' as const }), approve: () => undefined, cancel: (b, s) => { canceled.push(`${b} ${s}`); }, give: () => given,
+      progress: () => progress, approve: () => undefined, cancel: (b, s) => { canceled.push(`${b} ${s}`); }, give: () => given,
     }),
     bot: () => ({ name: 'Ada', enabled: true, template: 'custom', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }),
     connectors: () => [], turn: () => 'wake-1', tainted: () => false, signedIn: () => false, ownerCard: () => undefined,
     locked: () => false, sandbox: async () => ({ ok: true }), notice: (n) => { notices.push(n); },
     services: [service('notes', 'Notes'), service('tasks', 'Tasks'), service('files', 'Files'), service('plans', 'Plans'), service('mail', 'Mail', 'google')],
-    platform: 'darwin', now: () => now,
+    platform: 'darwin',
   };
   cards = new AppCards(deps);
 });
@@ -122,6 +123,11 @@ describe('who may ask', () => {
     // A message that was waiting from before does not count.
     expect(await ask('notes')).toMatchObject({ ok: false, message: expect.stringContaining('does not want to connect Notes') });
     expect(await ask('tasks')).toMatchObject({ ok: true });
+    // Nor does a restart make it forget; another bot was not told no.
+    writer = new RoomWriter({ dir: path.join(dir, 'rooms'), now: () => now });
+    cards = new AppCards(deps);
+    expect(await ask('notes')).toMatchObject({ ok: false, message: expect.stringContaining('does not want to connect Notes') });
+    expect(await cards.ask({ ...BOT, botId: 'bot-0000beef' }, 'notes', () => 'written')).toMatchObject({ ok: true, written: 'written' });
     said(3_000);
     expect(await ask('notes')).toMatchObject({ ok: true });
   });
@@ -178,6 +184,7 @@ describe('the owner\'s answer', () => {
   it('closes the card when the bot got the app on the Connectors page meanwhile', async () => {
     const id = await card();
     act(id, 'connect');
+    await settled();
     deps.connectors = () => [{ id: 'con-00000001', name: 'my-notes', secrets: [], remote: { url: 'https://notes.example/mcp', headers: {} }, tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector];
     expect(act(id, 'state').phase).toBe('done');
     // What still ran for the card is stopped.
@@ -241,6 +248,16 @@ describe('the owner\'s answer', () => {
     act(id, 'decline');
     expect(writer.find('ws-1', (c) => c.kind === 'fact')).toMatchObject({ notice: { code: 'app.declinedKept', args: { app: 'Notes' } } });
     expect(notices[0]).toMatchObject({ title: 'The owner does not want to connect Notes now.', overCap: true });
+  });
+
+  it('says so too after Cancel while the tools were still being listed', async () => {
+    const id = await card();
+    progress = { phase: 'tools', signedIn: true };
+    act(id, 'connect'); await settled();
+    expect(act(id, 'cancel')).toMatchObject({ phase: 'waiting', kept: true });
+    progress = null;
+    act(id, 'decline');
+    expect(writer.find('ws-1', (c) => c.kind === 'fact')).toMatchObject({ notice: { code: 'app.declinedKept' } });
   });
 
   it('tells nobody when the answer could not be saved, and it can be pressed again', async () => {
