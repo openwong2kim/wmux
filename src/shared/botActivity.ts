@@ -21,7 +21,7 @@ export const BOT_ACTIVITY_DAYS = 30;
 export const BOT_ACTIVITY_MAX = 500;
 
 export type BotActivityWhat =
-  | { kind: 'task'; taskId: string; title: string; ended: 'done' | 'failed' | 'stopped'; threadId?: ThreadId;
+  | { kind: 'task'; taskId: string; title: string; ended: 'done' | 'failed' | 'stopped' | 'working'; threadId?: ThreadId;
       /** The pull request opened from its branch. */
       pr?: number; url?: string }
   | { kind: 'routine'; routineId: string; title: string }
@@ -44,14 +44,15 @@ export interface BotActivityNotes {
   /** Tasks that could have sent something themselves, and of which no result
    *  is known: what they could reach. */
   tasks?: Exclude<TaskReach, 'research'>[];
-  /** Tasks of before this time do not say what they could reach. */
+  /** What it could reach before this time is not known: a task did not say,
+   *  or wmux did not keep it yet. */
   unknownBefore?: number;
   /** The bot may search the web itself, or did; what it searched for is not
    *  recorded. */
   search?: true;
   /** It runs on an engine with tools of its own. */
   ownTools?: true;
-  /** The owner handed it panes to write to. */
+  /** It had panes of the owner's to write to. */
   panes?: true;
   /** Records that do not go back the whole 30 days: from when they do, or
    *  not at all (they could not be read). */

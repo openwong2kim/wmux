@@ -83,7 +83,7 @@ import { CLAUDE_EFFORT_LEVELS } from '../../shared/claudeModels';
 import { isFactKind, type FactFilter } from '../../shared/facts';
 import { normalizeRepoKey } from '../../shared/repoKey';
 import { isOriginPin } from '../../shared/originPin';
-import { emptyUsage, pruneUsage, sanitizeUsage, type BotUsage } from './budget';
+import { emptyUsage, noteSent, pruneUsage, sanitizeUsage, SENT_KEEP_MS, type BotUsage } from './budget';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
 import { LEGACY_TRIAGE_TRIGGERS, LEGACY_VERIFIER_TRIGGERS, defaultTriggers } from './roleDefaults';
 import { parseBotAvatar } from './botAvatar';
@@ -832,7 +832,7 @@ export class BotStore implements BotDirectoryApi {
     const guestRule = this.guestRuleRefusal(bot, null);
     if (guestRule) return refuse('invalid_argument', guestRule);
     this.bots.set(id, bot);
-    this.usage.set(id, emptyUsage());
+    this.usage.set(id, { ...emptyUsage(), sent: { from: now } });
     this.changed();
     return { ok: true, bot: copyProfile(bot) };
   }
@@ -971,6 +971,14 @@ export class BotStore implements BotDirectoryApi {
     if (guestRule) return refuse('invalid_argument', guestRule);
     next.updatedAt = this.now();
     this.bots.set(botId, next);
+    // What it could reach until now, for the Activity list.
+    const left = normalizeRepoKey(cur.repo?.repoKey);
+    const usage = this.usage.get(botId) ?? emptyUsage();
+    if (cur.engine.kind !== 'claude-sdk' && next.engine.kind === 'claude-sdk') noteSent(usage, { ownTools: next.updatedAt });
+    if (left && left !== normalizeRepoKey(next.repo?.repoKey)) {
+      usage.sent = { ...usage.sent, repos: [...(usage.sent?.repos ?? []).filter((r) => r.until > next.updatedAt - SENT_KEEP_MS), { repo: left, until: next.updatedAt }] };
+    }
+    this.usage.set(botId, usage);
     this.changed();
     return { ok: true, bot: copyProfile(next) };
   }

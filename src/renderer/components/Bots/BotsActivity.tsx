@@ -79,10 +79,8 @@ function cutLine(cut: NonNullable<BotActivityNotes['cut']>, t: T): string {
 
 /** The strongest reason why wmux cannot tell what else went out, or ''. */
 function reason(notes: BotActivityNotes, t: T): string {
-  const cut = (notes.cut ?? []).filter((c) => OUT_RECORDS.has(c.what));
   if (notes.ownTools) return t('botsPage.activity.ownTools');
   if (notes.tasks) return t('botsPage.activity.mayTasks', { what: listed(notes.tasks.map((r) => t(`botsPage.activity.reach.${r}`))) });
-  if (cut.length > 0) return cutLine(cut, t);
   if (notes.unknownBefore) return t('botsPage.activity.unknownBefore', { date: day(notes.unknownBefore) });
   if (notes.panes) return t('botsPage.activity.panes');
   return notes.search ? t('botsPage.activity.search') : '';
@@ -91,6 +89,9 @@ function reason(notes: BotActivityNotes, t: T): string {
 /** The line over Went out: what is known, and at most one reason. */
 export function wentOutLine(list: Ok, t: T): string {
   const state = wentOut(list);
+  // With a gap in its own records wmux cannot say that it sent nothing.
+  const cut = (list.notes.cut ?? []).filter((c) => OUT_RECORDS.has(c.what));
+  if (cut.length > 0) return cutLine(cut, t);
   return [state === 'some' ? '' : t(state === 'nothing' ? 'botsPage.activity.nothing' : 'botsPage.activity.notByWmux'), reason(list.notes, t)].filter(Boolean).join(' ');
 }
 

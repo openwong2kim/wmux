@@ -3,7 +3,6 @@
 // factory module. Only a bot (the binding names it), only while the
 // factory runs and the bot may act.
 
-import { randomUUID } from 'node:crypto';
 import { ipcMain } from 'electron';
 import { BOT_HAND_IPC, HAND_LIMITS, PANE_SEND_RPC, type HandGrant, type HandGrantRequest, type HandEndReason, type HandNoDrive, type HandPaneCheck, type HandResult, type HandedPane } from '../../../shared/botHand';
 import { parseDeliveryPresence } from '../../../shared/deliveryPresence';
@@ -15,6 +14,7 @@ import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } fr
 import { getFactorySettings, onFactorySettingsChanged } from '../../factory/factorySettings';
 import { getBotRuntime } from '../../factory/BotRuntime';
 import { getBotStore } from '../../factory/botStore';
+import { noteSent } from '../../factory/budget';
 import { isWakeStoppedByOwner } from '../../factory/factoryStop';
 import { conversationMarks, conversationSignedIn, conversationTainted, noteMarkRefusal, signedInHeldForWake } from '../../factory/conversationMarks';
 import { currentWakeItem } from '../../factory/wakeQueue';
@@ -320,10 +320,6 @@ export function handChangeReporter(deps: { send: (payload: BotEventPayload) => v
   };
 }
 
-/** The clientPostId of a hand-off's lines in the 1:1, by which Activity
- *  (botActivity.ts) knows them. */
-export const HAND_CARD_PREFIX = 'hand:';
-
 registerFactoryRpcModule('hand-send', (router, hostDeps) => {
   registerHandSendRpc(router, {
     ports: () => {
@@ -361,7 +357,9 @@ registerFactoryRpcModule('hand-send', (router, hostDeps) => {
         post: (botId, line) => {
           const bot = getBotStore()?.get(botId);
           if (!bot) return;
-          getRoomWriter()?.append({ workspaceId: bot.workspaceId, threadId: dmThreadId(bot.id), kind: 'fact', actor: { kind: 'system' }, title: line }, { clientPostId: `${HAND_CARD_PREFIX}${randomUUID()}` });
+          getRoomWriter()?.append({ workspaceId: bot.workspaceId, threadId: dmThreadId(bot.id), kind: 'fact', actor: { kind: 'system' }, title: line });
+          // Made, extended or ended: it could write to a pane until now.
+          getBotStore()?.mutateUsage(botId, (u) => noteSent(u, { panes: Date.now() }));
         },
       }));
       // Ends fire at their time, not only at the next use, so the window's

@@ -37,8 +37,46 @@ export interface BotUsage {
   searches?: number[];
   /** Times it read a web page (web_read) inside the last day. */
   pages?: number[];
-  /** When it last did either, kept past the day (the Activity list). */
-  lastWeb?: number;
+  /** For the Activity list, kept past the day (botActivity.ts). */
+  sent?: BotSentRecord;
+}
+
+/** What a bot could send out by itself, of which no other record is kept. */
+export interface BotSentRecord {
+  /** Since when this is kept for the bot; absent: not yet. */
+  from?: number;
+  /** When it last searched or read the web itself, */
+  web?: number;
+  /** ran on an engine with tools of its own, */
+  ownTools?: number;
+  /** and had a pane of the owner's to write to. */
+  panes?: number;
+  /** Repositories it had before, each until when. */
+  repos?: Array<{ repo: string; until: number }>;
+  /** The pull requests its tasks opened, as main saw them. */
+  prs?: Array<{ taskId: string; number: number; repo: string; at: number }>;
+}
+
+export const SENT_KEEP_MS = 31 * DAY_MS;
+const SENT_LIST_MAX = 500;
+
+/** Change a bot's record of what it could send. */
+export function noteSent(usage: BotUsage, change: Partial<Pick<BotSentRecord, 'from' | 'web' | 'ownTools' | 'panes'>>): void {
+  usage.sent = { ...usage.sent, ...change };
+}
+
+function sanitizeSent(raw: unknown): BotSentRecord | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x) => !!x && typeof x === 'object').slice(-SENT_LIST_MAX) : []);
+  const out: BotSentRecord = {};
+  for (const k of ['from', 'web', 'ownTools', 'panes'] as const) if (Number.isSafeInteger(r[k])) out[k] = r[k] as number;
+  const repos = list(r.repos).filter((x) => typeof x.repo === 'string' && Number.isSafeInteger(x.until)).map((x) => ({ repo: x.repo as string, until: x.until as number }));
+  const prs = list(r.prs).filter((x) => typeof x.taskId === 'string' && typeof x.repo === 'string' && Number.isSafeInteger(x.number) && Number.isSafeInteger(x.at))
+    .map((x) => ({ taskId: x.taskId as string, number: x.number as number, repo: x.repo as string, at: x.at as number }));
+  if (repos.length > 0) out.repos = repos;
+  if (prs.length > 0) out.prs = prs;
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /** Web searches a bot may make in any 24 hours. */
@@ -74,7 +112,7 @@ export function takeSearch(usage: BotUsage, now: number, peek = false): boolean 
   if (day.length >= BOT_SEARCHES_PER_DAY) return false;
   if (!peek) {
     usage.searches = [...day, now];
-    usage.lastWeb = now;
+    noteSent(usage, { web: now });
   }
   return true;
 }
@@ -87,7 +125,7 @@ export function takePage(usage: BotUsage, now: number, peek = false): boolean {
   if (day.length >= BOT_PAGES_PER_DAY) return false;
   if (!peek) {
     usage.pages = [...day, now];
-    usage.lastWeb = now;
+    noteSent(usage, { web: now });
   }
   return true;
 }
@@ -333,7 +371,8 @@ export function sanitizeUsage(raw: unknown): BotUsage {
       });
     }
   }
-  if (Number.isSafeInteger(r.lastWeb)) out.lastWeb = r.lastWeb as number;
+  const sent = sanitizeSent(r.sent);
+  if (sent) out.sent = sent;
   const cost = r.cost as Record<string, unknown> | null | undefined;
   if (cost && typeof cost === 'object' && !Array.isArray(cost) && isUsd(cost.total)) {
     const day: { at: number; usd: number }[] = [];

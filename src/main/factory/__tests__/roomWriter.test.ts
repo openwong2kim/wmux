@@ -227,6 +227,22 @@ describe('RoomWriter store', () => {
     expect(w.append({ workspaceId: 'ws1', kind: 'status', actor: SYS, title: 's5' })!.seq).toBe(7);
   });
 
+  it('says up to when cards may be missing: dropped for the count, or a line it could not read', () => {
+    const lost = (w: RoomWriter) => w.ownerCards('ws1', () => true).lostUpTo;
+    const w = writer({ limits: { maxCards: 3, compactSlack: 4 } });
+    for (let i = 0; i < 3; i += 1) { now += 1000; w.append({ workspaceId: 'ws1', kind: 'status', actor: SYS, title: `s${i}` }); }
+    expect(lost(w)).toBe(0);
+    const first = w.read('ws1').cards[0].at;
+    now += 1000;
+    w.append({ workspaceId: 'ws1', kind: 'status', actor: SYS, title: 's3' });
+    expect(lost(w)).toBe(first);
+    expect(lost(writer())).toBe(first);
+    const file = path.join(dir, 'ws1.jsonl');
+    const lines = fs.readFileSync(file, 'utf8').trim().split('\n');
+    fs.writeFileSync(file, [...lines.slice(0, -1), '{torn', lines.at(-1), ''].join('\n'));
+    expect(lost(writer())).toBe(now);
+  });
+
   it('skips torn and foreign lines on load', () => {
     fs.writeFileSync(path.join(dir, 'ws1.jsonl'), [
       '{not json',

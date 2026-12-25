@@ -7,50 +7,55 @@
 // Rows are built field by field: a fact's payload, an approval or a log's
 // line is never handed on whole.
 import { BOT_ACTIVITY_DAYS, BOT_ACTIVITY_MAX, type BotActivityList, type BotActivityNotes, type BotActivityRow } from '../../shared/botActivity';
-import { ACT_ACTIONS, type ActAction } from '../../shared/botApproval';
+import type { ActAction } from '../../shared/botApproval';
 import type { BotProfile } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
 import type { GuestBotView } from '../../shared/guestBots';
 import { TASK_REACH, taskReach, type LedgerEntry, type TaskReach } from '../../shared/ledger';
 import { redactSecrets } from '../../shared/redactSecrets';
 import { normalizeRepoKey } from '../../shared/repoKey';
-import { dmThreadId, parseThreadId, type RoomCard } from '../../shared/room';
-import { APPROVAL_LIMITS, type ApprovalView } from './approvals';
+import { parseThreadId, type RoomCard } from '../../shared/room';
+import type { MergeEffect } from '../../shared/moaDecision';
+import type { ApprovalView } from './approvals';
 import type { BotFileRecord } from './botFileRecords';
 import { roomFileMediaType } from './roomFiles';
+import type { BotSentRecord } from './budget';
 import { redactStoredSecrets } from './secretRedaction';
 import type { BotKeyUse } from './vaultLog';
 
 const WINDOW_MS = BOT_ACTIVITY_DAYS * 24 * 3600_000;
+/** The records are read moments apart. */
+const CLOCK_SLACK_MS = 60_000;
 const TITLE_MAX = 200;
 /** factoryStop.ts STOPPED_BY_OWNER, as a task's fact carries it. */
 const STOPPED = 'stopped by owner';
 
 export interface BotActivitySources {
   now: number;
-  bot: Pick<BotProfile, 'id' | 'engine' | 'web' | 'repo'>;
+  bot: Pick<BotProfile, 'id' | 'engine' | 'web' | 'createdAt'>;
+  /** What it could send by itself (budget.ts). */
+  could: BotSentRecord;
+  /** The repositories it had in these days. */
+  repos: ReadonlySet<string>;
   /** The bot's facts and the merge lane's, oldest first; null: no log. */
   facts: { facts: readonly Fact[]; since: number } | null;
   /** Its rows in the task ledger; null: could not be read. */
   tasks: readonly LedgerEntry[] | null;
   /** The pull request of a task, by task id. */
-  prs: ReadonlyMap<string, { number: number }>;
-  /** Every request main keeps; null: approvals are off (unreadable). */
-  approvals: readonly ApprovalView[] | null;
+  prs: ReadonlyMap<string, { number: number; repo: string }>;
+  /** ApprovalService.sentFor; null: approvals are off (unreadable). */
+  acts: { sent: ReadonlyArray<{ request: ApprovalView; unconfirmed?: true }>; lostUpTo: number } | null;
+  /** The merge outbox; null: it is not up. */
+  merges: readonly MergeEffect[] | null;
   keys: { uses: readonly BotKeyUse[]; since?: number; unread?: true } | null;
   commands: { at: readonly number[]; since?: number; unread?: true } | null;
   made: readonly BotFileRecord[] | null;
   /** The size of a file it made; null: it is gone. */
   sizeOf: (path: string) => Promise<number | null>;
   /** null: the daemon did not say. `kept`: how many removed ones it keeps. */
-  guests: { list: readonly GuestBotView[]; kept: number } | null;
+  guests: { list: readonly GuestBotView[]; kept: number; since: number } | null;
   /** The owner's view of the cards of a workspace. */
-  cards: (workspaceId: string, match: (c: RoomCard) => boolean) => { cards: readonly RoomCard[]; whole: boolean };
-  workspaceId: string;
-  /** When it last searched or read the web itself (budget.ts). */
-  lastWeb?: number;
-  /** The clientPostId prefix of a pane hand-off's line. */
-  handPrefix: string;
+  cards: (workspaceId: string, match: (c: RoomCard) => boolean) => { cards: readonly RoomCard[]; whole: boolean; lostUpTo: number };
 }
 
 /** One line of the bot's or a worker's words: masked first, then flattened,
@@ -64,31 +69,29 @@ export function activityText(raw: unknown): string {
 
 /** Only a web address opens. */
 const link = (url: unknown): { url?: string } => (typeof url === 'string' && /^https:\/\/\S+$/.test(url) ? { url } : {});
-const prLink = (repo: string, n: number): string => `https://${repo}/pull/${n}`;
+const prLink = (repo: string, n: number): string | undefined => (repo.startsWith('github.com/') ? `https://${repo}/pull/${n}` : undefined);
 const isReach = (v: unknown): v is TaskReach[] => Array.isArray(v) && v.length > 0 && v.every((r) => (TASK_REACH as readonly unknown[]).includes(r));
 const dayOf = (at: number): string => new Date(at).toDateString();
 
 /** The facts the list reads. Pure. */
-export function activityFact(botId: string, repoKey: string | null): (f: Fact) => boolean {
+export function activityFact(botId: string, repos: ReadonlySet<string>): (f: Fact) => boolean {
   return (f) => ((f.kind === 'task.done' || f.kind === 'task.failed' || f.kind === 'schedule.fired') && f.ref?.botId === botId)
-    || (f.kind === 'merge.done' && f.payload.approvedBy === 'lane' && !!repoKey && normalizeRepoKey(f.repoKey) === repoKey);
+    || (f.kind === 'merge.done' && f.payload.approvedBy === 'lane' && repos.has(normalizeRepoKey(f.repoKey) ?? ''));
 }
 
-/** An approved act that is not known to have failed before it was sent. */
-function mayHaveGoneOut(r: ApprovalView): boolean {
-  if (r.state === 'approved') return r.act ? r.actStatus === 'inFlight' || r.actStatus === 'uncertain' : !!r.effectId;
-  // A refusal may carry what it still made; one that is stale had been tried.
-  return r.state === 'refused' && (!!r.result || r.actStatus === 'uncertain' || (r.refusal ?? '').includes('approval-stale'));
-}
+/** A task's pull request, as its row says it. */
+const opened = (pr: { number: number; repo: string }): { out: true; pr: number; url?: string } => ({ out: true, pr: pr.number, ...link(prLink(pr.repo, pr.number)) });
 
 export async function listBotActivity(s: BotActivitySources): Promise<BotActivityList> {
   const after = s.now - WINDOW_MS;
+  // Nothing of the bot's is older than the bot.
+  const begins = Math.max(after, s.bot.createdAt) + CLOCK_SLACK_MS;
   const botId = s.bot.id;
   const rows: BotActivityRow[] = [];
   const notes: BotActivityNotes = {};
   const cut: NonNullable<BotActivityNotes['cut']> = [];
   const short = (what: (typeof cut)[number]['what'], since?: number): void => {
-    if (since === undefined || since > after) cut.push({ what, ...(since === undefined ? {} : { since }) });
+    if (since === undefined || since > begins) cut.push({ what, ...(since === undefined ? {} : { since }) });
   };
 
   // Tasks and routines.
@@ -104,7 +107,7 @@ export async function listBotActivity(s: BotActivitySources): Promise<BotActivit
       if (typeof routineId === 'string') rows.push({ id: f.id, at: f.at, kind: 'routine', routineId, title: activityText(f.payload.title) });
     } else if (f.kind === 'merge.done') {
       const repo = normalizeRepoKey(f.repoKey);
-      if (repo && f.ref?.pr) rows.push({ id: f.id, at: f.at, out: true, kind: 'act', act: 'merge', number: f.ref.pr, repo, url: prLink(repo, f.ref.pr), by: 'lane' });
+      if (repo && f.ref?.pr) rows.push({ id: f.id, at: f.at, out: true, kind: 'act', act: 'merge', number: f.ref.pr, repo, ...link(prLink(repo, f.ref.pr)), by: 'lane' });
     } else if (f.ref?.taskId) {
       ended.set(f.ref.taskId, f);
     }
@@ -112,52 +115,59 @@ export async function listBotActivity(s: BotActivitySources): Promise<BotActivit
   /** What a task could reach, less what is known of it. */
   const count = (taskId: string, r: TaskReach[] | undefined, at: number): void => {
     if (!r) unknownBefore = Math.max(unknownBefore, at);
-    for (const k of r ?? []) if (k !== 'research' && !(k === 'code' && s.prs.has(taskId))) reach.add(k);
+    // A research worker searches the web, too.
+    for (const k of r ?? []) if (!(k === 'code' && s.prs.has(taskId))) reach.add(k === 'research' ? 'web' : k);
   };
   for (const [taskId, f] of ended) {
     const row = live.get(taskId);
     const title = activityText(f.payload.title);
     titles.set(taskId, title);
     count(taskId, isReach(f.payload.reach) ? f.payload.reach : row && taskReach(row), f.at);
-    const pr = s.prs.get(taskId)?.number;
-    const repo = normalizeRepoKey(row?.dispatch?.repoKey ?? s.bot.repo?.repoKey);
+    const pr = s.prs.get(taskId);
     const threadId = parseThreadId(f.payload.threadId);
     rows.push({
       id: f.id, at: f.at, kind: 'task', taskId, title,
       ended: f.kind === 'task.done' ? 'done' : f.payload.summary === STOPPED ? 'stopped' : 'failed',
       ...(threadId ? { threadId } : {}),
-      ...(pr ? { out: true as const, pr, ...(repo ? { url: prLink(repo, pr) } : {}) } : {}),
+      ...(pr ? opened(pr) : {}),
     });
   }
-  // One still at work has no fact yet, and may have sent something.
+  // One still at work has no fact yet, and may have sent something: a row
+  // once its pull request is known.
   for (const r of live.values()) {
     titles.set(r.id, titles.get(r.id) ?? activityText(r.title));
-    if (!ended.has(r.id) && r.updatedAt >= after) count(r.id, taskReach(r), r.updatedAt);
+    if (ended.has(r.id) || r.updatedAt < after) continue;
+    count(r.id, taskReach(r), r.updatedAt);
+    const pr = s.prs.get(r.id);
+    const thread = parseThreadId(r.dispatch?.threadId);
+    if (pr) rows.push({ id: `task:${r.id}`, at: r.updatedAt, kind: 'task', taskId: r.id, title: titles.get(r.id) ?? '', ended: 'working', ...(thread ? { threadId: thread } : {}), ...opened(pr) });
   }
   if (!s.facts || !s.tasks) short('tasks');
   else short('tasks', s.facts.since);
   if (reach.size > 0) notes.tasks = TASK_REACH.filter((r): r is Exclude<TaskReach, 'research'> => r !== 'research' && reach.has(r));
+  const from = s.could.from ?? s.now;
+  if (from > begins) unknownBefore = Math.max(unknownBefore, from);
   if (unknownBefore > 0) notes.unknownBefore = unknownBefore;
 
   // What main did for it on GitHub.
-  if (!s.approvals) short('acts');
-  else {
-    if (s.approvals.length >= APPROVAL_LIMITS.REQUESTS_MAX) short('acts', Math.min(...s.approvals.map((r) => r.updatedAt)));
-    for (const r of s.approvals) {
-      if (r.botId !== botId || r.updatedAt < after || (r.action !== 'merge' && !ACT_ACTIONS.has(r.action))) continue;
-      // An act without its pin (an older build's) is only recorded.
-      if (r.action !== 'merge' && !r.act) continue;
-      const unconfirmed = r.state !== 'executed';
-      if (unconfirmed && !mayHaveGoneOut(r)) continue;
-      const repo = normalizeRepoKey(r.repoKey) ?? r.repoKey;
-      const number = r.prNumber ?? r.issueNumber ?? r.result?.number ?? (r.act && 'number' in r.act ? r.act.number : undefined);
-      rows.push({
-        id: r.requestId, at: r.updatedAt, out: true, kind: 'act', act: r.action as ActAction | 'merge', repo,
-        ...(number ? { number } : {}), ...(r.act?.kind === 'release' ? { tag: activityText(r.act.tagName) } : {}),
-        ...link(r.result?.url ?? (r.action === 'merge' && number ? prLink(repo, number) : undefined)),
-        ...(unconfirmed ? { unconfirmed: true as const } : {}),
-      });
-    }
+  if (!s.acts || !s.merges) short('acts');
+  else short('acts', s.acts.lostUpTo);
+  for (const { request: r, unconfirmed } of s.acts?.sent ?? []) {
+    if (r.updatedAt < after) continue;
+    const repo = normalizeRepoKey(r.repoKey) ?? r.repoKey;
+    const number = r.prNumber ?? r.issueNumber ?? r.result?.number ?? (r.act && 'number' in r.act ? r.act.number : undefined);
+    rows.push({
+      id: r.requestId, at: r.updatedAt, out: true, kind: 'act', act: r.action as ActAction | 'merge', repo,
+      ...(number ? { number } : {}), ...(r.act?.kind === 'release' ? { tag: activityText(r.act.tagName) } : {}),
+      ...link(r.result?.url ?? (r.action === 'merge' && number ? prLink(repo, number) : undefined)),
+      ...(unconfirmed ? { unconfirmed } : {}),
+    });
+  }
+  // A merge of the lane whose end is not known has no fact.
+  for (const e of s.merges ?? []) {
+    const repo = normalizeRepoKey(e.repoKey);
+    if (e.approvedBy !== 'lane' || (e.status !== 'inFlight' && e.status !== 'uncertain') || e.updatedAt < after || !repo || !s.repos.has(repo)) continue;
+    rows.push({ id: e.id, at: e.updatedAt, out: true, kind: 'act', act: 'merge', number: e.prNumber, repo, ...link(prLink(repo, e.prNumber)), by: 'lane', unconfirmed: true });
   }
 
   // Keys and sign-ins, one row for each task.
@@ -197,25 +207,25 @@ export async function listBotActivity(s: BotActivitySources): Promise<BotActivit
   if (!s.guests) short('guests');
   else {
     const removed = s.guests.list.filter((g) => g.revokedAt).map((g) => Date.parse(g.revokedAt ?? ''));
-    if (removed.length >= s.guests.kept) short('guests', Math.min(...removed));
+    short('guests', Math.max(s.guests.since, removed.length >= s.guests.kept ? Math.min(...removed) : 0));
     let whole = true;
+    let lostUpTo = 0;
     for (const g of s.guests.list) {
       const from = Math.max(after, Date.parse(g.createdAt) || 0);
       const to = g.revokedAt ? Date.parse(g.revokedAt) : s.now;
       if (to < after) continue;
       const said = s.cards(g.scope.workspaceId, (c) => c.threadId === g.scope.threadId && c.actor.kind === 'bot' && c.actor.botId === botId && c.at >= from && c.at <= to);
       whole &&= said.whole;
+      lostUpTo = Math.max(lostUpTo, said.lostUpTo);
       const at = said.cards.reduce((m, c) => Math.max(m, c.at), 0);
       if (at > 0) rows.push({ id: `guest:${g.guestId}`, at, out: true, kind: 'guest', name: activityText(g.name), threadId: g.scope.threadId });
     }
-    if (!whole) short('messages');
+    short('messages', whole ? lostUpTo : undefined);
   }
 
-  if (s.bot.engine.kind !== 'claude-sdk') notes.ownTools = true;
-  if (s.bot.web || (s.lastWeb ?? 0) >= after) notes.search = true;
-  const handed = s.cards(s.workspaceId, (c) => c.threadId === dmThreadId(botId) && c.at >= after && !!c.clientPostId?.startsWith(s.handPrefix));
-  if (handed.cards.length > 0) notes.panes = true;
-  if (!handed.whole && !cut.some((c) => c.what === 'messages')) short('messages');
+  if (s.bot.engine.kind !== 'claude-sdk' || (s.could.ownTools ?? 0) >= after) notes.ownTools = true;
+  if (s.bot.web || (s.could.web ?? 0) >= after) notes.search = true;
+  if ((s.could.panes ?? 0) >= after) notes.panes = true;
   if (cut.length > 0) notes.cut = cut;
 
   rows.sort((a, b) => b.at - a.at);

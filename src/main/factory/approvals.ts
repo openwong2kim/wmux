@@ -893,6 +893,8 @@ export class ApprovalService {
   private readonly typedSeen = new Set<string>();
   /** Merge approvals the file held, now pending again (reopened on resume). */
   private readonly reloaded = new Set<string>();
+  /** The newest request dropped for the count (REQUESTS_MAX), not its age. */
+  private evictedAt = 0;
   /** `native_tool` requests: the turn waiting for the owner's answer. */
   private readonly nativeWaiters = new Map<string, (approved: boolean) => void>();
   private readonly now: () => number;
@@ -902,12 +904,13 @@ export class ApprovalService {
     this.now = ports.now ?? Date.now;
     this.log = ports.log ?? ((l) => console.log(l));
     if (!fs.existsSync(ports.file)) return;
-    const raw = atomicReadJSONSync<{ version?: unknown; requests?: unknown; rules?: unknown }>(ports.file);
+    const raw = atomicReadJSONSync<{ version?: unknown; requests?: unknown; rules?: unknown; evictedAt?: unknown }>(ports.file);
     if (!raw || raw.version !== 1 || !Array.isArray(raw.requests) || !Array.isArray(raw.rules)) throw new Error('Unreadable approvals storage');
     for (const r of raw.requests) {
       if (!isStoredApproval(r)) throw new Error('Invalid approval entry');
       this.requests.set(r.requestId, r);
     }
+    if (typeof raw.evictedAt === 'number' && Number.isFinite(raw.evictedAt)) this.evictedAt = raw.evictedAt;
     // A merge approval is never taken from the file: it waits for the owner
     // again (reopened on resume). Its effect, if one was enqueued, settles it.
     for (const r of [...this.requests.values()]) {
@@ -934,7 +937,7 @@ export class ApprovalService {
       // A `native_tool` request lives only while its turn waits and a
       // `key_use` one only in this run; an older build reading the file would
       // refuse the unknown action.
-      atomicWriteJSONSync(this.ports.file, { version: 1, requests: [...this.requests.values()].filter((r) => !UNSTORED_ACTIONS.has(r.action)), rules: [...this.rules.values()] });
+      atomicWriteJSONSync(this.ports.file, { version: 1, requests: [...this.requests.values()].filter((r) => !UNSTORED_ACTIONS.has(r.action)), rules: [...this.rules.values()], ...(this.evictedAt > 0 ? { evictedAt: this.evictedAt } : {}) });
       return true;
     } catch (err) {
       this.log(`[factory] approvals not written: ${String(err)}`);
@@ -1988,6 +1991,38 @@ export class ApprovalService {
       });
   }
 
+  /** What main did on GitHub for a bot, and what may have reached it
+   *  (`unconfirmed`), whatever its request says now. Requests of up to
+   *  `lostUpTo` may be missing. */
+  sentFor(botId: string): { sent: Array<{ request: ApprovalView; unconfirmed?: true }>; lostUpTo: number } {
+    this.expire();
+    const sent: Array<{ request: ApprovalView; unconfirmed?: true }> = [];
+    for (const r of this.requests.values()) {
+      if (r.botId !== botId) continue;
+      if (r.state === 'executed' && (r.action === 'merge' || r.act)) sent.push({ request: approvalView(r) });
+      else if (r.act ? this.actMaybeSent(r) : r.action === 'merge' && this.mergeMaybeSent(r)) sent.push({ request: approvalView(r), unconfirmed: true });
+    }
+    return { sent, lostUpTo: this.evictedAt };
+  }
+
+  private mergeMaybeSent(r: StoredApproval): boolean {
+    if (!r.effectId || r.state === 'refused') return false;
+    try {
+      const e = this.ports.merge()?.effect?.(r.effectId);
+      // Not to be read: it may have.
+      return !e || (e.status !== 'refused' && e.status !== 'pending');
+    } catch {
+      return true;
+    }
+  }
+
+  private actMaybeSent(r: StoredApproval): boolean {
+    const row = this.actEffect(r);
+    if (r.result || (row && (row.draftId !== undefined || !['pending', 'refused'].includes(row.status)))) return true;
+    // Its draft may be there still; one that stalled had been tried.
+    return r.state === 'refused' && laneRefusalCodes(r.refusal ?? '').some((c) => (isDraftCode(c) && c !== 'draft-gone') || c === 'approval-stale');
+  }
+
   /** An act request's outbox row, or null. */
   private actEffect(r: Pick<StoredApproval, 'requestId'>): ActEffect | null {
     try {
@@ -2837,7 +2872,11 @@ export class ApprovalService {
       for (const r of stale) this.requests.set(r.requestId, { ...r, state: 'expired', updatedAt: at, ...(r.keyUse ? { keyUse: { ...r.keyUse, closed: 'time' as const } } : {}) });
       for (const r of old) this.requests.delete(r.requestId);
       const settled = [...this.requests.values()].filter(ends).sort((a, b) => a.updatedAt - b.updatedAt);
-      while (this.requests.size > APPROVAL_LIMITS.REQUESTS_MAX && settled.length > 0) this.requests.delete((settled.shift() as StoredApproval).requestId);
+      while (this.requests.size > APPROVAL_LIMITS.REQUESTS_MAX && settled.length > 0) {
+        const gone = settled.shift() as StoredApproval;
+        this.requests.delete(gone.requestId);
+        this.evictedAt = Math.max(this.evictedAt, gone.updatedAt);
+      }
     });
     if (ok) {
       // An act's outbox row goes with its request (one that may have run stays

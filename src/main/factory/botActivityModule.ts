@@ -8,21 +8,22 @@ import { BOT_ACTIVITY_DAYS, BOT_ACTIVITY_IPC, type BotActivityList } from '../..
 import { BOT_ID_RE, type BotProfile } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
 import type { LedgerEntry } from '../../shared/ledger';
-import { botRepo } from '../../shared/repoKey';
+import { botRepo, normalizeRepoKey } from '../../shared/repoKey';
 import { REVOKED_GUESTS_KEPT } from '../../daemon/web/GuestBotStore';
 import { getTaskLedger } from '../deck/taskLedgerHost';
 import { listGuestBots } from '../ipc/handlers/guestBots.handler';
 import { isMainWindowSender } from '../ipc/mainWindowSender';
 import { wrapHandler } from '../ipc/wrapHandler';
-import { HAND_CARD_PREFIX } from '../pipe/handlers/handSend.rpc';
 import { getApprovalService } from './approvals';
 import { activityFact, listBotActivity } from './botActivity';
 import { getBotCommandLog } from './botCommandLog';
 import { getBotFileRecords } from './botFileRecords';
-import { getBotStore } from './botStore';
+import { getBotStore, type BotStore } from './botStore';
 import { liveTaskPrs } from './botTasks';
+import { noteSent, SENT_KEEP_MS, type BotSentRecord } from './budget';
 import { getFactLog, FACT_MEMORY_MAX, type FactLog } from './factLog';
 import { registerFactoryRpcModule, type FactoryHostDeps } from './factoryHost';
+import { mergeEffects } from './mergeLaneHost';
 import { getRoomWriter } from './roomWriter';
 import { getSecretUseLog } from './vaultLog';
 
@@ -40,33 +41,58 @@ function tasksOf(botId: string): LedgerEntry[] | null {
   }
 }
 
+/** The repositories a bot had since `after`. */
+function reposOf(bot: BotProfile, could: BotSentRecord, after: number): Set<string> {
+  const now = botRepo(bot)?.repoKey;
+  return new Set([...(now ? [now] : []), ...(could.repos ?? []).filter((r) => r.until >= after).map((r) => r.repo)]);
+}
+
+/** Keep the pull requests of a bot's tasks: a task's row in the ledger, and
+ *  with it its branch, goes days after it ended. */
+export async function rememberPrs(bot: BotProfile, tasks: readonly LedgerEntry[], store: Pick<BotStore, 'usageOf' | 'mutateUsage'>, now: number, prsOf: typeof liveTaskPrs = liveTaskPrs): Promise<NonNullable<BotSentRecord['prs']>> {
+  const found = await prsOf(bot, tasks.map((r) => r.id));
+  const known = (store.usageOf(bot.id).sent?.prs ?? []).filter((p) => p.at > now - SENT_KEEP_MS);
+  const fresh = tasks.flatMap((r) => {
+    const pr = found.get(r.id);
+    const repo = normalizeRepoKey(r.dispatch?.repoKey ?? bot.repo?.repoKey);
+    return pr && repo && !known.some((p) => p.taskId === r.id && p.number === pr.number) ? [{ taskId: r.id, number: pr.number, repo, at: now }] : [];
+  });
+  const prs = [...known.filter((p) => !fresh.some((f) => f.taskId === p.taskId)), ...fresh];
+  if (fresh.length > 0) store.mutateUsage(bot.id, (u) => { u.sent = { ...u.sent, prs }; });
+  return prs;
+}
+
 async function activityOf(bot: BotProfile, deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getDaemonClient'>): Promise<BotActivityList> {
   const room = getRoomWriter();
-  if (!room) return { ok: false, error: 'the bots are not running yet' };
+  const store = getBotStore();
+  if (!room || !store) return { ok: false, error: 'the bots are not running yet' };
   const now = Date.now();
+  const after = now - BOT_ACTIVITY_DAYS * 24 * 3600_000;
+  const could = store.usageOf(bot.id).sent ?? {};
   const tasks = tasksOf(bot.id);
   const [prs, keys, guests] = await Promise.all([
-    liveTaskPrs(bot, (tasks ?? []).map((r) => r.id)),
-    getSecretUseLog()?.usesOfBot(bot.id, now - BOT_ACTIVITY_DAYS * 24 * 3600_000) ?? null,
+    rememberPrs(bot, tasks ?? [], store, now),
+    getSecretUseLog()?.usesOfBot(bot.id, after) ?? null,
     listGuestBots(deps.getDaemonClient()),
   ]);
+  const repos = reposOf(bot, could, after);
   const folder = bot.folder?.path;
   return listBotActivity({
     now,
     bot,
-    facts: factsOf(activityFact(bot.id, botRepo(bot)?.repoKey ?? null)),
+    could,
+    repos,
+    facts: factsOf(activityFact(bot.id, repos)),
     tasks,
-    prs,
-    approvals: getApprovalService()?.listForOperator() ?? null,
+    prs: new Map(prs.map((p) => [p.taskId, p])),
+    acts: getApprovalService()?.sentFor(bot.id) ?? null,
+    merges: mergeEffects(),
     keys,
     commands: getBotCommandLog()?.ran(bot.id) ?? null,
     made: getBotFileRecords(deps.wmuxDir()).made(bot.id),
     sizeOf: async (rel) => (folder ? fs.promises.lstat(path.join(folder, rel)).then((st) => (st.isFile() ? st.size : null), () => null) : null),
-    guests: guests.ok ? { list: guests.guests, kept: REVOKED_GUESTS_KEPT } : null,
+    guests: guests.ok && guests.wholeSince !== null ? { list: guests.guests, kept: REVOKED_GUESTS_KEPT, since: guests.wholeSince } : null,
     cards: (workspaceId, match) => room.ownerCards(workspaceId, match),
-    workspaceId: bot.workspaceId,
-    lastWeb: getBotStore()?.usageOf(bot.id).lastWeb,
-    handPrefix: HAND_CARD_PREFIX,
   });
 }
 
@@ -80,12 +106,29 @@ export function activityHandler(getWindow: () => BrowserWindow | null, bot: (bot
   };
 }
 
-registerFactoryRpcModule('bot-activity', (_router, deps) => ({
-  start() {
-    ipcMain.removeHandler(BOT_ACTIVITY_IPC.list);
-    ipcMain.handle(BOT_ACTIVITY_IPC.list, wrapHandler(BOT_ACTIVITY_IPC.list, activityHandler(deps.getMainWindow, (id) => getBotStore()?.get(id) ?? null, (bot) => activityOf(bot, deps))));
-  },
-  dispose() {
-    ipcMain.removeHandler(BOT_ACTIVITY_IPC.list);
-  },
-}));
+registerFactoryRpcModule('bot-activity', (_router, deps) => {
+  let offFacts: (() => void) | null = null;
+  return {
+    start() {
+      ipcMain.removeHandler(BOT_ACTIVITY_IPC.list);
+      ipcMain.handle(BOT_ACTIVITY_IPC.list, wrapHandler(BOT_ACTIVITY_IPC.list, activityHandler(deps.getMainWindow, (id) => getBotStore()?.get(id) ?? null, (bot) => activityOf(bot, deps))));
+      const store = getBotStore();
+      // A bot of before this record: what it did until now is not known.
+      for (const bot of store?.list() ?? []) if (store?.usageOf(bot.id).sent?.from === undefined) store?.mutateUsage(bot.id, (u) => noteSent(u, { from: Date.now() }));
+      offFacts = getFactLog()?.subscribe((f) => {
+        if (f.kind !== 'pr.opened' && f.kind !== 'task.done' && f.kind !== 'task.failed') return;
+        const bots = getBotStore();
+        for (const bot of bots?.list() ?? []) {
+          const tasks = tasksOf(bot.id) ?? [];
+          if (!bots || tasks.length === 0 || (f.kind === 'pr.opened' ? !tasks.some((r) => normalizeRepoKey(r.dispatch?.repoKey ?? bot.repo?.repoKey) === normalizeRepoKey(f.repoKey)) : f.ref?.botId !== bot.id)) continue;
+          rememberPrs(bot, tasks, bots, Date.now()).catch((err) => console.warn(`[factory] pull requests of ${bot.id} not kept: ${String(err)}`));
+        }
+      }) ?? null;
+    },
+    dispose() {
+      ipcMain.removeHandler(BOT_ACTIVITY_IPC.list);
+      offFacts?.();
+      offFacts = null;
+    },
+  };
+});

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { atomicWriteJSONSync } from '../util/atomicWrite';
@@ -148,6 +149,19 @@ export class GuestBotStore {
     return [...this.guests.values()]
       .map((r) => (this.unsaved.has(r.guestId) ? project({ ...r, revokedAt: undefined }) : project(r)))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  /** Since when the list is whole (epoch ms, 0: always); null: the file could
+   *  not be read. A damaged one was moved aside (storeFile.ts), and the time
+   *  in its name is when. */
+  wholeSince(): number | null {
+    if (!this.writable) return null;
+    try {
+      const aside = `${GUEST_BOTS_FILE}.corrupt-`;
+      return Math.max(0, ...fs.readdirSync(path.dirname(this.filePath)).filter((n) => n.startsWith(aside)).map((n) => parseInt(n.slice(aside.length), 10) || 0));
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 0 : null;
+    }
   }
 
   /**
