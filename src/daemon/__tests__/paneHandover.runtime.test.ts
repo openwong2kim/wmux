@@ -145,4 +145,36 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
     await rpc('daemon.shutdown');
     await until(() => second.exitCode, (code) => code !== null, 'the second daemon ends');
   }, 120_000);
+
+  it('keeps a resume offer nobody has used yet, and makes none for a pane that never had one', async () => {
+    fs.mkdirSync(home, { recursive: true });
+    const state = path.join(home, 'sessions.json');
+    /** What an agent that ran in the pane leaves in its record. */
+    const ranClaude = (id: string): void => {
+      const saved = JSON.parse(fs.readFileSync(state, 'utf8')) as { sessions: Array<{ id: string; lastDetectedAgent?: string }> };
+      saved.sessions.find((s) => s.id === id)!.lastDetectedAgent = 'claude';
+      fs.writeFileSync(state, JSON.stringify(saved));
+    };
+    const panes = async (): Promise<Array<[string, number, string | undefined]>> => (
+      await rpc<Array<{ id: string; pid: number; resumeAgent?: string }>>('daemon.listSessions')
+    ).map((s): [string, number, string | undefined] => [s.id, s.pid, s.resumeAgent]).sort();
+    const shell = process.platform === 'win32' ? 'powershell.exe' : '/bin/sh';
+
+    const stopped = await startDaemon();
+    await rpc('daemon.createSession', { id: 'offered', cmd: shell, cwd: home, cols: 100, rows: 30 });
+    await rpc('daemon.shutdown');
+    await until(() => stopped.exitCode, (code) => code !== null, 'the daemon ends');
+    ranClaude('offered');
+
+    const first = await startDaemon();
+    await rpc('daemon.createSession', { id: 'runs-on', cmd: shell, cwd: home, cols: 100, rows: 30 });
+    const before = await panes();
+    expect(before).toEqual([['offered', expect.any(Number), 'claude'], ['runs-on', expect.any(Number), undefined]]);
+    expect(await rpc('daemon.handOver')).toMatchObject({ status: 'ok', panes: 2 });
+    await until(() => first.exitCode, (code) => code === 0, 'the first daemon ends');
+    ranClaude('runs-on');
+
+    await startDaemon();
+    expect(await panes()).toEqual(before);
+  }, 120_000);
 });

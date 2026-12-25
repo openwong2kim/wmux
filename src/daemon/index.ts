@@ -2974,7 +2974,8 @@ async function recoverSessions(
       // raw mid-turn mark is never carried), or a continue an earlier recovery
       // still owed. On the meta, so every save keeps it until spent.
       // A pane that never stopped is owed nothing: its turn runs on.
-      if (adoptedIds.has(persisted.id)) {
+      // Its shell may still wait for the agent of an earlier restart, though.
+      if (adoptedIds.has(persisted.id) && !persisted.resumeOffered) {
         if (persisted.turnRunningSince !== undefined) managed.meta.turnRunningSince = persisted.turnRunningSince;
       } else if (recordWasMidTurn(persisted, Date.now())) managed.meta.resumeContinuePending = true;
     }
@@ -3003,7 +3004,11 @@ async function recoverSessions(
   // markers onto managed.meta, so the live meta is the single source that reflects
   // every capture path. Exec/supervised panes are excluded — they already
   // auto-resume via execLaunchCommand (Feature ①).
-  for (const recoveredId of recoveredIds) if (!adoptedIds.has(recoveredId)) finishRecoveredPane(sessionManager, recoveredId);
+  // A pane that was taken over runs on; only an offer it still held is made again.
+  const offeredIds = new Set(state.sessions.filter((s) => s.resumeOffered).map((s) => s.id));
+  for (const recoveredId of recoveredIds) {
+    if (!adoptedIds.has(recoveredId) || offeredIds.has(recoveredId)) finishRecoveredPane(sessionManager, recoveredId);
+  }
 
   // Clean up orphaned buffer files. Preserve buffers for both the
   // recovered sessions and the cap-skipped suspended ones — the latter
@@ -10556,7 +10561,8 @@ function paneLiveAgent(sessionManager: DaemonSessionManager, agentProcessTracker
 }
 
 function sessionsToSave(sessionManager: DaemonSessionManager): DaemonSession[] {
-  const managed = sessionManager.listSessions();
+  const managed = sessionManager.listSessions().map((s) => (
+    recoveredAgentShellIds.has(s.id) || recoveredCustomAgents.has(s.id) ? { ...s, resumeOffered: true as const } : s));
   diskOnlySessions = retireAdopted(managed, diskOnlySessions);
   return withDiskOnlySessions(managed, diskOnlySessions);
 }
