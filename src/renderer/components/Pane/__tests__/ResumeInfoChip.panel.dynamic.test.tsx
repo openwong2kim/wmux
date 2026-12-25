@@ -19,8 +19,11 @@ const open = (right: number) => {
   act(() => button().click());
 };
 
+let resized: () => void = () => undefined;
+
 beforeEach(() => {
   vi.stubGlobal('innerWidth', 1000);
+  vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { resized = cb; } observe = vi.fn(); disconnect = vi.fn(); });
   host = document.body.appendChild(document.createElement('div'));
   root = createRoot(host);
   act(() => root.render(<ResumeInfoChip ptyId="p" binding={binding} paneCwds={['/x']} header="full" />));
@@ -51,5 +54,26 @@ describe('the resume panel of a pane header', () => {
       act(() => { close(); });
       expect(panel()).toBeNull();
     }
+  });
+
+  it('goes with its pane when that is hidden, not when the button only changes its size', () => {
+    open(900);
+    button().getClientRects = () => [{}] as unknown as DOMRectList;
+    act(() => resized());
+    expect(panel()).not.toBeNull();
+    button().getClientRects = () => [] as unknown as DOMRectList;
+    act(() => resized());
+    expect(panel()).toBeNull();
+  });
+
+  it('takes the focus when opened with the keyboard and gives it back on Escape; the mouse leaves it alone', () => {
+    act(() => { button().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); });
+    expect(panel()?.contains(document.activeElement)).toBe(false);
+    act(() => { button().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); });
+    act(() => { button().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 })); });
+    expect(panel()?.contains(document.activeElement)).toBe(true);
+    act(() => { document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    expect(panel()).toBeNull();
+    expect(document.activeElement).toBe(button());
   });
 });

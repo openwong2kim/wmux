@@ -154,8 +154,10 @@ const CHIP_FONT: React.CSSProperties = { fontSize: 10, fontFamily: 'ui-monospace
 const PANEL_WIDTH = 360;
 
 /** The header chip's panel, under it like the usage-limit card: Escape, a click outside or a resize closes it. */
-function HeaderPanel({ anchor, triggerRef, onClose, style, children }: {
+function HeaderPanel({ anchor, byKeyboard, triggerRef, onClose, style, children }: {
   anchor: DOMRect;
+  /** Opened with the keyboard: the focus goes into the panel, which stands at the end of the page. */
+  byKeyboard: boolean;
   triggerRef: RefObject<HTMLElement | null>;
   onClose: () => void;
   style: React.CSSProperties;
@@ -171,7 +173,7 @@ function HeaderPanel({ anchor, triggerRef, onClose, style, children }: {
     const inside = (e: Event) => [ref, triggerRef].some((r) => r.current?.contains(e.target as Node));
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (inside(e)) { e.preventDefault(); e.stopPropagation(); }
+      if (inside(e)) { e.preventDefault(); e.stopPropagation(); triggerRef.current?.focus(); }
       onClose();
     };
     const onDown = (e: MouseEvent) => { if (!inside(e)) onClose(); };
@@ -183,6 +185,18 @@ function HeaderPanel({ anchor, triggerRef, onClose, style, children }: {
       document.removeEventListener('mousedown', onDown);
       window.removeEventListener('resize', onClose);
     };
+  }, [onClose, triggerRef]);
+  useEffect(() => {
+    if (byKeyboard) ref.current?.querySelector<HTMLElement>('button, input')?.focus();
+  }, [byKeyboard]);
+  // The panel is outside its pane. When that is hidden (another workspace, a
+  // zoomed neighbour), the button loses its size and the panel goes with it.
+  useEffect(() => {
+    const trigger = triggerRef.current;
+    if (!trigger || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => { if (trigger.getClientRects().length === 0) onClose(); });
+    observer.observe(trigger);
+    return () => observer.disconnect();
   }, [onClose, triggerRef]);
   return createPortal(
     <div
@@ -237,6 +251,7 @@ export default function ResumeInfoChip(props: {
   const { ptyId, binding, paneCwds, roleBinding, role, exactOverride, onSend, shell, header } = props;
   const t = useT();
   const [open, setOpen] = useState(false);
+  const [byKeyboard, setByKeyboard] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => setOpen(false), []);
   const [copied, setCopied] = useState(false);
@@ -467,7 +482,7 @@ export default function ResumeInfoChip(props: {
           amber fill. Collapsed by default so an agent pane isn't cluttered. */}
       <button
         ref={triggerRef}
-        onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
+        onClick={(e) => { e.stopPropagation(); setByKeyboard(e.detail === 0); setOpen((v) => !v); }}
         title={t('resume.tooltip')}
         aria-label={t('resume.tooltip')}
         aria-expanded={open}
@@ -487,7 +502,7 @@ export default function ResumeInfoChip(props: {
       </button>
 
       {open && (header && triggerRef.current
-        ? <HeaderPanel anchor={triggerRef.current.getBoundingClientRect()} triggerRef={triggerRef} onClose={close} style={panelStyle}>{panel}</HeaderPanel>
+        ? <HeaderPanel anchor={triggerRef.current.getBoundingClientRect()} byKeyboard={byKeyboard} triggerRef={triggerRef} onClose={close} style={panelStyle}>{panel}</HeaderPanel>
         : <div style={panelStyle}>{panel}</div>)}
     </span>
   );
