@@ -150,11 +150,13 @@ function getStringField(input: unknown, key: string): string {
 
 /**
  * A field that is free text, with keys and passwords shown as `[redacted]`.
- * Before the caller cuts it: half of a key is not known for one. Not for file
- * names, where a long id is common and says which file.
+ * Before its lines are joined, or a header's value would take the next line
+ * with it, and before the caller cuts it: half of a key is not known for one.
+ * Not for file names, where a long id is common and says which file.
  */
 function getTextField(input: unknown, key: string): string {
-  return redactSecrets(getStringField(input, key));
+  const raw = input && typeof input === 'object' ? (input as Record<string, unknown>)[key] : undefined;
+  return typeof raw === 'string' ? clean(redactSecrets(raw.slice(0, MAX_RAW_LEN))) : '';
 }
 
 /**

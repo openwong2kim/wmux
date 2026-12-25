@@ -119,6 +119,18 @@ describe('summarizeActivity: keys and passwords', () => {
     }
   });
 
+  it('take only their own line with them', () => {
+    expect(summarizeActivity('Task', { description: 'Cookie: sid=abc123def456\nRun regression tests' })).toBe('⇲ Cookie: [redacted] Run regression tests');
+  });
+
+  it('are not put together from the two sides of a control character', () => {
+    for (const code of [0, 7, 27, 127, 133]) {
+      const out = summarizeActivity('Grep', { pattern: `${key.slice(0, 12)}${String.fromCharCode(code)}${key.slice(12)}` });
+      expect(out, String(code)).not.toContain(key.slice(0, 13));
+      expect(out, String(code)).toContain(' ');
+    }
+  });
+
   it('leave a file name with a long id as it is', () => {
     expect(summarizeActivity('Read', { file_path: '/a/b75afaab-56c5-4b3c-9e02-d54b39a094f4.jsonl' })).toBe('→ b75afaab-56c5-4b3c-9e02-d54b39a094f4.jsonl');
   });
