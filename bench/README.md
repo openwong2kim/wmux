@@ -211,7 +211,7 @@ ordinary noise. Thresholds per metric:
 
 | metric | rule |
 | --- | --- |
-| `coldStart.best.firstPtyDataMs` | ratio 1.5 and +1000 ms |
+| `coldStart.best.firstPtyDataMs` | ratio 1.2 and +150 ms, against the same CPU (see below) |
 | `inputLatency.echoMs.p95` | ratio 1.5 and +10 ms |
 | `inputLatency.frameMs.p95` | ratio 1.5 and +10 ms |
 | `inputLatency8.frameMs.p95` | ratio 1.5 and +10 ms |
@@ -220,6 +220,51 @@ ordinary noise. Thresholds per metric:
 | `frameBudget.N4/N8/N16.frameDeltaMs.p95` | **+1 frame interval** (see below) |
 | `hiddenFlood.N4/N8.echoMs.p95` | ratio 2.0 and +50 ms |
 | `hiddenFlood.N4/N8.frameDeltaMs.p95` | ratio 2.0 and +8 ms |
+
+### Cold start is judged against the same CPU
+
+`windows-latest` hands out at least six CPU models. In 464 main runs from
+2026-11-25 to 2026-12-25 the same code started in 1.29 s on an EPYC 9V45 and in
+1.86 s on an EPYC 7763. One number for all of them has to leave room for the
+slowest machine on a bad day: the limit used to be 3.8 s while a start took
+1.8 s, so a start could have doubled without a red.
+
+`baseline-ci.json` therefore carries `coldStartByCpu`: the median of the fastest
+boot per CPU model, over many main runs. A run is judged against its own CPU
+(`meta.cpuModel`), and fails past **1.2x and +150 ms**. A CPU the table does not
+have is judged against the slowest one it does, with the old 1.5x and +1000 ms.
+A baseline file without the table (the local one) works as before.
+
+Replayed over the last 300 main runs before the change (2026-12-08 to
+2026-12-25). A red here is the first measurement; the two confirmation re-runs
+below still have to reproduce it before the job fails.
+
+| added to every start | red before | red now |
+| ---: | ---: | ---: |
+| nothing | 0 | 11 |
+| +150 ms | 0 | 42 |
+| +300 ms | 0 | 124 |
+| +450 ms | 0 | 287 |
+| +1000 ms | 1 | 300 |
+
+### Cold start trend
+
+A run has noise of its own, so no per-run limit can see a change of 100 ms, and
+a dozen of those are how a start went from 1.39 s (3.37.0) to 1.99 s (4.20.0),
+measured on one EPYC 7763. On a push to main, `scripts/perf-startup-trend.mjs`
+reads the last 20 main runs from `bench-history`, divides each by its CPU's
+baseline and takes the median. **Above +8% the perf job on main is red**, until
+the start is fast again or the table is re-blessed on purpose. A pull request
+never runs it.
+
+Replayed over the 539 main runs from 2026-11-16 to 2026-12-25, that median
+stayed below +4%, so it would not have been red once. With 200 ms added to every
+start it is red at all of them, and with 150 ms at 63%. Blessed on the runs just
+before #2621 (2026-10-23, which made the first pane wait for the daemon), it goes
+red 20 runs later.
+
+It counts only runs since the table was blessed, and needs 20 of them. Lines from
+before the trend named its CPU have no `cpu` and are skipped.
 
 ### The frame-budget family is gated in frames (#940)
 
@@ -412,6 +457,18 @@ Baselines are **descriptive, not aspirational**. Update them only when an
 runtime bump), via a deliberate PR that explains why the numbers moved. Do not
 quietly re-bless a baseline to make a red gate green — investigate the
 regression first.
+
+The per-CPU cold start table is rebuilt from the trend, not from one run:
+
+```sh
+git fetch origin bench-history && git show FETCH_HEAD:history.ndjson > out/history.ndjson
+node scripts/perf-startup-trend.mjs --history out/history.ndjson --bless bench/baseline-ci.json --since 2026-12-25
+```
+
+Pick `--since` so it covers only runs of the code being blessed. A CPU with
+fewer than 10 runs in that range gets no entry. After a change that makes the
+start faster, re-bless too: the trend check says so, and a table left at the old
+number allows the whole gain to be lost again.
 
 ## Known noise caveats
 
