@@ -47,6 +47,7 @@ import { getLookAround } from './look.rpc';
 import { resolveAccessiblePath } from '../../ipc/handlers/fs.handler';
 import { takeDroppedPaths } from '../../ipc/handlers/remote.handler';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
+import { trashItem } from '../../systemTrash';
 
 export interface FolderHandlerDeps {
   wmuxDir: () => string;
@@ -314,7 +315,7 @@ registerFactoryRpcModule('work-folder', (router: Pick<FactoryRouter, 'register'>
   router.register(FOLDER_RPC.move, async (raw, ctx?: RpcContext) => handleFolderMove(raw, ctx, {
     wmuxDir: deps.wmuxDir,
     folder: folderOf,
-    trash: (abs) => shell.trashItem(abs),
+    trash: trashItem,
   }));
   return {
     start() {
