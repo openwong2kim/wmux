@@ -153,7 +153,7 @@ import { appAccountVault } from './account/accountVault';
 import { IPC, getWmuxHomeDir, dataSuffix } from '../shared/constants';
 import { HookSignalRouter } from './hooks/HookSignalRouter';
 import { sampleDaemonProcess } from '../shared/daemon/daemonProgress';
-import { aDriveIsSilent } from './daemon/silentDrive';
+import { silentDriveOf } from './daemon/silentDrive';
 import { SignalLatencyMeter } from './hooks/SignalLatencyMeter';
 import { activeDevicePreset, registerBrowserRpc, resetDevicePreset, type CallerBrowserProtection } from './pipe/handlers/browser.rpc';
 import { registerA2aRpc } from './pipe/handlers/a2a.rpc';
@@ -3099,7 +3099,7 @@ app.on('ready', async () => {
     // of memory), not hung: it is not respawned, which would end every PTY it holds.
     sampleDaemon: sampleDaemonProcess,
     // Nor is one that may be waiting for a drive: that ends when the drive is back.
-    silentDrive: () => aDriveIsSilent(paneFolders()),
+    silentDrive: () => silentDriveOf(paneFolders()),
     createClient: (pipeName, token) => new DaemonClient(pipeName, token),
     onInstall: async (client) => {
       daemonClient = client;
@@ -3511,6 +3511,8 @@ app.on('ready', async () => {
         // B′: renderer shows an "updating daemon…" toast so the pane freeze
         // + recovery replay reads as intentional.
         mainWindow.webContents.send('daemon:replacing');
+      } else if (event.type === 'waiting') {
+        mainWindow.webContents.send('daemon:waiting', { drive: event.drive });
       } else if (event.type === 'respawn-exhausted') {
         // Forward to renderer (channel exists since v2.7.x — preload.ts
         // and daemonMode.ts both subscribe). The renderer doesn't yet

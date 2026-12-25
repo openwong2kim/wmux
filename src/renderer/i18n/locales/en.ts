@@ -5756,6 +5756,8 @@ export const en = {
   'channels.joinedToast': 'Added {workspace} to #{channel}',
   'daemon.replacingToast':
     'Updating the background daemon to this version — panes may pause briefly and restore automatically.',
+  'daemon.linkWaiting': "Waiting for drive {drive}, which does not answer.",
+  'daemon.linkWaitingHint': "All panes are paused until it does. Programs in them keep running, and what you type reaches them then. If it takes long, check your network or VPN.",
   'daemon.linkReconnecting': "Lost the connection to the background daemon. Reconnecting…",
   'daemon.linkReconnectingAttempt': "Lost the connection to the background daemon. Reconnecting (attempt {attempt})…",
   'daemon.linkReconnected': "Reconnected to the background daemon.",

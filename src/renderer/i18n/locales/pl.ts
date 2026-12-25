@@ -5700,6 +5700,8 @@ export const pl = {
   'channels.joinedToast': 'Dodano {workspace} do #{channel}',
   'daemon.replacingToast':
     'Aktualizuję demona w tle do tej wersji — panele mogą się na chwilę zatrzymać i przywrócić automatycznie.',
+  'daemon.linkWaiting': "Oczekiwanie na dysk {drive}, który nie odpowiada.",
+  'daemon.linkWaitingHint': "Wszystkie panele są wstrzymane, dopóki nie odpowie. Działające w nich programy pracują dalej, a to, co wpiszesz, dotrze do nich wtedy. Jeśli trwa to długo, sprawdź sieć lub VPN.",
   'daemon.linkReconnecting': "Utracono połączenie z demonem w tle. Ponowne łączenie…",
   'daemon.linkReconnectingAttempt': "Utracono połączenie z demonem w tle. Ponowne łączenie (próba {attempt})…",
   'daemon.linkReconnected': "Ponownie połączono z demonem w tle.",

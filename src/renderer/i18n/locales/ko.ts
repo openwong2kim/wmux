@@ -5037,6 +5037,8 @@ export const ko = {
   'channels.joinedToast': '{workspace}을(를) #{channel}에 추가했습니다',
   'daemon.replacingToast':
     '백그라운드 데몬을 이 버전으로 업데이트하는 중입니다 — 판이 잠시 멈췄다가 자동으로 복원될 수 있습니다.',
+  'daemon.linkWaiting': "{drive} 드라이브가 응답하지 않아 기다리는 중입니다.",
+  'daemon.linkWaitingHint': "응답할 때까지 모든 판이 멈춥니다. 실행 중인 프로그램은 계속 돌고, 입력한 내용은 그때 전달됩니다. 오래 걸리면 네트워크나 VPN을 확인하세요.",
   'daemon.linkReconnecting': "백그라운드 데몬과 연결이 끊겼습니다. 다시 연결하는 중…",
   'daemon.linkReconnectingAttempt': "백그라운드 데몬과 연결이 끊겼습니다. 다시 연결하는 중… ({attempt}번째 시도)",
   'daemon.linkReconnected': "백그라운드 데몬에 다시 연결했습니다.",

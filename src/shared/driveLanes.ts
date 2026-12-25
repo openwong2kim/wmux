@@ -15,7 +15,7 @@ const OPEN_MAX = 3;
 /** What a question to a silent drive fails with. */
 export class SilentDrive extends Error {
   readonly code = 'ETIMEDOUT';
-  constructor(drive: string) { super(`no answer from ${drive}`); }
+  constructor(readonly drive: string) { super(`no answer from ${drive}`); }
 }
 
 /** By the name of the drive, while there is a question to it. */

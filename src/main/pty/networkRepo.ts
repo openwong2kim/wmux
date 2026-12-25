@@ -46,6 +46,16 @@ async function lookUp(startDir: string): Promise<Found> {
   return behind === null || path.dirname(behind) === behind ? 'none' : walkUp(path.dirname(behind));
 }
 
+/**
+ * Where a question about the drive of `dir` goes: the folder it is really in.
+ * Its name is taken as in a look; of one that is not taken, the drive it starts
+ * on is asked about, and nothing else.
+ */
+export async function placeOnDrive(dir: string): Promise<string> {
+  const place = placeIn(dir, '');
+  return place === null ? path.parse(path.resolve(dir)).root : withoutLinks(place);
+}
+
 /** Links on the way are read, not followed: the question is for the drive they lead to. */
 export async function withoutLinks(dir: string): Promise<string> {
   for (let links = 0; links < 40; links++) {

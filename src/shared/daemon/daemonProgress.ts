@@ -34,8 +34,10 @@ export interface DaemonProcessSample {
 
 /**
  * - `progressing`: its CPU time went up within the budget; do not kill it.
- * - `waiting`: a drive it may be waiting for is silent; do not kill it either.
- *   The budget starts once the drive answers. The overall cap counts all along.
+ * - `waiting`: a drive it may be waiting for is silent, and it does not use the
+ *   CPU for half of the time or more, as one that is busy; do not kill it
+ *   either. The budget starts once the drive answers. The overall cap counts
+ *   all along.
  * - `stalled`: no CPU time for the whole budget, or past the overall cap.
  * - `gone`: the process is not there.
  * - `unknown`: its CPU time could not be read yet (a read that failed, most
@@ -72,6 +74,8 @@ export class DaemonProgressTracker {
   private pid: number | null = null;
   private lastCpuMs: number | null = null;
   private lastProgressAt = 0;
+  /** When it was looked at last. */
+  private lastAt = 0;
   private firstAt = 0;
   /** A CPU time was read since the first look. */
   private read = false;
@@ -104,10 +108,13 @@ export class DaemonProgressTracker {
       this.pid = pid;
       this.lastCpuMs = sample.cpuMs;
       this.lastProgressAt = now;
+      this.lastAt = now;
       this.firstAt = now;
       this.read = sample.cpuMs !== null;
-      return this.read ? 'progressing' : 'unknown';
+      return sample.silentDrive ? 'waiting' : this.read ? 'progressing' : 'unknown';
     }
+    const busy = sample.cpuMs !== null && this.lastCpuMs !== null && (sample.cpuMs - this.lastCpuMs) * 2 >= now - this.lastAt;
+    this.lastAt = now;
     if (sample.cpuMs !== null) {
       // The first CPU time read after failed ones is a baseline, not a rise.
       if (this.lastCpuMs !== null && sample.cpuMs > this.lastCpuMs) this.lastProgressAt = now;
@@ -117,7 +124,7 @@ export class DaemonProgressTracker {
     if (now - this.firstAt >= this.cfg.maxUnansweredMs) return 'stalled';
     if (sample.silentDrive) {
       this.lastProgressAt = now;
-      return 'waiting';
+      return busy ? 'progressing' : 'waiting';
     }
     const budget = this.cfg.noProgressMs * (sample.underPressure ? this.cfg.pressureFactor : 1);
     if (now - this.lastProgressAt >= budget) return 'stalled';

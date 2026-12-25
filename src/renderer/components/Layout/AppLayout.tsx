@@ -128,7 +128,7 @@ import PhonePairDialog from '../StatusBar/PhonePairDialog';
 import { probeProjectConfig, maybeAutoApplyProjectLayout, workspaceProbeCwd } from '../../utils/projectConfigProbe';
 import { serializeTerminalBuffer } from '../../utils/scrollbackDump';
 import { isDaemonModeActive, setDaemonModeActive } from '../../daemon/daemonMode';
-import { noteDaemonConnected, noteDaemonDisconnected, noteDaemonGaveUp, noteDaemonReconnecting, notePaneReattached, notePaneWriteDropped, setDaemonLinkSurfaceResolver, type DaemonPaneRef } from '../../daemon/daemonLinkNotice';
+import { noteDaemonConnected, noteDaemonDisconnected, noteDaemonGaveUp, noteDaemonReconnecting, noteDaemonWaiting, notePaneReattached, notePaneWriteDropped, setDaemonLinkSurfaceResolver, type DaemonPaneRef } from '../../daemon/daemonLinkNotice';
 import { planAgentCandidateSeed, planLiveAgentSeed, asAgentSlug, markSeedAttempted } from '../../channels/agentCandidateSeed';
 import { agentSlugToDisplay } from '../../../shared/agentIdentity';
 import { applyProcessExits, clearSurfaceAgentOnProcessExit, clearSurfaceAgentsKnownGone, livenessSnapshotRequested, livenessSnapshotSettled } from '../../utils/agentRowLiveness';
@@ -1863,6 +1863,9 @@ export default function AppLayout() {
     const offReconnecting = window.electronAPI.daemon.onReconnecting(({ attempt }) => {
       noteDaemonReconnecting(attempt);
     });
+    const offWaiting = window.electronAPI.daemon.onWaiting(({ drive }) => {
+      noteDaemonWaiting(drive, boundSurfaces());
+    });
     const offRespawnExhausted = window.electronAPI.daemon.onRespawnExhausted(() => {
       noteDaemonGaveUp();
     });
@@ -1877,6 +1880,7 @@ export default function AppLayout() {
       offDisconnected();
       offReplacing();
       offReconnecting();
+      offWaiting();
       offRespawnExhausted();
       offFlushComplete();
       offWriteDropped();

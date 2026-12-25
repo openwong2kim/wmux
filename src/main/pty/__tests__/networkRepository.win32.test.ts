@@ -119,7 +119,7 @@ vi.mock('node:fs', async () => {
 
 import { GitContextWatcher, parseHead, resolveRepoState, type GitWatchFactory, type ProbeIo } from '../gitContextWatch';
 import { networkRepoRefusal } from '../networkRepo';
-import { aDriveIsSilent } from '../../daemon/silentDrive';
+import { silentDriveOf } from '../../daemon/silentDrive';
 import { GitSyncStatusCache } from '../../metadata/GitSyncStatusCache';
 import { GIT_BRANCH_MISS_TTL_MS, MetadataCollector } from '../../metadata/MetadataCollector';
 import { execInPaneFolder, readFilesInPaneFolder } from '../../metadata/paneFolderExec';
@@ -558,7 +558,7 @@ describe('whether a drive that a pane is in does not answer', () => {
     return async () => {
       disk.silent.clear();
       for (const { go } of disk.waiting.splice(0)) go();
-      await vi.waitFor(async () => { if (await aDriveIsSilent(silent.map((s) => `${s}\\x`))) throw new Error('not back yet'); }, { timeout: 5_000 });
+      await vi.waitFor(async () => { if (await silentDriveOf(silent.map((s) => `${s}\\x`))) throw new Error('not back yet'); }, { timeout: 5_000 });
     };
   };
 
@@ -566,22 +566,45 @@ describe('whether a drive that a pane is in does not answer', () => {
     disk.files.set('C:\\work\\src\\a.txt', 'a');
     disk.files.set('Z:\\repo\\a.txt', 'a');
     disk.links.set('C:\\work\\nas', 'Z:\\repo');
-    expect(await aDriveIsSilent(['C:\\work\\nas', 'C:\\work\\src'])).toBe(false);
+    expect(await silentDriveOf(['C:\\work\\nas', 'C:\\work\\src'])).toBeNull();
     const back = goSilent('Z:');
-    expect(await aDriveIsSilent(['C:\\work\\nas', 'C:\\work\\src'])).toBe(true);
+    expect(await silentDriveOf(['C:\\work\\nas', 'C:\\work\\src'])).toBe('Z:');
     expect(await networkRepoRefusal('C:\\work\\src')).toBeNull();
     // One question is open, however many folders are on that drive and however often it is asked.
-    expect(await aDriveIsSilent(['Z:\\repo', 'z:\\other', 'Z:\\'])).toBe(true);
+    expect(await silentDriveOf(['Z:\\repo', 'z:\\other', 'Z:\\'])).toBe('Z:');
     expect(disk.waiting).toHaveLength(1);
     await back();
-    expect(await aDriveIsSilent(['C:\\work\\nas'])).toBe(false);
+    expect(await silentDriveOf(['C:\\work\\nas'])).toBeNull();
   });
 
   it('is asked of a drive itself when a pane is at its top', async () => {
     disk.files.set('Z:\\a.txt', 'a');
     const back = goSilent('Z:');
-    expect(await aDriveIsSilent(['Z:\\'])).toBe(true);
+    expect(await silentDriveOf(['z:\\'])).toBe('Z:');
     await back();
+  });
+
+  it('is known after five seconds, also while one that takes its time still answers question after question', async () => {
+    for (const drive of ['D:', 'E:']) {
+      disk.files.set(`${drive}\\a\\b\\c\\d\\e\\f\\a.txt`, 'a');
+      disk.slow.set(drive, SILENT_DRIVE_MS - 500);
+    }
+    disk.files.set('Z:\\repo\\a.txt', 'a');
+    disk.silent.add('Z:');
+    vi.useFakeTimers();
+    try {
+      const answered: Array<string | null> = [];
+      const look = async (...folders: string[]) => { answered.push(await silentDriveOf(folders)); };
+      void look('D:\\a\\b\\c\\d\\e\\f');
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(answered).toEqual([null]);
+      void look('E:\\a\\b\\c\\d\\e\\f', 'Z:\\repo');
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(answered).toEqual([null, 'Z:']);
+      disk.silent.clear();
+      for (const { go } of disk.waiting.splice(0)) go();
+      await vi.advanceTimersByTimeAsync(60_000);
+    } finally { vi.useRealTimers(); }
   });
 
   it('is never asked of an address, a WSL share or a Linux folder', async () => {
@@ -589,7 +612,7 @@ describe('whether a drive that a pane is in does not answer', () => {
     disk.links.set('C:\\work\\nas', '\\\\elsewhere\\share');
     const folders = ['C:\\work\\nas', '\\\\nas\\Team Files\\repo', '//nas/team', '\\\\wsl.localhost\\Ubuntu\\home', '\\\\?\\C:\\repo', '/home/u/app', '~\\app', 'path'];
     disk.silent.add('\\\\');
-    expect(await aDriveIsSilent(folders)).toBe(false);
+    expect(await silentDriveOf(folders)).toBeNull();
     disk.silent.clear();
     expect(askedOffDrives()).toEqual([]);
   });
