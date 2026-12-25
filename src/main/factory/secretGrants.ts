@@ -21,7 +21,7 @@ import type { SecretStore } from './secretStore';
 import { LOCKED_MEANWHILE, secretRefusalText, type SecretRefusal } from './vaultAccess';
 import { isVaultLocked, vaultLockGeneration } from './vaultLock';
 
-export type SecretGrantSource = Pick<SecretStore, 'readyRefusal' | 'release' | 'markUsed' | 'launchFailed' | 'asking'>;
+export type SecretGrantSource = Pick<SecretStore, 'readyRefusal' | 'release' | 'markUsed' | 'launchFailed' | 'asking' | 'rulesRefusal'>;
 
 /** Who starts a task's worker again: the owner at this computer, whose click
  *  answers for a key that is asked about first; the owner from a phone, or
@@ -89,7 +89,7 @@ function allowedFor(g: Pick<Grant, 'botId' | 'taskId' | 'resumedBy' | 'keyPermit
 export function resumeAsksText(names: readonly string[], by: ResumedBy): string {
   return by === 'phone'
     ? `wmux asks you before each use of ${names.join(', ')}: resume this worker on the computer`
-    : `the owner is asked before each use of ${names.join(', ')}, and wmux was started again since they allowed this task: the owner can resume it with Resume, or start the work as a new task with fanout_start, which asks them`;
+    : `the owner is asked before each use of ${names.join(', ')}, and this task has no valid yes any more: the owner can resume it with Resume, or start the work as a new task with fanout_start, which asks them`;
 }
 
 /** Why a stopped worker whose terminal still holds `held` keys is not started
@@ -98,6 +98,9 @@ export function heldKeysRefusal(a: { taskId: string; botId: string | undefined; 
   if (a.by === 'owner') return null;
   const { botId } = a;
   if (!botId) return `the worker's terminal holds a key and the record of its bot cannot be read: the owner can resume it with Resume in wmux`;
+  // Whether they are asked about cannot be told: as if they were.
+  const unread = source?.()?.rulesRefusal() ?? null;
+  if (unread) return a.by === 'phone' ? `${unread.message} Until then, resume this worker on the computer` : `the worker's terminal holds a key, and the file of the keys' rules (factory/secret-rules.json) cannot be read: the owner can resume it with Resume in wmux, or restore the file`;
   const asks = keysAskedAbout({ botId, names: a.held }).filter((n) => !taskKeyAllowed(a.taskId, botId, n));
   return asks.length > 0 ? resumeAsksText(asks, a.by) : null;
 }

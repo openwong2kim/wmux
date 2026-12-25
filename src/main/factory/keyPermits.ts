@@ -131,9 +131,9 @@ export function taskKeyAllowedAt(taskId: string): number | null {
  *  has not launched yet gets no key, and nothing is given back. A task given
  *  its keys under such a yes needs a new one to start again: a new key may
  *  have the old one's name. */
-export function dropKeyPermits(gone: (p: { botId: string; names: string[] }) => boolean): void {
-  for (const [id, p] of permits) if (gone({ botId: p.botId, names: keyNames(p.items) })) permits.delete(id);
-  for (const [id, t] of allowedTasks) if (gone({ botId: t.botId, names: [...t.names] })) allowedTasks.delete(id);
+export function dropKeyPermits(gone: (p: { botId: string; names: string[]; connections: ReadonlySet<string> }) => boolean): void {
+  for (const [id, p] of permits) if (gone({ botId: p.botId, names: keyNames(p.items), connections: p.connections })) permits.delete(id);
+  for (const [id, t] of allowedTasks) if (gone({ botId: t.botId, names: [...t.names], connections: t.connections })) allowedTasks.delete(id);
 }
 
 /** Test-only. */

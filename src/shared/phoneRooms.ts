@@ -288,6 +288,17 @@ function noticeString(value: string): string {
   return out;
 }
 
+/** A list of key names that fits a notice: whole names only, then how many
+ *  more there are ("A, B, +3"). Idempotent. Pure. */
+function wholeNames(list: string): string {
+  if (list.length <= PHONE_NOTICE_ARG_MAX) return list;
+  const names = list.split(', ');
+  let shown = names.length;
+  const text = (): string => `${names.slice(0, shown).join(', ')}, +${names.length - shown}`;
+  while (shown > 1 && text().length > PHONE_NOTICE_ARG_MAX) shown -= 1;
+  return text();
+}
+
 /** A notice as the phone may see it: a published code, and only that code's
  *  args, each of its type. Undefined otherwise. Idempotent. */
 export function parsePhoneRoomNotice(value: unknown): PhoneRoomNotice | undefined {
@@ -298,7 +309,7 @@ export function parsePhoneRoomNotice(value: unknown): PhoneRoomNotice | undefine
     for (const [key, v] of Object.entries(value.args)) {
       if (!own(spec, key)) continue;
       if (spec[key] === 'number' && typeof v === 'number' && Number.isFinite(v)) args[key] = v;
-      else if (spec[key] === 'string' && typeof v === 'string') args[key] = noticeString(v);
+      else if (spec[key] === 'string' && typeof v === 'string') args[key] = noticeString(value.code === 'key.ask' && key === 'keys' ? wholeNames(v) : v);
     }
   }
   return Object.keys(args).length > 0 ? { code: value.code, args } : { code: value.code };

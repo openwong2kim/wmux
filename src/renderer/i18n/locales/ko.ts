@@ -2912,7 +2912,7 @@ export const ko = {
   'settings.factory.keyOpenNamed': "모든 봇이 {name} 쓰게 하기",
   'settings.factory.keyAsk': "쓸 때마다 먼저 묻기",
   'settings.factory.keyAskNamed': "{name} 쓸 때마다 먼저 묻기",
-  'settings.factory.keyAskNote': "“쓸 때마다 먼저 묻기”를 켜면 봇의 워커가 키를 받기 전에 작업 내용 전체를 보여 줍니다. 키에만 적용되며, 로그인해 둔 연결은 묻지 않습니다.",
+  'settings.factory.keyAskNote': "“쓸 때마다 먼저 묻기”를 켜면 봇의 워커가 키를 받기 전에 작업 내용 전체를 보여 줍니다. 키에만 적용되며, 로그인해 둔 연결은 묻지 않습니다. 이런 키가 필요한 워크플로 단계는 답을 기다릴 수 없어 시작되지 않습니다.",
   'settings.factory.connections.section': "연결",
   'settings.factory.connections.sectionDesc': "봇의 워커가 쓸 수 있는 MCP 서버입니다. 한 번 정의하고 모든 봇 또는 고른 봇에 줍니다. 봇은 워커를 시작할 때 연결을 지정하며, 봇 자신은 받지 않습니다. 연결을 쓴 작업은 사용자 없이 병합되지 않습니다.",
   'settings.factory.connections.empty': "여기 추가한 연결은 모든 봇(또는 고른 봇)의 워커에게 갑니다.",

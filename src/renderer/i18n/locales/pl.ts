@@ -3472,7 +3472,7 @@ export const pl = {
   'settings.factory.keyOpenNamed': "Pozwól wszystkim botom używać {name}",
   'settings.factory.keyAsk': "Pytaj mnie przed każdym użyciem",
   'settings.factory.keyAskNamed': "Pytaj mnie przed każdym użyciem {name}",
-  'settings.factory.keyAskNote': "„Pytaj mnie przed każdym użyciem” pokazuje całe zadanie, zanim worker bota dostanie klucz. Dotyczy tylko kluczy: o połączenia, do których jesteś zalogowany, wmux nie pyta.",
+  'settings.factory.keyAskNote': "„Pytaj mnie przed każdym użyciem” pokazuje całe zadanie, zanim worker bota dostanie klucz. Dotyczy tylko kluczy: o połączenia, do których jesteś zalogowany, wmux nie pyta. Krok przepływu pracy, który potrzebuje takiego klucza, nie uruchomi się: nie może czekać na odpowiedź.",
   'settings.factory.connections.section': "Połączenia",
   'settings.factory.connections.sectionDesc': "Serwery MCP, z których mogą korzystać workery botów: zdefiniuj je raz, dla wszystkich botów lub wybranych. Bot wskazuje połączenie, gdy uruchamia workera; sam bot go nie dostaje, a zadanie, które z niego korzystało, nigdy nie zostanie scalone bez Ciebie.",
   'settings.factory.connections.empty': "Połączenia dodane tutaj trafiają do workerów każdego bota (lub wybranych).",

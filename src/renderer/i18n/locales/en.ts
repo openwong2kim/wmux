@@ -3527,7 +3527,7 @@ export const en = {
   'settings.factory.keyOpenNamed': "Let every bot use {name}",
   'settings.factory.keyAsk': "Ask me before each use",
   'settings.factory.keyAskNamed': "Ask me before each use of {name}",
-  'settings.factory.keyAskNote': "“Ask me before each use” shows you the whole task before a bot's worker gets the key. It is for keys only: connections you signed in to are not asked about.",
+  'settings.factory.keyAskNote': "“Ask me before each use” shows you the whole task before a bot's worker gets the key. It is for keys only: connections you signed in to are not asked about. A workflow step that needs such a key does not start: it cannot wait for your answer.",
   'settings.factory.connections.section': "Connections",
   'settings.factory.connections.sectionDesc': "MCP servers bots' workers can use: define one once, for every bot or the bots you pick. A bot names a connection when it starts a worker; the bot itself never gets it, and a task that used one is never merged without you.",
   'settings.factory.connections.empty': "Connections you add here reach the workers of every bot (or the ones you pick).",

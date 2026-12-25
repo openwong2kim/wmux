@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  parsePhoneRoomNotice,
   PHONE_ROOM_LIMITS,
   fitPhoneRoomPage,
   fitPhoneRoomThreads,
@@ -138,6 +139,15 @@ describe('phone room cards — notice and approvalAction', () => {
     expect(out?.notice).toEqual(notice);
     expect(parsePhoneRoomCard(out)).toEqual(out);
     expect(phoneRoomCard(card(2, { actor: bot, kind: 'status', notice }), () => null)?.notice).toBeUndefined();
+  });
+
+  it('a list of keys too long for a notice ends between two names and says how many are left out', () => {
+    const names = Array.from({ length: 16 }, (_, i) => `KEY_${String(i).padStart(2, '0')}_${'X'.repeat(57)}`);
+    const out = parsePhoneRoomNotice({ code: 'key.ask', args: { bot: 'Desk', keys: names.join(', ') } });
+    const keys = String(out?.args?.keys);
+    expect(keys.length).toBeLessThanOrEqual(500);
+    expect(keys).toBe(`${names.slice(0, 7).join(', ')}, +9`);
+    expect(parsePhoneRoomNotice(out)).toEqual(out);
   });
 
   it('passes a system card\'s notice for a published code, its title kept in English', () => {
