@@ -87,7 +87,7 @@ it.each([
   ['Stop', false, (a: ClaudeSdkAdapter) => a.interrupt()],
   ['Stop, in a turn that takes messages', true, (a: ClaudeSdkAdapter) => a.interrupt()],
   ['the end of the conversation', false, (a: ClaudeSdkAdapter) => a.dispose()],
-])('%s ends a claude that hangs, and the turn with it', async (_how, addable, stop) => {
+])('%s ends a claude that hangs, and the turn', async (_how, addable, stop) => {
   const a = await bot();
   let at = 0;
   const events = await stopped(a, () => { at = Date.now(); stop(a); }, addable ? { addable: true } : undefined);
