@@ -155,4 +155,84 @@ describe('SessionManager — async periodic save (A4)', () => {
       asyncWriteGate = null;
     }
   });
+
+  it('does not write an unchanged layout again, and does once it changed', async () => {
+    const sm = new SessionManager();
+    const file = path.join(tmpRoot, 'session.json');
+    sm.saveAsync(makeSession('pty-same'));
+    await sm.flush();
+    const first = fs.statSync(file).ino;
+    sm.saveAsync(makeSession('pty-same'));
+    await sm.flush();
+    expect(fs.statSync(file).ino).toBe(first);
+    expect(fs.existsSync(`${file}.bak`)).toBe(false);
+    sm.saveAsync(makeSession('pty-other'));
+    await sm.flush();
+    expect(readDiskPtyId(sm)).toBe('pty-other');
+  });
+
+  it('writes an unchanged layout again when the file is gone, was replaced, or a sync save came between', async () => {
+    const sm = new SessionManager();
+    const file = path.join(tmpRoot, 'session.json');
+    const tick = async () => { sm.saveAsync(makeSession('pty-same')); await sm.flush(); };
+    await tick();
+    fs.rmSync(file);
+    await tick();
+    expect(readDiskPtyId(sm)).toBe('pty-same');
+    fs.writeFileSync(file, JSON.stringify(makeSession('pty-foreign')));
+    fs.utimesSync(file, new Date(1000), new Date(1000));
+    await tick();
+    expect(readDiskPtyId(sm)).toBe('pty-same');
+    sm.save(makeSession('pty-sync'));
+    await tick();
+    expect(readDiskPtyId(sm)).toBe('pty-same');
+  });
+
+  it('does not write a sync save again at the next tick, so .bak keeps the layout before it', async () => {
+    const sm = new SessionManager();
+    const file = path.join(tmpRoot, 'session.json');
+    sm.saveAsync(makeSession('pty-before'));
+    await sm.flush();
+    sm.save(makeSession('pty-after'));
+    sm.saveAsync(makeSession('pty-after'));
+    await sm.flush();
+    expect(readDiskPtyId(sm)).toBe('pty-after');
+    expect(fs.readFileSync(`${file}.bak`, 'utf-8')).toContain('pty-before');
+  });
+
+  it('drops an unchanged tick when a sync save lands while it looks at the file', async () => {
+    const sm = new SessionManager();
+    sm.saveAsync(makeSession('pty-old'));
+    await sm.flush();
+    const stat = fs.promises.stat.bind(fs.promises);
+    const spy = vi.spyOn(fs.promises, 'stat').mockImplementationOnce((async (p: fs.PathLike) => {
+      const before = await stat(p);
+      sm.save(makeSession('pty-new'));
+      return before;
+    }) as typeof fs.promises.stat);
+    sm.saveAsync(makeSession('pty-old'));
+    await sm.flush();
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+    expect(readDiskPtyId(sm)).toBe('pty-new');
+    expect(fs.readFileSync(path.join(tmpRoot, 'session.json.bak'), 'utf-8')).toContain('pty-old');
+  });
+
+  it('keeps copies ten minutes apart, with .bak always the state before the last write', async () => {
+    const sm = new SessionManager();
+    const file = path.join(tmpRoot, 'session.json');
+    const idIn = (suffix: string) => (/pty-\d+/.exec(fs.readFileSync(file + suffix, 'utf-8')) ?? [])[0];
+    const write = async (n: number) => { sm.saveAsync(makeSession(`pty-${n}`)); await sm.flush(); };
+    for (let n = 1; n <= 6; n++) await write(n);
+    expect([idIn(''), idIn('.bak'), idIn('.bak.1')]).toEqual(['pty-6', 'pty-5', 'pty-1']);
+    expect(fs.existsSync(`${file}.bak.2`)).toBe(false);
+    const old = new Date(Date.now() - 11 * 60 * 1000);
+    fs.utimesSync(`${file}.bak.1`, old, old);
+    await write(7);
+    expect([idIn('.bak'), idIn('.bak.1'), idIn('.bak.2')]).toEqual(['pty-6', 'pty-5', 'pty-1']);
+    // A quiet spell, then a burst: one copy of the burst moves on, not each.
+    for (const suffix of ['', '.bak', '.bak.1']) fs.utimesSync(file + suffix, old, old);
+    for (let n = 8; n <= 12; n++) await write(n);
+    expect([idIn('.bak'), idIn('.bak.1'), idIn('.bak.2'), idIn('.bak.3')]).toEqual(['pty-11', 'pty-8', 'pty-5', 'pty-1']);
+  });
 });

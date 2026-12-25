@@ -1,5 +1,6 @@
 import { app } from 'electron';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { SessionData } from '../../shared/types';
 import type { PersistedShape } from '../metadata/MetadataStore';
@@ -15,6 +16,8 @@ import { AsyncQueue } from '../../daemon/util/AsyncQueue';
 
 const DEBOUNCE_MS = 30_000;
 const QUEUE_KEY = 'session';
+/** The layout's older copies move on at most this often, so they are not all from the last seconds. */
+const LAYOUT_COPY_AGE_MS = 10 * 60 * 1000;
 
 export class SessionManager {
   /**
@@ -72,6 +75,8 @@ export class SessionManager {
   private writeEpoch = 0;
   private lastCommittedEpoch = 0;
   private lastSyncCommit: { epoch: number; data: SessionData } | null = null;
+  /** The text the last save wrote, and the file's time after it: an unchanged layout is not written again. */
+  private onDisk: { json: string; mtimeMs: number } | null = null;
 
   constructor() {
     // Paths deliberately NOT captured here — see the filePath getter.
@@ -83,6 +88,7 @@ export class SessionManager {
         atomicWriteJSONSync(this.filePath, this.pendingData, {
           validate: SessionManager.isSessionData,
           rotationEnabled: true,
+          rotationMinAgeMs: LAYOUT_COPY_AGE_MS,
         });
         this.pendingData = null;
       }
@@ -105,17 +111,21 @@ export class SessionManager {
     // persist a newer snapshot synchronously and do not want the
     // older async payload to overwrite it on completion.
     this.queue.clear();
+    this.onDisk = null;
     // A4: 이 sync 커밋이 어떤 이전 async 스테이징보다 최신임을 에폭으로 표식.
     const epoch = ++this.writeEpoch;
     try {
       atomicWriteJSONSync(this.filePath, data, {
         validate: SessionManager.isSessionData,
         rotationEnabled: true,
+        rotationMinAgeMs: LAYOUT_COPY_AGE_MS,
       });
       this.pendingData = null;
       this.lastCommittedEpoch = epoch;
       // in-flight async 역전 복원용 보관(위 필드 주석 참조).
       this.lastSyncCommit = { epoch, data };
+      // The next tick brings this same layout: writing it again would put it in `.bak` too.
+      this.onDisk = { json: JSON.stringify(data), mtimeMs: fs.statSync(this.filePath).mtimeMs };
       // v2 RCA fix (axis A ③): log exactly which ptyIds this snapshot commits so
       // a fossil-vs-fresh persistence question is answerable from the log alone.
       console.log(`[SessionManager] save: ${SessionManager.summarizePtyIds(data)}`);
@@ -162,15 +172,28 @@ export class SessionManager {
       return;
     }
     try {
+      const json = JSON.stringify(payload);
+      const known = this.onDisk;
+      const unchanged = known?.json === json && await this.fileTime() === known.mtimeMs;
+      // A sync save may have landed while the file's time was read: it is newer.
+      if (unchanged || this.lastCommittedEpoch > epoch) {
+        this.lastCommittedEpoch = Math.max(this.lastCommittedEpoch, epoch);
+        if (this.pendingData === payload) this.pendingData = null;
+        return;
+      }
+      this.onDisk = null;
       await atomicWriteJSON(this.filePath, payload, {
         validate: SessionManager.isSessionData,
         rotationEnabled: true,
+        rotationMinAgeMs: LAYOUT_COPY_AGE_MS,
       });
       this.lastCommittedEpoch = Math.max(this.lastCommittedEpoch, epoch);
       if (this.pendingData === payload) {
         this.pendingData = null;
         console.log(`[SessionManager] ${tag}: ${SessionManager.summarizePtyIds(payload)}`);
       }
+      const mtimeMs = await this.fileTime();
+      if (mtimeMs !== null && !(this.lastSyncCommit && this.lastSyncCommit.epoch > epoch)) this.onDisk = { json, mtimeMs };
       // post-write 복원 루프: 우리(에폭 epoch)가 더 새로운 sync 커밋(에폭 >epoch)을
       // rename으로 덮었을 수 있다 — 그 sync 데이터를 다시 커밋해 디스크를 최신으로.
       let restoredEpoch = epoch;
@@ -179,6 +202,7 @@ export class SessionManager {
         await atomicWriteJSON(this.filePath, sync.data, {
           validate: SessionManager.isSessionData,
           rotationEnabled: true,
+          rotationMinAgeMs: LAYOUT_COPY_AGE_MS,
         });
         restoredEpoch = sync.epoch;
         console.log(
@@ -187,6 +211,14 @@ export class SessionManager {
       }
     } catch (err) {
       console.error(`[SessionManager] Failed to save session (${tag}):`, err);
+    }
+  }
+
+  private async fileTime(): Promise<number | null> {
+    try {
+      return (await fsp.stat(this.filePath)).mtimeMs;
+    } catch {
+      return null;
     }
   }
 
@@ -254,6 +286,7 @@ export class SessionManager {
         atomicWriteJSONSync(this.filePath, data, {
           validate: SessionManager.isSessionData,
           rotationEnabled: true,
+          rotationMinAgeMs: LAYOUT_COPY_AGE_MS,
         });
         // v2 RCA fix (axis A ③): session-end's LAST write must be observable too
         // — same ptyId summary as save()/load() so a reboot postmortem can see

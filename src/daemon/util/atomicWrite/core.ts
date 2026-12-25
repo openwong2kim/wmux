@@ -50,6 +50,12 @@ export interface AtomicWriteOptions {
    * .bak.1 …). **No-op in T1a.**
    */
   rotationEnabled?: boolean;
+  /**
+   * With rotation: move the numbered copies on only when `.bak` is at least
+   * this much newer than `.bak.1`, so a file written every few seconds keeps
+   * copies from further back. `.bak` is always the state before the last write.
+   */
+  rotationMinAgeMs?: number;
 
   /**
    * Optional pre-write validator. Called with the data the caller
@@ -888,7 +894,7 @@ export async function atomicWriteJSON(
       //    With rotation off we keep the historical single-slot
       //    behaviour (current `.bak` is overwritten by step 4).
       if (opts.rotationEnabled && verdictRotates(settled.verdict)) {
-        await rotateBackups(targetPath);
+        await rotateBackups(targetPath, opts.rotationMinAgeMs);
       }
 
       // 4. Rotate current → .bak. The SAME AV contention that holds the
@@ -1091,7 +1097,7 @@ export function atomicWriteJSONSync(
     // upcoming `.bak` overwrite does not drop a generation. See the
     // async variant for the slot-order rationale.
     if (opts.rotationEnabled && verdictRotates(settled.verdict)) {
-      rotateBackupsSync(targetPath);
+      rotateBackupsSync(targetPath, opts.rotationMinAgeMs);
     }
 
     // Rotate current → .bak with the same retry as the commit — see the async
