@@ -995,6 +995,11 @@ export class BotRuntime {
   }
 
   /** The bot's running turn, or null. */
+  /** Whether the owner stopped the turn that still runs. */
+  turnStopped(botId: string): boolean {
+    return this.running.get(botId)?.interrupted === true;
+  }
+
   currentTurn(botId: string): BotTurn | null {
     const run = this.running.get(botId);
     if (!run) return null;
@@ -1680,6 +1685,13 @@ export class BotRuntime {
     // The owner's answer to a question about a worker of such a run.
     if (r.kind === 'handoff') return ports.runOfAnswer?.(r.handoffId) ?? null;
     return r.kind === 'facts' && this.deps.runOfFact ? runOfFacts(r.factIds, this.deps.runOfFact) : null;
+  }
+
+  /** The routine's run a wake belongs to, for its cards (RoomCard.routineRun). */
+  cardRoutineRun(item: WakeItem): { routineId: string; wakeId: string; title: string } | null {
+    const run = this.runOfWake(item);
+    const title = run && ports.resolveRoutine?.(run.routineId)?.title;
+    return run && title ? { routineId: run.routineId, wakeId: run.wakeId, title } : null;
   }
 
   /** The routine run whose own conversation the bot's turn is, with what that

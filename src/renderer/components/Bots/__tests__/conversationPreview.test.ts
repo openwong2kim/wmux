@@ -17,4 +17,12 @@ describe('conversationPreview', () => {
     expect(conversationPreview(chat(card), t, [])).toBe('room.notice.key.ask {"keys":"NPM_TOKEN"}');
     expect(conversationPreview(chat({ ...card, notice: undefined }), t, [])).toBe(card.title);
   });
+
+  it('words a bot\'s card for an app, beside a question about a key', () => {
+    const app = { ...card, kind: 'login_request', title: 'Connect Gmail', notice: undefined, refs: { label: 'app', appId: 'gmail' } } as RoomCard;
+    const chat = (last: RoomCard, elsewhere?: RoomCard): Conversation => ({ kind: 'bot', last, ...(elsewhere ? { elsewhere: { card: elsewhere, conversationId: 'g' } } : {}) } as unknown as Conversation);
+    expect(conversationPreview(chat(app), t, [])).toBe('appRequest.card {"app":"Gmail"}');
+    expect(conversationPreview(chat(card, app), t, [])).toBe('appRequest.card {"app":"Gmail"}');
+    expect(conversationPreview(chat(app, card), t, [])).toBe('room.notice.key.ask {"keys":"NPM_TOKEN"}');
+  });
 });

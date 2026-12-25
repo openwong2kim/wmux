@@ -158,13 +158,16 @@ export interface BotSecretEntry {
   ask?: true;
 }
 
-export type LoginService = 'github' | 'claude' | 'website';
+/** `app`: an app of wmux's list (shared/connectApp.ts). */
+export type LoginService = 'github' | 'claude' | 'website' | 'app';
 
 /** `botLogin.request` params (bot). */
 export interface LoginRequestParams {
   service: LoginService;
   /** website: the https login page to open. */
   url?: string;
+  /** app: its id in the list (shared/connectorServices.ts). */
+  app?: string;
   why: string;
   threadId?: ThreadId;
   clientRequestId?: string;
