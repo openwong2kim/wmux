@@ -7,7 +7,7 @@ import { SKILL_CARD_LINES } from '../../../shared/botSkill';
 import type { FactoryBotRow } from './factoryPorts';
 import { getLocale } from '../../i18n';
 import { closesFence, fenceOpenLength } from '../../../shared/markdownFence';
-import { RESUMABLE_NOTICE_CODES } from '../../../shared/phoneRoomNotices';
+import { APP_NOT_ANSWERED, RESUMABLE_NOTICE_CODES } from '../../../shared/phoneRoomNotices';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -193,6 +193,8 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['secret.deleted', true], ['secret.declined', true],
   ['secret.allowed', false], ['secret.refused', false],
   ['app.connected', false], ['app.declined', false], ['app.declinedKept', false],
+  // An app looked up for the owner (main/factory/appAsks.ts).
+  ['app.first', false], ['app.looking', false], ['app.answer', false], ['app.cut', false], ['app.notAnswered', false],
   ['worker.reportAfterEnd', true],
   // A bot on My Hermes (main/factory/myHermesTurn.ts, myHermesHost.ts).
   ['wake.refused', false], ['turn.unsettled', false],
@@ -358,6 +360,10 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
   if (notice.code === 'wake.refused') {
     if (args.refusal === undefined) return null;
     return { title: t(`room.notice.wake.refused.${args.refusal}`), body: card.body ?? '' };
+  }
+  // One title per reason; one this build does not know keeps the card's English.
+  if (notice.code === 'app.notAnswered') {
+    return APP_NOT_ANSWERED.includes(String(args.why)) ? { title: t(`room.notice.app.notAnswered.${args.why}`, vars), body: '' } : null;
   }
   // A hop says what it carried: one template per kind, forwarded by wmux
   // for a coordinator's relay.

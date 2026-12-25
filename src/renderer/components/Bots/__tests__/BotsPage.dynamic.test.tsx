@@ -2083,6 +2083,35 @@ describe('Bots page', () => {
     expect(useStore.getState().toasts.some((x) => x.message === 'No terminal could be opened' && x.level === 'error')).toBe(true);
   });
 
+  it('an app being looked up: its line has Stop, a finished one goes, and the answer shows whole', async () => {
+    const line = (title: string, more: object) => card({ workspaceId: 'w1', threadId: `dm:${LEAD}`, actor: { kind: 'system' }, kind: 'fact', title, refs: { appId: 'mail', botId: LEAD }, ...more });
+    const open = line('Looking in Mail', { at: 501, state: 'open', notice: { code: 'app.looking', args: { app: 'Mail' } } });
+    cards.push(line('Looking in Notes', { at: 499, state: 'resolved', notice: { code: 'app.looking', args: { app: 'Notes' } } }), open,
+      line('From Notes', { at: 500, body: `First line\n${'long '.repeat(120)}END`, notice: { code: 'app.answer', args: { app: 'Notes' } } }),
+      line('Lead now reads Notes itself', { at: 502, notice: { code: 'app.first', args: { app: 'Notes', bot: 'Lead' } } }));
+    seedRooms();
+    const appCard = vi.fn(async () => ({ ok: true }));
+    vi.stubGlobal('electronAPI', { web: { status: vi.fn(async () => ({ running: false })) }, factory: { secrets: { appCard } } });
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const text = [...document.querySelectorAll('[data-bots-bubble="system"]')].map((x) => x.textContent).join('|');
+    expect(text).not.toContain('Looking in Notes');
+    const answer = [...document.querySelectorAll('[data-bots-bubble="system"]')].find((x) => x.textContent!.includes('From Notes'))!;
+    expect(answer.querySelector('[data-clamped="true"], [data-card-more]')).toBeNull();
+    // It reads as a message, not as small print.
+    expect(answer.querySelector('.wmux-bots-prose')?.textContent).toContain('END');
+    // The chat list shows it as the newest message.
+    expect(q(`[data-bots-row="bot:${LEAD}"]`)!.textContent).toContain('From Notes');
+    // Under the first answer: what changed, and the way to end it.
+    await act(async () => { q('[data-bots-app-access]')!.click(); });
+    expect(useStore.getState().appRoute).toBe('plugins');
+    act(() => useStore.getState().setAppRoute('bots'));
+    const stop = document.querySelectorAll('[data-bots-card-stop-look]');
+    expect(stop).toHaveLength(1);
+    await act(async () => { (stop[0] as HTMLButtonElement).click(); });
+    expect(appCard).toHaveBeenCalledWith({ workspaceId: 'w1', cardId: open.id, act: 'stop_look' });
+  });
+
   it('a routine\'s "Couldn\'t start" line offers Run again, and asks main for that routine and card', async () => {
     cards.push(card({
       workspaceId: 'w1', actor: { kind: 'system' }, kind: 'routine', title: "Couldn't start: Check PRs",

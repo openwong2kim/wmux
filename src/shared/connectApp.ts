@@ -6,6 +6,7 @@
 // and main does the steps (main/connectors/connectApp.ts).
 
 import type { ConnectorOAuthResult } from './connectorOAuth';
+import type { RoomCard } from './room';
 
 export type ConnectAppRefusal =
   /** No service of the catalog. */
@@ -69,7 +70,10 @@ export interface AppProgress { phase: 'sign_in' | 'confirm' | 'tools'; consent?:
 /** Main-window IPC ({workspaceId, cardId, act, ...}); answers AppCardAnswer. */
 export const APP_CARD_IPC = 'factory:app-card';
 /** `state` reads; the others are what the owner pressed. */
-export type AppCardAct = 'state' | 'connect' | 'approve' | 'cancel' | 'give' | 'decline';
+/** Stop on the line of an app that is being looked up ({workspaceId,
+ *  cardId}, main/factory/appAsks.ts); answers `{ok}`. */
+export const APP_LOOK_STOP_ACT = 'stop_look';
+export type AppCardAct = 'state' | 'connect' | 'approve' | 'cancel' | 'give' | 'decline' | typeof APP_LOOK_STOP_ACT;
 
 export interface AppCardRequest {
   workspaceId: string;
@@ -97,6 +101,8 @@ export interface AppCardView {
   };
   /** Connect opens no browser: that sign-in is stored. */
   signedIn?: true;
+  /** No worker of the bot can use an app now: only its questions are looked up. */
+  noWorkers?: true;
   phase: 'waiting' | AppProgress['phase'] | 'offer' | 'done';
   consent?: AppProgress['consent'];
   offer?: AppOffer;
@@ -105,3 +111,9 @@ export interface AppCardView {
   kept?: true;
 }
 export type AppCardAnswer = { ok: true; view: AppCardView } | { ok: false; code: string; message: string };
+
+/** Whether a card answers a question the owner had looked up in an app, or says
+ *  why there is no answer: wmux's own line, and still a message to them. Pure. */
+export function isAppReply(card: Pick<RoomCard, 'actor' | 'notice'>): boolean {
+  return card.actor.kind === 'system' && (card.notice?.code === 'app.answer' || card.notice?.code === 'app.notAnswered');
+}

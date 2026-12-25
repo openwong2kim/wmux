@@ -23,7 +23,8 @@ __wmux_prompt_hook() {
     # Not in Git Bash: there it comes from wmux's own watcher.
     if [ -z "$MSYSTEM" ] && command -v git >/dev/null 2>&1; then
         local branch
-        branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null)"
+        # With Microsoft's build of git, no hook runs around this one.
+        branch="$(COMMAND_HOOK_LOCK=true git rev-parse --abbrev-ref HEAD 2>/dev/null)"
         if [ $? -eq 0 ] && [ -n "$branch" ]; then
             printf '\e]7727;%s\a' "$branch"
         fi

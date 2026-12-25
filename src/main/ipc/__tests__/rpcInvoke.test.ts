@@ -108,6 +108,7 @@ describe('rpc:invoke', () => {
     'botSecret.request',
     'botSecret.list',
     'botLogin.request',
+    'botApp.ask',
     'task.fanout.start',
     'input.send',
     'input.sendKey',

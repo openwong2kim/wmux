@@ -1205,6 +1205,13 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   its task, or written in a thread it wrote in. Those of the work a 1:1 or a
   group started — and main's lines about it there, "Finished: …" — are
   steps of its work card (Threads), not lines (owner decision 2026-10-16).
+- **An app's answer:** while an app is looked up for the owner, one system
+  line says so ("Looking in Google Calendar") with **Stop** (secondary, sm)
+  under it; it goes once the look-up ends. The answer is a system line too
+  ("From Google Calendar"), never the bot's bubble, since the bot has not
+  seen it: its text shows whole, in the size and ink of a message, and none of these lines is ever
+  one of "3 events". It counts as unread and is the chat's preview, as a
+  bot's message is. Without an answer one line says why.
 - **Threads (owner decision 2026-10-14):** a thread other than General shows
   in the timeline as its first card (its root) — a system line (a task's
   start) as much as a message — carrying the thread's chip when its name
