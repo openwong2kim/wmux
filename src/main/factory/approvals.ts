@@ -1578,7 +1578,7 @@ export class ApprovalService {
     const all = [input.title, input.text, input.also ?? ''].join('\n');
     const problem: { code: string; owner: string; bot: string } | null = redactStoredSecrets(all) !== all
       ? { code: edit ? 'edit.key' : 'command.key', owner: 'it holds a saved key', bot: 'it holds a stored key\'s value: use the key\'s name from the environment' }
-      : !edit && hidesText(all.replace(/\r\n/g, '\n')) ? { code: 'command.hidden', owner: 'it holds characters that do not show', bot: 'it holds characters that do not show: write it again without them' }
+      : !edit && (hasHiddenText(all) || /\r(?!\n)/.test(all)) ? { code: 'command.hidden', owner: 'it holds characters that do not show', bot: 'it holds characters that do not show: write it again without them' }
       : !asked ? (edit ? { code: 'edit.long', owner: 'it is too long for a card', bot: 'it is too long for one: make it in smaller parts' }
         : { code: 'command.long', owner: 'it is too long for a card', bot: 'it is too long for one: put it into a script file in your work folder and run that' }) : null;
     if (problem) {

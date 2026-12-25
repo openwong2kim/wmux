@@ -6,7 +6,7 @@
 // buttons have stood still for one, and Approve waits until every part of the
 // text was seen to its end. A key press needs the first and the last only: it
 // goes to the button that has the focus, which no card takes by itself.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 /** After the card came or changed (as an agent's approval, ChatV2/Cards.tsx). */
 export const PRESS_ARM_MS = 1_500;
@@ -50,6 +50,30 @@ export function hasUnseen(card: Element, read: Set<string>): boolean {
   return unseen;
 }
 
+/** The waiting requests whose card has nothing left to read, by their id: only
+ *  those may be approved from elsewhere ("Approve N pending"). */
+let readable: ReadonlySet<string> = new Set();
+const listeners = new Set<() => void>();
+function setReadable(id: string, yes: boolean): void {
+  if (readable.has(id) === yes) return;
+  const next = new Set(readable);
+  if (yes) next.add(id); else next.delete(id);
+  readable = next;
+  for (const l of listeners) l();
+}
+const subscribe = (l: () => void): (() => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
+export function useReadCards(): ReadonlySet<string> {
+  return useSyncExternalStore(subscribe, () => readable);
+}
+
+const cardOf = (row: Element): Element => row.closest('[data-room-card-id]') ?? row.parentElement ?? row;
+
+/** Where the row and each of its buttons stand: a button that goes to another
+ *  line moves without its row. */
+function placesOf(row: Element): number[] {
+  return [row, ...row.querySelectorAll('button')].flatMap((el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; });
+}
+
 export interface SteadyPress {
   /** For the row the buttons are in. */
   ref: React.RefObject<HTMLDivElement | null>;
@@ -61,24 +85,27 @@ export interface SteadyPress {
   press: (e: React.MouseEvent, act: () => void) => void;
 }
 
-/** `key`: what the card shows; `on`: it waits for an answer. */
-export function useSteadyPress(key: string, on: boolean): SteadyPress {
+/** `key`: what the card shows; `on`: it waits for an answer; `request`: the one
+ *  it is the card of (useReadCards). */
+export function useSteadyPress(key: string, on: boolean, request?: string): SteadyPress {
   const ref = useRef<HTMLDivElement>(null);
   // What was armed, not only that something was: the first drawing of another
   // card, or of a changed one, is not.
   const [armedKey, setArmedKey] = useState<string | null>(null);
   const armed = on && armedKey === key;
   const [unseen, setUnseen] = useState(false);
-  const place = useRef<{ left: number; top: number; since: number } | null>(null);
+  const place = useRef<{ at: number[]; since: number } | null>(null);
   const read = useRef(new Set<string>());
   const look = useCallback(() => {
     const el = ref.current;
     if (!el) return;
-    const { left, top } = el.getBoundingClientRect();
+    const at = placesOf(el);
     const was = place.current;
-    if (!was || Math.abs(was.left - left) > 2 || Math.abs(was.top - top) > 2) place.current = { left, top, since: was ? Date.now() : 0 };
-    setUnseen(hasUnseen(el.closest('[data-room-card-id]') ?? el.parentElement ?? el, read.current));
-  }, []);
+    if (!was || was.at.length !== at.length || at.some((v, i) => Math.abs(v - was.at[i]) > 2)) place.current = { at, since: was ? Date.now() : 0 };
+    const left = hasUnseen(cardOf(el), read.current);
+    setUnseen(left);
+    if (request) setReadable(request, !left);
+  }, [request]);
   useEffect(() => {
     if (!on) return undefined;
     place.current = null;
@@ -86,8 +113,17 @@ export function useSteadyPress(key: string, on: boolean): SteadyPress {
     look();
     const arm = setTimeout(() => setArmedKey(key), PRESS_ARM_MS);
     const timer = setInterval(look, LOOK_MS);
-    return () => { clearTimeout(arm); clearInterval(timer); setArmedKey(null); };
-  }, [key, on, look]);
+    // Read to its end and closed at once: seen before the next look.
+    const card = ref.current && cardOf(ref.current);
+    card?.addEventListener('scroll', look, true);
+    card?.addEventListener('click', look, true);
+    return () => {
+      clearTimeout(arm); clearInterval(timer); setArmedKey(null);
+      card?.removeEventListener('scroll', look, true);
+      card?.removeEventListener('click', look, true);
+      if (request) setReadable(request, false);
+    };
+  }, [key, on, look, request]);
   const press = (e: React.MouseEvent, act: () => void): void => {
     look();
     // `detail` is 0 for a key: nothing can move under it.

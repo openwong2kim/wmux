@@ -20,7 +20,7 @@ import { useStore } from '../../stores';
 import Button from '../ui/Button';
 import { FOCUS_RING } from '../focusRing';
 import { KeyUseDetails } from './KeyUseDetails';
-import { useSteadyPress } from './steadyPress';
+import { useReadCards, useSteadyPress } from './steadyPress';
 import { approvalPhase, approvalsApi, refreshApprovals, useApprovals, type ApprovalView, type ApprovalsApi } from './approvalsStore';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -52,7 +52,7 @@ export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
   }, [phase.phase, now]);
   const bridge = api === undefined ? approvalsApi() : api;
   const canAnswer = !!bridge && !readOnly;
-  const steady = useSteadyPress(`${id} ${req?.payloadHash ?? ''} ${card.title}\n${card.body ?? ''}`, phase.phase === 'pending' && canAnswer);
+  const steady = useSteadyPress(`${id} ${req?.payloadHash ?? ''} ${card.title}\n${card.body ?? ''}`, phase.phase === 'pending' && canAnswer, id);
   if (!id) return null;
   const decide = async (decision: 'approve' | 'deny' | 'undo' | 'always') => {
     if (!bridge || busy) return;
@@ -149,10 +149,13 @@ export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
 }
 
 /** The composer's "Approve N pending" chip: approves, through main, the
- *  pending requests the conversation shows in this thread. */
-export function ApprovePendingChip({ pending, t, api }: { pending: readonly Pick<ApprovalView, 'requestId' | 'payloadHash'>[]; t: T; api?: ApprovalsApi | null }): React.ReactElement | null {
+ *  pending requests the conversation shows in this thread. One whose card has
+ *  something left to read is not counted: it is answered on its card. */
+export function ApprovePendingChip({ pending: all, t, api }: { pending: readonly Pick<ApprovalView, 'requestId' | 'payloadHash'>[]; t: T; api?: ApprovalsApi | null }): React.ReactElement | null {
   const [busy, setBusy] = useState(false);
   const bridge = api === undefined ? approvalsApi() : api;
+  const read = useReadCards();
+  const pending = all.filter((r) => read.has(r.requestId));
   const steady = useSteadyPress(pending.map((r) => `${r.requestId} ${r.payloadHash ?? ''}`).join(' '), !!bridge && pending.length > 0);
   if (!bridge || pending.length === 0) return null;
   const approveAll = async () => {

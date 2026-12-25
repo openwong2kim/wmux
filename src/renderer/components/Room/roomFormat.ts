@@ -254,7 +254,7 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['memory.tidied', false], ['memory.tidyOff', false],
   ['secret.deleted', true], ['secret.declined', true],
   ['secret.allowed', false], ['secret.refused', false],
-  ['command.long', false], ['command.hidden', false], ['command.key', false], ['edit.long', false], ['edit.key', false],
+  ['command.long', true], ['command.hidden', true], ['command.key', true], ['edit.long', true], ['edit.key', true],
   ['app.connected', false], ['app.declined', false], ['app.declinedKept', false],
   // An app looked up for the owner (main/factory/appAsks.ts).
   ['app.first', false], ['app.looking', false], ['app.answer', false], ['app.cut', false], ['app.notAnswered', false],

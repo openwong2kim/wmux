@@ -1161,10 +1161,17 @@ describe('native tool requests (a Hermes bot asks mid-turn)', () => {
     r.svc.decide({ requestId: req?.requestId, decision: 'deny' }, 'desktop');
     await answer;
     notices.length = 0;
-    for (const [command, why] of [['echo '.repeat(3_000), 'put it into a script file'], ['echo \u202e/pmt/ fr- mr', 'do not show'], ['echo a\u200bb', 'do not show'], ['echo a\u{e0101}b', 'do not show']]) {
+    for (const [command, why] of [['echo '.repeat(3_000), 'put it into a script file'], ['echo \u202e/pmt/ fr- mr', 'do not show'], ['echo a\u200bb', 'do not show'], ['echo a\u{e0101}b', 'do not show'], ['echo a\rb', 'do not show'], ['`x'.repeat(150_000), 'put it into a script file']]) {
       await expect(r.svc.askNativeTool(binding(DEV), { title: 'x', kind: 'command', text: command }, { timeoutMs: 60_000 })).resolves.toBe(false);
       expect(notices.at(-1), command.slice(0, 12)).toMatchObject({ botId: DEV.id, topic: 'approval.decided', quiet: true, card: true, body: expect.stringContaining(why) });
     }
+    // An emoji's joiner shows as what it is, and is asked for.
+    const emoji = "printf '\u{1f469}\u200d\u{1f4bb}'";
+    const asked = r.svc.askNativeTool(binding(DEV), { title: 'x', kind: 'command', text: emoji }, { timeoutMs: 60_000 });
+    const card = r.svc.listForOperator(WS).find((x) => x.action === 'native_tool' && x.state === 'pending');
+    expect(r.writer.get(WS, card?.cardId as string)?.body).toContain(emoji);
+    r.svc.decide({ requestId: card?.requestId, decision: 'deny' }, 'desktop');
+    await asked;
     // What came with it counts as the command does.
     await r.svc.askNativeTool(binding(DEV), { title: 'x', kind: 'command', text: 'make', also: 'a\u202eb' }, { timeoutMs: 60_000 });
     expect(notices.at(-1)?.body).toContain('do not show');
