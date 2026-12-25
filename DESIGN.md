@@ -662,7 +662,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   indented row each on a `--stroke` guide under the avatar — the Sidebar's
   status mark (running a muted dot, waiting on the owner the attention
   ring, an error a cross, done a check, a task the owner stopped no mark
-  and the neutral word "Cancelled"), the fan-out mark and the task's
+  and the neutral word "Cancelled"; one still starting the running dot and
+  "Starting…"; one no task is known of no mark and "Not running", never a
+  check), the fan-out mark and the task's
   title in 12px, what a worker waiting on input asks in the needs-you text,
   and under it the branch with its `+N −N` diff counts. Live workers come
   first, then ended tasks (done, failed or cancelled) while their workspace is still
