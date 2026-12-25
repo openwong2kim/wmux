@@ -80,7 +80,10 @@ describe('the entries', () => {
     const start = read('src/main/start.ts');
     expect(start).toContain("require('./index.js')");
     expect(imports(start)).toEqual(['electron', '../shared/versionedCompileCache']);
-    for (const entry of ['index', 'start']) expect(read('forge.config.ts')).toContain(`entry: 'src/main/${entry}.ts'`);
+    // The e2e harness builds from a list of its own.
+    for (const build of ['forge.config.ts', 'e2e/build.mjs']) {
+      for (const entry of ['index', 'start']) expect(read(build)).toContain(`entry: 'src/main/${entry}.ts'`);
+    }
   });
 
   it('the daemon starts through index.js, the path its launchers name, with its bundle beside it', () => {
