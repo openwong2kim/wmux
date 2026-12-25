@@ -28,7 +28,7 @@ import { keepOwnersVersion } from './botFileCopies';
 import type { BotFileRecords, WriteEnd } from './botFileRecords';
 import { checkBotFolderPath, type BotFolderCheck, type BotFolderDeps } from './botFolderPath';
 import { evaluateBotRepoRead } from './botRepoRead';
-import { conversationMaybeSignedIn, markConversationSaved, noteMarkRefusal, signedInRefusal } from './conversationMarks';
+import { conversationNoted, originsToSave, conversationMaybeSignedIn, markConversationSaved, noteMarkRefusal, signedInRefusal, noteConversationSaved } from './conversationMarks';
 import { runningRoutineWake, runningWakeWrites, type WakeWrites } from './wakeTaint';
 import { keepBeforeCommand } from './botCommandChanges';
 
@@ -82,6 +82,8 @@ export interface BotFilesContext {
   writes?: (botId: string) => WakeWrites | null;
   /** Default: conversationMarks.ts, the outside-text mark, on disk. */
   mark?: (botId: string) => Promise<void>;
+  /** Default: conversationMarks.ts noteConversationSaved. */
+  note?: typeof noteConversationSaved;
   fs?: BotFolderDeps;
 }
 
@@ -125,6 +127,19 @@ function realOr(p: string): string {
 async function mark(ctx: BotFilesContext): Promise<boolean> {
   try {
     await (ctx.mark ?? ((id: string) => markConversationSaved(id, 'tainted')))(ctx.botId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Reading these brings words of the connected folders they were written from
+ *  (botFileRecords.ts foldersIn): noted, on disk, before they are read. */
+async function noteFrom(ctx: BotFilesContext, paths: readonly string[]): Promise<boolean> {
+  const from = paths.map((p) => ctx.records.foldersIn(ctx.botId, ctx.folder, p)).filter((f): f is string[] => f !== null);
+  if (from.length === 0) return true;
+  try {
+    await (ctx.note ?? noteConversationSaved)(ctx.botId, ['connectedRead'], [...new Set(from.flat())]);
     return true;
   } catch {
     return false;
@@ -258,7 +273,7 @@ async function decide(toolName: string, input: Record<string, unknown>, ctx: Bot
     if (!at.ok) return { ok: false, reason: `${String(input.path)}: ${at.reason}` };
     const r = evaluateBotRepoRead(toolName, { ...input, path: at.real }, ctx.folder);
     if (!r.ok) return r;
-    if (toolName === 'Grep' && marksAt(at.real, ctx) && !(await mark(ctx))) return { ok: false, reason: MARK_FAILED };
+    if (toolName === 'Grep' && ((marksAt(at.real, ctx) && !(await mark(ctx))) || !(await noteFrom(ctx, [at.real])))) return { ok: false, reason: MARK_FAILED };
     return r;
   }
   const at = checkBotFolderPath(workPath(input.file_path, ctx), ctx.folder, ctx.fs);
@@ -268,7 +283,7 @@ async function decide(toolName: string, input: Record<string, unknown>, ctx: Bot
       if (old?.ok) return { ok: true, input: { ...input, file_path: old.real } };
     }
     if (!at.ok) return { ok: false, reason: `${String(input.file_path)}: ${at.reason}` };
-    if (fs.existsSync(at.real) && marksAt(at.real, ctx) && !(await mark(ctx))) return { ok: false, reason: MARK_FAILED };
+    if (fs.existsSync(at.real) && ((marksAt(at.real, ctx) && !(await mark(ctx))) || !(await noteFrom(ctx, [at.real])))) return { ok: false, reason: MARK_FAILED };
     return { ok: true, input: { ...input, file_path: at.real } };
   }
   if (toolName !== 'Write' && toolName !== 'Edit') return { ok: false, reason: `${toolName} is not a file tool` };
@@ -311,7 +326,10 @@ async function decide(toolName: string, input: Record<string, unknown>, ctx: Bot
   }
   const over = overWakeLimit(ctx, may, Buffer.byteLength(after ?? ''), there && ctx.records.get(ctx.botId, rel)?.made ? fs.statSync(at.real).size : 0);
   if (over) return refuse(over);
+  const kept = toolName === 'Edit' ? ctx.records.foldersIn(ctx.botId, ctx.folder, at.real) : null;
+  const mine = originsToSave(ctx.botId);
   const call = ctx.records.writing(ctx.botId, rel, at.real, {
+    folders: kept || mine ? [...(kept ?? []), ...(mine ?? [])] : null,
     // What an Edit leaves in place may be outside text that came by a copy.
     outside: may.outside || (toolName === 'Edit' && marksAt(at.real, ctx)),
     ...(after !== undefined ? { content: after } : {}),
@@ -375,13 +393,13 @@ function lineReads(pipelines: readonly Pipeline[], ctx: BotFilesContext): boolea
   return false;
 }
 
-/** Whether a command names, in any of its words or as its input, a file or a
- *  folder with outside text. */
-function namesMarked(c: SimpleCommand, ctx: BotFilesContext): boolean {
+/** What a command names, in any of its words or as its input. */
+function named(c: SimpleCommand, ctx: BotFilesContext): string[] {
+  const out: string[] = [];
   for (const word of [...c.argv.slice(1), ...c.redirects.filter((r) => r.op === '<').map((r) => r.target)].flatMap(namedIn)) {
     // `..` and a link lead elsewhere than the words say.
     if (word.split(/[\\/]+/).includes('..')) {
-      if (wholeMarks(ctx)) return true;
+      out.push(ctx.folder);
       continue;
     }
     const abs = path.resolve(ctx.folder, word);
@@ -391,9 +409,22 @@ function namesMarked(c: SimpleCommand, ctx: BotFilesContext): boolean {
     } catch {
       continue;
     }
-    if (marksAt(real, ctx) || (real !== abs && below(ctx.folder, abs) !== null && ctx.records.fileMarks(ctx.botId, ctx.folder, path.relative(ctx.folder, abs), abs))) return true;
+    out.push(real, ...(real !== abs && below(ctx.folder, abs) !== null ? [abs] : []));
   }
-  return false;
+  return out;
+}
+
+/** Whether one of them is a file or a folder with outside text. */
+const namesMarked = (c: SimpleCommand, ctx: BotFilesContext): boolean => named(c, ctx).some((p) => marksAt(p, ctx));
+
+/** What running this line reads of the work folder, as lineReads has it. */
+function readBy(commands: readonly SimpleCommand[], ctx: BotFilesContext): string[] {
+  if (!commands.some(readsContent)) return [];
+  return commands.flatMap((c) => {
+    const moves = c.argv[0] === 'mv' || c.argv[0] === 'cp';
+    if (!readsContent(c) && !moves) return [];
+    return !moves && readsWholeFolder(c) ? [ctx.folder] : named(c, ctx);
+  });
 }
 
 function wholeMarks(ctx: BotFilesContext): boolean {
@@ -415,7 +446,8 @@ export function toFile(r: SimpleCommand['redirects'][number]): boolean {
  * two may be one file. A program the owner allowed reads what it likes, so it
  * counts as reading any such file in the folder: it runs once the mark is on
  * disk. It may also write that text into a file nobody records; accepted,
- * since a signed-in task's data is never in the folder.
+ * since a signed-in task's data is never in the folder. The same of what the
+ * bot read in a connected folder and gave that program.
  */
 export async function settleBotCommand(d: BotExecDecision, raw: unknown, ctx: BotFilesContext): Promise<BotExecDecision> {
   if (!d.ok) return d;
@@ -427,6 +459,11 @@ export async function settleBotCommand(d: BotExecDecision, raw: unknown, ctx: Bo
   const outputs = commands.flatMap((c) => c.redirects.filter(toFile));
   if (conversationMaybeSignedIn(ctx.botId) && (d.layer !== 'allowlist' || outputs.length > 0)) {
     return refuse(signedInRefusal('run a command that may write a file', ctx.botId));
+  }
+  // A program the owner allowed may read any file of the folder, as below.
+  if (!(await noteFrom(ctx, d.layer === 'rule' ? [ctx.folder] : readBy(commands, ctx)))) return refuse(MARK_FAILED);
+  if (outputs.length > 0 && conversationNoted(ctx.botId, 'connectedRead')) {
+    return refuse('this conversation has read in a folder the owner connected, and wmux keeps where a file\'s words come from only for Write and Edit; save it with Write');
   }
   if (d.layer === 'rule') return !wholeMarks(ctx) || (await mark(ctx)) ? d : refuse(MARK_FAILED);
   if (outputs.length > 0 && commands.some((c) => (c.argv[0] === 'mv' || c.argv[0] === 'cp') && namesMarked(c, ctx))) {

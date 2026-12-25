@@ -292,6 +292,9 @@ export interface BotProfile {
    *  most CONNECTED_FOLDERS_MAX: set by the owner's own window alone, and like
    *  `folder` this computer's, never in an exported bot. */
   connected?: ConnectedFolder[];
+  /** The owner has kept one of its folders out of web searches, now or
+   *  earlier (ConnectedFolder.noSearch); set by main, never taken back. */
+  keptFromSearch?: true;
   /** The owner's picture for the bot: a `data:image/png;base64,` URL of a
    *  square PNG at most BOT_AVATAR_PX wide, written only by main. Absent =
    *  the UI draws the name's initials. */

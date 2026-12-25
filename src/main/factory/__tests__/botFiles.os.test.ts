@@ -13,7 +13,7 @@ import type { BotExecDecision } from '../botExec';
 import { BotFileRecords } from '../botFileRecords';
 import { ROUTINE_WRITE_LIMITS, decideBotFileTool, runsOnOpen, setRoutineWriteNotice, settleBotCommand, touchesWorkFolders, type BotFilesContext } from '../botFiles';
 import { moveInFolder } from '../botFolderMove';
-import { __resetConversationMarksForTesting, holdSignedInForWake, markConversation, setConversationMarkSaver, startConversation, heldBack, takeMarkRefusals } from '../conversationMarks';
+import { __resetConversationMarksForTesting, conversationFolders, conversationNoted, conversationTainted, heldBack, holdSignedInForWake, markConversation, noteConversationSaved, noteFoldersShown, setConversationMarkSaver, setSavedTextFolders, startConversation, takeMarkRefusals } from '../conversationMarks';
 import { WakeTaint, runningWakeAttended, runningWakeReads, runningWakeWrites, setWakeTaint } from '../wakeTaint';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
 
@@ -587,4 +587,140 @@ it('a message the owner sent from a suggestion reads connected folders and saves
     setWakeTaint(taint, runningWake);
     expect([runningWakeReads(BOT), runningWakeWrites(BOT)]).toEqual([null, null]);
   }
+});
+
+describe('files with words from the owner\'s connected folders', () => {
+  const BILLS = '/docs/Bills';
+  const at = (rel: string) => path.join(ctx.folder, rel);
+  const folders = () => (conversationNoted(BOT, 'connectedRead') ? conversationFolders(BOT) : null);
+  const readIn = async (rel: string) => { fresh(); await tool('Read', { file_path: at(rel) }); return folders(); };
+
+  it('bring the folders into the conversation that reads them, on disk first and over a restart, and no other file does', async () => {
+    await noteConversationSaved(BOT, ['connectedRead'], [BILLS]);
+    expect((await write('sums.md', 'Acme owes 82,000')).ok).toBe(true);
+    fresh();
+    expect((await write('plain.md', 'tea at four')).ok).toBe(true);
+    ctx.records = new BotFileRecords(dir);
+    for (const take of [
+      () => tool('Read', { file_path: at('sums.md') }),
+      () => tool('Grep', { pattern: 'owes' }),
+      () => bash('cat sums.md'),
+      () => bash('grep -r owes .'),
+    ]) {
+      fresh();
+      saves = [];
+      expect((await take()).ok).toBe(true);
+      expect(folders()).toEqual([BILLS]);
+      expect(saves).toEqual([BOT]);
+      expect(conversationTainted(BOT)).toBe(false);
+    }
+    expect(await readIn('plain.md')).toBeNull();
+    fresh();
+    await bash('ls');
+    expect(folders()).toBeNull();
+    // It could not be saved: nothing is read.
+    fresh();
+    ctx.note = async () => { throw new Error('disk'); };
+    expect(await tool('Read', { file_path: at('sums.md') })).toMatchObject({ ok: false });
+    expect(await bash('cat sums.md')).toMatchObject({ ok: false });
+  });
+
+  it('bring along that the owner keeps one out of web searches, also after a change', async () => {
+    await noteConversationSaved(BOT, ['connectedRead', 'noSearch'], [BILLS]);
+    await write('sums.md', 'Acme owes 82,000');
+    expect(await readIn('sums.md')).toEqual([BILLS]);
+    expect(conversationNoted(BOT, 'noSearch')).toBe(true);
+    fresh();
+    const d = await tool('Edit', { file_path: at('sums.md'), old_string: 'owes', new_string: 'paid' });
+    put('sums.md', 'Acme paid 82,000');
+    if (d.ok) d.ended?.('done');
+    expect(await readIn('sums.md')).toEqual([BILLS]);
+    expect(conversationNoted(BOT, 'noSearch')).toBe(true);
+    fresh();
+    await write('plain.md', 'tea at four');
+    await readIn('plain.md');
+    expect(conversationNoted(BOT, 'noSearch')).toBe(false);
+  });
+
+  it('are known after a move, a copy and a change, until the whole of it is new', async () => {
+    await noteConversationSaved(BOT, ['connectedRead'], [BILLS]);
+    await write('sums.md', 'Acme owes 82,000');
+    fresh();
+    // The owner copies it, and an Edit in a conversation that read nothing.
+    put('copy.md', 'Acme owes 82,000');
+    expect(await readIn('copy.md')).toEqual([BILLS]);
+    fresh();
+    const d = await tool('Edit', { file_path: at('copy.md'), old_string: 'owes', new_string: 'paid' });
+    put('copy.md', 'Acme paid 82,000');
+    if (d.ok) d.ended?.('done');
+    expect(await readIn('copy.md')).toEqual([BILLS]);
+    fresh();
+    expect((await bash('mv sums.md old.md')).ok).toBe(true);
+    fs.renameSync(at('sums.md'), at('old.md'));
+    expect(await readIn('old.md')).toEqual([BILLS]);
+    // Written anew by a conversation that read nothing.
+    fresh();
+    await write('old.md', 'tea at four');
+    expect(await readIn('old.md')).toBeNull();
+  });
+
+  it('a link in the folder, or more files than are looked at, brings no folder but those of files the bot wrote', async () => {
+    const lots = () => { fs.mkdirSync(at('many'), { recursive: true }); for (let i = 0; i < 5100; i += 1) fs.writeFileSync(at(`many/${i}`), ''); };
+    const grep = async () => { fresh(); expect((await tool('Grep', { pattern: 'x' })).ok).toBe(true); return folders(); };
+    fs.mkdirSync(at('bin'));
+    fs.symlinkSync('/usr/bin/true', at('bin/true'));
+    fs.symlinkSync(at('nowhere'), at('bin/gone'));
+    fs.symlinkSync(at('.'), at('bin/up'));
+    // Another bot's file with words of a folder, so that there are records.
+    ctx.records.writing('bot-0000000b', 'o.md', '/elsewhere/o.md', { outside: false, folders: ['/docs/Letters'], content: 'Letters' });
+    expect(await grep()).toBeNull();
+    lots();
+    expect(await grep()).toBeNull();
+    fs.rmSync(at('many'), { recursive: true });
+    fresh();
+    await noteConversationSaved(BOT, ['connectedRead'], [BILLS]);
+    await write('sums.md', 'Acme owes 82,000');
+    // Followed where it stays in the folder: `grep -R bin` reads it.
+    fs.symlinkSync(at('sums.md'), at('bin/sums'));
+    fresh();
+    await bash('grep -R owes bin');
+    expect(folders()).toEqual([BILLS]);
+    lots();
+    expect(await grep()).toEqual([BILLS]);
+  });
+
+  it('what the owner said is not private keeps no command from writing a file', async () => {
+    let from: string[] | null = [BILLS];
+    setSavedTextFolders(() => from);
+    try {
+      fresh();
+      noteFoldersShown(BOT, [`saved:${BOT}:${'a'.repeat(64)}`]);
+      expect(await bash('echo 1 > a.txt')).toMatchObject({ ok: false });
+      from = null;
+      expect(await bash('echo 1 > a.txt')).toMatchObject({ ok: true });
+      await noteConversationSaved(BOT, ['connectedRead'], [BILLS]);
+      expect(await bash('echo 1 > a.txt')).toMatchObject({ ok: false });
+    } finally {
+      setSavedTextFolders(null);
+    }
+  });
+
+  it('are read as they were before a write that a crash cut off', async () => {
+    await noteConversationSaved(BOT, ['connectedRead'], [BILLS]);
+    await write('sums.md', 'Acme owes 82,000');
+    const record = path.join(dir, 'factory', 'bot-files.json');
+    fs.renameSync(record, `${record}.bak`);
+    ctx.records = new BotFileRecords(dir);
+    expect(await readIn('sums.md')).toEqual([BILLS]);
+  });
+
+  it('are written with Write, not by a command, once the conversation has read in one', async () => {
+    fresh();
+    expect((await bash('echo hi > a.txt')).ok).toBe(true);
+    await noteConversationSaved(BOT, ['connectedRead'], [BILLS]);
+    expect(await bash('echo 82000 > a.txt')).toMatchObject({ ok: false, reason: expect.stringContaining('save it with Write') });
+    // A program the owner allowed runs alone: with no redirect, whatever was read.
+    expect(await bash('swift --version > b.txt', [{ argv: ['swift', '--version'] }])).toMatchObject({ ok: false, layer: 'script' });
+    expect((await bash('ls')).ok).toBe(true);
+  });
 });

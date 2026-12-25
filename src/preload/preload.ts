@@ -11,6 +11,7 @@ import {
 } from '../shared/browserBackend';
 import { WORKFLOW_OWNER_IPC } from '../shared/botWorkflow';
 import { WORK_ITEM_OWNER_IPC } from '../shared/botWorkItem';
+import { SAVED_FROM_IPC, type SavedFromBridge } from '../shared/botSavedFrom';
 import type { BrokerSetting, BrokerSettingPayload } from '../shared/mcpBroker';
 import type { TerminalCoreSettings } from '../shared/terminalCoreSettings';
 import type { LabsSettings, LabsStatus } from '../shared/labsSettings';
@@ -1968,6 +1969,12 @@ const electronAPI = {
     // A bot's notes and the owner's profile (renderer/components/Bots/
     // BotMemory.tsx): read, and the owner's Remove and Clear; changes arrive
     // as BOT_EVENT {type:'memory-changed'}.
+    // Which connected folders a bot's saved words come from (shared/botSavedFrom.ts).
+    savedFrom: {
+      read: (req) => ipcRenderer.invoke(SAVED_FROM_IPC.read, req),
+      set: (req) => ipcRenderer.invoke(SAVED_FROM_IPC.set, req),
+      elsewhere: (botId) => ipcRenderer.invoke(SAVED_FROM_IPC.elsewhere, { botId }),
+    } satisfies SavedFromBridge as SavedFromBridge,
     memory: {
       read: (botId: string) => ipcRenderer.invoke(BOT_MEMORY_IPC.read, { botId }) as Promise<import('../shared/botMemory').MemoryReadResult>,
       remove: (req: import('../shared/botMemory').MemoryRemoveRequest) =>

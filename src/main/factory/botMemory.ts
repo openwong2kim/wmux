@@ -290,6 +290,10 @@ function purgeOwnerRemoved(wmuxDir: string, botId: string, texts: readonly strin
   }
 }
 
+/** Records where a text about to be saved comes from, and the saved texts it is
+ *  made of (SavedFrom.saving); false: it may not be saved. */
+export type RecordSaved = (text: string, made: readonly string[]) => boolean;
+
 /** Who wrote a plan: the bot on its own, the bot on the owner's words, or
  *  the owner's Approve on a card. */
 type PlanBy = 'bot' | 'owner-words' | 'card';
@@ -297,11 +301,15 @@ type PlanBy = 'bot' | 'owner-words' | 'card';
 /** Write a plan's entries; the result the bot reads. A note the bot itself
  *  replaced or removed goes to its removed notes; one the owner asked or
  *  approved removing is purged. */
-function commitPlan(wmuxDir: string, target: MemoryTarget, botId: string, plan: MemoryPlan, by: PlanBy): MemoryUpdateResult {
+function commitPlan(wmuxDir: string, target: MemoryTarget, botId: string, plan: MemoryPlan, by: PlanBy, record?: RecordSaved): MemoryUpdateResult {
   const action = plan.change.action;
   if (plan.unchanged) return { ok: true, action, unchanged: true, message: plan.unchanged, ...view(target, plan.entries) };
   const file = memoryFile(wmuxDir, target, botId);
   if (!file) return refuse('invalid', 'not a bot');
+  // Where a note comes from is on disk before the note is (savedFrom.ts).
+  if (record && plan.change.text !== undefined && !record(plan.change.text, plan.change.old !== undefined ? [plan.change.old] : [])) {
+    return refuse('write_failed', 'wmux could not save where this note comes from, so it was not saved; try again');
+  }
   try {
     writeStored(file, plan.next);
   } catch (err) {
@@ -345,10 +353,10 @@ export function updateMemory(
   target: MemoryTarget,
   botId: string,
   p: { action?: unknown; text?: unknown; match?: unknown },
-  opts: { ownerAsked?: boolean } = {},
+  opts: { ownerAsked?: boolean; record?: RecordSaved } = {},
 ): MemoryUpdateResult {
   const plan = planMemoryChange(wmuxDir, target, botId, p);
-  return plan.ok ? commitPlan(wmuxDir, target, botId, plan, opts.ownerAsked === true ? 'owner-words' : 'bot') : plan;
+  return plan.ok ? commitPlan(wmuxDir, target, botId, plan, opts.ownerAsked === true ? 'owner-words' : 'bot', opts.record) : plan;
 }
 
 /** A change the owner approved (an `owner_profile` card): checked again as
@@ -484,7 +492,7 @@ export function readTidyInput(wmuxDir: string, botId: string): { snapshot: strin
 /** Write a planned run, in one synchronous step: refused unless the notes
  *  still read as `snapshot`. The undo row is written first, so a crash
  *  between the two leaves a row whose undo finds nothing to change. */
-export function commitTidy(wmuxDir: string, botId: string, snapshot: string, next: readonly string[], row: TidyRow, ownerGen?: number): { ok: true } | { ok: false; code: 'changed' | 'invalid' | 'too_large' } {
+export function commitTidy(wmuxDir: string, botId: string, snapshot: string, next: readonly string[], row: TidyRow, ownerGen?: number, record?: RecordSaved): { ok: true } | { ok: false; code: 'changed' | 'invalid' | 'too_large' | 'write_failed' } {
   const file = memoryFile(wmuxDir, 'memory', botId);
   const rowFile = tidyRowFile(wmuxDir, botId);
   if (!file || !rowFile) return { ok: false, code: 'invalid' };
@@ -492,6 +500,11 @@ export function commitTidy(wmuxDir: string, botId: string, snapshot: string, nex
   // The owner removed or cleared since the run read the notes.
   if (ownerGen !== undefined && ownerGen !== (ownerChanges.get(botId) ?? 0)) return { ok: false, code: 'changed' };
   if (entriesUsage(next) > memoryLimit('memory')) return { ok: false, code: 'too_large' };
+  // The note that stays takes over where the ones it stands for come from,
+  // before they are gone.
+  for (const op of row.ops) {
+    if (record && !(op.kind === 'merge' ? record(op.text, op.originals) : record(op.keptIn, [op.original]))) return { ok: false, code: 'write_failed' };
+  }
   assertNotLiveWmuxPath(rowFile);
   fs.mkdirSync(path.dirname(rowFile), { recursive: true, mode: 0o700 });
   let previous: string | null = null;
@@ -741,6 +754,12 @@ export function loadBotMemory(wmuxDir: string | undefined, binding: Pick<BotBind
   } catch {
     return '';
   }
+}
+
+/** The notes a session of the bot loads, as they are stored; the removed ones
+ *  it can read as well (savedFrom.ts asks for them). */
+export function storedNotes(wmuxDir: string, botId: string): string[] {
+  return readStored(memoryFile(wmuxDir, 'memory', botId));
 }
 
 /** The notes of every bot the directory no longer has are removed. Returns
