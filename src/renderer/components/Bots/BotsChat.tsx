@@ -990,14 +990,18 @@ function TurnLine({ row, ahead, addable, t, now, readOnly }: { row: FactoryBotRo
   );
 }
 
-/** A rail task's state in words: waiting for a slot, or how it ended
+/** A rail task's state in words: waiting for a slot, being started, open
+ *  with its worker's pane gone, or how it ended
  *  (cancelled, failed, in review, done), and whether its worker can resume. */
 function taskRailState(task: BotTaskView, t: T): string {
   if (task.stage === 'waiting_slot') return t('botsPage.worker.waitingSlot');
+  if (task.stage === 'starting') return t('botsPage.worker.starting');
   const state = task.stage === 'cancelled' ? 'taskStatus.cancelled'
     : task.stage === 'failed' ? 'botsPage.worker.failed'
       : task.stage === 'coded' ? 'botsPage.worker.inReview'
-        : null;
+        : task.stage === 'needs_input' ? 'botsPage.worker.needsInput'
+          : task.stage === 'working' ? 'botsPage.worker.notRunning'
+            : null;
   if (!state) return t(task.worker === 'resumable' ? 'botsPage.worker.resumable' : 'botsPage.worker.done');
   return task.worker === 'resumable' ? `${t(state)} · ${t('botsPage.worker.canResume')}` : t(state);
 }
@@ -1025,12 +1029,12 @@ function TaskRow({ task, t, resumePort, readOnly, shownId, onOpen }: { task: Bot
     live.current.mounted = true;
     return () => { live.current.mounted = false; };
   }, []);
-  const waiting = task.stage === 'waiting_slot';
+  const waiting = task.stage === 'waiting_slot' || task.stage === 'starting';
   const resumable = task.worker === 'resumable';
   const paneWorkspaceId = task.workerWorkspaceId ?? task.taskWorkspaceId;
   const paneOpen = useStore((s) => !!paneWorkspaceId && s.workspaces.some((w) => w.id === paneWorkspaceId));
   return (
-    <div className="wmux-bots-rail-row" data-bots-task={task.taskId} data-task-state={waiting ? 'waiting_slot' : resumable ? 'resumable' : 'done'}>
+    <div className="wmux-bots-rail-row" data-bots-task={task.taskId} data-task-state={waiting ? task.stage : resumable ? 'resumable' : 'done'}>
       <span aria-hidden="true" className="inline-block h-[6px] w-[6px] shrink-0 rounded-full border-[1.5px] border-[var(--text-muted)]" />
       <span className="min-w-0 flex-1 truncate text-[12px]" title={[task.title, error ?? taskRailState(task, t), connectorCallsLabel(task.connectorCalls, t)].filter(Boolean).join(' · ')}>
         <span className="text-[var(--text-main)]">{task.title}</span>
@@ -2892,9 +2896,10 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     return tasks.filter((task) => {
       const pane = task.workerWorkspaceId ?? task.taskWorkspaceId;
       const ended = task.status === 'completed' || task.status === 'cancelled' || task.status === 'failed';
+      if (task.stage === 'starting') return !tree.some((r) => r.taskId === task.taskId);
       return task.stage === 'waiting_slot' || (!ended && (!pane || !open.has(pane)));
     });
-  }, [tasks, openWorkspaceIds]);
+  }, [tasks, tree, openWorkspaceIds]);
   // PR and issue links become chips: titled from a thread this conversation
   // holds, which they open beside the chat.
   const markdown = useChatMarkdown(bots, cards, roomThreads, onThread);

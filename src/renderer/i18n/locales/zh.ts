@@ -2690,6 +2690,8 @@ export const zh = {
   'botsPage.showThread': "仅显示 {thread}",
   'botsPage.botCount': "{count} 个机器人",
   'botsPage.botCountOne': "1 个机器人",
+  'botsPage.worker.starting': "正在启动…",
+  'botsPage.worker.notRunning': "未在运行",
   'botsPage.worker.running': "工作者运行中",
   'botsPage.worker.waiting': "工作者在等你",
   'botsPage.worker.needsInput': "工作者需要输入",

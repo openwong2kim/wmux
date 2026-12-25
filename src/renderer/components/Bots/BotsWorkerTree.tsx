@@ -76,6 +76,7 @@ export function TaskPrGrades({ grades, t, className }: { grades: BotTaskView['pr
 
 /** The Sidebar's status mark for a tree row's state. */
 const ROW_STATUS: Record<BotTreeRow['state'], AgentStatus> = {
+  starting: 'running',
   running: 'running',
   needsYou: 'awaiting_input',
   error: 'error',
@@ -85,11 +86,14 @@ const ROW_STATUS: Record<BotTreeRow['state'], AgentStatus> = {
   failed: 'error',
   // Stopped by the owner: no colour, no mark (red is for errors).
   cancelled: 'idle',
+  // No task of it is known: never a done check.
+  notRunning: 'idle',
 };
 
 /** A tree row's state in words. */
 export function treeRowState(row: BotTreeRow, t: T): string {
   switch (row.state) {
+    case 'starting': return t('botsPage.worker.starting');
     case 'running': return t('botsPage.worker.running');
     case 'needsYou': return t(row.firstQuestion ? 'botsPage.worker.firstQuestion' : row.needsInput ? 'botsPage.worker.needsInput' : 'botsPage.worker.waiting');
     case 'error': return t('botsPage.worker.errored');
@@ -97,6 +101,7 @@ export function treeRowState(row: BotTreeRow, t: T): string {
     case 'done': return t('botsPage.worker.done');
     case 'failed': return t('botsPage.worker.failed');
     case 'cancelled': return t('taskStatus.cancelled');
+    case 'notRunning': return t('botsPage.worker.notRunning');
   }
 }
 

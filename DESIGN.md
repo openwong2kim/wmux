@@ -662,7 +662,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   indented row each on a `--stroke` guide under the avatar — the Sidebar's
   status mark (running a muted dot, waiting on the owner the attention
   ring, an error a cross, done a check, a task the owner stopped no mark
-  and the neutral word "Cancelled"), the fan-out mark and the task's
+  and the neutral word "Cancelled"; one still starting the running dot and
+  "Starting…"; one no task is known of no mark and "Not running", never a
+  check), the fan-out mark and the task's
   title in 12px, what a worker waiting on input asks in the needs-you text,
   and under it the branch with its `+N −N` diff counts. Live workers come
   first, then ended tasks (done, failed or cancelled) while their workspace is still
@@ -1299,7 +1301,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   turn, and the muted line under it says "Added", or "Will run next" when it
   came too late. Waiting stays the default. Not on My Hermes. The workers themselves are rows
   under their bot in the list (above), not here; the rail keeps only the
-  tasks the list cannot show — waiting for an agent slot, or done and
+  tasks the list cannot show — waiting for an agent slot, being started with
+  no workspace open yet ("Starting…"), or done and
   resumable with their pane cleared — one 28px row each with Resume; three
   rows, then "+N more". No spinner or shimmer. With nothing working it is
   not drawn.

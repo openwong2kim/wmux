@@ -151,10 +151,11 @@ export interface RemovedBotRef {
 export interface BotTreeRow {
   workspaceId: string;
   title: string;
-  /** running · waits on the owner · errored, live; review (reported for
-   *  review: still open, its worker not running); done · failed · cancelled
-   *  (stopped by the owner: not an error), ended. */
-  state: 'running' | 'needsYou' | 'error' | 'review' | 'done' | 'failed' | 'cancelled';
+  /** starting (no ledger row yet); running · waits on the owner · errored,
+   *  live; review (reported for review: still open, its worker not running);
+   *  done · failed · cancelled (stopped by the owner: not an error), ended;
+   *  notRunning: no task of it is known, so how it ended is not, either. */
+  state: 'starting' | 'running' | 'needsYou' | 'error' | 'review' | 'done' | 'failed' | 'cancelled' | 'notRunning';
   taskId?: string;
   /** An ended task whose stopped worker can resume the same conversation. */
   resumable: boolean;
@@ -206,6 +207,8 @@ export interface BotsInput {
   threads: Readonly<Record<string, readonly ThreadSummary[] | undefined>>;
   /** Task workspace id → the bot that owns it (Sidebar/botTasks.ts). */
   botTaskOf: Readonly<Record<string, string>>;
+  /** Task workspace id → the task it was opened for (workTaskSlice.ts fanoutTaskId). */
+  taskIdOf?: Readonly<Record<string, string>>;
   /** Task workspace id → its attention class; open workspaces only. */
   workerClass: Readonly<Record<string, FleetAttentionClass | undefined>>;
   /** The workspaces where a claude stands at its first question. */
@@ -521,7 +524,8 @@ export function botWorkers(
 const ENDED_STAGE: ReadonlySet<BotTaskView['stage']> = new Set<BotTaskView['stage']>(['coded', 'checked', 'waiting_to_merge', 'merged', 'closed', 'failed', 'cancelled']);
 
 /** The worker rows nested under a bot in the list (owner decision
- *  2026-10-14, the Sidebar's task tree): its live workers, then its ended
+ *  2026-10-14, the Sidebar's task tree): its live workers, those being
+ *  started, then its ended
  *  tasks whose workspace is still open, newest first, then every other open
  *  workspace the bot's fan-out made — one whose task is older than the task
  *  list the bot reports. The Workspaces sidebar and Fleet hide every bot
@@ -534,6 +538,7 @@ export function botWorkerTree(
   workspaceName: BotsInput['workspaceName'],
   owners: BotsInput['botTaskOf'] = {},
   workerClass: BotsInput['workerClass'] = {},
+  taskIdOf: BotsInput['taskIdOf'] = {},
 ): BotTreeRow[] {
   // A reported task's evidence grade stays on its row while a resumed
   // worker runs (the rail shows it whatever the worker does).
@@ -556,6 +561,13 @@ export function botWorkerTree(
     ...(w.taskId && tasks.some((task) => task.taskId === w.taskId && !task.signedIn) ? { targets: true as const } : {}),
   }));
   const seen = new Set(out.map((r) => r.workspaceId));
+  for (const task of tasks) {
+    if (task.botId !== botId || task.stage !== 'starting') continue;
+    const workspaceId = Object.keys(taskIdOf).find((id) => taskIdOf[id] === task.taskId);
+    if (!workspaceId || seen.has(workspaceId) || workspaceName(workspaceId) === null) continue;
+    seen.add(workspaceId);
+    out.push({ workspaceId, title: task.title, state: 'starting', taskId: task.taskId, resumable: false });
+  }
   const ended = tasks
     .filter((task) => task.botId === botId && ENDED_STAGE.has(task.stage))
     .sort((a, b) => b.updatedAt - a.updatedAt);
@@ -589,7 +601,7 @@ export function botWorkerTree(
     others.push({
       workspaceId,
       title: name,
-      state: cls === 'error' ? 'error' : cls === 'needsYou' ? 'needsYou' : cls === 'running' ? 'running' : 'done',
+      state: cls === 'error' ? 'error' : cls === 'needsYou' ? 'needsYou' : cls === 'running' ? 'running' : 'notRunning',
       resumable: false,
     });
   }
@@ -613,6 +625,10 @@ export function stoppedByError(bot: Pick<BotProfile, 'enabled' | 'parked'>): boo
 
 /** The conversations, newest first. */
 export function buildBots(input: BotsInput): BotsModel {
+  // A worker at claude's first question waits, whatever else is known of its pane.
+  const workerClass: BotsInput['workerClass'] = input.firstQuestion
+    ? { ...input.workerClass, ...Object.fromEntries(Object.keys(input.firstQuestion).map((id) => [id, input.workerClass[id] === 'error' ? 'error' as const : 'needsYou' as const])) }
+    : input.workerClass;
   const bots = [...input.bots].sort((a, b) => a.bot.createdAt - b.bot.createdAt || a.bot.id.localeCompare(b.bot.id));
   const groups = input.groups ?? [];
   // One row per group chat the owner made; no workspace has one by itself.
@@ -677,8 +693,12 @@ export function buildBots(input: BotsInput): BotsModel {
       ...own.filter(waitsHere).map((card) => ({ card, conversationId: ownId })),
       ...inGroups.filter((g) => waitsHere(g.card)),
     ].sort((a, b) => b.card.at - a.card.at || b.card.seq - a.card.seq);
-    const workers = botWorkers(row.bot.id, input.botTaskOf, input.workerClass, input.workspaceName, row.tasks)
-      .map((w) => (input.firstQuestion?.[w.workspaceId] ? { ...w, waiting: true, firstQuestion: true } : w));
+    const workers = botWorkers(row.bot.id, input.botTaskOf, workerClass, input.workspaceName, row.tasks).map((w) => {
+      // One that waits before its task has a row is that task's worker, not a
+      // second one beside its "Starting…".
+      const starting = w.taskId ? undefined : row.tasks?.find((task) => task.stage === 'starting' && task.taskId === input.taskIdOf?.[w.workspaceId]);
+      return { ...w, ...(starting ? { taskId: starting.taskId, name: starting.title } : {}), ...(input.firstQuestion?.[w.workspaceId] ? { waiting: true, firstQuestion: true } : {}) };
+    });
     // A waiting worker whose question the bot already asked counts once.
     const askedTasks = openQuestionTasks(asked, row.bot.id, input.threads);
     const held = input.readOnly ? [] : waitingWorkers(workers, askedTasks);
@@ -714,7 +734,7 @@ export function buildBots(input: BotsInput): BotsModel {
       openQuestions,
       openApprovals,
       workers,
-      tree: botWorkerTree(row.bot.id, workers, row.tasks, input.workspaceName, input.botTaskOf, input.workerClass),
+      tree: botWorkerTree(row.bot.id, workers, row.tasks, input.workspaceName, input.botTaskOf, workerClass, input.taskIdOf),
       lone,
       ...(needsAt ? { needsAt } : {}),
       ...(lastGroupPost && (!last || lastGroupPost.card.at > last.at) ? { elsewhere: lastGroupPost } : {}),
@@ -823,14 +843,14 @@ const RESUMABLE_SHOWN_MS = 24 * 3_600_000;
 const RESUMABLE_SHOWN_MAX = 3;
 
 /** The tasks a bot's chat lists at its foot besides its live workers: every
- *  worker still waiting for an agent slot, and the newest ended tasks whose
+ *  worker still waiting for an agent slot or being started, and the newest ended tasks whose
  *  stopped worker can resume the same conversation or whose folder was kept
  *  for uncommitted changes. Pure. */
 export function taskBubbles(tasks: readonly BotTaskView[] | undefined, now: number): BotTaskView[] {
   const list = tasks ?? [];
-  const waiting = list.filter((t) => t.stage === 'waiting_slot');
+  const waiting = list.filter((t) => t.stage === 'waiting_slot' || t.stage === 'starting');
   const resumable = list
-    .filter((t) => (t.worker === 'resumable' || t.folder === 'kept_dirty') && t.stage !== 'waiting_slot' && now - t.updatedAt <= RESUMABLE_SHOWN_MS)
+    .filter((t) => (t.worker === 'resumable' || t.folder === 'kept_dirty') && !waiting.includes(t) && now - t.updatedAt <= RESUMABLE_SHOWN_MS)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, RESUMABLE_SHOWN_MAX);
   return [...waiting, ...resumable];

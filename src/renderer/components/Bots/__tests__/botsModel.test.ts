@@ -127,10 +127,27 @@ describe('a worker whose claude stands at its first question', () => {
     expect(asking.tree.map((r) => [r.workspaceId, r.state, !!r.firstQuestion])).toEqual([['t1', 'needsYou', true], ['t2', 'running', false]]);
     expect(asking.needsYou).toBe(of({}).needsYou + 1);
   });
+
+  it('says so in place of "Starting…", as one row with its task', () => {
+    const starting = { taskId: 's1', taskWorkspaceId: '', ownerWorkspaceId: 'w1', botId: LEAD, title: 'Fix it', status: 'working' as const, stage: 'starting' as const, updatedAt: 1 };
+    for (const workerClass of [{}, { t1: 'running' as const }, { t1: 'needsYou' as const }]) {
+      const of = (firstQuestion: Record<string, true>) => {
+        const base = input({ botTaskOf: { t1: LEAD }, taskIdOf: { t1: 's1' }, workerClass, firstQuestion, workspaceName: (id) => id });
+        const c = buildBots({ ...base, bots: base.bots.map((b) => (b.bot.id === LEAD ? { ...b, tasks: [starting] } : b)) }).conversations.find((x) => x.id === `bot:${LEAD}`)!;
+        if (c.kind !== 'bot') throw new Error('not a bot');
+        return c;
+      };
+      expect(of({ t1: true }).tree.map((r) => [r.workspaceId, r.title, r.state, !!r.firstQuestion, r.taskId])).toEqual([['t1', 'Fix it', 'needsYou', true, 's1']]);
+      expect(of({ t1: true }).workers).toHaveLength(1);
+    }
+    const quiet = input({ botTaskOf: { t1: LEAD }, taskIdOf: { t1: 's1' }, workspaceName: (id) => id });
+    const c = buildBots({ ...quiet, bots: quiet.bots.map((b) => (b.bot.id === LEAD ? { ...b, tasks: [starting] } : b)) }).conversations.find((x) => x.id === `bot:${LEAD}`)!;
+    expect(c.kind === 'bot' && c.tree.map((r) => r.state)).toEqual(['starting']);
+  });
 });
 
 describe('botWorkers from the bot\'s tasks', () => {
-  const view = (taskId: string, taskWorkspaceId: string, stage: 'working' | 'needs_input' | 'coded' | 'closed', over: Record<string, unknown> = {}) => ({
+  const view = (taskId: string, taskWorkspaceId: string, stage: 'starting' | 'working' | 'needs_input' | 'coded' | 'closed', over: Record<string, unknown> = {}) => ({
     taskId, taskWorkspaceId, ownerWorkspaceId: 'w1', botId: LEAD, title: `task ${taskId}`, status: 'working' as const, stage, updatedAt: 1, ...over,
   });
   const names = (id: string) => (['t1', 't2', 't3', 't4', 't5'].includes(id) ? `wtask: ${id}` : null);
@@ -245,10 +262,26 @@ describe('botWorkers from the bot\'s tasks', () => {
     expect(botWorkerTree(LEAD, live, tasks, names).map((r) => [r.workspaceId, r.state])).toEqual([['t1', 'review']]);
   });
 
+  it('a worker being started is a row of its own, before the ended ones, until its task has a row; no other bot\'s', () => {
+    const starting = { ...view('s1', '', 'starting'), title: 'Fix it' };
+    const ended = { ...view('e1', 't1', 'closed'), title: 'e1' };
+    const owners = { t3: LEAD, t1: LEAD };
+    const tree = botWorkerTree(LEAD, [], [ended, starting], names, owners, {}, { t3: 's1' });
+    expect(tree.map((r) => [r.workspaceId, r.title, r.state, r.taskId])).toEqual([['t3', 'Fix it', 'starting', 's1'], ['t1', 'e1', 'done', 'e1']]);
+    // Its row is there: the task's own state.
+    const live = view('s1', 't3', 'working');
+    const own = { t3: LEAD };
+    expect(botWorkerTree(LEAD, botWorkers(LEAD, own, {}, names, [live]), [live], names, own, {}, { t3: 's1' }).map((r) => r.state)).toEqual(['running']);
+    // This window did not open it (a reload): not known, and not done.
+    expect(botWorkerTree(LEAD, [], [starting], names, { t3: LEAD }).map((r) => r.state)).toEqual(['notRunning']);
+    expect(botWorkerTree(VERIFIER, [], [starting], names, {}, {}, { t3: 's1' })).toEqual([]);
+  });
+
   it('every open workspace the bot\'s fan-out made is listed, even one whose task is older than the task list', () => {
     // t3's task is not in the bot's (newest-first, capped) task list; its worker failed and waits to be seen.
     const tree = botWorkerTree(LEAD, [], [], names, { t3: LEAD, t4: VERIFIER, gone: LEAD }, { t3: 'idle' });
-    expect(tree.map((r) => [r.workspaceId, r.state])).toEqual([['t3', 'done']]);
+    // How it ended is not known: never a done check.
+    expect(tree.map((r) => [r.workspaceId, r.state])).toEqual([['t3', 'notRunning']]);
     expect(botWorkerTree(LEAD, [], [], names, { t3: LEAD }, { t3: 'error' })[0].state).toBe('error');
   });
 
@@ -647,6 +680,7 @@ describe('taskBubbles', () => {
       view('wait', { status: 'working', stage: 'waiting_slot', taskWorkspaceId: '', updatedAt: now }),
     ];
     expect(taskBubbles(tasks, now).map((t) => t.taskId)).toEqual(['wait', 'r4', 'r3', 'r2']);
+    expect(taskBubbles([view('start', { status: 'working', stage: 'starting', taskWorkspaceId: '', worker: 'resumable', updatedAt: now })], now)).toHaveLength(1);
     expect(taskBubbles(undefined, now)).toEqual([]);
   });
 

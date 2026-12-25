@@ -1936,6 +1936,8 @@ export const ko = {
   'botsPage.showThread': "{thread}만 보기",
   'botsPage.botCount': "봇 {count}개",
   'botsPage.botCountOne': "봇 1개",
+  'botsPage.worker.starting': "시작하는 중",
+  'botsPage.worker.notRunning': "실행 중 아님",
   'botsPage.worker.running': "워커 실행 중",
   'botsPage.worker.waiting': "워커가 기다리는 중",
   'botsPage.worker.needsInput': "워커가 입력을 기다림",
