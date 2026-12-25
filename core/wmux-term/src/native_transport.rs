@@ -1056,6 +1056,9 @@ impl NativeTransport {
         let sweep_at = self.arm_sweep();
         #[cfg(unix)]
         let (state, pid) = (self.state.clone(), self.pid as i32);
+        // Its copy of the master keeps the terminal open like the master does.
+        #[cfg(unix)]
+        let io = self.io.take();
         #[cfg(windows)]
         let stop = (
             self.killer.take(),
@@ -1087,6 +1090,8 @@ impl NativeTransport {
                 None::<Box<dyn MasterPty + Send>>
             };
             drop(master);
+            #[cfg(unix)]
+            drop(io);
             // A root that ignored the hangup dies now, and the waiter then sweeps
             // its session. Unreaped: the waiter reaps only under this lock.
             #[cfg(unix)]

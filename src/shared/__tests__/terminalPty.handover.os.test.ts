@@ -186,4 +186,23 @@ describe.runIf(native && process.platform !== 'win32')('a pane kept across an ex
     new native!.PaneHolder!(process.pid).giveUp!(pane);
     await until(() => !alive(pid));
   }, 60_000);
+
+  // Else the terminal never hangs up, and on macOS its programs cannot finish
+  // their exit (paneHangup.engines.os.test.ts sees that there).
+  it.runIf(process.platform === 'linux')('a closed pane keeps no descriptor of its terminal', async () => {
+    const pty = spawnTerminalPty('/bin/sh', ['-c', 'tty; sleep 60'], { cols: 100, rows: 30 }) as TerminalPty;
+    let text = '';
+    pty.onData((d) => { text += d; });
+    await until(() => /pts\/\d+\r/.test(text));
+    const index = /pts\/(\d+)/.exec(text)![1];
+    const masters = (): number => fs.readdirSync('/proc/self/fdinfo').filter((fd) => {
+      try { return new RegExp(`^tty-index:\\s*${index}$`, 'm').test(fs.readFileSync(`/proc/self/fdinfo/${fd}`, 'utf8')); } catch { return false; }
+    }).length;
+    expect(masters()).toBeGreaterThan(0);
+    pty.kill();
+    pty.dispose!();
+    await until(() => masters() === 0, 5_000);
+    // Still referenced here, so its close did it and not the garbage collector.
+    expect(pty.pid).toBeGreaterThan(0);
+  }, 60_000);
 });
