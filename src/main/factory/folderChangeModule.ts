@@ -45,17 +45,18 @@ type Rooms = Pick<RoomWriter, 'post' | 'touch' | 'ownerCards'>;
 export function showChange(writer: Rooms | null, bot: Bot | null, v: FolderChangeView): boolean {
   if (!writer || !bot) return false;
   const puts = v.steps.filter((s) => s.op === 'put').length;
-  const moves = v.steps.length - puts;
+  const trash = v.steps.filter((s) => s.op === 'trash').length;
+  const moves = v.steps.length - puts - trash;
   const state = waits(v.state) ? 'open' as const : 'resolved' as const;
   const r = writer.post({
     workspaceId: bot.workspaceId,
     threadId: dmThreadId(bot.id),
     kind: 'folder_change',
     actor: { kind: 'system' },
-    title: `${bot.name}, changes in your folders: ${puts} new, ${moves} moved`,
+    title: trash > 0 ? `${bot.name}, changes in your folders: ${trash} to the Trash${puts + moves > 0 ? `, ${puts + moves} other` : ''}` : `${bot.name}, changes in your folders: ${puts} new, ${moves} moved`,
     body: 'Nothing happens before you approve it. See every step and answer it on your computer.',
     refs: { folderChangeId: v.id },
-    notice: { code: 'folder.change', args: { bot: bot.name, puts, moves } },
+    notice: trash > 0 ? { code: 'folder.changeTrash', args: { bot: bot.name, trash, others: puts + moves } } : { code: 'folder.change', args: { bot: bot.name, puts, moves } },
     state,
     clientPostId: `folder-change:${v.id}`,
   });
@@ -128,7 +129,7 @@ export function folderChangeHandlers(getWindow: () => BrowserWindow | null, deps
     show: with_<{ ok: true } | { ok: false; error: string }>((all, id, req) => {
       const v = all.get(id);
       const s = typeof req.step === 'number' ? v?.steps[req.step] : undefined;
-      const at = s && (s.done ? s.to : s.op === 'move' ? s.from : null);
+      const at = s && (s.op === 'trash' ? (s.done ? null : s.from) : s.done ? s.to : s.op === 'move' ? s.from : null);
       if (!at) return fail('That file is not there.');
       deps.showInFolder(at);
       return { ok: true };

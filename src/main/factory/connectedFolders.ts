@@ -81,7 +81,7 @@ export function deepest<T extends { root: string }>(p: string, roots: readonly T
 export function connectedPrompt(folders: readonly ConnectedFolder[], workFolder = true): string {
   const ask = workFolder ? folders.filter((f) => f.access !== 'read') : [];
   return `Connected folders: the owner lets you read in ${folders.map((f) => `"${f.path}"`).join(', ')}. Read, Grep and Glob work there with the whole path${workFolder ? ', in a turn the owner started and in their routines' : ''}. You change nothing there yourself${workFolder ? ' and commands do not reach it: what you make goes into your work folder' : ''}. `
-    + (ask.length > 0 ? `${ask.length < folders.length ? `In ${ask.map((f) => `"${f.path}"`).join(', ')} you` : 'You'} may propose new files and moves with folder_propose, in a turn that may write files; the owner approves each proposal on a card. ` : '')
+    + (ask.length > 0 ? `${ask.length < folders.length ? `In ${ask.map((f) => `"${f.path}"`).join(', ')} you` : 'You'} may propose new files, moves and files for the Trash with folder_propose, in a turn that may write files; the owner approves each proposal on a card. ` : '')
     + 'Files with hidden names, keys and password lists stay closed. When a search there runs out of time the folder is too big for one search: say so, and search in a subfolder.';
 }
 

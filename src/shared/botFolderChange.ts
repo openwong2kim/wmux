@@ -1,10 +1,10 @@
 // ─── A bot proposes changes in the owner's connected folders ───────────────
 //
 // The bot never writes in a connected folder (botConnectedFolder.ts). It
-// proposes: new files, taken from its work folder, and moves of files that are
-// there. The owner decides on one card; main applies (main/factory/
+// proposes: new files, taken from its work folder, moves of files that are
+// there, and files for the system's Trash. The owner decides on one card; main applies (main/factory/
 // folderChanges.ts). Nothing that is there is ever changed or overwritten, and
-// nothing is deleted.
+// nothing is deleted: where a drive has no Trash, the file stays.
 
 export const FOLDER_CHANGE_LIMITS = Object.freeze({
   STEPS: 50,
@@ -24,8 +24,9 @@ export const FOLDER_CHANGE_RPC = { propose: 'folder.propose' } as const;
 export interface FolderProposeParams {
   /** In order; `to` is a whole path in a connected folder, or a folder there
    *  that ends with `/` (the file keeps its name). `put`: a file of the bot's
-   *  work folder. `move`: a file in a connected folder. */
-  steps: Array<{ put: string; to: string } | { move: string; to: string }>;
+   *  work folder. `move`: a file in a connected folder. `trash`: a file there
+   *  that goes to the Trash. */
+  steps: Array<{ put: string; to: string } | { move: string; to: string } | { trash: string }>;
   /** Why, in the bot's words. */
   reason?: string;
 }
@@ -36,8 +37,9 @@ export interface FolderProposeParams {
 export type FolderChangeState = 'pending' | 'denied' | 'expired' | 'replaced' | 'refused' | 'applying' | 'stopped' | 'applied' | 'undoing' | 'undone';
 
 export interface FolderChangeStepView {
-  op: 'put' | 'move';
-  /** Whole paths; of a `put`, `from` is below the work folder. */
+  op: 'put' | 'move' | 'trash';
+  /** Whole paths; of a `put`, `from` is below the work folder; of a `trash`,
+   *  both are where the file is. */
   from: string;
   to: string;
   /** The folders of both for showing: the home folder is `~`. */

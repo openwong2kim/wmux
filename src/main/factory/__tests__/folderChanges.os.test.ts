@@ -635,6 +635,120 @@ describe('at work', () => {
     expect(tree()).toEqual({ 'Downloads/a.txt': 'a' });
   });
 
+  /** A Trash that gives what goes there a name of its own, as systems do, and
+   *  the process looking for it there. */
+  const withTrash = (over: Partial<FolderChangeDeps> = {}, at = 'const at=()=>{};') => {
+    const bin = path.join(dir, 'Trash');
+    fs.mkdirSync(bin, { recursive: true });
+    const script = APPLIER_SCRIPT.replace('const at=()=>{};', () => at).replace('of trashes(q.from)', () => `of [${JSON.stringify(bin)}]`);
+    if (!script.includes(JSON.stringify(bin))) throw new Error('the process does not look into the test\'s Trash');
+    const c = make({ open: ((id: string) => openApplier(id, script)) as typeof openApplier, trash: async (p) => { trashed.push(path.basename(p)); fs.renameSync(p, path.join(bin, `${path.parse(p).name} 2${path.extname(p)}`)); }, ...over });
+    return { c, bin };
+  };
+
+  it('puts what the card showed into the Trash, only after the approval, and Undo takes it out again', async () => {
+    const { c, bin } = withTrash();
+    const old = put(path.join(down, 'sub', 'old.txt'), 'old');
+    put(path.join(down, 'keep.txt'), 'keep');
+    const start = tree();
+    const v = await proposed(c, [{ trash: old }, { move: path.join(down, 'keep.txt'), to: path.join(docs, 'keep.txt') }]);
+    expect(v.steps[0]).toMatchObject({ op: 'trash', from: old, to: old, size: 3, runs: false, done: false });
+    expect([tree(), trashed]).toEqual([start, []]);
+    expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'applied' } });
+    expect([tree(), trashed, fs.readdirSync(bin)]).toEqual([{ 'Documents/keep.txt': 'keep' }, ['old.txt'], ['old 2.txt']]);
+    await free(c);
+    fs.rmdirSync(path.join(down, 'sub'));
+    expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'undone' } });
+    expect([tree(), fs.readdirSync(bin)]).toEqual([start, []]);
+  });
+
+  it('takes no folder, no closed or read-only place, nothing changed since the card, and nothing the owner denied', async () => {
+    const { c } = withTrash();
+    const file = put(path.join(down, 'a.txt'), 'a');
+    fs.mkdirSync(path.join(down, 'folder'));
+    const why = async (step: unknown) => { const r = await c.propose({ steps: [step] }, ctx); return r.ok ? 'ok' : r.error; };
+    expect(await why({ trash: path.join(down, 'folder') })).toContain('not a file');
+    expect(await why({ trash: down })).toContain('name a file');
+    expect(await why({ trash: put(path.join(down, 'my passwords.csv')) })).toContain('closed');
+    expect(await why({ trash: path.join(dir, 'elsewhere.txt') })).toContain('not in a connected folder');
+    expect(await why({ trash: file, to: path.join(docs, 'a.txt') })).toContain('trash alone');
+    expect(await why({ trash: file, move: file, to: path.join(docs, 'a.txt') })).toContain('trash alone');
+    list = [{ path: down, access: 'read' }, { path: docs, access: 'ask' }];
+    expect(await why({ trash: file })).toContain('read only');
+    list = [{ path: down, access: 'ask' }, { path: docs, access: 'ask' }];
+    const denied = await proposed(c, [{ trash: file }]);
+    await c.deny(denied.id);
+    const v = await proposed(c, [{ trash: file }]);
+    fs.writeFileSync(file, 'the owner worked on it');
+    expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'refused' } });
+    expect([trashed, fs.readFileSync(file, 'utf8')]).toEqual([[], 'the owner worked on it']);
+  });
+
+  it('where there is no Trash the file stays and that is said; nothing is deleted', async () => {
+    const { c } = withTrash({ trash: async () => { throw new Error('no Trash'); } });
+    const file = put(path.join(down, 'a.txt'), 'a');
+    const v = await proposed(c, [{ trash: file }]);
+    expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'stopped', message: expect.stringContaining('nothing was deleted') } });
+    expect(fs.readFileSync(file, 'utf8')).toBe('a');
+    await free(c);
+    expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'undone' } });
+    expect(tree()).toEqual({ 'Downloads/a.txt': 'a' });
+  });
+
+  it('Undo leaves the Trash alone when it was emptied or the place is taken, and never takes another file from it', async () => {
+    const { c, bin } = withTrash();
+    const [a, b] = ['a.txt', 'b.txt'].map((n) => put(path.join(down, n), n));
+    const v = await proposed(c, [{ trash: a }, { trash: b }]);
+    await c.approve(v.id, v.hash);
+    await free(c);
+    fs.unlinkSync(path.join(bin, 'a 2.txt'));
+    fs.writeFileSync(path.join(bin, 'a 3.txt'), 'another one');
+    put(b, 'new');
+    expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'applied', message: '2 of 2 could not be put back', steps: [{ why: expect.stringContaining('not in the Trash') }, { why: expect.stringContaining('already') }] } });
+    expect([tree(), fs.readdirSync(bin).sort()]).toEqual([{ 'Downloads/b.txt': 'new' }, ['a 3.txt', 'b 2.txt']]);
+    await free(c);
+    fs.unlinkSync(b);
+    expect(await c.putBack(v.id)).toMatchObject({ change: { message: '1 of 2 could not be put back' } });
+    expect(tree()).toEqual({ 'Downloads/b.txt': 'b.txt' });
+  });
+
+  it.each([['', ''], [' where the disk has no links', `${NO_LINKS};`]])('an Undo out of the Trash that is killed at any step loses nothing and goes on%s', async (_, more) => {
+    let ended = false;
+    for (let k = 0; !ended && k < 20; k++) {
+      const file = put(path.join(down, `f${k}.txt`), `text ${k}`);
+      const { c, bin } = withTrash();
+      const v = await proposed(c, [{ trash: file }]);
+      await c.approve(v.id, v.hash);
+      await free(c);
+      const cut = withTrash({}, `${more}let k=0;const at=()=>{if(k++===${k})process.kill(process.pid,'SIGKILL')};`).c;
+      await cut.load();
+      ended = (await cut.putBack(v.id) as { change?: FolderChangeView }).change?.state === 'undone';
+      await free(cut);
+      const { c: again } = withTrash({}, `${more}const at=()=>{};`);
+      await again.load();
+      if (!ended) expect(await again.putBack(v.id), String(k)).toMatchObject({ change: { state: 'undone' } });
+      expect([fs.readFileSync(file, 'utf8'), fs.readdirSync(bin), fs.readdirSync(down)], String(k)).toEqual([`text ${k}`, [], [`f${k}.txt`]]);
+      fs.unlinkSync(file);
+      await free(again);
+    }
+    expect(ended).toBe(true);
+  });
+
+  it('stopped right after the file went, Finish sees that it is there and asks for nothing twice', async () => {
+    let die = true;
+    const { c } = withTrash();
+    const file = put(path.join(down, 'a.txt'), 'a');
+    const v = await proposed(c, [{ trash: file }]);
+    const inner = c as unknown as { save: (x: { steps: Array<{ status: string }> }) => Promise<void> };
+    const save = inner.save.bind(c);
+    vi.spyOn(inner, 'save').mockImplementation(async (x) => { if (die && x.steps[0].status === 'done') { die = false; x.steps[0].status = 'doing'; throw new Error('full'); } await save(x); });
+    await c.approve(v.id, v.hash);
+    expect(c.get(v.id)).toMatchObject({ state: 'stopped', canFinish: true });
+    await free(c);
+    expect(await c.finish(v.id)).toMatchObject({ change: { state: 'applied' } });
+    expect(trashed).toEqual(['a.txt']);
+  });
+
   it('holds the folder until the Trash has answered', async () => {
     let answer = (): void => undefined;
     const c = make({ trashMs: 30, trash: (p) => new Promise((resolve) => { answer = () => { fs.unlinkSync(p); resolve(); }; }) });

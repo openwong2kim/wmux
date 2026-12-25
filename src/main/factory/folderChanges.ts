@@ -11,6 +11,9 @@
 //     closed to reading there is closed here, under its old and its new name;
 //   - only the owner approves, what they saw (`hash`), and everything is looked
 //     at again first: whatever changed since ends it before anything is done;
+//   - a file goes to the system's Trash as it was shown, one by one, never a
+//     folder, and never anywhere else: where there is no Trash it stays. An
+//     Undo takes it out again while it is there;
 //   - each step is in the journal, on disk, before it begins, and the process
 //     that does it (folderApplier.ts) waits for that. After a crash nothing
 //     goes on by itself: the owner chooses Finish or Put back, and each step is
@@ -57,6 +60,8 @@ const TRASH_MS = 20_000;
 interface Step extends ApplierStep {
   /** put: below the work folder. */
   source?: string;
+  /** trash: which file it is, for an Undo to know it by. */
+  ino?: string;
   size: number;
   /** Folders on the way to `to` that were not there. */
   dirs: number;
@@ -143,6 +148,9 @@ const DISK: Readonly<Record<string, string>> = {
   changed: 'it was changed since',
   aside: 'a version of the file is kept under this name, as its own name was taken',
   records: 'wmux could not save its records',
+  'no-trash': 'the system did not put it into the Trash (this drive may have none), so it stays where it is; nothing was deleted',
+  'not-in-trash': 'it is not in the Trash any more',
+  'trash-closed': 'the system does not let wmux look into the Trash; put it back from there yourself',
   ENOSPC: 'the drive is full',
   EROFS: 'the drive cannot be written',
   EACCES: 'the system does not allow it',
@@ -181,7 +189,7 @@ function parse(raw: unknown, id: string): Change | null {
   if (!Number.isSafeInteger(c.at) || !Number.isSafeInteger(c.since) || typeof c.hash !== 'string' || typeof c.outside !== 'boolean' || (c.why !== undefined && !['text', 'routine', 'both'].includes(c.why)) || !Array.isArray(c.roots) || !Array.isArray(c.steps)) return null;
   if (!['pending', 'applying', 'stopped', 'applied', 'undoing'].includes(c.state as string) && !FINAL.has(c.state as FolderChangeState)) return null;
   for (const s of c.steps as Array<Partial<Step> | null>) {
-    if (!s || (s.op !== 'put' && s.op !== 'move') || !isPlace(s.to) || (s.op === 'move') !== isPlace(s.from) || typeof s.id !== 'string' || !/^\.wmux-[0-9a-f]{16}-\d+\.tmp$/.test(s.tmp ?? '')) return null;
+    if (!s || !['put', 'move', 'trash'].includes(s.op as string) || !isPlace(s.to) || (s.op !== 'put') !== isPlace(s.from) || (s.ino !== undefined && typeof s.ino !== 'string') || typeof s.id !== 'string' || !/^\.wmux-[0-9a-f]{16}-\d+\.tmp$/.test(s.tmp ?? '')) return null;
     if (![s.to, ...(s.from ? [s.from] : [])].every((p) => (c.roots as string[]).includes(p.root)) || !Number.isSafeInteger(s.dirs) || !Number.isSafeInteger(s.size)) return null;
     if (!['todo', 'doing', 'done', 'undoing', 'undone', 'left'].includes(s.status as string)) return null;
   }
@@ -290,7 +298,7 @@ export class FolderChanges {
     for (const c of this.all.values()) {
       for (const s of c.steps) {
         if (s.status === 'todo') continue;
-        for (const e of [s.to, ...(s.from ? [s.from] : [])]) {
+        for (const e of ends(s)) {
           const key = keyOf(abs(e));
           at.set(key, [...(at.get(key) ?? []), { id: s.id, size: s.size }]);
         }
@@ -338,19 +346,28 @@ export class FolderChanges {
 
     const id = `chg-${randomBytes(8).toString('hex')}`;
     for (const [i, one] of (p.steps as unknown[]).entries()) {
-      const s = (one && typeof one === 'object' ? one : {}) as { put?: unknown; move?: unknown; to?: unknown };
-      const from = s.put ?? s.move;
-      if ((s.put === undefined) === (s.move === undefined) || !isText(from, FOLDER_CHANGE_LIMITS.PATH) || !isText(s.to, FOLDER_CHANGE_LIMITS.PATH)) return no(`step ${i + 1}: give put or move, and to`);
-      const at = s.move === undefined ? null : this.place(from, ctx.botId);
+      const s = (one && typeof one === 'object' ? one : {}) as { put?: unknown; move?: unknown; trash?: unknown; to?: unknown };
+      const from = s.put ?? s.move ?? s.trash;
+      const given = [s.put, s.move, s.trash].filter((x) => x !== undefined).length;
+      if (given !== 1 || !isText(from, FOLDER_CHANGE_LIMITS.PATH) || (s.trash === undefined ? !isText(s.to, FOLDER_CHANGE_LIMITS.PATH) : s.to !== undefined)) return no(`step ${i + 1}: give put or move, and to; or trash alone`);
+      const at = s.put !== undefined ? null : this.place(from, ctx.botId);
       if (typeof at === 'string') return no(`${from}: ${at}`);
+      const tmp = `.wmux-${id.slice(4)}-${i}.tmp`;
+      if (s.trash !== undefined && at) {
+        const why = this.closedRefusal(at);
+        if (why) return no(`${from}: ${why}`);
+        steps.push({ op: 'trash', from: at, to: { root: at.root, rel: [...at.rel] }, id: '', tmp, size: 0, dirs: 0, status: 'todo' });
+        continue;
+      }
+      if (!isText(s.to, FOLDER_CHANGE_LIMITS.PATH)) return no(`step ${i + 1}: give to`);
       const to = this.place(/[\\/]$/.test(s.to) ? s.to + path.basename(from) : s.to, ctx.botId);
       if (typeof to === 'string') return no(`${s.to}: ${to}`);
       const why = this.nameRefusal(at, to, path.basename(from), outside) ?? (at ? this.rulesRefusal(ctx.botId, at, to) : null);
       if (why) return no(`${s.to}: ${why}`);
-      steps.push({ op: at ? 'move' : 'put', ...(at ? { from: at } : { source: from }), to, id: '', tmp: `.wmux-${id.slice(4)}-${i}.tmp`, size: 0, dirs: 0, status: 'todo' });
+      steps.push({ op: at ? 'move' : 'put', ...(at ? { from: at } : { source: from }), to, id: '', tmp, size: 0, dirs: 0, status: 'todo' });
     }
     // Two steps never meet at one name.
-    const names = steps.flatMap((s) => [abs(s.to), ...(s.from ? [abs(s.from)] : [])]).map(keyOf);
+    const names = steps.flatMap(ends).map((p) => keyOf(abs(p)));
     if (new Set(names).size !== names.length) return no('two steps name the same file');
     const roots = [...new Set(steps.flatMap((s) => [s.to.root, ...(s.from ? [s.from.root] : [])]))];
 
@@ -403,12 +420,17 @@ export class FolderChanges {
     return rel.length > 0 ? { root: f.root, rel } : 'name a file in the folder';
   }
 
+  private closedRefusal(p: Place): string | null {
+    const rel = relOf(p);
+    const hit = closedNameOf(rel) ?? botFolderProtectedName(rel);
+    if (hit) return `it is closed (${hit})`;
+    return this.deps.closed().some((c) => within(c, abs(p))) ? 'it is in the bots\' work folders' : null;
+  }
+
   private nameRefusal(from: Place | null, to: Place, oldName: string, outside: boolean): string | null {
     for (const p of [to, ...(from ? [from] : [])]) {
-      const rel = relOf(p);
-      const hit = closedNameOf(rel) ?? botFolderProtectedName(rel);
-      if (hit) return `it is closed (${hit})`;
-      if (this.deps.closed().some((c) => within(c, abs(p)))) return 'it is in the bots\' work folders';
+      const why = this.closedRefusal(p);
+      if (why) return why;
     }
     const name = to.rel[to.rel.length - 1];
     const same = name === oldName;
@@ -434,6 +456,8 @@ export class FolderChanges {
    *  carries? Notes that it carries outside text. */
   private stepRefusal(botId: string, s: Step, outside: boolean): string | null {
     if (this.carriesOutside(botId, s)) s.outside = true;
+    // What it is called matters for a file that stays.
+    if (s.op === 'trash') return this.closedRefusal(s.to);
     return this.nameRefusal(s.from ?? null, s.to, path.basename(s.source ?? relOf(s.from as Place)), outside || s.outside === true);
   }
 
@@ -489,7 +513,8 @@ export class FolderChanges {
     for (const s of steps) {
       const r = await applier.ask({ cmd: 'check', step: wire(s) }, APPLIER_LIMITS.STEP_MS);
       if (!r.ok) return `${relOf(s.from ?? s.to)}: ${said(r)}`;
-      if (s.op === 'move') {
+      if (s.op !== 'put') {
+        if (r.ino) s.ino = r.ino;
         if (s.id !== '' && s.id !== r.id) return `${relOf(s.from as Place)}: ${DISK.changed}`;
         s.id = r.id as string;
         s.size = r.size as number;
@@ -663,11 +688,12 @@ export class FolderChanges {
       const why = this.stillMay(c);
       if (why) return this.to(c, 'stopped', why);
       if (this.carriesOutside(c.botId, s)) s.outside = true;
-      if (s.outside && !this.deps.records.placeOutside(abs(s.to), s.id.length === 64 ? { hash: s.id, size: s.size } : null)) return this.to(c, 'stopped', 'wmux could not save its records');
+      if (s.outside && s.op !== 'trash' && !this.deps.records.placeOutside(abs(s.to), s.id.length === 64 ? { hash: s.id, size: s.size } : null)) return this.to(c, 'stopped', 'wmux could not save its records');
+      const begun = s.status === 'doing';
       s.status = 'doing';
       delete s.why;
       await this.save(c);
-      const r = await applier.ask({ cmd: 'do', step: wire(s) });
+      const r = s.op === 'trash' ? await this.discard(c, s, applier, begun) : await applier.ask({ cmd: 'do', step: wire(s) });
       if (!r.ok) {
         s.why = said(r);
         return this.to(c, 'stopped', `${relOf(s.to)}: ${s.why}`);
@@ -678,6 +704,28 @@ export class FolderChanges {
     await this.to(c, 'applied');
     // Undo takes a new file from its place; the copy is not needed any more.
     await fs.promises.rm(path.join(this.dir, c.id, 'new'), { recursive: true, force: true }).catch(() => undefined);
+  }
+
+  /** Into the system's Trash, which main asks for, so only right after the
+   *  folder answered that the file is what the card showed. `begun`: it may be
+   *  there since a run that was cut short. */
+  private async discard(c: Change, s: Step, applier: Applier, begun: boolean): Promise<ApplierAnswer> {
+    const step = wire(s);
+    if (begun) {
+      const at = await applier.ask({ cmd: 'back', step });
+      if (!at.ok || at.state === 'after') return at;
+    }
+    const at = await applier.ask({ cmd: 'check', step });
+    if (!at.ok) return at;
+    if (at.id !== s.id) return { ok: false, code: 'changed' };
+    if (at.ino && at.ino !== s.ino) {
+      s.ino = at.ino;
+      await this.save(c);
+    }
+    if (await this.toTrash(c.id, abs(s.to)) === 'late') return { ok: false, code: 'timeout' };
+    const after = await applier.ask({ cmd: 'back', step });
+    if (!after.ok || after.state === 'after') return after;
+    return { ok: false, code: after.state === 'before' ? 'no-trash' : 'changed' };
   }
 
   private async takeBack(c: Change, applier: Applier): Promise<void> {
@@ -714,6 +762,20 @@ export class FolderChanges {
   /** `half`: the step may not have come to its end. */
   private async back(c: Change, s: Step, applier: Applier, half: boolean): Promise<ApplierAnswer> {
     const step = wire(s);
+    if (s.op === 'trash') {
+      const at = await applier.ask({ cmd: 'back', step });
+      if (!at.ok) return at;
+      if (at.state === 'before') {
+        // An Undo that was cut short may have left it a second name in the Trash.
+        await applier.ask({ cmd: 'untrash', step, ino: s.ino ?? '' });
+        return at;
+      }
+      if (at.state === 'other') return { ok: false, code: 'taken' };
+      s.status = 'undoing';
+      delete s.half;
+      await this.save(c);
+      return applier.ask({ cmd: 'untrash', step, ino: s.ino ?? '' });
+    }
     if (half) {
       const r = await applier.ask({ cmd: 'back', step });
       if (!r.ok || r.state === 'before') return r;
@@ -805,6 +867,8 @@ export class FolderChanges {
   }
 }
 
+/** The places a step is about. */
+const ends = (s: Step): Place[] => (s.op === 'trash' || !s.from ? [s.to] : [s.to, s.from]);
 const takenBack = (s: Step): boolean => s.status === 'undoing' || s.status === 'undone' || s.status === 'left';
 const no = (error: string): FolderChangeResult => ({ ok: false, error });
 const overlap = (a: readonly string[], b: readonly string[]): boolean => a.some((x) => b.some((y) => within(x, y) || within(y, x)));
@@ -818,7 +882,7 @@ function view(c: Change): FolderChangeView {
   const folder = (p: string): string => homeShortPath(path.dirname(p), os.homedir());
   return {
     id: c.id, botId: c.botId, at: c.at, state: c.state, outside: c.outside, hash: c.hash,
-    steps: c.steps.map((s) => ({ op: s.op, from: s.from ? abs(s.from) : s.source ?? '', to: abs(s.to), fromFolder: s.from ? folder(abs(s.from)) : '', toFolder: folder(abs(s.to)), size: s.size, newFolder: s.dirs > 0, outside: s.outside === true, runs: runsOnOpen(relOf(s.to)), ...(s.alike ? { alike: s.alike } : {}), ...(s.moreNames ? { moreNames: true as const } : {}), done: s.status === 'done' || s.status === 'left', ...(s.why ? { why: s.why } : {}) })),
+    steps: c.steps.map((s) => ({ op: s.op, from: s.from ? abs(s.from) : s.source ?? '', to: abs(s.to), fromFolder: s.from ? folder(abs(s.from)) : '', toFolder: folder(abs(s.to)), size: s.size, newFolder: s.dirs > 0, outside: s.outside === true, runs: s.op !== 'trash' && runsOnOpen(relOf(s.to)), ...(s.alike ? { alike: s.alike } : {}), ...(s.moreNames ? { moreNames: true as const } : {}), done: s.status === 'done' || s.status === 'left', ...(s.why ? { why: s.why } : {}) })),
     ...(c.why ? { why: c.why } : {}),
     ...(c.reason ? { reason: c.reason } : {}),
     ...(c.message ? { message: c.message } : {}),

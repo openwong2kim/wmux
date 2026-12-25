@@ -59,6 +59,16 @@ it('shows outside text first, whole paths, the flags, and the bot\'s words last;
   expect(port.putBack).toHaveBeenCalledTimes(1);
 });
 
+it('files for the Trash stand last, by the folder they are in, said in words and counted first', async () => {
+  const away = step({ op: 'trash', from: '/h/Documents/Bills/old.pdf', to: '/h/Documents/Bills/old.pdf', newFolder: false });
+  await show(make(change({ steps: [away, step()] })));
+  expect([...host.querySelectorAll('[data-folder-change-group]')].map((g) => [(g as HTMLElement).dataset.folderChangeGroup, g.querySelector('[data-folder-step-name]')?.textContent])).toEqual([['stay', 'a.pdf'], ['trash', 'old.pdf']]);
+  expect($('[data-folder-change-counts]')?.textContent).toBe('room.folderChange.countTrash{"count":1}');
+  await show(make(change({ state: 'applied', undoUntil: 5, steps: [{ ...away, done: true }] })), { card: card({ changedSeq: 6 }) });
+  expect($('[data-testid="folder-step-show"]')).toBeNull();
+  expect(host.textContent).toContain('undoHintTrash');
+});
+
 it('paused, nothing is approved or finished, but what stopped can be put back', async () => {
   await show(make(change()), { readOnly: true });
   expect($('[data-testid="folder-change-approve"]')).toBeNull();

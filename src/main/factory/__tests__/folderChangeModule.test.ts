@@ -49,6 +49,13 @@ describe('the card', () => {
     expect([showChange(null, BOT, change()), showChange(r as unknown as Rooms, null, change())]).toEqual([false, false]);
   });
 
+  it('counts what goes to the Trash first, and shows no file in its folder once it is gone', async () => {
+    const r = room();
+    const gone = { ...change().steps[0], op: 'trash' as const, to: '/h/Downloads/a.pdf' };
+    showChange(r as unknown as Rooms, BOT, change({ steps: [...change().steps, gone] }));
+    expect(r.cards[0]).toMatchObject({ title: expect.stringContaining('1 to the Trash, 2 other'), notice: { code: 'folder.changeTrash', args: { bot: 'Desk', trash: 1, others: 2 } } });
+  });
+
   it('after a start is there for each change that waits, and open for no other', () => {
     const r = room();
     showChange(r as unknown as Rooms, BOT, change());

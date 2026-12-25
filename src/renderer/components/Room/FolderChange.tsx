@@ -58,23 +58,25 @@ export function sizeText(bytes: number): string {
   return `${n < 10 ? Math.round(n * 10) / 10 : Math.round(n)} ${unit}`;
 }
 
-/** The steps by the folder they go to, in order. Pure. */
-export function stepGroups(steps: readonly FolderChangeStepView[]): Array<{ folder: string; isNew: boolean; rows: Array<{ step: FolderChangeStepView; index: number }> }> {
-  const out = new Map<string, { folder: string; isNew: boolean; rows: Array<{ step: FolderChangeStepView; index: number }> }>();
+/** The steps by the folder they go to, in order; those for the Trash by the
+ *  folder they are in, after the rest. Pure. */
+export function stepGroups(steps: readonly FolderChangeStepView[]): Array<{ folder: string; isNew: boolean; trash: boolean; rows: Array<{ step: FolderChangeStepView; index: number }> }> {
+  const out = new Map<string, { folder: string; isNew: boolean; trash: boolean; rows: Array<{ step: FolderChangeStepView; index: number }> }>();
   steps.forEach((step, index) => {
-    const folder = step.to.slice(0, step.to.length - nameOf(step.to).length);
-    const g = out.get(folder) ?? { folder: step.toFolder, isNew: step.newFolder, rows: [] };
+    const trash = step.op === 'trash';
+    const key = `${trash ? 'trash' : 'stay'}:${step.to.slice(0, step.to.length - nameOf(step.to).length)}`;
+    const g = out.get(key) ?? { folder: step.toFolder, isNew: step.newFolder, trash, rows: [] };
     g.rows.push({ step, index });
-    out.set(folder, g);
+    out.set(key, g);
   });
-  return [...out.values()];
+  return [...out.values()].sort((a, b) => Number(a.trash) - Number(b.trash));
 }
 
 function StepRow({ step, t, onShow }: { step: FolderChangeStepView; t: T; onShow?: () => void }): React.ReactElement {
   const name = nameOf(step.to);
   const was = nameOf(step.from);
   const facts = [
-    step.op === 'put' ? t('room.folderChange.new') : t('room.folderChange.movedFrom', { folder: inWords(step.fromFolder) }),
+    step.op === 'trash' ? t('room.folderChange.toTrash') : step.op === 'put' ? t('room.folderChange.new') : t('room.folderChange.movedFrom', { folder: inWords(step.fromFolder) }),
     ...(was !== name ? [t(step.op === 'put' ? 'room.folderChange.copyOf' : 'room.folderChange.was', { name: inWords(step.op === 'put' ? step.from : was) })] : []),
     endingOf(name) ?? t('room.folderChange.noEnding'),
     sizeText(step.size),
@@ -133,25 +135,27 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
   // Said above the list: a step far down in it is not on the screen.
   const runs = v.steps.filter((s) => s.runs).length;
   const alike = v.steps.filter((s) => s.alike).length;
+  const trash = v.steps.filter((s) => s.op === 'trash').length;
   const settled = v.state === 'denied' || v.state === 'expired' || v.state === 'replaced' || v.state === 'refused' || v.state === 'undone';
   return (
     <div data-folder-change={v.id} data-folder-change-state={v.state} className="mt-1.5 flex min-w-0 flex-col gap-1.5">
       {v.outside && <p data-folder-change-outside className="text-[12px] text-[var(--text-main)]">{t(`room.folderChange.outside.${v.why ?? 'both'}`)}</p>}
-      {(runs > 0 || alike > 0) && (
+      {(runs > 0 || alike > 0 || trash > 0) && (
         <p data-folder-change-counts className="text-[12px] text-[var(--text-main)]">
-          {[...(runs > 0 ? [t('room.folderChange.countRuns', { count: runs })] : []), ...(alike > 0 ? [t('room.folderChange.countAlike', { count: alike })] : [])].join(' · ')}
+          {[...(trash > 0 ? [t('room.folderChange.countTrash', { count: trash })] : []), ...(runs > 0 ? [t('room.folderChange.countRuns', { count: runs })] : []), ...(alike > 0 ? [t('room.folderChange.countAlike', { count: alike })] : [])].join(' · ')}
         </p>
       )}
       <div role="region" aria-label={t('room.folderChange.steps', { count: v.steps.length })} tabIndex={0} className={`max-h-[320px] overflow-y-auto pr-3 ${FOCUS_RING}`}>
         {stepGroups(v.steps).map((g) => (
-          <section key={g.folder} data-folder-change-group className="mb-1.5">
+          <section key={`${g.folder}:${g.trash}`} data-folder-change-group={g.trash ? 'trash' : 'stay'} className="mb-1.5">
             <div className="break-all font-mono text-[11px] text-[var(--text-sub)]">
               <bdi>{plainName(g.folder)}</bdi>
+              {g.trash && <span className="font-sans text-[var(--text-main)]">{` · ${t('room.folderChange.toTrash')}`}</span>}
               {g.isNew && <span className="font-sans text-[var(--text-muted)]">{` · ${t('room.folderChange.newFolder')}`}</span>}
             </div>
             <ul className="m-0 list-none divide-y divide-[var(--line)] p-0">
               {g.rows.map(({ step, index }) => (
-                <StepRow key={index} step={step} t={t} {...(port && (step.done || (step.op === 'move' && !settled)) ? { onShow: () => void run(() => port.show({ id: v.id, step: index })) } : {})} />
+                <StepRow key={index} step={step} t={t} {...(port && (step.op === 'trash' ? !step.done : step.done || (step.op === 'move' && !settled)) ? { onShow: () => void run(() => port.show({ id: v.id, step: index })) } : {})} />
               ))}
             </ul>
           </section>
@@ -184,7 +188,7 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
           {port && (
             <div className="flex flex-wrap items-center gap-1.5">
               {button('undo', 'secondary', () => port.putBack(v.id))}
-              <span className="min-w-0 flex-1 text-[11px] text-[var(--text-muted)]">{t('room.folderChange.undoHint', { until: formatCardTime(v.undoUntil ?? 0) })}</span>
+              <span className="min-w-0 flex-1 text-[11px] text-[var(--text-muted)]">{t(trash > 0 ? 'room.folderChange.undoHintTrash' : 'room.folderChange.undoHint', { until: formatCardTime(v.undoUntil ?? 0) })}</span>
             </div>
           )}
         </>
