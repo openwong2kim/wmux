@@ -128,6 +128,8 @@ const shipsComputerUseWin = process.platform === 'win32' && fs.existsSync(COMPUT
 // without it. On macOS signAsync signs it with the app, hardened runtime and
 // no entitlements: it is a plain CLI that needs none of Electron's.
 const NATIVE_HOOKS_STAGE = './dist/native-hooks';
+// The AppImage's start program, from assets/wmux-appimage.sh. Its maker takes one only from the packaged folder.
+const APPIMAGE_START = 'wmux-appimage';
 const NATIVE_HOOKS_RESOURCE = `${path.sep}Contents${path.sep}Resources${path.sep}native-hooks${path.sep}`;
 const shipsNativeHooks = fs.existsSync(path.join(__dirname, NATIVE_HOOKS_STAGE, 'manifest.json'));
 
@@ -403,6 +405,10 @@ const config: ForgeConfig = {
       const resourcesDir = appBundle
         ? path.join(outputPath, appBundle, 'Contents', 'Resources')
         : path.join(outputPath, 'resources');
+      if (targetPlatform === 'linux') {
+        fs.copyFileSync(path.join(__dirname, 'assets', 'wmux-appimage.sh'), path.join(outputPath, APPIMAGE_START));
+        fs.chmodSync(path.join(outputPath, APPIMAGE_START), 0o755);
+      }
       if (shipsNativeHooks) {
         // A binary staged on another machine or arch would be copied into every
         // user's ~/.wmux/hooks/ and fail on each hook event.
@@ -668,6 +674,8 @@ const config: ForgeConfig = {
           new MakerAppImage({
             options: {
               name: 'wmux',
+              // Not wmux itself: says why where Chromium's sandbox cannot work.
+              bin: APPIMAGE_START,
               productName: 'wmux',
               categories: ['Utility', 'Development'],
               icon: './assets/icon.png',
