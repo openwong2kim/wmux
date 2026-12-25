@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { liveRecoveryHint, markCwdMissing, namedAgentAlive } from '../recoveryHint';
+import { conversationFolder, liveRecoveryHint, markCwdMissing, namedAgentAlive } from '../recoveryHint';
 
 describe('liveRecoveryHint', () => {
   const make = () => ({
@@ -66,6 +66,13 @@ describe('markCwdMissing', () => {
     }
     expect(markCwdMissing(binding, {}, lives, () => true)).toBe(binding);
     expect(markCwdMissing(binding, {}, () => false, gone)).toBe(binding);
+  });
+
+  it('names the folder to ask about, only where the answer is used', () => {
+    expect(conversationFolder(binding, { cmd: '/bin/zsh' })).toBe('/repo/wt-gone');
+    for (const pane of [{ exec: { command: 'claude' } }, { supervision: {} }, { wslTarget: { distro: 'Ubuntu' } }]) expect(conversationFolder(binding, pane)).toBeNull();
+    // A look at a WSL share starts a distro that is stopped.
+    for (const cwd of ['', '\\\\wsl.localhost\\Ubuntu\\home\\me', '\\\\wsl$\\Ubuntu\\x', '\\\\server\\share']) expect(conversationFolder({ ...binding, cwd }, {})).toBeNull();
   });
 
   it('never probes a network, device or WSL share path', () => {

@@ -6,6 +6,9 @@ import { askInTurn } from '../shared/driveLanes';
 /** How long an answer is good for a list without waiting for a newer one: lists come every few seconds. */
 const FRESH_MS = 30_000;
 
+/** The drive a folder is on: its letter, elsewhere the first two names, as in `/Volumes/x` and `/mnt/x`. */
+const driveOf = (dir: string): string => (process.platform === 'win32' ? path.parse(dir).root.toLowerCase() : dir.split('/', 3).join('/'));
+
 /**
  * Which folders are gone, as their drives last answered. A list of the panes
  * goes by these answers: a look at the disk in the list itself stops the
@@ -27,10 +30,12 @@ export class GoneFolders {
    * the latest. Null when there is nothing to wait for.
    */
   ask(dirs: readonly string[], limitMs: number): Promise<unknown> | null {
+    const answeredAt = (dir: string): number => this.answers.get(dir)?.at ?? -Infinity;
     const needed: Array<Promise<void>> = [];
-    for (const dir of dirs) {
+    // The oldest first: on a slow drive not every one gets its turn each time.
+    for (const dir of [...dirs].sort((a, b) => answeredAt(a) - answeredAt(b))) {
       const answer = this.asking.get(dir) ?? this.askAbout(dir);
-      if (performance.now() - (this.answers.get(dir)?.at ?? -Infinity) > FRESH_MS) needed.push(answer);
+      if (performance.now() - answeredAt(dir) > FRESH_MS) needed.push(answer);
     }
     return needed.length ? within(Promise.all(needed), limitMs) : null;
   }
@@ -38,7 +43,7 @@ export class GoneFolders {
   private askAbout(dir: string): Promise<void> {
     const answered = (gone: boolean) => { this.answers.set(dir, { gone, at: performance.now() }); };
     // In turn per drive (driveLanes.ts): a silent one holds one file thread, not all of them.
-    const answer = askInTurn(`folders on ${path.parse(dir).root.toLowerCase()}`, () => fs.promises.stat(dir)).then(
+    const answer = askInTurn(`folders on ${driveOf(dir)}`, () => fs.promises.stat(dir)).then(
       () => answered(false),
       (err: NodeJS.ErrnoException) => { if (err.code === 'ENOENT' || err.code === 'ENOTDIR') answered(true); },
     ).finally(() => { this.asking.delete(dir); });

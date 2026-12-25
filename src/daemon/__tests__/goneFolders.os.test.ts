@@ -11,16 +11,21 @@ describe('the folders of conversations that are gone', () => {
   const away = path.join(root, 'away');
   const silent = path.join(root, 'silent');
   const refused = path.join(root, 'refused');
-  /** Questions about `silent`, and what is in it, that wait for their answer. */
+  /** On a drive of its own: a mount elsewhere, on Windows another root. */
+  const mount = '/Volumes/silent/repo';
+  /** Questions about these two, and what is in them, that wait for their answer. */
   const waiting: Array<() => void> = [];
+  const asked: string[] = [];
   const back = (): void => { for (const go of waiting.splice(0)) go(); };
 
   beforeEach(() => {
     fs.mkdirSync(there, { recursive: true });
+    asked.length = 0;
     const stat = fs.promises.stat;
     vi.spyOn(fs.promises, 'stat').mockImplementation((async (p: fs.PathLike) => {
+      asked.push(String(p));
       if (p === refused) throw Object.assign(new Error('unknown error, stat'), { code: 'UNKNOWN' });
-      if (String(p).startsWith(silent)) await new Promise<void>((go) => waiting.push(go));
+      if (String(p).startsWith(silent) || p === mount) await new Promise<void>((go) => waiting.push(go));
       return stat(p);
     }) as typeof stat);
   });
@@ -57,6 +62,20 @@ describe('the folders of conversations that are gone', () => {
     await vi.waitFor(() => expect(gone.has(silent)).toBe(true), { timeout: 5000 });
   });
 
+  it('are told apart by the drive they are on', async () => {
+    const gone = new GoneFolders();
+    void gone.ask([mount], 20);
+    await gone.ask([mount, away], 5000);
+    expect(gone.has(away)).toBe(true);
+  }, 10_000);
+
+  it('are asked about in turn, the one longest without an answer first', async () => {
+    const gone = new GoneFolders();
+    await gone.ask([there], 5000);
+    await gone.ask([there, away], 5000);
+    await vi.waitFor(() => expect(asked).toEqual([there, away, there]), { timeout: 5000 });
+  });
+
   it('are waited for only where there is no answer yet, or an old one', async () => {
     const gone = new GoneFolders();
     expect(gone.ask([], 5000)).toBeNull();
@@ -82,5 +101,7 @@ describe('the folders of conversations that are gone', () => {
     expect(list.indexOf('if (folderAnswers) await folderAnswers;')).toBeGreaterThan(-1);
     expect(list.indexOf('if (folderAnswers) await folderAnswers;')).toBeLessThan(list.indexOf('markCwdMissing('));
     expect(src).not.toMatch(/markCwdMissing\([^;]*existsSync/);
+    // The same before the phone server's list.
+    expect(src.match(/beforeResumeStates: \(\) => askConversationFolders\(sessionManager\.listSessions\(\)\)/g)).toHaveLength(2);
   });
 });

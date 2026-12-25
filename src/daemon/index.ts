@@ -233,7 +233,7 @@ import { startLoopSaturationMonitor } from './loopSaturation';
 import { repairUnseenScreen } from './screenCheckpointRepair';
 import { AgentProcessTracker, agentProcessExitEvent, type LiveCheck } from './AgentProcessTracker';
 import { CustomAgentNames } from './customAgentNames';
-import { liveRecoveryHint, markCwdMissing, namedAgentAlive, recordedTurnStillOpen, recordWasMidTurn, screenShowsLiveAgent, sightedRecoveredAgent } from './recoveryHint';
+import { conversationFolder, liveRecoveryHint, markCwdMissing, namedAgentAlive, recordedTurnStillOpen, recordWasMidTurn, screenShowsLiveAgent, sightedRecoveredAgent } from './recoveryHint';
 import { GoneFolders } from './goneFolders';
 import { checkWslAgentRunning, reportedAgentForPane, stopWslAgent, windowsPidAlive, WslPidWatcher } from './wslAgentProcess';
 import { GateFlagFile } from './gateFlagFile';
@@ -1248,6 +1248,7 @@ async function restoreWebServer(sessionManager: DaemonSessionManager): Promise<v
         agentState: (id) => readAgentStateForWeb?.(id),
         // #1342 — resume state for the same route, same lazy indirection.
         resumeState: (id) => readResumeStateForWeb?.(id),
+        beforeResumeStates: () => askConversationFolders(sessionManager.listSessions()),
         // The scrollback scope of GET /api/search.
         sessionText: sessionTextReader(sessionManager),
         // M3 — without this, /pair refuses (503) and nothing can be paired
@@ -1453,8 +1454,8 @@ const folderKnown = (dir: string): boolean => !goneFolders.has(dir);
 /** How long a list of the panes waits for answers it does not have yet. */
 const FOLDER_LIST_WAIT_MS = 300;
 /** Asks about those folders again, for markCwdMissing; what a list has to wait for, or null. */
-const askConversationFolders = (sessions: ReadonlyArray<Pick<DaemonSession, 'id' | 'resumeBinding'>>): Promise<unknown> | null => goneFolders.ask(
-  sessions.flatMap((s) => [recoveredResumeBindings.get(s.id)?.cwd, s.resumeBinding?.cwd]).flatMap((dir) => (dir && !isUncOrDevicePath(dir) ? [dir] : [])),
+const askConversationFolders = (sessions: readonly DaemonSession[]): Promise<unknown> | null => goneFolders.ask(
+  sessions.flatMap((s) => [recoveredResumeBindings.get(s.id), s.resumeBinding].flatMap((binding) => (binding && conversationFolder(binding, s)) ?? [])),
   FOLDER_LIST_WAIT_MS,
 );
 
@@ -4347,6 +4348,7 @@ function registerRpcHandlers(
       agentState: (id) => readAgentStateForWeb?.(id),
       // #1342 — see the restore path.
       resumeState: (id) => readResumeStateForWeb?.(id),
+      beforeResumeStates: () => askConversationFolders(sessionManager.listSessions()),
       // See the restore path.
       sessionText: sessionTextReader(sessionManager),
       // M3 — see the restore path for why the roster is injected at both sites.
@@ -6801,9 +6803,7 @@ function registerRpcHandlers(
     if (!managed) return undefined;
     const durable = managed.meta.resumeBinding;
     // A gone folder is marked as for pty.list, so the host never calls a stale
-    // pane cwd that still names it a match (resumeInfoOf). As known now: the
-    // answers to this question are there for the next request.
-    void askConversationFolders([managed.meta]);
+    // pane cwd that still names it a match (resumeInfoOf).
     const binding = durable && bindingTranscriptLives(durable)
       ? markCwdMissing(durable, managed.meta, bindingTranscriptLives, folderKnown)
       : undefined;
