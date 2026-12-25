@@ -787,7 +787,7 @@ describe('DaemonRespawnController health probe', () => {
     });
 
     it('a daemon without CPU time is kept while a drive is silent, and respawned when the budget after that runs out', async () => {
-      let silent = true;
+      let silent: string | null = 'Z:';
       const silentDrive = vi.fn(async () => silent);
       const h = makeHarness({
         config: { healthIntervalMs: 1000, healthTimeoutMs: 100, hangFailureThreshold: 3, baseBackoffMs: 50, budget: 5, progress },
@@ -804,11 +804,77 @@ describe('DaemonRespawnController health probe', () => {
       expect(h.ensureDaemonCalls).toBe(1);
       expect(h.logs.some((l) => l.level === 'warn' && l.msg.includes('a drive that a pane is in does not answer either'))).toBe(true);
       // The drive is back and the daemon still does not answer.
-      silent = false;
+      silent = null;
       await vi.advanceTimersByTimeAsync(2000);
       expect(h.deps.onUninstall).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(2000);
       expect(h.deps.onUninstall).toHaveBeenCalled();
+    });
+
+    it('tells the window which drive the daemon waits for, from the first missed ping until it answers or the drive does', async () => {
+      let silent: string | null = null;
+      const h = makeHarness({
+        config: { healthIntervalMs: 1000, healthTimeoutMs: 100, hangFailureThreshold: 3, baseBackoffMs: 50, budget: 5, progress },
+        sampleDaemon: async () => ({ alive: true, cpuMs: 40, startedAt: 'T0', underPressure: false }),
+        silentDrive: async () => silent,
+      });
+      const c1 = new FakeDaemonClient();
+      h.clientQueue.push(c1, new FakeDaemonClient());
+      const waits = () => h.events.filter((e) => e.type === 'waiting').map((e) => (e.type === 'waiting' ? e.drive : ''));
+      await h.controller.bootstrap();
+      let answers = false;
+      c1.rpcImpl = async () => { if (!answers) throw new Error('ping timeout'); return {}; };
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(waits()).toEqual([]); // Missed, and every drive answers.
+      silent = 'Z:';
+      await vi.advanceTimersByTimeAsync(2000);
+      // Told with each look, for a pane that is opened meanwhile.
+      expect(waits()).toEqual(['Z:', 'Z:']);
+      answers = true;
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(waits()).toEqual(['Z:', 'Z:', null]);
+      answers = false;
+      await vi.advanceTimersByTimeAsync(1000);
+      silent = null;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(waits()).toEqual(['Z:', 'Z:', null, 'Z:', null]);
+    });
+
+    it('the wait is over for the window as soon as the daemon goes on, not with the next check', async () => {
+      const h = makeHarness({
+        config: { healthIntervalMs: 1000, healthTimeoutMs: 100, hangFailureThreshold: 3, baseBackoffMs: 50, budget: 5, progress },
+        sampleDaemon: async () => ({ alive: true, cpuMs: 40, startedAt: 'T0', underPressure: false }),
+        silentDrive: async () => 'Z:',
+      });
+      const c1 = new FakeDaemonClient();
+      h.clientQueue.push(c1, new FakeDaemonClient());
+      const waits = () => h.events.filter((e) => e.type === 'waiting').map((e) => (e.type === 'waiting' ? e.drive : ''));
+      await h.controller.bootstrap();
+      const owed: Array<() => void> = [];
+      let pings = 0;
+      c1.rpcImpl = () => (++pings === 1 ? Promise.reject(new Error('ping timeout')) : new Promise((resolve) => { owed.push(() => resolve({})); }));
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(waits()).toEqual(['Z:']);
+      for (const answer of owed.splice(0)) answer();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(waits()).toEqual(['Z:', null]);
+    });
+
+    it('a daemon that is busy meanwhile is not said to wait for the drive', async () => {
+      let cpu = 0;
+      const h = makeHarness({
+        config: { healthIntervalMs: 1000, healthTimeoutMs: 100, hangFailureThreshold: 3, baseBackoffMs: 50, budget: 5, progress },
+        sampleDaemon: async () => { cpu += 900; return { alive: true, cpuMs: cpu, startedAt: 'T0', underPressure: false }; },
+        silentDrive: async () => 'Z:',
+      });
+      const c1 = new FakeDaemonClient();
+      h.clientQueue.push(c1, new FakeDaemonClient());
+      failingPings(c1);
+      await h.controller.bootstrap();
+      for (let i = 0; i < 6; i++) await vi.advanceTimersByTimeAsync(1000);
+      // The first look has nothing to compare its CPU time with.
+      expect(h.events.filter((e) => e.type === 'waiting')).toEqual([{ type: 'waiting', drive: 'Z:' }, { type: 'waiting', drive: null }]);
+      expect(h.deps.onUninstall).not.toHaveBeenCalled();
     });
 
     it('a question to the drives that fails is no silent drive', async () => {

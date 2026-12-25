@@ -2422,6 +2422,13 @@ const electronAPI = {
       ipcRenderer.on('daemon:reconnecting', listener);
       return () => { ipcRenderer.removeListener('daemon:reconnecting', listener); };
     },
+    // The daemon, and every pane with it, waits for a drive that does not
+    // answer. Told again while it lasts; null once it no longer does.
+    onWaiting: (callback: (info: { drive: string | null }) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, info: { drive: string | null }) => callback(info);
+      ipcRenderer.on('daemon:waiting', listener);
+      return () => { ipcRenderer.removeListener('daemon:waiting', listener); };
+    },
     // B′ stale-daemon auto-replacement started (session-preserving
     // suspend → respawn → recover). One-shot toast cue: without it the
     // pane freeze + scrollback replay looks like an unexplained glitch.

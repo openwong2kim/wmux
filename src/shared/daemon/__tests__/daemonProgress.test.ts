@@ -51,6 +51,16 @@ describe('DaemonProgressTracker', () => {
     expect(t.observe(42, at(500), 330_000)).toBe('stalled');
   });
 
+  it('is not waiting for a silent drive while it uses the CPU for most of the time', () => {
+    const t = new DaemonProgressTracker(cfg);
+    const silent = (cpuMs: number | null) => ({ ...at(cpuMs), silentDrive: true });
+    expect(t.observe(42, silent(500), 0)).toBe('waiting');
+    expect(t.observe(42, silent(5_500), 10_000)).toBe('progressing');
+    expect(t.observe(42, silent(10_400), 20_000)).toBe('waiting');
+    // Not to be told: held all the same.
+    expect(t.observe(42, silent(null), 30_000)).toBe('waiting');
+  });
+
   it('a silent drive holds it no longer than the cap, and never one whose process is gone', () => {
     const t = new DaemonProgressTracker(cfg);
     const silent = { ...at(500), silentDrive: true };

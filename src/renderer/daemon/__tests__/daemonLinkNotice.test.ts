@@ -7,6 +7,7 @@ import {
   noteDaemonDisconnected,
   noteDaemonGaveUp,
   noteDaemonReconnecting,
+  noteDaemonWaiting,
   notePaneReattached,
   notePaneUserInput,
   notePaneWriteDropped,
@@ -50,6 +51,62 @@ describe('daemon link notice', () => {
     expect(getPaneLinkNotice('sB')).toEqual({ state: 'reconnected', attempt: 2, inputLost: true });
     notePaneUserInput('b');
     expect(getPaneLinkNotice('sB')).toBeNull();
+  });
+
+  it('names the drive the daemon waits for in every pane, also in one opened meanwhile, until it is told otherwise', () => {
+    noteDaemonWaiting('Z:', PANES);
+    const first = getPaneLinkNotice('sA');
+    expect(first).toEqual({ state: 'waiting', attempt: 0, inputLost: false, drive: 'Z:' });
+    noteDaemonWaiting('Z:', [...PANES, { surfaceId: 'sC', ptyId: 'c' }]);
+    expect(getPaneLinkNotice('sC')?.drive).toBe('Z:');
+    expect(getPaneLinkNotice('sA')).toBe(first); // Told again: nothing to draw anew.
+    noteDaemonWaiting('Y:', PANES);
+    expect(getPaneLinkNotice('sB')?.drive).toBe('Y:');
+    expect(getPaneLinkNotice('sC')).toBeNull(); // Closed meanwhile.
+    noteDaemonWaiting(null, PANES);
+    expect([getPaneLinkNotice('sA'), getPaneLinkNotice('sB')]).toEqual([null, null]);
+  });
+
+  it('says of lost input for as long as the person has not seen to it, also when the wait is over or for another drive', () => {
+    noteDaemonWaiting('Z:', PANES);
+    setDaemonLinkSurfaceResolver((ptyId) => PANES.find((p) => p.ptyId === ptyId)?.surfaceId ?? null);
+    notePaneWriteDropped('a');
+    expect(getPaneLinkNotice('sA')).toEqual({ state: 'waiting', attempt: 0, inputLost: true, drive: 'Z:' });
+    noteDaemonWaiting('Y:', PANES);
+    expect(getPaneLinkNotice('sA')).toEqual({ state: 'waiting', attempt: 0, inputLost: true, drive: 'Y:' });
+    noteDaemonWaiting(null, PANES);
+    expect(getPaneLinkNotice('sB')).toBeNull();
+    vi.advanceTimersByTime(RECONNECTED_NOTICE_MS * 10);
+    expect(getPaneLinkNotice('sA')).toEqual({ state: 'reconnected', attempt: 0, inputLost: true });
+    notePaneUserInput('a');
+    expect(getPaneLinkNotice('sA')).toBeNull();
+    // Nothing is left of a pane that was closed meanwhile.
+    noteDaemonWaiting('Z:', PANES);
+    notePaneWriteDropped('b');
+    noteDaemonWaiting(null, [PANES[0]]);
+    expect([getPaneLinkNotice('sA'), getPaneLinkNotice('sB')]).toEqual([null, null]);
+  });
+
+  it('a lost connection takes the place of the wait, and is not covered by it', () => {
+    noteDaemonWaiting('Z:', PANES);
+    noteDaemonDisconnected(PANES);
+    expect(getPaneLinkNotice('sA')?.state).toBe('reconnecting');
+    noteDaemonWaiting('Z:', PANES);
+    noteDaemonConnected();
+    notePaneReattached('a', none);
+    notePaneWriteDropped('b');
+    noteDaemonWaiting('Z:', PANES);
+    // Back, and waiting now; the other pane is still cut off.
+    expect(getPaneLinkNotice('sA')?.state).toBe('waiting');
+    expect(getPaneLinkNotice('sB')).toMatchObject({ state: 'reconnecting', inputLost: true });
+    vi.advanceTimersByTime(RECONNECTED_NOTICE_MS);
+    expect(getPaneLinkNotice('sA')?.state).toBe('waiting');
+    notePaneReattached('b', none);
+    noteDaemonWaiting('Z:', PANES);
+    // What was lost is still to be said.
+    expect(getPaneLinkNotice('sB')).toMatchObject({ state: 'reconnected', inputLost: true });
+    noteDaemonWaiting(null, PANES);
+    expect(getPaneLinkNotice('sB')?.state).toBe('reconnected');
   });
 
   it('follows a pane rebound to a new session and clears it when nothing was lost', () => {

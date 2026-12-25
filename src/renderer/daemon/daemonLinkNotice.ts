@@ -1,4 +1,5 @@
-// Per-pane notice for a lost daemon connection.
+// Per-pane notice for a lost daemon connection, and for a daemon that waits for
+// a drive that does not answer (its panes stand still, but nothing is lost).
 //
 // When the daemon drops, main swaps to local handlers and respawns with
 // backoff; until a pane is attached to the daemon again it is cut off and
@@ -18,7 +19,7 @@
 // user input is noted from outside React (useTerminal's key and paste paths),
 // and Terminal.tsx reads it through useSyncExternalStore.
 
-export type DaemonLinkState = 'reconnecting' | 'reconnected' | 'gave-up';
+export type DaemonLinkState = 'waiting' | 'reconnecting' | 'reconnected' | 'gave-up';
 
 export interface PaneLinkNotice {
   state: DaemonLinkState;
@@ -26,6 +27,8 @@ export interface PaneLinkNotice {
   attempt: number;
   /** Main dropped input sent to this pane while it was cut off. */
   inputLost: boolean;
+  /** The drive the daemon waits for (`waiting`). */
+  drive?: string;
 }
 
 export interface DaemonPaneRef {
@@ -79,6 +82,29 @@ export function getPaneLinkNotice(surfaceId: string | null | undefined): PaneLin
 function hasPendingReattach(): boolean {
   for (const n of notices.values()) if (n.state === 'reconnecting') return true;
   return false;
+}
+
+/**
+ * daemon:waiting. `drive` does not answer, and the daemon waits for it, with
+ * every one of `panes`; null once it no longer does. Told again while it lasts,
+ * so a pane opened meanwhile says so too. A pane that is still cut off, or that
+ * lost input before, keeps its own notice; one that lost input meanwhile says so
+ * after the wait as well.
+ */
+export function noteDaemonWaiting(drive: string | null, panes: Iterable<DaemonPaneRef>): void {
+  const here = new Set([...panes].map((p) => p.surfaceId));
+  for (const [surfaceId, n] of [...notices]) {
+    if (n.state !== 'waiting' || (drive !== null && here.has(surfaceId))) continue;
+    if (n.inputLost && here.has(surfaceId)) notices.set(surfaceId, { state: 'reconnected', attempt: 0, inputLost: true });
+    else drop(surfaceId);
+  }
+  for (const surfaceId of drive === null ? [] : here) {
+    const n = notices.get(surfaceId);
+    if (n && n.state !== 'waiting' && (n.state !== 'reconnected' || n.inputLost)) continue;
+    if (n?.drive === drive) continue;
+    notices.set(surfaceId, { state: 'waiting', attempt: 0, inputLost: n?.inputLost ?? false, drive: drive as string });
+  }
+  notify();
 }
 
 /**

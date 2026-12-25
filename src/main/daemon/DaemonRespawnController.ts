@@ -79,11 +79,11 @@ export interface DaemonRespawnDeps {
    */
   sampleDaemon?: (pid: number) => Promise<DaemonProcessSample>;
   /**
-   * Whether a drive the daemon may be waiting for does not answer, asked with
-   * each look at its process. It is not respawned meanwhile. Optional: absent
-   * means none.
+   * The drive the daemon may be waiting for because it does not answer, asked
+   * with each look at its process; null when there is none. It is not respawned
+   * meanwhile, and the window says so. Optional: absent means none.
    */
-  silentDrive?: () => Promise<boolean>;
+  silentDrive?: () => Promise<string | null>;
   /** Test seam: the file this daemon wrote about its hang (src/daemon/hangWatchdog.ts); production reads the log folder. */
   findHangDump?: (pid: number) => string | null;
 }
@@ -122,6 +122,9 @@ export type RespawnEvent =
    *  has started. Renderer shows an "updating daemon…" toast so the pane
    *  freeze + recovery replay reads as intentional, not a glitch. */
   | { type: 'replacing' }
+  /** The daemon does not answer, and neither does this drive, which a pane is
+   *  in. Told with each look while it lasts, then once with null. */
+  | { type: 'waiting'; drive: string | null }
   | {
       type: 'respawn-exhausted';
       /**
@@ -214,6 +217,8 @@ export class DaemonRespawnController {
   private attemptCount = 0;
   private healthInterval: ReturnType<typeof setInterval> | null = null;
   private healthFailureCount = 0;
+  /** The drive the window was last told the daemon waits for. */
+  private waitsFor: string | null = null;
   /** A health ping (and the look at the process after a failed one) is in flight. */
   private probing = false;
   private progress: DaemonProgressTracker;
@@ -675,6 +680,7 @@ export class DaemonRespawnController {
         | undefined;
       this.healthFailureCount = 0;
       this.progress.reset();
+      this.tellWaiting(null);
       // The daemon dropped this connection's event subscription (it fell
       // behind past the backpressure cap) but kept the socket. Without this the
       // app stays deaf to agent status, titles and notifications until it is
@@ -708,8 +714,15 @@ export class DaemonRespawnController {
         `daemon health ping failed (${this.healthFailureCount}/${this.cfg.hangFailureThreshold}): ${this.stringifyError(err)}`,
       );
       // Looked at from the first failure on, so the verdict at the threshold has history behind it.
-      const progress = await this.observeProgress(pid);
+      const { progress, silentDrive } = await this.observeProgress(pid);
       if (this.client !== client) return;
+      const waitsFor = progress === 'waiting' ? silentDrive : null;
+      this.tellWaiting(waitsFor);
+      // Answered as soon as the daemon goes on: the next check may be seconds away.
+      if (waitsFor !== null) {
+        void client.rpc('daemon.ping', {}, { timeoutMs: this.cfg.healthIntervalMs + this.cfg.healthTimeoutMs })
+          .then(() => { if (this.client === client) this.tellWaiting(null); }, () => undefined);
+      }
       if (this.healthFailureCount >= this.cfg.hangFailureThreshold) {
         if (progress === 'progressing') {
           this.deps.logger.warn('daemon not answering but its CPU time is still rising — slow, not hung; not respawning it');
@@ -773,14 +786,19 @@ export class DaemonRespawnController {
   }
 
   /** The tracker's verdict, or null when this host cannot sample a daemon at all (the respawn goes ahead as before). */
-  private async observeProgress(pid: number | null): Promise<DaemonProgress | null> {
+  private async observeProgress(pid: number | null): Promise<{ progress: DaemonProgress | null; silentDrive: string | null }> {
     const sample = this.deps.sampleDaemon;
-    if (pid === null || !sample) return null;
-    const [seen, silentDrive] = await Promise.all([
+    if (pid === null || !sample) return { progress: null, silentDrive: null };
+    const [seen, silentDrive = null] = await Promise.all([
       sample(pid).catch(() => UNREADABLE_SAMPLE),
-      this.deps.silentDrive?.().catch(() => false),
+      this.deps.silentDrive?.().catch(() => null),
     ]);
-    return this.progress.observe(pid, { ...seen, silentDrive }, Date.now());
+    return { progress: this.progress.observe(pid, { ...seen, silentDrive: silentDrive !== null }, Date.now()), silentDrive };
+  }
+
+  private tellWaiting(drive: string | null): void {
+    if (drive !== null || this.waitsFor !== null) this.deps.emit({ type: 'waiting', drive });
+    this.waitsFor = drive;
   }
 
   private handleDisconnect(reason: string): void {
@@ -791,6 +809,7 @@ export class DaemonRespawnController {
       return;
     }
     this.respawning = true;
+    this.waitsFor = null; // The lost connection takes the place of the wait.
     this.stopHealthProbe();
     this.clearUptimeResetTimer();
     this.detachDisconnectedListener();
