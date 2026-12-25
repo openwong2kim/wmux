@@ -3,8 +3,6 @@
  * port of ConPTY's own rewrap: Windows Terminal release-1.25,
  * src/buffer/out/textBuffer.cpp `TextBuffer::Reflow`.
  */
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Terminal } from '@xterm/headless';
 import { Terminal as WindowTerminal } from '@xterm/xterm';
@@ -124,4 +122,106 @@ describe('a ConPTY pane that changes its width', () => {
     }
     expect(compared).toBeGreaterThan(700);
   }, 60_000);
+
+  it('puts the cursor of an exactly full prompt on a row that continues it, and back', async () => {
+    const t = terminal(80, 6);
+    await write(t, PROMPT); // 40 cells
+    t.resize(20, 6);
+    expect([t.buffer.active.cursorX, t.buffer.active.cursorY]).toEqual([0, 2]);
+    expect(t.buffer.active.getLine(2)?.isWrapped).toBe(true);
+    await write(t, 'dir');
+    t.resize(80, 6);
+    expect(text(screen(t))[0]).toBe(`${PROMPT}dir`);
+    expect([t.buffer.active.cursorX, t.buffer.active.cursorY]).toEqual([43, 0]);
+  });
+
+  it('keeps a waiting wrap, the saved cursor\'s row and a history position', async () => {
+    const t = terminal(20, 5);
+    await write(t, 'p'.repeat(20));
+    t.resize(10, 5);
+    expect([t.buffer.active.cursorX, t.buffer.active.cursorY]).toEqual([10, 1]);
+    await write(t, 'q');
+    expect(text(screen(t)).slice(0, 3)).toEqual(['p'.repeat(10), 'p'.repeat(10), 'q']);
+
+    const s = terminal(40, 5);
+    await write(s, `${'line that is rather long for a row\r\n'.repeat(12)}\x1b[2;3H\x1b7\x1b[5;1H`);
+    s.scrollLines(-4);
+    const shown = s.buffer.active.viewportY;
+    s.resize(60, 5);
+    expect(s.buffer.active.viewportY).toBe(shown);
+    await write(s, '\x1b8');
+    expect([s.buffer.active.cursorX, s.buffer.active.cursorY]).toEqual([2, 1]);
+  });
+
+  it('leaves the alternate screen and every other terminal alone', async () => {
+    const screens = async (t: Terminal): Promise<unknown> => {
+      await write(t, `${'out '.repeat(30)}\r\n${PROMPT}`);
+      for (const cols of [20, 33, 60]) t.resize(cols, 6);
+      return screen(t);
+    };
+    const plain = terminal(50, 6, false);
+    // applyConptyMode has run in this process, on this class.
+    expect(installedOn(plain)).toBe(true);
+    const before = await screens(plain);
+    // Stock: the cursor's line is cut, not rewrapped, and history comes back.
+    expect(JSON.stringify(before)).not.toContain('a-long-folder-name');
+    const alt = terminal(50, 6);
+    await write(alt, `\x1b[?1049h${PROMPT}`);
+    alt.resize(20, 6);
+    expect(text(screen(alt))[0]).toBe(PROMPT.slice(0, 20).trimEnd());
+    expect(alt.buffer.active.cursorX).toBe(19);
+  });
+});
+
+/** The rule's own `resize`, not xterm's, on the class behind `t`. */
+function installedOn(t: object): boolean {
+  const buffer = (t as { _core: { buffers: { normal: object } } })._core.buffers.normal;
+  return String((Object.getPrototypeOf(buffer) as { resize: unknown }).resize).includes('resizeLikeConpty');
+}
+
+/**
+ * What the rule reads and sets inside xterm. Red after an xterm update: compare
+ * its Buffer.ts and BufferReflow.ts with conptyReflow.ts before anything else.
+ */
+describe.each([
+  ['@xterm/headless (daemon)', Terminal],
+  ['@xterm/xterm (window, web page)', WindowTerminal as unknown as typeof Terminal],
+])('%s has what the rule needs', (_name, Class) => {
+  const build = (): Terminal => new Class({ cols: 60, rows: 6, allowProposedApi: true });
+  type Inner = Record<string, unknown> & { lines: Record<string, unknown> & { get(i: number): Record<string, unknown> }; getNullCell(): Record<string, unknown> };
+  const inner = (t: Terminal): Inner => (t as unknown as { _core: { buffers: { normal: Inner } } })._core.buffers.normal;
+
+  it('the members', () => {
+    const b = inner(build());
+    for (const key of ['x', 'y', 'ybase', 'ydisp', 'savedY', '_cols', '_rows']) expect(typeof b[key], key).toBe('number');
+    for (const key of ['resize', 'getNullCell', 'getBlankLine']) expect(typeof b[key], key).toBe('function');
+    expect(b._hasScrollback).toBe(true);
+    expect((b._optionsService as { rawOptions: object }).rawOptions).toHaveProperty('reflowCursorLine');
+    for (const key of ['get', 'push', 'pop']) expect(typeof b.lines[key], key).toBe('function');
+    for (const key of ['length', 'maxLength']) expect(typeof b.lines[key], key).toBe('number');
+    const line = b.lines.get(0);
+    for (const key of ['getWidth', 'getString', 'hasContent', 'getTrimmedLength', 'loadCell', 'setCell']) expect(typeof line[key], key).toBe('function');
+    expect(line.isWrapped).toBe(false);
+    const cell = b.getNullCell();
+    expect([cell.content, cell.fg, cell.bg]).toEqual([1 << 22, 0, 0]);
+  });
+
+  it('and moves the cursor with its text', async () => {
+    const t = build();
+    applyConptyMode(t, { backend: 'conpty', buildNumber: 22621 });
+    await write(t, PROMPT);
+    t.resize(23, 6);
+    expect(text(screen(t)).slice(0, 2)).toEqual([PROMPT.slice(0, 23), PROMPT.slice(23).trimEnd()]);
+    expect([t.buffer.active.cursorX, t.buffer.active.cursorY]).toEqual([17, 1]);
+  });
+
+  it('while xterm itself still leaves the cursor behind', async () => {
+    // When this fails, xterm moves it: the rule would move it twice.
+    const t = build();
+    t.options.reflowCursorLine = true;
+    await write(t, PROMPT);
+    t.resize(23, 6);
+    expect(text(screen(t)).slice(0, 2)).toEqual([PROMPT.slice(0, 23), PROMPT.slice(23).trimEnd()]);
+    expect(t.buffer.active.cursorX).toBe(22);
+  });
 });
