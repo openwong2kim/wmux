@@ -63,6 +63,7 @@ import { resolveWslWorkerGit, withWslWorkerGit } from '../../agents/wslWorkerGit
 import { withDaemonCreateRollback } from './daemonCreateRollback';
 import { getWorkspaceMirror } from '../../workspace/WorkspaceMirror';
 import { getWmuxDir } from '../../../daemon/config';
+import { everyConnectedFolder } from '../../factory/botStore';
 import { getWorkerGateways, watchWorkerGatewaySessions, workerGatewaySandbox, type WorkerGatewayOpen } from '../../connectors/workerGateway';
 import { probeBotExecSupport } from '../../factory/botExecSandbox';
 import { resolveClaudeExecutable } from '../../claude/resolveClaudeExecutable';
@@ -623,7 +624,7 @@ async function openCreateGateway(botWorker: BotWorkerCreate | null, options: Pty
     const env: Record<string, string | undefined> = { ...globalThis.process.env, ...(options?.env ?? {}) };
     for (const n of names) if (typeof n === 'string' && !(n in env)) env[n] = '';
     const tmpDir = options?.env?.TMPDIR;
-    const sandbox = workerGatewaySandbox({ cwd, tmpDir, wmuxDir: getWmuxDir(), env });
+    const sandbox = workerGatewaySandbox({ cwd, tmpDir, closed: everyConnectedFolder(), wmuxDir: getWmuxDir(), env });
     return { open, launch: { routes: open.routes, sandbox, runtime: process.execPath, claudeExe } };
   } catch (err) {
     open.close();

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
 import { FOCUS_RING } from '../focusRing';
+import { ignoreHeldEnter } from '../ui/heldEnter';
 import { timeAgo } from '../../utils/timeAgo';
 import { workspaceColorHex } from '../../../shared/workspaceColors';
 
@@ -84,6 +85,7 @@ export default function ArchivedWorkspaces() {
                     setArmedId(entry.id);
                   }
                 }}
+                onKeyDown={ignoreHeldEnter}
                 onBlur={() => setArmedId(null)}
                 onMouseLeave={() => setArmedId(null)}
               >

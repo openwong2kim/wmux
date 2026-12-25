@@ -324,6 +324,23 @@ describe('PlaywrightEngine CDP session lifecycle', () => {
     expect(mockConnectOverCDP).not.toHaveBeenCalled();
   });
 
+  it('with the port turned off, a page lookup ends at once with the reason and still learns the in-app backend', async () => {
+    mockSendRpc.mockImplementation((method: string) => Promise.resolve(method === 'browser.cdp.info'
+      ? { portOff: 'CDP remote debugging is unavailable: turned off.', workspaceBackend: 'builtin', targetsScoped: true, targets: [{ surfaceId: 's1', targetId: 't1', workspaceId: 'ws-caller' }] }
+      : {}));
+    const engine = PlaywrightEngine.getInstance();
+    const started = Date.now();
+    await expect(engine.getPageForScope({ workspaceId: 'ws-caller', surfaceId: 's1' })).rejects.toThrow('CDP remote debugging is unavailable: turned off.');
+    // One retry alone waits 800 ms.
+    expect(Date.now() - started).toBeLessThan(700);
+    expect(mockConnectOverCDP).not.toHaveBeenCalled();
+    // What browser_dialog goes by to have main answer the tab's dialogs.
+    expect(await engine.resolveWorkspaceBackend('ws-caller')).toBe('builtin');
+    // The user switches the backend: nothing was connected, so nothing is remembered.
+    mockSendRpc.mockResolvedValue({ workspaceBackend: 'chrome', targets: [] });
+    expect(await engine.resolveWorkspaceBackend('ws-caller')).toBe('chrome');
+  });
+
   it('protected: keeps the download-deny session attached for the connection, detached on disconnect', async () => {
     resetProtectionMemoryForTests();
     const sessions: FakeSession[] = [];

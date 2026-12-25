@@ -91,6 +91,7 @@ beforeEach(() => {
   registerBrowserRpc(router, () => null as unknown as BrowserWindow, cdp as never, { get: () => backend } as never,
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, {
       refusal: (id: string) => (held.includes(id) ? new Error(`${id} is held`) : null),
+      watch: () => () => null,
       forget: vi.fn(),
       list: () => held.map((surfaceId) => ({ surfaceId, mode: 'user' })),
     } as never);

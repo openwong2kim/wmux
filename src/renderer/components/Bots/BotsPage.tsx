@@ -43,7 +43,7 @@ import Popover from '../ui/Popover';
 import { getFactoryBotPort, getFactorySettingsPort, type FactoryBotPort, type FactoryBotRow, type FactorySettingsPort } from '../Room/factoryPorts';
 import Dialog, { DialogBody, DialogHeader } from '../ui/Dialog';
 import Input from '../ui/Input';
-import { AddBotForm, AddBotRepoRow, addBotBlockedReason, pickFolderDialog, teamNames, teamPlan, useAddBotRepo } from '../Settings/FactoryTab';
+import { AddBotForm, AddBotRepoRow, addBotBlockedReason, attachFolders, pickFolderDialog, teamNames, teamPlan, useAddBotRepo } from '../Settings/FactoryTab';
 import { TEAM_TEMPLATES } from '../../../shared/botCreate';
 import { PresenceDot, botPresence } from '../Room/BotChips';
 import { actorLabel, formatCardTime, noticeText } from '../Room/roomFormat';
@@ -58,6 +58,7 @@ import { createBot, openFactorySettings, turnBotsOn } from './botsAddBot';
 import { confirmBotsAlreadyOn, useBotsPlanConsent } from './BotsPlanConsent';
 import { showWorkspaces } from '../../utils/showWorkspaces';
 import { selectBotTaskOwners, withoutBotTasks } from '../Sidebar/botTasks';
+import { NewBotFolders, useNewBotFolders } from './BotConnectedFolders';
 import { WorksIn } from './WorksIn';
 import { FirstBotEngine, pushAwayToast } from './FirstBotEngine';
 import { bridgeClaudeAuthPort, type ClaudeAuthPort } from '../Settings/ClaudeAuthSection';
@@ -310,6 +311,7 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
   // settings loading after this page opened included.
   useEffect(() => botPort.subscribe(recheck), [botPort, recheck]);
   const repo = useAddBotRepo(botPort, rows, workspace?.id ?? '', pickFolderDialog);
+  const folders = useNewBotFolders(t);
   const typed = normalizeBotName(name);
   const blocked = addBotBlockedReason({ canCreate: !!botPort.create, workspaceId: workspace?.id ?? '', name, jobOk: true, repoPending: repo.pending });
   const engineText = engineLine(readiness, t);
@@ -320,7 +322,8 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
   const engineUnanswered = !!engine.readiness && readiness === null;
   // Start and Add a team also wait for main's repository answer (a bot made
   // before it would miss the workspace's repository).
-  const startable = !busy && !blocked && !engineText && !engineUnanswered && !repo.pending;
+  // Start waits too while a picked folder is looked at.
+  const startable = !busy && !folders.busy && !blocked && !engineText && !engineUnanswered && !repo.pending;
   // Add a team: the five team bots here at once, with no name to type; the
   // same readiness as Start, and its lead's chat opens.
   const teamable = !busy && !!workspace && !!botPort.createTeam && !engineText && !engineUnanswered && !repo.pending;
@@ -338,7 +341,11 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
         if (r !== 'on') { setError(t('settings.factory.notStarted')); return; }
       }
       const r = await createBot(botPort, { workspaceId: workspace.id, name: typed, ...repo.request });
-      if (r.ok) { rememberFirstBotName(''); onStarted(r.bot); }
+      if (r.ok) {
+        await attachFolders(folders, r.bot, true, t);
+        rememberFirstBotName('');
+        onStarted(r.bot);
+      }
       else setError(r.message || t('settings.factory.addBotFailed'));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -416,6 +423,7 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
         {workspace && (
           <div className="flex flex-col gap-2" data-bots-first-places>
             <WorksIn name={name} t={t} />
+            <NewBotFolders state={folders} t={t} disabled={busy} />
             <AddBotRepoRow view={repo.view} t={t} busy={busy} onChoose={() => void repo.choose()} onNone={repo.chooseNone} onRecheck={repo.recheck} />
           </div>
         )}

@@ -189,6 +189,9 @@ export interface PhoneSidebarBotWorker {
   botId: string;
   /** The task ledger's record for the workspace (`wtask-<uuid>`), once known. */
   taskId?: string;
+  /** What the worker did may go to the phone: main found its task, and it has
+   *  no signed-in connection. Between main and the daemon only. */
+  showSteps?: true;
 }
 
 /** The agent factory as the snapshot carries it (main fills it in). */
@@ -715,6 +718,7 @@ function parseBotWorker(value: unknown, drop: SidebarDropReporter): PhoneSidebar
   const taskId = idString(value.taskId);
   if (taskId !== undefined) out.taskId = taskId;
   else if (value.taskId !== undefined) drop('botWorkers.taskId');
+  if (value.showSteps === true) out.showSteps = true;
   return out;
 }
 

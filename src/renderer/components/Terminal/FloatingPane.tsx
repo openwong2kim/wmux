@@ -4,6 +4,7 @@ import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
 import { useIpc } from '../../hooks/useIpc';
 import { withDefaultShell } from '../../utils/ptyCreateOptions';
+import { FLOATING_DROP_ID } from '../Layout/fileDrop';
 import '@xterm/xterm/css/xterm.css';
 
 export default function FloatingPane() {
@@ -11,6 +12,7 @@ export default function FloatingPane() {
   const floatingPanePtyId = useStore((s) => s.floatingPanePtyId);
   const defaultShell = useStore((s) => s.defaultShell);
   const paneGate = useStore((s) => s.paneGate);
+  const takesFile = useStore((s) => s.paneDropTarget?.paneId === FLOATING_DROP_ID);
   const toggleFloatingPane = useStore((s) => s.toggleFloatingPane);
   const setFloatingPanePtyId = useStore((s) => s.setFloatingPanePtyId);
   const t = useT();
@@ -77,6 +79,7 @@ export default function FloatingPane() {
   return (
     <div
       role="dialog"
+      data-floating-pane
       aria-label={t('floatingPane.title')}
       aria-modal="true"
       onKeyDown={handleKeyDown}
@@ -107,6 +110,13 @@ export default function FloatingPane() {
         }}
         onClick={(e) => e.stopPropagation()}
       >
+        {/* The outline a pane wears when it will take a dragged file (Pane.tsx). */}
+        {takesFile && (
+          <div
+            data-pane-drop-indicator="swap"
+            style={{ position: 'absolute', inset: 0, zIndex: 30, pointerEvents: 'none', border: '2px solid var(--accent-blue)' }}
+          />
+        )}
         {/* Title bar / drag handle */}
         <div
           style={{

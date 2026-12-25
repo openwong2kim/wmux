@@ -55,6 +55,8 @@
 // in a group suggests its bots.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { TidyReviewFromChat } from './BotMemoryTidy';
+import { skillToReadBot } from '../../../shared/botsWork';
+import { SkillWindow, skillWindowPort } from './SkillWindow';
 import { dmThreadBot, dmThreadId, groupThreadGroup, isRerunCard, type RoomCard as RoomCardData, type ThreadId, type ThreadSummary } from '../../../shared/room';
 import { FOCUS_RING } from '../focusRing';
 import Button from '../ui/Button';
@@ -747,7 +749,9 @@ function SystemGroup({ cards, thread, ctx }: { cards: RoomCardData[]; thread?: T
   };
   // A run holding a card with a Resume, an Apply, a Run again or a Run it in a new conversation shows its lines, so the button shows.
   const runAgain = (c: RoomCardData): boolean => !ctx.readOnly && (isNotStartedCard(c) || isRerunCard(c)) && c.state !== 'resolved';
-  if (cards.length === 1 || open || cards.some((c) => resumeOf(c) !== null || applyOf(c) !== null || runAgain(c))) {
+  // So does one with a skill to read: its window opens from its line.
+  const toRead = (c: RoomCardData): boolean => !ctx.readOnly && skillToReadBot(c) !== null;
+  if (cards.length === 1 || open || cards.some((c) => resumeOf(c) !== null || applyOf(c) !== null || runAgain(c) || toRead(c))) {
     return (
       <div data-bots-system-group={cards.length > 1 ? cards.length : undefined}>
         {cards.map((c) => {
@@ -1327,6 +1331,9 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
   const tidyBot = card.actor.kind === 'system' && card.notice?.code === 'memory.tidied' ? dmThreadBot(card.threadId) : null;
   // A bot whose sign-in ran out: Sign in opens it for that bot's account.
   const signInBot = card.actor.kind === 'system' && card.notice?.code === 'bot.signedOut' && !readOnly && typeof card.refs?.botId === 'string' ? card.refs.botId : null;
+  // A skill too long for a card opens in a window of its own.
+  const skillPort = card.actor.kind === 'system' && card.notice?.code === 'skill.toRead' && card.state !== 'resolved' && !readOnly ? skillWindowPort() : null;
+  const skillReview = skillPort && typeof card.notice?.args?.review === 'string' ? card.notice.args.review : null;
   const [reviewing, setReviewing] = useState(false);
   const { title, body } = ownerCardText(card, botNames, undefined, t);
   // What the button of a held-back bot's card does shows whole.
@@ -1349,11 +1356,16 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
             {renderBrainMarkdown(body, { links: true, richCode: true, strictEmphasis: true })}
           </div>
         )}
-        {(foldable || chip || onResume || onApply || tidyBot || signInBot) && (
+        {(foldable || chip || onResume || onApply || tidyBot || signInBot || skillReview) && (
           <div className={`mt-0.5 flex items-center ${align} gap-2`}>
             {signInBot && (
               <Button size="sm" variant="secondary" data-bots-card-signin onClick={() => { void signIn(signInBot, t); }}>
                 {t('room.signIn')}
+              </Button>
+            )}
+            {skillReview && (
+              <Button size="sm" variant="secondary" data-bots-card-read-skill aria-haspopup="dialog" onClick={() => setReviewing(true)}>
+                {t('bots.skillWindow.openToRead')}
               </Button>
             )}
             {tidyBot && (
@@ -1387,6 +1399,7 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
         {applied && <ApplyResultLine result={applied} t={t} />}
         <RoutineRunAgain card={card} t={t} readOnly={readOnly} />
         <RunInNewConversation card={card} t={t} readOnly={readOnly} />
+        {reviewing && skillReview && skillPort && <SkillWindow req={{ kind: 'review', id: skillReview }} port={skillPort} t={t} onClose={() => setReviewing(false)} />}
         {reviewing && tidyBot && <TidyReviewFromChat botId={tidyBot} t={t} onClose={() => setReviewing(false)} />}
       </div>
     </div>
@@ -2794,6 +2807,11 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   }, [shownId]);
   const tree = conversation.kind === 'bot' ? conversation.tree : EMPTY_TREE;
   const shown = shownId && !openThread && !openFile && !workOpen ? workerPanelView(shownId, workers, tree, tasks, t) : null;
+  // A group chat has no tree: the live worker and its bot's tasks say the same.
+  const shownRow = shown ? tree.find((r) => r.workspaceId === shownId) : undefined;
+  const shownLive = shown ? workers.find((w) => w.workspaceId === shownId) : undefined;
+  const shownRunning = shownRow ? shownRow.state === 'running' : !!shownLive && !shownLive.waiting && shownLive.cls !== 'error';
+  const shownTargets = shownRow ? !!shownRow.targets : !!shown?.taskId && taskRows.some((row) => (row.tasks ?? []).some((task) => task.taskId === shown.taskId && !task.signedIn));
   // A Stop worker under way, or one main answered partial, keeps the item
   // offered once its task is cancelled, so the owner can stop again.
   const stopUnfinished = useWorkerStopUnfinished(shown?.taskId);
@@ -3065,6 +3083,8 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         name={shown.name}
         state={shown.state}
         attention={shown.attention}
+        running={shownRunning}
+        targets={shownTargets}
         t={t}
         onClose={() => useStore.getState().setBotsWorkerPanel(null)}
         onResume={shown.resumeTaskId && !readOnly && resumePort?.resumeWorker ? () => resumeShown(shown.resumeTaskId!) : undefined}
@@ -3171,7 +3191,9 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
                   {/* An access request reads as a message with its answers, as in the 1:1. */}
                   {b.waiting.map(({ card, conversationId }) => (
                     <div key={card.id} data-bots-needs-card={card.id}>
-                      <MessageRow item={{ kind: 'message', key: card.id, card, continuation: false, runEnd: true, waiting: card.kind !== 'access_request' }} ctx={ctx} group={false} />
+                      {skillToReadBot(card)
+                        ? <SystemLine card={card} t={t} onThread={(th) => ctx.onThread(card.workspaceId, th)} now={now} botNames={botNames} readOnly={readOnly} hideThread={card.threadId} />
+                        : <MessageRow item={{ kind: 'message', key: card.id, card, continuation: false, runEnd: true, waiting: card.kind !== 'access_request' }} ctx={ctx} group={false} />}
                       <button
                         type="button"
                         data-bots-needs-where={conversationId}

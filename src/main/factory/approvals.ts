@@ -107,6 +107,7 @@ import {
   type KeyUseClosed,
 } from '../../shared/botApproval';
 import type { FactoryRefusal } from '../../shared/botSurface';
+import { SKILL_CARD_LINES } from '../../shared/botSkill';
 import type { Fact, FactDraft } from '../../shared/facts';
 import type { MergeEffect } from '../../shared/moaDecision';
 import type { PrLaneFacts } from '../../shared/prReview';
@@ -610,8 +611,8 @@ export function skillCardLines(update: boolean, diff: string, room: number): str
   const lines = [
     '',
     update
-      ? 'Approve to load this version in place of the approved one; Deny keeps the approved one and archives this proposal.'
-      : 'Approve to load this skill in the bot\'s wakes and its workers; Deny archives it.',
+      ? SKILL_CARD_LINES.update
+      : SKILL_CARD_LINES.add,
     '',
     `${fence}diff`,
     diff,
@@ -657,7 +658,7 @@ export function ownerProfileCardLines(change: MemoryChange, shared = 'Every bot 
 export function ownerAskedLines(excerpt: string): string[] {
   return [
     '',
-    'This conversation has read outside text (a pull request, an issue, CI, or work that read them), so nothing it asks for that stays is saved without you. Check that this is what you asked for. Your message:',
+    SKILL_CARD_LINES.ownerAsked,
     ...textBlock(excerpt),
   ];
 }
@@ -668,7 +669,7 @@ export function ownerAskedLines(excerpt: string): string[] {
 export function ownerAskedSkillLines(files: { content: string; references: ReadonlyArray<{ name: string; content: string }> }): string[] {
   return [
     '',
-    'Approve to load this skill in the bot\'s wakes and its workers; Deny archives it.',
+    SKILL_CARD_LINES.add,
     ...[{ name: 'SKILL.md', content: files.content }, ...files.references.map((r) => ({ name: `references/${r.name}`, content: r.content }))]
       .flatMap((f) => ['', `${f.name}:`, ...textBlock(f.content)]),
   ];
@@ -843,13 +844,13 @@ export function releaseCardLines(act: ApprovalReleaseAct, fields: readonly strin
 
 /** The first line of a template skill's card (proposeTemplateSkill): the
  *  owner's own Add bot asked, not the bot. */
-const TEMPLATE_SKILL_REASON = 'This skill comes with the recipe you picked. Nothing loads until you approve it.';
+const TEMPLATE_SKILL_REASON = SKILL_CARD_LINES.template;
 
 /** The first line of an everyday skill's card: the owner picked it. */
-const EVERYDAY_SKILL_REASON = 'You picked this skill for the bot. Nothing loads until you approve it.';
+const EVERYDAY_SKILL_REASON = SKILL_CARD_LINES.everyday;
 
 /** A skill text wmux ships, by its name and hash; null when it ships none. */
-function bundledSkill(name: string, hash: string): { content: string; reason: string; picked?: true } | null {
+export function bundledSkill(name: string, hash: string): { content: string; reason: string; picked?: true } | null {
   const texts = isEverydaySkill(name)
     ? Object.values(BOT_EVERYDAY_SKILLS[name]).map((content: string) => ({ content, reason: EVERYDAY_SKILL_REASON, picked: true as const }))
     : Object.prototype.hasOwnProperty.call(BOT_TEMPLATE_SKILLS, name) ? [{ content: BOT_TEMPLATE_SKILLS[name as BotTemplateSkillName], reason: TEMPLATE_SKILL_REASON }] : [];
@@ -963,6 +964,15 @@ export class ApprovalService {
 
   get(requestId: string): StoredApproval | null {
     return this.requests.get(requestId) ?? null;
+  }
+
+  /** Where the text `hash` of a bot's skill came from, by its newest request:
+   *  `outside` (a bot file, another app, or asked for after reading outside
+   *  text), `own`, or null when none is left. */
+  skillOrigin(botId: string, name: string, hash: string): 'outside' | 'own' | null {
+    const r = [...this.requests.values()].filter((x) => x.botId === botId && x.action === 'skill' && x.skill?.name === name && x.skill.hash === hash)
+      .sort((a, b) => b.createdAt - a.createdAt)[0];
+    return r ? (r.tainted || r.skill?.imported ? 'outside' : 'own') : null;
   }
 
   /** What the bot asked for in these wakes, or on this card of the owner's. */
@@ -1304,10 +1314,9 @@ export class ApprovalService {
     return { ok: true, request: approvalView(this.get(record.requestId) ?? record) };
   }
 
-  /** A bot's skill proposal (the skills module, from `skill_propose`): one
-   *  `skill` request whose card shows the diff. No repository is needed and
-   *  no rule ever approves it. */
-  proposeSkill(bot: BotBinding, input: SkillApprovalInput): { ok: true; request: ApprovalView } | Refusal {
+  /** Whether a bot may propose a skill now, and what the owner is told of it:
+   *  its profile, its line and the thread. */
+  private skillAsk(bot: BotBinding, input: Pick<SkillApprovalInput, 'name' | 'version' | 'reason'>): { ok: true; wake: ApprovalWake; profile: BotProfile; reason: string } | Refusal {
     const wake = this.ports.runningWake(bot.botId);
     if (!wake) return refuse('not_running', 'a bot proposes a skill only during a wake');
     // An approved skill is read in every later wake.
@@ -1323,6 +1332,23 @@ export class ApprovalService {
     const reason = withoutOwnerQuotes(given, this.ownerTexts(bot.workspaceId)) || `${ACTION_TITLE.skill} ${input.name} ${input.version}.`;
     const open = [...this.requests.values()].filter((r) => r.botId === bot.botId && r.state === 'pending').length;
     if (open >= APPROVAL_LIMITS.PENDING_PER_BOT) return refuse('too_many', `${open} requests already wait for the owner`);
+    return { ok: true, wake, profile, reason };
+  }
+
+  /** proposeSkill's checks for a skill too long for a card (skillReviews.ts):
+   *  the bot's line and the thread its notice goes to. Stores nothing. */
+  longSkillAsk(bot: BotBinding, input: Pick<SkillApprovalInput, 'name' | 'version' | 'reason'>): { ok: true; reason: string; threadId: ThreadId; wakeId: string } | Refusal {
+    const asked = this.skillAsk(bot, input);
+    return asked.ok ? { ok: true, reason: asked.reason, threadId: this.conversationThread(bot.botId, asked.wake), wakeId: asked.wake.wakeId } : asked;
+  }
+
+  /** A bot's skill proposal (the skills module, from `skill_propose`): one
+   *  `skill` request whose card shows the diff. No repository is needed and
+   *  no rule ever approves it. */
+  proposeSkill(bot: BotBinding, input: SkillApprovalInput): { ok: true; request: ApprovalView } | Refusal {
+    const asked = this.skillAsk(bot, input);
+    if (!asked.ok) return asked;
+    const { wake, profile, reason } = asked;
     const skillLines = skillCardLines(input.update, input.diff, ROOM_LIMITS.CARD_BODY_MAX - askLine(profile, reason).length - 1);
     // Measured as the room stores it (stored secrets redacted), so the card
     // the owner reads is the whole change.

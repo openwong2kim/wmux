@@ -17,6 +17,7 @@ import { IPC } from '../../../shared/constants';
 import { wrapHandler } from '../wrapHandler';
 import { isNonLocalPath, isSensitivePath, resolveAccessiblePath } from './fs.handler';
 import { mergeStatus, repoLockKeyFor, withRepoLock } from './worktree.handler';
+import { networkRepoRefusal } from '../../pty/networkRepo';
 import { shipActions, type ShipActionResult, type ShipExpect, type ShipStatus, type ShipStatusResult } from '../../git/shipActions';
 import { shipBlock, type ShipAction, type ShipInput } from '../../../shared/gitShip';
 
@@ -47,12 +48,12 @@ export function parseExpect(raw: unknown): ShipExpect | null {
 }
 
 type Deps = {
-  status: (cwd: string) => Promise<ShipStatusResult>;
+  status: (cwd: string, ask: boolean) => Promise<ShipStatusResult>;
   mergeRunning: (cwd: string) => Promise<boolean>;
 };
 
 const defaultDeps: Deps = {
-  status: (cwd) => shipActions.status(cwd),
+  status: (cwd, ask) => shipActions.status(cwd, ask),
   mergeRunning: async (cwd) => {
     const ms = await mergeStatus(cwd);
     return ms.ok && ms.status !== null;
@@ -61,7 +62,7 @@ const defaultDeps: Deps = {
 
 /** The checks every write passes, under the lock. Exported for tests. */
 export async function checkWrite(cwd: string, action: ShipAction, expect: ShipExpect, deps: Deps = defaultDeps): Promise<{ ok: true; status: ShipStatus } | { ok: false; error: string }> {
-  const res = await deps.status(cwd);
+  const res = await deps.status(cwd, action === 'createPr');
   if (!res.ok) return res;
   const st = res.status;
   if (st.branch !== expect.branch || st.head !== expect.head) {
@@ -131,14 +132,15 @@ export function registerGitShipHandlers(): () => void {
 
   ipcMain.handle(
     IPC.GIT_SHIP_STATUS,
-    wrapHandler(IPC.GIT_SHIP_STATUS, async (_e: Electron.IpcMainInvokeEvent, repoPath: unknown): Promise<ShipStatusResult> => {
+    wrapHandler(IPC.GIT_SHIP_STATUS, async (_e: Electron.IpcMainInvokeEvent, repoPath: unknown, ask: unknown): Promise<ShipStatusResult> => {
       if (typeof repoPath !== 'string' || !repoPath) return { ok: false, error: 'repoPath required' };
       const cwd = await resolveAccessiblePath(repoPath);
       if (!cwd) return unresolved(repoPath);
       // A repository opened in wmux gets the pre-commit secret check, so a
-      // commit from any terminal is checked too (once per repo per run).
-      ensureSecretHook(cwd);
-      return shipActions.status(cwd);
+      // commit from any terminal is checked too (once per repo per run). One
+      // that is not read (pty/networkRepo.ts) is left alone.
+      if (!await networkRepoRefusal(cwd)) ensureSecretHook(cwd);
+      return shipActions.status(cwd, ask === true);
     }),
   );
   ipcMain.handle(

@@ -39,6 +39,7 @@ import { GUEST_BOT_IPC } from '../shared/guestBots';
 import { BOT_SKILL_IPC } from '../shared/botSkill';
 import { BOT_MEMORY_IPC } from '../shared/botMemory';
 import { BOT_WORK_FOLDER_IPC } from '../shared/botWorkFolder';
+import { BOT_CONNECTED_IPC } from '../shared/botConnectedFolder';
 import { MEMORY_TIDY_IPC } from '../shared/botMemoryTidy';
 import { BOT_COMMAND_IPC } from '../shared/botCommand';
 import { BOT_GROUP_IPC } from '../shared/botGroup';
@@ -249,6 +250,7 @@ const chat: ChatBridgeApi = {
   },
   status: (id) => ipcRenderer.invoke(CHAT_IPC.status, id),
   snapshot: (id, before) => ipcRenderer.invoke(CHAT_IPC.snapshot, id, before),
+  steps: (id) => ipcRenderer.invoke(CHAT_IPC.steps, id),
   subscribe: (id) => ipcRenderer.invoke(CHAT_IPC.subscribe, id),
   unsubscribe: (id) => ipcRenderer.invoke(CHAT_IPC.unsubscribe, id),
   codeBlock: (args) => ipcRenderer.invoke(CHAT_IPC.codeBlock, args),
@@ -1591,8 +1593,8 @@ const electronAPI = {
     prRerunFailed: (repoPath: string, prUrl: string, runId: string) =>
       ipcRenderer.invoke(IPC.PR_REVIEW_RERUN, repoPath, prUrl, runId) as Promise<import('../shared/prReview').PrWriteResult>,
     // Ship button: the current branch's status and its writes (each re-checked in main).
-    shipStatus: (repoPath: string) =>
-      ipcRenderer.invoke(IPC.GIT_SHIP_STATUS, repoPath) as Promise<import('../main/git/shipActions').ShipStatusResult>,
+    shipStatus: (repoPath: string, ask?: boolean) =>
+      ipcRenderer.invoke(IPC.GIT_SHIP_STATUS, repoPath, ask) as Promise<import('../main/git/shipActions').ShipStatusResult>,
     // Settings: automatic pre-commit secret check (off also uninstalls it, restoring the user's hook).
     secretHookGet: () => ipcRenderer.invoke(IPC.GIT_SECRET_HOOK_GET) as Promise<{ autoInstall: boolean }>,
     secretHookSet: (on: boolean) =>
@@ -1928,6 +1930,16 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_SKILL_IPC.archive, req) as Promise<import('../shared/botSkill').SkillArchiveResult>,
       offer: (req: import('../shared/botSkill').SkillOfferRequest) =>
         ipcRenderer.invoke(BOT_SKILL_IPC.offer, req) as Promise<import('../shared/botSkill').SkillOfferResult>,
+      windowOpen: (req: import('../shared/botSkill').SkillWindowOpenRequest) =>
+        ipcRenderer.invoke(BOT_SKILL_IPC.windowOpen, req) as Promise<import('../shared/botSkill').SkillWindowOpenResult>,
+      windowDecide: (req: import('../shared/botSkill').SkillWindowDecideRequest) =>
+        ipcRenderer.invoke(BOT_SKILL_IPC.windowDecide, req) as Promise<import('../shared/botSkill').SkillWindowDecideResult>,
+      library: () => ipcRenderer.invoke(BOT_SKILL_IPC.library, {}) as Promise<import('../shared/botSkill').SkillLibraryResult>,
+      libraryPick: (req: import('../shared/botSkill').SkillPickRequest) =>
+        ipcRenderer.invoke(BOT_SKILL_IPC.libraryPick, req) as Promise<import('../shared/botSkill').SkillPickResult>,
+      libraryKeep: (req: import('../shared/botSkill').SkillKeepRequest) =>
+        ipcRenderer.invoke(BOT_SKILL_IPC.libraryKeep, req) as Promise<import('../shared/botSkill').SkillKeepResult>,
+      libraryRemove: (id: string) => ipcRenderer.invoke(BOT_SKILL_IPC.libraryRemove, { id }) as Promise<import('../shared/botSkill').SkillLibraryResult>,
     },
     // A bot's notes and the owner's profile (renderer/components/Bots/
     // BotMemory.tsx): read, and the owner's Remove and Clear; changes arrive
@@ -1975,6 +1987,14 @@ const electronAPI = {
       root: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.root) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
       chooseRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.chooseRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
       resetRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.resetRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
+    },
+    connected: {
+      list: (botId: string) => ipcRenderer.invoke(BOT_CONNECTED_IPC.list, { botId }) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
+      connect: (botId: string) => ipcRenderer.invoke(BOT_CONNECTED_IPC.connect, { botId }) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
+      set: (req: import('../shared/botConnectedFolder').BotConnectedSetRequest) => ipcRenderer.invoke(BOT_CONNECTED_IPC.set, req) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
+      disconnect: (req: { botId: string; path: string }) => ipcRenderer.invoke(BOT_CONNECTED_IPC.disconnect, req) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
+      pick: (req: { tokens: string[] }) => ipcRenderer.invoke(BOT_CONNECTED_IPC.pick, req) as Promise<import('../shared/botConnectedFolder').BotConnectedPick>,
+      attach: (req: { botId: string; tokens: string[] }) => ipcRenderer.invoke(BOT_CONNECTED_IPC.attach, req) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
     },
     // Guest bots (renderer/components/Bots/guestBots.ts): an outside agent's
     // token comes back once, from create; nothing reads one back.
@@ -2123,6 +2143,11 @@ const electronAPI = {
       >,
     mergeStatus: (repoPath: string) =>
       ipcRenderer.invoke(IPC.WORKTREE_MERGE_STATUS, repoPath) as Promise<
+        import('../main/ipc/handlers/worktree.handler').MergeStatusResult
+      >,
+    // Start the checks of a merge that was found on the disk.
+    mergeVerify: (repoPath: string) =>
+      ipcRenderer.invoke(IPC.WORKTREE_MERGE_VERIFY, repoPath) as Promise<
         import('../main/ipc/handlers/worktree.handler').MergeStatusResult
       >,
     mergeLand: (repoPath: string) =>

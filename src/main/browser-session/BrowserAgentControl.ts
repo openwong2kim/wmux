@@ -4,6 +4,7 @@ import {
   refusalCodeForMode,
   type BrowserAgentControlIntent,
   type BrowserAgentControlMode,
+  type BrowserAgentControlRefusalCode,
   type BrowserAgentControlState,
 } from '../../shared/browserAgentControl';
 
@@ -50,6 +51,8 @@ export class BrowserAgentControl {
   /** Surfaces with at least one lease held right now. */
   private readonly leased = new Set<string>();
   private readonly offTimers = new Map<string, NodeJS.Timeout>();
+  /** Per surface: how often the user stopped it or took it over, and the last way. */
+  private readonly stops = new Map<string, { count: number; code: BrowserAgentControlRefusalCode }>();
   private readonly lingerMs: number;
 
   constructor(private readonly deps: BrowserAgentControlDeps) {
@@ -75,6 +78,19 @@ export class BrowserAgentControl {
     if (!surfaceId) return null;
     const code = refusalCodeForMode(this.modes.get(surfaceId) ?? 'agent');
     return code ? new Error(agentControlRefusalMessage(method, code)) : null;
+  }
+
+  /**
+   * For one action that starts now: asks, as often as the action likes, whether
+   * the user has stopped it since. It stays stopped when the user has already
+   * handed the tab back: its caller was told that it ended.
+   */
+  watch(surfaceId: string): () => Error | null {
+    const from = this.stops.get(surfaceId)?.count ?? 0;
+    return () => {
+      const now = this.stops.get(surfaceId);
+      return now && now.count !== from ? new Error(agentControlCancelMessage(now.code)) : null;
+    };
   }
 
   /** The surface's automation lease count changed. */
@@ -113,6 +129,7 @@ export class BrowserAgentControl {
     else this.modes.set(surfaceId, next);
     const code = refusalCodeForMode(next);
     // Stop and Take over end the agent's current action as well as the next ones.
+    if (code) this.stops.set(surfaceId, { count: (this.stops.get(surfaceId)?.count ?? 0) + 1, code });
     if (code) this.deps.cancelInFlight(surfaceId, new Error(agentControlCancelMessage(code)));
     this.emit(surfaceId);
     return { changed: true, state: this.get(surfaceId) };
@@ -126,6 +143,7 @@ export class BrowserAgentControl {
     this.leased.delete(surfaceId);
     const wasActive = this.active.delete(surfaceId);
     const wasHeld = this.modes.delete(surfaceId);
+    this.stops.delete(surfaceId);
     if (wasActive || wasHeld) this.emit(surfaceId);
   }
 

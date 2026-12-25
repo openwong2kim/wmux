@@ -35,6 +35,16 @@ const PATCH = [
   '',
 ].join('\n');
 
+const answers = vi.hoisted(() => ({ git: null as unknown as (args: string[]) => Promise<{ stdout: string }>, read: [] as Array<[command: string, requested: unknown]> }));
+// What reads the files goes through the shared reader; its settings come first.
+vi.mock('../../../metadata/paneFolderExec', () => {
+  const read = (_cmd: string, args: string[], opts: { requested?: boolean }) => {
+    const command = args.filter((a, i) => a !== '-c' && args[i - 1] !== '-c');
+    answers.read.push([command[0], opts.requested]);
+    return answers.git(command);
+  };
+  return { readFilesInPaneFolder: read, execInPaneFolder: read };
+});
 vi.mock('../../../git/git', () => ({
   git: vi.fn(async (args: string[]) => {
     calls.push(args);
@@ -52,7 +62,9 @@ vi.mock('../../../git/git', () => ({
 }));
 
 import { registerDiffHandlers } from '../diff.handler';
+import { git } from '../../../git/git';
 import { IPC } from '../../../../shared/constants';
+answers.git = (args) => git(args, '');
 
 describe('diff:read — algorithm argv', () => {
   // resolveAccessiblePath realpaths its input, so the cwd must exist even
@@ -77,6 +89,19 @@ describe('diff:read — algorithm argv', () => {
     // The numstat must describe the same diff the panel renders, or the file
     // tree's +/- counts disagree with the hunks under them.
     expect(diffs.some((c) => c.includes('--numstat'))).toBe(true);
+  });
+
+  it('reads a diff to look at as asked for by the person, the counts of a row as the page\'s own', async () => {
+    answers.read.length = 0;
+    for (const mode of ['workspace', 'since']) {
+      await captured.get(IPC.DIFF_READ)!({}, dir, HEAD_OID, mode);
+      expect(new Map(answers.read.splice(0))).toEqual(new Map([['diff', true], ['status', true]]));
+    }
+    // A task's diff is applied as it is shown: git() with every setting reads its files.
+    await captured.get(IPC.DIFF_READ)!({}, dir, HEAD_OID);
+    expect(answers.read.splice(0)).toEqual([['merge-base', true]]);
+    await captured.get(IPC.DIFF_STATUS)!({}, dir);
+    expect(answers.read).toEqual([['status', false]]);
   });
 
   it('requests --histogram in workspace mode too', async () => {

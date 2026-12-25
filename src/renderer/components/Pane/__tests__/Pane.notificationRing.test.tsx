@@ -161,6 +161,11 @@ describe('composePaneClassName — completeBlink (B8: completed-terminal blink)'
     expect(cls).toContain('pane-complete-blink');
   });
 
+  it('finishedFill adds the fill to the blinking border, never without it', () => {
+    expect(composePaneClassName({ ...base, ringState: null, completeBlink: true, finishedFill: true })).toMatch(/pane-complete-blink pane-finished-fill/);
+    expect(composePaneClassName({ ...base, ringState: null, completeBlink: false, finishedFill: true })).not.toContain('pane-finished-fill');
+  });
+
   it('completeBlink omitted/false does NOT apply pane-complete-blink', () => {
     expect(composePaneClassName({ ...base, ringState: null })).not.toContain('pane-complete-blink');
     expect(composePaneClassName({ ...base, ringState: null, completeBlink: false })).not.toContain('pane-complete-blink');

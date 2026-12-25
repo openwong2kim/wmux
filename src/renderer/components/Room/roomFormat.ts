@@ -3,6 +3,7 @@
 import { BOT_ROLES, botTemplate, type BotRole, type BotTemplate } from '../../../shared/bot';
 import type { Party } from '../../../shared/handoff';
 import type { CardKind, RoomCard, ThreadId, ThreadSummary } from '../../../shared/room';
+import { SKILL_CARD_LINES } from '../../../shared/botSkill';
 import type { FactoryBotRow } from './factoryPorts';
 import { getLocale } from '../../i18n';
 import { closesFence, fenceOpenLength } from '../../../shared/markdownFence';
@@ -186,7 +187,7 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['pr.merged', false], ['pr.closed', false], ['verdict.recorded', false],
   ['handoff.sent', false], ['thread.finished', false], ['thread.stopped', false],
   ['bot.error', false], ['bot.signedOut', false], ['worker.startFailed', false],
-  ['skill.archived', true],
+  ['skill.archived', true], ['skill.toRead', true],
   ['memory.tidied', false], ['memory.tidyOff', false],
   ['secret.deleted', true], ['secret.declined', true],
   ['secret.allowed', false], ['secret.refused', false],
@@ -374,13 +375,44 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
   return { title: t(titleKey, vars), body: wordedBody ? t(bodyKey, vars) : (card.body ?? '') };
 }
 
+const SKILL_CARD_LINE_KEYS: ReadonlyMap<string, string> = new Map(Object.entries(SKILL_CARD_LINES).map(([key, line]) => [line, `room.approval.skill.${key}`]));
+
+/** A skill's approval card with wmux's own words (its title and the lines
+ *  outside the blocks) in the app's language; the skill's text, the owner's
+ *  message and the bot's line stay as written. Null for any other card, and
+ *  a sentence this build does not know stays too. Pure over `t`. */
+export function skillCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: T): { title: string; body: string } | null {
+  const m = card.kind === 'approval' ? /^(Add|Update) the skill (\S+) (\S+)\?$/.exec(card.title) : null;
+  if (!m) return null;
+  let fence = 0;
+  const lines = (card.body ?? '').split('\n').map((line, i) => {
+    if (fence > 0) {
+      if (closesFence(line, fence)) fence = 0;
+      return line;
+    }
+    fence = fenceOpenLength(line);
+    if (fence > 0) return line;
+    const key = SKILL_CARD_LINE_KEYS.get(line);
+    if (key) return t(key);
+    if (i > 0) return line;
+    const file = /^This skill came with the file "([^"]*)" you added\. Nothing loads until you approve it\.$/.exec(line);
+    if (file) return t('room.approval.skill.file', { file: file[1] });
+    const app = /^This skill came from your (.+) bot on this computer\. Nothing loads until you approve it\.$/.exec(line);
+    if (app) return t('room.approval.skill.app', { app: app[1] });
+    const at = line.indexOf(' asks: ');
+    return at > 0 ? t('room.approval.skill.asks', { name: line.slice(0, at), reason: line.slice(at + ' asks: '.length) }) : line;
+  });
+  return { title: t(m[1] === 'Add' ? 'room.approval.skill.addTitle' : 'room.approval.skill.updateTitle', { skill: m[2], version: m[3] }), body: lines.join('\n') };
+}
+
 /** A card's title and body as the owner reads them: a factory system card
- *  in the reader's language (`t`, noticeText), a routine's schedule (not the
+ *  in the reader's language (`t`, noticeText; a skill's approval card's own
+ *  words too), a routine's schedule (not the
  *  bot's own instructions), a refusal's plain sentences (not their codes), no
  *  role tag after a bot's name in what main wrote, and in a bot's own words
  *  the ids it cites shown as what they stand for (`labels`). Pure. */
 export function ownerCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body' | 'actor' | 'notice'>, botNames: readonly string[], labels?: IdLabels, t?: T): { title: string; body: string } {
-  const worded = t ? noticeText(card, t) : null;
+  const worded = t ? noticeText(card, t) ?? skillCardText(card, t) : null;
   let title = worded?.title ?? card.title;
   let body = (worded?.body ?? card.body ?? '').trim();
   if (card.kind === 'routine') body = routineCardBody(body);

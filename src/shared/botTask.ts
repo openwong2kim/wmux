@@ -80,6 +80,8 @@ export interface BotTaskView {
   /** The checks of the PRs its report named, as main graded them after the
    *  report (the ledger row's prGrades). */
   prGrades?: BotTaskPrGrade[];
+  /** Its worker has a signed-in connection: what it reads is its bot's alone. */
+  signedIn?: true;
   updatedAt: number;
 }
 

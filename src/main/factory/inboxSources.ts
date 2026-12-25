@@ -8,7 +8,7 @@
 //   badge's predicate: an open question, the bot's live plan, an open
 //   proposal, approval, key or login request), of a bot that still exists.
 //   Also an open access request (people a bot did not let ask it), which
-//   main writes in that bot's 1:1.
+//   main writes in that bot's 1:1, and a long skill of its to read.
 // - News: a routine's "Couldn't start" card; a bot's look around
 //   suggestions (outside text, as a look's words are). Neither older than
 //   INBOX_LIMITS.NEWS_MAX_AGE_MS. A "Couldn't start" card leaves when the
@@ -35,7 +35,7 @@ import type { BotProfile } from '../../shared/bot';
 import type { LookSuggestion } from '../../shared/botLookAround';
 import { isNotStartedCard } from '../../shared/botRoutine';
 import { WORK_ITEM_STALE_DAYS, workItemStale, type WorkItem } from '../../shared/botWorkItem';
-import { livePlanIds, waitsOnOwner } from '../../shared/botsWork';
+import { livePlanIds, skillToReadBot, waitsOnOwner } from '../../shared/botsWork';
 import { INBOX_LIMITS, inboxKey, type InboxItem, type InboxItemKind } from '../../shared/inbox';
 import { isGuestSourcedCard, type RoomCard } from '../../shared/room';
 
@@ -109,8 +109,8 @@ export function inboxItems(p: InboxSourcePorts): InboxGathered {
     const live = livePlanIds(cards);
     for (const c of cards) {
       // An access request (main writes it, in the bot's 1:1) waits on the
-      // owner too: people the bot did not let ask it.
-      const accessBot = c.kind === 'access_request' && c.state === 'open' && c.threadId.startsWith('dm:') ? c.threadId.slice(3) : null;
+      // owner too: people the bot did not let ask it. So does a skill to read.
+      const accessBot = c.kind === 'access_request' && c.state === 'open' && c.threadId.startsWith('dm:') ? c.threadId.slice(3) : skillToReadBot(c);
       if (accessBot && botIds.has(accessBot)) {
         out.push({
           key: inboxKey.card(c.workspaceId, c.id),
@@ -121,7 +121,7 @@ export function inboxItems(p: InboxSourcePorts): InboxGathered {
           title: clip(c.title),
           botId: accessBot,
           workspaceId: c.workspaceId,
-          cardKind: c.kind,
+          cardKind: skillToReadBot(c) ? 'approval' : c.kind,
           target: { kind: 'card', workspaceId: c.workspaceId, threadId: c.threadId, cardId: c.id },
         });
         continue;

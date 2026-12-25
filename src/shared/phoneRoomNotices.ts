@@ -150,6 +150,8 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'thread.stopped': titled('thread.stopped', { title: 'string' }),
   // The owner archived one of a bot's skills (skill.rpc.ts).
   'skill.archived': bodied('skill.archived', { skill: 'string' }),
+  // A skill too long for a card waits for the owner on the computer (skill.rpc.ts).
+  'skill.toRead': bodied('skill.toRead', { skill: 'string', version: 'string' }),
   'memory.tidied': titled('memory.tidied', { count: 'number' }),
   'memory.tidyOff': titled('memory.tidyOff'),
   // The owner deleted a key a bot asked for or last used (botSecret.rpc.ts).
