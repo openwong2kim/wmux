@@ -1,3 +1,4 @@
+import { setTaskAsks, type TaskAsks } from '../../../factory/taskAsks';
 import { getWorkflowFanout } from '../../../factory/workflowFanout';
 // task.fanout.start from a factory bot (§4, §13 rule 3, R8): the repository
 // comes from the bot's profile (no anchor pane), only the role's presets and
@@ -853,6 +854,27 @@ describe('task.fanout.start — bot origin', () => {
     expect(req.mayLaunch?.({ index: 0 })).toMatch(/the request is held and this bot is woken with it/);
     expect(req.mayLaunch?.({ index: 1 })).toMatch(/the request is held/);
     expect(held.map((h) => h.args.titles)).toEqual([['a', 'b']]);
+  });
+
+  it('keeps each task\'s own words as the bot wrote them, once it may launch; none of an owner\'s', async () => {
+    const keep = vi.fn();
+    setTaskAsks({ keep } as unknown as TaskAsks);
+    try {
+      const r = rig('lead', {}, { builtinPresets: true });
+      await r.call({ idempotencyKey: 'wake:w-1:1', titles: ['a', 'b'], prompt: 'for the shop', taskPrompts: ['fix a', ''], preset: 'default' }, botCtx('lead'));
+      await r.flush();
+      const req = r.start.mock.calls[0][0] as FanOutRequest;
+      // What the worker reads holds the preset's words too.
+      expect(req.prompt).not.toBe('for the shop');
+      expect(req.mayLaunch?.({ index: 0, taskId: 'wtask-a' })).toBeNull();
+      expect(req.mayLaunch?.({ index: 1, taskId: 'wtask-b' })).toBeNull();
+      expect(keep.mock.calls).toEqual([['wtask-a', 'for the shop\n\nfix a'], ['wtask-b', 'for the shop']]);
+      r.port.launchRefusal = () => 'the agent factory is off';
+      expect(req.mayLaunch?.({ index: 0, taskId: 'wtask-c' })).toBe('the agent factory is off');
+      expect(keep).toHaveBeenCalledTimes(2);
+    } finally {
+      setTaskAsks(null);
+    }
   });
 
   it('a request part of which launched is not held again whole; the rest is refused', async () => {

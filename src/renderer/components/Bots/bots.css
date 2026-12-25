@@ -847,6 +847,7 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 }
 /* What the worker does now and its folded steps (WorkerNow.tsx). */
 .wmux-bots-worker-now { flex-shrink: 0; padding: 0 8px 8px 12px; }
+.wmux-bots-worker-asked { margin: 6px 0 0; max-height: 200px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 18px; color: var(--text-sub); border-radius: 4px; }
 .wmux-bots-worker-steps { margin: 6px 0 0; padding: 0; max-height: 160px; overflow-y: auto; list-style: none; font-size: 12px; line-height: 18px; color: var(--text-muted); }
 .wmux-bots-worker-body { position: relative; flex: 1; min-height: 0; }
 .wmux-bots-worker-panes { position: absolute; inset: 0; display: flex; flex-direction: column; }
