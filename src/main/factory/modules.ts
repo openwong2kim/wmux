@@ -30,6 +30,7 @@ import '../pipe/handlers/workerMessage.rpc';
 import '../pipe/handlers/handSend.rpc';
 import './botWorkflowModule';
 import './botWorkItemsModule';
+import './botActivityModule';
 import './botWebReadModule';
 import '../pipe/handlers/memory.rpc';
 import '../pipe/handlers/workFolder.rpc';

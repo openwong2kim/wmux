@@ -299,6 +299,8 @@ export interface ApprovalRoutine {
   schedule: RoutineSchedule;
   quietHours?: RoutineQuietHours;
   threadId?: ThreadId;
+  /** The apps it reads (BotRoutine.apps). */
+  apps?: string[];
 }
 
 /** `botApproval.request` params (bot). Head, login, workspace and thread are

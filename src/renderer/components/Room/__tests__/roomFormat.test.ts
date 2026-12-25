@@ -3,8 +3,10 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardKind, RoomCard } from '../../../../shared/room';
 import { SKILL_CARD_LINES } from '../../../../shared/botSkill';
+import type { RoutineSchedule } from '../../../../shared/botRoutine';
+import { FILES_MAY, FILES_STOPS, scheduleLabel } from '../../../../main/factory/routines';
 import { loadLocale, setLocale, t as i18nT } from '../../../i18n';
-import { actorLabel, cardApplyTaskId, cardResumeTaskId, kindLabel, formatCardTime, formatNoticeTime, noticeText, onceText, ownerCardText, requestTitles, routineCardBody, threadLabel, withoutInternalIds, withoutReasonCodes, withoutRoleTags } from '../roomFormat';
+import { actorLabel, cardApplyTaskId, cardResumeTaskId, kindLabel, formatCardTime, formatNoticeTime, noticeText, onceText, ownerCardText, requestTitles, routineCardBody, routineCardText, threadLabel, withoutInternalIds, withoutReasonCodes, withoutRoleTags } from '../roomFormat';
 
 // Tables other than English load on demand; the tests below read Korean, Polish and Chinese synchronously.
 beforeAll(() => Promise.all((['ko', 'pl', 'zh'] as const).map(loadLocale)));
@@ -13,6 +15,8 @@ const t = (key: string) => key;
 const system = { kind: 'system' as const };
 const bot = { kind: 'bot' as const, workspaceId: 'w1', botId: 'bot-0000000a' };
 const base = (over: Partial<RoomCard>): Pick<RoomCard, 'kind' | 'title' | 'body' | 'actor'> => ({ kind: 'fact', title: '', actor: system, ...over });
+
+afterEach(() => setLocale('en'));
 
 describe('threadLabel', () => {
   it('keeps a PR or issue reference, names a task by its title, else by its kind word', () => {
@@ -50,6 +54,35 @@ describe('threadLabel', () => {
 });
 
 describe('owner text', () => {
+  it('a routine card is in the owner\'s language, its title as written', () => {
+    setLocale('ko');
+    const said = (title: string, body = '') => routineCardText({ kind: 'routine', title, body }, i18nT);
+    expect(said('Routine created: 아침 보고', 'daily at 07:00\nReads: Google Calendar, Gmail\n\nWhat is on?')).toEqual({ title: '루틴을 만들었습니다: 아침 보고', body: expect.stringMatching(/07:00\n읽는 앱: Google Calendar, Gmail$/) });
+    expect(said('Routine paused (stopped): x', 'every 2 h, quiet 22:00–07:00\n\np')).toEqual({ title: '중지로 루틴이 멈췄습니다: x', body: '2시간마다 · 22:00–07:00에는 쉼' });
+    expect(said("Couldn't start: x", "The bot's queue was full, so this run was not queued.")?.body).toBe('봇의 대기열이 가득 차서 이번 실행은 들어가지 못했습니다.');
+    expect(said("Couldn't run again: x", 'An earlier try failed, and the retry waited more than 6 h, so it was dropped.')?.body).toContain('6시간');
+    expect(said('No report: 메일 확인')?.title).toBe('보고 없음: 메일 확인');
+    // What this build does not know stays as it is.
+    expect(said('Routine moved: x')).toBeNull();
+    expect(said('Routine changed: a: b', 'each full moon')).toEqual({ title: '루틴을 바꿨습니다: a: b', body: 'each full moon' });
+  });
+
+  it('words every schedule main writes', () => {
+    setLocale('ko');
+    const now = new Date(2026, 11, 25, 9, 5).getTime();
+    for (const s of [{ kind: 'interval', everyMs: 900_000 }, { kind: 'interval', everyMs: 7_200_000 }, { kind: 'daily', hour: 7, minute: 0 }, { kind: 'daily', hour: 7, minute: 5, weekdays: [1, 3] }, { kind: 'once', at: now }, { kind: 'files', folder: '/v/Bills' }, { kind: 'files', folder: '/v/New files', endings: ['pdf', 'jpg'] }] as RoutineSchedule[]) {
+      const line = scheduleLabel(s);
+      const out = routineCardText({ kind: 'routine', title: 'Routine created: x', body: line }, i18nT)!.body;
+      expect(out, line).not.toMatch(/every|daily|once|when|come into|room\.|schedules\./);
+    }
+    // So is what main adds for a routine that new files start.
+    for (const [title, line] of [['Routine created: x', `when new files come into /v\n${FILES_MAY}`], ...Object.values(FILES_STOPS).map((why) => ['Routine paused: x', why])]) {
+      const out = routineCardText({ kind: 'routine', title, body: line }, i18nT)!.body;
+      expect(out, line).toMatch(/[가-힣]/);
+      expect(out, line).not.toMatch(/folder|schedules\.|version/);
+    }
+  });
+
   it('a routine card shows its schedule, not the instructions the bot gave itself', () => {
     expect(routineCardBody('every 30 min\n\nissue_read로 열린 이슈를 읽고 bot-556702fb에 넘겨라.')).toBe('every 30 min');
     expect(routineCardBody(undefined)).toBe('');

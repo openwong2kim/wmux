@@ -18,6 +18,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { git } from './git';
 import { getExecEnv } from '../../shared/execEnv';
+import { GIT_READ_ENV, GIT_READ_SETTINGS, NO_COMMAND_HOOKS } from '../../shared/gitReads';
 import { branchToDirName } from '../../shared/worktreeParse';
 
 const execFileAsync = promisify(execFile);
@@ -78,9 +79,9 @@ export async function detectConflicts(cwd: string): Promise<string[]> {
   return [...new Set(parseNulList(r.stdout).map((entry) => entry.slice(entry.indexOf('\t') + 1)))];
 }
 
-/** Number of staged changed files (index vs HEAD after the merge). */
-export async function countStaged(cwd: string, extraEnv?: NodeJS.ProcessEnv): Promise<number> {
-  const list = (...more: string[]) => git(['diff', '--cached', '--name-only', '-z', ...more], cwd, extraEnv);
+/** Number of staged changed files (index vs HEAD after the merge). `own`: nobody pressed for it, so it is a read of wmux's own. */
+export async function countStaged(cwd: string, own = false): Promise<number> {
+  const list = (...more: string[]) => git([...(own ? GIT_READ_SETTINGS : []), 'diff', '--cached', '--name-only', '-z', ...more], cwd, own ? GIT_READ_ENV : undefined);
   let r = await list();
   // A renamed file counts once, but git tells it by its contents, which a partial clone may lack.
   if (r.code !== 0) r = await list('--no-renames');
@@ -139,7 +140,7 @@ export async function resolveBaseFromGit(cwd: string): Promise<string | null> {
 
 /** Env that blocks gh interactivity (login prompt, pager). Includes the mac GUI PATH fix. */
 function ghEnv(): NodeJS.ProcessEnv {
-  return { ...getExecEnv(), GH_PROMPT_DISABLED: '1', GH_PAGER: 'cat', NO_COLOR: '1' };
+  return { ...getExecEnv(), ...NO_COMMAND_HOOKS, GH_PROMPT_DISABLED: '1', GH_PAGER: 'cat', NO_COLOR: '1' };
 }
 
 /** Default branch via `gh repo view` (same pattern as TaskPrService). null on failure/absence. */

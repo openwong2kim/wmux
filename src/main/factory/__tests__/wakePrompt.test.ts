@@ -284,6 +284,13 @@ describe('buildWakePrompt — what the room says now', () => {
     expect(cancelled).not.toContain('waiting for input');
   });
 
+  it('a task\'s fact quoted in a wake leaves out what its worker could reach', () => {
+    const fact = { id: 'f-9', seq: 9, kind: 'task.failed', at: 1, dedupeKey: 'k', ref: { taskId: 'wtask-9' }, payload: { title: 'Bags', reach: ['web'] } } as never;
+    const text = buildWakePrompt({ item: item({ kind: 'facts', factIds: ['f-9'], trigger: { kind: 'task.failed' } }), profile, facts: [fact] });
+    expect(text).toContain('"title": "Bags"');
+    expect(text).not.toContain('reach');
+  });
+
   it('done tasks that made files: one line after the rest of the wake, each task\'s list a JSON array for a card in its own thread', () => {
     const text = buildWakePrompt({
       item: item({ kind: 'facts', factIds: ['task.input_required:wtask-q@2', 'task.done:wtask-1@4', 'task.done:wtask-2@3'], trigger: { kind: 'task.done' } }),

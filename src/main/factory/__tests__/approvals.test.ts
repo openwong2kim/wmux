@@ -17,7 +17,7 @@ import type { MergeEffect } from '../../../shared/moaDecision';
 import type { PrLaneFacts } from '../../../shared/prReview';
 import type { RpcContext } from '../../../shared/rpc';
 import { __resetConversationMarksForTesting, conversationFolders, conversationMaybeSignedIn, conversationMarks, noteConversationSaved, setConversationMarkSaver, startConversation } from '../conversationMarks';
-import { EARLIER_REASON_HIDDEN, ApprovalService, GUEST_REASON_HIDDEN, nativeToolLines, registerApprovalRpc, ruleCovers, typedApprovalSourceAllowed, typedApprovalTargets, withoutOwnerQuotes, type ApprovalActHost, type ApprovalMergeHost, type ApprovalPorts, type ApprovalWake, type StoredApproval } from '../approvals';
+import { APPROVAL_LIMITS, EARLIER_REASON_HIDDEN, ApprovalService, GUEST_REASON_HIDDEN, nativeToolLines, registerApprovalRpc, ruleCovers, typedApprovalSourceAllowed, typedApprovalTargets, withoutOwnerQuotes, type ApprovalActHost, type ApprovalMergeHost, type ApprovalPorts, type ApprovalWake, type StoredApproval } from '../approvals';
 import type { BotNoticeInput } from '../botNotices';
 import { RoomWriter } from '../roomWriter';
 import { registeredFactoryModules } from '../factoryHost';
@@ -1045,6 +1045,48 @@ describe('merges from before the start (review)', () => {
     expect(r.svc.get(req.requestId)?.state).toBe('expired');
     expect(r.svc.get(other.requestId)?.state).toBe('pending');
     expect(notices).toEqual([]);
+  });
+});
+
+describe('what main did for a bot, and what may have reached GitHub (sentFor)', () => {
+  const base = async () => {
+    const r = rig();
+    const seed = await r.ask(DEV, { action: 'merge', prNumber: 1, reason: 'x' });
+    return r.svc.get(seed.requestId)!;
+  };
+  const load = (requests: StoredApproval[], over: Partial<ApprovalPorts> = {}, extra: object = {}) => {
+    fs.writeFileSync(path.join(dir, 'factory', 'approvals.json'), JSON.stringify({ version: 1, requests, rules: [], ...extra }));
+    return rig(over).svc;
+  };
+  const sent = (svc: ApprovalService) => svc.sentFor(DEV.id).sent.map((s) => [s.request.requestId, s.unconfirmed ?? false]);
+
+  it('a merge sent to GitHub stays listed after a restart made its request wait again', async () => {
+    const merge = { ...await base(), state: 'approved' as const, effectId: 'e1' };
+    const withEffect = (status: string | null) => ({ merge: () => ({ ...rig().host, effect: () => (status ? { status } as MergeEffect : null) }) });
+    expect(sent(load([merge], withEffect('uncertain')))).toEqual([[merge.requestId, true]]);
+    expect(sent(load([merge], withEffect(null)))).toEqual([[merge.requestId, true]]);
+    expect(sent(load([merge], withEffect('refused')))).toEqual([]);
+    expect(sent(load([merge], withEffect('pending')))).toEqual([]);
+    expect(sent(load([{ ...merge, state: 'executed' }]))).toEqual([[merge.requestId, false]]);
+  });
+
+  it('a refused release whose draft may be on GitHub is listed; one that is gone, or never sent, is not', async () => {
+    const seed = await base();
+    const act = (n: number, refusal: string): StoredApproval => ({ ...seed, requestId: `apr-0000000${n}`, clientRequestId: `c${n}`, action: 'release', state: 'refused', refusal, act: { kind: 'release', mode: 'release', tagName: 'v1', targetSha: HEAD, defaultBranch: 'main', title: '', notes: '', prerelease: false, workflows: [], draft: false } });
+    expect(sent(load([act(1, 'tag-taken, draft-kept-unchecked'), act(2, 'draft-not-deleted'), act(3, 'tag-taken, draft-gone'), act(4, 'head-moved'), act(5, 'approval-stale')]))).toEqual([['apr-00000001', true], ['apr-00000002', true]]);
+    // An outbox that is not up may hold any of them.
+    expect(load([act(4, 'head-moved')], { acts: () => null }).sentFor(DEV.id).unread).toBe(true);
+    const up = (effect: () => null) => load([act(4, 'head-moved')], { acts: () => ({ effect }) as never }).sentFor(DEV.id);
+    expect(up(() => null)).toEqual({ sent: [], lostUpTo: 0 });
+    expect(up(() => { throw new Error('unreadable'); }).unread).toBe(true);
+  });
+
+  it('remembers when it dropped a request for the count, over a restart', async () => {
+    const seed = await base();
+    const many = Array.from({ length: APPROVAL_LIMITS.REQUESTS_MAX + 2 }, (_, i): StoredApproval => ({ ...seed, requestId: `apr-${String(i).padStart(8, '0')}`, clientRequestId: `c${i}`, state: 'denied', updatedAt: 900_000 + i }));
+    expect(load(many).sentFor(DEV.id).lostUpTo).toBe(900_001);
+    expect(rig().svc.sentFor(DEV.id).lostUpTo).toBe(900_001);
+    expect(load([seed]).sentFor(DEV.id).lostUpTo).toBe(0);
   });
 });
 

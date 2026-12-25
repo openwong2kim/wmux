@@ -401,6 +401,24 @@ export function taskSignedIn(row: Pick<LedgerEntry, 'dispatch'>): boolean {
   return row.dispatch?.origin.kind === 'bot' && (row.dispatch.gatewayConnectors?.length ?? 0) > 0;
 }
 
+/** What kind of worker a bot's task had, kept on its fact (the row goes days
+ *  after the task ends): `web` a browser, `connections` the owner's
+ *  connections, `code` a repository, `research` none of these. */
+export const TASK_REACH = ['web', 'connections', 'code', 'research'] as const;
+export type TaskReach = (typeof TASK_REACH)[number];
+
+/** A bot task's reach as main dispatched it; undefined: not known (no
+ *  dispatch, or one rebuilt from the task's stamp alone). Pure. */
+export function taskReach(row: Pick<LedgerEntry, 'dispatch'>): TaskReach[] | undefined {
+  const d = row.dispatch;
+  if (d?.origin.kind !== 'bot' || d.reconciled) return undefined;
+  const out: TaskReach[] = [];
+  if (d.browser) out.push('web');
+  if (d.connectors?.length || d.gatewayConnectors?.length) out.push('connections');
+  if (!d.browser && !isResearchDispatch(d)) out.push('code');
+  return out.length > 0 ? out : ['research'];
+}
+
 /** Whether a row is a bot's research task: main wrote its dispatch with the
  *  research preset. Such a task changes no code, so there is no code gate to
  *  run; its report still records criteria/evidence (Not verified when missing)

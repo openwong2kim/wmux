@@ -65,7 +65,9 @@ import { AppAsks, getAppAsks, setAppAsks } from '../../factory/appAsks';
 import { AppCards, getAppCards, setAppCards } from '../../factory/appCards';
 import { onBotHalted } from '../../factory/botHalts';
 import { getBotRuntime } from '../../factory/BotRuntime';
-import { recordCost } from '../../factory/budget';
+import { AppRoutines, setAppRoutines } from '../../factory/appRoutines';
+import { checkTurn, recordCost, recordTurn } from '../../factory/budget';
+import { getRoutineStore } from '../../factory/routines';
 import { isWakeStoppedByOwner } from '../../factory/factoryStop';
 import { AppReader, type AppReaderBase } from '../../connectors/appReader';
 import { resolveBotClaudeAuth } from '../../factory/claudeApiKey';
@@ -852,7 +854,27 @@ export function createSecretModule(
       });
       setAppAsks(asks);
       const offHalt = onBotHalted((id, wakeId) => { if (id === null) asks.stopAll(); else asks.stop(id, wakeId); });
-      endAsks = () => { offHalt(); asks.stopAll(); reader.dispose(); setAppAsks(null); };
+      // The routines that read apps (routine.rpc.ts asks for this one). A bot's
+      // stop, park and removal reach them through the routine store.
+      const reports = new AppRoutines({
+        store: getRoutineStore,
+        writer: getRoomWriter,
+        // Not before the connections are read: else each would seem taken away.
+        reader: () => (getConnectorStore() && getConnectApp() ? reader : null),
+        bot: (id) => getBotStore()?.get(id) ?? null,
+        connectors: (id) => getConnectorStore()?.forBot(id) ?? [],
+        works: (id) => getConnectApp()?.works(id) === true,
+        turn: (id, take) => {
+          const store = getBotStore();
+          const profile = store?.get(id);
+          if (!store || !profile) return false;
+          if (take) store.mutateUsage(id, (u) => recordTurn(u, Date.now()));
+          return take || checkTurn(profile.budget, store.usageOf(id), Date.now()).ok;
+        },
+        cost: (id, usd) => { if (getBotStore()?.get(id)) getBotStore()?.mutateUsage(id, (u) => recordCost(u, usd, Date.now())); },
+      });
+      setAppRoutines(reports);
+      endAsks = () => { offHalt(); asks.stopAll(); reports.dispose(); reader.dispose(); setAppAsks(null); setAppRoutines(null); };
       setAppCards(new AppCards({
         writer: getRoomWriter,
         apps: getConnectApp,
@@ -865,6 +887,7 @@ export function createSecretModule(
         locked: isVaultLocked,
         sandbox: () => probeBotExecSupport(resolveClaudeExecutable()),
         notice: (n) => void noticeBot({ factLog: getFactLog, wakes: getWakeQueue }, n),
+        runRoutine: (botId, routineId) => getRoutineStore()?.runNow(botId, routineId) ?? { ok: false, message: 'routines are not running' },
       }));
     },
     dispose() {
