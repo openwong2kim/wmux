@@ -54,6 +54,7 @@ import { applyUnicodeWidthModel } from '../shared/terminalUnicode';
 import { XTERM_60_VT_EXTENSIONS } from '../shared/terminal/replyParity';
 import { SNAPSHOT_MAX_SCROLLBACK } from '../shared/terminal/attachSnapshot';
 import type { XtermWindowsPty } from '../shared/conptyWindows';
+import { applyConptyMode } from '../shared/terminal/conptyReflow';
 import type { ReplayGeometry } from './RingBuffer';
 import { selectAnsiSnapshot } from './AnsiSnapshotBackend';
 import { selectTextSnapshot } from './TextSnapshotBackend';
@@ -95,8 +96,8 @@ export interface SnapshotRequest {
   undimmed?: boolean;
   /**
    * The session's PTY is ConPTY: xterm's `windowsPty` option, as the viewer
-   * sets it (xtermWindowsPty). A resize then follows ConPTY's rules, e.g. a
-   * taller screen adds blank rows instead of pulling history down.
+   * sets it (applyConptyMode). A resize then follows ConPTY's rules: no
+   * history comes down, and the cursor's line reflows with its cursor.
    */
   windowsPty?: XtermWindowsPty;
 }
@@ -334,10 +335,10 @@ async function generateXtermTextInner(req: SnapshotRequest): Promise<TextSnapsho
     // Same grid as the renderer: xterm 6.1 would apply SGR 221/222, which the
     // renderer keeps off (shared/terminal/replyParity.ts).
     vtExtensions: { ...XTERM_60_VT_EXTENSIONS },
-    ...(req.windowsPty ? { windowsPty: req.windowsPty } : {}),
   });
   try {
     applyUnicodeWidthModel(terminal);
+    applyConptyMode(terminal, req.windowsPty);
 
     let utf8Carry: Buffer = Buffer.alloc(0);
     let bytesIn = 0;
@@ -456,7 +457,6 @@ async function generateXtermInner(req: SnapshotRequest): Promise<SnapshotOutcome
     // Same grid as the renderer: xterm 6.1 would apply SGR 221/222, which the
     // renderer keeps off (shared/terminal/replyParity.ts).
     vtExtensions: { ...XTERM_60_VT_EXTENSIONS },
-    ...(req.windowsPty ? { windowsPty: req.windowsPty } : {}),
   });
   const serializer = new SerializeAddon();
   try {
@@ -467,6 +467,7 @@ async function generateXtermInner(req: SnapshotRequest): Promise<SnapshotOutcome
     // tears. Going through the shared helper is what keeps the two sides from
     // drifting — do not inline the addon here.
     applyUnicodeWidthModel(terminal);
+    applyConptyMode(terminal, req.windowsPty);
 
     const partialTail = new PartialSequenceTracker();
     const margins = new MarginTracker();

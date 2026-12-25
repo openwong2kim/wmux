@@ -44,6 +44,7 @@ import {
   STALE_REPLAY_DISPLAY_RESETS,
   staleReplayResetLevel,
 } from '../../shared/terminal/staleReplayModeReset';
+import type { XtermWindowsPty } from '../../shared/conptyWindows';
 import { isFocusReport } from './viewerParser';
 import { FOLDER_TRUST_LAUNCH_REFUSAL } from '../../shared/folderTrustWording';
 import { isRefused, requestInitFor, type WebCredential } from './webCredential';
@@ -131,8 +132,8 @@ export interface WebPtyDeps {
   createEventSource?: (url: string) => EventSourceLike;
   /** True while this pane's terminal is parsing replayed bytes. */
   isReplaying?: (ptyId: string) => boolean;
-  /** The owner resized the pane: apply the grid now, before the next byte parses. */
-  applyGeometry?: (ptyId: string, g: PaneGeometry) => void;
+  /** The owner resized the pane: apply the grid now, before the next byte parses. `windowsPty`: the pane is a ConPTY. */
+  applyGeometry?: (ptyId: string, g: PaneGeometry, windowsPty?: XtermWindowsPty) => void;
   /** The daemon refused the credential (401), or the sign-in proxy ended the session. */
   onUnauthorized?: () => void;
   now?: () => number;
@@ -329,7 +330,9 @@ export function createWebPty(deps: WebPtyDeps) {
           setGeometry(ptyId, g);
           // Bytes after this meta are framed for the new grid: apply it now,
           // not after the next render.
-          deps.applyGeometry?.(ptyId, g);
+          const windowsPty = meta.windowsPty as XtermWindowsPty | null | undefined;
+          if (windowsPty && windowsPty.backend === 'conpty') deps.applyGeometry?.(ptyId, g, windowsPty);
+          else deps.applyGeometry?.(ptyId, g);
         }
         // A mid-stream resize meta has no snapshot behind it; only the meta
         // that precedes a snapshot describes it.

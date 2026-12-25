@@ -250,6 +250,15 @@ impl GridCell for Cell {
     }
 
     #[inline]
+    fn is_blank(&self) -> bool {
+        (self.c == ' ' || self.c == '\t')
+            && !self.flags.intersects(
+                Flags::WRAPLINE | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER,
+            )
+            && self.extra.as_ref().is_none_or(|extra| extra.zerowidth.is_empty())
+    }
+
+    #[inline]
     fn flags(&self) -> &Flags {
         &self.flags
     }

@@ -15,3 +15,4 @@ export { gateUserInput } from './userInputGate';
 export { installShellPromptModeReset, shellPromptModeResetFor } from './shellPromptModeReset';
 export { capSixelImageSize } from './sixelCap';
 export { holdNewXtermReplies } from './replyParity';
+export { applyConptyMode } from './conptyReflow';

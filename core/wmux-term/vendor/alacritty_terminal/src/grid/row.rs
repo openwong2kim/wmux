@@ -243,6 +243,19 @@ impl<T> Row<T> {
         self.occ = min(self.occ, column);
     }
 
+    /// wmux: the blanks from `column` to the edge, as an erase in their own
+    /// background would leave them.
+    pub(crate) fn blank_from(&mut self, column: usize)
+    where
+        T: GridCell + Default,
+    {
+        for cell in &mut self.inner[column..] {
+            let blank = std::mem::take(cell);
+            cell.reset(&blank);
+        }
+        self.mark_erased_from(column);
+    }
+
     /// wmux: a default cell at `column`, not counted as written: the cell
     /// xterm's narrowing nulls after a reflowed line's content, inside the
     /// row's empty run.

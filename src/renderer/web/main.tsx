@@ -8,6 +8,7 @@ import { createRoot } from 'react-dom/client';
 import { useStore } from '../stores';
 import { onTerminalRegistered, showCopyToastText, terminalRegistry } from '../hooks/useTerminal';
 import { t } from '../i18n';
+import { applyConptyMode } from '../../shared/terminal/conptyReflow';
 import { getTerminalReplayMute, isReplayMuted } from '../terminal/replayMute';
 import { WebApp, PHONE_QUERY } from './WebApp';
 import { startWebSync } from './webSync';
@@ -49,8 +50,9 @@ function start(session: WebSession): void {
     },
     // A mid-stream resize: pin the grid before the next byte parses; the
     // fixedGeometry effect refits the font on the next render.
-    applyGeometry: (ptyId, g) => {
+    applyGeometry: (ptyId, g, windowsPty) => {
       const term = terminalRegistry.get(ptyId);
+      if (term) applyConptyMode(term, windowsPty);
       if (term && (term.cols !== g.cols || term.rows !== g.rows)) term.resize(g.cols, g.rows);
     },
   });

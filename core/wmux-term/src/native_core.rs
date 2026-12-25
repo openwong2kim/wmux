@@ -72,6 +72,8 @@ pub fn native_core_capabilities() -> Vec<String> {
         // `terminal.setConptyRows(on)`: a taller screen resizes by ConPTY's
         // rules (xterm's `windowsPty`), never pulling history down.
         "conpty-rows-v1".into(),
+        // It also reflows the cursor's line (xterm's `reflowCursorLine`).
+        "conpty-reflow-v1".into(),
         "console-owner-v1".into(),
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         "process-table-v1".into(),
@@ -2763,7 +2765,8 @@ impl NativeTerminal {
 
     /// The session's PTY is ConPTY: later resizes follow xterm's `windowsPty`
     /// rules, where a taller main screen adds blank rows instead of pulling
-    /// history down (vendor `Grid::conpty_rows`).
+    /// history down (vendor `Grid::conpty_rows`), and the cursor's line
+    /// reflows like any other (`reflowCursorLine`, src/shared/conptyWindows.ts).
     pub(crate) fn set_conpty_resize(&mut self, on: bool) -> CallResult<()> {
         self.usable()?;
         self.term

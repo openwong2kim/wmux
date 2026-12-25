@@ -23,6 +23,11 @@ pub trait GridCell: Sized {
     /// Check if the cell contains any content.
     fn is_empty(&self) -> bool;
 
+    /// wmux: a blank, whatever its colours: a space, or never written.
+    fn is_blank(&self) -> bool {
+        self.is_empty()
+    }
+
     /// Perform an opinionated cell reset based on a template cell.
     fn reset(&mut self, template: &Self);
 
@@ -142,7 +147,8 @@ pub struct Grid<T> {
     pub narrowing_clipped: bool,
 
     /// wmux: ConPTY's resize rules (xterm's `windowsPty`): a taller screen
-    /// adds blank rows below and never pulls history down (`grow_lines`).
+    /// adds blank rows below and never pulls history down (`grow_lines`), and
+    /// a width change reflows the screen as ConPTY does (`before_conpty_reflow`).
     #[cfg_attr(feature = "serde", serde(skip))]
     pub conpty_rows: bool,
 
