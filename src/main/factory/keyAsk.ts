@@ -45,6 +45,7 @@ import { redactStoredSecretsDeep } from './secretRedaction';
 import type { SecretStore } from './secretStore';
 import type { SecretUseLog } from './vaultLog';
 import { homeShortPath } from './botCreate';
+import { conversationRemembers } from './conversationMarks';
 import { ownRepoOfTask } from './ownRepo';
 import { conversationHoldsBoth, routineHoldsBoth } from './wakeTaint';
 
@@ -143,7 +144,7 @@ const LEAVE_WORDS: Readonly<Record<WorkerWords['tool'] | 'fanout_start', { what:
 /** The bot's conversation holds outside text and what it read in `folders`
  *  (wakeTaint.ts conversationHoldsBoth). A folder read since the yes is a new
  *  question. `repoIn`: the connected folder the task's repository is or lies in. */
-export function leaveReason(a: { bot: { name: string }; folders: readonly string[]; repoIn?: string; tool?: WorkerWords['tool'] }): AskReason {
+export function leaveReason(a: { bot: { name: string }; folders: readonly string[]; remembered?: boolean; repoIn?: string; tool?: WorkerWords['tool'] }): AskReason {
   const folders = [...a.folders].sort();
   // As the bot's settings show them.
   const shown = (f: string): string => homeShortPath(f, os.homedir());
@@ -154,7 +155,7 @@ export function leaveReason(a: { bot: { name: string }; folders: readonly string
     title: title(a.bot.name),
     notice: { code, args: { bot: a.bot.name } },
     keys: [],
-    above: [...(a.repoIn ? [{ code: 'repoIn' as const, folder: shown(a.repoIn) }] : []), { code: 'both', names: folders.map(shown) }],
+    above: [...(a.repoIn ? [{ code: 'repoIn' as const, folder: shown(a.repoIn) }] : []), { code: 'both', names: folders.map(shown), ...(a.remembered ? { remembered: true as const } : {}) }],
     closedNow: () => null,
   };
 }
@@ -246,7 +247,7 @@ export class KeyAsks {
     const bot = this.ports.bot?.(botId) ?? null;
     if (!bot) return { why: 'wmux cannot ask the owner about these words now' };
     const a: KeyAskInput = {
-      bot: bot.binding, words: w, from: both.folders, connectors: [], reason: leaveReason({ bot, folders: both.folders, tool: w.tool }),
+      bot: bot.binding, words: w, from: both.folders, connectors: [], reason: leaveReason({ bot, folders: both.folders, remembered: conversationRemembers(botId), tool: w.tool }),
       request: { args: { titles: [task.title], preset: task.preset ?? '' }, tainted: true, guest: false },
       ...(task.repoKey ? { repo: task.repoKey } : {}),
       tasks: [{ title: task.title, text: w.text.trim() }],

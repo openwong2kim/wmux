@@ -21,7 +21,7 @@
 // every text may come from a folder, which one is not known; nothing is
 // written over it, and nothing that needs an entry is saved.
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getWmuxDir } from '../../daemon/config';
@@ -34,6 +34,8 @@ const VERSION = 1;
 /** Per bot. Its notes, items, routines and job hold a few hundred texts at
  *  most, so the oldest entries past this are of texts long gone. */
 export const SAVED_FROM_MAX = 5000;
+/** Presses of "Not private" that can be taken back. */
+const PRESSES_MAX = 50;
 
 interface Entry { folders: string[]; notPrivate?: true; via?: string[] }
 type Data = Map<string, Map<string, Entry>>;
@@ -64,6 +66,7 @@ function parse(raw: unknown): Data | null {
 export class SavedFrom {
   /** null: not read yet, or not readable (asked again at the next call). */
   private data: Data | null = null;
+  private readonly presses = new Map<string, { botId: string; before: Array<[string, Entry]> }>();
 
   constructor(private readonly wmuxDir: string) {}
 
@@ -141,14 +144,14 @@ export class SavedFrom {
     return from.length > 0 ? [...new Set(from.flatMap((e) => e.folders))] : null;
   }
 
-  /** The owner says `text` is not private. False: it could not be saved. */
-  notPrivate(botId: string, text: string): boolean {
+  /** The owner says `texts` are not private. The id takes it back (undo);
+   *  null: it could not be saved. */
+  notPrivate(botId: string, texts: readonly string[]): string | null {
     const d = this.load();
-    const had = d?.get(botId)?.get(hashOf(text));
-    if (!d || !had) return d !== null;
-    if (had.notPrivate) return true;
-    const of = new Map(d.get(botId));
-    const ended = [hashOf(text)];
+    if (!d) return null;
+    const mine = d.get(botId) ?? new Map<string, Entry>();
+    const of = new Map(mine);
+    const ended = texts.map(hashOf).filter((h) => of.has(h) && !of.get(h)?.notPrivate);
     for (let key = ended.pop(); key !== undefined; key = ended.pop()) {
       of.set(key, { folders: of.get(key)?.folders ?? [], notPrivate: true });
       // What was saved while the bot remembered nothing but ended ones goes too.
@@ -159,7 +162,25 @@ export class SavedFrom {
         if (via.length === 0) ended.push(h);
       }
     }
-    return this.save(botId, of);
+    const before = [...mine].filter(([h, e]) => of.get(h) !== e);
+    if (before.length > 0 && !this.save(botId, of)) return null;
+    const id = randomUUID();
+    this.presses.set(id, { botId, before });
+    for (const old of this.presses.keys()) {
+      if (this.presses.size <= PRESSES_MAX) break;
+      this.presses.delete(old);
+    }
+    return id;
+  }
+
+  /** Take that word back, while this app runs. */
+  undo(botId: string, id: string): boolean {
+    const press = this.presses.get(id);
+    const d = this.load();
+    if (!d || press?.botId !== botId) return false;
+    if (press.before.length > 0 && !this.save(botId, new Map([...(d.get(botId) ?? []), ...press.before]))) return false;
+    this.presses.delete(id);
+    return true;
   }
 
   /** The bots that are gone take their entries along. */

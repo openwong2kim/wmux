@@ -151,7 +151,7 @@ import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from '../../factory/k
 import { recordSignInUse } from '../../factory/vaultLog';
 import { getConnectorStore, isConnectionKey, type ConnectorStore } from '../../factory/connectorStore';
 import { gatewayConnectorsOf, gatewayReadyRefusal, gatewayShapeRefusal, workerGatewayOAuth, type GatewayOAuth } from '../../connectors/workerGateway';
-import { foldersOfWords, conversationMarks, conversationSignedIn, conversationTainted, noteMarkRefusal, signedInRefusal } from '../../factory/conversationMarks';
+import { conversationRemembers, foldersOfWords, conversationMarks, conversationSignedIn, conversationTainted, noteMarkRefusal, signedInRefusal } from '../../factory/conversationMarks';
 import { probeBotExecSupport } from '../../factory/botExecSandbox';
 import { checkConnector } from '../../connectors/checkConnector';
 import type { ConnectorCheckResult } from '../../../shared/connectorCheck';
@@ -2174,7 +2174,7 @@ export function registerFanOutRpc(
       if (both) {
         const repoPath = botResearch ? undefined : botProfile.repo?.repoPath;
         const repoIn = repoPath ? botProfile.connected?.find((f) => within(f.path, repoPath))?.path : undefined;
-        reasons.push(leaveReason({ bot: named, folders: both.folders, ...(repoIn ? { repoIn } : {}) }));
+        reasons.push(leaveReason({ bot: named, folders: both.folders, remembered: conversationRemembers(bot.botId), ...(repoIn ? { repoIn } : {}) }));
       }
       const [first, ...more] = reasons;
       if (first) {
@@ -2524,6 +2524,9 @@ export function registerFanOutRpc(
               // Main decides whether anyone is asked (see fanoutWorkerPolicy.ts);
               // the renderer only carries it out.
               requireApproval,
+              // The owner allowed this very start on a card: it is not told as
+              // one that nobody was asked about.
+              ...(keyPermit ? { allowed: true } : {}),
               // Asked because a task started it with no live limit set, not
               // because the owner turned approval on: the prompt says which.
               ...(requireApproval && !switchOn ? { taskAsk: true } : {}),

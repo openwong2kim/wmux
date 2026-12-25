@@ -28,7 +28,7 @@ describe('SavedFrom', () => {
     const s = new SavedFrom(dir);
     s.saving(BOT, 'bills are in Bills', ['/docs/Bills']);
     s.saving(BOT, 'letters are in Letters', ['/docs/Letters']);
-    expect(s.notPrivate(BOT, 'bills are in Bills')).toBe(true);
+    expect(s.notPrivate(BOT, ['bills are in Bills'])).not.toBeNull();
     expect(new SavedFrom(dir).of(BOT, ['bills are in Bills'])).toBeNull();
     // Saved again as it is: the owner's word stands.
     expect(s.saving(BOT, 'bills are in Bills', ['/docs/Bills'])).toBe(true);
@@ -54,11 +54,11 @@ describe('SavedFrom', () => {
     s.saving(BOT, 'seen again', ['/docs/Bills']);
     const later = new SavedFrom(dir);
     expect(later.of(BOT, ['tea at four'])).toEqual(['/docs/Bills']);
-    expect(later.notPrivate(BOT, 'bills are in Bills')).toBe(true);
+    expect(later.notPrivate(BOT, ['bills are in Bills'])).not.toBeNull();
     const after = new SavedFrom(dir);
     expect(['tea at four', 'cake at five'].map((t) => after.of(BOT, [t]))).toEqual([null, null]);
     expect(['both', 'Acme owes 82,000', 'seen again'].map((t) => after.of(BOT, [t]) !== null)).toEqual([true, true, true]);
-    after.notPrivate(BOT, 'letters are in Letters');
+    after.notPrivate(BOT, ['letters are in Letters']);
     expect(after.of(BOT, ['both'])).toBeNull();
   });
 
@@ -70,7 +70,7 @@ describe('SavedFrom', () => {
     expect(s.of(BOT, [])).toBeNull();
     expect(s.saving(BOT, 'x', ['/docs'])).toBe(false);
     expect(s.saving(BOT, 'x', null)).toBe(true);
-    expect(s.notPrivate(BOT, 'x')).toBe(false);
+    expect(s.notPrivate(BOT, ['x'])).toBeNull();
     expect(fs.readFileSync(file(), 'utf8')).toBe('{"version":9}');
   });
 

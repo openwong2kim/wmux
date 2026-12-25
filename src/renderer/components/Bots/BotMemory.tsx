@@ -13,6 +13,7 @@ import { FOCUS_RING } from '../focusRing';
 import type { FactoryBotRow } from '../Room/factoryPorts';
 import { getFactoryBotPort } from '../Room/factoryPorts';
 import { InlineConfirm } from './InlineConfirm';
+import { SavedFromLine } from './SavedFromLine';
 import { MemoryUpkeep } from './BotMemoryTidy';
 import { BotMemoryHistory, getBotMemoryHistoryPort, type BotMemoryHistoryPort } from './BotMemoryHistory';
 import type { MemoryClearRequest, MemoryReadResult, MemoryRemoveRequest, MemorySimpleResult, MemoryTarget, MemoryView } from '../../../shared/botMemory';
@@ -68,7 +69,8 @@ export function useBotMemory(botId: string, p: BotMemoryPort = getBotMemoryPort(
   return state;
 }
 
-function MemoryStore({ store, title, clearText, t, busy, onRemove, onClear, onHistory }: {
+function MemoryStore({ botId, store, title, clearText, t, busy, onRemove, onClear, onHistory }: {
+  botId: string;
   store: MemoryView;
   title: string;
   clearText: string;
@@ -112,7 +114,10 @@ function MemoryStore({ store, title, clearText, t, busy, onRemove, onClear, onHi
       <ul className="space-y-0.5">
         {store.entries.map((entry, i) => (
           <li key={`${i}:${entry}`} data-bot-memory-entry={i} className="flex items-start gap-2">
-            <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[var(--text-main)]">{entry}</span>
+            <div className="min-w-0 flex-1">
+              <span className="whitespace-pre-wrap break-words text-[var(--text-main)]">{entry}</span>
+              {store.target === 'memory' && <SavedFromLine botId={botId} texts={[entry]} t={t} disabled={busy} />}
+            </div>
             <button type="button" data-testid={`bot-memory-remove-${store.target}-${i}`} disabled={busy} onClick={() => onRemove(i, entry)} className={`shrink-0 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] disabled:opacity-50 ${FOCUS_RING}`}>
               {t('bots.memory.remove')}
             </button>
@@ -157,8 +162,8 @@ export function BotMemory({ row, t, port: p = getBotMemoryPort(), historyPort = 
     <div className="flex items-baseline gap-3 py-1 text-[12px]" data-bots-profile-memory>
       <span className="w-[112px] shrink-0 text-[var(--text-muted)]">{t('bots.memory.label')}</span>
       <div className="min-w-0 flex-1 space-y-1.5">
-        <MemoryStore store={stores.memory} title={t('bots.memory.notes')} clearText={t('bots.memory.clearConfirm', { name: row.bot.name })} t={t} busy={busy} onRemove={remove('memory')} onClear={clear('memory')} onHistory={historyPort.available ? () => setHistoryOpen(true) : undefined} />
-        <MemoryStore store={stores.user} title={t('bots.memory.user')} clearText={t('bots.memory.userClearConfirm')} t={t} busy={busy} onRemove={remove('user')} onClear={clear('user')} />
+        <MemoryStore botId={botId} store={stores.memory} title={t('bots.memory.notes')} clearText={t('bots.memory.clearConfirm', { name: row.bot.name })} t={t} busy={busy} onRemove={remove('memory')} onClear={clear('memory')} onHistory={historyPort.available ? () => setHistoryOpen(true) : undefined} />
+        <MemoryStore botId={botId} store={stores.user} title={t('bots.memory.user')} clearText={t('bots.memory.userClearConfirm')} t={t} busy={busy} onRemove={remove('user')} onClear={clear('user')} />
         <p className="text-[11px] text-[var(--text-muted)]">{t('bots.memory.hint')}</p>
         {error && <p role="alert" className="text-[var(--accent-red)]">{error}</p>}
       </div>

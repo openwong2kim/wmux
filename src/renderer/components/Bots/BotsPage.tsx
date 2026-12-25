@@ -837,10 +837,12 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
   // Every way in (Settings › Bots, …) asks through the store; the ask is
   // taken once.
   const settingsAsk = useStore((s) => s.botsSettingsAsk);
+  const [settingsAt, setSettingsAt] = useState<'memory' | undefined>(undefined);
   useEffect(() => {
     if (!settingsAsk) return;
     useStore.setState({ botsSettingsAsk: null });
     openSettings(settingsAsk.botId);
+    setSettingsAt(settingsAsk.section);
     // `openSettings` is a fresh closure each render; only a new ask matters.
   }, [settingsAsk]);
   // The Inbox asks through the store too: a card opens where it was asked
@@ -1396,7 +1398,8 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
             port={botPort}
             stopPort={stopPort}
             readOnly={paused}
-            onBack={() => guard(() => setSettingsBotId(null))}
+            onBack={() => guard(() => { setSettingsAt(undefined); setSettingsBotId(null); })}
+            openAt={settingsAt}
             onDirtyChange={onSettingsDirty}
             leaveAsk={leaveAsk ? {
               onDiscard: () => { settingsDirty.current = false; setLeaveAsk(null); leaveAsk.go(); },

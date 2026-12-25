@@ -37,6 +37,7 @@
 // Anyone else is refused. Before the module started every method answers
 // `not_started`.
 
+import os from 'node:os';
 import { ipcMain, type BrowserWindow } from 'electron';
 import { BOT_EVENT, type BotBinding, type BotEventPayload } from '../../../shared/bot';
 import { TidyRunner, sdkTidyAsk } from '../../factory/botMemoryTidyRun';
@@ -49,6 +50,8 @@ import { resolveClaudeExecutable } from '../../claude/resolveClaudeExecutable';
 import { resolveBackgroundLaunch } from '../../account/backgroundLaunchAccount';
 import { dmThreadId } from '../../../shared/room';
 import { MEMORY_TIDY_IPC } from '../../../shared/botMemoryTidy';
+import { SAVED_FROM_IPC, SAVED_FROM_TEXTS_MAX } from '../../../shared/botSavedFrom';
+import { homeShortPath } from '../../factory/botCreate';
 import { botClaudeAuthMode } from '../../../shared/factorySettings';
 import { getFactorySettings } from '../../factory/factorySettings';
 import { forgetApprovedEntry, forgetTidyStateOf, forgetTidyStateOfRemovedBots, getTidyRunner, markNotesSeen, readTidyStatus, recordApprovedEntry, setTidyEnabled } from '../../factory/botMemoryTidy';
@@ -343,7 +346,7 @@ function forgetApproval(dir: string, botId: string, text?: string): void {
 
 /** The owner's read, remove and clear, for the main window. Never throws. */
 export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: Pick<MemoryHandlerDeps, 'wmuxDir' | 'emit'>): () => void {
-  const channels = [...Object.values(BOT_MEMORY_IPC), ...Object.values(MEMORY_TIDY_IPC)];
+  const channels = [...Object.values(BOT_MEMORY_IPC), ...Object.values(MEMORY_TIDY_IPC), ...Object.values(SAVED_FROM_IPC)];
   for (const c of channels) ipcMain.removeHandler(c);
   const denied = { ok: false, error: 'only the wmux window may do this' } as const;
   const notRunning = { ok: false, error: 'memory is not running yet' } as const;
@@ -365,6 +368,33 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
     } catch {
       return { ok: false, error: 'The memory could not be read.' };
     }
+  });
+  // Where the words under a line come from (savedFrom.ts).
+  const savedFrom = (e: Parameters<typeof isMainWindowSender>[0], req: unknown): { dir: string; botId: string; texts: string[] } | null => {
+    const dir = deps.wmuxDir();
+    const { botId, texts } = obj(req);
+    if (!isMainWindowSender(e, getWindow()) || !dir || typeof botId !== 'string') return null;
+    return { dir, botId, texts: Array.isArray(texts) ? texts.filter((x): x is string => typeof x === 'string').slice(0, SAVED_FROM_TEXTS_MAX) : [] };
+  };
+  ipcMain.handle(SAVED_FROM_IPC.read, async (e, req: unknown) => {
+    const r = savedFrom(e, req);
+    if (!r) return { ok: false };
+    const folders = getSavedFrom(r.dir).of(r.botId, r.texts);
+    return { ok: true, folders: folders?.map((f) => homeShortPath(f, os.homedir())) ?? null };
+  });
+  ipcMain.handle(SAVED_FROM_IPC.notPrivate, async (e, req: unknown) => {
+    const r = savedFrom(e, req);
+    const undo = r && getSavedFrom(r.dir).notPrivate(r.botId, r.texts);
+    if (!r || !undo) return { ok: false };
+    changed(r.botId);
+    return { ok: true, undo };
+  });
+  ipcMain.handle(SAVED_FROM_IPC.undo, async (e, req: unknown) => {
+    const r = savedFrom(e, req);
+    const id = obj(req).undo;
+    const ok = !!r && typeof id === 'string' && getSavedFrom(r.dir).undo(r.botId, id);
+    if (ok) changed(r.botId);
+    return { ok };
   });
   ipcMain.handle(BOT_MEMORY_IPC.remove, async (e, req: unknown) => {
     if (!isMainWindowSender(e, getWindow())) return denied;

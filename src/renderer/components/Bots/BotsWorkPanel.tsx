@@ -12,6 +12,7 @@
 // grammar (1 hour, 1 day, 1 week, until it changes). Only an item the inbox
 // lists (waiting or stale) can be snoozed, so the inbox's rows say which.
 // Read on open and again on every bot event.
+import { SavedFromLine } from './SavedFromLine';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ElectronAPI } from '../../../preload/preload';
 import { WORK_ITEM_LIMITS, type OwnerWorkItemFailure, type OwnerWorkItemsResult, type WorkItemEvent, type WorkItemLinkView, type WorkItemStatus, type WorkItemView } from '../../../shared/botWorkItem';
@@ -501,6 +502,7 @@ function WorkItemDetail({ item, held, botId, workspaceId, name, t, readOnly, sno
           <p className="whitespace-pre-wrap">{item.note}</p>
         </div>
       )}
+      <SavedFromLine botId={botId} texts={[item.title, item.doneMeans, item.note, item.waitingOn]} t={t} disabled={readOnly} />
       {!readOnly && (
         picking ? (
           <div role="group" aria-label={t('botsPage.items.snoozeFor')} data-bots-work-snooze-choices className="wmux-bots-work-actions" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setPicking(false); } }}>
