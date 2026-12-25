@@ -12,12 +12,14 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RoomCard as RoomCardData } from '../../../shared/room';
+import type { ElectronAPI } from '../../../preload/preload';
+import type { BotFileRef, BotFileReadResult } from '../../../shared/botFilesList';
 import type { RoomFile, RoomFileReadResult } from '../../../shared/roomFiles';
 import { formatPreviewBytes } from '../../../shared/filePreview';
 import { useStore } from '../../stores';
 import { roomsApi, type RoomsApi } from '../../hooks/useRoomSync';
 import { FOCUS_RING } from '../focusRing';
-import { IconFile, IconImage, IconX } from '../icons';
+import { IconChevronDir, IconFile, IconImage, IconX } from '../icons';
 import Button from '../ui/Button';
 import SegmentedControl from '../ui/SegmentedControl';
 import SandboxedHtmlFrame, { sandboxedHtmlDocument } from '../shared/SandboxedHtml';
@@ -36,7 +38,15 @@ export interface OpenRoomFile {
   workspaceId: string;
   file: RoomFile;
   opener?: HTMLElement | null;
+  /** Opened from the Files list: Back returns there. */
+  listed?: true;
+  /** No stored copy of the room: a file of the bot's folder, or a routine's
+   *  report, by main's own records (shared/botFilesList.ts). */
+  made?: { botId: string; ref: BotFileRef };
 }
+
+type FolderBridge = Partial<Pick<ElectronAPI['factory']['workFolder'], 'fileRead' | 'fileReveal'>>;
+const folderBridge = (): FolderBridge | undefined => (globalThis as { electronAPI?: { factory?: { workFolder?: FolderBridge } } }).electronAPI?.factory?.workFolder;
 
 /** A bot card's files: a chip each, wrapping; nothing for a card without. */
 export function CardFiles({ card, t, shownId, onOpen }: {
@@ -112,8 +122,8 @@ function MarkdownView({ text, t, total }: { text: string; t: T; total: number })
 /** A read HTML page as the preview frame's document: main sent it as text,
  *  it is within the panel's text size and it could be made inert. Null
  *  otherwise (it shows as its source, with no toggle). */
-function htmlPreviewDocument(read: RoomFileReadResult | null): string | null {
-  if (!read?.ok || fileViewKind(read.file) !== 'html' || read.text === undefined || !htmlPreviewable(read.text)) return null;
+function htmlPreviewDocument(read: BotFileReadResult | null): string | null {
+  if (!read?.ok || 'tooBig' in read || fileViewKind(read.file) !== 'html' || read.text === undefined || !htmlPreviewable(read.text)) return null;
   return sandboxedHtmlDocument(read.text);
 }
 
@@ -122,11 +132,12 @@ function htmlPreviewDocument(read: RoomFileReadResult | null): string | null {
  *  frame (or its source, by the header's toggle or past the panel's text
  *  size), a picture as an <img>, any other text as plain text, and anything
  *  else its name, its size and Save a copy. */
-function FileBody({ read, t, htmlView, htmlDoc }: { read: Extract<RoomFileReadResult, { ok: true }>; t: T; htmlView: HtmlView; htmlDoc: string | null }) {
-  const { file, text, dataUrl } = read;
+function FileBody({ read, t, htmlView, htmlDoc, inFolder }: { read: Extract<BotFileReadResult, { ok: true }>; t: T; htmlView: HtmlView; htmlDoc: string | null; inFolder: boolean }) {
+  const { file } = read;
+  const { text, dataUrl }: { text?: string; dataUrl?: string } = 'tooBig' in read ? {} : read;
   const kind = fileViewKind(file);
   // Counting an SVG's drawing parses it: once per read, not per render.
-  const svgSrc = useMemo(() => (kind === 'svg' && read.text !== undefined && !svgDrawsTooMuch(read.text) ? svgImageSource(read) : null), [kind, read]);
+  const svgSrc = useMemo(() => (kind === 'svg' && !('tooBig' in read) && read.text !== undefined && !svgDrawsTooMuch(read.text) ? svgImageSource(read) : null), [kind, read]);
   if (kind === 'markdown' && text !== undefined) return <div className="wmux-bots-file-scroll"><MarkdownView text={text} t={t} total={file.bytes} /></div>;
   if (htmlDoc !== null && htmlView === 'preview') {
     return (
@@ -146,24 +157,27 @@ function FileBody({ read, t, htmlView, htmlDoc }: { read: Extract<RoomFileReadRe
     <div className="wmux-bots-file-scroll" data-bots-file-view="other">
       <p className="text-[13px] text-[var(--text-main)]">{file.name}</p>
       <p className="text-[11px] tabular-nums text-[var(--text-muted)]">{formatPreviewBytes(file.bytes)}</p>
-      <FileNote testId="no-preview">{t('botsPage.file.noPreview')}</FileNote>
+      <FileNote testId="no-preview">{t(inFolder ? ('tooBig' in read ? 'botsPage.file.tooBig' : 'botsPage.file.noPreviewFolder') : 'botsPage.file.noPreview')}</FileNote>
     </div>
   );
 }
 
 /** A bot's file beside its chat: a 44px header (the name, the size, Save a
  *  copy and Close) and the file under it. Escape or Close closes it. */
-export default function BotsFilePanel({ open, api, t, onClose, style }: {
+export default function BotsFilePanel({ open, api, t, onClose, onBack, style }: {
   open: OpenRoomFile;
   api?: RoomsApi | null;
   t: T;
   onClose: () => void;
+  /** To the list it was opened from. */
+  onBack?: () => void;
   /** The panel's width beside the chat (the splitter's). */
   style?: React.CSSProperties;
 }) {
-  const { workspaceId, file } = open;
+  const { workspaceId, file, made } = open;
+  const inFolder = made?.ref.kind === 'folder';
   const bridge = api === undefined ? roomsApi() : api;
-  const [read, setRead] = useState<RoomFileReadResult | null>(null);
+  const [read, setRead] = useState<BotFileReadResult | null>(null);
   const [saving, setSaving] = useState(false);
   const [htmlView, setHtmlView] = useState<HtmlView>('preview');
   // Parsing a page (up to the panel's text size) is once per read.
@@ -173,13 +187,15 @@ export default function BotsFilePanel({ open, api, t, onClose, style }: {
     let live = true;
     setRead(null);
     setHtmlView('preview');
-    const get = bridge?.fileRead;
+    const roomRead = bridge?.fileRead;
+    const madeRead = folderBridge()?.fileRead;
+    const get = made ? madeRead && (() => madeRead(made)) : roomRead && (() => roomRead({ workspaceId, fileId: file.id }));
     if (!get) {
       setRead({ ok: false, error: t('botsPage.file.unavailable') });
       return;
     }
-    get({ workspaceId, fileId: file.id })
-      .then((r) => { if (live) setRead(r); })
+    get()
+      .then((r: BotFileReadResult) => { if (live) setRead(r); })
       .catch((err: unknown) => { if (live) setRead({ ok: false, error: err instanceof Error ? err.message : String(err) }); });
     return () => { live = false; };
     // `t` changes with the locale only; a new file or room is a new read.
@@ -233,9 +249,21 @@ export default function BotsFilePanel({ open, api, t, onClose, style }: {
     }
   };
 
+  const reveal = async () => {
+    const show = folderBridge()?.fileReveal;
+    if (!show || !made) return;
+    const r = await show(made).catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
+    if (!r.ok) useStore.getState().pushToast({ message: t('botsPage.file.revealFailed', { error: r.error }), level: 'error' });
+  };
+
   return (
     <aside ref={asideRef} className="wmux-bots-side" data-bots-file-panel={file.id} aria-label={t('botsPage.file.panel', { name: file.name })} style={style}>
       <div className="wmux-bots-worker-head">
+        {onBack && (
+          <button type="button" data-bots-file-back onClick={onBack} aria-label={t('botsPage.files.back')} title={t('botsPage.files.back')} className={`wmux-bots-icon-button ${FOCUS_RING}`}>
+            <IconChevronDir dir="left" size={14} />
+          </button>
+        )}
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
           <span className="min-w-0 truncate text-[13px] font-[var(--title-weight,500)] text-[var(--text-main)]" title={file.name}>{file.name}</span>
           <span className="shrink-0 text-[11px] tabular-nums text-[var(--text-muted)]">{`· ${formatPreviewBytes(file.bytes)}`}</span>
@@ -253,7 +281,12 @@ export default function BotsFilePanel({ open, api, t, onClose, style }: {
             ]}
           />
         )}
-        {bridge?.fileSave && (
+        {inFolder && (
+          <Button size="sm" variant="secondary" data-bots-file-reveal onClick={() => void reveal()}>
+            {t('botsPage.file.reveal')}
+          </Button>
+        )}
+        {!made && bridge?.fileSave && (
           <Button size="sm" variant="secondary" data-bots-file-save disabled={saving} onClick={() => void save()}>
             {t('botsPage.file.save')}
           </Button>
@@ -276,7 +309,7 @@ export default function BotsFilePanel({ open, api, t, onClose, style }: {
         ) : !read.ok ? (
           <FileNote testId="error" status>{t('botsPage.file.error', { error: read.error })}</FileNote>
         ) : (
-          <FileBody read={read} t={t} htmlView={htmlView} htmlDoc={htmlDoc} />
+          <FileBody read={read} t={t} htmlView={htmlView} htmlDoc={htmlDoc} inFolder={inFolder} />
         )}
       </div>
     </aside>
