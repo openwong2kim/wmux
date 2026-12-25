@@ -325,6 +325,14 @@ export interface Workspace {
    */
   groupId?: string;
   /**
+   * The workspace's own choice whether its Claude Code and Codex panes go on by
+   * themselves after a restart. Undefined follows the app setting
+   * `claudeResumeOnStart`; read it through `resumeOnStartFor`. Never copied to
+   * another workspace: `true` also lets Claude Code come back in
+   * `bypassPermissions`, which the person chose for this workspace only.
+   */
+  resumeAgentsOnStart?: boolean;
+  /**
    * P2 — stable workspace number for the `w<wsOrdinal>` prefix of pane auto
    * names. Allocated from the global high-water `nextWorkspaceOrdinal` at
    * creation and never changed by reorder/rename, so the coordinate is stable
@@ -905,6 +913,7 @@ export interface ArchivedWorkspace {
   name: string;
   color?: string;            // WorkspaceColorId — string-typed like the persisted tag
   profile?: WorkspaceProfile;
+  resumeAgentsOnStart?: boolean; // the workspace's own choice (see Workspace)
   tree: LayoutNode;
   /** Each leaf's working directory when it was archived, in `tree`'s leaf
    *  order ('' for a leaf without a terminal cwd). Restore opens each
