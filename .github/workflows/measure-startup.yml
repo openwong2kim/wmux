@@ -6,6 +6,7 @@ permissions:
   contents: read
 jobs:
   profile:
+    if: contains(github.event.head_commit.message, '[profile]')
     strategy:
       fail-fast: false
       matrix:
@@ -23,3 +24,38 @@ jobs:
       - uses: ./.github/actions/terminal-core
       - run: npm run package
       - run: node scripts/scratch/run-trace.mjs out/wmux-win32-x64/wmux.exe 4
+  ab:
+    if: contains(github.event.head_commit.message, '[ab]')
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install -g npm@11
+      - run: npm ci
+      - uses: ./.github/actions/terminal-core
+      - shell: pwsh
+        run: |
+          $list = @()
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\ab" | Out-Null
+          Copy-Item scripts\perf-bench.mjs "$env:RUNNER_TEMP\perf-bench.mjs"
+          foreach ($line in Get-Content scripts\scratch\variants.txt) {
+            $label, $ref = $line -split ' '
+            git checkout -q -f $ref; if ($LASTEXITCODE) { throw "checkout $ref" }
+            npm run package; if ($LASTEXITCODE) { throw "package $label" }
+            Move-Item out\wmux-win32-x64 "$env:RUNNER_TEMP\ab\$label"
+            $list += @{ label = $label; exe = "$env:RUNNER_TEMP\ab\$label\wmux.exe" }
+            git checkout -q -f $env:GITHUB_SHA
+          }
+          $env:STARTUP_AB = ConvertTo-Json $list -Compress
+          $env:STARTUP_ROUNDS = '8'
+          node scripts/perf-bench.mjs --mode ci

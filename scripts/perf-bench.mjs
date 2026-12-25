@@ -467,8 +467,10 @@ const liveInstances = new Set();
 
 function makeInstance() {
   const seq = INSTANCE_SEQ++;
-  const suffix = `-bench${process.pid}r${seq}`;
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), `wmux-perf-${seq}-`));
+  let suffix = `-bench${process.pid}r${seq}`;
+  let home = null;
+  if (globalThis.__reuse) { const k = globalThis.__reuse; const m = (globalThis.__homes ??= {}); if (m[k]) ({ suffix, home } = m[k]); else { home = fs.mkdtempSync(path.join(os.tmpdir(), `wmux-perf-${seq}-`)); m[k] = { suffix, home }; } }
+  else home = fs.mkdtempSync(path.join(os.tmpdir(), `wmux-perf-${seq}-`));
   const env = {
     ...process.env,
     USERPROFILE: home,
@@ -1846,27 +1848,24 @@ process.on('exit', () => {
 });
 
 if (process.env.STARTUP_AB) {
-  // Scratch measurement: cold starts of several builds, interleaved on one machine.
   const variants = JSON.parse(process.env.STARTUP_AB);
   const rounds = Number(process.env.STARTUP_ROUNDS || 5);
-  const rows = [];
-  const cpu = os.cpus()[0]?.model;
-  console.log('AB_CPU ' + cpu);
-  for (let r = 0; r <= rounds; r++) {
-    const order = variants.map((_, i) => variants[(i + r) % variants.length]);
-    for (const v of order) {
-      useExe(v.exe);
-      try {
-        const inst = await bootFreshInstance();
-        const row = { r, label: v.label, cpu, ...inst.milestones, marks: inst.bootMarks, daemon: inst.daemonBoot };
-        await shutdownInstance(inst);
-        if (r > 0) { rows.push(row); console.log('AB_ROW ' + JSON.stringify(row)); }
-      } catch (e) { console.log('AB_ERR ' + v.label + ' ' + e.message); }
+  console.log('AB_CPU ' + os.cpus()[0]?.model);
+  for (const mode of ['first', 'returning']) {
+    const rows = [];
+    for (let r = 0; r <= rounds; r++) {
+      for (const v of variants.map((_, i) => variants[(i + r) % variants.length])) {
+        useExe(v.exe); globalThis.__reuse = mode === 'returning' ? v.label : null;
+        try {
+          const inst = await bootFreshInstance(1);
+          const row = { mode, r, label: v.label, cpu: os.cpus()[0]?.model, ...inst.milestones, marks: inst.bootMarks, daemon: inst.daemonBoot };
+          if (mode === 'returning' && r === 0) await sleep(12000);
+          await shutdownInstance(inst, { removeHome: mode === 'first' });
+          if (r > 0) { rows.push(row); console.log((mode === 'first' ? 'AB_ROW ' : 'AB_RET ') + JSON.stringify(row)); }
+        } catch (e) { console.log('AB_ERR ' + mode + ' ' + v.label + ' ' + e.message); }
+      }
     }
-  }
-  for (const v of variants) {
-    const x = rows.filter((q) => q.label === v.label).map((q) => q.firstPtyDataMs).filter(Number.isFinite);
-    console.log('AB_SUM ' + v.label.padEnd(14) + ' n=' + x.length + ' best=' + Math.min(...x) + ' median=' + median(x));
+    for (const v of variants) { const x = rows.filter((q) => q.label === v.label).map((q) => q.firstPtyDataMs).filter(Number.isFinite); console.log(`AB_SUM ${mode} ${v.label} n=${x.length} best=${Math.min(...x)} median=${median(x)}`); }
   }
   process.exit(0);
 }

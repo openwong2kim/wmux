@@ -1,0 +1,2 @@
+main origin/main
+maincache origin/claude/startup-main-compile-cache
