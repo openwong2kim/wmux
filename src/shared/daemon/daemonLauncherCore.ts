@@ -19,7 +19,7 @@ import {
 import { classifyTasklistOutput, classifyKillOutcome, type ProcessLiveness } from '../processLiveness';
 import { handleLiveness } from '../processHandleLiveness';
 import { readProcessCommandLine } from '../../main/pty/winSnapshotNative';
-import { createFileExclusive, replaceFileAtomic, unlinkIfContent } from './daemonFiles';
+import { createFileExclusive, PANE_HANDOVER_FILE, replaceFileAtomic, unlinkIfContent } from './daemonFiles';
 import { DAEMON_PROGRESS_DEFAULTS, sampleDaemonProcess, waitOutProgressingDaemon } from './daemonProgress';
 
 export interface DaemonInfo {
@@ -2095,8 +2095,14 @@ export function killDaemonByPidFileOutcome(scriptCandidates: string[] = []): Dae
   } catch {
     return 'dead'; // no pid file: no daemon recorded
   }
+  // To the pane reaper a killed daemon is a crashed one, whose panes wait for
+  // the next (daemon/paneHandover.ts). This kill is meant to end them too.
+  const endPanes = path.join(getWmuxDir(), `${PANE_HANDOVER_FILE}.end`);
+  if (process.platform === 'win32') try { fs.writeFileSync(endPanes, ''); } catch { /* they end a minute later */ }
   // Relaxed mode: no image lookup, but never a kill without script identity.
-  return killVerifiedDaemonPidOutcome(pid, { definitiveOnly: false, scriptCandidates });
+  const outcome = killVerifiedDaemonPidOutcome(pid, { definitiveOnly: false, scriptCandidates });
+  if (outcome !== 'killed') try { fs.rmSync(endPanes, { force: true }); } catch { /* the next daemon removes it */ }
+  return outcome;
 }
 
 /**

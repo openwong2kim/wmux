@@ -135,4 +135,31 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
     await rpc('daemon.shutdown');
     await until(() => second.exitCode, (code) => code !== null, 'the second daemon ends');
   }, 120_000);
+
+  // The crash case is Windows only: elsewhere a pane is its daemon's child.
+  it.runIf(win)('a crash leaves the pane to the next daemon, but not twice in a row', async () => {
+    const program = path.join(home, 'program.cjs');
+    const started = path.join(home, 'started-crash');
+    fs.writeFileSync(program, PROGRAM);
+    const first = await startDaemon();
+    const id = 'crash-pane';
+    await rpc('daemon.createSession', { id, cmd: 'cmd.exe', cwd: home, cols: 100, rows: 30, exec: { command: `"${process.execPath}" "${program}" "${started}"` } });
+    const pid = Number(await until(() => fs.readFileSync(started, 'utf8').trim(), (s) => /^\d+$/.test(s), 'the program starts'));
+    await until(() => text(id), (s) => ticks(s).length > 5, 'its output');
+    // TerminateProcess: the daemon runs nothing more.
+    first.kill();
+    await until(() => fs.existsSync(path.join(home, 'pane-handover.json')), (there) => there, 'the reaper says where the pane is');
+    expect(alive(pid)).toBe(true);
+
+    const second = await startDaemon();
+    const now = ticks(await until(() => text(id), (s) => ticks(s).length > 0, 'the pane goes on')).pop()!;
+    await until(() => text(id), (s) => (ticks(s).pop() ?? 0) > now + 20, 'its output goes on');
+    expect(alive(pid)).toBe(true);
+    expect(fs.readFileSync(started, 'utf8')).toBe(`${pid}\n`);
+    expect(await rpc('daemon.listSessions')).toEqual([expect.objectContaining({ id, state: 'detached' })]);
+
+    second.kill();
+    await until(() => alive(pid), (up) => !up, 'a second crash soon after ends the pane');
+    expect(fs.existsSync(path.join(home, 'pane-handover.json'))).toBe(false);
+  }, 120_000);
 });

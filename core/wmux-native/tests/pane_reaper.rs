@@ -22,6 +22,7 @@ const LIMIT_FLAGS_OFFSET: usize = 16;
 /// What the daemon duplicates a pane's job and shell with (pane_reaper_win.rs in wmux-term).
 const JOB_ACCESS: u32 = 0x0004 | 0x0002;
 const SHELL_ACCESS: u32 = 0x0010_0000 | 0x0001 | 0x1000;
+const ALL_ACCESS: u32 = 0x001F_FFFF;
 /// SYNCHRONIZE | EVENT_MODIFY_STATE.
 const EVENT_ACCESS: u32 = 0x0010_0000 | 0x0002;
 
@@ -362,6 +363,87 @@ fn held_panes_nobody_takes_are_stopped() {
     reaper.input = None;
     assert!(ends_within(&mut held.shell, 10_000));
     assert!(reaper.exits_within(10_000));
+}
+
+/// A crashed daemon that had told its reaper to stand by, with one whole pane.
+/// The pane's console host sits in the daemon's own job, beside a helper.
+fn crashed_standing_by(file: &std::path::Path, taken: Handle, ms: u32) -> (Reaper, Held, Held) {
+    let mut daemon = Daemon::start();
+    let mut reaper = Reaper::start(&daemon);
+    let pane = Held::new();
+    // Its `shell` plays the console host.
+    let mut of_daemon = Held::new();
+    of_daemon.add(ping());
+    reaper.hand(1, &pane);
+    let same = |handle| reaper.give(handle, ALL_ACCESS);
+    let event = reaper.give(taken, EVENT_ACCESS);
+    let job = same(of_daemon.job);
+    reaper.send(&format!("standby {event} {job} {ms} {}", file.display()));
+    let handles = [
+        taken,
+        of_daemon.shell.as_raw_handle(),
+        taken,
+        taken,
+        pane.shell.as_raw_handle(),
+        pane.job,
+    ];
+    let handles = handles.map(|h| same(h).to_string()).join(" ");
+    reaper.send(&format!("whole 1 {handles}"));
+    settle();
+    daemon.crash();
+    of_daemon.close_job();
+    reaper.input = None;
+    (reaper, pane, of_daemon)
+}
+
+#[test]
+fn a_crash_leaves_whole_panes_to_the_next_daemon() {
+    let file = std::env::temp_dir().join(format!("wmux reaper {}.json", std::process::id()));
+    let taken = taken_event();
+    let (mut reaper, mut pane, mut of_daemon) = crashed_standing_by(&file, taken, 60_000);
+    assert!(
+        ends_within(&mut of_daemon.others[0], 5_000),
+        "the daemon's other processes end with it"
+    );
+    assert!(!reaper.exits_within(1_000), "it waits for the next daemon");
+    assert!(alive(&mut pane.shell));
+    assert!(alive(&mut of_daemon.shell), "the pane's console host stays");
+    let left = std::fs::read_to_string(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    assert!(
+        left.contains(&format!("\"pid\":{},\"handles\"", pane.shell.id())),
+        "{left}"
+    );
+    assert_ne!(unsafe { SetEvent(taken) }, 0);
+    assert!(reaper.exits_within(5_000));
+    assert!(reaper.exited_cleanly());
+    assert!(alive(&mut pane.shell), "it stopped nothing");
+    assert!(
+        !ends_within(&mut of_daemon.shell, 500),
+        "the console host outlives the crashed daemon's job"
+    );
+}
+
+#[test]
+fn whole_panes_of_a_daemon_ended_to_stop_them_are_stopped_at_once() {
+    let file = std::env::temp_dir().join(format!("wmux reaper end {}.json", std::process::id()));
+    let end = format!("{}.end", file.display());
+    std::fs::write(&end, "").unwrap();
+    let (mut reaper, mut pane, mut of_daemon) = crashed_standing_by(&file, taken_event(), 60_000);
+    assert!(ends_within(&mut pane.shell, 10_000));
+    assert!(reaper.exits_within(10_000));
+    assert!(ends_within(&mut of_daemon.shell, 5_000));
+    assert!(!file.exists() && !std::path::Path::new(&end).exists());
+}
+
+#[test]
+fn a_crash_stops_whole_panes_nobody_takes() {
+    let file = std::env::temp_dir().join(format!("wmux reaper late {}.json", std::process::id()));
+    let (mut reaper, mut pane, mut of_daemon) = crashed_standing_by(&file, taken_event(), 1_000);
+    assert!(ends_within(&mut pane.shell, 10_000));
+    assert!(reaper.exits_within(10_000));
+    assert!(ends_within(&mut of_daemon.shell, 5_000), "the host ends with its job");
+    assert!(!file.exists());
 }
 
 #[test]

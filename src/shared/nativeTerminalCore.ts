@@ -57,6 +57,9 @@ export interface NativeTerminalCore {
    *  process ends. The last step of a daemon that leaves them to the next one; `unholdPanes` calls it off. */
   holdPanes?(ms: number): PanesHeld;
   unholdPanes?(): void;
+  /** `pane-handover-v1` (Windows): if this process crashes, the reaper keeps its panes for `ms` and
+   *  writes `file`, which tells the next daemon where. `daemonJob`: the handle of the job this process is in. */
+  standByForCrash?(ms: number, file: string, daemonJob?: string): void;
   /** The process that keeps an earlier daemon's panes. Throws when `pid` is not the one created at `created`. */
   PaneHolder?: new (pid: number, created?: string) => NativePaneHolder;
   /** The running reaper's pid, null when none runs. */

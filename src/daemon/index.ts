@@ -1,7 +1,7 @@
 // Must stay the first import: turns off working-directory executable lookup (Windows) before any module runs.
 import '../shared/exeSearchGuard';
 import { isInternalForkPayload } from '../shared/hooks/internalFork';
-import { releaseDaemonFiles, replaceFileOrWrite, unlinkIfContent } from '../shared/daemon/daemonFiles';
+import { PANE_HANDOVER_FILE, releaseDaemonFiles, replaceFileOrWrite, unlinkIfContent } from '../shared/daemon/daemonFiles';
 import { terminalCoreLoadError, terminalCoreRuntime, terminalCoreSelection } from '../shared/terminalCoreSettings';
 import { labsSettingsAtStartup } from '../shared/labsSettings';
 import { collectDaemonMemoryDiagnostics } from './memoryDiagnostics';
@@ -25,7 +25,7 @@ import { CodexRelayUnavailableError } from './web/codexTuiRelay';
 import { paneCodexSettings } from './web/paneCodexSettings';
 import { createPaneJob } from './paneJob';
 import { createNativePaneStop } from './nativePaneStop';
-import { leavePanes, paneHolding, parseNextDaemon, takePanes, type NextDaemon, type PanesToTake } from './paneHandover';
+import { leavePanes, paneHolding, parseNextDaemon, standByForCrash, takePanes, type NextDaemon, type PanesToTake } from './paneHandover';
 import { adoptTerminalPty } from '../shared/terminalPty';
 import { loadNativeTerminalCore } from '../shared/nativeTerminalCore';
 import { CodexPaneRelays, paneCodexHome } from './web/codexPaneRelays';
@@ -1631,7 +1631,7 @@ function getBootIdSync(): string {
 const PID_FILE = path.join(wmuxDir, 'daemon.pid');
 const LOCK_FILE = path.join(wmuxDir, 'daemon.lock');
 /** Panes left for the next daemon (paneHandover.ts); there only between two daemons. */
-const HANDOVER_FILE = path.join(wmuxDir, 'pane-handover.json');
+const HANDOVER_FILE = path.join(wmuxDir, PANE_HANDOVER_FILE);
 // Issue #546 — "I am booting, do not kill me" marker. Lives only for the span
 // between lock acquisition and the pipe file being written. See acquireLock().
 const BOOT_MARKER_FILE = path.join(wmuxDir, 'daemon-booting');
@@ -2423,6 +2423,8 @@ function finishRecoveredPane(sessionManager: DaemonSessionManager, recoveredId: 
 // ConPTY error-87 retries for a recovered session's spawn (see the loop in
 // recoverSessions); a held user shell's promote gets the same budget (#3049).
 const RECOVERY_PTY_RETRIES = 8;
+/** This daemon went on with panes a crashed one left (paneHandover.ts). */
+let tookFromCrash = false;
 
 /**
  * Goes on with the panes the daemon before this one left (paneHandover.ts).
@@ -2432,18 +2434,20 @@ const RECOVERY_PTY_RETRIES = 8;
  */
 async function adoptPanes(
   left: PanesToTake,
+  stateWriter: StateWriter,
   sessions: DaemonSession[],
   sessionManager: DaemonSessionManager,
   processMonitor: ProcessMonitor,
 ): Promise<Set<string>> {
   const adopted = new Set<string>();
   for (const session of sessions) {
-    const handed = left.panes.get(session.id);
+    const handed = left.of(session);
     if (!handed || session.state === 'dead') continue;
     try {
       if (handed.pid !== session.pid) throw new Error(`it holds pid ${handed.pid}, not ${session.pid}`);
       let scrollbackData: Buffer | undefined;
-      if (session.bufferDumpPath && fs.existsSync(session.bufferDumpPath)) scrollbackData = readBufferDump(session.bufferDumpPath);
+      const dump = session.bufferDumpPath ?? (left.crashed ? stateWriter.getBufferDumpPath(session.id) : undefined);
+      if (dump && fs.existsSync(dump)) scrollbackData = readBufferDump(dump);
       const pane = sessionManager.adoptSession({
         id: session.id,
         cmd: session.cmd,
@@ -2470,7 +2474,8 @@ async function adoptPanes(
           sessionManager.emit('session:died', { id: pane.id, exitCode: null, reason: 'recovery' });
         }
       });
-      if (session.bufferDumpPath) removeBufferDump(session.bufferDumpPath);
+      // After a crash it stays until the next periodic dump: it is all there is.
+      if (session.bufferDumpPath && !left.crashed) removeBufferDump(session.bufferDumpPath);
       adopted.add(session.id);
     } catch (err) {
       log('warn', `[handover] pane ${session.id} could not be taken over; restoring it instead:`, err);
@@ -2479,7 +2484,7 @@ async function adoptPanes(
     }
   }
   if (!left.done()) log('warn', '[handover] the pane reaper could not be told; it ends the panes nobody took by itself');
-  log('info', `[handover] took over ${adopted.size} of ${left.panes.size} pane(s), still running`);
+  log('info', `[handover] took over ${adopted.size} of ${left.size} pane(s)${left.crashed ? ' of a crashed daemon' : ''}, still running`);
   return adopted;
 }
 
@@ -2558,9 +2563,22 @@ async function recoverSessions(
   }
 
   // Panes the last daemon left running for this one (paneHandover.ts).
-  const left = terminalCoreMissing === null
+  const taken = terminalCoreMissing === null
     ? takePanes({ file: HANDOVER_FILE, log, open: (pid, created) => new (loadNativeTerminalCore('pane-handover-v1').PaneHolder!)(pid, created) })
     : null;
+
+  // A crash asks nobody first (handoverBlocker): what depended on the dead
+  // daemon is recovered as after any crash, its old shell stopped below. A
+  // Codex pane runs through a relay in the daemon.
+  const left = taken && taken.crashed ? {
+    ...taken,
+    of: (s: { id: string; pid: number }) => {
+      const session = state.sessions.find((x) => x.id === s.id);
+      const lost = automationRunPtyIds.has(s.id) || session?.codexRelayResume !== undefined || session?.lastDetectedAgent === 'codex';
+      return lost ? undefined : taken.of(s);
+    },
+  } : taken;
+  tookFromCrash = left?.crashed === true;
 
   // Stop each live session's previous shell if it is still running and is
   // ours. Each check costs a tasklist call, plus a process probe when the pid
@@ -2575,7 +2593,7 @@ async function recoverSessions(
     : startLeftoverShellReaps(
       state.sessions.filter((s) =>
         s.state !== 'dead' && s.state !== 'suspended' && recoverableIds.has(s.id)
-        && !automationRunPtyIds.has(s.id) && !isWslShell(s.cmd) && !left?.panes.has(s.id)
+        && !automationRunPtyIds.has(s.id) && !isWslShell(s.cmd) && !left?.of(s)
         && leftoverReapEligible(s, sameBootProven)),
       {
         limit: 6,
@@ -2603,7 +2621,7 @@ async function recoverSessions(
   };
 
   // Before anything below starts a shell.
-  const adoptedIds = left ? await adoptPanes(left, state.sessions, sessionManager, processMonitor) : new Set<string>();
+  const adoptedIds = left ? await adoptPanes(left, stateWriter, state.sessions, sessionManager, processMonitor) : new Set<string>();
   for (const id of adoptedIds) recoveredIds.add(id);
   if (adoptedIds.size > 0) changed = true;
 
@@ -13244,6 +13262,11 @@ async function main(): Promise<void> {
   await paneTreePausesRef.endLeftovers();
   const maxRecover = Math.min(config.session.maxSessions, MAX_RECOVER_SESSIONS);
   await recoverSessions(stateWriter, sessionManager, processMonitor, maxRecover);
+  if (process.platform === 'win32') {
+    try {
+      standByForCrash({ native: loadNativeTerminalCore('pane-handover-v1'), file: HANDOVER_FILE, daemonJob: () => paneJob.daemonJob(), afterCrash: tookFromCrash, log });
+    } catch { /* no such core: panes end with a crash */ }
+  }
   // Install only after the complete recovery pass; an early partial manager
   // snapshot must not overwrite sessions still waiting to be recovered.
   persistCodexRelayState = (id,owner) => {

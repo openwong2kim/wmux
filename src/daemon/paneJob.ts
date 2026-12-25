@@ -116,6 +116,8 @@ export interface PaneJob {
   spawnMark(): bigint | null;
   /** Put a pane shell the daemon just spawned in the job. Never throws. */
   contain(pid: number, spawnMark: bigint | null): void;
+  /** The job's handle once the daemon is in it, else null. */
+  daemonJob(): bigint | null;
   /** Before a clean exit: closing the job no longer ends what is in it. Never throws. */
   disarm(): void;
   /** Ping diagnostics: how shells join the job, shells in it, and shells it could not take. */
@@ -319,6 +321,7 @@ export function createPaneJob(opts: {
         else opts.log('warn', `[pane-job] joining the job threw (${errorText(err)}); pane shells are assigned one by one`);
       }
     },
+    daemonJob: () => (inherit ? job : null),
     spawnMark() {
       if (disabled || inherit) return null;
       try {

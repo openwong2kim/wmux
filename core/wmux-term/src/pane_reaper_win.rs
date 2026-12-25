@@ -179,6 +179,17 @@ struct Held {
     shell: OwnedHandle,
     /// The pane's console host pid read at its spawn; 0 when unknown.
     host: u32,
+    /// Copies of its pseudoconsole's control pipe and host process and of its
+    /// output and input pipes, for `stand_by`. None on the in-box ConPTY.
+    console: Option<[OwnedHandle; 4]>,
+}
+
+/// `stand_by`'s arguments, sent to every reaper.
+struct StandBy {
+    ms: u32,
+    file: String,
+    /// The daemon's own job, when the daemon is in it.
+    job: Option<RawJob>,
 }
 
 #[derive(Default)]
@@ -190,6 +201,7 @@ struct Reaper {
     panes: HashMap<u64, Held>,
     /// The "keep background processes" setting, sent to every reaper.
     keep: bool,
+    stand_by: Option<StandBy>,
     disarmed: bool,
     failures: u32,
 }
@@ -236,8 +248,9 @@ pub(crate) fn running_pid() -> Option<u32> {
 }
 
 /// After a pane spawns: hand its job and shell to the reaper, and keep them
-/// to hand again to a restarted one.
-pub(crate) fn hand_over(id: u64, job: &Arc<RawJob>, shell: Handle) {
+/// to hand again to a restarted one. `console` is its pseudoconsole's control
+/// pipe, host process, output and input, where another process can go on with it.
+pub(crate) fn hand_over(id: u64, job: &Arc<RawJob>, shell: Handle, console: Option<[Handle; 4]>) {
     // Read now: after a crash the host is gone, and so is what it named.
     let host = crate::pane_stop_win::console_host_of(shell).unwrap_or(0);
     let Some(shell) = duplicate(
@@ -249,16 +262,30 @@ pub(crate) fn hand_over(id: u64, job: &Arc<RawJob>, shell: Handle) {
         return;
     };
     let shell = unsafe { OwnedHandle::from_raw_handle(shell) };
+    let console = console.and_then(|handles| {
+        let me = unsafe { GetCurrentProcess() };
+        let copies = handles.map(|h| duplicate(h, me, 0, DUPLICATE_SAME_ACCESS));
+        let copies = copies.map(|h| h.map(|h| unsafe { OwnedHandle::from_raw_handle(h) }));
+        let [Some(control), Some(host), Some(output), Some(input)] = copies else {
+            return None;
+        };
+        Some([control, host, output, input])
+    });
     let Ok(mut state) = reaper().lock() else {
         return;
     };
+    let state = &mut *state;
     let held = Held {
         job: Arc::downgrade(job),
         shell,
         host,
+        console,
     };
     if let Some(running) = &mut state.running {
         send_pane(running, id, job, &held);
+        if state.stand_by.is_some() {
+            send_whole(running, id, job, &held);
+        }
     }
     state.panes.insert(id, held);
 }
@@ -285,6 +312,89 @@ pub(crate) fn set_keep(keep: bool) {
     state.keep = keep;
     if let Some(running) = &mut state.running {
         send(running, &format!("keep {}", u8::from(keep)));
+    }
+}
+
+/// From now on a crash of this daemon leaves its panes to the next one: the
+/// reaper holds all of each pane, writes `file` once this process ended
+/// without a word, and keeps the panes for `ms`. `job` is the daemon's own
+/// job, whose other members end as they do without this.
+pub(crate) fn stand_by(ms: u32, file: String, job: Option<usize>) -> Result<(), String> {
+    if file.contains(['\r', '\n']) {
+        return Err("a path on more than one line".into());
+    }
+    let job = match job {
+        Some(value) => Some(RawJob::duplicate(value as Handle).ok_or("not a job")?),
+        None => None,
+    };
+    let mut state = reaper().lock().map_err(|_| "pane reaper state poisoned")?;
+    if state.stand_by.is_some() {
+        return Ok(());
+    }
+    state.stand_by = Some(StandBy { ms, file, job });
+    send_stand_by(&mut state);
+    Ok(())
+}
+
+/// Tell the running reaper to stand by, and hand it all of every live pane.
+fn send_stand_by(state: &mut Reaper) {
+    let (Some(running), Some(by)) = (&mut state.running, &state.stand_by) else {
+        return;
+    };
+    if !running.broke_away {
+        return;
+    }
+    let target = running.process.as_raw_handle();
+    let event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, std::ptr::null()) };
+    if event.is_null() {
+        return;
+    }
+    let event = unsafe { OwnedHandle::from_raw_handle(event) };
+    let Some(event) = duplicate(event.as_raw_handle(), target, EVENT_ACCESS, 0) else {
+        return;
+    };
+    let job = by
+        .job
+        .as_ref()
+        .and_then(|job| duplicate(job.handle(), target, 0, DUPLICATE_SAME_ACCESS));
+    if by.job.is_some() && job.is_none() {
+        // It could not spare the consoles in that job.
+        crate::pane_handover_win::close_in(target, &[event as usize]);
+        return;
+    }
+    let job = job.map_or(0, |job| job as usize);
+    send(
+        running,
+        &format!("standby {} {job} {} {}", event as usize, by.ms, by.file),
+    );
+    for (id, held) in &state.panes {
+        if let Some(job) = held.job.upgrade() {
+            send_whole(running, *id, &job, held);
+        }
+    }
+}
+
+/// All of a pane, for `stand_by`. A pane it cannot be given ends with a crash
+/// as before.
+fn send_whole(running: &mut Running, id: u64, job: &RawJob, held: &Held) {
+    let Some([control, host, output, input]) = &held.console else {
+        return;
+    };
+    if !running.broke_away || running.stuck {
+        return;
+    }
+    let ours = [
+        control.as_raw_handle(),
+        host.as_raw_handle(),
+        output.as_raw_handle(),
+        input.as_raw_handle(),
+        held.shell.as_raw_handle(),
+        job.handle(),
+    ];
+    let target = running.process.as_raw_handle();
+    if let Ok(values) = crate::pane_handover_win::copy_all(ours, target) {
+        let values = values.map(|v| v.to_string()).join(" ");
+        send(running, &format!("whole {id} {values}"));
     }
 }
 
@@ -359,6 +469,7 @@ fn launch(state: &mut Reaper) -> Result<(), String> {
             }
         }
     }
+    send_stand_by(state);
     Ok(())
 }
 

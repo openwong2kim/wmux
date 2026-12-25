@@ -7,6 +7,10 @@
  * daemon is the same process: the daemon calls execve, and its panes stay its
  * children. All panes move, or none: a daemon that cannot move them all goes
  * on as it was.
+ *
+ * A Windows daemon that crashes leaves its panes too (standByForCrash): the
+ * reaper holds all of each pane from its start and writes the same file. It
+ * knows no session ids, so its panes are found by their shells' pids.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -51,7 +55,7 @@ export interface LeavingPane {
 }
 
 interface HandedRecord { id: string; pid: number; handles: string[]; partial: string }
-interface HandoverFile { version: 1; holder: PanesHeld; panes: HandedRecord[] }
+interface HandoverFile { version: 1; crashed?: boolean; holder: PanesHeld; panes: HandedRecord[] }
 
 export type LeaveResult =
   | { ok: true; panes: number; letGo: () => void }
@@ -126,10 +130,15 @@ export async function leavePanes(opts: {
   };
 }
 
+type LeftPane = { pid: number; pane: HandedPane };
+
 export interface PanesToTake {
   holder: NativePaneHolder;
-  /** By session id. */
-  panes: Map<string, { pid: number; pane: HandedPane }>;
+  /** The last daemon crashed: what it had not saved is lost, and so is what only it knew. */
+  crashed: boolean;
+  size: number;
+  /** What it left of this session. */
+  of: (session: { id: string; pid: number }) => LeftPane | undefined;
   /** Every pane was taken or given up: the reaper ends, and with it the copies nobody took. */
   done: () => boolean;
 }
@@ -150,9 +159,16 @@ export function takePanes(opts: {
     const content = parseHandover(JSON.parse(text));
     if (!content) throw new Error('not a handover file');
     const holder = opts.open(content.holder.pid, content.holder.created);
+    const crashed = content.crashed === true;
+    const panes = new Map<string | number, LeftPane>(content.panes.map((p) => [
+      crashed ? p.pid : p.id,
+      { pid: p.pid, pane: { handles: p.handles, partial: Buffer.from(p.partial, 'base64') } },
+    ]));
     return {
       holder,
-      panes: new Map(content.panes.map((p) => [p.id, { pid: p.pid, pane: { handles: p.handles, partial: Buffer.from(p.partial, 'base64') } }])),
+      crashed,
+      size: panes.size,
+      of: ({ id, pid }) => panes.get(crashed ? pid : id),
       done: () => holder.taken(content.holder.event),
     };
   } catch (err) {
@@ -166,7 +182,40 @@ function parseHandover(raw: unknown): HandoverFile | null {
   const holder = file?.holder;
   if (file?.version !== 1 || !Array.isArray(file.panes)) return null;
   if (!holder || !Number.isInteger(holder.pid) || typeof holder.created !== 'string' || typeof holder.event !== 'string') return null;
-  const whole = file.panes.every((p) => typeof p?.id === 'string' && Number.isInteger(p.pid) && typeof p.partial === 'string'
+  // The reaper's own file names neither the session nor a cut character.
+  const panes = file.crashed === true ? file.panes.map((p) => ({ ...p, id: '', partial: '' })) : file.panes;
+  const whole = panes.every((p) => typeof p?.id === 'string' && Number.isInteger(p.pid) && typeof p.partial === 'string'
     && Array.isArray(p.handles) && p.handles.every((h) => typeof h === 'string'));
-  return whole ? (file as HandoverFile) : null;
+  return whole ? { ...(file as HandoverFile), panes } : null;
+}
+
+/** How long a daemon that took panes from a crashed one must run before a crash of its own leaves them again. */
+export const CRASH_LOOP_MS = 60_000;
+
+/**
+ * From now on, a crash of this daemon leaves its panes to the next one. A pane
+ * whose output crashes the daemon would crash each next one too, so after a
+ * crash this waits: a second one soon after ends the panes, as before.
+ */
+export function standByForCrash(opts: {
+  native: Pick<NativeTerminalCore, 'standByForCrash'>;
+  file: string;
+  daemonJob: () => bigint | null;
+  afterCrash: boolean;
+  log: (level: 'info' | 'warn', message: string) => void;
+  graceMs?: number;
+}): void {
+  if (!opts.native.standByForCrash) return;
+  // Written for a daemon before this one, which did not end by it.
+  try { fs.rmSync(`${opts.file}.end`, { force: true }); } catch { /* a crash then ends the panes */ }
+  const start = (): void => {
+    try {
+      opts.native.standByForCrash!(opts.graceMs ?? HANDOVER_GRACE_MS, opts.file, opts.daemonJob()?.toString());
+      opts.log('info', '[handover] panes outlive a crash of this daemon');
+    } catch (err) {
+      opts.log('warn', `[handover] panes end with a crash of this daemon (${err instanceof Error ? err.message : String(err)})`);
+    }
+  };
+  if (opts.afterCrash) setTimeout(start, CRASH_LOOP_MS).unref();
+  else start();
 }
