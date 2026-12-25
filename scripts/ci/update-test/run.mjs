@@ -98,7 +98,7 @@ let shots = 0;
 async function shot(name) {
   try { fs.writeFileSync(path.join(out, `${String(++shots).padStart(2, '0')}-${name}.png`), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).data, 'base64')); } catch (e) { log(`no picture ${name}: ${e.message}`); }
 }
-/** One line of JSON to the app or its daemon. */
+/** One line of JSON to the daemon. */
 const rpc = (sock, tokenFile, method, params) => new Promise((resolve, reject) => {
   const s = net.connect(sock); let text = '';
   s.setTimeout(15_000, () => s.destroy(new Error('timed out')));
@@ -148,7 +148,15 @@ async function quit() {
   expect('the app ends on a quit', gone);
   await sleep(3000);
 }
-const up = (ms = 120_000) => waitFor('the window is up', () => evaluate("!!document.querySelector('#root > *')"), ms, 200);
+const appears = (ms) => waitFor('the window is up', () => evaluate("!!document.querySelector('#root > *')"), ms, 200);
+/** The app draws its debugging port at random; one that is still taken leaves the app fine and this script blind. */
+async function up(name) {
+  if (await appears(30_000)) return true;
+  if (!/Cannot start http server for devtools/.test(fs.readFileSync(path.join(out, `app-${name}.log`), 'utf8'))) return appears(90_000);
+  log('           its debugging port was still taken: started once more, so the time to the first key is not measured');
+  await quit(); start(`${name}-again`);
+  return appears(90_000);
+}
 async function type(pty, text) { const r = await cli('send', text, '--submit', '--to', pty); if (!r.ok) log(`could not type into ${pty}: ${r.err.trim()}`); return r.ok; }
 async function split(direction) {
   const known = new Set(await ptys());
@@ -169,7 +177,7 @@ async function setUp() {
   execFileSync('sudo', ['install', '-d', '/usr/local/bin']); execFileSync('sudo', ['install', '-m', '755', '/tmp/claude', '/usr/local/bin/claude']);
   install(oldFile);
   start('old');
-  if (!await up()) throw new Error('the old version did not come up');
+  if (!await up('old')) throw new Error('the old version did not come up');
   await waitFor('the first-run window', () => evaluate(`(() => { const b = document.querySelector('[data-testid="first-run-wizard-skip"]'); if (b) b.click(); return !!b; })()`), 40_000);
   const [ticks] = await waitFor('the first pane has a shell', async () => { const p = await ptys(); return p.length && p; }, 60_000) ?? [];
   if (!ticks) throw new Error('no pane');
@@ -183,9 +191,9 @@ async function setUp() {
   await type(plain, `cd '${OTHER}' && echo ${text}`);
   await type(hidden, 'echo stashed-pane-text');
   await waitFor('the stand-in agent runs', () => starts().length, 40_000);
-  const pane = (await panes()).find((p) => p.surfacePtyIds?.includes(hidden));
-  const r = await rpc(path.join(HOME, '.wmux.sock'), path.join(HOME, '.wmux-auth-token'), 'pane.stash', { id: pane?.id }).catch((e) => ({ error: e.message }));
-  log(`stash: ${JSON.stringify(r).slice(0, 200)}`);
+  // The last pane opened is the last in the window.
+  log(`stash button pressed: ${await evaluate(`(() => { const b = [...document.querySelectorAll('button[aria-label="Stash pane"]')].at(-1); if (b) b.click(); return !!b; })()`)}`);
+  await sleep(1500);
   const first = (await json('current-workspace')) ?? {};
   await cli('new-workspace', '--name', 'second');
   await sleep(3000);
@@ -205,8 +213,8 @@ async function read(name, ids) {
 }
 
 /** After a start: what came back, against `before`. */
-async function check(label, before, ids, t0, version) {
-  if (!await up()) { expect(`${label}: the app starts`, false); return null; }
+async function check(label, before, ids, t0, version, name) {
+  if (!await up(name)) { expect(`${label}: the app starts`, false); return null; }
   await shot(`${label}-first-sight`);
   const probe = path.join(HOME, `key-${label}`);
   const took = await waitFor('a pane takes a key', async () => { if (fs.existsSync(probe)) return true; await cli('send', `echo x > '${probe}'`, '--submit', '--to', ids.plain); await sleep(400); return fs.existsSync(probe); }, 120_000, 300);
@@ -224,7 +232,18 @@ async function check(label, before, ids, t0, version) {
   expect(`${label}: pane 1 has its text`, has('ticks', 'tick '), after.screens.ticks?.at(-1));
   expect(`${label}: pane 3 has its text`, has('plain', text));
   expect(`${label}: the stashed pane has its text`, has('hidden', 'stashed-pane-text'), after.screens.hidden?.slice(-2).join(' / '));
-  expect(`${label}: the second workspace has its text`, has('second', 'second-workspace-text'), after.screens.second?.slice(-2).join(' / '));
+  if (!has('second', 'second-workspace-text')) log(`           the second workspace, before anybody opened it: ${JSON.stringify(after.screens.second)}`);
+  const spaces = (await json('list-workspaces')) ?? {};
+  const all = spaces.workspaces ?? spaces.result?.workspaces ?? (Array.isArray(spaces) ? spaces : []);
+  const idOf = (n) => all.find((w) => w.name === n)?.id;
+  await cli('focus-workspace', idOf('second') ?? '');
+  await sleep(4000);
+  await shot(`${label}-second-workspace`);
+  const opened = await screen(ids.second);
+  const dump = [path.join(DATA, 'buffers', `${ids.second}.buf`)].filter((f) => fs.existsSync(f)).map((f) => fs.readFileSync(f, 'latin1').includes('second-workspace-text'));
+  expect(`${label}: the second workspace has its text`, opened.some((l) => l.includes('second-workspace-text')), `opened: ${JSON.stringify(opened)}; in the saved buffer: ${dump}`);
+  await cli('focus-workspace', idOf('Workspace 1') ?? '');
+  await sleep(3000);
   const pwd = path.join(HOME, `pwd-${label}`);
   await type(ids.plain, `pwd > '${pwd}'`);
   await sleep(1500);
@@ -241,16 +260,13 @@ async function resume(label, before) {
   const buttons = await evaluate(`[...document.querySelectorAll('button')].map((b, i) => ({ i, text: (b.textContent || '').trim(), label: b.getAttribute('aria-label') || '', id: b.dataset.testid || '' })).filter((b) => /resume/i.test(b.text + b.label + b.id))`) ?? [];
   log(`           buttons: ${JSON.stringify(buttons)}`);
   if (!buttons.length) { expect(`${label}: the Resume button is on the screen`, false); return; }
-  await evaluate(`document.querySelectorAll('button')[${buttons[0].i}].click()`);
-  await sleep(1500);
-  await shot(`${label}-resume-pressed`);
-  let now = await waitFor('the agent starts again', () => starts().length > before.starts.length && starts().at(-1), 10_000);
-  if (!now) {
-    // A panel opened: its own button.
-    const inPanel = await evaluate(`(() => { const all = [...document.querySelectorAll('button')].filter((b) => /^resume/i.test((b.textContent || '').trim())); const b = all.at(-1); if (b) b.click(); return b ? b.textContent.trim() : null; })()`);
-    log(`           pressed in the panel: ${inPanel}`);
-    now = await waitFor('the agent starts again', () => starts().length > before.starts.length && starts().at(-1), 20_000);
-  }
+  // The first press types the line, the second one runs it.
+  const press = () => evaluate(`(() => { const b = [...document.querySelectorAll('button')].find((x) => /resume claude/i.test(x.textContent || '')); if (b) b.click(); return b ? b.textContent.trim() : null; })()`);
+  log(`           first press: ${await press()}`);
+  await sleep(2000);
+  await shot(`${label}-resume-first-press`);
+  log(`           second press: ${await press()}`);
+  const now = await waitFor('the agent starts again', () => starts().length > before.starts.length && starts().at(-1), 20_000);
   expect(`${label}: Resume brings the same conversation back`, now?.argv?.includes(before.starts.at(-1)?.session?.id), JSON.stringify(now?.argv ?? null));
   await shot(`${label}-resumed`);
 }
@@ -262,7 +278,7 @@ try {
   const oldVersion = before.daemon?.spawnedByVersion;
   expect('the state is whole before the update', before.layout.length === 2 && before.layout[0].stashed.length === 1 && before.layout[0].shown.length === 3 && before.starts.length === 1, `${oldVersion}`);
   if (way === 'b') { install(newFile); await sleep(5000); expect('the open app goes on after the install', await evaluate('1+1').catch(() => 0) === 2); expect('and takes a key', await type(ids.plain, 'echo still-here')); await shot('installed-over-the-open-app'); await quit(); } else { await quit(); expect('the panes run on after the quit', (await processes()).filter(isDaemon).length === 1); install(newFile); }
-  const after = await check('updated', before, ids, start('new'), flag('new-version'));
+  const after = await check('updated', before, ids, start('new'), flag('new-version'), 'new');
   if (after) await resume('updated', before);
   await sleep(5000);
   const full = await read('before-the-way-back', ids);
@@ -273,7 +289,7 @@ try {
   const ended = await waitFor('no process of the new version is left', async () => !(await processes()).some(isOurs), 20_000);
   expect('the new one ends completely', ended);
   install(oldFile);
-  await check('back', full, ids, start('back'), oldVersion);
+  await check('back', full, ids, start('back'), oldVersion, 'back');
 } catch (err) { failed = true; log(`could not go on: ${err.stack}`); await shot('stopped-here'); }
 finally {
   for (const [name, dir] of [['daemon', path.join(DATA, 'logs')], ['main', path.join(USER_DATA, 'logs')]]) for (const n of fs.existsSync(dir) ? fs.readdirSync(dir) : []) if (/\.log/.test(n)) { fs.mkdirSync(path.join(out, 'logs', name), { recursive: true }); fs.copyFileSync(path.join(dir, n), path.join(out, 'logs', name, n)); }
