@@ -112,6 +112,30 @@ export function keyReason(a: { bot: { botId: string; name: string }; keys: reado
   };
 }
 
+/** Several reasons to ask about one start: one question, whose yes is for all
+ *  of them. The first gives the title; a line two of them bring stands once;
+ *  it ends when any of them has no answer any more. */
+export function joinReasons(first: AskReason, ...more: readonly AskReason[]): AskReason {
+  const all = [first, ...more];
+  const also = [...new Set(all.flatMap((r) => r.also ?? []))];
+  const above = new Map(all.flatMap((r) => r.above).map((l) => [l.code, l]));
+  return {
+    ...first,
+    items: all.flatMap((r) => r.items),
+    subject: all.map((r) => r.subject).join(' and '),
+    keys: all.flatMap((r) => r.keys),
+    ...(also.length > 0 ? { also } : {}),
+    above: [...above.values()],
+    closedNow: () => {
+      for (const r of all) {
+        const closed = r.closedNow();
+        if (closed) return closed;
+      }
+      return null;
+    },
+  };
+}
+
 /** Where a connection leads: its address, or the program it runs. Pure. */
 export function connectorAddress(c: Pick<Connector, 'remote' | 'stdio'>): string {
   return c.remote?.url ?? [c.stdio?.command ?? '', ...(c.stdio?.args ?? [])].join(' ').trim();

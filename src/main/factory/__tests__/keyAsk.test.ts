@@ -10,7 +10,7 @@ import type { Connector } from '../../../shared/botConnector';
 import { ApprovalService, KEY_ASKS_PER_BOT, type ApprovalWake } from '../approvals';
 import type { BotNoticeInput } from '../botNotices';
 import { setConnectorStore, type ConnectorStore } from '../connectorStore';
-import { KeyAsks, keyAskFingerprint, keyReason, setKeyAsks, type KeyAskInput } from '../keyAsk';
+import { KeyAsks, joinReasons, keyAskFingerprint, keyReason, setKeyAsks, type KeyAskInput } from '../keyAsk';
 import { PERMIT_MS, __resetKeyPermitsForTesting, giveBackKeyPermit, spendKeyPermit, useKeyPermit } from '../keyPermits';
 import { RoomWriter } from '../roomWriter';
 import { __resetSecretGrantsForTesting, heldKeysRefusal, keysAskedAbout, mintSecretGrant, resolveSecretGrant, secretNamesRefusal, setSecretGrantSource } from '../secretGrants';
@@ -469,6 +469,31 @@ describe('a key that asks first', () => {
     asks.sync();
     expect(pending(svc)).toEqual([]);
     expect(r.lines()).toEqual([]);
+  });
+
+  it('two reasons are one question: one yes covers both, neither alone is enough, and either can end it', () => {
+    const r = rig();
+    r.store.setRule('NPM_TOKEN', { ask: true });
+    const { svc, asks } = r.start();
+    let over = false;
+    const key = r.input();
+    const leave: KeyAskInput['reason'] = { items: [{ kind: 'leave', id: 'notes' }], subject: 'this start', title: 'Start it?', notice: { code: 'key.ask', args: { bot: 'Desk', keys: 'x' } }, keys: [], above: [{ code: 'messages' }, { code: 'outside' }], closedNow: () => (over ? 'stopped' : null) };
+    const both: KeyAskInput = { ...key, reason: joinReasons(key.reason, leave) };
+    expect(asks.ask(both)).toContain('the use of NPM_TOKEN and this start');
+    const [card] = pending(svc);
+    expect(card.keyUse).toMatchObject({ keys: [{ name: 'NPM_TOKEN' }], above: [{ code: 'messages' }, { code: 'outside' }] });
+    svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop');
+    expect(asks.permitFor(key)).toBeNull();
+    expect(asks.permitFor({ ...key, reason: leave })).toBeNull();
+    const permit = asks.permitFor(both) as string;
+    useKeyPermit(permit, 'k');
+    expect(launch(permit)).toMatchObject({ ok: true, env: { NPM_TOKEN: VALUE } });
+    for (const end of [() => { over = true; asks.sync(); }, () => { over = false; r.store.delete('NPM_TOKEN'); }]) {
+      asks.ask({ ...both, request: { ...both.request, args: { titles: [String(over)] } } });
+      expect(pending(svc)).toHaveLength(1);
+      end();
+      expect(pending(svc)).toEqual([]);
+    }
   });
 
   it('the fingerprint moves with every part of the request, and not with the white space around a text', () => {
