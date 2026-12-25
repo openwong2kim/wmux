@@ -213,7 +213,7 @@ describe('turnRunningSince wiring', () => {
     // the merged recovery save, and copies the raw mark onto the new meta only
     // of a pane that never stopped (paneHandover.ts), whose turn still runs.
     const carry = src.slice(src.indexOf('for (const persisted of state.sessions) {'), src.indexOf('diskOnlySessions = state.sessions.filter('));
-    const kept = /if \(adoptedIds\.has\(persisted\.id\)\) \{\s*if \(persisted\.turnRunningSince !== undefined\) managed\.meta\.turnRunningSince = persisted\.turnRunningSince;\s*\} else /;
+    const kept = /if \(adoptedIds\.has\(persisted\.id\) && !persisted\.resumeOffered\) \{\s*if \(persisted\.turnRunningSince !== undefined\) managed\.meta\.turnRunningSince = persisted\.turnRunningSince;\s*\} else /;
     expect(carry).toMatch(kept);
     expect(carry.replace(kept, '')).not.toMatch(/turnRunningSince/);
     expect(carry).toMatch(/if \(recordWasMidTurn\(persisted, Date\.now\(\)\)\) managed\.meta\.resumeContinuePending = true;/);
