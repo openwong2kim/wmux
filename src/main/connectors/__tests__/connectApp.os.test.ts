@@ -18,6 +18,8 @@ afterEach(() => { for (const clean of cleanups.splice(0).reverse()) clean(); });
 const crypto: SecretCrypto = { state: () => 'ok', encrypt: (s) => Buffer.from(Buffer.from(s).toString('base64')), decrypt: (b) => Buffer.from(b.toString(), 'base64').toString() };
 const ADA = 'bot-0000000a';
 const BEN = 'bot-0000000b';
+/** The stand-in's https name: an owner's client is taken for https only. */
+const OWN = 'https://own.example';
 const TOOLS = [
   { name: 'search', title: 'Search\u200b  pages', annotations: { readOnlyHint: true } },
   { name: 'fetch', annotations: { readOnlyHint: true } },
@@ -33,19 +35,23 @@ async function standIn() {
   /** The one token it still takes; every one it gave while undefined. */
   let takes: string | undefined;
   let grants = 0;
+  const tokenIds: Array<string | null> = [];
   let mcp = 200;
   let refresh: 'ok' | 'refused' | 'broken' = 'ok';
   const seen: string[] = [];
   const server = createServer(async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
     const send = (body: unknown) => res.end(JSON.stringify(body));
-    if (req.url?.startsWith('/.well-known/oauth-protected-resource')) return send({ resource: `${origin}/mcp`, authorization_servers: [origin], scopes_supported: ['read', 'write'] });
-    if (req.url?.startsWith('/.well-known/oauth-authorization-server')) return send({ issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token`, registration_endpoint: `${origin}/register`, response_types_supported: ['code'], code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'] });
+    // Reached under its https name (OWN), it calls itself so.
+    const base = req.headers['x-own'] ? OWN : origin;
+    if (req.url?.startsWith('/.well-known/oauth-protected-resource')) return send({ resource: `${base}${req.url.replace('/.well-known/oauth-protected-resource', '')}`, authorization_servers: [base], scopes_supported: ['read', 'write'] });
+    if (req.url?.startsWith('/.well-known/oauth-authorization-server')) return send({ issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`, registration_endpoint: `${base}/register`, response_types_supported: ['code'], code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none', 'client_secret_post'] });
     let raw = ''; for await (const chunk of req) raw += chunk;
     if (req.url === '/register') return send({ ...JSON.parse(raw), client_id: 'test-client' });
     if (req.url === '/token' && raw.includes('grant_type=refresh_token') && refresh !== 'ok') { res.statusCode = refresh === 'refused' ? 400 : 503; return send({ error: refresh === 'refused' ? 'invalid_grant' : 'temporarily_unavailable' }); }
+    if (req.url === '/token') tokenIds.push(new URLSearchParams(raw).get('client_id'));
     if (req.url === '/token') return send({ access_token: `access-token-${++grants}`, refresh_token: 'refresh-token', token_type: 'Bearer', expires_in: 3600 });
-    if (req.url === '/mcp') {
+    if (req.url?.startsWith('/mcp')) {
       if (req.method !== 'POST') { res.statusCode = 405; return res.end(); }
       seen.push(req.headers.authorization ?? '');
       if (takes !== undefined && req.headers.authorization !== `Bearer ${takes}`) { res.statusCode = 401; return send({}); }
@@ -61,7 +67,15 @@ async function standIn() {
   await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
   cleanups.push(() => { server.closeAllConnections(); server.close(); });
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { origin, seen, setTools: (t: unknown[]) => { tools = t; }, setTakes: (t: string) => { takes = t; }, setMcp: (n: number) => { mcp = n; }, setRefresh: (m: typeof refresh) => { refresh = m; } };
+  return { origin, seen, tokenIds, setTools: (t: unknown[]) => { tools = t; }, setTakes: (t: string) => { takes = t; }, setMcp: (n: number) => { mcp = n; }, setRefresh: (m: typeof refresh) => { refresh = m; } };
+}
+
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((done) => { probe.listen(0, '127.0.0.1', done); });
+  const { port } = probe.address() as AddressInfo;
+  await new Promise<void>((done) => { probe.close(() => done()); });
+  return port;
 }
 
 async function rig() {
@@ -73,16 +87,19 @@ async function rig() {
     id: 'pages', name: 'Pages', category: 'productivity', url: `${s.origin}/mcp`, documentation: 'https://pages.example', setup: 'oauth',
     signIn: { issuer: s.origin, authorizationOrigin: s.origin, tokenOrigin: s.origin }, readScopes: ['read'],
   };
+  const mail: ConnectorService = { ...service, id: 'mail', name: 'Mail', url: `${OWN}/mcp`, setup: 'google', signIn: { issuer: OWN, authorizationOrigin: OWN, tokenOrigin: OWN } };
+  const ownClient = { clientId: 'mine', clientSecret: 'my-secret-value', issuer: OWN, tokenEndpoint: `${OWN}/token`, callbackPort: 0, tokenAuthMethod: 'client_secret_post' as const, offlineAccess: true };
   const asked: string[] = [];
   let person: 'allows' | 'waits' = 'allows';
   const oauthStore = new ConnectorOAuthStore(path.join(dir, 'oauth'), crypto);
   const oauth = new ConnectorOAuth({
-    store: oauthStore, getConnector: (id) => store.get(id) ?? undefined, service: (url) => (url === service.url ? service : undefined),
+    store: oauthStore, getConnector: (id) => store.get(id) ?? undefined, service: (url) => (url === service.url ? service : url.startsWith(OWN) ? mail : undefined),
+    fetch: (input, init) => { const url = String(input); return fetch(url.replace(OWN, s.origin), { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), ...(url.startsWith(OWN) ? { 'x-own': '1' } : {}) } }); },
     openBrowser: async (raw) => {
       const url = new URL(raw); asked.push(url.searchParams.get('scope') ?? '');
       if (person === 'waits') return;
       const back = new URL(url.searchParams.get('redirect_uri') ?? '');
-      back.search = new URLSearchParams({ state: url.searchParams.get('state') ?? '', code: 'code', iss: s.origin }).toString();
+      back.search = new URLSearchParams({ state: url.searchParams.get('state') ?? '', code: 'code', iss: url.origin }).toString();
       await fetch(back);
     },
   });
@@ -95,13 +112,13 @@ async function rig() {
   const app = new ConnectApp({
     get platform() { return platform; },
     store: () => store, oauth: () => oauth, now: () => now,
-    services: [service, { ...service, id: 'mail', url: 'https://mail.example/mcp', setup: 'google' }],
-    listTools: (c) => listWithSignIn(oauth, c),
+    services: [service, mail, { ...mail, id: 'dates', name: 'Dates', url: `${OWN}/mcp/dates` }, { ...service, id: 'chat', url: 'https://chat.example/mcp', setup: 'slack' }],
+    listTools: (c) => listWithSignIn(oauth, { ...c, remote: { ...c.remote!, url: c.remote!.url.replace(OWN, s.origin) } }),
   });
   const offered = async (bot = ADA) => { const r = await app.connect(bot, 'pages'); if (!r.ok) throw new Error(r.code); return r.offer; };
   const own = (extra: Partial<Connector>) => { const r = store.save({ name: 'mine', transport: 'http', remote: { url: service.url, headers: {} }, secrets: [], tools: { mode: 'listed', allowed: [] }, scope: { kind: 'bots', botIds: [] }, enabled: true, ...extra } as Parameters<ConnectorStore['save']>[0]); if (!r.ok) throw new Error(r.message); return r.connector; };
   const expire = () => { const id = store.list()[0].id; oauthStore.write(id, { ...oauthStore.read(id, null)!, expiresAt: 0 }); };
-  return { expire, s, app, store, oauth, asked, offered, own, service, tick: (ms: number) => { now += ms; }, setPerson: (p: typeof person) => { person = p; }, setMayUse: (v: boolean) => { setSecretUseLog(v ? uses : null); }, setPlatform: (p: NodeJS.Platform) => { platform = p; } };
+  return { ownClient, expire, s, app, store, oauth, asked, offered, own, service, tick: (ms: number) => { now += ms; }, setPerson: (p: typeof person) => { person = p; }, setMayUse: (v: boolean) => { setSecretUseLog(v ? uses : null); }, setPlatform: (p: NodeJS.Platform) => { platform = p; } };
 }
 
 type Rig = Awaited<ReturnType<typeof rig>>;
@@ -309,5 +326,26 @@ describe('ConnectApp', () => {
     delete (all.service as { readScopes?: unknown }).readScopes;
     expect(await all.offered()).toMatchObject({ mayChange: true });
     expect(all.asked).toEqual(['read write']);
+  });
+
+  it('signs in with the owner\'s client where a service takes no other, and uses it again for its next service', async () => {
+    const r = await rig();
+    const client = { ...r.ownClient, callbackPort: await freePort() };
+    expect(await r.app.connect(ADA, 'mail')).toEqual({ ok: false, code: 'own_client' });
+    expect(r.store.list()).toEqual([]);
+    expect(await r.app.connect(ADA, 'mail', client)).toMatchObject({ ok: true, offer: { service: 'mail' } });
+    expect(r.asked).toEqual(['read']);
+    expect(r.app.clientFrom(ADA, 'dates')).toBe('mail');
+    expect(await r.app.connect(ADA, 'dates')).toMatchObject({ ok: true, offer: { service: 'dates' } });
+    // The same client, at its own registered address; the secret is in the store of main alone.
+    expect(r.s.tokenIds).toEqual(['mine', 'mine']);
+    expect(JSON.stringify(r.store.list())).not.toContain('my-secret-value');
+    expect(await r.app.connect(ADA, 'chat')).toEqual({ ok: false, code: 'own_client' });
+  });
+
+  it('says that the client itself was refused, when its sign-in worked and the tools did not', async () => {
+    const r = await rig();
+    r.s.setTakes('none');
+    expect(await r.app.connect(ADA, 'mail', { ...r.ownClient, callbackPort: await freePort() })).toEqual({ ok: false, code: 'client_refused', signedIn: true });
   });
 });

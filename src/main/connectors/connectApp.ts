@@ -28,6 +28,7 @@ import type { ConnectorCheckResult } from '../../shared/connectorCheck';
 import { CONNECTOR_SERVICES, serviceConnectorDraft, type ConnectorService } from '../../shared/connectorServices';
 import type { ConnectorStore } from '../factory/connectorStore';
 import type { AppOffer, AppProgress, ConnectAppRefusal } from '../../shared/connectApp';
+import type { ConnectorOAuthClient } from '../../shared/connectorOAuth';
 import { checkConnector } from './checkConnector';
 import type { ConnectorOAuth } from './connectorOAuth';
 import { getConnectorStore } from '../factory/connectorStore';
@@ -46,7 +47,7 @@ export type GiveAppResult = { ok: true; connectorId: string; tools: number } | {
 
 export interface ConnectAppDeps {
   store: () => Pick<ConnectorStore, 'list' | 'get' | 'save' | 'remove' | 'writeRefusal'> | null;
-  oauth: () => Pick<ConnectorOAuth, 'hasRecord' | 'status' | 'connect' | 'approve' | 'cancel' | 'revision' | 'refusedByService'> | null;
+  oauth: () => Pick<ConnectorOAuth, 'hasRecord' | 'status' | 'connect' | 'approve' | 'cancel' | 'revision' | 'refusedByService' | 'ownerClient'> | null;
   /** The service's tools with the sign-in, recorded before it is used
    *  (vaultLog.ts); null when it may not be used now. `auth-required` only when
    *  the service takes the sign-in no more; a throw is a failure. */
@@ -108,18 +109,33 @@ export class ConnectApp {
     return !!id && this.works(id) && !this.deps.oauth()?.status(id).older;
   }
 
-  /** Steps 1 to 3. Opens the browser only when no sign-in is stored. */
-  async connect(botId: string, serviceId: string): Promise<ConnectAppResult> {
+  /** The owner's client that Connect would use for a service that takes no
+   *  other: the name of the connection it was made for. */
+  clientFrom(botId: string, serviceId: string): string | undefined {
+    const service = (this.deps.services ?? CONNECTOR_SERVICES).find((s) => s.id === serviceId);
+    const from = service && this.ownerClient(botId, service)?.from;
+    return from && this.deps.store()?.get(from)?.name;
+  }
+
+  private ownerClient(botId: string, service: ConnectorService): { client: ConnectorOAuthClient; from: string } | undefined {
+    return service.setup === 'google' && service.signIn ? this.deps.oauth()?.ownerClient(service.signIn.issuer, this.pick(botId, service).c?.id) : undefined;
+  }
+
+  /** Steps 1 to 3. Opens the browser only when no sign-in is stored. `given`: the
+   *  owner's client, for a service that takes no other (Google); without it the
+   *  one of another connection there. */
+  async connect(botId: string, serviceId: string, given?: ConnectorOAuthClient): Promise<ConnectAppResult> {
     const service = (this.deps.services ?? CONNECTOR_SERVICES).find((s) => s.id === serviceId);
     if (!service) return refuse('unknown_app');
     if ((this.deps.platform ?? process.platform) === 'win32') return refuse('platform');
-    if (service.setup !== 'oauth') return refuse('own_client');
+    const client = given ?? this.ownerClient(botId, service)?.client;
+    if (service.setup !== 'oauth' && !(service.setup === 'google' && client)) return refuse('own_client');
     const key = `${botId} ${serviceId}`;
     if (this.underWay.has(key)) return refuse('busy');
     const run: UnderWay = { signingIn: false, canceled: false };
     this.underWay.set(key, run);
     try {
-      const r = await this.steps(botId, service, run);
+      const r = await this.steps(botId, service, run, service.setup === 'oauth' ? undefined : client);
       const end: ConnectAppResult = run.canceled ? refuse('canceled') : r;
       return run.signedIn ? { ...end, signedIn: true } : end;
     } catch {
@@ -129,7 +145,7 @@ export class ConnectApp {
     }
   }
 
-  private async steps(botId: string, service: ConnectorService, run: UnderWay): Promise<ConnectAppResult> {
+  private async steps(botId: string, service: ConnectorService, run: UnderWay, client?: ConnectorOAuthClient): Promise<ConnectAppResult> {
     const store = this.deps.store();
     const oauth = this.deps.oauth();
     if (!store || !oauth || store.writeRefusal()) return refuse('unavailable');
@@ -155,7 +171,7 @@ export class ConnectApp {
       if (usedByOthers(now, botId)) return 'review';
       run.signingIn = true;
       try {
-        const r = await oauth.connect(id);
+        const r = await (client ? oauth.connect(id, client) : oauth.connect(id));
         if (r.status === 'authorized') { signedIn = true; run.signedIn = true; return null; }
         return r.status === 'busy' ? 'busy' : r.status === 'unavailable' ? 'unavailable' : 'not_signed_in';
       } finally { run.signingIn = false; }
@@ -171,10 +187,11 @@ export class ConnectApp {
       const first = await this.offer(botId, service, id, run);
       if (first !== 'sign_in') return first;
       // Ended at the service, or run out: once more, unless that was just now.
-      const why = signedIn ? 'no_list' : await signIn();
+      const refused = client ? 'client_refused' : 'no_list';
+      const why = signedIn ? refused : await signIn();
       if (why) return refuse(why);
       const second = await this.offer(botId, service, id, run);
-      return second === 'sign_in' ? refuse('no_list') : second;
+      return second === 'sign_in' ? refuse(refused) : second;
     } finally {
       // Nothing of a sign-in that did not happen stays in the library.
       if (made && !signedIn && JSON.stringify(store.get(id)) === JSON.stringify(made)) store.remove(id);

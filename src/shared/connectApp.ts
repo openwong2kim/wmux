@@ -14,6 +14,11 @@ export type ConnectAppRefusal =
   | 'platform'
   /** It signs in with the owner's own OAuth client. */
   | 'own_client'
+  /** The two values pasted are not a client of that service. */
+  | 'bad_client'
+  /** Signed in with the owner's client, and the tools were refused: Google
+   *  does that to a client without its mark for agents. */
+  | 'client_refused'
   /** The owner set its connection up in another way: they look at it. */
   | 'review'
   /** The bot has it, with tools. */
@@ -77,6 +82,10 @@ export interface AppCardRequest {
   act: AppCardAct;
   /** approve: the addresses that were shown. */
   consentId?: string;
+  /** connect, for an app that needs the owner's client: the two values its
+   *  service showed. They go to main once and never come back. */
+  clientId?: string;
+  clientSecret?: string;
   /** give: the offer that was shown, and the tools of it that stay ticked. */
   offerId?: string;
   tools?: string[];
@@ -92,9 +101,15 @@ export interface AppCardView {
     name: string;
     /** The owner makes an OAuth client at the service first. */
     ownClient?: true;
+    /** wmux shows the steps for making it (Google); else it is done on the
+     *  Connectors page. */
+    guide?: true;
     /** Its sign-in has no reading rights apart. */
     broad?: true;
   };
+  /** With `ownClient`: Connect uses the one in main, made for `from` (a
+   *  connection's name), or pasted into this card (no `from`). */
+  client?: { from?: string };
   /** Connect opens no browser: that sign-in is stored. */
   signedIn?: true;
   phase: 'waiting' | AppProgress['phase'] | 'offer' | 'done';

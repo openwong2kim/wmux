@@ -288,6 +288,21 @@ export class ConnectorOAuth {
     try { return (await refresh).tokens.access_token; }
     finally { if (this.refreshing.get(id) === refresh) this.refreshing.delete(id); }
   }
+  /** The owner's own client for this issuer, from a stored sign-in (`id`'s
+   *  first), and whose it is: one client serves every service of an issuer.
+   *  With its secret: it never leaves main. */
+  ownerClient(issuer: string, id?: string): { client: ConnectorOAuthClient; from: string } | undefined {
+    let ids: string[];
+    try { ids = this.options.store.ids(); } catch { return undefined; }
+    for (const from of [...(id && ids.includes(id) ? [id] : []), ...ids]) {
+      try {
+        const client = this.options.store.read(from, null)?.suppliedClient;
+        // Its scopes were that service's.
+        if (client?.issuer === issuer) { const { scope: _scope, ...rest } = client; return { client: rest, from }; }
+      } catch { /* one that cannot be read is not used */ }
+    }
+    return undefined;
+  }
   /** Whether the service took the stored sign-in no more at its last refresh. */
   refusedByService(id: string): boolean { return this.refused.has(id); }
   /** Whether a sign-in is stored for the connection: 'unknown' when the

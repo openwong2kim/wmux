@@ -18,7 +18,8 @@ import type { BotBinding, BotProfile } from '../../shared/bot';
 import { botTemplate } from '../../shared/bot';
 import type { Connector } from '../../shared/botConnector';
 import type { AppCardAnswer, AppCardRequest, AppCardView, AppOffer, ConnectAppRefusal } from '../../shared/connectApp';
-import { CONNECTOR_SERVICES, type ConnectorService } from '../../shared/connectorServices';
+import type { ConnectorOAuthClient } from '../../shared/connectorOAuth';
+import { CONNECTOR_SERVICES, googleClient, type ConnectorService } from '../../shared/connectorServices';
 import type { RoomCard } from '../../shared/room';
 import type { ConnectApp } from '../connectors/connectApp';
 import type { BotNoticeInput } from './botNotices';
@@ -28,7 +29,7 @@ export const APP_CARD_LIMITS = { OPEN_PER_BOT: 3 } as const;
 
 export interface AppCardDeps {
   writer: () => Pick<RoomWriter, 'get' | 'find' | 'openCards' | 'setState' | 'append'> | null;
-  apps: () => Pick<ConnectApp, 'connect' | 'approve' | 'cancel' | 'give' | 'progress' | 'signedIn' | 'works'> | null;
+  apps: () => Pick<ConnectApp, 'connect' | 'approve' | 'cancel' | 'give' | 'progress' | 'signedIn' | 'works' | 'clientFrom'> | null;
   bot: (botId: string) => Pick<BotProfile, 'name' | 'enabled' | 'template' | 'role' | 'budget'> | null;
   /** The bot's connections now (connectorsForBot). */
   connectors: (botId: string) => readonly Connector[];
@@ -56,6 +57,9 @@ interface Run { botId: string; service: string; offer?: AppOffer; why?: AppCardV
 
 export class AppCards {
   private readonly runs = new Map<string, Run>();
+  /** The owner's clients pasted into open cards: kept for Try again, since the
+   *  service shows the secret once. In memory, and gone with the card. */
+  private readonly clients = new Map<string, ConnectorOAuthClient>();
   /** The last try of each bot and app; settles once it stopped, never rejects. */
   private readonly tries = new Map<string, Promise<void>>();
   /** When the owner said Not now, by bot and app. */
@@ -118,6 +122,7 @@ export class AppCards {
       // Removed since: nobody waits for the answer.
       this.cancel(card.id);
       this.runs.delete(card.id);
+      this.clients.delete(card.id);
       writer.setState(card.workspaceId, card.id, 'resolved');
       return this.view(card, service, { phase: 'done' });
     }
@@ -128,7 +133,14 @@ export class AppCards {
       return this.connected(card, botId, service, has.name, has.tools);
     }
     switch (req.act) {
-      case 'connect': if (service.setup === 'oauth') this.connect(card, botId, service, apps); break;
+      case 'connect':
+        if (req.clientId !== undefined || req.clientSecret !== undefined) {
+          const client = service.setup === 'google' ? googleClient(req.clientId, req.clientSecret) : undefined;
+          if (!client) { this.runs.set(card.id, { botId, service: service.id, why: 'bad_client' }); break; }
+          this.clients.set(card.id, client);
+        }
+        this.connect(card, botId, service, apps);
+        break;
       case 'approve': if (typeof req.consentId === 'string') apps.approve(botId, service.id, req.consentId); break;
       case 'cancel': this.cancel(card.id); break;
       case 'give': return this.give(card, botId, service, apps, req);
@@ -151,7 +163,7 @@ export class AppCards {
   }
 
   private view(card: RoomCard, service: ConnectorService, fixed?: Pick<AppCardView, 'phase'>): AppCardAnswer {
-    const app = { id: service.id, name: service.name, ...(service.setup !== 'oauth' ? { ownClient: true as const } : {}), ...(!service.readScopes ? { broad: true as const } : {}) };
+    const app = { id: service.id, name: service.name, ...(service.setup !== 'oauth' ? { ownClient: true as const } : {}), ...(service.setup === 'google' ? { guide: true as const } : {}), ...(!service.readScopes ? { broad: true as const } : {}) };
     const botId = card.actor.kind === 'bot' ? card.actor.botId : '';
     const bot = this.deps.bot(botId)?.name ?? '';
     if (fixed) return { ok: true, view: { bot, app, ...fixed } };
@@ -161,7 +173,15 @@ export class AppCards {
     // Waiting for a canceled one to stop.
     if (run?.connecting) return { ok: true, view: { bot, app, phase: 'tools' } };
     if (run?.offer) return { ok: true, view: { bot, app, phase: 'offer', offer: run.offer } };
-    return { ok: true, view: { bot, app, phase: 'waiting', ...(this.deps.apps()?.signedIn(botId, service.id) ? { signedIn: true as const } : {}), ...(run?.why ? { why: run.why } : {}), ...(run?.kept ? { kept: true as const } : {}) } };
+    return { ok: true, view: { bot, app, phase: 'waiting', ...this.clientOf(card, botId, service), ...(this.deps.apps()?.signedIn(botId, service.id) ? { signedIn: true as const } : {}), ...(run?.why ? { why: run.why } : {}), ...(run?.kept ? { kept: true as const } : {}) } };
+  }
+
+  /** The client Connect would use, for an app that needs the owner's. */
+  private clientOf(card: RoomCard, botId: string, service: ConnectorService): Pick<AppCardView, 'client'> {
+    if (service.setup === 'oauth') return {};
+    if (this.clients.has(card.id)) return { client: {} };
+    const from = this.deps.apps()?.clientFrom(botId, service.id);
+    return from ? { client: { from } } : {};
   }
 
   /** Stop what runs for a card. Its sign-in may just have been made: then the
@@ -185,6 +205,7 @@ export class AppCards {
       if (run.botId !== botId) continue;
       this.cancel(cardId);
       this.runs.delete(cardId);
+      this.clients.delete(cardId);
     }
   }
 
@@ -205,7 +226,7 @@ export class AppCards {
     const before = this.tries.get(key) ?? Promise.resolve();
     const tried = before.then(async () => {
       if (this.runs.get(card.id) !== run) return;
-      const r = await apps.connect(botId, service.id);
+      const r = await apps.connect(botId, service.id, this.clients.get(card.id));
       if (r.ok) { ended({ offer: r.offer, ...(r.signedIn ? { signedIn: true as const } : {}) }); return; }
       // `has_it`: the next look at the card closes it (act).
       ended({ ...(r.code === 'canceled' ? {} : { why: r.code }), ...(r.signedIn ? { kept: true as const } : {}) });
@@ -249,6 +270,7 @@ export class AppCards {
       return { ok: false, code: 'not_saved', message: 'The answer could not be saved, so the bot was not told. Try again.' };
     }
     this.runs.delete(card.id);
+    this.clients.delete(card.id);
     writer.append({ workspaceId: card.workspaceId, threadId: card.threadId, kind: 'fact', actor: { kind: 'system' }, ...done });
     this.deps.notice({ botId, workspaceId: card.actor.kind === 'bot' ? card.actor.workspaceId : card.workspaceId, key: `app-card:${card.id}`, topic: 'app.answered', title, body, threadId: card.threadId, overCap: true });
     return this.view(card, service, { phase: 'done' });

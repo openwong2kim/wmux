@@ -31,18 +31,21 @@ let given: GiveAppResult;
 let signedIn: boolean;
 let canceled: string[];
 let works: boolean;
+let clientFrom: string | undefined;
+let clients: unknown[];
 let deps: AppCardDeps;
 let cards: AppCards;
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-app-card-'));
   writer = new RoomWriter({ dir: path.join(dir, 'rooms'), now: () => now });
-  notices = []; connects = []; canceled = []; now = 1_000; signedIn = false; works = true;
+  notices = []; connects = []; canceled = []; now = 1_000; signedIn = false; works = true; clientFrom = undefined; clients = [];
   given = { ok: true, connectorId: 'con-00000001', tools: 2 };
   deps = {
     writer: () => writer,
     apps: () => ({
-      connect: (b, s) => { connects.push(`${b} ${s}`); return new Promise((r) => { answer = r; }); },
+      clientFrom: () => clientFrom,
+      connect: (b, s, c) => { connects.push(`${b} ${s}`); clients.push(c); return new Promise((r) => { answer = r; }); },
       signedIn: () => signedIn, works: () => works,
       progress: () => ({ phase: 'sign_in' as const }), approve: () => undefined, cancel: (b, s) => { canceled.push(`${b} ${s}`); }, give: () => given,
     }),
@@ -166,8 +169,6 @@ describe('the owner\'s answer', () => {
   it('says before the press what Connect means: a setup of its own, a sign-in that is there', async () => {
     const own = await card('mail');
     expect(act(own, 'state')).toMatchObject({ phase: 'waiting', app: { ownClient: true } });
-    act(own, 'connect');
-    expect(connects).toEqual([]);
     signedIn = true;
     expect(act(await card(), 'state').signedIn).toBe(true);
   });
@@ -229,6 +230,29 @@ describe('the owner\'s answer', () => {
     deps.writer = () => real;
     expect(act(id, 'decline').phase).toBe('done');
     expect(notices).toHaveLength(1);
+  });
+
+  it('takes the owner\'s Google client once, keeps it in main for another try, and never shows it', async () => {
+    const id = await card('mail');
+    const seen: unknown[] = [act(id, 'state')];
+    expect(seen[0]).toMatchObject({ app: { ownClient: true, guide: true } });
+    expect(seen[0]).not.toHaveProperty('client');
+    for (const bad of [{ clientId: 'x', clientSecret: 'GOCSPX-12345678' }, { clientId: '1-a.apps.googleusercontent.com' }, { clientId: '1-a.apps.googleusercontent.com.evil.example', clientSecret: 'GOCSPX-12345678' }]) {
+      expect(act(id, 'connect', bad)).toMatchObject({ phase: 'waiting', why: 'bad_client' });
+    }
+    expect(connects).toEqual([]);
+    seen.push(act(id, 'connect', { clientId: ' 1-a.apps.googleusercontent.com ', clientSecret: 'GOCSPX-12345678\n' })); await settled();
+    expect(clients[0]).toMatchObject({ clientId: '1-a.apps.googleusercontent.com', clientSecret: 'GOCSPX-12345678', issuer: 'https://accounts.google.com', callbackPort: 42813 });
+    answer({ ok: false, code: 'not_signed_in' }); await settled();
+    seen.push(act(id, 'state'));
+    expect(seen.at(-1)).toMatchObject({ phase: 'waiting', why: 'not_signed_in', client: {} });
+    act(id, 'connect'); await settled();
+    expect(clients[1]).toEqual(clients[0]);
+    expect(JSON.stringify(seen)).not.toContain('GOCSPX');
+    act(id, 'decline');
+    now = 9_000; const c = writer.append({ workspaceId: 'ws-1', threadId: dmThreadId(BOT.botId), kind: 'human', actor: { kind: 'human' }, title: 'again' })!; deps.ownerCard = () => c.id;
+    clientFrom = 'gmail';
+    expect(act(await card('mail'), 'state').client).toEqual({ from: 'gmail' });
   });
 
   it('answers only such a card, and is waiting again after a restart', async () => {
