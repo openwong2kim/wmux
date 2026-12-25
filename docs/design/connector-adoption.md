@@ -210,9 +210,12 @@ sign-in here first. Then wmux asks the service once to end it (RFC 7009): only a
 the revocation address found at the sign-in and only on the token address's
 host, the refresh token before the access token, 10 seconds in all, no redirect.
 A refresh under way runs out first, so that its new tokens are the ones ended.
-The row says whether the service confirmed it. A service is not asked when
-another connection signs in with the same registered client of the owner, since
-that may end both. A sign-in started meanwhile waits for the ending. Signing in
+The row says whether the service accepted it, and a removed connection's notice
+says when it did not confirm. A yes does not count when the last refresh was sent
+and brought no answer, since the service may hold newer tokens then. Canceling
+during the code exchange waits for its answer and ends what it brings. A service
+is not asked when another connection signs in with the same client, since that
+may end both. A sign-in started meanwhile waits for the ending. Signing in
 again without disconnecting does not end the earlier sign-in there.
 
 Client information and tokens remain in main and are saved together using the
