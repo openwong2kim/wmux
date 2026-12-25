@@ -1,23 +1,27 @@
 name: Twenty-pane stability (Linux)
 
-# THROWAWAY (branch ci/linux-first-run): are the Linux packages of a release
-# usable? One build as release.yml's Linux job makes it, then the packages are
-# opened on Ubuntu 22.04 and 24.04, and twenty panes run for a while.
+# THROWAWAY (branch ci/linux-first-run): an update of a released wmux with panes
+# running, on Linux and on macOS (scripts/ci/update-test/run.mjs).
 on:
   workflow_dispatch:
     inputs:
-      minutes:
-        description: Minutes the twenty panes run after their setup (1 to 140)
-        type: number
-        required: true
-        default: 10
+      on:
+        description: Where
+        type: choice
+        options: [linux, macos]
+        default: linux
+      from:
+        description: The released version it starts from
+        type: string
+        default: 4.20.0
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build the Linux packages
+  linux-build:
+    name: Build 4.21.0 (Linux)
+    if: inputs.on == 'linux'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -36,6 +40,9 @@ jobs:
           sudo bash -c 'grep -rlE "packages\.microsoft\.com|dl\.google\.com" /etc/apt/sources.list.d/ 2>/dev/null | xargs -r rm -f'
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 install -y build-essential libxss1 rpm fakeroot
+      # Without a higher version the older daemon is not replaced.
+      - name: Version 4.21.0
+        run: node -e 'for (const f of ["package.json","package-lock.json"]) { const j = JSON.parse(fs.readFileSync(f)); j.version = "4.21.0"; if (j.packages) j.packages[""].version = "4.21.0"; fs.writeFileSync(f, JSON.stringify(j, null, 2) + "\n"); }'
       - name: Install dependencies
         run: npm ci
       - name: Build the terminal core
@@ -58,32 +65,27 @@ jobs:
         run: |
           mkdir -p packages
           find out/make -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} packages/ \;
-          tar -C out -cf packages/folder.tar wmux-linux-x64
           ls -l packages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: linux-packages
+          name: linux-new
           path: packages/
           compression-level: 1
           retention-days: 3
 
-  open:
-    name: Open the packages (${{ matrix.os }})
-    needs: build
-    if: ${{ !cancelled() }}
+  linux:
+    name: ${{ inputs.from }} to 4.21.0, way ${{ matrix.way }} (${{ matrix.os }})
+    needs: linux-build
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04]
-    env:
-      EV: ${{ github.workspace }}/evidence
-      SCREEN: /usr/local/bin/on-screen
-    defaults:
-      run:
-        shell: bash
+        include:
+          - { os: ubuntu-24.04, way: a }
+          - { os: ubuntu-24.04, way: b }
+          - { os: ubuntu-22.04, way: a }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,253 +93,64 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: linux-packages
-          path: packages
+          name: linux-new
+          path: new
       - name: Prepare
-        run: |
-          sudo bash -c 'grep -rlE "packages\.microsoft\.com|dl\.google\.com" /etc/apt/sources.list.d/ 2>/dev/null | xargs -r rm -f'
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y xvfb rpm imagemagick zenity
-          npm ci --ignore-scripts
-          mkdir -p out "$EV"
-          printf '#!/bin/sh\nexec xvfb-run -a -s "-screen 0 1600x1000x24" "$@"\n' | sudo tee /usr/local/bin/on-screen > /dev/null
-          sudo chmod 755 /usr/local/bin/on-screen
-          tar -C out -xf packages/folder.tar
-          chmod +x packages/*.AppImage
-          # Left as the system has it: 1 on Ubuntu 24.04, as on its desktops, 0 on 22.04.
-          { lsb_release -ds; sysctl kernel.apparmor_restrict_unprivileged_userns || true; } | tee "$EV/system.txt"
-
-      - name: a. First-run scenario on the packaged folder
-        id: a
-        if: ${{ !cancelled() }}
-        run: |
-          sudo chown root:root out/wmux-linux-x64/chrome-sandbox
-          sudo chmod 4755 out/wmux-linux-x64/chrome-sandbox
-          $SCREEN npm run e2e:first-run -- --app out/wmux-linux-x64/wmux --artifacts "$EV/a-folder"
-
-      - name: b1. Install the .deb
-        id: b1
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -p "$EV/b-deb"
-          dpkg-deb -I packages/*.deb | tee "$EV/b-deb/control.txt"
-          sudo find / -xdev \( -path /proc -o -path /sys -o -path /home -o -path /tmp -o -path /var/lib/apt -o -path /var/cache -o -path /var/log -o -path /run \) -prune -o -print 2>/dev/null | sort > /tmp/before.txt
-          sudo apt-get install -y ./packages/*.deb 2>&1 | tee "$EV/b-deb/install.txt"
-          dpkg -L wmux | grep -vE '/(resources|locales)/' | tee "$EV/b-deb/files.txt"
-          ls -l /usr/lib/wmux/chrome-sandbox "$(command -v wmux)"
-          { ldd /usr/lib/wmux/wmux | grep 'not found' || echo 'no library missing on this runner'; } | tee "$EV/b-deb/ldd.txt"
-
-      - name: b2. First-run scenario on the installed program
-        id: b2
-        if: ${{ !cancelled() }}
-        run: $SCREEN npm run e2e:first-run -- --app /usr/lib/wmux/wmux --artifacts "$EV/b-deb/first-run"
-
-      - name: b3. The installed program, quit and started again
-        id: b3
-        if: ${{ !cancelled() }}
-        run: $SCREEN node scripts/linux-open-smoke.mjs --app /usr/lib/wmux/wmux --cli /usr/lib/wmux/resources/cli-bundle/index.js --out "$EV/b-deb/open"
-
-      # As a user has it: no suffix, no test switches, a home of its own.
-      - name: b4. Start it plainly, remove the package, and see what stays
-        id: b4
-        if: ${{ !cancelled() }}
-        run: |
-          export HOME=/tmp/plain-home
-          mkdir -p "$HOME"
-          xvfb-run -a -s '-screen 0 1600x1000x24' bash -c 'wmux > "$EV/b-deb/plain.log" 2>&1 & sleep 40; import -window root "$EV/b-deb/plain.png"; pkill -TERM -o -f "^/usr/lib/wmux/wmux|^wmux$"; sleep 6' || true
-          { echo '== processes after the quit'; pgrep -af wmux | grep -v plain-home | cut -c1-200 || true; } | tee "$EV/b-deb/after.txt"
-          sudo apt-get remove -y wmux 2>&1 | tail -15 | tee -a "$EV/b-deb/after.txt"
-          {
-            echo '== processes after the removal'; pgrep -af wmux | cut -c1-200 || true
-            echo '== package state'; dpkg -s wmux 2>&1 | sed -n 1,3p || true
-            echo '== system files that stay'
-          } | tee -a "$EV/b-deb/after.txt"
-          sudo find / -xdev \( -path /proc -o -path /sys -o -path /home -o -path /tmp -o -path /var/lib/apt -o -path /var/cache -o -path /var/log -o -path /run \) -prune -o -print 2>/dev/null | sort > /tmp/after.txt
-          comm -13 /tmp/before.txt /tmp/after.txt > "$EV/b-deb/system-left.txt"
-          sed -n 1,60p "$EV/b-deb/system-left.txt" | tee -a "$EV/b-deb/after.txt"
-          { echo "== files in the user's home"; find "$HOME" -maxdepth 3 | sort | sed -n 1,120p; } | tee -a "$EV/b-deb/after.txt"
-          ! grep -q /wmux "$EV/b-deb/system-left.txt"
-
-      - name: b5. Does a bare system get every library with the .deb?
-        id: b5
-        if: ${{ !cancelled() }}
-        run: |
-          docker run --rm -v "$PWD/packages:/p:ro" "${{ matrix.os == 'ubuntu-22.04' && 'ubuntu:22.04' || 'ubuntu:24.04' }}" bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends /p/*.deb >/dev/null 2>&1 || { echo "apt failed"; exit 1; }; ldd /usr/lib/wmux/wmux | grep "not found" && exit 1; echo "no library missing"' | tee "$EV/b-deb/bare-system.txt"
-
-      - name: c0. The AppImage where FUSE is missing altogether
-        id: c0
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -p "$EV/c-appimage"
-          { echo "== this runner"; dpkg -l | grep -iE 'libfuse|fuse3|^ii +fuse ' || true; ls -l /dev/fuse; command -v fusermount fusermount3 || true; } | tee "$EV/c-appimage/fuse.txt"
-          { echo '== in a container without FUSE'; docker run --rm -v "$PWD/packages:/p:ro" ubuntu:22.04 bash -c 'cp /p/*.AppImage /tmp/wmux.AppImage; chmod +x /tmp/wmux.AppImage; /tmp/wmux.AppImage --version; echo "exit code $?"' 2>&1; } | tee -a "$EV/c-appimage/fuse.txt"
-          mkdir -p extracted && cd extracted && ../packages/*.AppImage --appimage-extract > /dev/null
-          ls -l squashfs-root | sed -n 1,20p
-          find "$PWD" -path '*resources/cli-bundle/index.js' -print -quit | tee /tmp/cli-path
-
-      - name: c1. The AppImage as a user starts it, without the FUSE 2 library
-        id: c1
-        if: ${{ !cancelled() && matrix.os != 'ubuntu-24.04' }}
-        run: |
-          sudo apt-get remove -y 'libfuse2*' || true
-          $SCREEN node scripts/linux-open-smoke.mjs --app packages/*.AppImage --cli "$(cat /tmp/cli-path)" --out "$EV/c-appimage/start"
-
-      - name: c2. The AppImage with --appimage-extract-and-run
-        id: c2
-        if: ${{ !cancelled() && matrix.os != 'ubuntu-24.04' }}
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: '1'
-        run: $SCREEN node scripts/linux-open-smoke.mjs --app packages/*.AppImage --cli "$(cat /tmp/cli-path)" --out "$EV/c-appimage/extract-and-run"
-
-      - name: c3. The AppImage without Chromium's sandbox, by the person's choice
-        id: c3
-        if: ${{ !cancelled() }}
-        run: $SCREEN node scripts/linux-open-smoke.mjs --app packages/*.AppImage --cli "$(cat /tmp/cli-path)" --out "$EV/c-appimage/no-sandbox" --arg --no-sandbox
-
-      - name: c4. The same with --appimage-extract-and-run
-        id: c4
-        if: ${{ !cancelled() }}
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: '1'
-        run: $SCREEN node scripts/linux-open-smoke.mjs --app packages/*.AppImage --cli "$(cat /tmp/cli-path)" --out "$EV/c-appimage/extract-and-run-no-sandbox" --arg --no-sandbox
-
-      # Ubuntu 24.04: no sandbox for it, so a dialog and the same text on stderr.
-      - name: c5. Where it cannot start, it says why
-        id: c5
-        if: ${{ !cancelled() && matrix.os == 'ubuntu-24.04' }}
-        run: |
-          mkdir -p "$EV/c-appimage/says-why"
-          export W="$EV/c-appimage/says-why"
-          on-screen bash -c './packages/*.AppImage 2> "$W/stderr.txt" & app=$!; sleep 8; import -window root "$W/dialog.png"; pgrep -ax zenity | cut -c1-300 | tee "$W/dialog.txt"; pkill -x zenity; wait $app; echo "exit code $?" | tee "$W/exit.txt"'
-          cat "$W/stderr.txt"
-          grep -q 'Install the .deb' "$W/stderr.txt"; grep -q zenity "$W/dialog.txt"; grep -qx 'exit code 1' "$W/exit.txt"
-          ! grep -q FATAL "$W/stderr.txt"
-
-      - name: c6. As root
-        id: c6
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -p "$EV/c-appimage/root"
-          code=0; sudo env -u DISPLAY ./packages/*.AppImage 2> "$EV/c-appimage/root/stderr.txt" || code=$?
-          cat "$EV/c-appimage/root/stderr.txt"; echo "exit code $code"
-          [ "$code" = 1 ] && grep -q 'as your own user' "$EV/c-appimage/root/stderr.txt"
-
-      - name: c7. Unpacked, its helper given its rights
-        id: c7
-        if: ${{ !cancelled() }}
-        run: |
-          helper=$(find extracted -name chrome-sandbox)
-          sudo chown root:root "$helper" && sudo chmod 4755 "$helper"
-          $SCREEN node scripts/linux-open-smoke.mjs --app extracted/squashfs-root/AppRun --cli "$(cat /tmp/cli-path)" --out "$EV/c-appimage/unpacked"
-
-      # A person may have allowed this one file: then it must start, not refuse.
-      - name: c8. The AppImage allowed by an AppArmor profile
-        id: c8
-        if: ${{ !cancelled() && matrix.os == 'ubuntu-24.04' }}
-        run: |
-          file=$(realpath packages/*.AppImage)
-          printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile wmux-appimage "%s" flags=(unconfined) {\n  userns,\n}\n' "$file" | sudo tee /etc/apparmor.d/wmux-appimage
-          sudo apparmor_parser -r /etc/apparmor.d/wmux-appimage
-          $SCREEN node scripts/linux-open-smoke.mjs --app "$file" --cli "$(cat /tmp/cli-path)" --out "$EV/c-appimage/allowed-by-profile"
-          sudo apparmor_parser -R /etc/apparmor.d/wmux-appimage
-
-      - name: e. The .rpm, its requirements and files
-        id: e
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -p "$EV/e-rpm"
-          rpm -qpi packages/*.rpm | tee "$EV/e-rpm/info.txt"
-          rpm -qpR packages/*.rpm | tee "$EV/e-rpm/requires.txt"
-          rpm -qpl packages/*.rpm > "$EV/e-rpm/files.txt"
-          rpm -qp --scripts packages/*.rpm | tee "$EV/e-rpm/scripts.txt"
-          rpm -qplv packages/*.rpm | grep -E 'chrome-sandbox|/usr/bin|\.desktop|pixmaps|native-hooks/wmux-native|wmux-native/' | tee "$EV/e-rpm/key-files.txt"
-          grep -cE . "$EV/e-rpm/files.txt"
-          for f in chrome-sandbox resources/app.asar resources/cli-bundle/index.js resources/daemon-bundle/index.js resources/wmux-native/index.cjs; do grep -q "/$f$" "$EV/e-rpm/files.txt" || { echo "::error::the .rpm has no $f"; exit 1; }; done
-
-      # The same, on what 4.20.0 shipped: is a fault above new?
-      - name: r. The released 4.20.0, .deb and AppImage
-        id: r
-        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p released && gh release download v4.20.0 --repo "$GITHUB_REPOSITORY" --dir released --pattern '*.deb' --pattern '*.AppImage'
-          chmod +x released/*.AppImage
-          failed=0
-          (mkdir -p old && cd old && ../released/*.AppImage --appimage-extract > /dev/null)
-          old_cli="$(find "$PWD/old" -path '*resources/cli-bundle/index.js' -print -quit)"
-          echo '== AppImage'; $SCREEN node scripts/linux-open-smoke.mjs --app released/*.AppImage --cli "$old_cli" --out "$EV/r-4.20.0/appimage" || failed=1
-          sudo apt-get install -y ./released/*.deb > /dev/null
-          echo '== .deb'; $SCREEN node scripts/linux-open-smoke.mjs --app /usr/lib/wmux/wmux --cli /usr/lib/wmux/resources/cli-bundle/index.js --out "$EV/r-4.20.0/deb" || failed=1
-          sudo apt-get remove -y wmux > /dev/null
-          exit $failed
-
-      - name: Table
-        if: always()
-        env:
-          STEPS: ${{ toJSON(steps) }}
-        run: |
-          {
-            echo "## ${{ matrix.os }}"; echo; echo '| Step | Result |'; echo '|---|---|'
-            node -e 'for (const [id, s] of Object.entries(JSON.parse(process.env.STEPS))) if (/^[a-er]\d?$/.test(id)) console.log(`| ${id} | ${s.outcome} |`)'
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: evidence-${{ matrix.os }}
-          path: evidence/
-          retention-days: 14
-
-  panes:
-    name: d. Twenty panes (ubuntu-22.04)
-    needs: build
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-22.04
-    timeout-minutes: 200
-    env:
-      MINUTES: ${{ inputs.minutes }}
-      APP: out/wmux-linux-x64/wmux
-      OUT: out/twenty-pane-stability
-    steps:
-      - name: Check the run length
-        run: |
-          if ! [[ "$MINUTES" =~ ^[0-9]+$ ]] || (( MINUTES < 1 || MINUTES > 140 )); then
-            echo "::error::minutes must be a whole number from 1 to 140, not '$MINUTES'"
-            exit 1
-          fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: linux-packages
-          path: packages
-      - name: Prepare
         run: |
           sudo bash -c 'grep -rlE "packages\.microsoft\.com|dl\.google\.com" /etc/apt/sources.list.d/ 2>/dev/null | xargs -r rm -f'
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 install -y xvfb
-          npm ci --ignore-scripts
-          mkdir -p out && tar -C out -xf packages/folder.tar
-          sudo chown root:root out/wmux-linux-x64/chrome-sandbox
-          sudo chmod 4755 out/wmux-linux-x64/chrome-sandbox
-      - name: d. Run
-        run: xvfb-run -a -s '-screen 0 1920x1080x24' node scripts/twenty-pane-stability.mjs --app "$APP" --minutes "$MINUTES" --claude 0 --engine rust --out "$OUT/ab-rust"
-      - name: Check the run
-        if: ${{ !cancelled() }}
-        run: node scripts/twenty-pane-ab-check.mjs "$OUT/ab-rust" rust
-      - name: Upload the run
+          gh release download "v${{ inputs.from }}" --repo "$GITHUB_REPOSITORY" --dir old --pattern '*.deb'
+          ls -l old new
+      - name: Update and the way back
+        run: xvfb-run -a -s '-screen 0 1600x1000x24' node scripts/ci/update-test/run.mjs --old old/*.deb --new new/*.deb --new-version 4.21.0 --way ${{ matrix.way }} --out evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: evidence-twenty-panes
-          path: out/twenty-pane-stability/ab-rust/
-          if-no-files-found: warn
+          name: evidence-${{ matrix.os }}-${{ matrix.way }}
+          path: evidence/
+          retention-days: 14
+
+  macos:
+    name: ${{ inputs.from }} to 4.21.0 (macos-15)
+    if: inputs.on == 'macos'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Use npm 11
+        run: npm install -g npm@11
+      - name: Version 4.21.0
+        run: node -e 'for (const f of ["package.json","package-lock.json"]) { const j = JSON.parse(fs.readFileSync(f)); j.version = "4.21.0"; if (j.packages) j.packages[""].version = "4.21.0"; fs.writeFileSync(f, JSON.stringify(j, null, 2) + "\n"); }'
+      - name: Install dependencies
+        run: npm ci
+      - name: Build the terminal core
+        uses: ./.github/actions/terminal-core
+      - name: Build the native hook bridge
+        run: node scripts/build-native-hooks.mjs
+      - name: Package
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: npm run package
+      - name: The released version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "v${{ inputs.from }}" --repo "$GITHUB_REPOSITORY" --dir old --pattern 'wmux-darwin-arm64-*.zip'
+      - name: Update and the way back
+        run: node scripts/ci/update-test/run.mjs --old old/*.zip --new out/wmux-darwin-arm64/wmux.app --new-version 4.21.0 --way a --out evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: evidence-macos-${{ inputs.from }}
+          path: evidence/
           retention-days: 14
