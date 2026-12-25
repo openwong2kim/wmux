@@ -55,8 +55,8 @@ describe('a card for an app', () => {
   it('goes from Connect over the browser to the ticked tools, and gives what is left ticked', async () => {
     await open();
     expect(dialog()).toContain('Ada wants to use Notes');
-    // The bot's words come last, marked as its own, as plain text.
-    expect(dialog().indexOf(t('appRequest.why', { bot: 'Ada' }))).toBeGreaterThan(dialog().indexOf(t('appRequest.account', { app: 'Notes', bot: 'Ada' })));
+    // The bot's words come first, marked as its own, as plain text.
+    expect(dialog().indexOf(t('appRequest.why', { bot: 'Ada' }))).toBeLessThan(dialog().indexOf(t('appRequest.account', { app: 'Notes', bot: 'Ada' })));
     expect(dialog()).toContain('to read **your** notes');
     view = { bot: 'Ada', app: APP, phase: 'sign_in' };
     await press('app-request-connect');
@@ -149,11 +149,20 @@ describe('a card for an app', () => {
     view = { bot: 'Ada', app: google, phase: 'waiting', why: 'client_refused', client: {}, signedIn: true };
     // Two at once: the first answer is dropped (useAppCard).
     await act(async () => { (at('app-request-connect') as HTMLButtonElement).click(); changed(); });
+    // Try again uses what main holds: nothing to paste, and nothing beside the way on.
+    expect(at('google-guide')).toBeNull();
+    expect((at('app-request-connect') as HTMLButtonElement).disabled).toBe(false);
+    for (const id of ['app-request-try', 'app-request-kept', 'app-request-setup']) expect(at(id)).toBeNull();
+    expect(dialog()).not.toContain('to read **your** notes');
+    await press('app-request-connect');
+    expect(sent.at(-1)).toEqual({ workspaceId: 'ws-1', cardId: 'c-1', act: 'connect' });
+    await press('app-request-other-values');
     expect((at('google-guide-secret') as HTMLInputElement).value).toBe('');
-    const text = at('app-request-dialog')!.textContent!;
-    expect(text.indexOf('does not let this client read')).toBeGreaterThan(0);
-    expect(text.indexOf('does not let this client read')).toBeLessThan(text.indexOf('Authorized redirect URIs'));
-    expect(text).not.toContain('Your stored sign-in');
+    expect(dialog().indexOf('does not let wmux read')).toBeLessThan(dialog().indexOf('Authorized redirect URIs'));
+    // A secret pasted into the readable field does not stay there.
+    await type('google-guide-id', 'GOCSPX-12345678');
+    expect((at('google-guide-id') as HTMLInputElement).value).toBe('');
+    expect(at('google-guide-swapped')).not.toBeNull();
   });
 
   it('names the connection whose Google client is used again', async () => {
@@ -174,7 +183,7 @@ describe('a card for an app', () => {
     expect(sent.at(-1)).toMatchObject({ act: 'approve', consentId: 'x1' });
   });
 
-  it.each(['platform', 'unknown_app', 'own_client', 'review', 'has_it', 'busy', 'unavailable', 'canceled', 'not_signed_in', 'no_list', 'no_tools', 'no_offer', 'changed', 'bad_tools', 'locked', 'bad_client', 'client_refused'] as const)('has words for an end without a connection: %s', async (why) => {
+  it.each(['platform', 'unknown_app', 'own_client', 'review', 'has_it', 'busy', 'unavailable', 'canceled', 'not_signed_in', 'no_list', 'no_tools', 'no_offer', 'changed', 'bad_tools', 'locked', 'bad_client'] as const)('has words for an end without a connection: %s', async (why) => {
     view = { bot: 'Ada', app: APP, phase: 'waiting', why, kept: true, signedIn: true };
     await open();
     expect(at('app-request-why')?.textContent).toBe(t(`appRequest.why.${why}`, { app: 'Notes', bot: 'Ada' }));

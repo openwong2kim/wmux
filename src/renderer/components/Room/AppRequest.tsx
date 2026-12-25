@@ -4,7 +4,7 @@
 // Connect…, which opens a dialog, and Not now. The dialog says in wmux's words
 // what the bot would get, then follows main through the steps: the browser,
 // the addresses to approve when wmux does not know them, and the list of
-// reading tools to give. The bot's own reason is the last line, marked as its
+// reading tools to give. The bot's own reason is the first line, marked as its
 // own. Every step runs in main; this shows where it stands and says what was
 // pressed. Closing the dialog stops nothing.
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -130,8 +130,10 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
     try { return await press(...a); } finally { setBusy(false); }
   };
   const picked = (offer?.tools ?? []).map((x) => x.name).filter((n) => offer?.fixed || !off.has(n));
-  // The setup at Google: until main has the owner's client, or when that one was refused.
-  const guide = view.app.guide === true && (!view.client || otherValues || view.why === 'bad_client' || view.why === 'client_refused');
+  // The setup at Google: until main has the owner's client, or for another one.
+  const guide = view.app.guide === true && (!view.client || otherValues || view.why === 'bad_client');
+  // Then only what helps: why, and the steps or the values main holds.
+  const refused = view.why === 'client_refused' && phase === 'waiting';
   const connect = async () => {
     if (!guide) { await act('connect'); return; }
     // Read here first: the service may show the secret only once, so a slip in
@@ -165,8 +167,8 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
     body = (
       <>
         {guide && !typo && why}
-        <p className={TEXT}>{t('appRequest.what', { app, bot })}</p>
-        <p className={TEXT}>{t(view.signedIn && !guide ? 'appRequest.accountThere' : 'appRequest.account', { app, bot })}</p>
+        {!guide && refused && why}
+        {!refused && <p className={TEXT}>{t('appRequest.what', { app, bot })} {t(view.signedIn && !guide ? 'appRequest.accountThere' : 'appRequest.account', { app, bot })}</p>}
         {view.app.ownClient && !view.app.guide && <p className={TEXT} data-testid="app-request-setup">{t('appRequest.setup', { app })}</p>}
         {!view.app.ownClient && !view.signedIn && view.app.broad && <p className={TEXT}>{t('appRequest.broad', { app, bot })}</p>}
         {view.app.guide && !guide && (
@@ -175,12 +177,12 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
             <Button size="sm" variant="secondary" data-testid="app-request-other-values" onClick={() => setOtherValues(true)}>{t('appRequest.otherValues')}</Button>
           </div>
         )}
-        {view.app.guide && <p className={TEXT} data-testid="app-request-try">{t('appRequest.tryCall', { app })}</p>}
-        {guide && <p className={TEXT} data-testid="app-request-setup">{t('appRequest.googleSetup', { app })}</p>}
+        {guide && !refused && <p className={TEXT} data-testid="app-request-setup">{t('appRequest.googleSetup', { app })}</p>}
         {guide && <GoogleClientGuide value={values} onChange={setValues} />}
-        {view.kept && <p className={TEXT} data-testid="app-request-kept">{t('appRequest.kept', { app })}</p>}
+        {view.kept && !refused && <p className={TEXT} data-testid="app-request-kept">{t('appRequest.kept', { app })}</p>}
         {typo && guide && <p role="status" className="m-0 text-[13px] text-[var(--text-main)]" data-testid="app-request-typo">{t('appRequest.why.bad_client')}</p>}
-        {!guide && why}
+        {!guide && !refused && why}
+        {view.app.guide && !refused && <p className="m-0 text-[12px] text-[var(--text-muted)]" data-testid="app-request-try">{t('appRequest.tryCall', { app })}</p>}
       </>
     );
     primary = toPage
@@ -193,8 +195,8 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
       <DialogHeader title={t('appRequest.title', { app, bot })} closeLabel={t('botSecret.close')} />
       <DialogBody>
         <div className="flex flex-col gap-3">
+          {card.body && !refused && <Detail label={t('appRequest.why', { bot })}>{card.body}</Detail>}
           {body}
-          {card.body && <Detail label={t('appRequest.why', { bot })}>{card.body}</Detail>}
           {error && <p role="alert" className="m-0 text-[12px] text-[var(--accent-red)]">{error}</p>}
         </div>
       </DialogBody>

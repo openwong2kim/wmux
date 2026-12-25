@@ -201,7 +201,7 @@ export class ConnectApp {
       }
       const first = await this.offer(botId, service, id, run);
       if (first !== 'sign_in') return first;
-      // Ended at the service, or run out: once more, unless that was just now.
+      // Ended or refused at the service, or run out: once more, unless that was just now.
       const refused = client ? 'client_refused' : 'no_list';
       const why = signedIn ? refused : await signIn();
       if (why) return refuse(why);
@@ -226,8 +226,9 @@ export class ConnectApp {
     try { listed = await this.deps.listTools(c, service.tryTool); } catch { listed = { status: 'failed' }; }
     if (run.canceled) return refuse('canceled');
     if (!this.same(id, record, revision)) return refuse('changed');
-    if (listed?.status === 'auth-required' && !listed.forbidden) return 'sign_in';
-    if (listed?.status === 'auth-required' && guidedByGoogle(service)) return refuse('client_refused');
+    // Google says 403 for a right left unticked, a service that is off and a
+    // client without its mark: a new sign-in may mend it.
+    if (listed?.status === 'auth-required' && (!listed.forbidden || guidedByGoogle(service))) return 'sign_in';
     if (!listed || listed.status !== 'ready') return refuse('no_list');
     const reading = (listed.readOnlyToolNames ?? []).filter((n) => CONNECTOR_TOOL_RE.test(n) && !n.includes('.'));
     const has = picked(c);

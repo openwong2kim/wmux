@@ -374,6 +374,30 @@ describe('ConnectApp', () => {
     expect(r.asked).toHaveLength(2);
   });
 
+  it('after a refusal, tries again with the client it holds: a new sign-in when it is still refused, none when it was put right', async () => {
+    const r = await rig();
+    const client = { ...r.ownClient, callbackPort: await freePort() };
+    r.s.unmarked.set('mine', 403);
+    expect(await r.app.connect(ADA, 'mail', client)).toMatchObject({ ok: false, code: 'client_refused' });
+    // A right left unticked: only another sign-in can add it.
+    expect(await r.app.connect(ADA, 'mail', client)).toMatchObject({ ok: false, code: 'client_refused' });
+    expect(r.asked).toHaveLength(2);
+    // The service was switched on at Google: the stored sign-in does.
+    r.s.unmarked.clear();
+    expect(await r.app.connect(ADA, 'mail')).toMatchObject({ ok: true });
+    expect(r.asked).toHaveLength(2);
+  });
+
+  it('uses no client of a sign-in that was disconnected but could not be deleted', async () => {
+    const r = await rig();
+    await r.app.connect(ADA, 'mail', { ...r.ownClient, callbackPort: await freePort() });
+    const { store } = (r.oauth as unknown as { options: { store: ConnectorOAuthStore } }).options;
+    store.remove = () => { throw new Error('disk'); };
+    try { r.oauth.disconnect(r.store.list()[0].id); } catch { /* the record stays */ }
+    expect(store.ids()).toHaveLength(1);
+    expect(r.app.clientFrom(ADA, 'dates')).toBeUndefined();
+  });
+
   it('takes a client that worked before one that was refused', async () => {
     const r = await rig();
     r.s.unmarked.set('unmarked', 403);

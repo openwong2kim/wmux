@@ -12,6 +12,13 @@ export interface GoogleClientValues { clientId: string; clientSecret: string }
 export default function GoogleClientGuide({ value, onChange }: { value: GoogleClientValues; onChange: (next: GoogleClientValues) => void }): React.ReactElement {
   const t = useT();
   const [copied, setCopied] = useState(false);
+  const [swapped, setSwapped] = useState(false);
+  // Google's secrets begin so: one pasted here would stay readable.
+  const setId = (clientId: string) => {
+    const secret = clientId.trim().startsWith('GOCSPX-');
+    setSwapped(secret);
+    onChange({ ...value, clientId: secret ? '' : clientId });
+  };
   const copy = async () => {
     try { await window.clipboardAPI?.writeText(OWN_CLIENT_REDIRECT); setCopied(true); } catch { /* the address stays on screen */ }
   };
@@ -32,7 +39,8 @@ export default function GoogleClientGuide({ value, onChange }: { value: GoogleCl
         <p className="m-0 mb-1.5">{t('googleGuide.values')}</p>
         <div className="flex flex-col gap-2">
           <label className="flex flex-col gap-1">{t('connectors.oauth.clientId')}
-            <Input autoComplete="off" spellCheck={false} maxLength={2048} value={value.clientId} data-testid="google-guide-id" onChange={(e) => onChange({ ...value, clientId: e.target.value })} />
+            <Input autoComplete="off" spellCheck={false} maxLength={2048} value={value.clientId} data-testid="google-guide-id" onChange={(e) => setId(e.target.value)} />
+            {swapped && <span role="status" className="text-[12px] text-[var(--text-main)]" data-testid="google-guide-swapped">{t('googleGuide.swapped')}</span>}
           </label>
           <label className="flex flex-col gap-1">{t('connectors.oauth.clientSecret')}
             <Input type="password" autoComplete="off" spellCheck={false} maxLength={4096} value={value.clientSecret} data-testid="google-guide-secret" onChange={(e) => onChange({ ...value, clientSecret: e.target.value })} />

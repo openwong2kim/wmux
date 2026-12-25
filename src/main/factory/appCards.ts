@@ -129,7 +129,13 @@ export class AppCards {
     if (!card || card.kind !== 'login_request' || card.refs?.label !== 'app' || card.actor.kind !== 'bot' || !service) {
       return { ok: false, code: 'invalid_card', message: 'no such request card' };
     }
-    if (card.state !== 'open') return this.view(card, service, { phase: 'done' });
+    if (card.state !== 'open') {
+      // Closed in another way too: nothing runs on for it, and no value stays.
+      this.cancel(card.id);
+      this.runs.delete(card.id);
+      this.clients.delete(card.id);
+      return this.view(card, service, { phase: 'done' });
+    }
     const { botId } = card.actor;
     if (!this.deps.bot(botId)) {
       // Removed since: nobody waits for the answer.
@@ -147,6 +153,8 @@ export class AppCards {
     }
     switch (req.act) {
       case 'connect':
+        // Values that come while one runs are not taken.
+        if (this.runs.get(card.id)?.connecting) break;
         if (req.clientId !== undefined || req.clientSecret !== undefined) {
           const client = guidedByGoogle(service) ? googleClient(req.clientId, req.clientSecret) : undefined;
           if (!client) { this.runs.set(card.id, { botId, service: service.id, why: 'bad_client' }); break; }
@@ -209,6 +217,12 @@ export class AppCards {
   /** The app's bots stop: nothing goes on without this. */
   stop(): void {
     for (const cardId of [...this.runs.keys()]) this.cancel(cardId);
+    this.dropClients();
+  }
+
+  /** Lock all: the owner's pasted clients are not held on. */
+  dropClients(): void {
+    this.clients.clear();
   }
 
   /** The bot was removed: nothing more is connected for it; its cards close when

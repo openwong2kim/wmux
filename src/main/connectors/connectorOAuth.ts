@@ -309,6 +309,8 @@ export class ConnectorOAuth {
     let ids: string[];
     try { ids = this.options.store.ids(); } catch { return found; }
     for (const from of ids) {
+      // Disconnected, though its record could not be deleted.
+      if (this.revoked.has(from)) continue;
       try {
         const client = this.options.store.read(from, null)?.suppliedClient;
         // Its scopes were that service's.

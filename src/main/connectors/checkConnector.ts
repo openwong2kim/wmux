@@ -1,6 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
+import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import type { Connector } from '../../shared/botConnector';
 import { isConnectorUrl } from '../../shared/botConnector';
 import type { ConnectorCheckResult } from '../../shared/connectorCheck';
@@ -11,6 +12,13 @@ function refusal(error: unknown): 401 | 403 | undefined {
   const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
   if (code === 403) return 403;
   return code === 401 || error instanceof UnauthorizedError ? 401 : undefined;
+}
+
+/** The tool itself, or what it was given, was at fault: the service took the
+ *  call. A timeout, a closed connection and every other HTTP status are not. */
+function toolsOwnError(error: unknown): boolean {
+  if (error instanceof McpError) return error.code !== ErrorCode.RequestTimeout && error.code !== ErrorCode.ConnectionClosed;
+  return !!error && typeof error === 'object' && 'code' in error && error.code === 400;
 }
 
 /** HTTP discovery only: never launch a stdio executable. Calls no tool but
@@ -73,8 +81,9 @@ export async function checkConnector(
       cursor = result.nextCursor;
       if (!cursor && tryTool && names.has(tryTool) && !others.has(tryTool)) {
         await client.callTool({ name: tryTool, arguments: {} }, undefined, { signal: controller.signal, timeout: timeoutMs }).catch((error: unknown) => {
-          // Only a refusal counts: without what it needs, the tool may well fail.
-          if (refusal(error)) throw error;
+          // Without what it needs the tool may well fail, and that says nothing.
+          // No answer, a refusal or a broken one: then it was not tried.
+          if (!toolsOwnError(error)) throw error;
         });
       }
       if (!cursor) return { status: 'ready', toolCount: names.size, toolNames: [...names], readOnlyToolNames: [...names].filter((n) => !others.has(n)), ...(titles.size > 0 ? { toolTitles: Object.fromEntries(titles) } : {}), checkedAt: Date.now() };

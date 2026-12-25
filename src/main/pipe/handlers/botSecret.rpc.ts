@@ -66,7 +66,7 @@ import { currentWakeItem, getWakeQueue } from '../../factory/wakeQueue';
 import { turnOnOwnerWords } from '../../factory/ownerAsked';
 import { getFactLog } from '../../factory/factLog';
 import { probeBotExecSupport } from '../../factory/botExecSandbox';
-import { isVaultLocked } from '../../factory/vaultLock';
+import { isVaultLocked, onVaultLocked } from '../../factory/vaultLock';
 import { getConnectApp } from '../../connectors/connectApp';
 import { resolveClaudeExecutable } from '../../claude/resolveClaudeExecutable';
 import { APP_CARD_IPC, type AppCardRequest } from '../../../shared/connectApp';
@@ -746,6 +746,7 @@ export function createSecretModule(
   crypto: () => SecretCrypto = electronSecretCrypto,
 ): FactoryModuleHandle {
   let offIpc: (() => void) | null = null;
+  let offLock: (() => void) | null = null;
   const handlerDeps: OwnerSecretDeps = { store: getSecretStore, writer: getRoomWriter, ports: resolveRoomPorts, noteDeleted: noteDeletedInRoom, bots: () => getBotStore()?.list() ?? [], holders: () => keyHolders(), stopHolders: () => stopKeyHolders() };
   return {
     start() {
@@ -765,6 +766,7 @@ export function createSecretModule(
       setSecretGrantSource(getSecretStore);
       setSecretUseLog(uses);
       offIpc = registerSecretIpc(deps.getMainWindow, handlerDeps);
+      offLock = onVaultLocked(() => getAppCards()?.dropClients());
       setAppCards(new AppCards({
         writer: getRoomWriter,
         apps: getConnectApp,
@@ -785,6 +787,8 @@ export function createSecretModule(
     dispose() {
       offIpc?.();
       offIpc = null;
+      offLock?.();
+      offLock = null;
       getAppCards()?.stop();
       setAppCards(null);
       setSecretGrantSource(null);

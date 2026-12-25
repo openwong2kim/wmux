@@ -278,6 +278,25 @@ describe('the owner\'s answer', () => {
     expect(act(await card('mail'), 'state').client).toEqual({ from: 'gmail' });
   });
 
+  it('takes no values while a sign-in runs, and lets go of them on Lock all and when the card closes elsewhere', async () => {
+    const good = { clientId: '1-a.apps.googleusercontent.com', clientSecret: 'GOCSPX-12345678' };
+    const id = await card('mail');
+    act(id, 'connect', good); await settled();
+    act(id, 'connect', { ...good, clientId: '2-b.apps.googleusercontent.com' });
+    answer({ ok: false, code: 'client_refused' }); await settled();
+    act(id, 'connect'); await settled();
+    expect(clients.map((c) => (c as { clientId: string }).clientId)).toEqual([good.clientId, good.clientId]);
+    answer({ ok: false, code: 'client_refused' }); await settled();
+    expect(act(id, 'state').client).toEqual({});
+    cards.dropClients();
+    expect(act(id, 'state')).not.toHaveProperty('client');
+    act(id, 'connect', good); await settled();
+    writer.setState('ws-1', id, 'resolved');
+    expect(act(id, 'state').phase).toBe('done');
+    expect(canceled).toHaveLength(1);
+    expect((cards as unknown as { clients: Map<string, unknown> }).clients.size).toBe(0);
+  });
+
   it('answers only such a card, and is waiting again after a restart', async () => {
     const id = await card();
     expect(cards.act({ workspaceId: 'ws-1', cardId: 'nope', act: 'connect' })).toMatchObject({ ok: false, code: 'invalid_card' });
