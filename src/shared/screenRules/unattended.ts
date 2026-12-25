@@ -19,12 +19,15 @@ export const UNATTENDED_STREAM = {
 /** The dialog from its first choice to the end of the screen, its rows joined
  *  so that a narrow pane's wraps do not matter; a label it cut with "…" too. In
  *  the screen-reader layout (2.1.358) the choices have letters, no cursor, and a
- *  key row that may hold a typed key. */
-const NO = String.raw`No, (?:exit|e?x?i?…)`;
-const YES = String.raw`Yes, (?:I accept|I? ?a?c{0,2}e?p?…)`;
-const KEYS = String.raw`(?: [Ee]nter to(?: confirm · [Ee]sc to cancel|[^❯]*…)?)?`;
-const DRAWN = new RegExp(String.raw`(?:[❯›>] (?:\d[.)] )?${NO} (?:\d[.)] )?${YES}|(?:\d[.)] )?${NO} [❯›>] (?:\d[.)] )?${YES})${KEYS}$`);
-const READ_OUT = new RegExp(String.raw`y\. ${YES} n\. ${NO} Enter y/n:(?: ?\S)?${KEYS}$`);
+ *  key row that may hold a typed key. Written with escapes: the bundle must stay
+ *  ASCII (vite.main.config.ts). */
+const NO = 'No, (?:exit|e?x?i?\\u2026)';
+const YES = 'Yes, (?:I accept|I? ?a?c{0,2}e?p?\\u2026)';
+const CURSOR = '[\\u276f\\u203a>] ';
+const NUMBER = '(?:\\d[.)] )?';
+const KEYS = '(?: [Ee]nter to(?: confirm \\u00b7 [Ee]sc to cancel|[^\\u276f]*\\u2026)?)?';
+const DRAWN = new RegExp(`(?:${CURSOR}${NUMBER}${NO} ${NUMBER}${YES}|${NUMBER}${NO} ${CURSOR}${NUMBER}${YES})${KEYS}$`);
+const READ_OUT = new RegExp(`y\\. ${YES} n\\. ${NO} Enter y/n:(?: ?\\S)?${KEYS}$`);
 
 /**
  * Whether this question is the live dialog at the bottom of the screen: its two
