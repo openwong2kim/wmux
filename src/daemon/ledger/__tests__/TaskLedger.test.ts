@@ -116,6 +116,7 @@ describe('TaskLedger — append / replay / truncation', () => {
     const a = open();
     expect(a.list({})).toEqual([]);
     expect(a.skippedLines).toBe(1);
+    expect(a.unreadable).toBe(true);
   });
 
   it('ignores a truncated last line on replay and keeps every whole line', async () => {
@@ -128,6 +129,48 @@ describe('TaskLedger — append / replay / truncation', () => {
     expect(b.skippedLines).toBe(1);
     expect(b.get('wtask-1')?.status).toBe('review_requested');
     expect(b.get('wtask-1')?.summary).toBe('done');
+    expect(b.unreadable).toBe(false);
+  });
+
+  it('notes once when it found a line it cannot read, and the next entry is not lost with it', async () => {
+    const file = getTaskLedgerPath(dir);
+    const at = (now: number, opts: object = {}) => new TaskLedger({ dir, now: () => now, ...opts });
+    const a = at(1_000);
+    await seed(a);
+    await a.flush();
+    expect(a.lostUpTo).toBe(0);
+    fs.appendFileSync(file, '{"op":"entry","entry":{"id":"wt', 'utf8');
+    const b = at(2_000);
+    expect(b.lostUpTo).toBe(2_000);
+    await b.update({ id: 'wtask-1', status: 'review_requested', actor: WORKER, expectedRev: 1, summary: 'done' });
+    await b.flush();
+    // Later starts find the same line, and do not move the time on.
+    const c = at(9_000);
+    expect(c.skippedLines).toBe(1);
+    expect(c.lostUpTo).toBe(2_000);
+    expect(c.get('wtask-1')?.status).toBe('review_requested');
+    // A rotation keeps the time without the line; another damaged line has its own.
+    const d = at(10_000, { rotateBytes: fs.statSync(file).size });
+    await d.update({ id: 'wtask-1', status: 'working', actor: WORKER, expectedRev: 2 });
+    await d.flush();
+    expect(fs.readFileSync(file, 'utf8').startsWith('{"op":"snapshot"')).toBe(true);
+    expect(at(11_000)).toMatchObject({ skippedLines: 0, lostUpTo: 2_000 });
+    fs.appendFileSync(file, 'torn\n', 'utf8');
+    expect(at(12_000).lostUpTo).toBe(12_000);
+    expect(at(13_000).lostUpTo).toBe(12_000);
+  });
+
+  it('writes no new log beside a rotated one it recovered from', async () => {
+    const file = getTaskLedgerPath(dir);
+    const a = open();
+    await seed(a);
+    await a.flush();
+    fs.appendFileSync(file, 'torn\n', 'utf8');
+    fs.renameSync(file, `${file}.1`);
+    const b = open();
+    expect(b.lostUpTo).toBeGreaterThan(0);
+    expect(fs.existsSync(file)).toBe(false);
+    expect(open().get('wtask-1')).not.toBeNull();
   });
 
   it('a failed disk write commits nothing: ok:false, memory unchanged, no listener fired', async () => {

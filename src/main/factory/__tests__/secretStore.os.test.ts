@@ -789,8 +789,14 @@ describe('a key\'s rule', () => {
     expect(await of()).toEqual(['first']);
     expect(await of()).toEqual(['second']);
     open.mockRestore();
+    // A damaged line counts up to the next one written, or else the file's last write.
+    fs.writeFileSync(file(2), `cut sho\n${JSON.stringify({ id: 'n', at: 950 })}\n`);
+    expect(await fresh.usesOfBot(A, 940)).toMatchObject({ since: 950 });
+    expect(await fresh.usesOfBot(A, 960)).not.toHaveProperty('since');
     fs.appendFileSync(file(2), 'cut sho');
-    expect((await uses.usesOfBot(A, 0)).unread).toBe(true);
+    const last = await fresh.usesOfBot(A, 0);
+    expect(last.since).toBe(fs.statSync(file(2)).mtimeMs);
+    expect(last).not.toHaveProperty('unread');
   });
 
   it('a move cut short leaves a gap the next one fills, and no older file is lost to it', () => {

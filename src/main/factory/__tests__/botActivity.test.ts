@@ -37,7 +37,7 @@ const card = (more: Partial<RoomCard>): RoomCard =>
 function sources(over: Partial<BotActivitySources> & { room?: RoomCard[]; whole?: boolean; lostUpTo?: number } = {}): BotActivitySources {
   const { room = [], whole = true, lostUpTo = 0, ...rest } = over;
   return {
-    now: NOW, bot: PLAIN, could: { from: 1, webUses: WEB }, repos: HAD, facts: { facts: [], since: AFTER }, tasks: { rows: [], whole: true }, prs: new Map(), pushed: () => null, pushedAt: () => undefined, acts: { sent: [], lostUpTo: 0 }, merges: [],
+    now: NOW, bot: PLAIN, could: { from: 1, webUses: WEB }, repos: HAD, facts: { facts: [], since: AFTER }, tasks: { rows: [], whole: true, lostUpTo: 0 }, prs: new Map(), pushed: () => null, pushedAt: () => undefined, acts: { sent: [], lostUpTo: 0 }, merges: [],
     keys: { uses: [] }, commands: { at: [] }, made: [], sizeOf: async () => 5, guests: { list: [], kept: 16, since: 0 },
     cards: (_ws, match) => ({ cards: room.filter(match), whole, lostUpTo }), ...rest,
   };
@@ -64,7 +64,7 @@ describe('Nothing went out', () => {
   const cases: Array<[string, Parameters<typeof sources>[0], object]> = [
     ['a finished task on websites', { facts: { facts: [task('a', ['web'])], since: AFTER } }, { tasks: ['web'] }],
     ['a research task: its worker searches the web', { facts: { facts: [task('a', ['research'])], since: AFTER } }, { tasks: ['web'] }],
-    ['a task at work now with a connection', { tasks: { rows: [row('a', { origin: { kind: 'bot', botId: BOT }, preset: 'research', connectors: ['Notion'] })], whole: true } }, { tasks: ['connections'] }],
+    ['a task at work now with a connection', { tasks: { rows: [row('a', { origin: { kind: 'bot', botId: BOT }, preset: 'research', connectors: ['Notion'] })], whole: true, lostUpTo: 0 } }, { tasks: ['connections'] }],
     ['a code task without a known pull request', { facts: { facts: [task('a', ['code'])], since: AFTER } }, { tasks: ['code'] }],
     ['a task of before its reach was kept', { facts: { facts: [task('a')], since: AFTER } }, { unknownBefore: NOW - DAY }],
     ['a bot whose searches are counted only since yesterday', { bot: { ...PLAIN, web: true }, could: { from: 1, webUses: { ...WEB, from: NOW - DAY } } }, { searchBefore: NOW - DAY }],
@@ -75,7 +75,8 @@ describe('Nothing went out', () => {
     ['a bot whose doings are kept only since yesterday', { could: { from: NOW - DAY } }, { unknownBefore: NOW - DAY }],
     ['panes the owner handed it', { could: { from: 1, panes: NOW - DAY } }, { panes: true }],
     ['facts that do not go back 30 days', { facts: { facts: [], since: NOW - DAY } }, { cut: [{ what: 'tasks', since: NOW - DAY }] }],
-    ['a ledger with lines that could not be read', { tasks: { rows: [], whole: false } }, { cut: [{ what: 'tasks' }] }],
+    ['a ledger that could not be read', { tasks: { rows: [], whole: false, lostUpTo: 0 } }, { cut: [{ what: 'tasks' }] }],
+    ['a ledger that lost a line yesterday', { tasks: { rows: [], whole: true, lostUpTo: NOW - DAY } }, { cut: [{ what: 'tasks', since: NOW - DAY }] }],
     ['a worker that ran again after its task was forgotten', { could: { from: 1, webUses: WEB, workers: [{ taskId: 'old', at: NOW - DAY }] } }, { tasks: [] }],
     ['a push record that could not be read', { facts: { facts: [task('a', ['code'])], since: AFTER }, pushed: () => 'unknown' }, { tasks: ['code'], cut: [{ what: 'pushes' }] }],
     ['no fact log', { facts: null }, { cut: [{ what: 'tasks' }] }],
@@ -101,6 +102,13 @@ describe('Nothing went out', () => {
   it('stands when only keys, commands or files are not known: none of them sends', async () => {
     const r = await list({ keys: { uses: [], unread: true }, commands: { at: [], since: NOW - DAY }, made: null });
     expect(r.notes.cut).toEqual([{ what: 'keys' }, { what: 'commands', since: NOW - DAY }, { what: 'files' }]);
+    expect(wentOut(r)).toBe('nothing');
+  });
+
+  it('a gap of before these 30 days is forgotten, in every record that notes one', async () => {
+    const old = AFTER - 1;
+    const r = await list({ facts: { facts: [], since: old }, tasks: { rows: [], whole: true, lostUpTo: old }, could: { from: 1, webUses: WEB, lostUpTo: old }, acts: { sent: [], lostUpTo: old }, keys: { uses: [], since: old }, commands: { at: [], since: old }, guests: { list: [GUEST], kept: 16, since: old }, lostUpTo: old });
+    expect(r.notes).toEqual({});
     expect(wentOut(r)).toBe('nothing');
   });
 
@@ -146,7 +154,7 @@ describe('what went out', () => {
   });
 
   it('a task still at work has a row once its pull request is known; one off GitHub has no link', async () => {
-    const r = await list({ tasks: { rows: [row('a', { preset: 'default' })], whole: true }, prs: new Map([['a', { number: 7, repo: 'gitlab.com/g/app' }]]) });
+    const r = await list({ tasks: { rows: [row('a', { preset: 'default' })], whole: true, lostUpTo: 0 }, prs: new Map([['a', { number: 7, repo: 'gitlab.com/g/app' }]]) });
     expect(r.rows).toEqual([{ id: 'task:a', at: NOW - 1000, kind: 'task', taskId: 'a', title: 'Row a', ended: 'working', out: true, pr: 7 }]);
     expect(r.notes).toEqual({});
   });

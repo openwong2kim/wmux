@@ -48,8 +48,9 @@ export interface BotActivitySources {
   repos: readonly RepoSpan[];
   /** The bot's facts and the merge lane's, oldest first; null: no log. */
   facts: { facts: readonly Fact[]; since: number } | null;
-  /** Its rows in the task ledger; not `whole`: some could not be read. */
-  tasks: { rows: readonly LedgerEntry[]; whole: boolean };
+  /** Its rows in the task ledger; not `whole`: it could not be read. Rows of
+   *  up to `lostUpTo` may be missing. */
+  tasks: { rows: LedgerEntry[]; whole: boolean; lostUpTo: number };
   /** The commit main last pushed for a task (taskPushRecord.ts). */
   pushed: (taskId: string) => TaskPushLookup;
   /** When; undefined: not kept. */
@@ -185,7 +186,7 @@ export async function listBotActivity(s: BotActivitySources): Promise<BotActivit
     else rows.push({ id: `push:${w.taskId}`, at, out: true, kind: 'act', act: 'push' });
   }
   if (!s.facts || !s.tasks.whole) short('tasks');
-  else short('tasks', Math.max(s.facts.since, s.could.lostUpTo ?? 0));
+  else short('tasks', Math.max(s.facts.since, s.tasks.lostUpTo, s.could.lostUpTo ?? 0));
   if ([...push.values()].includes('unknown')) short('pushes');
   if (reach.size > 0 || ranAgain) notes.tasks = TASK_REACH.filter((r): r is Exclude<TaskReach, 'research'> => r !== 'research' && reach.has(r));
   const from = s.could.from ?? s.now;

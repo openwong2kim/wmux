@@ -16,7 +16,7 @@ import { isMainWindowSender } from '../ipc/mainWindowSender';
 import { taskPushRecordOf } from '../worktask/taskPushRecord';
 import { wrapHandler } from '../ipc/wrapHandler';
 import { getApprovalService } from './approvals';
-import { activityFact, listBotActivity, type RepoSpan } from './botActivity';
+import { activityFact, listBotActivity, type BotActivitySources, type RepoSpan } from './botActivity';
 import { getBotCommandLog } from './botCommandLog';
 import { getBotFileRecords } from './botFileRecords';
 import { getBotStore, type BotStore } from './botStore';
@@ -34,14 +34,14 @@ function factsOf(match: (f: Fact) => boolean): { facts: Fact[]; since: number } 
   return { facts: log.readWhere(0, match, FACT_MEMORY_MAX).facts, since: log.wholeSince() };
 }
 
-function tasksOf(botId: string): { rows: LedgerEntry[]; whole: boolean } {
+function tasksOf(botId: string): BotActivitySources['tasks'] {
   try {
     const ledger = getTaskLedger();
     const rows = ledger.list({}).filter((r) => r.dispatch?.origin.kind === 'bot' && r.dispatch.origin.botId === botId);
     // Lines it could not read may have been this bot's.
-    return { rows, whole: ledger.skippedLines === 0 };
+    return { rows, whole: !ledger.unreadable, lostUpTo: ledger.lostUpTo };
   } catch {
-    return { rows: [], whole: false };
+    return { rows: [], whole: false, lostUpTo: 0 };
   }
 }
 

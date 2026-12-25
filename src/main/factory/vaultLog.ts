@@ -74,7 +74,7 @@ function cleanTitle(raw: string | undefined): string {
 type UseLine = Record<string, unknown> & { id: string; at: number };
 
 export class SecretUseLog {
-  private readonly rotated = new Map<string, { lines: UseLine[]; torn: boolean }>();
+  private readonly rotated = new Map<string, { lines: UseLine[]; tornUpTo: number }>();
 
   constructor(
     private readonly dir: string,
@@ -160,17 +160,18 @@ export class SecretUseLog {
 
   /** What the workers of one bot were given since `after`, for the owner's
    *  Activity list: a use whose launch failed is none, one the owner refused
-   *  neither. `since`: older lines were dropped; `unread`: a file or a line
-   *  could not be read. Newest file first, so that a move meanwhile makes a
+   *  neither. `since`: older lines were dropped, or one of them could not be
+   *  read; `unread`: a file could not be. Newest file first, so that a move meanwhile makes a
    *  line read twice (once kept), never missed. */
   async usesOfBot(botId: string, after: number): Promise<{ uses: BotKeyUse[]; since?: number; unread?: true }> {
     const uses = new Map<string, BotKeyUse>();
     const failed = new Set<string>();
     let unread = false;
+    let tornUpTo = 0;
     let oldest = Infinity;
     let files = 0;
     for (let n = 0; n < SECRET_USES_LIMITS.FILES; n += 1) {
-      let read: { lines: UseLine[]; torn: boolean };
+      let read: { lines: UseLine[]; tornUpTo: number };
       try {
         read = await this.linesOf(n);
       } catch (err) {
@@ -178,7 +179,7 @@ export class SecretUseLog {
         continue;
       }
       files += 1;
-      unread ||= read.torn;
+      tornUpTo = Math.max(tornUpTo, read.tornUpTo);
       for (const l of read.lines) {
         const { id, at } = l;
         oldest = Math.min(oldest, at);
@@ -194,40 +195,48 @@ export class SecretUseLog {
       }
     }
     for (const id of failed) uses.delete(id);
+    const since = Math.max(tornUpTo, files >= SECRET_USES_LIMITS.FILES ? oldest : 0);
     return {
       uses: [...uses.values()].sort((a, b) => b.at - a.at),
-      ...(files >= SECRET_USES_LIMITS.FILES && oldest > after ? { since: oldest } : {}),
+      ...(since > after ? { since } : {}),
       ...(unread ? { unread: true as const } : {}),
     };
   }
 
   /** The lines of file `n`. A rotated one is not written again: it is read
    *  once, also after it moved a number up. */
-  private async linesOf(n: number): Promise<{ lines: UseLine[]; torn: boolean }> {
+  private async linesOf(n: number): Promise<{ lines: UseLine[]; tornUpTo: number }> {
     // One handle for both: a rotation in between would name another file's.
     const fh = await fs.promises.open(this.file(n), 'r');
     let key: string;
     let text: string;
+    let writtenBy: number;
     try {
       const st = await fh.stat();
       key = `${st.ino}:${st.size}:${st.mtimeMs}`;
       const known = n > 0 ? this.rotated.get(key) : undefined;
       if (known) return known;
+      writtenBy = st.mtimeMs;
       text = await fh.readFile('utf8');
     } finally {
       await fh.close();
     }
-    const read: { lines: UseLine[]; torn: boolean } = { lines: [], torn: false };
+    const read: { lines: UseLine[]; tornUpTo: number } = { lines: [], tornUpTo: 0 };
+    let torn = false;
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       try {
         const l = JSON.parse(line) as UseLine;
         if (typeof l?.id !== 'string' || typeof l.at !== 'number') throw new Error('not a use');
         read.lines.push(l);
+        // Each line is written as it happens: a torn one before this one was.
+        if (torn) read.tornUpTo = l.at;
+        torn = false;
       } catch {
-        read.torn = true;
+        torn = true;
       }
     }
+    if (torn) read.tornUpTo = writtenBy;
     if (n > 0) {
       this.rotated.set(key, read);
       while (this.rotated.size >= SECRET_USES_LIMITS.FILES) this.rotated.delete(this.rotated.keys().next().value as string);

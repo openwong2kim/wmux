@@ -118,6 +118,23 @@ describe('BotStore', () => {
     expect(again.usageOf(r.bot.id).sent).toEqual(kept);
   });
 
+  it('a damaged record of what it sent is found once: later starts do not move the time on', async () => {
+    const s = newStore();
+    const r = s.create({ workspaceId: 'ws-1', name: 'Torn' });
+    if (!r.ok) throw new Error('create');
+    await s.flush();
+    const file = botsFilePath(dir);
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    raw.usage[r.bot.id].sent = { from: 1, webUses: { from: 1, searches: ['x'], pages: [] }, prs: [{}] };
+    fs.writeFileSync(file, JSON.stringify(raw));
+    const start = async () => { const x = new BotStore(file, { now, platform: 'darwin' }); x.load(); await x.flush(); return x.usageOf(r.bot.id).sent; };
+    const first = await start();
+    expect(first?.lostUpTo).toBeGreaterThan(1);
+    await new Promise<void>((done) => { setImmediate(done); });
+    expect(await start()).toEqual(first);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).usage[r.bot.id].sent).toEqual(first);
+  });
+
   it('a repository is the bot\'s from when it came: none, then one; and one, none, another', async () => {
     const s = newStore();
     const r = s.create({ workspaceId: 'ws-1', name: 'Late' });
