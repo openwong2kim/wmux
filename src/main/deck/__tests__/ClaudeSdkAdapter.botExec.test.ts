@@ -37,8 +37,8 @@ import type { WorkFolder } from '../../factory/botWorkFolder';
 import type { BrainEvent } from '../BrainAdapter';
 import type { BotBinding } from '../../../shared/bot';
 import type { BotClaudeAuth } from '../../factory/claudeApiKey';
-import { WakeTaint, setWakeTaint } from '../../factory/wakeTaint';
-import { __resetConversationMarksForTesting, conversationFolders, conversationNoted, setConversationMarkSaver, startConversation } from '../../factory/conversationMarks';
+import { WakeTaint, noteFilesTurn, setWakeTaint } from '../../factory/wakeTaint';
+import { __resetConversationMarksForTesting, conversationNoted, setConversationMarkSaver, startConversation, conversationFolders } from '../../factory/conversationMarks';
 import { foldersRead, noteFolderRead } from '../../factory/lookReads';
 import { BotCommandRulesStore, __setBotCommandRulesStoreForTesting, botCommandRulesPath, getBotCommandRulesStore } from '../../factory/botCommandRules';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
@@ -164,6 +164,41 @@ describe('connected folders', () => {
     // Let go in the middle of the turn: at once.
     list = [];
     expect(await ask('Read', { file_path: path.join(docs, 'a.md') })).toMatchObject({ permissionDecision: 'deny' });
+  });
+
+  it('in a turn that new files started: Read and Grep in their folder only, Glob in every connected one, and no other tool', async () => {
+    const other = path.join(path.dirname(docs), 'other');
+    fs.mkdirSync(other);
+    fs.writeFileSync(path.join(other, 'b.md'), 'words');
+    list = [...list, { path: other, access: 'ask' }];
+    running = wake({ kind: 'routine', routineId: 'r-1', dueAt: 1, files: true });
+    const pre = preHook(await botOptions({ exec: true, repoRoot: path.join(docs, 'app'), connected: () => list }));
+    const ask = async (tool_name: string, tool_input: Record<string, unknown>) => decision(await pre({ tool_name, tool_input })).permissionDecision;
+    // Before its folder is known, nothing is read.
+    expect(await ask('Read', { file_path: path.join(docs, 'a.md') })).toBe('deny');
+    noteFilesTurn(running.id, docs);
+    try {
+      expect(await ask('Read', { file_path: path.join(docs, 'a.md') })).toBe('allow');
+      expect(await ask('Grep', { pattern: 'x', path: docs })).toBe('allow');
+      expect(await ask('Glob', { pattern: '*', path: docs })).toBe('allow');
+      expect(await ask('Glob', { pattern: '*', path: other })).toBe('allow');
+      expect(await ask('Read', { file_path: path.join(other, 'b.md') })).toBe('deny');
+      expect(await ask('Grep', { pattern: 'x', path: other })).toBe('deny');
+      expect(await ask('Glob', { pattern: '*', path: work })).toBe('deny');
+      expect(await ask('Read', { file_path: path.join(docs, 'app', '.eslintrc') })).toBe('deny');
+      // The folder is the bot's repository as well.
+      const same = preHook(await botOptions({ exec: true, repoRoot: docs, connected: () => list }));
+      const inRepo = async (tool_name: string, tool_input: Record<string, unknown>) => decision(await same({ tool_name, tool_input })).permissionDecision;
+      expect(await inRepo('Read', { file_path: path.join(docs, 'a.md') })).toBe('allow');
+      expect(await inRepo('Grep', { pattern: 'x', path: docs })).toBe('allow');
+      expect(await inRepo('Read', { file_path: path.join(other, 'b.md') })).toBe('deny');
+    } finally {
+      noteFilesTurn(running.id, null);
+    }
+    const o = await botOptions({ exec: true, connected: () => list });
+    for (const [tool, input] of [['Write', { file_path: path.join(work, 'n.md'), content: 'x' }], ['Bash', { command: 'ls' }]] as const) {
+      expect(await canUse(o)(tool, input), tool).toMatchObject({ behavior: 'deny', message: expect.stringContaining('new files started this turn') });
+    }
   });
 
   it('one connected in the middle of a turn: no command goes on in that turn', async () => {

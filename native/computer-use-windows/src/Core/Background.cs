@@ -361,6 +361,9 @@ public static class Background
     /// </summary>
     public static bool InvokeOpensItem(string listClassName) => listClassName.Equals("DirectUIHWND", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>These lists number their rows for accessibility: the third row stays "the third row" when a new one comes on top. The same lists as InvokeIsDoubleClick.</summary>
+    public static bool RowsAreKnownByPlace(string listClassName) => InvokeIsDoubleClick(listClassName);
+
     /// <summary>
     /// How far into a list view's row the click goes: past the check box, if
     /// there is one, onto the icon or the label. By the DPI of the screen, not

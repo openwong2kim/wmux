@@ -35,6 +35,9 @@ export interface SchedulesSlice {
   schedulesSelectedId: string | null;
   /** A bot routine shown in the Schedules main pane instead of a schedule. */
   schedulesRoutineId: string | null;
+  /** The form for a routine that new files start is asked for, with this bot
+   *  and folder; the page takes it up and clears it. */
+  schedulesNewFiles: { botId: string; folder: string } | null;
   /** The last stretch the system slept through (main's powerMonitor), for selectMissedWhileAsleep. */
   sleepWindow: SleepWindow | null;
   /** The missed-while-asleep notice for `sleepWindow` was answered (Run now or Skip). */
@@ -53,6 +56,8 @@ export interface SchedulesSlice {
   selectRoutine: (routineId: string | null) => void;
   /** Open the Schedules page with one bot routine selected. */
   openRoutineInSchedules: (routineId: string) => void;
+  /** Open the Schedules page with that form (null: it was taken up). */
+  openNewFilesRoutine: (at: { botId: string; folder: string } | null) => void;
 }
 
 function upsertRun(runs: AutomationRun[], run: AutomationRun): AutomationRun[] {
@@ -76,6 +81,7 @@ export const createSchedulesSlice: StateCreator<
   schedulesViewOpen: false,
   schedulesSelectedId: null,
   schedulesRoutineId: null,
+  schedulesNewFiles: null,
   sleepWindow: null,
   sleepNoticeDismissed: false,
 
@@ -197,5 +203,12 @@ export const createSchedulesSlice: StateCreator<
       state.schedulesRoutineId = routineId;
       state.schedulesSelectedId = null;
     });
+  },
+
+  openNewFilesRoutine: (at) => {
+    const cur = get();
+    if (at && cur.appRoute === 'bots' && cur.botsLeaveGuard?.(() => get().openNewFilesRoutine(at))) return;
+    if (at) get().setAppRoute('schedules');
+    set((state) => { state.schedulesNewFiles = at; });
   },
 });

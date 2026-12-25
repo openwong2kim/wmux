@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BotConnectedView } from '../../../../shared/botConnectedFolder';
+import { useStore } from '../../../stores';
 import { BotConnectedFolders, NewBotFolders, useNewBotFolders, type BotConnectedPort } from '../BotConnectedFolders';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -60,6 +61,17 @@ it('sets a switch of one folder and lets it go', async () => {
   await click('[data-testid="bot-connected-disconnect"]');
   expect(disconnect).toHaveBeenCalledWith({ botId: BOT, path: '/h/Documents' });
   expect($('[data-bot-connected-folder]')).toBeNull();
+});
+
+it('opens the form for new files with this bot and folder, after a page with unsaved settings was asked', async () => {
+  useStore.setState({ appRoute: 'bots', schedulesNewFiles: null, botsLeaveGuard: () => true });
+  await show({ list: async () => view([docs, downloads]) });
+  await click('[data-bot-connected-folder="/h/Downloads"] [data-testid="bot-connected-new-files"]');
+  expect([useStore.getState().appRoute, useStore.getState().schedulesNewFiles]).toEqual(['bots', null]);
+  useStore.setState({ botsLeaveGuard: null });
+  await click('[data-bot-connected-folder="/h/Downloads"] [data-testid="bot-connected-new-files"]');
+  expect([useStore.getState().appRoute, useStore.getState().schedulesNewFiles]).toEqual(['schedules', { botId: BOT, folder: '/h/Downloads' }]);
+  useStore.setState({ schedulesNewFiles: null });
 });
 
 it('says when a change is in force but could not be saved', async () => {
