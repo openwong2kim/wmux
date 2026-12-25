@@ -987,6 +987,16 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   profile?", "Change this in your profile?" or "Remove this from your
   profile?", the exact entry fenced, replace showing Now and Becomes),
   approved on the card only, as a skill is.
+  Under a note the bot saved after it read a folder the owner connected stands
+  one muted 11px line, "From your folder Bills · Mark as not private": the last
+  words are an underlined text button, one press and no confirm, and the line then reads "Not
+  private · Undo". The same line stands under a routine's text, a work item and
+  the job. Under the stores a muted "Its other words from your folders" names
+  those three when they have it, each with its line. No count, colour or badge.
+  The press is for the whole text: what of it is not shown above stands under
+  the title in 12px, folded to three lines when long, with an underlined "Show
+  all" that has to be used first; a character a reader would not see is marked
+  where it sits, with a muted line that counts them.
 - **Memory upkeep (2026-12-07):** under Memory, a Memory upkeep row: the
   Switch "Tidy its notes at night" (on by default for the subscription,
   off for a Claude API key), a muted hint (the 3–6 AM window, one short
@@ -1639,6 +1649,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   goes to a worker that can use the web and names the folders; a second one
   before it when the repository lies in a connected folder. With a key that
   asks as well it stays one card. No warning colour.
+  When the bot has not read the folder in this conversation and only remembers
+  something from it, the line says that instead, and ends in the underlined
+  "Open its memory", which opens the bot's settings at Memory; the question
+  stays open.
 - **Bots off (owner decision 2026-10-15):** the page and its rail item
   exist only while the bots are on. They are turned on in Settings › Bots
   (the "Bots on" switch, whose description says it adds Bots to the

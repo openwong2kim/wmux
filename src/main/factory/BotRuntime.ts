@@ -90,8 +90,8 @@ import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from
 import { endHandsOnLifecycle } from './handGrants';
 import { WEB_ADDRESS_LIMITS, cutPages, noteCutPage, noteOwnerAddresses, noteOwnerCards } from './webAddresses';
 import { clearSources } from './botWeb';
+import { bringsFolders, readNoSearch, noteFoldersShown, saveConversationNotes, savedConversationFolders, answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, markConversationSaved, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
 import type { FilesForWake } from './fileWatch';
-import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, markConversationSaved, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack, noteFoldersShown, saveConversationNotes, savedConversationFolders } from './conversationMarks';
 import { isAppAnswer } from './appAnswerCard';
 import { botHalted } from './botHalts';
 
@@ -449,6 +449,13 @@ export interface BotRuntimePorts {
   /** Whether a wake was started from outside text (wakeTaint.ts
    *  wakeTainted). Absent: every wake counts as tainted. */
   wakeTainted?: (item: WakeItem) => boolean;
+  /** The connected folders the texts every session of the bot starts with come
+   *  from, or null (savedFrom.ts). */
+  rememberedFolders?: (profile: BotProfile) => string[] | null;
+  /** The same of a bot's job alone, which other bots' prompts may tell. */
+  jobFolders?: (botId: string) => string[] | null;
+  /** The same of a routine's own words, which its runs are given. */
+  routineFolders?: (botId: string, routineId: string) => string[] | null;
   /** The connected folders what the wake brings came from (wakeTaint.ts wakeFolders). */
   wakeFolders?: (item: WakeItem) => string[] | null;
   /** Whether the wake bot `botId` runs now is attended and untainted
@@ -1693,6 +1700,9 @@ export class BotRuntime {
       other: !!saved && this.lastOwn.has(profile.id) && this.lastOwn.get(profile.id) !== saved.sessionId,
     });
     for (const url of saved?.cutPages ?? []) noteCutPage(profile.id, url);
+    // What it starts with (its notes, its job) may be from connected folders.
+    const from = ports.rememberedFolders?.(profile) ?? null;
+    if (from) noteFoldersShown(profile.id, from);
     // The old one is let go only now that the new one runs.
     if (opts.renew) this.deps.sessions.renew(profile.id, this.now());
     return { ok: true, live };
@@ -1721,7 +1731,7 @@ export class BotRuntime {
   currentRoutineRun(botId: string): RoutineRun | null {
     const run = this.running.get(botId)?.routineRun;
     if (!run) return null;
-    const notes = RUN_NOTES.filter((n) => conversationNoted(botId, n));
+    const notes = RUN_NOTES.filter((n) => (n === 'noSearch' ? readNoSearch(botId) : conversationNoted(botId, n)));
     return { routineId: run.routineId, wakeId: run.wakeId, ...(notes.length > 0 ? { notes } : {}) };
   }
 
@@ -1765,8 +1775,11 @@ export class BotRuntime {
         // So do words that would only keep it off the web, when they are from
         // before a new conversation, or the bot's own from an earlier one.
         const renewedAt = this.deps.sessions.renewedAt(profile.id);
-        const bringsBack = (c: RoomCard): boolean => maybeSignedInWords(profile.id, c.marks) && !maybeSignedInNoted(profile.id)
-          && (c.at < renewedAt || (c.marks?.botId === profile.id && !c.marks.ofWake));
+        // And words from a connected folder it has not read itself, once the
+        // owner began a new conversation.
+        const bringsBack = (c: RoomCard): boolean => (maybeSignedInWords(profile.id, c.marks) && !maybeSignedInNoted(profile.id)
+          && (c.at < renewedAt || (c.marks?.botId === profile.id && !c.marks.ofWake)))
+          || (c.at < renewedAt && bringsFolders(profile.id, c.marks));
         // What a routine wrote after it went to the web: its title alone.
         const isBare = (c: RoomCard): boolean => c.actor.kind === 'bot' && routineWords(profile.id, c.marks) && !inRoutineOwn(profile.id) && !bringsBack(c);
         const shown = (tail?.cards.slice(-WAKE_THREAD_TAIL_CARDS) ?? []).flatMap((c) => (isBare(c) || (cardMarkNews(profile.id, c.marks) === null && !bringsBack(c)) ? [c]
@@ -1839,7 +1852,13 @@ export class BotRuntime {
       }
     }
     const runTasks = this.otherRunTasks(profile.id, item);
-    return buildWakePrompt({ ...extras, ...(runTasks ? { runTasks } : {}), ...(runTasks && this.wakeSignedIn(item) !== false ? { runSignedIn: true as const } : {}), item, profile, facts, tasks, handoff, taskParent, thread, routine, ...(files ? { routineFiles: files } : {}), roster, guestCards: this.wakeGuest(item) === true, ...(look !== undefined ? { look } : {}) });
+    const prompt = buildWakePrompt({ ...extras, ...(runTasks ? { runTasks } : {}), ...(runTasks && this.wakeSignedIn(item) !== false ? { runSignedIn: true as const } : {}), item, profile, facts, tasks, handoff, taskParent, thread, routine, ...(files ? { routineFiles: files } : {}), roster, guestCards: this.wakeGuest(item) === true, ...(look !== undefined ? { look } : {}) });
+    // The other bots' jobs, where it tells of them, may be from a folder.
+    for (const b of roster) {
+      const from = b.job && prompt.includes(b.job) ? ports.jobFolders?.(b.botId) : null;
+      if (from) noteFoldersShown(profile.id, from);
+    }
+    return prompt;
   }
 
   private async runTurn(profile: BotProfile, item: WakeItem): Promise<void> {
@@ -2022,6 +2041,10 @@ export class BotRuntime {
       if ((!s.live.ephemeral || cleanOwn) && this.wakeTainted(item)) markConversation(botId, 'tainted');
       const from = ports.wakeFolders?.(item);
       if (from) noteFoldersShown(botId, from);
+      // The routine it is about is told in its prompt again.
+      const runs = this.runOfWake(item)?.routineId;
+      const kept = runs ? ports.routineFolders?.(botId, runs) : null;
+      if (kept) noteFoldersShown(botId, kept);
       // Its prompt tells of the run's other workers as well.
       const others = this.otherRunTasks(botId, item);
       if (others?.some((t) => t.tainted)) markConversation(botId, 'tainted');

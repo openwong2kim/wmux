@@ -320,12 +320,33 @@ export function sanitizeRoomSources(raw: unknown, max: number = ROOM_SOURCES.MAX
 }
 
 export const CONVERSATION_FOLDERS_MAX = 20;
+/** One of them, where it is not known which. */
+export const UNKNOWN_FOLDER = '?';
+/** Beside the folders of a text or a file that a bot saved: one of them is kept
+ *  out of web searches (ConnectedFolder.noSearch). A conversation takes it as
+ *  its note and never names it among its own (conversationMarks.ts). */
+export const NO_SEARCH_ORIGIN = '!no-search';
+const SAVED_TEXT_RE = /^saved:(bot-[0-9a-f]{8}):([0-9a-f]{64})$/;
 
-/** The connected folders a conversation read, as a record holds them;
- *  undefined: none is recorded. Empty: it read in one, not known which. Pure. */
+/** Where words come from that a bot saved after it read a folder: that text,
+ *  by its hash, in place of the folder, so that what the owner says of it holds
+ *  wherever the words went (main/factory/savedFrom.ts). Pure. */
+export const savedTextOrigin = (botId: string, hash: string): string => `saved:${botId}:${hash}`;
+export function parseSavedTextOrigin(origin: string): { botId: string; hash: string } | null {
+  const m = SAVED_TEXT_RE.exec(origin);
+  return m ? { botId: m[1], hash: m[2] } : null;
+}
+
+/** The connected folders a conversation read (a path, a saved text's origin, or
+ *  UNKNOWN_FOLDER), as a record holds them; undefined: none is recorded. What
+ *  does not fit counts as one that is not known. Pure. */
 export function sanitizeConversationFolders(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
-  return [...new Set((raw as unknown[]).filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 4096))].slice(0, CONVERSATION_FOLDERS_MAX);
+  const all = [...new Set((raw as unknown[]).filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 4096))];
+  if (!all.some((f) => f !== NO_SEARCH_ORIGIN)) return [UNKNOWN_FOLDER, ...all];
+  if (all.length <= CONVERSATION_FOLDERS_MAX) return all;
+  const kept = [UNKNOWN_FOLDER, ...(all.includes(NO_SEARCH_ORIGIN) ? [NO_SEARCH_ORIGIN] : [])];
+  return [...kept, ...all.filter((f) => !kept.includes(f)).slice(0, CONVERSATION_FOLDERS_MAX - kept.length)];
 }
 
 /** RoomCard.marks: whose conversation, and what it had taken in. */

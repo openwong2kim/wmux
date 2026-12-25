@@ -273,8 +273,9 @@ export interface ApprovalKeyUse {
   tool?: 'worker_message' | 'worker_resume';
   /** The lines right above the buttons, by their code: the bot can send its
    *  running worker more messages and resume it; it had read outside text; it had read both that and these
-   *  connected folders (none named: not known which); the repository is in one. */
-  above: Array<{ code: 'messages' | 'outside' } | { code: 'both'; names: string[] } | { code: 'repoIn'; folder: string }>;
+   *  connected folders (none named: not known which; `remembered`: by saved
+   *  words alone, not in this conversation); the repository is in one. */
+  above: Array<{ code: 'messages' | 'outside' } | { code: 'both'; names: string[]; remembered?: true } | { code: 'repoIn'; folder: string }>;
   keys: Array<{ name: string; connection?: string }>;
   /** Keys the tasks get too, which do not ask first. */
   also?: string[];

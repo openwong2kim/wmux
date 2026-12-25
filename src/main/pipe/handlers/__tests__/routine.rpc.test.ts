@@ -1,5 +1,6 @@
 // routine.* and bot.stopMyWork: who may call what, the owner's-words rule
 // for setting a routine, and what a bot's lifecycle does to its routines.
+import { getSavedFrom } from '../../../factory/savedFrom';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -10,12 +11,14 @@ vi.mock('electron', () => ({ powerMonitor: { on: vi.fn(), off: vi.fn() }, app: {
 import type { BotBinding, BotProfile } from '../../../../shared/bot';
 import type { RpcContext } from '../../../../shared/rpc';
 import type { WakeItem } from '../../../../shared/wake';
-import { RoutineStore, TICK_MIN_MS, getRoutineStore, routinesPath } from '../../../factory/routines';
+import { RoutineStore, TICK_MIN_MS, getRoutineStore, routinesPath, setRoutineStore } from '../../../factory/routines';
 import { setRoomWriter } from '../../../factory/roomWriter';
 import { setBotStore, type BotStore } from '../../../factory/botStore';
 import { setFactorySettingsStore, type FactorySettingsStore } from '../../../factory/factorySettings';
-import { createRoutineModule, onBotLifecycle, registerRoutineHandlers, filesFolderRefusal, watchedFolder, routineApprovalHost, routineMinIntervalMs, turnOnOwnerWords } from '../routine.rpc';
-import { endConversation, startConversation } from '../../../factory/conversationMarks';
+import { getWmuxDir } from '../../../../daemon/config';
+import { foldersOfRoutine } from '../../../factory/rememberedTexts';
+import { createRoutineModule, onBotLifecycle, registerRoutineHandlers, routineApprovalHost, routineMinIntervalMs, turnOnOwnerWords, filesFolderRefusal, watchedFolder } from '../routine.rpc';
+import { conversationFolders, conversationRemembers, endConversation, foldersOfOrigins, noteConversationSaved, noteFoldersShown, setConversationMarkSaver, setSavedTextFolders, startConversation } from '../../../factory/conversationMarks';
 import { __resetWebAddressesForTesting, noteOwnerAddresses } from '../../../factory/webAddresses';
 import { TAINTED_CONVERSATION_SAVES_NOTHING } from '../../../factory/conversationMarks';
 import { ROUTINE_RPC } from '../../../../shared/botRoutine';
@@ -44,7 +47,7 @@ function profile(id: string, extra: Partial<BotProfile> = {}): BotProfile {
   };
 }
 
-function rig(opts: { ownerWords?: boolean; guestWake?: boolean | 'unknown'; conversationTainted?: boolean; readFolder?: boolean; proposed?: unknown[]; stop?: Parameters<typeof registerRoutineHandlers>[1]['stop'] } = {}) {
+function rig(opts: { savingFrom?: Parameters<typeof registerRoutineHandlers>[1]['savingFrom']; ownerWords?: boolean; guestWake?: boolean | 'unknown'; conversationTainted?: boolean; readFolder?: boolean; proposed?: unknown[]; stop?: Parameters<typeof registerRoutineHandlers>[1]['stop'] } = {}) {
   const store = new RoutineStore({
     file: routinesPath(dir),
     bots: () => ({ get: (id: string) => profile(id) }),
@@ -66,7 +69,7 @@ function rig(opts: { ownerWords?: boolean; guestWake?: boolean | 'unknown'; conv
     guestWake: () => opts.guestWake ?? false,
     conversationTainted: () => opts.conversationTainted ?? false,
     ...(opts.proposed ? {
-      readFolder: () => opts.readFolder === true, conversationSignedIn: () => false, wakeTainted: () => false, askedBefore: () => null,
+      ...(opts.readFolder === undefined ? {} : { readFolder: () => opts.readFolder === true }), conversationSignedIn: () => false, wakeTainted: () => false, askedBefore: () => null,
       ownerCard: () => ({ cardId: 'c-1', threadId: 'general', excerpt: 'each morning my mail' }) as never,
       approvals: () => ({ proposeOwnerAsked: (_b: unknown, ask: unknown) => { opts.proposed!.push(ask); return { ok: true, request: { requestId: 'a-1' } }; } }) as never,
     } : {}),
@@ -75,6 +78,7 @@ function rig(opts: { ownerWords?: boolean; guestWake?: boolean | 'unknown'; conv
       return `wake:w-${botId}:r1`;
     },
     ...(opts.stop ? { stop: opts.stop } : {}),
+    ...(opts.savingFrom ? { savingFrom: opts.savingFrom } : {}),
   });
   const call = (method: string, raw: unknown, ctx?: RpcContext) => (handlers.get(method) as (r: unknown, c?: RpcContext) => Promise<unknown>)(raw, ctx);
   return { store, call, keys };
@@ -82,12 +86,15 @@ function rig(opts: { ownerWords?: boolean; guestWake?: boolean | 'unknown'; conv
 
 const params = { title: 'Check PRs', prompt: 'Look at the open PRs.', schedule: { kind: 'interval', everyMs: 60 * 60_000 } };
 
+beforeEach(() => setSavedTextFolders((o) => getSavedFrom().foldersOf(o)));
+afterEach(() => setSavedTextFolders(null));
+
 describe('a routine that reads apps', () => {
   const morning = { title: 'Morning', prompt: 'Which mail needs me?', schedule: { kind: 'daily', hour: 7, minute: 0 }, apps: ['gmail'] };
   const bot = { bot: { botId: A, workspaceId: 'ws-1', role: 'lead' } } as unknown as RpcContext;
 
   it('is set at once from a clean conversation, and goes to the owner\'s card after a read of their folders', async () => {
-    const clean = rig({ proposed: [] });
+    const clean = rig({ readFolder: false, proposed: [] });
     expect(await clean.call(ROUTINE_RPC.set, morning, bot)).toMatchObject({ ok: true, routine: { apps: ['gmail'], threadId: `dm:${A}` } });
     const proposed: unknown[] = [];
     const read = rig({ readFolder: true, proposed });
@@ -96,6 +103,25 @@ describe('a routine that reads apps', () => {
     expect(read.store.list(A)).toEqual([]);
     // One without apps is as before.
     expect(await read.call(ROUTINE_RPC.set, params, bot)).toMatchObject({ ok: true, routine: { title: 'Check PRs' } });
+  });
+
+  it('goes to the card too when the conversation only remembers a text saved from a folder', async () => {
+    setConversationMarkSaver(async () => undefined);
+    try {
+    startConversation(A, { tainted: false, signedIn: false }, { fresh: true });
+    noteFoldersShown(A, ['/v/Bills']);
+    const saver = rig();
+    expect(await saver.call(ROUTINE_RPC.set, params, bot)).toMatchObject({ ok: true });
+    // A new one, which reads that routine and no folder.
+    startConversation(A, { tainted: false, signedIn: false }, { fresh: true });
+    expect(await saver.call(ROUTINE_RPC.list, {}, bot)).toMatchObject({ ok: true });
+    const proposed: unknown[] = [];
+    expect(await rig({ proposed }).call(ROUTINE_RPC.set, morning, bot)).toMatchObject({ ok: true, pending: true });
+    expect(proposed).toHaveLength(1);
+    } finally {
+      endConversation(A);
+      setConversationMarkSaver(null);
+    }
   });
 
   it('is not changed from such a conversation, also when the change names no apps', async () => {
@@ -108,7 +134,7 @@ describe('a routine that reads apps', () => {
   });
 
   it('tells its bot nothing of how a run ended', async () => {
-    const r = rig({ proposed: [] });
+    const r = rig({ readFolder: false, proposed: [] });
     const made = await r.call(ROUTINE_RPC.set, morning, bot) as { routine: { id: string } };
     const id = made.routine.id;
     r.store.appRunEnded(id, 'nothing');
@@ -121,7 +147,7 @@ describe('a routine that reads apps', () => {
   });
 
   it('loses an app only by the owner\'s hand', async () => {
-    const r = rig({ proposed: [] });
+    const r = rig({ readFolder: false, proposed: [] });
     const made = await r.call(ROUTINE_RPC.set, { ...morning, apps: ['gmail', 'google-calendar'] }, bot) as { routine: { id: string } };
     const drop = { botId: A, routineId: made.routine.id, app: 'gmail' };
     expect(await r.call(ROUTINE_RPC.ownerDropApp, drop, bot)).toMatchObject({ ok: false, code: 'not_authorized' });
@@ -156,6 +182,14 @@ describe('the owner\'s sites of a routine', () => {
 });
 
 describe('routine.set', () => {
+  it('records the title as it is kept, so a long one is known again', async () => {
+    const saved: string[] = [];
+    const r = rig({ savingFrom: (_bot, text) => { saved.push(text); return true; } });
+    const set = await r.call('routine.set', { ...params, title: `Bills ${'x'.repeat(200)}` }, asBot(A)) as { routine: { title: string; prompt: string } };
+    expect(set.routine.title.length).toBeLessThan(200);
+    expect(saved).toEqual([set.routine.title, set.routine.prompt]);
+  });
+
   it('a bot sets its own routine in a turn on the owner\'s words; the default key makes a retried turn create one', async () => {
     const r = rig();
     const first = await r.call('routine.set', params, asBot(A)) as { ok: true; routine: { id: string; botId: string } };
@@ -231,6 +265,34 @@ describe('routine.set', () => {
 });
 
 describe('routine.list / routine.pause', () => {
+  it('one set after reading a connected folder brings that folder to its runs and to the conversation that lists it; not saved when that could not be kept', async () => {
+    setConversationMarkSaver(async () => undefined);
+    try {
+      const r = rig();
+      setRoutineStore(r.store);
+      const fresh = () => startConversation(A, { tainted: false, signedIn: false }, { fresh: true });
+      const own = async (id: unknown) => { const from = foldersOfRoutine(getWmuxDir(), A, String(id)); return from && foldersOfOrigins(from); };
+      fresh();
+      const plain = await r.call('routine.set', params, asBot(A)) as { routine: { id: string } };
+      expect(await own(plain.routine.id)).toBeNull();
+      await noteConversationSaved(A, ['connectedRead'], ['/docs/Bills']);
+      const from = await r.call('routine.set', { ...params, clientRoutineId: 'two', title: 'Bills', prompt: 'Look for the 82,000 of Acme.' }, asBot(A)) as { routine: { id: string } };
+      expect(await own(from.routine.id)).toEqual(['/docs/Bills']);
+      expect(foldersOfRoutine(getWmuxDir(), B, from.routine.id)).toBeNull();
+      // Changed in a conversation that read nothing: its old words may be in the new.
+      fresh();
+      await r.call('routine.set', { ...params, routineId: from.routine.id, title: 'Bills', prompt: 'Look for the 82,000 of Acme and say so.' }, asBot(A));
+      expect(await own(from.routine.id)).toEqual(['/docs/Bills']);
+      fresh();
+      await r.call('routine.list', {}, asBot(A));
+      expect([conversationFolders(A), conversationRemembers(A)]).toEqual([['/docs/Bills'], true]);
+    } finally {
+      setRoutineStore(null);
+      setConversationMarkSaver(null);
+      endConversation(A);
+    }
+  });
+
   it('a bot lists its own; the operator one bot\'s or all; anyone else is refused', async () => {
     const r = rig();
     await r.call('routine.set', params, asBot(A));

@@ -37,7 +37,7 @@ import { decideConnectedRead, within, type ConnectedDecision } from '../../facto
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
 import { linkedSources, noteCardAfterSearch, sourcesTurn } from '../../factory/botWeb';
 import { getTaskLedger } from '../../deck/taskLedgerHost';
-import { conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
+import { noteConversationSaved, conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
 import { isBotRole, isCoordinatorBot } from '../../../shared/bot';
@@ -263,8 +263,10 @@ async function markFromFile(botId: string, work: string, source: string, deps: R
     const real = fs.realpathSync.native(source);
     const rel = path.relative(root, real);
     if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return true;
-    if (!getBotFileRecords(deps.wmuxDir()).fileMarks(botId, root, rel, real)) return true;
-    await markConversationSaved(botId, 'tainted');
+    const records = getBotFileRecords(deps.wmuxDir());
+    const from = records.foldersIn(botId, root, real);
+    if (from) await noteConversationSaved(botId, ['connectedRead'], from);
+    if (records.fileMarks(botId, root, rel, real)) await markConversationSaved(botId, 'tainted');
     return true;
   } catch {
     return false;

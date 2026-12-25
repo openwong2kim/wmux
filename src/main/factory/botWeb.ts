@@ -11,7 +11,7 @@
 import { GUEST_TURN_SURFACE_REFUSAL, LOOK_TURN_SURFACE_REFUSAL } from '../../shared/botSurface';
 import { sanitizeRoomSources, type RoomSource } from '../../shared/room';
 import { BOT_PAGES_PER_DAY, BOT_SEARCHES_PER_DAY } from './budget';
-import { conversationMaybeSignedIn, conversationNoted, markConversationSaved, noteMarkRefusal, signedInRefusal } from './conversationMarks';
+import { conversationMaybeSignedIn, conversationNoted, markConversationSaved, noteMarkRefusal, readNoSearch, signedInRefusal } from './conversationMarks';
 import type { RoomWriter } from './roomWriter';
 import { redactStoredSecrets } from './secretRedaction';
 import { noteSeenAddresses } from './webAddresses';
@@ -109,7 +109,8 @@ export function webRefusal(botId: string, enabled: () => boolean, what: string):
   }
   if (conversationNoted(botId, 'noSearch')) {
     noteMarkRefusal(botId, 'noSearch');
-    return 'this conversation has read a folder the owner keeps out of web searches, so it goes to the web no more; tell the owner, who can ask again in a new conversation';
+    if (readNoSearch(botId)) return 'this conversation has read a folder the owner keeps out of web searches, so it goes to the web no more; tell the owner, who can ask again in a new conversation';
+    return 'this conversation was given something you saved from a folder the owner keeps out of web searches, so it does not go to the web; tell the owner, who finds it under Memory in your settings and can say there that it is not private';
   }
   return routineHoldsBoth(botId);
 }

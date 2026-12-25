@@ -11,6 +11,7 @@
 // (main's owner-only routine.owner* commands). Read through
 // `electronAPI.factory.listRoutines` (routine.list as the operator), again on
 // every bot event and after each owner action.
+import { SavedFromLine } from '../Bots/SavedFromLine';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { BotRoutine, RoutineSchedule } from '../../../shared/botRoutine';
@@ -251,6 +252,7 @@ export function RoutineDetail({ routine: r, names, onEdit }: {
       <section className="wmux-schedule-history">
         <h3 className="wmux-schedule-section-title">{tt(r.apps ? 'schedules.routines.asks' : 'schedules.routines.prompt')}</h3>
         <p className="ui-note whitespace-pre-wrap" data-routine-prompt>{r.prompt}</p>
+        <SavedFromLine botId={r.botId} texts={[r.title, r.prompt]} t={tt} />
         <p className="ui-note">{tt(r.apps ? 'schedules.routines.appsNote' : r.schedule.kind === 'files' ? 'schedules.newFiles.ownerNote' : 'schedules.routines.ownerNote')}</p>
       </section>
 

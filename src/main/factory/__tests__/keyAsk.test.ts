@@ -10,7 +10,7 @@ import type { Connector } from '../../../shared/botConnector';
 import { ApprovalService, KEY_ASKS_PER_BOT, type ApprovalWake } from '../approvals';
 import type { BotNoticeInput } from '../botNotices';
 import { setConnectorStore, type ConnectorStore } from '../connectorStore';
-import { __resetConversationMarksForTesting, noteConversationSaved, setConversationMarkSaver, startConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, noteConversationSaved, noteFoldersShown, setConversationMarkSaver, setSavedTextFolders, startConversation } from '../conversationMarks';
 import { KeyAsks, joinReasons, keyAskFingerprint, keyReason, setKeyAsks, type KeyAskInput } from '../keyAsk';
 import { PERMIT_MS, __resetKeyPermitsForTesting, giveBackKeyPermit, spendKeyPermit, useKeyPermit } from '../keyPermits';
 import { RoomWriter } from '../roomWriter';
@@ -550,6 +550,30 @@ describe('a key that asks first', () => {
       expect(pending(svc)).toHaveLength(1);
       end();
       expect(pending(svc)).toEqual([]);
+    }
+  });
+
+  it('what the bot only remembers is said so on the card, with the folder, or as one the owner connected when its record is gone', () => {
+    const r = rig();
+    const { svc, asks } = r.start();
+    const note = `saved:${BOT.botId}:${'a'.repeat(64)}`;
+    const above = (text: string) => {
+      startConversation(BOT.botId, { tainted: true, signedIn: false }, { fresh: true });
+      noteFoldersShown(BOT.botId, [note]);
+      asks.words(BOT.botId, { tool: 'worker_message', taskId: 'wtask-1', text }, { title: 'Read the page', preset: 'research' });
+      return pending(svc).find((c) => c.keyUse?.tasks[0].text === text)?.keyUse?.above;
+    };
+    try {
+      setSavedTextFolders(() => ['/docs']);
+      expect(above('one')).toEqual([{ code: 'both', names: ['/docs'], remembered: true }]);
+      // As when nothing reads the record.
+      setSavedTextFolders(null);
+      expect(above('two')).toEqual([{ code: 'both', names: [], remembered: true }]);
+      setSavedTextFolders(() => null);
+      expect(above('three')).toBeUndefined();
+    } finally {
+      setSavedTextFolders(null);
+      __resetConversationMarksForTesting();
     }
   });
 

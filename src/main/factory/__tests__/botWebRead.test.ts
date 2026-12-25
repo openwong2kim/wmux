@@ -5,7 +5,8 @@ import type { WakeItem, WakeReason } from '../../../shared/wake';
 import { registerWebReadRpc, type WebReadDeps } from '../botWebReadModule';
 import { BOT_WEB_LIMITS, clearSources, linkedSources } from '../botWeb';
 import { sanitizeUsage, takePage, type BotUsage } from '../budget';
-import { __resetConversationMarksForTesting, markConversation, noteConversationSaved, noteWordsShown, setConversationMarkSaver, startConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, markConversation, noteConversationSaved, noteFoldersShown, noteWordsShown, setConversationMarkSaver, setSavedTextFolders, startConversation } from '../conversationMarks';
+import { NO_SEARCH_ORIGIN } from '../../../shared/room';
 import { setRedactedSecrets } from '../secretRedaction';
 import { WakeTaint, setWakeTaint } from '../wakeTaint';
 import { __resetWebAddressesForTesting, cutPages, noteOwnerAddresses } from '../webAddresses';
@@ -106,6 +107,21 @@ describe('web_read', () => {
     await noteConversationSaved(BOT, ['noSearch']);
     expect(await read('https://example.com/')).toMatchObject({ ok: false, message: expect.stringContaining('keeps out of web searches') });
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('is refused where the bot was given what it saved from a folder kept out of searches, and says where the owner finds it', async () => {
+    const { read } = reader();
+    setConversationMarkSaver(async () => undefined);
+    let from: string[] | null = ['/docs/Bills', NO_SEARCH_ORIGIN];
+    setSavedTextFolders(() => from);
+    try {
+      noteFoldersShown(BOT, [`saved:${BOT}:${'a'.repeat(64)}`]);
+      expect(await read('https://example.com/')).toMatchObject({ ok: false, message: expect.stringContaining('under Memory in your settings') });
+      from = null;
+      expect(await read('https://example.com/')).toMatchObject({ ok: true });
+    } finally {
+      setSavedTextFolders(null);
+    }
   });
 
   it('reads at most 100 pages a day, counted over a restart', async () => {
