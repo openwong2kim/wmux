@@ -141,6 +141,9 @@ const LEAVE_WORDS: Readonly<Record<WorkerWords['tool'] | 'fanout_start', { what:
   worker_resume: { what: 'a worker\'s resume with words', title: (bot) => `Let ${bot} resume its worker with this?`, code: 'resume.ask' },
 };
 
+/** The task a bot's words go to (workerMessage.ts wordsTask). */
+export interface WordsTask { title: string; preset?: string; repoKey?: string; gitCommonDir?: string }
+
 /** The bot's conversation holds outside text and what it read in `folders`
  *  (wakeTaint.ts conversationHoldsBoth). A folder read since the yes is a new
  *  question. `repoIn`: the connected folder the task's repository is or lies in. */
@@ -238,7 +241,7 @@ export class KeyAsks {
   /** Words of the bot to a worker of its: null, they go as they are; `permit`,
    *  the owner's yes to exactly these, to be taken when they go; `why`, they do
    *  not go now (the owner is asked). */
-  words(botId: string, w: WorkerWords, task: { title: string; preset?: string; repoKey?: string }): { permit: string } | { why: string } | null {
+  words(botId: string, w: WorkerWords, task: WordsTask): { permit: string } | { why: string } | null {
     const ownRepo = ownRepoOfTask(botId, task);
     const refused = routineHoldsBoth(botId, ownRepo);
     if (refused) return { why: refused };
@@ -469,7 +472,7 @@ export function setKeyAsks(next: KeyAsks | null): void {
 
 /** KeyAsks.words where the questions run; where they do not, words that would
  *  need one do not go. */
-export function askWorkerWords(botId: string, w: WorkerWords, task: { title: string; preset?: string; repoKey?: string }): { permit: string } | { why: string } | null {
+export function askWorkerWords(botId: string, w: WorkerWords, task: WordsTask): { permit: string } | { why: string } | null {
   if (current) return current.words(botId, w, task);
   return conversationHoldsBoth(botId, ownRepoOfTask(botId, task)) ? { why: 'wmux cannot ask the owner about these words now' } : null;
 }

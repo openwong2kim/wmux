@@ -28,7 +28,7 @@ import { BOT_WORKER_MESSAGE_LIMITS, type BotWorkerMessageResult } from '../../sh
 import { isRemoteTask, type LedgerEntry } from '../../shared/ledger';
 import { getWorkerResumePorts, resumeLineFor } from './workerReclaim';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, runningWakeTainted, type GuestProvenance } from './wakeTaint';
-import { askWorkerWords } from './keyAsk';
+import { askWorkerWords, type WordsTask } from './keyAsk';
 import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from './keyPermits';
 import { currentWakeId } from './wakeQueue';
 import { FOLDERS_NOT_WRITTEN, conversationMarks, conversationSignedIn, foldersOfWords, noteMarkRefusal, signedInRefusal, wroteFolders } from './conversationMarks';
@@ -241,8 +241,8 @@ export async function workerIsGone(row: LedgerEntry): Promise<boolean> {
 }
 
 /** What the owner's card says of the task words go to. */
-export function wordsTask(row: LedgerEntry | null): { title: string; preset?: string; repoKey?: string } {
-  return { title: row?.title ?? '', ...(row?.dispatch?.preset ? { preset: row.dispatch.preset } : {}), ...(row?.dispatch?.repoKey ? { repoKey: row.dispatch.repoKey } : {}) };
+export function wordsTask(row: LedgerEntry | null): WordsTask {
+  return { title: row?.title ?? '', ...(row?.dispatch?.preset ? { preset: row.dispatch.preset } : {}), ...(row?.dispatch?.repoKey ? { repoKey: row.dispatch.repoKey } : {}), ...(row?.dispatch?.gitCommonDir ? { gitCommonDir: row.dispatch.gitCommonDir } : {}) };
 }
 
 // ── The live pane lookup (set by workerLifecycleHost.ts) ───────────────────
