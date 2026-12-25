@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createFirstResizeGate, primaryFontLoaded, FIRST_RESIZE_GATE_POLL_MS, type FirstResizeGateDeps } from '../firstResizeGate';
+import { createFirstResizeGate, preloadPrimaryFont, primaryFontLoaded, FIRST_RESIZE_GATE_POLL_MS, type FirstResizeGateDeps } from '../firstResizeGate';
 
 /** A pane whose font, renderer and fitted size the test moves frame by frame. */
 function rig(initial: { shown?: boolean; font?: boolean; webglPending?: boolean; size?: string | null } = {}) {
@@ -149,5 +149,23 @@ describe('primaryFontLoaded', () => {
   it('reads an empty or unparsable family as loaded', () => {
     expect(primaryFontLoaded({ check: () => false }, '', 13)).toBe(true);
     expect(primaryFontLoaded({ check: () => { throw new SyntaxError('bad'); } }, 'x', 13)).toBe(true);
+  });
+});
+
+describe('preloadPrimaryFont', () => {
+  it('asks for the very font the gate waits for', () => {
+    const load = vi.fn(async () => []);
+    const check = vi.fn(() => true);
+    preloadPrimaryFont({ load }, "'Cascadia Code', monospace", 13);
+    primaryFontLoaded({ check }, "'Cascadia Code', monospace", 13);
+    expect(load.mock.calls).toEqual(check.mock.calls);
+  });
+
+  it('leaves a missing family, and a face that does not load, to the fallback', async () => {
+    const load = vi.fn(async () => { throw new Error('no such face'); });
+    preloadPrimaryFont({ load }, '', 13);
+    expect(load).not.toHaveBeenCalled();
+    expect(() => preloadPrimaryFont({ load }, 'x', 13)).not.toThrow();
+    await Promise.resolve();
   });
 });
