@@ -323,13 +323,17 @@ mod tests {
         }
 
         fn wait_for(&self, text: &str) {
+            self.wait_until(text, |seen| seen.contains(text));
+        }
+
+        fn wait_until(&self, what: &str, met: impl Fn(&str) -> bool) {
             let until = Instant::now() + Duration::from_secs(20);
             loop {
                 let seen = String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned();
-                if seen.contains(text) {
+                if met(&seen) {
                     return;
                 }
-                assert!(Instant::now() < until, "no {text:?} in {seen:?}");
+                assert!(Instant::now() < until, "no {what:?} in {seen:?}");
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
@@ -410,7 +414,12 @@ mod tests {
         master.resize(PtySize { cols: 97, ..SIZE }).unwrap();
         std::thread::sleep(Duration::from_millis(500));
         writer.write_all(b"mode con\r").unwrap();
-        screen.wait_for("97");
+        // `mode con` prints "<Columns, in the system's language>:   97". The gap
+        // may be a cursor move, and a prompt's path may hold a 97 of its own.
+        screen.wait_until("a width of 97", |seen| {
+            let mut ends = seen.lines().filter_map(|line| line.rsplit_once(':'));
+            ends.any(|(_, end)| end.contains("97") && !end.contains('\\'))
+        });
         writer.write_all(b"exit 7\r").unwrap();
         assert_eq!(child.wait().unwrap().exit_code(), 7);
         for value in held.values() {
