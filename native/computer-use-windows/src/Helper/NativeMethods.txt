@@ -51,6 +51,7 @@ SetForegroundWindow
 GetGUIThreadInfo
 GetAncestor
 WindowFromPoint
+FindWindowEx
 GetWindowRect
 GetCursorPos
 SetCursorPos
@@ -88,6 +89,7 @@ ScreenToClient
 GetClientRect
 GetLastInputInfo
 MonitorFromPoint
+MonitorFromRect
 IVirtualDesktopManager
 OpenInputDesktop
 CloseDesktop
