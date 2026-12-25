@@ -27,6 +27,8 @@ import { neutralName } from '../../shared/typedLineName';
 import { BOT_WORKER_MESSAGE_LIMITS, type BotWorkerMessageResult } from '../../shared/bot';
 import { isRemoteTask, type LedgerEntry } from '../../shared/ledger';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, runningWakeTainted, type GuestProvenance } from './wakeTaint';
+import { askWorkerWords } from './keyAsk';
+import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from './keyPermits';
 import { currentWakeId } from './wakeQueue';
 import { conversationMarks, conversationSignedIn, noteMarkRefusal, signedInRefusal } from './conversationMarks';
 
@@ -58,6 +60,9 @@ export interface WorkerMessagePorts {
   senderWakeId?: (botId: string) => string | null;
   /** A wake's guest provenance by id. Default: wakeTaint.ts guestOfWake. */
   guestOfWake?: (wakeId: string) => GuestProvenance;
+  /** The owner's yes these words need (keyAsk.ts askWorkerWords). Default:
+   *  the questions that run. */
+  askWords?: typeof askWorkerWords;
   now?: () => number;
 }
 
@@ -173,9 +178,16 @@ export async function deliverWorkerMessage(
       return refuse('not_now', 'this task was started from clean input, and this wake or its conversation carried outside text: it takes messages only from a clean wake and conversation');
     }
   }
+  // What the bot read in the owner's folders could go out in these words.
+  const asked = (ports.askWords ?? askWorkerWords)(botId, { tool: 'worker_message', taskId, text }, wordsTask(row));
+  if (asked && 'why' in asked) return refuse('not_now', asked.why);
   const now = (ports.now ?? Date.now)();
   const limited = limiter.take(taskId, now);
   if (limited) return refuse('rate_limited', limited);
+  if (asked && !useKeyPermit(asked.permit, `message:${taskId}`)) {
+    limiter.done(taskId);
+    return refuse('not_now', 'the owner\'s yes to these words is no longer good; send them again and they are asked');
+  }
   try {
     let pane: string | null = null;
     try {
@@ -198,12 +210,19 @@ export async function deliverWorkerMessage(
       return guestRefusal() ?? ports.refusal?.(botId) ?? null;
     };
     const typed = await ports.submit(pane, workerMessageText(ports.botName(botId), taskId, text), stillOk).catch(() => false);
+    if (asked && typed) spendKeyPermit(asked.permit);
     return typed
       ? { ok: true, status: 'delivered', taskId }
       : refuse('held', 'the worker\'s pane stayed busy (someone typing, or a prompt open); nothing was typed — try again later');
   } finally {
     limiter.done(taskId);
+    if (asked) giveBackKeyPermit(asked.permit);
   }
+}
+
+/** What the owner's card says of the task words go to. */
+export function wordsTask(row: LedgerEntry | null): { title: string; preset?: string; repoKey?: string } {
+  return { title: row?.title ?? '', ...(row?.dispatch?.preset ? { preset: row.dispatch.preset } : {}), ...(row?.dispatch?.repoKey ? { repoKey: row.dispatch.repoKey } : {}) };
 }
 
 // ── The live pane lookup (set by workerLifecycleHost.ts) ───────────────────

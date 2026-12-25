@@ -5376,6 +5376,8 @@ worded (the values listed); a value not listed means the English `title`.
 | `workers.off` | `bot` string | `{bot} started no workers: its worker limit is 0` | A bot with no worker slots (the first run's) asked for workers: nothing was started and nothing waits. Body `Nothing was started, pushed or opened as a pull request. Allow workers in its settings, then ask it again.` |
 | `key.ask` | `bot` string, `keys` string | `Let {bot}'s task use {keys}?` | Card kind `approval` (its approval's action is `key_use`): a bot wants to start tasks with keys the owner is asked about before each use. It is answered on the computer, where the whole task is shown; the phone's decision is refused with `not_on_phone`. |
 | `start.ask` | `bot` string | `Let {bot} start this task?` | The same card for a start from a conversation that read both outside text and the owner's connected folders. Answered on the computer only. |
+| `message.ask` | `bot` string | `Let {bot} send this to its worker?` | As `start.ask`, for a message to a running worker. |
+| `resume.ask` | `bot` string | `Let {bot} resume its worker with this?` | As `start.ask`, for resuming a stopped worker with words. |
 | `budget.held` | `bot` string, `until` number | `Queued: {bot} is out of turns` | `until`: when it has turns again. |
 | `bot.usageLimit` | `bot` string, `until` number | `{bot} hit its usage limit; it picks up again at {time}` | `{time}` is `until`. |
 | `bot.error` | `bot` string | `{bot} hit an error` | — |

@@ -1,5 +1,6 @@
 // A bot worker whose task ended stops (its agent only, the pane stays) and
 // can resume the same conversation; nothing else is ever reclaimed.
+import { __resetKeyPermitsForTesting, findKeyPermit, grantKeyPermit } from '../keyPermits';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -906,6 +907,40 @@ describe('a research task (scratch folder, no worktree)', () => {
     expect(await resumeWorker(base, TASK, { kind: 'bot', botId: BOT })).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('holds data from a signed-in task') });
     expect(respawn).not.toHaveBeenCalled();
     expect(await resumeWorker({ ...base, senderSignedIn: () => true }, TASK, { kind: 'owner' })).toMatchObject({ ok: true, sessionId: 'daemon-9' });
+    await settled(store);
+  });
+
+  it('a bot\'s words with a resume go only with the owner\'s yes to them; without words nobody is asked', async () => {
+    const TASK = 'wtask-abc-12345678';
+    const store = ReclaimedWorkers.at(dir);
+    await reclaimWorker(reclaimPorts(store, [session()]).ports, row('completed'), 'completed');
+    let up = false;
+    const respawn = vi.fn(async () => (up ? { ok: true as const, workspaceId: 'ws-new', sessionId: 'daemon-9' } : { ok: false as const, message: 'no room' }));
+    const askWords = vi.fn((): { why: string } | { permit: string } => ({ why: 'the owner is asked' }));
+    const base = { store, listSessions: async () => [] as never[], typeLine: vi.fn(() => true), respawn, gatewayTask: () => false, taskTainted: () => true, senderTainted: () => false, senderConversationTainted: () => true, senderSignedIn: () => false, askWords, now: () => 9_000 };
+    const by = { kind: 'bot', botId: BOT } as const;
+    expect(await resumeWorker(base, TASK, by, 'send the figures')).toMatchObject({ ok: false, code: 'not_now', message: 'the owner is asked' });
+    expect(respawn).not.toHaveBeenCalled();
+    const yes = grantKeyPermit({ botId: BOT, items: [{ kind: 'leave', id: '[]' }], fingerprint: 'f' });
+    askWords.mockReturnValue({ permit: yes });
+    // It did not start: the yes is kept.
+    expect(await resumeWorker(base, TASK, by, 'send the figures')).toMatchObject({ ok: false });
+    expect(findKeyPermit(BOT, 'f')).toBe(yes);
+    up = true;
+    askWords.mockClear();
+    expect(await resumeWorker(base, TASK, by, 'send the figures')).toMatchObject({ ok: true });
+    expect(findKeyPermit(BOT, 'f')).toBeNull();
+    expect(askWords).toHaveBeenCalledTimes(1);
+    __resetKeyPermitsForTesting();
+    await settled(store);
+  });
+
+  it('without words a resume asks nobody', async () => {
+    const store = ReclaimedWorkers.at(dir);
+    await reclaimWorker(reclaimPorts(store, [session()]).ports, row('completed'), 'completed');
+    const askWords = vi.fn(() => ({ why: 'x' }));
+    expect(await resumeWorker({ store, listSessions: async () => [] as never[], typeLine: vi.fn(() => true), respawn: async () => ({ ok: true as const, workspaceId: 'ws-new', sessionId: 'daemon-9' }), gatewayTask: () => false, senderSignedIn: () => false, askWords, now: () => 9_000 }, 'wtask-abc-12345678', { kind: 'bot', botId: BOT })).toMatchObject({ ok: true });
+    expect(askWords).not.toHaveBeenCalled();
     await settled(store);
   });
 

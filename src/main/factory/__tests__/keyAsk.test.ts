@@ -10,6 +10,7 @@ import type { Connector } from '../../../shared/botConnector';
 import { ApprovalService, KEY_ASKS_PER_BOT, type ApprovalWake } from '../approvals';
 import type { BotNoticeInput } from '../botNotices';
 import { setConnectorStore, type ConnectorStore } from '../connectorStore';
+import { __resetConversationMarksForTesting, noteConversationSaved, setConversationMarkSaver, startConversation } from '../conversationMarks';
 import { KeyAsks, joinReasons, keyAskFingerprint, keyReason, setKeyAsks, type KeyAskInput } from '../keyAsk';
 import { PERMIT_MS, __resetKeyPermitsForTesting, giveBackKeyPermit, spendKeyPermit, useKeyPermit } from '../keyPermits';
 import { RoomWriter } from '../roomWriter';
@@ -77,7 +78,7 @@ function rig() {
       keyUse: () => asks,
     });
     asks = new KeyAsks({
-      file: path.join(dir, 'factory', 'key-asks.json'), approvals: () => svc, store: () => store, uses: () => uses, connectors: () => state.library,
+      file: path.join(dir, 'factory', 'key-asks.json'), approvals: () => svc, store: () => store, uses: () => uses, connectors: () => state.library, bot: () => ({ binding: BOT, name: 'Desk' }),
       hold: (i) => { if (state.holds) held.push(i as unknown as Record<string, unknown>); return state.holds; },
       notice: (n) => { notices.push(n); }, now, log: () => undefined,
     });
@@ -493,6 +494,36 @@ describe('a key that asks first', () => {
       expect(pending(svc)).toHaveLength(1);
       end();
       expect(pending(svc)).toEqual([]);
+    }
+  });
+
+  it('words to a worker from a conversation that read both are asked about as they are, and other words again', async () => {
+    const r = rig();
+    const { svc, asks } = r.start();
+    setConversationMarkSaver(async () => undefined);
+    const say = (text: string) => asks.words(BOT.botId, { tool: 'worker_message', taskId: 'wtask-1', text }, { title: 'Read the page', preset: 'research' });
+    try {
+      startConversation(BOT.botId, { tainted: true, signedIn: false }, { fresh: true });
+      expect(say('go on')).toBeNull();
+      await noteConversationSaved(BOT.botId, ['connectedRead'], ['/docs']);
+      expect(say('the figures are 82,000')).toEqual({ why: expect.stringContaining('End the turn') });
+      const [card] = pending(svc);
+      expect(card.keyUse).toMatchObject({ keys: [], tasks: [{ title: 'Read the page', text: 'the figures are 82,000' }], above: [{ code: 'both', names: ['/docs'] }], preset: 'research' });
+      expect(r.rooms.get(WS, card.cardId as string)?.notice).toEqual({ code: 'message.ask', args: { bot: 'Desk' } });
+      svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop');
+      expect(r.held).toEqual([]);
+      expect(r.notices.at(-1)).toMatchObject({ topic: 'approval.decided', tainted: true, body: expect.stringContaining('worker_message') });
+      expect(JSON.stringify(r.notices)).not.toContain('82,000');
+      expect(say('the figures are 82,000')).toEqual({ permit: expect.any(String) });
+      // Other words, or the same to another worker or with a resume: another question.
+      expect(say('the figures are 82,001')).toEqual({ why: expect.any(String) });
+      expect(asks.words(BOT.botId, { tool: 'worker_resume', taskId: 'wtask-1', text: 'the figures are 82,000' }, { title: 'x' })).toEqual({ why: expect.any(String) });
+      expect(pending(svc)).toHaveLength(2);
+      svc.decide({ requestId: pending(svc)[0].requestId, decision: 'deny' }, 'desktop');
+      expect(r.notices.at(-1)?.body).toContain('still answer the owner in the chat');
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
     }
   });
 

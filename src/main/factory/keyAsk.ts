@@ -43,6 +43,7 @@ import { connectionDigest, dropKeyPermits, findKeyPermit, grantKeyPermit, type P
 import { redactStoredSecretsDeep } from './secretRedaction';
 import type { SecretStore } from './secretStore';
 import type { SecretUseLog } from './vaultLog';
+import { conversationHoldsBoth, routineHoldsBoth } from './wakeTaint';
 
 export const KEY_ASKS_FILENAME = 'key-asks.json';
 
@@ -66,8 +67,13 @@ export interface AskReason {
   closedNow(): KeyUseClosed | null;
 }
 
-/** A fan-out the owner is asked about. */
+/** Words for a worker that is there already. */
+export interface WorkerWords { tool: 'worker_message' | 'worker_resume'; taskId: string; text: string }
+
+/** What the owner is asked about: a fan-out, or words to a worker. */
 export interface KeyAskInput {
+  /** Set: these words, not a fan-out. After the yes the bot sends them itself. */
+  words?: WorkerWords;
   bot: BotBinding;
   /** The request as a hold keeps it; its `args` are the bot's own. */
   request: HeldFanoutRequest;
@@ -81,13 +87,13 @@ export interface KeyAskInput {
   tasks: ApprovalKeyUse['tasks'];
 }
 
-type Fingerprinted = Pick<KeyAskInput, 'connectors'> & { botId: string; args: HeldFanoutArgs; items: readonly PermitItem[] };
+type Fingerprinted = Pick<KeyAskInput, 'connectors' | 'words'> & { botId: string; args: HeldFanoutArgs; items: readonly PermitItem[] };
 
 /** What the owner's yes is for (sha256). Pure. */
 export function keyAskFingerprint(a: Fingerprinted): string {
   const connectors = a.connectors.map(connectionDigest);
   // The white space around a text is no part of the task (fanout.rpc trims it).
-  const args = JSON.stringify(a.args, (_k, v: unknown) => (typeof v === 'string' ? v.trim() : v));
+  const args = JSON.stringify(a.words ?? a.args, (_k, v: unknown) => (typeof v === 'string' ? v.trim() : v));
   return createHash('sha256').update(JSON.stringify([a.botId, args, a.items.map((i) => `${i.kind}:${i.id}`).sort(), connectors])).digest('hex');
 }
 
@@ -116,16 +122,23 @@ export function keyReason(a: { bot: { botId: string; name: string }; keys: reado
   };
 }
 
+const LEAVE_WORDS: Readonly<Record<WorkerWords['tool'] | 'fanout_start', { what: string; title: (bot: string) => string; code: string }>> = {
+  fanout_start: { what: 'a start', title: (bot) => `Let ${bot} start this task?`, code: 'start.ask' },
+  worker_message: { what: 'a message to a worker', title: (bot) => `Let ${bot} send this to its worker?`, code: 'message.ask' },
+  worker_resume: { what: 'a worker\'s resume with words', title: (bot) => `Let ${bot} resume its worker with this?`, code: 'resume.ask' },
+};
+
 /** The bot's conversation holds outside text and what it read in `folders`
  *  (wakeTaint.ts conversationHoldsBoth). A folder read since the yes is a new
  *  question. `repoIn`: the connected folder the task's repository is or lies in. */
-export function leaveReason(a: { bot: { name: string }; folders: readonly string[]; repoIn?: string }): AskReason {
+export function leaveReason(a: { bot: { name: string }; folders: readonly string[]; repoIn?: string; tool?: WorkerWords['tool'] }): AskReason {
   const folders = [...a.folders].sort();
+  const { what, title, code } = LEAVE_WORDS[a.tool ?? 'fanout_start'];
   return {
     items: [{ kind: 'leave', id: JSON.stringify(folders) }],
-    subject: 'a start from a conversation that read both outside text and their connected folders',
-    title: `Let ${a.bot.name} start this task?`,
-    notice: { code: 'start.ask', args: { bot: a.bot.name } },
+    subject: `${what} from a conversation that read both outside text and their connected folders`,
+    title: title(a.bot.name),
+    notice: { code, args: { bot: a.bot.name } },
     keys: [],
     above: [...(a.repoIn ? [{ code: 'repoIn' as const, folder: a.repoIn }] : []), { code: 'both', names: folders }],
     closedNow: () => null,
@@ -174,6 +187,8 @@ export interface KeyAskPorts {
   uses: () => Pick<SecretUseLog, 'notAllowed'> | null;
   /** The bot's connections as the library has them now. */
   connectors: (botId: string) => readonly Connector[];
+  /** The bot as it is now, for words to its workers. */
+  bot?: (botId: string) => { binding: BotBinding; name: string } | null;
   /** Keep the request for a worker slot and wake the bot with it. False: not kept. */
   hold: (input: HeldFanoutRequest & { botId: string; workspaceId: string; allowedAt: number }) => boolean;
   notice: (n: BotNoticeInput) => void;
@@ -202,7 +217,27 @@ export class KeyAsks {
 
   /** The owner's unused yes to exactly this fan-out, or null. */
   permitFor(a: KeyAskInput): string | null {
-    return findKeyPermit(a.bot.botId, keyAskFingerprint({ connectors: a.connectors, items: a.reason.items, botId: a.bot.botId, args: a.request.args }));
+    return findKeyPermit(a.bot.botId, fingerprintOf(a));
+  }
+
+  /** Words of the bot to a worker of its: null, they go as they are; `permit`,
+   *  the owner's yes to exactly these, to be taken when they go; `why`, they do
+   *  not go now (the owner is asked). */
+  words(botId: string, w: WorkerWords, task: { title: string; preset?: string; repoKey?: string }): { permit: string } | { why: string } | null {
+    const refused = routineHoldsBoth(botId);
+    if (refused) return { why: refused };
+    const both = conversationHoldsBoth(botId);
+    if (!both) return null;
+    const bot = this.ports.bot?.(botId) ?? null;
+    if (!bot) return { why: 'wmux cannot ask the owner about these words now' };
+    const a: KeyAskInput = {
+      bot: bot.binding, words: w, connectors: [], reason: leaveReason({ bot, folders: both.folders, tool: w.tool }),
+      request: { args: { preset: task.preset ?? '' }, tainted: true, guest: false },
+      ...(task.repoKey ? { repo: task.repoKey } : {}),
+      tasks: [{ title: task.title, text: w.text.trim() }],
+    };
+    const permit = this.permitFor(a);
+    return permit ? { permit } : { why: this.ask(a) };
   }
 
   /** Put the question to the owner. What the bot is told: its fan-out did
@@ -210,18 +245,19 @@ export class KeyAsks {
   ask(a: KeyAskInput): string {
     const { reason } = a;
     const args = a.request.args;
-    if (!sanitizeHeldFanoutArgs(args)) {
+    if (!a.words && !sanitizeHeldFanoutArgs(args)) {
       return `the owner is asked before ${reason.subject}, and these task texts are too long to show them whole: keep the arguments under ${Math.floor(HELD_ARGS_MAX_BYTES / 1024)} KB together: shorten them or split the work into several tasks`;
     }
-    if (JSON.stringify(redactStoredSecretsDeep(args)) !== JSON.stringify(args)) {
+    const said = a.words ?? args;
+    if (JSON.stringify(redactStoredSecretsDeep(said)) !== JSON.stringify(said)) {
       return `the owner is asked before ${reason.subject} and reads the task's text: take the stored key's value out of it (the worker has it in its environment)`;
     }
-    if (hasHiddenText(JSON.stringify(args)) || a.tasks.some((t) => hasHiddenText(t.text) || hasHiddenText(t.title))) {
+    if (hasHiddenText(JSON.stringify(said)) || a.tasks.some((t) => hasHiddenText(t.text) || hasHiddenText(t.title))) {
       return `the owner is asked before ${reason.subject} and reads the task's text, which holds invisible characters: write it again without them`;
     }
     const approvals = this.ports.approvals();
     if (!approvals) return 'approvals are not running yet, so the owner cannot be asked';
-    const fingerprint = keyAskFingerprint({ connectors: a.connectors, items: reason.items, botId: a.bot.botId, args });
+    const fingerprint = fingerprintOf(a);
     const keyUse: ApprovalKeyUse = {
       subject: reason.subject,
       keys: [...reason.keys],
@@ -229,7 +265,7 @@ export class KeyAsks {
       above: [...reason.above],
       connections: a.connectors.map((c) => ({ name: c.name, address: connectorAddress(c) })),
       tasks: a.tasks.map((t) => ({ ...t })),
-      preset: args.preset?.trim() || 'default',
+      preset: args.preset?.trim() || (a.words ? '' : 'default'),
       ...(a.repo ? { repo: a.repo } : {}),
       ...(args.thread_id ? { thread: args.thread_id } : {}),
       ...(args.checkout ? { checkout: args.checkout.fetch_ref ? `${args.checkout.fetch_ref} (${args.checkout.sha})` : args.checkout.sha } : {}),
@@ -237,7 +273,8 @@ export class KeyAsks {
     const r = approvals.askKeyUse(a.bot, { keyUse, payloadHash: fingerprint, title: reason.title, notice: reason.notice });
     if (!r.ok) return r.message;
     if (r.duplicate) return `the owner has the card for exactly this already (${reason.subject}). Nothing started. End the turn: you are woken once they answer`;
-    this.open.set(r.request.requestId, { ...a, fingerprint });
+    // Told of the answer where it asked.
+    this.open.set(r.request.requestId, { ...a, fingerprint, ...(a.words ? { request: { ...a.request, threadId: r.request.threadId } } : {}) });
     this.records = [...this.records, {
       requestId: r.request.requestId, cardId: r.request.cardId ?? '', botId: a.bot.botId, workspaceId: a.bot.workspaceId, threadId: r.request.threadId,
       subject: reason.subject, keys: reason.keys.map((k) => k.name), titles: a.tasks.map((t) => t.title), tainted: r.request.tainted, at: this.now(),
@@ -247,6 +284,7 @@ export class KeyAsks {
       approvals.withdraw(r.request.requestId, { closed: 'stopped' });
       return 'the question to the owner could not be stored, so nothing started';
     }
+    if (a.words) return `not sent yet: the owner is asked before ${reason.subject}, and now has a card with these words. End the turn: you are told once they answer. Other words are another question`;
     return `not started yet: the owner is asked before ${reason.subject}, and now has a card with the whole task. End the turn: once they allow it you are woken with these arguments to start it. Do not start it another way`;
   }
 
@@ -259,6 +297,10 @@ export class KeyAsks {
     grantKeyPermit({ botId: a.bot.botId, items: a.reason.items, fingerprint: a.fingerprint, connections: a.connectors });
     this.forget(r.requestId);
     let held = false;
+    if (a.words) {
+      this.tell(a, r.requestId, 'allowed', `The owner allowed your words to the worker of ${titles(a.tasks.map((t) => t.title))}, once.`, `Send them now with ${a.words.tool}, task ${a.words.taskId}, and exactly the text you gave before; other words are a new question to them.`);
+      return { ok: true, held: true };
+    }
     try {
       held = this.ports.hold({ ...a.request, botId: a.bot.botId, workspaceId: a.bot.workspaceId, allowedAt: this.now() });
     } catch (err) {
@@ -279,8 +321,8 @@ export class KeyAsks {
     if (keys.length > 0) this.ports.uses()?.notAllowed({ botId: r.botId, items: keys, titles: names, outcome: how === 'denied' ? 'refused' : 'lapsed' });
     if (how === 'gone' || how === 'stopped') return;
     const at = { bot: { botId: r.botId, workspaceId: r.workspaceId }, threadId: r.threadId, tainted: r.tainted };
-    if (how === 'denied') this.tell(at, r.requestId, how, `The owner did not allow ${subject} for ${titles(names)}.`, 'It did not start. Do not ask again, also not in other words, unless the owner brings it up. Go on without it, or say what cannot be done without it: you can still answer the owner in the chat.');
-    else this.tell(at, r.requestId, how, `The question about ${subject} for ${titles(names)} was closed.`, `It did not start: ${CLOSED_WORDS[how]}.`);
+    if (how === 'denied') this.tell(at, r.requestId, how, `The owner did not allow ${subject} for ${titles(names)}.`, 'It did not go out. Do not ask again, also not in other words, unless the owner brings it up. Go on without it, or say what cannot be done without it: you can still answer the owner in the chat.');
+    else this.tell(at, r.requestId, how, `The question about ${subject} for ${titles(names)} was closed.`, `It did not go out: ${CLOSED_WORDS[how]}.`);
   }
 
   /** The keys, their rules or the lock changed: a question that can no
@@ -326,7 +368,7 @@ export class KeyAsks {
     const library = this.ports.connectors(a.bot.botId);
     const connectors = a.connectors.map((c) => library.find((x) => x.name === c.name));
     if (connectors.some((c) => !c)) return 'changed';
-    return keyAskFingerprint({ botId: a.bot.botId, args: a.request.args, items: a.reason.items, connectors: connectors as Connector[] }) === a.fingerprint ? null : 'changed';
+    return keyAskFingerprint({ botId: a.bot.botId, args: a.request.args, items: a.reason.items, connectors: connectors as Connector[], ...(a.words ? { words: a.words } : {}) }) === a.fingerprint ? null : 'changed';
   }
 
   private tell(at: { bot: Pick<BotBinding, 'botId' | 'workspaceId'>; threadId?: ThreadId; request?: HeldFanoutRequest; tainted?: boolean }, requestId: string, how: string, title: string, body: string): void {
@@ -361,6 +403,10 @@ export class KeyAsks {
   }
 }
 
+function fingerprintOf(a: KeyAskInput): string {
+  return keyAskFingerprint({ connectors: a.connectors, items: a.reason.items, botId: a.bot.botId, args: a.request.args, ...(a.words ? { words: a.words } : {}) });
+}
+
 function titles(list: readonly string[]): string {
   return list.map((t) => `"${t.replace(/\s+/g, ' ')}"`).join(', ');
 }
@@ -382,4 +428,11 @@ export function getKeyAsks(): KeyAsks | null {
 
 export function setKeyAsks(next: KeyAsks | null): void {
   current = next;
+}
+
+/** KeyAsks.words where the questions run; where they do not, words that would
+ *  need one do not go. */
+export function askWorkerWords(botId: string, w: WorkerWords, task: { title: string; preset?: string; repoKey?: string }): { permit: string } | { why: string } | null {
+  if (current) return current.words(botId, w, task);
+  return conversationHoldsBoth(botId) ? { why: 'wmux cannot ask the owner about these words now' } : null;
 }

@@ -6,6 +6,7 @@ import { BOT_RPC, BOT_WORKER_MESSAGE_LIMITS } from '../../../shared/bot';
 import type { LedgerEntry } from '../../../shared/ledger';
 import type { RpcContext } from '../../../shared/rpc';
 import { WorkerMessageLimiter, deliverWorkerMessage, workerMessageText, type WorkerMessagePorts } from '../workerMessage';
+import { __resetKeyPermitsForTesting, findKeyPermit, grantKeyPermit } from '../keyPermits';
 import { registerWorkerMessageRpc } from '../../pipe/handlers/workerMessage.rpc';
 import { WakeTaint, setWakeTaint } from '../wakeTaint';
 import type { Handoff } from '../../../shared/handoff';
@@ -38,6 +39,27 @@ describe('worker_message', () => {
     expect(r.livePane).toHaveBeenCalledWith('ws-task');
     expect(r.submit).toHaveBeenCalledWith('pty-1', workerMessageText('Wmux Dev', 'wtask-a1', 'push with git push -u origin wtask/readme'), expect.any(Function));
     expect(workerMessageText('Wmux\nDev', 'wtask-a1', ' hi ')).toBe('[wmux] Wmux_Dev, the bot that started your task wtask-a1, writes:\nhi');
+  });
+
+  it('words the owner has to allow go only with their yes to them, which is spent when they are typed and kept when they are not', async () => {
+    const asked = rig({ askWords: () => ({ why: 'the owner is asked' }) });
+    expect(await asked.send('wtask-a1', 'send the figures')).toMatchObject({ ok: false, code: 'not_now', message: 'the owner is asked' });
+    expect(asked.submit).not.toHaveBeenCalled();
+    const allow = () => grantKeyPermit({ botId: BOT, items: [{ kind: 'leave', id: '[]' }], fingerprint: 'f' });
+    const yes = allow();
+    const askWords = vi.fn(() => ({ permit: yes }));
+    const held = rig({ askWords, submit: async () => false });
+    expect(await held.send('wtask-a1', 'x')).toMatchObject({ ok: false, code: 'held' });
+    expect(findKeyPermit(BOT, 'f')).toBe(yes);
+    const r = rig({ askWords });
+    expect(await r.send('wtask-a1', 'x')).toMatchObject({ ok: true });
+    expect(askWords).toHaveBeenLastCalledWith(BOT, { tool: 'worker_message', taskId: 'wtask-a1', text: 'x' }, { title: 'Fix README' });
+    expect(findKeyPermit(BOT, 'f')).toBeNull();
+    // Taken already: not a second time, and nothing is counted against the task.
+    r.advance(3_600_000);
+    expect(await r.send('wtask-a1', 'x')).toMatchObject({ ok: false, code: 'not_now' });
+    expect(r.submit).toHaveBeenCalledTimes(1);
+    __resetKeyPermitsForTesting();
   });
 
   it('refuses another bot\'s task, an unknown or malformed one, and an ended task', async () => {

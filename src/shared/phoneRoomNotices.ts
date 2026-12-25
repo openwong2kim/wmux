@@ -124,6 +124,8 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   // The same card for a bot whose conversation read outside text and the
   // owner's connected folders.
   'start.ask': bodied('start.ask', { bot: 'string' }),
+  'message.ask': bodied('message.ask', { bot: 'string' }),
+  'resume.ask': bodied('resume.ask', { bot: 'string' }),
   'budget.held': titled('budget.held', { bot: 'string', until: 'number' }, ['room.notice.budget.held.at', 'room.notice.budget.held.manual']),
   'bot.usageLimit': titled('bot.usageLimit', { bot: 'string', until: 'number' }),
   'bot.error': titled('bot.error', { bot: 'string' }),
