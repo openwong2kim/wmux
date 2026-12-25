@@ -82,7 +82,7 @@ import { RoutineRunAgain } from '../Room/RoutineRunAgain';
 import { RunInNewConversation } from '../Room/RunInNewConversation';
 import { isNotStartedCard } from '../../../shared/botRoutine';
 import { ApprovePendingChip } from '../Room/ApprovalAnswers';
-import { stopAppLook } from '../Room/AppRequest';
+import { openConnectors, stopAppLook } from '../Room/AppRequest';
 import { pendingForChip, useApprovals } from '../Room/approvalsStore';
 import { PresenceDot, botPresence } from '../Room/BotChips';
 import { deliveryLine, deliveryTaken, photoPostParams, roomLead, roomPostParams, sentFrom, useMentionPicks, type SentTo } from '../Room/RoomComposer';
@@ -1371,6 +1371,8 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
   const [reviewing, setReviewing] = useState(false);
   // An app being looked up: its line has Stop, and goes once the answer is there.
   const looking = card.actor.kind === 'system' && card.notice?.code === 'app.looking';
+  // The line under a bot's first answer from an app leads to where it is taken away.
+  const appAccess = card.actor.kind === 'system' && card.notice?.code === 'app.first' && !readOnly;
   const { title, body } = ownerCardText(card, botNames, undefined, t);
   // What the button of a held-back bot's card does shows whole.
   // So does what the owner asked an app for.
@@ -1386,6 +1388,11 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
         <div className={`flex min-w-0 items-baseline ${align} gap-1`}>
           {word && <span className={card.kind === 'refusal' ? 'shrink-0 text-[var(--accent-red)]' : 'shrink-0 text-[var(--accent-yellow)]'}>{word}</span>}
           <span className="min-w-0 break-words text-[var(--text-sub)]">{title}</span>
+          {appAccess && (
+            <button type="button" data-bots-app-access onClick={openConnectors} className={`shrink-0 underline underline-offset-2 hover:text-[var(--text-main)] ${FOCUS_RING}`}>
+              {t('botsPage.chat.appAccess')}
+            </button>
+          )}
           <span className="shrink-0 tabular-nums" title={fullTime(card.at)}>· {clockTime(card.at)}</span>
         </div>
         {body && (

@@ -35,7 +35,7 @@ function bridge(): ((req: AppCardRequest) => Promise<AppCardAnswer>) | undefined
   return (globalThis as { electronAPI?: { factory?: { secrets?: { appCard?: (req: AppCardRequest) => Promise<AppCardAnswer> } } } }).electronAPI?.factory?.secrets?.appCard;
 }
 
-function openConnectors(): void {
+export function openConnectors(): void {
   useStore.getState().setPluginsSelection(CONNECTORS_ROW);
   useStore.getState().setAppRoute('plugins');
 }

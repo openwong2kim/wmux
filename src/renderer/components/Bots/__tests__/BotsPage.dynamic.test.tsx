@@ -2087,7 +2087,8 @@ describe('Bots page', () => {
     const line = (title: string, more: object) => card({ workspaceId: 'w1', threadId: `dm:${LEAD}`, actor: { kind: 'system' }, kind: 'fact', title, refs: { appId: 'mail', botId: LEAD }, ...more });
     const open = line('Looking in Mail', { at: 501, state: 'open', notice: { code: 'app.looking', args: { app: 'Mail' } } });
     cards.push(line('Looking in Notes', { at: 499, state: 'resolved', notice: { code: 'app.looking', args: { app: 'Notes' } } }), open,
-      line('From Notes', { at: 500, body: `First line\n${'long '.repeat(120)}END`, notice: { code: 'app.answer', args: { app: 'Notes' } } }));
+      line('From Notes', { at: 500, body: `First line\n${'long '.repeat(120)}END`, notice: { code: 'app.answer', args: { app: 'Notes' } } }),
+      line('Lead now reads Notes itself', { at: 502, notice: { code: 'app.first', args: { app: 'Notes', bot: 'Lead' } } }));
     seedRooms();
     const appCard = vi.fn(async () => ({ ok: true }));
     vi.stubGlobal('electronAPI', { web: { status: vi.fn(async () => ({ running: false })) }, factory: { secrets: { appCard } } });
@@ -2101,6 +2102,10 @@ describe('Bots page', () => {
     expect(answer.querySelector('.wmux-bots-prose')?.textContent).toContain('END');
     // The chat list shows it as the newest message.
     expect(q(`[data-bots-row="bot:${LEAD}"]`)!.textContent).toContain('From Notes');
+    // Under the first answer: what changed, and the way to end it.
+    await act(async () => { q('[data-bots-app-access]')!.click(); });
+    expect(useStore.getState().appRoute).toBe('plugins');
+    act(() => useStore.getState().setAppRoute('bots'));
     const stop = document.querySelectorAll('[data-bots-card-stop-look]');
     expect(stop).toHaveLength(1);
     await act(async () => { (stop[0] as HTMLButtonElement).click(); });

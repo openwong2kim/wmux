@@ -160,7 +160,7 @@ export class AppAsks {
       if (name && !writer.find(workspaceId, (x) => x.actor.kind === 'system' && x.notice?.code === FIRST && x.refs?.appId === service.id && x.refs.botId === bot.botId)) {
         writer.append({
           workspaceId, threadId, kind: 'fact', actor: { kind: 'system' }, refs,
-          title: `${name} now looks things up in ${service.name} by itself. To end that, take the app from it in Connectors`, notice: { code: FIRST, args: { app: service.name, bot: name } },
+          title: `${name} now reads ${service.name} itself`, notice: { code: FIRST, args: { app: service.name, bot: name } },
         });
       }
       writer.setState(workspaceId, line.id, 'resolved');
