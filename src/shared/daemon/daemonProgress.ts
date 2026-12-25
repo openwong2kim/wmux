@@ -25,10 +25,17 @@ export interface DaemonProcessSample {
   startedAt: string | null;
   /** The system is short of memory: the usual reason a live daemon gets this slow. */
   underPressure: boolean;
+  /**
+   * A drive the daemon may be waiting for does not answer. Such a wait uses no
+   * CPU time, and ends when the drive is back.
+   */
+  silentDrive?: boolean;
 }
 
 /**
  * - `progressing`: its CPU time went up within the budget; do not kill it.
+ * - `waiting`: a drive it may be waiting for is silent; do not kill it either.
+ *   The budget starts once the drive answers.
  * - `stalled`: no CPU time for the whole budget, or past the overall cap.
  * - `gone`: the process is not there.
  * - `unknown`: its CPU time could not be read yet (a read that failed, most
@@ -37,7 +44,7 @@ export interface DaemonProcessSample {
  *   after earlier ones counts from the last rise seen, like a sample that
  *   shows none.
  */
-export type DaemonProgress = 'progressing' | 'stalled' | 'gone' | 'unknown';
+export type DaemonProgress = 'progressing' | 'waiting' | 'stalled' | 'gone' | 'unknown';
 
 export interface DaemonProgressConfig {
   /** No CPU time for this long: stalled. */
@@ -108,6 +115,10 @@ export class DaemonProgressTracker {
       this.read = true;
     }
     if (now - this.firstAt >= this.cfg.maxUnansweredMs) return 'stalled';
+    if (sample.silentDrive) {
+      this.lastProgressAt = now;
+      return 'waiting';
+    }
     const budget = this.cfg.noProgressMs * (sample.underPressure ? this.cfg.pressureFactor : 1);
     if (now - this.lastProgressAt >= budget) return 'stalled';
     return this.read ? 'progressing' : 'unknown';
