@@ -218,8 +218,8 @@ export class CodexDriver implements ChatV2Driver {
         }
       }
       this.initialized = true;
-      // Codex names the servers it starts before it answers the resume.
-      if (resume && this.startingServers.size > 0) this.mcp.close();
+      // Codex names the servers it starts before it answers the start.
+      if (this.startingServers.size > 0) this.mcp.close(resume);
     } catch (error) {
       const exited = await this.stop().then(() => true, () => false);
       const detail = this.stderrTail.trim().split('\n').pop()?.slice(0, 300);
@@ -233,8 +233,11 @@ export class CodexDriver implements ChatV2Driver {
     if (refusedEffort) this.emit({ type: 'session.configChanged', modelSettings: { effort: '' } });
   }
 
+  ready(): Promise<void> | null {
+    return this.mcp.pass();
+  }
+
   async send(turn: ChatV2DriverTurn): Promise<void> {
-    await this.mcp.pass();
     if (!this.backend.alive || !this.initialized) throw new Error('Codex is not running.');
     if (this.activeTurn) throw new Error('A Codex turn is still running; stop it before sending another.');
     const files = turn.attachments.filter((attachment) => attachment.kind === 'file').map((attachment) => attachment.path);
@@ -305,7 +308,7 @@ export class CodexDriver implements ChatV2Driver {
   async canRest(spoken: boolean): Promise<boolean> {
     const quiet = (): boolean => this.backend.alive && this.initialized && !this.stopping && !this.activeTurn
       && this.pending.size === 0 && this.calls.size === 0 && this.openCommands.size === 0 && this.activeThreads.size === 0
-      && !this.usedMcpServer && !this.mcp.ranOut;
+      && !this.usedMcpServer && this.mcp.upInTime;
     if (!quiet()) return false;
     if (spoken) {
       if (!path.isAbsolute(this.savedAt)) return false;

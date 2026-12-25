@@ -145,6 +145,12 @@ export interface ChatV2Driver {
   readonly marker?: string;
   /** Spawn and initialize. Rejects when the CLI is missing or fails its startup probe. */
   start(spec: ChatV2DriverStart, sink: ChatV2DriverSink): Promise<void>;
+  /**
+   * Null when the agent can take a turn now; otherwise resolves once it can,
+   * and rejects when `interrupt()` stops the wait. The host waits for it
+   * before `send`, with the turn saved as not delivered.
+   */
+  ready?(): Promise<void> | null;
   /** Hand a user turn to the agent. Resolves once written, not when the turn ends. */
   send(turn: ChatV2DriverTurn): Promise<void>;
   /** Ask the agent to stop the open turn. False when there was nothing to stop. */
@@ -218,8 +224,12 @@ export interface ChatV2StoredRecord {
   session: Session;
   /** Full values the caps cut, by `<blockId>:<field>`; oldest dropped beyond CHATV2_BODY_STORE_MAX_BYTES. */
   bodies: Record<string, string>;
-  /** Last CHATV2_SEND_LEDGER_MAX sends, oldest first. `digest` = sha256 of text + attachment paths. */
-  sends: Array<{ clientMessageId: string; digest: string; seq: number }>;
+  /**
+   * Last CHATV2_SEND_LEDGER_MAX sends, oldest first. `digest` = sha256 of text
+   * + attachment paths. `held`: waits for the agent (`ChatV2Driver.ready`),
+   * which has not been given it.
+   */
+  sends: Array<{ clientMessageId: string; digest: string; seq: number; held?: true }>;
   /** The driver process while one runs; cleared once it is reaped. */
   process?: ChatV2ProcessIdentity;
   savedAt: number;

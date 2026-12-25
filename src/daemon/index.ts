@@ -231,7 +231,7 @@ import { deliveryFrameOf } from './deliveryComposer';
 import { noteScreenRepairNudge, onUnseenScreenCheckpoint, pauseScreenCheckpoints, releaseScreenRepairLineage, takeScreenCheckpoint } from './screenCheckpoint';
 import { startLoopSaturationMonitor } from './loopSaturation';
 import { repairUnseenScreen } from './screenCheckpointRepair';
-import { AgentProcessTracker, agentProcessExitEvent, hasAgentCandidate, type LiveCheck } from './AgentProcessTracker';
+import { AgentProcessTracker, agentProcessExitEvent, type LiveCheck } from './AgentProcessTracker';
 import { CustomAgentNames } from './customAgentNames';
 import { conversationFolder, liveRecoveryHint, markCwdMissing, namedAgentAlive, recordedTurnStillOpen, recordWasMidTurn, screenShowsLiveAgent, sightedRecoveredAgent } from './recoveryHint';
 import { GoneFolders } from './goneFolders';
@@ -10405,7 +10405,7 @@ async function sessionPaneRunsAgent(sessionManager: DaemonSessionManager, agentP
   const pane = sessionManager.getSession(id);
   if (!pane || treePaused(id) || pane.meta.wslTarget || pane.meta.pid === undefined) return true;
   if (agentProcessTracker.identityFor(id)?.alive || agentProcessTracker.customAgentPidFor(id) !== undefined) return true;
-  return hasAgentCandidate(await agentProcessTracker.processTable(), pane.meta.pid);
+  return agentProcessTracker.treeRunsAgent(pane.meta.pid);
 }
 
 /** The pane's agent as the canonical tiers name it; none once the shell is

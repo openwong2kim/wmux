@@ -268,10 +268,8 @@ export class ClaudeDriver implements ChatV2Driver {
     }
     this.emit({ type: 'session.providerBound', providerSessionId: this.claudeSessionId });
     this.emit({ type: 'session.started' });
-    if (spec.providerSession.mode === 'resume') {
-      this.mcp.close();
-      void this.watchMcpServers();
-    }
+    this.mcp.close(spec.providerSession.mode === 'resume');
+    void this.watchMcpServers();
   }
 
   /** Open the gate once no MCP server is connecting any more. A Claude that cannot say is not waited for. */
@@ -285,8 +283,11 @@ export class ClaudeDriver implements ChatV2Driver {
     this.mcp.open();
   }
 
+  ready(): Promise<void> | null {
+    return this.mcp.pass();
+  }
+
   async send(turn: ChatV2DriverTurn): Promise<void> {
-    await this.mcp.pass();
     if (!this.backend.alive) throw new Error('Claude Code is not running.');
     const images: ClaudeImage[] = [];
     const files: string[] = [];
@@ -381,7 +382,7 @@ export class ClaudeDriver implements ChatV2Driver {
 
   async canRest(spoken: boolean): Promise<boolean> {
     const quiet = (): boolean => this.backend.alive && this.initialized && !this.stopping && !this.activeTurn
-      && this.pending.size === 0 && this.controlWaiters.size === 0 && this.rest.quiet && !this.mcp.ranOut;
+      && this.pending.size === 0 && this.controlWaiters.size === 0 && this.rest.quiet && this.mcp.upInTime;
     if (!quiet()) return false;
     if (spoken && !(await claudeConversationSaved(this.claudeSessionId, this.env))) return false;
     return quiet();

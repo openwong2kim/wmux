@@ -128,7 +128,8 @@ export async function claudeConversationSaved(sessionId: string, env: Record<str
 
 /** Whether an assistant message in the file made one of the calls. Claude also saves its tool definitions there, which name every tool. */
 async function holdsCall(file: string): Promise<boolean> {
-  const lines = readline.createInterface({ input: fs.createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
+  const input = fs.createReadStream(file, { encoding: 'utf8' });
+  const lines = readline.createInterface({ input, crlfDelay: Infinity });
   try {
     for await (const line of lines) {
       if (!HOLDING_TOOLS.some((name) => line.includes(`"${name}"`))) continue;
@@ -138,6 +139,8 @@ async function holdsCall(file: string): Promise<boolean> {
     return false;
   } finally {
     lines.close();
+    // close() only pauses it: left open when the scan ends early.
+    input.destroy();
   }
 }
 

@@ -341,8 +341,9 @@ An agent is kept while a turn runs, an approval or a question waits, or a
 background command, monitor or sub-agent is still at work, and whenever a resumed
 process would not be the same: Claude scheduled a prompt, entered a worktree or is
 in another permission mode than the chat's, a typed command such as `/model`
-changed the session, the agent has not saved the conversation to disk, or another
-agent runs in the pane. So is an agent that has used an MCP server other than
+changed the session, the agent has not saved the conversation to disk, another
+agent runs in the pane, or another process holds the conversation or may hold it (on
+Windows, a `claude`, `node` or `bun` process whose command line cannot be read). So is an agent that has used an MCP server other than
 wmux's own since it started, itself or through a sub-agent: the server ends with
 it and may hold something no resume brings back, such as a browser's open page.
 Each driver answers for its own process
@@ -351,7 +352,10 @@ Each driver answers for its own process
 A resumed agent gets its first message once its MCP servers have connected or
 failed (`McpGate`), for ten seconds at most (`CHATV2_MCP_WAIT_MS`): Claude and
 Codex both answer a message without the tools of a server that is still starting.
-An agent whose servers took longer than that is not stopped for being idle again.
+Until then the message is saved as `held`: it can still be stopped, a terminal that
+takes the conversation over cancels it, and after a daemon restart the same message
+sent again counts as new. An agent whose servers took longer than ten seconds, at its
+first start too, is not stopped for being idle.
 
 ### Restore
 

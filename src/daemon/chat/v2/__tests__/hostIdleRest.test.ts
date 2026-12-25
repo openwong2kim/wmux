@@ -7,9 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatPaneEdge, ChatPaneState } from '../../../../shared/chatv2/paneState';
 import { ApprovalRegistry } from '../../../approvals/ApprovalRegistry';
 import { ClaudeDriver } from '../claude/claudeDriver';
+import { claudeConversationSaved } from '../claude/claudeRest';
 import { CodexDriver } from '../codex/codexDriver';
 import { createChatV2Host } from '../host';
-import type { ChatV2Host, ChatV2HostDeps } from '../types';
+import type { ProcessTreeEntry } from '../../../AgentProcessTracker';
+import type { ChatV2Host, ChatV2HostDeps, ChatV2TerminalDeps } from '../types';
 import { FakeClaude, tick, until } from './fakeClaude';
 import { FakeCodex, THREAD_ID } from './fakeCodex';
 
@@ -38,6 +40,8 @@ function rig(agent: 'claude' | 'codex' = 'claude', idleRestMs = IDLE_MS) {
   const claudes: FakeClaude[] = [];
   const codexes: FakeCodex[] = [];
   const pane = { free: true, runsAgent: false };
+  /** What a search of the process table for the chat's conversation finds. */
+  const holders: ProcessTreeEntry[] = [];
   const edges: Array<{ state: ChatPaneState; edge: ChatPaneEdge }> = [];
   const ref: { host?: ChatV2Host } = {};
   /** MCP servers the next agent finds still connecting. */
@@ -65,6 +69,7 @@ function rig(agent: 'claude' | 'codex' = 'claude', idleRestMs = IDLE_MS) {
     sendTo: () => true,
     processIdentity: async () => ({ startTime: 'start-1', commandLine: '' }),
     killTree: async () => undefined,
+    terminal: { processesWithArg: async () => holders } as unknown as ChatV2TerminalDeps,
     processProbe: () => 'gone',
     idleRestMs,
     drivers: () => {
@@ -85,9 +90,10 @@ function rig(agent: 'claude' | 'codex' = 'claude', idleRestMs = IDLE_MS) {
   hosts.push(host);
   host.onPaneState((state, edge) => edges.push({ state, edge }));
   const binding = () => host.bindingForPane(PANE)!;
+  const params = (text: string, n: number) => ({ paneId: PANE, chatSessionId: binding().chatSessionId, epoch: binding().epoch, clientMessageId: `msg-0000${n}`, text });
   let sends = 0;
   return {
-    host, pane, edges, claudes, codexes, registry, connecting,
+    host, deps, pane, holders, edges, claudes, codexes, registry, connecting,
     claude: () => claudes[claudes.length - 1],
     codex: () => codexes[codexes.length - 1],
     binding,
@@ -99,8 +105,15 @@ function rig(agent: 'claude' | 'codex' = 'claude', idleRestMs = IDLE_MS) {
     },
     send: (text = 'hello') => {
       sends += 1;
-      return host.call('send', { paneId: PANE, chatSessionId: binding().chatSessionId, epoch: binding().epoch, clientMessageId: `msg-0000${sends}`, text }, 'main');
+      return host.call('send', params(text, sends), 'main');
     },
+    /** The next send, past call()'s own wait for a stop under way. */
+    sendLate: (text: string) => {
+      sends += 1;
+      return (host as unknown as { send: (p: unknown) => Promise<unknown> }).send(params(text, sends));
+    },
+    live: () => (host as unknown as { byPane: Map<string, { resting: unknown }> }).byPane.get(PANE)!,
+    told: () => claudes[claudes.length - 1].stdin.filter((line) => line.type === 'user').length,
     /** What Claude saves for the chat's conversation. */
     save: (text = SAVED) => {
       const project = path.join(configDir, 'projects', '-some-folder');
@@ -159,7 +172,7 @@ describe('chat v2 host: an idle chat', () => {
     expect(r.claude().args).not.toContain(b.providerSessionId);
   });
 
-  it('holds a message that arrives while the agent is stopping, then resumes for it', async () => {
+  it.each([['before it is taken', 'send'], ['just as it is taken', 'sendLate']] as const)('holds a message that arrives while the agent is stopping, %s, then resumes for it', async (_when, send) => {
     const r = rig();
     const b = await spoken(r);
     const first = r.claude();
@@ -167,8 +180,8 @@ describe('chat v2 host: an idle chat', () => {
     first.ignoresEof = true;
     first.killTakesMs = 200;
     finish(first, b.providerSessionId);
-    await until(() => !!(r.host as unknown as { byPane: Map<string, { resting: unknown }> }).byPane.get(PANE)!.resting);
-    expect(await r.send('again')).toMatchObject({ ok: true });
+    await until(() => !!r.live().resting);
+    expect(await r[send]('again')).toMatchObject({ ok: true });
     expect(r.claudes).toHaveLength(2);
     expect(first.stdin.filter((line) => line.type === 'user')).toHaveLength(1);
     expect(r.claude().args).toContain('--resume');
@@ -215,6 +228,7 @@ describe('chat v2 host: an idle chat', () => {
     ['plan mode', (r: ReturnType<typeof rig>) => r.claude().out({ type: 'system', subtype: 'status', status: null, permissionMode: 'plan' })],
     ['a schedule an earlier process of the chat made', (r: ReturnType<typeof rig>) => r.save('{"type":"assistant","message":{"content":[{"type":"tool_use","id":"x","name":"CronCreate","input":{}}]}}\n')],
     ['a conversation Claude did not save', () => fs.rmSync(path.join(dir, 'claude', 'projects'), { recursive: true })],
+    ['a process that may hold its conversation, as the next start would find', (r: ReturnType<typeof rig>) => { r.holders.push({ pid: 900, ppid: 1, name: 'node.exe' }); }],
     ['an agent in the pane', (r: ReturnType<typeof rig>) => { r.pane.free = false; r.pane.runsAgent = true; }],
   ])('keeps an agent it could not bring back as it was: %s', async (_name, change) => {
     const r = rig();
@@ -251,6 +265,78 @@ describe('chat v2 host: an idle chat', () => {
     r.claude().mcpServers = { github: 'connected', docs: 'failed' };
     expect(await sent).toMatchObject({ ok: true });
     expect(told()).toBe(1);
+  });
+
+  it('keeps a new agent whose MCP servers are still starting, and holds nothing back for them', async () => {
+    const r = rig();
+    r.connecting.push('docs');
+    const b = await spoken(r);
+    expect(r.told()).toBe(1);
+    finish(r.claude(), b.providerSessionId);
+    await until(() => r.status() === 'idle');
+    await tick(KEPT_MS);
+    expect(r.status()).toBe('idle');
+    r.claude().mcpServers = { docs: 'connected' };
+    await until(() => r.status() === 'stopped');
+  });
+
+  /** A resumed agent whose first message waits for its servers. */
+  async function waiting(r: ReturnType<typeof rig>) {
+    const b = await spoken(r);
+    finish(r.claude(), b.providerSessionId);
+    await until(() => r.status() === 'stopped');
+    r.connecting.push('docs');
+    const sent = r.send('again');
+    const file = path.join(dir, 'chat-sessions', 'v2', `${b.chatSessionId}.json`);
+    await until(() => r.claudes.length === 2 && fs.readFileSync(file, 'utf8').includes('"held":true'));
+    return { b, sent, file };
+  }
+
+  it('never gives a waiting message to a conversation a terminal took over', async () => {
+    const r = rig();
+    const { b, sent } = await waiting(r);
+    // The servers come up while the takeover is still being saved, so its agent still runs.
+    const host = r.host as unknown as { persistNow: (live: unknown) => Promise<boolean> };
+    const persist = host.persistNow.bind(host);
+    let release = (): void => undefined;
+    const slow = new Promise<void>((resolve) => { release = resolve; });
+    host.persistNow = async (live) => { host.persistNow = persist; await slow; return persist(live); };
+    r.host.terminalHolds('pty-other', 'claude', b.providerSessionId!, true);
+    r.claude().mcpServers = { docs: 'connected' };
+    expect(await sent).toMatchObject({ ok: false });
+    expect(r.told()).toBe(0);
+    release();
+  });
+
+  it('takes a waiting message as new when it is sent again after a daemon restart', async () => {
+    const r = rig();
+    const { b, sent, file } = await waiting(r);
+    const saved = fs.readFileSync(file, 'utf8');
+    await r.host.dispose();
+    await sent;
+    fs.writeFileSync(file, saved);
+    r.connecting.length = 0;
+    const next = createChatV2Host(r.deps);
+    hosts.push(next);
+    const again = { paneId: PANE, chatSessionId: b.chatSessionId, clientMessageId: 'msg-00002', text: 'again' };
+    await next.start();
+    const epoch = () => next.bindingForPane(PANE)!.epoch;
+    const answer = await next.call('send', { ...again, epoch: epoch() }, 'main');
+    expect(answer).toMatchObject({ ok: true });
+    expect(answer).not.toHaveProperty('duplicate');
+    expect(r.told()).toBe(1);
+    // Delivered now, so the same message once more is a duplicate.
+    expect(await next.call('send', { ...again, epoch: epoch() }, 'main')).toMatchObject({ ok: true, duplicate: true });
+  });
+
+  it('leaves no file open after it read a saved conversation', async () => {
+    const opened = vi.spyOn(fs, 'createReadStream');
+    const r = rig();
+    const b = await r.create();
+    r.save(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"x","name":"CronCreate","input":{}}]}}\n${'{"type":"user"}\n'.repeat(20_000)}`);
+    expect(await claudeConversationSaved(b.providerSessionId!, { CLAUDE_CONFIG_DIR: path.join(dir, 'claude') })).toBe(false);
+    expect((opened.mock.results.at(-1)!.value as fs.ReadStream).destroyed).toBe(true);
+    opened.mockRestore();
   });
 
   it('does not wait for the servers of a Claude that cannot name them', async () => {

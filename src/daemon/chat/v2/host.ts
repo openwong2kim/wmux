@@ -325,6 +325,8 @@ class Host implements ChatV2Host {
     }
     for (const record of newest.values()) {
       await this.sweepOrphan(record);
+      // Still held when the last daemon went: the agent never got it, so a retry is no duplicate.
+      record.sends = record.sends.filter((s) => !s.held);
       const live = this.newLive(record);
       this.byPane.set(record.paneId, live);
       claimChatV2Pane(record.paneId);
@@ -819,6 +821,7 @@ class Host implements ChatV2Host {
     let live = this.liveFor(p.paneId, p.chatSessionId);
     if (!live) return chatV2Error('session-not-found', 'No chat for this pane.');
     await live.drained;
+    while (live.resting) { await live.resting; await live.drained; }
     live = this.liveFor(p.paneId, p.chatSessionId);
     if (!live) return chatV2Error('session-not-found', 'No chat for this pane.');
     const { record } = live;
@@ -930,6 +933,8 @@ class Host implements ChatV2Host {
     // Driver output still queued (a decision being recorded, an exit) is
     // folded first, so a new turn never lands before the end of the last one.
     await live.drained;
+    // The idle stop began since call() looked.
+    while (live.resting) { await live.resting; await live.drained; }
     live = this.liveFor(p.paneId, p.chatSessionId);
     if (!live) return chatV2Error('session-not-found', 'No chat for this pane.');
     if (p.epoch !== live.epoch) return chatV2Error('stale-epoch', 'The transcript changed; load it again.');
@@ -957,6 +962,9 @@ class Host implements ChatV2Host {
       }
       const driver = live.driver;
       if (!driver || live.closed) return chatV2Error('driver-failed', 'The agent stopped.');
+      // From before the save, so a Stop during it is not missed.
+      const held = driver.ready?.() ?? null;
+      held?.catch(() => undefined);
       this.stamp(live, {
         type: 'user.message',
         text: p.text,
@@ -964,7 +972,7 @@ class Host implements ChatV2Host {
         clientMessageId: p.clientMessageId,
       });
       const seq = live.record.seq;
-      const entry = { clientMessageId: p.clientMessageId, digest, seq };
+      const entry: ChatV2StoredRecord['sends'][number] = { clientMessageId: p.clientMessageId, digest, seq, ...(held ? { held: true as const } : {}) };
       live.record.sends.push(entry);
       if (live.record.sends.length > CHATV2_SEND_LEDGER_MAX) live.record.sends.splice(0, live.record.sends.length - CHATV2_SEND_LEDGER_MAX);
       // The turn reaches the agent only once it is on disk: a ledger that was
@@ -975,11 +983,25 @@ class Host implements ChatV2Host {
         this.stamp(current, { type: 'session.error', message });
         this.stamp(current, { type: 'turn.ended', outcome: 'failed' });
       };
-      if (!(await this.persistNow(live))) {
+      const undelivered = (error: unknown): Result<'send'> => {
+        failTurn(`The message could not be delivered: ${error instanceof Error ? error.message : String(error)}`);
+        return chatV2Error('driver-failed', 'The message could not be delivered to the agent.');
+      };
+      let saved = await this.persistNow(live);
+      if (saved && held) {
+        try {
+          await held;
+        } catch (error) {
+          return undelivered(error);
+        }
+        delete entry.held;
+        saved = await this.persistNow(live);
+      }
+      if (!saved) {
         failTurn('The message could not be saved, so it was not sent.');
         return chatV2Error('driver-failed', 'The message could not be saved.');
       }
-      // A terminal took the conversation (terminalHolds) or the driver went during the save.
+      // A terminal took the conversation (terminalHolds) or the driver went during the save or the wait.
       if (live.record.state !== 'active' || live.driver !== driver) {
         failTurn('The message was not sent: the agent stopped.');
         return handedOffRefusal(live.record) ?? chatV2Error('driver-failed', 'The agent stopped.');
@@ -988,8 +1010,7 @@ class Host implements ChatV2Host {
         await driver.send({ text: p.text, attachments: attachments.map((a) => ({ path: a.path, mimeType: a.mimeType, kind: a.kind })) });
       } catch (error) {
         // Off the ledger: a retry with the same id is a new attempt, not a duplicate.
-        failTurn(`The message could not be delivered: ${error instanceof Error ? error.message : String(error)}`);
-        return chatV2Error('driver-failed', 'The message could not be delivered to the agent.');
+        return undelivered(error);
       }
       return { ok: true, clientMessageId: p.clientMessageId, seq };
     } finally {
@@ -1160,6 +1181,7 @@ class Host implements ChatV2Host {
     let live = this.liveFor(p.paneId, p.chatSessionId);
     if (!live) return chatV2Error('session-not-found', 'No chat for this pane.');
     await live.drained;
+    while (live.resting) { await live.resting; await live.drained; }
     live = this.liveFor(p.paneId, p.chatSessionId);
     if (!live) return chatV2Error('session-not-found', 'No chat for this pane.');
     const handedOff = handedOffRefusal(live.record);
@@ -1714,19 +1736,24 @@ class Host implements ChatV2Host {
     if (!(await this.paneOpen(record.paneId, rested).catch(() => false))) {
       return 'Something started in this pane while the chat was starting. The chat was stopped.';
     }
-    if (!resume) return null;
+    const holder = resume ? await this.otherHolder(record, pid) : null;
+    return holder && `${holder} The chat was stopped.`;
+  }
+
+  /** What else holds the record's conversation, or may hold it (a process that cannot be read); null when nothing does. */
+  private async otherHolder(record: ChatV2StoredRecord, pid: number | undefined): Promise<string | null> {
     const chats = this.chatHolders(record.paneId, record.providerSessionId);
-    if (chats.length) return 'This conversation is open in a chat in another pane. The chat was stopped.';
-    if (this.codexThreadHeld(record)) return `${CODEX_THREAD_HELD} The chat was stopped.`;
+    if (chats.length) return 'This conversation is open in a chat in another pane.';
+    if (this.codexThreadHeld(record)) return CODEX_THREAD_HELD;
     const scan = this.deps.terminal?.processesWithArg;
     if (!scan) return null;
     let others;
     try {
       others = (await scan(record.providerSessionId)).filter((e) => e.pid !== pid && e.ppid !== pid);
     } catch {
-      return 'Could not confirm that the chat is the conversation’s only process. The chat was stopped.';
+      return 'Could not confirm that the chat is the conversation’s only process.';
     }
-    return others.length ? `${holdersRefusal(others)} The chat was stopped.` : null;
+    return others.length ? holdersRefusal(others) : null;
   }
 
   /**
@@ -1786,6 +1813,8 @@ class Host implements ChatV2Host {
     const spoken = record.resumeExisting === true || record.session.blocks.some((b) => b.role === 'user');
     if (!(await this.paneOpen(record.paneId, true))) return;
     if (!(await driver.canRest(spoken))) return;
+    // What the next message's start would refuse (secondWriter).
+    if (spoken && await this.otherHolder(record, driver.pid)) return;
     // Used meanwhile (a send, a change, an event): not idle after all.
     if (live.driver !== driver || live.activeAt !== activeAt || !this.quiet(live)) return;
     this.deps.log('info', `[chatv2] stopping the idle ${record.agent} of ${record.paneId}; the next message resumes it`);
