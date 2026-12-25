@@ -4,7 +4,7 @@
   "version": "4.20.0",
   "description": "Workspace multiplexer for AI agents — run fleets of Claude Code, Codex & Gemini in parallel on Windows & macOS, with MCP browser automation built in",
   "private": true,
-  "main": ".vite/build/index.js",
+  "main": ".vite/build/start.js",
   "bin": {
     "wmux": "dist/cli-bundle/index.js"
   },
@@ -19,7 +19,7 @@
     "changelog:check": "node scripts/check-changelog-fragments.mjs",
     "typecheck": "node scripts/typecheck.mjs",
     "typecheck:quiet": "node scripts/typecheck.mjs --quiet",
-    "build:daemon": "tsc -p tsconfig.daemon.build.json && esbuild dist/daemon/daemon/index.js --bundle --platform=node --outfile=dist/daemon-bundle/index.js --external:node-pty --external:koffi && node scripts/ascii-only-files.mjs dist/daemon-bundle/index.js && npm run build:daemon-web",
+    "build:daemon": "tsc -p tsconfig.daemon.build.json && esbuild dist/daemon/daemon/index.js --bundle --platform=node --outfile=dist/daemon-bundle/daemon.js --external:node-pty --external:koffi && esbuild dist/daemon/daemon/compileCacheEntry.js --bundle --platform=node --outfile=dist/daemon-bundle/index.js --external:./daemon.js && node scripts/ascii-only-files.mjs dist/daemon-bundle/index.js dist/daemon-bundle/daemon.js && npm run build:daemon-web",
     "build:daemon-web": "node scripts/build-daemon-web.mjs",
     "build:cli": "tsc -p tsconfig.cli.json && esbuild dist/cli/cli/index.js --bundle --platform=node --outfile=dist/cli-bundle/wmux-cli.js --external:koffi && esbuild dist/cli/cli/compileCacheEntry.js --bundle --platform=node --outfile=dist/cli-bundle/index.js --external:./wmux-cli.js && node scripts/ascii-only-files.mjs dist/cli-bundle/index.js dist/cli-bundle/wmux-cli.js && node scripts/copy-bridge.mjs",
     "build:mcp": "tsc -p tsconfig.mcp.json && node scripts/build-mcp.js",
