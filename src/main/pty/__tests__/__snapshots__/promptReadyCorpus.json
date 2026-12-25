@@ -3527,9 +3527,11 @@
   },
   "trustWatch": {
    "outcome": {
-    "status": "clear"
+    "status": "stuck",
+    "headline": "folder trust dialog",
+    "reason": "trust"
    },
-   "reads": 2
+   "reads": 1
   }
  },
  "terminal-prompts/claude-edit-01.json": {

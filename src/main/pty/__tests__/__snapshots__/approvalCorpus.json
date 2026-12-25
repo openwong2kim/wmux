@@ -10631,7 +10631,7 @@
    "showsOpenKeyRow": false,
    "approvalOnScreen": false,
    "looksLikeApproval": false,
-   "folderTrust": null,
+   "folderTrust": "trust",
    "screenApproval": {
     "claude": {
      "text": "WARNING: Bypass Permissions",
@@ -10641,7 +10641,10 @@
     "pi": null,
     "qwen": null,
     "codex": null,
-    "folderTrust": null,
+    "folderTrust": {
+     "text": "Do you trust this folder?",
+     "message": "Folder trust prompt"
+    },
     "opencode": null
    },
    "chatGate": {

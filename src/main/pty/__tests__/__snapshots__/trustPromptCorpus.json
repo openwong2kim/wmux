@@ -9456,14 +9456,23 @@
    "qwen": null,
    "agy": null,
    "pi": null,
-   "folderTrust": null,
+   "folderTrust": {
+    "text": "Do you trust this folder?",
+    "message": "Folder trust prompt"
+   },
    "openCode": null
   },
-  "folderTrustReader": null,
-  "firstRun": null,
+  "folderTrustReader": "trust",
+  "firstRun": {
+   "kind": "trust",
+   "headline": "question whether it may work without asking"
+  },
   "launch": {
-   "kind": "blocking",
-   "headline": "unrecognised menu"
+   "kind": "first-run",
+   "prompt": {
+    "kind": "trust",
+    "headline": "question whether it may work without asking"
+   }
   },
   "headlines": {
    "trust": false,

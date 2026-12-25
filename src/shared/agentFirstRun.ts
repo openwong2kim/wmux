@@ -55,6 +55,7 @@
 
 import { looksLikeApprovalPrompt, readFolderTrustScreen } from '../daemon/approvals/approvalKeystrokes';
 import { showsScreenReaderKeyRow } from '../daemon/approvals/screenReaderKeyRow';
+import { unattendedQuestionOnScreen } from './screenRules/unattended';
 import { CODEX_TRUST_HEADLINE, TRUST_HEADLINE } from './folderTrustWording';
 import { promptPattern } from './screenRules/promptReady';
 
@@ -251,6 +252,8 @@ export function detectFirstRunPrompt(screen: string): FirstRunPrompt | null {
   const rows = screen.split('\n');
   const hasFooter = CONFIRM_FOOTER.test(screen);
   if (hasFooter && TRUST_HEADLINE.test(screen)) return { kind: 'trust', headline: 'workspace trust dialog' };
+  // Whether claude may work without asking: reported, never answered.
+  if (unattendedQuestionOnScreen(rows)) return { kind: 'trust', headline: 'question whether it may work without asking' };
   // Other agents' trust dialogs (Gemini CLI and Qwen Code draw no confirm
   // footer), read as the input guard reads them; one too narrow to read its
   // choices is still the dialog.

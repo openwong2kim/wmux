@@ -5,7 +5,7 @@ import { parseTerminalPrompt } from '../../daemon/approvals/terminalPromptParse'
 import { screenReaderKeyRow } from '../../daemon/approvals/screenReaderKeyRow';
 import { readFolderTrustScreen } from '../../daemon/approvals/approvalKeystrokes';
 import { trustPattern } from '../../shared/screenRules/trustPrompt';
-import { UNATTENDED_QUESTION, UNATTENDED_SCREEN } from '../../shared/screenRules/unattended';
+import { UNATTENDED_QUESTION, unattendedQuestionOnScreen } from '../../shared/screenRules/unattended';
 import { approvalPattern } from '../../shared/screenRules/approval';
 
 export interface ScreenApproval {
@@ -24,7 +24,7 @@ export function claudeScreenApproval(rows: readonly string[]): ScreenApproval | 
   // question, so its fixed start is also the text: a resize is no new dialog.
   const trust = 'Quick safety check:';
   if (choiceDialog(rows, trustPattern('claude.screen.question'), trustPattern('claude.screen.footer'))) return { text: trust, message: 'Project trust prompt' };
-  if (choiceDialog(rows, UNATTENDED_SCREEN.question, UNATTENDED_SCREEN.footer)) return { text: 'WARNING: Bypass Permissions', message: UNATTENDED_QUESTION };
+  if (unattendedQuestionOnScreen(rows)) return { text: 'WARNING: Bypass Permissions', message: UNATTENDED_QUESTION };
   // Claude Code's screen-reader layout ends every dialog with a key row and
   // draws no cursor (screenReaderKeyRow). Its trust dialog is read like the
   // input guard reads it; any other dialog there owns the keys too, whether

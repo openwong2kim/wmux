@@ -674,9 +674,15 @@ export function writeWorkerLaunchFiles(dir: string, entry: string, level: Worker
     if (!merged.ok) throw new Error(`worker fence: the worker's own settings change the fence's ${merged.key}`);
     doc = merged.settings;
   }
-  // It loads no user settings (`settingSources` below), so claude would ask it
-  // what the owner answered long ago, in a pane nobody looks at.
-  if ((gateway || ownBridge) && accepted()) doc = { ...doc, [UNATTENDED_ACCEPTED]: true };
+  // Its hooks are in its own file: the user's (which name the shared
+  // bridge) are not loaded. A worker with a signed-in connection loads no
+  // settings but that file: none from its folder either. A fenced worker
+  // loads no user or local settings (their hooks would run outside the
+  // fence), only its folder's project settings, checked first.
+  const settingSources = gateway ? 'none' as const : ownBridge ? 'project' as const : undefined;
+  // Without the user's settings claude would ask it what the owner answered
+  // long ago, in a pane nobody looks at.
+  if (settingSources && accepted()) doc = { ...doc, [UNATTENDED_ACCEPTED]: true };
   const settings = `${JSON.stringify(doc, null, 2)}\n`;
   const recorded = fence ? fenceRecord(fence) : undefined;
   return {
@@ -684,12 +690,7 @@ export function writeWorkerLaunchFiles(dir: string, entry: string, level: Worker
     mcpConfigFile: writeContentFile(path.join(factory, 'worker-mcp'), mcp),
     level,
     ...(connectionKeys.length > 0 ? { connectionKeys } : {}),
-    // Its hooks are in its own file: the user's (which name the shared
-    // bridge) are not loaded. A worker with a signed-in connection loads no
-    // settings but that file: none from its folder either. A fenced worker
-    // loads no user or local settings (their hooks would run outside the
-    // fence), only its folder's project settings, checked first.
-    ...(gateway ? { settingSources: 'none' as const } : ownBridge ? { settingSources: 'project' as const } : {}),
+    ...(settingSources ? { settingSources } : {}),
     ...(recorded ? { fence: recorded } : {}),
   };
 }
