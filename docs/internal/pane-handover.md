@@ -44,7 +44,9 @@ and already holds each pane's job and shell.
    and a program that fills it waits in its write, so nothing is lost.
 3. The new daemon reads the file, checks that the pid still is that holder,
    copies the handles out of it and sets the event that tells the holder its
-   work is done. The file is deleted first, so it is used once.
+   work is done. The file is deleted first, so it is used once: a new daemon that
+   dies while it takes the panes over must not have the one after it try the
+   same again. The holder then stops them, and they are restored.
 4. If no daemon comes within the grace period, the holder stops the panes as
    it does after a crash today.
 
