@@ -621,6 +621,21 @@ const conpty: Case[] = [
   resizedThrough('conpty-narrow-and-short', [60, 10], [[`${longRows}\r\n${PROMPT}`, [20, 5]], ['', [60, 10]]], 'x'),
 ].map((c) => ({ ...c, req: { ...c.req, windowsPty: { backend: 'conpty', buildNumber: 22621 } } }));
 
+/** Seeded screens, widths and cursor questions on a ConPTY pane, with output in between or not. */
+const conptyRandom: Case[] = Array.from({ length: 60 }, (_, seed) => {
+  let state = (seed + 1) * 7919;
+  const pick = (n: number): number => { state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff; return (state >> 8) % n; };
+  const words = ['ab ', 'longer-word ', '\ud55c\uae00 ', 'x', '\ub2e4\ub978\ud3f4\ub354', '\x1b[31mred\x1b[0m '];
+  const line = (n: number): string => Array.from({ length: pick(n) }, () => words[pick(words.length)]).join('');
+  const rows = 4 + pick(8);
+  const output = (): string => [...Array.from({ length: pick(rows + 3) }, () => line(12)), line(9)].join('\r\n')
+    + (pick(4) === 0 ? `\x1b[${1 + pick(rows)};${1 + pick(12)}H` : '');
+  const steps = Array.from({ length: 2 + pick(4) }, (_step, i): [string, [number, number]] =>
+    [i === 0 || pick(2) === 0 ? output() : pick(2) === 0 ? '\x1b[6n' : '', [12 + pick(40), rows]]);
+  const c = resizedThrough(`conpty-random-${seed}`, [12 + pick(40), rows], steps, `${pick(2) === 0 ? '\x1b[6n' : ''}typed`);
+  return { ...c, req: { ...c.req, windowsPty: { backend: 'conpty', buildNumber: 22621 } } };
+});
+
 const claude: Case = { name: 'claude-code-capture', backend: 'rust',
   req: { cols: 80, rows: 30, scrollback: 1000, initial: Buffer.from(CLAUDE_WRAPPED_REPLY_80x30, 'base64') } };
 
@@ -628,7 +643,7 @@ describe.skipIf(!available)('Rust ANSI snapshot rendered parity', { timeout: 30_
   beforeEach(() => vi.stubEnv('WMUX_RUST_SNAPSHOT_MODULE', modulePath));
   afterEach(() => vi.unstubAllEnvs());
 
-  it.each([...accepted, ...refused, ...leftAlt, ...seams, ...lineFeeds, ...erases, ...others, ...resizes, ...wideEdges, ...conpty, ...corpus(), claude].map(c => [c.name, c] as const))('%s', async (_name, c) => {
+  it.each([...accepted, ...refused, ...leftAlt, ...seams, ...lineFeeds, ...erases, ...others, ...resizes, ...wideEdges, ...conpty, ...conptyRandom, ...corpus(), claude].map(c => [c.name, c] as const))('%s', async (_name, c) => {
     await expectParity(c);
   });
 
