@@ -2030,6 +2030,10 @@ refresh button. Nothing about branches or worktrees sits above the lists.
   cannot run is disabled with its reason in a muted line (a merge session,
   a detached HEAD, no upstream, behind the upstream, the default branch).
   Commit needs no upstream; Push and Create PR do. main re-checks each step.
+  Where the repository does not know its remote's default branch, a press of
+  Create PR asks the remote first (the button reads Loading…); on the default
+  branch the button then says so and is disabled, and a press from the menu
+  gets its reason in the same muted line.
 - **Tabs:** text tabs **Issues · Pull requests**, then **Worktrees** as a
   quieter, secondary tab at the end, set apart by a gap with no rule (the
   active one carries the 2px accent bar; a first visit opens on Issues,
@@ -2120,8 +2124,9 @@ refresh button. Nothing about branches or worktrees sits above the lists.
   clean, and detached, or no commits in 14 days with a held, complete
   open PR list that has none from it),
   captioned as something to check before removing, never as safe to
-  delete, and **No workspace** (the rest). The main worktree, a locked one
-  and a merge session's are never candidates. The sections are judged from
+  delete, and **No workspace** (the rest). The main worktree, a locked one,
+  a merge session's and one with submodules checked out (changes inside them
+  are not counted) are never candidates. The sections are judged from
   what wmux already reads: the worktree list, every worktree's uncommitted
   state (the diff counts where a workspace sits, a status-only count
   elsewhere: local git, once per load, a few reads at a time; a failed
@@ -2562,6 +2567,13 @@ emphasised by weight, not a wash.
 ## Pane: terminals and work area
 
 A pane is a terminal column plus, when it needs one, a work area.
+
+A file dragged in from Finder or Explorer outlines the one pane that will take
+it with the line a dragged pane draws for a swap (2px `--accent-blue`): the pane
+under the pointer, or the focused one beside every pane. A pane that cannot take
+it (an editor, a diff) shows no line and the cursor refuses, as it does on a page
+that covers the panes. The window is never tinted for it, except on the Bots
+page, which takes files anywhere.
 
 ```
 ┌ pane tab strip ───────────────┬ work strip ───────────────────── [◫]┐
@@ -3180,6 +3192,14 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
   dim on one shared clock (a flip every 600ms; the slow pulses take 2.4s),
   never an infinite CSS animation, which redraws every frame. They hold steady
   and bright while the window is hidden or unfocused and under reduced motion.
+- **Finished pane** (Settings → Notifications, per user). A pane whose agent
+  finished blinks until it is visited: its border (the default), the whole pane
+  three times and then the border, or the whole pane until it is visited. The
+  whole pane is a `--accent-green` fill at 18% over it, tab strip included, on
+  the same clock; the border stands still meanwhile. The one fill of its kind,
+  because the user chose it: it shows only while the clock runs, never at rest.
+  Three times means three seen: the clock's beats count while the pane is on
+  the screen, once per finished turn.
 - Tokens: feedback 120ms (`--motion-feedback`), ease-out
   `cubic-bezier(0.22, 1, 0.36, 1)`; transitions only for state changes
   (hover, expand, open). Theme swaps are not animated. Reduced motion
@@ -3372,6 +3392,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-23 | Owner-approved plan: the Bots first run follows how bots sign in. With Bots set to a Claude API key, a usable saved key is enough and no Claude sign-in is asked for; with no usable key the panel says so in one line and offers Open settings (Settings › Bots), and Start waits. Subscription mode is unchanged. Amends Bots › First run | A person who had saved an API key was still told to log in to Claude and could not start a bot that would have run |
 | 2026-12-23 | Owner-approved plan (Bots, a stopped bot recovers from its chat): a bot an error stopped until the owner brings it back, and a blocked workflow waiting on the owner, count as things waiting (the bot's row, its folder, the rail badge and the Needs you home). A parked bot's 1:1 says why above the composer with one button (its fix, else Resume); resting by the owner or until a time it says so muted. |
 | 2026-12-23 | Owner-approved plan (one meaning for Stop): Stop for one bot becomes Stop and rest, and Stop all does the same for every bot, with Resume all in the page menu. This reverses the 2026-10-15 rule that routines a stop paused stay paused: resuming the bot from that rest brings them back at their next slot. A bot's own stop_my_work and turning the bots off keep that rule. |
+| 2026-12-25 | Owner decision: a finished pane can blink as a whole. Settings → Notifications → Finished pane: Border (default, as before), Whole pane three times, or Whole pane until I look; `--accent-green` at 18% on the shared status clock, off whenever the clock stands still | The owner likes the blinking border and wants the pane itself to blink; 18% keeps the terminal's default text at 6:1 or better in every look |
 
 ### Desktop conversation view
 

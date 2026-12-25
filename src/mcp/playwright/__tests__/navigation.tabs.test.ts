@@ -268,6 +268,13 @@ describe('browser navigation MCP workspace contract', () => {
     });
   });
 
+  it.each(['select', 'new'] as const)('passes on what main says about the tab after %s', async (action) => {
+    const tab = { surfaceId: 'surface-a', paneId: 'pane-a', url: 'https://a.example/', title: 'A', selected: true };
+    mockSendRpc.mockResolvedValue({ ok: true, action, tab, note: 'The user does not see this.' });
+    const result = await browserTabs(action === 'select' ? { action, surfaceId: 'surface-a' } : { action });
+    expect(JSON.parse(result.content[0].text)).toMatchObject({ action, note: 'The user does not see this.' });
+  });
+
   it('rejects the removed numeric tabId at the schema, and never reaches the RPC', async () => {
     // Pin the rejection to the tabId tombstone itself. Asserting only
     // `success === false` would still pass if someone deleted `tabId:

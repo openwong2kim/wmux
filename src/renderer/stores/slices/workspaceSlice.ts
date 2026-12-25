@@ -32,6 +32,7 @@ import type { TranslationKey } from '../../i18n/locales/en';
 import { mergeDeadPaneRecovery, normalizeDeadPaneRecovery, type DeadPaneRecovery } from '../../../shared/ptyRecovery';
 import { stashedPaneLiveness } from '../../../shared/paneStash';
 import { chatViewFirstAskFromSession } from '../../components/Chat/chatViewFirstAsk';
+import { resolveFinishedPane } from '../../../shared/finishedPane';
 import { resolveAttentionBlink, resolveAttentionBlinkFinished, resolveAttentionRemindMs } from '../../components/Sidebar/attentionBlink';
 import { resolveWindowGlass } from '../../utils/windowGlass';
 import { restorePcRail } from './pcRailSlice';
@@ -1974,6 +1975,7 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
       // same way the setter clamps it.
       if (typeof data.paneRingEnabled === 'boolean') state.paneRingEnabled = data.paneRingEnabled;
       if (typeof data.paneFlashEnabled === 'boolean') state.paneFlashEnabled = data.paneFlashEnabled;
+      state.finishedPaneMode = resolveFinishedPane(data.finishedPaneMode);
       if (typeof data.taskbarFlashEnabled === 'boolean') state.taskbarFlashEnabled = data.taskbarFlashEnabled;
       if (typeof data.paneGlowOpacity === 'number' && Number.isFinite(data.paneGlowOpacity)) {
         state.paneGlowOpacity = Math.min(1, Math.max(0.6, data.paneGlowOpacity));

@@ -68,12 +68,14 @@ export function isIntegrationPath(p: string): boolean {
 }
 
 /**
- * List of unmerged paths. Conflict detection is based solely on whether this
- * result is empty (not the exit code or stderr — a Codex correctness finding).
+ * List of unmerged paths, from the index alone (the Git page asks for it by
+ * itself). Conflict detection is based solely on whether this result is empty
+ * (not the exit code or stderr — a Codex correctness finding).
  */
 export async function detectConflicts(cwd: string): Promise<string[]> {
-  const r = await git(['diff', '--name-only', '--diff-filter=U', '-z'], cwd);
-  return parseNulList(r.stdout);
+  const r = await git(['ls-files', '--unmerged', '-z'], cwd);
+  // `<mode> <object> <stage>\t<path>`, once per stage.
+  return [...new Set(parseNulList(r.stdout).map((entry) => entry.slice(entry.indexOf('\t') + 1)))];
 }
 
 /** Number of staged changed files (index vs HEAD after the merge). */

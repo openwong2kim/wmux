@@ -62,6 +62,13 @@ const LIST_JSON = JSON.stringify([
 ]);
 
 describe('mapGhListItem / mapGhDetail — 매핑 계약', () => {
+  it('a check that could not start, needs an action or went stale is failing', () => {
+    const [item] = JSON.parse(LIST_JSON) as Parameters<typeof mapGhListItem>[0][];
+    for (const conclusion of ['STARTUP_FAILURE', 'ACTION_REQUIRED', 'STALE']) {
+      expect(mapGhListItem({ ...item, statusCheckRollup: [{ status: 'COMPLETED', conclusion }] })?.checks, conclusion).toBe('failing');
+    }
+  });
+
   it('state·draft·checks·reviewDecision 매핑, malformed는 null', () => {
     const arr = JSON.parse(LIST_JSON) as Parameters<typeof mapGhListItem>[0][];
     const a = mapGhListItem(arr[0])!;

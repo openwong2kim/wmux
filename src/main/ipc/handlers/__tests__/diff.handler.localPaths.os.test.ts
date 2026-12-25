@@ -73,7 +73,7 @@ describe('diff:resolveRepo and diff:scanRepos accept local paths only', () => {
     realpathSpy.mockResolvedValue(local);
     gitMock.mockResolvedValue({ code: 0, stdout: `${local}\n`, stderr: '' });
     await expect(invoke(IPC.DIFF_RESOLVE_REPO, local)).resolves.toEqual({ ok: true, repoPath: local });
-    expect(gitMock).toHaveBeenCalledWith(['rev-parse', '--show-toplevel'], local);
+    expect(gitMock).toHaveBeenCalledWith(['-c', 'safe.bareRepository=explicit', 'rev-parse', '--show-toplevel'], local);
   });
 
   it('diff:resolveRepo leaves a repository unread, without git, unless the person asked for it', async () => {
