@@ -39,7 +39,7 @@ describe('boot recovery with the terminal core missing', () => {
 
   it('uses the same identity-checked WSL reap as a boot with the module', () => {
     const helper = between('const reapWslSurvivor = async', '};', daemon.indexOf('async function recoverSessions('));
-    expect(helper).toMatch(/if \(rebooted \|\| session\.state === 'suspended' \|\| !recoverableIds\.has\(session\.id\)\s+\|\| !leftoverReapEligible\(session, sameBootProven\)\) return;/);
+    expect(helper).toMatch(/if \(rebooted \|\| session\.state === 'suspended'\s+\|\| !leftoverReapEligible\(session, sameBootProven\)\) return;/);
     expect(helper).toMatch(/await reapIfIdentityConfirmed\(\{ pid: session\.pid, cmd: session\.cmd,/);
     const wslBranchAt = recovery.indexOf('if (isWslShell(session.cmd)) {\n      await reapWslSurvivor(session);');
     expect(wslBranchAt).toBeGreaterThan(recovery.indexOf('if (releaseCoreHold(session, Date.now())) changed = true;'));

@@ -29,6 +29,20 @@ export function stampHeld(
   return true;
 }
 
+/**
+ * Store a session the recovery cap skipped. One left by a daemon that had no
+ * time to suspend it (a crash, a power cut) still says attached or detached,
+ * and only a suspended one is listed and can be started: its pane took it for
+ * ended and opened an empty shell. It was in use until then, so its TTL starts
+ * now. False when it was stored already.
+ */
+export function storeCapSkipped(record: DaemonSession, nowMs: number): boolean {
+  if (record.state === 'suspended' || record.state === 'dead') return false;
+  record.state = 'suspended';
+  record.heldAt = new Date(nowMs).toISOString();
+  return true;
+}
+
 /** The time the suspended TTL measures from: its last activity, or its last hold if later. */
 export function suspendedClockMs(record: Pick<DaemonSession, 'lastActivity' | 'heldAt'>): number {
   const activity = new Date(record.lastActivity).getTime();
