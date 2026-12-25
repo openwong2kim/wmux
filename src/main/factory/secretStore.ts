@@ -115,7 +115,14 @@ export interface SecretStoreOptions {
 /** What is asked for: plain keys by name for `botId`, and keys of the
  *  connections in play (their connection says which bots). No `botId`: the
  *  owner's own use. */
-export interface SecretAsk { names: readonly string[]; connectionNames?: readonly string[]; botId?: string }
+export interface SecretAsk {
+  names: readonly string[];
+  connectionNames?: readonly string[];
+  botId?: string;
+  /** Whether the owner said yes to this use of a key that is asked about
+   *  first (keyAsk.ts). Absent: no. */
+  allowed?: (name: string) => boolean;
+}
 
 export type SecretRelease =
   | { ok: true; env: Record<string, string>; useId: string; /** The values as they are now under the same rules, with no new line in the log: for a lease that asks on every request. Null: refused now. */ again: () => Record<string, string> | null }
@@ -202,7 +209,7 @@ function entryOf({ record: r, rule }: Pick<Held, 'record' | 'rule'>): BotSecretE
 
 /** A rule with nothing in it is no rule. */
 function ruleOrNone(rule: SecretRule): SecretRule | undefined {
-  return rule.bots !== undefined || rule.endsAt !== undefined ? rule : undefined;
+  return rule.bots !== undefined || rule.endsAt !== undefined || rule.ask ? rule : undefined;
 }
 
 const RULES_UNREADABLE: Extract<SecretSetResult, { ok: false }> = {
@@ -443,10 +450,11 @@ export class SecretStore {
     let rule = prior ? prior.rule : asker ? { bots: [asker] } : undefined;
     const known = prior && rule !== undefined ? parseSecretRule(rule) : null;
     if (known) {
-      const { endsAt, bots } = known;
+      const { endsAt, bots, ask } = known;
       rule = ruleOrNone({
         ...(bots ? { bots: asker ? [...new Set([...bots, asker])].slice(-RULE_BOTS_MAX) : bots } : {}),
         ...(endsAt !== undefined && endsAt > this.now() ? { endsAt } : {}),
+        ...(ask ? { ask } : {}),
       });
     }
     if (this.ruleLost(name) || (rule !== undefined && this.rulesUnreadable)) return RULES_UNREADABLE;
@@ -489,8 +497,8 @@ export class SecretStore {
   }
 
   /** Change a stored key's rule: null takes a part of it away (`bots: null`,
-   *  every bot; `endsAt: null`, no end), an absent part stays. */
-  setRule(name: string, patch: { bots?: readonly string[] | null; endsAt?: number | null }): SecretSetResult {
+   *  every bot; `endsAt: null`, no end; `ask: false`), an absent part stays. */
+  setRule(name: string, patch: { bots?: readonly string[] | null; endsAt?: number | null; ask?: boolean }): SecretSetResult {
     const prior = this.held.get(name);
     if (!this.loaded || !prior) return { ok: false, code: 'not_loaded', message: `${name} is not stored.` };
     const refusal = this.storeRefusal();
@@ -500,7 +508,8 @@ export class SecretStore {
     if (!known) return { ok: false, code: 'store_unreadable', message: `${name} has a rule from a newer wmux. Update wmux to change it.` };
     const bots = patch.bots === undefined ? known.bots : patch.bots ?? undefined;
     const endsAt = patch.endsAt === undefined ? known.endsAt : patch.endsAt ?? undefined;
-    const rule = parseSecretRule({ ...(bots ? { bots: [...new Set(bots)] } : {}), ...(endsAt !== undefined ? { endsAt } : {}) });
+    const ask = patch.ask === undefined ? known.ask : patch.ask;
+    const rule = parseSecretRule({ ...(bots ? { bots: [...new Set(bots)] } : {}), ...(endsAt !== undefined ? { endsAt } : {}), ...(ask ? { ask } : {}) });
     if (!rule) return { ok: false, code: 'invalid_value', message: `A key takes at most ${RULE_BOTS_MAX} bots and a real end date.` };
     const stored = ruleOrNone(rule);
     // Each restricted key needs its masking entry in the keys file, which an
@@ -585,16 +594,33 @@ export class SecretStore {
     return this.deleted.filter((d) => d.bots.includes(botId)).map((d) => ({ name: d.name, ...(d.connector ? { connector: true as const } : {}) }));
   }
 
-  /** Why the keys are not given out now, or null: the lock and the rules
-   *  alone, no value read and nothing recorded. Locked also with no key
+  /** Why the keys are not given out now, or null: the lock, the rules and
+   *  the owner's yes, no value read and nothing recorded. Locked also with no key
    *  named: the use is then a sign-in's. */
   refusal(ask: SecretAsk): SecretRefusal | null {
     if (this.lockedAt !== null) return { code: 'locked', names: [...ask.names, ...(ask.connectionNames ?? [])] };
-    return this.accessRefusal(ask);
+    return this.accessRefusal(ask) ?? this.askRefusal(ask);
+  }
+
+  /** The keys of a bot's use the owner has not said yes to. The owner's own
+   *  use (no `botId`) is never asked about. */
+  private askRefusal(ask: SecretAsk): SecretRefusal | null {
+    const names = this.asking(ask).filter((n) => !ask.allowed?.(n));
+    return names.length > 0 ? { code: 'asks', names } : null;
+  }
+
+  /** The keys of a bot's use that the owner is asked about first. */
+  asking(ask: SecretAsk): string[] {
+    if (ask.botId === undefined) return [];
+    return [...ask.names, ...(ask.connectionNames ?? [])].filter((n) => {
+      const rule = this.held.get(n)?.rule;
+      return rule !== undefined && parseSecretRule(rule)?.ask === true;
+    });
   }
 
   /** The keys' own rules, whether all keys are locked or not: who may use
-   *  one, for the owner's cards and Settings. */
+   *  one, for the owner's cards and Settings. A key that is asked about
+   *  first is one its bot may use. */
   accessRefusal(ask: SecretAsk): SecretRefusal | null {
     const at = this.now();
     const why = new Map<SecretRefusalCode, string[]>();
@@ -623,7 +649,7 @@ export class SecretStore {
 
   /** Give the keys out: the rules again, then the use on disk, then the
    *  values. */
-  release(ask: SecretAsk, use: Pick<SecretUse, 'actor' | 'purpose' | 'taskId' | 'title' | 'signIns'>): SecretRelease {
+  release(ask: SecretAsk, use: Pick<SecretUse, 'actor' | 'purpose' | 'taskId' | 'title' | 'signIns' | 'allowed'>): SecretRelease {
     const refused = this.refusal(ask);
     if (refused) return { ok: false, refusal: refused };
     const items = [...ask.names, ...(ask.connectionNames ?? [])];

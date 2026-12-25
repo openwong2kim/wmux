@@ -122,10 +122,10 @@ export function BotSecretsSection({ t, port = getBotSecretPort(), now }: { t: T;
     }
   };
 
-  const openToAll = async (name: string) => {
+  const setRule = async (req: Parameters<BotSecretPort['rule']>[0]) => {
     setBusy(true);
     try {
-      const r = await port.rule({ name, bots: null });
+      const r = await port.rule(req);
       setFailed(r.ok ? null : r.message);
     } catch (err) {
       setFailed(err instanceof Error ? err.message : String(err));
@@ -165,6 +165,7 @@ export function BotSecretsSection({ t, port = getBotSecretPort(), now }: { t: T;
       )}
       {stopped && <SettingNote role="status" data-testid="factory-keys-stopped">{stopped}</SettingNote>}
       {rows.length === 0 && <SettingNote>{t('settings.factory.keysEmpty')}</SettingNote>}
+      {rows.length > 0 && <SettingNote>{t('settings.factory.keyAskNote')}</SettingNote>}
       {rows.map((row) => (
         <div key={row.name} className="settings-row" data-factory-key={row.name}>
           <div className="flex flex-wrap items-center gap-2">
@@ -185,7 +186,7 @@ export function BotSecretsSection({ t, port = getBotSecretPort(), now }: { t: T;
               )}
             </div>
             {row.bots && confirming !== row.name && (
-              <Button size="sm" variant="secondary" disabled={busy} data-testid={`factory-key-open-${row.name}`} aria-label={t('settings.factory.keyOpenNamed', { name: row.name })} onClick={() => void openToAll(row.name)}>
+              <Button size="sm" variant="secondary" disabled={busy} data-testid={`factory-key-open-${row.name}`} aria-label={t('settings.factory.keyOpenNamed', { name: row.name })} onClick={() => void setRule({ name: row.name, bots: null })}>
                 {t('settings.factory.keyOpen')}
               </Button>
             )}
@@ -205,6 +206,10 @@ export function BotSecretsSection({ t, port = getBotSecretPort(), now }: { t: T;
               </Button>
             )}
           </div>
+          <label className="mt-1.5 flex items-center gap-2 text-[12px] text-[var(--text-sub)]">
+            <Switch checked={!!row.ask} disabled={busy} onCheckedChange={(on) => void setRule({ name: row.name, ask: on })} aria-label={t('settings.factory.keyAskNamed', { name: row.name })} data-testid={`factory-key-ask-${row.name}`} />
+            <span>{t('settings.factory.keyAsk')}</span>
+          </label>
         </div>
       ))}
     </SettingsSection>

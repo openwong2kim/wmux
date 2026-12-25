@@ -193,6 +193,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         ...(r.handoffId !== undefined ? { handoffId: r.handoffId as string } : {}),
         ...(isHeldWakeKind(r.wakeKind) ? { wakeKind: r.wakeKind } : {}),
         ...(boundedId(r.askedBy) ? { askedBy: r.askedBy } : {}),
+        ...(Number.isSafeInteger(r.allowedAt) ? { allowedAt: r.allowedAt as number } : {}),
         ...(sanitizeRoutineRun(r.routineRun) ? { routineRun: sanitizeRoutineRun(r.routineRun) } : {}),
       };
     }
