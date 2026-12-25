@@ -153,7 +153,7 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
     fs.writeFileSync(program, PROGRAM);
     const first = await startDaemon();
     const id = 'crash-pane';
-    await rpc('daemon.createSession', { id, cmd: 'cmd.exe', cwd: home, cols: 100, rows: 30, exec: { command: `"${process.execPath}" "${program}" "${started}"` } });
+    await rpc('daemon.createSession', { id, cwd: home, cols: 100, rows: 30, ...running(program, started) });
     const pid = Number(await until(() => fs.readFileSync(started, 'utf8').trim(), (s) => /^\d+$/.test(s), 'the program starts'));
     await until(() => text(id), (s) => ticks(s).length > 5, 'its output');
     // TerminateProcess: the daemon runs nothing more.
