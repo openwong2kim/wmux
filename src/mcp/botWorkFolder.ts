@@ -36,7 +36,7 @@ registerToolModule({
         + 'It never overwrites or changes a file: put a changed file beside the original under a new name. Moves stay on one drive. A new proposal in the same folder replaces your waiting one.',
       {
         steps: z.array(z.object({
-          trash: CHANGE_PATH.optional().describe('Alone, without to: the whole path of a file in a connected folder that goes to the Trash. Only files the owner asked to clear away.'),
+          trash: CHANGE_PATH.optional().describe('Alone: the whole path of a file in a connected folder, for the Trash. Only files the owner asked to clear away.'),
           put: CHANGE_PATH.optional().describe('A file in your work folder, copied.'),
           move: CHANGE_PATH.optional().describe('Instead of put: the whole path of a file in a connected folder.'),
           to: CHANGE_PATH.optional().describe('For put and move: the whole new path in a connected folder; ending with / keeps the name.'),
