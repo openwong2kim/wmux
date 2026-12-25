@@ -5,7 +5,8 @@ import {
   isLoopSaturated,
   noteLoopLag,
   resetLoopSaturationForTests,
-  startLoopSaturationMonitor,
+  LOOP_QUIET_MS,
+  noteLoopOutput,
 } from '../loopSaturation';
 
 describe('loop saturation: hysteresis', () => {
@@ -41,7 +42,7 @@ describe('loop saturation: hysteresis', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     let now = 0;
     vi.spyOn(performance, 'now').mockImplementation(() => now);
-    startLoopSaturationMonitor();
+    noteLoopOutput();
     now = 20;
     vi.advanceTimersByTime(20);
     expect(isLoopSaturated()).toBe(false);
@@ -52,5 +53,30 @@ describe('loop saturation: hysteresis', () => {
     now = 75;
     vi.advanceTimersByTime(20);
     expect(isLoopSaturated()).toBe(false);
+  });
+
+  it('runs no timer without output, and stops after a quiet second', () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    expect(vi.getTimerCount()).toBe(0);
+    noteLoopOutput();
+    noteLoopOutput();
+    expect(vi.getTimerCount()).toBe(1);
+    now = LOOP_QUIET_MS - 1;
+    vi.advanceTimersByTime(20);
+    expect(isLoopSaturated()).toBe(true);
+    expect(vi.getTimerCount()).toBe(1);
+    // Quiet for a second, but the loop was held up: the output may be waiting to be read.
+    now = LOOP_QUIET_MS + 40;
+    vi.advanceTimersByTime(20);
+    expect(isLoopSaturated()).toBe(true);
+    expect(vi.getTimerCount()).toBe(1);
+    now += 20;
+    vi.advanceTimersByTime(20);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(isLoopSaturated()).toBe(false);
+    noteLoopOutput();
+    expect(vi.getTimerCount()).toBe(1);
   });
 });

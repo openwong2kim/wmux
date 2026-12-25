@@ -229,7 +229,7 @@ import { PASTE_ID_MAX, SHOWN_TEXT_MAX, shownOf, type DeliveryCheck, type Deliver
 import { deliveryPresence, holdsInputMidTurn, promptGrant, type DeliveryPresenceDeps, type PromptAuthor } from './deliveryPresence';
 import { deliveryFrameOf } from './deliveryComposer';
 import { noteScreenRepairNudge, onUnseenScreenCheckpoint, pauseScreenCheckpoints, releaseScreenRepairLineage, takeScreenCheckpoint } from './screenCheckpoint';
-import { startLoopSaturationMonitor } from './loopSaturation';
+import { loopDelay } from './loopSaturation';
 import { repairUnseenScreen } from './screenCheckpointRepair';
 import { AgentProcessTracker, agentProcessExitEvent, type LiveCheck } from './AgentProcessTracker';
 import { CustomAgentNames } from './customAgentNames';
@@ -299,7 +299,7 @@ import type { DaemonEvent, DaemonCreateSessionParams, DaemonDestroySessionParams
 import { isWslDistroSpawnArgs } from '../shared/wslDistro';
 import { gitDirMapperFor, gitWatchCwdFor } from './gitWatchCwd';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { monitorEventLoopDelay, performance as nodePerformance } from 'node:perf_hooks';
+import { performance as nodePerformance } from 'node:perf_hooks';
 import { DAEMON_EXIT_ALREADY_RUNNING, ENV_KEYS, dataSuffix, getWmuxHomeDir, isBrainPty } from '../shared/constants';
 import { toResumeCommand, resumeGrammarFor, resumeOfferForRecovered, mergeResumeBinding, isProvisionalCapture, hasAuthoritativeTranscript, transcriptRelocated, normalizeResumeCwd, isUsableResumeBinding, isPlausibleResumeSessionId } from '../shared/agentResume';
 import type { ResumeBinding } from '../shared/agentResume';
@@ -1512,15 +1512,6 @@ function markDaemonBoot(name: string): void {
   if (name in DAEMON_BOOT.marks) return; // first-occurrence-wins
   DAEMON_BOOT.marks[name] = Date.now();
 }
-
-// RCA A4 — event-loop lag monitor. Enabled once at module load; daemon.ping
-// reports the mean lag (ms) since the previous ping so the main-side health
-// probe (DaemonRespawnController) can tell a busy-but-responsive daemon from a
-// hung one and skip a false-positive respawn under CPU load.
-const eventLoopMonitor = monitorEventLoopDelay({ resolution: 20 });
-eventLoopMonitor.enable();
-// The PTY bridges analyse output inline while the loop runs late (loopSaturation.ts).
-startLoopSaturationMonitor();
 
 // Install the file log sink before any log() / console.* call below. The
 // launcher spawns this process with `stdio: 'ignore'`, so without this
@@ -7925,10 +7916,10 @@ function registerRpcHandlers(
     // RCA A4 — report event-loop lag (ms) so the controller distinguishes a
     // busy-but-responsive daemon from a hung one. histogram.mean is in
     // nanoseconds and is NaN before the first sample; reset so the next ping
-    // reflects lag since this one.
-    const meanNs = eventLoopMonitor.mean;
+    // reflects lag since this one. Measured while there is output only (loopSaturation.ts).
+    const meanNs = loopDelay.mean;
     const eventLoopLagMs = Number.isFinite(meanNs) ? Math.round(meanNs / 1e6) : 0;
-    eventLoopMonitor.reset();
+    loopDelay.reset();
     // `pid` lets the launcher restore daemon.pid after a Step ③ reconnect
     // (the redundant-daemon path cleaned the pid file). Log-only otherwise.
     // `bootTrace` is additive (S-A cold-start instrumentation): the perf
