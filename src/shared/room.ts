@@ -317,6 +317,9 @@ export interface CardMarks {
   /** It may have held a signed-in task's data (conversationMarks.ts
    *  conversationMaybeSignedIn). */
   maybeSignedIn?: true;
+  /** It had read in the owner's connected folders: which, as far as they are
+   *  known (conversationMarks.ts conversationFolders). */
+  connectedRead?: string[];
   /** One wake's own conversation (a mail, a mention, a look around), thrown
    *  away with it. */
   ofWake?: true;

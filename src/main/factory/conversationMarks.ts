@@ -76,6 +76,11 @@ const folders = new Map<string, Set<string>>();
 const wakeFolders = new Map<string, Set<string>>();
 const foldersOf = (botId: string): Map<string, Set<string>> => (ofWake.has(botId) ? wakeFolders : folders);
 export const CONVERSATION_FOLDERS_MAX = 20;
+
+/** Folders as a record holds them. Pure. */
+export function sanitizeConversationFolders(raw: readonly unknown[]): string[] {
+  return [...new Set(raw.filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 4096))].slice(0, CONVERSATION_FOLDERS_MAX);
+}
 /** Bots with a note that is not known to be on disk, by its latest change. */
 const unsavedNotes = new Map<string, number>();
 let noteChanges = 0;
@@ -136,8 +141,9 @@ export function cardMarksOf(botId: string): CardMarks | undefined {
   const signedIn = m?.signedIn === true || heldForWake.has(botId);
   const maybe = maybeSignedInNoted(botId);
   const tainted = signedIn || m?.tainted === true;
-  if (!conversation || (!tainted && !maybe)) return undefined;
-  return { botId, conversation, ...(tainted ? { tainted: true as const } : {}), ...(signedIn ? { signedIn: true as const } : {}), ...(maybe ? { maybeSignedIn: true as const } : {}), ...(ofWake.has(botId) ? { ofWake: true as const } : {}), ...(routineOwn.has(botId) ? { routine: true as const } : {}) };
+  const read = conversationNoted(botId, 'connectedRead') ? conversationFolders(botId) : undefined;
+  if (!conversation || (!tainted && !maybe && !read)) return undefined;
+  return { botId, conversation, ...(tainted ? { tainted: true as const } : {}), ...(signedIn ? { signedIn: true as const } : {}), ...(maybe ? { maybeSignedIn: true as const } : {}), ...(read ? { connectedRead: read } : {}), ...(ofWake.has(botId) ? { ofWake: true as const } : {}), ...(routineOwn.has(botId) ? { routine: true as const } : {}) };
 }
 
 /** The marks of what a bot asked wmux to write, once the wait before writing
@@ -254,8 +260,12 @@ export function signedInStaysOut(botId: string): boolean {
   }
 }
 
-/** The bot was shown words with these marks. */
+/** The bot was shown words with these marks: every way one conversation's
+ *  words reach another comes by here (room_read and room_search, the cards and
+ *  handoffs a wake's prompt holds). What a connected folder's text became
+ *  there goes on being that here, whoever wrote it. */
 export function noteWordsShown(botId: string, s: CardMarks | undefined): void {
+  if (s?.connectedRead && s.conversation !== ids.get(botId)) noteFoldersShown(botId, s.connectedRead);
   // Left out wherever words are shown to it (cardMarkNews).
   if (signedInStaysOut(botId)) return;
   if (maybeSignedInWords(botId, s)) noteMaybeSignedIn(botId);
@@ -288,31 +298,49 @@ export function savedConversationFolders(botId: string): string[] {
   return ofWake.has(botId) ? [] : conversationFolders(botId);
 }
 
-/** Note it on the bot's live conversation and resolve once that is on disk;
- *  rejects as markConversationSaved does. A wake's own conversation is never
- *  resumed, so there is nothing to save. `read`: the folders it reads in. */
-export async function noteConversationSaved(botId: string, add: readonly ConversationNote[], read: readonly string[] = []): Promise<void> {
-  const m = marks.get(botId);
-  if (!m) throw new Error('no live conversation');
-  const kept = notesOf(botId);
-  const had = kept.get(botId) ?? new Set<ConversationNote>();
-  kept.set(botId, had);
+/** Words that came from connected folders are in the bot's live conversation
+ *  from now on. In memory at once; on disk by saveConversationNotes, which the
+ *  caller awaits before the words reach the bot. */
+export function noteFoldersShown(botId: string, read: readonly string[]): void {
+  if (!marks.has(botId)) return;
+  if (addNotes(botId, ['connectedRead'], read) && !ofWake.has(botId)) unsavedNotes.set(botId, ++noteChanges);
+}
+
+/** Add them; whether anything is new. */
+function addNotes(botId: string, add: readonly ConversationNote[], read: readonly string[]): boolean {
+  const had = notesOf(botId).get(botId) ?? new Set<ConversationNote>();
+  notesOf(botId).set(botId, had);
   const known = foldersOf(botId).get(botId) ?? new Set<string>();
   foldersOf(botId).set(botId, known);
-  const fresh = read.filter((f) => !known.has(f)).slice(0, CONVERSATION_FOLDERS_MAX - known.size);
-  for (const f of fresh) known.add(f);
-  if (ofWake.has(botId)) {
-    for (const n of add) had.add(n);
-    return;
-  }
-  if (fresh.length > 0 || add.some((n) => !had.has(n))) unsavedNotes.set(botId, ++noteChanges);
+  const before = had.size + known.size;
   for (const n of add) had.add(n);
+  for (const f of read) if (known.size < CONVERSATION_FOLDERS_MAX) known.add(f);
+  return had.size + known.size > before;
+}
+
+/** Whether a note of the bot's conversation is not known to be on disk. */
+export function conversationNotesUnsaved(botId: string): boolean {
+  return unsavedNotes.has(botId) && !ofWake.has(botId);
+}
+
+/** Resolves once every note of the bot's conversation is on disk (at once when
+ *  they are); rejects when that failed. */
+export async function saveConversationNotes(botId: string): Promise<void> {
   const change = unsavedNotes.get(botId);
-  if (change === undefined) return;
+  if (change === undefined || ofWake.has(botId)) return;
   if (!saver) throw new Error('nothing saves conversations');
   await saver(botId);
   // A later change is still on its way: its own save says so.
   if (unsavedNotes.get(botId) === change) unsavedNotes.delete(botId);
+}
+
+/** Note it on the bot's live conversation and resolve once that is on disk;
+ *  rejects as markConversationSaved does. A wake's own conversation is never
+ *  resumed, so there is nothing to save. `read`: the folders it reads in. */
+export async function noteConversationSaved(botId: string, add: readonly ConversationNote[], read: readonly string[] = []): Promise<void> {
+  if (!marks.has(botId)) throw new Error('no live conversation');
+  if (addNotes(botId, add, read) && !ofWake.has(botId)) unsavedNotes.set(botId, ++noteChanges);
+  await saveConversationNotes(botId);
 }
 
 function tellListener(botId: string, m: ConversationMarks): void {

@@ -90,7 +90,7 @@ import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from
 import { endHandsOnLifecycle } from './handGrants';
 import { WEB_ADDRESS_LIMITS, cutPages, noteCutPage, noteOwnerAddresses, noteOwnerCards } from './webAddresses';
 import { clearSources } from './botWeb';
-import { CONVERSATION_FOLDERS_MAX, savedConversationFolders, answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, markConversationSaved, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
+import { sanitizeConversationFolders, saveConversationNotes, savedConversationFolders, answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, markConversationSaved, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -187,7 +187,7 @@ export class BotSessionStore {
         ...(r.maybeSignedIn === true ? { maybeSignedIn: true as const } : {}),
         ...(typeof r.resumeAt === 'string' && r.resumeAt && r.resumeAt.length <= 200 ? { resumeAt: r.resumeAt } : {}),
         ...(Array.isArray(r.notes) ? { notes: r.notes.filter((n): n is ConversationNote => n === 'connectedRead' || n === 'noSearch') } : {}),
-        ...(Array.isArray(r.folders) ? { folders: r.folders.filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 4096).slice(0, CONVERSATION_FOLDERS_MAX) } : {}),
+        ...(Array.isArray(r.folders) ? { folders: sanitizeConversationFolders(r.folders) } : {}),
         updatedAt: r.updatedAt as number,
       });
     }
@@ -1986,6 +1986,7 @@ export class BotRuntime {
       const prompt = ownPrompt ?? this.prompt(profile, item, await this.wakeTaskFiles(profile.id, item)) + photos.note;
       // On disk before the words reach the engine.
       if (!noted && maybeSignedInNoted(botId)) await this.saveMaybe(botId);
+      await saveConversationNotes(botId);
       const timeoutMs = look ? Math.min(LOOK_LIMITS.TURN_MS, profile.budget.turnTimeoutMs) : profile.budget.turnTimeoutMs;
       // Stopped before anything reached the engine.
       if (run?.interrupted) {

@@ -2997,6 +2997,19 @@ describe('BotRuntime: a bot on Hermes whose web use is marked', () => {
     await settle(10);
   });
 
+  it('the cards of its thread from a conversation that read connected folders are noted, and saved, before it is shown them', async () => {
+    const r = rig();
+    const id = createBot(r);
+    setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false, readThreadTail: () => ({ cards: [{ version: 1, id: 'c-1', seq: 1, workspaceId: 'ws-1', threadId: 'general', kind: 'status', at: clock, title: 'Acme figures', actor: { kind: 'bot', workspaceId: 'ws-1', botId: 'bot-0000000b' }, marks: { botId: 'bot-0000000b', conversation: 'c', connectedRead: ['/docs'] } }] as never[], truncated: false }) });
+    r.runtime.wake(id, { text: 'hello', threadId: 'general' });
+    await settle(10);
+    expect(must(r.adapters.at(-1)!.prompts.at(-1))).toContain('Acme figures');
+    expect(conversationNoted(id, 'connectedRead')).toBe(true);
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    expect(r.sessions.get(id)).toMatchObject({ notes: ['connectedRead'], folders: ['/docs'] });
+  });
+
   it('one from before is told as it always was, until its owner has it marked: then its saved conversation is', async () => {
     const r = apartRig(false);
     r.facts('task.done:mail@2');

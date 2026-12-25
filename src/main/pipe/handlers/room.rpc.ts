@@ -32,7 +32,7 @@ import fs from 'node:fs';
 import { guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
 import { linkedSources, noteCardAfterSearch, sourcesTurn } from '../../factory/botWeb';
-import { cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
+import { conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
 import { isBotRole, isCoordinatorBot } from '../../../shared/bot';
@@ -728,7 +728,8 @@ export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: 
   const brought = caller.kind === 'bot' && page.cards.some((c) => routineWords(caller.bot.botId, c.marks));
   if (caller.kind === 'bot') page.cards = markReader(caller.bot.botId, page.cards).map(cardForBot);
   const result: RoomReadResult = { ok: true, workspaceId: ws, threadId, ...page };
-  return caller.kind === 'bot' && brought ? onceMarked(caller.bot.botId, result) : result;
+  if (caller.kind !== 'bot') return result;
+  return brought ? onceMarked(caller.bot.botId, result) : onceNoted(caller.bot.botId, result);
 }
 
 /** Words a routine wrote after it went to the web are handed to the bot's own
@@ -736,11 +737,22 @@ export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: 
 async function onceMarked<T>(botId: string, result: T): Promise<T | FactoryRefusal> {
   try {
     await markConversationSaved(botId, 'tainted');
+    await saveConversationNotes(botId);
     return result;
   } catch (err) {
     console.warn(`[factory] a routine's cards not read by ${botId}: its conversation could not be saved: ${String(err)}`);
     return refusal('not_now', 'a routine of yours wrote some of these cards after it went to the web, and wmux could not save that this conversation reads them; try again');
   }
+}
+
+/** Words from the owner's connected folders are handed to a conversation only
+ *  once its note of them is on disk (conversationMarks.ts noteFoldersShown). */
+function onceNoted<T>(botId: string, result: T): T | Promise<T | FactoryRefusal> {
+  if (!conversationNotesUnsaved(botId)) return result;
+  return saveConversationNotes(botId).then(() => result, (err: unknown) => {
+    console.warn(`[factory] cards not read by ${botId}: its conversation could not be saved: ${String(err)}`);
+    return refusal('not_now', 'some of these cards come from a conversation that read the owner\'s connected folders, and wmux could not save that this one reads them; try again');
+  });
 }
 
 /** Set the marks reading these cards brings on the bot's conversation, before
@@ -789,7 +801,8 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
   const brought = caller.kind === 'bot' && page.hits.some((h) => routineWords(caller.bot.botId, h.marks));
   if (caller.kind === 'bot') page.hits = markReader(caller.bot.botId, page.hits).map((h) => { const out = { ...h }; delete out.marks; return out; });
   const result: RoomSearchResult = { ok: true, workspaceId: ws, ...page };
-  return caller.kind === 'bot' && brought ? onceMarked(caller.bot.botId, result) : result;
+  if (caller.kind !== 'bot') return result;
+  return brought ? onceMarked(caller.bot.botId, result) : onceNoted(caller.bot.botId, result);
 }
 
 export function handleRoomThreads(raw: unknown, ctx: RpcContext | undefined, deps: RoomHandlerDeps): unknown {
