@@ -15,6 +15,7 @@ import { resolveActivePanePtyId } from '../../hooks/useActivePaneFocus';
 import { ptyLifecycle, TERMINAL_INSTANCE_KEY_PREFIX } from '../../hooks/ptyLifecycle';
 import { surfaceCreate, surfaceHoldsPty } from '../../hooks/surfacePtyCreate';
 import { isSurfaceShown, resumesOnStart } from '../../stores/selectors/surfaceShown';
+import { resumeOnStartFor } from '../../stores/selectors/resumeOnStart';
 import { RailCoveredContext } from '../Pane/railCovered';
 import type { DeadPaneRecovery } from '../../../shared/ptyRecovery';
 import ViCopyMode from './ViCopyMode';
@@ -230,7 +231,7 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
     // what ran the machine out of memory. Owner decision §6-2: a hidden pane
     // replacing a dead Claude Code or Codex session still starts now when
     // resume-on-start is on (read here, not subscribed, as the auto-resume does).
-    if (startAllowed || resumesOnStart(deadPaneRecovery, useStore.getState().claudeResumeOnStart)) {
+    if (startAllowed || resumesOnStart(deadPaneRecovery, resumeOnStartFor(useStore.getState(), { surfaceId: ownerSurfaceId ?? '' }).enabled)) {
       start(false);
     } else {
       console.log(`[Terminal] surface ${ownerSurfaceId} hidden — deferring its shell until it is first shown`);
