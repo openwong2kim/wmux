@@ -5917,7 +5917,7 @@ export const en = {
   'settings.keptDaemonDesc': "Version {version} keeps your open panes running. It is replaced when wmux starts and no terminal is running, or when you restart it.",
   'settings.keptDaemonRestart': "Restart terminals…",
   'settings.keptDaemonConfirmTitle': "Restart the terminals?",
-  'settings.keptDaemonConfirmBody': "wmux first tries to move your panes to the new version, and then what runs in them goes on. If it cannot, every pane closes and comes back with its text, but what runs in it now ends, agents and servers included.",
+  'settings.keptDaemonConfirmBody': "wmux first tries to move your panes to the new version, and then what runs in them goes on. If it cannot, everything running in the terminals ends, agents and servers included, and the panes come back with their text.",
   'settings.keptDaemonConfirm': "Restart terminals",
   'daemon.keptOlderToast': "wmux was updated and your panes kept running. Their terminal service is still version {version}; restart it in Settings › General when it suits you.",
   'daemon.replacingToast':
