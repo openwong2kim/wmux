@@ -1526,7 +1526,8 @@ export class AutoUpdater {
     // gracefully (it flushes scrollback), leave one with its own copy running,
     // and force-kill what nothing else owns — the MCP servers belong to agent
     // hosts, so a quit leaves them holding the tree open forever.
-    const keepsDaemon = daemonOutlivesInstall(daemon, pids);
+    // Asked again: another daemon may have connected while the waiter started.
+    const keepsDaemon = daemonOutlivesInstall(this.hooks.getDaemon(), pids);
     if (!keepsDaemon) this.hooks.onInstallRequiresFullShutdown();
     const killed = terminatePids(forceKillPids);
 

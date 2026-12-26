@@ -7996,6 +7996,8 @@ function registerRpcHandlers(
       // this daemon after an update (shared/daemon/daemonCompat.ts).
       daemonProtocol: DAEMON_PROTOCOL,
       ownRuntime: OWN_RUNTIME,
+      // The hooks of the panes this daemon opens run from its copy, which stays as long as they do.
+      ...(OWN_RUNTIME ? { runtimeExe: process.execPath } : {}),
       ...pingFormatVersionField(activeEventLogFormatVersion),
       // Whether THIS caller still receives pushed events. broadcast() drops a
       // subscriber whose socket buffer passes the backpressure cap but leaves

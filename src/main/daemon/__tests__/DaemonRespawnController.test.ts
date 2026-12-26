@@ -1089,6 +1089,60 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       expect(older.isConnected).toBe(false);
     });
 
+    it('stays named, and can be asked to restart again, when its replacement is refused', async () => {
+      const { hooks, h } = await start(KEPT_PONG);
+      const race = hooks.raceShutdown;
+      hooks.raceShutdown = async (...args) => { await race(...args); return { acked: false, reason: 'rate limited' }; };
+      h.deps.ensureDaemon = async () => ({ pid: 4242, authToken: 'tok', pipeName: 'pipe', spawned: false });
+      const reconnect = () => { const c = new FakeDaemonClient(); c.rpcImpl = async () => KEPT_PONG; h.clientQueue.push(c); return c; };
+      h.clientQueue.length = 0;
+      const again = reconnect();
+      expect(h.controller.restartKeptDaemon()).toBe(true);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(hooks.raceShutdownCalls).toBe(1);
+      expect(h.controller.getClient()).toBe(again);
+      expect(h.controller.keptOlderDaemon).toEqual({ version: '3.16.0' });
+
+      // A later reconnect names it too, and starts no replacement by itself.
+      reconnect();
+      again.emit('disconnected');
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(hooks.raceShutdownCalls).toBe(1);
+      expect(h.controller.keptOlderDaemon).toEqual({ version: '3.16.0' });
+
+      reconnect();
+      expect(h.controller.restartKeptDaemon()).toBe(true);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(hooks.raceShutdownCalls).toBe(2);
+    });
+
+    it('restarts on the user\'s word though the last reconnect took the final attempt', async () => {
+      const { fresh, hooks, h } = await start(KEPT_PONG);
+      const at = () => { const c = new FakeDaemonClient(); c.rpcImpl = async () => KEPT_PONG; return c; };
+      h.deps.ensureDaemon = async () => (hooks.raceShutdownCalls === 0
+        ? { pid: 4242, authToken: 'tok', pipeName: 'pipe', spawned: false }
+        : { pid: 5000, authToken: 'tok2', pipeName: 'pipe', spawned: true });
+      h.clientQueue.length = 0;
+      for (let i = 0; i < 5; i++) {
+        const next = at();
+        h.clientQueue.push(next);
+        (h.controller.getClient() as unknown as FakeDaemonClient).emit('disconnected');
+        await vi.advanceTimersByTimeAsync(40_000);
+        expect(h.controller.getClient()).toBe(next);
+      }
+      h.clientQueue.push(at(), fresh);
+      expect(h.controller.restartKeptDaemon()).toBe(true);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(h.controller.getClient()).toBe(fresh);
+    });
+
+    it('names the copy it runs from, and none for a daemon without one', async () => {
+      const kept = await start({ ...KEPT_PONG, runtimeExe: 'C:\\stage\\3.16.0\\wmux.exe' });
+      expect(kept.h.controller.connectedDaemonRuntimeExe).toBe('C:\\stage\\3.16.0\\wmux.exe');
+      const bare = await start({ ...KEPT_PONG, ownRuntime: false, spawnedByVersion: '3.17.0', runtimeExe: 'C:\\app\\wmux.exe' });
+      expect(bare.h.controller.connectedDaemonRuntimeExe).toBeNull();
+    });
+
     it('has nothing to end when the daemon is this app\'s own', async () => {
       const { h } = await start({ ...KEPT_PONG, spawnedByVersion: '3.17.0' });
       expect(h.controller.keptOlderDaemon).toBeNull();

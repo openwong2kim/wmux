@@ -648,6 +648,18 @@ describe('AutoUpdater #502 — quit after launching the installer', () => {
     expect(loaded.appQuit).toHaveBeenCalledTimes(1);
   });
 
+  it('win32: a daemon that connected while the waiter started is the one that decides', async () => {
+    const loaded = await loadForPlatform('win32', downloadRoutes);
+    loaded.teardown.collectInstallRootProcesses.mockReturnValue({ pids: [4242], ownTree: new Set<number>(), daemonPids: new Set<number>() });
+    const at = (connectedPid: number, ownRuntime: boolean) => ({ connected: true, connectedPid: connectedPid as number | null, pidFilePid: connectedPid as number | null, ownRuntime });
+    const hooks = { ...quitHooks(), getDaemon: vi.fn(() => at(4244, false)).mockReturnValueOnce(at(4243, true)) };
+    const { installHandler } = await downloadUpdateFor(loaded, hooks);
+
+    await installHandler();
+
+    expect(hooks.onInstallRequiresFullShutdown).toHaveBeenCalledTimes(1);
+  });
+
   it('win32: an unknown daemon pid still fails safe when the daemon is not ours (#980)', async () => {
     const loaded = await loadForPlatform('win32', downloadRoutes);
     loaded.teardown.collectInstallRootProcesses.mockReturnValue({
