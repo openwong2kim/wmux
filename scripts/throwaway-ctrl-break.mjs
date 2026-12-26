@@ -48,7 +48,12 @@ const hook = (name, more = {}) => { const r = spawnSync(process.execPath, [${JSO
 console.log('stand-in got: ' + JSON.stringify(args));
 line('user', prompt.join(' ') || 'Tidy the notes'); hook('SessionStart'); hook('UserPromptSubmit');
 if (prompt[0] === 'work') console.log('conversation ' + id + ', mode ' + mode + ', in the middle of a turn');
-else if (prompt[0] === 'limit') { await new Promise((r) => setTimeout(r, 1500)); hook('StopFailure', { error: 'rate_limit', last_assistant_message: 'Claude AI usage limit reached|' + Math.floor(Date.now() / 1000 + 5400) }); console.log('at its limit'); }\nelse { await new Promise((r) => setTimeout(r, 800)); line('assistant', 'The notes are tidy.'); hook('Stop'); console.log('conversation ' + id + ', mode ' + mode + ', done'); }
+else if (prompt[0] === 'ask') {
+  const question = { question: 'Which color should the button be?', header: 'Color', multiSelect: false, options: [{ label: 'Red', description: 'warm' }, { label: 'Green', description: 'calm' }] };
+  process.stdin.setRawMode(true); process.stdin.on('data', (d) => { console.log('GOT ' + [...d].join(' ')); if (d[0] === 113) process.exit(); });
+  console.log(['\\u2500'.repeat(70), ' \\u2610 Color', '', 'Which color should the button be?', '', '\\u276f 1. Red', '     warm', '  2. Green', '     calm', '', 'Enter to select \\u00b7 \\u2191/\\u2193 to navigate \\u00b7 Esc to cancel'].join('\\n'));
+  hook('PreToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'toolu_ask1', tool_input: { questions: [question] } });
+} else if (prompt[0] === 'limit') { await new Promise((r) => setTimeout(r, 1500)); hook('StopFailure', { error: 'rate_limit', last_assistant_message: 'Claude AI usage limit reached|' + Math.floor(Date.now() / 1000 + 5400) }); console.log('at its limit'); }\nelse { await new Promise((r) => setTimeout(r, 800)); line('assistant', 'The notes are tidy.'); hook('Stop'); console.log('conversation ' + id + ', mode ' + mode + ', done'); }
 setInterval(() => undefined, 1000);
 `);
 if (WIN) {
@@ -166,6 +171,18 @@ const escapes = async (label, before) => {
   await wait(1500); const mid = n(); await real('esc'); await wait(2000); const after = n(); await press('a'); await wait(800);
   console.log(screen(id, 30)); check(first === 1, `${label}: Escape arrives at first (${first})`); check(after === mid + 1, `${label}: Escape arrives alone afterwards (${after - mid})`); await shot(`Escape - ${before}`);
   await press('q'); await wait(1000); await line(`node "${rawKeys.replace(/\\/g, '/')}"`); await wait(2500); const k = n(); await real('esc'); await wait(1500); check(n() === k + 1, `${label}: and in the next program (${n() - k})`); await press('q'); await wait(800);
+};
+/** The whole way: an agent asks, the phone's route denies, then a real Escape key. */
+parts['Deny from the phone'] = async () => {
+  const held = process.env.EXPECT_HELD === '1'; const id = await open(/[\\/]pwsh\.exe$/i); await typeIn(0, 'claude ask'); await until(() => readStarts().length > 0, 20_000); await wait(4000); await shot('Deny - 1 the question'); console.log(screen(id, 24));
+  const raw = wmux('web', '--port', '18991', '--allow-input', '--show-token', '--json'); let web; try { const j = JSON.parse(raw); web = j.result ?? j; } catch { throw new Error(`web: ${raw.slice(0, 300)}`); }
+  const base = `http://127.0.0.1:${web.port ?? 18991}`; const headers = { Authorization: `Bearer ${web.token}`, 'Content-Type': 'application/json', 'X-Wmux-Client-Caps': 'terminal-prompt-answer, terminal-prompt-decline, decision-v2' };
+  const pending = await until(async () => { const r = await fetch(`${base}/api/approvals`, { headers }).catch((e) => ({ status: String(e) })); if (r.status !== 200) { say('approvals', r.status); return null; } return (await r.json()).pending.find((x) => x.sessionId === id); }, 20_000);
+  if (!pending) throw new Error('no pending question'); say('pending', pending.kind, pending.question);
+  const got = (re) => count(id, re); const answer = await fetch(`${base}/api/approvals/${encodeURIComponent(pending.id)}`, { method: 'POST', headers, body: JSON.stringify({ decision: 'deny' }) });
+  check(answer.status === 200, `the phone's Deny is taken (${answer.status} ${(await answer.text()).slice(0, 160)})`); await wait(1500); check(got(/^GOT 27\s*$/gm) === 1, 'the Deny reaches the agent as Escape'); await shot('Deny - 2 denied');
+  await real('esc'); await wait(2500); const alone = got(/^GOT 27\s*$/gm) === 2; await shot('Deny - 3 a real Escape'); await press('a'); await wait(1000); console.log(screen(id, 24)); await shot('Deny - 4 and the next key');
+  if (held) check(!alone && got(/^GOT 27 97\s*$/gm) === 1, 'WITHOUT the repair: Escape is held back and comes with the next key'); else check(alone && got(/^GOT 97\s*$/gm) === 1, 'Escape is there at once, the next key on its own'); await press('q'); wmux('web', '--stop');
 };
 parts['Escape after Ctrl+Break'] = () => escapes('after Ctrl+Break', 'break'); parts['Escape after a record'] = () => escapes("after wmux's own Escape record, as on main", 'record');
 async function settings(tab) {

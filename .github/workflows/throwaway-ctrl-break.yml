@@ -15,6 +15,10 @@ concurrency:
 
 jobs:
   round:
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [with, without]
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -35,6 +39,12 @@ jobs:
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-${{ hashFiles('package-lock.json', 'patches/**', 'scripts/fix-node-pty.js', 'scripts/apply-patches.mjs') }}
       - if: steps.node-modules.outputs.cache-hit != 'true'
         run: npm ci
+      - name: Without the repair
+        if: matrix.build == 'without'
+        shell: bash
+        run: |
+          sed -i 's/this.escaped ? this.escaped(data) : data/data/' src/shared/terminalPty.ts
+          git diff --exit-code src/shared/terminalPty.ts && exit 1 || git diff
       - uses: ./.github/actions/terminal-core
       - run: node scripts/build-native-hooks.mjs
       - name: Package
@@ -42,14 +52,16 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=4096
         run: npm run package
       - name: The new test without the repair (must fail)
+        if: matrix.build == 'with'
         shell: bash
         run: |
           cp src/shared/terminalPty.ts /tmp/fixed.ts
-          sed -i 's/this.escaped?.(data) ?? data/data/' src/shared/terminalPty.ts
+          sed -i 's/this.escaped ? this.escaped(data) : data/data/' src/shared/terminalPty.ts
           if npx vitest run src/shared/__tests__/terminalPty.escapeAfterRecord.os.test.ts; then echo "it passed without the repair"; exit 1; fi
           cp /tmp/fixed.ts src/shared/terminalPty.ts
           git diff --exit-code src/shared/terminalPty.ts
       - name: The new test with it
+        if: matrix.build == 'with'
         run: npx vitest run src/shared/__tests__/terminalPty.escapeAfterRecord.os.test.ts src/shared/__tests__/terminalPty.ctrlC.os.test.ts
       - run: rustc --edition 2021 -O -C target-feature=+crt-static -o conctl.exe scripts/throwaway-conctl.rs
       - name: The round
@@ -57,12 +69,14 @@ jobs:
         continue-on-error: true
         env:
           EVIDENCE: evidence
+          EXPECT_HELD: ${{ matrix.build == 'without' && '1' || '' }}
+          ONLY: ${{ matrix.build == 'without' && 'Deny from the phone' || '' }}
         run: node scripts/throwaway-ctrl-break.mjs out/wmux-win32-x64/wmux.exe
       - name: Pictures and logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ctrl-break
+          name: ctrl-break-${{ matrix.build }}
           path: evidence/
           retention-days: 5
           if-no-files-found: ignore
