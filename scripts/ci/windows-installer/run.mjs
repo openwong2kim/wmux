@@ -50,6 +50,8 @@
 //      hold up their thread, and what fs.watch sees on a drive that answers
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import {
   HOME, ROOT, STAGES, USER_DATA, WMUX_HOME, appDir, beats, cli, cliByInstalledExe, cliJson, collectLogs, daemonStatus, desktopShot, evaluate, jsonLines, keyOf,
@@ -69,9 +71,10 @@ const DIGESTS = {
   fixed: null,
   waits: null,
   next: null,
+  after: null,
 };
 /** The builds that ship the native helper: what tells one from a release with the same version number. */
-const SHIPS_HELPER = ['rehearsal', 'branch', 'fixed', 'waits', 'next'];
+const SHIPS_HELPER = ['rehearsal', 'branch', 'fixed', 'waits', 'next', 'after'];
 /** The helper of the build under test, by content, once it is installed. */
 let helperSha = null;
 let helperBuild = null;
@@ -537,6 +540,7 @@ const CASES = {
   'wave-released-in-app': () => updated('4.20.0', 'branch', { inApp: true, survive: false }),
   'wave-kept-setup': () => updated('branch', 'next', { inApp: false, survive: true }),
   'wave-kept-in-app': () => updated('branch', 'next', { inApp: true, survive: true }),
+  'wave-kept-twice': () => keptTwice(),
 };
 
 const buttonWith = (words) => `[...document.querySelectorAll('button')].find((b) => ${words}.test(b.textContent))`;
@@ -627,6 +631,12 @@ async function updated(from, to, { inApp, survive }) {
   expect('it is kept over another start', again.daemon?.pid === before.daemon?.pid);
   log(`           the app says: ${JSON.stringify(await says(/was updated|panes kept/i))}`);
 
+  await restartTerminals(before.daemon.pid, again, newer.version);
+  feed?.close();
+}
+
+/** Settings › General › "Restart terminals…", as a person does it. */
+async function restartTerminals(oldPid, again, version) {
   log('----- Settings, General: "Restart terminals…"');
   await evaluate("document.querySelector('[data-rail-more]')?.click()").catch(() => undefined);
   await sleep(800);
@@ -640,15 +650,67 @@ async function updated(from, to, { inApp, survive }) {
     await windowShot(path.join(out, 'kept-question.png'));
     await evaluate("document.querySelector('[data-kept-daemon-confirm]').click()");
   } else { expect('the row about the older service is in Settings', false); await evaluate('window.electronAPI.daemon.restartKept()'); }
-  await waitFor('another daemon answers', async () => { const s = await daemonStatus(); return s && s.pid !== before.daemon.pid; }, { timeoutMs: 120_000 });
+  await waitFor('another daemon answers', async () => { const s = await daemonStatus(); return s && s.pid !== oldPid; }, { timeoutMs: 120_000 });
   await settle(30);
   await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))").catch(() => undefined);
   const last = await read('terminals-restarted');
-  expect('now the daemon is of the new version', last.daemon?.spawnedByVersion === newer.version && await evaluate('window.electronAPI.daemon.keptOlder()') === null, last.daemon?.spawnedByVersion);
+  expect('now the daemon is of the new version', last.daemon?.spawnedByVersion === version && await evaluate('window.electronAPI.daemon.keptOlder()') === null, last.daemon?.spawnedByVersion);
   compare(again, last, { survive: false });
   await resumed(again);
   await read('resumed');
-  feed?.close();
+}
+
+/** daemon.ping, asked by its own pipe. */
+const ping = () => new Promise((resolve, reject) => {
+  const s = net.connect(`\\\\.\\pipe\\wmux-daemon-${os.userInfo().username}`); let text = '';
+  s.setTimeout(10_000, () => s.destroy(new Error('timed out')));
+  s.on('error', reject);
+  s.on('connect', () => s.write(`${JSON.stringify({ id: 'p', method: 'daemon.ping', params: {}, token: fs.readFileSync(path.join(WMUX_HOME, 'daemon-auth-token'), 'utf8').trim() })}\n`));
+  s.on('data', (c) => { text += c; for (const l of text.split('\n').slice(0, -1)) { try { const r = JSON.parse(l); if (r.id === 'p') { s.destroy(); resolve(r.result); } } catch { /* half a line */ } } });
+});
+
+/**
+ * 4.21.0's daemon kept through 4.21.1 and then 4.21.2. A bot worker's hook that
+ * is written in between runs with the program the daemon names (runtimeExe,
+ * src/main/index.ts setWorkerFenceRuntime): it must still be there, and run,
+ * after the second one.
+ */
+async function keptTwice() {
+  await setUp('branch');
+  await settle(45);
+  const before = await read('before');
+  const program = async (when) => {
+    const said = await ping().catch((err) => ({ error: err.message }));
+    const exe = said.runtimeExe;
+    const ran = exe && await run(exe, ['-e', 'console.log(6 * 7)'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+    const installed = appDir() ?? '';
+    expect(`${when}: the program for a worker's hook is the daemon's own copy, is there and runs`, !!exe && fs.existsSync(exe) && !exe.toLowerCase().startsWith(ROOT.toLowerCase()) && /^42/.test(ran?.out ?? '') && exe.toLowerCase() === before.daemon.exe.toLowerCase(), `${exe ?? JSON.stringify(said)}; installed now ${path.basename(installed)}`);
+    return exe;
+  };
+  await program('4.21.0');
+  let last = before;
+  const seen = [];
+  for (const to of ['next', 'after']) {
+    const { version } = setupOf(to);
+    await runSetup(to);
+    await wmuxReady('the new app and its daemon answer');
+    if (to === 'next') {
+      await cli(['settings', 'set', 'theme', 'paper']);
+      await windowShot(path.join(out, 'told-light.png'));
+    }
+    await settle(45);
+    const now = await read(`after-${version}`);
+    checkInstalled(now, to);
+    compare(last, now, { survive: true });
+    const kept = await evaluate('window.electronAPI.daemon.keptOlder()').catch((err) => err.message);
+    expect(`${version}: the daemon of 4.21.0 goes on and is named`, now.daemon?.pid === before.daemon.pid && kept?.version === setupOf('branch').version, JSON.stringify(kept));
+    seen.push(await program(version));
+    last = now;
+  }
+  expect('it is the same program all the way', new Set(seen).size === 1, JSON.stringify(seen));
+  await restartTerminals(before.daemon.pid, last, setupOf('after').version);
+  const own = await ping();
+  expect('the new daemon names its own copy', fs.existsSync(own.runtimeExe ?? '') && own.runtimeExe !== seen[0], own.runtimeExe);
 }
 
 /** One pane in each of the places, and what the sidebar says about it. */

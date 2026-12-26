@@ -8,7 +8,7 @@ on:
       system:
         description: Which system
         type: choice
-        options: [all, linux, macos, windows, updates, updates-linux, updates-macos, updates-windows, rows-linux, rows-macos]
+        options: [all, linux, macos, windows, updates, updates-linux, updates-macos, updates-windows, rows-linux, rows-macos, kept-twice]
         default: all
       packages_from:
         description: For the updates, the run whose packages to use
@@ -374,4 +374,60 @@ jobs:
         with:
           name: evidence-rows-macos
           path: evidence/
+          retention-days: 14
+
+  # ---- three versions over each other, with the repair of the kept daemon
+  three-builds:
+    name: Windows, build ${{ matrix.v }} with the repair
+    if: inputs.system == 'kept-twice'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        v: [4.21.0, 4.21.1, 4.21.2]
+    steps:
+      - *checkout
+      - *node
+      - *npm
+      - name: Version ${{ matrix.v }}
+        shell: bash
+        env: { V: '${{ matrix.v }}' }
+        run: node -e "$SET_VERSION"
+      - *deps
+      - *core
+      - *hooks
+      - *make
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-repair-${{ matrix.v }}
+          path: out/make/squirrel.windows/x64/*.Setup.exe
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+
+  kept-twice:
+    name: Windows, wave-kept-twice
+    needs: three-builds
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - *checkout
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '>=24.21.0 <25'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: windows-repair-4.21.0, path: '${{ runner.temp }}/installers/branch' }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: windows-repair-4.21.1, path: '${{ runner.temp }}/installers/next' }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: windows-repair-4.21.2, path: '${{ runner.temp }}/installers/after' }
+      - name: Case
+        shell: pwsh
+        timeout-minutes: 30
+        run: node scripts/ci/windows-installer/run.mjs --case wave-kept-twice --installers "$env:RUNNER_TEMP/installers" --out "$env:RUNNER_TEMP/evidence"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: evidence-wave-kept-twice
+          path: ${{ runner.temp }}/evidence
           retention-days: 14
