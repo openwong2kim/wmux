@@ -340,9 +340,17 @@ export class DaemonRespawnController {
     const client = this.client;
     if (this.disposed || this.respawning || !client || !this.keptOlderDaemon) return false;
     this.replaceKept = true;
+    // Asked for by a person: a try of its own, whatever the automatic ones used up.
+    this.replacedOnceThisRun = false;
+    this.attemptCount = 0;
     this.handleDisconnect('restart of the older daemon asked for');
     try { client.disconnectSync(); } catch { /* best-effort */ }
     return true;
+  }
+
+  /** The connected daemon is an older one that goes on: Settings names it and offers its restart. */
+  private noteOlder(pong: DaemonPingResult | undefined): void {
+    this.keptOlder = { version: typeof pong?.spawnedByVersion === 'string' ? pong.spawnedByVersion : '' };
   }
 
   /** Current active client, or null when in local-only fallback. */
@@ -461,8 +469,13 @@ export class DaemonRespawnController {
     // B′ staleness gate. Only a REUSED daemon can be stale (a daemon we just
     // spawned runs this app's own binary), and only once per app run.
     const rep = this.deps.replacement;
-    if (rep && !answered.spawned && !this.replacedOnceThisRun) {
+    if (rep && !answered.spawned) {
       const verdict = isDaemonOlder(pong, rep.appVersion, rep.channelsEpoch);
+      if (this.replacedOnceThisRun) {
+        // Its replacement fell back to it: no second try by itself, only on the user's word.
+        if (verdict.older) this.noteOlder(pong);
+        return client;
+      }
       // Best for every pane: it moves to this app's own daemon and never stops.
       const movable = verdict.older && answered.pid !== null && rep.handOver !== undefined && (await rep.prepareHandOver?.() ?? true);
       // The app is quitting: nobody would take the panes.
@@ -496,14 +509,16 @@ export class DaemonRespawnController {
       }
       if (handed) this.deps.logger.info(`the older daemon's panes do not move: ${handed.reason ?? 'no answer'}`);
       if (kept?.keep) {
-        this.keptOlder = { version: typeof pong?.spawnedByVersion === 'string' ? pong.spawnedByVersion : '' };
+        this.noteOlder(pong);
         // Its panes keep running. The next start with no running pane gets this app's own daemon.
         this.deps.logger.info(`keeping the older daemon pid=${answered.pid} (${verdict.reason}): ${kept.reason}`);
         return client;
       }
       if (kept) this.deps.logger.info(`the older daemon is not kept: ${kept.reason}`);
       if (verdict.older) {
-        return await this.replaceStaleDaemon(client, answered, rep, verdict.reason);
+        const next = await this.replaceStaleDaemon(client, answered, rep, verdict.reason);
+        if (next === client) this.noteOlder(pong);
+        return next;
       }
       if (verdict.warnOnKeep) {
         // The C1 banner is epoch-driven and cannot fire for these keep
