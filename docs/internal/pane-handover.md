@@ -131,6 +131,11 @@ and waits for the next daemon for the same grace period. It knows no session ids
 so it names each pane by its shell's pid. The app starts the next daemon, so with
 wmux closed the period runs out and the panes end.
 
+Windows gives a pid out again, so several saved sessions can carry the same one.
+The next daemon gives each pane to one session: the one whose recorded shell
+creation time matches the shell that runs now, and a running session before a
+suspended one where no time can be compared.
+
 What depended on the dead daemon is not adopted but recovered as after a restart:
 panes that ran Codex through the daemon's relay, and automation runs. So is a
 pane whose shell Windows did not let out of the daemon's job, because a job above

@@ -2596,7 +2596,13 @@ async function recoverSessions(
 
   // Panes the last daemon left running for this one (paneHandover.ts).
   const taken = terminalCoreMissing === null
-    ? takePanes({ file: HANDOVER_FILE, log, open: (pid, created) => new (loadNativeTerminalCore('pane-handover-v1').PaneHolder!)(pid, created) })
+    ? takePanes({
+      file: HANDOVER_FILE,
+      log,
+      open: (pid, created) => new (loadNativeTerminalCore('pane-handover-v1').PaneHolder!)(pid, created),
+      sessions: state.sessions,
+      createdAt: (pid) => readWin32ReapIdentity(pid, '').currentCreatedAtFt?.toString() ?? null,
+    })
     : null;
 
   // A crash asks nobody first (handoverBlocker): what depended on the dead
@@ -2604,7 +2610,7 @@ async function recoverSessions(
   // Codex pane runs through a relay in the daemon.
   const left = taken && taken.crashed ? {
     ...taken,
-    of: (s: { id: string; pid: number }) => {
+    of: (s: { id: string }) => {
       const session = state.sessions.find((x) => x.id === s.id);
       const lost = automationRunPtyIds.has(s.id) || session?.codexRelayResume !== undefined || agentRow(session?.lastDetectedAgent)?.daemonRelay === true;
       return lost ? undefined : taken.of(s);

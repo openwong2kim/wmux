@@ -142,10 +142,34 @@ export interface PanesToTake {
   crashed: boolean;
   /** By session id, or by the shell's pid after a crash. */
   panes: ReadonlyMap<string | number, LeftPane>;
-  /** What it left of this session. */
-  of: (session: { id: string; pid: number }) => LeftPane | undefined;
+  /** What it left of this session. No two sessions get the same pane. */
+  of: (session: { id: string }) => LeftPane | undefined;
   /** Every pane was taken or given up: the reaper ends, and with it the copies nobody took. */
   done: () => boolean;
+}
+
+/** The parts of a session record that say whose a pane is. */
+type PaneOwner = { id: string; pid: number; state: string; pidCreatedAtFt?: string };
+
+/**
+ * After a crash a pane is known by its shell's pid alone, and Windows gives a
+ * pid out again: a session that ended long ago can carry it too. So each pane
+ * goes to one session, by id: one whose recorded creation time is the
+ * shell's, else one without a time to compare, a running one before a
+ * suspended one (which a pane that still runs can be marked as).
+ */
+function ownersAfterCrash(panes: Iterable<LeftPane>, sessions: readonly PaneOwner[], createdAt: (pid: number) => string | null): Map<string, LeftPane> {
+  const owners = new Map<string, LeftPane>();
+  for (const left of panes) {
+    const now = createdAt(left.pid);
+    const proven = (s: PaneOwner): boolean => now !== null && s.pidCreatedAtFt === now;
+    const runs = (s: PaneOwner): boolean => s.state === 'attached' || s.state === 'detached';
+    const [owner] = sessions
+      .filter((s) => s.pid === left.pid && s.state !== 'dead' && (proven(s) || now === null || !s.pidCreatedAtFt))
+      .sort((a, b) => Number(proven(b)) - Number(proven(a)) || Number(runs(b)) - Number(runs(a)));
+    if (owner) owners.set(owner.id, left);
+  }
+  return owners;
 }
 
 /** What the daemon before this one left. Read once: the file is gone afterwards. Null when it left nothing usable. */
@@ -153,6 +177,9 @@ export function takePanes(opts: {
   file: string;
   open: (pid: number, created: string) => NativePaneHolder;
   log: (level: 'info' | 'warn', message: string) => void;
+  sessions: readonly PaneOwner[];
+  /** The creation time (FILETIME) of the process `pid` now, or null when it cannot be read. */
+  createdAt: (pid: number) => string | null;
 }): PanesToTake | null {
   let text: string;
   try { text = fs.readFileSync(opts.file, 'utf8'); } catch { return null; }
@@ -169,11 +196,12 @@ export function takePanes(opts: {
       crashed ? p.pid : p.id,
       { pid: p.pid, pane: { handles: p.handles, partial: Buffer.from(p.partial, 'base64') } },
     ]));
+    const byId: ReadonlyMap<string | number, LeftPane> = crashed ? ownersAfterCrash(panes.values(), opts.sessions, opts.createdAt) : panes;
     return {
       holder,
       crashed,
       panes,
-      of: ({ id, pid }) => panes.get(crashed ? pid : id),
+      of: ({ id }) => byId.get(id),
       done: () => holder.taken(content.holder.event),
     };
   } catch (err) {

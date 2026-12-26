@@ -6,6 +6,8 @@ import type { HandedPane } from '../../shared/nativeTerminalCore';
 import type { PtyHandover } from '../../shared/terminalPty';
 import { leavePanes, paneHolding, parseNextDaemon, CRASH_LOOP_MS, standByForCrash, takePanes, type LeavingPane } from '../paneHandover';
 
+/** For a handover, which names its sessions: nothing is looked up. */
+const NOBODY = { sessions: [], createdAt: () => { throw new Error('not asked'); } };
 const HOLDER = { pid: 77, created: '133', event: '412' };
 let dir: string;
 let file: string;
@@ -45,14 +47,14 @@ describe('leavePanes', () => {
 
     const taken = vi.fn(() => true);
     const open = vi.fn(() => ({ taken }));
-    const next = takePanes({ file, open, log: () => undefined })!;
+    const next = takePanes({ file, open, log: () => undefined, ...NOBODY })!;
     expect(open).toHaveBeenCalledWith(77, '133');
     expect(next).toMatchObject({ crashed: false, panes: { size: 2 } });
-    expect(next.of({ id: 'b', pid: 0 })).toEqual({ pid: 20, pane: { handles: ['20', '2'], partial: Buffer.from([0xed]) } satisfies HandedPane });
+    expect(next.of({ id: 'b' })).toEqual({ pid: 20, pane: { handles: ['20', '2'], partial: Buffer.from([0xed]) } satisfies HandedPane });
     expect(next.done()).toBe(true);
     expect(taken).toHaveBeenCalledWith('412');
     // Read once.
-    expect(takePanes({ file, open, log: () => undefined })).toBeNull();
+    expect(takePanes({ file, open, log: () => undefined, ...NOBODY })).toBeNull();
   });
 
   it.each([
@@ -103,22 +105,43 @@ describe('takePanes', () => {
     const log = vi.fn();
     for (const text of ['', '{', '{"version":2}', '{"version":1,"holder":{"pid":1},"panes":[]}', JSON.stringify({ version: 1, holder: HOLDER, panes: [{ id: 'a' }] })]) {
       fs.writeFileSync(file, text);
-      expect(takePanes({ file, open: () => ({ taken: () => true }), log })).toBeNull();
+      expect(takePanes({ file, open: () => ({ taken: () => true }), log, ...NOBODY })).toBeNull();
       expect(fs.existsSync(file)).toBe(false);
     }
     fs.writeFileSync(file, JSON.stringify({ version: 1, holder: HOLDER, panes: [] }));
-    expect(takePanes({ file, open: () => { throw new Error('PANE_HOLDER_GONE'); }, log })).toBeNull();
+    expect(takePanes({ file, open: () => { throw new Error('PANE_HOLDER_GONE'); }, log, ...NOBODY })).toBeNull();
     expect(log).toHaveBeenLastCalledWith('warn', expect.stringContaining('PANE_HOLDER_GONE'));
   });
 });
 
 describe('after a crash', () => {
-  it('finds the panes the reaper wrote down by their shells', () => {
+  type Known = { id: string; pid: number; state: string; pidCreatedAtFt?: string };
+  /** Who gets the pane of the shell with pid 10, created at `now`. */
+  const owner = (now: string | null, sessions: Known[]): string[] => {
     fs.writeFileSync(file, JSON.stringify({ version: 1, crashed: true, holder: HOLDER, panes: [{ pid: 10, handles: ['1', '2'] }] }));
-    const next = takePanes({ file, open: () => ({ taken: () => true }), log: () => undefined })!;
+    const next = takePanes({ file, open: () => ({ taken: () => true }), log: () => undefined, sessions, createdAt: (pid) => (pid === 10 ? now : null) })!;
     expect(next).toMatchObject({ crashed: true, panes: { size: 1 } });
-    expect(next.of({ id: 'a', pid: 10 })).toEqual({ pid: 10, pane: { handles: ['1', '2'], partial: Buffer.alloc(0) } });
-    expect(next.of({ id: 'a', pid: 11 })).toBeUndefined();
+    const owners = sessions.filter((s) => next.of(s));
+    for (const s of owners) expect(next.of(s)).toEqual({ pid: 10, pane: { handles: ['1', '2'], partial: Buffer.alloc(0) } });
+    return owners.map((s) => s.id);
+  };
+  const known = (id: string, state: string, pidCreatedAtFt?: string, pid = 10): Known => ({ id, pid, state, ...(pidCreatedAtFt ? { pidCreatedAtFt } : {}) });
+
+  it('finds the panes the reaper wrote down by their shells', () => {
+    expect(owner('133', [known('other', 'detached', '133', 11), known('a', 'detached', '133')])).toEqual(['a']);
+  });
+
+  it.each<[string, string | null, Known[], string[]]>([
+    ['a session that ended with the same pid before does not take it', '133', [known('old', 'suspended', '99'), known('a', 'attached', '133')], ['a']],
+    ['nor one still marked as running', '133', [known('old', 'detached', '99'), known('a', 'detached', '133')], ['a']],
+    ['a running pane marked as suspended keeps its shell', '133', [known('old', 'detached', '99'), known('a', 'suspended', '133')], ['a']],
+    ['with no time to read, a running session goes first', null, [known('old', 'suspended', '99'), known('a', 'detached', '133')], ['a']],
+    ['a recorded time that matches goes before a session with none', '133', [known('old', 'detached'), known('a', 'suspended', '133')], ['a']],
+    ['a session from before times were recorded still gets it', '133', [known('a', 'detached')], ['a']],
+    ['it is nobody\'s when the shell is another process now', '133', [known('old', 'detached', '99')], []],
+    ['a dead session never gets it', '133', [known('a', 'dead', '133')], []],
+  ])('one session takes a pane: %s', (_what, now, sessions, expected) => {
+    expect(owner(now, sessions)).toEqual(expected);
   });
 
   it('a daemon that took panes from a crash must run a while before its own crash leaves them again', () => {
