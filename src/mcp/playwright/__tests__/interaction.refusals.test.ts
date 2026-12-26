@@ -76,6 +76,12 @@ describe('browser_fill that filled nothing', () => {
     expect((await fill({ 1: select })).text).toMatch(/browser_select.\n\neffect_state: none\n/);
   });
 
+  it('browser_type says the same about a <select>', async () => {
+    resolved.elements = { 1: select };
+    state.page = { isClosed: () => false, url: () => 'http://x/', on: () => undefined, off: () => undefined, evaluate: async () => null };
+    expect((await call('browser_type', { ref: '1', text: 'Green' })).text).toMatch(/browser_select.\n\neffect_state: none\n/);
+  });
+
   it('says unknown when another field may have been typed into', async () => {
     expect((await fill({ 1: select, 2: lost })).text).toMatch(/effect_state: unknown\n/);
   });
