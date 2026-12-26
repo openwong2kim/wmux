@@ -51,7 +51,7 @@ if (prompt[0] === 'work') console.log('conversation ' + id + ', mode ' + mode + 
 else if (prompt[0] === 'ask') {
   const question = { question: 'Which color should the button be?', header: 'Color', multiSelect: false, options: [{ label: 'Red', description: 'warm' }, { label: 'Green', description: 'calm' }] };
   process.stdin.setRawMode(true); process.stdin.on('data', (d) => { console.log('GOT ' + [...d].join(' ')); if (d[0] === 113) process.exit(); });
-  console.log(['\\u2500'.repeat(70), ' \\u2610 Color', '', 'Which color should the button be?', '', '\\u276f 1. Red', '     warm', '  2. Green', '     calm', '', 'Enter to select \\u00b7 \\u2191/\\u2193 to navigate \\u00b7 Esc to cancel'].join('\\n'));
+  console.log(['\\u2500'.repeat(70), ' \\u2610 Color', '', 'Which color should the button be?', '', '\\u276f 1. Red', '     warm', '  2. Green', '     calm', '  3. Type something.', '\\u2500'.repeat(70), '  4. Chat about this', '', 'Enter to select \\u00b7 \\u2191/\\u2193 to navigate \\u00b7 Esc to cancel'].join('\\n'));
   hook('PreToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'toolu_ask1', tool_input: { questions: [question] } });
 } else if (prompt[0] === 'limit') { await new Promise((r) => setTimeout(r, 1500)); hook('StopFailure', { error: 'rate_limit', last_assistant_message: 'Claude AI usage limit reached|' + Math.floor(Date.now() / 1000 + 5400) }); console.log('at its limit'); }\nelse { await new Promise((r) => setTimeout(r, 800)); line('assistant', 'The notes are tidy.'); hook('Stop'); console.log('conversation ' + id + ', mode ' + mode + ', done'); }
 setInterval(() => undefined, 1000);
@@ -60,6 +60,7 @@ if (WIN) {
   fs.writeFileSync(path.join(bin, 'claude.cmd'), `@echo off\r\n"${process.execPath}" "${agent}" %*\r\n`);
   fs.writeFileSync(path.join(bin, 'claude.js'), `import(${JSON.stringify(`file:///${agent.replace(/\\/g, '/')}`)});\n`);
 } else fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${agent}" "$@"\n`, { mode: 0o755 });
+delete process.env.WMUX_TERMINAL_CORE_MODULE; // the app runs its own core
 const env = sandboxEnv(process.env, { home, fakeBin: bin });
 env.CONTROL_WMUX_DIR = path.join(run, 'ctl');
 if (WIN) for (const d of [env.APPDATA, env.LOCALAPPDATA]) fs.mkdirSync(d, { recursive: true });

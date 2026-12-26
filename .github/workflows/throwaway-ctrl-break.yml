@@ -20,6 +20,8 @@ jobs:
       matrix:
         build: [with, without]
     runs-on: windows-latest
+    env:
+      WMUX_TERMINAL_CORE_MODULE: ${{ github.workspace }}/core/wmux-term/dist/native-core/index.cjs
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,7 +59,9 @@ jobs:
         run: |
           cp src/shared/terminalPty.ts /tmp/fixed.ts
           sed -i 's/this.escaped ? this.escaped(data) : data/data/' src/shared/terminalPty.ts
-          if npx vitest run src/shared/__tests__/terminalPty.escapeAfterRecord.os.test.ts; then echo "it passed without the repair"; exit 1; fi
+          if npx vitest run src/shared/__tests__/terminalPty.escapeAfterRecord.os.test.ts > /tmp/without.txt 2>&1; then cat /tmp/without.txt; echo "it passed without the repair"; exit 1; fi
+          cat /tmp/without.txt
+          grep -q "waitFor: Escape after the record did not hold" /tmp/without.txt
           cp /tmp/fixed.ts src/shared/terminalPty.ts
           git diff --exit-code src/shared/terminalPty.ts
       - name: The new test with it
