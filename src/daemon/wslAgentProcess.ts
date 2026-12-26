@@ -29,6 +29,7 @@ import { execFile } from 'child_process';
 import os from 'os';
 import { selectAgentProcess, tokenizeCmdline } from './AgentProcessTracker';
 import type { AgentSlug } from '../shared/agentIdentity';
+import type { WslReportedAgent } from './types';
 import { wslTargetArgs, type WslTarget } from '../shared/wsl';
 import { decodeWslOutput } from '../shared/wslDistro';
 
@@ -65,16 +66,6 @@ export function parseWslAgentReport(raw: unknown): WslAgentReport | undefined {
     chain.push({ pid, start, cmdline: record.slice(second + 1).split(US).join(' ').trim() });
   }
   return chain.length > 0 ? { bootId, chain } : undefined;
-}
-
-export interface WslReportedAgent {
-  pid: number;
-  start: string;
-  bootId: string;
-  slug: AgentSlug;
-  /** The reported pids ABOVE the agent: a tracked agent among them means this
-   *  one is nested inside it (a `claude -p` run by the pane's own claude). */
-  ancestors: number[];
 }
 
 /** The nearest reported ancestor whose command line names `expected`. A

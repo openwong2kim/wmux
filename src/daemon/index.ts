@@ -240,7 +240,7 @@ import { AgentProcessTracker, agentProcessExitEvent, type LiveCheck } from './Ag
 import { CustomAgentNames } from './customAgentNames';
 import { conversationFolder, liveRecoveryHint, markCwdMissing, namedAgentAlive, recordedTurnStillOpen, recordWasMidTurn, screenShowsLiveAgent, sightedRecoveredAgent } from './recoveryHint';
 import { GoneFolders } from './goneFolders';
-import { checkWslAgentRunning, reportedAgentForPane, stopWslAgent, windowsPidAlive, WslPidWatcher, type WslReportedAgent } from './wslAgentProcess';
+import { checkWslAgentRunning, reportedAgentForPane, stopWslAgent, windowsPidAlive, WslPidWatcher } from './wslAgentProcess';
 import { GateFlagFile } from './gateFlagFile';
 import { shouldArmGate } from './approvals/gateArming';
 import { ensureWslAccountScript, WSL_GATE_FLAG_FILE } from '../shared/wslIntegration';
@@ -295,7 +295,7 @@ import { initDaemonLogSink, isBrokenPipeError, stdioErrorsConsumed } from './uti
 import { installExitEvidence, noteExitReason } from './exitEvidence';
 import { startHangWatchdog } from './hangWatchdog';
 import { newerTimestamp } from './util/idleAnchor';
-import type { DaemonSession, DaemonState } from './types';
+import type { DaemonSession, DaemonState, SavedUsageLimit, WslReportedAgent } from './types';
 import { retireAdopted, withDiskOnlySessions } from './diskOnlySessions';
 import { applyLayoutHold, storeCapSkipped, releaseCoreHold, stampHeld } from './heldSessions';
 import { suspendedListEntry } from './suspendedListEntry';
@@ -397,7 +397,7 @@ import { paneFree } from './paneFree';
 import { createOrphanSweep } from './winProcessSweep';
 import { classifyShell } from './shell-integration';
 import { loadUsageReserveHolds, takeUsageReserveHolds, usageReserveHoldAt } from './usageReserveHolds';
-import { UsageLimitRegistry, type SavedUsageLimit } from './usageLimit/UsageLimitRegistry';
+import { UsageLimitRegistry } from './usageLimit/UsageLimitRegistry';
 import type { SessionPromptScheduleResult } from '../shared/sessionPromptSchedule';
 import { claudeUsageLimitFromStopFailure, USAGE_LIMIT_CONTINUE_PROMPT, type PaneUsageLimitPatch, type ScreenUsageLimitProvider } from '../shared/usageLimit';
 import type { ProviderWait } from '../shared/providerWait';

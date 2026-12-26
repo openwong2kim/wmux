@@ -11,9 +11,29 @@ import type { PhoneDecisionsConfig } from './approvals/decisionConfig';
 import type { NotifySinkConfig } from './push/WebhookSink';
 import type { PushPresenceSuppressionConfig } from './push/presence';
 import type { PaneAccountVendor, StoredHandoffFrom } from '../shared/phonePaneAccount';
-import type { WslReportedAgent } from './wslAgentProcess';
-import type { SavedUsageLimit } from './usageLimit/UsageLimitRegistry';
+import type { PaneUsageLimit } from '../shared/usageLimit';
 import type { REMOTE_DURABLE_MARKER } from '../shared/sshPcContract';
+
+// The two below are kept with DaemonSession.runsOn. They stand here and not
+// beside their code, which this file must not pull into the MCP bundle.
+
+/** A usage-limit hold as the next daemon takes it over (UsageLimitRegistry). */
+export interface SavedUsageLimit {
+  limit: PaneUsageLimit;
+  /** The agent the limit was seen on. */
+  identity: { slug: AgentSlug; incarnationId: string } | null;
+}
+
+/** An agent in WSL as its own hook reported it (wslAgentProcess.ts). */
+export interface WslReportedAgent {
+  pid: number;
+  start: string;
+  bootId: string;
+  slug: AgentSlug;
+  /** The reported pids ABOVE the agent: a tracked agent among them means this
+   *  one is nested inside it (a `claude -p` run by the pane's own claude). */
+  ancestors: number[];
+}
 
 /** Session lifecycle state */
 export type DaemonSessionState = 'detached' | 'attached' | 'dead' | 'suspended';
