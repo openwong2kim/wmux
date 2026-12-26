@@ -1,164 +1,129 @@
+# THROWAWAY: the job first-run e2e (ubuntu-latest) of ci/linux-first-run-check, once.
 name: Twenty-pane stability (Linux)
-
-# THROWAWAY (branch ci/linux-first-run): an update of a released wmux with panes
-# running, on Linux and on macOS (scripts/ci/update-test/run.mjs).
 on:
-  workflow_dispatch:
-    inputs:
-      where:
-        description: Where
-        type: choice
-        options: [linux, macos]
-        default: linux
-      from:
-        description: The released version it starts from
-        type: string
-        default: 4.20.0
-      packages_from:
-        description: A run whose Linux packages to use instead of building them
-        type: string
-        default: ''
-
+  workflow_dispatch: {}
 permissions:
   contents: read
-  actions: read
-
 jobs:
-  linux-build:
-    name: Build 4.21.0 (Linux)
-    if: inputs.where == 'linux' && inputs.packages_from == ''
-    runs-on: ubuntu-22.04
-    timeout-minutes: 45
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      app: "true"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-      - name: Use npm 11
-        run: npm install -g npm@11
-      - name: Install Linux build dependencies
-        run: |
-          set -euo pipefail
-          sudo bash -c 'grep -rlE "packages\.microsoft\.com|dl\.google\.com" /etc/apt/sources.list.d/ 2>/dev/null | xargs -r rm -f'
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y build-essential libxss1 rpm fakeroot
-      # Without a higher version the older daemon is not replaced.
-      - name: Version 4.21.0
-        run: node -e 'for (const f of ["package.json","package-lock.json"]) { const j = JSON.parse(fs.readFileSync(f)); j.version = "4.21.0"; if (j.packages) j.packages[""].version = "4.21.0"; fs.writeFileSync(f, JSON.stringify(j, null, 2) + "\n"); }'
-      - name: Install dependencies
-        run: npm ci
-      - name: Build the terminal core
-        uses: ./.github/actions/terminal-core
-      - name: Build the native hook bridge
-        run: node scripts/build-native-hooks.mjs
-      # The release's own step. Not here: the wmux-server manifest, which only
-      # "Add PC over SSH" reads.
-      - name: Build & Make
-        env:
-          WMUX_PACKAGE_TERMINAL_CORE: '1'
-          NODE_OPTIONS: --max-old-space-size=4096
-        run: npm run make
-      - name: Release bundle has no fake agent
-        if: ${{ !cancelled() }}
-        run: node scripts/check-release-bundle.mjs out
-      # A tar keeps the modes and links that the artifact store drops.
-      - name: Collect
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -p packages
-          find out/make -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} packages/ \;
-          ls -l packages
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
-        with:
-          name: linux-new
-          path: packages/
-          compression-level: 1
-          retention-days: 3
-
-  linux:
-    name: ${{ inputs.from }} to 4.21.0, way ${{ matrix.way }} (${{ matrix.os }})
-    needs: linux-build
-    if: ${{ !cancelled() && inputs.where == 'linux' && (inputs.packages_from != '' || needs.linux-build.result == 'success') }}
+      - run: echo the app counts as changed
+  native-core:
+    name: native core (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-24.04, way: a }
-          - { os: ubuntu-24.04, way: b }
-          - { os: ubuntu-22.04, way: a }
+        os:
+          - ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        id: node
         with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: linux-new
-          path: new
-          run-id: ${{ inputs.packages_from || github.run_id }}
-          github-token: ${{ github.token }}
-      - name: Prepare
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sudo bash -c 'grep -rlE "packages\.microsoft\.com|dl\.google\.com" /etc/apt/sources.list.d/ 2>/dev/null | xargs -r rm -f'
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y xvfb
-          gh release download "v${{ inputs.from }}" --repo "$GITHUB_REPOSITORY" --dir old --pattern '*.deb'
-          ls -l old new
-      - name: Update and the way back
-        run: xvfb-run -a -s '-screen 0 1600x1000x24' node scripts/ci/update-test/run.mjs --old old/*.deb --new new/*.deb --new-version 4.21.0 --way ${{ matrix.way }} --out evidence
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: evidence-${{ matrix.os }}-${{ matrix.way }}
-          path: evidence/
-          retention-days: 14
-
-  macos:
-    name: ${{ inputs.from }} to 4.21.0 (macos-15)
-    if: inputs.where == 'macos'
-    runs-on: macos-15
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
+          node-version: ">=24.21.0 <25"
           cache: npm
       - name: Use npm 11
         run: npm install -g npm@11
-      - name: Version 4.21.0
-        run: node -e 'for (const f of ["package.json","package-lock.json"]) { const j = JSON.parse(fs.readFileSync(f)); j.version = "4.21.0"; if (j.packages) j.packages[""].version = "4.21.0"; fs.writeFileSync(f, JSON.stringify(j, null, 2) + "\n"); }'
+      - name: Restore node_modules
+        id: node-modules
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-${{ hashFiles('package-lock.json', 'patches/**', 'scripts/fix-node-pty.js', 'scripts/apply-patches.mjs') }}
       - name: Install dependencies
+        if: steps.node-modules.outputs.cache-hit != 'true'
         run: npm ci
       - name: Build the terminal core
         uses: ./.github/actions/terminal-core
-      - name: Build the native hook bridge
-        run: node scripts/build-native-hooks.mjs
+      - name: Upload the terminal core
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: terminal-core-${{ runner.os }}
+          path: |
+            core/wmux-term/dist/native-core/
+            dist/wmux-native/
+          retention-days: 3
+          if-no-files-found: error
+  first-run-e2e-linux:
+    name: first-run e2e (${{ matrix.os }})
+    needs:
+      - native-core
+      - changes
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            app: out/wmux-linux-x64/wmux
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: needs.changes.outputs.app != 'false'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: needs.changes.outputs.app != 'false'
+        id: node
+        with:
+          node-version: ">=24.21.0 <25"
+          cache: npm
+      - name: Use npm 11
+        if: needs.changes.outputs.app != 'false'
+        run: npm install -g npm@11
+      - name: Restore node_modules
+        if: needs.changes.outputs.app != 'false'
+        id: node-modules
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-${{ hashFiles('package-lock.json', 'patches/**', 'scripts/fix-node-pty.js', 'scripts/apply-patches.mjs') }}
+      - name: Install dependencies
+        if: needs.changes.outputs.app != 'false' && steps.node-modules.outputs.cache-hit != 'true'
+        run: npm ci
+      - name: Build the terminal core
+        if: needs.changes.outputs.app != 'false' && runner.os == 'macOS'
+        uses: ./.github/actions/terminal-core
+      - name: Download the terminal core
+        if: needs.changes.outputs.app != 'false' && runner.os != 'macOS'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: terminal-core-${{ runner.os }}
+      - name: Build the native helper
+        if: needs.changes.outputs.app != 'false' && runner.os == 'Windows'
+        run: |
+          rustup toolchain install stable --profile minimal
+          node scripts/build-native-hooks.mjs
       - name: Package
+        if: needs.changes.outputs.app != 'false'
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: npm run package
-      - name: The released version
+      - name: Release bundle has no fake agent
+        if: needs.changes.outputs.app != 'false'
+        run: node scripts/check-release-bundle.mjs out
+      - name: Give the sandbox helper its rights (Linux)
+        if: needs.changes.outputs.app != 'false' && runner.os == 'Linux'
+        run: sudo chown root:root out/wmux-linux-x64/chrome-sandbox && sudo chmod 4755 out/wmux-linux-x64/chrome-sandbox
+      - name: First-run scenario
+        if: needs.changes.outputs.app != 'false'
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release download "v${{ inputs.from }}" --repo "$GITHUB_REPOSITORY" --dir old --pattern 'wmux-darwin-arm64-*.zip'
-      - name: Update and the way back
-        run: node scripts/ci/update-test/run.mjs --old old/*.zip --new out/wmux-darwin-arm64/wmux.app --new-version 4.21.0 --way a --out evidence
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+          WMUX_E2E_REQUIRE_NATIVE_HELPER: ${{ runner.os == 'Windows' && '1' || '' }}
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npm run e2e:first-run -- --app ${{ matrix.app }}
+      - name: Upload first-run evidence
+        if: needs.changes.outputs.app != 'false' && failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: evidence-macos-${{ inputs.from }}
-          path: evidence/
-          retention-days: 14
+          name: first-run-e2e-${{ matrix.os }}
+          path: e2e/artifacts/first-run/
+          if-no-files-found: ignore
+      - name: Nothing the app is built from changed
+        if: needs.changes.outputs.app == 'false'
+        run: echo "Only docs, tests or other workflows changed; the packaged app is the one main has."
