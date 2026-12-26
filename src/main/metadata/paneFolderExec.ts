@@ -22,11 +22,13 @@ type PaneFolderOptions = ExecFileOptions & {
   cwd: string;
   /** The person asked for this folder: its repository is read wherever it is. */
   requested?: boolean;
+  /** Someone waits for this read: it is started at once. Where a repository may be read stays as it is. */
+  asked?: boolean;
 };
 
-/** A folder the person asked for is read at once, any other when git has room (gitSlots.ts). */
-const inTurn = <T>({ requested }: PaneFolderOptions, work: () => Promise<T>): Promise<T> =>
-  requested ? gitSlots.runAsked(work) : gitSlots.runBackground(work);
+/** A read someone waits for starts at once, any other when git has room (gitSlots.ts). */
+const inTurn = <T>({ requested, asked }: PaneFolderOptions, work: () => Promise<T>): Promise<T> =>
+  requested || asked ? gitSlots.runAsked(work) : gitSlots.runBackground(work);
 
 /** Fails where git is not to be started. */
 async function checkFolder(cmd: string, { cwd, requested }: PaneFolderOptions): Promise<void> {

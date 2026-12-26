@@ -12,7 +12,7 @@
 // new pattern alone would not repair, because code beside it looks for fixed
 // words or a locked rule reads the same dialog: such an update would be taken
 // and do nothing.
-import { patternProblem } from './patternCost';
+import { addedPatternProblem } from './patternCost';
 import { APPROVAL_RULES } from './approval';
 import { IDENTITY_RULES } from './identity';
 import { PROMPT_READY_RULES } from './promptReady';
@@ -129,7 +129,7 @@ export function parseScreenRulesUpdate(raw: unknown): ParsedScreenRulesUpdate {
     if (typeof add !== 'string') return refuse(`${key} adds no pattern`);
     // Checked by itself: joined, the two are read one after the other, so neither makes the other slower.
     const flags = addedFlags(key);
-    const problem = patternProblem(add, flags);
+    const problem = addedPatternProblem(add, flags);
     if (problem) return refuse(`${key} ${problem}`);
     if (!isRows(match, 1) || !isRows(skip, 0)) return refuse(`${key} needs 1 to ${ROWS_MAX} example rows`);
     const re = new RegExp(add, flags);

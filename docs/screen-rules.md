@@ -76,8 +76,9 @@ node scripts/screen-rules.mjs sign update.json --key private.pem --id 2027a --ou
 
 ### What an update cannot do
 
-- **Make a rule read less.** A wording that matches too much is taken back by a
-  release only.
+- **Make a rule read less than its release does.** A bundled wording that matches too
+  much is corrected by a release only. An added one is taken back by the next update,
+  which replaces all of the last one.
 - **Reach every version alike.** An app that does not know one of the rules named
   refuses the whole file and keeps the update it already had. A rule added in a later
   release can therefore not go in a file that older apps should take.

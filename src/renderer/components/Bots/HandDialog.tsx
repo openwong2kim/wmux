@@ -216,6 +216,7 @@ export function HandDialog({ target: open, onClose, port = getBotHandPort(), now
                   ) : null}
                 </div>
                 {on && check?.noDrive === 'app' && <p data-hand-pane-why className="px-2 pt-1 text-[11px] text-[var(--text-muted)]">{t('hand.dialog.appsWhy', { apps: (check.apps ?? []).join(', ') })}</p>}
+                {on && check?.noDrive === 'key' && <p data-hand-pane-why className="px-2 pt-1 text-[11px] text-[var(--text-muted)]">{t('hand.dialog.keysWhy', { keys: (check.keys ?? []).join(', ') })}</p>}
                 </div>
               );
             })}
