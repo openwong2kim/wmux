@@ -42,6 +42,8 @@ export interface UsageLimitRegistryDeps {
   broadcast: (event: DaemonEvent) => void;
   /** The pane's current verified agent, or null when none is verified. */
   identify: (sessionId: string) => UsageLimitAgentIdentity | null;
+  /** Look at the pane's processes for its agent now; `identify` knows it once that is done. For a pane taken over (`takeOver`). */
+  look?: (sessionId: string) => void;
   /**
    * Paste and submit the continue message through the scheduled-prompt proof,
    * expecting the agent recorded when the limit was seen. `stillWanted` is
@@ -311,7 +313,9 @@ export class UsageLimitRegistry {
     };
     let result: SessionPromptScheduleResult;
     if (meta.unseen && this.deps.identify(sessionId)) delete meta.unseen;
-    if (meta.unseen && armed) {
+    if (meta.unseen) {
+      // An agent that sits at its limit says nothing by itself.
+      this.deps.look?.(sessionId);
       result = 'busy';
     } else if (!meta.identity) {
       result = 'unavailable'; // never saw which agent hit the limit: nothing to resume into
