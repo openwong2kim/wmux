@@ -562,3 +562,22 @@ describe('perf.yml gate contract', () => {
     expect(checkWorkflow(text).join(' | ')).toMatch(expected);
   });
 });
+
+describe('perf.yml cold start trend step', () => {
+  const step = parseSteps(TEXT).find((x) => x.name === 'Cold start trend');
+  const body = () => step.lines.join('\n');
+
+  it('runs on pushes to main only, and its red is the job\'s', () => {
+    expect(step).toBeDefined();
+    expect(body()).toMatch(/if: \$\{\{ !cancelled\(\) && github\.event_name == 'push' && /);
+    expect(body()).not.toMatch(/continue-on-error/);
+    // errexit, and the check is the last command: nothing after it can swallow its exit code.
+    expect(body()).toContain('set -euo pipefail');
+    expect(step.lines.at(-1).trim()).toMatch(/^node scripts\/perf-startup-trend\.mjs [^;&|]*$/);
+  });
+
+  it('comes after this run\'s own line is published', () => {
+    const names = parseSteps(TEXT).map((x) => x.name);
+    expect(names.indexOf('Cold start trend')).toBeGreaterThan(names.indexOf('Publish perf history'));
+  });
+});

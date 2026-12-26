@@ -41,6 +41,8 @@ import {
   workerProjectSettingsRefusal,
   type BotWorkerLaunchFiles,
   type BotWorkerSessionRecord,
+  UNATTENDED_ACCEPTED,
+  ownerAcceptedUnattended,
 } from '../../shared/botWorkerGuard';
 import {
   buildWorkerMcpConfig,
@@ -83,6 +85,9 @@ export {
 } from '../../shared/botWorkerGuard';
 
 export interface BotWorkerGuardDeps {
+  /** Whether the owner accepted that claude works without asking
+   *  (botWorkerGuard.ts unattendedAccepted). */
+  unattendedAccepted?: () => boolean;
   /** The instance data dir (default: getWmuxDir()). */
   dir?: string;
   writeSettings?: (dir: string) => string;
@@ -624,7 +629,7 @@ function guardLaunchLine(where: string, line: string, deps: BotWorkerGuardDeps, 
   if (fenced && !ownBridge) throw new Error(`${where}: worker fence: wmux's hook bridge was not found, so a fenced worker could not report`);
   let files: BotWorkerLaunchFiles;
   try {
-    files = writeWorkerLaunchFiles(dir, entry, plan.level, plan.connectors, plan.strayKeys, ownBridge, plan.gateway, fence.kind === 'fence' ? fence : undefined);
+    files = writeWorkerLaunchFiles(dir, entry, plan.level, plan.connectors, plan.strayKeys, ownBridge, plan.gateway, fence.kind === 'fence' ? fence : undefined, deps.unattendedAccepted ?? (() => ownerAcceptedUnattended(deps.fence?.home, deps.fence?.env)));
   } catch (err) {
     if ((err as Error).message.startsWith('worker fence:')) throw new Error(`${where}: ${(err as Error).message}`);
     throw guardError(where, `the worker's MCP and rules files could not be written: ${String(err)}`);
@@ -645,7 +650,7 @@ function guardLaunchLine(where: string, line: string, deps: BotWorkerGuardDeps, 
 /** A worker launch's two files under `<dir>/factory/` (0600, folders 0700),
  *  named by their content, and each stdio connection's run folder with its
  *  empty npm user config. They hold names and paths only. */
-export function writeWorkerLaunchFiles(dir: string, entry: string, level: WorkerWmuxLevel, connectors: readonly Connector[], strayKeys: readonly string[] = [], ownBridge: string | null = null, gateway?: WorkerGatewayLaunch, fence?: Extract<WorkerFenceAttach, { kind: 'fence' }>): BotWorkerLaunchFiles {
+export function writeWorkerLaunchFiles(dir: string, entry: string, level: WorkerWmuxLevel, connectors: readonly Connector[], strayKeys: readonly string[] = [], ownBridge: string | null = null, gateway?: WorkerGatewayLaunch, fence?: Extract<WorkerFenceAttach, { kind: 'fence' }>, accepted: () => boolean = () => ownerAcceptedUnattended()): BotWorkerLaunchFiles {
   const factory = path.join(dir, 'factory');
   const { runDir, npmrc } = prepareConnectorRunDirs(dir, connectors);
   const mcp = `${JSON.stringify(buildWorkerMcpConfig({ entry, level, connectors, runDir, npmrc, strayKeys, ...(gateway ? { gateway: gateway.routes } : {}) }), null, 2)}\n`;
@@ -669,6 +674,15 @@ export function writeWorkerLaunchFiles(dir: string, entry: string, level: Worker
     if (!merged.ok) throw new Error(`worker fence: the worker's own settings change the fence's ${merged.key}`);
     doc = merged.settings;
   }
+  // Its hooks are in its own file: the user's (which name the shared
+  // bridge) are not loaded. A worker with a signed-in connection loads no
+  // settings but that file: none from its folder either. A fenced worker
+  // loads no user or local settings (their hooks would run outside the
+  // fence), only its folder's project settings, checked first.
+  const settingSources = gateway ? 'none' as const : ownBridge ? 'project' as const : undefined;
+  // Without the user's settings claude would ask it what the owner answered
+  // long ago, in a pane nobody looks at.
+  if (settingSources && accepted()) doc = { ...doc, [UNATTENDED_ACCEPTED]: true };
   const settings = `${JSON.stringify(doc, null, 2)}\n`;
   const recorded = fence ? fenceRecord(fence) : undefined;
   return {
@@ -676,12 +690,7 @@ export function writeWorkerLaunchFiles(dir: string, entry: string, level: Worker
     mcpConfigFile: writeContentFile(path.join(factory, 'worker-mcp'), mcp),
     level,
     ...(connectionKeys.length > 0 ? { connectionKeys } : {}),
-    // Its hooks are in its own file: the user's (which name the shared
-    // bridge) are not loaded. A worker with a signed-in connection loads no
-    // settings but that file: none from its folder either. A fenced worker
-    // loads no user or local settings (their hooks would run outside the
-    // fence), only its folder's project settings, checked first.
-    ...(gateway ? { settingSources: 'none' as const } : ownBridge ? { settingSources: 'project' as const } : {}),
+    ...(settingSources ? { settingSources } : {}),
     ...(recorded ? { fence: recorded } : {}),
   };
 }

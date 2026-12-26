@@ -10,6 +10,7 @@ import { KeptDaemonRow } from '../KeptDaemonRow';
 let root: Root;
 let container: HTMLDivElement;
 let connected: () => void;
+let gone: () => void;
 const keptOlder = vi.fn();
 const restartKept = vi.fn();
 
@@ -17,7 +18,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   restartKept.mockResolvedValue(true);
   Object.defineProperty(window, 'electronAPI', { configurable: true, value: {
-    daemon: { keptOlder, restartKept, onConnected: (cb: () => void) => { connected = cb; return () => undefined; } },
+    daemon: { keptOlder, restartKept, onConnected: (cb: () => void) => { connected = cb; return () => undefined; }, onDisconnected: (cb: () => void) => { gone = cb; return () => undefined; } },
   } });
   container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
 });
@@ -44,6 +45,26 @@ describe('the kept older daemon in Settings', () => {
     expect(restartKept).not.toHaveBeenCalled();
     await click('[data-kept-daemon-confirm]');
     expect(restartKept).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes away with its confirmation when the daemon is gone', async () => {
+    keptOlder.mockResolvedValue({ version: '4.21.0' });
+    await render();
+    await click('[data-kept-daemon-restart]');
+    await act(async () => gone());
+    expect(container.innerHTML).toBe('');
+    expect(document.querySelector('[data-kept-daemon-confirm]')).toBeNull();
+    await act(async () => connected());
+    expect(container.textContent).toContain('4.21.0');
+  });
+
+  it('asks again when there was nothing to restart', async () => {
+    keptOlder.mockResolvedValueOnce({ version: '4.21.0' }).mockResolvedValue(null);
+    restartKept.mockResolvedValue(false);
+    await render();
+    await click('[data-kept-daemon-restart]');
+    await click('[data-kept-daemon-confirm]');
+    expect(container.innerHTML).toBe('');
   });
 
   it('goes away once this version\'s own daemon has connected', async () => {

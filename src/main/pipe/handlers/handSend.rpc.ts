@@ -4,6 +4,7 @@
 // factory runs and the bot may act.
 
 import { ipcMain } from 'electron';
+import { appsNotOf } from '../../connectors/appPanes';
 import { BOT_HAND_IPC, HAND_LIMITS, PANE_SEND_RPC, type HandGrant, type HandGrantRequest, type HandEndReason, type HandNoDrive, type HandPaneCheck, type HandResult, type HandedPane } from '../../../shared/botHand';
 import { parseDeliveryPresence } from '../../../shared/deliveryPresence';
 import { isAgentSlug } from '../../../shared/agentIdentity';
@@ -106,6 +107,7 @@ const NO_DRIVE_MESSAGE: Record<HandNoDrive, string> = {
   no_agent: 'a pane runs no agent, so it can be handed to read only',
   bypass: 'a pane\'s agent runs with its permission prompts bypassed, so it can be handed to read only',
   pointer: 'a pane\'s agent takes only wmux\'s own pointer line, so it can be handed to read only',
+  app: 'a pane\'s agent can use an app this bot does not have, so it can be handed to read only',
   unchecked: 'wmux could not check how a pane\'s agent was started, so it can be handed to read only for now',
 };
 
@@ -115,13 +117,15 @@ export interface HandPaneFacts {
   workspaceId: string | null;
   state: { agentName: string | null; incarnationId: string } | null;
   bypass: boolean | 'unknown';
+  /** The connections its agent was given and the bot does not have. */
+  apps: string[];
   /** The daemon answered that its agent gets only wmux's pointer line. */
   pointer: boolean;
 }
 
 type FactsDeps = Pick<FactoryHostDeps, 'getDaemonClient' | 'resolvePtyWorkspace'>;
 
-export async function readHandPaneFacts(ptyId: string, deps: FactsDeps): Promise<HandPaneFacts> {
+export async function readHandPaneFacts(ptyId: string, botId: string, deps: FactsDeps): Promise<HandPaneFacts> {
   const dc = deps.getDaemonClient();
   const [workspaceId, state, bypass, presence] = await Promise.all([
     deps.resolvePtyWorkspace(ptyId).catch(() => null),
@@ -146,6 +150,7 @@ export async function readHandPaneFacts(ptyId: string, deps: FactsDeps): Promise
     workspaceId,
     state: state ? { agentName: state.agentName, incarnationId: state.incarnationId } : null,
     bypass,
+    apps: appsNotOf(ptyId, botId),
     // Only a positive answer: a passing "none" (a busy composer) is not it.
     pointer: !!presence && presence.tier !== 'none' && presence.input === 'pointer',
   };
@@ -159,22 +164,23 @@ export function handDriveVerdict(f: HandPaneFacts): { ok: true } | { ok: false; 
   if (!f.state?.agentName) return { ok: false, why: 'no_agent' };
   if (f.bypass === true) return { ok: false, why: 'bypass' };
   if (f.bypass === 'unknown') return { ok: false, why: 'unchecked' };
+  if (f.apps.length > 0) return { ok: false, why: 'app' };
   if (f.pointer) return { ok: false, why: 'pointer' };
   return { ok: true };
 }
 
 /** The dialog's question: what each listed pane of a workspace can be handed as. */
 export async function checkFromWindow(raw: unknown, deps: FactsDeps): Promise<{ ok: true; panes: HandPaneCheck[] } | { ok: false; code: 'invalid_argument'; message: string }> {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as { workspaceId?: unknown; ptyIds?: unknown };
+  const r = (raw && typeof raw === 'object' ? raw : {}) as { workspaceId?: unknown; ptyIds?: unknown; botId?: unknown };
   if (typeof r.workspaceId !== 'string' || !Array.isArray(r.ptyIds) || r.ptyIds.length > HAND_LIMITS.PANES_MAX * 4 || !r.ptyIds.every((id) => typeof id === 'string')) {
     return { ok: false, code: 'invalid_argument', message: 'name a workspace and its panes' };
   }
   const ws = r.workspaceId;
   const panes = await Promise.all((r.ptyIds as string[]).map(async (ptyId): Promise<HandPaneCheck> => {
-    const f = await readHandPaneFacts(ptyId, deps);
+    const f = await readHandPaneFacts(ptyId, typeof r.botId === 'string' ? r.botId : '', deps);
     const live = f.workspaceId === ws && f.state !== null;
     const drive = handDriveVerdict(f);
-    return { ptyId, live, canDrive: live && drive.ok, ...(drive.ok ? {} : { noDrive: drive.why }) };
+    return { ptyId, live, canDrive: live && drive.ok, ...(drive.ok ? {} : { noDrive: drive.why, ...(drive.why === 'app' ? { apps: f.apps } : {}) }) };
   }));
   return { ok: true, panes };
 }
@@ -201,7 +207,7 @@ export async function grantFromWindow(
     await Promise.all(r.panes.map(async (p) => {
       const ptyId = (p as { ptyId?: unknown })?.ptyId;
       if (typeof ptyId !== 'string' || facts.has(ptyId)) return;
-      const f = await readHandPaneFacts(ptyId, deps);
+      const f = await readHandPaneFacts(ptyId, typeof r.botId === 'string' ? r.botId : '', deps);
       // No answer is not "no agent": a grant made on it would skip the
       // agent check for good. The daemon answers a shell pane with a state
       // whose agentName is null; null itself means it could not be read.
@@ -341,6 +347,7 @@ registerFactoryRpcModule('hand-send', (router, hostDeps) => {
         },
         paneWorkspace: (ptyId) => hostDeps.resolvePtyWorkspace(ptyId),
         bypass: (ptyId) => paneBypassVerdict(ptyId, hostDeps.getDaemonClient()),
+        apps: appsNotOf,
         submit: (ptyId, text, opts): Promise<GatedSubmitResult> => submit(ptyId, text, opts),
       };
     },

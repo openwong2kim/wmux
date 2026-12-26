@@ -20,6 +20,7 @@ import {
 } from './agentDetectorNative';
 import { agyScreenApproval, claudeScreenApproval, codexScreenApproval, folderTrustScreenApproval, openCodeScreenApproval, piScreenApproval, qwenScreenApproval, type ScreenApproval } from './approvalScreen';
 import { trustPattern, type TrustPromptRuleId } from '../../shared/screenRules/trustPrompt';
+import { UNATTENDED_STREAM } from '../../shared/screenRules/unattended';
 import { promptPattern, type PromptReadyRuleId } from '../../shared/screenRules/promptReady';
 import { spinnerPattern, type SpinnerRuleId } from '../../shared/screenRules/spinner';
 import { identityPattern, type IdentityRuleId } from '../../shared/screenRules/identity';
@@ -314,7 +315,9 @@ const AGENT_PATTERNS: AgentPattern[] = [
     // footer, so the gate is closed and no line pattern reads it; its choices
     // are unnumbered (`❯ No, exit`). Read from the grid once process identity
     // has seeded the profile: the question, then the key footer, its last row.
-    approvalReady: { question: trustPattern('claude.ready.question'), end: trustPattern('claude.ready.end'), shared: true },
+    approvalReady: { question: trustPattern('claude.ready.question'), end: trustPattern('claude.ready.end'), shared: true,
+      // Its first question in bypassPermissions, in the same place.
+      also: [UNATTENDED_STREAM] },
     // \s* — Claude Code TUI는 배너 "Claude Code"를 셀 단위 커서 이동으로 그려,
     // ANSI strip 후 "Claude"와 "Code" 사이 공백이 사라진 "ClaudeCode"가 된다.
     // 공백을 선택적으로 둬야 daemon mode에서도 gate가 매칭된다(핵심 race 원인).
@@ -832,7 +835,7 @@ const READY_PROFILES = AGENT_PATTERNS.flatMap((ap) => (ap.approvalReady
 const HINT_FINALS: readonly string[] = [
   // The hint pattern's alternatives (Escape… and Enter y/n: end either way).
   'Doyouwant', 'Doyoutrust', 'Wouldyoulike', 'Allowtooluse', 'Permissionrequired', 'Trustprojectfolder', 'Trustthisfolder',
-  'Allowexecutionof:', 'Applythischange?', 'Isthisaprojectyoucreated', 'Selectwithnumbers', 'Escapetocancel:', 'Esctocancel', 'Entery/n:',
+  'Allowexecutionof:', 'Applythischange?', 'Isthisaprojectyoucreated', 'inBypassPermissions', 'Selectwithnumbers', 'Escapetocancel:', 'Esctocancel', 'Entery/n:',
   // The approvalReady questions and ends not ended by one of those.
   'youtrust?', 'Codexcan', 'escback', 'confirmation...', 'folder?', '3.Don', 'ctrl+ccancel',
 ];
@@ -2058,7 +2061,7 @@ export class AgentDetector {
     // row split across reads, or drawn around a skipped cell, still asks. Its
     // end takes the key hint drawn under it, so a hint finished after a read
     // asks again.
-    const hint = /Do[\s│]*you[\s│]*(?:want|trust)|Would\s*you\s*like|Allow\s*tool\s*use|Permission\s*required|Trust\s*project\s*folder|Allow\s*execution\s*of:|Apply\s*this\s*change\?|Trust\s*this\s*folder|Is\s*this\s*a\s*project\s*you\s*created|Select\s*with\s*numbers|Escape\s*to\s*cancel:(?:[\s\d,]*(?:Enter\s*to\s*confirm\s*·\s*)?Esc\s*to\s*cancel)?|Enter\s*y\/n:(?:\s*\S?\s*(?:Enter\s*to\s*confirm\s*·\s*)?Esc\s*to\s*cancel)?/g;
+    const hint = /Do[\s│]*you[\s│]*(?:want|trust)|Would\s*you\s*like|Allow\s*tool\s*use|Permission\s*required|Trust\s*project\s*folder|Allow\s*execution\s*of:|Apply\s*this\s*change\?|Trust\s*this\s*folder|Is\s*this\s*a\s*project\s*you\s*created|running\s*in\s*Bypass\s*Permissions|Select\s*with\s*numbers|Escape\s*to\s*cancel:(?:[\s\d,]*(?:Enter\s*to\s*confirm\s*·\s*)?Esc\s*to\s*cancel)?|Enter\s*y\/n:(?:\s*\S?\s*(?:Enter\s*to\s*confirm\s*·\s*)?Esc\s*to\s*cancel)?/g;
     let keyRowDrawn = false;
     for (const match of cleanProbe.matchAll(hint)) {
       // Only newly drawn text refreshes freshness. Retaining an old question

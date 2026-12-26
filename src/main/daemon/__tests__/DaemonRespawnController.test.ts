@@ -1206,6 +1206,13 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       expect(older.isConnected).toBe(false);
     });
 
+    it('names the copy it runs from, and none for a daemon without one', async () => {
+      const kept = await start({ ...KEPT_PONG, runtimeExe: 'C:\\stage\\3.16.0\\wmux.exe' });
+      expect(kept.h.controller.connectedDaemonRuntimeExe).toBe('C:\\stage\\3.16.0\\wmux.exe');
+      const bare = await start({ ...KEPT_PONG, ownRuntime: false, spawnedByVersion: '3.17.0', runtimeExe: 'C:\\app\\wmux.exe' });
+      expect(bare.h.controller.connectedDaemonRuntimeExe).toBeNull();
+    });
+
     it('has nothing to end when the daemon is this app\'s own', async () => {
       const { h } = await start({ ...KEPT_PONG, spawnedByVersion: '3.17.0' });
       expect(h.controller.keptOlderDaemon).toBeNull();

@@ -110,6 +110,12 @@ export interface AtomicReadOptions<T> {
   readRetry?: RenameRetryPolicy;
 
   /**
+   * Told of each slot that is there but could not be read. The read still steps
+   * past it, so a `null` result alone does not say that nothing was saved.
+   */
+  onUnreadable?: (slotPath: string, err: unknown) => void;
+
+  /**
    * validate 거부 시 격리(quarantine) 이동 여부(기본 true — 기존 동작 불변).
    * false면 손상 파일을 **절대 이동·수정하지 않고** null만 반환한다 — genesis·reseed처럼
    * "어떤 경로도 수정·삭제하지 않는다"(envelope-design §6.2 불변 계약) 아티팩트의
@@ -948,6 +954,7 @@ export async function atomicReadJSON<T>(
       raw = await readFileRetrying(p, opts.readRetry);
     } catch (err) {
       noteReadFailure(targetPath, p, err);
+      opts.onUnreadable?.(p, err);
       if (label === 'primary') primaryProblem = 'unreadable';
       return null;
     }
@@ -1141,6 +1148,7 @@ export function atomicReadJSONSync<T>(
       raw = readFileRetryingSync(p, opts.readRetry);
     } catch (err) {
       noteReadFailure(targetPath, p, err);
+      opts.onUnreadable?.(p, err);
       if (label === 'primary') primaryProblem = 'unreadable';
       return null;
     }

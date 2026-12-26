@@ -107,11 +107,15 @@ export function HandDialog({ target: open, onClose, port = getBotHandPort(), now
   useEffect(() => {
     if (!ws || rows.length === 0) return;
     let live = true;
-    port.check({ workspaceId: ws.id, ptyIds: rows.map((r) => r.ptyId) }).then((r) => {
-      if (live && r.ok) setChecks(Object.fromEntries(r.panes.map((p) => [p.ptyId, p])));
+    port.check({ workspaceId: ws.id, ptyIds: rows.map((r) => r.ptyId), ...(botId ? { botId } : {}) }).then((r) => {
+      if (!live || !r.ok) return;
+      setChecks(Object.fromEntries(r.panes.map((p) => [p.ptyId, p])));
+      // What this bot cannot be given goes back to Watch.
+      const no = new Set(r.panes.filter((p) => !p.canDrive).map((p) => p.ptyId));
+      setPicked((cur) => (Object.entries(cur).some(([id, l]) => l === 'drive' && no.has(id)) ? Object.fromEntries(Object.entries(cur).map(([id, l]) => [id, no.has(id) ? 'watch' : l])) : cur));
     }, () => undefined);
     return () => { live = false; };
-  }, [ws?.id, ptyKey, port]);
+  }, [ws?.id, ptyKey, port, botId]);
 
   // A pane another bot holds, or one main can no longer read, cannot be
   // handed: it may start ticked (the tab the dialog opened from), but it is
@@ -185,7 +189,8 @@ export function HandDialog({ target: open, onClose, port = getBotHandPort(), now
               const off = unavailable(r.ptyId);
               const on = !!picked[r.ptyId] && !off;
               return (
-                <div key={r.ptyId} data-hand-pane={r.ptyId} className="ui-section-row w-full text-[13px]">
+                <div key={r.ptyId}>
+                <div data-hand-pane={r.ptyId} className="ui-section-row w-full text-[13px]">
                   <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                     <input type="checkbox" className={FOCUS_RING} checked={on} disabled={off} onChange={() => toggle(r.ptyId)} data-hand-pane-pick={r.ptyId} />
                     <span className="min-w-0 truncate">{r.name}</span>
@@ -209,6 +214,8 @@ export function HandDialog({ target: open, onClose, port = getBotHandPort(), now
                       </option>
                     </Select>
                   ) : null}
+                </div>
+                {on && check?.noDrive === 'app' && <p data-hand-pane-why className="px-2 pt-1 text-[11px] text-[var(--text-muted)]">{t('hand.dialog.appsWhy', { apps: (check.apps ?? []).join(', ') })}</p>}
                 </div>
               );
             })}

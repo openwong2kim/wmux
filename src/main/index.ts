@@ -300,7 +300,7 @@ import { AutomationBridge, getAutomationUiLocale } from './automation/Automation
 import { AutomationClient } from './automation/AutomationClient';
 import { toastManager } from './notification/ToastManager';
 import { WorkspaceContextRouter } from './metadata/WorkspaceContextRouter';
-import { ensureDaemon, killDaemonByPidFile, describeDaemonKillOutcome, killVerifiedDaemonPid, checkProcessLiveness, isDaemonPipeGone, nextDaemonInPlace, prepareNextDaemon, stagedDaemonExe, waitForThisAppsDaemon } from './daemon/launcher';
+import { ensureDaemon, killDaemonByPidFile, describeDaemonKillOutcome, killVerifiedDaemonPid, checkProcessLiveness, isDaemonPipeGone, nextDaemonInPlace, prepareNextDaemon, waitForThisAppsDaemon } from './daemon/launcher';
 import { setWorkerFenceRuntime } from './agents/botWorkerFence';
 import { existsSync } from 'node:fs';
 import { DaemonRespawnController } from './daemon/DaemonRespawnController';
@@ -359,6 +359,7 @@ import { ProcessMonitor } from '../daemon/ProcessMonitor';
 import { metadataStore } from './metadata/MetadataStore';
 import { collectLegacyMetadata } from './metadata/legacyMigration';
 import { sessionManager, registerSessionHandlers } from './ipc/handlers/session.handler';
+import { createLayoutHoldReporter } from './session/layoutHold';
 import { eventBus } from './events/EventBus';
 import { broadcastMetadataUpdate, currentPrOfPty, getCwd, paneFolders, resetPollCacheOnRendererLoad } from './ipc/handlers/metadata.handler';
 import { broadcastSettledIdle } from './notification/turnSettle';
@@ -1198,7 +1199,7 @@ const mcpHandlerOptions = {
 // is healthy. The getter closes over the `daemonClient` let above, so the
 // handlers see every connect/disconnect transition that mutates that
 // variable (no closure snapshot).
-registerSessionHandlers(() => daemonClient?.isConnected === true);
+registerSessionHandlers(() => daemonClient?.isConnected === true, createLayoutHoldReporter(() => daemonClient));
 
 // OAuth consent and terminal gateway leases belong to the app, not a daemon
 // connection. Keep them alive across registerAllHandlers teardown/reconnect.
@@ -3102,8 +3103,9 @@ app.on('ready', async () => {
     log: (message) => logLine('warn', 'a2a', message),
   });
   setWorkerFenceRuntime(() => {
-    if (!daemonRespawnController?.connectedDaemonOwnRuntime) return null;
-    const exe = stagedDaemonExe();
+    // The connected daemon's copy, not this version's: a worker's pane is that
+    // daemon's, and its copy stays while the pane runs (daemonRuntimeStage).
+    const exe = daemonRespawnController?.connectedDaemonRuntimeExe;
     return exe && existsSync(exe) ? exe : null;
   });
   daemonRespawnController = new DaemonRespawnController({
@@ -3925,7 +3927,7 @@ async function confirmQuit(win: BrowserWindow): Promise<void> {
       type: 'question',
       title: 'Quit wmux',
       message: 'Quit wmux?',
-      detail: 'Your terminal sessions keep running in the background and reattach the next time you open wmux.',
+      detail: 'Your terminal sessions keep running in the background for up to a week without output, and reattach the next time you open wmux.',
       buttons: ['Quit', 'Cancel'],
       defaultId: 1,
       cancelId: 1,

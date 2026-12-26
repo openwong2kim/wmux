@@ -15,6 +15,7 @@ use winapi::um::winbase::{CREATE_BREAKAWAY_FROM_JOB, CREATE_SUSPENDED};
 use std::{mem, ptr};
 use winapi::shared::minwindef::DWORD;
 use winapi::shared::winerror::{ERROR_ACCESS_DENIED, HRESULT, S_OK};
+use winapi::um::consoleapi::SetConsoleCtrlHandler;
 use winapi::um::handleapi::*;
 use winapi::um::processthreadsapi::*;
 use winapi::um::winbase::{
@@ -209,6 +210,11 @@ impl PsuedoCon {
         let cmd_os = OsString::from_wide(&cmdline);
 
         let cwd = cmd.current_directory();
+
+        // wmux: a daemon in a process group of its own starts with Ctrl+C turned
+        // off, and so would each shell it creates. Turn it back on for this
+        // process, so the shell and what it runs stop on Ctrl+C.
+        unsafe { SetConsoleCtrlHandler(None, 0) };
 
         let mut create = |flags: DWORD| unsafe {
             CreateProcessW(

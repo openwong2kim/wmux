@@ -441,6 +441,7 @@ Total: **348** methods (`ALL_RPC_METHODS` in
 | `routine.ownerPause` | `wmux.internal` |  |
 | `routine.ownerRemove` | `wmux.internal` |  |
 | `routine.ownerRun` | `wmux.internal` |  |
+| `routine.ownerDropApp` | `wmux.internal` |  |
 | `workflow.create` | `wmux.internal` |  |
 | `workflow.read` | `wmux.internal` |  |
 | `workflow.advance` | `wmux.internal` |  |

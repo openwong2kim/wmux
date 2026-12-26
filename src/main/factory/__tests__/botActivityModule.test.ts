@@ -1,10 +1,13 @@
+// @wmux-lane unit — "win32" is only the platform argument of a pure function.
 // The Activity list's module: who may ask for it, and that a task's pull
 // request is kept once the task's row in the ledger is gone.
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn(), removeHandler: vi.fn() }, app: { getPath: () => '' }, dialog: {}, shell: {}, BrowserWindow: class {} }));
 import type { BotProfile } from '../../../shared/bot';
 import type { LedgerEntry } from '../../../shared/ledger';
-import { activityHandler, rememberPrs, reposOf } from '../botActivityModule';
+import { activityHandler, rememberPrs, reposOf, readsItself } from '../botActivityModule';
+import { CONNECTOR_SERVICES } from '../../../shared/connectorServices';
+import type { Connector } from '../../../shared/botConnector';
 import { emptyUsage, SENT_KEEP_MS, type BotUsage } from '../budget';
 
 const BOT = { id: 'bot-0000000a', repo: { repoKey: 'o/r', repoPath: '/r' } } as BotProfile;
@@ -57,5 +60,26 @@ describe('reposOf', () => {
       { repo: 'github.com/o/b', from: 30, until: Infinity },
     ]);
     expect(reposOf({})).toEqual([]);
+  });
+});
+
+describe('the connections a bot reads itself', () => {
+  const gmail = CONNECTOR_SERVICES.find((x) => x.id === 'gmail');
+  const mail = (id: string, name: string, over: object = {}) => ({ id, name, transport: 'http', secrets: [], remote: { url: gmail?.url, headers: {} }, tools: { mode: 'listed', allowed: ['search_threads'] }, ...over }) as unknown as Connector;
+  const claude = { engine: { kind: 'claude-sdk' } } as never;
+
+  it('is one for each app: the first whose sign-in works, with its last read', () => {
+    const both = [mail('con-a', 'work'), mail('con-b', 'constructor')];
+    expect(readsItself(claude, both, () => true, { work: 7 }, 'darwin')).toEqual([{ connectorId: 'con-a', last: 7 }]);
+    // A name every object has is no read.
+    expect(readsItself(claude, both, (id) => id === 'con-b', {}, 'darwin')).toEqual([{ connectorId: 'con-b' }]);
+  });
+
+  it('is none without a working sign-in, with a key, on another engine, or on Windows', () => {
+    const one = [mail('con-a', 'work')];
+    expect(readsItself(claude, one, () => false, {}, 'darwin')).toEqual([]);
+    expect(readsItself(claude, [mail('con-a', 'work', { secrets: [{ secret: 'K', as: 'env' }] })], () => true, {}, 'darwin')).toEqual([]);
+    expect(readsItself({ engine: { kind: 'acp' } } as never, one, () => true, {}, 'darwin')).toEqual([]);
+    expect(readsItself(claude, one, () => true, {}, 'win32')).toEqual([]);
   });
 });

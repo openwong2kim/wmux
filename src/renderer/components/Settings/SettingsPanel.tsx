@@ -1466,11 +1466,18 @@ function UpdateStatus() {
   const [keepsPanes, setKeepsPanes] = useState(false);
   useEffect(() => {
     if (state !== 'downloaded') return;
-    let cancelled = false;
-    void window.electronAPI.updater.keepsPanes?.()
-      .then((keeps) => { if (!cancelled) setKeepsPanes(keeps); })
-      .catch(() => { /* the row keeps its warning */ });
-    return () => { cancelled = true; };
+    let ask = 0;
+    const refresh = () => {
+      const request = ++ask;
+      setKeepsPanes(false);
+      void window.electronAPI.updater.keepsPanes?.()
+        .then((keeps) => { if (request === ask) setKeepsPanes(keeps); })
+        .catch(() => { /* the row keeps its warning */ });
+    };
+    refresh();
+    // The answer is about the daemon connected right now.
+    const offs = [window.electronAPI.daemon?.onConnected?.(refresh), window.electronAPI.daemon?.onDisconnected?.(refresh)];
+    return () => { ask++; for (const off of offs) off?.(); };
   }, [state]);
 
   // Same pull, for what no event may have reached this panel with.
