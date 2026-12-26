@@ -56,6 +56,14 @@ describe('useTerminal ctrl-letter encoding + keyboard-state lifecycle (source-le
     );
   });
 
+  it('Ctrl+Break goes only to a Windows pane known not to be WSL, after every shortcut check', () => {
+    expect(HANDLER).toMatch(/if \(isCtrlBreak\(e\) && window\.electronAPI\.platform === 'win32' && !\('hostPlatform' in window\.electronAPI\)\s*&& wslByPtyId\.get\(ptyId\) === false\) \{/);
+    const branch = HANDLER.indexOf('if (isCtrlBreak(e)');
+    expect(branch).toBeGreaterThan(HANDLER.indexOf('customKeybindings.some((kb) => kb.key === combo)'));
+    expect(branch).toBeGreaterThan(HANDLER.indexOf('resolveShortcut(e, bindings)'));
+    expect(SRC.split('CTRL_BREAK_WIN32').length - 1).toBe(3); // the import, the write and its side effects
+  });
+
   it('Windows Ctrl+Alt+letter is written after every shortcut check (#2136)', () => {
     // xterm drops the chord on Windows (AltGr rule), so wmux writes ESC + the
     // control byte. Shortcuts, the prefix key and custom keybindings must win
@@ -85,19 +93,20 @@ describe('useTerminal ctrl-letter encoding + keyboard-state lifecycle (source-le
     expect(passThrough).toBeGreaterThan(encode);
   });
 
-  it('all seven direct-write sites feed noteUserKeystroke (C2)', () => {
+  it('all eight direct-write sites feed noteUserKeystroke (C2)', () => {
     // Helper definition lives before attachCustomKeyEventHandler, so exactly
-    // the seven call sites (newline, Escape, released ctrl, stale-Meta text
-    // (#1950), ⌘Backspace line delete, Windows Ctrl+Alt+letter, catch-all
-    // ctrl) are inside the handler slice.
+    // the eight call sites (newline, Escape, released ctrl, stale-Meta text
+    // (#1950), ⌘Backspace line delete, Windows Ctrl+Alt+letter, Ctrl+Break,
+    // catch-all ctrl) are inside the handler slice.
     const calls = HANDLER.match(/noteUserKeystroke\(/g) ?? [];
-    expect(calls.length).toBe(7);
+    expect(calls.length).toBe(8);
     expect(HANDLER).toMatch(/noteUserKeystroke\(staleMetaText\);/);
     expect(HANDLER).toMatch(/noteUserKeystroke\(ctrlAltBytes\);/);
     expect(HANDLER).toMatch(/noteUserKeystroke\(lineDeleteByte\);/);
     expect(HANDLER).toMatch(/noteUserKeystroke\(newlineByte\);/);
     expect(HANDLER).toMatch(/noteUserKeystroke\(escapeByte\);/);
     expect(HANDLER).toMatch(/noteUserKeystroke\(releasedCtrl\);/);
+    expect(HANDLER).toMatch(/noteUserKeystroke\(CTRL_BREAK_WIN32\);/);
     expect(HANDLER).toMatch(/noteUserKeystroke\(ctrlByte\);/);
   });
 

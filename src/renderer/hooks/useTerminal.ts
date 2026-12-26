@@ -53,7 +53,8 @@ import { resolveNewlineKeyByte, wantsAltEnterNewline, foldAtPromptCarry, noteCod
 import { resolveMacLineDeleteByte } from '../terminal/macLineDeleteKey';
 import { isWslShell } from '../../shared/imagePaste';
 import { encodeEscape, isBareEscape } from '../terminal/escapeKeys';
-import { resolveCtrlAltLetterBytes, resolveCtrlLetterByte } from '../terminal/ctrlLetterKeys';
+import { isCtrlBreak, resolveCtrlAltLetterBytes, resolveCtrlLetterByte } from '../terminal/ctrlLetterKeys';
+import { CTRL_BREAK_WIN32 } from '../../shared/win32InputKeys';
 import { KITTY_FLAGS_RESET, UnpairedReleaseFilter, imeKeyLeaksUnderKitty, installKittyPromptReset, kittyCtrlLetter, kittyKeyboardForHost, resetXtermKitty, xtermEncodesKey, xtermKittyFlags, type KittyHost } from '../terminal/kittyKeyboard';
 import { isComposeChord, composeOwnerHost, TERMINAL_PTY_ATTR, COMPOSE_OWNER_ATTR } from '../terminal/composeChord';
 import { foldRemoteKeyboardState, INITIAL_REMOTE_KEYBOARD_STATE, type RemoteKeyboardState } from '../components/Remote/keyboardProtocol';
@@ -3470,6 +3471,18 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         e.preventDefault();
         window.electronAPI.pty.write(ptyId, ctrlAltBytes);
         noteUserKeystroke(ctrlAltBytes);
+        return false;
+      }
+
+      // Ctrl+Break has no byte: a ConPTY pane takes it as a key record. Not in
+      // WSL, where it would reach wsl.exe and not the program inside. A pane
+      // whose shell is not known yet counts as WSL. Not in the browser build
+      // either: its pane list names no shell, so it cannot tell.
+      if (isCtrlBreak(e) && window.electronAPI.platform === 'win32' && !('hostPlatform' in window.electronAPI)
+        && wslByPtyId.get(ptyId) === false) {
+        e.preventDefault();
+        window.electronAPI.pty.write(ptyId, CTRL_BREAK_WIN32);
+        noteUserKeystroke(CTRL_BREAK_WIN32);
         return false;
       }
 
