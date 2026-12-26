@@ -40,7 +40,7 @@ import type { BotDirectoryApi } from '../../factory/botStore';
 import type { RoomWriter } from '../../factory/roomWriter';
 import { DAY_MS, type TrustReadResult } from '../../factory/trustMetrics';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, lookGate, type GuestProvenance } from '../../factory/wakeTaint';
-import { noteFoldersShown, noteWordsShown, saveConversationNotes, TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, noteMarkRefusal, wordsHeldBack } from '../../factory/conversationMarks';
+import { noteFoldersShown, noteWordsShown, saveConversationNotes, TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, noteMarkRefusal, savesHeldBy, wordsHeldBack } from '../../factory/conversationMarks';
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
 import { isGithubForgeHost, type PrGate } from '../../github/PrProvider';
 import { botReviewHost } from '../../worktask/botFanoutPresets';
@@ -649,9 +649,10 @@ export async function handlePlanPropose(raw: unknown, ctx: RpcContext | undefine
   // The owner's answer to a plan wakes its bot to start the work.
   if ((deps.guestWake ?? guestOfRunningWake)(bot.botId) !== false) return refusal('not_authorized', `plan.propose: ${GUEST_TURN_STARTS_NO_WORKERS}`);
   // A plan the owner approves starts work later: none from a conversation
-  // that took in outside text.
-  if ((deps.conversationTainted ?? conversationTainted)(bot.botId) !== false) {
-    noteMarkRefusal(bot.botId, 'tainted');
+  // that took in outside text or may hold something from a signed-in app.
+  const held = savesHeldBy(bot.botId, deps.conversationTainted ?? conversationTainted);
+  if (held) {
+    noteMarkRefusal(bot.botId, held);
     return refusal('not_authorized', `plan.propose: ${TAINTED_CONVERSATION_SAVES_NOTHING}`);
   }
   const anyWorkspace = isCoordinatorBot(own);

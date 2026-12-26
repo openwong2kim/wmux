@@ -39,7 +39,7 @@ import { SkillLibrary } from '../../factory/skillLibrary';
 import { registerSkillLibraryIpc } from '../../ipc/handlers/skillLibrary.handler';
 import { decideSkillWindow, isReadyMade, openSkillWindow, type SkillWindowDeps } from '../../factory/skillWindow';
 import { bundledSkill, getApprovalService, type ApprovalService, type ApprovalSkillHost, type ImportOrigin } from '../../factory/approvals';
-import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteMarkRefusal } from '../../factory/conversationMarks';
+import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, maybeSignedInNoted, noteMarkRefusal, savesHeldBy } from '../../factory/conversationMarks';
 import { sameRequestBefore } from '../../factory/earlierRuns';
 import { cutPages } from '../../factory/webAddresses';
 import { runningOwnerCardProof, runningOwnerWords, type OwnerCardProof } from '../../factory/ownerAsked';
@@ -98,16 +98,16 @@ export interface SkillHandlerDeps {
 }
 
 /** What a bot is told when its skill waits on an owner-asked card. */
-export const SKILL_PENDING = 'Waiting for the owner: this conversation has read outside text, so the skill is on an approval card that shows it whole, and only their Approve loads it. Tell them it is there.';
+export const SKILL_PENDING = 'Waiting for the owner: this conversation has read outside text or may hold something from a signed-in app, so the skill is on an approval card that shows it whole, and only their Approve loads it. Tell them it is there.';
 
 /** The same for one too long for a card. */
-export const SKILL_PENDING_LONG = 'Waiting for the owner: this conversation has read outside text and the skill is long, so they read it whole in a window of its own; a notice in the chat leads there, and only their Approve loads it. Tell them it is there.';
+export const SKILL_PENDING_LONG = 'Waiting for the owner: this conversation has read outside text or may hold something from a signed-in app, and the skill is long, so they read it whole in a window of its own; a notice in the chat leads there, and only their Approve loads it. Tell them it is there.';
 
 /** Why a long one from such a conversation is not taken. */
-const SKILL_OUTSIDE_TOO_LONG = `a skill from a conversation that has read outside text is at most ${SKILL_WINDOW_LIMITS.OUTSIDE_BYTES_MAX / 1024} KB, its references included, since the owner reads all of it before they approve; keep what the work needs in one skill, or tell the owner that it does not fit`;
+const SKILL_OUTSIDE_TOO_LONG = `a skill from a conversation that has read outside text or may hold something from a signed-in app is at most ${SKILL_WINDOW_LIMITS.OUTSIDE_BYTES_MAX / 1024} KB, its references included, since the owner reads all of it before they approve; keep what the work needs in one skill, or tell the owner that it does not fit`;
 
 /** Why an approved skill is not updated from such a conversation. */
-export const SKILL_CHANGE_REFUSED = 'this conversation has taken in outside text, so it changes no skill you have, even on the owner\'s words (it may only propose a new one for the owner to approve); ask the owner to start a new conversation with you (New conversation, on your profile in the Bots page) and to ask for it again there';
+export const SKILL_CHANGE_REFUSED = 'this conversation has taken in outside text or may hold something from a signed-in app, so it changes no skill you have, even on the owner\'s words (it may only propose a new one for the owner to approve); ask the owner to start a new conversation with you (New conversation, on your profile in the Bots page) and to ask for it again there';
 
 /** Why another proposal of that name, not asked for here, is left waiting. */
 const SKILL_NAME_WAITS = 'another proposal of this skill already waits for the owner; give this one another name, or tell the owner to answer that card first';
@@ -144,9 +144,10 @@ export function registerSkillHandlers(router: Pick<FactoryRouter, 'register'>, d
     const bot = ctx.bot;
     const p = obj(raw);
     // A skill loads in every later wake and in the bot's workers: from a
-    // conversation that took in outside text only the owner's own message
-    // there may have a new one proposed, on their card.
-    if ((deps.conversationTainted ?? conversationTainted)(bot.botId) !== false) return proposeOwnerAskedSkill(bot, store, approvals, p, deps);
+    // conversation that took in outside text or may hold something from a
+    // signed-in app only the owner's own message there may have a new one
+    // proposed, on their card.
+    if (savesHeldBy(bot.botId, deps.conversationTainted ?? conversationTainted)) return proposeOwnerAskedSkill(bot, store, approvals, p, deps);
     const before = sameRequestBefore(bot.botId, 'skill');
     if (before) return refuse('not_authorized', `skill_propose: ${before}`);
     const prep = store.prepareProposal(bot.botId, { name: p.name, content: p.content, references: p.references, reason: p.reason });
@@ -260,16 +261,16 @@ export function postSkillToReadCard(writer: Pick<RoomWriter, 'append'> | null, w
   })?.id ?? null;
 }
 
-/** skill.propose from a conversation that took in outside text: a new skill
+/** skill.propose from a conversation that saves nothing by itself: a new skill
  *  the owner's own card asked for goes to their approval card; anything else
  *  is refused as before. The checks and their order are routine.set's
  *  (routine.rpc.ts proposeRoutine). Fails closed. */
 function proposeOwnerAskedSkill(
   bot: BotBinding, store: BotSkillStore, approvals: Pick<ApprovalService, 'proposeOwnerAsked' | 'longSkillOwnerAsked' | 'withdraw' | 'get'>, p: Record<string, unknown>, deps: SkillHandlerDeps,
 ): unknown {
-  const refused = refuse('not_authorized', TAINTED_CONVERSATION_SAVES_NOTHING);
+  const refused = refuse('not_authorized', `${TAINTED_CONVERSATION_SAVES_NOTHING}, or ask the owner to write it as a message here: then it goes on a card`);
   // Refused by what the conversation holds (freshRun.ts).
-  const heldBack = <R>(answer: R, by: 'tainted' | 'signedIn' = 'tainted'): R => {
+  const heldBack = <R>(answer: R, by: 'tainted' | 'signedIn' | 'maybeSignedIn' = savesHeldBy(bot.botId, deps.conversationTainted ?? conversationTainted) ?? 'tainted'): R => {
     noteMarkRefusal(bot.botId, by);
     return answer;
   };
@@ -351,7 +352,7 @@ async function noteOutsideSkill(
   bot: BotBinding, reviews: SkillReviewStore, skill: { name: string; hash: string; version: string; description: string; files: SkillFiles; partly?: string[] },
   at: { threadId: ThreadId; wakeId: string; proof: OwnerCardProof }, deps: SkillHandlerDeps,
 ): Promise<unknown> {
-  const added = reviews.add({ ...skill, botId: bot.botId, workspaceId: bot.workspaceId, threadId: at.threadId, wakeId: at.wakeId, reason: '', origin: 'outside', ownerCardId: at.proof.cardId, asked: at.proof.excerpt });
+  const added = reviews.add({ ...skill, botId: bot.botId, workspaceId: bot.workspaceId, threadId: at.threadId, wakeId: at.wakeId, reason: '', origin: 'outside', ...(maybeSignedInNoted(bot.botId) ? { maybeSignedIn: true as const } : {}), ownerCardId: at.proof.cardId, asked: at.proof.excerpt });
   if (!added.ok) return added;
   if (!await tellOfLong(reviews, added.review, deps)) {
     // Not the owner's answer: the same message may ask again.

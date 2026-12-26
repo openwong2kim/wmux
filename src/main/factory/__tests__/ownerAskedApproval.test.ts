@@ -16,7 +16,8 @@ import type { RpcContext } from '../../../shared/rpc';
 import type { WakeItem } from '../../../shared/wake';
 import { ApprovalService, ownerAskedLines, routineCardLines } from '../approvals';
 import { readMemoryView, updateMemory } from '../botMemory';
-import { TAINTED_CONVERSATION_SAVES_NOTHING } from '../conversationMarks';
+import { TAINTED_CONVERSATION_SAVES_NOTHING, __resetConversationMarksForTesting, conversationMarks, conversationSignedIn, conversationTainted, markConversation, noteWordsShown, startConversation, takeMarkRefusals } from '../conversationMarks';
+import { SKILL_CARD_LINES } from '../../../shared/botSkill';
 import { OWNER_EXCERPT_MAX, addNowOf, ownerCardProof, type OwnerCardProof } from '../ownerAsked';
 import { RoomWriter } from '../roomWriter';
 import { BotSkillStore } from '../botSkills';
@@ -45,7 +46,10 @@ afterEach(async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function rig(opts: { signedIn?: boolean; wakeTainted?: boolean; guest?: boolean } = {}) {
+/** `live`: the gates ask the bot's real conversation (conversationMarks.ts). */
+function rig(opts: { signedIn?: boolean; wakeTainted?: boolean; guest?: boolean; live?: boolean } = {}) {
+  const tainted = opts.live ? conversationTainted : () => true;
+  const signedIn = opts.live ? conversationSignedIn : () => opts.signedIn ?? false;
   const state = { now: NOW, enabled: true, wakeId: 'w-1', proof: null as OwnerCardProof | null };
   const profile = (): BotProfile => ({
     version: 1, id: A, workspaceId: WS, role: 'lead', name: 'Dev', engine: { kind: 'claude-sdk' }, triggers: [],
@@ -82,8 +86,8 @@ function rig(opts: { signedIn?: boolean; wakeTainted?: boolean; guest?: boolean 
     store: () => store,
     ownerWords: () => true,
     guestWake: () => false,
-    conversationTainted: () => true,
-    conversationSignedIn: () => opts.signedIn ?? false,
+    conversationTainted: tainted,
+    conversationSignedIn: signedIn,
     wakeTainted: () => opts.wakeTainted ?? false,
     ownerCard: () => state.proof,
     approvals: () => svc,
@@ -92,8 +96,8 @@ function rig(opts: { signedIn?: boolean; wakeTainted?: boolean; guest?: boolean 
     store: () => skills,
     approvals: () => svc,
     emit: () => undefined,
-    conversationTainted: () => true,
-    conversationSignedIn: () => opts.signedIn ?? false,
+    conversationTainted: tainted,
+    conversationSignedIn: signedIn,
     wakeTainted: () => opts.wakeTainted ?? false,
     guestWake: () => opts.guest ?? false,
     ownerCard: () => state.proof,
@@ -103,7 +107,7 @@ function rig(opts: { signedIn?: boolean; wakeTainted?: boolean; guest?: boolean 
   const setRoutine = (raw: Record<string, unknown>) => (handlers.get('routine.set') as (r: unknown, c?: RpcContext) => Promise<Record<string, unknown>>)(raw, asBot);
   const note = (raw: Record<string, unknown>) => handleMemoryUpdate({ target: 'memory', ...raw }, asBot, {
     wmuxDir: () => dir, emit: () => undefined, guestWake: () => false, tainted: () => false,
-    conversation: () => ({ tainted: true, signedIn: false }), signedIn: () => false, ownerCard: () => state.proof,
+    conversation: opts.live ? conversationMarks : () => ({ tainted: true, signedIn: false }), signedIn: opts.live ? conversationSignedIn : () => false, ownerCard: () => state.proof,
     proposeAsked: (bot, ask, proof) => svc.proposeOwnerAsked(bot, ask, proof),
   });
   /** A wake (state.wakeId) runs on the owner's card. */
@@ -177,7 +181,7 @@ describe('a skill the owner asked for in a tainted conversation', () => {
     for (const opts of [{ guest: true }, { wakeTainted: true }, { signedIn: true }, {}]) {
       const r = rig(opts);
       if (Object.keys(opts).length > 0) r.ownerSays('learn this');
-      expect(await r.teach()).toMatchObject({ ok: false, message: TAINTED_CONVERSATION_SAVES_NOTHING });
+      expect(await r.teach()).toMatchObject({ ok: false, message: expect.stringContaining(TAINTED_CONVERSATION_SAVES_NOTHING) });
       expect(r.approvalCards()).toEqual([]);
       expect(r.skills.list(A)).toEqual([]);
     }
@@ -545,5 +549,66 @@ describe('addNowOf', () => {
     for (const reason of [{ kind: 'routine', routineId: 'r', dueAt: 1 }, { kind: 'facts', factIds: ['f'], trigger: { kind: 'task.done' } }, { kind: 'mention', cardId: 'mine', handoffId: 'h', fromBotId: A }]) {
       expect(of({ ...human('mine'), reason } as WakeItem)).toBeNull();
     }
+  });
+});
+
+describe('from a conversation that may hold something from a signed-in app, with no outside text', () => {
+  afterEach(() => __resetConversationMarksForTesting());
+  /** The bot was shown a card it wrote in a mail turn's own conversation. */
+  const shown = (ofWake = false): void => {
+    startConversation(A, { tainted: false, signedIn: false }, { ofWake });
+    noteWordsShown(A, { botId: A, conversation: 'mail-turn', tainted: true, signedIn: true, ofWake: true });
+    expect(conversationMarks(A)).toEqual({ tainted: false, signedIn: false });
+  };
+  const saves = (r: ReturnType<typeof rig>) => [
+    async () => r.note({ action: 'add', text: 'Bills come on Mondays.' }) as unknown as Record<string, unknown>,
+    () => r.setRoutine(DAILY),
+    () => r.teach(),
+  ];
+  const saved = (r: ReturnType<typeof rig>): number => readMemoryView(dir, 'memory', A).entries.length + r.store.list(A).length + r.skills.index(A).length;
+
+  it.each([false, true])('on the owner\'s message each waits on a card that says so (a wake\'s own conversation: %s)', async (ofWake) => {
+    const r = rig({ live: true });
+    shown(ofWake);
+    r.ownerSays('keep this');
+    for (const save of saves(r)) expect(await save()).toMatchObject({ ok: true, pending: true });
+    expect(saved(r)).toBe(0);
+    const cards = r.approvalCards();
+    expect(cards).toHaveLength(3);
+    for (const c of cards) {
+      const lines = (c.body ?? '').split('\n');
+      expect(lines).toContain(SKILL_CARD_LINES.signedIn);
+      expect(lines).toContain(SKILL_CARD_LINES.yourAsk);
+      expect(lines).not.toContain(SKILL_CARD_LINES.ownerAsked);
+      expect(await r.svc.decide({ requestId: c.refs?.approvalId as string, decision: 'approve' }, 'desktop')).toMatchObject({ ok: true });
+    }
+    expect(saved(r)).toBe(3);
+  });
+
+  it.each([false, true])('without the owner\'s message each is refused, for what the conversation may hold (a wake\'s own: %s)', async (ofWake) => {
+    const r = rig({ live: true });
+    shown(ofWake);
+    for (const save of saves(r)) {
+      takeMarkRefusals(A);
+      expect(await save()).toMatchObject({ ok: false, code: 'not_authorized', message: expect.stringContaining('may hold something from a signed-in app') });
+      expect([...takeMarkRefusals(A)]).toEqual(['maybeSignedIn']);
+    }
+    expect([saved(r), r.approvalCards().length]).toEqual([0, 0]);
+  });
+
+  it('with outside text as well the card says both; a clean conversation saves a note and a routine at once', async () => {
+    const both = rig({ live: true });
+    shown();
+    markConversation(A, 'tainted');
+    both.ownerSays('keep this');
+    both.note({ action: 'add', text: 'Bills come on Mondays.' });
+    const lines = (both.approvalCards()[0].body ?? '').split('\n');
+    expect(lines).toEqual(expect.arrayContaining([SKILL_CARD_LINES.signedIn, SKILL_CARD_LINES.ownerAsked]));
+
+    startConversation(A, { tainted: false, signedIn: false });
+    const [note, routine] = saves(both);
+    expect(await note()).toMatchObject({ ok: true });
+    expect(await routine()).toMatchObject({ ok: true });
+    expect(saved(both)).toBe(2);
   });
 });

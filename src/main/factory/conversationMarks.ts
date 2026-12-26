@@ -482,6 +482,16 @@ export function conversationTainted(botId: string): boolean {
   return heldForWake.has(botId) || marks.get(botId)?.tainted !== false;
 }
 
+/** Why the bot's conversation saves nothing for a later one (or for a worker)
+ *  without the owner's yes, or null: it took in outside text, or it may hold
+ *  something from a signed-in app, which a later one would not know of. Every
+ *  place that saves such words asks this. `tainted`: conversationTainted, or
+ *  the caller's own answer to it. */
+export function savesHeldBy(botId: string, tainted: (botId: string) => boolean = conversationTainted): 'tainted' | 'maybeSignedIn' | null {
+  if (tainted(botId) !== false) return 'tainted';
+  return maybeSignedInNoted(botId) ? 'maybeSignedIn' : null;
+}
+
 export const FOLDERS_NOT_WRITTEN = 'wmux could not save that these words come from a conversation that read the owner\'s connected folders, so they were not sent; try again';
 
 /** Write the folders words come from to their task's row (TaskLedger.
@@ -536,9 +546,9 @@ export function signedInRefusal(what: string, botId: string, note = true): strin
   return `this conversation holds data from a signed-in task, so it can't ${what}; reply to the owner in your 1:1 instead (room_post with thread_id "dm:${botId}")`;
 }
 
-/** What a bot is told when a tainted conversation asks to save work that
- *  runs later (a routine, a job, a workflow). */
-export const TAINTED_CONVERSATION_SAVES_NOTHING = 'this conversation has taken in outside text, so it saves nothing that runs later, even on the owner\'s words; ask the owner to start a new conversation with you (New conversation, on your profile in the Bots page) and to ask for it again there';
+/** What a bot is told when such a conversation (savesHeldBy) asks to save work
+ *  that runs later (a routine, a job, a workflow). */
+export const TAINTED_CONVERSATION_SAVES_NOTHING = 'this conversation has taken in outside text, or may hold something from a signed-in app, so it saves nothing that runs later, even on the owner\'s words; ask the owner to start a new conversation with you (New conversation, on your profile in the Bots page) and to ask for it again there';
 
 /** The hand-read record's hooks (handGrants.ts). */
 export function setHandReadHooks(hooks: typeof handHooks): void {

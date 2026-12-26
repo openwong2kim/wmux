@@ -3,7 +3,7 @@
 import { BOT_ROLES, botTemplate, type BotRole, type BotTemplate } from '../../../shared/bot';
 import type { Party } from '../../../shared/handoff';
 import type { CardKind, RoomCard, ThreadId, ThreadSummary } from '../../../shared/room';
-import { SKILL_CARD_LINES } from '../../../shared/botSkill';
+import { MEMORY_CARD_WORDS, SKILL_CARD_LINES } from '../../../shared/botSkill';
 import type { FactoryBotRow } from './factoryPorts';
 import { getLocale } from '../../i18n';
 import { closesFence, fenceOpenLength } from '../../../shared/markdownFence';
@@ -492,6 +492,34 @@ export function skillCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t
   return { title: t(m[1] === 'Add' ? 'room.approval.skill.addTitle' : 'room.approval.skill.updateTitle', { skill: m[2], version: m[3] }), body: lines.join('\n') };
 }
 
+const MEMORY_CARD_KEYS: ReadonlyMap<string, string> = new Map(Object.entries(MEMORY_CARD_WORDS).map(([key, line]) => [line, `room.approval.memory.${key}`]));
+
+/** wmux's own line on such a card in the app's language, or null. What Approve
+ *  does and who reads the entry are two sentences of one line. */
+function savingLine(line: string, t: T): string | null {
+  if (line === SKILL_CARD_LINES.signedIn || line === SKILL_CARD_LINES.yourAsk || line === SKILL_CARD_LINES.ownerAsked) return t(SKILL_CARD_LINE_KEYS.get(line) ?? '');
+  const cut = line.startsWith('Approve to ') ? line.indexOf('. ') + 1 : 0;
+  const keys = (cut > 0 ? [line.slice(0, cut), line.slice(cut + 1)] : [line]).map((s) => MEMORY_CARD_KEYS.get(s));
+  return keys.every((k) => k !== undefined) ? keys.map((k) => t(k as string)).join(' ') : null;
+}
+
+/** An approval card that saves something (a note, the owner's profile, a
+ *  routine) with wmux's own words, title and reason, in the app's language;
+ *  the rest stays as written. Null when it holds none. Pure over `t`. */
+export function savingCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: T): { title: string; body: string } | null {
+  if (card.kind !== 'approval' || !card.body?.split('\n').some((l) => savingLine(l, t) !== null)) return null;
+  let fence = 0;
+  const lines = card.body.split('\n').map((line) => {
+    if (fence > 0) {
+      if (closesFence(line, fence)) fence = 0;
+      return line;
+    }
+    fence = fenceOpenLength(line);
+    return (fence === 0 ? savingLine(line, t) : null) ?? line;
+  });
+  return { title: savingLine(card.title, t) ?? card.title, body: lines.join('\n') };
+}
+
 /** The card of a bot that asks for an app: main's title (botSecret.rpc.ts
  *  requestApp) in the reader's language, the bot's reason as it wrote it. */
 export function appCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: T): { title: string; body: string } | null {
@@ -506,7 +534,7 @@ export function appCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: 
  *  role tag after a bot's name in what main wrote, and in a bot's own words
  *  the ids it cites shown as what they stand for (`labels`). Pure. */
 export function ownerCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body' | 'actor' | 'notice'>, botNames: readonly string[], labels?: IdLabels, t?: T): { title: string; body: string } {
-  const worded = t ? noticeText(card, t) ?? skillCardText(card, t) ?? appCardText(card, t) ?? routineCardText(card, t) : null;
+  const worded = t ? noticeText(card, t) ?? skillCardText(card, t) ?? savingCardText(card, t) ?? appCardText(card, t) ?? routineCardText(card, t) : null;
   let title = worded?.title ?? card.title;
   let body = (worded?.body ?? card.body ?? '').trim();
   if (card.kind === 'routine') body = routineCardBody(body);

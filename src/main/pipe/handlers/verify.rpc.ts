@@ -61,7 +61,7 @@ import { getTaskLedger } from '../../deck/taskLedgerHost';
 import { closeVerifyTask, isBotVerifyTask } from '../../factory/verdictedTasks';
 import { bodyOf, resolvePaneCaller, type PaneCallerDeps } from '../paneCaller';
 import { conversationHoldsBoth, GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
-import { foldersOfWords, conversationSignedIn, signedInRefusal } from '../../factory/conversationMarks';
+import { foldersOfWords, conversationMaybeSignedIn, signedInRefusal } from '../../factory/conversationMarks';
 
 export interface VerifyRpcDeps extends PaneCallerDeps {
   /** The remote key of the repo a cwd belongs to, or null. */
@@ -151,13 +151,12 @@ export async function recordBotVerdict(
   const refusedAtEntry = guestRefusal();
   if (refusedAtEntry) return refusedAtEntry;
   // A verdict's summary can reach the forge: none from a conversation that
-  // holds data from a signed-in task.
-  if ((ports.signedIn ?? conversationSignedIn)(bot.botId) !== false) {
-    return { ok: false, code: 'surface', message: signedInRefusal('record a verdict', bot.botId) };
-  }
+  // holds data from a signed-in task, or may.
+  const signedIn = (): PrVerdictResult | null => ((ports.signedIn ?? conversationMaybeSignedIn)(bot.botId) !== false
+    ? { ok: false, code: 'surface', message: `${signedInRefusal('record a verdict', bot.botId)}. The merge lane waits for this verdict until the owner starts a new conversation with you` } : null);
   // Nor from one that holds outside text and what it read in the owner's
   // folders, for the same reason. Judged again in the tick that writes.
-  const refusal = (): PrVerdictResult | null => guestRefusal() ?? (conversationHoldsBoth(bot.botId)
+  const refusal = (): PrVerdictResult | null => guestRefusal() ?? signedIn() ?? (conversationHoldsBoth(bot.botId)
     ? { ok: false, code: 'surface', message: 'this conversation has read both outside text and one of the owner\'s connected folders, and a verdict\'s summary can reach the forge, so it records none; the owner can start a new conversation with you for the verdict' } : null);
   const both = refusal();
   if (both) return both;

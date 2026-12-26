@@ -60,7 +60,7 @@ import { SECRET_USES_DIRNAME, SecretUseLog, setSecretUseLog } from '../../factor
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
 import { getConnectorStore, isConnectionKey } from '../../factory/connectorStore';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeAttended, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
-import { conversationSignedIn, conversationTainted, signedInRefusal } from '../../factory/conversationMarks';
+import { conversationSignedIn, conversationTainted, maybeSignedInNoted, signedInRefusal } from '../../factory/conversationMarks';
 import { AppAsks, getAppAsks, setAppAsks } from '../../factory/appAsks';
 import { AppCards, getAppCards, setAppCards } from '../../factory/appCards';
 import { onBotHalted } from '../../factory/botHalts';
@@ -297,9 +297,9 @@ export function handleLoginRequest(raw: unknown, ctx: RpcContext | undefined, de
     url = loginPageUrl(p.url);
     if (!url) return refusal('invalid', `url must be an https login page (at most ${URL_MAX} characters, no user name or password in it)`);
     // The owner's browser opens it: from a conversation that holds data from
-    // a signed-in task, only the bare address of a host one of the bot's
+    // a signed-in task, or may, only the bare address of a host one of the bot's
     // connections uses (no path, query or fragment, no other host).
-    if ((deps.signedIn ?? conversationSignedIn)(bot.botId) !== false) {
+    if ((deps.signedIn ?? conversationSignedIn)(bot.botId) !== false || maybeSignedInNoted(bot.botId)) {
       const u = new URL(url);
       const hosts = (deps.connectionHosts ?? botConnectionHosts)(bot.botId);
       if (u.pathname !== '/' || u.search || u.hash || !hosts.includes(u.hostname)) {

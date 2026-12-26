@@ -11,7 +11,7 @@ import { getBotDirectory } from './botStore';
 import { getBotRuntime } from './BotRuntime';
 import { getWakeQueue, type WakeSinkApi } from './wakeQueue';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeTainted, type GuestProvenance } from './wakeTaint';
-import { foldersOfWords, noteFoldersShown, saveConversationNotes, TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteMarkRefusal, signedInRefusal } from './conversationMarks';
+import { foldersOfWords, noteFoldersShown, saveConversationNotes, TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteMarkRefusal, savesHeldBy, signedInRefusal } from './conversationMarks';
 import { getTaskLedger } from '../deck/taskLedgerHost';
 import { workflowWorkerPrompt } from './workflowPrompt';
 import { isWakeStoppedByOwner } from './factoryStop';
@@ -90,10 +90,11 @@ export function registerWorkflowRpc(router: FactoryRouter, p: WorkflowPorts): vo
     if (!bot?.enabled || !turn || isWakeStoppedByOwner(turn.wakeId) || !bot.repo) return refuse('FAILED_PRECONDITION', 'create a code workflow during an enabled bot wake with a repository');
     // A saved workflow starts its steps' workers from later wakes.
     if (p.guestSourced(bot.id) !== false) return refuse('FAILED_PRECONDITION', `workflow.create: ${GUEST_TURN_STARTS_NO_WORKERS}`);
-    // Nor from a conversation that took in outside text, on any words.
-    const tainted = (): boolean => (p.conversationTainted ?? conversationTainted)(bot.id) !== false;
-    if (tainted()) {
-      noteMarkRefusal(bot.id, 'tainted');
+    // Nor from a conversation that saves nothing by itself, on any words.
+    const held = () => savesHeldBy(bot.id, p.conversationTainted ?? conversationTainted);
+    const by = held();
+    if (by) {
+      noteMarkRefusal(bot.id, by);
       return refuse('FAILED_PRECONDITION', `workflow.create: ${TAINTED_CONVERSATION_SAVES_NOTHING}`);
     }
     if (!validateWorkflowInput(params)) return refuse('INVALID_ARGUMENT', 'provide a stable clientWorkflowId, title and one to eight titled step prompts');
@@ -101,7 +102,7 @@ export function registerWorkflowRpc(router: FactoryRouter, p: WorkflowPorts): vo
       // Judged again in the write's own turn: the same wake, still clean.
       const refusal = (): string | null => p.turn(bot.id)?.wakeId !== turn.wakeId ? 'the wake that asked for it has ended'
         : p.guestSourced(bot.id) !== false ? `workflow.create: ${GUEST_TURN_STARTS_NO_WORKERS}`
-        : tainted() ? `workflow.create: ${TAINTED_CONVERSATION_SAVES_NOTHING}` : null;
+        : held() ? `workflow.create: ${TAINTED_CONVERSATION_SAVES_NOTHING}` : null;
       const workflow = await p.store.create({ botId: bot.id, workspaceId: bot.workspaceId, repoKey: bot.repo.repoKey,
         threadId: turn.threadId ?? GENERAL_THREAD, tainted: p.tainted(bot.id) !== false, guest: false, ...(foldersOfWords(bot.id) ? { readFolders: foldersOfWords(bot.id) ?? [] } : {}) }, params, refusal);
       await wakeReadyWorkflows(p, [workflow]);
