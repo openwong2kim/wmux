@@ -156,6 +156,22 @@ describe('AgentDetector', () => {
       expect(cb.mock.calls.map((c: unknown[]) => (c[0] as { status: string }).status)).toContain('waiting');
     });
 
+    it('does not read the footer Claude Code repaints during a turn as idle', () => {
+      const footer = (mode: string, tail: string) => `\x1b[3G⏵⏵\x1b[6G${mode} (shift+tab\x1b[33Gto\x1b[36Gcycle)${tail}\r\n`;
+      const running = '\x1b[43G·\x1b[45Gesc\x1b[49Gto\x1b[52Ginterrupt\x1b[62G·\x1b[64G←\x1b[66G2\x1b[68Gagents';
+      for (const mode of ['accept edits on', 'bypass permissions on']) {
+        const det = new AgentDetector(); det.feed('╭─── Claude Code v2.1.358 ───╮\r\n');
+        const seen: string[] = []; det.onEvent((e) => seen.push(e.status));
+        det.feed(footer(mode, running)); det.feed(`  ⏵⏵ ${mode} (shift+tab to cycle) · esc to interrupt · ← 2 agents\r\n`);
+        // Cut by a narrow pane.
+        for (const cut of ['esc to inte…', 'esc to i…', 'esc to …', 'esc t…', 'esc…', 'es…', 'e…']) det.feed(`  ⏵⏵ ${mode} · 3 shells · /tasks to see subagents · ${cut}\r\n`);
+        expect(seen, mode).not.toContain('waiting');
+        // Idle, with other text behind it on the same line.
+        det.feed(footer(mode, ' · ← 2 agents   order by created_at desc id'));
+        expect(seen, mode).toContain('waiting');
+      }
+    });
+
     it('REGRESSION (R3): does NOT match "esc to interrupt" — Claude in-flight hint, not idle', () => {
       const { det, cb } = claudeGated();
       det.feed('press esc to interrupt\n');
