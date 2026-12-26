@@ -24,7 +24,7 @@ import {
   RESNAPSHOT as SMART_RESNAPSHOT,
 } from '../dom-intelligence';
 import { typeHumanlike } from '../human-typing';
-import { fillElement } from '../tabKeyboard';
+import { fillElement, isInAppTab } from '../tabKeyboard';
 import type { RpcFrameRef } from '../rpcFrames';
 import { evaluateIsolated } from '../isolated-eval';
 import {
@@ -277,9 +277,13 @@ async function fillField(page: Page, el: TypeTarget, value: string): Promise<voi
   } catch (error) {
     if (!/Element is not an <input>/.test(String(error))) throw error;
     if (!(await el.evaluate((node) => node.nodeName === 'SELECT').catch(() => false))) throw error;
-    throw taggedFailure('element_not_interactable', 'This field is a <select>: choose its option with browser_select.', 'none');
+    throw choiceNotText();
   }
 }
+
+/** For text sent to a native `<select>`. */
+const choiceNotText = (): Error =>
+  taggedFailure('element_not_interactable', 'This field is a <select>: choose its option with browser_select.', 'none');
 
 /**
  * main refuses a drag before it presses anything, in one of these words
@@ -367,6 +371,41 @@ function modifierKeysFor(
   if (!modifiers || modifiers.length === 0) return undefined;
   if (page && hasTouchEmulation(page)) throw taggedFailure('not_supported', TOUCH_MODIFIERS_REFUSAL);
   return [...new Set(modifiers)];
+}
+
+/** Whether `node` is in a link, or has one or a frame in it. In-page. */
+const leadsSomewhere = (node: Element): boolean => {
+  if (node.querySelector('a[href], area[href], iframe, frame, object, embed')) return true;
+  for (let n: Node | null = node; n; n = (n as Element).assignedSlot ?? n.parentNode ?? (n as ShadowRoot).host ?? null) {
+    if (/^(?:a|area)$/.test((n as Element).localName) && ((n as Element).hasAttribute('href') || (n as Element).hasAttribute('xlink:href'))) return true;
+  }
+  return false;
+};
+
+/**
+ * Alt on a link asks the built-in browser to save what it leads to. main
+ * refuses that for a tab without a page (browser.click.cdp); this is the same
+ * for a tab with one.
+ */
+async function refuseAltOnLink(
+  page: Page,
+  keys: readonly string[] | undefined,
+  at: Point | { evaluate(fn: (node: Element) => boolean): Promise<unknown> },
+): Promise<void> {
+  if (!keys?.includes('Alt') || !isInAppTab(page)) return;
+  const link = 'evaluate' in at
+    ? await at.evaluate(leadsSomewhere)
+    : await evaluateIsolated<boolean, Point>(page, ({ x, y }) => {
+      let el = document.elementFromPoint(x, y);
+      for (let inner; el?.shadowRoot && (inner = el.shadowRoot.elementFromPoint(x, y)) && inner !== el;) el = inner;
+      for (let n: Node | null = el; n; n = (n as Element).assignedSlot ?? n.parentNode ?? (n as ShadowRoot).host ?? null) {
+        const { localName } = n as Element;
+        if (/^(?:iframe|frame|object|embed)$/.test(localName)) return true;
+        if (/^(?:a|area)$/.test(localName) && ((n as Element).hasAttribute('href') || (n as Element).hasAttribute('xlink:href'))) return true;
+      }
+      return false;
+    }, at);
+  if (link) throw taggedFailure('not_supported', 'Alt on a link (or inside a frame) would save it as a file. Nothing was clicked; click without Alt to open it.', 'none');
 }
 
 /**
@@ -835,6 +874,8 @@ async function rpcClick(
  */
 async function rpcFill(target: RpcTarget, value: string, scope: BrowserTargetScope): Promise<void> {
   const { selector } = target;
+  const isList = await rpcEval(`String(document.querySelector(${jsStringLiteral(selector)})?.nodeName === 'SELECT')`, scope, target).catch(() => '');
+  if (isList === 'true') throw choiceNotText();
   // Click on the element first to focus it
   await sendForTarget('browser.click.cdp', scope, target, { selector });
   // Small delay for focus
@@ -1136,7 +1177,7 @@ async function typeIntoTarget(
         await el.click();
         await typeHumanlike(page, '', segment);
       } else {
-        await fillElement(page, el, segment);
+        await fillField(page, el, segment);
       }
       continue;
     }
@@ -1542,6 +1583,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
           // Refuse a coordinate the viewport does not contain instead of
           // clicking nothing and reporting success.
           (await viewportBoundsCheck(page))(clickX as number, clickY as number);
+          await refuseAltOnLink(page, modifierKeys, { x: clickX as number, y: clickY as number });
 
           // Same popup contract as a ref click — a coordinate click on a link
           // with target=_blank opens a popup just as readily.
@@ -1616,6 +1658,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
               // element resolves through its descriptor and says so (#1355).
               const refNotes: string[] = [];
               const locator = await resolveSmartRefLocator(page, smartRef, { notes: refNotes });
+              await refuseAltOnLink(page, modifierKeys, locator);
               const ratioNote = await matchPresetFrame(page, locator);
               const dispatch = await settledDispatch(effect, page, () =>
                 withModifiers(page, modifierKeys, () =>
@@ -1654,6 +1697,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
 
             const el = await resolveRef(page, ref);
             if (!el) throw refMissing(ref, page);
+            await refuseAltOnLink(page, modifierKeys, el);
             const ratioNote = await matchPresetFrame(page, el);
             const dispatch = await settledDispatch(effect, page, () =>
               withModifiers(page, modifierKeys, () =>

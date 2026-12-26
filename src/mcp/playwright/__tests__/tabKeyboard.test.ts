@@ -55,6 +55,20 @@ describe('typing into an in-app tab', () => {
     expect([sent, own.mock.calls]).toEqual([[], []]);
   });
 
+  it('tells the mouse of a held modifier and presses no key, of any other key not', async () => {
+    const pressed = new Set<string>();
+    const page = newPage();
+    Object.assign(page, { _connection: { toImpl: (o: unknown) => (o === page ? { keyboard: { _pressedModifiers: pressed } } : undefined) } });
+    typeThroughMain(page, { workspaceId: 'ws', surfaceId: 'tab' });
+    await page.keyboard.down('Shift');
+    await page.keyboard.down('Alt');
+    expect([...pressed]).toEqual(['Shift', 'Alt']);
+    await page.keyboard.up('Shift');
+    expect([...pressed]).toEqual(['Alt']);
+    for (const key of ['a', 'Enter', 'ShiftLeft']) await expect(page.keyboard.down(key)).rejects.toThrow('Nothing was done');
+    expect([sent, own.mock.calls]).toEqual([[], []]);
+  });
+
   it('fills a field by selecting its text and typing the value; an empty value clears it', async () => {
     for (const html of ['<input type="email">', '<textarea></textarea>', '<div contenteditable></div>']) {
       sent.length = commands.length = 0;

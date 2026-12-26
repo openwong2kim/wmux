@@ -14,6 +14,24 @@ import { sendScopedBrowserRpc, type BrowserTargetScope } from './browserScope';
 /** The scope of the latest call each in-app page was handed out for. */
 const tabs = new WeakMap<object, BrowserTargetScope>();
 
+/** Whether `page` is a tab of the built-in browser. */
+export const isInAppTab = (page: object): boolean => tabs.has(page);
+
+/**
+ * The modifiers Playwright takes for held, which it tells with every mouse
+ * event. Its own way to change them presses the key too, and that goes through
+ * the app's window. Undefined when this Playwright keeps them elsewhere.
+ */
+function toldModifiers(page: Page): Set<string> | undefined {
+  try {
+    const inner = page as unknown as { _connection?: { toImpl?: (o: unknown) => { keyboard?: { _pressedModifiers?: unknown } } | undefined } };
+    const told = inner._connection?.toImpl?.(page)?.keyboard?._pressedModifiers;
+    return told instanceof Set ? told as Set<string> : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** What a key types on its own; everything else is put in as text. */
 const TYPED_BY_A_KEY = /^[\x20-\x7e\r\n]$/;
 
@@ -37,9 +55,12 @@ export function typeThroughMain(page: Page, scope: BrowserTargetScope): void {
   const known = tabs.has(page);
   tabs.set(page, scope);
   if (known) return;
-  // A key held across other calls would go through the app's window.
-  const held = async (key: string): Promise<void> => {
-    throw taggedFailure('not_supported', `${key} cannot be held down in an in-app tab. Nothing was done: do it without modifiers, or use the chrome backend.`, 'none');
+  // A modifier is held for the mouse: its events say so, and no key is pressed.
+  // Any other key held across calls would go through the app's window.
+  const held = (change: 'add' | 'delete') => async (key: string): Promise<void> => {
+    const told = /^(?:Alt|Control|Meta|Shift)$/.test(key) ? toldModifiers(page) : undefined;
+    if (!told) throw taggedFailure('not_supported', `${key} cannot be held down in an in-app tab. Nothing was done: do it without modifiers, or use the chrome backend.`, 'none');
+    told[change](key);
   };
   Object.assign(page.keyboard, {
     // Answers main's note about the press, if it has one.
@@ -48,8 +69,8 @@ export function typeThroughMain(page: Page, scope: BrowserTargetScope): void {
       if (text !== '') await sendScopedBrowserRpc('browser.type.cdp', tabs.get(page) as BrowserTargetScope, { text });
     },
     type: async (text: string) => { for (const char of text) await typeCharInTab(page, char); },
-    down: held,
-    up: held,
+    down: held('add'),
+    up: held('delete'),
   });
 }
 
