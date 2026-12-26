@@ -151,6 +151,18 @@ const parts = Object.fromEntries(SHELLS.map(([label, exe]) => [label, async () =
   await line(`node "${flood.replace(/\\/g, '/')}"`); await wait(5000); say(label, 'flooding', running('flood.mjs')); const t = Date.now(); await real('ctrl+break'); const gone = await until(() => running('flood.mjs') === 0, 15_000); judge(!!gone, `a flooding program ends (${Date.now() - t} ms, process list included)`); await wait(2500); await alive_('after the flood');
   await real('ctrl+break'); await wait(1000); await alive_('Ctrl+Break at an empty prompt'); await shot(`${label} - end`); console.log(screen(id, 30));
 }]));
+
+// Is a bare Escape held back once a pane has been sent a key record?
+const rawKeys = path.join(home, 'raw.mjs'); fs.writeFileSync(rawKeys, "process.on('SIGBREAK', () => console.log('BREAK')); process.stdin.setRawMode(true); console.log('RAW READY'); process.stdin.on('data', (d) => { console.log('BYTES ' + [...d].join(' ')); if (d[0] === 113) process.exit(); });\n");
+const escapes = async (label, before) => {
+  const id = await open(/[\\/]pwsh\.exe$/i); await line(`node "${rawKeys.replace(/\\/g, '/')}"`); await until(() => screen(id).includes('RAW READY')); await wait(500);
+  const n = () => count(id, /^BYTES 27\s*$/gm); await real('esc'); await wait(1500); const first = n();
+  if (before === 'break') await real('ctrl+break'); else await page.evaluate(([i, d]) => window.electronAPI.pty.write(i, d), [id, '\x1b[27;1;27;1;0;1_\x1b[27;1;0;0;0;1_']);
+  await wait(1500); const mid = n(); await real('esc'); await wait(2000); const after = n(); await press('a'); await wait(800);
+  console.log(screen(id, 30)); check(first === 1, `${label}: Escape arrives at first (${first})`); check(after === mid + 1, `${label}: Escape arrives alone afterwards (${after - mid})`); await shot(`Escape - ${before}`);
+  await press('q'); await wait(1000); await line(`node "${rawKeys.replace(/\\/g, '/')}"`); await wait(2500); const k = n(); await real('esc'); await wait(1500); check(n() === k + 1, `${label}: and in the next program (${n() - k})`); await press('q'); await wait(800);
+};
+parts['Escape after Ctrl+Break'] = () => escapes('after Ctrl+Break', 'break'); parts['Escape after a record'] = () => escapes("after wmux's own Escape record, as on main", 'record');
 async function settings(tab) {
   if (!await page.locator('[data-settings-tab]').count()) { await page.keyboard.press(`${mod}+Comma`); await wait(1200); }
   if (!await page.locator('[data-settings-tab]').count()) { await page.locator('[data-rail-more]').first().click(); await wait(400); await page.getByText('Settings', { exact: false }).first().click(); await wait(1200); }
