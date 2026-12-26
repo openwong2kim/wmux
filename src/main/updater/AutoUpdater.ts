@@ -266,10 +266,11 @@ export interface AutoUpdaterHooks {
    * shutdown branch on the coming quit — daemon.shutdown with the pid-kill
    * backstop — instead of the default detach.
    *
-   * Detaching is right for a normal quit and wrong here: the daemon runs out of
-   * `<root>\app-X.Y.Z\wmux.exe`, so leaving it alive means the installer can
-   * never delete the directory it has to replace. Sessions do not survive this
-   * install; that is the cost of the install completing at all.
+   * Called only for a daemon that runs out of `<root>\app-X.Y.Z\wmux.exe`:
+   * leaving that one alive means the installer can never delete the directory
+   * it has to replace, so its sessions end. A daemon that runs from its own
+   * copy (daemonRuntimeStage.ts) holds nothing there, and the quit detaches
+   * from it as any other does.
    */
   onInstallRequiresFullShutdown: () => void;
   /**
@@ -312,6 +313,17 @@ export interface DaemonIdentity {
   connectedPid: number | null;
   /** daemon.pid, the fallback; null when it cannot be read. */
   pidFilePid: number | null;
+  /** The connected daemon runs from its own copy of the app, outside the install root. */
+  ownRuntime?: boolean;
+}
+
+/**
+ * Whether the connected daemon, and so its panes, can stay up through a
+ * Windows install. Its own word and a known pid; an install that then finds
+ * that pid under the root stops it all the same.
+ */
+export function daemonOutlivesInstall(daemon: DaemonIdentity, pidsUnderRoot: readonly number[] = []): boolean {
+  return daemon.connected && daemon.ownRuntime === true && daemon.connectedPid !== null && !pidsUnderRoot.includes(daemon.connectedPid);
 }
 
 export class AutoUpdater {
@@ -361,6 +373,7 @@ export class AutoUpdater {
     ipcMain.handle(IPC.UPDATE_TAKE_REFUSED_INSTALL, () => this.takeRefusedInstall());
     ipcMain.handle(IPC.UPDATE_GET_PENDING_INSTALL, () => this.getPendingInstall());
     // Same pull, same reason: Settings › Updates is mounted only while open.
+    ipcMain.handle(IPC.UPDATE_KEEPS_PANES, () => process.platform === 'win32' && daemonOutlivesInstall(this.hooks.getDaemon()));
     ipcMain.handle(IPC.UPDATE_GET_NOTICE, () => this.getNotice());
     // #1250 — same class of bug as #866, one channel over. The renderer sends
     // the persisted auto-update toggle during loadSession (~1s in), and it
@@ -727,6 +740,7 @@ export class AutoUpdater {
     ipcMain.removeAllListeners(IPC.AUTO_UPDATE_ENABLED);
     ipcMain.removeHandler(IPC.UPDATE_CHECK);
     ipcMain.removeHandler(IPC.UPDATE_INSTALL);
+    ipcMain.removeHandler(IPC.UPDATE_KEEPS_PANES);
   }
 
   /**
@@ -1506,10 +1520,13 @@ export class AutoUpdater {
       return;
     }
 
-    // Committed now: bring the daemon down gracefully (it flushes scrollback)
+    // Committed now: bring a daemon that runs from the install root down
+    // gracefully (it flushes scrollback), leave one with its own copy running,
     // and force-kill what nothing else owns — the MCP servers belong to agent
     // hosts, so a quit leaves them holding the tree open forever.
-    this.hooks.onInstallRequiresFullShutdown();
+    // Asked again: another daemon may have connected while the waiter started.
+    const keepsDaemon = daemonOutlivesInstall(this.hooks.getDaemon(), pids);
+    if (!keepsDaemon) this.hooks.onInstallRequiresFullShutdown();
     const killed = terminatePids(forceKillPids);
 
     // Which path ran, and against what — the first question anyone asks when an
@@ -1518,14 +1535,16 @@ export class AutoUpdater {
       `[AutoUpdater] install handoff: waiter=${waiterPath} watching ${pids.length} process(es) under ${installRoot}; ` +
       `force-killed ${killed.length}/${forceKillPids.length} foreign, ` +
       `${survey.ownTree.size} of our own left to app.quit(), ` +
-      `daemon pid ${pids.filter(isDaemon).join(',') || 'not found'} left to the graceful shutdown`,
+      (keepsDaemon
+        ? `daemon pid ${daemon.connectedPid} runs from its own copy and stays up`
+        : `daemon pid ${pids.filter(isDaemon).join(',') || 'not found'} left to the graceful shutdown`),
     );
 
-    // Sessions do NOT survive this install. The daemon holds the install root
-    // open, so it has to go down before Setup.exe can run — the old
-    // "sessions persist in the daemon" line was false on this path and is the
-    // reason the failure looked so surprising.
-    console.log('[AutoUpdater] quitting for install — the daemon goes down with us so the installer runs against a dead tree');
+    // The new version decides whether it can work with the daemon left running
+    // (shared/daemon/daemonCompat.ts); if not, it ends it at its first start.
+    console.log(keepsDaemon
+      ? '[AutoUpdater] quitting for install — the daemon and its panes keep running'
+      : '[AutoUpdater] quitting for install — the daemon goes down with us so the installer runs against a dead tree');
     app.quit();
     this.armInstallQuitWatchdog(abortMarkerPath);
   }
