@@ -21,14 +21,16 @@ export function KeptDaemonRow() {
   useEffect(() => {
     void refresh();
     const off = window.electronAPI.daemon?.onConnected?.(() => void refresh());
-    return () => { generation.current++; off?.(); };
+    // No daemon, nothing to restart: the row comes back if the kept one does.
+    const offGone = window.electronAPI.daemon?.onDisconnected?.(() => { generation.current++; setVersion(null); setConfirming(false); });
+    return () => { generation.current++; off?.(); offGone?.(); };
   }, [refresh]);
 
   if (version === null) return null;
   const restart = () => {
     setConfirming(false);
     // The row goes once the new daemon has connected (onConnected above).
-    void window.electronAPI.daemon.restartKept().catch(() => undefined);
+    void window.electronAPI.daemon.restartKept().then((started) => { if (!started) void refresh(); }, () => undefined);
   };
   return <>
     <SettingRow id="kept-daemon" label={t('settings.keptDaemon')} description={t('settings.keptDaemonDesc', { version })}>

@@ -104,6 +104,7 @@ export interface DaemonSession {
   /**
    * #2398 — when a pane last held this suspended session without promoting it
    * (its pane hidden). The suspended TTL counts it as use (heldSessions.ts).
+   * On a running session: when the app last said that its layout holds it.
    */
   heldAt?: string;
   /**

@@ -22,6 +22,7 @@ export {
  * - `allow`: written, whatever is on screen;
  * - `refuse`: not written;
  * - `default`: the gate every other caller gets decides.
+ * One screen is refused under every setting: `unattended`.
  *
  * `menus` lets through an identified menu (`menu`) on a pane that draws
  * Claude Code's dialogs only; another agent's dialogs are not told apart
@@ -33,6 +34,8 @@ export function ownerLaneVerdict(
   screen: OwnerLaneScreen,
   opts: { claudePane: boolean; stopKey: boolean },
 ): 'allow' | 'refuse' | 'default' {
+  // Whether claude may work without asking is its person's alone to say.
+  if (screen === 'unattended') return opts.stopKey ? 'default' : 'refuse';
   if (setting === 'all') return 'allow';
   if (setting === 'off' || opts.stopKey) return 'default';
   if (screen === 'none' || (screen === 'menu' && opts.claudePane)) return 'allow';
@@ -47,6 +50,9 @@ export function drawsClaudeDialogs(agent: string | null | undefined): boolean {
 
 /** The refusal a write gets under `menus`. */
 export function ownerLaneRefusalMessage(op: string, ptyId: string, screen: OwnerLaneScreen): string {
+  if (screen === 'unattended') {
+    return `${op}: pane "${ptyId}" is showing ${SCREEN_WORDS.unattended}. Only its person answers that, in the pane, whatever the fan-out setting "ownerAnswers" says; ctrl+c still stops the worker.`;
+  }
   const shown = screen === 'menu' ? "a selection menu on a pane wmux cannot confirm is Claude Code's" : SCREEN_WORDS[screen];
   return (
     `${op}: pane "${ptyId}" is showing ${shown}. The fan-out setting "ownerAnswers" is "menus", ` +
@@ -62,6 +68,7 @@ const SCREEN_WORDS: Record<OwnerLaneScreen, string> = {
   permission: 'a permission prompt',
   plan: 'a plan approval prompt',
   trust: 'a folder-trust prompt',
+  unattended: 'Claude\'s question whether it may work without asking',
   unknown: 'a screen that could not be read whole',
 };
 

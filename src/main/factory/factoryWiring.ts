@@ -1131,6 +1131,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
         },
         folderKept: (taskId) => getTaskFolderPorts()?.store.get(taskId)?.state === 'kept_dirty',
         waiting: () => getAgentSlots()?.waiting() ?? [],
+        starting: () => getAgentSlots()?.starting() ?? [],
         branches: (rows) => branches.branches(rows),
         prFacts: () => prFactsOf(getFactLog()),
       });

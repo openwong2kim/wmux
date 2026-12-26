@@ -199,6 +199,11 @@ const BUSY_LAG_WARN_MS = 1_000;
 const BIND_ATTEMPTS = 3;
 const BIND_RETRY_MS = 1_000;
 
+/** Where the daemon that answered this ping runs from. */
+function runtimeOf(pong: { ownRuntime?: unknown; runtimeExe?: unknown } | null | undefined): { ownRuntime: boolean; runtimeExe?: string } {
+  return { ownRuntime: pong?.ownRuntime === true, ...(typeof pong?.runtimeExe === 'string' ? { runtimeExe: pong.runtimeExe } : {}) };
+}
+
 /**
  * Owns the daemon-respawn lifecycle: detects disconnects, schedules
  * exponential-backoff respawns, drives an active health probe to catch
@@ -269,7 +274,7 @@ export class DaemonRespawnController {
    */
   private queuedSince: number | null = null;
   /** The daemon behind the client spawnAndConnect last returned: its pid, and whether this process spawned it. */
-  private connectedDaemon: { pid: number | null; spawned: boolean; ownRuntime?: boolean } = { pid: null, spawned: false };
+  private connectedDaemon: { pid: number | null; spawned: boolean; ownRuntime?: boolean; runtimeExe?: string } = { pid: null, spawned: false };
   /** Watches the installed daemon's process for its exit code. */
   private exitWatch: DaemonExitWatch | null = null;
 
@@ -313,6 +318,11 @@ export class DaemonRespawnController {
   /** Whether the connected daemon said it runs from its own copy of the app, which an install leaves alone. */
   get connectedDaemonOwnRuntime(): boolean {
     return this.isHealthy && this.connectedDaemon.ownRuntime === true;
+  }
+
+  /** The wmux.exe of the connected daemon's own copy, an older daemon's included; null when it has none. */
+  get connectedDaemonRuntimeExe(): string | null {
+    return this.connectedDaemonOwnRuntime ? this.connectedDaemon.runtimeExe ?? null : null;
   }
 
   /** The older daemon behind the connected client, when one was kept (daemonCompat.ts); null otherwise. */
@@ -444,7 +454,7 @@ export class DaemonRespawnController {
       return null;
     }
     const answered = this.answeringDaemon(info, pong);
-    this.connectedDaemon = { pid: answered.pid, spawned: answered.spawned, ownRuntime: pong?.ownRuntime === true };
+    this.connectedDaemon = { pid: answered.pid, spawned: answered.spawned, ...runtimeOf(pong) };
     this.bindDaemonIdentity(answered.pid);
     this.keptOlder = null;
 
@@ -633,7 +643,7 @@ export class DaemonRespawnController {
       `stale daemon replaced (old pid=${oldInfo.pid} → new pid=${freshInfo.pid})`,
     );
     const answered = this.answeringDaemon(freshInfo, freshPong);
-    this.connectedDaemon = { pid: answered.pid, spawned: answered.spawned, ownRuntime: freshPong?.ownRuntime === true };
+    this.connectedDaemon = { pid: answered.pid, spawned: answered.spawned, ...runtimeOf(freshPong) };
     this.bindDaemonIdentity(answered.pid);
     return freshClient;
   }

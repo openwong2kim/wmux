@@ -1167,6 +1167,7 @@ async function ownerLaneScreen(
   const trust = await folderTrustVerdict(gate, ptyId, read);
   return ownerLaneScreenOf({
     trust: trust.verdict,
+    ...(trust.reason ? { trustReason: trust.reason } : {}),
     recordKind: record ? (record.kind ?? '') : null,
     screen: read === null || typeof read === 'string' ? read : 'parked' in read ? read.parked : '',
     usageLimited: usageLimited(ptyId),

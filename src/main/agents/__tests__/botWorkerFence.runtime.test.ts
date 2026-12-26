@@ -17,4 +17,10 @@ describe('the worker fence hook\'s runtime', () => {
     expect(main.indexOf('setWorkerFenceRuntime(')).toBeGreaterThan(0);
     expect(main.indexOf('setWorkerFenceRuntime(')).toBeLessThan(main.indexOf('new DaemonRespawnController('));
   });
+
+  // An older daemon that was kept has its own copy; this version's may be deleted by the next update.
+  it('is the connected daemon\'s copy, not this version\'s', () => {
+    const at = main.indexOf('setWorkerFenceRuntime(');
+    expect(main.slice(at, main.indexOf('});', at))).toContain('connectedDaemonRuntimeExe');
+  });
 });

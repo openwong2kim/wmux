@@ -888,6 +888,7 @@ export type RpcMethod =
   | 'routine.ownerPause'
   | 'routine.ownerRemove'
   | 'routine.ownerRun'
+  | 'routine.ownerDropApp'
   | 'workflow.create'
   | 'workflow.read'
   | 'workflow.advance'
@@ -1255,6 +1256,7 @@ export const ALL_RPC_METHODS = [
   'routine.ownerPause',
   'routine.ownerRemove',
   'routine.ownerRun',
+  'routine.ownerDropApp',
   'workflow.create',
   'workflow.read',
   'workflow.advance',

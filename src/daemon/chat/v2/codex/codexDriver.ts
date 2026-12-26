@@ -19,6 +19,8 @@
 //     same request id with a new revision, and the host replaces the card;
 //     a set of changes the card cannot list in full, or cannot read, is
 //     declined.
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import type { HarnessEvent } from '../../../../shared/chatv2/harnessEvents';
 import { CHATV2_PROVIDER_SESSION_ID } from '../../../../shared/chatv2/ipc';
 import { formQuestions, replyFromAnswers } from '../../../../shared/chatv2/questions';
@@ -27,6 +29,7 @@ import { questionPromptTitle } from '../../../../shared/chatv2/userQuestion';
 import type { NativeDecisionOutcome, NativeDecisionReply } from '../../../approvals/types';
 import { whichOnPath } from '../../../web/agentLaunch';
 import { ChildBackend } from '../childBackend';
+import { McpGate } from '../mcpGate';
 import { asRecord, attachedFilesNote, parseJsonLine } from '../claude/claudeProtocol';
 import type { ChatV2Driver, ChatV2DriverSink, ChatV2DriverStart, ChatV2DriverTurn } from '../types';
 import {
@@ -35,10 +38,11 @@ import {
   CODEX_MIN_VERSION,
   CODEX_SANDBOX,
   CODEX_CLIENT_NAME,
+  CODEX_PROCESS_MARKER,
+  CODEX_SPAWN_ARGS,
   changeTitle,
   changesKey,
   codexQuestions,
-  codexSpawnArgs,
   codexVersionFromUserAgent,
   codexVersionSupported,
   commandSummary,
@@ -54,6 +58,8 @@ import {
 
 /** initialize, thread/start and turn/start must each answer within this long. */
 export const CODEX_CALL_TIMEOUT_MS = 20_000;
+/** wmux's own MCP server keeps nothing itself: what its tools act on lives in the app. */
+const OWN_MCP_SERVER = 'wmux';
 /** What `daemon.chatv2.answer` can name; a request id outside it is declined at once. */
 const ANSWERABLE_REQUEST_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 /** Stderr kept for a failed start's message. */
@@ -96,10 +102,11 @@ export interface CodexDriverOptions {
 
 export class CodexDriver implements ChatV2Driver {
   readonly agent = 'codex' as const;
+  /** Codex picks its own thread id, so the sweep cannot match the conversation's. */
+  readonly marker = CODEX_PROCESS_MARKER;
   private readonly backend: ChildBackend;
   private sink: ChatV2DriverSink | null = null;
   private cwd = '';
-  private processMarker: string | undefined;
   private threadId = '';
   private nextRpcId = 0;
   private revisions = 0;
@@ -129,6 +136,20 @@ export class CodexDriver implements ChatV2Driver {
   private readonly changes = new Map<string, CodexFileChange[] | null>();
   private readonly streamed = new Map<string, string>();
 
+  // What outlives a turn (canRest): commands Codex left running in a
+  // background terminal, whose item completes only once they exit, and
+  // threads with a turn open (a sub-agent runs in a thread of its own).
+  private readonly openCommands = new Set<string>();
+  private readonly activeThreads = new Set<string>();
+  /** MCP servers still connecting, by thread and name. */
+  private readonly startingServers = new Set<string>();
+  /** This process called a tool of an MCP server, which may keep something in memory (a browser's page): the server ends with it. */
+  private usedMcpServer = false;
+  /** The first message of a resumed thread waits here for its MCP servers. */
+  private readonly mcp = new McpGate();
+  /** Where Codex saves the thread, or '' when it did not say or does not save it. */
+  private savedAt = '';
+
   constructor(private readonly options: CodexDriverOptions = {}) {
     this.backend = options.backend ?? new ChildBackend();
   }
@@ -137,24 +158,16 @@ export class CodexDriver implements ChatV2Driver {
     return this.backend.pid;
   }
 
-  /** The chat record id on the launch line: Codex picks its own thread id, so the sweep matches this. */
-  get marker(): string | undefined {
-    return this.processMarker;
-  }
-
   async start(spec: ChatV2DriverStart, sink: ChatV2DriverSink): Promise<void> {
     if (this.sink) throw new Error('Driver already started');
     if (spec.mode === 'bypass') throw new Error('Codex chat always asks before it runs a command or changes a file; it has no bypass mode.');
-    const marker = spec.chatSessionId ?? '';
-    if (!CHATV2_PROVIDER_SESSION_ID.test(marker)) throw new Error('Codex chat needs the chat record id to start.');
     this.sink = sink;
     this.cwd = spec.cwd;
     const command = this.options.command
       ?? (process.platform === 'win32' ? 'codex' : await whichOnPath('codex', spec.env.PATH ?? ''));
     if (this.stopping) throw new Error('Codex was stopped during startup.');
     if (!command) throw new Error('Codex is not installed: `codex` was not found on PATH.');
-    this.processMarker = marker;
-    await this.backend.start(command, codexSpawnArgs(marker), spec.cwd, spec.env, {
+    await this.backend.start(command, [...CODEX_SPAWN_ARGS], spec.cwd, spec.env, {
       line: (line) => this.handleLine(line),
       exit: (info) => this.handleExit(info),
       stderr: (chunk) => { this.stderrTail = (this.stderrTail + chunk).slice(-STDERR_TAIL_BYTES); },
@@ -189,6 +202,7 @@ export class CodexDriver implements ChatV2Driver {
         throw new Error('This Codex conversation is still running somewhere else.');
       }
       this.threadId = threadId;
+      this.savedAt = thread?.ephemeral === true ? '' : str(thread?.path);
       this.hasTurns = turns.length > 0;
       this.model = spec.model;
       // Effort has no start option: the thread's settings carry it (what chat 1's settings use too).
@@ -204,6 +218,8 @@ export class CodexDriver implements ChatV2Driver {
         }
       }
       this.initialized = true;
+      // Codex names the servers it starts before it answers the start.
+      if (this.startingServers.size > 0) this.mcp.close(resume);
     } catch (error) {
       const exited = await this.stop().then(() => true, () => false);
       const detail = this.stderrTail.trim().split('\n').pop()?.slice(0, 300);
@@ -215,6 +231,10 @@ export class CodexDriver implements ChatV2Driver {
     this.emit({ type: 'session.started' });
     // The chip must not claim a level Codex refused: it runs on its own default.
     if (refusedEffort) this.emit({ type: 'session.configChanged', modelSettings: { effort: '' } });
+  }
+
+  ready(): Promise<void> | null {
+    return this.mcp.pass();
   }
 
   async send(turn: ChatV2DriverTurn): Promise<void> {
@@ -285,7 +305,21 @@ export class CodexDriver implements ChatV2Driver {
     return { model: this.model, effort: this.effort };
   }
 
+  async canRest(spoken: boolean): Promise<boolean> {
+    const quiet = (): boolean => this.backend.alive && this.initialized && !this.stopping && !this.activeTurn
+      && this.pending.size === 0 && this.calls.size === 0 && this.openCommands.size === 0 && this.activeThreads.size === 0
+      && !this.usedMcpServer && this.mcp.upInTime;
+    if (!quiet()) return false;
+    if (spoken) {
+      if (!path.isAbsolute(this.savedAt)) return false;
+      const saved = await fs.stat(this.savedAt).then((stat) => stat.isFile() && stat.size > 0, () => false);
+      if (!saved) return false;
+    }
+    return quiet();
+  }
+
   async interrupt(): Promise<boolean> {
+    if (this.mcp.stop()) return true;
     if (!this.activeTurn || !this.backend.alive) return false;
     // turn/start has not named the turn yet: wait for its id, then stop it.
     const turnId = this.turnId || await this.waitForTurnId();
@@ -394,6 +428,7 @@ export class CodexDriver implements ChatV2Driver {
     this.exitedOnce = true;
     for (const call of this.calls.values()) call.reject(new Error('Codex exited.'));
     this.calls.clear();
+    this.mcp.open();
     for (const requestId of this.pending.keys()) this.settled.add(requestId);
     this.pending.clear();
     this.activeTurn = false;
@@ -423,7 +458,30 @@ export class CodexDriver implements ChatV2Driver {
       this.handleRequest(method, params, id);
       return;
     }
+    this.noteWork(method, params);
     if (method && this.initialized && !this.stopping && str(params.threadId) === this.threadId) this.handleNotification(method, params);
+  }
+
+  /** Follow what still runs in any thread of this process, whatever turn it belongs to. */
+  private noteWork(method: string, params: Record<string, unknown>): void {
+    const thread = str(params.threadId);
+    const item = asRecord(params.item);
+    if (item?.type === 'mcpToolCall' && str(item.server) !== OWN_MCP_SERVER) this.usedMcpServer = true;
+    if (method === 'mcpServer/startupStatus/updated') {
+      const server = `${thread}:${str(params.name)}`;
+      if (params.status === 'starting') this.startingServers.add(server);
+      else this.startingServers.delete(server);
+      if (this.startingServers.size === 0) this.mcp.open();
+      return;
+    }
+    if (method === 'item/started' && item?.type === 'commandExecution') this.openCommands.add(`${thread}:${str(item.id)}`);
+    else if (method === 'item/completed' && item) this.openCommands.delete(`${thread}:${str(item.id)}`);
+    else if (method === 'turn/started') this.activeThreads.add(thread);
+    else if (method === 'turn/completed' || method === 'thread/closed') this.activeThreads.delete(thread);
+    else if (method === 'thread/status/changed') {
+      if (str(asRecord(params.status)?.type) === 'active') this.activeThreads.add(thread);
+      else this.activeThreads.delete(thread);
+    }
   }
 
   // --- turn ---------------------------------------------------------------
