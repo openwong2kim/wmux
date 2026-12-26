@@ -56,12 +56,14 @@ describe('useTerminal ctrl-letter encoding + keyboard-state lifecycle (source-le
     );
   });
 
-  it('Ctrl+Break goes only to a Windows pane known not to be WSL, after every shortcut check', () => {
-    expect(HANDLER).toMatch(/if \(isCtrlBreak\(e\) && window\.electronAPI\.platform === 'win32' && !\('hostPlatform' in window\.electronAPI\)\s*&& wslByPtyId\.get\(ptyId\) === false\) \{/);
-    const branch = HANDLER.indexOf('if (isCtrlBreak(e)');
+  it('Ctrl+Break goes only to a pane whose shell takes it, while something runs, after every shortcut check', () => {
+    const branch = HANDLER.indexOf('if (isCtrlBreak(e) && ctrlBreakPanes.has(ptyId) && !atPromptRef.current) {');
     expect(branch).toBeGreaterThan(HANDLER.indexOf('customKeybindings.some((kb) => kb.key === combo)'));
     expect(branch).toBeGreaterThan(HANDLER.indexOf('resolveShortcut(e, bindings)'));
     expect(SRC.split('CTRL_BREAK_WIN32').length - 1).toBe(3); // the import, the write and its side effects
+    // The panes are learned on a Windows host only.
+    expect(SRC).toMatch(/if \(hostPlatform\(\) === 'win32'\) learnPtyShells\(ptyId\);/);
+    expect(SRC.match(/learnPtyShells\(ptyId\);/g)).toHaveLength(1);
   });
 
   it('Windows Ctrl+Alt+letter is written after every shortcut check (#2136)', () => {

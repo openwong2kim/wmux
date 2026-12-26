@@ -53,7 +53,7 @@ import { resolveNewlineKeyByte, wantsAltEnterNewline, foldAtPromptCarry, noteCod
 import { resolveMacLineDeleteByte } from '../terminal/macLineDeleteKey';
 import { isWslShell } from '../../shared/imagePaste';
 import { encodeEscape, isBareEscape } from '../terminal/escapeKeys';
-import { isCtrlBreak, resolveCtrlAltLetterBytes, resolveCtrlLetterByte } from '../terminal/ctrlLetterKeys';
+import { isCtrlBreak, shellTakesCtrlBreak, resolveCtrlAltLetterBytes, resolveCtrlLetterByte } from '../terminal/ctrlLetterKeys';
 import { CTRL_BREAK_WIN32 } from '../../shared/win32InputKeys';
 import { KITTY_FLAGS_RESET, UnpairedReleaseFilter, imeKeyLeaksUnderKitty, installKittyPromptReset, kittyCtrlLetter, kittyKeyboardForHost, resetXtermKitty, xtermEncodesKey, xtermKittyFlags, type KittyHost } from '../terminal/kittyKeyboard';
 import { isComposeChord, composeOwnerHost, TERMINAL_PTY_ATTR, COMPOSE_OWNER_ATTR } from '../terminal/composeChord';
@@ -182,6 +182,8 @@ export function onTerminalRegistered(listener: (ptyId: string) => void): () => v
 // the old newline bytes. Requests queue behind each other, and one that finds
 // its pane already learned (a restore mounts many at once) asks nothing.
 const wslByPtyId = new Map<string, boolean>();
+/** The panes, learned with it, whose shell goes on when Ctrl+Break ends a program in it. */
+const ctrlBreakPanes = new Set<string>();
 let ptyShellsQueue: Promise<void> = Promise.resolve();
 /** A failed lookup is retried, so one transient error doesn't leave a pane unknown. */
 const PTY_SHELLS_RETRY_MS = [1_000, 3_000, 10_000];
@@ -192,6 +194,7 @@ function learnPtyShells(ptyId: string, attempt = 0): void {
       if (wslByPtyId.has(ptyId)) return;
       for (const s of await window.electronAPI.pty.list()) {
         wslByPtyId.set(s.id, isWslShell(s.shell));
+        if (shellTakesCtrlBreak(s.shell)) ctrlBreakPanes.add(s.id);
       }
     })
     .catch(() => {
@@ -3474,12 +3477,9 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         return false;
       }
 
-      // Ctrl+Break has no byte: a ConPTY pane takes it as a key record. Not in
-      // WSL, where it would reach wsl.exe and not the program inside. A pane
-      // whose shell is not known yet counts as WSL. Not in the browser build
-      // either: its pane list names no shell, so it cannot tell.
-      if (isCtrlBreak(e) && window.electronAPI.platform === 'win32' && !('hostPlatform' in window.electronAPI)
-        && wslByPtyId.get(ptyId) === false) {
+      // Ctrl+Break has no byte: a ConPTY pane takes it as a key record. Only
+      // while something runs: at its prompt, PowerShell goes into its debugger.
+      if (isCtrlBreak(e) && ctrlBreakPanes.has(ptyId) && !atPromptRef.current) {
         e.preventDefault();
         window.electronAPI.pty.write(ptyId, CTRL_BREAK_WIN32);
         noteUserKeystroke(CTRL_BREAK_WIN32);

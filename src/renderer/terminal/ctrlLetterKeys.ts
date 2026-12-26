@@ -86,3 +86,12 @@ export function isCtrlBreak(e: CtrlLetterEventLike): boolean {
   return e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && !e.isComposing
     && (e.key === 'Cancel' || (e.key === 'Pause' && e.code === 'Pause'));
 }
+
+/**
+ * cmd and PowerShell go on when Ctrl+Break ends the program they run. Git Bash
+ * ends with it, and WSL's Linux side never sees the key. A pane whose shell is
+ * not named (the browser build's list) is left out.
+ */
+export function shellTakesCtrlBreak(shell: string | undefined): boolean {
+  return /(?:^|[\\/])(?:cmd|powershell|pwsh)(?:\.exe)?$/i.test(shell ?? '');
+}
