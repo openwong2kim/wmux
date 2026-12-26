@@ -655,51 +655,51 @@ __wmux_preexec() {
 # bash 3.2 reads a byte above 7F as a negative number (FFFFFFFFFFFFFFED).
 __wmux_osc7_encode() {
   local LC_ALL=C LC_CTYPE=C
-  local s="\$1" out= c i hex
+  local s="$1" out= c i hex
   for (( i=0; i<\${#s}; i++ )); do
     c="\${s:i:1}"
-    case "\$c" in
-      [a-zA-Z0-9./~_-]) out+="\$c" ;;
-      *) printf -v hex '%02X' "'\$c"; out+="%\${hex: -2}" ;;
+    case "$c" in
+      [a-zA-Z0-9./~_-]) out+="$c" ;;
+      *) printf -v hex '%02X' "'$c"; out+="%\${hex: -2}" ;;
     esac
   done
-  printf '%s' "\$out"
+  printf '%s' "$out"
 }
 
 # OSC 7: cwd report (issue #540) — parity with the zsh integration, because
 # wmux disables prompt scraping permanently after the first OSC 7 and relies
 # on the hook re-emitting it on every prompt. Git Bash (MSYSTEM set) rewrites
 # /c/Users/... to /c:/Users/... so wmux's parseOsc7Cwd recovers the real
-# Windows path; WSL/Linux/macOS emit \$PWD as-is (percent-encoded either way,
+# Windows path; WSL/Linux/macOS emit $PWD as-is (percent-encoded either way,
 # see __wmux_osc7_encode).
 __wmux_osc7() {
-  local p="\$PWD"
+  local p="$PWD"
   if [ -n "\${MSYSTEM:-}" ]; then
-    case "\$p" in
+    case "$p" in
       /[A-Za-z]/*) p="/\${p:1:1}:\${p:2}" ;;
       /[A-Za-z])   p="/\${p:1:1}:/" ;;
     esac
   fi
-  printf '\\033]7;file://%s%s\\a' "\${HOSTNAME-localhost}" "\$(__wmux_osc7_encode "\$p")"
+  printf '\\033]7;file://%s%s\\a' "\${HOSTNAME-localhost}" "$(__wmux_osc7_encode "$p")"
 }
 
 __wmux_precmd() {
-  __wmux_last_exit=\$?
-  printf '\\033]133;D;%d\\a\\033]133;A\\a' "\$__wmux_last_exit"
+  __wmux_last_exit=$?
+  printf '\\033]133;D;%d\\a\\033]133;A\\a' "$__wmux_last_exit"
   __wmux_osc7
 }
 
 # PS0 runs after Enter, before the command executes (bash 4.4+).
-PS0='\$(__wmux_preexec)'
+PS0='$(__wmux_preexec)'
 
 # PROMPT_COMMAND runs before PS1 is printed — emit D (prev command end) + A (prompt start).
 case ";\${PROMPT_COMMAND:-};" in
   *";__wmux_precmd;"*) ;;
-  *) PROMPT_COMMAND="__wmux_precmd\${PROMPT_COMMAND:+;\$PROMPT_COMMAND}" ;;
+  *) PROMPT_COMMAND="__wmux_precmd\${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;
 esac
 
 # Append B (prompt end) to PS1 if not already present.
-case "\$PS1" in
+case "$PS1" in
   *"133;B"*) ;;
   *) PS1="\${PS1}\\[\\033]133;B\\a\\]" ;;
 esac
@@ -769,7 +769,7 @@ __wmux_precmd() { local __ec=$?; printf '\\033]133;D;%d\\a\\033]133;A\\a' "$__ec
 # 프롬프트 스크레이프도 zsh 프롬프트(host%)를 못 잡아, 이 hook 없이는 생성
 # 시점 cwd에 고정된다. chpwd로 cd 즉시(뒤에 장기 실행 명령이 붙어도) 보고 +
 # precmd로 최초/매 프롬프트 보고. parseOsc7Cwd와 맞춰 host 뒤 슬래시 없이
-# \$PWD(절대경로, / 로 시작)를 붙여 file://host/abs/path 형태로 낸다.
+# $PWD(절대경로, / 로 시작)를 붙여 file://host/abs/path 형태로 낸다.
 #
 # v9: percent-encode the payload (parity with the pwsh/bash v8 encoders —
 # #541 review follow-up). The daemon's parseOsc7Cwd unconditionally
@@ -792,13 +792,13 @@ __wmux_osc7_encode() {
     c="\${s[i]}"
     case "$c" in
       [a-zA-Z0-9./~_-]) out+="$c" ;;
-      *) hex=\$(( [##16] #c )); [ \${#hex} -eq 1 ] && hex="0$hex"; out+="%$hex" ;;
+      *) hex=$(( [##16] #c )); [ \${#hex} -eq 1 ] && hex="0$hex"; out+="%$hex" ;;
     esac
   done
   printf '%s' "$out"
 }
 
-__wmux_osc7() { printf '\\033]7;file://%s%s\\a' "\${HOST-localhost}" "\$(__wmux_osc7_encode "$PWD")"; }
+__wmux_osc7() { printf '\\033]7;file://%s%s\\a' "\${HOST-localhost}" "$(__wmux_osc7_encode "$PWD")"; }
 
 autoload -Uz add-zsh-hook 2>/dev/null
 if (( \${+functions[add-zsh-hook]} )); then
