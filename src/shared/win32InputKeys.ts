@@ -16,3 +16,26 @@
 
 /** Escape: VK_ESCAPE 27, scan 1, Unicode 27, no modifiers. */
 export const ESCAPE_WIN32 = '\x1b[27;1;27;1;0;1_\x1b[27;1;0;0;0;1_';
+
+// eslint-disable-next-line no-control-regex -- the record starts with ESC
+const KEY_RECORD = /\x1b\[\d+;\d+;\d+;[01];\d+;\d+_/;
+
+/**
+ * Escape after a key record. Once ConPTY has read one record, it takes a lone
+ * ESC for the start of the next and holds it until another key comes, for the
+ * rest of the pane's life (measured: Escape, then `a`, reached the program as
+ * one `ESC a`). So from the first record written to a pane on, a write that is
+ * only Escape goes out as records too. Until then nothing changes.
+ *
+ * One per ConPTY; pass every write through it, in order.
+ */
+export function escapeAfterKeyRecord(): <T extends string | Uint8Array>(data: T) => T | string {
+  let seen = false;
+  return (data) => {
+    const text = typeof data === 'string' ? data : data.includes(0x1b) ? Buffer.from(data).toString('latin1') : '';
+    // eslint-disable-next-line no-control-regex -- the key is ESC
+    if (seen && /^\x1b+$/.test(text)) return ESCAPE_WIN32.repeat(text.length);
+    if (!seen && KEY_RECORD.test(text)) seen = true;
+    return data;
+  };
+}
