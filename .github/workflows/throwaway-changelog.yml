@@ -4,14 +4,14 @@ name: Throwaway changelog on Windows
 
 on:
   push:
-    branches: [ci/changelog-windows]
+    branches: [ci/changelog-windows-browser]
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: throwaway-changelog-windows
+  group: throwaway-changelog-windows-browser
   cancel-in-progress: true
 
 jobs:
@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rows: ['7,14', '19', '5', '2,3,4', '18,23']
+        rows: ['16']
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
