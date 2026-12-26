@@ -286,6 +286,7 @@ export function onCwdUpdate(listener: CwdListener): () => void {
 async function buildMetadataPayload(ptyId: string): Promise<MetadataUpdatePayload | null> {
   const cwd = cwdMap.get(ptyId);
   if (!cwd) return null;
+  const generation = prGeneration.get(ptyId) ?? 0;
   // Watcher/shell-integration branch wins, and a watcher-known "no branch"
   // is final. Exec git (behind MetadataCollector's per-directory cache) only
   // when the watcher has no answer, so a session that predates the watcher
@@ -311,6 +312,9 @@ async function buildMetadataPayload(ptyId: string): Promise<MetadataUpdatePayloa
     payload.pr = null;
     payload.gitSync = null;
   }
+  // The folder or the branch changed while this waited, and the window was
+  // told: read again, so that neither the old name nor its PR comes after it.
+  if ((prGeneration.get(ptyId) ?? 0) !== generation) return buildMetadataPayload(ptyId);
   return payload;
 }
 
@@ -382,15 +386,13 @@ export async function runMetadataPollTick(
       } catch { /* not available on macOS without /proc */ }
     }
 
-    const generation = prGeneration.get(ptyId) ?? 0;
+    // Of the branch the pane is on now (it reads again when that changed).
     const payload = await buildMetadataPayload(ptyId);
     if (!payload) continue;
-    if ((prGeneration.get(ptyId) ?? 0) === generation) {
-      if (payload.pr && typeof payload.pr.number === 'number' && payload.pr.url) {
-        prByPty.set(ptyId, payload.pr);
-      } else {
-        prByPty.delete(ptyId);
-      }
+    if (payload.pr && typeof payload.pr.number === 'number' && payload.pr.url) {
+      prByPty.set(ptyId, payload.pr);
+    } else {
+      prByPty.delete(ptyId);
     }
     // AO-style CI + review feedback: fire-and-forget — both routers are
     // edge/watermark-triggered and never throw, so they must not gate the

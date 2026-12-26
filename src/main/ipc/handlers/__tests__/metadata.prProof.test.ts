@@ -14,7 +14,7 @@ vi.mock('../../../metadata/MetadataCollector', () => ({
   },
 }));
 const prGet = vi.fn();
-vi.mock('../../../metadata/PrStatusCache', () => ({ prStatusCache: { get: (...a: unknown[]) => prGet(...a) } }));
+vi.mock('../../../metadata/PrStatusCache', () => ({ prStatusCache: { lookupFailed: () => false, get: (...a: unknown[]) => prGet(...a) } }));
 vi.mock('../../../metadata/GitSyncStatusCache', () => ({ gitSyncStatusCache: { get: vi.fn(async () => null) } }));
 
 const PR = { number: 7, state: 'open', checks: 'failing', url: 'https://github.com/o/r/pull/7' } as const;
@@ -37,7 +37,7 @@ describe('PR proof for the owner nudge', () => {
     removeCwd('pty-p1');
   });
 
-  it('a lookup in flight across a branch change cannot put the old PR back', async () => {
+  it.each([['no PR', null], ['a PR of its own', { ...PR, number: 8 }]])('a lookup in flight across a branch change cannot put the old PR back: the new branch has %s', async (_name, next) => {
     let resolveOld: ((v: unknown) => void) | null = null;
     prGet.mockImplementationOnce(() => new Promise((r) => { resolveOld = r; }));
     updateCwd('pty-p2', '/repo2');
@@ -45,9 +45,10 @@ describe('PR proof for the owner nudge', () => {
     const tick = runMetadataPollTick(mgr, win, true);
     await vi.waitFor(() => expect(resolveOld).not.toBeNull(), { timeout: 5_000 });
     updateBranch('pty-p2', 'feat/new'); // the pane moved while gh was answering
+    prGet.mockResolvedValueOnce(next);
     resolveOld!(PR);
     await tick;
-    expect(currentPrOfPty('pty-p2')).toBeNull();
+    expect(currentPrOfPty('pty-p2')).toEqual(next && { number: 8, url: PR.url });
     removeCwd('pty-p2');
   });
 

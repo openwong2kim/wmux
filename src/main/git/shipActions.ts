@@ -146,7 +146,7 @@ export function parseSymrefHead(raw: string): string | null {
   return m ? m[1] : null;
 }
 
-type Run = (cmd: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; timeout: number }) => Promise<{ stdout: string }>;
+type Run = (cmd: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; timeout: number; asked?: boolean }) => Promise<{ stdout: string }>;
 
 const MAX_OUTPUT = 4 * 1024 * 1024;
 
@@ -328,16 +328,16 @@ export class ShipActions {
     return run('git', args, { cwd, env: { ...getExecEnv(), LANGUAGE: 'C', LC_MESSAGES: 'C', ...extraEnv }, timeout });
   }
 
-  /** git() for what the page reads while it is open. */
-  private read(args: string[], cwd: string): Promise<{ stdout: string }> {
-    return this.git(args, cwd, SHIP_GIT_TIMEOUT_MS, {}, this.runRead);
+  /** git() for the status. `asked`: someone waits for it. */
+  private read(args: string[], cwd: string, asked: boolean): Promise<{ stdout: string }> {
+    return this.git(args, cwd, SHIP_GIT_TIMEOUT_MS, {}, (cmd, a, opts) => this.runRead(cmd, a, { ...opts, asked }));
   }
 
   /** origin/HEAD, else the remote's HEAD as ls-remote told it a while ago or,
    *  with `ask`, tells it now: null when it does not, undefined without `ask`. */
-  private async defaultBranch(cwd: string, ask: boolean): Promise<string | null | undefined> {
+  private async defaultBranch(cwd: string, ask: boolean, asked: boolean): Promise<string | null | undefined> {
     try {
-      const { stdout } = await this.read(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], cwd);
+      const { stdout } = await this.read(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], cwd, asked);
       const name = stdout.trim().replace(/^origin\//, '');
       if (name) return name;
     } catch { /* origin/HEAD not set: only the remote knows */ }
@@ -361,9 +361,9 @@ export class ShipActions {
   }
 
   /** A merge or cherry-pick in progress in the worktree at `cwd`. */
-  private async inProgress(cwd: string): Promise<boolean> {
+  private async inProgress(cwd: string, asked: boolean): Promise<boolean> {
     try {
-      const { stdout } = await this.read(['rev-parse', '--git-path', 'MERGE_HEAD', '--git-path', 'CHERRY_PICK_HEAD'], cwd);
+      const { stdout } = await this.read(['rev-parse', '--git-path', 'MERGE_HEAD', '--git-path', 'CHERRY_PICK_HEAD'], cwd, asked);
       return stdout.split('\n').map((l) => l.trim()).filter(Boolean).some((p) => this.exists(path.resolve(cwd, p)));
     } catch {
       return false;
@@ -371,18 +371,18 @@ export class ShipActions {
   }
 
   /** `ask` on a press of Create PR: the remote is asked for a default branch
-   *  that is not known here. */
-  async status(cwd: string, ask = false): Promise<ShipStatusResult> {
+   *  that is not known here. `asked`: false for a reading nobody waits for. */
+  async status(cwd: string, ask = false, asked = true): Promise<ShipStatusResult> {
     let parsed: ReturnType<typeof parseStatusV2>;
     try {
-      parsed = parseStatusV2((await this.read(['status', '--porcelain=v2', '--branch', '--ignore-submodules=dirty'], cwd)).stdout);
+      parsed = parseStatusV2((await this.read(['status', '--porcelain=v2', '--branch', '--ignore-submodules=dirty'], cwd, asked)).stdout);
     } catch (err) {
       return folderGone(err, cwd, this.exists) ? { ok: false, error: failure(err), reason: 'missing-folder' } : { ok: false, error: failure(err) };
     }
     const [inProgress, defaultBranch, headSubject, pr] = await Promise.all([
-      this.inProgress(cwd),
-      this.defaultBranch(cwd, ask),
-      this.read(['log', '-1', '--format=%s'], cwd).then(({ stdout }) => stdout.trim()).catch(() => ''),
+      this.inProgress(cwd, asked),
+      this.defaultBranch(cwd, ask, asked),
+      this.read(['log', '-1', '--format=%s'], cwd, asked).then(({ stdout }) => stdout.trim()).catch(() => ''),
       parsed.branch ? this.prOf(cwd, parsed.branch).catch(() => null) : Promise.resolve(null),
     ]);
     return {
@@ -509,7 +509,7 @@ export class ShipActions {
         // The commits the PR shows: not on its base (gh's own per-branch
         // gh-merge-base, else the default branch).
         const pinned = await this.git(['config', '--get', `branch.${expect.branch}.gh-merge-base`], cwd).then(({ stdout }) => stdout.trim(), () => '');
-        const base = pinned || await this.defaultBranch(cwd, true);
+        const base = pinned || await this.defaultBranch(cwd, true, true);
         const run = this.gitLines(cwd);
         const refused = this.secretRefusal(
           await scanCommits(run, await reviewRange(run, expect.head, base ? `refs/remotes/origin/${base}` : null)),
