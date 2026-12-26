@@ -3209,6 +3209,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         attention={shown.attention}
         running={shownRunning}
         targets={shownTargets}
+        {...(shown.taskId && { taskId: shown.taskId })}
         t={t}
         onClose={() => useStore.getState().setBotsWorkerPanel(null)}
         onResume={shown.resumeTaskId && !readOnly && resumePort?.resumeWorker ? () => resumeShown(shown.resumeTaskId!) : undefined}

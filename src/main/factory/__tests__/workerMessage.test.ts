@@ -2,6 +2,7 @@
 // started, through the gated pane delivery, at a bounded rate.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setTaskAsks, type TaskAsks } from '../taskAsks';
 import { BOT_RPC, BOT_WORKER_MESSAGE_LIMITS } from '../../../shared/bot';
 import type { LedgerEntry } from '../../../shared/ledger';
 import type { RpcContext } from '../../../shared/rpc';
@@ -167,7 +168,14 @@ describe('worker_message', () => {
     state.refusal = 'the bot is parked (human)';
     expect(await call({ taskId: 'wtask-a1', text: 'x' }, asBot)).toMatchObject({ ok: false, code: 'not_now' });
     state.refusal = null;
+    // What the worker was asked at the start is no longer all of it (taskAsks.ts).
+    const wroteAgain = vi.fn();
+    setTaskAsks({ wroteAgain } as unknown as TaskAsks);
+    expect(await call({ taskId: 'wtask-none', text: 'x' }, asBot)).toMatchObject({ ok: false });
+    expect(wroteAgain).not.toHaveBeenCalled();
     expect(await call({ taskId: 'wtask-a1', text: 'x' }, asBot)).toEqual({ ok: true, status: 'delivered', taskId: 'wtask-a1' });
+    expect(wroteAgain.mock.calls).toEqual([['wtask-a1']]);
+    setTaskAsks(null);
   });
 });
 
