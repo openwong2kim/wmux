@@ -2,7 +2,9 @@ use crate::cmdbuilder::CommandBuilder;
 use crate::win::psuedocon::PsuedoCon;
 use crate::{Child, MasterPty, PtyPair, PtySize, PtySystem, SlavePty};
 use anyhow::Error;
-use filedescriptor::{FileDescriptor, Pipe};
+use filedescriptor::{AsRawFileDescriptor, FileDescriptor, OwnedHandle, Pipe};
+use std::os::windows::io::RawHandle;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use winapi::um::wincon::COORD;
 
@@ -24,11 +26,13 @@ impl PtySystem for ConPtySystem {
             self.dll_path.as_deref(),
         )?;
 
+        let (writer, input) = Writer::new(stdin.write);
         let master = ConPtyMasterPty {
             inner: Arc::new(Mutex::new(Inner {
                 con,
                 readable: stdout.read,
-                writable: Some(stdin.write),
+                writable: Some(writer),
+                input,
                 size,
             })),
         };
@@ -47,8 +51,35 @@ impl PtySystem for ConPtySystem {
 struct Inner {
     con: PsuedoCon,
     readable: FileDescriptor,
-    writable: Option<FileDescriptor>,
+    writable: Option<Writer>,
+    /// The writer's pipe by its value, None once the writer was dropped.
+    input: Arc<Mutex<Option<usize>>>,
     size: PtySize,
+}
+
+/// The only write end of the input pipe: dropping it is the end of input.
+struct Writer {
+    pipe: FileDescriptor,
+    input: Arc<Mutex<Option<usize>>>,
+}
+
+impl Writer {
+    fn new(pipe: FileDescriptor) -> (Self, Arc<Mutex<Option<usize>>>) {
+        let input = Arc::new(Mutex::new(Some(pipe.as_raw_file_descriptor() as usize)));
+        (Self { pipe, input: input.clone() }, input)
+    }
+}
+
+impl Drop for Writer {
+    // The pipe closes after this, so not while `with_handles` names it.
+    fn drop(&mut self) {
+        *self.input.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+impl std::io::Write for Writer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> { self.pipe.write(bytes) }
+    fn flush(&mut self) -> std::io::Result<()> { self.pipe.flush() }
 }
 
 impl Inner {
@@ -82,8 +113,50 @@ pub struct ConPtySlavePty {
     inner: Arc<Mutex<Inner>>,
 }
 
+/// What a running pseudoconsole needs to go on in another process: its control
+/// pipe, its console host and the two ends of its text. `T` is a raw handle of
+/// this process, or an owned copy.
+pub struct ConPtyHandles<T> {
+    pub control: T,
+    pub host: T,
+    pub output: T,
+    pub input: T,
+}
+
 impl ConPtyMasterPty {
     pub fn clear(&self) { self.inner.lock().unwrap().con.clear(); }
+
+    /// Run `f` with this pane's handles, which stay open until it returns: a
+    /// writer dropped meanwhile waits. None with the in-box ConPTY, or once the
+    /// writer was dropped.
+    pub fn with_handles<R>(&self, f: impl FnOnce(ConPtyHandles<RawHandle>) -> R) -> Option<R> {
+        let inner = self.inner.lock().ok()?;
+        let input = inner.input.lock().ok()?;
+        let open = (*input)?;
+        let (control, host) = inner.con.handles()?;
+        Some(f(ConPtyHandles {
+            control: control as _,
+            host: host as _,
+            output: inner.readable.as_raw_file_descriptor(),
+            input: open as _,
+        }))
+    }
+
+    /// Go on with a pane whose handles (`with_handles`) were copied into this
+    /// process. Its shell runs already, so there is no slave side.
+    pub fn adopt(handles: ConPtyHandles<OwnedHandle>, size: PtySize, dll: &Path) -> anyhow::Result<Self> {
+        let con = PsuedoCon::adopt(handles.control, handles.host, dll)?;
+        let (writer, input) = Writer::new(FileDescriptor::new(handles.input));
+        Ok(Self {
+            inner: Arc::new(Mutex::new(Inner {
+                con,
+                readable: FileDescriptor::new(handles.output),
+                writable: Some(writer),
+                input,
+                size,
+            })),
+        })
+    }
 }
 
 impl MasterPty for ConPtyMasterPty {
