@@ -122,7 +122,7 @@ const focus = async (i) => { const p = (await panes())[i]; await page.mouse.clic
 const line = async (text) => { await page.keyboard.type(text, { delay: 10 }); await wait(200); await press('Enter'); };
 const slash = (p) => p.replace(/\\/g, '/');
 async function split() { all().forEach((q) => seen.add(idOf(q))); await page.locator('[data-pane-action="split-right"]:visible').first().click(); const id = await until(() => all().map(idOf).find((x) => !seen.has(x))); if (!id) throw new Error('no split'); await wait(4500); return id; }
-let mainPid = 0; let marks = 0;
+let mainPid = 0; let cdpPort = 0; let marks = 0;
 /** The shell runs a line: a program writes a file, so an echo on the screen proves nothing by itself. */
 const mark = path.join(home, 'mark.mjs'); fs.writeFileSync(mark, "import fs from 'node:fs'; fs.writeFileSync(process.argv[2], 'ok');\n");
 const answers = async (ms = 8000) => { const f = path.join(home, `mark-${++marks}`); await line(`node "${slash(mark)}" "${slash(f)}"`); return !!await until(() => fs.existsSync(f), ms); };
@@ -203,11 +203,28 @@ rows['5'] = async () => {
   }
 };
 
+// ---- 5b: a pane that runs without the background process: the branch from the watcher, no git at each prompt
+const LOCAL = process.env.ONLY === '5b'; const gitLog = path.join(home, 'git-by-shell.log');
+function withoutDaemon() {
+  const res = path.join(path.dirname(app), 'resources'); for (const d of ['daemon-bundle', 'daemon']) if (fs.existsSync(path.join(res, d))) { fs.renameSync(path.join(res, d), path.join(res, `${d}.away`)); say('moved away', d); }
+  const real = execFileSync('where.exe', ['git.exe'], { encoding: 'utf8' }).split(/\r?\n/)[0]; say('git', real);
+  fs.writeFileSync(path.join(bin, 'git.cmd'), `@echo off\r\necho cmd %*>>"${gitLog}"\r\n"${real}" %*\r\n`); fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\necho "sh $*" >> '${slash(gitLog)}'\nexec '${slash(real)}' "$@"\n`);
+}
+rows['5b'] = async () => {
+  const asked = () => (fs.existsSync(gitLog) ? fs.readFileSync(gitLog, 'utf8').trim().split('\n').filter(Boolean) : []);
+  for (const [label, exe] of [SHELLS[1], SHELLS[2], SHELLS[3]]) {
+    const k = label.replace(/\W/g, '').toLowerCase(); const d = repo(`local-${k}`, `first-${k}`); await open(exe); await line(`cd "${label === 'Git Bash' ? slash(d) : d}"`); check(!!await shows(`first-${k}`), `5b: ${label}: the branch after cd (${JSON.stringify(await badges())})`);
+    const n = asked().length; for (let i = 0; i < 5; i++) { await press('Enter'); await wait(400); } await wait(1500); check(asked().length === n, `5b: ${label}: five prompts run no git (${JSON.stringify(asked().slice(n))})`);
+    await line(`git switch -c next-${k}`); check(!!await shows(`next-${k}`), `5b: ${label}: after git switch (${JSON.stringify(await badges())})`); check(asked().length === n + 1, `5b: ${label}: the one git typed is seen, so the count works (${JSON.stringify(asked().slice(n))})`); await shot(`5b - ${label}`);
+  }
+  check((() => { try { return !alive(daemonPid()); } catch { return true; } })(), '5b: and no background process was there');
+};
+
 // ---- 14: the window reloaded several times fast
 rows['14'] = async () => {
   await open(PS7); await split(); await wait(1500); const before = all().map(idOf).sort().join();
   for (const gap of [300, 700, 150, 1200, 400]) { await page.evaluate(() => { setTimeout(() => location.reload(), 0); }).catch(() => undefined); await wait(gap); }
-  await page.waitForSelector('[data-sidebar-row]', { timeout: 60_000 }); await wait(6000); await dismiss(); check(all().map(idOf).sort().join() === before, '14: the same panes after five reloads');
+  await wait(8000); await shot('14 - the window after five reloads'); await browser.close().catch(() => undefined); page = undefined; await connect(cdpPort); await wait(1000); await dismiss(); check(all().map(idOf).sort().join() === before, '14: the same panes after five reloads');
   for (let i = 0; i < (await panes()).length; i++) { await focus(i); check(await answers(), `14: pane ${i + 1} takes a line and runs it`); const m = `seen${Date.now() % 100000}`; await line(`echo ${m}`); await wait(1500); const p = all().map(idOf); check(p.some((x) => new RegExp(`^${m}\\s*$`, 'm').test(screen(x, 30))), `14: pane ${i + 1} shows its output`); }
   await shot('14 - after five reloads');
 };
@@ -329,7 +346,7 @@ async function browserPart(port) {
 let failed;
 try {
   say('platform', process.platform, os.release(), 'app', app, 'home', home);
-  const l = launch(); mainPid = l.pid; const up = await until(() => { try { return alive(daemonPid()); } catch { return false; } }, 90_000); if (!up) throw new Error('no background process after 90 s'); say('app', l.pid, 'daemon', daemonPid()); if (RAW) await browserPart(l.cdpPort); else { await connect(l.cdpPort); await wait(3000); await dismiss(); await wait(1500); await dismiss(); }
+  if (LOCAL) withoutDaemon(); const l = launch(); mainPid = l.pid; cdpPort = l.cdpPort; const up = LOCAL || await until(() => { try { return alive(daemonPid()); } catch { return false; } }, 90_000); if (!up) throw new Error('no background process after 90 s'); say('app', l.pid, 'daemon', LOCAL ? 'none' : daemonPid()); if (RAW) await browserPart(l.cdpPort); else { await connect(l.cdpPort); await wait(3000); await dismiss(); await wait(1500); await dismiss(); }
   for (const [name, run_] of Object.entries(rows).filter(([n]) => !process.env.ONLY || process.env.ONLY.split(',').includes(n))) {
     say(`---------------- ${name}`);
     try { await run_(); } catch (err) { check(false, `${name} broke off: ${err.stack ?? err}`); if (page) await shot(`error - ${name}`).catch(() => undefined); }
