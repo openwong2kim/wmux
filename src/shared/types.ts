@@ -1534,6 +1534,15 @@ export function sanitizePtyText(text: string): string {
 }
 
 /**
+ * sanitizePtyText for what the user typed in a pane. Ctrl+Space (with Alt too)
+ * is a key whose byte is NUL: that chunk passes as it is. A NUL among other
+ * text is no key and is removed as everywhere else.
+ */
+export function sanitizeTypedPtyText(data: string): string {
+  return data === '\x00' || data === '\x1b\x00' ? data : sanitizePtyText(data);
+}
+
+/**
  * Validates and clamps a user-supplied name string.
  * Returns the trimmed string if valid, or throws if invalid.
  */

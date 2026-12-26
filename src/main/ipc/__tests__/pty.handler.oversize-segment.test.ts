@@ -116,7 +116,7 @@ describe('pty.handler PTY_WRITE oversize segmentation (paste-truncation fix)', (
     // The daemon-mode branch (writeToSession) must also segment — it was
     // the path taken when running with the v2.9.0 daemon, so a fix that
     // only covered local-mode would still leak the bug in production.
-    expect(block).toMatch(/daemonClient\.writeToSession\(id,\s*sanitizePtyText\(segment\)\)/);
+    expect(block).toMatch(/daemonClient\.writeToSession\(id,\s*sanitizeTypedPtyText\(segment\)\)/);
   });
 
   it('warns on oversize but does not drop until the hard limit', () => {

@@ -17,7 +17,7 @@ import { writePidMap, removePidMapByPtyId } from '../../pty/pidMap';
 import { Utf8ChunkDecoder } from '../../pty/utf8ChunkDecoder';
 import { DaemonDataBatcher } from '../../pty/DaemonDataBatcher';
 import { stripPassiveInput } from '../../../shared/terminal/passiveInput';
-import { sanitizePtyText } from '../../../shared/types';
+import { sanitizePtyText, sanitizeTypedPtyText } from '../../../shared/types';
 import { isShadowWorkspaceId } from '../../../shared/pcRail/shadowId';
 import { resolveSpawnEnv } from '../../pty/resolveSpawnEnv';
 import { idleRiseTracker, paneUsageAccount } from '../../usage/idleRise';
@@ -1808,7 +1808,7 @@ export function registerPTYHandlers(
       const segments = segmentOversize(data);
       let allDelivered = true;
       for (const segment of segments) {
-        const delivered = daemonClient.writeToSession(id, sanitizePtyText(segment));
+        const delivered = daemonClient.writeToSession(id, sanitizeTypedPtyText(segment));
         if (!delivered) {
           allDelivered = false;
           break;
@@ -1846,7 +1846,7 @@ export function registerPTYHandlers(
       noteSessionInput(id, data);
       const segments = segmentOversize(data);
       for (const segment of segments) {
-        ptyManager.write(id, sanitizePtyText(segment));
+        ptyManager.write(id, sanitizeTypedPtyText(segment));
       }
       // Verdict-gate working feed (local mode's mirror of the daemon's
       // session:active → notePaneWorking): user keystrokes rebut a pending
