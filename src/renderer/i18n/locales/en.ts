@@ -5121,6 +5121,8 @@ export const en = {
   'settings.currentVersion': 'Current',
   'settings.latestVersion': 'Latest',
   'settings.updateReady': 'Update ready',
+  'settings.updateKeepsPanes': "Your panes keep running, unless this version has to restart them.",
+  'update.readyToInstallKeepsPanes': "wmux {version} is ready to install. You are running {current}. Your panes keep running, unless this version has to restart them.",
   'settings.updateEndsSessions': 'Installing closes every pane.',
   'settings.updateVerifyFailed':
     'The published update {version} could not be verified, so it was not installed. wmux tries again when the release changes.',
@@ -5918,6 +5920,13 @@ export const en = {
   'channels.memberLiveTitle': 'Agent pane is live',
   'channels.memberStaleTitle': 'Agent pane is gone or restarting',
   'channels.joinedToast': 'Added {workspace} to #{channel}',
+  'settings.keptDaemon': "Terminals still run on the version before the update",
+  'settings.keptDaemonDesc': "Version {version} keeps your open panes running. It is replaced when wmux starts and no terminal is running, or when you restart it.",
+  'settings.keptDaemonRestart': "Restart terminals…",
+  'settings.keptDaemonConfirmTitle': "Restart the terminals?",
+  'settings.keptDaemonConfirmBody': "Everything running in the terminals ends, agents and servers included. The panes come back with their text.",
+  'settings.keptDaemonConfirm': "Restart terminals",
+  'daemon.keptOlderToast': "wmux was updated and your panes kept running. Their terminal service is still version {version}; restart it in Settings › General when it suits you.",
   'daemon.replacingToast':
     'Updating the background daemon to this version — panes may pause briefly and restore automatically.',
   'daemon.linkReconnecting': "Lost the connection to the background daemon. Reconnecting…",
