@@ -38,8 +38,8 @@ afterEach(async () => {
   try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* a handle is still open */ }
 });
 
-async function until<T>(read: () => T | Promise<T>, met: (v: T) => boolean, what: string): Promise<T> {
-  const by = Date.now() + 30_000;
+async function until<T>(read: () => T | Promise<T>, met: (v: T) => boolean, what: string, ms = 30_000): Promise<T> {
+  const by = Date.now() + ms;
   for (;;) {
     let value: T | undefined;
     try { value = await read(); if (met(value)) return value; } catch { /* not yet */ }
@@ -242,6 +242,51 @@ process.stdin.on('data', (d) => { if (String(d).includes('ping')) console.log('p
     await rpc('daemon.shutdown');
     await until(() => daemons.at(-1)!.exitCode, (code) => code !== null, 'the last daemon ends');
   }, 120_000);
+
+  // An agent that sits at its limit prints nothing and sends no hook: the next daemon has to look for it.
+  it('sends the continue armed for the end of a usage limit, to an agent that has said nothing since the move', async () => {
+    fs.mkdirSync(home, { recursive: true });
+    const agentLog = path.join(home, 'agent.log');
+    const agent = path.join(process.cwd(), 'scripts', 'fixtures', 'fake-agents', 'claude.mjs');
+    const events = (): Array<{ event: string; text?: string }> => fs.readFileSync(agentLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { event: string; text?: string });
+    const first = await startDaemon();
+    const id = 'limit-pane';
+    await rpc('daemon.createSession', { id, cmd: win ? 'powershell.exe' : '/bin/sh', cwd: home, cols: 100, rows: 30 });
+    await rpc('daemon.attachSession', { id });
+    const pane = net.connect(win ? `\\\\.\\pipe\\wmux-session-${id}` : path.join(home, `session-${id}.sock`));
+    sockets.push(pane);
+    pane.on('data', () => undefined);
+    await new Promise<void>((resolve, reject) => { pane.once('connect', resolve); pane.once('error', reject); });
+    pane.write(`${read('daemon-auth-token')}\n`);
+    await until(() => text(id), (s) => s.trim() !== '', 'the shell prints');
+    pane.write(win ? `$env:FAKE_AGENT_LOG='${agentLog}'; & '${process.execPath}' '${agent}'\r` : `FAKE_AGENT_LOG='${agentLog}' '${process.execPath}' '${agent}'\r`);
+    await until(events, (all) => all.some((e) => e.event === 'start'), 'the agent starts');
+    const named = () => rpc<{ agentName: string | null; agentVerified: boolean }>('daemon.getAgentName', { id });
+    await until(named, (a) => a.agentVerified && a.agentName === 'Claude Code', 'the agent is named');
+
+    await rpc('daemon.hooks.signal', { kind: 'agent.stop_failure', agent: 'claude', ptyId: id, cwd: home, ts: Date.now(), payload: { error: 'rate_limit', last_assistant_message: "You've hit your limit" } });
+    // Due 30 s after the reset, and so only in the next daemon.
+    expect(await rpc('daemon.usageLimit.update', { id, patch: { autoResume: true, resetsAt: Date.now() + 3_000 } }, true)).toEqual({ ok: true });
+    pane.destroy();
+
+    if (win) {
+      expect(await rpc('daemon.handOver')).toMatchObject({ status: 'ok', panes: 1 });
+      await until(() => first.exitCode, (code) => code === 0, 'the first daemon ends');
+      await startDaemon();
+    } else {
+      const next = { file: runtime, args: daemonProcessArgs(bundle), env: { ...asNode, WMUX_SPAWNED_BY_VERSION: '99.0.0' } };
+      expect(await rpc('daemon.handOver', { next })).toMatchObject({ status: 'ok', panes: 1 });
+      await until(() => rpc<{ spawnedByVersion: string }>('daemon.ping'), (p) => p.spawnedByVersion === '99.0.0', 'the next daemon answers');
+    }
+    expect(events().filter((e) => e.event === 'prompt')).toEqual([]);
+    await until(named, (a) => a.agentVerified && a.agentName === 'Claude Code', 'the next daemon names the agent');
+    expect(await rpc('daemon.usageLimit.list')).toMatchObject({ limits: [{ ptyId: id, autoResume: true }] });
+    const sent = () => events().filter((e) => e.event === 'prompt').map((e) => e.text);
+    await until(sent, (all) => all.length > 0, 'the continue', 100_000);
+    expect(sent()).toEqual(['Continue from where you left off.']);
+    await rpc('daemon.shutdown');
+    await until(() => daemons.at(-1)!.exitCode, (code) => code !== null, 'the last daemon ends');
+  }, 240_000);
 
   it('keeps a resume offer nobody has used yet, makes none for a pane that never had one, and finds the text of a pane that was not saved in time', async () => {
     fs.mkdirSync(home, { recursive: true });
