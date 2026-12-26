@@ -60,6 +60,15 @@ describe('workspace archive (#1011)', () => {
     store = createTestStore([wsA, wsB], wsA.id);
   });
 
+  it('keeps the choice to resume agents after a restart through archive and restore', () => {
+    store.getState().setWorkspaceResumeAgents(wsA.id, true);
+    store.getState().archiveWorkspace(wsA.id);
+    store.getState().restoreArchivedWorkspace(store.getState().archivedWorkspaces[0].id);
+    const byName = (name: string) => store.getState().workspaces.find((w) => w.name === name);
+    expect(byName('Alpha')?.resumeAgentsOnStart).toBe(true);
+    expect(byName('Beta')?.resumeAgentsOnStart).toBeUndefined();
+  });
+
   it('never recreates a closed phone request, including after session restoration', () => {
     const id = 'ws-phone-01234567-89ab-4cde-8123-456789abcdef';
     store.getState().addWorkspace('Phone', undefined, id);
