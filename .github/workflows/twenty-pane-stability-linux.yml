@@ -10,7 +10,7 @@ on:
         options: [linux, macos]
         default: linux
       packages:
-        description: The run that holds linux-new or macos-new
+        description: The run that holds linux-new or macos-new, or a released tag
         required: true
       rows:
         description: Which rows, empty for all
@@ -35,12 +35,17 @@ jobs:
       - name: Get the package
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download ${{ inputs.packages }} -R ${{ github.repository }} -n ${{ inputs.system }}-new -D packages
+        run: |
+          case "${{ inputs.packages }}" in
+            v*) gh release download ${{ inputs.packages }} -R ${{ github.repository }} -D packages -p "${{ inputs.system == 'macos' && '*darwin*arm64*.zip' || '*amd64.deb' }}" ;;
+            *) gh run download ${{ inputs.packages }} -R ${{ github.repository }} -n ${{ inputs.system }}-new -D packages ;;
+          esac
+          ls -l packages
       - name: Install it
         run: |
           set -euo pipefail
           if [ "$RUNNER_OS" = macOS ]; then
-            ditto -xk packages/wmux.app.zip /Applications
+            ditto -xk packages/*.zip /Applications
           else
             sudo bash -c 'grep -rlE "packages\.microsoft\.com|dl\.google\.com" /etc/apt/sources.list.d/ 2>/dev/null | xargs -r rm -f'
             sudo apt-get -o Acquire::Retries=3 update

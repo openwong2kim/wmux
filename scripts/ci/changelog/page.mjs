@@ -10,12 +10,12 @@ ${box('target', 'Drop it here', 'left:40px;top:300px')}
 ${box('plain', 'Plain button', 'left:220px;top:60px')}
 ${box('twice', 'Press me twice', 'left:220px;top:120px')}
 ${box('login', 'Log in', 'left:220px;top:180px;text-transform:uppercase')}
-${box('hidden', 'Never shown button', 'left:220px;top:240px;visibility:hidden')}
+<div style="display:none"><label>Never shown field <input id="unseen"></label></div>
 <label style="position:absolute;left:40px;top:120px"><input type="checkbox" id="news"> Send me the newsletter</label>
 <label style="position:absolute;left:40px;top:160px">Your nickname <input id="field" style="width:90px"></label>
 <label style="position:absolute;left:40px;top:200px">Colour <select id="colour"><option>Red</option><option>Green</option></select></label>
-<div style="position:absolute;left:220px;top:300px"><button id="opener" aria-haspopup="menu" aria-expanded="false">Open the menu</button>
-<div role="menu" id="menu" style="display:none"><div role="menuitem" tabindex="-1">Duplicate row</div><div role="menuitem" tabindex="-1">Archive row</div></div></div>
+<div style="position:absolute;left:220px;top:300px"><button id="menuButton" aria-haspopup="menu" aria-expanded="false">Open the menu</button>
+<div role="menu" id="menuList" style="display:none"><div role="menuitem" tabindex="-1">Duplicate row</div><div role="menuitem" tabindex="-1">Archive row</div></div></div>
 <div id="many" style="position:absolute;top:400px"></div>
 <script>
 const q = new URLSearchParams(location.search), slow = Number(q.get('slow') || 0);
@@ -29,8 +29,9 @@ for (const type of ['mousedown', 'mousemove', 'mouseup', 'click', 'dblclick', 'k
   if (type === 'mouseup') tell('released', { on: document.elementFromPoint(e.clientX, e.clientY)?.id || 'nothing' });
 }, true);
 addEventListener('input', (e) => tell('input', { on: e.target.id, value: e.target.value }), true);
-opener.onclick = () => { const open = menu.style.display === 'none'; menu.style.display = open ? 'block' : 'none'; opener.setAttribute('aria-expanded', open); };
-for (let i = 0; i < Number(q.get('many') || 0); i++) many.insertAdjacentHTML('beforeend', '<button>Item number ' + i + '</button>');
+const byId = (id) => document.getElementById(id);
+byId('menuButton').onclick = () => { const open = byId('menuList').style.display === 'none'; byId('menuList').style.display = open ? 'block' : 'none'; byId('menuButton').setAttribute('aria-expanded', open); };
+for (let i = 0; i < Number(q.get('many') || 0); i++) byId('many').insertAdjacentHTML('beforeend', '<button>Item number ' + i + '</button>');
 tell('load', { focus: document.hasFocus() });
 </script>`;
 

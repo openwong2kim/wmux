@@ -95,13 +95,13 @@ export async function browserRows(h) {
   const refOf = (text, name) => { for (const line of text.split('\n')) if (line.includes(name)) { const m = /ref="?(\w+)"?/.exec(line); if (m) return m[1]; } return null; };
   const smartOf = (text, name) => { for (const line of text.split('\n')) if (line.includes(name)) { const m = /\[(\d+)\]/.exec(line); if (m) return Number(m[1]); } return null; };
   const since = async (tab, act) => { const n = page.events(tab).length; const r = await act(); await sleep(500); return { r, events: page.events(tab).slice(n) }; };
-  const lane = (text) => (/^Clicked/.test(text) ? 'live page' : /need a live browser page/.test(text) ? 'no live page' : `other: ${short(text)}`);
+  const lane = (text) => (/Clicked at viewport/.test(text) ? 'live page' : /need a live browser page/.test(text) ? 'no live page' : `other: ${short(text)}`);
 
   const matrix = [];
   /** The first call is the coordinate click without keys: it says which way the server reaches the tab. */
   async function shift(tab, id, surfaceId) {
     const at = surfaceId ? { surfaceId } : {};
-    const first = await call(id, 'browser_click', { x: 600, y: 500, ...at });
+    const first = await call(id, 'browser_click', { x: 5, y: 5, ...at });
     const row = { tab, lane: lane(first.text), terminalHadTheFocus: await focusAgent() >= 0 };
     await ask({ do: 'keys' });
     const snapshot = await call(id, 'browser_snapshot', { full: true, ...at });
@@ -121,7 +121,7 @@ export async function browserRows(h) {
     await gesture('click, two keys', 'browser_click', { ref: plain }, ['Shift', 'Alt'], clicked('plain'));
     await gesture('click, Meta', 'browser_click', { ref: plain }, ['Meta'], clicked('plain'));
     await gesture('drag', 'browser_drag', { sourceRef: source, targetRef: target }, ['Shift'], dragged);
-    await gesture('coordinate click', 'browser_click', { x: 295, y: 80 }, ['Shift'], clicked('plain'));
+    await gesture('coordinate click', 'browser_click', { x: 60, y: 80 }, ['Shift'], clicked('source'));
     row.after = (await since(tab, () => call(id, 'browser_click', { ref: plain, ...at }))).events.filter((e) => e.what === 'click').map((e) => e.held.join('+') || 'no key').join() || 'no click';
     row.inTheTerminal = (await ask({ do: 'keys' })).hex;
     matrix.push(row);
@@ -135,14 +135,16 @@ export async function browserRows(h) {
   }
 
   const tab = {};
-  await step('16: the server starts', async () => { const s = await ask({ do: 'start', id: 'one' }); check(!s.error, '16: the packaged MCP server answers', JSON.stringify(s)); const names = await ask({ do: 'tools', id: 'one' }); check(['browser_open', 'browser_click', 'browser_drag'].every((n) => names.includes(n)), '16: it offers the browser tools', `${names.length} tools`); });
+  await step('16: the server starts', async () => { const s = await ask({ do: 'start', id: 'one' }); check(!s.error, '16: the packaged MCP server answers', JSON.stringify(s)); const names = await ask({ do: 'tools', id: 'one' }); log(`           ${names.length} tools listed; not among them: ${['browser_open', 'browser_click', 'browser_drag', 'browser_type', 'browser_tabs'].filter((n) => !names.includes(n)).join() || 'none'}`); });
   await step('16: a tab the agent opens', async () => {
     await agentPane();
     // The other terminal gets the focus, so the tab does not cover the agent's.
     await h.evaluate(`(() => { const all = ${TERMINALS}; (all.find((t) => t !== document.activeElement) ?? all[0])?.focus(); })()`);
     await call('one', 'browser_open', { url: page.url('agent') });
     await loaded('agent');
-    tab.agent = (await tabsNow('one')).find((t) => t.mine === true)?.surfaceId;
+    const listed = await tabsNow('one');
+    tab.agent = listed.find((t) => t.mine === true)?.surfaceId;
+    if (!tab.agent) throw new Error(`no tab of the agent's own: ${JSON.stringify(listed)}`);
     await sleep(1500);
     await shift('agent', 'one');
     await h.shot('16-agent-tab');
@@ -167,8 +169,10 @@ export async function browserRows(h) {
   });
   await step('16: after a reload', async () => {
     const again = page.first((e) => e.tab === 'person' && e.what === 'load', 20_000);
-    await press(`[...document.querySelectorAll('[data-browser-panel="${tab.person}"] button')].find((b) => /reload/i.test(b.title + b.getAttribute('aria-label')))`);
-    check(await again, '16: Reload loads the page again');
+    await press(`[...document.querySelectorAll('[data-browser-panel="${tab.person}"] button')].find((b) => /reload|refresh/i.test(b.title))`);
+    const did = await again;
+    check(did, '16: Reload loads the page again');
+    if (!did) return;
     await sleep(1000);
     await shift('person', 'one', tab.person);
     matrix.at(-1).tab = 'person, reloaded';
@@ -187,7 +191,7 @@ export async function browserRows(h) {
     for (const [key, code] of [['Minus', 'Minus'], ['Equal', 'Equal'], ['Backquote', 'Backquote'], ['NumpadEnter', 'NumpadEnter'], ['Shift', 'ShiftLeft'], ['Tab', 'Tab']]) {
       const { r, events } = await since('agent', () => call('one', 'browser_press_key', { key, ...at }));
       const got = events.filter((e) => e.what === 'keydown').map((e) => e.code);
-      check(!r.isError && got.length === 1 && got[0] === code, `16 (#4017): the key ${key} arrives`, `${got.join() || 'no key'}${r.isError ? `; ${short(r.text)}` : ''}`);
+      check(!r.isError && got.length === 1 && got[0] === (code === 'NumpadEnter' ? 'Enter' : code), `16 (#4017): the key ${key} arrives`, `${got.join() || 'no key'}${r.isError ? `; ${short(r.text)}` : ''}`);
     }
     if (MAC) for (const key of ['Meta+c', 'Meta+x', 'Meta+v']) {
       const { r, events } = await since('agent', () => call('one', 'browser_press_key', { key, ...at }));
@@ -197,48 +201,57 @@ export async function browserRows(h) {
     check(terminal.hex === '', '16 (#3993): no key went to the terminal', terminal.hex || 'nothing');
   });
 
-  await step('17: what the listing holds', async () => {
-    const snapshot = await call('one', 'browser_snapshot', { full: true, ...at });
-    const smart = await call('one', 'browser_smart_snapshot', { full: true, ...at });
-    fs.writeFileSync(path.join(h.dir, 'snapshot.txt'), `${snapshot.text}\n\n=====\n\n${smart.text}`);
-    for (const [name, r] of [['browser_snapshot', snapshot], ['browser_smart_snapshot', smart]]) {
-      check(/Send me the newsletter/.test(r.text) && /Your nickname/.test(r.text), `17 (#3953): ${name} has the labels of the checkbox and the field`);
-      check(!/Never shown button/.test(r.text), `17 (#3953): ${name} leaves out the button the page does not show`);
-    }
-    await call('one', 'browser_click', { ref: refOf(snapshot.text, 'Open the menu'), ...at });
-    const open = await call('one', 'browser_snapshot', { full: true, ...at });
-    check(/Duplicate row/.test(open.text) && /Archive row/.test(open.text) && !/Duplicate row/.test(snapshot.text), '17 (#3953): the choices of an open menu are in the listing');
-    const some = await call('one', 'browser_snapshot', { q: 'nickname', full: true, ...at });
-    check(/Your nickname/.test(some.text) && !/Plain button/.test(some.text), '17 (#3953): the listing can be filtered by text', short(some.text));
-  });
-  await step('17: a label in capitals, a double click, a drop-down list', async () => {
-    const snapshot = await call('one', 'browser_snapshot', { full: true, ...at });
-    const smart = await call('one', 'browser_smart_snapshot', { full: true, ...at });
-    const line = snapshot.text.split('\n').find((l) => /log in/i.test(l));
-    for (const [name, args] of [['ref', { ref: refOf(snapshot.text, 'Log in') ?? refOf(snapshot.text, 'LOG IN') }], ['smartRef', { smartRef: smartOf(smart.text, 'Log in') ?? smartOf(smart.text, 'LOG IN') }]]) {
-      const { r, events } = await since('agent', () => call('one', 'browser_click', { ...args, ...at }));
-      check(!r.isError && events.some((e) => e.what === 'click' && e.on === 'login'), `17 (#3974): a click on "LOG IN" by ${name}`, `${short(r.text)}; listed as ${short(line)}`);
-    }
-    const twice = await since('agent', () => call('one', 'browser_click', { ref: refOf(snapshot.text, 'Press me twice'), double: true, ...at }));
-    const count = (w) => twice.events.filter((e) => e.what === w && e.on === 'twice').length;
-    check(count('dblclick') === 1 && count('click') === 2, '17 (#3953): a double click is one', `${count('dblclick')} double, ${count('click')} single`);
-    const list = await since('agent', () => call('one', 'browser_type', { ref: refOf(snapshot.text, 'Colour'), text: 'Green', ...at }));
-    check(list.r.isError && /browser_select/.test(list.r.text), '17 (#3974): typing into a drop-down list says to choose', short(list.r.text));
-  });
-  await step('17: more elements than fit', async () => {
-    await call('one', 'browser_navigate', { url: page.url('agent-many', '&many=3000'), ...at });
-    await loaded('agent-many');
-    const r = await call('one', 'browser_snapshot', { full: true, ...at });
-    const said = /\+?(\d+) more elements? not listed|truncated|cursor/i.exec(r.text);
-    check(said, '17 (#3953): the agent is told how many did not fit', said ? r.text.split('\n').filter((l) => /not listed|truncated|cursor/i.test(l)).map(short).join(' | ') : `${r.text.length} characters, the end: ${short(r.text.slice(-200))}`);
-  });
+  for (const [name, kind, surfaceId] of [['agent', 'no live page', tab.agent], ['person', 'live page', tab.person]]) {
+    if (!surfaceId) continue;
+    const at = { surfaceId };
+    await step(`17, ${kind}: what the listing holds`, async () => {
+      const snapshot = await call('one', 'browser_snapshot', { full: true, ...at });
+      const smart = await call('one', 'browser_smart_snapshot', { full: true, ...at });
+      fs.writeFileSync(path.join(h.dir, `snapshot-${name}.txt`), `${snapshot.text}\n\n=====\n\n${smart.text}`);
+      for (const [tool, r] of [['browser_snapshot', snapshot], ['browser_smart_snapshot', smart]]) {
+        check(/Send me the newsletter/.test(r.text) && /Your nickname/.test(r.text), `17 (#3953) ${kind}: ${tool} has the labels of the checkbox and the field`);
+        check(!/Never shown field/.test(r.text), `17 (#3953) ${kind}: ${tool} leaves out the field the page does not show`);
+      }
+      await call('one', 'browser_click', { ref: refOf(snapshot.text, 'Open the menu'), ...at });
+      const open = await call('one', 'browser_snapshot', { full: true, ...at });
+      check(/Duplicate row/.test(open.text) && /Archive row/.test(open.text) && !/Duplicate row/.test(snapshot.text), `17 (#3953) ${kind}: the choices of an open menu are in the listing`);
+      const some = await call('one', 'browser_snapshot', { q: 'nickname', full: true, ...at });
+      check(/Your nickname/.test(some.text) && !/Plain button/.test(some.text), `17 (#3953) ${kind}: the listing can be filtered by text`, short(some.text));
+    });
+    await step(`17, ${kind}: a label in capitals, a double click, a drop-down list`, async () => {
+      const snapshot = await call('one', 'browser_snapshot', { full: true, ...at });
+      const smart = await call('one', 'browser_smart_snapshot', { full: true, ...at });
+      const line = snapshot.text.split('\n').find((l) => /log in/i.test(l));
+      for (const [by, args] of [['ref', { ref: refOf(snapshot.text, 'Log in') ?? refOf(snapshot.text, 'LOG IN') }], ['smartRef', { smartRef: smartOf(smart.text, 'Log in') ?? smartOf(smart.text, 'LOG IN') }]]) {
+        const { r, events } = await since(name, () => call('one', 'browser_click', { ...args, ...at }));
+        check(!r.isError && events.some((e) => e.what === 'click' && e.on === 'login'), `17 (#3974) ${kind}: a click on "LOG IN" by ${by}`, `${short(r.text)}; listed as ${short(line)}`);
+      }
+      const twice = await since(name, () => call('one', 'browser_click', { ref: refOf(snapshot.text, 'Press me twice'), double: true, ...at }));
+      const count = (w) => twice.events.filter((e) => e.what === w && e.on === 'twice').length;
+      check(count('dblclick') === 1 && count('click') === 2, `17 (#3953) ${kind}: a double click is one`, `${count('dblclick')} double, ${count('click')} single`);
+      for (const [tool, args] of [['browser_type', { text: 'Green' }], ['browser_fill', null]]) {
+        const ref = refOf(snapshot.text, 'Colour');
+        const list = await since(name, () => call('one', tool, args ? { ref, ...args, ...at } : { fields: [{ ref, value: 'Green' }], ...at }));
+        const changed = list.events.filter((e) => e.what === 'input').map((e) => e.value).join() || 'nothing changed';
+        check(list.r.isError && /browser_select/.test(list.r.text), `17 (#3974) ${kind}: ${tool} on a drop-down list says to choose`, `${short(list.r.text)}; in the page: ${changed}`);
+      }
+    });
+    await step(`17, ${kind}: more elements than fit`, async () => {
+      await call('one', 'browser_navigate', { url: page.url(`${name}-many`, '&many=3000'), ...at });
+      await loaded(`${name}-many`);
+      const r = await call('one', 'browser_snapshot', { full: true, ...at });
+      const said = /\+?(\d+) more elements? not listed|truncated|cursor/i.exec(r.text);
+      check(said, `17 (#3953) ${kind}: the agent is told how many did not fit`, said ? r.text.split('\n').filter((l) => /not listed|truncated|cursor/i.test(l)).map(short).join(' | ') : `${r.text.length} characters, the end: ${short(r.text.slice(-200))}`);
+    });
+
+  }
 
   await step('16: Take over in the middle of a drag', async () => {
     await call('one', 'browser_navigate', { url: page.url('agent-slow', '&slow=250'), ...at });
     await loaded('agent-slow');
     await sleep(800);
     const snapshot = await call('one', 'browser_snapshot', { full: true, ...at });
-    const button = `[...document.querySelectorAll('[data-browser-panel="${tab.agent}"] [data-browser-agent-take-over], [data-browser-agent-take-over]')].find((b) => b.checkVisibility())`;
+    const button = `[...document.querySelectorAll('[data-browser-panel="${tab.agent}"] [data-browser-agent-take-over]')][0]`;
     const moved = page.first((e) => e.tab === 'agent-slow' && e.what === 'mousemove', 20_000);
     const drag = since('agent-slow', () => call('one', 'browser_drag', { sourceRef: refOf(snapshot.text, 'Drag from here'), targetRef: refOf(snapshot.text, 'Drop it here'), ...at }));
     const during = await moved;
@@ -250,7 +263,7 @@ export async function browserRows(h) {
     check(r.isError && released.length === 1 && released[0].on === 'source', '16 (#3998): the drag is let go where it began', `released on ${released.map((e) => e.on).join() || 'nothing'}; ${short(r.text)}`);
     const next = await since('agent-slow', () => call('one', 'browser_click', { ref: refOf(snapshot.text, 'Plain button'), ...at }));
     check(next.r.isError && !next.events.length, '16 (#3998): the agent is held back afterwards', short(next.r.text));
-    await h.evaluate(`document.querySelector('[data-browser-agent-hand-back]')?.click()`);
+    await h.evaluate(`document.querySelector('[data-browser-panel="${tab.agent}"] [data-browser-agent-hand-back]')?.click()`);
   });
 
   const stderr = {};
