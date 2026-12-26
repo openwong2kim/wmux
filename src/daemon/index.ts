@@ -231,6 +231,7 @@ import { deliveryPresence, holdsInputMidTurn, promptGrant, type DeliveryPresence
 import { deliveryFrameOf } from './deliveryComposer';
 import { noteScreenRepairNudge, onUnseenScreenCheckpoint, pauseScreenCheckpoints, releaseScreenRepairLineage, takeScreenCheckpoint } from './screenCheckpoint';
 import { startLoopSaturationMonitor } from './loopSaturation';
+import { followScreenRules } from '../shared/screenRules/signedUpdate';
 import { repairUnseenScreen } from './screenCheckpointRepair';
 import { AgentProcessTracker, agentProcessExitEvent, type LiveCheck } from './AgentProcessTracker';
 import { CustomAgentNames } from './customAgentNames';
@@ -1529,6 +1530,8 @@ startLoopSaturationMonitor();
 // at the OS pipe layer and never reaches disk. After this call the same
 // lines land in ~/.wmux/logs/daemon-YYYY-MM-DD.log.
 initDaemonLogSink(wmuxDir);
+// Screen rules newer than this build's, when their signer is known (none is yet: screenRules/remote.ts).
+followScreenRules({ dir: wmuxDir, log });
 
 // B′ daemon auto-replace: the app version that spawned this process, captured
 // once at load from the env the launcher injects unconditionally. The sentinel

@@ -64,7 +64,7 @@ process.on('uncaughtException', (err) => {
 import { markBoot, emitBootSummary } from './util/bootTrace';
 import * as path from 'path';
 import * as os from 'os';
-import { app, BrowserWindow, dialog, ipcMain, powerMonitor, screen, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, powerMonitor, screen, shell } from 'electron';
 import { checkUserDataIsolation, claimPortableDataNotice, mayInstallDarwinCliShim, PORTABLE_DATA_SUFFIX, shouldUsePortableData } from './dataIsolation';
 import { createWindow, loadMainRenderer } from './window/createWindow';
 import { attachDesktopPresenceReporter, reportDesktopPresence } from './window/desktopPresence';
@@ -240,6 +240,7 @@ import { setConfiguredFirstPartyClients } from './mcp/firstParty';
 import { readConfiguredFirstPartyClients } from './mcp/firstPartyConfig';
 import { ClaudeWorker } from './a2a/ClaudeWorker';
 import { AutoUpdater } from './updater/AutoUpdater';
+import { followScreenRules, startScreenRulesFetch } from '../shared/screenRules/signedUpdate';
 import { squirrelInstallRootFor, warnOnInstallIntegrityGap } from './updater/installIntegrity';
 import { keepOneStartMenuEntry, shouldWriteStartMenuEntry } from './notification/startMenuEntry';
 import { readDaemonPid } from './updater/installTeardown';
@@ -3872,6 +3873,10 @@ app.on('ready', async () => {
     .then(() => clearDeletedBotBrowsers(app.getPath('userData'), getBotStore()?.listRemoved() ?? []))
     .catch((err) => console.warn(`[bot-browser] deleted bots' browser data not checked: ${String(err)}`));
   autoUpdater.start();
+  // Both do nothing until a release names a signing key and an address (screenRules/remote.ts).
+  const screenRules = { dir: getWmuxDir(), log: (level: 'info' | 'warn', message: string) => console[level](message) };
+  followScreenRules(screenRules);
+  startScreenRulesFetch({ ...screenRules, fetch: (url, init) => net.fetch(url, init) });
   markBoot('ready-end');
   // Log sink is up by now, so the summary line (unlike the early per-mark
   // stderr lines) is durably teed into the daily log file for postmortems.
