@@ -1,129 +1,224 @@
-# THROWAWAY: the job first-run e2e (ubuntu-latest) of ci/linux-first-run-check, once.
 name: Twenty-pane stability (Linux)
+
+# THROWAWAY (branch ci/linux-first-run): the first wave of 4.21.0 as a packaged
+# app: starts, what is in the packages, updates with panes running.
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      system:
+        description: Which system
+        type: choice
+        options: [all, linux, macos, windows]
+        default: all
+
 permissions:
   contents: read
+  actions: read
+
+env:
+  BEFORE: 754acf232fb5715b0fdad9292f0c52d7ceec479b
+  SET_VERSION: for (const f of ["package.json","package-lock.json"]) { const j = JSON.parse(fs.readFileSync(f)); j.version = process.env.V; if (j.packages) j.packages[""].version = process.env.V; fs.writeFileSync(f, JSON.stringify(j, null, 2) + "\n"); }
+
 jobs:
-  changes:
-    runs-on: ubuntu-latest
-    outputs:
-      app: "true"
+  linux:
+    name: Linux (ubuntu-22.04), build, starts, files
+    if: inputs.system == 'all' || inputs.system == 'linux'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
     steps:
-      - run: echo the app counts as changed
-  native-core:
-    name: native core (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        id: node
-        with:
-          node-version: ">=24.21.0 <25"
-          cache: npm
-      - name: Use npm 11
-        run: npm install -g npm@11
-      - name: Restore node_modules
-        id: node-modules
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-${{ hashFiles('package-lock.json', 'patches/**', 'scripts/fix-node-pty.js', 'scripts/apply-patches.mjs') }}
-      - name: Install dependencies
-        if: steps.node-modules.outputs.cache-hit != 'true'
-        run: npm ci
-      - name: Build the terminal core
-        uses: ./.github/actions/terminal-core
-      - name: Upload the terminal core
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: terminal-core-${{ runner.os }}
-          path: |
-            core/wmux-term/dist/native-core/
-            dist/wmux-native/
-          retention-days: 3
-          if-no-files-found: error
-  first-run-e2e-linux:
-    name: first-run e2e (${{ matrix.os }})
-    needs:
-      - native-core
-      - changes
-    if: ${{ !cancelled() }}
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
-    timeout-minutes: 30
-    strategy:
-      matrix:
-        include:
-          - os: ubuntu-latest
-            app: out/wmux-linux-x64/wmux
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: needs.changes.outputs.app != 'false'
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        if: needs.changes.outputs.app != 'false'
-        id: node
+          fetch-depth: 0
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ">=24.21.0 <25"
+          node-version: 22
           cache: npm
-      - name: Use npm 11
-        if: needs.changes.outputs.app != 'false'
+      - &npm
+        name: Use npm 11
         run: npm install -g npm@11
-      - name: Restore node_modules
-        if: needs.changes.outputs.app != 'false'
-        id: node-modules
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-${{ hashFiles('package-lock.json', 'patches/**', 'scripts/fix-node-pty.js', 'scripts/apply-patches.mjs') }}
-      - name: Install dependencies
-        if: needs.changes.outputs.app != 'false' && steps.node-modules.outputs.cache-hit != 'true'
-        run: npm ci
-      - name: Build the terminal core
-        if: needs.changes.outputs.app != 'false' && runner.os == 'macOS'
-        uses: ./.github/actions/terminal-core
-      - name: Download the terminal core
-        if: needs.changes.outputs.app != 'false' && runner.os != 'macOS'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: terminal-core-${{ runner.os }}
-      - name: Build the native helper
-        if: needs.changes.outputs.app != 'false' && runner.os == 'Windows'
+      - name: Install Linux build dependencies
         run: |
-          rustup toolchain install stable --profile minimal
-          node scripts/build-native-hooks.mjs
+          set -euo pipefail
+          sudo bash -c 'grep -rlE "packages\.microsoft\.com|dl\.google\.com" /etc/apt/sources.list.d/ 2>/dev/null | xargs -r rm -f'
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y build-essential libxss1 rpm fakeroot xvfb
+      - &version
+        name: Version 4.21.0
+        shell: bash
+        env: { V: 4.21.0 }
+        run: node -e "$SET_VERSION"
+      - &deps
+        name: Install dependencies
+        run: npm ci
+      - &core
+        name: Build the terminal core
+        uses: ./.github/actions/terminal-core
+      - &hooks
+        name: Build the native hook bridge
+        run: node scripts/build-native-hooks.mjs
+      - &make
+        name: Build & Make
+        env:
+          WMUX_PACKAGE_TERMINAL_CORE: '1'
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: npm run make
+      - &bundle
+        name: Release bundle has no fake agent
+        run: node scripts/check-release-bundle.mjs out
+      - name: Keep the packages
+        run: |
+          mkdir -p packages evidence
+          find out/make -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} packages/ \;
+          node scripts/ci/update-test/package-files.mjs list out/wmux-linux-x64 evidence/files-after.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-new
+          path: packages/
+          compression-level: 1
+          retention-days: 3
+      - name: Starts
+        run: |
+          sudo apt-get install -y ./packages/*.deb
+          xvfb-run -a -s '-screen 0 1600x1000x24' node scripts/ci/update-test/starts.mjs --exe /usr/lib/wmux/wmux --resources /usr/lib/wmux/resources --version 4.21.0 --out evidence
+      - &before
+        name: The same package from before the wave
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          V: 4.21.0
+          WMUX_PACKAGE_TERMINAL_CORE: '1'
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          set -euo pipefail
+          cp scripts/ci/update-test/package-files.mjs "$RUNNER_TEMP/package-files.mjs"
+          mv out out-after
+          git checkout --quiet --force "$BEFORE"
+          node -e "$SET_VERSION"
+          npm run package
+          node "$RUNNER_TEMP/package-files.mjs" list "$(ls -d out/wmux-*)" evidence/files-before.json
+          node "$RUNNER_TEMP/package-files.mjs" compare evidence/files-before.json evidence/files-after.json | tee evidence/files.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: evidence-starts-linux
+          path: evidence/
+          retention-days: 14
+
+  macos:
+    name: macOS (macos-15), build, starts, files
+    if: inputs.system == 'all' || inputs.system == 'macos'
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - *checkout
+      - *node
+      - *npm
+      - *version
+      - *deps
+      - *core
+      - *hooks
       - name: Package
-        if: needs.changes.outputs.app != 'false'
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: npm run package
-      - name: Release bundle has no fake agent
-        if: needs.changes.outputs.app != 'false'
-        run: node scripts/check-release-bundle.mjs out
-      - name: Give the sandbox helper its rights (Linux)
-        if: needs.changes.outputs.app != 'false' && runner.os == 'Linux'
-        run: sudo chown root:root out/wmux-linux-x64/chrome-sandbox && sudo chmod 4755 out/wmux-linux-x64/chrome-sandbox
-      - name: First-run scenario
-        if: needs.changes.outputs.app != 'false'
-        env:
-          WMUX_E2E_REQUIRE_NATIVE_HELPER: ${{ runner.os == 'Windows' && '1' || '' }}
-        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npm run e2e:first-run -- --app ${{ matrix.app }}
-      - name: Upload first-run evidence
-        if: needs.changes.outputs.app != 'false' && failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - *bundle
+      - name: Keep the package
+        run: |
+          mkdir -p packages evidence
+          ditto -ck --keepParent out/wmux-darwin-arm64/wmux.app packages/wmux.app.zip
+          node scripts/ci/update-test/package-files.mjs list out/wmux-darwin-arm64 evidence/files-after.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: first-run-e2e-${{ matrix.os }}
-          path: e2e/artifacts/first-run/
-          if-no-files-found: ignore
-      - name: Nothing the app is built from changed
-        if: needs.changes.outputs.app == 'false'
-        run: echo "Only docs, tests or other workflows changed; the packaged app is the one main has."
+          name: macos-new
+          path: packages/
+          compression-level: 0
+          retention-days: 3
+      - name: Starts
+        run: |
+          ditto out/wmux-darwin-arm64/wmux.app /Applications/wmux.app
+          node scripts/ci/update-test/starts.mjs --exe /Applications/wmux.app/Contents/MacOS/wmux --resources /Applications/wmux.app/Contents/Resources --version 4.21.0 --out evidence
+      - *before
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: evidence-starts-macos
+          path: evidence/
+          retention-days: 14
+
+  windows:
+    name: Windows (windows-latest), build, starts, files
+    if: inputs.system == 'all' || inputs.system == 'windows'
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - *checkout
+      - *node
+      - *npm
+      - *version
+      - *deps
+      - *core
+      - *hooks
+      - *make
+      - *bundle
+      - name: Keep the package
+        shell: bash
+        run: |
+          mkdir -p packages evidence
+          cp out/make/squirrel.windows/x64/*.Setup.exe packages/
+          node scripts/ci/update-test/package-files.mjs list out/wmux-win32-x64 evidence/files-after.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-new
+          path: packages/
+          compression-level: 0
+          retention-days: 3
+      - name: Install it
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem packages\*.Setup.exe).FullName
+          $p = Start-Process $setup -ArgumentList '--silent' -Wait -PassThru; "exit $($p.ExitCode)"
+          Start-Sleep 15
+          # It may have opened by itself; the test starts it.
+          Get-Process wmux -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep 3
+          Remove-Item -Recurse -Force "$HOME\.wmux", "$env:APPDATA\wmux", "$HOME\.cache\wmux-cdp" -ErrorAction SilentlyContinue
+          Get-ChildItem $env:LOCALAPPDATA\wmux
+      - name: Starts
+        shell: pwsh
+        run: node scripts/ci/update-test/starts.mjs --exe "$env:LOCALAPPDATA\wmux\app-4.21.0\wmux.exe" --resources "$env:LOCALAPPDATA\wmux\app-4.21.0\resources" --version 4.21.0 --out evidence
+      - *before
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: evidence-starts-windows
+          path: evidence/
+          retention-days: 14
+
+  # The version after this one, for the update over a running wmux.
+  windows-next:
+    name: Windows, build 4.21.1
+    if: inputs.system == 'all' || inputs.system == 'windows'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *node
+      - *npm
+      - name: Version 4.21.1
+        shell: bash
+        env: { V: 4.21.1 }
+        run: node -e "$SET_VERSION"
+      - *deps
+      - *core
+      - *hooks
+      - *make
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-next
+          path: out/make/squirrel.windows/x64/*.Setup.exe
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
