@@ -2,7 +2,9 @@
 // Throwaway, never merged: changelog entries of 4.21.0, tried in the packaged app on Windows.
 //   node scripts/throwaway-changelog.mjs <packaged executable>
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
@@ -206,6 +208,86 @@ rows['14'] = async () => {
   await page.waitForSelector('[data-sidebar-row]', { timeout: 60_000 }); await wait(6000); await dismiss(); check(all().map(idOf).sort().join() === before, '14: the same panes after five reloads');
   for (let i = 0; i < (await panes()).length; i++) { await focus(i); check(await answers(), `14: pane ${i + 1} takes a line and runs it`); const m = `seen${Date.now() % 100000}`; await line(`echo ${m}`); await wait(1500); const p = all().map(idOf); check(p.some((x) => new RegExp(`^${m}\\s*$`, 'm').test(screen(x, 30))), `14: pane ${i + 1} shows its output`); }
   await shot('14 - after five reloads');
+};
+
+// ---- shared by 2, 3 and 4: the Git page of the repository the pane is in
+fs.writeFileSync(path.join(home, '.gitconfig'), '[user]\n\tname = Someone\n\temail = someone@example.com\n[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n[protocol "file"]\n\tallow = always\n');
+const inRepo = async (d) => { await page.locator('[data-sidebar-nav="home"]').first().click(); await wait(500); await open(PS7); await line(`cd "${d}"`); await wait(3000); };
+const gitPage = async () => { await page.locator('[data-sidebar-nav="git"]').first().click(); await page.locator('[data-git-page]').waitFor(); await wait(2500); };
+const ship = () => page.evaluate(() => { const e = document.querySelector('[data-git-ship]'); if (!e) return null; const b = e.querySelector('[data-git-ship-primary]'); return { step: e.getAttribute('data-git-ship'), label: b?.textContent, disabled: b?.disabled, reason: [...e.querySelectorAll('[data-git-ship-reason]')].map((x) => x.textContent).join(' ') }; });
+const shipReady = (want, ms = 15_000) => until(async () => { const x = await ship(); return x && (!want || x.step === want) ? x : null; }, ms);
+const origin = (name) => { const d = path.join(home, 'work', `${name}.git`); fs.mkdirSync(d, { recursive: true }); git(d, 'init', '-q', '--bare', '-b', 'main'); return d; };
+
+// ---- 2: the same numbers everywhere, and git's own beside them
+rows['2'] = async () => {
+  const sub = repo('sub', 'main'); const d = path.join(home, 'work', 'numbers'); fs.mkdirSync(d); git(d, 'init', '-q', '-b', 'counted'); git(d, 'lfs', 'install', '--local'); git(d, 'lfs', 'track', '*.bin');
+  fs.writeFileSync(path.join(d, 'changed.txt'), 'one\ntwo\nthree\n'); fs.writeFileSync(path.join(d, 'deleted.txt'), '1\n2\n3\n4\n'); fs.writeFileSync(path.join(d, 'saved.txt'), 'same\n'); fs.writeFileSync(path.join(d, 'big.bin'), 'x'.repeat(5000)); git(d, 'submodule', '--quiet', 'add', slash(sub), 'sub'); git(d, 'add', '.'); git(d, 'commit', '-qm', 'first');
+  fs.writeFileSync(path.join(d, 'changed.txt'), 'one\nTWO\nthree\nfour\n'); fs.rmSync(path.join(d, 'deleted.txt')); fs.writeFileSync(path.join(d, 'new.txt'), 'new\nfile\n'); await wait(1100); fs.writeFileSync(path.join(d, 'saved.txt'), 'same\n'); fs.writeFileSync(path.join(d, 'big.bin'), 'x'.repeat(5000)); fs.writeFileSync(path.join(d, 'sub', 'a.txt'), 'edited inside\n');
+  const index = () => createHash('sha256').update(fs.readFileSync(path.join(d, '.git', 'index'))).digest('hex'); const was = index();
+  await inRepo(d); await shows('counted');
+  const badge = await until(() => page.evaluate(() => { const r = [...document.querySelectorAll('[data-git-signal-line]')].find((e) => e.textContent.includes('counted'))?.querySelector('[data-git-signal]'); return r ? { text: r.textContent, title: r.getAttribute('title') } : null; })); await shot('2 - badge');
+  await gitPage(); await page.locator('[data-git-page-tab="worktrees"]').click(); await wait(4000);
+  const card = await page.evaluate(() => ({ card: document.querySelector('[data-git-changes]')?.textContent, row: [...document.querySelectorAll('[data-git-worktree-row]')].map((e) => [e.querySelector('.wmux-git-branch')?.textContent, e.querySelector('.wmux-git-stat')?.textContent, e.querySelector('.wmux-git-stat')?.getAttribute('title')]) })); await shot('2 - Git page');
+  await wait(8000); const untouched = index() === was;
+  // git last: its own status may write the index.
+  const own = git(d, 'diff', 'HEAD', '--numstat', '--ignore-submodules=dirty').split('\n'); const status = git(d, 'status', '--porcelain', '--ignore-submodules=dirty').split('\n'); say('git says', JSON.stringify(own), JSON.stringify(status)); say('badge', JSON.stringify(badge), 'page', JSON.stringify(card));
+  check(own.length === 2 && status.length === 3, '2: git itself: two files with line changes, three changed paths'); check(!!badge && badge.text.includes('+2') && badge.text.includes('\u22125') && /\b3\b/.test(badge.title), `2: the badge says +2 \u22125 and 3 changed (${JSON.stringify(badge)})`);
+  check(!!card.card?.includes('+2') && card.card.includes('\u22125'), `2: the Git page's line says the same (${card.card})`); check(card.row.some((r) => r[0] === 'counted' && /\+2/.test(r[1]) && /\u22125/.test(r[1])), `2: the worktree row too (${JSON.stringify(card.row)})`); check(untouched, '2: the index file was not written');
+  await page.locator('[data-sidebar-nav="fleet"]').first().click(); await wait(2500); await shot('2 - Fleet');
+};
+
+// ---- 3: Create PR and the default branch
+rows['3'] = async () => {
+  const unknown = repo('unknown', 'main'); git(unknown, 'remote', 'add', 'origin', slash(origin('unknown-origin'))); git(unknown, 'push', '-q', '-u', 'origin', 'main'); spawnSync('git', ['remote', 'set-head', 'origin', '-d'], { cwd: unknown, env });
+  await inRepo(unknown); await gitPage(); let x = await shipReady(); say('unknown default', JSON.stringify(x)); check(x?.step === 'createPr' && !x.disabled, '3: default branch not known: Create PR can be pressed'); await page.locator('[data-git-ship-primary]').click(); x = await until(async () => { const y = await ship(); return y?.reason ? y : null; }); say('pressed', JSON.stringify(x)); check(!!x?.reason, `3: pressed on the default branch it says why not (${x?.reason})`); await shot('3 - unknown, pressed');
+  const known = repo('known', 'main'); git(known, 'remote', 'add', 'origin', slash(origin('known-origin'))); git(known, 'push', '-q', '-u', 'origin', 'main'); git(known, 'remote', 'set-head', 'origin', 'main');
+  await inRepo(known); await gitPage(); x = await until(async () => { const y = await ship(); return y?.reason ? y : null; }); check(!!x?.disabled && !!x.reason, `3: default branch known: not to be pressed there, with the reason (${JSON.stringify(x)})`); await shot('3 - known');
+  // A server that takes the connection and never answers.
+  const held = []; const silent = net.createServer((c) => { held.push(c); c.on('error', () => undefined); }); await new Promise((r) => silent.listen(0, '127.0.0.1', r));
+  try {
+    const mute = repo('mute', 'main'); git(mute, 'remote', 'add', 'origin', slash(origin('mute-origin'))); git(mute, 'push', '-q', '-u', 'origin', 'main'); spawnSync('git', ['remote', 'set-head', 'origin', '-d'], { cwd: mute, env }); git(mute, 'remote', 'set-url', 'origin', `git://127.0.0.1:${silent.address().port}/repo.git`);
+    await inRepo(mute); const t = Date.now(); await page.locator('[data-sidebar-nav="git"]').first().click(); x = await shipReady('createPr', 20_000); check(!!x && Date.now() - t < 8000, `3: a server that never answers: the page is there after ${Date.now() - t} ms (${JSON.stringify(x)})`); check(held.length === 0, `3: and nobody was asked before the press (${held.length})`);
+    await page.locator('[data-git-ship-primary]').click(); await wait(1200); say('while asking', JSON.stringify(await ship())); check(held.length > 0, '3: the press asks the server'); await shot('3 - asking'); await page.locator('[data-sidebar-nav="home"]').first().click(); await focus(0); check(await answers(), '3: meanwhile the terminal goes on'); await page.locator('[data-sidebar-nav="git"]').first().click(); x = await until(async () => { const y = await ship(); return y && !y.disabled ? y : null; }, 30_000); check(!!x, `3: after the wait the button is back (${JSON.stringify(x)})`); await shot('3 - after the wait');
+  } finally { held.forEach((c) => c.destroy()); silent.close(); }
+};
+
+// ---- 4: press, type at once
+rows['4'] = async () => {
+  const d = repo('typed', 'main'); git(d, 'remote', 'add', 'origin', slash(origin('typed-origin'))); git(d, 'push', '-q', '-u', 'origin', 'main'); git(d, 'remote', 'set-head', 'origin', 'main'); git(d, 'switch', '-q', '-c', 'topic'); git(d, 'push', '-q', '-u', 'origin', 'topic'); fs.writeFileSync(path.join(d, 'b.txt'), 'b\n');
+  await inRepo(d); await gitPage(); check((await shipReady('commit'))?.disabled === false, '4: Commit is offered'); const text = 'typed right after the press';
+  await page.locator('[data-git-ship-primary]').click(); await page.keyboard.type(text); const v = await page.locator('[data-git-ship-text]').inputValue(); check(v === text, `4: Commit: what is typed at once is in the field (${JSON.stringify(v)})`); await shot('4 - commit'); await page.locator('[data-git-ship-submit]').click();
+  await until(() => git(d, 'log', '-1', '--format=%s') === text); check(git(d, 'log', '-1', '--format=%s') === text && git(d, 'status', '--porcelain') === '', `4: and it is really committed (${git(d, 'log', '-1', '--format=%s')})`);
+  check(!!await shipReady('push'), '4: Push is next'); await page.locator('[data-git-ship-primary]').click(); check(!!await shipReady('createPr', 20_000), '4: then Create PR'); check(git(d, 'rev-parse', 'origin/topic') === git(d, 'rev-parse', 'HEAD'), '4: the push arrived');
+  await until(async () => !(await ship()).disabled); await page.locator('[data-git-ship-primary]').click(); await page.keyboard.type('Zq'); const w = await page.locator('[data-git-ship-text]').inputValue(); check(w.includes('Zq'), `4: Create PR: what is typed at once is in the field (${JSON.stringify(w)})`); await shot('4 - Create PR'); await page.keyboard.press('Escape');
+};
+
+// ---- 18: hooks to node and back, the statusline over one of the person's own (the CLI alone, in the throwaway home)
+rows['18'] = async () => {
+  fs.writeFileSync(path.join(bin, 'codex.cmd'), '@echo off\r\necho codex-cli 0.150.0\r\n'); fs.writeFileSync(path.join(bin, 'codex.js'), "console.log('codex-cli 0.150.0');\n"); fs.mkdirSync(path.join(home, '.codex'), { recursive: true }); const toml = path.join(home, '.codex', 'config.toml'); fs.writeFileSync(toml, 'model = "mine"\n');
+  const settings = path.join(home, '.claude', 'settings.json'); fs.mkdirSync(path.dirname(settings), { recursive: true }); const own = { type: 'command', command: 'my-own-line --short' }; fs.writeFileSync(settings, JSON.stringify({ statusLine: own, theme: 'dark' }));
+  const plain = Object.fromEntries(Object.entries(scrubEnv(env, suffix)).filter(([k]) => k !== 'WMUX_DATA_SUFFIX')); const cmd = (...a) => { const r = spawnSync(process.execPath, [cli, ...a], { env: plain, encoding: 'utf8', timeout: 60_000 }); say(a.join(' '), '-> exit', r.status, `\n${(r.stdout + r.stderr).trim().slice(0, 1800)}`); return r.status; };
+  const forms = () => { const h = JSON.stringify(JSON.parse(fs.readFileSync(settings, 'utf8')).hooks ?? {}); const c = fs.readFileSync(toml, 'utf8'); const kind = (t) => (/wmux-claude-hook|wmux-native|wmux-codex-hook/.test(t) ? 'native ' : '') + (/\.mjs/.test(t) ? 'node' : ''); return { claude: kind(h).trim(), codex: kind(c).trim() }; };
+  cmd('setup-hooks'); const first = forms(); say('after setup-hooks', JSON.stringify(first)); check(first.claude === 'native', `18: at first Claude's hooks run the native helper (${JSON.stringify(first)})`);
+  cmd('setup-hooks', '--runtime', 'node'); const node = forms(); check(node.claude === 'node' && node.codex === 'node', `18: --runtime node: Claude and Codex on Node (${JSON.stringify(node)})`); console.log(fs.readFileSync(toml, 'utf8').slice(0, 1500));
+  cmd('setup-hooks', '--runtime', 'native'); const back = forms(); check(JSON.stringify(back) === JSON.stringify(first), `18: --runtime native: both as at first (${JSON.stringify(back)})`); check(fs.readFileSync(toml, 'utf8').includes('model = "mine"') && JSON.parse(fs.readFileSync(settings, 'utf8')).theme === 'dark', "18: the person's own settings are untouched");
+  const lineNow = () => JSON.parse(fs.readFileSync(settings, 'utf8')).statusLine; cmd('setup-statusline'); check(JSON.stringify(lineNow()) === JSON.stringify(own), "18: without --force the person's statusline stays"); cmd('setup-statusline', '--force'); check(/wmux/.test(lineNow()?.command ?? ''), `18: with --force wmux's is there (${lineNow()?.command})`); cmd('setup-statusline'); cmd('setup-statusline', '--remove'); check(JSON.stringify(lineNow()) === JSON.stringify(own), `18: removed, the person's is back (${JSON.stringify(lineNow())})`);
+};
+
+// ---- 23: a custom agent reports its state from the command line
+rows['23'] = async () => {
+  const exe = path.join(bin, 'tern.exe'); fs.copyFileSync(process.execPath, exe); const log = path.join(home, 'tern.log'); const go = path.join(home, 'tern-go');
+  const script = path.join(home, 'tern.mjs'); fs.writeFileSync(script, `import { spawnSync } from 'node:child_process'; import fs from 'node:fs'; const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const report = (...a) => { const r = spawnSync(process.argv[2], [process.argv[3], 'agent', 'report', ...a], { encoding: 'utf8', windowsHide: true }); fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify([a.join(' '), r.status, (r.stdout + r.stderr).trim()]) + '\\n'); return r.status; };
+console.log('TERN UP'); for (let i = 0; i < 40 && report('--state', 'working') !== 0; i++) await wait(1000); const upTo = async (n) => { while (!fs.existsSync(${JSON.stringify(go)} + n)) await wait(200); };
+await upTo(1); report('--state', 'blocked', '--kind', 'question', '--msg', 'Which one?'); await upTo(2); report('--state', 'working'); await wait(500); report('--state', 'done'); setInterval(() => undefined, 1000);\n`);
+  fs.writeFileSync(path.join(home, `.wmux${suffix}`, 'custom-agents.json'), JSON.stringify({ agents: [{ name: 'Tern', command: 'tern' }] })); await wait(1500);
+  const id = await open(PS7); await line(`tern "${slash(script)}" "${slash(process.execPath)}" "${slash(cli)}"`); const reports = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+  const roster = () => page.evaluate(() => [...document.querySelectorAll('[data-agent-status]')].map((e) => [e.getAttribute('data-agent-status'), e.textContent])); const events = () => page.evaluate(async () => { const r = await window.electronAPI.rpc.invoke('events.poll', { cursor: 0, max: 1024 }); return (r?.result?.events ?? r?.events ?? []).filter((e) => e.type === 'agent.lifecycle'); });
+  const ok = await until(() => reports().some((r) => r[1] === 0), 50_000); check(!!ok, `23: "working" is taken (${JSON.stringify(reports().at(-1))}, after ${reports().length} tries)`); await wait(2000); say('sidebar', JSON.stringify(await roster())); check((await roster()).some((r) => r[0] === 'running' && /Tern/.test(r[1])), '23: the sidebar shows Tern running'); await shot('23 - working');
+  const before = (await events()).length; fs.writeFileSync(`${go}1`, ''); await until(() => reports().some((r) => r[0].includes('blocked'))); await wait(2000); say('sidebar', JSON.stringify(await roster())); check((await roster()).some((r) => /awaiting|blocked/.test(r[0])), '23: "blocked" shows that it waits for the person'); await shot('23 - blocked');
+  fs.writeFileSync(`${go}2`, ''); await until(() => reports().some((r) => r[0].includes('done'))); await wait(4000); const ev = await events(); say('events', JSON.stringify(ev)); say('sidebar', JSON.stringify(await roster())); check(ev.length === before + 1 && ev.at(-1).source === 'program' && ev.at(-1).agent === null && ev.at(-1).customAgent === 'Tern', '23: one agent.lifecycle event, from the program, named Tern'); await shot('23 - done'); say('reports', JSON.stringify(reports())); void id;
+  // A shell without the agent may not report.
+  await open(PS7); await line(`node "${slash(cli)}" agent report --state working`); await wait(3000); const text = screen(all().map(idOf).at(-1), 12); say('from a shell', text); check(/not-tracked-yet|refused|no custom agent/i.test(text), '23: a pane without the agent is refused');
 };
 
 let failed;
