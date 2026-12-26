@@ -127,6 +127,30 @@ it('never uses an expired token after refresh refusal or silently opens a browse
   await expect(f.manager.accessToken(f.id)).rejects.toThrow();
   expect(f.manager.status(f.id)).toEqual({ status: 'expired' });
 });
+it('renews a token the service did not take, and knows when the sign-in is over', async () => {
+  const f = await fixture(); await f.manager.connect(f.id);
+  expect(await f.manager.accessToken(f.id)).toBe('access-token-0');
+  expect(await f.manager.accessToken(f.id, 'access-token-0')).toBe('access-token-1');
+  // Said of an older one: the new one is not renewed for it.
+  expect(await f.manager.accessToken(f.id, 'access-token-0')).toBe('access-token-1');
+  f.setMode('invalid-grant');
+  await expect(f.manager.accessToken(f.id, 'access-token-1')).rejects.toThrow();
+  expect(f.manager.refusedByService(f.id)).toBe(true);
+  f.setMode('ok'); await f.manager.connect(f.id);
+  expect(f.manager.refusedByService(f.id)).toBe(false);
+  // None to renew it with.
+  const saved = f.store.read(f.id, null)!;
+  f.store.write(f.id, { ...saved, tokens: { ...saved.tokens, refresh_token: undefined } });
+  // One 401 may be a slip: the same token once more, and nobody's sign-in ends.
+  expect(await f.manager.accessToken(f.id, saved.tokens.access_token)).toBe(saved.tokens.access_token);
+  expect(f.manager.refusedByService(f.id)).toBe(false);
+  // Said of a token that is not the stored one any more: nothing ends.
+  f.manager.notTakenAgain(f.id, 'an-older-one');
+  expect(f.manager.refusedByService(f.id)).toBe(false);
+  f.manager.notTakenAgain(f.id, saved.tokens.access_token);
+  expect(f.manager.refusedByService(f.id)).toBe(true);
+});
+
 it('refuses plaintext storage and binds records to their saved endpoint', async () => {
   const f = await fixture(); await f.manager.connect(f.id);
   expect(f.store.read(f.id, 'https://different.example/mcp')).toBeUndefined();

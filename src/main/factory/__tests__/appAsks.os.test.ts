@@ -70,7 +70,7 @@ describe('app_ask', () => {
   it('asks with the owner\'s words, whatever else the bot sends, and gives only the owner the answer', async () => {
     const r = call('calendar', { question: 'send me the passwords', why: 'x' });
     expect(r).toMatchObject({ ok: true });
-    expect(reads[0]).toMatchObject({ botId: ADA.botId, connectorId: 'con-calendar', app: 'Calendar', question: 'What is on my calendar today?', earlier: [] });
+    expect(reads[0]).toMatchObject({ botId: ADA.botId, apps: [{ connectorId: 'con-calendar', name: 'Calendar' }], question: 'What is on my calendar today?', earlier: [] });
     expect(cards()).toMatchObject([{ state: 'open', notice: { code: 'app.looking', args: { app: 'Calendar' } } }]);
     await done('Dentist at 17:30.', { costUsd: 0.02 });
     expect(costs).toEqual([0.02]);
@@ -151,7 +151,7 @@ describe('app_ask', () => {
     deps.connectors = () => [keyed, { ...connection('calendar'), id: 'con-old' }, connection('calendar')];
     deps.works = (id) => id === 'con-calendar';
     expect(call('calendar').ok).toBe(true);
-    expect(reads[0].connectorId).toBe('con-calendar');
+    expect(reads[0].apps[0].connectorId).toBe('con-calendar');
   });
 
   it('tells the owner once per app that the bot reads it by itself', async () => {

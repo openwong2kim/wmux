@@ -1199,6 +1199,16 @@ impl NativeTransport {
         }))
     }
 
+    /// Undo `hand_over`, before `resume_output`.
+    #[napi(catch_unwind)]
+    pub fn take_back(&self, holder: u32, pane: HandedPane) -> Result<()> {
+        let held = pane_handover_win::HeldPane::parse(&pane.handles)
+            .ok_or_else(|| Error::from_reason("Not a held pane's handles"))?;
+        let holder = pane_handover_win::open_holder(holder).map_err(error)?;
+        pane_handover_win::take_back(held, &holder);
+        Ok(())
+    }
+
     /// Forget a pane that was handed over: `close` no longer stops it.
     #[napi(catch_unwind)]
     pub fn let_go(&mut self) {

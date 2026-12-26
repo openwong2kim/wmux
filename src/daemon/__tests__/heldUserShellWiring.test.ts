@@ -30,7 +30,7 @@ describe('boot recovery holds a listed plain user shell', () => {
   });
 
   it('holds it after the cap check and before both respawn branches, once its previous shell is stopped', () => {
-    const capAt = recovery.indexOf('if (!recoverableIds.has(session.id)) continue;');
+    const capAt = recovery.indexOf('if (!recoverableIds.has(session.id)) {');
     const heldAt = recovery.indexOf('if (heldForCredentials(session, holds)) {');
     const suspendedAt = recovery.indexOf("if (session.state === 'suspended' && session.bufferDumpPath) {");
     expect(capAt).toBeGreaterThan(0);
@@ -43,9 +43,19 @@ describe('boot recovery holds a listed plain user shell', () => {
     expect(branch).toMatch(/continue;/);
   });
 
+  it('stores a session the cap skipped, and starts none beside the shell a previous daemon left', () => {
+    const skipped = between('if (!recoverableIds.has(session.id)) {', '      continue;\n');
+    expect(skipped).toMatch(/if \(storeCapSkipped\(session, Date\.now\(\)\)\) \{/);
+    expect(skipped).toMatch(/changed = true;/);
+    const promote = between('const promoteSession = async (', 'createSessionAsync({');
+    const waitAt = promote.indexOf('await leftoverShellStops.get(sessionId);');
+    expect(waitAt).toBeGreaterThan(0);
+    expect(waitAt).toBeLessThan(promote.indexOf('stateWriter.load()'));
+  });
+
   it('ends every respawned pane through the helper a held shell\'s promote shares, after the spool ingest', () => {
     const ingestAt = recovery.indexOf('ingestResumeSpool(sessionManager, stateWriter);');
-    const finishAt = recovery.indexOf('for (const recoveredId of recoveredIds) finishRecoveredPane(sessionManager, recoveredId);');
+    const finishAt = recovery.indexOf('if (!adoptedIds.has(recoveredId) || offeredIds.has(recoveredId)) finishRecoveredPane(sessionManager, recoveredId);');
     expect(ingestAt).toBeGreaterThan(0);
     expect(finishAt).toBeGreaterThan(ingestAt);
   });

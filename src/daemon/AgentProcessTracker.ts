@@ -1914,6 +1914,17 @@ export class AgentProcessTracker {
     return this.enumerate();
   }
 
+  /** Whether the shell's tree holds an agent now, from a fresh table: one of
+   *  the registry's or a runner that may be starting one (hasAgentCandidate),
+   *  or one of the operator's custom agents, labelled yet or not. */
+  async treeRunsAgent(shellPid: number): Promise<boolean> {
+    const entries = await this.enumerate();
+    if (hasAgentCandidate(entries, shellPid, this.userHome)) return true;
+    // One name for all: two different custom agents are no tie here.
+    const names = new Map([...(this.customNames?.() ?? [])].map(([process]) => [process, 'any'] as const));
+    return selectCustomAgentProcess(entries, shellPid, names) !== undefined;
+  }
+
   /** Of `entries`, the ones a fresh process table still shows as the same
    *  process: pid, image name and command line (a reused pid is another
    *  program, or the same program started with other arguments). Throws when

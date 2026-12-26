@@ -737,6 +737,27 @@ describe('a key\'s rule', () => {
     expect(fs.statSync(newest).size).toBeGreaterThan(SECRET_USES_LIMITS.FILE_MAX_BYTES);
   });
 
+  it('tells when a bot last read each app itself: only reads that ran, its own, and nothing older than a file it cannot read', async () => {
+    const d = path.join(dir, 'reads');
+    fs.mkdirSync(d);
+    let at = 1_000;
+    const uses = new SecretUseLog(d, () => at++, fs, () => undefined);
+    expect(await uses.lastReads(A)).toEqual({});
+    const read = (botId: string, name: string, calls?: number) => uses.record({ actor: 'bot', purpose: 'bot_read', botId, signIns: [name], ...(calls === undefined ? {} : { calls }) });
+    read(A, 'Mail', 2);
+    read(A, 'Mail', 1);
+    // Before a read there is a line too, and one that called nothing read nothing.
+    read(A, 'Mail');
+    read(A, 'Calendar', 0);
+    read('bot-0000000f', 'Calendar', 1);
+    uses.record({ actor: 'bot', purpose: 'worker_connection', botId: A, taskId: 't1', signIns: ['Notes'] });
+    expect(await uses.lastReads(A)).toEqual({ Mail: 1_001 });
+    fs.writeFileSync(path.join(d, 'uses.2.jsonl'), `${JSON.stringify({ id: 'o', at: 5, botId: A, purpose: 'bot_read', signIns: ['Drive'], calls: 1 })}\n`);
+    expect(await uses.lastReads(A)).toEqual({ Mail: 1_001, Drive: 5 });
+    fs.mkdirSync(path.join(d, 'uses.1.jsonl'));
+    expect(await uses.lastReads(A)).toEqual({ Mail: 1_001 });
+  });
+
   it('tells what one bot\'s workers were given, over all its files, and where that begins', async () => {
     const d = path.join(dir, 'uses');
     fs.mkdirSync(d);

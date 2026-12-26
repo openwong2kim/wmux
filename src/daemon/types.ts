@@ -104,6 +104,7 @@ export interface DaemonSession {
   /**
    * #2398 — when a pane last held this suspended session without promoting it
    * (its pane hidden). The suspended TTL counts it as use (heldSessions.ts).
+   * On a running session: when the app last said that its layout holds it.
    */
   heldAt?: string;
   /**
@@ -196,6 +197,12 @@ export interface DaemonSession {
    * dies again before the pane resumed still continues the turn.
    */
   resumeContinuePending?: true;
+  /**
+   * The pane holds a resume offer nobody has used yet. Written only into the
+   * persisted state, for a daemon that takes the running shell over
+   * (paneHandover.ts): it cannot tell that shell from one whose agent ended.
+   */
+  resumeOffered?: true;
   /** Exact thread observed on this pane's owned Codex TUI relay. Never hook-derived. */
   codexRelayResume?: {threadId:string;cwd:string;codeHome:string;transcriptPath:string};
   /**

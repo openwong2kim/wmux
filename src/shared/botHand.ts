@@ -115,7 +115,7 @@ export const BOT_HAND_IPC = {
 } as const;
 
 /** Why a pane cannot be handed at the Drive level. */
-export type HandNoDrive = 'no_agent' | 'bypass' | 'pointer' | 'unchecked';
+export type HandNoDrive = 'no_agent' | 'bypass' | 'pointer' | 'app' | 'unchecked';
 
 /** One pane's answer to `check`, from main (the dialog shows it; `grant`
  *  applies the same rule). */
@@ -125,6 +125,8 @@ export interface HandPaneCheck {
   live: boolean;
   canDrive: boolean;
   noDrive?: HandNoDrive;
+  /** With `app`: the connections its agent was given and the bot does not have. */
+  apps?: string[];
 }
 
 /** The end times the dialog offers, by level (`tonight` is 23:59 local). */

@@ -14,6 +14,8 @@ import SegmentedControl from '../ui/SegmentedControl';
 import Switch from '../ui/Switch';
 import { FOCUS_RING } from '../focusRing';
 import { useStore } from '../../stores';
+import { trashesInFolders } from '../../../shared/botFolderChange';
+import { systemHere } from './botsProfile';
 import type { BotConnectedPick, BotConnectedSetRequest, BotConnectedView } from '../../../shared/botConnectedFolder';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -98,7 +100,7 @@ export function BotConnectedFolders({ botId, t, Row, port: p = getBotConnectedPo
                     <div className="flex items-start gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="text-[var(--text-main)]">{t('bots.connected.access')}</div>
-                        <div className="text-[11px] text-[var(--text-muted)]">{t('bots.connected.accessHint')}</div>
+                        <div className="text-[11px] text-[var(--text-muted)]">{t(trashesInFolders(systemHere()) ? 'bots.connected.accessHint' : 'bots.connected.accessHintNoTrash')}</div>
                       </div>
                       <SegmentedControl
                         value={f.access}

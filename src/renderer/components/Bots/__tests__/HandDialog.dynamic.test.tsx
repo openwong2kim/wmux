@@ -144,4 +144,17 @@ describe('defaultHandDuration', () => {
     expect(defaultHandDuration(['watch'])).toBe('2h');
     expect(defaultHandDuration(['watch', 'drive'])).toBe('30m');
   });
+
+  it('names the app this bot does not have, and asks again for another bot', async () => {
+    const check = vi.fn(async (r: { botId?: string }) => ({ ok: true as const, panes: [{ ptyId: 'pty-api', live: true, ...(r.botId === 'bot-0000000b' ? { canDrive: false, noDrive: 'app' as const, apps: ['Gmail'] } : { canDrive: true }) }] }));
+    setBotHandPort({ available: true, list: async () => ({ ok: true, grants: [] }), grant, extend: vi.fn(), takeBack: vi.fn(), check } as unknown as BotHandPort);
+    setFactoryBotPort({ available: true, list: async () => [{ bot: BOT, status: null }, { bot: { ...BOT, id: 'bot-0000000b', name: 'Other' }, status: null }], subscribe: () => () => undefined } as unknown as FactoryBotPort);
+    await open('pty-api');
+    const level = () => q<HTMLSelectElement>('[data-hand-pane-level="pty-api"]')!;
+    change(level(), 'drive');
+    expect(level().value).toBe('drive');
+    change(q<HTMLSelectElement>('[data-hand-bot]')!, 'bot-0000000b');
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect([level().value, [...level().options].find((o) => o.value === 'drive')?.disabled, q('[data-hand-pane-why]')?.textContent]).toEqual(['watch', true, 'Its agent can use Gmail, which this bot does not have.']);
+  });
 });

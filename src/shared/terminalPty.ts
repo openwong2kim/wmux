@@ -38,6 +38,8 @@ export interface PtyHandover {
   leaveOutput(): Promise<void>;
   /** After leaveOutput: copy the pane into the process `holder`. Null when this pane cannot move. */
   handOver(holder: number): HandedPane | null;
+  /** After handOver, before resumeOutput: the move is off. */
+  takeBack(holder: number, pane: HandedPane): void;
   /** After handOver: this process is done with the pane, which runs on. No exit is reported. */
   letGo(): void;
   /** After leaveOutput, in place of letGo: go on here. */
@@ -228,8 +230,13 @@ class RustPty implements TerminalPty {
     if (this.transport.handOver) this.handover = {
       leaveOutput: () => new Promise((resolve) => { this.outputLeft = resolve; this.transport.leaveOutput!(); this.wake(); }),
       handOver: (holder) => (this.ended || this.queuedBytes ? null : this.transport.handOver!(holder)),
+      takeBack: (holder, pane) => this.transport.takeBack!(holder, pane),
       letGo: () => { if (!this.ended) this.transport.letGo!(); this.dispose(); },
-      resumeOutput: () => { if (!this.ended) { this.transport.resumeOutput!(); this.wake(); } },
+      resumeOutput: () => {
+        const resume = () => { if (!this.ended) { this.transport.resumeOutput!(); this.wake(); } };
+        // Still stopping: read on as soon as it has.
+        if (this.outputLeft) this.outputLeft = resume; else resume();
+      },
     };
   }
   get pendingInputBytes(): number { return this.transport.pendingInputBytes + this.queuedBytes; }
