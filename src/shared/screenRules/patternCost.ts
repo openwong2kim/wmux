@@ -7,7 +7,8 @@
 //     and no alternation is retried; what is left is polynomial in the row, its
 //     power set by how many repeats can divide one run of text between them
 //     (sharedRuns). A third repeat on the same run is not allowed either: it takes
-//     minutes over a full row;
+//     minutes over a full row. Nor are many optional or alternative parts in a
+//     row (choicesOf), which can be combined in twice as many ways with each;
 //   - worstRows: rows built from the pattern to make what is left as slow as it
 //     gets, each repeat fed a long run of what it takes, and each two that share
 //     text a run of that, then refused. The caller times the pattern over them
@@ -19,6 +20,8 @@ export const PATTERN_MAX_LENGTH = 512;
 export const PATTERN_MAX_REPEATS = 32;
 /** Highest count in a bounded repeat. */
 export const PATTERN_MAX_COUNT = 1000;
+/** Most ways through a pattern's optional parts and alternatives. The most a bundled one has is 24. */
+const CHOICES_MAX = 64;
 /** Most ways the repeats of one pattern may divide a full row: a run two of them share, and some short repeats beside it. */
 const WAYS_MAX = 100 * 16 * 1024;
 /**
@@ -33,7 +36,7 @@ type Node =
   | { type: 'char'; text: string }
   /** An assertion that takes no characters (`^`, `$`, `\b`). */
   | { type: 'edge'; text: string }
-  | { type: 'group'; branches: Node[][]; capture: boolean; look: '' | 'ahead' | 'behind' | 'not' }
+  | { type: 'group'; branches: Node[][]; capture: boolean; look: '' | 'ahead' | 'behind' | 'not' | 'not behind' }
   | { type: 'repeat'; of: Node; min: number; max: number };
 
 class PatternError extends Error {}
@@ -71,19 +74,23 @@ function parse(source: string): Node[][] {
       if (kind === 'b' || kind === 'B') return { type: 'edge', text: ch + kind };
       if (/[1-9k]/.test(kind)) throw new PatternError('a backreference');
       if (/[pP]/.test(kind)) throw new PatternError('a Unicode property');
+      // Written short, or \0 with a digit behind it, the engine reads another character than this would.
+      const rest = source.slice(at);
+      if (kind === '0' && /^\d/.test(rest)) throw new PatternError('an octal escape');
+      if ((kind === 'x' && !/^[\da-f]{2}/i.test(rest)) || (kind === 'u' && !/^[\da-f]{4}/i.test(rest)) || (kind === 'c' && !/^[a-z]/i.test(rest))) throw new PatternError('an unfinished escape');
       if (kind === 'x') at += 2;
       else if (kind === 'u') at += 4;
       else if (kind === 'c') at += 1;
       return { type: 'char', text: source.slice(from, at) };
     }
     if (ch === '(') {
-      let look: '' | 'ahead' | 'behind' | 'not' = '';
+      let look: '' | 'ahead' | 'behind' | 'not' | 'not behind' = '';
       let capture = true;
       const mark = /^\?(?::|=|!|<=|<!)/.exec(source.slice(at));
       if (mark) {
         capture = false;
         at += mark[0].length;
-        look = mark[0].endsWith('!') ? 'not' : mark[0] === '?=' ? 'ahead' : mark[0] === '?<=' ? 'behind' : '';
+        look = mark[0] === '?<!' ? 'not behind' : mark[0] === '?!' ? 'not' : mark[0] === '?=' ? 'ahead' : mark[0] === '?<=' ? 'behind' : '';
       } else if (source[at] === '?') throw new PatternError('a named group or modifier');
       const inner = branches(true);
       at += 1;
@@ -121,8 +128,11 @@ export function patternProblem(source: string, flags = ''): string | null {
     return 'is not a valid pattern';
   }
   let repeats = 0;
+  let choices: number;
   try {
-    for (const node of walk(parse(source))) {
+    const parsed = parse(source);
+    choices = choicesOf(parsed);
+    for (const node of walk(parsed)) {
       // A reader takes a match's first group as its text.
       if (node.type === 'group' && node.capture) return 'has a capture group';
       if (node.type !== 'repeat' || node.max <= 1) continue;
@@ -135,8 +145,34 @@ export function patternProblem(source: string, flags = ''): string | null {
     throw error;
   }
   if (repeats > PATTERN_MAX_REPEATS) return `has more than ${PATTERN_MAX_REPEATS} open repeats`;
+  if (choices > CHOICES_MAX) return 'has too many optional parts and alternatives';
   if (sharedRuns(source, flags).ways > WAYS_MAX) return 'has too many repeats that can take the same text';
   return new RegExp(source, flags).test('') ? 'matches an empty row' : null;
+}
+
+/**
+ * patternProblem for a pattern an update adds, which nobody timed by hand. A
+ * lookbehind reads backwards, over text worstRows does not build, so none may
+ * hold a repeat.
+ */
+export function addedPatternProblem(source: string, flags = ''): string | null {
+  const problem = patternProblem(source, flags);
+  if (problem) return problem;
+  for (const node of walk(parse(source))) {
+    if (node.type !== 'group' || (node.look !== 'behind' && node.look !== 'not behind')) continue;
+    for (const inner of walk(node.branches)) if (inner.type === 'repeat' && inner.max > 1) return 'repeats inside a lookbehind';
+  }
+  return null;
+}
+
+/** How many ways lead through the optional parts and alternatives, whatever the text. */
+function choicesOf(branches: Node[][]): number {
+  const ways = (node: Node): number => {
+    if (node.type === 'group') return choicesOf(node.branches);
+    if (node.type !== 'repeat') return 1;
+    return node.max > 1 ? 1 : ways(node.of) + (node.min === 0 ? 1 : 0);
+  };
+  return branches.reduce((sum, nodes) => sum + nodes.reduce((product, node) => product * ways(node), 1), 0);
 }
 
 /** Characters to try as a member of a class or escape, the common ones of a terminal first. */
@@ -319,7 +355,7 @@ function shortest(nodes: readonly Node[]): string {
   return nodes.map((node) => {
     if (node.type === 'char') return memberOf(node.text);
     if (node.type === 'repeat') return shortest([node.of]).repeat(node.min);
-    if (node.type === 'group' && node.look !== 'not') return shortest(node.branches[0]);
+    if (node.type === 'group' && node.look !== 'not' && node.look !== 'not behind') return shortest(node.branches[0]);
     return '';
   }).join('');
 }

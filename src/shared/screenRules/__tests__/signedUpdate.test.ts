@@ -93,6 +93,8 @@ describe('a signed update', () => {
     const cases: Array<[ReturnType<typeof one>, RegExp]> = [
       [one({ ...NEW_RULE, add: '(?:a+)+b' }), /repeats a group/],
       [one({ ...NEW_RULE, add: '(' }), /not a valid pattern/],
+      [one({ ...NEW_RULE, add: `${NEW_RULE.add}|X(?<=Qa*a*X)Y` }), /repeats inside a lookbehind/],
+      [one({ ...NEW_RULE, add: `${NEW_RULE.add}|X(?<!Qa+X)Y` }), /repeats inside a lookbehind/],
       [one({ ...NEW_RULE, flags: 'i' }), /unknown field/],
       [one({ pattern: NEW_RULE.add, match: [NEW_ROW] }), /unknown field/],
       [one({ match: [NEW_ROW] }), /adds no pattern/],
@@ -184,9 +186,37 @@ describe('the rules in force', () => {
     }
   });
 
+  it('stay when the file cannot be read for now, and a fetch does not replace it then', async () => {
+    fs.writeFileSync(file(), signedText(updateOf()));
+    loadScreenRules(options());
+    const read = vi.spyOn(fs, 'readFileSync').mockImplementation(() => { throw Object.assign(new Error('too many open files'), { code: 'EMFILE' }); });
+    try {
+      loadScreenRules(options());
+      expect(screenRulesRevision()).toBe(BUNDLED + 1);
+      expect(log).toHaveBeenLastCalledWith('warn', expect.stringContaining('cannot be read'));
+      const newer = async () => new Response(signedText(updateOf(BUNDLED + 2)));
+      expect(await fetchScreenRules({ ...options(), url: 'https://example.com/r.json', fetch: newer })).toBe('failed');
+    } finally {
+      read.mockRestore();
+    }
+    loadScreenRules(options());
+    expect(screenRulesRevision()).toBe(BUNDLED + 1);
+  });
+
   it('are the bundled ones when the app is as new as the update', () => {
     expect(applyScreenRules(updateOf(BUNDLED))).toBe(BUNDLED);
     expect(approvalPattern('codex.line.runCommand').test(NEW_ROW)).toBe(false);
+  });
+
+  it('leave a question that was being drawn when they changed to be found', () => {
+    const det = new AgentDetector();
+    det.seedTrustedIdentity('pi', det.getIdentityEpoch());
+    det.feed('Trust project fol');
+    // As a detector with the native row scan stands: the scan has the hint tail, the detector the unfinished row.
+    Object.assign(det, { hintTail: { tail: '', open: '', openLength: 0 }, lineScan: { scanner: {}, failed: () => undefined } });
+    applyScreenRules(updateOf());
+    det.feed('der?\r\nescape/ctrl+c cancel\r\n');
+    expect(det.takeApprovalRecheckRequest()).toBe(true);
   });
 
   it('reach a detector that was already running, and one made after', () => {

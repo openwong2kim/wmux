@@ -101,18 +101,26 @@ export interface ScreenRulesOptions {
   keys?: Readonly<Record<string, string>>;
 }
 
+/** The file's text, or null when there is none. Throws when there is one that cannot be read now. */
 function readFile(file: string): string | null {
   try {
     if (fs.statSync(file).size > SIGNED_MAX_BYTES) return '';
     return fs.readFileSync(file, 'utf8');
-  } catch {
-    return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
   }
 }
 
-/** Put the file's update in force, if it verifies and is not older than the rules in force; no file: the bundled rules. */
+/** Put the file's update in force, if it verifies and is not older than the rules in force; no file: the bundled rules. One that cannot be read changes nothing. */
 export function loadScreenRules({ dir, log, keys = SCREEN_RULES_KEYS }: ScreenRulesOptions): void {
-  const text = readFile(path.join(dir, SCREEN_RULES_FILE_NAME));
+  let text: string | null;
+  try {
+    text = readFile(path.join(dir, SCREEN_RULES_FILE_NAME));
+  } catch (error) {
+    log('warn', `[screen-rules] the update file cannot be read; keeping revision ${screenRulesRevision()}: ${String(error)}`);
+    return;
+  }
   if (text === null) {
     applyScreenRules(null);
     return;
@@ -169,7 +177,14 @@ export async function fetchScreenRules(options: FetchScreenRulesOptions): Promis
     return 'refused';
   }
   const file = path.join(dir, SCREEN_RULES_FILE_NAME);
-  const onDisk = readFile(file);
+  let onDisk: string | null;
+  try {
+    onDisk = readFile(file);
+  } catch (error) {
+    // It may be newer than this one.
+    log('warn', `[screen-rules] the update file cannot be read: ${String(error)}`);
+    return 'failed';
+  }
   const held = onDisk === null ? null : verifySignedScreenRules(onDisk, keys);
   // Never back to an older one, whoever serves it: a signed update stays signed for good.
   if (read.update.revision <= Math.max(screenRulesRevision(), held?.ok ? held.update.revision : 0)) return 'current';

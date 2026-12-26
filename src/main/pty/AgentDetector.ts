@@ -1924,7 +1924,11 @@ export class AgentDetector {
     if (!data) return;
     // The native scan skips rows by the bundled rules' fixed words, which an
     // updated rule need not hold: with one in force every row is read here.
-    if (this.lineScan && !this.inScanLoop && screenRulesUpdated()) this.lineScan = null;
+    if (this.lineScan && !this.inScanLoop && screenRulesUpdated()) {
+      this.lineScan = null;
+      // The scan kept the hint tail; of it the unfinished row is still here, so a question in the middle of being drawn is found.
+      this.hintTail = advanceHintTail(EMPTY_HINT_TAIL, this.lineBuffer).next;
+    }
     // The read reaches the native scan once, for its hint tail and for its
     // rows (unless this read is fed from inside the scan's own row loop, by
     // a callback: the TS split reads that one). Only the scanner's own errors

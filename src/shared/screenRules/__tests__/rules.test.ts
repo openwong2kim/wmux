@@ -97,6 +97,12 @@ describe('patternProblem', () => {
     ['^x[ab]*b[ab]*b[ab]*y$', 'has too many repeats that can take the same text'],
     ['^x(?<=x)a*a*a*y$', 'has too many repeats that can take the same text'],
     ['^xa*a*a*[^z]$', 'has too many repeats that can take the same text'],
+    ['^Z\\040*\\040*\\040*Y$', 'uses an octal escape'],
+    ['a\\x4', 'uses an unfinished escape'],
+    ['a\\u12*', 'uses an unfinished escape'],
+    ['a\\c1', 'uses an unfinished escape'],
+    [`^Z${'(?:a|aa)?'.repeat(20)}Y$`, 'has too many optional parts and alternatives'],
+    [`^Z${'a?'.repeat(20)}Y$`, 'has too many optional parts and alternatives'],
     ['x'.repeat(600), 'must be 1 to 512 characters'],
     ['', 'must be 1 to 512 characters'],
     ['a(', 'is not a valid pattern'],
@@ -117,7 +123,7 @@ describe('patternProblem', () => {
   });
 
   it('allows the shapes the readers need', () => {
-    for (const source of ['^[\\s│]*Do\\s*you\\?$', '(?<=\\(\\d+[smh]\\b[^()]*)·', '^─{8,}$', '(?:a+|b{2,10})?c', '^a*xb*xa*y', '^\\s*esc\\s*to\\s*cancel', '[\\](*+]x', '\\x1b\\]0;[^\\x07]*x']) {
+    for (const source of ['^[\\s│]*Do\\s*you\\?$', '(?<=\\(\\d+[smh]\\b[^()]*)·', '^─{8,}$', '(?:a+|b{2,10})?c', '^a*xb*xa*y', '^\\s*esc\\s*to\\s*cancel', 'x\\0y', '(?:a|b)?(?:c|d)?e?f', '[\\](*+]x', '\\x1b\\]0;[^\\x07]*x']) {
       expect(patternProblem(source), source).toBeNull();
     }
   });
