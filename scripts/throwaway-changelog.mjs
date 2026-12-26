@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
 import { sandboxBase, sandboxEnv, sandboxShellProfiles, seededClaudeJson, normalizeProcessRows } from './lib/e2e-first-run-lib.mjs';
 import { packagedCliBundle, scrubEnv } from './lib/control-wmux-lib.mjs';
@@ -290,10 +291,41 @@ await upTo(1); report('--state', 'blocked', '--kind', 'question', '--msg', 'Whic
   await open(PS7); await line(`node "${slash(cli)}" agent report --state working`); await wait(3000); const text = screen(all().map(idOf).at(-1), 12); say('from a shell', text); check(/not-tracked-yet|refused|no custom agent/i.test(text), '23: a pane without the agent is refused');
 };
 
+// ---- 16 and 17: written by another worker for both systems. No Playwright here: it attaches to
+// every page, the tab under test too, and whether the server has a live page there is the question.
+const RAW = process.env.ONLY === '16';
+async function mainWindow(port) {
+  const find = async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).filter((x) => x.type === 'page');
+  const open_ = async (target) => {
+    const ws = new WebSocket(target.webSocketDebuggerUrl); await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = () => no(new Error('no connection to the window')); }); let n = 0; const asked = new Map();
+    ws.onmessage = (m) => { const d = JSON.parse(m.data); const a = asked.get(d.id); if (!a) return; asked.delete(d.id); if (d.error) a.no(new Error(JSON.stringify(d.error))); else a.ok(d.result); };
+    const send = (method, params = {}) => new Promise((ok, no) => { asked.set(++n, { ok, no }); ws.send(JSON.stringify({ id: n, method, params })); });
+    const evaluate = async (js) => { const x = await send('Runtime.evaluate', { expression: js, awaitPromise: true, returnByValue: true }); if (x.exceptionDetails) throw new Error(x.exceptionDetails.exception?.description ?? x.exceptionDetails.text); return x.result.value; };
+    return { send, evaluate, close: () => ws.close() };
+  };
+  return until(async () => { for (const target of await find()) { const w = await open_(target); if (await w.evaluate("!!document.querySelector('[data-sidebar-row]')").catch(() => false)) return w; w.close(); } return null; }, 60_000);
+}
+async function browserPart(port) {
+  const w = await mainWindow(port); if (!w) throw new Error('no main window');
+  const picture = async (name) => { const { data } = await w.send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(run, `${name}.png`), Buffer.from(data, 'base64')); };
+  const click = (sel) => w.evaluate(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((x) => x.offsetParent); e?.click(); return !!e; })()`);
+  await wait(3000); for (let i = 0; i < 2; i++) { for (const sel of ['[data-testid=first-run-wizard-skip]', '[data-hooks-later]', '[data-testid=onboarding-skip]', '[data-testid=keyboard-cheat-sheet-close]']) if (await click(sel)) await wait(600); await wait(1200); }
+  await until(() => all().length > 0); await click('[data-pane-action="split-right"]'); check(!!await until(() => all().length > 1), '16: two terminal panes'); await wait(5000); await picture('16 - before');
+  const startInPane = async (text) => {
+    const at = await w.evaluate("(() => { const e = [...document.querySelectorAll('[data-pane-root]')].filter((x) => x.offsetParent).sort((a, b) => a.getBoundingClientRect().x - b.getBoundingClientRect().x)[0].getBoundingClientRect(); return { x: e.x + e.width / 2, y: e.y + e.height - 40 }; })()");
+    for (const type of ['mousePressed', 'mouseReleased']) await w.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 }); await wait(400);
+    await w.send('Input.insertText', { text }); await wait(300); for (const type of ['rawKeyDown', 'char', 'keyUp']) await w.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'char' ? { text: '\r' } : {}) });
+  };
+  const dir = path.join(run, 'browser'); fs.mkdirSync(dir, { recursive: true });
+  const { browserRows } = await import(pathToFileURL(path.resolve('scripts/ci/changelog/browser-rows.mjs')).href);
+  await browserRows({ evaluate: w.evaluate, send: w.send, startInPane, shot: picture, check: (ok, what, detail) => check(ok, detail === undefined ? what : `${what} (${typeof detail === 'string' ? detail : JSON.stringify(detail)})`), log: (text) => say(text), dir, resources: path.join(path.dirname(app), 'resources') });
+  w.close();
+}
+
 let failed;
 try {
   say('platform', process.platform, os.release(), 'app', app, 'home', home);
-  const l = launch(); mainPid = l.pid; say('app', l.pid, 'daemon', daemonPid()); await connect(l.cdpPort); await wait(3000); await dismiss(); await wait(1500); await dismiss();
+  const l = launch(); mainPid = l.pid; say('app', l.pid, 'daemon', daemonPid()); if (RAW) await browserPart(l.cdpPort); else { await connect(l.cdpPort); await wait(3000); await dismiss(); await wait(1500); await dismiss(); }
   for (const [name, run_] of Object.entries(rows).filter(([n]) => !process.env.ONLY || process.env.ONLY.split(',').includes(n))) {
     say(`---------------- ${name}`);
     try { await run_(); } catch (err) { check(false, `${name} broke off: ${err.stack ?? err}`); if (page) await shot(`error - ${name}`).catch(() => undefined); }
