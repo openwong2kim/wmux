@@ -1,0 +1,364 @@
+//! A running pane in another process (docs/internal/pane-handover.md).
+//!
+//! A pane is a set of kernel handles: the pseudoconsole's control pipe and
+//! host process, the two ends of its text, its shell and its job. None of them
+//! belongs to the process that opened the pane, so copies in a second process
+//! keep the pane running when the first one ends, and a third can go on with
+//! it. Text the shell writes meanwhile waits in the pipe.
+//!
+//! Handles are named by their value in the process that holds them, so a set
+//! can be written down and read back by the process that takes it.
+#![cfg_attr(not(test), allow(dead_code))] // the transport uses it in the next change
+
+use std::ffi::c_void;
+use std::path::Path;
+
+use portable_pty::win::conpty::{ConPtyHandles, ConPtyMasterPty};
+use portable_pty::win::{OwnedHandle, WinChild, WinChildKiller};
+use portable_pty::PtySize;
+use std::os::windows::io::{FromRawHandle, RawHandle};
+
+type Handle = *mut c_void;
+
+const DUPLICATE_CLOSE_SOURCE: u32 = 1;
+const DUPLICATE_SAME_ACCESS: u32 = 2;
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetCurrentProcess() -> Handle;
+    fn DuplicateHandle(
+        source_process: Handle,
+        source: Handle,
+        target_process: Handle,
+        target: *mut Handle,
+        access: u32,
+        inherit: i32,
+        options: u32,
+    ) -> i32;
+}
+
+/// One pane's handles, as values in the process that holds them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HeldPane {
+    pub(crate) control: usize,
+    pub(crate) host: usize,
+    pub(crate) output: usize,
+    pub(crate) input: usize,
+    pub(crate) shell: usize,
+    pub(crate) job: usize,
+}
+
+impl HeldPane {
+    fn from_values(v: [usize; 6]) -> Self {
+        let [control, host, output, input, shell, job] = v;
+        Self {
+            control,
+            host,
+            output,
+            input,
+            shell,
+            job,
+        }
+    }
+
+    fn values(self) -> [usize; 6] {
+        [
+            self.control,
+            self.host,
+            self.output,
+            self.input,
+            self.shell,
+            self.job,
+        ]
+    }
+}
+
+fn copy(from: Handle, value: usize, to: Handle) -> std::io::Result<Handle> {
+    let mut copied: Handle = std::ptr::null_mut();
+    let ok = unsafe {
+        DuplicateHandle(
+            from,
+            value as Handle,
+            to,
+            &mut copied,
+            0,
+            0,
+            DUPLICATE_SAME_ACCESS,
+        )
+    };
+    if ok == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(copied)
+    }
+}
+
+/// Copy a live pane's handles into `holder`, all or none. None when the pane
+/// is on the in-box ConPTY, which another process cannot go on with.
+///
+/// `holder` needs PROCESS_DUP_HANDLE.
+pub(crate) fn give(
+    master: &ConPtyMasterPty,
+    shell: &WinChildKiller,
+    holder: RawHandle,
+) -> std::io::Result<Option<HeldPane>> {
+    let copied = master.with_handles(|con| {
+        copy_all(
+            [
+                con.control,
+                con.host,
+                con.output,
+                con.input,
+                shell.process_handle(),
+                shell.job_handle(),
+            ]
+            .map(|h| h as Handle),
+            holder as Handle,
+        )
+    });
+    Ok(copied.transpose()?.map(HeldPane::from_values))
+}
+
+fn copy_all(ours: [Handle; 6], holder: Handle) -> std::io::Result<[usize; 6]> {
+    let me = unsafe { GetCurrentProcess() };
+    let mut given = [0usize; 6];
+    for (at, handle) in ours.into_iter().enumerate() {
+        match copy(me, handle as usize, holder) {
+            Ok(value) => given[at] = value as usize,
+            Err(e) => {
+                for value in &given[..at] {
+                    unsafe {
+                        DuplicateHandle(
+                            holder,
+                            *value as Handle,
+                            std::ptr::null_mut(),
+                            std::ptr::null_mut(),
+                            0,
+                            0,
+                            DUPLICATE_CLOSE_SOURCE,
+                        )
+                    };
+                }
+                return Err(e);
+            }
+        }
+    }
+    Ok(given)
+}
+
+/// Go on with a pane `holder` holds. The holder keeps its own copies.
+///
+/// `holder` needs PROCESS_DUP_HANDLE.
+pub(crate) fn take(
+    pane: HeldPane,
+    holder: RawHandle,
+    size: PtySize,
+    dll: &Path,
+) -> Result<(ConPtyMasterPty, WinChild), String> {
+    let me = unsafe { GetCurrentProcess() };
+    let mut mine = Vec::with_capacity(6);
+    for value in pane.values() {
+        let handle = copy(holder as Handle, value, me).map_err(|e| e.to_string())?;
+        mine.push(unsafe { OwnedHandle::from_raw_handle(handle as _) });
+    }
+    let mut mine = mine.into_iter();
+    let mut next = || mine.next().expect("six handles");
+    let con = ConPtyHandles {
+        control: next(),
+        host: next(),
+        output: next(),
+        input: next(),
+    };
+    let child = WinChild::adopt(next(), next());
+    let master = ConPtyMasterPty::adopt(con, size, dll).map_err(|e| e.to_string())?;
+    Ok((master, child))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use portable_pty::win::conpty::ConPtySystem;
+    use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySystem};
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::path::PathBuf;
+    use std::process::{Command, Stdio};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    const PROCESS_DUP_HANDLE: u32 = 0x0040;
+    const HOLDER: &str = "WMUX_TEST_PANE_HOLDER";
+    const SIZE: PtySize = PtySize {
+        rows: 24,
+        cols: 80,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
+    }
+
+    /// The conpty.dll wmux ships (`npm ci` puts it there).
+    fn dll() -> PathBuf {
+        let arch = if cfg!(target_arch = "aarch64") {
+            "arm64"
+        } else {
+            "x64"
+        };
+        let dll = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../node_modules/node-pty/prebuilds/win32-{arch}/conpty/conpty.dll"
+        ));
+        dll.canonicalize()
+            .map(|p| PathBuf::from(p.to_string_lossy().trim_start_matches(r"\\?\")))
+            .unwrap_or_else(|e| panic!("{}: {e}; run npm ci first", dll.display()))
+    }
+
+    /// Everything a pane has printed so far, read off its own thread.
+    struct Screen(Arc<Mutex<Vec<u8>>>);
+
+    impl Screen {
+        fn of(master: &dyn MasterPty) -> Self {
+            let mut reader = master.try_clone_reader().expect("reader");
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let into = seen.clone();
+            std::thread::spawn(move || {
+                let mut buffer = [0u8; 4096];
+                while let Ok(n @ 1..) = reader.read(&mut buffer) {
+                    into.lock().unwrap().extend_from_slice(&buffer[..n]);
+                }
+            });
+            Self(seen)
+        }
+
+        fn wait_for(&self, text: &str) {
+            self.wait_until(text, |seen| seen.contains(text));
+        }
+
+        fn wait_until(&self, what: &str, met: impl Fn(&str) -> bool) {
+            let until = Instant::now() + Duration::from_secs(20);
+            loop {
+                let seen = String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned();
+                if met(&seen) {
+                    return;
+                }
+                assert!(Instant::now() < until, "no {what:?} in {seen:?}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    #[test]
+    fn a_writer_dropped_while_its_pane_is_copied_waits() {
+        let pair = ConPtySystem {
+            dll_path: Some(dll()),
+        }
+        .openpty(SIZE)
+        .expect("openpty");
+        let writer = pair.master.take_writer().expect("writer");
+        let master: &dyn MasterPty = &*pair.master;
+        let master = master.downcast_ref::<ConPtyMasterPty>().unwrap();
+        let (gone, dropped) = std::sync::mpsc::channel();
+        master
+            .with_handles(|_| {
+                std::thread::spawn(move || {
+                    drop(writer);
+                    gone.send(()).unwrap();
+                });
+                let early = dropped.recv_timeout(Duration::from_millis(300));
+                assert!(early.is_err(), "the input closed while it was in use");
+            })
+            .expect("bundled ConPTY");
+        dropped.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(master.with_handles(|_| ()).is_none());
+    }
+
+    /// Not a test by itself: the process that opens the pane, started by the
+    /// one below. It gives the pane away, says so, and waits to be ended.
+    #[test]
+    fn opens_a_pane_for_another_process() {
+        let Ok(holder) = std::env::var(HOLDER) else {
+            return;
+        };
+        let holder = unsafe { OpenProcess(PROCESS_DUP_HANDLE, 0, holder.parse().unwrap()) };
+        assert!(!holder.is_null());
+        let pair = ConPtySystem {
+            dll_path: Some(dll()),
+        }
+        .openpty(SIZE)
+        .expect("openpty");
+        let mut shell = CommandBuilder::new("cmd.exe");
+        shell.args(["/d", "/q"]);
+        let child = pair.slave.spawn_command(shell).expect("spawn");
+        let mut writer = pair.master.take_writer().expect("writer");
+        let screen = Screen::of(&*pair.master);
+        // The sum is not in what is typed, so only the shell can print it.
+        writer.write_all(b"set /a 41000+1\r").unwrap();
+        screen.wait_for("41001");
+        let master: &dyn MasterPty = &*pair.master;
+        let master = master.downcast_ref::<ConPtyMasterPty>().unwrap();
+        let killer = child.clone_killer();
+        let killer: &dyn ChildKiller = &*killer;
+        let killer = killer.downcast_ref::<WinChildKiller>().unwrap();
+        let held = give(master, killer, holder as RawHandle)
+            .expect("give")
+            .expect("bundled ConPTY");
+        println!(
+            "\nheld {} {}",
+            held.values().map(|v| v.to_string()).join(" "),
+            child.process_id().unwrap()
+        );
+        std::thread::sleep(Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_pane_goes_on_after_the_process_that_opened_it_was_killed() {
+        let mut opener = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "pane_handover_win::tests::opens_a_pane_for_another_process",
+                "--nocapture",
+            ])
+            .env(HOLDER, std::process::id().to_string())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("opener");
+        let line = BufReader::new(opener.stdout.take().unwrap())
+            .lines()
+            .map_while(Result::ok)
+            .find_map(|l| l.strip_prefix("held ").map(str::to_owned))
+            .expect("the opener gave no pane");
+        let mut values = line.split(' ').map(|v| v.parse::<usize>().unwrap());
+        let held = HeldPane::from_values(std::array::from_fn(|_| values.next().unwrap()));
+        let shell_pid = values.next().unwrap() as u32;
+        // TerminateProcess: the opener runs no cleanup, as in a crash.
+        opener.kill().unwrap();
+        opener.wait().unwrap();
+
+        // This process holds the only copies now. Taking them from itself is
+        // what a new daemon does with a holder process's.
+        let me = unsafe { GetCurrentProcess() } as RawHandle;
+        let (master, mut child) = take(held, me, SIZE, &dll()).expect("take");
+        assert_eq!(child.process_id(), Some(shell_pid));
+        assert!(child.try_wait().unwrap().is_none(), "the shell ended");
+        let screen = Screen::of(&master);
+        let mut writer = master.take_writer().unwrap();
+        writer.write_all(b"set /a 52000+2\r").unwrap();
+        screen.wait_for("52002");
+        // The control pipe works too: the shell sees the new width.
+        master.resize(PtySize { cols: 97, ..SIZE }).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        writer.write_all(b"mode con\r").unwrap();
+        // `mode con` prints "<Columns, in the system's language>:   97". The gap
+        // may be a cursor move, and a prompt's path may hold a 97 of its own.
+        screen.wait_until("a width of 97", |seen| {
+            let mut ends = seen.lines().filter_map(|line| line.rsplit_once(':'));
+            ends.any(|(_, end)| end.contains("97") && !end.contains('\\'))
+        });
+        writer.write_all(b"exit 7\r").unwrap();
+        assert_eq!(child.wait().unwrap().exit_code(), 7);
+        for value in held.values() {
+            drop(unsafe { OwnedHandle::from_raw_handle(value as _) });
+        }
+    }
+}
