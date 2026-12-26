@@ -141,6 +141,11 @@ const parts = Object.fromEntries(SHELLS.map(([label, exe]) => [label, async () =
   const id = await open(exe); const must = label !== 'Git Bash'; const judge = (ok, what) => must ? check(ok, `${label}: ${what}`) : say('measured', ok, `${label}: ${what}`);
   await page.evaluate(() => { window.__keys = []; window.addEventListener('keydown', (e) => { if (e.key !== 'Control') window.__keys.push([e.key, e.code, e.keyCode, e.ctrlKey, e.isTrusted]); }, true); });
   const alive_ = async (what) => { const m = `alive${Date.now() % 100000}`; await line(`echo ${m}`); await wait(1200); judge(count(id, new RegExp(`^${m}\\s*$`, 'm')) === 1, `${what}, the shell still answers`); };
+  if (!must) {
+    await line('ping -t 127.0.0.1'); await wait(3000); await real('ctrl+break'); await wait(1500); const a = screen(id, 60); await wait(2500);
+    check(count(id, /Control-Break/g) === 0 && screen(id, 60) !== a, `${label}: the key does nothing there, as before`); await press('Control+c'); await wait(1500);
+    const m = `alive${Date.now() % 100000}`; await line(`echo ${m}`); await wait(1200); check(count(id, new RegExp(`^${m}\\s*$`, 'm')) === 1, `${label}: the shell still answers`); await shot(`${label} - end`); return;
+  }
   // ping prints its statistics on this key and goes on.
   await line('ping -t 127.0.0.1'); await wait(3000); await page.evaluate(() => { window.__keys.length = 0; }); await real('ctrl+break'); await wait(1500); say(label, 'the window saw', JSON.stringify(await page.evaluate(() => window.__keys)));
   await shot(`${label} - ping`); judge(count(id, /Control-Break/g) === 1, 'a real Ctrl+Break reaches ping'); const a = screen(id, 60); await wait(2500); judge(screen(id, 60) !== a, 'ping goes on, as it does with this key');
