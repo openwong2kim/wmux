@@ -3567,6 +3567,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-23 | Owner-approved plan (Bots, a stopped bot recovers from its chat): a bot an error stopped until the owner brings it back, and a blocked workflow waiting on the owner, count as things waiting (the bot's row, its folder, the rail badge and the Needs you home). A parked bot's 1:1 says why above the composer with one button (its fix, else Resume); resting by the owner or until a time it says so muted. |
 | 2026-12-23 | Owner-approved plan (one meaning for Stop): Stop for one bot becomes Stop and rest, and Stop all does the same for every bot, with Resume all in the page menu. This reverses the 2026-10-15 rule that routines a stop paused stay paused: resuming the bot from that rest brings them back at their next slot. A bot's own stop_my_work and turning the bots off keep that rule. |
 | 2026-12-25 | Owner decision: a finished pane can blink as a whole. Settings → Notifications → Finished pane: Border (default, as before), Whole pane three times, or Whole pane until I look; `--accent-green` at 18% on the shared status clock, off whenever the clock stands still | The owner likes the blinking border and wants the pane itself to blink; 18% keeps the terminal's default text at 6:1 or better in every look |
+| 2026-12-25 | Owner decision: a workspace can resume its agents by itself after a restart, chosen in its row menu (Resume agents after a restart); without a choice it follows the app setting. Through this choice Claude Code comes back in the permission mode it ran in, bypass included; through the app setting alone never in bypass | All or nothing did not fit: some workspaces should go on unattended after a reboot, others not |
 
 ### Desktop conversation view
 
@@ -3744,6 +3745,12 @@ no empty reply row or reserved gap under the latest prompt.
   takes the target row's pin state, so dropping beside a pinned row pins and
   beside an unpinned row unpins. Pinning lands the row at the end of the
   group; unpinning at the top of the rest.
+- **Resume agents after a restart:** a check item in the row menu, under
+  Configure profile, on every local workspace. The check shows the state that
+  counts: the workspace's own choice, else the app setting (Settings › Claude
+  Code). The row itself carries no mark. Switched on while wmux does not
+  start at login (macOS, Windows), one toast says the agents go on once wmux is
+  opened, with Open settings.
 - **Bookmarked:** row menu › Bookmark / Remove bookmark (or the palette's
   "Toggle bookmark for this workspace"), on any row. A bookmark
   never moves a row — order is the pin's job — and only feeds the filter's
