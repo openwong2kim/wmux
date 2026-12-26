@@ -1,0 +1,74 @@
+name: Throwaway changelog on Windows
+
+# Changelog entries of 4.21.0 in the packaged app on Windows. Never merged.
+
+on:
+  push:
+    branches: [ci/changelog-windows]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: throwaway-changelog-windows
+  cancel-in-progress: true
+
+jobs:
+  round:
+    strategy:
+      fail-fast: false
+      matrix:
+        rows: ['7,14', '19', '5']
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        with:
+          node-version: '>=24.21.0 <25'
+          cache: npm
+      - run: npm install -g npm@11
+      - name: Restore node_modules
+        id: node-modules
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-${{ hashFiles('package-lock.json', 'patches/**', 'scripts/fix-node-pty.js', 'scripts/apply-patches.mjs') }}
+      - if: steps.node-modules.outputs.cache-hit != 'true'
+        run: npm ci
+      - name: The package, built once by another run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 51879199570 --repo ${{ github.repository }} -n windows-new -D packages
+      - name: Install it
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem packages\*.Setup.exe).FullName
+          $p = Start-Process $setup -ArgumentList '--silent' -Wait -PassThru; "exit $($p.ExitCode)"
+          Start-Sleep 15
+          Get-Process wmux -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep 3
+          Remove-Item -Recurse -Force "$HOME\.wmux", "$env:APPDATA\wmux", "$HOME\.cache\wmux-cdp" -ErrorAction SilentlyContinue
+      - name: The rows
+        id: rows
+        continue-on-error: true
+        shell: pwsh
+        env:
+          EVIDENCE: evidence
+          ONLY: ${{ matrix.rows }}
+        run: node scripts/throwaway-changelog.mjs "$env:LOCALAPPDATA\wmux\app-4.21.0\wmux.exe"
+      - name: Pictures and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: changelog-${{ strategy.job-index }}
+          path: evidence/
+          retention-days: 5
+          if-no-files-found: ignore
+      - name: Verdict
+        if: steps.rows.outcome != 'success'
+        run: exit 1
