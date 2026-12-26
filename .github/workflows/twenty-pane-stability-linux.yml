@@ -330,10 +330,14 @@ jobs:
 
   # ---- entries of the changelog, tried in the packaged app (rows.mjs)
   rows-linux:
-    name: Changelog rows (ubuntu-24.04)
+    name: Changelog rows, ${{ matrix.part }} (ubuntu-24.04)
     if: inputs.system == 'rows-linux'
     runs-on: ubuntu-24.04
-    timeout-minutes: 110
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [quick, night]
     steps:
       - *checkout
       - *plainnode
@@ -347,19 +351,23 @@ jobs:
           touch ~/.zshrc
           git --version
       - name: Rows
-        run: xvfb-run -a -s '-screen 0 1600x1000x24' node scripts/ci/update-test/rows.mjs --install new/*.deb --out evidence
+        run: xvfb-run -a -s '-screen 0 1600x1000x24' node scripts/ci/update-test/rows.mjs --install new/*.deb --part ${{ matrix.part }} --out evidence
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: evidence-rows-linux
+          name: evidence-rows-linux-${{ matrix.part }}
           path: evidence/
           retention-days: 14
 
   rows-macos:
-    name: Changelog rows (macos-15)
+    name: Changelog rows, ${{ matrix.part }} (macos-15)
     if: inputs.system == 'rows-macos'
     runs-on: macos-15
-    timeout-minutes: 110
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [quick, night]
     steps:
       - *checkout
       - *plainnode
@@ -368,11 +376,11 @@ jobs:
       - name: Rows
         run: |
           ditto -xk new/wmux.app.zip new
-          node scripts/ci/update-test/rows.mjs --install new/wmux.app --out evidence
+          node scripts/ci/update-test/rows.mjs --install new/wmux.app --part ${{ matrix.part }} --out evidence
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: evidence-rows-macos
+          name: evidence-rows-macos-${{ matrix.part }}
           path: evidence/
           retention-days: 14
 

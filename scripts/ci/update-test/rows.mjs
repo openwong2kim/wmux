@@ -2,7 +2,7 @@
 // Entries of the changelog nobody saw in the packaged app, tried in one: the
 // rows that need a restart, and those of Linux. macOS and Linux.
 //
-//   node rows.mjs --install <.deb|.app> --out <dir>
+//   node rows.mjs --install <.deb|.app> --out <dir> [--part quick|night]
 //
 // Every row stands for itself: one that cannot go on does not stop the next.
 import { execFileSync } from 'node:child_process';
@@ -271,13 +271,16 @@ async function night() {
 let failed = false;
 try {
   await setUp();
-  await row('3982 and 3980 hooks to Node and back, the own statusline', hooksAndStatusline);
-  await row('4009 the branch in every shell', branches);
-  await row('4011 the counts', counts);
-  await row('3902 the deleted hook program', hookComesBack);
-  await row('4026 a merge found after a restart', foundMerge);
-  await row('3850 a window that reconnects fast', reloads);
-  await row('4096 a quiet night', night);
+  const part = flag('part');
+  if (part !== 'night') {
+    await row('3982 and 3980 hooks to Node and back, the own statusline', hooksAndStatusline);
+    await row('4009 the branch in every shell', branches);
+    await row('4011 the counts', counts);
+    await row('3902 the deleted hook program', hookComesBack);
+    await row('4026 a merge found after a restart', foundMerge);
+    await row('3850 a window that reconnects fast', reloads);
+  }
+  if (part !== 'quick') await row('4096 a quiet night', night);
 } catch (err) { failed = true; log(`could not go on: ${err.stack}`); await shot('stopped-here'); }
 finally {
   for (const [name, dir] of [['daemon', path.join(DATA, 'logs')], ['main', path.join(USER_DATA, 'logs')]]) for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) if (/\.log/.test(f)) { fs.mkdirSync(path.join(out, 'logs', name), { recursive: true }); fs.copyFileSync(path.join(dir, f), path.join(out, 'logs', name, f)); }
