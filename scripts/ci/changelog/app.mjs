@@ -115,10 +115,12 @@ export function openApp({ app, out }) {
   const type = async (pty, text) => { const r = await cli('send', text, '--submit', '--to', pty); if (!r.ok) log(`           could not type into ${pty}: ${r.err.trim()}`); return r.ok; };
   const screen = async (pty, tail = 60) => { const r = await cli('read-screen', '--to', pty, '--tail', String(tail)); return (r.ok ? r.out : `(${r.err.trim()})`).split('\n').map((l) => l.trimEnd()).filter(Boolean); };
   const workspaces = async () => { const v = await json('list-workspaces'); return Array.isArray(v) ? v : v?.workspaces ?? []; };
+  /** Every terminal there is now. There is always one: an empty list could not be read. */
+  const knownPtys = async () => { const v = await waitFor('the list of panes', async () => { const p = await ptys(); return p.length && p; }); if (!v) throw new Error('the panes could not be listed'); return new Set(v); };
   let made = 0;
   /** A new workspace on the screen, its shell in `cwd`. */
   async function workspace(name, cwd) {
-    const known = new Set(await ptys());
+    const known = await knownPtys();
     await cli('new-workspace', '--name', name);
     const ws = await waitFor(`the workspace ${name}`, async () => (await workspaces()).find((w) => w.name === name));
     await cli('focus-workspace', ws.id);
@@ -130,7 +132,7 @@ export function openApp({ app, out }) {
   }
   /** Splits the pane on the screen that is active; the new terminal's id. */
   async function split(_pty, direction = 'right') {
-    const known = new Set(await ptys());
+    const known = await knownPtys();
     await cli('split', '--direction', direction);
     const pty = await waitFor('the new pane has a shell', async () => (await ptys()).find((p) => !known.has(p)), 45_000);
     await sleep(1500);

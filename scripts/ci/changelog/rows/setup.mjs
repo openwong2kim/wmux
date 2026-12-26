@@ -349,7 +349,7 @@ async function keysInCommands(h, work) {
 
     await asChat(h);
     await h.waitFor('the chat of the terminal', () => h.evaluate(`!![...document.querySelectorAll('.wmux-chat-activity > summary, .wmux-chat-tool-summary')].find((e) => e.checkVisibility())`), 20_000);
-    if (!(await shown(h, '.wmux-chat-tool-summary')).length) await h.press(all('.wmux-chat-activity > summary'));
+    await h.waitFor('the activity is unfolded', async () => { if ((await shown(h, '.wmux-chat-tool-summary')).length) return true; await h.press(all('.wmux-chat-activity > summary')); await h.sleep(1000); return (await shown(h, '.wmux-chat-tool-summary')).length > 0; }, 15_000);
     await verdict('the chat\'s tool row', '.wmux-chat-tool-summary');
     await h.shot('20-chat-tool-row');
     // Not a claim of the entry: the row's "Input", which a person can open.
