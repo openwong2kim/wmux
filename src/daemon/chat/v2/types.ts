@@ -145,6 +145,12 @@ export interface ChatV2Driver {
   readonly marker?: string;
   /** Spawn and initialize. Rejects when the CLI is missing or fails its startup probe. */
   start(spec: ChatV2DriverStart, sink: ChatV2DriverSink): Promise<void>;
+  /**
+   * Null when the agent can take a turn now; otherwise resolves once it can,
+   * and rejects when `interrupt()` stops the wait. The host waits for it
+   * before `send`, with the turn saved as not delivered.
+   */
+  ready?(): Promise<void> | null;
   /** Hand a user turn to the agent. Resolves once written, not when the turn ends. */
   send(turn: ChatV2DriverTurn): Promise<void>;
   /** Ask the agent to stop the open turn. False when there was nothing to stop. */
@@ -166,6 +172,15 @@ export interface ChatV2Driver {
   configure?(change: { model: string; effort: string }): Promise<'live' | 'restart' | 'refused'>;
   /** The model and effort the agent runs with now, as far as the driver knows ('' = its default). */
   settings?(): { model: string; effort: string };
+  /**
+   * Whether this process may be stopped now and its conversation continued
+   * later by a `resume` start with nothing lost: nothing runs or is scheduled
+   * in it, it holds no state a new process would start without, and the agent
+   * has saved the conversation where a resume reads it. `spoken` false: the
+   * chat has no message yet, so there is nothing to save. Anything unsure is
+   * false. Absent: the process is never stopped for being idle.
+   */
+  canRest?(spoken: boolean): Promise<boolean>;
 }
 
 export type ChatV2DriverFactory = (agent: HarnessId) => ChatV2Driver | null;
@@ -209,8 +224,12 @@ export interface ChatV2StoredRecord {
   session: Session;
   /** Full values the caps cut, by `<blockId>:<field>`; oldest dropped beyond CHATV2_BODY_STORE_MAX_BYTES. */
   bodies: Record<string, string>;
-  /** Last CHATV2_SEND_LEDGER_MAX sends, oldest first. `digest` = sha256 of text + attachment paths. */
-  sends: Array<{ clientMessageId: string; digest: string; seq: number }>;
+  /**
+   * Last CHATV2_SEND_LEDGER_MAX sends, oldest first. `digest` = sha256 of text
+   * + attachment paths. `held`: waits for the agent (`ChatV2Driver.ready`),
+   * which has not been given it.
+   */
+  sends: Array<{ clientMessageId: string; digest: string; seq: number; held?: true }>;
   /** The driver process while one runs; cleared once it is reaped. */
   process?: ChatV2ProcessIdentity;
   savedAt: number;
@@ -261,6 +280,13 @@ export interface ChatV2HostDeps {
    * in the pane AND its anchor shell is idle with no child processes.
    */
   paneFree: (paneId: string) => Promise<boolean>;
+  /**
+   * An agent runs in the pane, or one may be starting, or it cannot be told.
+   * Asked only when the pane is not free, for a chat whose idle agent the host
+   * itself stopped: a dev server started in its shell is no second writer.
+   * Absent: a busy pane always holds the chat.
+   */
+  paneRunsAgent?: (paneId: string) => Promise<boolean>;
   /** Type into the anchor shell (toTerminal's resume command). */
   writeToPane: (paneId: string, data: string) => boolean;
   /**
@@ -308,6 +334,8 @@ export interface ChatV2HostDeps {
   terminalBindings?: () => Array<{ paneId: string; agent: string; sessionId: string; paneExact: boolean }>;
   /** Panes whose terminal Codex holds thread `threadId` on the shared app-server. */
   codexThreadOwners?: (threadId: string) => string[];
+  /** How long an idle chat keeps its agent process (default CHATV2_IDLE_REST_MS). Tests shorten it. */
+  idleRestMs?: number;
   /** fromTerminal's waits (transcript quiet, pane free). Tests shorten them. */
   moveTiming?: { quietMs?: number; freeWaitMs?: number };
 }
