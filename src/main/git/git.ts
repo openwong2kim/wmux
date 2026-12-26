@@ -16,7 +16,7 @@ export interface GitResult {
   readonly code: number;
 }
 
-export async function git(args: string[], cwd: string, extraEnv?: NodeJS.ProcessEnv): Promise<GitResult> {
+export async function git(args: string[], cwd: string, extraEnv?: NodeJS.ProcessEnv, timeoutMs = 30000): Promise<GitResult> {
   try {
     const lookup = lookupExtras(args);
     const env = { ...getExecEnv(), ...extraEnv, ...lookup.env };
@@ -25,7 +25,7 @@ export async function git(args: string[], cwd: string, extraEnv?: NodeJS.Process
     // be written by the agent working in it.
     const { stdout, stderr } = await execFileAsync(resolveExecutable('git', { env }), ['-c', 'core.fsmonitor=false', ...lookup.args, ...args], {
       cwd,
-      timeout: 30000,
+      timeout: timeoutMs,
       windowsHide: true,
       maxBuffer: 16 * 1024 * 1024,
       env,
