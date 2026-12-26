@@ -404,7 +404,7 @@ async function turns(h) {
     const n = /(\\d+) ahead . (\\d+) behind . (\\d+) uncommitted/.exec(tip);
     const less = /\\+(\\d+) \\u2212(\\d+)$/.exec(tip);
     const part = (k, i) => Number((line.querySelector('[data-git-diff="' + k + '"]')?.textContent ?? '').replace(/\\D/g, '') || less?.[i] || 0);
-    return { branch: (line.querySelector('span[title^="Git branch: "]')?.title ?? '').replace('Git branch: ', ''), files: n ? Number(n[3]) : null, added: part('added', 1), removed: part('removed', 2) };
+    return { branch: (line.querySelector('span[title^="Git branch: "]')?.title ?? '').replace('Git branch: ', '').replace(/ \\(Linked worktree\\)$/, ''), files: n ? Number(n[3]) : null, added: part('added', 1), removed: part('removed', 2) };
   })()`);
   const truth = async (dir) => {
     const status = (await h.git(dir, '--no-optional-locks', 'status', '--porcelain')).split('\n').filter(Boolean);
