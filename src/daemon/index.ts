@@ -5661,6 +5661,7 @@ function registerRpcHandlers(
       // Single writer: a tracked agent can miss a TUI that just started or a
       // reused pid, so the anchor shell must also have no children at all.
       paneFree: (id) => sessionPaneFree(sessionManager, agentProcessTracker, id),
+      paneRunsAgent: (id) => sessionPaneRunsAgent(sessionManager, agentProcessTracker, id),
       writeToPane: (id, data) => {
         const pane = sessionManager.getSession(id);
         if (!pane) return false;
@@ -9213,11 +9214,11 @@ function wireEvents(
       log('warn', `session:died data-listener cleanup failed for ${payload.id}:`, err);
     }
 
-    // Clean up session pipe
+    // Clean up session pipe. What it still queues is the session's last output.
     try {
       const pipe = sessionPipes.get(payload.id);
       if (pipe) {
-        pipe.stop().catch(() => undefined);
+        pipe.stop({ flush: true }).catch(() => undefined);
         sessionPipes.delete(payload.id);
       }
     } catch (err) {
@@ -10395,6 +10396,16 @@ async function sessionPaneFree(sessionManager: DaemonSessionManager, agentProces
     isDefinitelyDead: (pid) => ProcessMonitor.isDefinitelyDead(pid),
     isRunning: (pid) => ProcessMonitor.isRunning(pid),
   });
+}
+
+/** Whether a busy pane runs an agent, or a runner that may be starting one:
+ *  false only when it is known to run other programs (a dev server). A WSL
+ *  pane's own processes are not in this table, so it always may. */
+async function sessionPaneRunsAgent(sessionManager: DaemonSessionManager, agentProcessTracker: AgentProcessTracker, id: string): Promise<boolean> {
+  const pane = sessionManager.getSession(id);
+  if (!pane || treePaused(id) || pane.meta.wslTarget || pane.meta.pid === undefined) return true;
+  if (agentProcessTracker.identityFor(id)?.alive || agentProcessTracker.customAgentPidFor(id) !== undefined) return true;
+  return agentProcessTracker.treeRunsAgent(pane.meta.pid);
 }
 
 /** The pane's agent as the canonical tiers name it; none once the shell is

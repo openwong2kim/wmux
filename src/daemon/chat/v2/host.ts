@@ -24,6 +24,7 @@ import {
 import {
   CHATV2_BODY_STORE_MAX_BYTES,
   CHATV2_DISPOSE_TIMEOUT_MS,
+  CHATV2_IDLE_REST_MS,
   CHATV2_PAGE_BUDGET_BYTES,
   CHATV2_PERSIST_DEBOUNCE_MS,
   CHATV2_ANSWER_ARM_MS,
@@ -176,7 +177,18 @@ interface Live {
    * the registry already settled, and an answer never reaches a later driver.
    */
   driverTag: string;
+  /** When something last happened in the chat (an event, a start). */
+  activeAt: number;
+  /** Runs while a driver does: looks whether the chat has been idle long enough to stop it (restIfIdle). */
+  restTimer: ReturnType<typeof setTimeout> | null;
+  /** The host is stopping the idle driver: a call that needs the agent waits for this first. */
+  resting: Promise<void> | null;
+  /** The host stopped the driver for being idle, and none has started since. */
+  rested: boolean;
 }
+
+/** Calls that act on the agent process: they wait for an idle stop in flight, then find the chat at rest. */
+const WAITS_FOR_REST: ReadonlySet<ChatV2Method> = new Set<ChatV2Method>(['send', 'configure', 'forceStop', 'toTerminal', 'fromTerminal', 'close']);
 
 /** Why a Codex chat does not resume its thread. */
 const CODEX_THREAD_HELD = 'This conversation is open in a terminal Codex.';
@@ -288,10 +300,13 @@ class Host implements ChatV2Host {
   private disposed = false;
   /** Work started without an await (a terminal takeover, decisions expiring) that dispose() still waits for. */
   private readonly background = new Set<Promise<void>>();
+  /** How long an idle chat keeps its agent process. */
+  private readonly idleRestMs: number;
 
   constructor(private readonly deps: ChatV2HostDeps) {
     this.store = new ChatV2Store(path.join(deps.wmuxDir, 'chat-sessions', 'v2'));
     this.drivers = deps.drivers ?? defaultChatV2Drivers();
+    this.idleRestMs = deps.idleRestMs ?? CHATV2_IDLE_REST_MS;
   }
 
   // --- lifecycle ----------------------------------------------------------
@@ -310,6 +325,8 @@ class Host implements ChatV2Host {
     }
     for (const record of newest.values()) {
       await this.sweepOrphan(record);
+      // Still held when the last daemon went: the agent never got it, so a retry is no duplicate.
+      record.sends = record.sends.filter((s) => !s.held);
       const live = this.newLive(record);
       this.byPane.set(record.paneId, live);
       claimChatV2Pane(record.paneId);
@@ -386,6 +403,7 @@ class Host implements ChatV2Host {
     for (const live of lives) {
       if (live.persistTimer) clearTimeout(live.persistTimer);
       this.clearStopTimer(live);
+      this.clearRestTimer(live);
       live.batcher.dispose();
     }
   }
@@ -600,6 +618,7 @@ class Host implements ChatV2Host {
   async call<M extends ChatV2Method>(method: M, params: ChatV2ParamsByMethod[M], clientId: string): Promise<Result<M>> {
     await this.start();
     if (this.disposed) return chatV2Error('unavailable', 'Chat is shutting down.') as Result<M>;
+    if (WAITS_FOR_REST.has(method)) await this.byPane.get(params.paneId)?.resting;
     const run = this.handlers[method] as (p: ChatV2ParamsByMethod[M], c: string) => Promise<Result<M>>;
     return run(params, clientId);
   }
@@ -802,6 +821,7 @@ class Host implements ChatV2Host {
     let live = this.liveFor(p.paneId, p.chatSessionId);
     if (!live) return chatV2Error('session-not-found', 'No chat for this pane.');
     await live.drained;
+    while (live.resting) { await live.resting; await live.drained; }
     live = this.liveFor(p.paneId, p.chatSessionId);
     if (!live) return chatV2Error('session-not-found', 'No chat for this pane.');
     const { record } = live;
@@ -913,6 +933,8 @@ class Host implements ChatV2Host {
     // Driver output still queued (a decision being recorded, an exit) is
     // folded first, so a new turn never lands before the end of the last one.
     await live.drained;
+    // The idle stop began since call() looked.
+    while (live.resting) { await live.resting; await live.drained; }
     live = this.liveFor(p.paneId, p.chatSessionId);
     if (!live) return chatV2Error('session-not-found', 'No chat for this pane.');
     if (p.epoch !== live.epoch) return chatV2Error('stale-epoch', 'The transcript changed; load it again.');
@@ -940,6 +962,9 @@ class Host implements ChatV2Host {
       }
       const driver = live.driver;
       if (!driver || live.closed) return chatV2Error('driver-failed', 'The agent stopped.');
+      // From before the save, so a Stop during it is not missed.
+      const held = driver.ready?.() ?? null;
+      held?.catch(() => undefined);
       this.stamp(live, {
         type: 'user.message',
         text: p.text,
@@ -947,7 +972,7 @@ class Host implements ChatV2Host {
         clientMessageId: p.clientMessageId,
       });
       const seq = live.record.seq;
-      const entry = { clientMessageId: p.clientMessageId, digest, seq };
+      const entry: ChatV2StoredRecord['sends'][number] = { clientMessageId: p.clientMessageId, digest, seq, ...(held ? { held: true as const } : {}) };
       live.record.sends.push(entry);
       if (live.record.sends.length > CHATV2_SEND_LEDGER_MAX) live.record.sends.splice(0, live.record.sends.length - CHATV2_SEND_LEDGER_MAX);
       // The turn reaches the agent only once it is on disk: a ledger that was
@@ -958,11 +983,25 @@ class Host implements ChatV2Host {
         this.stamp(current, { type: 'session.error', message });
         this.stamp(current, { type: 'turn.ended', outcome: 'failed' });
       };
-      if (!(await this.persistNow(live))) {
+      const undelivered = (error: unknown): Result<'send'> => {
+        failTurn(`The message could not be delivered: ${error instanceof Error ? error.message : String(error)}`);
+        return chatV2Error('driver-failed', 'The message could not be delivered to the agent.');
+      };
+      let saved = await this.persistNow(live);
+      if (saved && held) {
+        try {
+          await held;
+        } catch (error) {
+          return undelivered(error);
+        }
+        delete entry.held;
+        saved = await this.persistNow(live);
+      }
+      if (!saved) {
         failTurn('The message could not be saved, so it was not sent.');
         return chatV2Error('driver-failed', 'The message could not be saved.');
       }
-      // A terminal took the conversation (terminalHolds) or the driver went during the save.
+      // A terminal took the conversation (terminalHolds) or the driver went during the save or the wait.
       if (live.record.state !== 'active' || live.driver !== driver) {
         failTurn('The message was not sent: the agent stopped.');
         return handedOffRefusal(live.record) ?? chatV2Error('driver-failed', 'The agent stopped.');
@@ -971,8 +1010,7 @@ class Host implements ChatV2Host {
         await driver.send({ text: p.text, attachments: attachments.map((a) => ({ path: a.path, mimeType: a.mimeType, kind: a.kind })) });
       } catch (error) {
         // Off the ledger: a retry with the same id is a new attempt, not a duplicate.
-        failTurn(`The message could not be delivered: ${error instanceof Error ? error.message : String(error)}`);
-        return chatV2Error('driver-failed', 'The message could not be delivered to the agent.');
+        return undelivered(error);
       }
       return { ok: true, clientMessageId: p.clientMessageId, seq };
     } finally {
@@ -1143,6 +1181,7 @@ class Host implements ChatV2Host {
     let live = this.liveFor(p.paneId, p.chatSessionId);
     if (!live) return chatV2Error('session-not-found', 'No chat for this pane.');
     await live.drained;
+    while (live.resting) { await live.resting; await live.drained; }
     live = this.liveFor(p.paneId, p.chatSessionId);
     if (!live) return chatV2Error('session-not-found', 'No chat for this pane.');
     const handedOff = handedOffRefusal(live.record);
@@ -1573,6 +1612,10 @@ class Host implements ChatV2Host {
       forceStopping: false,
       supersededDriver: null,
       driverTag: newEpoch(),
+      activeAt: this.deps.now(),
+      restTimer: null,
+      resting: null,
+      rested: false,
     };
     live.lastBindingKey = this.bindingKey(this.binding(live));
     return live;
@@ -1596,7 +1639,7 @@ class Host implements ChatV2Host {
     const superseded = (): boolean => live.closed || this.disposed || live.generation !== generation;
     live.starting = true;
     try {
-      if (!(await this.deps.paneFree(record.paneId))) {
+      if (!(await this.paneOpen(record.paneId, live.rested))) {
         return chatV2Error('agent-running-in-pane', 'Something is running in this pane. Finish it first.');
       }
       if (superseded()) return chatV2Error('session-not-found', 'The chat was closed.');
@@ -1667,13 +1710,16 @@ class Host implements ChatV2Host {
       // The pane was free before the spawn, but the awaits since (the login
       // shell's PATH, the spawn itself) leave a gap: a `claude` typed into the
       // shell meanwhile would be a second writer. Checked again now.
-      const crowded = await this.secondWriter(record, resume, pid);
+      const crowded = await this.secondWriter(record, resume, pid, live.rested);
       if (crowded) {
         await this.stopDriver(live);
         return { ok: false, error: { ...fail(crowded).error, code: 'agent-running-in-pane' } };
       }
       live.failed = false;
       live.error = undefined;
+      live.rested = false;
+      live.activeAt = this.deps.now();
+      this.armRestTimer(live);
       return { ok: true };
     } finally {
       live.starting = false;
@@ -1686,23 +1732,107 @@ class Host implements ChatV2Host {
    * writer, or null: something runs in the pane's shell, or (on a resume)
    * another process carries the session id in its argv.
    */
-  private async secondWriter(record: ChatV2StoredRecord, resume: boolean, pid: number | undefined): Promise<string | null> {
-    if (!(await this.deps.paneFree(record.paneId).catch(() => false))) {
+  private async secondWriter(record: ChatV2StoredRecord, resume: boolean, pid: number | undefined, rested: boolean): Promise<string | null> {
+    if (!(await this.paneOpen(record.paneId, rested).catch(() => false))) {
       return 'Something started in this pane while the chat was starting. The chat was stopped.';
     }
-    if (!resume) return null;
+    const holder = resume ? await this.otherHolder(record, pid) : null;
+    return holder && `${holder} The chat was stopped.`;
+  }
+
+  /** What else holds the record's conversation, or may hold it (a process that cannot be read); null when nothing does. */
+  private async otherHolder(record: ChatV2StoredRecord, pid: number | undefined): Promise<string | null> {
     const chats = this.chatHolders(record.paneId, record.providerSessionId);
-    if (chats.length) return 'This conversation is open in a chat in another pane. The chat was stopped.';
-    if (this.codexThreadHeld(record)) return `${CODEX_THREAD_HELD} The chat was stopped.`;
+    if (chats.length) return 'This conversation is open in a chat in another pane.';
+    if (this.codexThreadHeld(record)) return CODEX_THREAD_HELD;
     const scan = this.deps.terminal?.processesWithArg;
     if (!scan) return null;
     let others;
     try {
       others = (await scan(record.providerSessionId)).filter((e) => e.pid !== pid && e.ppid !== pid);
     } catch {
-      return 'Could not confirm that the chat is the conversation’s only process. The chat was stopped.';
+      return 'Could not confirm that the chat is the conversation’s only process.';
     }
-    return others.length ? `${holdersRefusal(others)} The chat was stopped.` : null;
+    return others.length ? holdersRefusal(others) : null;
+  }
+
+  /**
+   * The pane has room for this chat's agent: it runs nothing or, for a chat
+   * whose own agent the host stopped for being idle (`rested`), nothing that
+   * is an agent. What a person starts in the shell runs beside a loaded chat,
+   * so it must not hold one that was only unloaded.
+   */
+  private async paneOpen(paneId: string, rested: boolean): Promise<boolean> {
+    if (await this.deps.paneFree(paneId)) return true;
+    return rested && !!this.deps.paneRunsAgent && !(await this.deps.paneRunsAgent(paneId).catch(() => true));
+  }
+
+  // --- idle rest ------------------------------------------------------------
+
+  /** Look at the chat again once it could have been idle for the whole window. */
+  private armRestTimer(live: Live, wait = this.idleRestMs): void {
+    this.clearRestTimer(live);
+    if (!live.driver || live.closed || this.disposed) return;
+    live.restTimer = setTimeout(() => {
+      live.restTimer = null;
+      const left = this.idleRestMs - (this.deps.now() - live.activeAt);
+      if (left > 0) { this.armRestTimer(live, Math.min(left, this.idleRestMs)); return; }
+      void this.track(this.restIfIdle(live))
+        .catch((error) => this.deps.log('warn', `[chatv2] resting ${live.record.paneId} failed: ${String(error)}`))
+        // Kept, for whatever reason: looked at again after another window.
+        .finally(() => { if (live.driver && !live.restTimer) this.armRestTimer(live); });
+    }, wait);
+    live.restTimer.unref?.();
+  }
+
+  private clearRestTimer(live: Live): void {
+    if (live.restTimer) clearTimeout(live.restTimer);
+    live.restTimer = null;
+  }
+
+  /** Nothing runs in the chat, waits on the person, or is being changed. */
+  private quiet(live: Live): boolean {
+    const { record } = live;
+    return !!live.driver && record.state === 'active' && !live.closed && !this.disposed
+      && !record.session.busy && !sessionNeedsInput(record.session) && live.decisions.size === 0
+      && !live.sending && !live.starting && !live.stopping && !live.forceStopping && !live.unreaped && !live.exitPending
+      && !live.draining && live.inbox.length === 0
+      && !this.reserved.has(record.paneId) && !isPaneMoving(record.paneId) && !!this.deps.sessionManager.getSession(record.paneId);
+  }
+
+  /**
+   * Stop the driver of a chat nobody has used for the idle window, as the
+   * chat after a daemon restart is: a record with no process, which the next
+   * message resumes. Kept when anything runs or waits in it, when the driver
+   * cannot say the conversation is safe to stop (canRest), or when the next
+   * message could not start it again in this pane.
+   */
+  private async restIfIdle(live: Live): Promise<void> {
+    const { driver, activeAt, record } = live;
+    if (!driver?.canRest || !this.quiet(live)) return;
+    const spoken = record.resumeExisting === true || record.session.blocks.some((b) => b.role === 'user');
+    if (!(await this.paneOpen(record.paneId, true))) return;
+    if (!(await driver.canRest(spoken))) return;
+    // What the next message's start would refuse (secondWriter).
+    if (spoken && await this.otherHolder(record, driver.pid)) return;
+    // Used meanwhile (a send, a change, an event): not idle after all.
+    if (live.driver !== driver || live.activeAt !== activeAt || !this.quiet(live)) return;
+    this.deps.log('info', `[chatv2] stopping the idle ${record.agent} of ${record.paneId}; the next message resumes it`);
+    const rest = (async () => {
+      if (!(await this.stopDriver(live))) return;
+      live.rested = true;
+      // No message yet, so no conversation to resume: the next start opens a new
+      // one, under an id the stopped agent has not already used.
+      if (!spoken) record.providerSessionId = randomUUID();
+      await live.drained;
+      if (!live.closed) await this.persistNow(live);
+    })();
+    live.resting = rest;
+    try {
+      await rest;
+    } finally {
+      if (live.resting === rest) live.resting = null;
+    }
   }
 
   /** A Codex record's thread is held by a terminal Codex, which talks to the shared app-server (its argv names no thread). */
@@ -1739,6 +1869,7 @@ class Host implements ChatV2Host {
       live.error = { code: 'driver-failed', message: code === null || code === undefined ? 'The agent stopped.' : `The agent exited (code ${code}).` };
     }
     live.stopping = false;
+    this.clearRestTimer(live);
     this.publishPaneState(live);
     void this.track(this.expireDecisions(live, 'pane-gone'));
   }
@@ -1940,6 +2071,7 @@ class Host implements ChatV2Host {
   /** Stamp, fold (capped and uncapped) and queue one driver or host event. */
   private stamp(live: Live, event: HarnessEvent, hold = false): void {
     const { record } = live;
+    live.activeAt = this.deps.now();
     for (const piece of boundEvent(event)) {
       const full = piece === event || event.type === 'message.delta' || event.type === 'reasoning.delta' ? piece : event;
       const at = this.deps.now();
