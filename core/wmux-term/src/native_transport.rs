@@ -121,6 +121,37 @@ pub fn disarm_pane_jobs() -> PaneJobsDisarmed {
     PaneJobsDisarmed { cleared, refused }
 }
 
+/// Where a daemon that ends left its panes (`holdPanes`).
+#[cfg(windows)]
+#[napi(object)]
+pub struct PanesHeld {
+    pub pid: u32,
+    /// The holder's creation time, for `PaneHolder`.
+    pub created: String,
+    /// For `PaneHolder.taken`.
+    pub event: String,
+}
+
+/// The last step before a daemon ends whose panes were all handed over to the
+/// pane reaper: it keeps them for `ms` for the next daemon.
+#[cfg(windows)]
+#[napi(catch_unwind)]
+pub fn hold_panes(ms: u32) -> Result<PanesHeld> {
+    let held = crate::pane_reaper_win::hold(ms).map_err(Error::from_reason)?;
+    Ok(PanesHeld {
+        pid: held.pid,
+        created: held.created.to_string(),
+        event: held.event.to_string(),
+    })
+}
+
+/// `holdPanes`, called off: this daemon goes on.
+#[cfg(windows)]
+#[napi(catch_unwind)]
+pub fn unhold_panes() {
+    crate::pane_reaper_win::unhold();
+}
+
 #[napi(object)]
 pub struct PaneReaperStarted {
     pub pid: u32,
@@ -1182,7 +1213,7 @@ impl NativeTransport {
     /// Go on with a pane that `holder` holds, from what `hand_over` returned.
     #[napi(factory, catch_unwind)]
     pub fn adopt(
-        holder: u32,
+        holder: &pane_handover_win::PaneHolder,
         pane: HandedPane,
         cols: u32,
         rows: u32,
@@ -1192,11 +1223,8 @@ impl NativeTransport {
         let size = size(cols, rows)?;
         let held = pane_handover_win::HeldPane::parse(&pane.handles)
             .ok_or_else(|| Error::from_reason("Not a held pane's handles"))?;
-        let (master, child) = pane_handover_win::open_holder(holder)
-            .map_err(|e| e.to_string())
-            .and_then(|holder| {
-                pane_handover_win::take(held, &holder, size, std::path::Path::new(&conpty_dll))
-            })
+        let dll = std::path::Path::new(&conpty_dll);
+        let (master, child) = pane_handover_win::take(held, &holder.process, size, dll)
             .map_err(Error::from_reason)?;
         let mut adopted = Self::start(Box::new(master), wake_of(notify)?, move || {
             Ok(Box::new(child))
