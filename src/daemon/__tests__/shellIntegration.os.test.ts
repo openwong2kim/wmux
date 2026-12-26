@@ -6,6 +6,7 @@ import os from 'os';
 import path from 'path';
 import { classifyShell, buildSpawnInjection, ZSH_RC, PWSH_INIT, BASH_INIT } from '../shell-integration';
 import { PromptEventLog, parseOsc133Payload } from '../PromptEventLog';
+import { parseOsc7Cwd } from '../../main/pty/cwdDetect';
 
 // zsh 지원(macOS 기본 셸) — ZDOTDIR 가로채기 방식의 핵심 불변식 검증.
 describe('classifyShell', () => {
@@ -286,6 +287,29 @@ function bashVersion(): { bin: string; major: number; minor: number } | undefine
   return m ? { bin, major: Number(m[1]), minor: Number(m[2]) } : undefined;
 }
 const realBash = bashVersion();
+
+// The encoders in the shells they run in: both, on whichever version is here.
+describe.skipIf(process.platform === 'win32')('OSC 7 folder names in the real shell', () => {
+  const NAMES = ['/x/한글 폴더/é', '/x/my docs', '/x/a%20b 100%', '/x/tab\there', '/'];
+  const SHELLS = [
+    ['bash', ['/bin/bash', '/usr/bin/bash'], ['--norc', '--noprofile'], BASH_INIT],
+    ['zsh', ['/bin/zsh', '/usr/bin/zsh'], ['-f'], ZSH_RC],
+  ] as const;
+  for (const [name, bins, args, init] of SHELLS) {
+    const bin = bins.find((b) => fs.existsSync(b));
+    it.skipIf(!bin)(`${name}: what it reports reads back as the same folder`, () => {
+      const encoder = /__wmux_osc7_encode\(\) \{\n[\s\S]*?\n\}\n/.exec(init)?.[0];
+      const script = `${encoder}for p in "$@"; do __wmux_osc7_encode "$p"; echo; done`;
+      for (const locale of ['en_US.UTF-8', 'C']) {
+        const out = spawnSync(bin as string, [...args, '-c', script, name, ...NAMES], {
+          encoding: 'utf-8', timeout: 5_000, env: { PATH: '/usr/bin:/bin', LC_ALL: locale },
+        });
+        const reported = out.stdout.trimEnd().split('\n');
+        expect(reported.map((p) => parseOsc7Cwd(`file://localhost${p}`)), locale).toEqual(NAMES);
+      }
+    });
+  }
+});
 
 describe('BASH_INIT — prompt markers on every bash, command state only once C is proven', () => {
   it.skipIf(!realBash)('real bash: D/A/B always arrive; command state is known only where PS0 emits C', () => {
