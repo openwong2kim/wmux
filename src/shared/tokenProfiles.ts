@@ -29,7 +29,7 @@ export type TokenProfile = (typeof TOKEN_PROFILES)[number];
 type Tier = 'low' | 'medium' | 'high';
 
 interface ProfileSpec {
-  /** Claude model for every claude-bound role. */
+  /** Claude model for every claude-bound role, by its short name: the installed Claude Code picks the version. */
   claudeModel: string;
   /** Effort per role; roles not listed (custom roles) use `other`. */
   effort: Readonly<Record<string, Tier>> & { other: Tier };
@@ -38,22 +38,22 @@ interface ProfileSpec {
 
 export const TOKEN_PROFILE_SPECS: Readonly<Record<TokenProfile, ProfileSpec>> = {
   full: {
-    claudeModel: 'claude-opus-5-5',
+    claudeModel: 'opus',
     effort: { Planner: 'high', Builder: 'high', Tester: 'high', Reviewer: 'high', other: 'high' },
     tools: 'full',
   },
   coding: {
-    claudeModel: 'claude-sonnet-5-5',
+    claudeModel: 'sonnet',
     effort: { Planner: 'high', Builder: 'medium', Tester: 'medium', Reviewer: 'medium', other: 'medium' },
     tools: 'core',
   },
   balanced: {
-    claudeModel: 'claude-sonnet-5-5',
+    claudeModel: 'sonnet',
     effort: { Planner: 'medium', Builder: 'medium', Tester: 'low', Reviewer: 'low', other: 'medium' },
     tools: 'role',
   },
   minimal: {
-    claudeModel: 'claude-sonnet-5-5',
+    claudeModel: 'sonnet',
     effort: { Planner: 'low', Builder: 'low', Tester: 'low', Reviewer: 'low', other: 'low' },
     tools: 'role',
   },
@@ -108,6 +108,26 @@ export function matchTokenProfile(bindings: OrchestratorRoleBindings): TokenProf
     if (roles.every((r) => sameProfileFields(bindings[r], next[r]))) return profile;
   }
   return 'custom';
+}
+
+/** The ids the profiles wrote before they used short names (until 4.20). */
+const EARLIER_PROFILE_MODELS: Readonly<Record<string, string>> = {
+  'claude-opus-5-5': 'opus',
+  'claude-sonnet-5-5': 'sonnet',
+};
+
+/**
+ * Bindings an earlier release's profile wrote, with its Claude ids as short
+ * names; anything else comes back unchanged. Only a setup that is the profile
+ * in every role moves. Such a setup came from the profile, not from a person
+ * picking the same model: only applying a profile writes the tool level.
+ */
+export function moveTokenProfileToShortNames(bindings: OrchestratorRoleBindings): OrchestratorRoleBindings {
+  const claude = Object.keys(bindings).filter((r) => bindings[r].agent === 'claude');
+  if (!claude.length || !claude.every((r) => Object.hasOwn(EARLIER_PROFILE_MODELS, bindings[r].model ?? ''))) return bindings;
+  const moved = { ...bindings };
+  for (const role of claude) moved[role] = { ...bindings[role], model: EARLIER_PROFILE_MODELS[bindings[role].model as string] };
+  return matchTokenProfile(moved) === 'custom' ? bindings : moved;
 }
 
 /** Roles whose binding a profile would change (for the Apply preview). */

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { OrchestratorRoleBindings, RoleBinding } from '../../../../../shared/orchestratorRole';
 import { agyEffortOf } from '../../../../../shared/modelCatalog';
+import { claudeModelLabel } from '../../../../../shared/claudeModels';
 import {
   TOKEN_PROFILES,
   applyTokenProfile,
@@ -19,7 +20,8 @@ export function effortOf(b: RoleBinding): string | undefined {
 }
 
 export function describeBinding(b: RoleBinding): string {
-  return [b.model ?? 'default', effortOf(b) ? `· ${effortOf(b)}` : '', b.tools ? `· tools ${b.tools}` : '']
+  const model = b.agent === 'claude' && b.model ? claudeModelLabel(b.model) : b.model;
+  return [model ?? 'default', effortOf(b) ? `· ${effortOf(b)}` : '', b.tools ? `· tools ${b.tools}` : '']
     .filter(Boolean)
     .join(' ');
 }
