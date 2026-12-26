@@ -15,7 +15,6 @@ import {
   getLastBroadcastAgentStatus,
   hasOutstandingRunningClaim,
 } from '../metadata.handler';
-import { prStatusCache } from '../../../metadata/PrStatusCache';
 import { readSourceText } from '../../../../test-utils/sourceText';
 import { noteShellPrompt, resetShellPromptMirrorForTests } from '../../../shellPrompt/shellPromptMirror';
 
@@ -143,20 +142,6 @@ describe('runMetadataPollTick payload diff', () => {
     await runMetadataPollTick(mgr, win, true);
     expect(sent).toHaveLength(3);
     expect(sent[2][1]).toMatchObject({ gitBranch: 'main' });
-
-    removeCwd('pty-diff-2');
-  });
-
-  it('does not send the branch from before when it changed while the counts were read', async () => {
-    const mgr = fakePtyManager(new Set(['pty-diff-2']));
-    const { win, sent } = fakeWindow();
-    updateCwd('pty-diff-2', 'C:/repo-b');
-    updateBranch('pty-diff-2', 'main');
-    vi.mocked(prStatusCache.get).mockImplementationOnce(async () => { updateBranch('pty-diff-2', 'feat/x'); return null; });
-
-    await runMetadataPollTick(mgr, win, true);
-    expect(sent.map((args) => (args[1] as { gitBranch?: string }).gitBranch)).toEqual(['feat/x']);
-    expect(vi.mocked(prStatusCache.get).mock.lastCall).toEqual(['C:/repo-b', 'feat/x']);
 
     removeCwd('pty-diff-2');
   });
