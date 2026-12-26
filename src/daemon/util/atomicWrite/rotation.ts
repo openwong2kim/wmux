@@ -130,6 +130,19 @@ function renameSlotSync(from: string, to: string): void {
   }
 }
 
+function rotationDue(targetPath: string, minAgeMs: number): boolean {
+  if (minAgeMs <= 0) return true;
+  try {
+    // Between the two copies, not from now: after a quiet hour every write of
+    // the next burst would find `.bak.1` old and push the older copies out.
+    // abs: a copy dated in the future (the clock was set back) must not stop the chain.
+    const [newest, next] = BACKUP_SUFFIXES.map((suffix) => `${targetPath}${suffix}`);
+    return Math.abs(fs.statSync(newest).mtimeMs - fs.statSync(next).mtimeMs) >= minAgeMs;
+  } catch {
+    return true;
+  }
+}
+
 // ── Public API: rotate ──────────────────────────────────────────────
 
 /**
@@ -145,8 +158,13 @@ function renameSlotSync(from: string, to: string): void {
  * `copy` is never used — only `rename`. A filesystem that cannot
  * perform the rename (cross-volume, permissions) will simply leave
  * the older slot in place.
+ *
+ * With `minAgeMs` the chain moves only when `.bak` was written that long after
+ * `.bak.1` (a rename keeps the time its content was written); until then the
+ * caller's next move of the primary replaces `.bak`.
  */
-export async function rotateBackups(targetPath: string): Promise<void> {
+export async function rotateBackups(targetPath: string, minAgeMs = 0): Promise<void> {
+  if (!rotationDue(targetPath, minAgeMs)) return;
   // Walk oldest-first so we never clobber a slot that still has a
   // source to move. i.e. move .bak.2 → .bak.3 BEFORE .bak.1 → .bak.2.
   for (let i = BACKUP_SUFFIXES.length - 1; i > 0; i--) {
@@ -157,7 +175,8 @@ export async function rotateBackups(targetPath: string): Promise<void> {
 }
 
 /** Synchronous counterpart of {@link rotateBackups}. */
-export function rotateBackupsSync(targetPath: string): void {
+export function rotateBackupsSync(targetPath: string, minAgeMs = 0): void {
+  if (!rotationDue(targetPath, minAgeMs)) return;
   for (let i = BACKUP_SUFFIXES.length - 1; i > 0; i--) {
     const from = `${targetPath}${BACKUP_SUFFIXES[i - 1]}`;
     const to = `${targetPath}${BACKUP_SUFFIXES[i]}`;
