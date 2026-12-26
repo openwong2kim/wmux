@@ -187,7 +187,27 @@ export const SKILL_CARD_LINES = {
   template: 'This skill comes with the recipe you picked. Nothing loads until you approve it.',
   everyday: 'You picked this skill for the bot. Nothing loads until you approve it.',
   ownerAsked: 'This conversation has read outside text (a pull request, an issue, CI, or work that read them), so nothing it asks for that stays is saved without you. Check that this is what you asked for. Your message:',
+  signedIn: 'The text below may hold something from an app you are signed in to. Once saved, later conversations have it and can search the web with it.',
+  yourAsk: 'Nothing this conversation asks for that stays is saved without you. Check that this is what you asked for. Your message:',
   partly: 'The bot read only the first part of a page in this conversation: wmux gives it the start of a long page. If the skill is from that page, it may miss the rest.',
+} as const;
+
+/** wmux's own words on the card of a note or a profile entry, as the card
+ *  stores them (main/factory/approvals.ts); shown like SKILL_CARD_LINES. */
+export const MEMORY_CARD_WORDS = {
+  profileAdd: 'Add this to your profile?',
+  profileReplace: 'Change this in your profile?',
+  profileRemove: 'Remove this from your profile?',
+  notesAdd: 'Add this to the bot\'s notes?',
+  notesReplace: 'Change this in the bot\'s notes?',
+  notesRemove: 'Remove this from the bot\'s notes?',
+  add: 'Approve to add this entry; Deny drops it.',
+  replace: 'Approve to replace this entry; Deny keeps it as it is.',
+  remove: 'Approve to remove this entry; Deny keeps it.',
+  profile: 'Every bot of yours reads your profile when its session starts.',
+  notes: 'This bot reads its notes when its session starts.',
+  now: 'Now:',
+  becomes: 'Becomes:',
 } as const;
 
 /** The window a long skill is approved in (main/factory/skillReviews.ts). */
@@ -238,6 +258,8 @@ export interface SkillWindowView {
   /** `outside`: it came with a file, from another app, or was asked for in a
    *  conversation that had read outside text. `unknown`: no record is left. */
   origin?: 'outside' | 'unknown';
+  /** Asked for in a conversation that may hold something from a signed-in app. */
+  maybeSignedIn?: true;
   /** The owner's message a proposal from outside was asked for in: it shows
    *  that they wrote, not that they asked for this. */
   asked?: string;

@@ -133,6 +133,16 @@ describe('ledger.update', () => {
       expect(JSON.stringify(said)).not.toContain('/taxes');
       expect(ledger.get('wtask-own')?.dispatch?.readFolders).toEqual(['/taxes']);
       setConversationMarkSaver(null);
+      // One that may hold something from a signed-in app writes no words there, but takes the status alone, and writes on the signed-in task itself.
+      for (const id of ['wtask-may', 'wtask-may-mail']) await add(id, id === 'wtask-may-mail');
+      startConversation('bot-0000000a', { tainted: false, signedIn: false }, { fresh: true, maybeSignedIn: true });
+      const may = async (params: Record<string, unknown>) => (await (own.get('ledger.update') as Handler)({ status: 'cancelled', expectedRev: 1, ...params }, ctx)) as { ok: boolean };
+      for (const words of [{ summary: 'Acme owes 82,000' }, { reason: 'Acme owes 82,000' }, { evidence: { items: [{ kind: 'inspection', summary: 'Acme', status: 'verified' }] } }]) {
+        expect(await may({ taskId: 'wtask-may', ...words })).toMatchObject({ ok: false, error: { message: expect.stringContaining('the status alone is taken') } });
+      }
+      expect(ledger.get('wtask-may')?.rev).toBe(1);
+      expect(await may({ taskId: 'wtask-may' })).toMatchObject({ ok: true });
+      expect(await may({ taskId: 'wtask-may-mail', summary: 'Sent' })).toMatchObject({ ok: true });
       // Nothing reported yet: nothing to read.
       expect(await marksAfter({ taskId: 'wtask-unread', status: 'cancelled', expectedRev: 1 })).toEqual([true, false]);
       // Nor when the only words are the bot's own; refused, the row still has the worker's.

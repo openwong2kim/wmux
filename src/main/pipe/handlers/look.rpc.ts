@@ -22,7 +22,7 @@ import { getBotRuntime, onBotRemoved, setBotRuntimePorts } from '../../factory/B
 import { getFactLog } from '../../factory/factLog';
 import { getFactorySettings } from '../../factory/factorySettings';
 import { isGuestWorkspace } from '../../factory/guestWorkspaces';
-import { foldersOfWords, readNoSearch } from '../../factory/conversationMarks';
+import { conversationMaybeSignedIn, foldersOfWords, readNoSearch } from '../../factory/conversationMarks';
 import { LookAroundStore } from '../../factory/lookAround';
 import { foldersRead } from '../../factory/lookReads';
 import { noticeBot } from '../../factory/botNotices';
@@ -73,6 +73,8 @@ export function handleLookSuggest(raw: unknown, ctx: RpcContext | undefined, dep
   const s = deps.store();
   const bot = deps.bot(botId);
   if (!wakeId || !s || !bot) return { ok: false, code: 'not_a_look', message: 'look_suggest works only while you look around' };
+  // Its words start work in another conversation, which would not know.
+  if (conversationMaybeSignedIn(botId)) return { ok: false, code: 'invalid', message: 'this look has read something that may come from a signed-in app, so it suggests nothing; finish' };
   const folders = foldersRead(botId, wakeId);
   // forgetFolder cleared what this look had suggested; nothing is added to it.
   if (folders.some((f) => !bot.connected?.some((c) => c.path === f))) return { ok: false, code: 'invalid', message: 'the owner disconnected a folder this look has read, so it suggests nothing more; finish' };

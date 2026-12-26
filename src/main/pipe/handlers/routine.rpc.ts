@@ -63,7 +63,7 @@ import { ROUTINE_RPC, ROUTINE_LIMITS, type BotRoutine, type RoutineOwnerSetParam
 import { dmThreadId, parseThreadId } from '../../../shared/room';
 import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } from '../../factory/factoryHost';
-import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationNoted, conversationSignedIn, conversationTainted, noteFoldersShown, noteMarkRefusal, saveConversationNotes } from '../../factory/conversationMarks';
+import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationNoted, conversationSignedIn, conversationTainted, noteFoldersShown, noteMarkRefusal, saveConversationNotes, savesHeldBy } from '../../factory/conversationMarks';
 import { getSavedFrom, savingFromConversation } from '../../factory/savedFrom';
 import { sameRequestBefore } from '../../factory/earlierRuns';
 import { getApprovalService, type ApprovalRoutineHost, type ApprovalService } from '../../factory/approvals';
@@ -98,13 +98,13 @@ export { turnOnOwnerWords };
 const NOT_STARTED = refuse('not_started', 'routines are not running yet');
 
 /** What a bot hears when its routine waits on the owner's card. */
-export const ROUTINE_PENDING = 'Waiting for the owner: this conversation has read outside text or your owner\'s connected folders, so the routine is on an approval card that shows it whole, and only their Approve saves it. Tell them it is there.';
+export const ROUTINE_PENDING = 'Waiting for the owner: this conversation has read outside text or your owner\'s connected folders, or may hold something from a signed-in app, so the routine is on an approval card that shows it whole, and only their Approve saves it. Tell them it is there.';
 
 /** Why a routine is not changed from a conversation that took in outside text. */
-export const ROUTINE_CHANGE_REFUSED = 'this conversation has taken in outside text (or, for a routine that reads apps, a connected folder), so it changes no routine, even on the owner\'s words (it may only propose a new one for the owner to approve); ask the owner to start a new conversation with you (New conversation, on your profile in the Bots page) and to ask for it again there';
+export const ROUTINE_CHANGE_REFUSED = 'this conversation has taken in outside text or may hold something from a signed-in app (or, for a routine that reads apps, has read a connected folder), so it changes no routine, even on the owner\'s words (it may only propose a new one for the owner to approve); ask the owner to start a new conversation with you (New conversation, on your profile in the Bots page) and to ask for it again there';
 
 /** Why a routine from such a conversation does not run in that thread. */
-export const ROUTINE_THREAD_REFUSED = 'a routine proposed from a conversation that has read outside text runs in your 1:1 or in the thread the owner asked in; leave thread_id out (it runs where the owner asked) or name your 1:1';
+export const ROUTINE_THREAD_REFUSED = 'a routine proposed from a conversation that has read outside text or may hold something from a signed-in app runs in your 1:1 or in the thread the owner asked in; leave thread_id out (it runs where the owner asked) or name your 1:1';
 
 export interface RoutineHandlerDeps {
   store: () => RoutineStore | null;
@@ -171,9 +171,10 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     if ((deps.guestWake ?? guestOfRunningWake)(bot.botId) !== false) return refuse('not_authorized', GUEST_TURN_STARTS_NO_WORKERS);
     const p = obj(raw) as Partial<RoutineSetParams>;
     // A routine runs later as clean work: none is saved from a conversation
-    // that took in outside text, whatever the owner answered in it, but the
-    // owner's own message there may have it proposed on their card.
-    if ((deps.conversationTainted ?? conversationTainted)(bot.botId) !== false) return proposeRoutine(bot, store, p, deps);
+    // that took in outside text or may hold something from a signed-in app,
+    // whatever the owner answered in it, but the owner's own message there may
+    // have it proposed on their card.
+    if (savesHeldBy(bot.botId, deps.conversationTainted ?? conversationTainted)) return proposeRoutine(bot, store, p, deps);
     // Its text goes to the apps' search each time, and may hold what the bot
     // read in the owner's folders: they see it whole first.
     if (readsApps(store, p) && (deps.readFolder ?? ((id: string) => conversationNoted(id, 'connectedRead')))(bot.botId)) return proposeRoutine(bot, store, p, deps);
@@ -303,13 +304,13 @@ function readsApps(store: RoutineStore, p: Partial<RoutineSetParams>): boolean {
   return !!had?.length || (Array.isArray(p.apps) && p.apps.length > 0);
 }
 
-/** routine.set from a conversation that took in outside text: a new
+/** routine.set from a conversation that saves nothing by itself: a new
  *  routine the owner's own card asked for goes to their approval card;
  *  anything else is refused as before. Fails closed. */
 function proposeRoutine(bot: BotBinding, store: RoutineStore, p: Partial<RoutineSetParams>, deps: RoutineHandlerDeps): unknown {
   const refused = refuse('not_authorized', TAINTED_CONVERSATION_SAVES_NOTHING);
   // Refused by what the conversation holds (freshRun.ts).
-  const heldBack = <R>(answer: R, by: 'tainted' | 'signedIn' = 'tainted'): R => {
+  const heldBack = <R>(answer: R, by: 'tainted' | 'signedIn' | 'maybeSignedIn' = savesHeldBy(bot.botId, deps.conversationTainted ?? conversationTainted) ?? 'tainted'): R => {
     noteMarkRefusal(bot.botId, by);
     return answer;
   };

@@ -2,7 +2,7 @@
 // plan.propose: who may call them (a bot with the tool, scoped to its own
 // workspace's repo — Moa to any; the operator naming a workspace), and that
 // every answer is bounded.
-import { __resetConversationMarksForTesting, conversationFolders, setConversationMarkSaver, startConversation } from '../../../factory/conversationMarks';
+import { __resetConversationMarksForTesting, conversationFolders, noteWordsShown, setConversationMarkSaver, startConversation, takeMarkRefusals } from '../../../factory/conversationMarks';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -510,6 +510,19 @@ describe('plan.propose', () => {
       expect(await handlePlanPropose({ title: 'Plan', items: [ITEM] }, ctxOf(MOA), d)).toMatchObject({ ok: false, code: 'not_authorized', message: expect.stringContaining('external guest') });
       expect((d.rooms() as RoomWriter).read('ws-hq', { guests: true }).cards).toHaveLength(0);
     }
+  });
+
+  it.each([false, true])('nor does one that may hold something from a signed-in app (a wake\'s own: %s)', async (ofWake) => {
+    const d = deps();
+    const { botId } = ctxOf(MOA).bot as { botId: string };
+    const propose = (title: string) => handlePlanPropose({ title, items: [ITEM] }, ctxOf(MOA), d);
+    startConversation(botId, { tainted: false, signedIn: false }, { ofWake });
+    expect(await propose('Plan')).toMatchObject({ ok: true });
+    noteWordsShown(botId, { botId, conversation: 'mail-turn', tainted: true, signedIn: true, ofWake: true });
+    takeMarkRefusals(botId);
+    expect(await propose('Plan two')).toMatchObject({ ok: false, code: 'not_authorized', message: expect.stringContaining('may hold something from a signed-in app') });
+    expect([...takeMarkRefusals(botId)]).toEqual(['maybeSignedIn']);
+    __resetConversationMarksForTesting();
   });
 
   it('a conversation that took in outside text proposes no plan, even when its wake is the owner\'s', async () => {

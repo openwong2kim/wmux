@@ -64,7 +64,7 @@ import { sameRepoKey } from '../../../shared/forgeHosts';
 import { WorkspaceRepoStore, getWorkspaceRepoStore, setWorkspaceRepoStore, workspaceReposPath } from '../../factory/workspaceRepos';
 import { DISMISSED_ANSWER, getHandoffRouter } from '../../factory/handoffRouter';
 import { getWakeTaint, guestGateProvenance, type GuestProvenance, type WakeTaint } from '../../factory/wakeTaint';
-import { noteFoldersShown, saveConversationNotes, TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, noteMarkRefusal } from '../../factory/conversationMarks';
+import { noteFoldersShown, saveConversationNotes, TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, noteMarkRefusal, savesHeldBy } from '../../factory/conversationMarks';
 import { conversationBotIds } from '../../factory/guestMessage';
 import type { Handoff } from '../../../shared/handoff';
 import type { WakeItem } from '../../../shared/wake';
@@ -351,10 +351,12 @@ export function registerBotRpcHandlers(
       if (!ownerWords) {
         return refuse('not_owner_words', 'a bot sets its job only while it answers the owner\'s own message, or their answer to its question');
       }
-      // Nor from a conversation that took in outside text: the owner's words
-      // in it do not make what it read clean.
-      if ((setJobPorts.conversationTainted ?? conversationTainted)(botId) !== false) {
-        noteMarkRefusal(botId, 'tainted');
+      // Nor from a conversation that took in outside text, or may hold
+      // something from a signed-in app: the owner's words in it do not make
+      // what it read clean.
+      const held = savesHeldBy(botId, setJobPorts.conversationTainted ?? conversationTainted);
+      if (held) {
+        noteMarkRefusal(botId, held);
         return refuse('not_authorized', TAINTED_CONVERSATION_SAVES_NOTHING);
       }
     }

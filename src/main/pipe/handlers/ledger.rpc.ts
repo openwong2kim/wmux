@@ -25,7 +25,7 @@ import type { NoChangesVerdict } from '../../factory/noChangesCheck';
 import { ownRepoOfTask } from '../../factory/ownRepo';
 import { workerIsGone } from '../../factory/workerMessage';
 import { GUEST_TURN_STARTS_NO_WORKERS, conversationHoldsBoth, guestOfRunningWake, taskSignedIn, type GuestProvenance } from '../../factory/wakeTaint';
-import { foldersOfWords, noteFoldersShown, saveConversationNotes, conversationSignedIn, markConversation, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
+import { foldersOfWords, noteFoldersShown, saveConversationNotes, conversationSignedIn, markConversation, maybeSignedInNoted, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
 
 type GetWindow = () => BrowserWindow | null;
 
@@ -163,6 +163,11 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
     // A factory bot moves only the tasks it started itself (the row's
     // dispatch origin, written by main), never another bot's or a pane's
     // task in its workspace, and never with force.
+    // Words from a conversation that may hold something from a signed-in app:
+    // the row and its fact would not say so.
+    const mayHold = (row: LedgerEntry | null | undefined): boolean => !!ctx?.bot && (!!text(params.summary) || !!text(params.reason) || params.evidence !== undefined)
+      && !(row && taskSignedIn(row)) && maybeSignedInNoted(ctx.bot.botId);
+    const notWritten = (botId: string) => deny('NOT_AUTHORIZED', `ledger.update: ${signedInRefusal('write a summary, a reason or evidence on a task that used no signed-in connection (the status alone is taken)', botId)}`);
     if (ctx?.bot) {
       const row = ledgerOf().get(taskId);
       const origin = row?.dispatch?.origin;
@@ -182,6 +187,7 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
         && (deps.signedIn ?? conversationSignedIn)(ctx.bot.botId) !== false) {
         return deny('NOT_AUTHORIZED', `ledger.update: ${signedInRefusal('write a summary on a task that used no signed-in connection', ctx.bot.botId)}`);
       }
+      if (mayHold(row)) return notWritten(ctx.bot.botId);
     }
     // Its worker gets the row back on its next report, the bot's words with it:
     // from a conversation that read both outside text and a connected folder
@@ -215,6 +221,7 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
     // Judged again after the awaits, in the tick that writes.
     if (ctx?.bot && guestWake(ctx.bot.botId) !== false) return deny('NOT_AUTHORIZED', `ledger.update: ${GUEST_TURN_STARTS_NO_WORKERS}`);
     if (!gone && wordsFromBoth()) return deny('NOT_AUTHORIZED', BOTH_WRITES_NO_WORDS);
+    if (ctx?.bot && mayHold(ledgerOf().get(taskId))) return notWritten(ctx.bot.botId);
     const res = await ledgerOf().update({
       id: taskId,
       status,
