@@ -26,6 +26,7 @@ import * as os from 'node:os';
 import { getWmuxHomeDir } from '../../shared/constants';
 import { mayReadGitDir } from '../../shared/networkServers';
 import { getExecEnv } from '../../shared/execEnv';
+import { gitSlots } from '../git/gitSlots';
 import { wslShareToLinux } from '../../shared/wslPaths';
 import { isWmuxTaskLock, WMUX_TASK_LOCK_REASON } from './taskWorktreeLock';
 import { checkoutWorkerArgs, WORKTREE_ADD_TIMEOUT_MS } from '../git/worktreeCheckout';
@@ -353,11 +354,11 @@ export class TaskWorktreeManager {
         if (runOpts?.sshBatchMode && !env.GIT_SSH_COMMAND && !env.GIT_SSH) {
           env = { ...env, GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' };
         }
-        const { stdout, stderr } = await execFileAsync('git', args, {
+        const { stdout, stderr } = await gitSlots.runAsked(() => execFileAsync('git', args, {
           cwd,
           timeout: runOpts?.timeoutMs ?? 30000,
           env,
-        });
+        }));
         return { stdout, stderr };
       });
   }
