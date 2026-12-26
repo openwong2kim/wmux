@@ -1,6 +1,6 @@
 import type { AgentStatus } from '../../shared/types';
 import type { ChatInterruptResult } from '../../shared/transcript/turnEvents';
-import { screenBlocksChatSend, screenShowsRunningTurn, screenShowsTurnEnding, titleShowsFinishedTurn, titleShowsRunningTurn } from './chatScreenGate';
+import { screenBlocksChatSend, screenShowsRunningTurn, screenShowsTurnEnding, titleShowsFinishedTurn, titleShowsRunningTurn, type TitleEvidence } from './chatScreenGate';
 
 /** One ESC per pane within this window, whatever wrote the last one. */
 export const INTERRUPT_COOLDOWN_MS = 2000;
@@ -37,7 +37,7 @@ export interface ChatInterruptDeps {
   /** Called after the screen read, before the write; false writes nothing. */
   authorized?: () => Promise<boolean>;
   /** The pane's latest window title and when it was set; read synchronously right before the write. */
-  readTitle?: () => { title: string; at: number } | null;
+  readTitle?: () => TitleEvidence | null;
   /** Synchronous last step before the ESC (e.g. a durable receipt), given the turn aimed at; false writes nothing. */
   beforeWrite?: (turn: { id: string; startedAt: number }) => boolean;
   /**
@@ -114,7 +114,7 @@ export async function interruptChatTurn(agentSessionId: string, deps: ChatInterr
     if (expected !== undefined && target.id !== expected) return 'not_running';
     // The hook's `running` can outlive the turn; the agent's own row and title
     // cannot. The title is read synchronously, with nothing between it and the write.
-    let title: { title: string; at: number } | null = null;
+    let title: TitleEvidence | null = null;
     try { title = deps.readTitle?.() ?? null; } catch { /* no title = no title evidence */ }
     if (titleShowsFinishedTurn(title, slug, target.startedAt) || screenShowsTurnEnding(rows, slug)) return 'not_running';
     // After an ESC in this turn, a spinner title from right then may be the
