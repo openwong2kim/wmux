@@ -300,7 +300,7 @@ import { AutomationBridge, getAutomationUiLocale } from './automation/Automation
 import { AutomationClient } from './automation/AutomationClient';
 import { toastManager } from './notification/ToastManager';
 import { WorkspaceContextRouter } from './metadata/WorkspaceContextRouter';
-import { ensureDaemon, killDaemonByPidFile, describeDaemonKillOutcome, killVerifiedDaemonPid, checkProcessLiveness, isDaemonPipeGone, stagedDaemonExe } from './daemon/launcher';
+import { ensureDaemon, killDaemonByPidFile, describeDaemonKillOutcome, killVerifiedDaemonPid, checkProcessLiveness, isDaemonPipeGone } from './daemon/launcher';
 import { setWorkerFenceRuntime } from './agents/botWorkerFence';
 import { existsSync } from 'node:fs';
 import { DaemonRespawnController } from './daemon/DaemonRespawnController';
@@ -3102,8 +3102,9 @@ app.on('ready', async () => {
     log: (message) => logLine('warn', 'a2a', message),
   });
   setWorkerFenceRuntime(() => {
-    if (!daemonRespawnController?.connectedDaemonOwnRuntime) return null;
-    const exe = stagedDaemonExe();
+    // The connected daemon's copy, not this version's: a worker's pane is that
+    // daemon's, and its copy stays while the pane runs (daemonRuntimeStage).
+    const exe = daemonRespawnController?.connectedDaemonRuntimeExe;
     return exe && existsSync(exe) ? exe : null;
   });
   daemonRespawnController = new DaemonRespawnController({

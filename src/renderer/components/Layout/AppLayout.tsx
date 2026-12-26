@@ -675,14 +675,21 @@ function usePendingInstallNotice(
     // user pressed Install again) replaces it instead of stacking a copy.
     let sacToastId: string | null = null;
 
+    // Asked when it is said: whether the panes stay depends on the daemon
+    // connected right now (AutoUpdater.daemonOutlivesInstall).
+    const askKeepsPanes = async (): Promise<boolean> => await window.electronAPI.updater.keepsPanes?.().catch(() => false) ?? false;
+    // Says the toast on screen again when that answer has changed since.
+    let recheck: () => Promise<void> = async () => undefined;
+
     const announce = async (version: string, currentVersion: string): Promise<void> => {
       if (cancelled || announcedVersion === version) return;
       announcedVersion = version;
-      // Asked when it is said: whether the panes stay depends on the daemon
-      // connected right now (AutoUpdater.daemonOutlivesInstall).
-      const keepsPanes = await window.electronAPI.updater.keepsPanes?.().catch(() => false) ?? false;
+      const keepsPanes = await askKeepsPanes();
       // The component went away, or a newer release took over, while asking.
       if (cancelled || announcedVersion !== version) return;
+      show(version, currentVersion, keepsPanes);
+    };
+    const show = (version: string, currentVersion: string, keepsPanes: boolean): void => {
       if (announcedToastId) useStore.getState().dismissToast(announcedToastId);
       announcedToastId = useStore.getState().pushToast({
         level: 'info',
@@ -704,7 +711,15 @@ function usePendingInstallNotice(
           },
         },
       });
+      const shown = announcedToastId;
+      recheck = async () => {
+        const now = await askKeepsPanes();
+        // Not one the user has closed, pressed, or a newer release replaced.
+        const open = announcedToastId === shown && useStore.getState().toasts.some((toast) => toast.id === shown);
+        if (!cancelled && open && now !== keepsPanes) show(version, currentVersion, now);
+      };
     };
+    const offDaemon = [window.electronAPI.daemon?.onConnected?.(() => void recheck()), window.electronAPI.daemon?.onDisconnected?.(() => void recheck())];
 
     // 1. What was ALREADY true when this mounted: a poll that finished before
     //    the window existed (or before this surface did).
@@ -809,7 +824,7 @@ function usePendingInstallNotice(
       });
     });
 
-    return () => { cancelled = true; unsubscribe?.(); unsubscribeError?.(); };
+    return () => { cancelled = true; unsubscribe?.(); unsubscribeError?.(); for (const off of offDaemon) off?.(); };
   }, [t]);
 }
 

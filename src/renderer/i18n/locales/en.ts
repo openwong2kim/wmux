@@ -5804,10 +5804,10 @@ export const en = {
   'channels.memberStaleTitle': 'Agent pane is gone or restarting',
   'channels.joinedToast': 'Added {workspace} to #{channel}',
   'settings.keptDaemon': "Terminals still run on the version before the update",
-  'settings.keptDaemonDesc': "Version {version} keeps your open panes running. It is replaced when wmux starts with no pane open, or when you restart it.",
+  'settings.keptDaemonDesc': "Version {version} keeps your open panes running. It is replaced when wmux starts and no terminal is running, or when you restart it.",
   'settings.keptDaemonRestart': "Restart terminals…",
   'settings.keptDaemonConfirmTitle': "Restart the terminals?",
-  'settings.keptDaemonConfirmBody': "Every pane closes and comes back with its text, but what runs in it now ends, agents and servers included.",
+  'settings.keptDaemonConfirmBody': "Everything running in the terminals ends, agents and servers included. The panes come back with their text.",
   'settings.keptDaemonConfirm': "Restart terminals",
   'daemon.keptOlderToast': "wmux was updated and your panes kept running. Their terminal service is still version {version}; restart it in Settings › General when it suits you.",
   'daemon.replacingToast':
