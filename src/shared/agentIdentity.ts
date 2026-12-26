@@ -257,10 +257,6 @@ export interface AgentIdentityRow {
   /** Agent Teams teammates write their own transcripts in the session's
    *  `subagents/` folder (daemon/transcript/teammateActivity). */
   readonly teammateTranscripts?: true;
-  /** In a pane it talks to its vendor through a relay in the daemon
-   *  (daemon/web/codexPaneRelays), so it cannot outlive that daemon (daemon
-   *  recovery after a crash). */
-  readonly daemonRelay?: true;
   /** In a WSL pane its transcript is `~/.claude/projects/<project>/<id>.jsonl`
    *  inside the distro, read through the distro share
    *  (daemon/hooks/transcriptPathGuard, proveWslTranscriptPath). */
@@ -420,7 +416,6 @@ export const AGENT_IDENTITIES = [
   },
   {
     slug: 'codex',
-    daemonRelay: true,
     rolePicker: 2,
     display: 'Codex CLI',
     usageLimit: 'screen',

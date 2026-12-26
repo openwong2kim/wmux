@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HandedPane } from '../../shared/nativeTerminalCore';
 import type { PtyHandover } from '../../shared/terminalPty';
-import { leavePanes, paneHolding, parseNextDaemon, CRASH_LOOP_MS, standByForCrash, takePanes, type LeavingPane } from '../paneHandover';
+import { leavePanes, paneHolding, parseNextDaemon, takePanes, type LeavingPane } from '../paneHandover';
 
 const HOLDER = { pid: 77, created: '133', event: '412' };
 let dir: string;
@@ -47,8 +47,7 @@ describe('leavePanes', () => {
     const open = vi.fn(() => ({ taken }));
     const next = takePanes({ file, open, log: () => undefined })!;
     expect(open).toHaveBeenCalledWith(77, '133');
-    expect(next).toMatchObject({ crashed: false, panes: { size: 2 } });
-    expect(next.of({ id: 'b', pid: 0 })).toEqual({ pid: 20, pane: { handles: ['20', '2'], partial: Buffer.from([0xed]) } satisfies HandedPane });
+    expect(next.panes.get('b')).toEqual({ pid: 20, pane: { handles: ['20', '2'], partial: Buffer.from([0xed]) } satisfies HandedPane });
     expect(next.done()).toBe(true);
     expect(taken).toHaveBeenCalledWith('412');
     // Read once.
@@ -67,7 +66,7 @@ describe('leavePanes', () => {
 
   it('goes on with every pane when one cannot be given', async () => {
     const panes = [pane('a', 10), pane('b', 20, { handOver: () => null })];
-    expect(await leavePanes({ panes: () => panes, native: native(), file })).toEqual({ ok: false, reason: 'pane b cannot move now' });
+    expect(await leavePanes({ panes: () => panes, native: native(), file })).toEqual({ ok: false, reason: 'pane b cannot move now', again: true });
     expect(calls).toEqual(['leave a', 'leave b', 'give a', 'back a 77 10', 'resume a', 'resume b']);
     expect(fs.existsSync(file)).toBe(false);
   });
@@ -86,7 +85,7 @@ describe('leavePanes', () => {
     expect(calls).toEqual(['leave a', 'resume a', 'resume b']);
     calls = [];
     const lists = [[pane('a', 10)], [pane('a', 10), pane('c', 30)]];
-    expect(await leavePanes({ panes: () => lists.shift()!, native: native(), file })).toEqual({ ok: false, reason: 'the panes changed meanwhile' });
+    expect(await leavePanes({ panes: () => lists.shift()!, native: native(), file })).toEqual({ ok: false, reason: 'the panes changed meanwhile', again: true });
     expect(calls).toEqual(['leave a', 'resume a']);
   });
 
@@ -109,40 +108,6 @@ describe('takePanes', () => {
     fs.writeFileSync(file, JSON.stringify({ version: 1, holder: HOLDER, panes: [] }));
     expect(takePanes({ file, open: () => { throw new Error('PANE_HOLDER_GONE'); }, log })).toBeNull();
     expect(log).toHaveBeenLastCalledWith('warn', expect.stringContaining('PANE_HOLDER_GONE'));
-  });
-});
-
-describe('after a crash', () => {
-  it('finds the panes the reaper wrote down by their shells', () => {
-    fs.writeFileSync(file, JSON.stringify({ version: 1, crashed: true, holder: HOLDER, panes: [{ pid: 10, handles: ['1', '2'] }] }));
-    const next = takePanes({ file, open: () => ({ taken: () => true }), log: () => undefined })!;
-    expect(next).toMatchObject({ crashed: true, panes: { size: 1 } });
-    expect(next.of({ id: 'a', pid: 10 })).toEqual({ pid: 10, pane: { handles: ['1', '2'], partial: Buffer.alloc(0) } });
-    expect(next.of({ id: 'a', pid: 11 })).toBeUndefined();
-  });
-
-  it('a daemon that took panes from a crash must run a while before its own crash leaves them again', () => {
-    vi.useFakeTimers();
-    try {
-      const core = { standByForCrash: vi.fn() };
-      const opts = { native: core, file, daemonJob: () => 0x1f4n, log: () => undefined };
-      standByForCrash({ ...opts, afterCrash: false });
-      expect(core.standByForCrash).toHaveBeenCalledWith(60_000, file, '500');
-      core.standByForCrash.mockClear();
-      standByForCrash({ ...opts, daemonJob: () => null, afterCrash: true });
-      vi.advanceTimersByTime(CRASH_LOOP_MS - 1);
-      expect(core.standByForCrash).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(1);
-      expect(core.standByForCrash).toHaveBeenCalledWith(60_000, file, undefined);
-    } finally { vi.useRealTimers(); }
-  });
-
-  it('a core without it, or a refusal, leaves the panes to end with a crash', () => {
-    const log = vi.fn();
-    standByForCrash({ native: {}, file, daemonJob: () => null, afterCrash: false, log });
-    expect(log).not.toHaveBeenCalled();
-    standByForCrash({ native: { standByForCrash: () => { throw new Error('no'); } }, file, daemonJob: () => null, afterCrash: false, log });
-    expect(log).toHaveBeenCalledWith('warn', expect.stringContaining('no'));
   });
 });
 

@@ -19,7 +19,7 @@ import {
 import { classifyTasklistOutput, classifyKillOutcome, type ProcessLiveness } from '../processLiveness';
 import { handleLiveness } from '../processHandleLiveness';
 import { readProcessCommandLine } from '../../main/pty/winSnapshotNative';
-import { createFileExclusive, PANE_HANDOVER_FILE, replaceFileAtomic, unlinkIfContent } from './daemonFiles';
+import { createFileExclusive, replaceFileAtomic, unlinkIfContent } from './daemonFiles';
 import { DAEMON_PROGRESS_DEFAULTS, sampleDaemonProcess, waitOutProgressingDaemon } from './daemonProgress';
 
 export interface DaemonInfo {
@@ -2087,25 +2087,16 @@ export function killDaemonByPidFile(scriptCandidates: string[] = []): boolean {
 
 /** `killDaemonByPidFile`, reporting why nothing was signalled. Never throws. */
 export function killDaemonByPidFileOutcome(scriptCandidates: string[] = []): DaemonKillOutcome {
-  const wmuxDir = getWmuxDir();
-  // To the pane reaper a killed daemon is a crashed one, whose panes wait for
-  // the next (daemon/paneHandover.ts). This kill is meant to end them too.
-  const handover = path.join(wmuxDir, PANE_HANDOVER_FILE);
-  if (process.platform === 'win32') try { fs.writeFileSync(`${handover}.end`, ''); } catch { /* they end a minute later */ }
-  const outcome = ((): DaemonKillOutcome => {
-    let pid: number;
-    try {
-      pid = parseInt(fs.readFileSync(path.join(wmuxDir, 'daemon.pid'), 'utf8').trim(), 10);
-    } catch {
-      return 'dead'; // no pid file: no daemon recorded
-    }
-    // Relaxed mode: no image lookup, but never a kill without script identity.
-    return killVerifiedDaemonPidOutcome(pid, { definitiveOnly: false, scriptCandidates });
-  })();
-  // Panes of a daemon already gone may wait there now.
-  const waited = outcome === 'killed' || (outcome === 'dead' && fs.existsSync(handover));
-  if (!waited) try { fs.rmSync(`${handover}.end`, { force: true }); } catch { /* the next daemon removes it */ }
-  return outcome;
+  let pid: number;
+  try {
+    const wmuxDir = getWmuxDir();
+    const pidStr = fs.readFileSync(path.join(wmuxDir, 'daemon.pid'), 'utf8').trim();
+    pid = parseInt(pidStr, 10);
+  } catch {
+    return 'dead'; // no pid file: no daemon recorded
+  }
+  // Relaxed mode: no image lookup, but never a kill without script identity.
+  return killVerifiedDaemonPidOutcome(pid, { definitiveOnly: false, scriptCandidates });
 }
 
 /**

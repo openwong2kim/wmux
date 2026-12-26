@@ -540,31 +540,6 @@ impl<F: FnOnce()> StopOps for WinStop<F> {
     }
 }
 
-/// End every process in `job` but `spared`, as its last handle closing would.
-/// One of them may start another meanwhile, so it looks again until none is left.
-#[allow(dead_code)] // used by wmux-native's pane reaper, which shares this file
-pub(crate) fn end_members(job: &RawJob, spared: &[u32]) {
-    for _ in 0..100 {
-        let Some(mut pids) = job_pids(job.0) else {
-            return;
-        };
-        pids.retain(|pid| !spared.contains(pid));
-        if pids.is_empty() {
-            return;
-        }
-        for pid in pids {
-            let access = PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION;
-            // The pid may name another process by now: ended only if it is in the job.
-            if let Some(process) = Process::open(pid, access) {
-                if process.in_job(job.0) == Some(true) {
-                    unsafe { TerminateProcess(process.0, 1) };
-                }
-            }
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
-
 /// Clear every limit flag on a job, KILL_ON_JOB_CLOSE included.
 fn clear_limit(job: Handle) -> bool {
     set_limit(job, 0)

@@ -84,7 +84,9 @@ program draw itself again.
 
 ### When panes are not moved
 
-The old daemon keeps running, as in the first stage, when any of these is live:
+The old daemon says no when any of these is live. On Windows it then keeps
+running, as in the first stage. On macOS and Linux it has no runtime of its own
+to keep, so it is replaced as before this change: the panes close and come back.
 
 - a chat agent (its pipes and its turn belong to the daemon process),
 - an automation or another run without a pane of its own,
@@ -92,36 +94,29 @@ The old daemon keeps running, as in the first stage, when any of these is live:
 - a pane on the in-box ConPTY,
 - input a program has not read yet after a short wait.
 
+Some of it is over a moment later: input that is read, a pane that opened or
+closed just then, a pane slow to stop. The answer says so (`again`), and where a
+no would end the panes the app asks a few times more before it replaces.
+
+No answer is not a no: the app waits longer than the old daemon may take
+(`HANDOVER_BUDGET_MS`), and then still sends no shutdown, which would end the
+panes together with the daemon.
+
 A step that fails before the old daemon exits leaves it running as it was: it
 resumes reading. A pane the new daemon cannot adopt is recovered as after a
 restart, with its old shell stopped first.
 
 ## Crash
 
-Windows only: elsewhere a pane is its daemon's child.
+The daemon's own job ends OpenConsole together with a crashed daemon. The holder
+gets a copy of that job as well, so the job no longer closes by itself. When the
+daemon goes without a word, the holder ends the job's members that are not a held
+pane's console, waits for the next daemon for the grace period, and gives it the
+panes the same way. This needs the handles handed over when a pane opens rather
+than at the handover.
 
-Nobody is there to hand the panes over, so the daemon does it ahead of time. Once
-it has recovered its sessions it tells the holder to stand by, and from then on
-gives it all six handles of each pane when the pane opens. The daemon's own job
-ends OpenConsole together with a crashed daemon, so the holder gets a copy of
-that job as well, and the job no longer closes by itself.
-
-When the daemon goes without a word, the holder writes the handover file, ends
-the members of that job that are not a pane's console (git helpers, chat agents),
-and waits for the next daemon for the same grace period. It knows no session ids,
-so it names each pane by its shell's pid.
-
-What depended on the dead daemon is not adopted but recovered as after a restart:
-panes that ran Codex through the daemon's relay, and automation runs.
-
-A pane whose output crashes the daemon would crash the next one too. So a daemon
-that took panes from a crash stands by only after it ran for a minute. A second
-crash within that minute ends the panes, as a crash did before.
-
-The app sometimes ends a daemon itself. A hung one is replaced, and its panes
-move as after a crash. "Quit and stop sessions" means the panes too, so it leaves
-`pane-handover.json.end`, and the holder then stops them at once, also when it
-was waiting already.
+A pane whose output crashes the daemon would crash the next one too. A pane that
+was being read at two crashes in a row is therefore not adopted again.
 
 ## Steps
 

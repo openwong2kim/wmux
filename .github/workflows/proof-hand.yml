@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   proof:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -17,20 +17,27 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
-      - run: rustup toolchain install stable --profile minimal
-      - run: cargo test --manifest-path core/wmux-term/Cargo.toml --features native-core --locked pane_handover -- --nocapture --test-threads=1
-        id: core
-        continue-on-error: true
-      - run: npm run build:terminal-core -- --profile dev-fast
-      - run: node scripts/build-native-hooks.mjs
-      - run: WMUX_NATIVE_HOOKS_BIN="$(cygpath -w "$PWD/dist/native-hooks/wmux-native.exe")" WMUX_TERMINAL_CORE_MODULE="$(cygpath -w "$PWD/dist/wmux-native/index.cjs")" npx vitest run --reporter=verbose src/shared/__tests__/terminalPty.handover.os.test.ts src/shared/__tests__/terminalPty.os.test.ts src/shared/__tests__/terminalPty.holds.os.test.ts
-        shell: bash
+      - uses: ./.github/actions/terminal-core
+      - name: What a pane prints for tty
         env:
-          WMUX_REQUIRE_RUST_CORE: '1'
-      - if: always()
-        run: cargo test --manifest-path core/wmux-native/Cargo.toml --locked --test pane_reaper -- --test-threads=4
-      - if: steps.core.outcome != 'success'
-        run: exit 1
-      - if: always()
-        run: npm run build:daemon && WMUX_REQUIRE_PANE_HANDOVER=1 WMUX_TERMINAL_CORE_MODULE="$(cygpath -w "$PWD/dist/wmux-native/index.cjs")" npx vitest run --config vitest.runtime.config.ts --reporter=verbose src/daemon/__tests__/paneHandover.runtime.test.ts || { tail -n 80 "$TEMP"/wmux-test-*/.wmux-handover-test/daemon*.log; exit 1; }
-        shell: bash
+          WMUX_TERMINAL_CORE_MODULE: ${{ github.workspace }}/dist/wmux-native/index.cjs
+        run: |
+          uname -r; ls -l /bin/sh "$(command -v tty)"; tty --version | head -2 || true
+          cat > /tmp/probe.cjs <<'P'
+          const { NativeTransport } = require(process.env.WMUX_TERMINAL_CORE_MODULE);
+          const run = (script) => new Promise((resolve) => {
+            let text = ''; const pump = () => { const r = pane.readChunk(false); text += r.chunk.text; r.chunk.dispose(); if (r.more) setImmediate(pump); };
+            const pane = new NativeTransport('/bin/sh', ['-c', script], process.cwd(), { ...process.env }, 100, 30, pump, undefined);
+            setTimeout(() => { console.log(JSON.stringify([script, text])); pane.kill(9); pane.close(); resolve(); }, 3000);
+          });
+          (async () => {
+            for (const s of ['tty; sleep 60', 'tty; echo "rc=$?"; sleep 60', 'readlink /proc/self/fd/0; ls -l /dev/pts /proc/self/fd; sleep 60', '/usr/bin/printf "a\\nb\\n"; echo up; sleep 60', 'gnutty; sleep 60']) await run(s);
+            process.exit(0);
+          })();
+          P
+          node /tmp/probe.cjs
+      - name: The suite, ten times
+        env:
+          WMUX_REQUIRE_PANE_HANDOVER: '1'
+          WMUX_TERMINAL_CORE_MODULE: ${{ github.workspace }}/dist/wmux-native/index.cjs
+        run: for i in 1 2 3 4 5 6 7 8 9 10; do npx vitest run src/shared/__tests__/terminalPty.handover.os.test.ts || exit 1; done

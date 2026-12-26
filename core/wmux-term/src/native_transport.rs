@@ -33,7 +33,13 @@ struct Wake {
     callback: ThreadsafeFunction<(), (), (), napi::Status, false, false, 1>,
     gate: Arc<WakeGate>,
 }
-impl Wake {
+/// `Wake` as the transport keeps it. Behind a trait object, a unit test's
+/// transport (which has none) does not link the callback's Node-API symbols,
+/// which only a Node process provides.
+trait Notify: Send + Sync {
+    fn notify(&self);
+}
+impl Notify for Wake {
     fn notify(&self) {
         if !self.gate.arm() {
             return;
@@ -150,24 +156,6 @@ pub fn hold_panes(ms: u32) -> Result<PanesHeld> {
 #[napi(catch_unwind)]
 pub fn unhold_panes() {
     crate::pane_reaper_win::unhold();
-}
-
-/// After this, a daemon that crashes leaves its panes to the next one as one
-/// that leaves them on purpose does (`holdPanes`): the pane reaper keeps them
-/// for `ms` and writes `file`, which names them by their shells. `daemon_job`
-/// is the handle of the job the daemon is in, when it made one for itself.
-#[cfg(windows)]
-#[napi(catch_unwind)]
-pub fn stand_by_for_crash(ms: u32, file: String, daemon_job: Option<String>) -> Result<()> {
-    let job = match daemon_job {
-        Some(value) => Some(
-            value
-                .parse()
-                .map_err(|_| Error::from_reason("Not a handle"))?,
-        ),
-        None => None,
-    };
-    crate::pane_reaper_win::stand_by(ms, file, job).map_err(Error::from_reason)
 }
 
 #[napi(object)]
@@ -458,7 +446,7 @@ pub struct NativeTransport {
     #[cfg(windows)]
     reader: Option<std::thread::JoinHandle<()>>,
     /// For a reader started again (`resume_output`).
-    wake: Option<Arc<Wake>>,
+    wake: Option<Arc<dyn Notify>>,
     #[cfg(unix)]
     io: Option<Arc<UnixIo>>,
     receiver: Option<Receiver<Vec<u8>>>,
@@ -799,14 +787,7 @@ impl NativeTransport {
                 static NEXT_REAPER_ID: std::sync::atomic::AtomicU64 =
                     std::sync::atomic::AtomicU64::new(1);
                 let id = NEXT_REAPER_ID.fetch_add(1, Ordering::Relaxed);
-                let console = result.master.as_ref().and_then(|master| {
-                    let master: &dyn MasterPty = &**master;
-                    // Nobody has this pane yet, so nothing closes them here.
-                    master
-                        .downcast_ref::<portable_pty::win::conpty::ConPtyMasterPty>()?
-                        .with_handles(|c| [c.control, c.host, c.output, c.input].map(|h| h as _))
-                });
-                crate::pane_reaper_win::hand_over(id, job, win.process_handle() as _, console);
+                crate::pane_reaper_win::hand_over(id, job, win.process_handle() as _);
                 result.reaper_id = Some(id);
             }
             result.killer = Some(Arc::new(Mutex::new(killer)));
@@ -1075,6 +1056,9 @@ impl NativeTransport {
         let sweep_at = self.arm_sweep();
         #[cfg(unix)]
         let (state, pid) = (self.state.clone(), self.pid as i32);
+        // Its copy of the master keeps the terminal open like the master does.
+        #[cfg(unix)]
+        let io = self.io.take();
         #[cfg(windows)]
         let stop = (
             self.killer.take(),
@@ -1106,6 +1090,8 @@ impl NativeTransport {
                 None::<Box<dyn MasterPty + Send>>
             };
             drop(master);
+            #[cfg(unix)]
+            drop(io);
             // A root that ignored the hangup dies now, and the waiter then sweeps
             // its session. Unreaped: the waiter reaps only under this lock.
             #[cfg(unix)]
@@ -1966,6 +1952,32 @@ fn observe_exit(pid: i32) -> std::io::Result<()> {
     }
 }
 
+/// Every process id there is, exited ones nobody collected yet included.
+#[cfg(unix)]
+pub(crate) fn process_ids() -> Vec<i32> {
+    #[cfg(target_os = "linux")]
+    return std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+        .collect();
+    #[cfg(target_os = "macos")]
+    {
+        let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+        if count <= 0 {
+            return Vec::new();
+        }
+        let mut values = vec![0i32; count as usize + 128];
+        let count = unsafe {
+            libc::proc_listallpids(values.as_mut_ptr().cast(), (values.len() * 4) as i32)
+        };
+        values.truncate((count.max(0) as usize).min(values.len()));
+        values
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    Vec::new()
+}
+
 /// portable-pty creates a fresh Unix session. Only processes still in that
 /// owned session are terminated; detached services with a new SID are separate.
 /// The root PID is not reaped until this scan finishes, so its SID cannot be reused.
@@ -1980,28 +1992,7 @@ fn signal_session(session: i32, signal: i32) {
     if session <= 0 {
         return;
     }
-    #[cfg(target_os = "linux")]
-    let pids: Vec<i32> = std::fs::read_dir("/proc")
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
-        .collect();
-    #[cfg(target_os = "macos")]
-    let pids = {
-        let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
-        if count <= 0 {
-            return;
-        }
-        let mut values = vec![0i32; count as usize + 128];
-        let count = unsafe {
-            libc::proc_listallpids(values.as_mut_ptr().cast(), (values.len() * 4) as i32)
-        };
-        values.truncate((count.max(0) as usize).min(values.len()));
-        values
-    };
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    let pids = Vec::<i32>::new();
-    for pid in pids {
+    for pid in process_ids() {
         if pid > 0 && pid != session && unsafe { libc::getsid(pid) } == session {
             unsafe {
                 libc::kill(pid, signal);
