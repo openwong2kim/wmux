@@ -1,0 +1,43 @@
+name: Proof - a pane goes on in another process (temporary)
+on:
+  push:
+    branches: ['claude/proof-pane-handover']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: ./.github/actions/terminal-core
+      - name: What a pane prints for tty
+        env:
+          WMUX_TERMINAL_CORE_MODULE: ${{ github.workspace }}/dist/wmux-native/index.cjs
+        run: |
+          uname -r; ls -l /bin/sh "$(command -v tty)"; tty --version | head -2 || true
+          cat > /tmp/probe.cjs <<'P'
+          const { NativeTransport } = require(process.env.WMUX_TERMINAL_CORE_MODULE);
+          const run = (script) => new Promise((resolve) => {
+            let text = ''; const pump = () => { const r = pane.readChunk(false); text += r.chunk.text; r.chunk.dispose(); if (r.more) setImmediate(pump); };
+            const pane = new NativeTransport('/bin/sh', ['-c', script], process.cwd(), { ...process.env }, 100, 30, pump, undefined);
+            setTimeout(() => { console.log(JSON.stringify([script, text])); pane.kill(9); pane.close(); resolve(); }, 3000);
+          });
+          (async () => {
+            for (const s of ['tty; sleep 60', 'tty; echo "rc=$?"; sleep 60', 'readlink /proc/self/fd/0; ls -l /dev/pts /proc/self/fd; sleep 60', '/usr/bin/printf "a\\nb\\n"; echo up; sleep 60', 'gnutty; sleep 60']) await run(s);
+            process.exit(0);
+          })();
+          P
+          node /tmp/probe.cjs
+      - name: The suite, ten times
+        env:
+          WMUX_REQUIRE_PANE_HANDOVER: '1'
+          WMUX_TERMINAL_CORE_MODULE: ${{ github.workspace }}/dist/wmux-native/index.cjs
+        run: for i in 1 2 3 4 5 6 7 8 9 10; do npx vitest run src/shared/__tests__/terminalPty.handover.os.test.ts || exit 1; done
