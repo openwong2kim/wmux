@@ -3,8 +3,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { PeerStore, isPeerFile, PEER_BURN_THRESHOLD, PEER_CAP, type PeerRecord, type PeerStoreOptions } from '../peers';
+import { PeerStore, isPeerFile, IDLE_KEY_HARDEN_DELAY_MS, LOAD_RETRY_MS, PEER_BURN_THRESHOLD, PEER_CAP, type PeerRecord, type PeerStoreOptions } from '../peers';
 import type { PairResult } from '../pairing';
+import type { HardenOutcome } from '../../../shared/security';
 import { deliberateSleep } from '../../../test-utils/waitFor';
 
 // Test seam: skip the win32 owner-DACL rewrite.
@@ -170,7 +171,7 @@ describe('peers — per-peer store', () => {
       onWin32(() => {
         plantKey();
         const secureWrite = vi.fn((p: string, d: string) => fs.writeFileSync(p, d));
-        new PeerStore(dir, { reHarden: () => 'unchanged', secureWrite });
+        new PeerStore(dir, { reHarden: () => 'unchanged', secureWrite }).upsertPaired(mkResult('u1'));
         // No regeneration: the planted key survives untouched.
         expect(secureWrite).not.toHaveBeenCalled();
         expect(fs.readFileSync(path.join(dir, 'lanlink', 'peer-hmac-key'), 'utf8')).toBe(
@@ -199,13 +200,14 @@ describe('peers — per-peer store', () => {
           },
           secureWrite,
         });
+        // The first pairing reads the key.
+        s.upsertPaired(mkResult('u1'));
         // No regeneration — the superseding key is legitimate...
         expect(secureWrite).not.toHaveBeenCalled();
         expect(fs.readFileSync(keyPath, 'utf8')).toBe(replacement);
         // ...and the store must be using THAT key, not the planted one. A
         // round-trip through persist+reload proves it: a stale in-memory key
         // would write a MAC the reloaded store rejects.
-        s.upsertPaired(mkResult('u1'));
         const reloaded = new PeerStore(dir, { reHarden: () => 'hardened', secureWrite: (p, d) => fs.writeFileSync(p, d) });
         expect(reloaded.get('u1')?.peerUuid).toBe('u1');
       });
@@ -215,7 +217,9 @@ describe('peers — per-peer store', () => {
       onWin32(() => {
         const keyPath = plantKey();
         const secureWrite = vi.fn((p: string, d: string) => fs.writeFileSync(p, d));
-        new PeerStore(dir, { reHarden: () => 'failed', secureWrite });
+        // The peer file cannot be locked down either, so the pairing is refused.
+        expect(() => new PeerStore(dir, { reHarden: () => 'failed', secureWrite }).upsertPaired(mkResult('u1')))
+          .toThrow(/owner-only ACL/);
         // The untrustworthy key is replaced through the fail-closed secure write.
         expect(secureWrite).toHaveBeenCalledTimes(1);
         expect(secureWrite.mock.calls[0][0]).toBe(keyPath);
@@ -223,6 +227,136 @@ describe('peers — per-peer store', () => {
         expect(regenerated).toMatch(/^[0-9a-f]{64}$/);
         expect(regenerated).not.toBe('ab'.repeat(32));
       });
+    });
+  });
+
+  // Hardening the key spawns child processes on Windows and blocks the daemon's
+  // start, which the first pane waits for.
+  describe('the machine key is only touched when a MAC needs it', () => {
+    const keyPath = () => path.join(dir, 'lanlink', 'peer-hmac-key');
+    const spies = () => ({
+      reHarden: vi.fn<(p: string) => HardenOutcome>(() => 'hardened'),
+      reHardenLater: vi.fn<(p: string) => void>(),
+      secureWrite: vi.fn((p: string, d: string) => fs.writeFileSync(p, d)),
+    });
+
+    it('a start with no peers neither makes nor hardens one', () => {
+      const opts = spies();
+      new PeerStore(dir, opts);
+      expect(opts.secureWrite).not.toHaveBeenCalled();
+      expect(opts.reHarden).not.toHaveBeenCalled();
+      expect(fs.existsSync(keyPath())).toBe(false);
+    });
+
+    it('a start with peers hardens it before it trusts the file', () => {
+      store().upsertPaired(mkResult('u1'));
+      const opts = spies();
+      const s = new PeerStore(dir, opts);
+      expect(opts.reHarden).toHaveBeenCalledWith(keyPath());
+      expect(s.get('u1')?.peerUuid).toBe('u1');
+    });
+
+    it('an unused key from an earlier start is hardened later, once, and not after dispose', () => {
+      vi.useFakeTimers();
+      try {
+        fs.mkdirSync(path.join(dir, 'lanlink'), { recursive: true });
+        fs.writeFileSync(keyPath(), 'ab'.repeat(32));
+        const opts = spies();
+        new PeerStore(dir, opts);
+        expect(opts.reHardenLater).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(IDLE_KEY_HARDEN_DELAY_MS);
+        expect(opts.reHardenLater.mock.calls).toEqual([[keyPath()]]);
+
+        const disposed = spies();
+        new PeerStore(dir, disposed).dispose();
+        vi.advanceTimersByTime(IDLE_KEY_HARDEN_DELAY_MS);
+        expect(disposed.reHardenLater).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  // The start no longer stops on a key that cannot be read or made, so the list
+  // it could not verify must neither read as empty nor be saved over.
+  describe('a start with paired computers whose key or list cannot be read', () => {
+    const keyPath = () => path.join(dir, 'lanlink', 'peer-hmac-key');
+    const listPath = () => path.join(dir, 'lanlink', 'lanlink-peers.json');
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      store().upsertPaired(mkResult('u1'));
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    });
+
+    /** Runs `during` while `file` cannot be read: a directory in its place fails on every platform. */
+    function withUnreadable(file: string, during: () => void): void {
+      fs.renameSync(file, file + '.held');
+      fs.mkdirSync(file);
+      try {
+        during();
+      } finally {
+        fs.rmdirSync(file);
+        fs.renameSync(file + '.held', file);
+      }
+    }
+    const withUnreadableKey = (during: () => void) => withUnreadable(keyPath(), during);
+
+    it('refuses every use and leaves the file and the key alone', () => {
+      const saved = fs.readFileSync(listPath(), 'utf8');
+      const secureWrite = vi.fn();
+      withUnreadableKey(() => {
+        const s = new PeerStore(dir, { ...seam, secureWrite });
+        const uses = [
+          () => s.list(),
+          () => s.get('u1'),
+          () => s.secretOf('u1'),
+          () => s.highWater('u1'),
+          () => s.revoke('u1'),
+          () => s.upsertPaired(mkResult('u2')),
+          () => s.commitPaired(mkResult('u2')),
+          () => s.prepareForPairing(),
+        ];
+        for (const use of uses) expect(use).toThrow(/could not read its key file/);
+        s.dispose();
+      });
+      expect(secureWrite).not.toHaveBeenCalled();
+      expect(fs.readFileSync(listPath(), 'utf8')).toBe(saved);
+    });
+
+    it('takes a list it cannot read for one that is not loaded, and makes no new key for it', () => {
+      const saved = fs.readFileSync(listPath(), 'utf8');
+      const secureWrite = vi.fn();
+      withUnreadable(listPath(), () => {
+        const s = new PeerStore(dir, { ...seam, secureWrite });
+        expect(() => s.list()).toThrow(/could not read its list of paired computers/);
+        withUnreadableKey(() => {
+          expect(() => s.prepareForPairing()).toThrow(/could not read its list of paired computers/);
+        });
+      });
+      expect(secureWrite).not.toHaveBeenCalled();
+      expect(fs.readFileSync(listPath(), 'utf8')).toBe(saved);
+      expect(store().get('u1')?.peerUuid).toBe('u1');
+    });
+
+    it('loads the list again once the key works, and pairing again keeps the others', () => {
+      let s!: PeerStore;
+      withUnreadableKey(() => { s = new PeerStore(dir, seam); });
+      s.prepareForPairing(); // the person pairs again: tried at once
+      s.upsertPaired(mkResult('u2'));
+      expect(store().list().map((p) => p.peerUuid)).toEqual(['u1', 'u2']);
+    });
+
+    it('a use tries again only after a while, so a stranger on the LAN cannot keep the daemon busy', () => {
+      let s!: PeerStore;
+      withUnreadableKey(() => { s = new PeerStore(dir, seam); });
+      expect(() => s.get('u1')).toThrow(/could not read its key file/);
+      vi.advanceTimersByTime(LOAD_RETRY_MS);
+      expect(s.get('u1')?.peerUuid).toBe('u1');
     });
   });
 
