@@ -32,7 +32,7 @@ import type { ApprovalScreenReader } from '../shared/approvalScreen';
 import { PROGRAM_STATUS_OSC, ProgramStatusStore, parseProgramStatus, type ProgramStatusRecord } from './programStatus';
 import type { SelfReport, SelfReportPeer, SelfReportResult } from '../shared/agentSelfReport';
 import { noteScreenOutput } from './screenCheckpoint';
-import { isLoopSaturated } from './loopSaturation';
+import { isLoopSaturated, noteLoopOutput } from './loopSaturation';
 import type { DeskAnswerKey } from './approvals/deskAnswer';
 
 /**
@@ -3210,6 +3210,7 @@ export class DaemonPTYBridge extends EventEmitter {
       // Ahead of the mute check: a recovered session is muted at spawn, and
       // its startup query is exactly the one nobody else will answer.
       if (this.startupDa1) this.checkStartupDa1(data, ptyProcess);
+      noteLoopOutput();
       const at = Date.now();
       this.lastOutputAt = at;
 
