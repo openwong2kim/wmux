@@ -43,7 +43,7 @@ jobs:
       - name: The package, built once by another run
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download 51879199570 --repo ${{ github.repository }} -n windows-new -D packages
+        run: gh run download 51896332302 --repo ${{ github.repository }} -n windows-new -D packages
       - name: Install it
         shell: pwsh
         run: |
