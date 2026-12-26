@@ -1,7 +1,7 @@
 import { DaemonClient } from '../DaemonClient';
 import type { DaemonInfo, DaemonPingResult } from './launcher';
 import type { ProcessLiveness } from '../../shared/processLiveness';
-import { isDaemonOlder, runDaemonReplacement, type ShutdownRpcResult } from './daemonReplacement';
+import { isDaemonOlder, REPLACEMENT_SHUTDOWN_BUDGET_MS, runDaemonReplacement, type ShutdownRpcResult } from './daemonReplacement';
 import { keepOlderDaemon } from '../../shared/daemon/daemonCompat';
 import type { DaemonExitWatch } from './daemonExitWatch';
 import { hangDumpForPid } from '../../daemon/hangEvidence';
@@ -94,6 +94,14 @@ export interface DaemonReplacementHooks {
   channelsEpoch: number;
   /** Wraps raceDaemonShutdown — carries the ack + the daemon's stateSaved additive. */
   raceShutdown: (client: DaemonClient, timeoutMs: number) => Promise<ShutdownRpcResult>;
+  /**
+   * Ask the old daemon to end and leave its panes, still running, for the one
+   * started next (`daemon.handOver`). Not acked when it cannot: it refused and
+   * goes on as it was, or it predates the call.
+   */
+  handOver?: (client: DaemonClient, timeoutMs: number) => Promise<ShutdownRpcResult & { reason?: string }>;
+  /** Everything slow the next daemon needs, before the panes wait for it. False: it cannot take them. */
+  prepareHandOver?: () => Promise<boolean>;
   checkLiveness: (pid: number) => ProcessLiveness;
   /** Verified SIGKILL against an explicit pid (definitiveOnly mode). */
   killVerifiedPid: (pid: number) => boolean;
@@ -220,6 +228,9 @@ export class DaemonRespawnController {
   private progress: DaemonProgressTracker;
   private uptimeResetTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
+  /** Set from the moment an older daemon is asked for its panes until the next one has them. A quit waits for
+   *  it (unless it ends the panes too), or they would end with nobody to come for them. Never rejects. */
+  movingPanes: Promise<void> | null = null;
   private exhausted = false;
   /** True between the moment a disconnect was observed and the respawn
    *  loop has either succeeded or exhausted its budget. Used to suppress
@@ -439,6 +450,18 @@ export class DaemonRespawnController {
     const rep = this.deps.replacement;
     if (rep && !answered.spawned && !this.replacedOnceThisRun) {
       const verdict = isDaemonOlder(pong, rep.appVersion, rep.channelsEpoch);
+      // Best for every pane: it moves to this app's own daemon and never stops.
+      const movable = verdict.older && answered.pid !== null && rep.handOver !== undefined && (await rep.prepareHandOver?.() ?? true);
+      // The app is quitting: nobody would take the panes.
+      if (this.disposed) return client;
+      let moved = (): void => { /* set below */ };
+      if (movable) this.movingPanes = new Promise((resolve) => { moved = () => { this.movingPanes = null; resolve(); }; });
+      let handed: Awaited<ReturnType<NonNullable<DaemonReplacementHooks['handOver']>>> | undefined;
+      try {
+        handed = movable ? await rep.handOver?.(client, REPLACEMENT_SHUTDOWN_BUDGET_MS) : undefined;
+        if (handed?.acked) return await this.replaceStaleDaemon(client, answered, rep, verdict.reason, handed);
+      } finally { moved(); }
+      if (handed) this.deps.logger.info(`the older daemon's panes do not move: ${handed.reason ?? 'no answer'}`);
       const kept = verdict.older && !verdict.epochOlder && !this.replaceKept ? keepOlderDaemon(pong) : null;
       if (kept?.keep) {
         this.keptOlder = { version: typeof pong?.spawnedByVersion === 'string' ? pong.spawnedByVersion : '' };
@@ -471,6 +494,8 @@ export class DaemonRespawnController {
     oldInfo: DaemonInfo,
     rep: DaemonReplacementHooks,
     reason: string,
+    /** The old daemon ends already, its panes left for the next one. */
+    handed?: ShutdownRpcResult,
   ): Promise<DaemonClient | null> {
     if (oldInfo.pid === null) {
       // Only reachable via the #1001 yield-and-reconnect edge case (a spawn
@@ -489,14 +514,14 @@ export class DaemonRespawnController {
     }
     this.replacedOnceThisRun = true;
     this.deps.logger.warn(
-      `stale daemon detected (${reason}) — starting session-preserving replacement of pid=${oldInfo.pid}`,
+      `stale daemon detected (${reason}) — ${handed ? 'its panes move to a new one' : 'starting session-preserving replacement'}, old pid=${oldInfo.pid}`,
     );
     this.deps.emit({ type: 'replacing' });
 
     const sleep = rep.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     const outcome = await runDaemonReplacement({
       oldPid: oldInfo.pid,
-      shutdownRpc: (timeoutMs) => rep.raceShutdown(oldClient, timeoutMs),
+      shutdownRpc: (timeoutMs) => (handed ? Promise.resolve(handed) : rep.raceShutdown(oldClient, timeoutMs)),
       isClientConnected: () => oldClient.isConnected,
       disconnectClient: () => oldClient.disconnect(),
       checkLiveness: rep.checkLiveness,
@@ -504,7 +529,8 @@ export class DaemonRespawnController {
       // Absent hook → always "not gone", i.e. exactly the pre-#545 behavior.
       isPipeGone: rep.isPipeGone ?? (async () => false),
       sleep,
-      isCancelled: () => this.disposed,
+      // Panes that were left wait for a daemon, also when the app quits without them.
+      isCancelled: () => this.disposed && !(handed && !(rep.isFullShutdown?.() ?? false)),
       log: (level, msg) => { this.deps.logger[level](msg); },
     });
 

@@ -1042,9 +1042,9 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       status: 'ok', pid: 4242, spawnedByVersion: '3.16.0', channelsEpoch: 2,
       daemonProtocol: DAEMON_PROTOCOL, ownRuntime: true, liveSessions: 3,
     };
-    const start = async (pong: Record<string, unknown>) => {
+    const start = async (pong: Record<string, unknown>, more: Partial<DaemonReplacementHooks> = {}) => {
       let ensureCall = 0;
-      const hooks = makeReplacementHooks();
+      const hooks = Object.assign(makeReplacementHooks(), more);
       const h = makeHarness({
         replacement: hooks,
         config: { healthIntervalMs: 0 },
@@ -1065,6 +1065,63 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       expect(installed).toBe(older);
       expect(hooks.raceShutdownCalls).toBe(0);
       expect(h.ensureDaemonCalls).toBe(1);
+      expect(h.events).not.toContainEqual({ type: 'replacing' });
+    });
+
+    it('hands its panes to a new daemon when it can, and then is not kept', async () => {
+      const handOver = vi.fn(async () => ({ acked: true, stateSaved: true }));
+      const { installed, older, fresh, hooks, h } = await start(KEPT_PONG, { handOver });
+      expect(handOver).toHaveBeenCalledWith(older, expect.any(Number));
+      expect(installed).toBe(fresh);
+      expect(hooks.raceShutdownCalls).toBe(0);
+      expect(h.controller.keptOlderDaemon).toBeNull();
+      expect(older.disconnectCalls).toBe(1);
+    });
+
+    it.each([[false, 2], [true, 1]])('a quit while they move (ending the panes: %s) still starts the daemon that goes on with them, unless it ends them', async (fullShutdown, starts) => {
+      let left!: () => void;
+      const answered = new Promise<void>((resolve) => { left = resolve; });
+      let asked!: () => void;
+      const reached = new Promise<void>((resolve) => { asked = resolve; });
+      const hooks = Object.assign(makeReplacementHooks(), {
+        isFullShutdown: () => fullShutdown,
+        handOver: async () => { asked(); await answered; return { acked: true, stateSaved: true }; },
+      });
+      let starting = 0;
+      const h = makeHarness({
+        replacement: hooks,
+        config: { healthIntervalMs: 0 },
+        ensureDaemonImpl: async () => ({ pid: ++starting === 1 ? 4242 : 5000, authToken: 'tok', pipeName: 'pipe', spawned: starting > 1 }),
+      });
+      const older = new FakeDaemonClient();
+      older.rpcImpl = async () => KEPT_PONG;
+      h.clientQueue.push(older);
+      expect(h.controller.movingPanes).toBeNull();
+      const installed = h.controller.bootstrap();
+      await reached;
+      const moving = h.controller.movingPanes;
+      expect(moving).not.toBeNull();
+      h.controller.dispose();
+      left();
+      await moving;
+      expect(h.ensureDaemonCalls).toBe(starts);
+      expect(hooks.killCalls).toEqual([]);
+      expect(await installed).toBeNull();
+      expect(h.controller.movingPanes).toBeNull();
+    });
+
+    it('is not asked for them when the new one could not be prepared', async () => {
+      const handOver = vi.fn(async () => ({ acked: true }));
+      const { installed, older } = await start(KEPT_PONG, { handOver, prepareHandOver: async () => false });
+      expect(handOver).not.toHaveBeenCalled();
+      expect(installed).toBe(older);
+    });
+
+    it('is kept when it refuses to hand them over', async () => {
+      const { installed, older, hooks, h } = await start(KEPT_PONG, { handOver: async () => ({ acked: false, reason: 'refused: a chat is working' }) });
+      expect(installed).toBe(older);
+      expect(hooks.raceShutdownCalls).toBe(0);
+      expect(h.controller.keptOlderDaemon).toEqual({ version: '3.16.0' });
       expect(h.events).not.toContainEqual({ type: 'replacing' });
     });
 

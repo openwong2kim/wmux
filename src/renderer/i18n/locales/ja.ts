@@ -375,7 +375,7 @@ export const ja = {
   'settings.keptDaemonDesc': "開いているペインを動かし続けるため、バージョン {version} を維持しています。ペインが開いていない状態で wmux を起動するか、手動で再起動すると新しいバージョンに切り替わります。",
   'settings.keptDaemonRestart': "ターミナルを再起動…",
   'settings.keptDaemonConfirmTitle': "ターミナルを再起動しますか？",
-  'settings.keptDaemonConfirmBody': "すべてのペインがいったん閉じ、内容とともに戻りますが、実行中のエージェントやサーバーはすべて終了します。",
+  'settings.keptDaemonConfirmBody': "まず、ペインを新しいバージョンへ移します。移せた場合、実行中のものはそのまま続きます。移せない場合は、すべてのペインが閉じて内容とともに戻りますが、いま実行中のエージェントやサーバーはすべて終了します。",
   'settings.keptDaemonConfirm': "ターミナルを再起動",
   'daemon.keptOlderToast': "wmux は更新され、ペインは動き続けています。ターミナルサービスはまだバージョン {version} です。都合のよいときに 設定 › 一般 で再起動してください。",
   'settings.updateKeepsPanes': "ペインは動き続けます。ただし、このバージョンで再起動が必要な場合を除きます。",

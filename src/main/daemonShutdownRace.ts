@@ -32,18 +32,22 @@ export interface DaemonShutdownClient {
 export async function raceDaemonShutdown(
   client: DaemonShutdownClient,
   timeoutMs: number,
+  /** `daemon.handOver` is the same exit with the panes left for the next daemon; it may refuse. */
+  method: 'daemon.shutdown' | 'daemon.handOver' = 'daemon.shutdown',
 ): Promise<DaemonShutdownRaceResult> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     const ack = await Promise.race([
-      client.rpc('daemon.shutdown', {}, { timeoutMs }),
+      client.rpc(method, {}, { timeoutMs }),
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(
-          () => reject(new Error(`daemon.shutdown race timeout (${timeoutMs}ms)`)),
+          () => reject(new Error(`${method} race timeout (${timeoutMs}ms)`)),
           timeoutMs,
         );
       }),
     ]);
+    const refusal = ack as { status?: unknown; reason?: unknown } | null | undefined;
+    if (refusal?.status === 'refused') return { ok: false, error: `refused: ${String(refusal.reason)}` };
     // Surface the B′ `stateSaved` additive when the daemon reports it —
     // only an explicit boolean passes through (pre-B′ daemons omit it).
     const reported = (ack as { stateSaved?: unknown } | null | undefined)?.stateSaved;
