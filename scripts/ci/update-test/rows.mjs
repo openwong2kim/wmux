@@ -136,7 +136,8 @@ async function counts() {
   fs.writeFileSync(path.join(out, 'counts.txt'), `GIT PAGE\n${page}\n\nFLEET\n${fleet}\n`);
   const mine = sidebar.find((b) => b.row.includes('counted-here')) ?? sidebar[0];
   expect('the sidebar has git\'s own numbers', !!mine && mine.text.includes(`+${num[0]}`) && mine.text.includes(`−${num[1]}`) && mine.says.includes(String(own.split('\n').length)), `${JSON.stringify(mine)} against ${own.split('\n').length} files, +${num[0]} −${num[1]}`);
-  expect('the Git page lists the three changed files and not the merely saved ones', ['changed.txt', 'gone.txt', 'new.txt'].every((f) => page.includes(f)) && !page.includes('saved.txt') && !page.includes('big.bin'));
+  // It names no files. Its lines include those of new files, the sidebar's do not.
+  expect('the Git page counts the same files', page.replace(/\s+/g, ' ').includes(`${own.split('\n').length} files`), /\d+ files[\s\S]{0,12}/.exec(page)?.[0].replace(/\s+/g, ' '));
 }
 
 // #3902
