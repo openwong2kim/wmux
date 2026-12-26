@@ -106,6 +106,13 @@ describe('secret_request', () => {
     expect(writer.read('ws-1', {}).cards.map((c) => c.threadId)).toEqual([dm, dm, dm, dm]);
   });
 
+  it('the words the owner reads hold nothing that does not show', () => {
+    for (const p of [{ label: 'a\u200bb', why: 'w' }, { label: 'l', why: 'a\u202eb' }]) {
+      expect(handleSecretRequest({ name: 'NPM_TOKEN', ...p }, botCtx, deps)).toMatchObject({ ok: false, code: 'invalid', message: expect.stringContaining('do not show') });
+    }
+    expect(handleLoginRequest({ service: 'github', why: 'a\u{e0101}b' }, botCtx, deps)).toMatchObject({ ok: false, code: 'invalid', message: expect.stringContaining('do not show') });
+  });
+
   it('no bot places a key or login card in another bot\'s 1:1; a signed-in conversation\'s login page is only the bare address of a host its connections use', () => {
     const other = dmThreadId('bot-ffffffff');
     expect(handleSecretRequest({ name: 'NPM_TOKEN', label: 'l', why: 'w', threadId: other }, botCtx, deps)).toMatchObject({ ok: false, code: 'invalid', message: expect.stringContaining('another bot\'s 1:1') });

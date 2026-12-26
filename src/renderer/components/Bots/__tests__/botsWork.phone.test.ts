@@ -99,6 +99,14 @@ describe('phoneConversationWork', () => {
     expect(parsePhoneBotsReply({ factoryEnabled: true, bots: [], conversations: [conversation] })?.conversations[0].work).toEqual(phone);
   });
 
+  it('a worker being started is work under way: the phone is never sent a stage', () => {
+    const s = scenario();
+    const tasks: BotTaskView[] = [{ taskId: 't1', taskWorkspaceId: '', ownerWorkspaceId: 'w1', botId: LEAD, title: 'flag', status: 'working', stage: 'starting', updatedAt: 1 }];
+    const phone = phoneConversationWork({ owner: { botId: LEAD }, cards: s.cards, threads: {}, workAuthor: LEAD, tasks });
+    expect(phone.find((w) => w.threadId === H1)?.state).toBe(phoneWorkState('working'));
+    expect(JSON.stringify(phone)).not.toContain('starting');
+  });
+
   it('is empty for a conversation that started no thread', () => {
     const s = scenario();
     expect(phoneConversationWork({ owner: { botId: DEV }, cards: s.cards, threads: {}, workAuthor: DEV })).toEqual([]);

@@ -26,7 +26,8 @@ describe('fanoutOrigin', () => {
 
   it('is seeded by the spawn, answered by the stamp, and pruned with its workspace', async () => {
     useStore.getState().noteFanoutSpawn('t1', 'owner', { kind: 'pane', paneId: 'p74', label: 'w115-74' });
-    useStore.getState().noteFanoutSpawn('t2', 'owner', { kind: 'gui' });
+    useStore.getState().noteFanoutSpawn('t2', 'owner', { kind: 'gui' }, 'wtask-2');
+    expect(useStore.getState().fanoutTaskId).toEqual({ t2: 'wtask-2' });
     expect(useStore.getState().fanoutOrigin.t1).toEqual({ kind: 'pane', paneId: 'p74', label: 'w115-74' });
 
     (window as unknown as { electronAPI: unknown }).electronAPI = {
@@ -47,5 +48,6 @@ describe('fanoutOrigin', () => {
     useStore.setState({ workspaces: [ws('owner'), ws('t1')] });
     await useStore.getState().refreshFanoutProvenance({ audit: false });
     expect(Object.keys(useStore.getState().fanoutOrigin)).toEqual(['t1']);
+    expect(useStore.getState().fanoutTaskId).toEqual({});
   });
 });

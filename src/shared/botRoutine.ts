@@ -39,10 +39,16 @@ export const ROUTINE_RPC = {
   ownerRemove: 'routine.ownerRemove',
   /** The owner runs one of a bot's routines now, as its slot would (operator only); on My Hermes, only one the owner wrote. */
   ownerRun: 'routine.ownerRun',
+  /** The owner takes one app from a routine that reads apps (operator only). */
+  ownerDropApp: 'routine.ownerDropApp',
 } as const;
 
 export const ROUTINE_LIMITS = {
   MIN_INTERVAL_MS: 15 * 60_000,
+  /** Of a routine that reads apps: nobody is there when it runs. */
+  MIN_APPS_INTERVAL_MS: 3_600_000,
+  /** Apps one routine reads, all of one vendor. */
+  APPS_MAX: 3,
   MAX_PER_BOT: 10,
   TITLE_MAX: 120,
   PROMPT_MAX: 2000,
@@ -55,12 +61,17 @@ export const ROUTINE_LIMITS = {
  *  inbox tells these cards by them (main/factory/inboxSources.ts). */
 export const ROUTINE_NOT_STARTED_TITLE = { first: "Couldn't start: ", again: "Couldn't run again: " } as const;
 
-/** A routine's "Couldn't start" card (main's RoutineStore.couldNotStart). Pure. */
-export function isNotStartedCard(c: Pick<RoomCard, 'kind' | 'actor' | 'refs' | 'title'>): boolean {
+/** The notice of a routine that reads apps and brought no report
+ *  (main/factory/appRoutines.ts). */
+export const APP_ROUTINE_FAILED = 'app.routineFailed';
+
+/** A routine's "Couldn't start" card (main's RoutineStore.couldNotStart), or
+ *  the one of a report that did not come. Pure. */
+export function isNotStartedCard(c: Pick<RoomCard, 'kind' | 'actor' | 'refs' | 'title' | 'notice'>): boolean {
   return c.kind === 'routine'
     && c.actor.kind === 'system'
     && typeof c.refs?.routineId === 'string'
-    && (c.title.startsWith(ROUTINE_NOT_STARTED_TITLE.first) || c.title.startsWith(ROUTINE_NOT_STARTED_TITLE.again));
+    && (c.notice?.code === APP_ROUTINE_FAILED || c.title.startsWith(ROUTINE_NOT_STARTED_TITLE.first) || c.title.startsWith(ROUTINE_NOT_STARTED_TITLE.again));
 }
 
 /** `r-` + 8..32 url-safe characters, minted by main. */
@@ -141,6 +152,13 @@ export interface BotRoutine {
   /** Main-written: the sites and addresses the owner had named when it was
    *  set; its runs may open them (main/factory/webAddresses.ts). */
   web?: { hosts: string[]; urls: string[] };
+  /** The apps it reads (ConnectorService ids, one vendor). Main then answers
+   *  the prompt from them by itself (main/factory/appRoutines.ts): the bot is
+   *  not woken, and the report is the owner's, in the 1:1. An older build
+   *  drops it when it rewrites routines.json, and wakes the bot instead. */
+  apps?: string[];
+  /** How the latest run of a routine with apps ended. */
+  lastRun?: { at: number; ended: 'report' | 'nothing' | 'failed' };
 }
 
 /** `routine.set` params (the bot and workspace come from the binding). */
@@ -153,6 +171,8 @@ export interface RoutineSetParams {
   /** Absent = none (a change without it clears it). */
   quietHours?: RoutineQuietHours;
   threadId?: ThreadId;
+  /** See BotRoutine.apps. Left out in a change: they stay; [] takes them away. */
+  apps?: string[];
   /** Idempotency key; default `wake:<wakeId>:r<n>` from the running wake. */
   clientRoutineId?: string;
 }

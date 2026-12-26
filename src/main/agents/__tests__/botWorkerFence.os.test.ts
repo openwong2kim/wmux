@@ -156,6 +156,12 @@ describe.skipIf(isWin)('a fenced launch', () => {
     expect(files.settingSources).toBe('project');
   });
 
+  it('a fenced worker is given the owner\'s own yes to working without questions, as they gave it, and none where there is none', () => {
+    const key = 'skipDangerousModePermissionPrompt';
+    expect(settingsOf(create(LINE)!.initialCommand!)).not.toHaveProperty(key);
+    expect(settingsOf(create(LINE, { ...deps(), unattendedAccepted: () => true })!.initialCommand!)[key]).toBe(true);
+  });
+
   it('a WSL pane: the worker rules with the WSL hooks, the permission denies and the weaker marker', () => {
     if (process.platform !== 'linux' && process.platform !== 'darwin') return;
     const out = withBotWorkerMergeGuard({ initialCommand: LINE }, { workspaceId: 'ws-task', strict: true }, deps({ wslRuntime: () => RUNTIME }), { wsl: true });

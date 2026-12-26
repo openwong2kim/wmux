@@ -11,6 +11,8 @@ Windows changes:
 - Load the selected ConPTY DLL by absolute path, with dependency lookup restricted
   to its directory and System32. Resolve bundled `Conpty*` exports or inbox exports
   per instance; keep its library loaded until the HPCON is closed.
+- Clear the inherited "ignore Ctrl+C" flag before creating the child, as node-pty
+  does. The daemon is started in a new process group, which sets it.
 - Match node-pty's default creation flags; expose optional clear/release functions.
 - Create the child suspended, assign it to a kill-on-close Job Object, then resume.
   Termination affects the owned Windows process tree. Correct TerminateJobObject's

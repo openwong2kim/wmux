@@ -359,6 +359,7 @@ import { ProcessMonitor } from '../daemon/ProcessMonitor';
 import { metadataStore } from './metadata/MetadataStore';
 import { collectLegacyMetadata } from './metadata/legacyMigration';
 import { sessionManager, registerSessionHandlers } from './ipc/handlers/session.handler';
+import { createLayoutHoldReporter } from './session/layoutHold';
 import { eventBus } from './events/EventBus';
 import { broadcastMetadataUpdate, currentPrOfPty, getCwd, paneFolders, resetPollCacheOnRendererLoad } from './ipc/handlers/metadata.handler';
 import { broadcastSettledIdle } from './notification/turnSettle';
@@ -1198,7 +1199,7 @@ const mcpHandlerOptions = {
 // is healthy. The getter closes over the `daemonClient` let above, so the
 // handlers see every connect/disconnect transition that mutates that
 // variable (no closure snapshot).
-registerSessionHandlers(() => daemonClient?.isConnected === true);
+registerSessionHandlers(() => daemonClient?.isConnected === true, createLayoutHoldReporter(() => daemonClient));
 
 // OAuth consent and terminal gateway leases belong to the app, not a daemon
 // connection. Keep them alive across registerAllHandlers teardown/reconnect.
@@ -3921,7 +3922,7 @@ async function confirmQuit(win: BrowserWindow): Promise<void> {
       type: 'question',
       title: 'Quit wmux',
       message: 'Quit wmux?',
-      detail: 'Your terminal sessions keep running in the background and reattach the next time you open wmux.',
+      detail: 'Your terminal sessions keep running in the background for up to a week without output, and reattach the next time you open wmux.',
       buttons: ['Quit', 'Cancel'],
       defaultId: 1,
       cancelId: 1,
