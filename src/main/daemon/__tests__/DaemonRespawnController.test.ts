@@ -6,6 +6,7 @@ import {
   type DaemonReplacementHooks,
   type RespawnEvent,
 } from '../DaemonRespawnController';
+import { HANDOVER_AGAIN_MS, HANDOVER_BUDGET_MS, HANDOVER_TRIES } from '../daemonReplacement';
 import { DAEMON_PROTOCOL } from '../../../shared/daemon/daemonCompat';
 import type { DaemonClient } from '../../DaemonClient';
 import type { DaemonInfo } from '../launcher';
@@ -1078,6 +1079,16 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       expect(older.disconnectCalls).toBe(1);
     });
 
+    it('is waited for, not ended, when its own process becomes the new one', async () => {
+      const waitInPlace = vi.fn(async () => true);
+      const { installed, older, fresh, hooks } = await start(KEPT_PONG, { handOver: async () => ({ acked: true, samePid: true as const }), waitInPlace });
+      expect(waitInPlace).toHaveBeenCalledWith(4242);
+      expect(installed).toBe(fresh);
+      expect(older.disconnectCalls).toBe(1);
+      expect(hooks.killCalls).toEqual([]);
+      expect(hooks.raceShutdownCalls).toBe(0);
+    });
+
     it.each([[false, 2], [true, 1]])('a quit while they move (ending the panes: %s) still starts the daemon that goes on with them, unless it ends them', async (fullShutdown, starts) => {
       let left!: () => void;
       const answered = new Promise<void>((resolve) => { left = resolve; });
@@ -1118,11 +1129,60 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
     });
 
     it('is kept when it refuses to hand them over', async () => {
-      const { installed, older, hooks, h } = await start(KEPT_PONG, { handOver: async () => ({ acked: false, reason: 'refused: a chat is working' }) });
+      const { installed, older, hooks, h } = await start(KEPT_PONG, { handOver: async () => ({ acked: false, refused: true, reason: 'refused: a chat is working' }) });
       expect(installed).toBe(older);
       expect(hooks.raceShutdownCalls).toBe(0);
       expect(h.controller.keptOlderDaemon).toEqual({ version: '3.16.0' });
       expect(h.events).not.toContainEqual({ type: 'replacing' });
+    });
+
+    it('is asked again when it could not move them just now, before it is replaced', async () => {
+      const pong = { ...KEPT_PONG, ownRuntime: false };
+      const no = { acked: false, refused: true, again: true, reason: 'refused: the panes changed meanwhile' };
+      const handOver = vi.fn(async (): Promise<{ acked: boolean; refused?: boolean; again?: boolean }> => no).mockResolvedValueOnce(no).mockResolvedValueOnce(no).mockResolvedValueOnce({ acked: true });
+      const sleep = vi.fn(async () => { /* instant */ });
+      const moved = await start(pong, { handOver, sleep });
+      expect(handOver).toHaveBeenCalledTimes(3);
+      expect(sleep).toHaveBeenCalledWith(HANDOVER_AGAIN_MS);
+      expect(moved.installed).toBe(moved.fresh);
+      expect(moved.hooks.raceShutdownCalls).toBe(0);
+
+      // Not for ever: a program that never reads its input would keep the old version running.
+      const never = vi.fn(async () => no);
+      const replaced = await start(pong, { handOver: never });
+      expect(never).toHaveBeenCalledTimes(HANDOVER_TRIES);
+      expect(replaced.hooks.raceShutdownCalls).toBe(1);
+
+      // One that is kept loses nothing by the first no.
+      const once = vi.fn(async () => no);
+      const kept = await start(KEPT_PONG, { handOver: once });
+      expect(once).toHaveBeenCalledTimes(1);
+      expect(kept.installed).toBe(kept.older);
+    });
+
+    it('is not shut down while it may still be leaving its panes: no answer is not a no', async () => {
+      // On macOS and Linux an older daemon is never kept (no runtime of its own), so a no replaces it at once.
+      const pong = { ...KEPT_PONG, ownRuntime: false };
+      const handOver = vi.fn(async () => ({ acked: false, reason: 'daemon.handOver race timeout' }));
+      const { installed, older, hooks, h } = await start(pong, { handOver });
+      expect(handOver).toHaveBeenCalledWith(older, HANDOVER_BUDGET_MS);
+      expect(HANDOVER_BUDGET_MS).toBeGreaterThan(23_000); // the daemon's own limit, src/daemon/index.ts
+      expect(hooks.raceShutdownCalls).toBe(0);
+      expect(hooks.killCalls).toEqual([]);
+      // It goes on until it is done; the disconnect then finds the next one.
+      expect(installed).toBe(older);
+      expect(h.controller.keptOlderDaemon).toBeNull();
+    });
+
+    it('that went without an answer is left to the respawn, which finds the next one', async () => {
+      const { installed, older, fresh, hooks, h } = await start({ ...KEPT_PONG, ownRuntime: false }, {
+        handOver: async (client: unknown) => { (client as FakeDaemonClient).connected = false; return { acked: false, reason: 'the connection closed' }; },
+      });
+      expect(installed).toBeNull();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(h.controller.getClient()).toBe(fresh);
+      expect(older.isConnected).toBe(false);
+      expect(hooks.raceShutdownCalls).toBe(0);
     });
 
     it('is ended and replaced when the user asks, its panes notwithstanding', async () => {

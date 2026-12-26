@@ -274,7 +274,7 @@ import { getPromotedSkillStore } from './browser-session/PromotedSkillStore';
 import { getSiteMemoryStore } from './browser-session/SiteMemoryStore';
 import { isBrowserBackend } from '../shared/browserBackend';
 import { DaemonClient, getDaemonPipeName, readDaemonAuthToken } from './DaemonClient';
-import { raceDaemonShutdown } from './daemonShutdownRace';
+import { raceDaemonShutdown, type DaemonShutdownRaceResult } from './daemonShutdownRace';
 import { migrateScrollbackOnce } from './scrollback/legacyMigration';
 import { DaemonNotificationRouter } from './notification/DaemonNotificationRouter';
 import { resyncAfterResubscribe, serialResync, type DaemonSessionRow } from './notification/resubscribeResync';
@@ -300,7 +300,7 @@ import { AutomationBridge, getAutomationUiLocale } from './automation/Automation
 import { AutomationClient } from './automation/AutomationClient';
 import { toastManager } from './notification/ToastManager';
 import { WorkspaceContextRouter } from './metadata/WorkspaceContextRouter';
-import { ensureDaemon, killDaemonByPidFile, describeDaemonKillOutcome, killVerifiedDaemonPid, checkProcessLiveness, isDaemonPipeGone, prepareNextDaemon } from './daemon/launcher';
+import { ensureDaemon, killDaemonByPidFile, describeDaemonKillOutcome, killVerifiedDaemonPid, checkProcessLiveness, isDaemonPipeGone, nextDaemonInPlace, prepareNextDaemon, waitForThisAppsDaemon } from './daemon/launcher';
 import { setWorkerFenceRuntime } from './agents/botWorkerFence';
 import { existsSync } from 'node:fs';
 import { DaemonRespawnController } from './daemon/DaemonRespawnController';
@@ -3575,9 +3575,13 @@ app.on('ready', async () => {
       },
       prepareHandOver: prepareNextDaemon,
       handOver: async (client, timeoutMs) => {
-        const r = await raceDaemonShutdown(client, timeoutMs, 'daemon.handOver');
-        return { acked: r.ok, stateSaved: r.stateSaved, reason: r.error };
+        const next = nextDaemonInPlace();
+        // A daemon that is gone answers no more: do not wait out the time for it.
+        const gone = new Promise<DaemonShutdownRaceResult>((resolve) => { client.once('disconnected', () => resolve({ ok: false, error: 'the connection closed' })); });
+        const r = await Promise.race([raceDaemonShutdown(client, timeoutMs, 'daemon.handOver', next ? { next } : {}), gone]);
+        return { acked: r.ok, stateSaved: r.stateSaved, samePid: r.samePid, refused: r.refused, again: r.again, reason: r.error };
       },
+      waitInPlace: waitForThisAppsDaemon,
       checkLiveness: checkProcessLiveness,
       killVerifiedPid: (pid) => killVerifiedDaemonPid(pid, { definitiveOnly: true }),
       // #545 — tasklist-independent confirmation that the old daemon finished

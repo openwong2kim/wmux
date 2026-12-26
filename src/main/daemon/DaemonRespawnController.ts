@@ -1,7 +1,7 @@
 import { DaemonClient } from '../DaemonClient';
 import type { DaemonInfo, DaemonPingResult } from './launcher';
 import type { ProcessLiveness } from '../../shared/processLiveness';
-import { isDaemonOlder, REPLACEMENT_SHUTDOWN_BUDGET_MS, runDaemonReplacement, type ShutdownRpcResult } from './daemonReplacement';
+import { isDaemonOlder, HANDOVER_AGAIN_MS, HANDOVER_BUDGET_MS, HANDOVER_TRIES, runDaemonReplacement, type ReplacementOutcome, type ShutdownRpcResult } from './daemonReplacement';
 import { keepOlderDaemon } from '../../shared/daemon/daemonCompat';
 import type { DaemonExitWatch } from './daemonExitWatch';
 import { hangDumpForPid } from '../../daemon/hangEvidence';
@@ -96,10 +96,13 @@ export interface DaemonReplacementHooks {
   raceShutdown: (client: DaemonClient, timeoutMs: number) => Promise<ShutdownRpcResult>;
   /**
    * Ask the old daemon to end and leave its panes, still running, for the one
-   * started next (`daemon.handOver`). Not acked when it cannot: it refused and
-   * goes on as it was, or it predates the call.
+   * started next (`daemon.handOver`). Not acked when it cannot: `refused`,
+   * and it goes on as it was, or it predates the call. Neither: it did not answer.
+   * `again`: it says no for now only.
    */
-  handOver?: (client: DaemonClient, timeoutMs: number) => Promise<ShutdownRpcResult & { reason?: string }>;
+  handOver?: (client: DaemonClient, timeoutMs: number) => Promise<ShutdownRpcResult & { refused?: boolean; again?: boolean; reason?: string }>;
+  /** After a handover that kept the pid: waits until that process answers as this app's daemon, or is gone. */
+  waitInPlace?: (pid: number) => Promise<boolean>;
   /** Everything slow the next daemon needs, before the panes wait for it. False: it cannot take them. */
   prepareHandOver?: () => Promise<boolean>;
   checkLiveness: (pid: number) => ProcessLiveness;
@@ -477,15 +480,34 @@ export class DaemonRespawnController {
       const movable = verdict.older && answered.pid !== null && rep.handOver !== undefined && (await rep.prepareHandOver?.() ?? true);
       // The app is quitting: nobody would take the panes.
       if (this.disposed) return client;
+      const kept = verdict.older && !verdict.epochOlder && !this.replaceKept ? keepOlderDaemon(pong) : null;
       let moved = (): void => { /* set below */ };
       if (movable) this.movingPanes = new Promise((resolve) => { moved = () => { this.movingPanes = null; resolve(); }; });
       let handed: Awaited<ReturnType<NonNullable<DaemonReplacementHooks['handOver']>>> | undefined;
       try {
-        handed = movable ? await rep.handOver?.(client, REPLACEMENT_SHUTDOWN_BUDGET_MS) : undefined;
+        handed = movable ? await rep.handOver?.(client, HANDOVER_BUDGET_MS) : undefined;
+        // A pane that opened or closed just then, or input not read yet: over a moment later. It is asked
+        // again only where the no would end the panes.
+        const sleep = rep.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+        for (let tries = 1; handed?.again && !kept?.keep && tries < HANDOVER_TRIES; tries++) {
+          this.deps.logger.info(`the older daemon's panes do not move yet (${handed.reason ?? ''}): asking again`);
+          await sleep(HANDOVER_AGAIN_MS);
+          if (this.disposed) return client;
+          handed = await rep.handOver?.(client, HANDOVER_BUDGET_MS);
+        }
         if (handed?.acked) return await this.replaceStaleDaemon(client, answered, rep, verdict.reason, handed);
       } finally { moved(); }
+      if (handed && !handed.refused) {
+        // No word from it. It may still be leaving its panes, and a shutdown sent now would end them with it.
+        this.replacedOnceThisRun = true;
+        this.lastError = `the older daemon did not say whether its panes move: ${handed.reason ?? 'no answer'}`;
+        this.deps.logger.warn(this.lastError);
+        if (client.isConnected) return client;
+        // It is gone, or the next one already: whichever the respawn finds goes on.
+        await client.disconnect().catch(() => { /* best-effort */ });
+        return null;
+      }
       if (handed) this.deps.logger.info(`the older daemon's panes do not move: ${handed.reason ?? 'no answer'}`);
-      const kept = verdict.older && !verdict.epochOlder && !this.replaceKept ? keepOlderDaemon(pong) : null;
       if (kept?.keep) {
         this.noteOlder(pong);
         // Its panes keep running. The next start with no running pane gets this app's own daemon.
@@ -544,7 +566,7 @@ export class DaemonRespawnController {
     this.deps.emit({ type: 'replacing' });
 
     const sleep = rep.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-    const outcome = await runDaemonReplacement({
+    const outcome = handed?.samePid ? await this.settleInPlace(oldClient, oldInfo.pid, rep) : await runDaemonReplacement({
       oldPid: oldInfo.pid,
       shutdownRpc: (timeoutMs) => (handed ? Promise.resolve(handed) : rep.raceShutdown(oldClient, timeoutMs)),
       isClientConnected: () => oldClient.isConnected,
@@ -639,6 +661,14 @@ export class DaemonRespawnController {
     this.connectedDaemon = { pid: answered.pid, spawned: answered.spawned, ...runtimeOf(freshPong) };
     this.bindDaemonIdentity(answered.pid);
     return freshClient;
+  }
+
+  /** The old daemon's process turns into this app's: nothing to end, only to wait for. */
+  private async settleInPlace(oldClient: DaemonClient, pid: number, rep: DaemonReplacementHooks): Promise<ReplacementOutcome> {
+    await oldClient.disconnect().catch(() => { /* best-effort */ });
+    const settled = await rep.waitInPlace?.(pid);
+    if (this.disposed) return 'cancelled';
+    return settled ? 'old-daemon-dead' : 'dead-end';
   }
 
   /**
