@@ -55,6 +55,7 @@ import {
   HOME, ROOT, STAGES, USER_DATA, WMUX_HOME, appDir, beats, cli, cliByInstalledExe, cliJson, collectLogs, daemonStatus, desktopShot, evaluate, jsonLines, keyOf,
   listPanes, log, logTail, logText, openInExplorer, processes, ps, psJson, psQuote, readAll, roleOf, run, sha256, signature, sleep, waitFor, windowShot, withRole, wmuxReady,
 } from './lib.mjs';
+import { offer } from './feed.mjs';
 import { change, checkPlace, onDisk, onDrive } from './repositories.mjs';
 import { callsOnSilentDrive, measure, networkDrives, oneWatch, readerStarts, saveTraces, startRecorder, tracedCalls, watchForFreezes, watchOnDrive } from './network-drive.mjs';
 
@@ -67,9 +68,10 @@ const DIGESTS = {
   branch: null,
   fixed: null,
   waits: null,
+  next: null,
 };
 /** The builds that ship the native helper: what tells one from a release with the same version number. */
-const SHIPS_HELPER = ['rehearsal', 'branch', 'fixed', 'waits'];
+const SHIPS_HELPER = ['rehearsal', 'branch', 'fixed', 'waits', 'next'];
 /** The helper of the build under test, by content, once it is installed. */
 let helperSha = null;
 let helperBuild = null;
@@ -530,7 +532,124 @@ const CASES = {
     drives.close();
   },
   'drive-calls-branch': () => driveCalls('branch'),
+  // The first wave of 4.21.0: "branch" is 4.21.0, "next" the same as 4.21.1.
+  'wave-released-setup': () => updated('4.20.0', 'branch', { inApp: false, survive: false }),
+  'wave-released-in-app': () => updated('4.20.0', 'branch', { inApp: true, survive: false }),
+  'wave-kept-setup': () => updated('branch', 'next', { inApp: false, survive: true }),
+  'wave-kept-in-app': () => updated('branch', 'next', { inApp: true, survive: true }),
 };
+
+const buttonWith = (words) => `[...document.querySelectorAll('button')].find((b) => ${words}.test(b.textContent))`;
+const press = (words) => evaluate(`(() => { const b = ${buttonWith(words)}; b?.click(); return b?.textContent.trim() ?? null; })()`).catch(() => null);
+const says = async (words) => (await evaluate('document.body.innerText').catch(() => '')).split('\n').filter((l) => words.test(l));
+
+/** "Resume Claude", then Enter, in the first pane: the same conversation, once. */
+async function resumed(before) {
+  const [first] = typed.keys();
+  const was = beats(standIns).filter((b) => b.name === 'claude');
+  const id = was.at(-1)?.session;
+  log(`----- "${await press(/Resume Claude/)}" and Enter`);
+  await sleep(1500);
+  await cli(['send-key', 'Enter', '--to', first]);
+  const now = await waitFor('the agent runs again', () => alive('claude').find((b) => b.startedAt > before.at && b.argv?.includes('--resume')), { timeoutMs: 40_000 });
+  expect('Resume brings the same conversation back', !!now && now.argv.includes(id), JSON.stringify(now?.argv ?? null));
+}
+
+/**
+ * An update with panes running, by the Setup or from inside the app. `survive`:
+ * the older daemon and everything in its panes go on (from 4.21.0), and the
+ * person restarts the terminals later in Settings.
+ */
+async function updated(from, to, { inApp, survive }) {
+  const newer = setupOf(to);
+  const feed = inApp ? await offer(newer) : null;
+  // An agent with hooks and an MCP server, a silent job, a Notepad beside a printing program, a hidden job, an idle shell.
+  await setUp(from, ['claude', 'quiet', 'notepad; counter', 'Start-Process hidden -WindowStyle Hidden', WHO]);
+  log(`stashed: ${await evaluate(`(() => { const b = [...document.querySelectorAll('button[aria-label="Stash pane"]')].at(-1); b?.click(); return !!b; })()`)}`);
+  await settle(45);
+  if (inApp) {
+    const ready = await waitFor('the update has downloaded by itself', async () => (await updateState()).pending, { timeoutMs: 240_000, everyMs: 3000 });
+    expect('the update waits behind its button', ready?.version?.replace(/^v/, '') === newer.version, JSON.stringify(await updateState()));
+    log(`           the app says: ${JSON.stringify(await says(/ready to install|keep running|closes every/i))}`);
+  }
+  const before = await read('before');
+  checkInstalled(before, from);
+  let t0 = 0;
+  const { dir } = await observed('update', async () => {
+    t0 = Date.now();
+    if (inApp) {
+      const [app] = before.processes.filter((p) => p.role === 'app');
+      const pressed = await press(/^\s*Install( now)?\s*$/i);
+      log(`----- pressed ${JSON.stringify(pressed)} in the app`);
+      if (!pressed) { log('           no such button on the screen: asked for as the button in Settings does'); void evaluate('window.electronAPI.updater.installUpdate()').catch(() => undefined); }
+      await waitFor('the old app has ended', async () => !(await processes()).some((p) => p.pid === app.pid && p.created === app.created), { timeoutMs: 120_000, everyMs: 300 });
+      await waitFor('the new app runs', async () => withRole(await processes(), 'app').some((p) => p.pid !== app.pid) && appDir()?.endsWith(newer.version), { timeoutMs: 240_000 });
+      helperBuild = to;
+      helperSha = sha256(path.join(appDir() ?? ROOT, 'resources', 'native-hooks', 'wmux-native.exe'));
+    } else await runSetup(to);
+    await wmuxReady('the new app and its daemon answer');
+    log(`to a working window: ${Math.round((Date.now() - t0) / 1000)} s`);
+    log(`           the app says: ${JSON.stringify(await says(/was updated|panes kept|Updating the background|not installed|update/i))}`);
+    await settle(45);
+  });
+  story(dir, t0);
+  if (feed) log(`           asked for: ${[...new Set(feed.asked)].join(' | ')}`);
+  const after = await read('after');
+  lifetimes(t0);
+  checkInstalled(after, to);
+  compare(before, after, { survive });
+  const failedHooks = jsonLines(path.join(standIns, 'beats', 'hooks.jsonl')).filter((r) => r.t > t0 && !r.ok);
+  expect('the agent\'s hooks went on working', failedHooks.length === 0, `${failedHooks.length} failed`);
+  const mcp = jsonLines(path.join(standIns, 'beats', 'mcp.jsonl')).filter((r) => r.t > t0);
+  log(`           the agent's MCP server since then: ${mcp.length} lines${mcp.length ? `, last ${JSON.stringify(mcp.at(-1)).slice(0, 300)}` : ''}`);
+  for (const l of logTail('main', 600).filter((x) => /daemon-respawn|keeping the older|stale|AutoUpdater|not kept/i.test(x)).slice(-14)) log(`  main log  ${l.slice(0, 260)}`);
+  const kept = await evaluate('window.electronAPI.daemon.keptOlder()').catch((err) => err.message);
+  const fromVersion = setupOf(from).version;
+  if (!survive) {
+    expect('the daemon is a new one, of the new version', after.daemon?.pid !== before.daemon?.pid && after.daemon?.spawnedByVersion === newer.version && kept === null, `${before.daemon?.spawnedByVersion} → ${after.daemon?.spawnedByVersion}, kept ${JSON.stringify(kept)}`);
+    await resumed(before);
+    await read('resumed');
+    feed?.close();
+    return;
+  }
+  expect('the older daemon goes on and the app knows it', after.daemon?.pid === before.daemon?.pid && after.daemon?.spawnedByVersion === fromVersion && kept?.version === fromVersion, `${before.daemon?.pid} → ${after.daemon?.pid}, kept ${JSON.stringify(kept)}`);
+  const fresh = await openPane('"new pane " + (6 * 7)');
+  await sleep(2500);
+  expect('a new pane works beside the kept ones', !!fresh && (await cli(['read-screen', '--to', fresh, '--tail', '8'])).out.includes('new pane 42'));
+
+  log('----- the app is ended and started again: still the older daemon');
+  await endApp();
+  await sleep(2000);
+  await startApp();
+  await wmuxReady('the app answers again');
+  await settle(20);
+  const again = await read('started-again');
+  expect('it is kept over another start', again.daemon?.pid === before.daemon?.pid);
+  log(`           the app says: ${JSON.stringify(await says(/was updated|panes kept/i))}`);
+
+  log('----- Settings, General: "Restart terminals…"');
+  await evaluate("document.querySelector('[data-rail-more]')?.click()").catch(() => undefined);
+  await sleep(800);
+  const opened = await evaluate("(() => { const m = [...document.querySelectorAll('[role=\"menuitem\"], [role=\"menu\"] button')].find((b) => /^\\s*Settings/.test(b.textContent)); m?.click(); return !!m; })()").catch(() => false);
+  log(`           ⋯ → Settings: ${opened}`);
+  const row = await waitFor('the row is there', () => evaluate("!!document.querySelector('[data-kept-daemon-restart]')"), { timeoutMs: 15_000, everyMs: 500 });
+  if (row) {
+    await windowShot(path.join(out, 'kept-row.png'));
+    await evaluate("document.querySelector('[data-kept-daemon-restart]').click()");
+    await waitFor('it asks first', () => evaluate("!!document.querySelector('[data-kept-daemon-confirm]')"), { timeoutMs: 5000, everyMs: 200 });
+    await windowShot(path.join(out, 'kept-question.png'));
+    await evaluate("document.querySelector('[data-kept-daemon-confirm]').click()");
+  } else { expect('the row about the older service is in Settings', false); await evaluate('window.electronAPI.daemon.restartKept()'); }
+  await waitFor('another daemon answers', async () => { const s = await daemonStatus(); return s && s.pid !== before.daemon.pid; }, { timeoutMs: 120_000 });
+  await settle(30);
+  await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))").catch(() => undefined);
+  const last = await read('terminals-restarted');
+  expect('now the daemon is of the new version', last.daemon?.spawnedByVersion === newer.version && await evaluate('window.electronAPI.daemon.keptOlder()') === null, last.daemon?.spawnedByVersion);
+  compare(again, last, { survive: false });
+  await resumed(again);
+  await read('resumed');
+  feed?.close();
+}
 
 /** One pane in each of the places, and what the sidebar says about it. */
 async function repositories(build, makePlaces) {

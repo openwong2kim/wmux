@@ -174,7 +174,9 @@ export async function signature(file) {
 
 /** One copy of the app's files (an install folder, or a staged daemon copy). */
 function copyFacts(dir) {
-  const bundle = path.join(dir, ...DAEMON_BUNDLE);
+  // From 4.21.0 on index.js only turns the compile cache on; the daemon is daemon.js.
+  const own = path.join(dir, 'resources', 'daemon-bundle', 'daemon.js');
+  const bundle = fs.existsSync(own) ? own : path.join(dir, ...DAEMON_BUNDLE);
   return {
     dir,
     wmuxExe: fs.existsSync(path.join(dir, 'wmux.exe')),
