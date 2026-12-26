@@ -59,6 +59,8 @@ export interface NativeTerminalCore {
   unholdPanes?(): void;
   /** The process that keeps an earlier daemon's panes. Throws when `pid` is not the one created at `created`. */
   PaneHolder?: new (pid: number, created?: string) => NativePaneHolder;
+  /** The running reaper's pid, null when none runs. */
+  paneReaperPid?(): number | null;
   nativeCoreAbiVersion(): number;
   nativeCoreCapabilities(): string[];
   /** `compress` keeps finished chunks compressed (`ring-compress-v1`); an older core ignores it. */
@@ -135,6 +137,7 @@ export interface NativeTransport {
   leaveOutput?(): void;
   resumeOutput?(): void;
   handOver?(holder: number): HandedPane | null;
+  takeBack?(holder: number, pane: HandedPane): void;
   letGo?(): void;
   resize(cols: number, rows: number): void;
   kill(signal?: number): void;

@@ -197,6 +197,29 @@ fn copy(from: Handle, value: usize, to: Handle) -> std::io::Result<Handle> {
     }
 }
 
+/// Close handles in the process that holds them.
+fn close_in(holder: Handle, values: &[usize]) {
+    for value in values {
+        unsafe {
+            DuplicateHandle(
+                holder,
+                *value as Handle,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                0,
+                0,
+                DUPLICATE_CLOSE_SOURCE,
+            )
+        };
+    }
+}
+
+/// Undo `give`: a copy left there would keep the pane's console running after
+/// the pane closed.
+pub(crate) fn take_back(pane: HeldPane, holder: &OwnedHandle) {
+    close_in(holder.as_raw_handle() as Handle, &pane.values());
+}
+
 /// Copy a live pane's handles into `holder`, all or none. None when the pane
 /// is on the in-box ConPTY, which another process cannot go on with.
 pub(crate) fn give(
@@ -228,19 +251,7 @@ fn copy_all(ours: [Handle; 6], holder: Handle) -> std::io::Result<[usize; 6]> {
         match copy(me, handle as usize, holder) {
             Ok(value) => given[at] = value as usize,
             Err(e) => {
-                for value in &given[..at] {
-                    unsafe {
-                        DuplicateHandle(
-                            holder,
-                            *value as Handle,
-                            std::ptr::null_mut(),
-                            std::ptr::null_mut(),
-                            0,
-                            0,
-                            DUPLICATE_CLOSE_SOURCE,
-                        )
-                    };
-                }
+                close_in(holder, &given[..at]);
                 return Err(e);
             }
         }

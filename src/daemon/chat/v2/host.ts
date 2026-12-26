@@ -434,6 +434,10 @@ class Host implements ChatV2Host {
     return [...this.byPane.values()].filter((l) => !l.closed && l.record.state !== 'handed-off').map((l) => l.record.providerSessionId);
   }
 
+  activePaneIds(): string[] {
+    return [...this.byPane.keys()].filter((id) => this.ownsPane(id));
+  }
+
   terminalHolds(paneId: string, agent: string, sessionId: string, paneExact: boolean): void {
     if (this.disposed) return;
     for (const live of this.byPane.values()) {

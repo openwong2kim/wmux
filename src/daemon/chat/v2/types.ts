@@ -364,6 +364,8 @@ export interface ChatV2Host {
   ownsPane(paneId: string): boolean;
   /** The provider session ids of every active (not handed-off) record: a launch line naming one is refused. */
   activeSessionIds(): string[];
+  /** The panes `activeSessionIds` is about. */
+  activePaneIds(): string[];
   /**
    * The terminal agent (`agent`) in pane `paneId` is bound to conversation
    * `sessionId`. What a person runs in a terminal wins: every active chat in
