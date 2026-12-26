@@ -168,10 +168,12 @@ export async function browserRows(h) {
     await shift('before', 'two', tab.before);
   });
   await step('16: after a reload', async () => {
+    await call('one', 'browser_tabs', { action: 'select', surfaceId: tab.person }); // it may lie behind another
+    await sleep(800);
     const again = page.first((e) => e.tab === 'person' && e.what === 'load', 20_000);
-    await press(`[...document.querySelectorAll('[data-browser-panel="${tab.person}"] button')].find((b) => /reload|refresh/i.test(b.title))`);
+    const pressed = await press(`[...document.querySelectorAll('[data-browser-panel="${tab.person}"] button')].find((b) => /reload|refresh/i.test(b.title))`);
     const did = await again;
-    check(did, '16: Reload loads the page again');
+    check(did, '16: Reload loads the page again', `the button was there: ${pressed}`);
     if (!did) return;
     await sleep(1000);
     await shift('person', 'one', tab.person);
