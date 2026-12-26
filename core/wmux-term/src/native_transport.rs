@@ -158,6 +158,24 @@ pub fn unhold_panes() {
     crate::pane_reaper_win::unhold();
 }
 
+/// After this, a daemon that crashes leaves its panes to the next one as one
+/// that leaves them on purpose does (`holdPanes`): the pane reaper keeps them
+/// for `ms` and writes `file`, which names them by their shells. `daemon_job`
+/// is the handle of the job the daemon is in, when it made one for itself.
+#[cfg(windows)]
+#[napi(catch_unwind)]
+pub fn stand_by_for_crash(ms: u32, file: String, daemon_job: Option<String>) -> Result<()> {
+    let job = match daemon_job {
+        Some(value) => Some(
+            value
+                .parse()
+                .map_err(|_| Error::from_reason("Not a handle"))?,
+        ),
+        None => None,
+    };
+    crate::pane_reaper_win::stand_by(ms, file, job).map_err(Error::from_reason)
+}
+
 #[napi(object)]
 pub struct PaneReaperStarted {
     pub pid: u32,
@@ -787,7 +805,14 @@ impl NativeTransport {
                 static NEXT_REAPER_ID: std::sync::atomic::AtomicU64 =
                     std::sync::atomic::AtomicU64::new(1);
                 let id = NEXT_REAPER_ID.fetch_add(1, Ordering::Relaxed);
-                crate::pane_reaper_win::hand_over(id, job, win.process_handle() as _);
+                let console = result.master.as_ref().and_then(|master| {
+                    let master: &dyn MasterPty = &**master;
+                    // Nobody has this pane yet, so nothing closes them here.
+                    master
+                        .downcast_ref::<portable_pty::win::conpty::ConPtyMasterPty>()?
+                        .with_handles(|c| [c.control, c.host, c.output, c.input].map(|h| h as _))
+                });
+                crate::pane_reaper_win::hand_over(id, job, win.process_handle() as _, console);
                 result.reaper_id = Some(id);
             }
             result.killer = Some(Arc::new(Mutex::new(killer)));

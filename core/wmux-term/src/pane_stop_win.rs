@@ -540,6 +540,31 @@ impl<F: FnOnce()> StopOps for WinStop<F> {
     }
 }
 
+/// End every process in `job` but `spared`, as its last handle closing would.
+/// One of them may start another meanwhile, so it looks again until none is left.
+#[allow(dead_code)] // used by wmux-native's pane reaper, which shares this file
+pub(crate) fn end_members(job: &RawJob, spared: &[u32]) {
+    for _ in 0..100 {
+        let Some(mut pids) = job_pids(job.0) else {
+            return;
+        };
+        pids.retain(|pid| !spared.contains(pid));
+        if pids.is_empty() {
+            return;
+        }
+        for pid in pids {
+            let access = PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION;
+            // The pid may name another process by now: ended only if it is in the job.
+            if let Some(process) = Process::open(pid, access) {
+                if process.in_job(job.0) == Some(true) {
+                    unsafe { TerminateProcess(process.0, 1) };
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Clear every limit flag on a job, KILL_ON_JOB_CLOSE included.
 fn clear_limit(job: Handle) -> bool {
     set_limit(job, 0)
@@ -651,6 +676,14 @@ impl RawJob {
 
     pub(crate) fn handle(&self) -> Handle {
         self.0
+    }
+
+    /// Whether `process` is a member, and so ends with this job; false when
+    /// that cannot be read.
+    #[allow(dead_code)] // the daemon's side only
+    pub(crate) fn holds(&self, process: Handle) -> bool {
+        let mut member = 0;
+        unsafe { IsProcessInJob(process, self.0, &mut member) != 0 && member != 0 }
     }
 
     /// Own `job`, a job handle this process was given (the pane reaper's
@@ -767,6 +800,15 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert!(alive(&mut gui), "the GUI program outlives the job");
         let _ = gui.kill();
+    }
+
+    #[test]
+    fn a_job_holds_its_members_only() {
+        let (job, other) = (pane_job(), pane_job());
+        let member = windowless(&job);
+        assert!(job.holds(member.as_raw_handle() as _));
+        assert!(!other.holds(member.as_raw_handle() as _));
+        assert!(!job.holds(std::ptr::null_mut()));
     }
 
     /// A pid read from the job can change hands before it is opened: a
