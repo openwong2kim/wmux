@@ -117,7 +117,7 @@ A standalone daemon owns every terminal, so quitting the app leaves your session
 
 <img alt="An agent gets a job while a counter runs in the next pane; wmux quits, and when it reopens 45 seconds later the counter has kept counting and the agent has finished its turn" src="docs/readme/survive-quit.gif" width="900" />
 
-After a crash or a reboot, a recovered pane offers **Resume**: it types the agent command back in, with the exact conversation when wmux knows which one the pane held. Panes declared in `wmux.json` with a restart policy are supervised and restarted automatically.
+After a crash or a reboot, a recovered pane offers **Resume**: it types the agent command back in, with the exact conversation when wmux knows which one the pane held. To have Claude Code and Codex go on by themselves, right-click a workspace and turn on **Resume agents after a restart**, or turn it on in Settings › Claude Code for every workspace that has no choice of its own. Panes declared in `wmux.json` with a restart policy are supervised and restarted automatically.
 
 <img alt="After the daemon is killed and restarts, the recovered pane offers Pick a Claude session; the session picker opens and the conversation comes back" src="docs/readme/survive-resume.gif" width="900" />
 

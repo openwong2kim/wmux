@@ -372,6 +372,13 @@ export interface WorkspaceSlice {
    */
   setWorkspaceColor: (id: string, color: WorkspaceColorId | undefined) => void;
   /**
+   * Whether the workspace's agents go on by themselves after a restart: the
+   * person's choice in its row menu, and nothing else may make it (it can bring
+   * Claude Code back in `bypassPermissions`). Off while the app setting is off
+   * is no choice of its own, so it forgets the earlier one.
+   */
+  setWorkspaceResumeAgents: (id: string, on: boolean) => void;
+  /**
    * Make the workspace a company, change its seats, or (undefined) dissolve
    * it. A workspace that already is one keeps its company id, so tasks and
    * records that name it still match after the CEO or mission changes.
@@ -651,6 +658,7 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
         name: ws.name,
         ...(color ? { color } : {}),
         ...(ws.profile ? { profile: ws.profile } : {}),
+        ...(ws.resumeAgentsOnStart !== undefined ? { resumeAgentsOnStart: ws.resumeAgentsOnStart } : {}),
         tree: extractLayout(ws.rootPane),
         // extractLayout keeps only the shape (it also saves layout templates,
         // which must not carry paths), so each leaf's directory travels here.
@@ -703,6 +711,7 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
         if (archived.profile) {
           ws.profile = normalizeWorkspaceProfile(archived.profile) ?? undefined;
         }
+        if (typeof archived.resumeAgentsOnStart === 'boolean') ws.resumeAgentsOnStart = archived.resumeAgentsOnStart;
         state.nextWorkspaceOrdinal = highWater + 1;
         state.workspaces.push(ws);
         // Glance board: a new workspace holds the top slot for a few minutes.
@@ -763,6 +772,7 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
         // each other, which defeats the label. The copy starts untagged and the
         // user assigns it — unlike `profile` above, which is configuration the
         // duplicate genuinely needs in order to behave like its source.
+        // Nor is `resumeAgentsOnStart`: each workspace is chosen for itself.
       };
       state.nextWorkspaceOrdinal = wsOrdinal + 1;
       // Insert right after the source for intuitive placement, then activate.
@@ -1179,6 +1189,13 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
       } else {
         delete ws.color;
       }
+    }),
+
+    setWorkspaceResumeAgents: (id, on) => set((state: StoreState) => {
+      const ws = state.workspaces.find((w: Workspace) => w.id === id);
+      if (!ws || isShadowWorkspaceId(id)) return;
+      if (on || state.claudeResumeOnStart) ws.resumeAgentsOnStart = on;
+      else delete ws.resumeAgentsOnStart;
     }),
 
     setWorkspaceCompany: (id, company) => set((state: StoreState) => {
@@ -1640,6 +1657,8 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
         const color = normalizeWorkspaceColor(ws.color);
         if (color) ws.color = color;
         else delete ws.color;
+        // Fail closed: only an explicit boolean is a choice.
+        if (typeof ws.resumeAgentsOnStart !== 'boolean') delete ws.resumeAgentsOnStart;
       }
       // Remote-spawn provenance: same hand-editable file, same rule. A value
       // that is not exactly one is dropped so the header chip never shows it.
