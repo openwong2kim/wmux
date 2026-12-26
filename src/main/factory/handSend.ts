@@ -57,6 +57,8 @@ export interface HandSendPorts {
   /** The keys its agent holds that ask the owner before each use; null: that
    *  could not be read (refused). */
   askingKeys: (ptyId: string) => Promise<string[] | null>;
+  /** Whether the bot may use these keys itself: only then are they named to it. */
+  mayUseKeys: (botId: string, names: readonly string[]) => boolean;
   /** The gated submit (main/index.ts wires input.rpc's). */
   submit: (ptyId: string, text: string, opts: { guardKey: string; expectIncarnation: string }) => Promise<GatedSubmitResult>;
   now?: () => number;
@@ -121,8 +123,12 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
   const apps = ports.apps(pane.ptyId, botId).join(', ');
   if (apps) return refused('drive_refused', `the agent in that pane can use ${apps}, which you do not have; ask the owner to give you ${apps}, or to do it themselves`);
   const keys = await ports.askingKeys(pane.ptyId).catch(() => null);
-  if (!keys) return refused('gate', 'the keys that pane\'s agent holds could not be checked right now; try again');
-  if (keys.length > 0) return refused('drive_refused', `the agent in that pane holds ${keys.join(', ')}, and the owner is asked before each use of it, which a message there cannot do; ask them to do it themselves, or start a worker with the key`);
+  if (!keys) return refused('gate', 'wmux could not check which keys that pane\'s agent holds, so it can be read only for now; tell the owner');
+  if (keys.length > 0) {
+    return refused('drive_refused', ports.mayUseKeys(botId, keys)
+      ? `the agent in that pane holds ${keys.join(', ')}, and the owner is asked before each use of it, which a message there cannot do; ask them to do it themselves, or start a worker with the key`
+      : 'the agent in that pane holds a key that asks the owner first, which a message there cannot do; ask them to do it themselves');
+  }
   const bypass = await ports.bypass(pane.ptyId).catch(() => 'unknown' as const);
   if (bypass === 'unknown') return refused('gate', 'that pane\'s agent could not be checked right now; try again');
   if (bypass) {

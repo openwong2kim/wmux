@@ -14,7 +14,8 @@ import { getTaskLedger } from '../deck/taskLedgerHost';
 import { askingKeys } from './secretGrants';
 import { getSecretUseLog } from './vaultLog';
 
-/** A worker's keys are recorded just before its pane is. */
+/** A worker's keys are recorded just before its pane is: what a pane recorded
+ *  without its task was given at the earliest. */
 const GIVEN_BEFORE_MS = 120_000;
 
 /** Those keys by name, as their rules are now. Null: it cannot be told, which
@@ -38,8 +39,11 @@ async function givenToWorker(ptyId: string): Promise<string[] | null> {
   const task = pane.taskId ? ledger.get(pane.taskId) : ledger.findByTaskWorkspace(pane.workspaceId);
   const botId = task?.dispatch?.origin.botId;
   if (!task || !botId) return null;
-  const read = await getSecretUseLog()?.usesOfBot(botId, pane.at - GIVEN_BEFORE_MS);
+  const from = pane.at - GIVEN_BEFORE_MS;
+  // A worker's pane holds what its task was given, whenever that was. A launch
+  // that reported a failure may have run, so its keys count.
+  const read = await getSecretUseLog()?.usesOfBot(botId, pane.taskId ? 0 : from, true);
   // `since`, `unread`: a line about this pane may be missing.
-  if (!read || read.unread || read.since !== undefined) return null;
+  if (!read || read.unread || (read.since ?? 0) > from) return null;
   return read.uses.filter((u) => u.taskId === task.id).flatMap((u) => u.items);
 }

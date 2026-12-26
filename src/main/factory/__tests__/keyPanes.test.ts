@@ -38,7 +38,7 @@ beforeEach(() => {
   setSecretUseLog(log);
   setSecretGrantSource(() => ({
     rulesRefusal: () => (rulesRead ? null : { ok: false }),
-    asking: (ask: { names: readonly string[] }) => ask.names.filter((n) => n.startsWith('ASKS')),
+    countAsAsking: (names: readonly string[]) => names.filter((n) => n.startsWith('ASKS')),
   }) as unknown as SecretGrantSource);
   Object.assign(h, {
     readable: true,
@@ -61,11 +61,22 @@ describe('askingKeysOf', () => {
     expect(await askingKeysOf('mine')).toEqual([]);
   });
 
-  it('counts a key given with a launch that failed for nothing', async () => {
+  it('counts a key given with a launch that reported a failure', async () => {
     h.panes.worker.taskId = 't3';
     h.tasks.push({ id: 't3', taskWorkspaceId: 'ws-3', dispatch: { origin: { kind: 'bot', botId: A } } });
     log.launchFailed(log.record({ actor: 'bot', purpose: 'worker', botId: A, taskId: 't3', items: ['ASKS_NPM'] }) as string);
-    expect(await askingKeysOf('worker')).toEqual([]);
+    expect(await askingKeysOf('worker')).toEqual(['ASKS_NPM']);
+  });
+
+  it('counts every use of the pane\'s task, however long before the pane was recorded; what the log dropped before that is no gap', async () => {
+    h.panes.worker.at = START + 3_600_000;
+    expect(await askingKeysOf('worker')).toEqual(['ASKS_NPM']);
+    // A damaged line counts up to the next one written.
+    const file = path.join(dir, 'uses.jsonl');
+    fs.writeFileSync(file, `{"id":\n${fs.readFileSync(file, 'utf8')}`);
+    expect(await askingKeysOf('worker')).toEqual(['ASKS_NPM']);
+    h.panes.worker.at = START + 1_000;
+    expect(await askingKeysOf('worker')).toBeNull();
   });
 
   it('finds the task of a pane recorded without one by its workspace; a pane opened later beside the worker holds none of its keys', async () => {

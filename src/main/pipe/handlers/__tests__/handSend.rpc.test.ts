@@ -122,6 +122,7 @@ describe('a hand send after a handed read of a signed-in task\'s pane', () => {
       // As after a restart of wmux, which no longer knows of its app.
       apps: () => [],
       askingKeys: async () => [],
+      mayUseKeys: () => false,
       paneWorkspace: async () => 'ws-dev',
       submit: vi.fn(async () => ({ ok: true }) as never),
     };

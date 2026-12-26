@@ -166,11 +166,11 @@ export class SecretUseLog {
   }
 
   /** What the workers of one bot were given since `after`, for the owner's
-   *  Activity list: a use whose launch failed is none, one the owner refused
-   *  neither. `since`: older lines were dropped, or one of them could not be
+   *  Activity list: a use whose launch failed is none (`failedToo`: it is one),
+   *  one the owner refused neither. `since`: older lines were dropped, or one of them could not be
    *  read; `unread`: a file could not be. Newest file first, so that a move meanwhile makes a
    *  line read twice (once kept), never missed. */
-  async usesOfBot(botId: string, after: number): Promise<{ uses: BotKeyUse[]; since?: number; unread?: true }> {
+  async usesOfBot(botId: string, after: number, failedToo = false): Promise<{ uses: BotKeyUse[]; since?: number; unread?: true }> {
     const uses = new Map<string, BotKeyUse>();
     const failed = new Set<string>();
     let unread = false;
@@ -201,7 +201,7 @@ export class SecretUseLog {
         });
       }
     }
-    for (const id of failed) uses.delete(id);
+    if (!failedToo) for (const id of failed) uses.delete(id);
     const since = Math.max(tornUpTo, files >= SECRET_USES_LIMITS.FILES ? oldest : 0);
     return {
       uses: [...uses.values()].sort((a, b) => b.at - a.at),

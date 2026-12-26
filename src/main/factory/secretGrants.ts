@@ -21,7 +21,7 @@ import type { SecretStore } from './secretStore';
 import { LOCKED_MEANWHILE, secretRefusalText, type SecretRefusal } from './vaultAccess';
 import { isVaultLocked, vaultLockGeneration } from './vaultLock';
 
-export type SecretGrantSource = Pick<SecretStore, 'readyRefusal' | 'release' | 'markUsed' | 'launchFailed' | 'asking' | 'rulesRefusal'>;
+export type SecretGrantSource = Pick<SecretStore, 'readyRefusal' | 'release' | 'markUsed' | 'launchFailed' | 'asking' | 'countAsAsking' | 'rulesRefusal' | 'accessRefusal' | 'isConnectorKey'>;
 
 /** Who starts a task's worker again: the owner at this computer, whose click
  *  answers for a key that is asked about first; the owner from a phone, or
@@ -111,11 +111,18 @@ export function keysAskedAbout(ask: { botId: string; names: readonly string[]; c
   return source?.()?.asking(ask) ?? [];
 }
 
-/** Which of these keys the owner is asked about before a bot's use, whichever
- *  bot. Null: their rules cannot be read. */
+/** Which of the keys an agent holds count as asked about before each use,
+ *  whichever bot. Null: their rules cannot be read. */
 export function askingKeys(names: readonly string[]): string[] | null {
   const s = source?.() ?? null;
-  return !s || s.rulesRefusal() ? null : s.asking({ botId: '', names });
+  return !s || s.rulesRefusal() ? null : s.countAsAsking(names);
+}
+
+/** Whether the bot may use each of these keys itself, so that they can be
+ *  named to it (a connection's key never is). */
+export function botMayUseKeys(botId: string, names: readonly string[]): boolean {
+  const s = source?.() ?? null;
+  return !!s && !names.some((n) => s.isConnectorKey(n)) && s.accessRefusal({ botId, names }) === null;
 }
 
 /** Why the bot's worker cannot get these keys now (the fan-out is refused

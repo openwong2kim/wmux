@@ -34,6 +34,7 @@ function rig(over: Partial<HandSendPorts> = {}, level: 'watch' | 'drive' = 'driv
     bypass: async () => false,
     apps: () => [],
     askingKeys: async () => [],
+    mayUseKeys: () => true,
     paneWorkspace: async () => 'ws-dev',
     submit,
     ...over,
@@ -198,10 +199,16 @@ describe('deliverHandSend', () => {
 
   it('types nothing to an agent that holds a key the owner is asked about, or whose keys cannot be read', async () => {
     const asks = rig({ askingKeys: async () => ['NPM_TOKEN'] });
-    expect(await deliverHandSend(asks.ports, A, { pane: '#api', text: 'publish it' })).toMatchObject({ ok: false, code: 'drive_refused', message: expect.stringContaining('holds NPM_TOKEN') });
+    expect(await deliverHandSend(asks.ports, A, { pane: '#api', text: 'publish it' })).toMatchObject({ ok: false, code: 'drive_refused', message: expect.stringMatching(/holds NPM_TOKEN.*start a worker with the key/) });
+    // One this bot may not use is not named to it.
+    const other = rig({ askingKeys: async () => ['NPM_TOKEN'], mayUseKeys: () => false });
+    const said = await deliverHandSend(other.ports, A, { pane: '#api', text: 'publish it' });
+    expect(said).toMatchObject({ ok: false, code: 'drive_refused', message: expect.stringContaining('a key that asks the owner first') });
+    expect(JSON.stringify(said)).not.toMatch(/NPM_TOKEN|start a worker/);
+    expect(other.submit).not.toHaveBeenCalled();
     for (const askingKeys of [async () => null, async () => { throw new Error('x'); }]) {
       const r = rig({ askingKeys });
-      expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'publish it' })).toMatchObject({ ok: false, code: 'gate' });
+      expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'publish it' })).toMatchObject({ ok: false, code: 'gate', message: expect.stringContaining('it can be read only for now; tell the owner') });
       expect(r.submit).not.toHaveBeenCalled();
     }
     expect(asks.submit).not.toHaveBeenCalled();

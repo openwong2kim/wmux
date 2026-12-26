@@ -6,6 +6,7 @@
 import { ipcMain } from 'electron';
 import { appsNotOf } from '../../connectors/appPanes';
 import { askingKeysOf } from '../../factory/keyPanes';
+import { botMayUseKeys } from '../../factory/secretGrants';
 import { BOT_HAND_IPC, HAND_LIMITS, PANE_SEND_RPC, type HandGrant, type HandGrantRequest, type HandEndReason, type HandNoDrive, type HandPaneCheck, type HandResult, type HandedPane } from '../../../shared/botHand';
 import { parseDeliveryPresence } from '../../../shared/deliveryPresence';
 import { isAgentSlug } from '../../../shared/agentIdentity';
@@ -357,6 +358,7 @@ registerFactoryRpcModule('hand-send', (router, hostDeps) => {
         bypass: (ptyId) => paneBypassVerdict(ptyId, hostDeps.getDaemonClient()),
         apps: appsNotOf,
         askingKeys: askingKeysOf,
+        mayUseKeys: botMayUseKeys,
         submit: (ptyId, text, opts): Promise<GatedSubmitResult> => submit(ptyId, text, opts),
       };
     },
