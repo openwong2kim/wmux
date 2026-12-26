@@ -2,6 +2,7 @@ import { DaemonClient } from '../DaemonClient';
 import type { DaemonInfo, DaemonPingResult } from './launcher';
 import type { ProcessLiveness } from '../../shared/processLiveness';
 import { isDaemonOlder, runDaemonReplacement, type ShutdownRpcResult } from './daemonReplacement';
+import { keepOlderDaemon } from '../../shared/daemon/daemonCompat';
 import type { DaemonExitWatch } from './daemonExitWatch';
 import { hangDumpForPid } from '../../daemon/hangEvidence';
 import { getWmuxHomeDir } from '../../shared/constants';
@@ -244,13 +245,17 @@ export class DaemonRespawnController {
    * with the app process.
    */
   private replacedOnceThisRun = false;
+  /** The older daemon this app stayed attached to for its running panes; null when the daemon is this app's own. */
+  private keptOlder: { version: string } | null = null;
+  /** The user asked to end the kept daemon: the next connect replaces it, panes or not. */
+  private replaceKept = false;
   /**
    * When this outage first found the daemon still queued in launchd
    * (LaunchdJobQueuedError). Cleared by a successful install.
    */
   private queuedSince: number | null = null;
   /** The daemon behind the client spawnAndConnect last returned: its pid, and whether this process spawned it. */
-  private connectedDaemon: { pid: number | null; spawned: boolean } = { pid: null, spawned: false };
+  private connectedDaemon: { pid: number | null; spawned: boolean; ownRuntime?: boolean } = { pid: null, spawned: false };
   /** Watches the installed daemon's process for its exit code. */
   private exitWatch: DaemonExitWatch | null = null;
 
@@ -289,6 +294,31 @@ export class DaemonRespawnController {
    */
   get connectedDaemonPid(): number | null {
     return this.client !== null && this.client.isConnected ? this.connectedDaemon.pid : null;
+  }
+
+  /** Whether the connected daemon said it runs from its own copy of the app, which an install leaves alone. */
+  get connectedDaemonOwnRuntime(): boolean {
+    return this.isHealthy && this.connectedDaemon.ownRuntime === true;
+  }
+
+  /** The older daemon behind the connected client, when one was kept (daemonCompat.ts); null otherwise. */
+  get keptOlderDaemon(): { version: string } | null {
+    return this.isHealthy ? this.keptOlder : null;
+  }
+
+  /**
+   * End the kept older daemon and start this app's own, on the user's word:
+   * its panes close and come back as after any daemon replacement. False when
+   * there is no kept daemon to end. The respawn path does the work: it finds
+   * the same daemon, and this time the version gate replaces it.
+   */
+  restartKeptDaemon(): boolean {
+    const client = this.client;
+    if (this.disposed || this.respawning || !client || !this.keptOlderDaemon) return false;
+    this.replaceKept = true;
+    this.handleDisconnect('restart of the older daemon asked for');
+    try { client.disconnectSync(); } catch { /* best-effort */ }
+    return true;
   }
 
   /** Current active client, or null when in local-only fallback. */
@@ -400,14 +430,23 @@ export class DaemonRespawnController {
       return null;
     }
     const answered = this.answeringDaemon(info, pong);
-    this.connectedDaemon = { pid: answered.pid, spawned: answered.spawned };
+    this.connectedDaemon = { pid: answered.pid, spawned: answered.spawned, ownRuntime: pong?.ownRuntime === true };
     this.bindDaemonIdentity(answered.pid);
+    this.keptOlder = null;
 
     // B′ staleness gate. Only a REUSED daemon can be stale (a daemon we just
     // spawned runs this app's own binary), and only once per app run.
     const rep = this.deps.replacement;
     if (rep && !answered.spawned && !this.replacedOnceThisRun) {
       const verdict = isDaemonOlder(pong, rep.appVersion, rep.channelsEpoch);
+      const kept = verdict.older && !verdict.epochOlder && !this.replaceKept ? keepOlderDaemon(pong) : null;
+      if (kept?.keep) {
+        this.keptOlder = { version: typeof pong?.spawnedByVersion === 'string' ? pong.spawnedByVersion : '' };
+        // Its panes keep running. The next start with no running pane gets this app's own daemon.
+        this.deps.logger.info(`keeping the older daemon pid=${answered.pid} (${verdict.reason}): ${kept.reason}`);
+        return client;
+      }
+      if (kept) this.deps.logger.info(`the older daemon is not kept: ${kept.reason}`);
       if (verdict.older) {
         return await this.replaceStaleDaemon(client, answered, rep, verdict.reason);
       }
@@ -546,7 +585,7 @@ export class DaemonRespawnController {
       `stale daemon replaced (old pid=${oldInfo.pid} → new pid=${freshInfo.pid})`,
     );
     const answered = this.answeringDaemon(freshInfo, freshPong);
-    this.connectedDaemon = { pid: answered.pid, spawned: answered.spawned };
+    this.connectedDaemon = { pid: answered.pid, spawned: answered.spawned, ownRuntime: freshPong?.ownRuntime === true };
     this.bindDaemonIdentity(answered.pid);
     return freshClient;
   }
