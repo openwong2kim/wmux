@@ -8,7 +8,7 @@
  *      the EXACT update.electronjs.org/<repo>/win32/<version> feed URL.
  *   2. darwin-arm64 polls its OWN feed segment and manifest file, so the two
  *      platforms can never be served each other's artifacts.
- *   3. on every other platform (linux, Intel macOS — no build is produced) the
+ *   3. on every other platform (linux, Intel macOS, Windows on ARM) the
  *      updater is inert: no auto-check timer, UPDATE_CHECK resolves
  *      not-available, and UPDATE_INSTALL never touches the network, even
  *      though all OSes share one GitHub release's assets.
@@ -48,7 +48,8 @@ function quitHooks() {
 /** Platforms with no in-app updater: [platform, arch]. */
 const UNSUPPORTED: ReadonlyArray<readonly [NodeJS.Platform, string]> = [
   ['linux', 'x64'],
-  ['darwin', 'x64'], // Intel macOS — no build is produced
+  ['darwin', 'x64'], // Intel macOS — built, not released
+  ['win32', 'arm64'], // Windows on ARM — built, not released; the win32 feed is x64
 ];
 
 const realPlatform = process.platform;
@@ -626,6 +627,25 @@ describe('AutoUpdater #502 — quit after launching the installer', () => {
     // get there by app.quit() and by the graceful shutdown instead.
     const plan = loaded.teardown.spawnInstallWaiter.mock.calls[0]![0] as { pids: number[] };
     expect(plan.pids).toEqual([4242, 4243, 4244, 4245]);
+  });
+
+  it.each([
+    ['runs from its own copy: it and its panes stay up', { ownRuntime: true }, [4242], false],
+    ['runs from the install root: it is shut down', { ownRuntime: false }, [4242, 4243], true],
+    ['does not say where it runs from: it is shut down', {}, [4242], true],
+    ['says it has its own copy but is found under the root: it is shut down', { ownRuntime: true }, [4242, 4243], true],
+    ['has its own copy but no known pid: it is shut down', { ownRuntime: true, connectedPid: null }, [4242], true],
+    ['is not connected: it is shut down', { ownRuntime: true, connected: false }, [4242], true],
+  ])('win32: an install whose daemon %s', async (_name, daemon, pids, shutDown) => {
+    const loaded = await loadForPlatform('win32', downloadRoutes);
+    loaded.teardown.collectInstallRootProcesses.mockReturnValue({ pids, ownTree: new Set<number>(), daemonPids: new Set<number>() });
+    const hooks = { ...quitHooks(), getDaemon: vi.fn(() => ({ connected: true, connectedPid: 4243 as number | null, pidFilePid: 4243 as number | null, ...daemon })) };
+    const { installHandler } = await downloadUpdateFor(loaded, hooks);
+
+    await installHandler();
+
+    expect(hooks.onInstallRequiresFullShutdown).toHaveBeenCalledTimes(shutDown ? 1 : 0);
+    expect(loaded.appQuit).toHaveBeenCalledTimes(1);
   });
 
   it('win32: an unknown daemon pid still fails safe when the daemon is not ours (#980)', async () => {

@@ -22,6 +22,7 @@
 // session this client mints (see the method's own doc comment).
 
 import * as crypto from 'crypto';
+import * as zlib from 'zlib';
 import type {
   RemoteErrorReason,
   RemoteHost,
@@ -31,6 +32,7 @@ import type {
 } from '../../shared/remoteHosts';
 import { isRemoteAgentStatus, parseRemoteResumeInfo } from '../../shared/remoteHosts';
 import { isAgentSlug } from '../../shared/agentIdentity';
+import { PANE_STREAM_COMPRESS_QUERY, PANE_STREAM_UNREADABLE_LIMIT } from '../../shared/terminal/paneStreamFrames';
 import { isCredentialSafeOriginString } from '../../shared/remotePairInput';
 import {
   REMOTE_LIMITS,
@@ -216,6 +218,9 @@ interface Attachment {
   // nothing at all.
   pendingMeta: { cols: number; rows: number; truncated?: boolean; omittedBytes?: number } | null;
   reconnectAttempt: number;
+  /** Compressed frames that did not inflate, over the whole attachment: the
+   *  frames before one reset `reconnectAttempt`, so that never counts them up. */
+  unreadableFrames: number;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
   detached: boolean;
   /** Bumped by `refresh`: a stream opened under an older generation is
@@ -378,6 +383,9 @@ class ViewerStalledError extends Error {
     this.name = 'ViewerStalledError';
   }
 }
+
+/** The most one compressed frame may inflate to: the size of an uncompressed frame this side takes. */
+const MAX_INFLATED_FRAME_BYTES = REMOTE_LIMITS.streamBufferBytes;
 
 /** The pane stream sent a frame over REMOTE_LIMITS.streamBufferBytes. */
 class StreamFrameTooLargeError extends Error {
@@ -647,6 +655,7 @@ export class RemoteHostClient implements RemotePaneEvents {
       controller: new AbortController(),
       pendingMeta: null,
       reconnectAttempt: 0,
+      unreadableFrames: 0,
       reconnectTimer: null,
       detached: false,
       generation: 0,
@@ -904,10 +913,13 @@ export class RemoteHostClient implements RemotePaneEvents {
       for (const cb of this.errorCbs) cb({ attachId: attachment.attachId, message: err.message, reason: err.reason });
       return;
     }
+    // This side reads compressed frames, until they turn out not to be readable
+    // from this host. An older host ignores the query.
+    const compress = attachment.unreadableFrames < PANE_STREAM_UNREADABLE_LIMIT ? PANE_STREAM_COMPRESS_QUERY : '';
     let res: Response;
     try {
       res = await this.fetchImpl(
-        `${this.host.origin}/api/stream?session=${encodeURIComponent(attachment.sessionId)}`,
+        `${this.host.origin}/api/stream?session=${encodeURIComponent(attachment.sessionId)}${compress}`,
         // No timeout here — the SSE stream is long-lived by design. Still
         // refuse a redirect on this Bearer-credentialed request, same as
         // listWorkspaces/write.
@@ -996,6 +1008,10 @@ export class RemoteHostClient implements RemotePaneEvents {
           throw new ViewerStalledError();
         }
       }
+    } catch (err) {
+      // A frame that could not be read ends this connection, not only its reader.
+      await reader.cancel().catch(() => { /* already closed */ });
+      throw err;
     } finally {
       reader.releaseLock();
     }
@@ -1021,7 +1037,19 @@ export class RemoteHostClient implements RemotePaneEvents {
   }
 
   private dispatchFrame(attachment: Attachment, event: string, data: string): void {
-
+    if (event === 'zdata' || event === 'zsnapshot') {
+      let inflated: Buffer;
+      try {
+        inflated = zlib.inflateRawSync(Buffer.from(data, 'base64'), { maxOutputLength: MAX_INFLATED_FRAME_BYTES });
+      } catch {
+        // Not a frame this host writes: the rest of the stream cannot be trusted
+        // to continue the screen, so start over.
+        attachment.unreadableFrames += 1;
+        throw new Error('the host sent a compressed frame that does not inflate');
+      }
+      this.dispatchFrame(attachment, event.slice(1), inflated.toString('base64'));
+      return;
+    }
     switch (event) {
       case 'meta': {
         let raw: unknown;

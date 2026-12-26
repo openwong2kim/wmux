@@ -1,6 +1,7 @@
 // Pure-logic tests for the A1 perf gate (scripts/perf-compare.mjs). No
 // packaged app, no network, no pipes — collected by `npm test` via the vitest
 // include pattern scripts/__tests__/**/*.test.mjs and safe on CI.
+import fs from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import {
   compareResults,
@@ -10,6 +11,7 @@ import {
   historyLine,
   tailRegressionNote,
   evaluateRun,
+  cpuKey,
   BOOL_GATES,
   GATES,
   SCHEMA_VERSION,
@@ -381,6 +383,66 @@ describe('compareResults — improvement flag', () => {
   });
 });
 
+describe('cold start per CPU', () => {
+  // The padding is what os.cpus() reports on windows-latest.
+  const FAST = 'AMD EPYC 9V45 96-Core Processor';
+  const SLOW = 'AMD EPYC 7763 64-Core Processor';
+  const base = () => ({
+    ...makeResult({ coldFirstPtyDataMs: 2606, coldFirstPtyDataBestMs: 2542 }),
+    coldStartByCpu: { cpus: { [FAST]: { bestMs: 1300 }, [SLOW]: { bestMs: 1850 } } },
+  });
+  const on = (cpuModel, best, median = best) => {
+    const cur = makeResult({ coldFirstPtyDataMs: median, coldFirstPtyDataBestMs: best });
+    cur.meta.cpuModel = cpuModel;
+    return cur;
+  };
+  const verdict = (cur) => verdictFor(compareResults(cur, base()), 'coldFirstPtyDataBestMs');
+
+  it('judges a start against starts on the same CPU', () => {
+    // The same 1.85 s: an ordinary start on one machine, 42% slower on the other.
+    expect(verdict(on(`${SLOW}                `, 1850)).status).toBe('PASS');
+    const slow = verdict(on(FAST, 1850));
+    expect(slow.status).toBe('FAIL');
+    expect(slow.baseline).toBe(1300);
+    expect(slow.note).toContain(FAST);
+  });
+
+  it('needs both 1.2x and +150 ms', () => {
+    expect(verdict(on(SLOW, 1850 * 1.2)).status).toBe('PASS');
+    expect(verdict(on(SLOW, 1850 * 1.2 + 1)).status).toBe('FAIL');
+  });
+
+  it('judges a CPU it does not know against the slowest one, with the loose limits', () => {
+    expect(verdict(on('Some Future CPU', 2800)).status).toBe('PASS');
+    const r = verdict(on('Some Future CPU', 2900));
+    expect(r.status).toBe('FAIL');
+    expect(r.baseline).toBe(1850);
+  });
+
+  it('keeps the single baseline for a baseline file without the table', () => {
+    const old = base();
+    delete old.coldStartByCpu;
+    const r = verdictFor(compareResults(on(FAST, 3000), old), 'coldFirstPtyDataBestMs');
+    expect(r.status).toBe('PASS');
+    expect(r.baseline).toBe(2542);
+  });
+
+  it('reads the tail note against the same CPU', () => {
+    expect(tailRegressionNote(on(FAST, 1310, 2700), base())).toContain('1300.0 ms');
+    expect(tailRegressionNote(on(FAST, 1310, 1700), base())).toBeNull();
+  });
+
+  it('the shipped CI baseline has the table, and its limits are below the old one', () => {
+    const shipped = JSON.parse(fs.readFileSync(new URL('../../bench/baseline-ci.json', import.meta.url), 'utf8'));
+    const cpus = shipped.coldStartByCpu.cpus;
+    expect(Object.keys(cpus).length).toBeGreaterThan(0);
+    for (const [name, e] of Object.entries(cpus)) {
+      expect(name).toBe(cpuKey(name));
+      expect(e.bestMs * 1.2).toBeLessThan(shipped.scenarios.coldStart.best.firstPtyDataMs * 1.5);
+    }
+  });
+});
+
 describe('schemaVersion handling', () => {
   it('exports schema version 1', () => {
     expect(SCHEMA_VERSION).toBe(1);
@@ -432,7 +494,7 @@ describe('historyLine — the trend record (#602)', () => {
   // happens to agree with them today — a hand-added field breaks this first.
   it('is the run identity followed by the two gate tables, in their order', () => {
     expect(Object.keys(record())).toEqual([
-      'ts', 'commit', 'mode', 'appVersion',
+      'ts', 'commit', 'mode', 'appVersion', 'cpu',
       ...GATES.map((g) => g.key),
       ...BOOL_GATES.map((g) => g.key),
     ]);

@@ -57,6 +57,9 @@ export const GATES = [
     scenarioPath: 'scenarios.coldStart',
     ratio: 1.5,
     absMargin: 1000, // ms
+    // Tight rule for a CPU the baseline knows (see coldStartByCpu below). The
+    // ratio and margin above are for a CPU it does not know.
+    byCpu: { path: 'coldStartByCpu.cpus', field: 'bestMs', ratio: 1.2, absMargin: 150 },
     unit: 'ms',
   },
   {
@@ -239,6 +242,41 @@ export const BOOL_GATES = [
 // stops being generous relative to reality.
 const IMPROVEMENT_FRACTION = 0.8;
 
+// --- cold start per CPU -----------------------------------------------------
+//
+// windows-latest hands out at least six CPU models, and the same build starts
+// 45% faster on one than on another (1.30 s on an EPYC 9V45, 1.83 s on a 7763).
+// One baseline for all of them has to allow for the slowest machine on a bad
+// day, and it did: the limit stood at 3.8 s while a start took 1.8 s, so it
+// would have let every start double. The bench already records its CPU, so a
+// start is judged against starts on that CPU, and the rule can be tight.
+//
+// The table lives in the baseline file (`coldStartByCpu`) and is rebuilt from
+// the trend by scripts/perf-startup-trend.mjs --bless.
+
+/** The CPU's key in the table. The names come padded with spaces. */
+export function cpuKey(cpuModel) {
+  return typeof cpuModel === 'string' ? cpuModel.trim().replace(/\s+/g, ' ') : '';
+}
+
+/**
+ * The number and limits a gate is judged by on this machine. `cpu` is the table
+ * entry's key when the machine's CPU is in the table; null means the gate's own
+ * ratio and margin. A CPU the table does not know is judged against the
+ * slowest one it does, with the loose limits: a machine nobody measured must
+ * neither fail a sound build nor go unjudged.
+ */
+export function resolveGateLimits(gate, current, baseline) {
+  const loose = { ratio: gate.ratio, absMargin: gate.absMargin, cpu: null, base: undefined };
+  const table = gate.byCpu ? getPath(baseline, gate.byCpu.path) : undefined;
+  if (table == null || typeof table !== 'object') return loose;
+  const key = cpuKey(getPath(current, 'meta.cpuModel'));
+  const own = Object.hasOwn(table, key) ? table[key]?.[gate.byCpu.field] : undefined;
+  if (isNumber(own)) return { ratio: gate.byCpu.ratio, absMargin: gate.byCpu.absMargin, cpu: key, base: own };
+  const known = Object.values(table).map((e) => e?.[gate.byCpu.field]).filter(isNumber);
+  return known.length > 0 ? { ...loose, base: Math.max(...known) } : loose;
+}
+
 // --- pure helpers -----------------------------------------------------------
 
 // Resolve a dot-path into an object. Returns undefined if any segment is
@@ -321,7 +359,8 @@ export function compareResults(current, baseline, gates = GATES) {
   const results = [];
   for (const gate of gates) {
     const cur = getPath(current, gate.path);
-    let base = baseline == null ? undefined : getPath(baseline, gate.path);
+    const limits = resolveGateLimits(gate, current, baseline);
+    let base = limits.base ?? (baseline == null ? undefined : getPath(baseline, gate.path));
     // A baseline blessed before this gate moved estimators has no number at
     // `path`. Read the older field rather than report NEW — NEW gates nothing,
     // and a gate that quietly stops gating is the worst of the three outcomes.
@@ -344,8 +383,8 @@ export function compareResults(current, baseline, gates = GATES) {
       key: gate.key,
       label: gate.label,
       unit: gate.unit,
-      ratio: gate.ratio,
-      absMargin: gate.absMargin,
+      ratio: limits.ratio,
+      absMargin: limits.absMargin,
       baseline: isNumber(base) ? base : null,
       current: isNumber(cur) ? cur : null,
       deltaPct: null,
@@ -394,8 +433,8 @@ export function compareResults(current, baseline, gates = GATES) {
     // quanta. No rounding: the margin is wall-clock, so a sample that is not on
     // a quantum is judged by how far past the allowance it actually is.
     const frameAllowance = gate.frameMargin ? gate.frameMargin * FRAME_INTERVAL_MS : null;
-    const overRatio = cur > base * gate.ratio;
-    const overAbs = cur > base + gate.absMargin;
+    const overRatio = cur > base * limits.ratio;
+    const overAbs = cur > base + limits.absMargin;
     const failed = gate.frameMargin
       ? cur > base + frameAllowance
       : (overRatio && overAbs);
@@ -405,10 +444,10 @@ export function compareResults(current, baseline, gates = GATES) {
         ? `regressed past +${gate.frameMargin} frame interval`
           + `${gate.frameMargin === 1 ? '' : 's'} `
           + `(+${fmtValue(frameAllowance, gate.unit)})`
-        : `regressed past ${gate.ratio}x and +${fmtValue(
-          gate.absMargin,
+        : `regressed past ${limits.ratio}x and +${fmtValue(
+          limits.absMargin,
           gate.unit,
-        )}`;
+        )}${limits.cpu ? ` for ${limits.cpu}` : ''}`;
     } else {
       r.status = 'PASS';
       if (cur < base * IMPROVEMENT_FRACTION) {
@@ -524,9 +563,13 @@ export function tailRegressionNote(current, baseline, gates = GATES) {
     if (!gate.baselineFallbackPath) continue; // only the best-of-N gates have a median twin
     const medianPath = gate.baselineFallbackPath;
     const curMedian = getPath(current, medianPath);
-    const baseMedian = getPath(baseline, medianPath);
+    // On a CPU the table knows, both are read against that CPU's fastest boot.
+    // The limits stay the loose ones: the middle boot is the noisier number.
+    const limits = resolveGateLimits(gate, current, baseline);
+    const perCpu = limits.cpu ? limits.base : undefined;
+    const baseMedian = perCpu ?? getPath(baseline, medianPath);
     const curBest = getPath(current, gate.path);
-    const baseBest = getPath(baseline, gate.path) ?? baseMedian;
+    const baseBest = perCpu ?? getPath(baseline, gate.path) ?? baseMedian;
     if (!isNumber(curMedian) || !isNumber(baseMedian) || !isNumber(curBest) || !isNumber(baseBest)) continue;
     const trips = (value, base) => value > base * gate.ratio && value > base + gate.absMargin;
     if (trips(curMedian, baseMedian) && !trips(curBest, baseBest)) {
@@ -726,6 +769,9 @@ export function historyLine(current, meta) {
     commit: meta?.commit ?? null,
     mode: meta?.mode ?? null,
     appVersion: meta?.appVersion ?? null,
+    // The machine, so a start can be compared with starts on the same CPU
+    // (perf-startup-trend.mjs). Lines written before this field have none.
+    cpu: cpuKey(meta?.cpuModel) || null,
     ...Object.fromEntries(GATES.map((g) => [g.key, num(g.path)])),
     ...Object.fromEntries(BOOL_GATES.map((g) => [g.key, bool(g)])),
   });

@@ -513,6 +513,11 @@ const electronAPI = {
       ipcRenderer.on(IPC.PTY_DATA, listener);
       return () => { ipcRenderer.removeListener(IPC.PTY_DATA, listener); };
     },
+    // How much live output the renderer is done with, so main stops reading a
+    // pane that outruns it (main/ipc/handlers/rendererOutputFlow.ts).
+    ackOutput: (id: string, chars: number) => {
+      ipcRenderer.send(IPC.PTY_OUTPUT_ACK, id, chars);
+    },
     // `signal` is the killing signal (non-zero) or null/0 for a normal exit;
     // node-pty reports a signalled process with exitCode 0.
     onExit: (callback: (id: string, exitCode: number, signal?: number | null) => void) => {
@@ -2488,6 +2493,10 @@ const electronAPI = {
      * promise would deadlock here because the event was already
      * consumed by the previous (now-destroyed) preload instance.
      */
+    /** The older daemon the app stayed attached to after an update, or null. */
+    keptOlder: (): Promise<{ version: string } | null> => ipcRenderer.invoke(IPC.DAEMON_KEPT_OLDER),
+    /** End that daemon and start this version's own; its panes close and are restored. */
+    restartKept: (): Promise<boolean> => ipcRenderer.invoke(IPC.DAEMON_RESTART_KEPT),
     whenReady: (): Promise<{ connected: boolean }> =>
       ipcRenderer.invoke('daemon:get-ready-state') as Promise<{ connected: boolean }>,
   },
@@ -2859,6 +2868,8 @@ const electronAPI = {
       >,
     // What Settings › Updates says without an event: updates off for this
     // instance (data suffix), or a published update that failed verification.
+    /** Whether installing now can leave the running panes alone. */
+    keepsPanes: () => ipcRenderer.invoke(IPC.UPDATE_KEEPS_PANES) as Promise<boolean>,
     getNotice: () =>
       ipcRenderer.invoke(IPC.UPDATE_GET_NOTICE) as Promise<
         { instanceDisabled: boolean; verifyFailedVersion: string | null }

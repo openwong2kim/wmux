@@ -78,9 +78,11 @@ describe('recording the digest of the binary as shipped', () => {
 });
 
 describe('build targets', () => {
-  it('names each binary the way napi builds it, Linux arm64 included', () => {
+  it('names each binary the way napi builds it, each platform on both processors', () => {
     expect(nativeTerminalTarget('linux', 'arm64')).toEqual({ target: 'aarch64-unknown-linux-gnu', binary: 'wmux-term.linux-arm64-gnu.node' });
     expect(nativeTerminalTarget('linux', 'x64')).toEqual({ target: 'x86_64-unknown-linux-gnu', binary: 'wmux-term.linux-x64-gnu.node' });
+    expect(nativeTerminalTarget('darwin', 'x64')).toEqual({ target: 'x86_64-apple-darwin', binary: 'wmux-term.darwin-x64.node' });
+    expect(nativeTerminalTarget('win32', 'arm64')).toEqual({ target: 'aarch64-pc-windows-msvc', binary: 'wmux-term.win32-arm64-msvc.node' });
     expect(() => nativeTerminalTarget('linux', 'ia32')).toThrow(/Unqualified terminal-core target: linux-ia32/);
   });
 });

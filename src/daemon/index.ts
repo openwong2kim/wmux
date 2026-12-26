@@ -208,6 +208,7 @@ import { runMigration, evaluateWatermark, performReseed, stampWatermark } from '
 import { PrincipalService, PrincipalStateWriter, resolvePanePin } from './principals';
 import { isPrincipalUpsertInput } from '../shared/principals';
 import { DEFAULT_COMPANY_ID, CHANNELS_EPOCH } from '../shared/channels';
+import { DAEMON_PROTOCOL, takeOwnRuntimeFlag } from '../shared/daemon/daemonCompat';
 // envelope PR4 (§5 D11): A2A 태스크 정본을 렌더러 인메모리에서 데몬 이벤트 로그로.
 // (로그·machineId는 채널 부트 게이트 산출물 공유 — 별도 개방 금지.)
 import { A2aTaskService, statusMessageFromWire } from './a2a/A2aTaskService';
@@ -230,6 +231,7 @@ import { deliveryPresence, holdsInputMidTurn, promptGrant, type DeliveryPresence
 import { deliveryFrameOf } from './deliveryComposer';
 import { noteScreenRepairNudge, onUnseenScreenCheckpoint, pauseScreenCheckpoints, releaseScreenRepairLineage, takeScreenCheckpoint } from './screenCheckpoint';
 import { startLoopSaturationMonitor } from './loopSaturation';
+import { followScreenRules } from '../shared/screenRules/signedUpdate';
 import { repairUnseenScreen } from './screenCheckpointRepair';
 import { AgentProcessTracker, agentProcessExitEvent, type LiveCheck } from './AgentProcessTracker';
 import { CustomAgentNames } from './customAgentNames';
@@ -1528,6 +1530,8 @@ startLoopSaturationMonitor();
 // at the OS pipe layer and never reaches disk. After this call the same
 // lines land in ~/.wmux/logs/daemon-YYYY-MM-DD.log.
 initDaemonLogSink(wmuxDir);
+// Screen rules newer than this build's, when their signer is known (none is yet: screenRules/remote.ts).
+followScreenRules({ dir: wmuxDir, log });
 
 // B′ daemon auto-replace: the app version that spawned this process, captured
 // once at load from the env the launcher injects unconditionally. The sentinel
@@ -1542,6 +1546,10 @@ const SPAWNED_BY_VERSION: string =
 // Whether the desktop app's launcher started this daemon. Read once and taken
 // out of the environment, so nothing this daemon starts carries it on.
 const APP_SPAWNED: boolean = takeAppSpawnedMarker(process.env);
+
+// Whether this daemon runs from its own copy of the app, which an update does
+// not touch. Read once and taken out of the environment, as above.
+const OWN_RUNTIME: boolean = takeOwnRuntimeFlag(process.env);
 
 // The release this daemon's own code belongs to, for `wmux daemon status
 // --json`. The bundle sits at `<root>/daemon-bundle/index.js` in a dev checkout
@@ -5661,6 +5669,7 @@ function registerRpcHandlers(
       // Single writer: a tracked agent can miss a TUI that just started or a
       // reused pid, so the anchor shell must also have no children at all.
       paneFree: (id) => sessionPaneFree(sessionManager, agentProcessTracker, id),
+      paneRunsAgent: (id) => sessionPaneRunsAgent(sessionManager, agentProcessTracker, id),
       writeToPane: (id, data) => {
         const pane = sessionManager.getSession(id);
         if (!pane) return false;
@@ -7983,6 +7992,10 @@ function registerRpcHandlers(
       ...(DAEMON_VERSION ? { version: DAEMON_VERSION } : {}),
       spawnedByVersion: SPAWNED_BY_VERSION,
       channelsEpoch: CHANNELS_EPOCH,
+      // A newer app reads these, and liveSessions above, to stay attached to
+      // this daemon after an update (shared/daemon/daemonCompat.ts).
+      daemonProtocol: DAEMON_PROTOCOL,
+      ownRuntime: OWN_RUNTIME,
       ...pingFormatVersionField(activeEventLogFormatVersion),
       // Whether THIS caller still receives pushed events. broadcast() drops a
       // subscriber whose socket buffer passes the backpressure cap but leaves
@@ -9213,11 +9226,11 @@ function wireEvents(
       log('warn', `session:died data-listener cleanup failed for ${payload.id}:`, err);
     }
 
-    // Clean up session pipe
+    // Clean up session pipe. What it still queues is the session's last output.
     try {
       const pipe = sessionPipes.get(payload.id);
       if (pipe) {
-        pipe.stop().catch(() => undefined);
+        pipe.stop({ flush: true }).catch(() => undefined);
         sessionPipes.delete(payload.id);
       }
     } catch (err) {
@@ -10395,6 +10408,16 @@ async function sessionPaneFree(sessionManager: DaemonSessionManager, agentProces
     isDefinitelyDead: (pid) => ProcessMonitor.isDefinitelyDead(pid),
     isRunning: (pid) => ProcessMonitor.isRunning(pid),
   });
+}
+
+/** Whether a busy pane runs an agent, or a runner that may be starting one:
+ *  false only when it is known to run other programs (a dev server). A WSL
+ *  pane's own processes are not in this table, so it always may. */
+async function sessionPaneRunsAgent(sessionManager: DaemonSessionManager, agentProcessTracker: AgentProcessTracker, id: string): Promise<boolean> {
+  const pane = sessionManager.getSession(id);
+  if (!pane || treePaused(id) || pane.meta.wslTarget || pane.meta.pid === undefined) return true;
+  if (agentProcessTracker.identityFor(id)?.alive || agentProcessTracker.customAgentPidFor(id) !== undefined) return true;
+  return agentProcessTracker.treeRunsAgent(pane.meta.pid);
 }
 
 /** The pane's agent as the canonical tiers name it; none once the shell is

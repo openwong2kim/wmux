@@ -40,23 +40,29 @@ fi
 
 VERSION="$(node -p "require('$ROOT/package.json').version")"
 
-echo "[computer-use-macos] swift build (release, arm64)"
-swift build --package-path "$HERE" -c release --arch arm64 --product wmux-computer-use ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"}
-BIN="$(swift build --package-path "$HERE" -c release --arch arm64 --show-bin-path ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"})/wmux-computer-use"
+# For the architecture of the Node that packages the app.
+case "$(node -p process.arch)" in
+  x64) SWIFT_ARCH=x86_64; RUST_TARGET=x86_64-apple-darwin ;;
+  *) SWIFT_ARCH=arm64; RUST_TARGET=aarch64-apple-darwin ;;
+esac
+
+echo "[computer-use-macos] swift build (release, $SWIFT_ARCH)"
+swift build --package-path "$HERE" -c release --arch "$SWIFT_ARCH" --product wmux-computer-use ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"}
+BIN="$(swift build --package-path "$HERE" -c release --arch "$SWIFT_ARCH" --show-bin-path ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"})/wmux-computer-use"
 
 # agent-desktop (native/agent-desktop, vendored; see its VENDOR.md), which the
 # helper's runner mode starts. Built inside its own tree so its
 # rust-toolchain.toml picks the compiler; rustup installs that toolchain and
-# the arm64 target when they are missing.
+# the target when they are missing.
 AGENT_DESKTOP_SRC="$ROOT/native/agent-desktop"
-echo "[computer-use-macos] cargo build agent-desktop (release, arm64)"
+echo "[computer-use-macos] cargo build agent-desktop (release, $SWIFT_ARCH)"
 (
   cd "$AGENT_DESKTOP_SRC"
   rustup toolchain install --no-self-update
-  rustup target add aarch64-apple-darwin
-  cargo build --locked --release -p agent-desktop --target aarch64-apple-darwin
+  rustup target add "$RUST_TARGET"
+  cargo build --locked --release -p agent-desktop --target "$RUST_TARGET"
 )
-AGENT_DESKTOP_BIN="$AGENT_DESKTOP_SRC/target/aarch64-apple-darwin/release/agent-desktop"
+AGENT_DESKTOP_BIN="$AGENT_DESKTOP_SRC/target/$RUST_TARGET/release/agent-desktop"
 
 APP="$HERE/dist/$APP_NAME"
 rm -rf "$APP"
