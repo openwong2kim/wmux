@@ -76,3 +76,13 @@ export function resolveCtrlAltLetterBytes(e: CtrlLetterEventLike, isWindows: boo
 
   return '\x1b' + ctrlByteForLetter(latin);
 }
+
+/**
+ * Ctrl+Break. xterm has no byte for it and sends nothing. Windows reports the
+ * pressed key as Cancel (VK_CANCEL); an event made from the Pause key's own
+ * name counts too.
+ */
+export function isCtrlBreak(e: CtrlLetterEventLike): boolean {
+  return e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && !e.isComposing
+    && (e.key === 'Cancel' || e.key === 'Pause');
+}

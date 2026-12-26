@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { resolveCtrlAltLetterBytes, resolveCtrlLetterByte, type CtrlLetterEventLike } from '../ctrlLetterKeys';
+import { isCtrlBreak, resolveCtrlAltLetterBytes, resolveCtrlLetterByte, type CtrlLetterEventLike } from '../ctrlLetterKeys';
 
 function ev(partial: Partial<CtrlLetterEventLike>): CtrlLetterEventLike {
   return {
@@ -94,5 +94,17 @@ describe('resolveCtrlAltLetterBytes — Ctrl+Alt+letter on Windows (#2136)', () 
     expect(resolveCtrlAltLetterBytes(ctrlAlt('d', { isComposing: true }), true)).toBeNull();
     expect(resolveCtrlAltLetterBytes(ctrlAlt('d', { altKey: false }), true)).toBeNull();
     expect(resolveCtrlAltLetterBytes(ctrlAlt('d', { ctrlKey: false }), true)).toBeNull();
+  });
+});
+
+describe('isCtrlBreak', () => {
+  it('knows the key by both of its names, with Ctrl alone', () => {
+    expect(isCtrlBreak(ev({ key: 'Cancel', code: 'Pause', ctrlKey: true }))).toBe(true);
+    expect(isCtrlBreak(ev({ key: 'Pause', code: 'Pause', ctrlKey: true }))).toBe(true);
+    expect(isCtrlBreak(ev({ key: 'Pause', code: 'Pause' }))).toBe(false);
+    for (const mod of ['shiftKey', 'altKey', 'metaKey', 'isComposing'] as const) {
+      expect(isCtrlBreak(ev({ key: 'Cancel', ctrlKey: true, [mod]: true }))).toBe(false);
+    }
+    expect(isCtrlBreak(ev({ key: 'c', code: 'KeyC', ctrlKey: true }))).toBe(false);
   });
 });
