@@ -76,3 +76,22 @@ export function resolveCtrlAltLetterBytes(e: CtrlLetterEventLike, isWindows: boo
 
   return '\x1b' + ctrlByteForLetter(latin);
 }
+
+/**
+ * Ctrl+Break. xterm has no byte for it and sends nothing. Windows reports the
+ * pressed key as Cancel (VK_CANCEL); an event made from the Pause key's own
+ * name counts too. Ctrl+NumLock is also called Pause there, and is not it.
+ */
+export function isCtrlBreak(e: CtrlLetterEventLike): boolean {
+  return e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && !e.isComposing
+    && (e.key === 'Cancel' || (e.key === 'Pause' && e.code === 'Pause'));
+}
+
+/**
+ * cmd and PowerShell go on when Ctrl+Break ends the program they run. Git Bash
+ * ends with it, and WSL's Linux side never sees the key. A pane whose shell is
+ * not named (the browser build's list) is left out.
+ */
+export function shellTakesCtrlBreak(shell: string | undefined): boolean {
+  return /(?:^|[\\/])(?:cmd|powershell|pwsh)(?:\.exe)?$/i.test(shell ?? '');
+}
