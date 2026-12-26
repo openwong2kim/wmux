@@ -28,11 +28,13 @@ registerInteractionTools(
 // The listeners are on window, in the capture phase and there first: they see
 // whatever reaches the page at all.
 const PAGE = '<!doctype html><script>window.log = []; for (const type of ["mousedown", "mousemove", "mouseup", "click", "keydown", "keyup"])'
-  + ' addEventListener(type, (e) => { if (type === "mousemove" && !e.buttons) return; if (type === "click") e.preventDefault();'
+  + ' addEventListener(type, (e) => { if (type === "mousemove" && !e.buttons) return;'
   + ' log.push([type, e.target.id || e.target.localName, ...["shift", "alt", "meta", "ctrl"].filter((k) => e[k + "Key"])].join(" ")); }, true);</script>'
   + '<button id="one" style="position:absolute;left:20px;top:20px;width:120px;height:40px">First</button>'
   + '<button id="two" style="position:absolute;left:20px;top:300px;width:120px;height:40px">Second</button>'
-  + '<p style="position:absolute;left:20px;top:100px;width:220px;font:16px/20px monospace">Some words before <a id="link" href="#to">a link in two lines</a> and after it.</p>';
+  + '<p style="position:absolute;margin:0;left:20px;top:100px;width:220px;font:16px/20px monospace">Some words before <a id="link" href="#to">a link in two lines</a> and after it.</p>'
+  + '<div id="card" role="button" tabindex="0" aria-label="Card" style="position:absolute;left:20px;top:200px;width:120px;height:40px"></div>'
+  + '<script>card.attachShadow({ mode: "open" }).innerHTML = "<a href=#card style=display:block;height:40px>x</a>"</script>';
 
 function serve(_req: IncomingMessage, res: ServerResponse): void {
   res.setHeader('content-type', 'text/html; charset=utf-8');
@@ -50,7 +52,7 @@ for (const mode of MODES) {
       typeThroughMain(page, { workspaceId: 'ws-test', surfaceId: 'tab' });
       current.page = page;
       const snapshot = await generateSnapshot(page);
-      const [one, two, link] = ['First', 'Second', 'a link in two lines'].map((name) => refFor(snapshot, name));
+      const [one, two, link, card] = ['First', 'Second', 'a link in two lines', 'Card'].map((name) => refFor(snapshot, name));
       const act = async (tool: string, args: Record<string, unknown>) => {
         await page.evaluate(() => { (window as unknown as { log: string[] }).log.length = 0; });
         const result = await (tools.get(tool) as Handler)(args);
@@ -70,11 +72,16 @@ for (const mode of MODES) {
         expect(log.filter((l) => !l.endsWith(' shift') || l.startsWith('key'))).toEqual([]);
       }
 
-      for (const at of [{ ref: link }, { x: 180, y: 110 }]) {
-        const refused = await act('browser_click', { ...at, modifiers: ['Alt'] });
-        expect([refused.isError, refused.log]).toEqual([true, []]);
-        expect(refused.text).toContain('would save it as a file');
+      // Alt on a link, also one in a web component or dragged along: not followed, so not saved.
+      const inLink = await page.evaluate(() => { const r = document.getElementById('link')!.getClientRects()[0]; return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+      await page.evaluate(() => { location.hash = ''; });
+      for (const at of [{ ref: link }, inLink, { ref: card }]) {
+        const { text, isError, log } = await act('browser_click', { ...at, modifiers: ['Alt'] });
+        expect([isError, log.at(-1)?.startsWith('click'), log.at(-1)?.endsWith(' alt')]).toEqual([true, true, true]);
+        expect(text).toContain('would save it as a file');
       }
+      expect((await act('browser_click', { ref: one, modifiers: ['Alt'] })).isError).toBeUndefined();
+      expect(await page.evaluate(() => [location.hash, '__wmuxAlt' in window])).toEqual(['', false]);
 
       // Nothing stays held.
       expect((await act('browser_click', { ref: one })).log).toEqual(['mousedown one', 'mouseup one', 'click one']);

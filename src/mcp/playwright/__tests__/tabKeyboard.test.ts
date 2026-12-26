@@ -65,6 +65,9 @@ describe('typing into an in-app tab', () => {
     expect([...pressed]).toEqual(['Shift', 'Alt']);
     await page.keyboard.up('Shift');
     expect([...pressed]).toEqual(['Alt']);
+    // The gesture closed its own tab: letting go is no failure.
+    Object.assign(page, { _connection: { toImpl: () => { throw new Error('gone'); } } });
+    await page.keyboard.up('Alt');
     for (const key of ['a', 'Enter', 'ShiftLeft']) await expect(page.keyboard.down(key)).rejects.toThrow('Nothing was done');
     expect([sent, own.mock.calls]).toEqual([[], []]);
   });

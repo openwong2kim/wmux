@@ -373,39 +373,48 @@ function modifierKeysFor(
   return [...new Set(modifiers)];
 }
 
-/** Whether `node` is in a link, or has one or a frame in it. In-page. */
-const leadsSomewhere = (node: Element): boolean => {
-  if (node.querySelector('a[href], area[href], iframe, frame, object, embed')) return true;
-  for (let n: Node | null = node; n; n = (n as Element).assignedSlot ?? n.parentNode ?? (n as ShadowRoot).host ?? null) {
-    if (/^(?:a|area)$/.test((n as Element).localName) && ((n as Element).hasAttribute('href') || (n as Element).hasAttribute('xlink:href'))) return true;
-  }
-  return false;
+/** In every frame of the page: a link clicked with Alt is not followed. */
+const keepLinksUnsaved = (): boolean => {
+  const w = window as unknown as { __wmuxAlt?: { stop: () => boolean } };
+  let kept = false;
+  const onClick = (e: MouseEvent): void => {
+    const onLink = e.composedPath().some((n) => /^(?:a|area)$/.test((n as Element).localName ?? '')
+      && ((n as Element).hasAttribute('href') || (n as Element).hasAttribute('xlink:href')));
+    if (!e.altKey || !onLink) return;
+    e.preventDefault();
+    kept = true;
+  };
+  addEventListener('click', onClick, true);
+  w.__wmuxAlt = { stop: () => { removeEventListener('click', onClick, true); delete w.__wmuxAlt; return kept; } };
+  return true;
 };
 
 /**
- * Alt on a link asks the built-in browser to save what it leads to. main
- * refuses that for a tab without a page (browser.click.cdp); this is the same
- * for a tab with one.
+ * Alt on a link asks the built-in browser to save what it leads to. In a tab
+ * without a page main refuses such a click (browser.click.cdp). Here the press
+ * is Playwright's, and where it lands is known only then: the page gets its
+ * click, the link is not saved, and the caller is told.
  */
-async function refuseAltOnLink(
-  page: Page,
-  keys: readonly string[] | undefined,
-  at: Point | { evaluate(fn: (node: Element) => boolean): Promise<unknown> },
-): Promise<void> {
-  if (!keys?.includes('Alt') || !isInAppTab(page)) return;
-  const link = 'evaluate' in at
-    ? await at.evaluate(leadsSomewhere)
-    : await evaluateIsolated<boolean, Point>(page, ({ x, y }) => {
-      let el = document.elementFromPoint(x, y);
-      for (let inner; el?.shadowRoot && (inner = el.shadowRoot.elementFromPoint(x, y)) && inner !== el;) el = inner;
-      for (let n: Node | null = el; n; n = (n as Element).assignedSlot ?? n.parentNode ?? (n as ShadowRoot).host ?? null) {
-        const { localName } = n as Element;
-        if (/^(?:iframe|frame|object|embed)$/.test(localName)) return true;
-        if (/^(?:a|area)$/.test(localName) && ((n as Element).hasAttribute('href') || (n as Element).hasAttribute('xlink:href'))) return true;
-      }
-      return false;
-    }, at);
-  if (link) throw taggedFailure('not_supported', 'Alt on a link (or inside a frame) would save it as a file. Nothing was clicked; click without Alt to open it.', 'none');
+async function withoutSaving<T>(page: Page, keys: readonly string[], gesture: () => Promise<T>): Promise<T> {
+  if (!keys.includes('Alt') || !isInAppTab(page)) return gesture();
+  const frames = page.frames();
+  // A frame that is loading may answer never: a second is enough for the others.
+  const inFrames = (run: () => boolean): Promise<boolean[]> => Promise.all(frames.map((frame) => Promise.race([
+    frame.evaluate(run).catch(() => false),
+    new Promise<boolean>((resolve) => { setTimeout(resolve, 1_000, false).unref(); }),
+  ])));
+  await inFrames(keepLinksUnsaved);
+  let kept: boolean[] = [];
+  let result: T;
+  try {
+    result = await gesture();
+  } finally {
+    kept = await inFrames(() => (window as unknown as { __wmuxAlt?: { stop: () => boolean } }).__wmuxAlt?.stop() ?? false);
+  }
+  if (kept.includes(true)) {
+    throw taggedFailure('not_supported', 'The page got the click, but Alt on a link would save it as a file, so the link was not followed. Click without Alt to open it.');
+  }
+  return result;
 }
 
 /**
@@ -442,7 +451,7 @@ async function withModifiers<T>(
       await page.keyboard.down(key);
       held.push(key);
     }
-    result = await gesture();
+    result = await withoutSaving(page, keys, gesture);
   } catch (error) {
     await releaseAll();
     throw error;
@@ -1583,7 +1592,6 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
           // Refuse a coordinate the viewport does not contain instead of
           // clicking nothing and reporting success.
           (await viewportBoundsCheck(page))(clickX as number, clickY as number);
-          await refuseAltOnLink(page, modifierKeys, { x: clickX as number, y: clickY as number });
 
           // Same popup contract as a ref click — a coordinate click on a link
           // with target=_blank opens a popup just as readily.
@@ -1658,7 +1666,6 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
               // element resolves through its descriptor and says so (#1355).
               const refNotes: string[] = [];
               const locator = await resolveSmartRefLocator(page, smartRef, { notes: refNotes });
-              await refuseAltOnLink(page, modifierKeys, locator);
               const ratioNote = await matchPresetFrame(page, locator);
               const dispatch = await settledDispatch(effect, page, () =>
                 withModifiers(page, modifierKeys, () =>
@@ -1697,7 +1704,6 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
 
             const el = await resolveRef(page, ref);
             if (!el) throw refMissing(ref, page);
-            await refuseAltOnLink(page, modifierKeys, el);
             const ratioNote = await matchPresetFrame(page, el);
             const dispatch = await settledDispatch(effect, page, () =>
               withModifiers(page, modifierKeys, () =>

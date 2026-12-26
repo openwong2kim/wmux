@@ -57,10 +57,10 @@ export function typeThroughMain(page: Page, scope: BrowserTargetScope): void {
   if (known) return;
   // A modifier is held for the mouse: its events say so, and no key is pressed.
   // Any other key held across calls would go through the app's window.
-  const held = (change: 'add' | 'delete') => async (key: string): Promise<void> => {
+  const down = async (key: string): Promise<void> => {
     const told = /^(?:Alt|Control|Meta|Shift)$/.test(key) ? toldModifiers(page) : undefined;
     if (!told) throw taggedFailure('not_supported', `${key} cannot be held down in an in-app tab. Nothing was done: do it without modifiers, or use the chrome backend.`, 'none');
-    told[change](key);
+    told.add(key);
   };
   Object.assign(page.keyboard, {
     // Answers main's note about the press, if it has one.
@@ -69,8 +69,9 @@ export function typeThroughMain(page: Page, scope: BrowserTargetScope): void {
       if (text !== '') await sendScopedBrowserRpc('browser.type.cdp', tabs.get(page) as BrowserTargetScope, { text });
     },
     type: async (text: string) => { for (const char of text) await typeCharInTab(page, char); },
-    down: held('add'),
-    up: held('delete'),
+    down,
+    // On a page that is gone nothing is held any more.
+    up: async (key: string) => { toldModifiers(page)?.delete(key); },
   });
 }
 
