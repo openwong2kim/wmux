@@ -46,6 +46,7 @@ jobs:
         continue-on-error: true
         env:
           EVIDENCE: evidence
+          ONLY: cmd,bash,records
         run: node scripts/throwaway-small-round.mjs out/wmux-win32-x64/wmux.exe
       - name: Pictures and logs
         if: always()

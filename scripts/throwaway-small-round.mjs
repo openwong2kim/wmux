@@ -122,9 +122,24 @@ async function folderAndSplit(label, id) {
   check(!!entry, `${label}: the pane's folder is reported (${JSON.stringify(entry ?? all().find((q) => idOf(q) === id))})`);
   all().forEach((q) => seen.add(idOf(q))); await page.locator('[data-pane-action="split-right"]:visible').first().click();
   const next = await until(() => all().map(idOf).find((x) => !seen.has(x))); await wait(5000); await shot(`${label} - split`);
-  const text = next ? joined(next) : ''; check(text.includes('한글') && text.includes('%20 x'), `${label}: a split opens there (${JSON.stringify(text.slice(-160))})`);
+  // Ask the shell itself: a long prompt is cut at the split on main, so the screen does not tell.
+  await focus(1); const told = path.join(home, `split-${label.replace(/ /g, '')}.txt`); await type(`node "${path.join(home, 'where.mjs').replace(/\\/g, '/')}" "${told.replace(/\\/g, '/')}"`); await press('Enter'); await until(() => fs.existsSync(told));
+  const where = fs.existsSync(told) ? fs.readFileSync(told, 'utf8') : ''; check(!!next && where.toLowerCase() === odd.toLowerCase(), `${label}: a split opens there, its shell says (${where})`);
 }
+fs.writeFileSync(path.join(home, 'where.mjs'), "import fs from 'node:fs'; fs.writeFileSync(process.argv[2], process.cwd());\n");
 const parts = {
+  // Measurement only: Ctrl+Space and Ctrl+Break written as Windows key records instead of the byte (nothing).
+  async records() {
+    fs.writeFileSync(path.join(home, 'keys.mjs'), "process.stdin.setRawMode(true); console.log('READY'); process.stdin.on('data', (d) => { console.log('BYTES ' + [...d].join(' ')); if (d[0] === 113) process.exit(); });\n");
+    fs.writeFileSync(path.join(home, 'keys.ps1'), "'READY'; while ($true) { $k = [Console]::ReadKey($true); \"KEY $($k.Key) mod=$($k.Modifiers) char=$([int]$k.KeyChar)\"; if ($k.Key -eq 'Q') { break } }\n");
+    const record = (vk, sc, uc) => `\x1b[${vk};${sc};${uc};1;8;1_\x1b[${vk};${sc};${uc};0;8;1_`; const id = await open(/[\\/]pwsh\.exe$/i); const send = async (data) => { await page.evaluate(([i, d]) => window.electronAPI.pty.write(i, d), [id, data]); await wait(400); };
+    for (const [what, line] of [['a .NET program', `& ([scriptblock]::Create((Get-Content -Raw "${path.join(home, 'keys.ps1')}")))`], ['node', `node "${path.join(home, 'keys.mjs')}"`]]) {
+      await type('cls'); await press('Enter'); await type(line); await press('Enter'); await until(() => screen(id).includes('READY')); await wait(500);
+      await press('a'); await send(record(32, 57, 32)); await press('b'); await press('q'); await wait(1000); say(`record Ctrl+Space, ${what}`); console.log(screen(id));
+    }
+    await type('cls'); await press('Enter'); await type('Get-ChildItem -'); await send(record(32, 57, 32)); await wait(1200); say('record Ctrl+Space, menu'); console.log(screen(id)); await press('Escape'); await press('Escape'); await press('Control+c');
+    await type('cls'); await press('Enter'); await type('ping -t 127.0.0.1'); await press('Enter'); await wait(3000); await send(record(3, 70, 0)); await wait(2500); const a = screen(id); await wait(3000); const b = screen(id); say(`record Ctrl+Break on ping: ${a === b ? 'nothing more is printed' : 'it goes on'}; statistics ${/statistics/i.test(b)}`); console.log(b); await press('Control+c'); await wait(800);
+  },
   async cmd() {
     const id = await open(/[\\/]cmd\.exe$/i); await type(`cd /d "${path.join(home, 'work')}\\Gr*"`); await press('Enter'); await wait(1500); await shot('cmd - in the folder');
     check(!/\]7;|file:/.test(screen(id)), 'cmd: the prompt shows nothing of the report'); console.log(screen(id)); await folderAndSplit('cmd', id);
@@ -208,7 +223,7 @@ let failed;
 try {
   say('platform', process.platform, os.release(), 'app', app, 'home', home);
   const l = launch(); say('app', l.pid, 'daemon', daemonPid()); await connect(l.cdpPort); await wait(3000); await dismiss(); await wait(1500); await dismiss();
-  for (const [name, run_] of Object.entries(parts)) {
+  for (const [name, run_] of Object.entries(parts).filter(([n]) => !process.env.ONLY || process.env.ONLY.split(',').includes(n))) {
     say(`---------------- ${name}`);
     try { await run_(); } catch (err) { check(false, `${name} broke off: ${err.stack ?? err}`); if (page) await shot(`error - ${name}`).catch(() => undefined); }
     try { if (page && await page.locator('[data-settings-tab]').count()) await page.locator('[data-sidebar-nav="home"]').first().click(); } catch { /* the next part says */ }
