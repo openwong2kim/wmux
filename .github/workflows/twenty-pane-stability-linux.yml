@@ -8,7 +8,7 @@ on:
       system:
         description: Which system
         type: choice
-        options: [all, linux, macos, windows, updates, updates-linux, updates-macos, updates-windows]
+        options: [all, linux, macos, windows, updates, updates-linux, updates-macos, updates-windows, rows-linux, rows-macos]
         default: all
       packages_from:
         description: For the updates, the run whose packages to use
@@ -326,4 +326,52 @@ jobs:
         with:
           name: evidence-${{ matrix.case }}
           path: ${{ runner.temp }}/evidence
+          retention-days: 14
+
+  # ---- entries of the changelog, tried in the packaged app (rows.mjs)
+  rows-linux:
+    name: Changelog rows (ubuntu-24.04)
+    if: inputs.system == 'rows-linux'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - *checkout
+      - *plainnode
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: linux-new, path: new, run-id: '${{ inputs.packages_from }}', github-token: '${{ github.token }}' }
+      - name: Prepare
+        run: |
+          sudo bash -c 'grep -rlE "packages\.microsoft\.com|dl\.google\.com" /etc/apt/sources.list.d/ 2>/dev/null | xargs -r rm -f'
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y xvfb zsh git-lfs
+          touch ~/.zshrc
+          git --version
+      - name: Rows
+        run: xvfb-run -a -s '-screen 0 1600x1000x24' node scripts/ci/update-test/rows.mjs --install new/*.deb --out evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: evidence-rows-linux
+          path: evidence/
+          retention-days: 14
+
+  rows-macos:
+    name: Changelog rows (macos-15)
+    if: inputs.system == 'rows-macos'
+    runs-on: macos-15
+    timeout-minutes: 110
+    steps:
+      - *checkout
+      - *plainnode
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: macos-new, path: new, run-id: '${{ inputs.packages_from }}', github-token: '${{ github.token }}' }
+      - name: Rows
+        run: |
+          ditto -xk new/wmux.app.zip new
+          node scripts/ci/update-test/rows.mjs --install new/wmux.app --out evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: evidence-rows-macos
+          path: evidence/
           retention-days: 14
