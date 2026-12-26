@@ -884,6 +884,19 @@ describe('AgentProcessTracker', () => {
     expect(tracker.customAgentNameFor('s1')).toBeUndefined();
   });
 
+  it('finds an agent in a tree no probe has labelled yet, a custom one too', async () => {
+    let table = [entry(200, SHELL, 'node', 'node server.js')];
+    const tracker = new AgentProcessTracker(makeWatcher(), async () => table);
+    tracker.setCustomAgentNames(() => new Map([['tern', 'Tern'], ['gull', 'Gull']]));
+    await expect(tracker.treeRunsAgent(SHELL)).resolves.toBe(false);
+    table = [entry(200, SHELL, 'sh', 'sh /usr/local/bin/tern --fast')];
+    await expect(tracker.treeRunsAgent(SHELL)).resolves.toBe(true);
+    table = [entry(200, SHELL, 'tern'), entry(201, SHELL, 'gull')];
+    await expect(tracker.treeRunsAgent(SHELL)).resolves.toBe(true);
+    table = [entry(200, SHELL, 'claude')];
+    await expect(tracker.treeRunsAgent(SHELL)).resolves.toBe(true);
+  });
+
   it('gives the bridge the definition of the custom agent alive in the pane, and says when it exits', async () => {
     const watcher = makeWatcher();
     const table = [entry(200, SHELL, 'tern')];

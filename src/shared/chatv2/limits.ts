@@ -44,6 +44,19 @@ export const CHATV2_STOP_GRACE_MS = 10_000;
 /** #3275 — while a chat's turn runs, its pane state is published again at most
  *  this often (paneState.ts), so a long turn stays fresh in the sidebar and Fleet. */
 export const CHATV2_RUNNING_REFRESH_MS = 60_000;
+/**
+ * How long a chat's agent process stays up with nothing happening in the chat
+ * (no turn, event or change) before the daemon stops it to free its memory.
+ * The next message resumes the conversation, so this trades that restart
+ * against memory: longer than a person takes to read an answer and reply.
+ */
+export const CHATV2_IDLE_REST_MS = 10 * 60_000;
+
+/**
+ * How long the first message to a resumed agent waits for the agent's MCP
+ * servers to connect, so that the message has their tools.
+ */
+export const CHATV2_MCP_WAIT_MS = 10_000;
 /** The folded record is persisted at most this long after a change (sooner on turn end, decisions, handoff, close). */
 export const CHATV2_PERSIST_DEBOUNCE_MS = 1_000;
 /** clientMessageIds remembered per record for duplicate detection. */
