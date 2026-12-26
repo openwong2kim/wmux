@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   handlers: new Map<string, (e: unknown, req: unknown) => Promise<unknown>>(),
   mainSender: true,
   factoryOn: true,
+  keys: [] as string[] | null,
 }));
 
 vi.mock('electron', () => ({
@@ -39,6 +40,8 @@ vi.mock('../routine.rpc', () => ({ turnOnOwnerWords: () => h.ownerWords }));
 vi.mock('../../../factory/factorySettings', () => ({ getFactorySettings: () => ({ enabled: h.factoryOn }), onFactorySettingsChanged: () => () => undefined }));
 vi.mock('../../../factory/botStore', () => ({ getBotStore: () => ({ get: (id: string) => (id === 'bot-0a1b2c3d' ? { id, name: 'B', enabled: true } : null) }) }));
 
+vi.mock('../../../factory/keyPanes', () => ({ askingKeysOf: async () => h.keys }));
+
 import { BOT_HAND_IPC, PANE_SEND_RPC } from '../../../../shared/botHand';
 import { __resetHandForTesting, getHandGrants, getHandReads } from '../../../factory/handGrants';
 import { __resetHandSendForTesting, deliverHandSend, type HandSendPorts } from '../../../factory/handSend';
@@ -48,7 +51,7 @@ const BOT = 'bot-0a1b2c3d';
 
 beforeEach(() => {
   __resetHandForTesting();
-  Object.assign(h, { wake: { reason: { kind: 'human' } }, wakeTainted: false, signedIn: false, heldForWake: false, ownerWords: true, routineAuthor: undefined, mainSender: true, factoryOn: true });
+  Object.assign(h, { wake: { reason: { kind: 'human' } }, wakeTainted: false, signedIn: false, heldForWake: false, ownerWords: true, routineAuthor: undefined, mainSender: true, factoryOn: true, keys: [] });
   h.handlers.clear();
 });
 afterEach(() => __resetHandForTesting());
@@ -118,6 +121,8 @@ describe('a hand send after a handed read of a signed-in task\'s pane', () => {
       bypass: async () => false,
       // As after a restart of wmux, which no longer knows of its app.
       apps: () => [],
+      askingKeys: async () => [],
+      mayUseKeys: () => false,
       paneWorkspace: async () => 'ws-dev',
       submit: vi.fn(async () => ({ ok: true }) as never),
     };
@@ -203,6 +208,15 @@ describe('grantFromWindow', () => {
     expect([appsNotOf('pty-api', BOT), appsNotOf('pty-api', 'bot-0000000b')]).toEqual([[], ['mail']]);
     mine.mockRestore();
     __resetAppPanesForTesting();
+    __resetHandForTesting();
+    // It holds a key that asks the owner first, or that cannot be read: to read only.
+    for (const [keys, noDrive] of [[['NPM_TOKEN'], 'key'], [null, 'unchecked']] as const) {
+      h.keys = keys && [...keys];
+      expect(await checkFromWindow({ workspaceId: 'ws-dev', ptyIds: ['pty-api'], botId: BOT }, withDaemon([{ id: 'pty-api' }], full))).toEqual({ ok: true, panes: [{ ptyId: 'pty-api', live: true, canDrive: false, noDrive, ...(keys ? { keys } : {}) }] });
+      expect(await grantFromWindow(req, withDaemon([{ id: 'pty-api' }], full))).toMatchObject({ ok: false, code: 'drive_refused' });
+    }
+    expect((await grantFromWindow({ ...req, panes: req.panes.map((p) => ({ ...p, level: 'watch' })) }, withDaemon([{ id: 'pty-api' }], full))).ok).toBe(true);
+    h.keys = [];
     __resetHandForTesting();
     // A passing "none" (a busy composer) is not pointer-only.
     expect((await grantFromWindow(req, withDaemon([{ id: 'pty-api' }], { tier: 'none', reason: 'composer-busy' }))).ok).toBe(true);

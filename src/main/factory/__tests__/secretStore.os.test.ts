@@ -22,6 +22,8 @@ import {
 } from '../secretRedaction';
 import {
   __resetSecretGrantsForTesting,
+  askingKeys,
+  botMayUseKeys,
   mintSecretGrant,
   parseSecretNames,
   resolveSecretGrant,
@@ -632,6 +634,31 @@ describe('a key\'s rule', () => {
     expect(s.setRule('NPM_TOKEN', { bots: null }).ok).toBe(false);
     s.set('GH_TOKEN', `${VALUE}-open`, { requestedBy: B });
     expect(rulesOf().items.find((i: { name: string }) => i.name === 'NPM_TOKEN').rule).toEqual({ bots: [A], askFirst: true });
+  });
+
+  it('for an agent that holds it already, a key deleted since counts as one that asks, and its name is told to a bot that may use it only', () => {
+    const s = open();
+    setSecretGrantSource(() => s);
+    s.set('NPM_TOKEN', VALUE);
+    s.set('GH_TOKEN', `${VALUE}-open`);
+    s.set('MAIL_TOKEN', `${VALUE}-mail`, { connectorId: 'con-0000000a' });
+    expect(s.setRule('NPM_TOKEN', { bots: [A], ask: true }).ok).toBe(true);
+    expect(askingKeys(['NPM_TOKEN', 'GH_TOKEN'])).toEqual(['NPM_TOKEN']);
+    expect([botMayUseKeys(A, ['NPM_TOKEN']), botMayUseKeys(B, ['NPM_TOKEN']), botMayUseKeys(A, ['NPM_TOKEN', 'MAIL_TOKEN'])]).toEqual([true, false, false]);
+    s.delete('NPM_TOKEN');
+    expect(askingKeys(['NPM_TOKEN', 'GH_TOKEN'])).toEqual(['NPM_TOKEN']);
+    expect(botMayUseKeys(A, ['NPM_TOKEN'])).toBe(false);
+  });
+
+  it('for an agent that holds it already, a key whose rule this version does not know counts as one that asks', () => {
+    open().set('NPM_TOKEN', VALUE, { requestedBy: A });
+    const raw = rulesOf();
+    raw.items[0].rule.later = true;
+    fs.writeFileSync(path.join(dir, 'factory', 'secret-rules.json'), JSON.stringify(raw));
+    const s = open();
+    setSecretGrantSource(() => s);
+    expect(askingKeys(['NPM_TOKEN'])).toEqual(['NPM_TOKEN']);
+    expect(botMayUseKeys(A, ['NPM_TOKEN'])).toBe(false);
   });
 
   it('opening a key never puts more in the keys file than an older wmux reads, and none past that is dropped here', () => {
