@@ -1,0 +1,114 @@
+{
+  "approval/claude.line.allowTool": [
+    "│ Allow tool use for Bash? │",
+    " Allow tool use for mcp__wmux__channel_post?"
+  ],
+  "approval/codex.line.runCommand": [
+    "  Would you like to run the following command?"
+  ],
+  "approval/codex.line.makeEdits": [
+    "  Would you like to make the following edits?"
+  ],
+  "approval/qwen.line.waiting": [
+    "⠏ Waiting for user confirmation..."
+  ],
+  "identity/openclaude.gate.banner": [
+    "OpenClaude"
+  ],
+  "identity/aider.gate.banner": [
+    "aider v0.86.1"
+  ],
+  "identity/codex.gate.banner": [
+    "│ >_ OpenAI Codex (v0.149.1) │",
+    "  Trust this folder? Codex can read, edit, and run files"
+  ],
+  "identity/qwen.gate.banner": [
+    "│ >_ Qwen Code (v0.26.1)                                   │",
+    "\u001b]0;Qwen - proj                                                                     \u0007"
+  ],
+  "identity/gemini.gate.banner": [
+    "│ >   Type your message or @path/to/file │",
+    "Gemini CLI update available! 0.65.0 → 0.66.0",
+    " ~/proj   main   no sandbox   gemini-2.5-pro (88% context left)"
+  ],
+  "identity/agy.gate.banner": [
+    "  ▄▀▀▄        Antigravity CLI 1.2.13"
+  ],
+  "identity/opencode.gate.banner": [
+    "\u001b]0;OpenCode\u0007",
+    "\u001b]2;OC | New session\u001b\\"
+  ],
+  "identity/pi.gate.banner": [
+    "\u001b]0;π - proj\u0007"
+  ],
+  "identity/copilot.gate.banner": [
+    "Welcome to GitHub Copilot CLI!"
+  ],
+  "identity/codex.chrome.banner": [
+    ">_ OpenAI Codex (v0.157.1)"
+  ],
+  "identity/qwen.chrome.title": [
+    "\u001b]0;Qwen - proj                                                                     \u0007",
+    "\u001b]0;◐︎ Qwen - proj                                                                  \u0007"
+  ],
+  "identity/qwen.chrome.banner": [
+    ">_ Qwen Code (v0.26.1)"
+  ],
+  "identity/gemini.chrome.composer": [
+    "> Type your message or @path/to/file"
+  ],
+  "identity/gemini.chrome.update": [
+    "Gemini CLI update available! 0.65.0 → 0.66.0"
+  ],
+  "identity/gemini.chrome.footer": [
+    " ~/proj   main   no sandbox   gemini-2.5-pro (88% context left)",
+    " ~/proj · gemini-2.5-pro · 12%"
+  ],
+  "identity/aider.chrome.banner": [
+    "aider v0.86.1"
+  ],
+  "identity/agy.chrome.banner": [
+    "Antigravity CLI 1.2.13"
+  ],
+  "identity/agy.chrome.welcome": [
+    "Welcome to the Antigravity CLI. You are currently not signed in."
+  ],
+  "identity/opencode.chrome.title": [
+    "\u001b]0;OpenCode\u0007",
+    "\u001b]2;OC | New session\u001b\\"
+  ],
+  "identity/pi.chrome.title": [
+    "\u001b]0;π - proj\u0007"
+  ],
+  "identity/copilot.chrome.welcome": [
+    "Welcome to GitHub Copilot CLI!",
+    "Welcome to GitHub Copilot in the CLI!"
+  ],
+  "spinner/codex.wait.running": [
+    "• Working (12s • esc to interrupt)"
+  ],
+  "spinner/qwen.line.running": [
+    "  ⠋ Engaging cognitive processors... (4s · ↓ 24 tokens · esc to cancel)",
+    "  ⠋ Engaging cognitive processors... (0s · esc to cancel)"
+  ],
+  "spinner/agy.line.running": [
+    "esc to cancel"
+  ],
+  "trustPrompt/codex.line.contents": [
+    "  Do you trust the contents of this directory?"
+  ],
+  "trustPrompt/codex.line.folder": [
+    "  Trust this folder? Codex can read, edit, and run files",
+    "  Trust this folder?"
+  ],
+  "trustPrompt/codex.chrome.contents": [
+    "Do you trust the contents of this directory?"
+  ],
+  "trustPrompt/codex.chrome.folder": [
+    "Trust this folder? Codex can read, edit, and run files",
+    "Trust this folder?"
+  ],
+  "trustPrompt/agy.line.question": [
+    "Do you trust the contents of this project?"
+  ]
+}

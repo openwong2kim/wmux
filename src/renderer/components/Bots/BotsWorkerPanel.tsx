@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../../stores';
 import { focusNotificationTarget } from '../../hooks/useNotificationListener';
 import PaneContainer from '../Pane/PaneContainer';
+import { WorkerAsked } from './WorkerAsked';
 import { WorkerPanelNow } from './WorkerNow';
 import Button from '../ui/Button';
 import Popover from '../ui/Popover';
@@ -162,7 +163,7 @@ function PanelMenu({ workspaceId, t, onResume, onStop }: { workspaceId: string; 
   );
 }
 
-export default function BotsWorkerPanel({ workspaceId, hosted, name, state, attention, running = false, targets = false, t, onClose, onResume, stop, style }: {
+export default function BotsWorkerPanel({ workspaceId, hosted, name, state, attention, running = false, targets = false, taskId, t, onClose, onResume, stop, style }: {
   workspaceId: string;
   /** The panel hosts the workspace's panes (selectWorkerPanelHost); false:
    *  it stays on Workspaces and the panel offers the way there. */
@@ -177,6 +178,8 @@ export default function BotsWorkerPanel({ workspaceId, hosted, name, state, atte
   running?: boolean;
   /** What it acts on may be shown (BotTreeRow.targets). */
   targets?: boolean;
+  /** Its task, for what it was asked. */
+  taskId?: string;
   t: T;
   onClose: () => void;
   /** Resumes an ended task's stopped worker (absent: not resumable). */
@@ -228,6 +231,7 @@ export default function BotsWorkerPanel({ workspaceId, hosted, name, state, atte
       {stop && confirmStop === stop.taskId && (
         <StopWorkerConfirm task={name} taskId={stop.taskId} stopTask={stop.stopTask} t={t} onClose={() => closeStop(stop.taskId, workspaceId)} />
       )}
+      {taskId && <WorkerAsked key={taskId} taskId={taskId} t={t} />}
       <WorkerPanelNow key={workspaceId} workspaceId={workspaceId} running={running} targets={targets} t={t} />
       {/* The terminal right under the header: the pane's tab strip and its
           split, browser and zoom controls are Workspaces' (bots.css hides
