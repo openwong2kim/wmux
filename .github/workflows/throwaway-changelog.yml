@@ -53,6 +53,10 @@ jobs:
           Get-Process wmux -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep 3
           Remove-Item -Recurse -Force "$HOME\.wmux", "$env:APPDATA\wmux", "$HOME\.cache\wmux-cdp" -ErrorAction SilentlyContinue
+      - name: A larger screen, for more than two panes
+        continue-on-error: true
+        shell: powershell
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force; Get-DisplayResolution
       - name: The rows
         id: rows
         continue-on-error: true

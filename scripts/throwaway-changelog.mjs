@@ -63,7 +63,9 @@ delete process.env.WMUX_TERMINAL_CORE_MODULE; // the app runs its own core
 const env = sandboxEnv(process.env, { home, fakeBin: bin });
 env.CONTROL_WMUX_DIR = path.join(run, 'ctl');
 if (WIN) for (const d of [env.APPDATA, env.LOCALAPPDATA]) fs.mkdirSync(d, { recursive: true });
-fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify(seededClaudeJson(home)));
+// Rows 16, 17: no prepared entry; an isolated app writes no server into the home, the stand-in then runs the packaged one.
+const seeded = seededClaudeJson(home); if (process.env.ONLY === '16') delete seeded.mcpServers;
+fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify(seeded));
 for (const f of sandboxShellProfiles(bin)) fs.writeFileSync(path.join(home, f.name), f.content);
 if (!WIN) for (const f of ['.zshrc', '.bash_profile']) fs.writeFileSync(path.join(home, f), `export PATH="${bin}:$PATH"\n`);
 const envFile = path.join(run, 'app-env.json'); fs.writeFileSync(envFile, JSON.stringify({ WMUX_NO_PATH_REFRESH: '1', WMUX_NO_DIALOG: '1', ...(process.env.OWN_PROMPT ? { PROMPT: process.env.OWN_PROMPT } : {}) }));
