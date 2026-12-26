@@ -82,6 +82,33 @@ describe('DaemonPTYBridge output-mode tracking', () => {
     expect(modes?.preamble(windowStart(ring, 64))).toBe(ALT_PREAMBLE);
   });
 
+  it('a pane taken over keeps the modes its program set before the saved text began', () => {
+    // First daemon: the app went fullscreen and turned bracketed paste on, then
+    // painted far more than the ring holds.
+    const before = new RingBuffer(4096);
+    const first = makeFakePty();
+    bridge = new DaemonPTYBridge();
+    bridge.setupDataForwarding(first.pty, before, 'sess-long');
+    first.feed('\x1b[?1049h\x1b[?2004h');
+    first.feed('frame\r\n'.repeat(2000));
+    const modes = bridge.outputModes!.preamble(windowStart(before, before.size));
+    expect(modes).toContain('\x1b[?1049h');
+    expect(modes).toContain('\x1b[?2004h');
+    bridge.cleanup();
+
+    // Next daemon: the saved text alone, and the modes beside it.
+    const ring = new RingBuffer(4096);
+    ring.write(before.readAll());
+    bridge = new DaemonPTYBridge();
+    const next = makeFakePty();
+    bridge.setupDataForwarding(next.pty, ring, 'sess-long', undefined, 'plain', modes);
+    expect(bridge.outputModes!.preamble(windowStart(ring, ring.size))).toBe(modes);
+    // Saved again before anything new was printed: the same once more.
+    expect(bridge.outputModes!.altScreen).toBe(true);
+    next.feed('\x1b[?1049l\x1b[?2004l');
+    expect(bridge.outputModes!.preamble(windowStart(ring, 0))).toBe('');
+  });
+
   it('drops the tracker on cleanup', () => {
     const ring = new RingBuffer(4096);
     const fake = makeFakePty();

@@ -234,6 +234,7 @@ import { deliveryPresence, holdsInputMidTurn, promptGrant, type DeliveryPresence
 import { deliveryFrameOf } from './deliveryComposer';
 import { noteScreenRepairNudge, onUnseenScreenCheckpoint, pauseScreenCheckpoints, releaseScreenRepairLineage, takeScreenCheckpoint } from './screenCheckpoint';
 import { startLoopSaturationMonitor } from './loopSaturation';
+import { followScreenRules } from '../shared/screenRules/signedUpdate';
 import { repairUnseenScreen } from './screenCheckpointRepair';
 import { AgentProcessTracker, agentProcessExitEvent, type LiveCheck } from './AgentProcessTracker';
 import { CustomAgentNames } from './customAgentNames';
@@ -396,7 +397,7 @@ import { paneFree } from './paneFree';
 import { createOrphanSweep } from './winProcessSweep';
 import { classifyShell } from './shell-integration';
 import { loadUsageReserveHolds, takeUsageReserveHolds, usageReserveHoldAt } from './usageReserveHolds';
-import { UsageLimitRegistry } from './usageLimit/UsageLimitRegistry';
+import { UsageLimitRegistry, type SavedUsageLimit } from './usageLimit/UsageLimitRegistry';
 import type { SessionPromptScheduleResult } from '../shared/sessionPromptSchedule';
 import { claudeUsageLimitFromStopFailure, USAGE_LIMIT_CONTINUE_PROMPT, type PaneUsageLimitPatch, type ScreenUsageLimitProvider } from '../shared/usageLimit';
 import type { ProviderWait } from '../shared/providerWait';
@@ -539,6 +540,8 @@ let externalSessions: ExternalSessionRegistry | null = null;
 let detectionAgreementLog: DetectionAgreementLog | null = null;
 /** Panes held at a provider usage limit (shared/usageLimit). Built once delivery exists. */
 let usageLimits: UsageLimitRegistry | null = null;
+/** Holds of panes the last daemon left running, until the registry is built. */
+const usageLimitsTakenOver = new Map<string, SavedUsageLimit>();
 /** Codex panes waiting on their provider, by session (shared/providerWait). */
 const providerWaits = new Map<string, ProviderWait & { since: number; updatedAt: number }>();
 /** Waits seen before the pane's Codex process was verified, checked again until it is. */
@@ -1532,6 +1535,8 @@ startLoopSaturationMonitor();
 // at the OS pipe layer and never reaches disk. After this call the same
 // lines land in ~/.wmux/logs/daemon-YYYY-MM-DD.log.
 initDaemonLogSink(wmuxDir);
+// Screen rules newer than this build's, when their signer is known (none is yet: screenRules/remote.ts).
+followScreenRules({ dir: wmuxDir, log });
 
 // B′ daemon auto-replace: the app version that spawned this process, captured
 // once at load from the env the launcher injects unconditionally. The sentinel
@@ -2486,6 +2491,7 @@ async function adoptPanes(
         exec: session.exec,
         supervision: session.supervision,
         scrollbackData,
+        modesBefore: session.runsOn?.modes,
       }, ({ command, cols, rows }) => adoptTerminalPty(left.holder, handed.pane, command, { cols, rows }));
       processMonitor.watch(pane.id, pane.pid, () => {
         const managed = sessionManager.getSession(pane.id);
@@ -2496,6 +2502,7 @@ async function adoptPanes(
       });
       if (session.bufferDumpPath) removeBufferDump(session.bufferDumpPath);
       adopted.add(session.id);
+      if (session.runsOn?.usageLimit) usageLimitsTakenOver.set(session.id, session.runsOn.usageLimit);
     } catch (err) {
       log('warn', `[handover] pane ${session.id} could not be taken over; restoring it instead:`, err);
       await reapIfIdentityConfirmed({ pid: session.pid, cmd: session.cmd, storedCreatedAtFt: session.pidCreatedAtFt,
@@ -7445,6 +7452,8 @@ function registerRpcHandlers(
     },
     log: (message) => log('info', message),
   });
+  for (const [id, saved] of usageLimitsTakenOver) usageLimits.takeOver(id, saved);
+  usageLimitsTakenOver.clear();
   // A pane whose turn died on an expired sign-in: one continue once its account
   // works, to exactly the process that failed. Panes whose retry has another
   // owner are never taken: a scheduled run, a bot's brain, an agent another PC
@@ -8129,6 +8138,8 @@ function registerRpcHandlers(
       ownRuntime: OWN_RUNTIME,
       // The hooks of the panes this daemon opens run from its copy, which stays as long as they do.
       ...(OWN_RUNTIME ? { runtimeExe: process.execPath } : {}),
+      // A newer app asks for the panes (daemon.handOver) only where this says so.
+      ...(handsOverPanes() ? { handsOverPanes: true } : {}),
       ...pingFormatVersionField(activeEventLogFormatVersion),
       // Whether THIS caller still receives pushed events. broadcast() drops a
       // subscriber whose socket buffer passes the backpressure cap but leaves
@@ -9198,6 +9209,15 @@ function registerRpcHandlers(
     log('info', `[handover] refused: ${reason}`);
     return { status: 'refused', reason, ...(again ? { again } : {}) };
   });
+}
+
+let ableToHandOver: boolean | undefined;
+/** Whether daemon.handOver can work here at all. What the panes do now is a question for the call itself. */
+function handsOverPanes(): boolean {
+  if (ableToHandOver === undefined) {
+    try { loadNativeTerminalCore('pane-handover-v1'); ableToHandOver = true; } catch { ableToHandOver = false; }
+  }
+  return ableToHandOver;
 }
 
 // === Event wiring ===
@@ -10631,12 +10651,20 @@ function paneLiveAgent(sessionManager: DaemonSessionManager, agentProcessTracker
   return pane.promptLog.commandRunningIfKnown() === false && !live ? undefined : canonical.slug;
 }
 
-function toRecord(s: DaemonSession): DaemonSession {
-  return recoveredAgentShellIds.has(s.id) || recoveredCustomAgents.has(s.id) ? { ...s, resumeOffered: true } : s;
+function toRecord(s: DaemonSession, sessionManager: DaemonSessionManager): DaemonSession {
+  const pane = s.state === 'dead' ? undefined : sessionManager.getSession(s.id);
+  let modes: string | undefined;
+  try { modes = pane?.bridge.outputModes?.preamble(pane.ringBuffer.totalBytesWritten - pane.ringBuffer.size); } catch { /* no memory for it now: the next save has it */ }
+  const usageLimit = usageLimits?.saved(s.id);
+  return {
+    ...s,
+    ...(recoveredAgentShellIds.has(s.id) || recoveredCustomAgents.has(s.id) ? { resumeOffered: true as const } : {}),
+    ...(modes || usageLimit ? { runsOn: { ...(modes ? { modes } : {}), ...(usageLimit ? { usageLimit } : {}) } } : {}),
+  };
 }
 
 function sessionsToSave(sessionManager: DaemonSessionManager): DaemonSession[] {
-  const managed = sessionManager.listSessions().map(toRecord);
+  const managed = sessionManager.listSessions().map((s) => toRecord(s, sessionManager));
   diskOnlySessions = retireAdopted(managed, diskOnlySessions);
   return withDiskOnlySessions(managed, diskOnlySessions);
 }
@@ -13719,7 +13747,7 @@ async function main(): Promise<void> {
       if (!cachedBootId) cachedBootId = getBootIdSync();
       return cachedBootId;
     },
-    toRecord,
+    toRecord: (s) => toRecord(s, sessionManager),
   });
   runSnapshotOnceRef = runSnapshotOnce;
   // Idle-pane buffer hibernation rides the same tick, after the dumps (it

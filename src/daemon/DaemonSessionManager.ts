@@ -768,6 +768,8 @@ export class DaemonSessionManager extends EventEmitter {
     deferOutput?: boolean;
     /** Set by adoptSession only: the shell runs already. */
     adopted?: true;
+    /** With `adopted`: sets the terminal modes in force where `scrollbackData` begins. */
+    modesBefore?: string;
     /**
      * X8 exec-style unit: run `command` as the pane's root process via a
      * non-interactive wrapper shell (params.cmd, when classifiable, else a
@@ -1448,7 +1450,7 @@ export class DaemonSessionManager extends EventEmitter {
       () => console.log(`[DaemonSessionManager] session ${params.id}: answered the bundled ConPTY startup DA1`),
     );
     if (isWslShell(cmd) || isWslDistroSpawnArgs(cmd, params.args)) bridge.markWslDistro();
-    bridge.setupDataForwarding(ptyProcess, ringBuffer, params.id, promptLog, shellMarks);
+    bridge.setupDataForwarding(ptyProcess, ringBuffer, params.id, promptLog, shellMarks, params.modesBefore);
 
     // #646: stamp the pid's OS creation time so later reaping paths can tell
     // OUR shell from whatever process inherits the pid after recycling. If the

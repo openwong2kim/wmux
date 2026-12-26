@@ -454,6 +454,8 @@ export interface DaemonPingResult extends DaemonCompatPong {
   // sends spawnedByVersion (sentinel 'unknown' when its spawn env was bare).
   spawnedByVersion?: string;
   channelsEpoch?: number;
+  /** It can give its panes to the next daemon (daemon.handOver). A daemon that predates that omits it. */
+  handsOverPanes?: boolean;
 }
 
 /**

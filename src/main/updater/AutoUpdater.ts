@@ -164,7 +164,9 @@ const TEMP_ARTIFACT_MISMATCH_DELETE_AFTER_MS = TEMP_ARTIFACT_MAX_AGE_MS;
 const MIN_UPDATABLE_DARWIN_MAJOR = 22;
 const isDarwinArm64 = isDarwin && process.arch === 'arm64';
 const darwinBelowUpdateFloor = isDarwinArm64 && !(Number.parseInt(release(), 10) >= MIN_UPDATABLE_DARWIN_MAJOR);
-const isUpdaterSupported = process.platform === 'win32' || (isDarwinArm64 && !darwinBelowUpdateFloor);
+// Windows on ARM has a build but no feed or manifest of its own: the win32
+// ones are for x64, and would put that build in its place.
+const isUpdaterSupported = (process.platform === 'win32' && process.arch === 'x64') || (isDarwinArm64 && !darwinBelowUpdateFloor);
 
 /**
  * An instance with a data suffix (WMUX_DATA_SUFFIX: '-dev' for an unpackaged
@@ -418,7 +420,7 @@ export class AutoUpdater {
         console.log(`[AutoUpdater] Darwin ${release()} is below macOS 13, which current releases need; no update is offered.`);
         return;
       }
-      console.log(`[AutoUpdater] In-app updates are not supported on ${process.platform}; skipping auto-check (update via your package manager).`);
+      console.log(`[AutoUpdater] In-app updates are not supported on ${process.platform}-${process.arch}; skipping auto-check (update via your package manager).`);
       return;
     }
 

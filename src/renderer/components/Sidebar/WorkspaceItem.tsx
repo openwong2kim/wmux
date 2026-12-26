@@ -40,6 +40,7 @@ import Popover from '../ui/Popover';
 import Button from '../ui/Button';
 import { placePopover } from '../AgentToolbar/placePopover';
 import WorkspaceAccountMenu from './WorkspaceAccountMenu';
+import { WorkspaceResumeMenuItem } from './WorkspaceResumeMenuItem';
 import WorkspaceChromeProfileMenu from './WorkspaceChromeProfileMenu';
 import WorkspaceAgentRoster, { WorkspaceRosterSummaryMemo, STASH_PULSE_MS } from './WorkspaceAgentRoster';
 import { WorkspaceComputerUseDots } from '../shared/ComputerUseDots';
@@ -1752,6 +1753,10 @@ function WorkspaceItem({ workspaceId, isActive, isMultiview, multiviewGroup, ind
           >
             {t('workspace.configureProfile')}
           </button>
+          {/* A shadow row's agents run on another computer. */}
+          {!isShadowWorkspaceId(workspaceId) && (
+            <WorkspaceResumeMenuItem workspaceId={workspaceId} onDone={() => setMenuPos(null)} />
+          )}
           {/* Company mode: a task row rides with its owner, so it is never one. */}
           {!taskRow && company && (
             <button

@@ -8,6 +8,7 @@ import { DialogLayer } from '../ui/dialogHost';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../../stores';
 import { WorkspaceViewport } from './WorkspaceViewport';
+import { UnseenResumeHost } from './UnseenResumeHost';
 import RemoteWorkspaceView from '../Remote/RemoteWorkspaceView';
 import {
   isRemoteMirrorVisible,
@@ -50,6 +51,7 @@ export function WorkspaceCenter() {
             and hidden with this grid. */}
         <DialogLayer>
           <WorkspaceViewport />
+          <UnseenResumeHost />
         </DialogLayer>
       </div>
 

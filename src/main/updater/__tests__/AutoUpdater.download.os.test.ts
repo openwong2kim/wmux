@@ -32,6 +32,7 @@ function quitHooks() {
 }
 
 const realPlatform = process.platform;
+const realArch = process.arch;
 // The test setup gives every suite WMUX_DATA_SUFFIX='-vitest', and the updater
 // does nothing under a data suffix. Each load clears it unless a test asks for
 // one; this puts it back.
@@ -43,6 +44,7 @@ function restoreEnv(name: string, value: string | undefined): void {
 }
 afterEach(() => {
   Object.defineProperty(process, 'platform', { value: realPlatform, configurable: true });
+  Object.defineProperty(process, 'arch', { value: realArch, configurable: true });
   restoreEnv('WMUX_DATA_SUFFIX', realDataSuffix);
   restoreEnv('WMUX_UPDATER_ALLOW_SUFFIX', realAllowSuffix);
   vi.resetModules();
@@ -87,6 +89,8 @@ async function loadWin32(
 ) {
   vi.resetModules();
   Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  // The updater runs on x64 Windows only; this suite also runs on ARM Macs.
+  Object.defineProperty(process, 'arch', { value: 'x64', configurable: true });
   if (dataSuffix) process.env.WMUX_DATA_SUFFIX = dataSuffix;
   else delete process.env.WMUX_DATA_SUFFIX;
 

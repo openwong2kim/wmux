@@ -82,6 +82,11 @@ so an update leaves no gap. After a crash, output since the last 30 s dump is
 gone from the scrollback; the resize that follows an attach makes a full-screen
 program draw itself again.
 
+Two things about a program that runs on are not in that text, so the session
+record carries them (`runsOn`): the terminal modes it set before the ring begins,
+such as the alternate screen, and its usage-limit hold with the choice to go on
+once the limit resets. Both are read only for a pane that is adopted.
+
 ### When panes are not moved
 
 The old daemon says no when any of these is live. On Windows it then keeps

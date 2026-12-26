@@ -442,6 +442,10 @@ pub struct NativeTransport {
     /// The pane's id with the pane reaper, once handed over.
     #[cfg(windows)]
     reaper_id: Option<u64>,
+    /// The console host of a pane taken over from another daemon. It is that
+    /// daemon's child, so only its pid says that it is this pane's.
+    #[cfg(windows)]
+    host: Option<u32>,
     /// The reader thread, to interrupt its read and to know that it stopped.
     #[cfg(windows)]
     reader: Option<std::thread::JoinHandle<()>>,
@@ -559,6 +563,8 @@ impl NativeTransport {
             stop_started: Arc::new(AtomicBool::new(false)),
             #[cfg(windows)]
             reaper_id: None,
+            #[cfg(windows)]
+            host: None,
             #[cfg(windows)]
             reader: None,
             wake: Some(wake.clone()),
@@ -1066,6 +1072,7 @@ impl NativeTransport {
             self.stop_started.clone(),
             self.pid,
             self.reaper_id,
+            self.host,
         );
         let master = self.master.take();
         self.receiver.take();
@@ -1085,8 +1092,8 @@ impl NativeTransport {
             let _worker = Worker::enter();
             #[cfg(windows)]
             let master = {
-                let (killer, job, started, pid, reaper_id) = stop;
-                stop_pane(killer, job, &started, pid, reaper_id, master);
+                let (killer, job, started, pid, reaper_id, host) = stop;
+                stop_pane(killer, job, &started, pid, reaper_id, host, master);
                 None::<Box<dyn MasterPty + Send>>
             };
             drop(master);
@@ -1223,9 +1230,15 @@ impl NativeTransport {
         let dll = std::path::Path::new(&conpty_dll);
         let (master, child) = pane_handover_win::take(held, &holder.process, size, dll)
             .map_err(Error::from_reason)?;
+        let shell = child.as_raw_handle();
+        // Read while the shell runs: once it ended, nothing names its console.
+        let host = shell
+            .and_then(|s| crate::pane_stop_win::console_host_of(s as _))
+            .filter(|host| *host != 0);
         let mut adopted = Self::start(Box::new(master), wake_of(notify)?, move || {
             Ok(Box::new(child))
         })?;
+        adopted.host = host;
         adopted.decoder = NativeOutputDecoder::after(&pane.partial);
         Ok(adopted)
     }
@@ -1493,10 +1506,10 @@ impl NativeTransport {
                 let job = self.job.clone();
                 let started = self.stop_started.clone();
                 let pid = self.pid;
-                let reaper_id = self.reaper_id;
+                let (reaper_id, host) = (self.reaper_id, self.host);
                 std::thread::spawn(move || {
                     let _worker = Worker::enter();
-                    stop_pane(killer, job, &started, pid, reaper_id, Some(master));
+                    stop_pane(killer, job, &started, pid, reaper_id, host, Some(master));
                 });
             }
         }
@@ -1560,6 +1573,7 @@ fn stop_pane(
     started: &AtomicBool,
     pid: u32,
     reaper_id: Option<u64>,
+    host: Option<u32>,
     master: Option<Box<dyn MasterPty + Send>>,
 ) {
     if started.swap(true, Ordering::AcqRel) {
@@ -1577,10 +1591,12 @@ fn stop_pane(
         plain.downcast_ref::<portable_pty::win::WinChildKiller>()
     });
     if let (Some(win), Some(job)) = (win, job.as_ref()) {
-        let mut ops =
-            crate::pane_stop_win::WinStop::new(job.clone(), win.process_handle() as _, move || {
-                drop(master)
-            });
+        let mut ops = crate::pane_stop_win::WinStop::new(
+            job.clone(),
+            win.process_handle() as _,
+            host,
+            move || drop(master),
+        );
         // Nothing reads the report yet: the daemon's pane-close line counts
         // POSIX stops only.
         let _ = crate::pane_stop_plan::run_stop(&mut ops, pid, crate::pane_stop_win::keep_now());
@@ -2118,6 +2134,8 @@ mod tests {
             stop_started: Arc::new(AtomicBool::new(false)),
             #[cfg(windows)]
             reaper_id: None,
+            #[cfg(windows)]
+            host: None,
             #[cfg(windows)]
             reader: None,
             wake: None,

@@ -41,6 +41,7 @@ import { GUEST_BOT_IPC } from '../shared/guestBots';
 import { BOT_SKILL_IPC } from '../shared/botSkill';
 import { BOT_MEMORY_IPC } from '../shared/botMemory';
 import { BOT_ACTIVITY_IPC } from '../shared/botActivity';
+import { TASK_ASKED_IPC } from '../shared/taskAsked';
 import { BOT_WORK_FOLDER_IPC } from '../shared/botWorkFolder';
 import { BOT_CONNECTED_IPC } from '../shared/botConnectedFolder';
 import { BOT_FOLDER_CHANGE_IPC } from '../shared/botFolderChange';
@@ -1611,8 +1612,9 @@ const electronAPI = {
     prRerunFailed: (repoPath: string, prUrl: string, runId: string) =>
       ipcRenderer.invoke(IPC.PR_REVIEW_RERUN, repoPath, prUrl, runId) as Promise<import('../shared/prReview').PrWriteResult>,
     // Ship button: the current branch's status and its writes (each re-checked in main).
-    shipStatus: (repoPath: string, ask?: boolean) =>
-      ipcRenderer.invoke(IPC.GIT_SHIP_STATUS, repoPath, ask) as Promise<import('../main/git/shipActions').ShipStatusResult>,
+    // byItself: the page reads again although nobody opened or pressed anything.
+    shipStatus: (repoPath: string, ask?: boolean, byItself?: boolean) =>
+      ipcRenderer.invoke(IPC.GIT_SHIP_STATUS, repoPath, ask, byItself) as Promise<import('../main/git/shipActions').ShipStatusResult>,
     // Settings: automatic pre-commit secret check (off also uninstalls it, restoring the user's hook).
     secretHookGet: () => ipcRenderer.invoke(IPC.GIT_SECRET_HOOK_GET) as Promise<{ autoInstall: boolean }>,
     secretHookSet: (on: boolean) =>
@@ -2014,6 +2016,8 @@ const electronAPI = {
       removeRule: (req: import('../shared/botCommand').BotCommandRemoveRuleRequest) =>
         ipcRenderer.invoke(BOT_COMMAND_IPC.removeRule, req) as Promise<import('../shared/botCommand').BotCommandSimpleResult>,
     },
+    // What a bot asked the worker of a task (shared/taskAsked.ts).
+    taskAsked: (taskId: string) => ipcRenderer.invoke(TASK_ASKED_IPC.read, { taskId }) as Promise<import('../shared/taskAsked').TaskAsked>,
     // What a bot did in the last 30 days (shared/botActivity.ts).
     activity: (botId: string) => ipcRenderer.invoke(BOT_ACTIVITY_IPC.list, { botId }) as Promise<import('../shared/botActivity').BotActivityList>,
     // The connected apps it reads itself, and when it last did.
