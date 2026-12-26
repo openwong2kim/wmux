@@ -171,7 +171,8 @@ export default async function (h) {
     const done = await h.waitFor(`the answer to ${c.key}-${n}`, async () => {
       // An agent may ask for what its settings already allow: a person would allow it.
       if (c.key !== 'D') await h.press(h.q(ALLOW, /^allow$/i));
-      return model.of(c.key, n).some((r) => r.done && r.kind !== 'tool') && (await binding(h, c.pty))?.status === 'idle';
+      const answered = c.key === 'X' ? (await seen(h, '[data-chatv2-surface]')).includes(`(answer X-${n})`) : model.of(c.key, n).some((r) => r.done && r.kind !== 'tool');
+      return answered && (await binding(h, c.pty))?.status === 'idle';
     }, ms, 500);
     if (done) c.idleAt = Date.now();
     return !!done;
@@ -359,7 +360,7 @@ export default async function (h) {
       h.expect(`${R}: the next message starts ${name} again, as a new process`, answered && !same(now.main, old), `was pid ${old.pid}, started ${old.start}; is pid ${now.main.pid}, started ${now.main.start}: ${cut(now.main.command, 300)}`);
       h.expect(`${R}: ${name}'s own id of the conversation is the one it was`, !!oldSession && now.session === oldSession && (name === 'Codex' || now.main.command.includes(`--resume ${oldSession}`)), `${oldSession} -> ${now.session}`);
       // What the model was sent: the earlier turn, both sides of it, before the new message.
-      const history = model.of(c.key, 2)[0]?.messages ?? [];
+      const history = model.requests.find((r) => r.chat === c.key && r.prompt === 2)?.messages ?? [];
       const at = (role, text, after = -1) => history.findIndex((m, i) => i > after && m.role === role && m.text.includes(text));
       const q1 = at('user', `[${c.key}-1]`);
       const a1 = at('assistant', `(answer ${c.key}-1)`, q1);

@@ -12,8 +12,9 @@ const flag = (n) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? p
 const out = path.resolve(flag('out'));
 fs.mkdirSync(out, { recursive: true });
 const h = openApp({ app: path.resolve(flag('app')), out });
-const ORDER = ['16', 'git', 'agents', 'setup', 'web', 'load', 'chat'];
-const rows = (flag('rows') || ORDER.join()).split(',').filter((r) => fs.existsSync(path.join(import.meta.dirname, 'rows', `${r}.mjs`)));
+// 'web' first: its page opens the pane in front, and that has to be a plain shell.
+const ORDER = ['web', '16', 'git', 'agents', 'setup', 'load', 'chat'];
+const rows = (flag('rows') || ORDER.join()).split(',').filter((r) => fs.existsSync(path.join(import.meta.dirname, 'rows', `${r}.mjs`))).sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
 const save = () => { fs.writeFileSync(path.join(out, 'log.txt'), `${lines.join('\n')}\n`); fs.writeFileSync(path.join(out, 'checks.json'), JSON.stringify(checks, null, 2)); };
 process.on('unhandledRejection', (err) => log(`           unhandled: ${err?.stack ?? err}`));
 
