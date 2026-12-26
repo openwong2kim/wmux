@@ -27,6 +27,7 @@ const ERROR_MORE_DATA: u32 = 234;
 const JOB_BASIC_PROCESS_ID_LIST: u32 = 3;
 /// JobObjectExtendedLimitInformation.
 const JOB_EXTENDED_LIMIT_INFORMATION: u32 = 9;
+const KILL_ON_JOB_CLOSE: u32 = 0x2000;
 /// ProcessBasicInformation.
 const PROCESS_BASIC_INFORMATION: u32 = 0;
 /// ProcessConsoleHostProcess: the pid of the process hosting a process's
@@ -541,7 +542,19 @@ impl<F: FnOnce()> StopOps for WinStop<F> {
 
 /// Clear every limit flag on a job, KILL_ON_JOB_CLOSE included.
 fn clear_limit(job: Handle) -> bool {
-    let info: ExtendedLimitInformation = unsafe { std::mem::zeroed() };
+    set_limit(job, 0)
+}
+
+/// Whether the job's processes end with its last handle again, as at a pane's
+/// spawn: a pane that changed daemons may come with its limit cleared.
+#[allow(dead_code)] // the daemon's side only; wmux-native shares this file
+pub(crate) fn arm_limit(job: Handle) -> bool {
+    set_limit(job, KILL_ON_JOB_CLOSE)
+}
+
+fn set_limit(job: Handle, flags: u32) -> bool {
+    let mut info: ExtendedLimitInformation = unsafe { std::mem::zeroed() };
+    info.limit_flags = flags;
     unsafe {
         SetInformationJobObject(
             job,
@@ -672,7 +685,6 @@ mod tests {
     use std::process::{Child, Command};
 
     const DETACHED_PROCESS: u32 = 0x0000_0008;
-    const KILL_ON_JOB_CLOSE: u32 = 0x2000;
 
     #[link(name = "kernel32")]
     extern "system" {

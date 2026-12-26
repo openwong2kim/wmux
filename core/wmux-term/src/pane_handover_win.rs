@@ -8,7 +8,6 @@
 //!
 //! Handles are named by their value in the process that holds them, so a set
 //! can be written down and read back by the process that takes it.
-#![cfg_attr(not(test), allow(dead_code))] // the transport uses it in the next change
 
 use std::ffi::c_void;
 use std::path::Path;
@@ -16,16 +15,18 @@ use std::path::Path;
 use portable_pty::win::conpty::{ConPtyHandles, ConPtyMasterPty};
 use portable_pty::win::{OwnedHandle, WinChild, WinChildKiller};
 use portable_pty::PtySize;
-use std::os::windows::io::{FromRawHandle, RawHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
 
 type Handle = *mut c_void;
 
+const PROCESS_DUP_HANDLE: u32 = 0x0040;
 const DUPLICATE_CLOSE_SOURCE: u32 = 1;
 const DUPLICATE_SAME_ACCESS: u32 = 2;
 
 #[link(name = "kernel32")]
 extern "system" {
     fn GetCurrentProcess() -> Handle;
+    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
     fn DuplicateHandle(
         source_process: Handle,
         source: Handle,
@@ -61,7 +62,19 @@ impl HeldPane {
         }
     }
 
-    fn values(self) -> [usize; 6] {
+    /// `values` written as text.
+    pub(crate) fn parse(values: &[String]) -> Option<Self> {
+        let mut parsed = [0usize; 6];
+        if values.len() != parsed.len() {
+            return None;
+        }
+        for (into, value) in parsed.iter_mut().zip(values) {
+            *into = value.parse().ok().filter(|v| *v != 0)?;
+        }
+        Some(Self::from_values(parsed))
+    }
+
+    pub(crate) fn values(self) -> [usize; 6] {
         [
             self.control,
             self.host,
@@ -70,6 +83,16 @@ impl HeldPane {
             self.shell,
             self.job,
         ]
+    }
+}
+
+/// The process that holds panes, opened to copy handles in and out of it.
+pub(crate) fn open_holder(pid: u32) -> std::io::Result<OwnedHandle> {
+    let handle = unsafe { OpenProcess(PROCESS_DUP_HANDLE, 0, pid) };
+    if handle.is_null() {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(unsafe { OwnedHandle::from_raw_handle(handle as _) })
     }
 }
 
@@ -95,12 +118,10 @@ fn copy(from: Handle, value: usize, to: Handle) -> std::io::Result<Handle> {
 
 /// Copy a live pane's handles into `holder`, all or none. None when the pane
 /// is on the in-box ConPTY, which another process cannot go on with.
-///
-/// `holder` needs PROCESS_DUP_HANDLE.
 pub(crate) fn give(
     master: &ConPtyMasterPty,
     shell: &WinChildKiller,
-    holder: RawHandle,
+    holder: &OwnedHandle,
 ) -> std::io::Result<Option<HeldPane>> {
     let copied = master.with_handles(|con| {
         copy_all(
@@ -113,7 +134,7 @@ pub(crate) fn give(
                 shell.job_handle(),
             ]
             .map(|h| h as Handle),
-            holder as Handle,
+            holder.as_raw_handle() as Handle,
         )
     });
     Ok(copied.transpose()?.map(HeldPane::from_values))
@@ -147,18 +168,16 @@ fn copy_all(ours: [Handle; 6], holder: Handle) -> std::io::Result<[usize; 6]> {
 }
 
 /// Go on with a pane `holder` holds. The holder keeps its own copies.
-///
-/// `holder` needs PROCESS_DUP_HANDLE.
 pub(crate) fn take(
     pane: HeldPane,
-    holder: RawHandle,
+    holder: &OwnedHandle,
     size: PtySize,
     dll: &Path,
 ) -> Result<(ConPtyMasterPty, WinChild), String> {
     let me = unsafe { GetCurrentProcess() };
     let mut mine = Vec::with_capacity(6);
     for value in pane.values() {
-        let handle = copy(holder as Handle, value, me).map_err(|e| e.to_string())?;
+        let handle = copy(holder.as_raw_handle() as Handle, value, me).map_err(|e| e.to_string())?;
         mine.push(unsafe { OwnedHandle::from_raw_handle(handle as _) });
     }
     let mut mine = mine.into_iter();
@@ -169,7 +188,9 @@ pub(crate) fn take(
         output: next(),
         input: next(),
     };
-    let child = WinChild::adopt(next(), next());
+    let (shell, job) = (next(), next());
+    crate::pane_stop_win::arm_limit(job.as_raw_handle() as Handle);
+    let child = WinChild::adopt(shell, job);
     let master = ConPtyMasterPty::adopt(con, size, dll).map_err(|e| e.to_string())?;
     Ok((master, child))
 }
@@ -185,7 +206,6 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    const PROCESS_DUP_HANDLE: u32 = 0x0040;
     const HOLDER: &str = "WMUX_TEST_PANE_HOLDER";
     const SIZE: PtySize = PtySize {
         rows: 24,
@@ -193,11 +213,6 @@ mod tests {
         pixel_width: 0,
         pixel_height: 0,
     };
-
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
-    }
 
     /// The conpty.dll wmux ships (`npm ci` puts it there).
     fn dll() -> PathBuf {
@@ -280,8 +295,7 @@ mod tests {
         let Ok(holder) = std::env::var(HOLDER) else {
             return;
         };
-        let holder = unsafe { OpenProcess(PROCESS_DUP_HANDLE, 0, holder.parse().unwrap()) };
-        assert!(!holder.is_null());
+        let holder = open_holder(holder.parse().unwrap()).expect("holder");
         let pair = ConPtySystem {
             dll_path: Some(dll()),
         }
@@ -300,7 +314,7 @@ mod tests {
         let killer = child.clone_killer();
         let killer: &dyn ChildKiller = &*killer;
         let killer = killer.downcast_ref::<WinChildKiller>().unwrap();
-        let held = give(master, killer, holder as RawHandle)
+        let held = give(master, killer, &holder)
             .expect("give")
             .expect("bundled ConPTY");
         println!(
@@ -337,8 +351,8 @@ mod tests {
 
         // This process holds the only copies now. Taking them from itself is
         // what a new daemon does with a holder process's.
-        let me = unsafe { GetCurrentProcess() } as RawHandle;
-        let (master, mut child) = take(held, me, SIZE, &dll()).expect("take");
+        let me = open_holder(std::process::id()).unwrap();
+        let (master, mut child) = take(held, &me, SIZE, &dll()).expect("take");
         assert_eq!(child.process_id(), Some(shell_pid));
         assert!(child.try_wait().unwrap().is_none(), "the shell ended");
         let screen = Screen::of(&master);
