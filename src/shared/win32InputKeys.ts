@@ -17,6 +17,9 @@
 /** Escape: VK_ESCAPE 27, scan 1, Unicode 27, no modifiers. */
 export const ESCAPE_WIN32 = '\x1b[27;1;27;1;0;1_\x1b[27;1;0;0;0;1_';
 
+/** Ctrl+Break: VK_CANCEL 3, scan 70, no character, left Ctrl held. No byte stands for this key. */
+export const CTRL_BREAK_WIN32 = '\x1b[3;70;0;1;8;1_\x1b[3;70;0;0;8;1_';
+
 // eslint-disable-next-line no-control-regex -- the record starts with ESC
 const KEY_RECORD = /\x1b\[\d+;\d+;\d+;[01];\d+;\d+_/;
 

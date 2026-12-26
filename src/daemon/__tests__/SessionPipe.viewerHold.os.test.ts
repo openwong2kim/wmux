@@ -10,6 +10,7 @@ import {
   SessionPipe, PIPE_HOLD_BYTES, PIPE_HOLD_MAX_MS, SESSION_PIPE_RESYNC_BYTES, createSessionPipeMarkers,
 } from '../SessionPipe';
 import { RingBuffer } from '../RingBuffer';
+import { CTRL_BREAK_WIN32 } from '../../shared/win32InputKeys';
 import { generateSnapshot } from '../HeadlessSnapshot';
 import { waitFor, deliberateSleep } from '../../test-utils/waitFor';
 
@@ -210,12 +211,15 @@ describe('SessionPipe viewer hold', () => {
     await waitFor(() => !pipe.isHolding, 10_000);
   }, 30_000);
 
-  it('lets go on a Ctrl+C in the kitty keyboard encoding too', async () => {
-    const { pipe, pane } = await holdingPipe('kitty');
+  it.each([
+    ['a Ctrl+C in the kitty keyboard encoding', 'kitty', '\x1b[99;5u'],
+    ['a Ctrl+Break', 'break', CTRL_BREAK_WIN32],
+  ])('lets go on %s too', async (_what, id, key) => {
+    const { pipe, pane } = await holdingPipe(id);
     pipe.onInput(() => undefined);
     const client = await stalledClient(pipe);
     await fillUntilHeld(pipe, pane);
-    client.socket.write('\x1b[99;5u');
+    client.socket.write(key);
     await waitFor(() => !pipe.isHolding, 5000);
     expect(pipe.getMemoryDiagnostics().lastReleaseReason).toBe('input');
   }, 30_000);

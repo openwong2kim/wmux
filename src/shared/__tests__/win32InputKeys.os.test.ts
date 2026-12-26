@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ESCAPE_WIN32, escapeAfterKeyRecord } from '../win32InputKeys';
+import { CTRL_BREAK_WIN32, ESCAPE_WIN32, escapeAfterKeyRecord } from '../win32InputKeys';
 
 describe('escapeAfterKeyRecord', () => {
   it('leaves everything as it is until a record was written', () => {
@@ -25,7 +25,7 @@ describe('escapeAfterKeyRecord', () => {
   it('counts per pane, and a record read from the pipe as bytes too', () => {
     const one = escapeAfterKeyRecord();
     const other = escapeAfterKeyRecord();
-    one(Buffer.from(ESCAPE_WIN32));
+    one(Buffer.from(CTRL_BREAK_WIN32));
     expect(one('\x1b')).toBe(ESCAPE_WIN32);
     expect(other('\x1b')).toBe('\x1b');
     expect(other(ESCAPE_WIN32 + '\x1b')).toBe(ESCAPE_WIN32 + ESCAPE_WIN32);
