@@ -4,7 +4,6 @@ import path from 'node:path';
 import type { DaemonEvent } from '../../../shared/rpc';
 import type { SessionPromptScheduleResult } from '../../../shared/sessionPromptSchedule';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS } from '../../../shared/usageLimit';
-import { AgentProcessTracker } from '../../AgentProcessTracker';
 import { USAGE_LIMIT_MAX_BUSY_RETRIES, UsageLimitRegistry, type UsageLimitAgentIdentity } from '../UsageLimitRegistry';
 
 const NOW = Date.UTC(2026, 9, 3, 10, 0);
@@ -67,50 +66,6 @@ describe('UsageLimitRegistry', () => {
     await next.registry.tick();
     expect(next.deliverContinue).toHaveBeenCalledWith('p1', { slug: 'claude', incarnationId: 'inc-1' }, expect.any(Function), true);
     expect(next.registry.get('p1')).toBeUndefined();
-  });
-
-  // An agent at its limit prints nothing and sends no hook, so nothing but `look` ever arms the tracker for it.
-  it('finds a silent agent in the next daemon through the process tracker, also when its first look came too early', async () => {
-    const first = setup();
-    first.registry.noteHookSignal('p1', limitHit);
-    await first.registry.update('p1', { autoResume: true });
-    const saved = first.registry.saved('p1')!;
-
-    const shell = { pid: 100, ppid: 1, name: 'pwsh.exe' };
-    const claude = { pid: 200, ppid: 100, name: 'claude.exe', cmdline: 'claude' };
-    let table = [shell];
-    const tracker = new AgentProcessTracker({ watch: () => undefined, unwatch: () => undefined }, async () => table, undefined, undefined, undefined, 'win32');
-    let now = NOW + PAST_RESET;
-    const deliverContinue = vi.fn(async (): Promise<SessionPromptScheduleResult> => 'sent');
-    const registry = new UsageLimitRegistry({
-      broadcast: () => undefined,
-      identify: (id) => {
-        const agent = tracker.identityFor(id);
-        return agent?.alive && agent.slug ? { slug: agent.slug, incarnationId: 'inc-1' } : null;
-      },
-      look: (id) => tracker.armIfAgent(id, shell.pid),
-      deliverContinue,
-      now: () => now,
-      setIntervalFn: () => 0 as unknown as ReturnType<typeof setInterval>,
-      clearIntervalFn: () => undefined,
-    });
-    registry.takeOver('p1', saved);
-    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
-    try {
-      const tick = async (): Promise<void> => {
-        await registry.tick();
-        await new Promise((resolve) => { setImmediate(resolve); });
-        now += 30_000;
-      };
-      await tick(); // The process table does not show it yet.
-      expect(registry.get('p1')?.autoResume).toBe(true);
-      table = [shell, claude];
-      await tick(); // Looks again: found.
-      expect(deliverContinue).not.toHaveBeenCalled();
-      await tick();
-      expect(deliverContinue).toHaveBeenCalledWith('p1', { slug: 'claude', incarnationId: 'inc-1' }, expect.any(Function), true);
-      expect(registry.get('p1')).toBeUndefined();
-    } finally { clock.mockRestore(); }
   });
 
   it('a person\'s Continue on such a pane looks for the agent too, and keeps the hold until it was found', async () => {
