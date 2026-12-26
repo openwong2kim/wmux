@@ -11,6 +11,7 @@
 // `autoResume: true` gets one continue message; nothing is ever sent otherwise.
 
 import type { AgentSlug } from '../../shared/agentIdentity';
+import type { SavedUsageLimit } from '../types';
 import type { DaemonEvent } from '../../shared/rpc';
 import type { SessionPromptScheduleResult } from '../../shared/sessionPromptSchedule';
 import {
@@ -70,12 +71,6 @@ export interface UsageLimitRegistryDeps {
 export interface UsageLimitSignal {
   kind: string;
   payload?: Record<string, unknown>;
-}
-
-/** A hold as the next daemon takes it over, with a pane that runs on. */
-export interface SavedUsageLimit {
-  limit: PaneUsageLimit;
-  identity: UsageLimitAgentIdentity | null;
 }
 
 /** Private per-hold bookkeeping, never broadcast. */
