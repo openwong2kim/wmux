@@ -41,6 +41,16 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: npm run package
+      - name: The new test without the repair (must fail)
+        shell: bash
+        run: |
+          cp src/shared/terminalPty.ts /tmp/fixed.ts
+          sed -i 's/this.escaped?.(data) ?? data/data/' src/shared/terminalPty.ts
+          if npx vitest run src/shared/__tests__/terminalPty.escapeAfterRecord.os.test.ts; then echo "it passed without the repair"; exit 1; fi
+          cp /tmp/fixed.ts src/shared/terminalPty.ts
+          git diff --exit-code src/shared/terminalPty.ts
+      - name: The new test with it
+        run: npx vitest run src/shared/__tests__/terminalPty.escapeAfterRecord.os.test.ts src/shared/__tests__/terminalPty.ctrlC.os.test.ts
       - run: rustc --edition 2021 -O -C target-feature=+crt-static -o conctl.exe scripts/throwaway-conctl.rs
       - name: The round
         id: round
