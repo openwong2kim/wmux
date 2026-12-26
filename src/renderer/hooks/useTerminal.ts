@@ -3476,8 +3476,10 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
 
       // Ctrl+Break has no byte: a ConPTY pane takes it as a key record. Not in
       // WSL, where it would reach wsl.exe and not the program inside. A pane
-      // whose shell is not known yet counts as WSL.
-      if (isCtrlBreak(e) && hostPlatform() === 'win32' && wslByPtyId.get(ptyId) === false) {
+      // whose shell is not known yet counts as WSL. Not in the browser build
+      // either: its pane list names no shell, so it cannot tell.
+      if (isCtrlBreak(e) && window.electronAPI.platform === 'win32' && !('hostPlatform' in window.electronAPI)
+        && wslByPtyId.get(ptyId) === false) {
         e.preventDefault();
         window.electronAPI.pty.write(ptyId, CTRL_BREAK_WIN32);
         noteUserKeystroke(CTRL_BREAK_WIN32);

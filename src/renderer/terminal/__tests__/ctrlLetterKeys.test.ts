@@ -102,6 +102,7 @@ describe('isCtrlBreak', () => {
     expect(isCtrlBreak(ev({ key: 'Cancel', code: 'Pause', ctrlKey: true }))).toBe(true);
     expect(isCtrlBreak(ev({ key: 'Pause', code: 'Pause', ctrlKey: true }))).toBe(true);
     expect(isCtrlBreak(ev({ key: 'Pause', code: 'Pause' }))).toBe(false);
+    expect(isCtrlBreak(ev({ key: 'Pause', code: 'NumLock', ctrlKey: true }))).toBe(false);
     for (const mod of ['shiftKey', 'altKey', 'metaKey', 'isComposing'] as const) {
       expect(isCtrlBreak(ev({ key: 'Cancel', ctrlKey: true, [mod]: true }))).toBe(false);
     }

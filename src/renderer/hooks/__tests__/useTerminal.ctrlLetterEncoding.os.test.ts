@@ -57,7 +57,8 @@ describe('useTerminal ctrl-letter encoding + keyboard-state lifecycle (source-le
   });
 
   it('Ctrl+Break goes only to a Windows pane known not to be WSL, after every shortcut check', () => {
-    const branch = HANDLER.indexOf("if (isCtrlBreak(e) && hostPlatform() === 'win32' && wslByPtyId.get(ptyId) === false) {");
+    expect(HANDLER).toMatch(/if \(isCtrlBreak\(e\) && window\.electronAPI\.platform === 'win32' && !\('hostPlatform' in window\.electronAPI\)\s*&& wslByPtyId\.get\(ptyId\) === false\) \{/);
+    const branch = HANDLER.indexOf('if (isCtrlBreak(e)');
     expect(branch).toBeGreaterThan(HANDLER.indexOf('customKeybindings.some((kb) => kb.key === combo)'));
     expect(branch).toBeGreaterThan(HANDLER.indexOf('resolveShortcut(e, bindings)'));
     expect(SRC.split('CTRL_BREAK_WIN32').length - 1).toBe(3); // the import, the write and its side effects
