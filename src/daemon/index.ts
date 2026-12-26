@@ -240,7 +240,7 @@ import { AgentProcessTracker, agentProcessExitEvent, type LiveCheck } from './Ag
 import { CustomAgentNames } from './customAgentNames';
 import { conversationFolder, liveRecoveryHint, markCwdMissing, namedAgentAlive, recordedTurnStillOpen, recordWasMidTurn, screenShowsLiveAgent, sightedRecoveredAgent } from './recoveryHint';
 import { GoneFolders } from './goneFolders';
-import { checkWslAgentRunning, reportedAgentForPane, stopWslAgent, windowsPidAlive, WslPidWatcher } from './wslAgentProcess';
+import { checkWslAgentRunning, reportedAgentForPane, stopWslAgent, windowsPidAlive, WslPidWatcher, type WslReportedAgent } from './wslAgentProcess';
 import { GateFlagFile } from './gateFlagFile';
 import { shouldArmGate } from './approvals/gateArming';
 import { ensureWslAccountScript, WSL_GATE_FLAG_FILE } from '../shared/wslIntegration';
@@ -542,6 +542,10 @@ let detectionAgreementLog: DetectionAgreementLog | null = null;
 let usageLimits: UsageLimitRegistry | null = null;
 /** Holds of panes the last daemon left running, until the registry is built. */
 const usageLimitsTakenOver = new Map<string, SavedUsageLimit>();
+/** The panes the last daemon left running, with the agent of a WSL one, until the process tracker looked at them. */
+const panesTakenOver = new Map<string, WslReportedAgent | undefined>();
+/** The process tracker's WSL agents, for the session records. */
+let wslAgentFor: ((sessionId: string) => WslReportedAgent | undefined) | null = null;
 /** Codex panes waiting on their provider, by session (shared/providerWait). */
 const providerWaits = new Map<string, ProviderWait & { since: number; updatedAt: number }>();
 /** Waits seen before the pane's Codex process was verified, checked again until it is. */
@@ -2461,6 +2465,7 @@ async function adoptPanes(
       });
       if (session.bufferDumpPath) removeBufferDump(session.bufferDumpPath);
       adopted.add(session.id);
+      panesTakenOver.set(session.id, session.runsOn?.wslAgent);
       if (session.runsOn?.usageLimit) usageLimitsTakenOver.set(session.id, session.runsOn.usageLimit);
     } catch (err) {
       log('warn', `[handover] pane ${session.id} could not be taken over; restoring it instead:`, err);
@@ -7392,6 +7397,10 @@ function registerRpcHandlers(
       const slug = state.agentName ? agentDisplayToSlug(state.agentName) : undefined;
       return slug && state.agentVerified && state.incarnationId ? { slug, incarnationId: state.incarnationId } : null;
     },
+    look: (id) => {
+      const managed = sessionManager.getSession(id);
+      if (managed && (managed.meta.state === 'attached' || managed.meta.state === 'detached')) agentProcessTracker.armIfAgent(id, managed.meta.pid);
+    },
     deliverContinue: async (id, expected, stillWanted, armed) => {
       // A person's Continue stops only at a prompt seen (a dialog is one).
       // Any refusal answers 'folder_trust', which waits without spending the
@@ -10587,10 +10596,11 @@ function toRecord(s: DaemonSession, sessionManager: DaemonSessionManager): Daemo
   let modes: string | undefined;
   try { modes = pane?.bridge.outputModes?.preamble(pane.ringBuffer.totalBytesWritten - pane.ringBuffer.size); } catch { /* no memory for it now: the next save has it */ }
   const usageLimit = usageLimits?.saved(s.id);
+  const wslAgent = s.wslTarget ? wslAgentFor?.(s.id) : undefined;
   return {
     ...s,
     ...(recoveredAgentShellIds.has(s.id) || recoveredCustomAgents.has(s.id) ? { resumeOffered: true as const } : {}),
-    ...(modes || usageLimit ? { runsOn: { ...(modes ? { modes } : {}), ...(usageLimit ? { usageLimit } : {}) } } : {}),
+    ...(modes || usageLimit || wslAgent ? { runsOn: { ...(modes ? { modes } : {}), ...(usageLimit ? { usageLimit } : {}), ...(wslAgent ? { wslAgent } : {}) } } : {}),
   };
 }
 
@@ -11925,6 +11935,11 @@ async function main(): Promise<void> {
     watcher: new WslPidWatcher(),
     isRunning: (agent) => checkWslAgentRunning(agent),
   });
+  wslAgentFor = (id) => {
+    const agent = agentProcessTracker.wslAgentFor(id);
+    const slug = agentProcessTracker.identityFor(id)?.slug;
+    return agent && slug ? { pid: agent.pid, start: agent.start, bootId: agent.bootId, slug, ancestors: [] } : undefined;
+  };
   // The operator's custom agents (Settings → Roles & fan-out): a pane running
   // one is labelled with its name. Read from main's file, never written here.
   const customAgentNames = new CustomAgentNames(getWmuxDir());
@@ -13440,6 +13455,14 @@ async function main(): Promise<void> {
 
   // 6. Wire events
   wireEvents(sessionManager, pipeServer, stateWriter, sessionPipes, processMonitor, agentProcessTracker, sessionDataListeners);
+  // An agent that ran before this daemon gives no launch to go by, and a quiet one no hook either.
+  for (const [id, wslAgent] of panesTakenOver) {
+    const meta = sessionManager.getSession(id)?.meta;
+    if (!meta) continue;
+    if (!meta.wslTarget) agentProcessTracker.armIfAgent(id, meta.pid);
+    else if (wslAgent) agentProcessTracker.armWsl(id, { shell: meta.cmd, target: meta.wslTarget, hostPid: meta.pid }, wslAgent);
+  }
+  panesTakenOver.clear();
 
   // 6b-X8. Supervisor lifecycle hooks. `session:died` = the PTY exited on
   // its own → policy evaluation. `session:destroyed` = the USER closed the

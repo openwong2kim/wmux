@@ -11,6 +11,7 @@ import type { PhoneDecisionsConfig } from './approvals/decisionConfig';
 import type { NotifySinkConfig } from './push/WebhookSink';
 import type { PushPresenceSuppressionConfig } from './push/presence';
 import type { PaneAccountVendor, StoredHandoffFrom } from '../shared/phonePaneAccount';
+import type { WslReportedAgent } from './wslAgentProcess';
 import type { SavedUsageLimit } from './usageLimit/UsageLimitRegistry';
 import type { REMOTE_DURABLE_MARKER } from '../shared/sshPcContract';
 
@@ -214,6 +215,8 @@ export interface DaemonSession {
     modes?: string;
     /** Its usage-limit hold, with the choice to continue once the limit resets. */
     usageLimit?: SavedUsageLimit;
+    /** The agent of a WSL pane: only its hooks name that process, and a quiet one sends none. */
+    wslAgent?: WslReportedAgent;
   };
   /** Exact thread observed on this pane's owned Codex TUI relay. Never hook-derived. */
   codexRelayResume?: {threadId:string;cwd:string;codeHome:string;transcriptPath:string};

@@ -141,13 +141,15 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
 
   // The console host of a pane that moved is the first daemon's child, not the second's. If the second
   // does not know it, the pane's programs look like ones a terminal took over, which a close leaves running.
-  it.runIf(process.platform === 'win32')('closing a pane that moved ends a program that ignores it, and what that started without a console', async () => {
+  // Windows itself ends the first program seconds after the console closed, and Node's job then ends what it
+  // started. So the second one is detached: nothing but the pane's stop ends that.
+  it.runIf(process.platform === 'win32')('closing a pane that moved ends a program that ignores it, and a detached one it started', async () => {
     fs.mkdirSync(home, { recursive: true });
     const program = path.join(home, 'stays.cjs');
     const started = path.join(home, 'stays-pids');
     fs.writeFileSync(program, `
 process.on('SIGHUP', () => {});
-const child = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { windowsHide: true, stdio: 'ignore' });
+const child = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, windowsHide: true, stdio: 'ignore' });
 require('fs').writeFileSync(process.argv[2], process.pid + ' ' + child.pid + ' .');
 setInterval(() => {}, 1000);
 `);

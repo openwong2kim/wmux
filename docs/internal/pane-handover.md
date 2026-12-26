@@ -81,6 +81,11 @@ record carries them (`runsOn`): the terminal modes it set before the ring begins
 such as the alternate screen, and its usage-limit hold with the choice to go on
 once the limit resets. Both are read only for a pane that is adopted.
 
+An agent that ran before the new daemon gives it no launch to see, and one that
+waits sends no hook. So the daemon looks for the agent in every adopted pane, and
+again while a hold waits for it. A WSL agent cannot be found from Windows; the
+record names its process.
+
 ### When panes are not moved
 
 The old daemon keeps running, as in the first stage, when any of these is live:
