@@ -1,19 +1,26 @@
-// Panes that move between two REAL bundled daemons (Windows, docs/internal/pane-handover.md): the
-// first leaves its pane for the second, and the program in it never stops. Needs the daemon
-// bundle, the terminal core and wmux-native in dist/, as the packaged app has them side by side.
+// Panes that move between two REAL bundled daemons (docs/internal/pane-handover.md): the first
+// leaves its pane for the second, and the program in it never stops. On macOS and Linux the
+// second is the same process, after an exec. Needs the daemon bundle and the terminal core in
+// dist/, on Windows wmux-native too, as the packaged app has them side by side.
+// WMUX_PANE_HANDOVER_APP names a packaged app's program: then its daemon runs, on its Electron.
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { daemonProcessArgs } from '../../shared/daemon/daemonLauncherCore';
 
 const SUFFIX = '-handover-test';
 const home = path.join(os.homedir(), `.wmux${SUFFIX}`);
-const dist = path.join(process.cwd(), 'dist');
+const win = process.platform === 'win32';
+const app = process.env.WMUX_PANE_HANDOVER_APP ? path.resolve(process.env.WMUX_PANE_HANDOVER_APP) : null;
+const dist = app ? path.join(path.dirname(app), ...(process.platform === 'darwin' ? ['..', 'Resources'] : ['resources'])) : path.join(process.cwd(), 'dist');
 const bundle = path.join(dist, 'daemon-bundle', 'index.js');
-const ready = process.platform === 'win32'
-  && [bundle, path.join(dist, 'wmux-native', 'index.cjs'), path.join(dist, 'native-hooks', 'wmux-native.exe')].every((f) => fs.existsSync(f));
+/** What runs a daemon, and as the app has it run. */
+const runtime = app ?? process.execPath;
+const asNode = app ? { ELECTRON_RUN_AS_NODE: '1' } : {};
+const ready = [bundle, path.join(dist, 'wmux-native', 'index.cjs'), ...(win ? [path.join(dist, 'native-hooks', 'wmux-native.exe')] : [])].every((f) => fs.existsSync(f));
 
 const PROGRAM = `
 require('fs').appendFileSync(process.argv[2], process.pid + '\\n');
@@ -44,11 +51,11 @@ async function until<T>(read: () => T | Promise<T>, met: (v: T) => boolean, what
     await new Promise((r) => setTimeout(r, 100));
   }
 }
-/** A pane whose root runs the program. PowerShell, since cmd.exe does not take a line of several quoted paths from an exec session. */
-const running = (...args: string[]) => ({
+/** A pane whose root runs the program. PowerShell on Windows, since cmd.exe does not take a line of several quoted paths from an exec session. */
+const running = (...args: string[]) => win ? {
   cmd: 'powershell.exe',
   exec: { command: `& ${[process.execPath, ...args].map((a) => `'${a.replace(/'/g, "''")}'`).join(' ')}` },
-});
+} : { cmd: '/bin/sh', exec: { command: [process.execPath, ...args].map((a) => `"${a}"`).join(' ') } };
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const read = (name: string): string => fs.readFileSync(path.join(home, name), 'utf8').trim();
 
@@ -72,10 +79,10 @@ async function rpc<T>(method: string, params: Record<string, unknown> = {}): Pro
 }
 
 async function startDaemon(): Promise<ChildProcess> {
-  const env: NodeJS.ProcessEnv = { ...process.env, WMUX_DATA_SUFFIX: SUFFIX };
+  const env: NodeJS.ProcessEnv = { ...process.env, ...asNode, WMUX_DATA_SUFFIX: SUFFIX };
   // As the app starts it: everything is found beside the bundle.
   delete env.WMUX_TERMINAL_CORE_MODULE;
-  const child = spawn(process.execPath, [bundle], { env, stdio: 'ignore' });
+  const child = spawn(runtime, daemonProcessArgs(bundle), { env, stdio: 'ignore' });
   daemons.push(child);
   await until(() => rpc<{ pid: number }>('daemon.ping'), (p) => p.pid === child.pid, 'the daemon answers');
   return child;
@@ -87,8 +94,8 @@ const text = async (id: string): Promise<string> => {
 const ticks = (screen: string): number[] => [...screen.matchAll(/줄 (\d+)/g)].map((m) => Number(m[1]));
 
 // A workflow that builds all three says so, and then nothing here may skip.
-describe.runIf(process.platform === 'win32' && process.env.WMUX_REQUIRE_PANE_HANDOVER === '1')('pane handover prerequisites', () => {
-  it('has the daemon, the terminal core and wmux-native', () => { expect(ready).toBe(true); });
+describe.runIf(process.env.WMUX_REQUIRE_PANE_HANDOVER === '1')('pane handover prerequisites', () => {
+  it('has the daemon, the terminal core and, on Windows, wmux-native', () => { expect(ready).toBe(true); });
 });
 
 describe.skipIf(!ready)('two daemons, one pane', () => {
@@ -103,13 +110,19 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
     const pid = Number(await until(() => fs.readFileSync(started, 'utf8').trim(), (s) => /^\d+$/.test(s), 'the program starts'));
     const before = await until(() => text(id), (s) => ticks(s).length > 30, 'its output');
 
-    expect(await rpc('daemon.handOver')).toMatchObject({ status: 'ok', stateSaved: true, panes: 1 });
-    await until(() => first.exitCode, (code) => code === 0, 'the first daemon ends');
-    expect(alive(pid)).toBe(true);
-    expect(fs.existsSync(path.join(home, 'pane-handover.json'))).toBe(true);
-
-    const second = await startDaemon();
-    expect(second.pid).not.toBe(first.pid);
+    const next = { file: runtime, args: daemonProcessArgs(bundle), env: { ...asNode, WMUX_SPAWNED_BY_VERSION: '99.0.0' } };
+    expect(await rpc('daemon.handOver', win ? {} : { next })).toMatchObject({ status: 'ok', stateSaved: true, panes: 1 });
+    let second = first;
+    if (win) {
+      await until(() => first.exitCode, (code) => code === 0, 'the first daemon ends');
+      expect(alive(pid)).toBe(true);
+      expect(fs.existsSync(path.join(home, 'pane-handover.json'))).toBe(true);
+      second = await startDaemon();
+      expect(second.pid).not.toBe(first.pid);
+    } else {
+      await until(() => rpc<{ pid: number; spawnedByVersion: string }>('daemon.ping'), (p) => p.spawnedByVersion === '99.0.0' && p.pid === first.pid, 'the next daemon answers');
+      expect(first.exitCode).toBeNull();
+    }
     const last = ticks(before).pop()!;
     const after = await until(() => text(id), (s) => (ticks(s).pop() ?? 0) > last + 40, 'its output goes on');
     // One run of numbers across both daemons, none missing.
@@ -122,7 +135,7 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
 
     // Keys reach it, through the second daemon.
     await rpc('daemon.attachSession', { id });
-    const pane = net.connect(`\\\\.\\pipe\\wmux-session-${id}`);
+    const pane = net.connect(win ? `\\\\.\\pipe\\wmux-session-${id}` : path.join(home, `session-${id}.sock`));
     sockets.push(pane);
     let live = '';
     pane.on('data', (d) => { live += d.toString(); });
@@ -154,7 +167,7 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
     const panes = async (): Promise<Array<[string, number, string | undefined]>> => (
       await rpc<Array<{ id: string; pid: number; resumeAgent?: string }>>('daemon.listSessions')
     ).map((s): [string, number, string | undefined] => [s.id, s.pid, s.resumeAgent]).sort();
-    const shell = process.platform === 'win32' ? 'powershell.exe' : '/bin/sh';
+    const shell = win ? 'powershell.exe' : '/bin/sh';
 
     const stopped = await startDaemon();
     await rpc('daemon.createSession', { id: 'offered', cmd: shell, cwd: home, cols: 100, rows: 30 });
@@ -167,12 +180,39 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
     const before = await panes();
     expect(before).toEqual([['offered', expect.any(Number), 'claude'], ['runs-on', expect.any(Number), undefined]]);
     const printed = (await until(() => text('runs-on'), (s) => s.trim() !== '', 'the shell prints')).trim().split('\n')[0].trim();
-    expect(await rpc('daemon.handOver')).toMatchObject({ status: 'ok', panes: 2 });
-    await until(() => first.exitCode, (code) => code === 0, 'the first daemon ends');
-    ranClaude('runs-on', true);
-
-    await startDaemon();
+    if (win) {
+      expect(await rpc('daemon.handOver')).toMatchObject({ status: 'ok', panes: 2 });
+      await until(() => first.exitCode, (code) => code === 0, 'the first daemon ends');
+      ranClaude('runs-on', true);
+      await startDaemon();
+    } else {
+      // Here the next daemon starts at once, so it writes the record itself, first of all.
+      const file = path.join(home, 'next.cjs');
+      fs.writeFileSync(file, `
+const fs = require('fs');
+const saved = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, 'utf8'));
+const record = saved.sessions.find((s) => s.id === 'runs-on');
+record.lastDetectedAgent = 'claude';
+delete record.bufferDumpPath;
+fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(saved));
+process.argv[1] = ${JSON.stringify(bundle)};
+require(process.argv[1]);
+`);
+      // And a helper of the daemon is still running then, which the next one has to collect.
+      const left = 'sleep 2 & echo $! > helper; echo "$WMUX_DAEMON_LEFT_CHILDREN" > children; export WMUX_DAEMON_LEFT_CHILDREN="$WMUX_DAEMON_LEFT_CHILDREN,$!"; exec "$@"';
+      const next = { file: '/bin/sh', args: ['-c', `cd '${home}'; ${left}`, 'sh', runtime, ...daemonProcessArgs(file)], env: { ...asNode, WMUX_SPAWNED_BY_VERSION: '99.0.0' } };
+      expect(await rpc('daemon.handOver', { next })).toMatchObject({ status: 'ok', panes: 2 });
+      await until(() => rpc<{ spawnedByVersion: string }>('daemon.ping'), (p) => p.spawnedByVersion === '99.0.0', 'the next daemon answers');
+    }
     expect(await panes()).toEqual(before);
     expect(await text('runs-on')).toContain(printed);
+    if (win) return;
+    // An exited child nobody collected still counts as alive.
+    await until(() => alive(Number(read('helper'))), (up) => !up, 'the helper is collected');
+    // The shells were its children too, and their exits are still the panes' to report.
+    const shells = before.map(([, pid]) => pid);
+    expect(read('children').split(',').map(Number)).toEqual(expect.arrayContaining(shells));
+    process.kill(shells[0], 'SIGKILL');
+    await until(() => rpc<Array<{ id: string; state: string; exitCode?: number | null }>>('daemon.listSessions'), (all) => all.find((x) => x.id === 'offered')?.state !== 'detached', 'its exit is reported');
   }, 120_000);
 });

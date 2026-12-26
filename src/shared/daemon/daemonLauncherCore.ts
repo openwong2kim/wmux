@@ -980,6 +980,51 @@ export function withDaemonStderrFlag(env: Record<string, string | undefined>, to
   return next;
 }
 
+/**
+ * This app's daemon, for a running one to turn into (`daemon.handOver` on
+ * macOS and Linux): what spawnDaemon would run, and the variables it sets.
+ * The rest of the environment stays the running daemon's. Null when there is
+ * no daemon script.
+ */
+export function nextDaemonInPlace(deps: Pick<DaemonLauncherDeps, 'resolveDaemonScriptCandidates' | 'isElectronHost' | 'resolveSpawnedByVersion' | 'appSpawned'>): { file: string; args: string[]; env: Record<string, string> } | null {
+  const script = deps.resolveDaemonScriptCandidates().find((c) => fs.existsSync(c));
+  if (!script) return null;
+  return {
+    file: findNodePath(),
+    args: daemonProcessArgs(script),
+    env: {
+      [ENV_KEYS.SPAWNED_BY_VERSION]: deps.resolveSpawnedByVersion(),
+      ...(deps.appSpawned === true ? { [ENV_KEYS.APP_SPAWNED_DAEMON]: '1' } : {}),
+      ...(deps.isElectronHost() ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+    },
+  };
+}
+
+/**
+ * Waits for the daemon `pid` to have turned into the one `version` started.
+ * True once it answers, or once it is gone and a new one may be started;
+ * false when it does neither within the time any daemon start gets.
+ */
+export async function waitForDaemonInPlace(pid: number, version: string, opts: {
+  timeoutMs?: number;
+  ping?: () => Promise<DaemonPingResult | null>;
+  liveness?: (pid: number) => ProcessLiveness;
+} = {}): Promise<boolean> {
+  const ping = opts.ping ?? (async () => {
+    const pipe = readPipeNameFromFile(getWmuxDir());
+    const token = readDaemonAuthToken();
+    return pipe && token ? daemonPing(pipe, token, 2000) : null;
+  });
+  const by = Date.now() + (opts.timeoutMs ?? DAEMON_READY_HARD_CEILING_MS);
+  while (Date.now() < by) {
+    const pong = await ping();
+    if (pong?.pid === pid && pong.spawnedByVersion === version) return true;
+    if ((opts.liveness ?? checkProcessLiveness)(pid) === 'dead') return true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return false;
+}
+
 function spawnDaemon(
   deps: DaemonLauncherDeps,
   staged: { script: string; nodePath: string; dir: string } | null,

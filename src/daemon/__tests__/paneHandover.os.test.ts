@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HandedPane } from '../../shared/nativeTerminalCore';
 import type { PtyHandover } from '../../shared/terminalPty';
-import { leavePanes, takePanes, type LeavingPane } from '../paneHandover';
+import { leavePanes, paneHolding, parseNextDaemon, takePanes, type LeavingPane } from '../paneHandover';
 
 const HOLDER = { pid: 77, created: '133', event: '412' };
 let dir: string;
@@ -66,7 +66,7 @@ describe('leavePanes', () => {
 
   it('goes on with every pane when one cannot be given', async () => {
     const panes = [pane('a', 10), pane('b', 20, { handOver: () => null })];
-    expect(await leavePanes({ panes: () => panes, native: native(), file })).toEqual({ ok: false, reason: 'pane b cannot move now' });
+    expect(await leavePanes({ panes: () => panes, native: native(), file })).toEqual({ ok: false, reason: 'pane b cannot move now', again: true });
     expect(calls).toEqual(['leave a', 'leave b', 'give a', 'back a 77 10', 'resume a', 'resume b']);
     expect(fs.existsSync(file)).toBe(false);
   });
@@ -85,7 +85,7 @@ describe('leavePanes', () => {
     expect(calls).toEqual(['leave a', 'resume a', 'resume b']);
     calls = [];
     const lists = [[pane('a', 10)], [pane('a', 10), pane('c', 30)]];
-    expect(await leavePanes({ panes: () => lists.shift()!, native: native(), file })).toEqual({ ok: false, reason: 'the panes changed meanwhile' });
+    expect(await leavePanes({ panes: () => lists.shift()!, native: native(), file })).toEqual({ ok: false, reason: 'the panes changed meanwhile', again: true });
     expect(calls).toEqual(['leave a', 'resume a']);
   });
 
@@ -108,5 +108,24 @@ describe('takePanes', () => {
     fs.writeFileSync(file, JSON.stringify({ version: 1, holder: HOLDER, panes: [] }));
     expect(takePanes({ file, open: () => { throw new Error('PANE_HOLDER_GONE'); }, log })).toBeNull();
     expect(log).toHaveBeenLastCalledWith('warn', expect.stringContaining('PANE_HOLDER_GONE'));
+  });
+});
+
+describe('macOS and Linux', () => {
+  it('this process holds its own panes', () => {
+    const holding = paneHolding({}, 'linux');
+    expect(holding.paneReaperPid!()).toBe(process.pid);
+    expect(holding.holdPanes!(1).pid).toBe(process.pid);
+    const core = native();
+    expect(paneHolding(core, 'win32')).toBe(core);
+  });
+
+  it('takes only a whole description of the next daemon', () => {
+    const file = path.resolve('/bin/node');
+    const next = { file, args: ['daemon.js'], env: { A: '1' } };
+    expect(parseNextDaemon(next)).toEqual(next);
+    for (const bad of [undefined, null, {}, { ...next, file: 'node' }, { ...next, args: [1] }, { ...next, args: 'x' }, { ...next, env: { A: 1 } }, { ...next, env: undefined }, { ...next, args: ['a\0b'] }]) {
+      expect(parseNextDaemon(bad)).toBeNull();
+    }
   });
 });

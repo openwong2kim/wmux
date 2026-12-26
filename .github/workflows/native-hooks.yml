@@ -45,7 +45,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
-          RELEVANT: '^(core/wmux-term/src/(pane_handover_win|pane_reaper_win|pane_reaper_protocol|pane_stop_win|pane_stop_plan|native_transport)\.rs$|core/wmux-term/vendor/portable-pty/src/win/psuedocon\.rs$|src/main/pty/((shareReader|gitContextWatch)\.ts$|__tests__/(shareReader|pathReaderNative\.parity)\.os\.test\.ts$)|src/shared/(nativeHelper\.ts|__tests__/terminalPty\.handover\.os\.test\.ts)$|src/daemon/((nativePaneStop|paneHandover)\.ts$|__tests__/(crashKeep\.os|paneHandover\.runtime)\.test\.ts$)|src/test-utils/(windowsCrashRig\.ts|fakePaneDaemon\.cjs)$|core/wmux-native/|integrations/shared/|integrations/codex/(bin/|__tests__/)|src/shared/(configIO|mcpRegistration)\.ts$|integrations/claude/(bin/wmux-(bridge|statusline)\.mjs$|__tests__/)|src/shared/hooks/|src/main/pipe/|src/shared/lifecycleIntegrations\.ts$|src/shared/rpc\.ts$|src/cli/commands/(setupHooks|setupStatusline|doctor)\.ts$|src/shared/probedNative\.ts$|src/main/ipc/handlers/hooksBridge\.handler\.ts$|src/cli/commands/__tests__/setupHooks\.(native|downgrade)\.os\.test\.ts$|scripts/fetch-last-release-cli\.mjs$|scripts/__tests__/fetchLastReleaseCli\.test\.mjs$|scripts/lib/last-release\.mjs$|src/daemon/DaemonPipeServer\.ts$|src/main/mcp/hookBridge\.ts$|src/main/mcp/__tests__/hookBridge\.lockstep\.test\.ts$|src/mcp/(shim|broker|brokerPeer|nativePipe)\.ts$|core/wmux-term/src/native_pipe_listener|src/shared/peerPid\.ts$|src/mcp/__tests__/identityMatrix\.os\.test\.ts$|src/main/mcp/(nativeLauncher\.ts|__tests__/nativeLauncher\.os\.test\.ts)$|src/shared/(mcpLauncher\.ts|__tests__/mcpLauncher\.os\.test\.ts)$|src/mcp/__tests__/nativeShim\.parity\.os\.test\.ts$|src/shared/(constants|roleSurfaces|commanderSurface|coreSurface)\.ts$|scripts/build-mcp\.js$|scripts/build-native-hooks\.mjs$|scripts/__tests__/(buildNativeHooks\.os\.test|nativeHooksRelease\.test)\.mjs$|forge\.config\.ts$|package(-lock)?\.json$|\.github/workflows/(native-hooks|release)\.yml$)'
+          RELEVANT: '^(core/wmux-term/src/(pane_handover_(win|unix)|pane_reaper_win|pane_reaper_protocol|pane_stop_win|pane_stop_plan|native_transport)\.rs$|core/wmux-term/vendor/portable-pty/src/win/psuedocon\.rs$|src/main/pty/((shareReader|gitContextWatch)\.ts$|__tests__/(shareReader|pathReaderNative\.parity)\.os\.test\.ts$)|src/shared/(nativeHelper\.ts|__tests__/terminalPty\.handover\.os\.test\.ts)$|src/daemon/((nativePaneStop|paneHandover)\.ts$|__tests__/(crashKeep\.os|paneHandover\.runtime)\.test\.ts$)|src/test-utils/(windowsCrashRig\.ts|fakePaneDaemon\.cjs)$|core/wmux-native/|integrations/shared/|integrations/codex/(bin/|__tests__/)|src/shared/(configIO|mcpRegistration)\.ts$|integrations/claude/(bin/wmux-(bridge|statusline)\.mjs$|__tests__/)|src/shared/hooks/|src/main/pipe/|src/shared/lifecycleIntegrations\.ts$|src/shared/rpc\.ts$|src/cli/commands/(setupHooks|setupStatusline|doctor)\.ts$|src/shared/probedNative\.ts$|src/main/ipc/handlers/hooksBridge\.handler\.ts$|src/cli/commands/__tests__/setupHooks\.(native|downgrade)\.os\.test\.ts$|scripts/fetch-last-release-cli\.mjs$|scripts/__tests__/fetchLastReleaseCli\.test\.mjs$|scripts/lib/last-release\.mjs$|src/daemon/DaemonPipeServer\.ts$|src/main/mcp/hookBridge\.ts$|src/main/mcp/__tests__/hookBridge\.lockstep\.test\.ts$|src/mcp/(shim|broker|brokerPeer|nativePipe)\.ts$|core/wmux-term/src/native_pipe_listener|src/shared/peerPid\.ts$|src/mcp/__tests__/identityMatrix\.os\.test\.ts$|src/main/mcp/(nativeLauncher\.ts|__tests__/nativeLauncher\.os\.test\.ts)$|src/shared/(mcpLauncher\.ts|__tests__/mcpLauncher\.os\.test\.ts)$|src/mcp/__tests__/nativeShim\.parity\.os\.test\.ts$|src/shared/(constants|roleSurfaces|commanderSurface|coreSurface)\.ts$|scripts/build-mcp\.js$|scripts/build-native-hooks\.mjs$|scripts/__tests__/(buildNativeHooks\.os\.test|nativeHooksRelease\.test)\.mjs$|forge\.config\.ts$|package(-lock)?\.json$|\.github/workflows/(native-hooks|release)\.yml$)'
         run: |
           if [ "$EVENT" != "pull_request" ]; then echo "relevant=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           files="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')"
@@ -88,12 +88,12 @@ jobs:
       - name: Install Rust toolchain
         if: needs.changes.outputs.relevant != 'false'
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
-      # On Windows the broker listens through the terminal core's native pipe
-      # listener, so the mcp-shim end-to-end test needs the core staged beside
-      # the bundle (dist/wmux-native); without it the broker exits before it
-      # listens.
-      - name: Build the terminal core (the Windows broker listens through it)
-        if: needs.changes.outputs.relevant != 'false' && matrix.name == 'windows-x64'
+      # The pane handover needs it everywhere. On Windows the broker also listens
+      # through its native pipe listener, so the mcp-shim end-to-end test needs
+      # the core staged beside the bundle (dist/wmux-native); without it the
+      # broker exits before it listens.
+      - name: Build the terminal core
+        if: needs.changes.outputs.relevant != 'false'
         run: npm run build:terminal-core
       - name: Format, lint and unit tests
         if: needs.changes.outputs.relevant != 'false'
@@ -141,7 +141,7 @@ jobs:
           WMUX_TERMINAL_CORE_MODULE: ${{ matrix.name == 'windows-x64' && format('{0}/dist/wmux-native/index.cjs', github.workspace) || '' }}
           WMUX_NATIVE_HOOKS_BIN: ${{ github.workspace }}/dist/native-hooks/${{ runner.os == 'Windows' && 'wmux-native.exe' || 'wmux-native' }}
       - name: A pane goes on across two daemons
-        if: needs.changes.outputs.relevant != 'false' && matrix.name == 'windows-x64'
+        if: needs.changes.outputs.relevant != 'false'
         run: npm run build:daemon && npx vitest run --config vitest.runtime.config.ts src/daemon/__tests__/paneHandover.runtime.test.ts
         shell: bash
         env:

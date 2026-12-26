@@ -17,6 +17,12 @@ export interface DaemonShutdownRaceResult {
    *  state save failed (recovery degrades to periodic snapshots); undefined
    *  when a pre-B′ daemon doesn't report the field or the race failed. */
   stateSaved?: boolean;
+  /** `daemon.handOver` on macOS and Linux: the same process goes on as the next daemon. */
+  samePid?: true;
+  /** The daemon said no and goes on as it was. Without it a failure is only a missing answer. */
+  refused?: true;
+  /** With `refused`: only for now, so it is worth asking again. */
+  again?: true;
 }
 
 // Minimal client shape used here. Decouples this helper from DaemonClient so
@@ -34,11 +40,12 @@ export async function raceDaemonShutdown(
   timeoutMs: number,
   /** `daemon.handOver` is the same exit with the panes left for the next daemon; it may refuse. */
   method: 'daemon.shutdown' | 'daemon.handOver' = 'daemon.shutdown',
+  params: Record<string, unknown> = {},
 ): Promise<DaemonShutdownRaceResult> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     const ack = await Promise.race([
-      client.rpc(method, {}, { timeoutMs }),
+      client.rpc(method, params, { timeoutMs }),
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(
           () => reject(new Error(`${method} race timeout (${timeoutMs}ms)`)),
@@ -46,14 +53,16 @@ export async function raceDaemonShutdown(
         );
       }),
     ]);
-    const refusal = ack as { status?: unknown; reason?: unknown } | null | undefined;
-    if (refusal?.status === 'refused') return { ok: false, error: `refused: ${String(refusal.reason)}` };
+    const refusal = ack as { status?: unknown; reason?: unknown; again?: unknown } | null | undefined;
+    if (refusal?.status === 'refused') return { ok: false, refused: true, ...(refusal.again === true ? { again: true as const } : {}), error: `refused: ${String(refusal.reason)}` };
     // Surface the B′ `stateSaved` additive when the daemon reports it —
     // only an explicit boolean passes through (pre-B′ daemons omit it).
     const reported = (ack as { stateSaved?: unknown } | null | undefined)?.stateSaved;
-    return { ok: true, ...(typeof reported === 'boolean' ? { stateSaved: reported } : {}) };
+    return { ok: true, ...(typeof reported === 'boolean' ? { stateSaved: reported } : {}), ...((ack as { samePid?: unknown } | null | undefined)?.samePid === true ? { samePid: true as const } : {}) };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    const error = err instanceof Error ? err.message : String(err);
+    // A daemon from before the call.
+    return { ok: false, error, ...(error.includes('Unknown method') ? { refused: true as const } : {}) };
   } finally {
     if (timer) clearTimeout(timer);
   }
