@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { resolveCtrlAltLetterBytes, resolveCtrlLetterByte, type CtrlLetterEventLike } from '../ctrlLetterKeys';
+import { isCtrlBreak, shellTakesCtrlBreak, resolveCtrlAltLetterBytes, resolveCtrlLetterByte, type CtrlLetterEventLike } from '../ctrlLetterKeys';
 
 function ev(partial: Partial<CtrlLetterEventLike>): CtrlLetterEventLike {
   return {
@@ -94,5 +94,29 @@ describe('resolveCtrlAltLetterBytes — Ctrl+Alt+letter on Windows (#2136)', () 
     expect(resolveCtrlAltLetterBytes(ctrlAlt('d', { isComposing: true }), true)).toBeNull();
     expect(resolveCtrlAltLetterBytes(ctrlAlt('d', { altKey: false }), true)).toBeNull();
     expect(resolveCtrlAltLetterBytes(ctrlAlt('d', { ctrlKey: false }), true)).toBeNull();
+  });
+});
+
+describe('isCtrlBreak', () => {
+  it('knows the key by both of its names, with Ctrl alone', () => {
+    expect(isCtrlBreak(ev({ key: 'Cancel', code: 'Pause', ctrlKey: true }))).toBe(true);
+    expect(isCtrlBreak(ev({ key: 'Pause', code: 'Pause', ctrlKey: true }))).toBe(true);
+    expect(isCtrlBreak(ev({ key: 'Pause', code: 'Pause' }))).toBe(false);
+    expect(isCtrlBreak(ev({ key: 'Pause', code: 'NumLock', ctrlKey: true }))).toBe(false);
+    for (const mod of ['shiftKey', 'altKey', 'metaKey', 'isComposing'] as const) {
+      expect(isCtrlBreak(ev({ key: 'Cancel', ctrlKey: true, [mod]: true }))).toBe(false);
+    }
+    expect(isCtrlBreak(ev({ key: 'c', code: 'KeyC', ctrlKey: true }))).toBe(false);
+  });
+});
+
+describe('shellTakesCtrlBreak', () => {
+  it('names cmd and PowerShell only', () => {
+    for (const shell of ['C:\\Windows\\System32\\cmd.exe', 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', 'C:/Program Files/PowerShell/7/pwsh.exe', 'pwsh']) {
+      expect(shellTakesCtrlBreak(shell), shell).toBe(true);
+    }
+    for (const shell of ['C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Windows\\System32\\wsl.exe', '/bin/zsh', '', undefined]) {
+      expect(shellTakesCtrlBreak(shell), shell).toBe(false);
+    }
   });
 });

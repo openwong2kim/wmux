@@ -7,6 +7,7 @@ import { ATTACH_SNAPSHOT_MIN_BYTES } from '../shared/terminal/attachSnapshot';
 import type { RingBuffer, ReplayGeometry } from './RingBuffer';
 import type { OutputModeTracker } from './util/outputModeTracker';
 import type { XtermWindowsPty } from '../shared/conptyWindows';
+import { CTRL_BREAK_WIN32 } from '../shared/win32InputKeys';
 import { readRingTailWithModesAndGeometry, readRingWithModesAndGeometry } from './sessionTextReplay';
 import { enqueueSnapshotJob, generateSnapshotUnqueued, runSmallSnapshotJob, MAX_SCROLLBACK } from './HeadlessSnapshot';
 import { createNativeAllocReporter, isNativeAllocFailure } from '../shared/nativeTerminalCore';
@@ -817,10 +818,10 @@ export class SessionPipe {
   }
 
   private forwardInput(data: Buffer): void {
-    // A Ctrl+C typed in the viewer: the program's output is read again, as on
+    // A Ctrl+C or Ctrl+Break typed in the viewer: the program's output is read again, as on
     // Windows the console host acts on it only while it can write that output.
     // Other input (keys, terminal replies) leaves the hold.
-    if (data.includes(0x03) || KITTY_CTRL_C.test(data.toString('latin1'))) this.releaseHold('input');
+    if (data.includes(0x03) || data.includes(CTRL_BREAK_WIN32) || KITTY_CTRL_C.test(data.toString('latin1'))) this.releaseHold('input');
     try {
       if (this.inputCallback?.(data) === false) {
         // A paused socket has at most one unread callback in flight. Keep its
