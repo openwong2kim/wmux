@@ -177,7 +177,7 @@ impl PaneHolder {
     }
 }
 
-fn copy(from: Handle, value: usize, to: Handle) -> std::io::Result<Handle> {
+pub(crate) fn copy(from: Handle, value: usize, to: Handle) -> std::io::Result<Handle> {
     let mut copied: Handle = std::ptr::null_mut();
     let ok = unsafe {
         DuplicateHandle(
@@ -198,7 +198,7 @@ fn copy(from: Handle, value: usize, to: Handle) -> std::io::Result<Handle> {
 }
 
 /// Close handles in the process that holds them.
-fn close_in(holder: Handle, values: &[usize]) {
+pub(crate) fn close_in(holder: Handle, values: &[usize]) {
     for value in values {
         unsafe {
             DuplicateHandle(
@@ -244,7 +244,8 @@ pub(crate) fn give(
     Ok(copied.transpose()?.map(HeldPane::from_values))
 }
 
-fn copy_all(ours: [Handle; 6], holder: Handle) -> std::io::Result<[usize; 6]> {
+/// A pane's six handles copied into `holder`, all or none: their values there.
+pub(crate) fn copy_all(ours: [Handle; 6], holder: Handle) -> std::io::Result<[usize; 6]> {
     let me = unsafe { GetCurrentProcess() };
     let mut given = [0usize; 6];
     for (at, handle) in ours.into_iter().enumerate() {
