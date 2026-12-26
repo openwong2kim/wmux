@@ -76,6 +76,19 @@ describe('ShipButton', () => {
     expect(bridge.shipStatus.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('says when it reads again by itself: only the counts moved, nobody opened or pressed anything', async () => {
+    const show = async (props: { repoPath?: string; refreshKey?: number; changeKey?: string }) => { act(() => root.render(createElement(ShipButton, { repoPath: '/r', mergeActive: false, ...props }))); await flush(); return bridge.shipStatus.mock.lastCall; };
+    expect(await show({})).toEqual(['/r']);
+    expect(await show({ changeKey: '1:0:0' })).toEqual(['/r', false, true]);
+    expect(await show({ changeKey: '1:0:0', refreshKey: 1 })).toEqual(['/r']);
+    expect(await show({ changeKey: '2:0:0', refreshKey: 1, repoPath: '/other' })).toEqual(['/other']);
+    // The counts move before the opened page has its answer: somebody still waits.
+    bridge.shipStatus.mockImplementationOnce(() => new Promise(() => undefined));
+    expect(await show({})).toEqual(['/r']);
+    expect(await show({ changeKey: '3:0:0' })).toEqual(['/r']);
+    expect(await show({ changeKey: '4:0:0' })).toEqual(['/r', false, true]);
+  });
+
   it('committed, not pushed → Push', async () => {
     await mount({ ahead: 1 });
     expect(primary().textContent).toBe('Push');

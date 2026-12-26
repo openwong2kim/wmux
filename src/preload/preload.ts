@@ -1612,8 +1612,9 @@ const electronAPI = {
     prRerunFailed: (repoPath: string, prUrl: string, runId: string) =>
       ipcRenderer.invoke(IPC.PR_REVIEW_RERUN, repoPath, prUrl, runId) as Promise<import('../shared/prReview').PrWriteResult>,
     // Ship button: the current branch's status and its writes (each re-checked in main).
-    shipStatus: (repoPath: string, ask?: boolean) =>
-      ipcRenderer.invoke(IPC.GIT_SHIP_STATUS, repoPath, ask) as Promise<import('../main/git/shipActions').ShipStatusResult>,
+    // byItself: the page reads again although nobody opened or pressed anything.
+    shipStatus: (repoPath: string, ask?: boolean, byItself?: boolean) =>
+      ipcRenderer.invoke(IPC.GIT_SHIP_STATUS, repoPath, ask, byItself) as Promise<import('../main/git/shipActions').ShipStatusResult>,
     // Settings: automatic pre-commit secret check (off also uninstalls it, restoring the user's hook).
     secretHookGet: () => ipcRenderer.invoke(IPC.GIT_SECRET_HOOK_GET) as Promise<{ autoInstall: boolean }>,
     secretHookSet: (on: boolean) =>
