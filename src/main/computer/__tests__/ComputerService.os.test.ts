@@ -716,6 +716,8 @@ describe('openApp', () => {
     bringToFront?: 'away' | 'never';
     hello?: HelperLike['hello'];
     refuses?: ComputerError;
+    /** The helper's answer while the screen is locked. */
+    locked?: string;
   } = {}) {
     const calls: Array<{ method: HelperMethod; params: unknown }> = [];
     const opened = opts.opens ?? textEdit;
@@ -729,11 +731,12 @@ describe('openApp', () => {
           return { actions: opts.actions ?? ['capabilities', 'openApp'], modes: ['ax'], permissions: { accessibility: true, screenRecording: true } };
         }
         if (method === 'resolveTarget') {
+          if (opts.locked) throw new ComputerError('window_not_focused', 'the screen is locked');
           if (!opts.running) throw new ComputerError('app_not_found', 'not running');
           return { app: opened, window };
         }
         if (method === 'openApp' && opts.refuses) throw opts.refuses;
-        if (method === 'openApp') return { app: opened, window };
+        if (method === 'openApp') return opts.locked ? { app: opened, window: null, note: opts.locked } : { app: opened, window };
         throw new Error(`unexpected ${method}`);
       }) as HelperLike['request'],
       abort: vi.fn(),
@@ -860,6 +863,25 @@ describe('openApp', () => {
     const cold = openAppService({ askPerApp: true });
     await cold.service.openApp(AGENT_A, { app: 'TextEdit' });
     expect(cold.consent).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes on what the helper did behind a locked screen, with the blocklist as ever', async () => {
+    const note = 'It was started. The screen is locked.';
+    const { service, consent } = openAppService({ locked: note, askPerApp: true });
+    expect(await service.openApp(AGENT_A, { app: 'TextEdit' })).toEqual({ app: textEdit, window: null, note });
+    expect(consent).not.toHaveBeenCalled();
+    expect(await codeOf(service.openApp(AGENT_A, { app: '1Password' }))).toBe('app_blocked');
+    expect(await codeOf(openAppService({ locked: note, opens: passwords }).service.openApp(AGENT_A, { app: 'Keys' }))).toBe('app_blocked');
+  });
+
+  it('keeps a remembered Deny when the screen is locked by then', async () => {
+    const opts = { askPerApp: true, running: true, locked: undefined as string | undefined };
+    const { service, consent } = openAppService(opts);
+    consent.mockResolvedValue('denied');
+    expect(await codeOf(service.openApp(AGENT_A, { app: 'TextEdit' }))).toBe('app_blocked');
+    opts.locked = 'It is running already.';
+    expect(await codeOf(service.openApp(AGENT_A, { app: 'TextEdit' }))).toBe('app_blocked');
+    expect(consent).toHaveBeenCalledTimes(1);
   });
 
   it('never opens another wmux, even with allowOtherWmux, and checks that before the launch', async () => {
