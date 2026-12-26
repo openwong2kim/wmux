@@ -62,12 +62,15 @@ export const TOKEN_PROFILE_SPECS: Readonly<Record<TokenProfile, ProfileSpec>> = 
 const DEFAULT_AGY_FLASH = 'gemini-3.8-flash';
 const ORCH = new Set(['Planner', 'Builder', 'Tester', 'Reviewer']);
 
+/** Bound to Claude Code, whose model a profile sets. */
+export const isClaudeBinding = (b: RoleBinding): boolean => b.agent === 'claude';
+
 function applySpec(role: string, binding: RoleBinding, spec: ProfileSpec): RoleBinding {
   const tier = spec.effort[role] ?? spec.effort.other;
   // 'role' needs a known orchestrator role; a custom role gets core instead.
   const tools: WmuxTools = spec.tools === 'role' && !ORCH.has(role) ? 'core' : spec.tools;
   const next: RoleBinding = { ...binding, tools };
-  if (binding.agent === 'claude') {
+  if (isClaudeBinding(binding)) {
     next.model = spec.claudeModel;
     next.effort = tier;
   } else if (binding.agent === 'codex') {
@@ -123,7 +126,7 @@ const EARLIER_PROFILE_MODELS: Readonly<Record<string, string>> = {
  * picking the same model: only applying a profile writes the tool level.
  */
 export function moveTokenProfileToShortNames(bindings: OrchestratorRoleBindings): OrchestratorRoleBindings {
-  const claude = Object.keys(bindings).filter((r) => bindings[r].agent === 'claude');
+  const claude = Object.keys(bindings).filter((r) => isClaudeBinding(bindings[r]));
   if (!claude.length || !claude.every((r) => Object.hasOwn(EARLIER_PROFILE_MODELS, bindings[r].model ?? ''))) return bindings;
   const moved = { ...bindings };
   for (const role of claude) moved[role] = { ...bindings[role], model: EARLIER_PROFILE_MODELS[bindings[role].model as string] };

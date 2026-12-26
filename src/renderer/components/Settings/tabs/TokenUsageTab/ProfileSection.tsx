@@ -5,6 +5,7 @@ import { claudeModelLabel } from '../../../../../shared/claudeModels';
 import {
   TOKEN_PROFILES,
   applyTokenProfile,
+  isClaudeBinding,
   matchTokenProfile,
   tokenProfileChanges,
   type TokenProfile,
@@ -20,7 +21,7 @@ export function effortOf(b: RoleBinding): string | undefined {
 }
 
 export function describeBinding(b: RoleBinding): string {
-  const model = b.agent === 'claude' && b.model ? claudeModelLabel(b.model) : b.model;
+  const model = isClaudeBinding(b) && b.model ? claudeModelLabel(b.model) : b.model;
   return [model ?? 'default', effortOf(b) ? `· ${effortOf(b)}` : '', b.tools ? `· tools ${b.tools}` : '']
     .filter(Boolean)
     .join(' ');
