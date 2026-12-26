@@ -1200,25 +1200,6 @@ describe('loadSession — token profile on short model names', () => {
 // being the fallback, so it has to be whitelisted explicitly or a user who
 // deliberately picked the SDK brain gets silently moved onto the terminal one
 // — and onto a different session key, orphaning their live conversation.
-describe('loadSession — token profile on short model names', () => {
-  const session = (marker?: boolean): SessionData => ({
-    workspaces: [{ id: 'ws-1', name: 'WS', rootPane: makeBrowserSurfaceTree('https://example.com'), activePaneId: 'pane-root' }],
-    activeWorkspaceId: 'ws-1',
-    orchestratorRoleBindings: { Planner: { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high', tools: 'core' } },
-    ...(marker === undefined ? {} : { tokenProfileShortNames: marker }),
-  } as SessionData);
-  const loaded = (data: SessionData) => {
-    const store = createTestStore();
-    store.getState().loadSession(data);
-    return store.getState() as unknown as { orchestratorRoleBindings: Record<string, { model?: string }>; tokenProfileShortNames: boolean };
-  };
-
-  it('moves an earlier profile once, and keeps the same id picked after that', () => {
-    expect(loaded(session())).toMatchObject({ orchestratorRoleBindings: { Planner: { model: 'sonnet' } }, tokenProfileShortNames: true });
-    expect(loaded(session(true)).orchestratorRoleBindings.Planner.model).toBe('claude-sonnet-5-5');
-  });
-});
-
 describe('loadSession — orchestrator brain vendor coercion', () => {
   function sessionWithVendor(vendor: unknown, migrated?: boolean): SessionData {
     const ws: Workspace = {
