@@ -5056,7 +5056,7 @@ export const pl = {
   'settings.latestVersion': 'Najnowsza',
   'settings.updateReady': 'Aktualizacja gotowa',
   'settings.keptDaemon': "Terminale nadal działają w wersji sprzed aktualizacji",
-  'settings.keptDaemonDesc': "Wersja {version} pozostaje, aby otwarte panele działały dalej. Zostanie zastąpiona, gdy wmux uruchomi się bez otwartych paneli albo gdy uruchomisz ją ponownie.",
+  'settings.keptDaemonDesc': "Wersja {version} pozostaje, aby otwarte panele działały dalej. Zostanie zastąpiona, gdy wmux uruchomi się, a żaden terminal nie będzie działał, albo gdy uruchomisz ją ponownie.",
   'settings.keptDaemonRestart': "Uruchom terminale ponownie…",
   'settings.keptDaemonConfirmTitle': "Uruchomić terminale ponownie?",
   'settings.keptDaemonConfirmBody': "wmux najpierw próbuje przenieść panele do nowej wersji; wtedy to, co w nich działa, działa dalej. Jeśli się nie uda, każdy panel zamknie się i wróci ze swoim tekstem, ale to, co w nim teraz działa, zakończy się, łącznie z agentami i serwerami.",

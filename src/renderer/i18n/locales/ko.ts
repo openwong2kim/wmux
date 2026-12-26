@@ -5195,10 +5195,10 @@ export const ko = {
   'channels.memberStaleTitle': '에이전트 판이 사라졌거나 재시작 중입니다',
   'channels.joinedToast': '{workspace}을(를) #{channel}에 추가했습니다',
   'settings.keptDaemon': "터미널은 아직 업데이트 전 버전에서 돌고 있습니다",
-  'settings.keptDaemonDesc': "열려 있는 판이 계속 돌도록 {version} 버전을 유지합니다. 열린 판이 없을 때 wmux를 시작하거나 직접 다시 시작하면 새 버전으로 바뀝니다.",
+  'settings.keptDaemonDesc': "열려 있는 판이 계속 돌도록 {version} 버전을 유지합니다. 돌고 있는 터미널이 없을 때 wmux를 시작하거나 직접 다시 시작하면 새 버전으로 바뀝니다.",
   'settings.keptDaemonRestart': "터미널 다시 시작…",
   'settings.keptDaemonConfirmTitle': "터미널을 다시 시작할까요?",
-  'settings.keptDaemonConfirmBody': "먼저 판을 새 버전으로 옮겨 봅니다. 옮겨지면 지금 돌고 있는 것이 그대로 이어집니다. 옮길 수 없으면 모든 판이 닫혔다가 내용과 함께 돌아오지만, 지금 돌고 있는 에이전트와 서버는 모두 끝납니다.",
+  'settings.keptDaemonConfirmBody': "먼저 판을 새 버전으로 옮겨 봅니다. 옮겨지면 지금 돌고 있는 것이 그대로 이어집니다. 옮길 수 없으면 모든 판이 닫혔다가 내용과 함께 돌아오지만, 지금 돌고 있는 것은 에이전트와 서버까지 모두 끝납니다.",
   'settings.keptDaemonConfirm': "터미널 다시 시작",
   'daemon.keptOlderToast': "wmux가 업데이트됐고 판은 계속 돌고 있습니다. 터미널 서비스는 아직 {version} 버전이니, 편할 때 설정 › 일반에서 다시 시작하세요.",
   'daemon.replacingToast':
