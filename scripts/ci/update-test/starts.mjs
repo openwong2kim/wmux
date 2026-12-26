@@ -3,7 +3,7 @@
 // machine: does it start, does a later start use the compiled code an earlier
 // one kept, does damage to those files do harm, do other versions' go away?
 //
-//   node starts.mjs --exe <wmux executable> --resources <its resources folder> --version 4.21.0 --out <dir>
+//   node starts.mjs --exe <wmux executable> --resources <its resources folder> --version 4.21.0 --out <dir> [--starts 2]
 //
 // OK or UNEXPECTED per finding; any UNEXPECTED ends with exit code 1.
 import { execFile, spawn } from 'node:child_process';
@@ -137,26 +137,7 @@ const DAMAGE = {
   'other text': () => Buffer.from('this is not compiled code\n'.repeat(40)),
 };
 
-let failed = false;
-try {
-  log(`${process.platform} ${os.release()}, ${EXE}`);
-  const one = await start('first');
-  const envFile = path.join(HOME, 'pane-env');
-  await cli('send', WIN ? `(Get-ChildItem env:).Name > "${envFile}"` : `env > "${envFile}"`, '--submit', '--to', one.pty);
-  await settle();
-  const paneEnv = fs.existsSync(envFile) ? fs.readFileSync(envFile, 'latin1').replaceAll('\0', '') : '';
-  expect('a pane inherits nothing of it', paneEnv.length > 50 && !/COMPILE_CACHE/i.test(paneEnv), `${paneEnv.split('\n').length} variables`);
-  const a = kept();
-  expect('the first start kept compiled code of both', CACHES.every((c) => of(a, c).length > 0 && of(a, c).every(([f]) => f.startsWith(path.join(c, VERSION) + path.sep))), say(a));
-  await stop();
-
-  const two = await start('second');
-  await settle();
-  const b = kept();
-  // Node writes an entry again only when it could not use it.
-  const again = Object.keys(a).filter((f) => !b[f] || b[f].mtime !== a[f].mtime);
-  expect('the second start used it', again.length === 0, `${say(b)}; written again: ${again.length}`);
-  await stop();
+async function more(one, two) {
   const three = await start('third');
   log(`           to a pane that takes a key: ${one.key}, ${two.key}, ${three.key} ms; to the window: ${one.window}, ${two.window}, ${three.window} ms`);
   await settle(); await stop();
@@ -191,6 +172,30 @@ try {
   await settle(); await stop();
   const told = fs.readFileSync(last, 'utf8').split('\n').filter((l) => /cache/i.test(l) && /accepted|rejected|hash mismatch|success/i.test(l));
   log(`           Node about the app's: ${told.length} lines${told.length ? `; ${told.slice(0, 4).join(' | ').slice(0, 500)}` : ' (it says nothing in this build)'}`);
+}
+
+let failed = false;
+try {
+  log(`${process.platform} ${os.release()}, ${EXE}`);
+  const one = await start('first');
+  const envFile = path.join(HOME, 'pane-env');
+  await cli('send', WIN ? `(Get-ChildItem env:).Name > "${envFile}"` : `env > "${envFile}"`, '--submit', '--to', one.pty);
+  await settle();
+  const paneEnv = fs.existsSync(envFile) ? fs.readFileSync(envFile, 'latin1').replaceAll('\0', '') : '';
+  expect('a pane inherits nothing of it', paneEnv.length > 50 && !/COMPILE_CACHE/i.test(paneEnv), `${paneEnv.split('\n').length} variables`);
+  const a = kept();
+  // On a new machine the app keeps none at its very first start: there is no wmux home yet.
+  expect('the first start kept the daemon\'s compiled code, all of this version', of(a, CACHES[1]).length > 0 && CACHES.every((c) => of(a, c).every(([f]) => f.startsWith(path.join(c, VERSION) + path.sep))), say(a));
+  await stop();
+
+  const two = await start('second');
+  await settle();
+  const b = kept();
+  // Node writes an entry again only when it could not use it.
+  const again = Object.keys(a).filter((f) => !b[f] || b[f].mtime !== a[f].mtime);
+  expect('the second start used it', again.length === 0, `${say(b)}; written again: ${again.length}`);
+  await stop();
+  if (flag('starts') !== '2') await more(one, two);
 } catch (err) { failed = true; log(`could not go on: ${err.stack}`); await shot('stopped-here'); }
 finally {
   for (const [name, dir] of [['daemon', path.join(DATA, 'logs')], ['main', path.join(USER_DATA, 'logs')]]) for (const n of fs.existsSync(dir) ? fs.readdirSync(dir) : []) if (/\.log/.test(n)) { fs.mkdirSync(path.join(out, 'logs', name), { recursive: true }); fs.copyFileSync(path.join(dir, n), path.join(out, 'logs', name, n)); }
