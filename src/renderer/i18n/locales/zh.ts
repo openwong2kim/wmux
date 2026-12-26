@@ -2504,6 +2504,7 @@ export const zh = {
   'settings.startup': '启动',
   'settings.startOnLogin': '登录时启动',
   'settings.startOnLoginDesc': '登录时自动启动 wmux',
+  'settings.startOnLoginOffInWindows': '已在 Windows 设置 › 应用 › 启动 中关闭。如需登录时启动，请在那里打开 wmux。',
   'settings.power': "电源",
   'settings.sleepPrevention': "保持电脑唤醒",
   'settings.sleepPreventionDesc': "在代理工作或手机已连接时阻止电脑进入睡眠。屏幕仍可关闭。",

@@ -1631,23 +1631,34 @@ function UpdateStatus() {
 function StartupRow() {
   const t = useT();
   const [enabled, setEnabled] = useState(true);
+  // Switched off in Windows' Startup Apps, where only the user can change it.
+  const [offInWindows, setOffInWindows] = useState(false);
+  const show = (r: { enabled: boolean; offInWindows?: true }) => {
+    setEnabled(r.enabled);
+    setOffInWindows(r.offInWindows === true);
+  };
   useEffect(() => {
     let cancelled = false;
-    window.electronAPI.autostart
-      ?.get()
-      .then((r) => { if (!cancelled) setEnabled(r.enabled); })
-      .catch(() => undefined);
-    return () => { cancelled = true; };
-  }, []);
+    const read = () => {
+      window.electronAPI.autostart
+        ?.get()
+        .then((r) => { if (!cancelled) show(r); })
+        .catch(() => undefined);
+    };
+    read();
+    // Back from Windows' settings: say what is true now.
+    if (offInWindows) window.addEventListener('focus', read);
+    return () => { cancelled = true; window.removeEventListener('focus', read); };
+  }, [offInWindows]);
   const onChange = (next: boolean) => {
     setEnabled(next); // optimistic
     window.electronAPI.autostart
       ?.set(next)
-      .then((r) => setEnabled(r.enabled)) // reconcile with the real registry state
+      .then(show) // reconcile with the real registry state
       .catch(() => setEnabled(!next));
   };
   return (
-    <SettingRow id="startup" label={t('settings.startOnLogin')} description={t('settings.startOnLoginDesc')}>
+    <SettingRow id="startup" label={t('settings.startOnLogin')} description={t(offInWindows ? 'settings.startOnLoginOffInWindows' : 'settings.startOnLoginDesc')}>
       <Toggle checked={enabled} onChange={onChange} label={t('settings.startOnLogin')} />
     </SettingRow>
   );

@@ -2055,6 +2055,7 @@ export const en = {
   'settings.startup': 'Startup',
   'settings.startOnLogin': 'Start at login',
   'settings.startOnLoginDesc': 'Launch wmux automatically when you sign in',
+  'settings.startOnLoginOffInWindows': 'Switched off in Windows Settings › Apps › Startup. Switch wmux on there to start it when you log in.',
   'settings.power': "Power",
   'settings.sleepPrevention': "Keep the computer awake",
   'settings.sleepPreventionDesc': "Stops the computer from going to sleep while agents are working or your phone is connected. The screen can still turn off.",

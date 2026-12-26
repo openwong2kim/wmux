@@ -7,7 +7,7 @@ import { ShellDetector } from '../../../shared/ShellDetector';
 import { enumerateWslDistros, getKnownWslDistros } from '../../pty/defaultWslDistro';
 import { IPC } from '../../../shared/constants';
 import { wrapHandler } from '../wrapHandler';
-import { isAutostartEnabled, setAutostartEnabled } from '../../autostart';
+import { autostartState, setAutostartEnabled } from '../../autostart';
 import { sampleAppCpuPercent } from '../../perf/appCpu';
 import { systemPrefersReducedMotion } from '../../reducedMotion';
 import { isScreenReaderOn } from '../../screenReaderService';
@@ -231,7 +231,7 @@ export function registerShellHandlers(): () => void {
   ipcMain.removeHandler(IPC.AUTOSTART_GET);
   ipcMain.handle(IPC.AUTOSTART_GET, wrapHandler(IPC.AUTOSTART_GET, (_event: Electron.IpcMainInvokeEvent) => {
     if (!app.isPackaged) return { enabled: false };
-    return { enabled: isAutostartEnabled() };
+    return autostartState();
   }));
 
   ipcMain.removeHandler(IPC.AUTOSTART_SET);
@@ -240,7 +240,7 @@ export function registerShellHandlers(): () => void {
       throw new Error('enabled must be a boolean');
     }
     if (!app.isPackaged) return { enabled: false };
-    return { enabled: setAutostartEnabled(enabled) };
+    return setAutostartEnabled(enabled);
   }));
 
   // SHELL_DETECT_APPS — detect folder-opening apps available on the system.
