@@ -300,7 +300,9 @@ import { AutomationBridge, getAutomationUiLocale } from './automation/Automation
 import { AutomationClient } from './automation/AutomationClient';
 import { toastManager } from './notification/ToastManager';
 import { WorkspaceContextRouter } from './metadata/WorkspaceContextRouter';
-import { ensureDaemon, killDaemonByPidFile, describeDaemonKillOutcome, killVerifiedDaemonPid, checkProcessLiveness, isDaemonPipeGone } from './daemon/launcher';
+import { ensureDaemon, killDaemonByPidFile, describeDaemonKillOutcome, killVerifiedDaemonPid, checkProcessLiveness, isDaemonPipeGone, prepareNextDaemon } from './daemon/launcher';
+import { setWorkerFenceRuntime } from './agents/botWorkerFence';
+import { existsSync } from 'node:fs';
 import { DaemonRespawnController } from './daemon/DaemonRespawnController';
 import { createDaemonExitWatch } from './daemon/daemonExitWatch';
 import { loadConfig, getWmuxDir, isFailClosedConfig } from '../daemon/config';
@@ -862,8 +864,8 @@ ptyBridge.setApprovalScreenReader(createLocalApprovalScreenReader({
 const autoUpdater = new AutoUpdater(() => mainWindow, {
   onBeforeInstallQuit: () => prepareInstallQuit(),
   onInstallQuitAborted: () => abortInstallQuit(),
-  // #866: the Windows installer deletes the install root, and the daemon runs
-  // out of it. Flip the same flag the tray's "Shut down wmux" item uses so
+  // #866: the Windows installer deletes the install root, and this daemon runs
+  // out of it (one with its own copy of the app is left running instead). Flip the same flag the tray's "Shut down wmux" item uses so
   // before-quit takes the daemon.shutdown branch instead of detaching.
   onInstallRequiresFullShutdown: () => { fullShutdownRequested = true; },
   // The daemon this app is connected to: the install spares exactly that one
@@ -875,6 +877,7 @@ const autoUpdater = new AutoUpdater(() => mainWindow, {
     connected: daemonRespawnController?.isHealthy ?? false,
     connectedPid: daemonRespawnController?.connectedDaemonPid ?? null,
     pidFilePid: readDaemonPid(getWmuxDir()),
+    ownRuntime: daemonRespawnController?.connectedDaemonOwnRuntime ?? false,
   }),
   // #1250: seed the updater's enabled flag from session.json. The renderer
   // sends the toggle during loadSession, but that send races this module's
@@ -1148,6 +1151,11 @@ ipcMain.handle('detection:resolveAgent', async (_e, ptyId: string) => {
 ipcMain.handle(IPC.PORTABLE_DATA_NOTICE_CLAIM, () =>
   claimPortableDataNotice(portableDataForced, path.join(getWmuxHomeDir(), 'portable-notice-shown')),
 );
+
+// The older daemon the app stayed attached to after an update, and the user's
+// word to end it. Outside the handler swap too: the restart itself swaps them.
+ipcMain.handle(IPC.DAEMON_KEPT_OLDER, () => daemonRespawnController?.keptOlderDaemon ?? null);
+ipcMain.handle(IPC.DAEMON_RESTART_KEPT, () => daemonRespawnController?.restartKeptDaemon() ?? false);
 
 ipcMain.handle('daemon:get-ready-state', async () => {
   if (!daemonReadyDecided) {
@@ -3094,6 +3102,12 @@ app.on('ready', async () => {
     workspaceName: (id) => sessionManager.readWorkspaceName(id) ?? undefined,
     log: (message) => logLine('warn', 'a2a', message),
   });
+  setWorkerFenceRuntime(() => {
+    // The connected daemon's copy, not this version's: a worker's pane is that
+    // daemon's, and its copy stays while the pane runs (daemonRuntimeStage).
+    const exe = daemonRespawnController?.connectedDaemonRuntimeExe;
+    return exe && existsSync(exe) ? exe : null;
+  });
   daemonRespawnController = new DaemonRespawnController({
     ensureDaemon,
     // A daemon that stops answering but still uses CPU is slow (a system short
@@ -3558,6 +3572,11 @@ app.on('ready', async () => {
       raceShutdown: async (client, timeoutMs) => {
         const r = await raceDaemonShutdown(client, timeoutMs);
         return { acked: r.ok, stateSaved: r.stateSaved };
+      },
+      prepareHandOver: prepareNextDaemon,
+      handOver: async (client, timeoutMs) => {
+        const r = await raceDaemonShutdown(client, timeoutMs, 'daemon.handOver');
+        return { acked: r.ok, stateSaved: r.stateSaved, reason: r.error };
       },
       checkLiveness: checkProcessLiveness,
       killVerifiedPid: (pid) => killVerifiedDaemonPid(pid, { definitiveOnly: true }),
@@ -4140,6 +4159,9 @@ async function abortInstallQuit(): Promise<void> {
  */
 const QUIT_HARD_DEADLINE_MS = 20_000;
 
+/** How long a quit waits for the daemon that goes on with the panes. A start takes a second or two. */
+const MOVING_PANES_WAIT_MS = 10_000;
+
 /** How long the agent factory's modules get to dispose on quit. */
 const FACTORY_DISPOSE_TIMEOUT_MS = 3_000;
 /** How long Hermes bots get on quit to let a cancelled turn settle and to
@@ -4318,6 +4340,7 @@ app.on('before-quit', async (e) => {
   // A full shutdown keeps watching the daemon's exit past dispose(). A detach
   // Quit leaves the daemon alive on purpose: nothing to watch.
   if (fullShutdownRequested) startStopExitReport();
+  const movingPanes = fullShutdownRequested ? null : daemonRespawnController?.movingPanes;
   safeStep('daemonRespawnController.dispose', () => {
     daemonRespawnController?.dispose();
     daemonRespawnController = null;
@@ -4413,6 +4436,16 @@ app.on('before-quit', async (e) => {
         logLine('warn', 'main', `full-shutdown: post-throw pid-kill backstop ${describeDaemonKillOutcome(outcome)}`);
       });
     }
+  }
+
+  if (movingPanes) {
+    logLine('info', 'main', 'quit: the next daemon is being started for the panes the last one left');
+    let waitTimer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      movingPanes,
+      new Promise<void>((resolve) => { waitTimer = setTimeout(resolve, MOVING_PANES_WAIT_MS); }),
+    ]);
+    clearTimeout(waitTimer);
   }
 
   // The daemon goes after its ack, not with it: wait for its exit line.

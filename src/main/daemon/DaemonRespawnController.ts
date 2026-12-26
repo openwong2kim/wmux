@@ -1,7 +1,8 @@
 import { DaemonClient } from '../DaemonClient';
 import type { DaemonInfo, DaemonPingResult } from './launcher';
 import type { ProcessLiveness } from '../../shared/processLiveness';
-import { isDaemonOlder, runDaemonReplacement, type ShutdownRpcResult } from './daemonReplacement';
+import { isDaemonOlder, REPLACEMENT_SHUTDOWN_BUDGET_MS, runDaemonReplacement, type ShutdownRpcResult } from './daemonReplacement';
+import { keepOlderDaemon } from '../../shared/daemon/daemonCompat';
 import type { DaemonExitWatch } from './daemonExitWatch';
 import { hangDumpForPid } from '../../daemon/hangEvidence';
 import { getWmuxHomeDir } from '../../shared/constants';
@@ -93,6 +94,14 @@ export interface DaemonReplacementHooks {
   channelsEpoch: number;
   /** Wraps raceDaemonShutdown — carries the ack + the daemon's stateSaved additive. */
   raceShutdown: (client: DaemonClient, timeoutMs: number) => Promise<ShutdownRpcResult>;
+  /**
+   * Ask the old daemon to end and leave its panes, still running, for the one
+   * started next (`daemon.handOver`). Not acked when it cannot: it refused and
+   * goes on as it was, or it predates the call.
+   */
+  handOver?: (client: DaemonClient, timeoutMs: number) => Promise<ShutdownRpcResult & { reason?: string }>;
+  /** Everything slow the next daemon needs, before the panes wait for it. False: it cannot take them. */
+  prepareHandOver?: () => Promise<boolean>;
   checkLiveness: (pid: number) => ProcessLiveness;
   /** Verified SIGKILL against an explicit pid (definitiveOnly mode). */
   killVerifiedPid: (pid: number) => boolean;
@@ -187,6 +196,11 @@ const BUSY_LAG_WARN_MS = 1_000;
 const BIND_ATTEMPTS = 3;
 const BIND_RETRY_MS = 1_000;
 
+/** Where the daemon that answered this ping runs from. */
+function runtimeOf(pong: { ownRuntime?: unknown; runtimeExe?: unknown } | null | undefined): { ownRuntime: boolean; runtimeExe?: string } {
+  return { ownRuntime: pong?.ownRuntime === true, ...(typeof pong?.runtimeExe === 'string' ? { runtimeExe: pong.runtimeExe } : {}) };
+}
+
 /**
  * Owns the daemon-respawn lifecycle: detects disconnects, schedules
  * exponential-backoff respawns, drives an active health probe to catch
@@ -219,6 +233,9 @@ export class DaemonRespawnController {
   private progress: DaemonProgressTracker;
   private uptimeResetTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
+  /** Set from the moment an older daemon is asked for its panes until the next one has them. A quit waits for
+   *  it (unless it ends the panes too), or they would end with nobody to come for them. Never rejects. */
+  movingPanes: Promise<void> | null = null;
   private exhausted = false;
   /** True between the moment a disconnect was observed and the respawn
    *  loop has either succeeded or exhausted its budget. Used to suppress
@@ -244,13 +261,17 @@ export class DaemonRespawnController {
    * with the app process.
    */
   private replacedOnceThisRun = false;
+  /** The older daemon this app stayed attached to for its running panes; null when the daemon is this app's own. */
+  private keptOlder: { version: string } | null = null;
+  /** The user asked to end the kept daemon: the next connect replaces it, panes or not. */
+  private replaceKept = false;
   /**
    * When this outage first found the daemon still queued in launchd
    * (LaunchdJobQueuedError). Cleared by a successful install.
    */
   private queuedSince: number | null = null;
   /** The daemon behind the client spawnAndConnect last returned: its pid, and whether this process spawned it. */
-  private connectedDaemon: { pid: number | null; spawned: boolean } = { pid: null, spawned: false };
+  private connectedDaemon: { pid: number | null; spawned: boolean; ownRuntime?: boolean; runtimeExe?: string } = { pid: null, spawned: false };
   /** Watches the installed daemon's process for its exit code. */
   private exitWatch: DaemonExitWatch | null = null;
 
@@ -289,6 +310,44 @@ export class DaemonRespawnController {
    */
   get connectedDaemonPid(): number | null {
     return this.client !== null && this.client.isConnected ? this.connectedDaemon.pid : null;
+  }
+
+  /** Whether the connected daemon said it runs from its own copy of the app, which an install leaves alone. */
+  get connectedDaemonOwnRuntime(): boolean {
+    return this.isHealthy && this.connectedDaemon.ownRuntime === true;
+  }
+
+  /** The wmux.exe of the connected daemon's own copy, an older daemon's included; null when it has none. */
+  get connectedDaemonRuntimeExe(): string | null {
+    return this.connectedDaemonOwnRuntime ? this.connectedDaemon.runtimeExe ?? null : null;
+  }
+
+  /** The older daemon behind the connected client, when one was kept (daemonCompat.ts); null otherwise. */
+  get keptOlderDaemon(): { version: string } | null {
+    return this.isHealthy ? this.keptOlder : null;
+  }
+
+  /**
+   * End the kept older daemon and start this app's own, on the user's word:
+   * its panes close and come back as after any daemon replacement. False when
+   * there is no kept daemon to end. The respawn path does the work: it finds
+   * the same daemon, and this time the version gate replaces it.
+   */
+  restartKeptDaemon(): boolean {
+    const client = this.client;
+    if (this.disposed || this.respawning || !client || !this.keptOlderDaemon) return false;
+    this.replaceKept = true;
+    // Asked for by a person: a try of its own, whatever the automatic ones used up.
+    this.replacedOnceThisRun = false;
+    this.attemptCount = 0;
+    this.handleDisconnect('restart of the older daemon asked for');
+    try { client.disconnectSync(); } catch { /* best-effort */ }
+    return true;
+  }
+
+  /** The connected daemon is an older one that goes on: Settings names it and offers its restart. */
+  private noteOlder(pong: DaemonPingResult | undefined): void {
+    this.keptOlder = { version: typeof pong?.spawnedByVersion === 'string' ? pong.spawnedByVersion : '' };
   }
 
   /** Current active client, or null when in local-only fallback. */
@@ -400,16 +459,44 @@ export class DaemonRespawnController {
       return null;
     }
     const answered = this.answeringDaemon(info, pong);
-    this.connectedDaemon = { pid: answered.pid, spawned: answered.spawned };
+    this.connectedDaemon = { pid: answered.pid, spawned: answered.spawned, ...runtimeOf(pong) };
     this.bindDaemonIdentity(answered.pid);
+    this.keptOlder = null;
 
     // B′ staleness gate. Only a REUSED daemon can be stale (a daemon we just
     // spawned runs this app's own binary), and only once per app run.
     const rep = this.deps.replacement;
-    if (rep && !answered.spawned && !this.replacedOnceThisRun) {
+    if (rep && !answered.spawned) {
       const verdict = isDaemonOlder(pong, rep.appVersion, rep.channelsEpoch);
+      if (this.replacedOnceThisRun) {
+        // Its replacement fell back to it: no second try by itself, only on the user's word.
+        if (verdict.older) this.noteOlder(pong);
+        return client;
+      }
+      // Best for every pane: it moves to this app's own daemon and never stops.
+      const movable = verdict.older && answered.pid !== null && rep.handOver !== undefined && (await rep.prepareHandOver?.() ?? true);
+      // The app is quitting: nobody would take the panes.
+      if (this.disposed) return client;
+      let moved = (): void => { /* set below */ };
+      if (movable) this.movingPanes = new Promise((resolve) => { moved = () => { this.movingPanes = null; resolve(); }; });
+      let handed: Awaited<ReturnType<NonNullable<DaemonReplacementHooks['handOver']>>> | undefined;
+      try {
+        handed = movable ? await rep.handOver?.(client, REPLACEMENT_SHUTDOWN_BUDGET_MS) : undefined;
+        if (handed?.acked) return await this.replaceStaleDaemon(client, answered, rep, verdict.reason, handed);
+      } finally { moved(); }
+      if (handed) this.deps.logger.info(`the older daemon's panes do not move: ${handed.reason ?? 'no answer'}`);
+      const kept = verdict.older && !verdict.epochOlder && !this.replaceKept ? keepOlderDaemon(pong) : null;
+      if (kept?.keep) {
+        this.noteOlder(pong);
+        // Its panes keep running. The next start with no running pane gets this app's own daemon.
+        this.deps.logger.info(`keeping the older daemon pid=${answered.pid} (${verdict.reason}): ${kept.reason}`);
+        return client;
+      }
+      if (kept) this.deps.logger.info(`the older daemon is not kept: ${kept.reason}`);
       if (verdict.older) {
-        return await this.replaceStaleDaemon(client, answered, rep, verdict.reason);
+        const next = await this.replaceStaleDaemon(client, answered, rep, verdict.reason);
+        if (next === client) this.noteOlder(pong);
+        return next;
       }
       if (verdict.warnOnKeep) {
         // The C1 banner is epoch-driven and cannot fire for these keep
@@ -432,6 +519,8 @@ export class DaemonRespawnController {
     oldInfo: DaemonInfo,
     rep: DaemonReplacementHooks,
     reason: string,
+    /** The old daemon ends already, its panes left for the next one. */
+    handed?: ShutdownRpcResult,
   ): Promise<DaemonClient | null> {
     if (oldInfo.pid === null) {
       // Only reachable via the #1001 yield-and-reconnect edge case (a spawn
@@ -450,14 +539,14 @@ export class DaemonRespawnController {
     }
     this.replacedOnceThisRun = true;
     this.deps.logger.warn(
-      `stale daemon detected (${reason}) — starting session-preserving replacement of pid=${oldInfo.pid}`,
+      `stale daemon detected (${reason}) — ${handed ? 'its panes move to a new one' : 'starting session-preserving replacement'}, old pid=${oldInfo.pid}`,
     );
     this.deps.emit({ type: 'replacing' });
 
     const sleep = rep.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     const outcome = await runDaemonReplacement({
       oldPid: oldInfo.pid,
-      shutdownRpc: (timeoutMs) => rep.raceShutdown(oldClient, timeoutMs),
+      shutdownRpc: (timeoutMs) => (handed ? Promise.resolve(handed) : rep.raceShutdown(oldClient, timeoutMs)),
       isClientConnected: () => oldClient.isConnected,
       disconnectClient: () => oldClient.disconnect(),
       checkLiveness: rep.checkLiveness,
@@ -465,7 +554,8 @@ export class DaemonRespawnController {
       // Absent hook → always "not gone", i.e. exactly the pre-#545 behavior.
       isPipeGone: rep.isPipeGone ?? (async () => false),
       sleep,
-      isCancelled: () => this.disposed,
+      // Panes that were left wait for a daemon, also when the app quits without them.
+      isCancelled: () => this.disposed && !(handed && !(rep.isFullShutdown?.() ?? false)),
       log: (level, msg) => { this.deps.logger[level](msg); },
     });
 
@@ -546,7 +636,7 @@ export class DaemonRespawnController {
       `stale daemon replaced (old pid=${oldInfo.pid} → new pid=${freshInfo.pid})`,
     );
     const answered = this.answeringDaemon(freshInfo, freshPong);
-    this.connectedDaemon = { pid: answered.pid, spawned: answered.spawned };
+    this.connectedDaemon = { pid: answered.pid, spawned: answered.spawned, ...runtimeOf(freshPong) };
     this.bindDaemonIdentity(answered.pid);
     return freshClient;
   }

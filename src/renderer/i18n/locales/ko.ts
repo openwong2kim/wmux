@@ -4481,6 +4481,8 @@ export const ko = {
   'settings.currentVersion': '현재 버전',
   'settings.latestVersion': '최신 버전',
   'settings.updateReady': '업데이트 준비 완료',
+  'settings.updateKeepsPanes': "판은 계속 돌아갑니다. 단, 이 버전이 다시 시작해야 하는 경우는 예외입니다.",
+  'update.readyToInstallKeepsPanes': "wmux {version} 설치 준비가 끝났습니다. 지금 버전은 {current}입니다. 판은 계속 돌아갑니다. 단, 이 버전이 다시 시작해야 하는 경우는 예외입니다.",
   'settings.updateEndsSessions': '설치하면 모든 판이 닫힙니다.',
   'settings.updateVerifyFailed':
     '게시된 업데이트 {version}을(를) 검증하지 못해 설치하지 않았습니다. 릴리스가 바뀌면 wmux가 다시 시도합니다.',
@@ -5192,6 +5194,13 @@ export const ko = {
   'channels.memberLiveTitle': '에이전트 판이 살아 있습니다',
   'channels.memberStaleTitle': '에이전트 판이 사라졌거나 재시작 중입니다',
   'channels.joinedToast': '{workspace}을(를) #{channel}에 추가했습니다',
+  'settings.keptDaemon': "터미널은 아직 업데이트 전 버전에서 돌고 있습니다",
+  'settings.keptDaemonDesc': "열려 있는 판이 계속 돌도록 {version} 버전을 유지합니다. 돌고 있는 터미널이 없을 때 wmux를 시작하거나 직접 다시 시작하면 새 버전으로 바뀝니다.",
+  'settings.keptDaemonRestart': "터미널 다시 시작…",
+  'settings.keptDaemonConfirmTitle': "터미널을 다시 시작할까요?",
+  'settings.keptDaemonConfirmBody': "먼저 판을 새 버전으로 옮겨 봅니다. 옮겨지면 지금 돌고 있는 것이 그대로 이어집니다. 옮길 수 없으면 지금 터미널에서 돌고 있는 것은 에이전트와 서버까지 모두 끝나고, 판은 내용과 함께 돌아옵니다.",
+  'settings.keptDaemonConfirm': "터미널 다시 시작",
+  'daemon.keptOlderToast': "wmux가 업데이트됐고 판은 계속 돌고 있습니다. 터미널 서비스는 아직 {version} 버전이니, 편할 때 설정 › 일반에서 다시 시작하세요.",
   'daemon.replacingToast':
     '백그라운드 데몬을 이 버전으로 업데이트하는 중입니다 — 판이 잠시 멈췄다가 자동으로 복원될 수 있습니다.',
   'daemon.linkReconnecting': "백그라운드 데몬과 연결이 끊겼습니다. 다시 연결하는 중…",
