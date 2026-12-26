@@ -175,6 +175,41 @@ comments carry no event; ignore them.
 | `exit` | `1` |
 | `agent.liveness` | `{sessionId, state, agent, at}` — what this pane's agent is doing right now |
 
+**Compressed frames (`&z=1`, optional).** A client that can inflate raw deflate
+adds `z=1` to the URL. The server then sends `snapshot` and `data` frames of
+1 KB or more under two other names, and everything else unchanged:
+
+| Event | Data |
+| --- | --- |
+| `zsnapshot` | base64 of a raw deflate stream (RFC 1951) of what `snapshot` carries |
+| `zdata` | the same for `data` |
+
+- Each frame is a complete deflate stream. Nothing carries over from the frame
+  before, so a client needs no state and may inflate frames in parallel, as long
+  as it handles them in order: plain and compressed frames mix freely.
+- Inflated, one `zdata` is at most 64 KB and one `zsnapshot` at most 2 MB
+  (`snapshot` too), usually under 300 KB. A server that predates `z` ignores it
+  and sends only the plain events, so handle both. Without `z` nothing changes.
+- A frame that does not inflate, or comes to more than that, leaves a hole in
+  the screen. Close the stream and open it again: it starts over with `meta` and
+  a snapshot. If it happens a second time on the same pane, leave `z` out, even
+  when readable frames came in between.
+- A character can be split between two frames, as between two `data` frames.
+- **Why frames are compressed one at a time, and small ones not at all.** The
+  size of compressed text reveals repetition. A pane prints secrets next to text
+  other people wrote, and a dictionary shared by the whole stream would let
+  someone who sees the encrypted traffic's sizes test guesses against a secret
+  printed long before (CRIME, BREACH). A frame here says something only about
+  output of the same few milliseconds, and typing and prompts are sent as they
+  are. A client that wants no part of the rest leaves `z` out. Do not put gzip
+  on `/api/stream` in a proxy.
+
+Live output is **batched** for every client: the first bytes after a quiet
+12 ms go out at once, what follows within that time goes out as one frame.
+`exit` and a resize `meta` come after the output before them. `agent.liveness`,
+`critical` and `notify` are neither batched nor held back, so one of them can
+arrive ahead of output the pane printed earlier: do not order them against it.
+
 The first paint is **capped**, and never cut mid-character or mid-escape. When
 `truncated` is true, `omittedBytes` says how much history is above — surface it
 rather than pretending the buffer starts there.
@@ -5391,6 +5426,7 @@ worded (the values listed); a value not listed means the English `title`.
 | `bot.error` | `bot` string | `{bot} hit an error` | — |
 | `conversation.refused` | `bot` string | `{bot} could not do all of this here` | The bot was held back because its conversation has read outside text or signed-in data. On the computer the card sends the owner's message again to a new conversation, once; the card then turns `resolved`. |
 | `folder.change` | `bot` string, `puts` number, `moves` number | `{bot}, changes in your folders: {puts} new, {moves} moved` | Card kind `folder_change`: a bot proposes new files and moves in folders the owner connected. `open` while it waits for the owner. It is answered on the computer only, which shows every step. |
+| `folder.changeTrash` | `bot` string, `trash` number, `others` number | `{bot}, changes in your folders: {trash} to the Trash, {others} other` | The same card for a proposal that puts files into the Trash. With `others` 0 the desktop's title ends after `to the Trash`. |
 | `bot.signedOut` | `bot` string | `{bot} is signed out of Claude` | Its sign-in ran out; signing in again fixes it (on the computer). |
 | `task.done` | `title` string | `Task done: {title}` | — |
 | `task.reported` | `title` string | `Task reported · in review: {title}` | — |
@@ -5426,7 +5462,15 @@ worded (the values listed); a value not listed means the English `title`.
 | `app.looking` | `app` string | `Looking in {app}` | wmux looks up the owner's question in an app for the bot. The card is `open` while it runs and `resolved` after; Stop is on the computer. |
 | `app.answer` | `app` string | `From {app}` | The answer, in `body`. It is the owner's: the bot has not seen it. |
 | `app.cut` | `app` string | `Not everything from {app} fitted. Ask for less at once for the rest` | After an answer that left something out. |
-| `app.notAnswered` | `app` string, `why` string | `No answer from {app}: something else was being looked up`<br>`No answer from {app}: the bot's access changed meanwhile`<br>`No answer from {app}: all keys and sign-ins are locked`<br>`No answer from {app}: the sign-in is over. Sign in again in Connectors`<br>`No answer from {app}: it does not mark its tools clearly enough to be read here`<br>`No answer from {app}: it could not be reached`<br>`No answer from {app}: you stopped it`<br>`No answer from {app}: it took too long`<br>`No answer from {app}: nothing came back`<br>`No answer from {app}: Claude cannot be used right now (sign-in or usage limit)`<br>`No answer from {app}: wmux was closed meanwhile` | One title per `why`, in this order: `busy`, `no_app`, `locked`, `sign_in`, `no_tools`, `unavailable`, `stopped`, `timeout`, `no_answer`, `no_claude`, `quit`. |
+| `app.notAnswered` | `app` string, `why` string | `No answer from {app}: something else was being looked up`<br>`No answer from {app}: the bot's access changed meanwhile`<br>`No answer from {app}: all keys and sign-ins are locked`<br>`No answer from {app}: the sign-in is over. Sign in again in Connectors`<br>`No answer from {app}: it does not mark its tools clearly enough to be read here`<br>`No answer from {app}: it could not be reached`<br>`No answer from {app}: you stopped it`<br>`No answer from {app}: it took too long`<br>`No answer from {app}: nothing came back`<br>`No answer from {app}: Claude cannot be used right now (sign-in or usage limit)`<br>`No answer from {app}: wmux was closed meanwhile`<br>`No answer from {app}: the bot has used up its turns for now` | One title per `why`, in this order: `busy`, `no_app`, `locked`, `sign_in`, `no_tools`, `unavailable`, `stopped`, `timeout`, `no_answer`, `no_claude`, `quit`, `budget`. |
+| `app.report` | `routine` string, `app` string | `{routine} · from {app}` | The report of a routine that reads apps, in `body`; `app` may name several. The bot has not seen it. |
+| `app.reportLate` | `routine` string, `app` string, `when` string | `{routine} · for {when} · from {app}` | The same, brought later than its time (`when`, as text: the computer was off). |
+| `app.routineFailed` | `routine` string, `app` string, `why` string | `No report: {routine}` | Its report did not come; `why` as in `app.notAnswered`, in words in `body`. Said once, until a report came again. |
+| `command.long` | — | `Not run: a command from Hermes; it is too long for a card` | A Hermes command that needs a yes and does not fit on its card. It did not run; the bot is told how to go on. |
+| `command.hidden` | — | `Not run: a command from Hermes; it holds characters that do not show` | As above, for such characters. |
+| `command.key` | — | `Not run: a command from Hermes; it holds a saved key` | As above, for the value of a key wmux keeps. |
+| `edit.long` | — | `Not made: an edit from Hermes; it is too long for a card` | As `command.long`, for an edit of a file of which not even the first and last lines fit. |
+| `edit.key` | — | `Not made: an edit from Hermes; it holds a saved key` | As `command.key`, for an edit of a file. |
 | `wake.refused` | `refusal` string | `My Hermes runs only routines you set for it yourself; a bot wrote this one, so it is paused.`<br>`My Hermes runs routines only in its 1:1 chat, so this one is paused.`<br>`wmux could not check that this conversation is clean, so this run of the routine was not sent to My Hermes.`<br>`This conversation has taken in outside text, so wmux paused this routine; start a new conversation with My Hermes, then resume it.`<br>`Another bot or a guest has written in this chat, so wmux no longer sends it to My Hermes. The routine is paused.`<br>`My Hermes answers only your own messages in its 1:1 chat, so this was not sent to it.`<br>`My Hermes talks with you one to one, so a message outside its 1:1 chat was not sent to it.`<br>`wmux could not confirm this message is yours alone, so it was not sent to My Hermes.`<br>`wmux could not read this chat to check who wrote in it, so this was not sent to My Hermes.`<br>`Another bot or a guest has written in this chat, so wmux no longer sends it to My Hermes.` | A bot on My Hermes was not sent a wake. One title per `refusal`, in this order: `routineBotWritten`, `routineOutsideDm`, `routineCleanUnknown`, `routineTainted`, `roomDirtyPaused`, `notOwnerMessage`, `outsideDm`, `notAttended`, `roomUnreadable`, `roomDirty`. |
 | `turn.unsettled` | — | `My Hermes did not stop the last turn cleanly, so wmux closed its connection to Hermes. Your next message reconnects, in a new conversation if this one cannot resume.` | A bot on My Hermes: its stopped turn did not end within wmux's bound, so wmux closed the Hermes process it started for the bot (never the owner's gateway). |
 

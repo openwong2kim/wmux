@@ -113,7 +113,7 @@ Agents in different panes message each other through wmux, whichever CLI they ru
 
 ### Survives quit, crash, and reboot
 
-A standalone daemon owns every terminal, so quitting the app leaves your sessions running — processes and all.
+A standalone daemon owns every terminal, so quitting the app leaves your sessions running — processes and all — for up to a week without output.
 
 <img alt="An agent gets a job while a counter runs in the next pane; wmux quits, and when it reopens 45 seconds later the counter has kept counting and the agent has finished its turn" src="docs/readme/survive-quit.gif" width="900" />
 

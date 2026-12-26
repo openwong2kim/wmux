@@ -76,6 +76,7 @@ export function TaskPrGrades({ grades, t, className }: { grades: BotTaskView['pr
 
 /** The Sidebar's status mark for a tree row's state. */
 const ROW_STATUS: Record<BotTreeRow['state'], AgentStatus> = {
+  starting: 'running',
   running: 'running',
   needsYou: 'awaiting_input',
   error: 'error',
@@ -85,18 +86,22 @@ const ROW_STATUS: Record<BotTreeRow['state'], AgentStatus> = {
   failed: 'error',
   // Stopped by the owner: no colour, no mark (red is for errors).
   cancelled: 'idle',
+  // No task of it is known: never a done check.
+  notRunning: 'idle',
 };
 
 /** A tree row's state in words. */
 export function treeRowState(row: BotTreeRow, t: T): string {
   switch (row.state) {
+    case 'starting': return t('botsPage.worker.starting');
     case 'running': return t('botsPage.worker.running');
-    case 'needsYou': return t(row.needsInput ? 'botsPage.worker.needsInput' : 'botsPage.worker.waiting');
+    case 'needsYou': return t(row.firstQuestion ? 'botsPage.worker.firstQuestion' : row.needsInput ? 'botsPage.worker.needsInput' : 'botsPage.worker.waiting');
     case 'error': return t('botsPage.worker.errored');
     case 'review': return t(row.workerPaused ? 'botsPage.worker.inReviewPaused' : 'botsPage.worker.inReview');
     case 'done': return t('botsPage.worker.done');
     case 'failed': return t('botsPage.worker.failed');
     case 'cancelled': return t('taskStatus.cancelled');
+    case 'notRunning': return t('botsPage.worker.notRunning');
   }
 }
 
@@ -114,6 +119,7 @@ function TreeRow({ row, selected, t, onOpen }: { row: BotTreeRow; selected: bool
   // part of the button's label.
   const label = [treeRowLabel(row, t), connectorCallsLabel(row.connectorCalls, t), prGradesLabel(row.prGrades, Date.now(), t)].filter(Boolean).join(' · ');
   const needsYou = row.state === 'needsYou';
+  const asks = row.firstQuestion ? state : row.summary;
   return (
     <button
       type="button"
@@ -137,8 +143,8 @@ function TreeRow({ row, selected, t, onOpen }: { row: BotTreeRow; selected: bool
           <span className={`min-w-0 truncate text-[12px] ${selected ? 'font-[var(--title-weight,500)] text-[var(--text-main)]' : row.state === 'done' || row.state === 'failed' || row.state === 'cancelled' ? 'text-[var(--text-sub)]' : 'text-[var(--text-main)]'}`}>{row.title}</span>
         </span>
         {/* What a worker waiting on input asks, in the needs-you text. */}
-        {row.summary && (
-          <span data-bots-worker-summary title={row.summary} className="mt-0.5 block truncate text-[11px] text-[var(--attention-text)]">{row.summary}</span>
+        {asks && (
+          <span data-bots-worker-summary title={asks} className="mt-0.5 block truncate text-[11px] text-[var(--attention-text)]">{asks}</span>
         )}
         {row.state === 'running' && <WorkerRowNow workspaceId={row.workspaceId} targets={!!row.targets} t={t} />}
         {/* A reported non-code task's evidence, as the rail says it. */}

@@ -1,3 +1,4 @@
+import { appsNotOf } from '../appPanes';
 import { createServer } from 'node:http';
 import { setVaultLocked } from '../../factory/vaultLock';
 import type { SecretUse } from '../../factory/vaultLog';
@@ -340,6 +341,7 @@ describe('WorkerGatewayRegistry', () => {
     expect(JSON.stringify({ routes: open.routes })).not.toContain(VENDOR_TOKEN);
     expect(bearer).not.toBe(VENDOR_TOKEN);
     open.bind('daemon-0000aaaa');
+    expect(appsNotOf('daemon-0000aaaa', 'bot-00000000').length).toBe(1);
     const client = await clientFor(route.url, bearer);
     expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['read_page']);
     expect((await client.callTool({ name: 'delete_page', arguments: {} })).isError).toBe(true);

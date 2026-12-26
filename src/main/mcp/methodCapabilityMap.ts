@@ -736,6 +736,7 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   'routine.ownerPause':  { capability: 'wmux.internal' },
   'routine.ownerRemove': { capability: 'wmux.internal' },
   'routine.ownerRun':    { capability: 'wmux.internal' },
+  'routine.ownerDropApp': { capability: 'wmux.internal' },
   'workflow.create':     { capability: 'wmux.internal' },
   'workflow.read':       { capability: 'wmux.internal' },
   'workflow.advance':    { capability: 'wmux.internal' },

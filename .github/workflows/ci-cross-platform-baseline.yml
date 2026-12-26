@@ -218,9 +218,10 @@ jobs:
   # macOS (Apple Silicon), on one runner: hosted macOS runners are few, so the
   # leg is not split. rerun-abandoned-macos.yml matches this name.
   #
-  # Not on pull requests: the leg holds a macOS runner for 26-36 min, and the
-  # required "first-run e2e (macos-15)" then waits an hour or more for one. On
-  # a pull request macOS is still covered by ci.yml's "first-run e2e (macos-15)"
+  # Not on pull requests: the leg holds a macOS runner for 33 to 45 min or
+  # more, and the required "first-run e2e (macos-15)" then waits an hour or
+  # more for one. On a pull request macOS is still covered by ci.yml's
+  # "first-run e2e (macos-15)"
   # (the terminal core built, the app packaged and driven), by "native-terminal
   # (macos-15)" when the daemon, the terminal core or shared code changes, and
   # by "native-hooks (macos-arm64)" when the native bridge does. The full test
@@ -246,9 +247,9 @@ jobs:
       group: baseline-macos-${{ github.event_name == 'push' && 'main' || github.run_id }}
       cancel-in-progress: false
     runs-on: macos-15
-    # The leg takes 26-36 min; a hung test must not hold a runner for the 6 h
-    # default.
-    timeout-minutes: 45
+    # The leg takes 33 to 45 min or more, depending on how fast its runner is;
+    # a hung test must not hold a runner for the 6 h default.
+    timeout-minutes: 60
     env:
       WMUX_TERMINAL_CORE_MODULE: ${{ github.workspace }}/core/wmux-term/dist/native-core/index.cjs
       TEST_COMMAND: npm test

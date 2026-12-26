@@ -68,6 +68,9 @@ describe('inboxItems', () => {
     const other = card({ kind: 'routine', actor: { kind: 'system' }, title: 'Routine missed: nightly tests', refs: { routineId: 'r-abcdefgh', botId: 'bot-a' } });
     expect(isNotStartedCard(notStarted)).toBe(true);
     expect(isNotStartedCard(other)).toBe(false);
+    // So is a report from the owner's apps that did not come.
+    const noReport = card({ kind: 'routine', actor: { kind: 'system' }, title: 'No report: mail', refs: { routineId: 'r-abcdefgh', botId: 'bot-a' }, notice: { code: 'app.routineFailed', args: { why: 'sign_in' } } });
+    expect(inboxItems(ports({ roomCards: [noReport] })).items).toMatchObject([{ kind: 'routine', todo: false, title: 'No report: mail' }]);
     const listed = inboxItems(ports({ roomCards: [notStarted, other] })).items;
     expect(listed).toHaveLength(1);
     expect(listed[0]).toMatchObject({ kind: 'routine', todo: false, key: `routine:ws-1:${notStarted.id}` });
