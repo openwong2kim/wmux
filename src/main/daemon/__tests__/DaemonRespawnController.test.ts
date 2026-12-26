@@ -1041,7 +1041,7 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
   describe('an older daemon with running panes', () => {
     const KEPT_PONG = {
       status: 'ok', pid: 4242, spawnedByVersion: '3.16.0', channelsEpoch: 2,
-      daemonProtocol: DAEMON_PROTOCOL, ownRuntime: true, liveSessions: 3,
+      daemonProtocol: DAEMON_PROTOCOL, ownRuntime: true, liveSessions: 3, handsOverPanes: true,
     };
     const start = async (pong: Record<string, unknown>, more: Partial<DaemonReplacementHooks> = {}) => {
       let ensureCall = 0;
@@ -1119,6 +1119,15 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       expect(hooks.killCalls).toEqual([]);
       expect(await installed).toBeNull();
       expect(h.controller.movingPanes).toBeNull();
+    });
+
+    it('is not asked for them, and nothing is prepared, when it never said it can', async () => {
+      const handOver = vi.fn(async () => ({ acked: true }));
+      const prepareHandOver = vi.fn(async () => true);
+      const { installed, older } = await start({ ...KEPT_PONG, handsOverPanes: undefined }, { handOver, prepareHandOver });
+      expect(prepareHandOver).not.toHaveBeenCalled();
+      expect(handOver).not.toHaveBeenCalled();
+      expect(installed).toBe(older);
     });
 
     it('is not asked for them when the new one could not be prepared', async () => {

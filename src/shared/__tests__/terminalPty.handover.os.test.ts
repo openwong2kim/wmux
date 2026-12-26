@@ -175,6 +175,23 @@ describe.runIf(native && process.platform !== 'win32')('a pane kept across an ex
     expect(exited).toBe(false);
   }, 60_000);
 
+  it('goes on after it was asked twice to leave its output, and the move was called off', async () => {
+    const pty = spawnTerminalPty('/bin/cat', [], { cols: 100, rows: 30 }) as TerminalPty;
+    open.push(pty);
+    let text = '';
+    let exited = false;
+    pty.onData((d) => { text += d; });
+    pty.onExit(() => { exited = true; });
+    for (const word of ['one', 'two', 'three']) {
+      void pty.handover!.leaveOutput();
+      await pty.handover!.leaveOutput();
+      pty.handover!.resumeOutput();
+      pty.write(`${word}\n`);
+      await until(() => exited || text.includes(word), 5_000);
+      expect(exited).toBe(false);
+    }
+  }, 60_000);
+
   it('gives up a pane nobody goes on with: its terminal closes', async () => {
     const pty = spawnTerminalPty('/bin/sh', ['-c', 'echo up; sleep 60'], { cols: 100, rows: 30 }) as TerminalPty;
     let text = '';

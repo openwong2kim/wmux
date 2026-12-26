@@ -156,5 +156,9 @@ describe('defaultHandDuration', () => {
     change(q<HTMLSelectElement>('[data-hand-bot]')!, 'bot-0000000b');
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     expect([level().value, [...level().options].find((o) => o.value === 'drive')?.disabled, q('[data-hand-pane-why]')?.textContent]).toEqual(['watch', true, 'Its agent can use Gmail, which this bot does not have.']);
+    check.mockResolvedValue({ ok: true, panes: [{ ptyId: 'pty-api', live: true, canDrive: false, noDrive: 'key', keys: ['NPM_TOKEN'] }] } as never);
+    change(q<HTMLSelectElement>('[data-hand-bot]')!, BOT.id);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(q('[data-hand-pane-why]')?.textContent).toBe('Its agent has NPM_TOKEN, which asks you before each use.');
   });
 });

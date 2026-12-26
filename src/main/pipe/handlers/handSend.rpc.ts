@@ -5,6 +5,8 @@
 
 import { ipcMain } from 'electron';
 import { appsNotOf } from '../../connectors/appPanes';
+import { askingKeysOf } from '../../factory/keyPanes';
+import { botMayUseKeys } from '../../factory/secretGrants';
 import { BOT_HAND_IPC, HAND_LIMITS, PANE_SEND_RPC, type HandGrant, type HandGrantRequest, type HandEndReason, type HandNoDrive, type HandPaneCheck, type HandResult, type HandedPane } from '../../../shared/botHand';
 import { parseDeliveryPresence } from '../../../shared/deliveryPresence';
 import { isAgentSlug } from '../../../shared/agentIdentity';
@@ -108,6 +110,7 @@ const NO_DRIVE_MESSAGE: Record<HandNoDrive, string> = {
   bypass: 'a pane\'s agent runs with its permission prompts bypassed, so it can be handed to read only',
   pointer: 'a pane\'s agent takes only wmux\'s own pointer line, so it can be handed to read only',
   app: 'a pane\'s agent can use an app this bot does not have, so it can be handed to read only',
+  key: 'a pane\'s agent holds a key that asks you before each use, so it can be handed to read only',
   unchecked: 'wmux could not check how a pane\'s agent was started, so it can be handed to read only for now',
 };
 
@@ -119,6 +122,8 @@ export interface HandPaneFacts {
   bypass: boolean | 'unknown';
   /** The connections its agent was given and the bot does not have. */
   apps: string[];
+  /** The keys it holds that ask the owner before each use; null: not readable. */
+  keys: string[] | null;
   /** The daemon answered that its agent gets only wmux's pointer line. */
   pointer: boolean;
 }
@@ -127,7 +132,7 @@ type FactsDeps = Pick<FactoryHostDeps, 'getDaemonClient' | 'resolvePtyWorkspace'
 
 export async function readHandPaneFacts(ptyId: string, botId: string, deps: FactsDeps): Promise<HandPaneFacts> {
   const dc = deps.getDaemonClient();
-  const [workspaceId, state, bypass, presence] = await Promise.all([
+  const [workspaceId, state, bypass, presence, keys] = await Promise.all([
     deps.resolvePtyWorkspace(ptyId).catch(() => null),
     (async () => {
       try {
@@ -145,12 +150,14 @@ export async function readHandPaneFacts(ptyId: string, botId: string, deps: Fact
         return undefined;
       }
     })(),
+    askingKeysOf(ptyId).catch(() => null),
   ]);
   return {
     workspaceId,
     state: state ? { agentName: state.agentName, incarnationId: state.incarnationId } : null,
     bypass,
     apps: appsNotOf(ptyId, botId),
+    keys,
     // Only a positive answer: a passing "none" (a busy composer) is not it.
     pointer: !!presence && presence.tier !== 'none' && presence.input === 'pointer',
   };
@@ -165,6 +172,8 @@ export function handDriveVerdict(f: HandPaneFacts): { ok: true } | { ok: false; 
   if (f.bypass === true) return { ok: false, why: 'bypass' };
   if (f.bypass === 'unknown') return { ok: false, why: 'unchecked' };
   if (f.apps.length > 0) return { ok: false, why: 'app' };
+  if (!f.keys) return { ok: false, why: 'unchecked' };
+  if (f.keys.length > 0) return { ok: false, why: 'key' };
   if (f.pointer) return { ok: false, why: 'pointer' };
   return { ok: true };
 }
@@ -180,7 +189,7 @@ export async function checkFromWindow(raw: unknown, deps: FactsDeps): Promise<{ 
     const f = await readHandPaneFacts(ptyId, typeof r.botId === 'string' ? r.botId : '', deps);
     const live = f.workspaceId === ws && f.state !== null;
     const drive = handDriveVerdict(f);
-    return { ptyId, live, canDrive: live && drive.ok, ...(drive.ok ? {} : { noDrive: drive.why, ...(drive.why === 'app' ? { apps: f.apps } : {}) }) };
+    return { ptyId, live, canDrive: live && drive.ok, ...(drive.ok ? {} : { noDrive: drive.why, ...(drive.why === 'app' ? { apps: f.apps } : drive.why === 'key' ? { keys: f.keys ?? [] } : {}) }) };
   }));
   return { ok: true, panes };
 }
@@ -348,6 +357,8 @@ registerFactoryRpcModule('hand-send', (router, hostDeps) => {
         paneWorkspace: (ptyId) => hostDeps.resolvePtyWorkspace(ptyId),
         bypass: (ptyId) => paneBypassVerdict(ptyId, hostDeps.getDaemonClient()),
         apps: appsNotOf,
+        askingKeys: askingKeysOf,
+        mayUseKeys: botMayUseKeys,
         submit: (ptyId, text, opts): Promise<GatedSubmitResult> => submit(ptyId, text, opts),
       };
     },
