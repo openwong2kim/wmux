@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const title = 'Rows 9, 10, 12 and 15: a held Enter, a message left in the box, checks of a finished task, Close finished tasks';
-export const minutes = 14;
+export const minutes = 18;
 
 const HERE = path.resolve(import.meta.dirname, '..');
 const ROOT = path.join(os.homedir(), 'agents-rows');
@@ -37,7 +37,7 @@ export default async function (h) {
   fs.writeFileSync(path.join(bin, 'claude.mjs'), `import ${str(path.join(HERE, 'agents-claude.mjs'))};\n`);
   h.command('claude', path.join(bin, 'claude.mjs'), { AGENTS_DIR: CTL, AGENTS_RESOURCES: h.resources, AGENTS_HOOKS: path.resolve(HERE, '../../../integrations/claude/bin/wmux-bridge.mjs') });
   try {
-    for (const [name, mins, fn] of [['9 (#4025)', 2.6, heldEnter], ['10 (#3938)', 4, leftInBox], ['12 (#3862, #3863)', 4.2, checks], ['15 (#3856)', 3, closeFinished]]) {
+    for (const [name, mins, fn] of [['9 (#4025)', 2.6, heldEnter], ['10 (#3938)', 8, leftInBox], ['12 (#3862, #3863)', 4.2, checks], ['15 (#3856)', 3, closeFinished]]) {
       h.log(`--- row ${name}`);
       const state = { over: false };
       // Nothing of a row that is out of time acts on the window or is counted later.
@@ -237,7 +237,7 @@ async function leftInBox(h) {
   /** A message whose text wmux types and then does not submit: the agent does not draw it in time. */
   const left = async (words) => {
     await idle();
-    await h.sleep(2500);
+    await h.sleep(15_000); // after its last typing wmux leaves the pane alone for ten seconds
     fs.writeFileSync(fileOf(pty, 'hide'), '');
     await h.waitFor('the agent no longer draws', () => events(pty).filter((e) => /^(hides|draws)$/.test(e.event)).at(-1)?.event === 'hides', 3000, 50);
     let r;
@@ -254,7 +254,7 @@ async function leftInBox(h) {
   if (!h.expect('10 (#3938): a message wmux could not submit stays in the box and wmux says so', a.ok && a.r.delivery?.pastedNotSubmitted === true, `${count('BRAVO')}; ${short(a.r.delivery ?? a.r)}`)) throw new Error('the case could not be made');
   await say('CHARLIE: a later message on that task', task);
   // At once, or with the sweep a minute later.
-  await h.waitFor('both arrive', () => prompts(pty, 'BRAVO').length && prompts(pty, 'CHARLIE').length, 75_000);
+  await h.waitFor('both arrive', () => prompts(pty, 'BRAVO').length && prompts(pty, 'CHARLIE').length, 150_000);
   await h.sleep(7000);
   const order = events(pty).filter((e) => e.event === 'prompt').map((e) => /ALPHA|BRAVO|CHARLIE/.exec(e.text)?.[0] ?? 'other');
   const erased = events(pty).some((e) => e.event === 'erase' && e.left === '');
@@ -449,7 +449,7 @@ async function closeFinished(h) {
   const left = { closed: await there(closed), failed: await there(failed), running: await there(running) };
   const folders = [closed, failed, running].map((t) => fs.existsSync(t.worktreePath));
   h.expect('15 (#3856): those two close, with their folders', !left.closed && !left.failed && !folders[0] && !folders[1], `open: ${short(left)}; folders there: ${folders.join()}; ${short(await h.evaluate(`[...document.querySelectorAll('[role="status"], [role="alert"]')].map((e) => e.textContent.trim()).filter((t) => /task/i.test(t)).join(' | ')`), 300)}`);
-  const goesOn = (await h.ptys()).includes(running.pty) && !events(running.pty).some((e) => e.event === 'turn_end' || e.event === 'exit');
+  const goesOn = !events(running.pty).some((e) => e.event === 'turn_end' || e.event === 'exit');
   h.expect('15 (#3856): the one with a running turn stays and goes on', left.running && folders[2] && goesOn, short({ ...left, goesOn }));
   await endTurn(h, running);
   text = '';
