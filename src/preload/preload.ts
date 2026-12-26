@@ -513,6 +513,11 @@ const electronAPI = {
       ipcRenderer.on(IPC.PTY_DATA, listener);
       return () => { ipcRenderer.removeListener(IPC.PTY_DATA, listener); };
     },
+    // How much live output the renderer is done with, so main stops reading a
+    // pane that outruns it (main/ipc/handlers/rendererOutputFlow.ts).
+    ackOutput: (id: string, chars: number) => {
+      ipcRenderer.send(IPC.PTY_OUTPUT_ACK, id, chars);
+    },
     // `signal` is the killing signal (non-zero) or null/0 for a normal exit;
     // node-pty reports a signalled process with exitCode 0.
     onExit: (callback: (id: string, exitCode: number, signal?: number | null) => void) => {

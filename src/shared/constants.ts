@@ -6,6 +6,10 @@ export const IPC = {
   // Main → renderer: a pty:write for this id was dropped (no live session
   // pipe, or the local fallback has no such pty). Payload: (id).
   PTY_WRITE_DROPPED: 'pty:write-dropped',
+  // Renderer → main: the renderer is done with this many chars of a pane's live
+  // output. Payload: (id, chars); ('', 0) once when a page starts listening.
+  // See main/ipc/handlers/rendererOutputFlow.ts.
+  PTY_OUTPUT_ACK: 'pty:output-ack',
   // A whole launch line (a resume) typed into a pane: main applies the bot
   // worker merge guard first (main/agents/botWorkerMergeGuard.ts).
   PTY_WRITE_LAUNCH: 'pty:write-launch',
