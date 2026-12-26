@@ -8,7 +8,7 @@
  *      the EXACT update.electronjs.org/<repo>/win32/<version> feed URL.
  *   2. darwin-arm64 polls its OWN feed segment and manifest file, so the two
  *      platforms can never be served each other's artifacts.
- *   3. on every other platform (linux, Intel macOS — no build is produced) the
+ *   3. on every other platform (linux, Intel macOS, Windows on ARM) the
  *      updater is inert: no auto-check timer, UPDATE_CHECK resolves
  *      not-available, and UPDATE_INSTALL never touches the network, even
  *      though all OSes share one GitHub release's assets.
@@ -48,7 +48,8 @@ function quitHooks() {
 /** Platforms with no in-app updater: [platform, arch]. */
 const UNSUPPORTED: ReadonlyArray<readonly [NodeJS.Platform, string]> = [
   ['linux', 'x64'],
-  ['darwin', 'x64'], // Intel macOS — no build is produced
+  ['darwin', 'x64'], // Intel macOS — built, not released
+  ['win32', 'arm64'], // Windows on ARM — built, not released; the win32 feed is x64
 ];
 
 const realPlatform = process.platform;
