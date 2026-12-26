@@ -437,6 +437,8 @@ export const IPC = {
   // Read what Settings › Updates must say even when no event reached it:
   // in-app updates are off for this instance (a data suffix), or the
   // published update failed verification and is not retried until it changes.
+  /** Whether installing now can leave the running panes alone (Windows). */
+  UPDATE_KEEPS_PANES: 'update:keeps-panes',
   UPDATE_GET_NOTICE: 'update:get-notice',
   // Settings sync (renderer → main)
   TOAST_ENABLED: 'settings:toast-enabled',

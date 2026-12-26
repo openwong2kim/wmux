@@ -675,9 +675,14 @@ function usePendingInstallNotice(
     // user pressed Install again) replaces it instead of stacking a copy.
     let sacToastId: string | null = null;
 
-    const announce = (version: string, currentVersion: string): void => {
+    const announce = async (version: string, currentVersion: string): Promise<void> => {
       if (cancelled || announcedVersion === version) return;
       announcedVersion = version;
+      // Asked when it is said: whether the panes stay depends on the daemon
+      // connected right now (AutoUpdater.daemonOutlivesInstall).
+      const keepsPanes = await window.electronAPI.updater.keepsPanes?.().catch(() => false) ?? false;
+      // The component went away, or a newer release took over, while asking.
+      if (cancelled || announcedVersion !== version) return;
       if (announcedToastId) useStore.getState().dismissToast(announcedToastId);
       announcedToastId = useStore.getState().pushToast({
         level: 'info',
@@ -685,10 +690,12 @@ function usePendingInstallNotice(
         // t() interpolates; a hand-rolled `.replace()` chain substitutes only
         // the FIRST occurrence of each placeholder, so a locale that names a
         // version twice would silently ship a raw `{version}`.
-        message: t('update.readyToInstall', { version, current: currentVersion }),
+        message: keepsPanes
+          ? t('update.readyToInstallKeepsPanes', { version, current: currentVersion })
+          : t('update.readyToInstall', { version, current: currentVersion }),
         action: {
           label: t('update.installNow'),
-          // Every pane closes with the app — the toast is the last warning,
+          // Panes can close with the app — the toast is the last warning,
           // so the label says "install", not something softer.
           onClick: () => {
             installRequestedAt = Date.now();

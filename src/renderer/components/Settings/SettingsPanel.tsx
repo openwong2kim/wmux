@@ -1461,6 +1461,18 @@ function UpdateStatus() {
     return () => { cancelled = true; };
   }, []);
 
+  // Whether the running panes can stay up through the install. Until it is
+  // known the row warns.
+  const [keepsPanes, setKeepsPanes] = useState(false);
+  useEffect(() => {
+    if (state !== 'downloaded') return;
+    let cancelled = false;
+    void window.electronAPI.updater.keepsPanes?.()
+      .then((keeps) => { if (!cancelled) setKeepsPanes(keeps); })
+      .catch(() => { /* the row keeps its warning */ });
+    return () => { cancelled = true; };
+  }, [state]);
+
   // Same pull, for what no event may have reached this panel with.
   useEffect(() => {
     const read = window.electronAPI?.updater?.getNotice;
@@ -1570,13 +1582,14 @@ function UpdateStatus() {
               {t('settings.updateVerifyFailed', { version: verifyFailedVersion })}
             </span>
           )}
-          {/* #866: the Windows install has to run against a dead tree, so the
-              daemon goes down with the app and live panes do not survive it.
+          {/* #866: the Windows install has to run against a dead tree, so a
+              daemon that runs from it goes down with the app and live panes do
+              not survive it. One with its own copy of the app stays up.
               Said before the button is pressed, not after — the old copy
               promised the opposite ("sessions persist in the daemon"). */}
           {state === 'downloaded' && (
             <span className="ui-field-description">
-              {t('settings.updateEndsSessions')}
+              {keepsPanes ? t('settings.updateKeepsPanes') : t('settings.updateEndsSessions')}
             </span>
           )}
           {state === 'downloading' && (
