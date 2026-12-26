@@ -207,7 +207,7 @@ class RustPty implements TerminalPty {
     this.pumpNow();
     if (this.handleFlowControl && data === (this.options.flowControlPause ?? '\x13')) { this.pause(); return; }
     if (this.handleFlowControl && data === (this.options.flowControlResume ?? '\x11')) { this.resume(); return; }
-    const input = this.escaped?.(data) ?? data;
+    const input = this.escaped ? this.escaped(data) : data;
     const bytes = typeof input === 'string' ? Buffer.from(input) : input;
     if (this.inputClosed || !bytes.length) return;
     // Take what the writer drained since the last wake before deciding on this write.

@@ -23,22 +23,30 @@ export const CTRL_BREAK_WIN32 = '\x1b[3;70;0;1;8;1_\x1b[3;70;0;0;8;1_';
 // eslint-disable-next-line no-control-regex -- the record starts with ESC
 const KEY_RECORD = /\x1b\[\d+;\d+;\d+;[01];\d+;\d+_/;
 
+/** A longer write that ends in ESC may be cut in the middle of a sequence. */
+const TYPED_BYTES = 64;
+
 /**
  * Escape after a key record. Once ConPTY has read one record, it takes a lone
  * ESC for the start of the next and holds it until another key comes, for the
  * rest of the pane's life (measured: Escape, then `a`, reached the program as
- * one `ESC a`). So from the first record written to a pane on, a write that is
- * only Escape goes out as records too. Until then nothing changes.
+ * one `ESC a`). So from the first record written to a pane on, an Escape at
+ * the end of a write (keys typed fast can share one) goes out as records too.
+ * Until then nothing changes.
  *
  * One per ConPTY; pass every write through it, in order.
  */
-export function escapeAfterKeyRecord(): <T extends string | Uint8Array>(data: T) => T | string {
+export function escapeAfterKeyRecord(): (data: string | Buffer) => string | Buffer {
   let seen = false;
   return (data) => {
-    const text = typeof data === 'string' ? data : data.includes(0x1b) ? Buffer.from(data).toString('latin1') : '';
+    if (!data.includes('\x1b')) return data;
+    const text = typeof data === 'string' ? data : data.toString('latin1');
+    seen ||= KEY_RECORD.test(text);
     // eslint-disable-next-line no-control-regex -- the key is ESC
-    if (seen && /^\x1b+$/.test(text)) return ESCAPE_WIN32.repeat(text.length);
-    if (!seen && KEY_RECORD.test(text)) seen = true;
-    return data;
+    const escapes = seen && text.length <= TYPED_BYTES ? /\x1b+$/.exec(text)?.[0].length ?? 0 : 0;
+    if (!escapes) return data;
+    const records = ESCAPE_WIN32.repeat(escapes);
+    return typeof data === 'string' ? data.slice(0, -escapes) + records
+      : Buffer.concat([data.subarray(0, -escapes), Buffer.from(records)]);
   };
 }
