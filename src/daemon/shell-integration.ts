@@ -74,7 +74,10 @@ import { windowsPowerShellPolicyArgs } from '../shared/pwshExecutionPolicy';
 // v15: the bash integration's encoder writes two digits per byte on bash 3.2
 // (macOS's /bin/bash) too. A folder with a non-ASCII name was reported as
 // `%FFFFFFFFFFFFFFED…`, and a split of the pane opened in the home folder.
-const INTEGRATION_VERSION = 15;
+// v16: the bash integration reads the login files in Git Bash. ShellDetector
+// opens it with --login, which --rcfile replaced, so /etc/profile never ran
+// and LANG, SSH_ASKPASS and ~/bin in front of PATH were missing.
+const INTEGRATION_VERSION = 16;
 
 // -----------------------------------------------------------------------
 // Codex shared-server seed guard (v12) — shared by the bash and zsh scripts.
@@ -584,10 +587,46 @@ if [ "\${WMUX_SHELL_INTEGRATION:-1}" = "0" ]; then
 fi
 
 # Source the user's normal rc files first so we layer on top of their setup.
-if [ -r "\$HOME/.bashrc" ] && [ -z "\${__WMUX_BASHRC_SOURCED:-}" ]; then
+# Git Bash (MSYSTEM set) opens login shells, but bash ignores --rcfile with
+# --login: read what a login shell reads here. A login file that loads .bashrc
+# itself (the usual one does) has done so already: the DEBUG trap sees it run.
+if [ -z "\${__WMUX_BASHRC_SOURCED:-}" ]; then
   export __WMUX_BASHRC_SOURCED=1
+  __wmux_rc=1
+  if [ -n "\${MSYSTEM:-}" ]; then
+    # These files were not read here before: they do not move the pane out of
+    # its folder, or its agent to another account than the pane was given.
+    __wmux_dir="$PWD"
+    __wmux_claude="\${CLAUDE_CONFIG_DIR-}"
+    __wmux_codex="\${CODEX_HOME-}"
+    # Without these MSYS2's own profile goes to the home folder and drops the
+    # PATH the pane got (Git for Windows keeps both).
+    CHERE_INVOKING=1
+    __wmux_path_type="\${MSYS2_PATH_TYPE-}"
+    MSYS2_PATH_TYPE="\${MSYS2_PATH_TYPE:-inherit}"
+    # shellcheck disable=SC1091
+    [ -r /etc/profile ] && . /etc/profile
+    unset CHERE_INVOKING
+    [ -n "$__wmux_path_type" ] || unset MSYS2_PATH_TYPE
+    for __wmux_profile in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+      [ -r "$__wmux_profile" ] || continue
+      trap 'case "\${BASH_SOURCE[0]}" in .bashrc | */.bashrc) __wmux_rc=; trap - DEBUG ;; esac' DEBUG
+      set -T
+      # shellcheck disable=SC1090
+      . "$__wmux_profile"
+      set +T
+      # The login file may have set a trap of its own.
+      case "$(trap -p DEBUG)" in *__wmux_rc=*) trap - DEBUG ;; esac
+      break
+    done
+    [ "$PWD" = "$__wmux_dir" ] || builtin cd -- "$__wmux_dir"
+    [ -z "$__wmux_claude" ] || export CLAUDE_CONFIG_DIR="$__wmux_claude"
+    [ -z "$__wmux_codex" ] || export CODEX_HOME="$__wmux_codex"
+    unset __wmux_profile __wmux_dir __wmux_claude __wmux_codex __wmux_path_type
+  fi
   # shellcheck disable=SC1091
-  . "\$HOME/.bashrc"
+  [ -n "$__wmux_rc" ] && [ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc"
+  unset __wmux_rc
 fi
 
 # After the user's rc (so an existing codex function is seen) and after the
