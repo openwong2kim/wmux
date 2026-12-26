@@ -12,6 +12,9 @@ import { adoptTerminalPty, bundledConptyPath, spawnTerminalPty, type TerminalPty
 const native = (() => {
   try { return loadNativeTerminalCore('pane-handover-v1'); } catch { return null; }
 })();
+it.runIf(process.env.WMUX_REQUIRE_PANE_HANDOVER === '1')('the core can hand panes over here (else every case below is skipped)', () => {
+  expect(native).not.toBeNull();
+});
 const core = process.platform === 'win32' && native ? nativeCorePath() : '';
 /** The built `wmux-native` (native-hooks.yml names it); the reaper's cases skip without it. */
 const helper = process.env.WMUX_NATIVE_HOOKS_BIN ?? '';
@@ -211,15 +214,16 @@ setInterval(() => { if (!alive(child)) process.exit(0); if (Date.now() > by) pro
   // Else the terminal never hangs up, and on macOS its programs cannot finish
   // their exit (paneHangup.engines.os.test.ts sees that there).
   it.runIf(process.platform === 'linux')('a closed pane keeps no descriptor of its terminal', async () => {
-    const pty = spawnTerminalPty('/bin/sh', ['-c', 'tty; sleep 60'], { cols: 100, rows: 30 }) as TerminalPty;
-    let text = '';
-    pty.onData((d) => { text += d; });
-    await until(() => /pts\/\d+\r/.test(text));
-    const index = /pts\/(\d+)/.exec(text)![1];
-    const masters = (): number => fs.readdirSync('/proc/self/fdinfo').filter((fd) => {
-      try { return new RegExp(`^tty-index:\\s*${index}$`, 'm').test(fs.readFileSync(`/proc/self/fdinfo/${fd}`, 'utf8')); } catch { return false; }
-    }).length;
-    expect(masters()).toBeGreaterThan(0);
+    // The terminals this process holds a master of, by index: read from its own
+    // descriptors, not from what the `tty` of the machine prints.
+    const terminals = (): string[] => fs.readdirSync('/proc/self/fdinfo').flatMap((fd) => {
+      try { return /^tty-index:\s*(\d+)$/m.exec(fs.readFileSync(`/proc/self/fdinfo/${fd}`, 'utf8'))?.[1] ?? []; } catch { return []; }
+    });
+    const before = terminals();
+    const pty = spawnTerminalPty('/bin/sh', ['-c', 'sleep 60'], { cols: 100, rows: 30 }) as TerminalPty;
+    const index = terminals().find((i) => !before.includes(i));
+    expect(index).toBeDefined();
+    const masters = (): number => terminals().filter((i) => i === index).length;
     pty.kill();
     pty.dispose!();
     await until(() => masters() === 0, 5_000);
