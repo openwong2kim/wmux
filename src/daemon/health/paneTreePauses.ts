@@ -12,6 +12,8 @@
 //     it recovers any session, continues and then ends what that file names
 //     (each pid checked against its recorded start time), since those panes
 //     are gone.
+//   - a daemon that becomes the next one in place, panes and all
+//     (paneHandover.ts), leaves them paused, and the next goes on with the pause.
 // The record is written before the first signal and again whenever a pause
 // adds a process.
 //
@@ -102,6 +104,8 @@ export class PaneTreePauses {
   /** What an earlier daemon left paused and could not be ended at start: kept
    *  in the file so the next start tries again, never a pane's pause. */
   private leftovers: PausedRecord[] = [];
+  /** Pauses of panes the daemon before this one left running, until takeOver. */
+  private fromLast: PausedRecord[] = [];
   private readonly busy = new Set<string>();
   /** Panes that closed while an act on them ran: that act ends what it stopped. */
   private readonly closedDuringAct = new Set<string>();
@@ -116,7 +120,7 @@ export class PaneTreePauses {
   }
 
   isPaused(sessionId: string): boolean {
-    return this.records.has(sessionId);
+    return this.records.has(sessionId) || this.fromLast.some((r) => r.sessionId === sessionId);
   }
 
   pausedAt(sessionId: string): number | undefined {
@@ -131,7 +135,7 @@ export class PaneTreePauses {
   /** Serialized writes of the whole set, so an older write never lands last.
    *  Rejects when the write fails (persist() logs it instead). */
   private persistStrict(): Promise<void> {
-    const snapshot = [...this.records.values(), ...this.leftovers].map((r) => ({ ...r, entries: [...r.entries] }));
+    const snapshot = [...this.records.values(), ...this.leftovers, ...this.fromLast].map((r) => ({ ...r, entries: [...r.entries] }));
     this.saving = this.saving.catch(() => undefined).then(() => this.deps.store.save(snapshot));
     return this.saving;
   }
@@ -281,11 +285,50 @@ export class PaneTreePauses {
     }
   }
 
+  /** In place of resumeAllForShutdown, when this process becomes the next daemon: its panes stay paused. Synchronous. */
+  leaveForNext(): void {
+    // A pause still being made is undone, as at any exit.
+    const left = [...this.records.values()].filter((r) => this.announced.has(r.sessionId));
+    const all = [...this.leftovers, ...left.map((r) => ({ ...r, leftBy: this.deps.signal.selfPid }))];
+    try {
+      this.deps.store.saveSync(all);
+    } catch (err) {
+      this.deps.log?.(`paused-trees.json write at a handover failed, so the paused panes go on: ${String(err)}`);
+      this.resumeAllForShutdown();
+      return;
+    }
+    for (const { sessionId } of left) this.records.delete(sessionId);
+    this.leftovers = all;
+    this.resumeAllForShutdown();
+    // Behind a write that was under way.
+    void this.persist();
+  }
+
+  /** At start, after the sessions are recovered: the panes this daemon took over stay paused, the others' processes end. */
+  async takeOver(): Promise<void> {
+    const left = this.fromLast;
+    this.fromLast = [];
+    if (left.length === 0) return;
+    const gone: PausedRecord[] = [];
+    for (const { leftBy: _leftBy, ...record } of left) {
+      if (this.deps.pane(record.sessionId)?.pid !== record.rootPid
+        || sameKernelStart(this.deps.signal.startOf(record.rootPid), record.rootStartKernel) !== true) gone.push(record);
+      // Continued by someone else meanwhile: then it is not paused any more.
+      else if (this.deps.signal.state(record.rootPid) === 'stopped') this.set(record.sessionId, record);
+    }
+    await this.end(gone);
+  }
+
   /** At start, before any session is recovered: end what a crashed daemon left paused. */
   async endLeftovers(): Promise<void> {
     if (!this.supported) return;
     const left = this.deps.store.load();
     if (left.length === 0) return;
+    this.fromLast = left.filter((r) => r.leftBy === this.deps.signal.selfPid);
+    await this.end(left.filter((r) => !this.fromLast.includes(r)));
+  }
+
+  private async end(left: PausedRecord[]): Promise<void> {
     const kept: PausedRecord[] = [];
     await Promise.all(left.map(async (record) => {
       let survivors: PausedRecord['entries'];
@@ -300,7 +343,7 @@ export class PaneTreePauses {
         + (survivors.length > 0 ? `; still pending: ${survivors.map((e) => e.pid).join(', ')}` : ''));
       if (survivors.length > 0) kept.push({ ...record, entries: survivors });
     }));
-    this.leftovers = kept;
+    this.leftovers.push(...kept);
     await this.persist();
   }
 }

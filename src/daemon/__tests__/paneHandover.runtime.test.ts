@@ -59,7 +59,8 @@ const running = (...args: string[]) => win ? {
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const read = (name: string): string => fs.readFileSync(path.join(home, name), 'utf8').trim();
 
-async function rpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+/** `asApp`: over a connection that said it is the app, which some calls are kept for. */
+async function rpc<T>(method: string, params: Record<string, unknown> = {}, asApp = false): Promise<T> {
   const socket = net.connect(read('daemon-pipe'));
   try {
     return await new Promise<T>((resolve, reject) => {
@@ -73,6 +74,7 @@ async function rpc<T>(method: string, params: Record<string, unknown> = {}): Pro
         const reply = JSON.parse(line) as { ok: boolean; result: T; error?: unknown };
         if (reply.ok) resolve(reply.result); else reject(new Error(`${method}: ${JSON.stringify(reply.error)}`));
       });
+      if (asApp) socket.write(`${JSON.stringify({ id: 'app', method: 'daemon.client.identify', params: { role: 'main' }, token: read('daemon-auth-token') })}\n`);
       socket.write(`${JSON.stringify({ id: 't', method, params, token: read('daemon-auth-token') })}\n`);
     });
   } finally { socket.destroy(); }
@@ -176,6 +178,67 @@ setInterval(() => {}, 1000);
     await until(() => pids.map(alive), (up) => !up.includes(true), 'the closed pane ends both');
     await rpc('daemon.shutdown');
     await until(() => second.exitCode, (code) => code !== null, 'the second daemon ends');
+  }, 120_000);
+
+  // ConPTY passes on what its screen looks like, not every byte, so 8 MB of it would say nothing on Windows.
+  it.skipIf(win)('keeps what a long-running program set before the saved text began, and is asked twice at once without harm', async () => {
+    fs.mkdirSync(home, { recursive: true });
+    const program = path.join(home, 'long.cjs');
+    fs.writeFileSync(program, `
+process.stdout.write('\\x1b[?1049h\\x1b[?2004h');
+let n = 0;
+const row = 'x'.repeat(99) + '\\r\\n';
+(function more() { if (n++ < 95) process.stdout.write(row.repeat(1000), more); else console.log('long done'); })();
+process.stdin.on('data', (d) => { if (String(d).includes('ping')) console.log('pong ' + process.pid); });
+`);
+    await startDaemon();
+    const id = 'long-pane';
+    await rpc('daemon.createSession', { id, cwd: home, cols: 100, rows: 30, ...running(program) });
+    await until(() => text(id), (s) => s.includes('long done'), 'more than a ring of output');
+    const next = { file: runtime, args: daemonProcessArgs(bundle), env: { ...asNode, WMUX_SPAWNED_BY_VERSION: '99.0.0' } };
+    const answers = await Promise.all([1, 2].map(() => rpc('daemon.handOver', { next })));
+    expect(answers).toEqual([1, 2].map(() => expect.objectContaining({ status: 'ok', panes: 1 })));
+    await until(() => rpc<{ spawnedByVersion: string }>('daemon.ping'), (p) => p.spawnedByVersion === '99.0.0', 'the next daemon answers');
+
+    await rpc('daemon.attachSession', { id });
+    const pane = net.connect(path.join(home, `session-${id}.sock`));
+    sockets.push(pane);
+    let live = '';
+    pane.on('data', (d) => { live += d.toString(); });
+    await new Promise<void>((resolve, reject) => { pane.once('connect', resolve); pane.once('error', reject); });
+    pane.write(`${read('daemon-auth-token')}\n`);
+    await until(() => live, (s) => s.includes('long done'), 'the pane is attached');
+    expect(['\x1b[?1049h', '\x1b[?2004h'].filter((mode) => !live.includes(mode))).toEqual([]);
+    pane.write('ping\r');
+    await until(() => live, (s) => s.includes('pong'), 'the program answers');
+    await rpc('daemon.shutdown');
+    await until(() => daemons.at(-1)!.exitCode, (code) => code !== null, 'the last daemon ends');
+  }, 120_000);
+
+  it.skipIf(win)('a paused pane stays paused, and goes on in the next daemon only when it is resumed', async () => {
+    fs.mkdirSync(home, { recursive: true });
+    const count = path.join(home, 'count');
+    await startDaemon();
+    const id = 'paused-pane';
+    await rpc('daemon.createSession', { id, cmd: '/bin/sh', cwd: home, cols: 100, rows: 30 });
+    await rpc('daemon.attachSession', { id });
+    const pane = net.connect(path.join(home, `session-${id}.sock`));
+    sockets.push(pane);
+    await new Promise<void>((resolve, reject) => { pane.once('connect', resolve); pane.once('error', reject); });
+    pane.write(`${read('daemon-auth-token')}\n`);
+    const ticksNow = (): number => fs.statSync(count).size;
+    await until(() => { pane.write(`(while :; do printf . >> '${count}'; sleep 0.05; done)\r`); return ticksNow(); }, (n) => n > 5, 'the program runs');
+    expect(await rpc('session.treePause', { sessionId: id }, true)).toEqual({ ok: true });
+    const before = ticksNow();
+    const next = { file: runtime, args: daemonProcessArgs(bundle), env: { ...asNode, WMUX_SPAWNED_BY_VERSION: '99.0.0' } };
+    expect(await rpc('daemon.handOver', { next })).toMatchObject({ status: 'ok', panes: 1 });
+    await until(() => rpc<{ spawnedByVersion: string }>('daemon.ping'), (p) => p.spawnedByVersion === '99.0.0', 'the next daemon answers');
+    await until(() => rpc('session.treePausedList', {}, true), (list) => JSON.stringify(list).includes(id), 'the next daemon lists it as paused');
+    expect(ticksNow()).toBe(before);
+    expect(await rpc('session.treeResume', { sessionId: id }, true)).toEqual({ ok: true });
+    await until(ticksNow, (n) => n > before + 5, 'it goes on');
+    await rpc('daemon.shutdown');
+    await until(() => daemons.at(-1)!.exitCode, (code) => code !== null, 'the last daemon ends');
   }, 120_000);
 
   it('keeps a resume offer nobody has used yet, makes none for a pane that never had one, and finds the text of a pane that was not saved in time', async () => {

@@ -56,6 +56,8 @@ export interface PausedRecord {
   at: number;
   /** Paused by auto-pause (autoPausePolicy.ts), not by the owner. */
   by?: 'auto';
+  /** The pid of the daemon that left it, and its pane, to the next one in the same process (paneHandover.ts). */
+  leftBy?: number;
   /** In pause order: the shell first, then top-down, then detached processes. */
   entries: PausedEntry[];
 }

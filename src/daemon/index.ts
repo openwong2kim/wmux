@@ -9181,7 +9181,7 @@ function registerRpcHandlers(
   // daemon.handOver — daemon.shutdown for a restart that keeps the panes: they
   // go to the daemon the caller starts next (paneHandover.ts). `refused`: this
   // daemon goes on as it was, and nothing was lost. `again`: only for now.
-  pipeServer.onRpc('daemon.handOver', async (params) => {
+  const handOver = async (params: Record<string, unknown>) => {
     if (shuttingDown) return { status: 'refused', reason: 'the daemon is stopping' };
     const asked = process.platform === 'win32' ? undefined : parseNextDaemon(params['next']);
     const unable = asked === undefined ? null : cannotBecome(asked);
@@ -9208,7 +9208,11 @@ function registerRpcHandlers(
     }
     log('info', `[handover] refused: ${reason}`);
     return { status: 'refused', reason, ...(again ? { again } : {}) };
-  });
+  };
+  // One move at a time: whoever asks during one gets its answer. A second would
+  // stop and start the same panes' output across the first.
+  let moving: ReturnType<typeof handOver> | null = null;
+  pipeServer.onRpc('daemon.handOver', (params) => (moving ??= handOver(params).finally(() => { moving = null; })));
 }
 
 let ableToHandOver: boolean | undefined;
@@ -10744,7 +10748,11 @@ async function shutdown(
   if (!opts.letGo) nativePaneStop.disarm();
   // A stopped process ignores the hangup the closing terminals send: every
   // paused tree is continued first, so it ends or lives on like any pane's.
-  try { paneTreePausesRef?.resumeAllForShutdown(); } catch { /* best effort */ }
+  // Panes this process keeps as the next daemon stay paused.
+  try {
+    if (opts.letGo && opts.keepLock) paneTreePausesRef?.leaveForNext();
+    else paneTreePausesRef?.resumeAllForShutdown();
+  } catch { /* best effort */ }
   noteExitReason(`shutdown (${signal})`);
   gateFlag?.stop();
   stopPushRecovery?.();
@@ -13373,6 +13381,7 @@ async function main(): Promise<void> {
   await paneTreePausesRef.endLeftovers();
   const maxRecover = Math.min(config.session.maxSessions, MAX_RECOVER_SESSIONS);
   await recoverSessions(stateWriter, sessionManager, processMonitor, maxRecover);
+  await paneTreePausesRef.takeOver();
   // Install only after the complete recovery pass; an early partial manager
   // snapshot must not overwrite sessions still waiting to be recovered.
   persistCodexRelayState = (id,owner) => {

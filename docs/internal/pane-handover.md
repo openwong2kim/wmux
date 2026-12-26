@@ -68,6 +68,10 @@ the lock, pid file and boot marker again before `execve`, so nobody takes the
 short silence for a dead daemon and starts a second one. If `execve` fails, the
 process ends and the panes are recovered as after a restart.
 
+A paused pane stays paused. Its record in `paused-trees.json` then names the
+process that left it, and only a daemon in that same process goes on with the
+pause. Any other ends what is still stopped, as after a crash.
+
 That covers an update. A crash on macOS and Linux still ends the panes.
 
 ### What moves with a pane

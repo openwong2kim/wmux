@@ -1139,7 +1139,9 @@ impl NativeTransport {
             fn CancelSynchronousIo(thread: *mut std::ffi::c_void) -> i32;
         }
         let Some(reader) = &self.reader else { return };
-        self.leave();
+        if !self.leave() {
+            return;
+        }
         let Ok(thread) = std::os::windows::io::AsHandle::as_handle(reader).try_clone_to_owned()
         else {
             return;
@@ -1250,11 +1252,12 @@ impl NativeTransport {
         self.state.leave.load(Ordering::Acquire) && self.ended()
     }
     /// Nothing reads from here on but what was read already. A viewer that
-    /// holds the output must not keep it from ending.
-    fn leave(&self) {
+    /// holds the output must not keep it from ending. False when it was asked
+    /// to already.
+    fn leave(&self) -> bool {
         let mut holds = self.state.holds.lock().unwrap_or_else(|p| p.into_inner());
-        self.state.leave.store(true, Ordering::Release);
         holds.clear();
+        !self.state.leave.swap(true, Ordering::AcqRel)
     }
     fn read_on(&mut self) -> Result<()> {
         if !self.output_left() {
@@ -1279,7 +1282,11 @@ impl NativeTransport {
     /// reads go on until `eof` returns the last of what was taken out of it.
     #[napi(catch_unwind)]
     pub fn leave_output(&self) {
-        self.leave();
+        // One wake for one `resume_output`, which takes it out again: a second
+        // one left behind would read as a close, and end the pane.
+        if !self.leave() {
+            return;
+        }
         // Wakes a reader waiting on the terminal, which then sees `leave`.
         if let Some(cancel) = &*self.state.cancel.lock().unwrap_or_else(|p| p.into_inner()) {
             let _ = (&*cancel).write(&[0]);

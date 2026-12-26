@@ -305,6 +305,7 @@ import { ensureDaemon, killDaemonByPidFile, describeDaemonKillOutcome, killVerif
 import { setWorkerFenceRuntime } from './agents/botWorkerFence';
 import { existsSync } from 'node:fs';
 import { DaemonRespawnController } from './daemon/DaemonRespawnController';
+import { HANDOVER_BUDGET_MS } from './daemon/daemonReplacement';
 import { createDaemonExitWatch } from './daemon/daemonExitWatch';
 import { loadConfig, getWmuxDir, isFailClosedConfig } from '../daemon/config';
 import { atomicWriteJSON } from '../daemon/util/atomicWrite';
@@ -4168,8 +4169,9 @@ async function abortInstallQuit(): Promise<void> {
  */
 const QUIT_HARD_DEADLINE_MS = 20_000;
 
-/** How long a quit waits for the daemon that goes on with the panes. A start takes a second or two. */
-const MOVING_PANES_WAIT_MS = 10_000;
+/** How long a quit waits for the daemon that goes on with the panes: the most the old one may take to
+ *  leave them (seconds, as a rule), then its end and a start. Gone earlier, nobody would start that daemon. */
+const MOVING_PANES_WAIT_MS = HANDOVER_BUDGET_MS + 10_000;
 
 /** How long the agent factory's modules get to dispose on quit. */
 const FACTORY_DISPOSE_TIMEOUT_MS = 3_000;
@@ -4199,12 +4201,12 @@ app.on('before-quit', async (e) => {
   //
   // Deliberately never cleared: a normal quit exits long before it fires, and
   // clearing it anywhere would reintroduce a window in which nothing is armed.
-  const quitDeadline = setTimeout(() => {
-    console.error(`[Main] before-quit did not finish within ${QUIT_HARD_DEADLINE_MS}ms — forcing app.exit(0)`);
-    logLine('error', 'main', `before-quit hard deadline (${QUIT_HARD_DEADLINE_MS}ms) fired — forcing exit`);
+  const armQuitDeadline = (ms: number): NodeJS.Timeout => setTimeout(() => {
+    console.error(`[Main] before-quit did not finish within ${ms}ms — forcing app.exit(0)`);
+    logLine('error', 'main', `before-quit hard deadline (${ms}ms) fired — forcing exit`);
     app.exit(0);
-  }, QUIT_HARD_DEADLINE_MS);
-  quitDeadline.unref();
+  }, ms).unref();
+  const quitDeadline = armQuitDeadline(QUIT_HARD_DEADLINE_MS);
 
   // Broker dies with the app: shims exit and hosts mark the server down,
   // same visible behavior as the old per-agent child dying with wmux.
@@ -4448,6 +4450,9 @@ app.on('before-quit', async (e) => {
   }
 
   if (movingPanes) {
+    // The one exception to "never cleared": the later deadline is armed first.
+    armQuitDeadline(QUIT_HARD_DEADLINE_MS + MOVING_PANES_WAIT_MS);
+    clearTimeout(quitDeadline);
     logLine('info', 'main', 'quit: the next daemon is being started for the panes the last one left');
     let waitTimer: NodeJS.Timeout | undefined;
     await Promise.race([
