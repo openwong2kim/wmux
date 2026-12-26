@@ -273,6 +273,19 @@ jobs:
           # Loud, never fatal: a lost trend line must not fail the perf gate.
           exit 0
 
+      # The slow creep the per-run gate cannot see: the last 20 main runs against
+      # the per-CPU baseline (scripts/perf-startup-trend.mjs). After the publish
+      # step, so the line that turns it red is in the trend. Its exit code is the
+      # step's verdict; a trend that cannot be read fails it too.
+      - name: Cold start trend
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.produced.outputs.present == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin bench-history
+          git cat-file -p FETCH_HEAD:history.ndjson > out/bench-history.ndjson
+          node scripts/perf-startup-trend.mjs --history out/bench-history.ndjson --baseline bench/baseline-ci.json --summary "$GITHUB_STEP_SUMMARY"
+
   # #940: the fresh-runner confirmation. Runs on exactly one condition — the
   # bench job's gate went red AND the red reproduced on that same runner, the
   # one case a same-machine re-run cannot settle (it separates a transient
