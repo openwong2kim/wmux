@@ -4,7 +4,7 @@ import { OscParser } from './OscParser';
 import { TerminalNotificationParser } from './oscNotification';
 import { AgentDetector, agentDisplayToSlug } from './AgentDetector';
 import { ActivityMonitor } from './ActivityMonitor';
-import { parseOsc7Cwd, detectPromptCwd } from './cwdDetect';
+import { parseOsc7Cwd, detectPromptCwd, isCmdCwdReport } from './cwdDetect';
 import { isWslShell } from '../../shared/wslTarget';
 import { ClaudeTitleTurnEdge, sanitizeTitle, TitleForwardGate } from './titleDetect';
 import { IPC } from '../../shared/constants';
@@ -498,7 +498,7 @@ export class PTYBridge {
           // is ignored and the previous cwd stays.
           const cwd = wslDistro ? parseOsc7Cwd(event.data, null) : parseOsc7Cwd(event.data);
           if (cwd === null) break;
-          oscCwdSeen = true;
+          if (!isCmdCwdReport(event.data)) oscCwdSeen = true; // see DaemonPTYBridge
           updateCwd(ptyId, cwd);
           win.webContents.send(IPC.CWD_CHANGED, ptyId, cwd);
           break;

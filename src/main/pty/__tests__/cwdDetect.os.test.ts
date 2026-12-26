@@ -7,6 +7,15 @@ import { isPlausibleCwd } from '../../../shared/cwdShape';
 const HOSTS = ['', 'localhost', 'desktop', 'host', 'macbook.local', 'desktop-ab12'];
 
 describe('parseOsc7Cwd', () => {
+  it("takes cmd.exe's own path as it is: PROMPT cannot percent-encode", () => {
+    expect(parseOsc7Cwd('file:///C:\\Users\\me\\My Docs', HOSTS)).toBe('C:\\Users\\me\\My Docs');
+    expect(parseOsc7Cwd('file:///D:\\build%20cache', HOSTS)).toBe('D:\\build%20cache');
+    expect(parseOsc7Cwd('file:///D:\\\uD55C\uAE00 100%', HOSTS)).toBe('D:\\\uD55C\uAE00 100%');
+    expect(parseOsc7Cwd('file:///D:\\', HOSTS)).toBe('D:\\');
+    expect(parseOsc7Cwd('file:///\\\\server\\share', HOSTS)).toBeNull();
+    expect(parseOsc7Cwd('file://other-machine/C:\\Users', HOSTS)).toBeNull();
+  });
+
   it('converts a Windows OSC 7 URI to a native backslash path', () => {
     // This is the regression: the old code left "/C:/Users/me".
     expect(parseOsc7Cwd('file://DESKTOP/C:/Users/me', HOSTS)).toBe('C:\\Users\\me');

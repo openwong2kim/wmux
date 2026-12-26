@@ -9,7 +9,7 @@ import { TerminalNotificationParser } from '../main/pty/oscNotification';
 import { AgentDetector, drawsCodexBanner, type AgentEventStatus } from '../main/pty/AgentDetector';
 import { EvidenceRing, type EvidenceEntry, type EvidenceOutcome, type EvidenceSource, type StatusBranch } from '../shared/detectExplain';
 import { ActivityMonitor } from '../main/pty/ActivityMonitor';
-import { parseOsc7Cwd, detectPromptCwd } from '../main/pty/cwdDetect';
+import { parseOsc7Cwd, detectPromptCwd, isCmdCwdReport } from '../main/pty/cwdDetect';
 import { ClaudeTitleTurnEdge, sanitizeTitle, TitleForwardGate } from '../main/pty/titleDetect';
 import { RingBuffer } from './RingBuffer';
 import { PromptEventLog, parseOsc133Payload } from './PromptEventLog';
@@ -2794,7 +2794,9 @@ export class DaemonPTYBridge extends EventEmitter {
         // lifetime so screen text that happens to match a prompt regex (agent
         // TUI output printing "user@host:path$"-shaped strings — observed live
         // as a pane cwd stored as the literal "path") can never override it.
-        this.oscCwdSeen = true;
+        // Not for cmd.exe: a PowerShell started in it has no hook, and only the
+        // scraper follows that one.
+        if (!isCmdCwdReport(event.data)) this.oscCwdSeen = true;
         if (cwd !== this.lastEmittedOscCwd) {
           this.lastEmittedOscCwd = cwd;
           this.emit('cwd', { sessionId, cwd });
@@ -3019,6 +3021,7 @@ export class DaemonPTYBridge extends EventEmitter {
         if (detectedCwd !== null) {
           if (detectedCwd !== this.lastDetectedPromptCwd) {
             this.lastDetectedPromptCwd = detectedCwd;
+            this.lastEmittedOscCwd = null; // cmd.exe's next report is news again
             this.emit('cwd', { sessionId, cwd: detectedCwd });
           }
           promptBuffer = '';

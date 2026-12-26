@@ -293,6 +293,16 @@ describe('DaemonSessionManager', () => {
     }
   });
 
+  it('has cmd.exe report its folder in its prompt, and nothing else', () => {
+    const prompt = (id: string, params: { cmd: string; exec?: { command: string } }) => {
+      manager.createSession({ id, cwd: '.', env: { PROMPT: '$P$_$G' }, ...params });
+      return lastMockPty?.spawnEnv?.PROMPT;
+    };
+    expect(prompt('cmd-prompt', { cmd: 'C:\\Windows\\system32\\cmd.exe' })).toBe('$E]7;file:///$P$E\\$P$_$G');
+    expect(prompt('cmd-exec', { cmd: 'cmd.exe', exec: { command: 'npm test' } })).toBe('$P$_$G');
+    expect(prompt('fish-prompt', { cmd: 'fish' })).toBe('$P$_$G');
+  });
+
   it('trusts a supplied env verbatim except the auth token (forced identity preserved)', () => {
     manager.createSession({
       id: 'supplied-env',

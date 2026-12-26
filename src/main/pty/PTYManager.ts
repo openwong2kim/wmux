@@ -34,6 +34,7 @@ import { ShellDetector } from '../../shared/ShellDetector';
 import { forgetPtyShell, recordPtyShell } from './ptyShellRegistry';
 import { applyWslWorkerGit, type WslWorkerGitConfig, type WslWorkerGitPlan } from '../agents/wslWorkerGit';
 import { windowsPowerShellPolicyArgs } from '../../shared/pwshExecutionPolicy';
+import { reportCmdCwd } from '../../shared/cmdPrompt';
 
 export type ShellType = 'powershell' | 'bash' | 'cmd' | 'unknown';
 
@@ -169,12 +170,11 @@ export class PTYManager {
         break;
       }
       case 'cmd': {
-        // CMD: set PROMPT with OSC 7 escape for CWD reporting.
+        // CMD: PROMPT reports the CWD (OSC 7).
         // Windows-only — cmd.exe does not exist on macOS/Linux, and the
         // PROMPT env var has different semantics on Unix shells.
         if (!isWindows) break;
-        // $E = ESC, $P = current drive and path, $G = >
-        env['PROMPT'] = '$E]7;file://$COMPUTERNAME/$P$E\\$P$G';
+        reportCmdCwd(env);
         env[ENV_KEYS.SHELL_HOOK_ACTIVE] = '1';
         break;
       }
