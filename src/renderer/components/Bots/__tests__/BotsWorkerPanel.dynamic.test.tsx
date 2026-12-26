@@ -48,6 +48,33 @@ describe('BotsWorkerPanel', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('shows what was asked, folded, as plain text; nothing for a task nothing is kept of', async () => {
+    act(() => useStore.setState({ workspaces: [ws] } as never));
+    const w = window as unknown as { electronAPI: unknown };
+    const before = w.electronAPI;
+    cleanups.push(() => { w.electronAPI = before; });
+    let kept: unknown = { ok: true, text: '**Fix** <b>it</b>\nnow', cut: true };
+    const taskAsked = vi.fn(async () => kept);
+    w.electronAPI = { factory: { taskAsked } };
+    const panel = (taskId?: string) => <BotsWorkerPanel workspaceId="t1" hosted name="fix login" state={null} attention={false} {...(taskId && { taskId })} t={t} onClose={() => undefined} />;
+    const el = mount(panel('wtask-1'));
+    await act(async () => undefined);
+    const toggle = el.querySelector<HTMLButtonElement>('[data-bots-worker-asked-toggle]')!;
+    expect([toggle.textContent, toggle.getAttribute('aria-expanded')]).toEqual(['botsPage.asked.title', 'false']);
+    kept = { ok: true, text: '**Fix** <b>it</b>\nnow', cut: true, later: true };
+    await act(async () => toggle.click());
+    expect(taskAsked.mock.calls).toEqual([['wtask-1'], ['wtask-1']]);
+    expect(toggle.textContent).toBe('botsPage.asked.start');
+    const text = el.querySelector('[data-bots-worker-asked-text]')!;
+    expect(text.firstChild?.textContent).toBe('**Fix** <b>it</b>\nnow');
+    expect(el.querySelector('[data-bots-worker-asked-cut]')).not.toBeNull();
+    kept = { ok: false };
+    const none = mount(panel('wtask-2'));
+    const noTask = mount(panel());
+    await act(async () => undefined);
+    expect([none, noTask].map((x) => x.querySelector('[data-bots-worker-asked]'))).toEqual([null, null]);
+  });
+
   it('when not hosted, mounts nothing and offers Workspaces', () => {
     act(() => useStore.setState({ workspaces: [ws] } as never));
     const el = mount(<BotsWorkerPanel workspaceId="t1" hosted={false} name="fix login" state={null} attention={false} t={t} onClose={() => undefined} />);

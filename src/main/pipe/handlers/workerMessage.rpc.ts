@@ -10,6 +10,7 @@ import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryRouter } from '../../factory/factoryHost';
 import { getFactorySettings } from '../../factory/factorySettings';
 import { getBotRuntime } from '../../factory/BotRuntime';
+import { getTaskAsks } from '../../factory/taskAsks';
 import { getBotStore } from '../../factory/botStore';
 import { isWakeStoppedByOwner } from '../../factory/factoryStop';
 import { getTaskLedger } from '../../deck/taskLedgerHost';
@@ -36,7 +37,9 @@ export function registerWorkerMessageRpc(router: Pick<FactoryRouter, 'register'>
     const ports = deps.ports();
     if (!ports) return { ok: false, code: 'not_started', message: 'the agent factory has not started' };
     const refusalNow = (botId: string): string | null => (!deps.factoryEnabled() ? 'the agent factory is off' : deps.refusal(botId));
-    return deliverWorkerMessage({ ...ports, refusal: refusalNow }, limiter, ctx.bot.botId, { taskId: p.taskId, text: p.text });
+    const sent = await deliverWorkerMessage({ ...ports, refusal: refusalNow }, limiter, ctx.bot.botId, { taskId: p.taskId, text: p.text });
+    if (sent.ok) getTaskAsks()?.wroteAgain(sent.taskId);
+    return sent;
   });
 }
 

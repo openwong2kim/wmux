@@ -1440,6 +1440,12 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   (waiting or stale); a snoozed one shows Unsnooze. A move refused because
   the item changed meanwhile reads the list again and says so in one
   muted line. Read on open and on every bot event.
+- **What was asked (2026-12-25):** on top of a bot worker's panel, above
+  the line that says what it does now, one folded 11px muted toggle, **What
+  was asked** (**What was asked at the start** once the bot wrote to the
+  worker again). Open: the bot's own words as plain text, 12px `--text-sub`,
+  at most 200px high with a scroll of its own; a muted last line says when
+  they were cut. Nothing kept, no line. Not on the phone.
 - **Files (2026-12-25):** what a bot made, in one list in the same side
   panel, opened by a **Files** text button beside Work. The panel's head
   holds a segmented control, **Items | Files | Activity**, in the title's place (an

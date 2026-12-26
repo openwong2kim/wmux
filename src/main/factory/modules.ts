@@ -32,6 +32,7 @@ import './botWorkflowModule';
 import './botWorkItemsModule';
 import './botActivityModule';
 import './botWebReadModule';
+import './taskAsksModule';
 import '../pipe/handlers/memory.rpc';
 import '../pipe/handlers/workFolder.rpc';
 import './folderChangeModule';
