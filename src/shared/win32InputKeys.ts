@@ -16,3 +16,34 @@
 
 /** Escape: VK_ESCAPE 27, scan 1, Unicode 27, no modifiers. */
 export const ESCAPE_WIN32 = '\x1b[27;1;27;1;0;1_\x1b[27;1;0;0;0;1_';
+
+// eslint-disable-next-line no-control-regex -- the record starts with ESC
+const KEY_RECORD = /\x1b\[\d+;\d+;\d+;[01];\d+;\d+_/;
+
+/** A longer write that ends in ESC may be cut in the middle of a sequence. */
+const TYPED_BYTES = 64;
+
+/**
+ * Escape after a key record. Once ConPTY has read one record, it takes a lone
+ * ESC for the start of the next and holds it until another key comes, for the
+ * rest of the pane's life (measured: Escape, then `a`, reached the program as
+ * one `ESC a`). So from the first record written to a pane on, an Escape at
+ * the end of a write (keys typed fast can share one) goes out as records too.
+ * Until then nothing changes.
+ *
+ * One per ConPTY; pass every write through it, in order.
+ */
+export function escapeAfterKeyRecord(): (data: string | Buffer) => string | Buffer {
+  let seen = false;
+  return (data) => {
+    if (!data.includes('\x1b')) return data;
+    const text = typeof data === 'string' ? data : data.toString('latin1');
+    seen ||= KEY_RECORD.test(text);
+    // eslint-disable-next-line no-control-regex -- the key is ESC
+    const escapes = seen && text.length <= TYPED_BYTES ? /\x1b+$/.exec(text)?.[0].length ?? 0 : 0;
+    if (!escapes) return data;
+    const records = ESCAPE_WIN32.repeat(escapes);
+    return typeof data === 'string' ? data.slice(0, -escapes) + records
+      : Buffer.concat([data.subarray(0, -escapes), Buffer.from(records)]);
+  };
+}

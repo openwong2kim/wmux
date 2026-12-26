@@ -3,6 +3,7 @@ import { StringDecoder } from 'node:string_decoder';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { escapeAfterKeyRecord } from './win32InputKeys';
 import { describeNativeError, isNativeAllocFailure, loadNativeTerminalCore, type NativeTransport, type NativeOutputChunk } from './nativeTerminalCore';
 
 export interface TerminalPty extends IPty {
@@ -137,6 +138,7 @@ class RustPty implements TerminalPty {
   private readonly queued: Buffer[] = [];
   private queuedBytes = 0;
   private inputClosed = false;
+  private readonly escaped = globalThis.process.platform === 'win32' ? escapeAfterKeyRecord() : undefined;
   /** Set by the first dropped write; held until the queue empties. */
   private dropping = false;
   /** When the current run of refused reads began; undefined after a read succeeds. */
@@ -205,7 +207,8 @@ class RustPty implements TerminalPty {
     this.pumpNow();
     if (this.handleFlowControl && data === (this.options.flowControlPause ?? '\x13')) { this.pause(); return; }
     if (this.handleFlowControl && data === (this.options.flowControlResume ?? '\x11')) { this.resume(); return; }
-    const bytes = typeof data === 'string' ? Buffer.from(data) : data;
+    const input = this.escaped ? this.escaped(data) : data;
+    const bytes = typeof input === 'string' ? Buffer.from(input) : input;
     if (this.inputClosed || !bytes.length) return;
     // Take what the writer drained since the last wake before deciding on this write.
     if (this.queued.length) this.flushInput();
