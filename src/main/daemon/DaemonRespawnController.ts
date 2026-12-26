@@ -474,7 +474,8 @@ export class DaemonRespawnController {
         return client;
       }
       // Best for every pane: it moves to this app's own daemon and never stops.
-      const movable = verdict.older && answered.pid !== null && rep.handOver !== undefined && (await rep.prepareHandOver?.() ?? true);
+      // Preparing copies this app's daemon files, so only for one that can do it.
+      const movable = verdict.older && answered.pid !== null && rep.handOver !== undefined && pong?.handsOverPanes === true && (await rep.prepareHandOver?.() ?? true);
       // The app is quitting: nobody would take the panes.
       if (this.disposed) return client;
       let moved = (): void => { /* set below */ };

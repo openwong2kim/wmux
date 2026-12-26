@@ -2491,6 +2491,8 @@ export class DaemonPTYBridge extends EventEmitter {
      * `plain`.
      */
     shellMarks: 'exec' | 'integrated' | 'plain' = 'plain',
+    /** Of a program that runs on: sets the modes in force where the ring begins. */
+    modesBefore = '',
   ): void {
     // A respawn: the previous process's chunks are analysed against its own
     // state (interpreter, detector, ring) before any of it is replaced.
@@ -2524,6 +2526,7 @@ export class DaemonPTYBridge extends EventEmitter {
       if (!isNativeAllocFailure(error)) throw error;
       console.error(`[pty] ${sessionId}: recovered scrollback not read for mode tracking: ${describeNativeError(error)}`);
     }
+    if (modesBefore) interpreter.seedModes(modesBefore, ringBuffer.totalBytesWritten - ringBuffer.size);
     if (prefilled && prefilled.length > 0) {
       interpreter.seedModes(prefilled.toString('utf8'), ringBuffer.totalBytesWritten, prefilled);
     }

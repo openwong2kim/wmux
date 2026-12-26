@@ -11,6 +11,7 @@ import type { PhoneDecisionsConfig } from './approvals/decisionConfig';
 import type { NotifySinkConfig } from './push/WebhookSink';
 import type { PushPresenceSuppressionConfig } from './push/presence';
 import type { PaneAccountVendor, StoredHandoffFrom } from '../shared/phonePaneAccount';
+import type { SavedUsageLimit } from './usageLimit/UsageLimitRegistry';
 import type { REMOTE_DURABLE_MARKER } from '../shared/sshPcContract';
 
 /** Session lifecycle state */
@@ -203,6 +204,17 @@ export interface DaemonSession {
    * (paneHandover.ts): it cannot tell that shell from one whose agent ended.
    */
   resumeOffered?: true;
+  /**
+   * What a daemon that takes this pane over, still running, cannot read off
+   * its saved text (paneHandover.ts). Written only into the persisted state,
+   * and read for such a pane only: after a restart its program began anew.
+   */
+  runsOn?: {
+    /** Sets the terminal modes in force where the saved text begins: the program switched them on before that. */
+    modes?: string;
+    /** Its usage-limit hold, with the choice to continue once the limit resets. */
+    usageLimit?: SavedUsageLimit;
+  };
   /** Exact thread observed on this pane's owned Codex TUI relay. Never hook-derived. */
   codexRelayResume?: {threadId:string;cwd:string;codeHome:string;transcriptPath:string};
   /**

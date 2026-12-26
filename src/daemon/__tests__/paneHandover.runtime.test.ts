@@ -139,6 +139,32 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
     await until(() => second.exitCode, (code) => code !== null, 'the second daemon ends');
   }, 120_000);
 
+  // The console host of a pane that moved is the first daemon's child, not the second's. If the second
+  // does not know it, the pane's programs look like ones a terminal took over, which a close leaves running.
+  it.runIf(process.platform === 'win32')('closing a pane that moved ends a program that ignores it, and what that started without a console', async () => {
+    fs.mkdirSync(home, { recursive: true });
+    const program = path.join(home, 'stays.cjs');
+    const started = path.join(home, 'stays-pids');
+    fs.writeFileSync(program, `
+process.on('SIGHUP', () => {});
+const child = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { windowsHide: true, stdio: 'ignore' });
+require('fs').writeFileSync(process.argv[2], process.pid + ' ' + child.pid + ' .');
+setInterval(() => {}, 1000);
+`);
+    const first = await startDaemon();
+    const id = 'moved-pane';
+    await rpc('daemon.createSession', { id, cwd: home, cols: 100, rows: 30, ...running(program, started) });
+    const pids = (await until(() => fs.readFileSync(started, 'utf8'), (s) => s.endsWith('.'), 'both programs start')).split(' ').slice(0, 2).map(Number);
+    expect(await rpc('daemon.handOver')).toMatchObject({ status: 'ok', panes: 1 });
+    await until(() => first.exitCode, (code) => code === 0, 'the first daemon ends');
+    const second = await startDaemon();
+    expect(pids.map(alive)).toEqual([true, true]);
+    await rpc('daemon.destroySession', { id });
+    await until(() => pids.map(alive), (up) => !up.includes(true), 'the closed pane ends both');
+    await rpc('daemon.shutdown');
+    await until(() => second.exitCode, (code) => code !== null, 'the second daemon ends');
+  }, 120_000);
+
   it('keeps a resume offer nobody has used yet, makes none for a pane that never had one, and finds the text of a pane that was not saved in time', async () => {
     fs.mkdirSync(home, { recursive: true });
     const state = path.join(home, 'sessions.json');
