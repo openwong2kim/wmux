@@ -325,7 +325,7 @@ async function browserPart(port) {
 let failed;
 try {
   say('platform', process.platform, os.release(), 'app', app, 'home', home);
-  const l = launch(); mainPid = l.pid; say('app', l.pid, 'daemon', daemonPid()); if (RAW) await browserPart(l.cdpPort); else { await connect(l.cdpPort); await wait(3000); await dismiss(); await wait(1500); await dismiss(); }
+  const l = launch(); mainPid = l.pid; const up = await until(() => { try { return alive(daemonPid()); } catch { return false; } }, 90_000); if (!up) throw new Error('no background process after 90 s'); say('app', l.pid, 'daemon', daemonPid()); if (RAW) await browserPart(l.cdpPort); else { await connect(l.cdpPort); await wait(3000); await dismiss(); await wait(1500); await dismiss(); }
   for (const [name, run_] of Object.entries(rows).filter(([n]) => !process.env.ONLY || process.env.ONLY.split(',').includes(n))) {
     say(`---------------- ${name}`);
     try { await run_(); } catch (err) { check(false, `${name} broke off: ${err.stack ?? err}`); if (page) await shot(`error - ${name}`).catch(() => undefined); }
