@@ -12,6 +12,7 @@ import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
 import { FOCUS_RING } from '../focusRing';
 import { placePopover } from '../AgentToolbar/placePopover';
+import { useHeaderCardClose } from './useHeaderCardClose';
 import Popover, { PopoverSection } from '../ui/Popover';
 import Button from '../ui/Button';
 import { getWorkspaceLeafPanes } from '../../../shared/paneUtils';
@@ -78,31 +79,7 @@ export function SiblingCollisionCard({ collision, workspaceId, paneId, anchor, t
     const h = cardRef.current?.offsetHeight;
     if (h && h !== height) setHeight(h);
   });
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      const target = e.target as Node;
-      if (cardRef.current?.contains(target) || triggerRef?.current?.contains(target)) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-      onClose();
-    };
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (cardRef.current?.contains(target) || triggerRef?.current?.contains(target)) return;
-      onClose();
-    };
-    // Capture on keydown: the terminal swallows keys.
-    document.addEventListener('keydown', onKey, true);
-    document.addEventListener('mousedown', onDown);
-    window.addEventListener('resize', onClose);
-    return () => {
-      document.removeEventListener('keydown', onKey, true);
-      document.removeEventListener('mousedown', onDown);
-      window.removeEventListener('resize', onClose);
-    };
-  }, [onClose, triggerRef]);
+  useHeaderCardClose(cardRef, triggerRef, onClose);
 
   const api = (window as unknown as {
     electronAPI?: { worktree?: { mergeStart?: (repoPath: string, sourcePath: string) => Promise<{ ok: true } | { ok: false; error: string }> } };

@@ -19,6 +19,7 @@ import { formatResetClock } from '../../../shared/usageLimit';
 import { bringBack, bringBackAt, bringBackNote, type BringBackPair } from '../../utils/continueInAgent';
 import { bringBackNoteText } from '../../utils/handoffNote';
 import { placePopover } from '../AgentToolbar/placePopover';
+import { useHeaderCardClose } from './useHeaderCardClose';
 import Popover, { PopoverSection } from '../ui/Popover';
 import Checkbox from '../ui/Checkbox';
 import Button from '../ui/Button';
@@ -63,30 +64,7 @@ export default function BringBackCard({ pair, anchor, triggerRef, onClose }: {
     const h = cardRef.current?.offsetHeight;
     if (h && h !== height) setHeight(h);
   });
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      const target = e.target as Node;
-      if (cardRef.current?.contains(target) || triggerRef?.current?.contains(target)) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-      onClose();
-    };
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (cardRef.current?.contains(target) || triggerRef?.current?.contains(target)) return;
-      onClose();
-    };
-    document.addEventListener('keydown', onKey, true);
-    document.addEventListener('mousedown', onDown);
-    window.addEventListener('resize', onClose);
-    return () => {
-      document.removeEventListener('keydown', onKey, true);
-      document.removeEventListener('mousedown', onDown);
-      window.removeEventListener('resize', onClose);
-    };
-  }, [onClose, triggerRef]);
+  useHeaderCardClose(cardRef, triggerRef, onClose);
 
   const now = Date.now();
   const locale = getLocale();

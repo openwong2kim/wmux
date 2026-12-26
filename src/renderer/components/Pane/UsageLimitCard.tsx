@@ -36,6 +36,7 @@ import type { A2aSpawnPlace } from '../../../shared/a2aSpawn';
 import { agentRow } from '../../../shared/agentIdentity';
 import { formatResetClock, formatResetDuration, type PaneUsageWindow } from '../../../shared/usageLimit';
 import { placePopover } from '../AgentToolbar/placePopover';
+import { useHeaderCardClose } from './useHeaderCardClose';
 import { useAccountRotation } from '../Settings/AccountRotationControls';
 import Popover, { PopoverSection } from '../ui/Popover';
 import Switch from '../ui/Switch';
@@ -119,33 +120,7 @@ export default function UsageLimitCard({ ptyId, workspaceId, paneId, cwd, now, n
     const h = cardRef.current?.offsetHeight;
     if (h && h !== height) setHeight(h);
   });
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      // Focus elsewhere (the terminal under a card that opened by itself):
-      // close, and let the Esc reach it too.
-      const target = e.target as Node;
-      if (cardRef.current?.contains(target) || triggerRef?.current?.contains(target)) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-      onClose();
-    };
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (cardRef.current?.contains(target) || triggerRef?.current?.contains(target)) return;
-      onClose();
-    };
-    // Capture on keydown: the terminal swallows keys.
-    document.addEventListener('keydown', onKey, true);
-    document.addEventListener('mousedown', onDown);
-    window.addEventListener('resize', onClose);
-    return () => {
-      document.removeEventListener('keydown', onKey, true);
-      document.removeEventListener('mousedown', onDown);
-      window.removeEventListener('resize', onClose);
-    };
-  }, [onClose, triggerRef]);
+  useHeaderCardClose(cardRef, triggerRef, onClose);
 
   if (!limit && !near) return null;
   const view = limit ? usageLimitView(limit, now, getLocale()) : null;
