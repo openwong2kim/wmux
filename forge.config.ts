@@ -695,6 +695,13 @@ const config: ForgeConfig = {
           target: 'main',
         },
         {
+          // package.json "main": turns on the compile cache, then loads the
+          // bundle above. Built apart from it, or the cache would cover nothing.
+          entry: 'src/main/start.ts',
+          config: 'vite.main.config.ts',
+          target: 'main',
+        },
+        {
           entry: 'src/preload/preload.ts',
           config: 'vite.preload.config.ts',
           target: 'preload',
