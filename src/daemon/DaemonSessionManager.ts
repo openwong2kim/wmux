@@ -770,6 +770,10 @@ export class DaemonSessionManager extends EventEmitter {
     adopted?: true;
     /** With `adopted`: sets the terminal modes in force where `scrollbackData` begins. */
     modesBefore?: string;
+    /** With `adopted`: its shell is in the middle of a command. */
+    commandRuns?: boolean;
+    /** With `adopted`: as the record has it. The credentials it is read from are not kept. */
+    signInEnv?: boolean;
     /**
      * X8 exec-style unit: run `command` as the pane's root process via a
      * non-interactive wrapper shell (params.cmd, when classifiable, else a
@@ -1150,7 +1154,7 @@ export class DaemonSessionManager extends EventEmitter {
       // retention; a brand-new session takes the current config default
       // (codex P2 — recovery must not silently restamp existing retention).
       deadTtlHours: params.deadTtlHours ?? cfg.session.deadSessionTtlHours,
-      signInEnv: [env, secretEnv, credentialEnv].some((e) => !!e && Object.keys(e).some(isContinueSignInName)),
+      signInEnv: params.adopted ? params.signInEnv : [env, secretEnv, credentialEnv].some((e) => !!e && Object.keys(e).some(isContinueSignInName)),
     };
     if (params.agent) {
       meta.agent = params.agent;
@@ -1450,7 +1454,7 @@ export class DaemonSessionManager extends EventEmitter {
       () => console.log(`[DaemonSessionManager] session ${params.id}: answered the bundled ConPTY startup DA1`),
     );
     if (isWslShell(cmd) || isWslDistroSpawnArgs(cmd, params.args)) bridge.markWslDistro();
-    bridge.setupDataForwarding(ptyProcess, ringBuffer, params.id, promptLog, shellMarks, params.modesBefore);
+    bridge.setupDataForwarding(ptyProcess, ringBuffer, params.id, promptLog, shellMarks, params.modesBefore, params.commandRuns);
 
     // #646: stamp the pid's OS creation time so later reaping paths can tell
     // OUR shell from whatever process inherits the pid after recycling. If the
