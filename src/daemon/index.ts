@@ -10660,6 +10660,15 @@ let dumpsCompleted = false;
 // the suspend loop's own state save.
 const interruptedTimers = new Map<string, NodeJS.Timeout>();
 
+/**
+ * What a pane nobody has opened since the last start printed is held beside the
+ * ring. A pane left for the next daemon runs on, so nothing prints that again.
+ */
+function keepHeldOutput({ meta, bridge }: ManagedSession): void {
+  if (!bridge.isMuted) return;
+  try { bridge.setMuted(false, { replayHeld: true }); } catch (err) { log('warn', `[handover] pane ${meta.id} goes on without what it held:`, err); }
+}
+
 async function shutdown(
   signal: string,
   sessionManager: DaemonSessionManager,
@@ -10831,11 +10840,7 @@ async function shutdown(
   for (const managed of managedSessions) {
     if (managed.meta.state === 'dead') continue;
 
-    // What a pane nobody has opened since the last start printed is held beside
-    // the ring. Its program runs on, so nothing prints that again.
-    if (opts.letGo && managed.bridge.isMuted) {
-      try { managed.bridge.setMuted(false, { replayHeld: true }); } catch (err) { log('warn', `[handover] pane ${managed.meta.id} goes on without what it held:`, err); }
-    }
+    if (opts.letGo) keepHeldOutput(managed);
     const dumpPath = stateWriter.getBufferDumpPath(managed.meta.id);
     const sizeAtDump = managed.ringBuffer.size;
     dumpPromises.push(

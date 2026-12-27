@@ -12,6 +12,7 @@ const EXEMPT: Record<string, string> = {
   setupDataForwarding: 'flushes the previous setup itself, then builds the new queue',
   flushPendingDetection: 'the flush itself',
   isMuted: 'the mute flag is set inline, never by the analysis',
+  commandRuns: 'the shell marks are read inline, before the analysis',
   heldOutput: 'muted output is held inline, before the analysis',
   discardHeld: 'muted output is held inline, before the analysis',
   armStartupDa1Reply: 'the startup DA1 answer runs inline, ahead of the queue',
