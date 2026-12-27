@@ -291,7 +291,7 @@ import { fileStore as pausedTreeFileStore, PaneTreePauses, type PaneTreeActionRe
 import { processState } from './health/processState';
 import { PANE_TREE_RPC, type PaneTreePausedEvent, type PaneTreeUsageSnapshot } from '../shared/paneTreeUsage';
 import type { PaneTree } from './health/paneTreeUsage';
-import { initDaemonLogSink, isBrokenPipeError, stdioErrorsConsumed } from './util/logSink';
+import { initDaemonLogSink, isBrokenPipeError, stderrFlagForNextDaemon, stdioErrorsConsumed } from './util/logSink';
 import { installExitEvidence, noteExitReason } from './exitEvidence';
 import { startHangWatchdog } from './hangWatchdog';
 import { newerTimestamp } from './util/idleAnchor';
@@ -2378,7 +2378,7 @@ const HANDOVER_SHUTDOWN_LIMIT_MS = 20_000;
 /** Turn into the next daemon, panes and all (paneHandover.ts). Never returns: Node ends the process when it cannot. */
 function becomeNextDaemon(next: NextDaemon): void {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries({ ...process.env, ...next.env })) if (value !== undefined) env[key] = value;
+  for (const [key, value] of Object.entries({ ...process.env, ...stderrFlagForNextDaemon(), ...next.env })) if (value !== undefined) env[key] = value;
   // Helpers of this daemon that still run or were not collected yet: the next one does it.
   try { env[LEFT_CHILDREN_ENV] = loadNativeTerminalCore('pane-handover-v1').ownChildren?.().join(',') ?? ''; } catch { /* they stay until that daemon ends */ }
   log('info', `[handover] this process goes on as the next daemon: ${next.file}`);
