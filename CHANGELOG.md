@@ -500,7 +500,7 @@ On Ubuntu 24.04 and newer, take the `.deb`: the AppImage does not start there, a
 - **A folder card says in your language why something was not done.** The reason
   stands once, under its file, instead of twice and in English. (#4068)
 
-- **Installing a new version over a running wmux on Windows keeps its panes.** wmux used to restart its terminal service after every version change, which ended every pane. It now keeps the running service while a pane is open in it, and starts the new one when none is. This works from this version on. (#4072)
+- **Installing a new version over a running wmux on Windows keeps its panes.** wmux used to restart its terminal service after every version change, which ended every pane. It now keeps the running service while a pane is open in it, and starts the new one when none is. This works from this version on: the update to 4.21.0 itself still closes them. (#4072)
 
 - **A chat you are not using no longer holds its agent's memory.** After ten
   minutes with nothing happening in a chat, wmux stops its Claude or Codex
@@ -529,7 +529,7 @@ On Ubuntu 24.04 and newer, take the `.deb`: the AppImage does not start there, a
   LAN Link key on every start, even with LAN Link off and nothing paired. It now
   does that when a paired computer needs the key. (#4088)
 
-- **Updating from inside wmux on Windows no longer closes the running panes.** The programs in them go on while the new version installs, and wmux says beforehand whether they will. This works from this version on. (#4089)
+- **Updating from inside wmux on Windows no longer closes the running panes.** The programs in them go on while the new version installs, and wmux says beforehand whether they will. This works from this version on: the update to 4.21.0 itself still closes them. (#4089)
 
 - **The Claude model lists offer the current models.** Fable 5.2, Opus 5.6, Sonnet 5.6 and Haiku 5.5 are in the lists for the managed chat, bots and role bindings, and `fable` joins `opus`, `sonnet` and `haiku` as a short name for the latest one. If you had picked Opus 5.5, Sonnet 5.5 or Haiku 4.5, that choice stays. (#4094)
 
