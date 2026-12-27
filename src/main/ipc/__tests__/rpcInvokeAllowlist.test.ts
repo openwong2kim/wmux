@@ -68,6 +68,7 @@ describe('rpc:invoke allowlist', () => {
       'bot.wake',
       'events.poll',
       'routine.list',
+      'routine.ownerDropApp',
       'routine.ownerPause',
       'routine.ownerRemove',
       'routine.ownerRun',

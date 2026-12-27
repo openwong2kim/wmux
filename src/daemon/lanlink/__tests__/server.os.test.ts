@@ -347,6 +347,48 @@ describe('LanLinkServer — inbound responder state machine', () => {
     h.server.dispose();
   });
 
+  // The key can take seconds on Windows and the other computer waits six.
+  it('gets the key ready before a PIN is shown and before the other computer is asked', async () => {
+    const key = (peers: PeerStore) => (peers as unknown as { machineKey: Buffer | null }).machineKey;
+    const h = await makeServer();
+    expect(key(h.serverPeers)).toBeNull();
+    const { pin } = h.server.beginPairing();
+    expect(key(h.serverPeers)).not.toBeNull();
+
+    const clientPeers = mkPeers();
+    const [clientSock, serverSock] = pair();
+    await pairWithPeer({
+      host: 'x', port: 1, pin, selfName: 'B-joiner', peers: clientPeers,
+      connect: () => {
+        expect(key(clientPeers)).not.toBeNull();
+        h.onConn(serverSock as never);
+        return clientSock;
+      },
+    });
+    expect(h.server.listPeers()).toHaveLength(1);
+    h.server.dispose();
+  });
+
+  it('a pairing whose key fails says so, with no PIN, no connection and nothing saved', async () => {
+    const h = await makeServer();
+    const failing = () => {
+      const dir = fs.mkdtempSync(path.join(tmpRoot, 'peers-'));
+      return new PeerStore(dir, { reHarden: () => 'hardened', secureWrite: () => { throw new Error('key file is held'); } });
+    };
+    const clientPeers = failing();
+    const connect = vi.fn();
+    await expect(pairWithPeer({ host: 'x', port: 1, pin: '123456', selfName: 'B', peers: clientPeers, connect }))
+      .rejects.toThrow(/key file is held/);
+    expect(connect).not.toHaveBeenCalled();
+    expect(clientPeers.list()).toEqual([]);
+
+    const prepare = vi.spyOn(h.serverPeers, 'prepareForPairing').mockImplementation(() => failing().prepareForPairing());
+    expect(() => h.server.beginPairing()).toThrow(/key file is held/);
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(h.server.isPairingActive()).toBe(false);
+    h.server.dispose();
+  });
+
   it('a closed pairing window destroys a PAKE_HELLO before scrypt (no pairing)', async () => {
     const h = await makeServer();
     // window NOT armed

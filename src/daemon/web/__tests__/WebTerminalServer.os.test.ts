@@ -22,7 +22,7 @@ import type { TranscriptStatus } from '../../../shared/transcript/turnEvents';
 import { GIT_HARDENING_CONFIG, type GitRunner } from '../sessionDiff';
 import { MIN_PHONE_PROTOCOL_VERSION, PHONE_PROTOCOL_VERSION } from '../protocolVersion';
 import { OutputModeTracker } from '../../util/outputModeTracker';
-import { capSnapshot } from '../snapshotWindow';
+import { capSnapshot, DEFAULT_SNAPSHOT_WINDOW_BYTES, STREAM_SNAPSHOT_MAX_BYTES } from '../snapshotWindow';
 import { RingBuffer } from '../../RingBuffer';
 import { generateSnapshotUnqueued } from '../../HeadlessSnapshot';
 import { Terminal } from '@xterm/headless';
@@ -11457,6 +11457,18 @@ describe('WebTerminalServer', () => {
         managed.meta.rows = rows;
         return ring;
       };
+
+      it('a screen too large for one frame gives way to the raw window', async () => {
+        const ring = stage(FILLER + 'the-newest-output', 80, 24);
+        vi.mocked(generateSnapshotUnqueued).mockResolvedValue({
+          ok: true, payload: Buffer.alloc(STREAM_SNAPSHOT_MAX_BYTES + 1, 's'),
+        } as never);
+        expect(await firstSnapshotMeta()).toMatchObject({ truncated: true });
+        const shown = await firstSnapshot();
+        expect(shown.length).toBeLessThanOrEqual(DEFAULT_SNAPSHOT_WINDOW_BYTES);
+        expect(shown).toContain('the-newest-output');
+        expect(ring.totalBytesWritten).toBeGreaterThan(DEFAULT_SNAPSHOT_WINDOW_BYTES);
+      });
 
       it('★ paints a picker whose first draw is older than the window, skipped cell included', async () => {
         const cols = 86;

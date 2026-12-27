@@ -583,7 +583,7 @@ describe('bot options with commands', () => {
 });
 
 describe('a claude that does not start with the sandbox', () => {
-  function adapterWith(first: 'throws' | 'errors' | 'init-then-error', onExecFailed: (v: string) => void, resumeSessionId?: string) {
+  function adapterWith(first: 'throws' | 'errors' | 'init-then-error', onExecFailed: (v: string) => void, resumeSessionId?: string, before: (a: ClaudeSdkAdapter) => void = () => undefined) {
     const seen: Array<Record<string, unknown>> = [];
     const adapter = new ClaudeSdkAdapter({
       bot: { binding: BINDING, cwd: botDir, folder: () => ({ ok: true as const, path: work }), wmuxDir: dir, exec: async () => ({ ok: true as const, version: '2.1.305 (Claude Code)' }), onExecFailed },
@@ -594,6 +594,7 @@ describe('a claude that does not start with the sandbox', () => {
         const n = seen.length;
         return {
           async *[Symbol.asyncIterator]() {
+            before(adapter);
             if (n === 1 && first === 'throws') throw new Error('Claude Code process exited with code 1');
             if (n === 1 && first === 'errors') {
               yield { type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['sandbox unavailable'], session_id: '' };
@@ -639,6 +640,18 @@ describe('a claude that does not start with the sandbox', () => {
     expect(failed).toEqual([]);
   });
 
+  it.each(['throws', 'errors'] as const)('one the owner stopped is no failed start (%s before init)', async (first) => {
+    for (const saved of [undefined, 'saved-session']) {
+      const failed: string[] = [];
+      const { adapter, seen } = adapterWith(first, (v) => failed.push(v), saved, (a) => a.interrupt());
+      expect((await drain(adapter.send('wake'))).map((e) => e.type)).toEqual(['error']);
+      expect(seen).toHaveLength(1);
+      expect(failed).toEqual([]);
+      expect(adapter.sessionId).toBe(saved ?? null);
+      adapter.dispose();
+    }
+  });
+
   it('an error after claude started is the turn\'s own error, not the sandbox', async () => {
     const failed: string[] = [];
     const { adapter, seen } = adapterWith('init-then-error', (v) => failed.push(v));
@@ -667,7 +680,7 @@ describe('the workspace brain is unchanged', () => {
     adapter.dispose();
     // (pathToClaudeCodeExecutable is set only where a claude install resolves.)
     expect(Object.keys(seen).filter((k) => k !== 'pathToClaudeCodeExecutable').sort()).toEqual([
-      'allowedTools', 'canUseTool', 'cwd', 'disableSkillShellExecution', 'disallowedTools', 'env', 'maxTurns',
+      'abortController', 'allowedTools', 'canUseTool', 'cwd', 'disableSkillShellExecution', 'disallowedTools', 'env', 'maxTurns',
       'mcpServers', 'settingSources', 'strictMcpConfig', 'systemPrompt',
     ]);
     expect(seen.disallowedTools).toEqual(['Agent', 'Task', 'Bash', 'Edit', 'MultiEdit', 'NotebookEdit']);

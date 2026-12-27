@@ -537,10 +537,11 @@ export class SessionManager {
 
   /**
    * v2 RCA fix (axis A ③): enumerate every persisted surface ptyId in a
-   * SessionData snapshot. Used only for save/load logging so fossil-ptyId
-   * persistence and `.bak`-fallback resurrection are observable in the log.
+   * SessionData snapshot. Used for save/load logging, so fossil-ptyId
+   * persistence and `.bak`-fallback resurrection are observable in the log,
+   * and for the list of terminals the layout holds (layoutHold.ts).
    */
-  private static collectPtyIds(data: SessionData): string[] {
+  static collectPtyIds(data: SessionData): string[] {
     const ids: string[] = [];
     const walk = (pane: unknown): void => {
       if (!pane || typeof pane !== 'object') return;

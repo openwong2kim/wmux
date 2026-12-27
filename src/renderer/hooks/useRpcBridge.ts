@@ -2023,7 +2023,7 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
     // it must not count toward the fan-out cap or the depth rule.
     const nestUnder = !fanoutTaskOf && typeof params.nestUnder === 'string' ? params.nestUnder : '';
     // #1481 — lets the sidebar nest this workspace under its owner right away.
-    if (fanoutTaskOf || nestUnder) useStore.getState().noteFanoutSpawn?.(newWsId, fanoutTaskOf || nestUnder, fanoutOrigin);
+    if (fanoutTaskOf || nestUnder) useStore.getState().noteFanoutSpawn?.(newWsId, fanoutTaskOf || nestUnder, fanoutOrigin, fanoutLaunch?.taskId);
 
     // Unnested so the FINAL command is readable: the shell first (there
     // has to be a command to rewrite), then the role binding, then the marker

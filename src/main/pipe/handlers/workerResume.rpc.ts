@@ -14,6 +14,7 @@ import { getAgentSlots, type AgentSlots } from '../../factory/agentSlots';
 import { getBotRuntime } from '../../factory/BotRuntime';
 import { getBotStore } from '../../factory/botStore';
 import { isWakeStoppedByOwner } from '../../factory/factoryStop';
+import { getTaskAsks } from '../../factory/taskAsks';
 import { guestTurnRefusal } from '../../factory/wakeTaint';
 import { botLaunchRefusal } from './fanout.rpc';
 import { RESUME_MESSAGE_MAX, getWorkerResumePorts, resumeWorker, type WorkerResumePorts } from '../../factory/workerReclaim';
@@ -64,8 +65,10 @@ export function registerWorkerResumeRpc(router: FactoryRouter, deps: WorkerResum
     };
     try {
       const botId = ctx.bot.botId;
-      return await resumeWorker(ports, taskId, { kind: 'bot', botId }, typeof p.message === 'string' ? p.message : undefined, release,
+      const resumed = await resumeWorker(ports, taskId, { kind: 'bot', botId }, typeof p.message === 'string' ? p.message : undefined, release,
         () => deps.launchRefusal(botId, wakeId));
+      if (resumed.ok && resumed.messageDelivered) getTaskAsks()?.wroteAgain(taskId);
+      return resumed;
     } finally {
       release();
     }

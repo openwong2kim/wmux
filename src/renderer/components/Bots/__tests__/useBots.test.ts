@@ -5,7 +5,8 @@ import { useStore } from '../../../stores';
 import { timelineKey } from '../../../stores/slices/roomSlice';
 import { setRoomsApiForTests, type RoomsApi } from '../../../hooks/useRoomSync';
 import type { RoomCard } from '../../../../shared/room';
-import { loadWholeThread, previewThreadsToRead, threadsToRead, withPreviews } from '../useBots';
+import { UNATTENDED_QUESTION } from '../../../../shared/screenRules/unattended';
+import { selectBotFirstQuestions, loadWholeThread, previewThreadsToRead, threadsToRead, withPreviews } from '../useBots';
 import { roomCardsByWorkspace } from '../botsModel';
 import { ALL_THREADS } from '../../../stores/slices/roomSlice';
 import { DEFAULT_BOT_BUDGETS } from '../../../../shared/bot';
@@ -19,6 +20,22 @@ const card = (seq: number, over: Partial<RoomCard> = {}): RoomCard => ({
 });
 
 afterEach(() => setRoomsApiForTests(undefined));
+
+describe('selectBotFirstQuestions', () => {
+  it('names a bot worker\'s workspace with a claude at its first question, no other question and no one else\'s pane', () => {
+    const ws = (id: string) => ({ id, name: id, rootPane: { type: 'leaf', id: `p-${id}`, surfaces: [{ id: `s-${id}`, ptyId: `pty-${id}` }], activeSurfaceId: `s-${id}` } });
+    const workspaces = [ws('a'), ws('b'), ws('mine')];
+    const origin = { kind: 'bot', botId: 'bot-0000000a' };
+    const fanoutOrigin = { a: origin, b: origin };
+    const of = (questions: Record<string, string>) => selectBotFirstQuestions({ ...useStore.getState(), workspaces, fanoutOrigin, surfacePendingQuestion: questions } as never);
+    expect(of({ 'pty-a': UNATTENDED_QUESTION, 'pty-b': 'Which one?', 'pty-mine': UNATTENDED_QUESTION })).toEqual({ a: true });
+    expect(of({})).toBe(of({}));
+    // A stashed pane still stands there.
+    const away = ws('a');
+    workspaces[0] = { ...away, rootPane: { ...away.rootPane, id: 'other', surfaces: [] }, stashedPanes: [{ pane: away.rootPane }] } as never;
+    expect(of({ 'pty-a': UNATTENDED_QUESTION })).toEqual({ a: true });
+  });
+});
 
 describe('loadWholeThread', () => {
   it('reads from seq 0 through every page, the first question included', async () => {

@@ -20,10 +20,12 @@ import {
 } from './agentDetectorNative';
 import { agyScreenApproval, claudeScreenApproval, codexScreenApproval, folderTrustScreenApproval, openCodeScreenApproval, piScreenApproval, qwenScreenApproval, type ScreenApproval } from './approvalScreen';
 import { trustPattern, type TrustPromptRuleId } from '../../shared/screenRules/trustPrompt';
+import { UNATTENDED_STREAM } from '../../shared/screenRules/unattended';
 import { promptPattern, type PromptReadyRuleId } from '../../shared/screenRules/promptReady';
 import { spinnerPattern, type SpinnerRuleId } from '../../shared/screenRules/spinner';
 import { identityPattern, type IdentityRuleId } from '../../shared/screenRules/identity';
 import { approvalPattern, type ApprovalRuleId } from '../../shared/screenRules/approval';
+import { onScreenRulesChanged, screenRulesUpdated } from '../../shared/screenRules/update';
 export type { AgentSlug };
 export { agentDisplayToSlug } from '../../shared/agentIdentity';
 
@@ -314,7 +316,9 @@ const AGENT_PATTERNS: AgentPattern[] = [
     // footer, so the gate is closed and no line pattern reads it; its choices
     // are unnumbered (`❯ No, exit`). Read from the grid once process identity
     // has seeded the profile: the question, then the key footer, its last row.
-    approvalReady: { question: trustPattern('claude.ready.question'), end: trustPattern('claude.ready.end'), shared: true },
+    approvalReady: { question: trustPattern('claude.ready.question'), end: trustPattern('claude.ready.end'), shared: true,
+      // Its first question in bypassPermissions, in the same place.
+      also: [UNATTENDED_STREAM] },
     // \s* — Claude Code TUI는 배너 "Claude Code"를 셀 단위 커서 이동으로 그려,
     // ANSI strip 후 "Claude"와 "Code" 사이 공백이 사라진 "ClaudeCode"가 된다.
     // 공백을 선택적으로 둬야 daemon mode에서도 gate가 매칭된다(핵심 race 원인).
@@ -813,12 +817,17 @@ export function advanceHintTail(state: HintTail, data: string): { probe: string;
   };
 }
 /** The profiles with an approvalReady question, its patterns compiled global once. */
-const READY_PROFILES = AGENT_PATTERNS.flatMap((ap) => (ap.approvalReady
-  ? [ap.approvalReady, ...(ap.approvalReady.also ?? [])].map(({ question, end }, i) => ({
-    // What arms: the profile's slug for its first question, then one key per further question.
-    key: i === 0 ? ap.slug : `${ap.slug}:${i}`, slug: ap.slug, question: globalRegExp(question), end: globalRegExp(end),
-  }))
-  : []));
+let READY_PROFILES = readyProfiles();
+// The global copies are made from the rules, so they follow a rules update.
+onScreenRulesChanged(() => { READY_PROFILES = readyProfiles(); });
+function readyProfiles(): { key: string; slug: AgentSlug; question: RegExp; end: RegExp }[] {
+  return AGENT_PATTERNS.flatMap((ap) => (ap.approvalReady
+    ? [ap.approvalReady, ...(ap.approvalReady.also ?? [])].map(({ question, end }, i) => ({
+      // What arms: the profile's slug for its first question, then one key per further question.
+      key: i === 0 ? ap.slug : `${ap.slug}:${i}`, slug: ap.slug, question: globalRegExp(question), end: globalRegExp(end),
+    }))
+    : []));
+}
 
 /**
  * For the native scan's hint tail: a suffix of each match of readHints' hint
@@ -832,7 +841,7 @@ const READY_PROFILES = AGENT_PATTERNS.flatMap((ap) => (ap.approvalReady
 const HINT_FINALS: readonly string[] = [
   // The hint pattern's alternatives (Escape… and Enter y/n: end either way).
   'Doyouwant', 'Doyoutrust', 'Wouldyoulike', 'Allowtooluse', 'Permissionrequired', 'Trustprojectfolder', 'Trustthisfolder',
-  'Allowexecutionof:', 'Applythischange?', 'Isthisaprojectyoucreated', 'Selectwithnumbers', 'Escapetocancel:', 'Esctocancel', 'Entery/n:',
+  'Allowexecutionof:', 'Applythischange?', 'Isthisaprojectyoucreated', 'inBypassPermissions', 'Selectwithnumbers', 'Escapetocancel:', 'Esctocancel', 'Entery/n:',
   // The approvalReady questions and ends not ended by one of those.
   'youtrust?', 'Codexcan', 'escback', 'confirmation...', 'folder?', '3.Don', 'ctrl+ccancel',
 ];
@@ -1530,7 +1539,8 @@ export class AgentDetector {
   // A `frameTail` match waiting for its frame to end with nothing drawn after it.
   private frameTail: AgentEvent & { value: string; rule: DetectorRuleId; label: string } | null = null;
   // The native row scan, while it works (agentDetectorNative.ts).
-  private lineScan: LineScanHandle | null = openLineScanner([...GATE_HINTS], SCAN_PATTERN_HINTS, [...HINT_FINALS]);
+  private lineScan: LineScanHandle | null = screenRulesUpdated() ? null
+    : openLineScanner([...GATE_HINTS], SCAN_PATTERN_HINTS, [...HINT_FINALS]);
   // Inside feedOutput's native row loop. A callback that resets the launch
   // evidence there empties lineBuffer, but the loop goes on over the read it
   // took and stores what is left after it, as the TS loop does; so the
@@ -1915,6 +1925,13 @@ export class AgentDetector {
 
   private feedOutput(data: string): void {
     if (!data) return;
+    // The native scan skips rows by the bundled rules' fixed words, which an
+    // updated rule need not hold: with one in force every row is read here.
+    if (this.lineScan && !this.inScanLoop && screenRulesUpdated()) {
+      this.lineScan = null;
+      // The scan kept the hint tail; of it the unfinished row is still here, so a question in the middle of being drawn is found.
+      this.hintTail = advanceHintTail(EMPTY_HINT_TAIL, this.lineBuffer).next;
+    }
     // The read reaches the native scan once, for its hint tail and for its
     // rows (unless this read is fed from inside the scan's own row loop, by
     // a callback: the TS split reads that one). Only the scanner's own errors
@@ -2058,7 +2075,7 @@ export class AgentDetector {
     // row split across reads, or drawn around a skipped cell, still asks. Its
     // end takes the key hint drawn under it, so a hint finished after a read
     // asks again.
-    const hint = /Do[\s│]*you[\s│]*(?:want|trust)|Would\s*you\s*like|Allow\s*tool\s*use|Permission\s*required|Trust\s*project\s*folder|Allow\s*execution\s*of:|Apply\s*this\s*change\?|Trust\s*this\s*folder|Is\s*this\s*a\s*project\s*you\s*created|Select\s*with\s*numbers|Escape\s*to\s*cancel:(?:[\s\d,]*(?:Enter\s*to\s*confirm\s*·\s*)?Esc\s*to\s*cancel)?|Enter\s*y\/n:(?:\s*\S?\s*(?:Enter\s*to\s*confirm\s*·\s*)?Esc\s*to\s*cancel)?/g;
+    const hint = /Do[\s│]*you[\s│]*(?:want|trust)|Would\s*you\s*like|Allow\s*tool\s*use|Permission\s*required|Trust\s*project\s*folder|Allow\s*execution\s*of:|Apply\s*this\s*change\?|Trust\s*this\s*folder|Is\s*this\s*a\s*project\s*you\s*created|running\s*in\s*Bypass\s*Permissions|Select\s*with\s*numbers|Escape\s*to\s*cancel:(?:[\s\d,]*(?:Enter\s*to\s*confirm\s*·\s*)?Esc\s*to\s*cancel)?|Enter\s*y\/n:(?:\s*\S?\s*(?:Enter\s*to\s*confirm\s*·\s*)?Esc\s*to\s*cancel)?/g;
     let keyRowDrawn = false;
     for (const match of cleanProbe.matchAll(hint)) {
       // Only newly drawn text refreshes freshness. Retaining an old question

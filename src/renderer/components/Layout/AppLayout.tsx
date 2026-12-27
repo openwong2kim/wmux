@@ -675,9 +675,21 @@ function usePendingInstallNotice(
     // user pressed Install again) replaces it instead of stacking a copy.
     let sacToastId: string | null = null;
 
-    const announce = (version: string, currentVersion: string): void => {
+    // Asked when it is said: whether the panes stay depends on the daemon
+    // connected right now (AutoUpdater.daemonOutlivesInstall).
+    const askKeepsPanes = async (): Promise<boolean> => await window.electronAPI.updater.keepsPanes?.().catch(() => false) ?? false;
+    // Says the toast on screen again when that answer has changed since.
+    let recheck: () => Promise<void> = async () => undefined;
+
+    const announce = async (version: string, currentVersion: string): Promise<void> => {
       if (cancelled || announcedVersion === version) return;
       announcedVersion = version;
+      const keepsPanes = await askKeepsPanes();
+      // The component went away, or a newer release took over, while asking.
+      if (cancelled || announcedVersion !== version) return;
+      show(version, currentVersion, keepsPanes);
+    };
+    const show = (version: string, currentVersion: string, keepsPanes: boolean): void => {
       if (announcedToastId) useStore.getState().dismissToast(announcedToastId);
       announcedToastId = useStore.getState().pushToast({
         level: 'info',
@@ -685,10 +697,12 @@ function usePendingInstallNotice(
         // t() interpolates; a hand-rolled `.replace()` chain substitutes only
         // the FIRST occurrence of each placeholder, so a locale that names a
         // version twice would silently ship a raw `{version}`.
-        message: t('update.readyToInstall', { version, current: currentVersion }),
+        message: keepsPanes
+          ? t('update.readyToInstallKeepsPanes', { version, current: currentVersion })
+          : t('update.readyToInstall', { version, current: currentVersion }),
         action: {
           label: t('update.installNow'),
-          // Every pane closes with the app — the toast is the last warning,
+          // Panes can close with the app — the toast is the last warning,
           // so the label says "install", not something softer.
           onClick: () => {
             installRequestedAt = Date.now();
@@ -697,7 +711,15 @@ function usePendingInstallNotice(
           },
         },
       });
+      const shown = announcedToastId;
+      recheck = async () => {
+        const now = await askKeepsPanes();
+        // Not one the user has closed, pressed, or a newer release replaced.
+        const open = announcedToastId === shown && useStore.getState().toasts.some((toast) => toast.id === shown);
+        if (!cancelled && open && now !== keepsPanes) show(version, currentVersion, now);
+      };
     };
+    const offDaemon = [window.electronAPI.daemon?.onConnected?.(() => void recheck()), window.electronAPI.daemon?.onDisconnected?.(() => void recheck())];
 
     // 1. What was ALREADY true when this mounted: a poll that finished before
     //    the window existed (or before this surface did).
@@ -802,7 +824,7 @@ function usePendingInstallNotice(
       });
     });
 
-    return () => { cancelled = true; unsubscribe?.(); unsubscribeError?.(); };
+    return () => { cancelled = true; unsubscribe?.(); unsubscribeError?.(); for (const off of offDaemon) off?.(); };
   }, [t]);
 }
 
@@ -1872,6 +1894,14 @@ export default function AppLayout() {
     const offReplacing = window.electronAPI.daemon.onReplacing(() => {
       useStore.getState().pushToast({ level: 'info', message: t('daemon.replacingToast') });
     });
+    // An update kept the older daemon for its running panes (daemonCompat.ts):
+    // said once per start, with where to restart it.
+    void window.electronAPI.daemon.whenReady()
+      .then(() => window.electronAPI.daemon.keptOlder?.())
+      .then((kept) => {
+        if (kept) useStore.getState().pushToast({ level: 'info', message: t('daemon.keptOlderToast', { version: kept.version }) });
+      })
+      .catch(() => undefined);
     return () => {
       offConnected();
       offDisconnected();

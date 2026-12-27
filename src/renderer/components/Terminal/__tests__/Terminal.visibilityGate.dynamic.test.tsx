@@ -247,6 +247,16 @@ describe('a hidden dead-pane recovery waits with its descriptor (#2398)', () => 
     expect((create.mock.calls[0][0] as { recoveryCwds?: unknown }).recoveryCwds).toMatchObject({ sourceSessionId: 'daemon-dead' });
   });
 
+  it.each([[true, false, 1], [false, true, 0]])("the workspace's own choice %s counts over the app setting %s", (choice, app, creates) => {
+    act(() => useStore.setState((s) => {
+      s.claudeResumeOnStart = app;
+      for (const w of s.workspaces) if (w.id === ws.id) w.resumeAgentsOnStart = choice;
+    }));
+    stage({ ...recovery, resumeAgent: 'claude', resumeBinding: exactBinding });
+    mount({ pendingRecovery: storedSurface()?.pendingRecovery });
+    expect(create).toHaveBeenCalledTimes(creates);
+  });
+
   it('with resume-on-start off, the same pane waits', () => {
     stage({ ...recovery, resumeAgent: 'claude', resumeBinding: exactBinding });
     mount({ pendingRecovery: storedSurface()?.pendingRecovery });

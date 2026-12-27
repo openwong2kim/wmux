@@ -17,7 +17,7 @@ import type { MergeEffect } from '../../../shared/moaDecision';
 import type { PrLaneFacts } from '../../../shared/prReview';
 import type { RpcContext } from '../../../shared/rpc';
 import { __resetConversationMarksForTesting, conversationFolders, conversationMaybeSignedIn, conversationMarks, noteConversationSaved, setConversationMarkSaver, startConversation } from '../conversationMarks';
-import { APPROVAL_LIMITS, EARLIER_REASON_HIDDEN, ApprovalService, GUEST_REASON_HIDDEN, registerApprovalRpc, ruleCovers, typedApprovalSourceAllowed, typedApprovalTargets, withoutOwnerQuotes, type ApprovalActHost, type ApprovalMergeHost, type ApprovalPorts, type ApprovalWake, type StoredApproval } from '../approvals';
+import { APPROVAL_LIMITS, EARLIER_REASON_HIDDEN, ApprovalService, GUEST_REASON_HIDDEN, nativeToolLines, registerApprovalRpc, ruleCovers, typedApprovalSourceAllowed, typedApprovalTargets, withoutOwnerQuotes, type ApprovalActHost, type ApprovalMergeHost, type ApprovalPorts, type ApprovalWake, type StoredApproval } from '../approvals';
 import type { BotNoticeInput } from '../botNotices';
 import { RoomWriter } from '../roomWriter';
 import { registeredFactoryModules } from '../factoryHost';
@@ -1091,7 +1091,7 @@ describe('what main did for a bot, and what may have reached GitHub (sentFor)', 
 });
 
 describe('native tool requests (a Hermes bot asks mid-turn)', () => {
-  const ask = { title: 'delete in root path: rm -rf /tmp/x', command: 'rm -rf /tmp/x' };
+  const ask = { title: 'delete in root path: rm -rf /tmp/x', kind: 'command' as const, text: 'rm -rf /tmp/x' };
 
   it('Approve on the card answers the turn true; the request never reaches approvals.json or the bot\'s list', async () => {
     const r = rig();
@@ -1129,6 +1129,57 @@ describe('native tool requests (a Hermes bot asks mid-turn)', () => {
     const aborted = r.svc.askNativeTool(binding(DEV), ask, { timeoutMs: 60_000, signal: ac.signal });
     ac.abort();
     await expect(aborted).resolves.toBe(false);
+    expect(r.svc.listForOperator(WS).some((x) => x.action === 'native_tool' && x.state === 'pending')).toBe(false);
+  });
+
+  it('an edit: whole when it fits; else its files, its first and last lines, and how many are not there', () => {
+    const lines = (n: number, width = 38) => ['/w/new.ts', ...Array.from({ length: n }, (_, k) => `+ ${String(k + 1).padStart(4)} ${'x'.repeat(width)}`)].join('\n');
+    const small = nativeToolLines({ title: 'Edit', kind: 'edit', text: lines(150), files: ['/w/new.ts'] }, 8_000)?.join('\n') ?? '';
+    expect(small).toContain(lines(150));
+    expect(small).not.toContain('not shown');
+    const long = nativeToolLines({ title: 'Edit', kind: 'edit', text: lines(400), files: ['/w/new.ts', '/w/two.ts'] }, 8_000)?.join('\n') ?? '';
+    expect(long.length).toBeLessThanOrEqual(8_000);
+    const [, hidden, all] = /: (\d+) of its (\d+) lines are not shown\. Approve makes all of it\./.exec(long) ?? [];
+    expect(Number(all)).toBe(401);
+    expect(Number(hidden)).toBe(401 - long.split('\n').filter((l) => /^\+ +\d+ x/.test(l) || l === '/w/new.ts').length + 1);
+    expect(long).toContain('/w/new.ts\n/w/two.ts');
+    expect(long).toContain('+    1 x');
+    expect(long).toContain('+  400 x');
+    expect(nativeToolLines({ title: 'Edit', kind: 'edit', text: 'a\u200bb' }, 8_000)).toContain('a[U+200B]b');
+    expect(nativeToolLines({ title: 'Edit deploy.sh', kind: 'edit', text: '' }, 8_000)).toEqual(expect.arrayContaining(['Edit deploy.sh', 'Hermes did not say what it would change.']));
+    expect(nativeToolLines({ title: '', kind: 'command', text: '' }, 8_000)).toBeNull();
+  });
+
+  it('shows the command that runs, all of it; one that cannot be shown so does not run, and the bot is told why once a turn', async () => {
+    const notices: BotNoticeInput[] = [];
+    const r = rig({ notice: (n) => notices.push(n) });
+    const long = `echo ${'a'.repeat(3_000)} && rm -rf /tmp/last`;
+    const answer = r.svc.askNativeTool(binding(DEV), { title: 'x', kind: 'command', text: long, also: '{ "cwd": "/w/other" }' }, { timeoutMs: 60_000 });
+    const req = r.svc.listForOperator(WS).find((x) => x.action === 'native_tool');
+    expect(r.writer.get(WS, req?.cardId as string)?.body).toContain(long);
+    expect(r.writer.get(WS, req?.cardId as string)?.body).toContain('/w/other');
+    r.svc.decide({ requestId: req?.requestId, decision: 'deny' }, 'desktop');
+    await answer;
+    notices.length = 0;
+    for (const [command, why] of [['echo '.repeat(3_000), 'put it into a script file'], ['echo \u202e/pmt/ fr- mr', 'do not show'], ['echo a\u200bb', 'do not show'], ['echo a\u{e0101}b', 'do not show'], ['echo a\rb', 'do not show'], ['`x'.repeat(150_000), 'put it into a script file']]) {
+      await expect(r.svc.askNativeTool(binding(DEV), { title: 'x', kind: 'command', text: command }, { timeoutMs: 60_000 })).resolves.toBe(false);
+      expect(notices.at(-1), command.slice(0, 12)).toMatchObject({ botId: DEV.id, topic: 'approval.decided', quiet: true, card: true, body: expect.stringContaining(why) });
+    }
+    // An emoji's joiner shows as what it is, and is asked for.
+    const emoji = "printf '\u{1f469}\u200d\u{1f4bb}'";
+    const asked = r.svc.askNativeTool(binding(DEV), { title: 'x', kind: 'command', text: emoji }, { timeoutMs: 60_000 });
+    const card = r.svc.listForOperator(WS).find((x) => x.action === 'native_tool' && x.state === 'pending');
+    expect(r.writer.get(WS, card?.cardId as string)?.body).toContain(emoji);
+    r.svc.decide({ requestId: card?.requestId, decision: 'deny' }, 'desktop');
+    await asked;
+    // What came with it counts as the command does.
+    await r.svc.askNativeTool(binding(DEV), { title: 'x', kind: 'command', text: 'make', also: 'a\u202eb' }, { timeoutMs: 60_000 });
+    expect(notices.at(-1)?.body).toContain('do not show');
+    await r.svc.askNativeTool(binding(DEV), { title: 'x', kind: 'command', text: 'make', also: 'b'.repeat(9_000) }, { timeoutMs: 60_000 });
+    expect(notices.at(-1)?.body).toContain('put it into a script file');
+    await r.svc.askNativeTool(binding(DEV), { title: 'x', kind: 'edit', text: `/w/a\n+ ${'b'.repeat(9_000)}` }, { timeoutMs: 60_000 });
+    expect(notices.at(-1)).toMatchObject({ title: expect.stringMatching(/^Not made: an edit/), notice: { code: 'edit.long' }, body: expect.stringContaining('make it in smaller parts') });
+    expect(new Set(notices.map((n) => n.key)).size).toBe(1);
     expect(r.svc.listForOperator(WS).some((x) => x.action === 'native_tool' && x.state === 'pending')).toBe(false);
   });
 });

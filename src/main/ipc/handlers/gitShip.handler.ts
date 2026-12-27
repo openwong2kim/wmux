@@ -132,7 +132,7 @@ export function registerGitShipHandlers(): () => void {
 
   ipcMain.handle(
     IPC.GIT_SHIP_STATUS,
-    wrapHandler(IPC.GIT_SHIP_STATUS, async (_e: Electron.IpcMainInvokeEvent, repoPath: unknown, ask: unknown): Promise<ShipStatusResult> => {
+    wrapHandler(IPC.GIT_SHIP_STATUS, async (_e: Electron.IpcMainInvokeEvent, repoPath: unknown, ask: unknown, byItself: unknown): Promise<ShipStatusResult> => {
       if (typeof repoPath !== 'string' || !repoPath) return { ok: false, error: 'repoPath required' };
       const cwd = await resolveAccessiblePath(repoPath);
       if (!cwd) return unresolved(repoPath);
@@ -140,7 +140,7 @@ export function registerGitShipHandlers(): () => void {
       // commit from any terminal is checked too (once per repo per run). One
       // that is not read (pty/networkRepo.ts) is left alone.
       if (!await networkRepoRefusal(cwd)) ensureSecretHook(cwd);
-      return shipActions.status(cwd, ask === true);
+      return shipActions.status(cwd, ask === true, byItself !== true);
     }),
   );
   ipcMain.handle(

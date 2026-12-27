@@ -574,5 +574,36 @@
         "dropped": 0
       }
     }
+  },
+  "coldStartByCpu": {
+    "blessedAt": "2026-12-25T12:01:37.997Z",
+    "from": "681b001",
+    "to": "be19f7a",
+    "cpus": {
+      "AMD EPYC 7763 64-Core Processor": {
+        "bestMs": 1856,
+        "runs": 165
+      },
+      "AMD EPYC 9V45 96-Core Processor": {
+        "bestMs": 1293,
+        "runs": 86
+      },
+      "AMD EPYC 9V74 80-Core Processor": {
+        "bestMs": 1496,
+        "runs": 125
+      },
+      "INTEL(R) XEON(R) PLATINUM 8573C": {
+        "bestMs": 1833,
+        "runs": 60
+      },
+      "Intel(R) Xeon(R) 6973P-C": {
+        "bestMs": 1590,
+        "runs": 14
+      },
+      "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz": {
+        "bestMs": 1901,
+        "runs": 14
+      }
+    }
   }
 }

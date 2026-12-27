@@ -63,6 +63,7 @@
 // clients keep working. See ApprovalRegistry.resolve and the phone-client
 // contract (`docs/phone-client-contract.md`, "choices" / "choiceKey").
 
+import { unattendedQuestionOnScreen } from '../../shared/screenRules/unattended';
 import { agentRow, type AgentDialogFamily } from '../../shared/agentIdentity';
 import { ESCAPE_WIN32 } from '../../shared/win32InputKeys';
 import { CODEX_TRUST_HEADLINE, TRUST_HEADLINE } from '../../shared/folderTrustWording';
@@ -393,7 +394,7 @@ function readScreenReaderTrust(rows: readonly string[]): 'trust' | 'unreadable' 
  *
  *   trust       the dialog, recognised by its own shape rather than by a
  *               loosened option-row pattern, so an ordinary unnumbered menu
- *               (a theme picker, a warning with "❯ No, exit") stays answerable:
+ *               (a theme picker) stays answerable:
  *               - a trust question, in the wordings the first-run screens
  *                 share (shared/agentFirstRun), joined over up to six rows for
  *                 a pane narrow enough to wrap it;
@@ -415,6 +416,10 @@ function readScreenReaderTrust(rows: readonly string[]): 'trust' | 'unreadable' 
  *               - directly above it the choices `y.` and `n.`, one granting
  *                 and one declining, each whole on its row;
  *               - above them the trust question, with any rows between.
+ *               Claude Code's first question in bypassPermissions counts as
+ *               one too (shared/screenRules/unattended.ts): whether it may work
+ *               without asking is said by the person alone, as is whether it
+ *               may work in a folder, and its first choice ends the agent.
  *   unreadable  a trust question over numbered choices all cut with "…", at
  *               least one too early to say which label it is (Gemini CLI and
  *               Qwen Code at 18 columns: "› 1. Trus…"); or a trust question, or
@@ -427,6 +432,7 @@ function readScreenReaderTrust(rows: readonly string[]): 'trust' | 'unreadable' 
  *   null        neither.
  */
 export function readFolderTrustScreen(rows: readonly string[]): 'trust' | 'unreadable' | null {
+  if (unattendedQuestionOnScreen(rows)) return 'trust';
   const screenReader = readScreenReaderTrust(rows);
   if (screenReader) return screenReader;
   const block = trustDialogBlock(rows);

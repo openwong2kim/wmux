@@ -51,6 +51,14 @@ export interface HandSendPorts {
    *  as far as wmux can tell from its launch; 'unknown' when the daemon
    *  could not be asked or does not list the pane (refused). */
   bypass: (ptyId: string) => Promise<boolean | 'unknown'>;
+  /** The connections its agent was given and the bot does not have
+   *  (connectors/appPanes.ts). */
+  apps: (ptyId: string, botId: string) => string[];
+  /** The keys its agent holds that ask the owner before each use; null: that
+   *  could not be read (refused). */
+  askingKeys: (ptyId: string) => Promise<string[] | null>;
+  /** Whether the bot may use these keys itself: only then are they named to it. */
+  mayUseKeys: (botId: string, names: readonly string[]) => boolean;
   /** The gated submit (main/index.ts wires input.rpc's). */
   submit: (ptyId: string, text: string, opts: { guardKey: string; expectIncarnation: string }) => Promise<GatedSubmitResult>;
   now?: () => number;
@@ -112,6 +120,15 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
   if (ports.approvalPress(grant.workspaceId)) {
     return refused('drive_refused', 'that pane\'s workspace lets automation answer approvals, so no bot types into it');
   }
+  const apps = ports.apps(pane.ptyId, botId).join(', ');
+  if (apps) return refused('drive_refused', `the agent in that pane can use ${apps}, which you do not have; ask the owner to give you ${apps}, or to do it themselves`);
+  const keys = await ports.askingKeys(pane.ptyId).catch(() => null);
+  if (!keys) return refused('gate', 'wmux could not check which keys that pane\'s agent holds, so it can be read only for now; tell the owner');
+  if (keys.length > 0) {
+    return refused('drive_refused', ports.mayUseKeys(botId, keys)
+      ? `the agent in that pane holds ${keys.join(', ')}, and the owner is asked before each use of it, which a message there cannot do; ask them to do it themselves, or start a worker with the key`
+      : 'the agent in that pane holds a key that asks the owner first, which a message there cannot do; ask them to do it themselves');
+  }
   const bypass = await ports.bypass(pane.ptyId).catch(() => 'unknown' as const);
   if (bypass === 'unknown') return refused('gate', 'that pane\'s agent could not be checked right now; try again');
   if (bypass) {
@@ -132,6 +149,9 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
     const w = ports.wake(botId);
     if (!w.ok) return w.message;
     if (ports.approvalPress(grant.workspaceId)) return 'that pane\'s workspace now lets automation answer approvals';
+    if (ports.apps(pane.ptyId, botId).length > 0) return 'that pane\'s agent can use an app you do not have';
+    const asked = await ports.askingKeys(pane.ptyId).catch(() => null);
+    if (asked?.length !== 0) return 'that pane\'s agent may hold a key the owner is asked about before each use';
     // A switch to bypassed prompts during the wait stops it too.
     const b = await ports.bypass(pane.ptyId).catch(() => 'unknown' as const);
     if (b !== false) return 'that pane\'s agent may now run with its permission prompts bypassed';

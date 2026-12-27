@@ -10,6 +10,7 @@ import type { RoomCard } from '../../../../shared/room';
 import { en } from '../../../i18n/locales/en';
 import { useStore } from '../../../stores';
 import { setFactoryBotPort, type FactoryBotRow } from '../factoryPorts';
+import { AppRequestDialog } from '../AppRequest';
 import { OwnerRequestAnswers } from '../OwnerRequestAnswers';
 import { ownerCardText } from '../roomFormat';
 
@@ -101,6 +102,19 @@ describe('a card for an app', () => {
     await press('app-request-page');
     expect(useStore.getState()).toMatchObject({ appRoute: 'plugins', pluginsSelection: 'connectors' });
     expect(acts()).toEqual([]);
+  });
+
+  it('signing in again says what then brings the report, and asks for no setup', () => {
+    const over = (kind: 'routine' | 'fact', code: string, ownClient: boolean): string => {
+      const failed: RoomCard = { ...card, kind, actor: { kind: 'system' }, state: undefined, refs: { appId: 'notes', botId: 'bot-0000000a', routineId: 'r-00000001' }, notice: { code, args: { app: 'Notes', why: 'sign_in' } } };
+      act(() => { root.render(<AppRequestDialog card={failed} view={{ bot: 'Ada', app: { ...APP, ...(ownClient ? { ownClient: true as const } : {}) }, phase: 'waiting' }} error={null} press={async () => null} t={t} onClose={() => undefined} />); });
+      expect(at('app-request-setup')).toBeNull();
+      return dialog();
+    };
+    expect(over('routine', 'app.routineFailed', false)).toContain(t('appRequest.whatAgain', { app: 'Notes' }));
+    expect(over('routine', 'app.routineFailed', true)).toContain('press Run again');
+    // The report came without it: that line has no Run again.
+    expect(over('fact', 'app.notAnswered', true)).toContain('the next report has it again');
   });
 
   it('shows the addresses wmux does not know before the browser opens', async () => {

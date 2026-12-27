@@ -309,17 +309,17 @@ describe('a permission request with no one present', () => {
     const policy = hostOf(r).policyFor(BINDING);
     running = routineWake;
     expect(runningWakeAttended(BINDING.botId)).toBe(false);
-    expect(await policy.askOwner({ title: 'rm -rf build', command: 'rm -rf build' }, new AbortController().signal)).toBe(false);
+    expect(await policy.askOwner({ title: 'rm -rf build', kind: 'command', text: 'rm -rf build' }, new AbortController().signal)).toBe(false);
     expect(asks).toEqual([]);
     running = humanWake;
-    expect(await policy.askOwner({ title: 'ls', command: 'ls' }, new AbortController().signal)).toBe(true);
+    expect(await policy.askOwner({ title: 'ls', kind: 'command', text: 'ls' }, new AbortController().signal)).toBe(true);
     expect(asks).toHaveLength(1);
   });
 
   it('managed Hermes: unchanged, a card is shown whoever is present', async () => {
     const host = new HermesHost({ wmuxDir: () => home, resolveExe: () => '/bin/hermes', run: async () => ({ code: 0, stdout: '', stderr: '' }), pidAlive: () => false, log: () => undefined });
     running = routineWake;
-    expect(await host.policyFor(BINDING).askOwner({ title: 'ls', command: 'ls' }, new AbortController().signal)).toBe(true);
+    expect(await host.policyFor(BINDING).askOwner({ title: 'ls', kind: 'command', text: 'ls' }, new AbortController().signal)).toBe(true);
     expect(asks).toHaveLength(1);
   });
 });

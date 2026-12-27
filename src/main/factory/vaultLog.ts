@@ -166,11 +166,11 @@ export class SecretUseLog {
   }
 
   /** What the workers of one bot were given since `after`, for the owner's
-   *  Activity list: a use whose launch failed is none, one the owner refused
-   *  neither. `since`: older lines were dropped, or one of them could not be
+   *  Activity list: a use whose launch failed is none (`failedToo`: it is one),
+   *  one the owner refused neither. `since`: older lines were dropped, or one of them could not be
    *  read; `unread`: a file could not be. Newest file first, so that a move meanwhile makes a
    *  line read twice (once kept), never missed. */
-  async usesOfBot(botId: string, after: number): Promise<{ uses: BotKeyUse[]; since?: number; unread?: true }> {
+  async usesOfBot(botId: string, after: number, failedToo = false): Promise<{ uses: BotKeyUse[]; since?: number; unread?: true }> {
     const uses = new Map<string, BotKeyUse>();
     const failed = new Set<string>();
     let unread = false;
@@ -201,13 +201,34 @@ export class SecretUseLog {
         });
       }
     }
-    for (const id of failed) uses.delete(id);
+    if (!failedToo) for (const id of failed) uses.delete(id);
     const since = Math.max(tornUpTo, files >= SECRET_USES_LIMITS.FILES ? oldest : 0);
     return {
       uses: [...uses.values()].sort((a, b) => b.at - a.at),
       ...(since > after ? { since } : {}),
       ...(unread ? { unread: true as const } : {}),
     };
+  }
+
+  /** When a bot last read each connected app itself (`bot_read` with calls), by
+   *  the connection's name. A file that cannot be read ends the search: what is
+   *  only in older ones may not be the last. */
+  async lastReads(botId: string): Promise<Record<string, number>> {
+    const last = new Map<string, number>();
+    for (let n = 0; n < SECRET_USES_LIMITS.FILES; n += 1) {
+      let lines: UseLine[];
+      try {
+        ({ lines } = await this.linesOf(n));
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') continue;
+        break;
+      }
+      for (const l of lines) {
+        if (l.botId !== botId || l.purpose !== 'bot_read' || !(Number(l.calls) > 0)) continue;
+        for (const name of names(l.signIns)) last.set(name, Math.max(l.at, last.get(name) ?? 0));
+      }
+    }
+    return Object.fromEntries(last);
   }
 
   /** The lines of file `n`. A rotated one is not written again: it is read

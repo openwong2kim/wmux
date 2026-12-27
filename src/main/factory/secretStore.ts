@@ -618,6 +618,19 @@ export class SecretStore {
     });
   }
 
+  /** Those of `names` that count as asked about first for an agent that holds
+   *  their values already: also one that is not stored any more, or whose rule
+   *  this version does not know. */
+  countAsAsking(names: readonly string[]): string[] {
+    return names.filter((n) => {
+      const h = this.held.get(n);
+      if (!h) return true;
+      if (h.rule === undefined) return false;
+      const rule = parseSecretRule(h.rule);
+      return !rule || rule.ask === true;
+    });
+  }
+
   /** The keys' own rules, whether all keys are locked or not: who may use
    *  one, for the owner's cards and Settings. A key that is asked about
    *  first is one its bot may use. */

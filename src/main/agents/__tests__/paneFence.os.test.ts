@@ -67,6 +67,23 @@ const refusalOf = (fn: () => unknown): string => {
 };
 
 describe.skipIf(isWin)('an opted-in pane\'s launch', () => {
+  it('carries the owner\'s own yes to working without questions, and nothing where there is none', () => {
+    const key = 'skipDangerousModePermissionPrompt';
+    expect(settingsOf(paneFenceLaunch('claude --dangerously-skip-permissions', repo, {}, deps())!.line)).not.toHaveProperty(key);
+    fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({ [key]: true, hooks: { Stop: [] } }));
+    const s = settingsOf(paneFenceLaunch('claude --dangerously-skip-permissions', repo, {}, deps())!.line);
+    expect(s[key]).toBe(true);
+    // A pane bound to an account asks as it would without the fence: by that account's folder.
+    const account = path.join(root, 'account');
+    fs.mkdirSync(account);
+    const bound = () => settingsOf(paneFenceLaunch('claude --dangerously-skip-permissions', repo, {}, deps({ fence: { runtime: RUNTIME, home, env: { CLAUDE_CONFIG_DIR: account }, accountConfigDirs: [account] } }))!.line);
+    expect(bound()).not.toHaveProperty(key);
+    fs.writeFileSync(path.join(account, 'settings.json'), JSON.stringify({ [key]: true }));
+    fs.rmSync(path.join(home, '.claude', 'settings.json'));
+    expect(bound()[key]).toBe(true);
+  });
+
   it('is fenced in every permission mode, loads only project settings, and carries wmux\'s status hooks', () => {
     for (const line of ['claude', 'claude --permission-mode acceptEdits', 'claude --dangerously-skip-permissions']) {
       const out = paneFenceLaunch(line, repo, {}, deps());

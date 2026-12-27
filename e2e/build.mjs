@@ -11,6 +11,7 @@ const ViteConfigGenerator = require('@electron-forge/plugin-vite/dist/ViteConfig
 const pluginConfig = {
   build: [
     { entry: 'src/main/index.ts', config: 'vite.main.config.ts', target: 'main' },
+    { entry: 'src/main/start.ts', config: 'vite.main.config.ts', target: 'main' },
     { entry: 'src/preload/preload.ts', config: 'vite.preload.config.ts', target: 'preload' },
     { entry: 'src/preload/quickLaunchPreload.ts', config: 'vite.preload.config.ts', target: 'preload' },
   ],

@@ -11,7 +11,9 @@
 //   - a bin has 1 MB at least; a size policy of 0% changes nothing;
 //   - a folder that is too large, a bin that is switched off or has no room at
 //     all, a network drive and a SUBST drive are refused by the system itself.
-// What cannot be told is refused too: nothing here ever deletes for good.
+// What cannot be told is refused too: nothing here ever deletes for good. So on
+// an account where Explorer has not written the bin's settings yet (reg.exe
+// answers 1 for that too), a file over 1 MB stays until it has.
 
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';

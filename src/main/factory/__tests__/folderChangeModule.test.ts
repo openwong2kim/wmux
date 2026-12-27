@@ -49,6 +49,13 @@ describe('the card', () => {
     expect([showChange(null, BOT, change()), showChange(r as unknown as Rooms, null, change())]).toEqual([false, false]);
   });
 
+  it('counts what goes to the Trash first', () => {
+    const r = room();
+    const gone = { ...change().steps[0], op: 'trash' as const, to: '/h/Downloads/a.pdf' };
+    showChange(r as unknown as Rooms, BOT, change({ steps: [...change().steps, gone] }));
+    expect(r.cards[0]).toMatchObject({ title: expect.stringContaining('1 to the Trash, 2 other'), notice: { code: 'folder.changeTrash', args: { bot: 'Desk', trash: 1, others: 2 } } });
+  });
+
   it('after a start is there for each change that waits, and open for no other', () => {
     const r = room();
     showChange(r as unknown as Rooms, BOT, change());
@@ -97,6 +104,14 @@ describe('the owner\'s handlers', () => {
     // Not made yet; not a step; not a change.
     for (const req of [{ id: ID, step: 1 }, { id: ID, step: 9 }, { id: 'x', step: 0 }, undefined]) expect(await h.show(window, req)).toMatchObject({ ok: false });
     expect(await h.get(window, { id: 'x' })).toMatchObject({ ok: false, gone: true });
+  });
+
+  it('show a file for the Trash where it is, and nothing once it is gone', async () => {
+    const to = '/h/Downloads/a.pdf';
+    const at = (done: boolean) => make({ changes: async () => ({ get: () => change({ steps: [{ ...change().steps[0], op: 'trash', to, done }] }) }) as unknown as FolderChanges }).show(window, { id: ID, step: 0 });
+    expect(await at(false)).toEqual({ ok: true });
+    expect(await at(true)).toMatchObject({ ok: false });
+    expect(showInFolder.mock.calls).toEqual([[to]]);
   });
 
   it('list what has no other place: stopped, taken back in part, done by a removed bot, not readable', async () => {

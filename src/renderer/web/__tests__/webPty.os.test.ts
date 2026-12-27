@@ -8,6 +8,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { Terminal } from '@xterm/headless';
 import { createWebPty, newTerminalTarget, snapshotTail, STREAM_FAIL_LIMIT, WEB_LIVE_STREAM_CAP, type WebPtyDeps } from '../webPty';
 import { installViewerParser } from '../viewerParser';
+import { encodeStreamFrame } from '../../../daemon/web/paneStreamSender';
 import type { WebCredential } from '../webCredential';
 import { deliberateSleep } from '../../../test-utils/waitFor';
 
@@ -145,7 +146,7 @@ describe('credentials on the stream URL', () => {
   it('a device credential opens with a ticket, never itself', async () => {
     const { hub } = make();
     await showLive(hub, 'a');
-    expect(FakeEventSource.all[0].url).toBe('/api/stream?session=a&ticket=tk');
+    expect(FakeEventSource.all[0].url).toBe('/api/stream?session=a&z=1&ticket=tk');
   });
 
   it('no ticket → no stream: a device credential never falls back to ?token=', async () => {
@@ -158,7 +159,7 @@ describe('credentials on the stream URL', () => {
   it('the operator token opens with ?token= and never asks for a ticket', async () => {
     const { hub, calls } = make({ operator: true });
     await showLive(hub, 'a');
-    expect(FakeEventSource.all[0].url).toBe('/api/stream?session=a&token=secret');
+    expect(FakeEventSource.all[0].url).toBe('/api/stream?session=a&z=1&token=secret');
     expect(calls.some((c) => c.url === '/api/stream-ticket')).toBe(false);
   });
 });
@@ -177,7 +178,7 @@ describe('a sign-in proxy session', () => {
     await showLive(hub, 'a');
     await hub.pty.write('a', 'x');
     await hub.createTerminal({ workspaceId: 'ws-a' });
-    expect(FakeEventSource.all.map((e) => e.url)).toEqual(['/api/stream?session=a']);
+    expect(FakeEventSource.all.map((e) => e.url)).toEqual(['/api/stream?session=a&z=1']);
     expect(calls.map((c) => c.url)).toEqual(['/api/config', '/api/input?session=a', '/api/sessions']);
     for (const c of calls) {
       expect(c.headers?.Authorization).toBeUndefined();
@@ -251,6 +252,87 @@ describe('snapshot → replay contract', () => {
     es.emit('data', bytes.subarray(3, 6).toString('base64'));
     es.emit('data', bytes.subarray(6).toString('base64'));
     expect(seen.join('')).toBe('\x1bcab한글');
+  });
+
+  it('asks for compressed frames and paints them in their turn, with a split character intact', async () => {
+    const { hub } = make();
+    const seen: Array<[string, boolean | undefined]> = [];
+    hub.pty.onData((_id, data, replay) => seen.push([data, replay]));
+    await showLive(hub, 'a');
+    const es = FakeEventSource.all[0];
+    expect(es.url).toContain('&z=1');
+    const screen = '화면 '.repeat(400);
+    const live = Buffer.from('빌드 ok\r\n'.repeat(300));
+    const wire = [
+      encodeStreamFrame('snapshot', Buffer.from(screen), true),
+      encodeStreamFrame('data', live.subarray(0, 2000), true), // ends inside a character
+      encodeStreamFrame('data', live.subarray(2000), true),
+      encodeStreamFrame('data', Buffer.from('$ '), true),
+    ];
+    expect(wire.map((f) => f.event)).toEqual(['zsnapshot', 'zdata', 'zdata', 'data']);
+    es.emit('meta', JSON.stringify({ cols: 80, rows: 24 }));
+    for (const f of wire) es.emit(f.event, f.data);
+    es.emit('meta', JSON.stringify({ cols: 100, rows: 30, resize: true }));
+    // The resize stands behind the output it follows.
+    expect(hub.geometryOf('a')).toEqual({ cols: 80, rows: 24 });
+    await until(() => hub.geometryOf('a')?.cols === 100);
+    expect(seen[0]).toEqual([`\x1bc${screen}`, true]);
+    expect(seen.slice(1).map(([d]) => d).join('')).toBe(`${live.toString()}$ `);
+    expect(seen.slice(1).every(([, replay]) => replay === false)).toBe(true);
+  });
+
+  it('a compressed frame that does not inflate reopens the stream; a closed stream paints nothing more', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { hub } = make();
+    const seen: string[] = [];
+    hub.pty.onData((_id, data) => seen.push(data));
+    await showLive(hub, 'a');
+    FakeEventSource.all[0].emit('zdata', 'AAAA');
+    await until(() => FakeEventSource.all[0].closed);
+    expect(FakeEventSource.all[0].closed).toBe(true);
+    quiet.mockRestore();
+
+    await showLive(hub, 'b');
+    const es = FakeEventSource.all.find((e) => e.url.includes('session=b'))!;
+    es.emit('zdata', encodeStreamFrame('data', Buffer.from('late '.repeat(400)), true).data);
+    hub.release('b');
+    await deliberateSleep(50, 'the inflate settles; nothing may come of it');
+    expect(seen).toEqual([]);
+  });
+
+  it('shows nothing that was queued behind an unreadable frame, and after two such frames opens the stream uncompressed', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const timers: Array<{ fn: () => void; ms: number }> = [];
+    const { hub } = make({ deps: { setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimer: () => undefined } });
+    const seen: string[] = [];
+    hub.pty.onData((_id, data) => seen.push(data));
+    await showLive(hub, 'a');
+    const streams = () => FakeEventSource.all.filter((e) => e.url.includes('session=a'));
+    for (let round = 0; round < 2; round++) {
+      const es = streams().at(-1)!;
+      expect(es.url).toContain('&z=1');
+      es.emit('meta', JSON.stringify({ cols: 80, rows: 24 }));
+      // A good snapshot in between does not start the count over.
+      es.emit('snapshot', b64('$ '));
+      es.emit('zdata', 'AAAA');
+      es.emit('zdata', 'AAAA');
+      es.emit('data', b64('late'));
+      es.emit('meta', JSON.stringify({ cols: 100, rows: 30, resize: true }));
+      es.emit('snapshot', b64('late too'));
+      await until(() => es.closed);
+      await deliberateSleep(50, 'the frames queued behind the failed one have had their turn');
+      const retries = timers.filter((t) => t.ms >= 1000 && t.ms < 10_000);
+      expect(retries.map((t) => t.ms)).toEqual([1000]);
+      timers.length = 0;
+      retries[0].fn();
+      await flush();
+    }
+    quiet.mockRestore();
+    expect(hub.geometryOf('a')).toEqual({ cols: 80, rows: 24 });
+    expect(streams()).toHaveLength(3);
+    expect(streams()[2].url).not.toContain('z=1');
+    streams()[2].emit('snapshot', b64('plain'));
+    expect(seen).toEqual(['\x1bc$ ', '\x1bc$ ', '\x1bcplain']);
   });
 
   it('applies a mid-stream resize at once and keeps the snapshot gate', async () => {

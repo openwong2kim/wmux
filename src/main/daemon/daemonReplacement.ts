@@ -47,6 +47,8 @@ export interface StalenessVerdict {
   older: boolean;
   /** Human-readable decision trail — logged either way. */
   reason: string;
+  /** The channels schema is older too: such a daemon is never kept (daemonCompat.ts). */
+  epochOlder?: boolean;
   /** True for keep-decisions worth surfacing at warn level (newer daemon /
    *  unparseable version / sentinel), where the C1 banner cannot fire
    *  because it is epoch-driven — the log is the only trace. */
@@ -75,6 +77,12 @@ function compareCore(a: ParsedVersion, b: ParsedVersion): number {
   if (a.major !== b.major) return a.major - b.major;
   if (a.minor !== b.minor) return a.minor - b.minor;
   return a.patch - b.patch;
+}
+
+/** An epoch that is absent or not a number counts as older here: the caller is about to keep the daemon. */
+function hasOlderEpoch(pong: DaemonVersionPong | null | undefined, currentChannelsEpoch: number): boolean {
+  const epoch = pong?.channelsEpoch;
+  return typeof epoch !== 'number' || !(epoch >= currentChannelsEpoch);
 }
 
 /**
@@ -110,21 +118,21 @@ export function isDaemonOlder(
   }
   const cmp = compareCore(daemonV, appV);
   if (cmp < 0) {
-    return { older: true, reason: `daemon ${raw} < app ${appVersion}` };
+    return { older: true, reason: `daemon ${raw} < app ${appVersion}`, epochOlder: hasOlderEpoch(pong, currentChannelsEpoch) };
   }
   if (cmp > 0) {
     return { older: false, warnOnKeep: true, reason: `daemon ${raw} is NEWER than app ${appVersion} — downgrade replacement forbidden; keeping` };
   }
   // Same core. A prerelease daemon under a release app is older (3.16.0-x < 3.16.0).
   if (daemonV.prerelease && !appV.prerelease) {
-    return { older: true, reason: `daemon ${raw} is a prerelease of app core ${appVersion}` };
+    return { older: true, reason: `daemon ${raw} is a prerelease of app core ${appVersion}`, epochOlder: hasOlderEpoch(pong, currentChannelsEpoch) };
   }
   // Secondary signal, channels schema only (dev-window bumps within one
   // version). Absent / non-numeric epoch takes NO branch here — explicit
   // keep (Claude #11: `undefined < n` is a silent NaN-false; make it a rule).
   const epoch = pong?.channelsEpoch;
   if (typeof epoch === 'number' && Number.isFinite(epoch) && epoch < currentChannelsEpoch) {
-    return { older: true, reason: `channelsEpoch ${epoch} < ${currentChannelsEpoch} (same version core ${raw})` };
+    return { older: true, reason: `channelsEpoch ${epoch} < ${currentChannelsEpoch} (same version core ${raw})`, epochOlder: true };
   }
   return { older: false, reason: `daemon ${raw} is current (app ${appVersion}, epoch ok)` };
 }

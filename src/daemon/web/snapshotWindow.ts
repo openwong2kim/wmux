@@ -28,6 +28,11 @@
  */
 export const DEFAULT_SNAPSHOT_WINDOW_BYTES = 256 * 1024;
 
+/** The most one `/api/stream` snapshot carries, a rendered screen included
+ *  (about 240 KB as a rule; wide panes with a colour per cell need more). A
+ *  larger one gives way to the raw window. The phone contract states it. */
+export const STREAM_SNAPSHOT_MAX_BYTES = 2 * 1024 * 1024;
+
 /**
  * How far back we look for an escape introducer (ESC, 0x1B) that the cut point
  * might be sitting inside. Every CSI and every reasonable OSC/DCS string is far

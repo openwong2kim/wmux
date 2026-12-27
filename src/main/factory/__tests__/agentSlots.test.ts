@@ -100,6 +100,33 @@ describe('AgentSlots', () => {
   });
 });
 
+describe('AgentSlots starting workers', () => {
+  const w = (taskId: string) => ({ taskId, title: `T ${taskId}`, botId: 'bot-1', ownerWorkspaceId: 'ws-1' });
+  it('names a new worker from its slot to its row or its failure, one that waited too, and tells each change; a resume is none', async () => {
+    let now = 5;
+    const changed = vi.fn();
+    const slots: AgentSlots = new AgentSlots({ cap: () => 1, runningBots: () => 0, liveWorkers: () => slots.pendingSlots().grants.length, changed, now: () => now, pollMs: 60_000 });
+    const first = await slots.acquire(w('a'));
+    expect(slots.starting()).toEqual([{ ...w('a'), since: 5 }]);
+    expect(changed).toHaveBeenCalledTimes(1);
+    const second = slots.acquire(w('b'));
+    expect([slots.waiting().map((x) => x.taskId), slots.starting().map((x) => x.taskId)]).toEqual([['b'], ['a']]);
+    now = 9;
+    changed.mockClear();
+    if (first.ok) first.release();
+    expect(slots.starting()).toEqual([{ ...w('b'), since: 9 }]);
+    expect(changed).toHaveBeenCalled();
+    const grant = await second;
+    changed.mockClear();
+    if (grant.ok) grant.release();
+    expect(slots.starting()).toEqual([]);
+    expect(changed).toHaveBeenCalled();
+    expect(slots.tryAcquire({ botId: 'bot-1', taskId: 'c' })?.ok).toBe(true);
+    expect(slots.starting()).toEqual([]);
+    slots.dispose();
+  });
+});
+
 describe('AgentSlots held workers', () => {
   it('a spawned worker with no ledger row keeps its slot while its workspace lives', async () => {
     const live = new Set<string>();

@@ -182,6 +182,7 @@ import { GUEST_TURN_STARTS_NO_WORKERS, conversationHoldsBoth, guestOfWake, lookG
 import { botThreadRefusal, resolveRoomPorts, runningWake } from '../../factory/roomWriter';
 import { getHandoffRouter } from '../../factory/handoffRouter';
 import { emitBotHook } from '../../factory/botHooks';
+import { getTaskAsks } from '../../factory/taskAsks';
 import { checkWorkerHours, recordWorkerStart, workerSlotsFull, type BotUsage, type WorkerSlotsFull } from '../../factory/budget';
 import { sameFanoutBefore } from '../../factory/earlierRuns';
 import { getHeldFanouts, heldFanoutFingerprint, heldFanoutReserved, heldFanoutStarted, heldWakeIsFor } from '../../factory/heldFanouts';
@@ -2806,6 +2807,8 @@ export function registerFanOutRpc(
               const firstPass = !launchPassed;
               const refusal = (bot && botPort ? botPort.launchRefusal(bot.botId, botWakeId) : null) ?? reserveAtTaskLaunch(task?.index, task?.accountId, task?.wslPlace);
               if (!refusal) launchPassed = true;
+              // The bot's own words, for the owner's window (factory/taskAsks.ts).
+              if (!refusal && bot && task?.taskId) getTaskAsks()?.keep(task.taskId, [sharedPrompt, parsed.taskPrompts[task.index] ?? ''].filter((p) => p.length > 0).join('\n\n'));
               if (!refusal && task && fallbackTasks.has(task.index)) notePoolCallerFallback();
               // A pool worker whose pane turns out WSL is checked on the
               // caller's account at its create: held there as it would be here.

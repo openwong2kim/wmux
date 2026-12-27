@@ -6,14 +6,16 @@
 import { approvalOnScreen } from './approvalOnScreen';
 import { parsePlanPrompt, parseTerminalPrompt } from './terminalPromptParse';
 import type { FolderTrustState } from '../folderTrustState';
+import { unattendedQuestionOnScreen } from '../../shared/screenRules/unattended';
 
 /**
  * What a task pane shows, as the owner lane and the headless status read it. `menu` is a selection
  * menu wmux identified (an AskUserQuestion select its hook reported, or the
  * menu of a pane held at its usage limit); `dialog` is any other selection
- * dialog on screen.
+ * dialog on screen; `unattended` is claude's question whether it may work
+ * without asking, which nobody but its person answers.
  */
-export type ScreenQuestion = 'none' | 'menu' | 'dialog' | 'permission' | 'plan' | 'trust' | 'unknown';
+export type ScreenQuestion = 'none' | 'menu' | 'dialog' | 'permission' | 'plan' | 'trust' | 'unattended' | 'unknown';
 
 /** The pending approval record's kind for an AskUserQuestion select. */
 export const QUESTION_RECORD_KIND = 'awaiting_input';
@@ -40,12 +42,15 @@ export function classifyScreenQuestion(screen: string): 'none' | 'dialog' | 'per
  */
 export function screenQuestionOf(facts: {
   trust: FolderTrustState | null;
+  /** The reading's reason (folderTrustState.ts). */
+  trustReason?: string;
   /** The pending record's kind, '' for one without; null for no record. */
   recordKind: string | null;
   /** null: no screen could be read. */
   screen: string | null;
   usageLimited: boolean;
 }): ScreenQuestion {
+  if (facts.trustReason === 'unattended' || unattendedQuestionOnScreen((facts.screen ?? '').split('\n').slice(-60))) return 'unattended';
   if (facts.trust === 'trust') return 'trust';
   if (facts.screen === null || facts.trust === 'unknown') return 'unknown';
   const shown = classifyScreenQuestion(facts.screen);

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setTaskAsks, type TaskAsks } from '../taskAsks';
 import { persisterWritesSettled } from '../versionedFile';
 
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn(), removeHandler: vi.fn() }, dialog: {}, nativeImage: {} }));
@@ -149,7 +150,10 @@ describe('bot.resumeWorker message', () => {
       ports: () => p, slots: () => null, factoryEnabled: () => true, wakeId: () => 'w-1', launchRefusal: () => refusal,
     });
     const ctx = { bot: { botId: BOT, workspaceId: 'ws-owner' } } as unknown as RpcContext;
+    const wroteAgain = vi.fn();
+    setTaskAsks({ wroteAgain } as unknown as TaskAsks);
     expect(await handlers.get(BOT_RPC.resumeWorker)!({ taskId: TASK, message: 'go on' }, ctx)).toMatchObject({ ok: true, messageDelivered: false });
+    expect(wroteAgain).not.toHaveBeenCalled();
     expect(p.typeLine).toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
     // Still clean after the wait: the message goes with the guard for the paste and the Enter.
@@ -157,6 +161,8 @@ describe('bot.resumeWorker message', () => {
     p.agentAlive = async () => true;
     await store.setState(TASK, 'stopped', 2);
     expect(await handlers.get(BOT_RPC.resumeWorker)!({ taskId: TASK, message: 'go on' }, ctx)).toMatchObject({ ok: true, messageDelivered: true });
+    expect(wroteAgain.mock.calls).toEqual([[TASK]]);
+    setTaskAsks(null);
     const guard = (submit.mock.calls[0] as unknown[])[2] as () => string | null;
     expect(guard()).toBeNull();
     refusal = 'no longer';

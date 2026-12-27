@@ -26,8 +26,10 @@ import * as os from 'node:os';
 import { getWmuxHomeDir } from '../../shared/constants';
 import { mayReadGitDir } from '../../shared/networkServers';
 import { getExecEnv } from '../../shared/execEnv';
+import { gitSlots } from '../git/gitSlots';
 import { wslShareToLinux } from '../../shared/wslPaths';
 import { isWmuxTaskLock, WMUX_TASK_LOCK_REASON } from './taskWorktreeLock';
+import { checkoutWorkerArgs, WORKTREE_ADD_TIMEOUT_MS } from '../git/worktreeCheckout';
 import { originPinFromConfigList, workerGitPreflight } from './workerGit';
 import type { PendingRemovalStore, PendingWorktreeRemoval } from './pendingWorktreeRemovals';
 
@@ -204,6 +206,8 @@ export interface WorktreeBase {
  *  ssh in batch mode so a host-key or passphrase prompt fails fast. */
 export interface RunGitOptions {
   timeoutMs?: number;
+  /** `-c` settings for this one command, before its name. */
+  config?: string[];
   noPrompt?: boolean;
   sshBatchMode?: boolean;
   /** Added to the environment of this call (a temporary GIT_INDEX_FILE). */
@@ -340,6 +344,7 @@ export class TaskWorktreeManager {
     this.runGit =
       opts?.runGit ??
       (async (args, cwd, runOpts) => {
+        if (runOpts?.config) args = [...runOpts.config, ...args];
         // GIT_TERMINAL_PROMPT=0: the GUI process has no TTY, so a credential
         // prompt would only sit there until the timeout fires.
         let env = runOpts?.noPrompt ? { ...getExecEnv(), GIT_TERMINAL_PROMPT: '0' } : getExecEnv();
@@ -349,11 +354,11 @@ export class TaskWorktreeManager {
         if (runOpts?.sshBatchMode && !env.GIT_SSH_COMMAND && !env.GIT_SSH) {
           env = { ...env, GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' };
         }
-        const { stdout, stderr } = await execFileAsync('git', args, {
+        const { stdout, stderr } = await gitSlots.runAsked(() => execFileAsync('git', args, {
           cwd,
           timeout: runOpts?.timeoutMs ?? 30000,
           env,
-        });
+        }));
         return { stdout, stderr };
       });
   }
@@ -723,7 +728,7 @@ export class TaskWorktreeManager {
     return this.withRepoLock(plan.repoHash, async () => {
       const safePath = validatePath(plan.worktreePath, 'worktreePath');
       try {
-        await this.runGit(['worktree', 'add', '--detach', safePath, validateGitRef(sha, 'checkout sha')], plan.repoRoot);
+        await this.addWorktree(['--detach', safePath, validateGitRef(sha, 'checkout sha')], plan.repoRoot);
       } catch (err) {
         return { ok: false, error: `createWorktree: git worktree add --detach failed: ${(err as Error).message}` };
       }
@@ -736,6 +741,12 @@ export class TaskWorktreeManager {
       }
       return { ok: true, worktreePath: safePath, branch: '', ...(gitWorktreeDir ? { gitWorktreeDir } : {}) };
     });
+  }
+
+  /** `git worktree add`, with several writers and the time a large repository needs. */
+  private async addWorktree(args: string[], repoRoot: string): Promise<void> {
+    const config = await checkoutWorkerArgs(async (a) => (await this.runGit(a, repoRoot)).stdout);
+    await this.runGit(['worktree', 'add', ...args], repoRoot, { timeoutMs: WORKTREE_ADD_TIMEOUT_MS, config });
   }
 
   /** Locks a new task worktree when its repository is on a WSL share (see
@@ -819,9 +830,9 @@ export class TaskWorktreeManager {
 
       try {
         const args = baseOid
-          ? ['worktree', 'add', '--no-track', safePath, '-b', safeBranch, validateGitRef(baseOid, 'baseOid')]
-          : ['worktree', 'add', safePath, '-b', safeBranch];
-        await this.runGit(args, plan.repoRoot);
+          ? ['--no-track', safePath, '-b', safeBranch, validateGitRef(baseOid, 'baseOid')]
+          : [safePath, '-b', safeBranch];
+        await this.addWorktree(args, plan.repoRoot);
       } catch (err) {
         return { ok: false, error: `createWorktree: git worktree add failed: ${(err as Error).message}` };
       }
@@ -1322,7 +1333,7 @@ export class TaskWorktreeManager {
       try {
         // A stale record of the removed folder would make git refuse the path.
         await this.runGit(['worktree', 'prune'], repoRoot);
-        await this.runGit(detached ? ['worktree', 'add', '--detach', safePath, safeRef] : ['worktree', 'add', safePath, safeRef], repoRoot);
+        await this.addWorktree(detached ? ['--detach', safePath, safeRef] : [safePath, safeRef], repoRoot);
       } catch (err) {
         return { ok: false, error: `restoreWorktree: git worktree add failed: ${(err as Error).message}` };
       }

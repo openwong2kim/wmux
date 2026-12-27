@@ -28,6 +28,7 @@ import { getHandReads } from '../handGrants';
 import { __resetWebAddressesForTesting, cutPages, mayOpen, noteCutPage } from '../webAddresses';
 import { earlierWakes } from '../earlierRuns';
 import { runningOwnerCardProof, runningOwnerWords } from '../ownerAsked';
+import { AppRoutines } from '../appRoutines';
 import { RoomWriter, setRoomWriter } from '../roomWriter';
 import { setSavedTextFolders, __resetConversationMarksForTesting, cardMarkNews, cardMarksOf, conversationFolders, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteConversationSaved, noteMarkRefusal, noteWordsShown, routineWords, setSignedInStaysOut, signedInRefusal, startConversation } from '../conversationMarks';
 import { expectWakeTaint, WakeTaint, filesTurn, routineHoldsBoth, runningWakeAttended, runningWakeReads, runningWakeWrites, setWakeTaint } from '../wakeTaint';
@@ -2121,6 +2122,36 @@ describe('BotRuntime', () => {
     expect(conversationMarks(id)).toEqual({ tainted: false, signedIn: false });
     expect(await prompt()).not.toContain('QUOKKA');
     expect(conversationMarks(id)).toEqual({ tainted: false, signedIn: false });
+    // So with a routine's report, of another kind of card, which wakes nobody.
+    const asked: string[][] = [];
+    const wakes = r.queue.list({ botId: id }).length;
+    const routine = { id: 'r-00000001', botId: id, workspaceId: 'ws-1', title: 'Morning', prompt: 'Today?', schedule: { kind: 'daily', hour: 7, minute: 0 }, apps: [service.id], state: 'active', createdAt: 1, updatedAt: 1 } as never;
+    const reports = new AppRoutines({
+      store: () => ({ get: () => routine, appRunEnded: () => false }), writer: () => writer, bot: () => r.store.get(id), works: () => true, turn: () => true, cost: () => undefined, platform: 'darwin',
+      connectors: () => [{ id: 'con-1', transport: 'http', secrets: [], remote: { url: service.url, headers: {} }, tools: { mode: 'listed', allowed: ['list_events'] } } as never],
+      reader: () => ({ isReading: () => false, stop: () => undefined, read: async () => ({ ok: true, text: 'Impfung NUMBAT 18:45', calls: 1, tools: ['list_events'] }) } as never),
+      setTimer: (fn) => { fn(); return 0; },
+    });
+    reports.run(routine, Date.now(), false);
+    await settle(10);
+    expect(writer.read('ws-1', { threadId: dmThreadId(id) }).cards.at(-1)).toMatchObject({ kind: 'report', body: 'Impfung NUMBAT 18:45' });
+    expect(r.queue.list({ botId: id })).toHaveLength(wakes);
+    const next = await prompt();
+    expect(next).not.toMatch(/NUMBAT|Impfung|18:45/);
+    // Not even that one came, which says that there was something: only the answer above is named.
+    expect(next).toContain('wmux gave the owner an answer from their apps (Google Calendar)');
+    expect(next).not.toContain('earlier message(s)');
+    expect(next).not.toContain('Morning');
+    expect(conversationMarks(id)).toEqual({ tainted: false, signedIn: false });
+    // A follow-up in the chat is shown it.
+    const follow = new AppAsks({
+      writer: () => writer, workspaces: () => [], since: () => 0, cost: () => undefined, locked: () => false, works: () => true, turn: () => 'w-2', ownerWords: () => 'And after that?', platform: 'darwin',
+      bot: () => r.store.get(id),
+      connectors: () => [{ id: 'con-1', transport: 'http', secrets: [], remote: { url: service.url, headers: {} }, tools: { mode: 'listed', allowed: ['list_events'] } } as never],
+      reader: () => ({ isReading: () => false, stop: () => undefined, read: async (q: { earlier: string[] }) => { asked.push(q.earlier); return { ok: true, text: 'x', calls: 1, tools: [] }; } } as never),
+    });
+    follow.ask({ workspaceId: 'ws-1', botId: id, role: 'lead' }, service.id);
+    expect(asked[0]).toContain('Impfung NUMBAT 18:45');
   });
 
   it('a threaded wake carries the last cards of its thread through the readThreadTail port', async () => {

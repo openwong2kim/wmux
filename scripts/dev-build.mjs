@@ -100,23 +100,26 @@ const steps = {
     return profile;
   },
 
-  // The daemon bundle (dist/daemon-bundle/index.js), from source.
+  // The daemon bundle (dist/daemon-bundle/daemon.js) and the compile-cache
+  // entry that loads it (index.js, src/daemon/compileCacheEntry.ts), from source.
   daemon: () => stamped('daemon', {
     // esbuild follows the daemon's imports into cli, main and mcp as well.
     inputs: [...COMMON, 'src/daemon', 'src/shared', 'src/cli', 'src/main', 'src/mcp', 'tsconfig.json', 'tsconfig.daemon.json'],
-    outputs: ['dist/daemon-bundle/index.js'],
+    outputs: ['dist/daemon-bundle/index.js', 'dist/daemon-bundle/daemon.js'],
   }, async () => {
-    await build({
-      entryPoints: [abs('src/daemon/index.ts')],
+    const bundleDaemon = (entry, outfile, external) => build({
+      entryPoints: [abs(entry)],
       bundle: true,
       platform: 'node',
       target: 'es2022',
       tsconfig: abs('tsconfig.daemon.json'),
-      outfile: abs('dist/daemon-bundle/index.js'),
-      external: ['node-pty', 'koffi'],
+      outfile: abs(outfile),
+      external,
       logLevel: 'error',
     });
-    asciiOnlyFiles([abs('dist/daemon-bundle/index.js')]);
+    await bundleDaemon('src/daemon/index.ts', 'dist/daemon-bundle/daemon.js', ['node-pty', 'koffi']);
+    await bundleDaemon('src/daemon/compileCacheEntry.ts', 'dist/daemon-bundle/index.js', ['./daemon.js']);
+    asciiOnlyFiles([abs('dist/daemon-bundle/index.js'), abs('dist/daemon-bundle/daemon.js')]);
   }),
 
   // The wmux-web pages. build-daemon-web.mjs reads the CSP module compiled

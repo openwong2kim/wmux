@@ -5,6 +5,7 @@ import { spawn, execFileSync } from 'child_process';
 import * as crypto from 'crypto';
 import { getWmuxDir } from '../../daemon/config';
 import { DAEMON_STDERR_TO_FILE_ENV } from './daemonStderrFlag';
+import { withOwnRuntimeFlag, type DaemonCompatPong } from './daemonCompat';
 import { getDaemonPipeName, readDaemonAuthToken } from '../../main/DaemonClient';
 import { DAEMON_EXIT_ALREADY_RUNNING, ENV_KEYS, dataSuffix } from '../constants';
 import {
@@ -443,7 +444,7 @@ export function argvIdentifiesDaemonScript(argv: string[], scriptCandidates: str
   );
 }
 
-export interface DaemonPingResult {
+export interface DaemonPingResult extends DaemonCompatPong {
   status?: string;
   pid?: number;
   uptime?: number;
@@ -1008,7 +1009,8 @@ function spawnDaemon(
 
     (deps.log ?? console.log)(`[launcher] Spawning daemon: ${[nodePath, ...daemonProcessArgs(daemonScript)].join(' ')}`);
 
-    const env: Record<string, string | undefined> = { ...process.env };
+    // Whether it runs from its own copy: read back in daemon.ping (daemonCompat.ts).
+    const env = withOwnRuntimeFlag(process.env, staged !== null);
     if (deps.isElectronHost()) {
       env.ELECTRON_RUN_AS_NODE = '1';
     }

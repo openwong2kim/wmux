@@ -24,7 +24,7 @@ import {
   RESNAPSHOT as SMART_RESNAPSHOT,
 } from '../dom-intelligence';
 import { typeHumanlike } from '../human-typing';
-import { fillElement } from '../tabKeyboard';
+import { fillElement, isInAppTab } from '../tabKeyboard';
 import type { RpcFrameRef } from '../rpcFrames';
 import { evaluateIsolated } from '../isolated-eval';
 import {
@@ -277,9 +277,13 @@ async function fillField(page: Page, el: TypeTarget, value: string): Promise<voi
   } catch (error) {
     if (!/Element is not an <input>/.test(String(error))) throw error;
     if (!(await el.evaluate((node) => node.nodeName === 'SELECT').catch(() => false))) throw error;
-    throw taggedFailure('element_not_interactable', 'This field is a <select>: choose its option with browser_select.', 'none');
+    throw choiceNotText();
   }
 }
+
+/** For text sent to a native `<select>`. */
+const choiceNotText = (): Error =>
+  taggedFailure('element_not_interactable', 'This field is a <select>: choose its option with browser_select.', 'none');
 
 /**
  * main refuses a drag before it presses anything, in one of these words
@@ -369,6 +373,50 @@ function modifierKeysFor(
   return [...new Set(modifiers)];
 }
 
+/** In every frame of the page: a link clicked with Alt is not followed. */
+const keepLinksUnsaved = (): boolean => {
+  const w = window as unknown as { __wmuxAlt?: { stop: () => boolean } };
+  let kept = false;
+  const onClick = (e: MouseEvent): void => {
+    const onLink = e.composedPath().some((n) => /^(?:a|area)$/.test((n as Element).localName ?? '')
+      && ((n as Element).hasAttribute('href') || (n as Element).hasAttribute('xlink:href')));
+    if (!e.altKey || !onLink) return;
+    e.preventDefault();
+    kept = true;
+  };
+  addEventListener('click', onClick, true);
+  w.__wmuxAlt = { stop: () => { removeEventListener('click', onClick, true); delete w.__wmuxAlt; return kept; } };
+  return true;
+};
+
+/**
+ * Alt on a link asks the built-in browser to save what it leads to. In a tab
+ * without a page main refuses such a click (browser.click.cdp). Here the press
+ * is Playwright's, and where it lands is known only then: the page gets its
+ * click, the link is not saved, and the caller is told.
+ */
+async function withoutSaving<T>(page: Page, keys: readonly string[], gesture: () => Promise<T>): Promise<T> {
+  if (!keys.includes('Alt') || !isInAppTab(page)) return gesture();
+  const frames = page.frames();
+  // A frame that is loading may answer never: a second is enough for the others.
+  const inFrames = (run: () => boolean): Promise<boolean[]> => Promise.all(frames.map((frame) => Promise.race([
+    frame.evaluate(run).catch(() => false),
+    new Promise<boolean>((resolve) => { setTimeout(resolve, 1_000, false).unref(); }),
+  ])));
+  await inFrames(keepLinksUnsaved);
+  let kept: boolean[] = [];
+  let result: T;
+  try {
+    result = await gesture();
+  } finally {
+    kept = await inFrames(() => (window as unknown as { __wmuxAlt?: { stop: () => boolean } }).__wmuxAlt?.stop() ?? false);
+  }
+  if (kept.includes(true)) {
+    throw taggedFailure('not_supported', 'The page got the click, but Alt on a link would save it as a file, so the link was not followed. Click without Alt to open it.');
+  }
+  return result;
+}
+
 /**
  * Run `gesture` with `keys` held down. Every key that went down gets its
  * release attempt, whatever happened, so a gesture that throws never leaves
@@ -403,7 +451,7 @@ async function withModifiers<T>(
       await page.keyboard.down(key);
       held.push(key);
     }
-    result = await gesture();
+    result = await withoutSaving(page, keys, gesture);
   } catch (error) {
     await releaseAll();
     throw error;
@@ -835,6 +883,8 @@ async function rpcClick(
  */
 async function rpcFill(target: RpcTarget, value: string, scope: BrowserTargetScope): Promise<void> {
   const { selector } = target;
+  const isList = await rpcEval(`String(document.querySelector(${jsStringLiteral(selector)})?.nodeName === 'SELECT')`, scope, target).catch(() => '');
+  if (isList === 'true') throw choiceNotText();
   // Click on the element first to focus it
   await sendForTarget('browser.click.cdp', scope, target, { selector });
   // Small delay for focus
@@ -1136,7 +1186,7 @@ async function typeIntoTarget(
         await el.click();
         await typeHumanlike(page, '', segment);
       } else {
-        await fillElement(page, el, segment);
+        await fillField(page, el, segment);
       }
       continue;
     }

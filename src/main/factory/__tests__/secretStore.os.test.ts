@@ -22,6 +22,8 @@ import {
 } from '../secretRedaction';
 import {
   __resetSecretGrantsForTesting,
+  askingKeys,
+  botMayUseKeys,
   mintSecretGrant,
   parseSecretNames,
   resolveSecretGrant,
@@ -634,6 +636,31 @@ describe('a key\'s rule', () => {
     expect(rulesOf().items.find((i: { name: string }) => i.name === 'NPM_TOKEN').rule).toEqual({ bots: [A], askFirst: true });
   });
 
+  it('for an agent that holds it already, a key deleted since counts as one that asks, and its name is told to a bot that may use it only', () => {
+    const s = open();
+    setSecretGrantSource(() => s);
+    s.set('NPM_TOKEN', VALUE);
+    s.set('GH_TOKEN', `${VALUE}-open`);
+    s.set('MAIL_TOKEN', `${VALUE}-mail`, { connectorId: 'con-0000000a' });
+    expect(s.setRule('NPM_TOKEN', { bots: [A], ask: true }).ok).toBe(true);
+    expect(askingKeys(['NPM_TOKEN', 'GH_TOKEN'])).toEqual(['NPM_TOKEN']);
+    expect([botMayUseKeys(A, ['NPM_TOKEN']), botMayUseKeys(B, ['NPM_TOKEN']), botMayUseKeys(A, ['NPM_TOKEN', 'MAIL_TOKEN'])]).toEqual([true, false, false]);
+    s.delete('NPM_TOKEN');
+    expect(askingKeys(['NPM_TOKEN', 'GH_TOKEN'])).toEqual(['NPM_TOKEN']);
+    expect(botMayUseKeys(A, ['NPM_TOKEN'])).toBe(false);
+  });
+
+  it('for an agent that holds it already, a key whose rule this version does not know counts as one that asks', () => {
+    open().set('NPM_TOKEN', VALUE, { requestedBy: A });
+    const raw = rulesOf();
+    raw.items[0].rule.later = true;
+    fs.writeFileSync(path.join(dir, 'factory', 'secret-rules.json'), JSON.stringify(raw));
+    const s = open();
+    setSecretGrantSource(() => s);
+    expect(askingKeys(['NPM_TOKEN'])).toEqual(['NPM_TOKEN']);
+    expect(botMayUseKeys(A, ['NPM_TOKEN'])).toBe(false);
+  });
+
   it('opening a key never puts more in the keys file than an older wmux reads, and none past that is dropped here', () => {
     open().set('NPM_TOKEN', VALUE, { requestedBy: A });
     const old = new OldSecretStore({ file, crypto: fakeCrypto() });
@@ -735,6 +762,27 @@ describe('a key\'s rule', () => {
     const stuck = new SecretUseLog(d, Date.now, { ...fs, renameSync: () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); } }, () => undefined);
     expect(stuck.record({ actor: 'owner', purpose: 'terminal' })).toBeTruthy();
     expect(fs.statSync(newest).size).toBeGreaterThan(SECRET_USES_LIMITS.FILE_MAX_BYTES);
+  });
+
+  it('tells when a bot last read each app itself: only reads that ran, its own, and nothing older than a file it cannot read', async () => {
+    const d = path.join(dir, 'reads');
+    fs.mkdirSync(d);
+    let at = 1_000;
+    const uses = new SecretUseLog(d, () => at++, fs, () => undefined);
+    expect(await uses.lastReads(A)).toEqual({});
+    const read = (botId: string, name: string, calls?: number) => uses.record({ actor: 'bot', purpose: 'bot_read', botId, signIns: [name], ...(calls === undefined ? {} : { calls }) });
+    read(A, 'Mail', 2);
+    read(A, 'Mail', 1);
+    // Before a read there is a line too, and one that called nothing read nothing.
+    read(A, 'Mail');
+    read(A, 'Calendar', 0);
+    read('bot-0000000f', 'Calendar', 1);
+    uses.record({ actor: 'bot', purpose: 'worker_connection', botId: A, taskId: 't1', signIns: ['Notes'] });
+    expect(await uses.lastReads(A)).toEqual({ Mail: 1_001 });
+    fs.writeFileSync(path.join(d, 'uses.2.jsonl'), `${JSON.stringify({ id: 'o', at: 5, botId: A, purpose: 'bot_read', signIns: ['Drive'], calls: 1 })}\n`);
+    expect(await uses.lastReads(A)).toEqual({ Mail: 1_001, Drive: 5 });
+    fs.mkdirSync(path.join(d, 'uses.1.jsonl'));
+    expect(await uses.lastReads(A)).toEqual({ Mail: 1_001 });
   });
 
   it('tells what one bot\'s workers were given, over all its files, and where that begins', async () => {

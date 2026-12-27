@@ -426,7 +426,7 @@ async function runFenceProbe(exe: string, opts: WorkerFenceSelfTestOptions, link
   let api: ScriptedApi | null = null;
   try {
     const script = writeWorkerFenceHookScript(dir);
-    const hookCommand = workerFenceHookCommand(opts.runtime ?? process.execPath, script, [wt, tmp]);
+    const hookCommand = workerFenceHookCommand(opts.runtime ?? workerFenceRuntime(), script, [wt, tmp]);
     if (!hookCommand) return { ok: false, reason: 'the fence hook\'s command cannot be written for this runtime' };
     let patterns: string[] | null = null;
     if (linked) {
@@ -845,13 +845,13 @@ function listDirSafe(dir: string): string[] {
  *  and the relay's tokens, the track-record signing key, the paired phones,
  *  the principals, the secret hook, the account folders, the cross-PC (A2A)
  *  keys and peers, the LAN link keys, the remote hosts, the bots' secret
- *  store with its rules and use log, Claude API key and fan-out keys, the task push relay, and every
+ *  store with its rules and use log, what each task was asked, Claude API key and fan-out keys, the task push relay, and every
  *  worker's launch settings (they carry the owner's user env). */
 export const WORKER_FENCE_DATA_DIR_SECRETS: readonly string[] = [
   'daemon-auth-token', 'relay-shared-secret.txt', 'track-record.key', 'devices.json', 'principals.json', 'secret-hook.json',
   'accounts', 'a2a', 'lanlink', 'remote-hosts.json',
   'factory/secrets.json', 'factory/secret-rules.json', 'factory/secret-uses', 'factory/claude-api-key.json', 'factory/bot-fanout-keys.json', 'factory/git-relay', 'factory/worker-settings',
-  'factory/bot-files.json', 'factory/bot-file-copies',
+  'factory/bot-files.json', 'factory/bot-file-copies', 'factory/task-asks',
 ];
 
 /** The data folder's secret paths (WORKER_FENCE_DATA_DIR_SECRETS), each
@@ -953,6 +953,16 @@ export interface WorkerFenceAttachInput {
 }
 
 /**
+ * What runs the fence's hook. An update replaces the installed wmux.exe while a
+ * worker's pane keeps running, and a hook whose runtime is gone refuses every
+ * call the worker makes. The daemon's own copy of the app stays as long as its
+ * panes do, so main names that one where there is a copy.
+ */
+let ownRuntime: () => string | null = () => null;
+export function setWorkerFenceRuntime(find: () => string | null): void { ownRuntime = find; }
+function workerFenceRuntime(): string { return ownRuntime() ?? process.execPath; }
+
+/**
  * The fence for one claude launch of a bot's worker. `none` for a line that
  * does not run unattended (manual, acceptEdits, plan, default). Throws (the
  * launch is refused) when the fence should be on but cannot be built: the
@@ -1039,7 +1049,7 @@ export function attachWorkerFence(input: WorkerFenceAttachInput): WorkerFenceAtt
   // Before the denies are listed: on Linux they name only files that exist.
   if (platform === 'linux' && support.capable) loosenPackedBranches(git);
   const script = writeWorkerFenceHookScript(input.dir);
-  const hookCommand = workerFenceHookCommand(input.runtime ?? process.execPath, script, [worktree, temp.real], input.platform);
+  const hookCommand = workerFenceHookCommand(input.runtime ?? workerFenceRuntime(), script, [worktree, temp.real], input.platform);
   if (!hookCommand) throw fenceError('the fence hook\'s command cannot be written for these paths');
   const build = (patterns: readonly string[]) => buildWorkerFence({
     worktree, workerTempDir: temp.real, ...git, platformCapable: support.capable, repoTestWritePaths: [],

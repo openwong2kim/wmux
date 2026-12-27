@@ -3,11 +3,12 @@ name: Rerun abandoned macOS jobs
 # When no hosted macOS runner picks up a macos-15 job, GitHub cancels or
 # abandons it before it runs a step: "first-run e2e (macos-15)" in CI,
 # "Baseline (macos-15)" in the Cross-Platform Baseline, "native-hooks
-# (macos-arm64)" (on macos-15) in Native hooks. The run goes red over a runner,
-# not the code, and had to be rerun by hand. This reruns the failed jobs of such
-# a run, after its first and second attempts (so at most two automatic reruns),
-# and only when every job that did not pass is a macOS job abandoned before any
-# step.
+# (macos-arm64)" (on macos-15) in Native hooks, "native-terminal (macos-15)" in
+# Native terminal core, "probe (macos-15)" in the Chrome pipe probe. The run
+# goes red over a runner, not the code, and had to be rerun by hand. This reruns
+# the failed jobs of such a run, after its first and second attempts (so at most
+# two automatic reruns), and only when every job that did not pass is a macOS
+# job abandoned before any step.
 #
 # Such a run concludes `failure` even when the abandoned job, which reads
 # `cancelled`, is its only bad one (run 51137502989, attempt 1). A run someone
@@ -18,7 +19,7 @@ name: Rerun abandoned macOS jobs
 #
 # A pull request's run is rerun only while it is still the newest run of its
 # workflow on that branch from the same head repository (a fork can have a
-# branch of the same name): all three workflows cancel a pull request's
+# branch of the same name): each of these workflows cancels a pull request's
 # in-progress run when a newer one starts, so rerunning a superseded run would
 # cancel the run of the newer commit. A push run (main) is rerun regardless,
 # since each commit there has a group of its own, with one exception: the
@@ -45,7 +46,7 @@ name: Rerun abandoned macOS jobs
 
 on:
   workflow_run:
-    workflows: [CI, CI Cross-Platform Baseline, Native hooks]
+    workflows: [CI, CI Cross-Platform Baseline, Native hooks, Native terminal core, Chrome pipe probe]
     types: [completed]
 
 permissions:

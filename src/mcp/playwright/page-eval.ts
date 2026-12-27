@@ -11,9 +11,11 @@ import {
 // Transport abstraction for DOM-extraction tools (issue #105)
 // ---------------------------------------------------------------------------
 //
-// In a packaged build, playwright-core's connectOverCDP does not surface the
-// Electron <webview> guest as a Playwright Page, so PlaywrightEngine.getPage()
-// returns null. Tools that need to read the DOM must then fall back to the
+// playwright-core's connectOverCDP does not surface an Electron <webview> guest
+// that was there before it connected as a Playwright Page, so
+// PlaywrightEngine.getPage() returns null for it. A tab that opens afterwards
+// does get a Page, in a packaged build too: one session can meet both kinds.
+// Without a Page, tools that need to read the DOM fall back to the
 // main-process RPC channel (browser.evaluate -> guest webContents), the same
 // route browser_evaluate / browser_snapshot already use successfully.
 //
@@ -38,7 +40,7 @@ export function pageEvaluator(page: Page): JsonEvaluator {
 /**
  * Evaluator backed by the main-process RPC channel. Drives the guest webview's
  * webContents via browser.evaluate (CDP Runtime.evaluate, returnByValue), so it
- * works in packaged builds where the Playwright Page route does not.
+ * works for a tab that has no Playwright Page.
  */
 export function rpcEvaluator(scope: BrowserTargetScope, timeoutMs?: number): JsonEvaluator {
   return async (expression) => {

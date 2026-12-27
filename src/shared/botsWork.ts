@@ -248,7 +248,7 @@ export function workLatest(cards: readonly RoomCard[], delegateId: string | null
 }
 
 /** The task stages whose task is not over. */
-const LIVE_STAGE: ReadonlySet<BotTaskView['stage']> = new Set<BotTaskView['stage']>(['working', 'needs_input', 'waiting_slot', 'coded']);
+const LIVE_STAGE: ReadonlySet<BotTaskView['stage']> = new Set<BotTaskView['stage']>(['working', 'needs_input', 'waiting_slot', 'starting', 'coded']);
 
 /** An ended task's outcome. */
 function endedState(stage: BotTaskView['stage']): WorkState {
@@ -289,7 +289,7 @@ export function workState(cards: readonly RoomCard[], waits: (card: RoomCard) =>
   const known = tasks.filter((task) => ids.has(task.taskId));
   const live = known.filter((task) => LIVE_STAGE.has(task.stage));
   if (live.some((task) => task.stage === 'needs_input')) return 'needsYou';
-  if (live.some((task) => task.stage === 'working' || task.stage === 'waiting_slot')) return 'working';
+  if (live.some((task) => task.stage === 'working' || task.stage === 'waiting_slot' || task.stage === 'starting')) return 'working';
   if (live.length > 0) return 'review';
   let state: WorkState = 'working';
   let saidAt = -Infinity;

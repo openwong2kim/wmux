@@ -21,7 +21,8 @@ import * as path from 'path';
 // fails the `\.Setup\.exe$` regex — silently, because winget-releaser
 // runs with continue-on-error.
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf-8')) as { version: string };
-const SQUIRREL_SETUP_EXE = `wmux-${pkg.version}.Setup.exe`;
+// Those are the x64 installer's; an ARM64 one says so in its name.
+const SQUIRREL_SETUP_EXE = `wmux-${pkg.version}${process.arch === 'arm64' ? '-arm64' : ''}.Setup.exe`;
 // The Rust terminal core is wmux's only terminal engine, so every package
 // ships it (the WMUX_PACKAGE_TERMINAL_CORE opt-in is gone; release.yml still
 // sets it, harmlessly). It is staged for the target first; postPackage checks
@@ -86,6 +87,14 @@ function pruneForeignPrebuilds(nodePtyDir: string, platform: string, arch: strin
     if (entry.isDirectory() && entry.name !== keep) {
       fs.rmSync(path.join(prebuildsDir, entry.name), { recursive: true, force: true });
       console.log(`[postPackage] Pruned foreign node-pty prebuild: ${entry.name}`);
+    }
+  }
+  // The copies node-pty's own build takes conpty.dll and OpenConsole.exe from;
+  // at runtime it loads the ones in prebuilds/.
+  const conptyDir = path.join(nodePtyDir, 'third_party', 'conpty');
+  for (const version of fs.existsSync(conptyDir) ? fs.readdirSync(conptyDir) : []) {
+    for (const name of fs.readdirSync(path.join(conptyDir, version))) {
+      if (platform !== 'win32' || name !== `win10-${arch}`) fs.rmSync(path.join(conptyDir, version, name), { recursive: true, force: true });
     }
   }
 }
@@ -682,6 +691,13 @@ const config: ForgeConfig = {
       build: [
         {
           entry: 'src/main/index.ts',
+          config: 'vite.main.config.ts',
+          target: 'main',
+        },
+        {
+          // package.json "main": turns on the compile cache, then loads the
+          // bundle above. Built apart from it, or the cache would cover nothing.
+          entry: 'src/main/start.ts',
           config: 'vite.main.config.ts',
           target: 'main',
         },

@@ -1,0 +1,471 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "tables": {
+    "approval": {
+      "claude.line.proceed": {
+        "agents": ["claude", "openclaude"], "reader": "line", "kind": "question",
+        "pattern": "^[\\s│║┃═━─┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*Do\\s*you\\s*want\\s*to\\s*proceed\\?[\\s│║┃═━─┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*$"
+      },
+      "claude.line.allowTool": {
+        "agents": ["claude", "openclaude"], "reader": "line", "kind": "question",
+        "pattern": "^[\\s│║┃═━─┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*Allow\\s*tool\\s*use\\s*for\\s*(?:[A-Z][A-Za-z]+|mcp__[A-Za-z0-9-]+__[A-Za-z0-9_-]+)\\??[\\s│║┃═━─┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*$"
+      },
+      "claude.line.editQuestion": {
+        "agents": ["claude", "openclaude"], "reader": "line", "kind": "question",
+        "pattern": "^[\\s│║┃═━─╌╍┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*Do\\s*you\\s*want\\s*to\\s*(?:create|overwrite|make\\s*this\\s*edit\\s*to)\\s*\\S[^?]*\\?[\\s│║┃═━─╌╍┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*$"
+      },
+      "claude.line.editVerb": {
+        "agents": ["claude", "openclaude"], "reader": "line", "kind": "question",
+        "pattern": "^[\\s│║┃═━─╌╍┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*Do\\s*you\\s*want\\s*to\\s*(?:create|overwrite|make\\s*this\\s*edit\\s*to)[\\s│║┃═━─╌╍┄┅┆┇┈┉╭╮╯╰╔╗╝╚┌┐┘└·]*$"
+      },
+      "codex.line.runCommand": {
+        "agents": ["codex"], "reader": "line", "kind": "question",
+        "pattern": "^\\s*Would you like to run the following command\\?\\s*$"
+      },
+      "codex.line.makeEdits": {
+        "agents": ["codex"], "reader": "line", "kind": "question",
+        "pattern": "^\\s*Would you like to make the following edits\\?\\s*$"
+      },
+      "qwen.line.waiting": {
+        "agents": ["qwen"], "reader": "line", "kind": "question",
+        "pattern": "Waiting(?<=^[⠀-⣿]\\s*Waiting)\\s*for\\s*user\\s*confirmation\\.\\.\\.$"
+      },
+      "qwen.screen.end": {
+        "agents": ["qwen"], "reader": "screen", "kind": "end",
+        "pattern": "^[\\u2800-\\u28ff]\\s*Waiting\\s+for\\s+user\\s+confirmation\\.\\.\\.$"
+      },
+      "qwen.screen.question": {
+        "agents": ["qwen"], "reader": "screen", "kind": "question",
+        "pattern": "^(?:Allow execution of: .+[?…]|Apply this change\\?)$"
+      },
+      "codex.screen.question": {
+        "agents": ["codex"], "reader": "screen", "kind": "question",
+        "pattern": "^Would you like to (?:run the following command|make the following edits)\\?$"
+      },
+      "codex.screen.end": {
+        "agents": ["codex"], "reader": "screen", "kind": "end",
+        "pattern": "^Press enter to confirm or esc to cancel$", "flags": "i"
+      },
+      "opencode.screen.footer": {
+        "agents": ["opencode"], "reader": "screen", "kind": "end",
+        "pattern": "^Allow once\\s+Allow always\\s+Reject\\s+ctrl\\+f fullscreen\\s+⇆ select\\s+enter confirm$", "flags": "i"
+      },
+      "claude.onScreen.boxRule": {
+        "agents": ["claude"], "reader": "onScreen", "kind": "rule",
+        "pattern": "^─{8,}\\s*$"
+      },
+      "claude.onScreen.boxPrompt": {
+        "agents": ["claude"], "reader": "onScreen", "kind": "prompt",
+        "pattern": "^[❯>](?:\\s|$)"
+      },
+      "claude.onScreen.choiceRow": {
+        "agents": ["claude"], "reader": "onScreen", "kind": "option",
+        "pattern": "^\\s*\\d{1,2}[.)]\\s+\\S"
+      },
+      "claude.screenReader.keyStart": {
+        "agents": ["claude"], "reader": "screenReader", "kind": "key",
+        "pattern": "^(?:Select with numbers\\b|Enter y\\/n:)"
+      },
+      "claude.screenReader.yesNoRow": {
+        "agents": ["claude"], "reader": "screenReader", "kind": "key",
+        "pattern": "^Entery\\/n:\\S?$"
+      },
+      "claude.screenReader.keyHint": {
+        "agents": ["claude"], "reader": "screenReader", "kind": "end",
+        "pattern": "^(?:Enter to confirm · )?Esc to cancel$"
+      },
+      "claude.screenReader.transcriptRow": {
+        "agents": ["claude"], "reader": "screenReader", "kind": "transcript",
+        "pattern": "^(?:you|claude|tool|tool error): "
+      }
+    },
+    "identity": {
+      "claude.gate.banner": {
+        "agents": ["claude"], "reader": "gate", "kind": "banner",
+        "pattern": "(?<!Open)(?<!Open\\s)Claude\\s*Code|claude-code"
+      },
+      "claude.gate.prompt": {
+        "agents": ["claude"], "reader": "gate", "kind": "prompt",
+        "pattern": "bypass\\s*permissions\\s*on|shift\\+tab\\s*to\\s*cycle|⏸\\s*manual\\s*mode\\s*on"
+      },
+      "openclaude.gate.banner": {
+        "agents": ["openclaude"], "reader": "gate", "kind": "banner",
+        "pattern": "Open\\s*Claude|openclaude|╭.*OpenClaude"
+      },
+      "aider.gate.banner": {
+        "agents": ["aider"], "reader": "gate", "kind": "banner",
+        "pattern": "aider v", "flags": "i"
+      },
+      "codex.gate.banner": {
+        "agents": ["codex"], "reader": "gate", "kind": "banner",
+        "pattern": "OpenAI\\s*Codex|Do you trust the contents of this directory|Trust\\s*this\\s*folder\\?"
+      },
+      "qwen.gate.banner": {
+        "agents": ["qwen"], "reader": "gate", "kind": "banner",
+        "pattern": "Qwen\\s*Code\\s*\\(v\\d|Qwen - "
+      },
+      "gemini.gate.banner": {
+        "agents": ["gemini"], "reader": "gate", "kind": "banner",
+        "pattern": "Type\\s*your\\s*message\\s*or|gemini-\\d|Gemini CLI update"
+      },
+      "agy.gate.banner": {
+        "agents": ["agy"], "reader": "gate", "kind": "banner",
+        "pattern": "Antigravity\\s*CLI"
+      },
+      "kiro.gate.banner": {
+        "agents": ["kiro"], "reader": "gate", "kind": "banner",
+        "pattern": "^(?:Kiro\\s*CLI(?:\\s+v?\\d[\\w.-]*)?|Trust\\s*All\\s*Tools\\s*active,\\s*confirmations\\s*are\\s*off(?:\\s*·.*)?)$", "flags": "i"
+      },
+      "kiro.gate.prompt": {
+        "agents": ["kiro"], "reader": "gate", "kind": "prompt",
+        "pattern": "^[▸>❯]?\\s*ask\\s*a\\s*question\\s*or\\s*describe\\s*a\\s*task\\s*↵?\\s*$", "flags": "i"
+      },
+      "opencode.gate.banner": {
+        "agents": ["opencode"], "reader": "gate", "kind": "title",
+        "pattern": "OpenCode|OC \\|"
+      },
+      "pi.gate.banner": {
+        "agents": ["pi"], "reader": "gate", "kind": "title",
+        "pattern": "π - "
+      },
+      "copilot.gate.banner": {
+        "agents": ["copilot"], "reader": "gate", "kind": "banner",
+        "pattern": "GitHub\\s*Copilot"
+      },
+      "grok.gate.banner": {
+        "agents": ["grok"], "reader": "gate", "kind": "banner",
+        "pattern": "Grok\\s+\\d+(?:\\.\\d+)?\\s+is here|Help improve Grok|Select ['']Grok|Grok\\s+\\d+(?:\\.\\d+)?\\s+\\([^)]+\\)\\s*·\\s*always-approve"
+      },
+      "claude.chrome.title": {
+        "agents": ["claude"], "reader": "chrome", "kind": "title",
+        "pattern": "\\x1b\\]0;[^\\x07]*(?<!Open)(?<!Open\\s)Claude"
+      },
+      "claude.chrome.banner": {
+        "agents": ["claude"], "reader": "chrome", "kind": "banner",
+        "pattern": "^Claude\\s*Code\\b", "flags": "i"
+      },
+      "claude.chrome.splash": {
+        "agents": ["claude"], "reader": "chrome", "kind": "banner",
+        "pattern": "[\\u2580-\\u259f]+ClaudeCodev\\d+\\.\\d+"
+      },
+      "codex.chrome.banner": {
+        "agents": ["codex"], "reader": "chrome", "kind": "banner",
+        "pattern": "^>_\\s*OpenAI\\s*Codex\\b"
+      },
+      "qwen.chrome.title": {
+        "agents": ["qwen"], "reader": "chrome", "kind": "title",
+        "pattern": "\\x1b\\][02];(?:\\S{1,3} )?Qwen - [^\\x07\\x1b\\r\\n]{1,160}? {2,}(?:\\x07|\\x1b\\\\)"
+      },
+      "qwen.chrome.banner": {
+        "agents": ["qwen"], "reader": "chrome", "kind": "banner",
+        "pattern": "^>_\\s*Qwen\\s*Code\\s*\\(v\\d+\\.\\d+\\.\\d[\\w.+-]*\\)$"
+      },
+      "gemini.chrome.composer": {
+        "agents": ["gemini"], "reader": "chrome", "kind": "prompt",
+        "pattern": "^[>!*]?\\s*Type\\s*your\\s*message\\s*or\\s*(?:@path\\/to\\/file|(?:hold\\s*)?space\\s*to\\s*talk)"
+      },
+      "gemini.chrome.update": {
+        "agents": ["gemini"], "reader": "chrome", "kind": "banner",
+        "pattern": "^Gemini CLI update available"
+      },
+      "gemini.chrome.footer": {
+        "agents": ["gemini"], "reader": "chrome", "kind": "footer",
+        "pattern": "\\S(?: {2,}| · )gemini-\\d[\\w.-]*(?: +·)? +(?:\\d+%(?: +used)?|\\(\\d+% *context *left\\))$", "flags": "i"
+      },
+      "aider.chrome.banner": {
+        "agents": ["aider"], "reader": "chrome", "kind": "banner",
+        "pattern": "^aider v\\d+\\.\\d+\\.\\d[\\w.+-]*$", "flags": "i"
+      },
+      "agy.chrome.banner": {
+        "agents": ["agy"], "reader": "chrome", "kind": "banner",
+        "pattern": "^Antigravity\\s*CLI\\s+\\d+\\.\\d+\\.\\d[\\w.+-]*$"
+      },
+      "agy.chrome.welcome": {
+        "agents": ["agy"], "reader": "chrome", "kind": "banner",
+        "pattern": "^Welcome\\s+to\\s+the\\s+Antigravity\\s*CLI\\.(?:\\s+You\\s+are\\s+currently\\s+not\\s+signed\\s+in\\.)?$"
+      },
+      "opencode.chrome.title": {
+        "agents": ["opencode"], "reader": "chrome", "kind": "title",
+        "pattern": "\\x1b\\][02];(?:OpenCode|OC \\| [^\\x07\\x1b\\r\\n]{1,160})(?:\\x07|\\x1b\\\\)"
+      },
+      "pi.chrome.title": {
+        "agents": ["pi"], "reader": "chrome", "kind": "title",
+        "pattern": "\\x1b\\][02];π - [^\\x07\\x1b\\r\\n]*(?:\\x07|\\x1b\\\\)"
+      },
+      "copilot.chrome.welcome": {
+        "agents": ["copilot"], "reader": "chrome", "kind": "banner",
+        "pattern": "^Welcome\\s+to\\s+GitHub\\s+Copilot\\s+(?:in\\s+the\\s+)?CLI!?$"
+      },
+      "grok.chrome.prefilter": {
+        "agents": ["grok"], "reader": "chrome", "kind": "hint",
+        "pattern": "grok", "flags": "i"
+      },
+      "grok.chrome.release": {
+        "agents": ["grok"], "reader": "chrome", "kind": "banner",
+        "pattern": "^Grok\\s+\\d+(?:\\.\\d+)?\\s+is here", "flags": "i"
+      },
+      "grok.chrome.improve": {
+        "agents": ["grok"], "reader": "chrome", "kind": "banner",
+        "pattern": "Help improve Grok", "flags": "i"
+      },
+      "grok.chrome.optIn": {
+        "agents": ["grok"], "reader": "chrome", "kind": "banner",
+        "pattern": "\\[Opt\\s+(?:out|in)\\]", "flags": "i"
+      },
+      "grok.chrome.select": {
+        "agents": ["grok"], "reader": "chrome", "kind": "banner",
+        "pattern": "Select ['\\u2018\\u2019]Grok", "flags": "i"
+      },
+      "grok.chrome.model": {
+        "agents": ["grok"], "reader": "chrome", "kind": "footer",
+        "pattern": "Grok\\s+\\d+(?:\\.\\d+)?\\s+\\([^)]+\\)", "flags": "i"
+      },
+      "grok.chrome.approve": {
+        "agents": ["grok"], "reader": "chrome", "kind": "footer",
+        "pattern": "always-approve", "flags": "i"
+      }
+    },
+    "promptReady": {
+      "aider.line.prompt": {
+        "agents": ["aider"], "reader": "line", "kind": "prompt",
+        "pattern": "^aider>\\s*$"
+      },
+      "codex.line.prompt": {
+        "agents": ["codex"], "reader": "line", "kind": "prompt",
+        "pattern": "^codex>\\s*$"
+      },
+      "gemini.line.prompt": {
+        "agents": ["gemini"], "reader": "line", "kind": "prompt",
+        "pattern": "^gemini>\\s*$"
+      },
+      "opencode.line.prompt": {
+        "agents": ["opencode"], "reader": "line", "kind": "prompt",
+        "pattern": "^opencode>\\s*$"
+      },
+      "copilot.line.prompt": {
+        "agents": ["copilot"], "reader": "line", "kind": "prompt",
+        "pattern": "^copilot>\\s*$"
+      },
+      "claude.composer.prompt": {
+        "agents": ["claude"], "reader": "composer", "kind": "prompt",
+        "pattern": "^❯(?:\\s|$)",
+        "note": "The prompt row (`❯`, then a space or nothing), read trimmed."
+      },
+      "claude.composer.promptStart": {
+        "agents": ["claude"], "reader": "composer", "kind": "prompt",
+        "pattern": "^❯",
+        "note": "The prompt row as drawn, under a labeled top rule."
+      },
+      "claude.composer.empty": {
+        "agents": ["claude"], "reader": "composer", "kind": "empty",
+        "pattern": "^❯(?: Try \"[^\"]*\")?$",
+        "note": "Nothing typed. A fresh session dims a suggestion into the empty prompt: `❯ Try \"…\"`."
+      },
+      "claude.composer.emptyUndimmed": {
+        "agents": ["claude"], "reader": "composer", "kind": "empty",
+        "pattern": "^❯$",
+        "note": "Nothing typed, read off the dim-blanked copy: a suggestion reads as empty, typed text never does."
+      },
+      "claude.composer.rule": {
+        "agents": ["claude"], "reader": "composer", "kind": "rule",
+        "pattern": "^─{8,}$",
+        "note": "The rule under the prompt row (and over it, unlabeled)."
+      },
+      "claude.composer.labeledRule": {
+        "agents": ["claude"], "reader": "composer", "kind": "rule",
+        "pattern": "^─{8,} \\S(?:.*\\S)? ─+$",
+        "note": "The rule over the prompt row once a session is named (`/rename`): the name set off by spaces between dash runs (captured 2026-10-11)."
+      },
+      "claude.composer.continuation": {
+        "agents": ["claude"], "reader": "composer", "kind": "continuation",
+        "pattern": "^\\s{2}",
+        "note": "A draft's continuation row, indented under the `❯`."
+      },
+      "codex.composer.prompt": {
+        "agents": ["codex"], "reader": "composer", "kind": "prompt",
+        "pattern": "^\\s*› "
+      },
+      "codex.composer.bare": {
+        "agents": ["codex"], "reader": "composer", "kind": "empty",
+        "pattern": "^\\s*›$",
+        "note": "A bare `›`: the prompt row with nothing on it (or only dim text, read off the dim-blanked copy)."
+      },
+      "codex.composer.placeholder": {
+        "agents": ["codex"], "reader": "composer", "kind": "empty",
+        "pattern": "^\\s*› Ask Codex to do anything\\s*$",
+        "note": "The placeholder on an empty prompt row (its words alone prove nothing: a draft can hold them)."
+      },
+      "codex.composer.footer": {
+        "agents": ["codex"], "reader": "composer", "kind": "footer",
+        "pattern": "^\\s*\\S.+ · (?:[A-Za-z]:[\\\\/]|\\/|~)",
+        "note": "Codex's model/cwd footer under the composer: `GPT-6.1-Sol low · ~/work`."
+      },
+      "codex.composer.shortcutHint": {
+        "agents": ["codex"], "reader": "composer", "kind": "hint",
+        "pattern": "^\\s*(?:← for agents · )?\\? for shortcu(?:ts?)?(?:\\s+⚠\\s*\\d+ warnings? · f2 to view)?$",
+        "note": "The shortcut hint Codex draws under its footer: `? for shortcuts` (0.157), then `← for agents · ? for shortcuts` (0.158; `--no-daemon` drops the agents part), which a narrow pane cuts (`? for shortcut` beside a right-aligned `⚠ N warning(s) · f2 to view` badge, `? for shortcu` at 30 columns on 0.163)."
+      },
+      "codex.composer.scrolledHint": {
+        "agents": ["codex"], "reader": "composer", "kind": "hint",
+        "pattern": "^\\s*New activity · enter\\/esc latest(?: · \\? shortcuts?)?(?:\\s+⚠\\s*\\d+ warnings? · f2 to view)?$",
+        "note": "The hint Codex 0.162 draws in place of the shortcut hint while its transcript is scrolled back and new output arrived: `New activity · enter/esc latest`, with ` · ? shortcuts` when the pane is wide enough. The `enter/` form is drawn only over an empty composer (captured live on 0.162.1 at 40x27, 2026-10-13)."
+      },
+      "codex.composer.closingRule": {
+        "agents": ["codex"], "reader": "composer", "kind": "rule",
+        "pattern": "^─{8,}$",
+        "note": "The rule Codex 0.177 draws right under its composer's rows (captured on 0.177.3 at 100x30)."
+      },
+      "gemini.watch.composer": {
+        "agents": ["gemini", "qwen"], "reader": "watch", "kind": "composer",
+        "pattern": "Type\\s+your\\s+message\\s+or\\s+@path",
+        "note": "The composer they draw once they take a prompt (live captures; a narrow pane wraps it, inside a box's borders)."
+      }
+    },
+    "spinner": {
+      "claude.gate.running": {
+        "agents": ["claude"], "reader": "gate", "kind": "running",
+        "pattern": "^[✻✶✳✢✽] ?\\S[^(]*… ?\\((?:[^)]*[\\s(·])?(?:\\d+[hms]\\b|[\\d.]+k? tokens\\b)",
+        "note": "The live spinner row: a spinner glyph, a gerund ending in `…`, and a parenthesised counter carrying elapsed time or tokens, e.g. `✻ Embellishing… (1s · ↓ 25 tokens · thinking with medium effort)`, `✢ Ruminating… (8s · ↓ 238 tokens)`, `✢ Onioning… (running UserPromptSubmit hook · 0s)`. The finished-turn summary (`✻ Worked for 12s`) has no `…(` and never matches. Claude Code does not draw `esc to interrupt` (#935)."
+      },
+      "claude.gate.stopHook": {
+        "agents": ["claude"], "reader": "gate", "kind": "ending",
+        "pattern": "\\brunning Stop hooks?\\b",
+        "note": "Claude Code runs its Stop hooks after the answer is complete, still under the spinner row and title (`Musing… (running Stop hooks… 0/2 · 2s)`, ~180 ms in the capture before the title turns `✳`)."
+      },
+      "codex.gate.running": {
+        "agents": ["codex"], "reader": "gate", "kind": "running",
+        "pattern": "^•\\s.*\\besc to interrupt\\)\\s*$", "flags": "i",
+        "note": "The status row, e.g. `• Working (1s • esc to interrupt)`."
+      },
+      "codex.wait.running": {
+        "agents": ["codex"], "reader": "wait", "kind": "running",
+        "pattern": "^(?:\\S\\s+)?[^()]{1,80}\\s\\((?:\\d+h\\s+)?(?:\\d+m\\s+)?\\d+s\\s+•[^)]*\\bto interrupt\\)",
+        "note": "Any live status row other than a reconnect (a header, its timer and the interrupt hint): Codex is working again. The hint keeps transcript rows out."
+      },
+      "qwen.line.running": {
+        "agents": ["qwen"], "reader": "line", "kind": "running",
+        "pattern": "·\\s*esc\\s*to\\s*cancel\\)$(?<=\\(\\d+[smh]\\b[^()]*·\\s*esc\\s*to\\s*cancel\\))",
+        "note": "The spinner row `⠸ <phrase>... (1s · ↓ 8 tokens · esc to cancel)` while a turn runs (0.26.1 live capture); its counters change every frame."
+      },
+      "agy.line.running": {
+        "agents": ["agy"], "reader": "line", "kind": "running",
+        "pattern": "^\\s*esc\\s*to\\s*cancel"
+      }
+    },
+    "trustPrompt": {
+      "claude.ready.question": {
+        "agents": ["claude"], "reader": "ready", "kind": "question",
+        "pattern": "Is\\s*this\\s*a\\s*project\\s*you\\s*created\\s*or\\s*one\\s*you\\s*trust\\?",
+        "note": "2.1.310 live capture (main/pty/__tests__/fixtures/ claude-code-2.1.310-trust-120x40.json): the question, then the key footer."
+      },
+      "claude.ready.end": {
+        "agents": ["claude"], "reader": "ready", "kind": "end",
+        "pattern": "Enter\\s*to\\s*confirm\\s*·\\s*Esc\\s*to\\s*cancel"
+      },
+      "claude.screen.question": {
+        "agents": ["claude"], "reader": "screen", "kind": "question",
+        "pattern": "^Quick safety check:",
+        "note": "Unnumbered Yes/No choices, `No, exit` first; a narrow pane wraps the question."
+      },
+      "claude.screen.footer": {
+        "agents": ["claude"], "reader": "screen", "kind": "footer",
+        "pattern": "^Enter to confirm · Esc to cancel$"
+      },
+      "claude.headline": {
+        "agents": ["claude"], "reader": "headline", "kind": "headline",
+        "pattern": "is this a project you created or one you trust", "flags": "i",
+        "note": "The trust dialog's opening question (Claude Code 2.1.x)."
+      },
+      "codex.ready.question": {
+        "agents": ["codex"], "reader": "ready", "kind": "question",
+        "pattern": "Trust\\s*this\\s*folder\\?\\s*Codex\\s*can",
+        "note": "0.162.1 live capture (codex-0.162.1-trust-120x40.json): alternate screen, CUP only, so it is read off the grid."
+      },
+      "codex.ready.end": {
+        "agents": ["codex"], "reader": "ready", "kind": "end",
+        "pattern": "enter\\s*continue\\s*·\\s*esc\\s*back"
+      },
+      "codex.line.contents": {
+        "agents": ["codex"], "reader": "line", "kind": "question",
+        "pattern": "^\\s*Do you trust the contents of this directory\\?",
+        "note": "Startup trust prompt. The line goes on with explanatory text after the question mark, so only the start is anchored."
+      },
+      "codex.line.folder": {
+        "agents": ["codex"], "reader": "line", "kind": "question",
+        "pattern": "^\\s*Trust\\s*this\\s*folder\\?(?:\\s*Codex(?:\\s*can|\\s*$)|\\s*$)",
+        "note": "codex-cli 0.157's wording (\"Trust this folder?\" on its own row); 0.162.1 goes on with the explanation on the same row, and a narrow pane may wrap after `Codex`. Only that sentence: Kimi Code CLI asks the bare question too."
+      },
+      "codex.chrome.contents": {
+        "agents": ["codex"], "reader": "chrome", "kind": "question",
+        "pattern": "^Do\\s*you\\s*trust\\s*the\\s*contents\\s*of\\s*this\\s*directory\\?"
+      },
+      "codex.chrome.folder": {
+        "agents": ["codex"], "reader": "chrome", "kind": "question",
+        "pattern": "^Trust\\s*this\\s*folder\\?(?:\\s*Codex(?:\\s*can|$)|$)",
+        "note": "0.162.1 explains on the same row; the bare question is also Kimi's."
+      },
+      "codex.screen.question": {
+        "agents": ["codex"], "reader": "screen", "kind": "question",
+        "pattern": "^Trust this folder\\?(?:$| Codex\\b)",
+        "note": "The question row's fixed start; its wrap changes with the width."
+      },
+      "codex.screen.footer": {
+        "agents": ["codex"], "reader": "screen", "kind": "footer",
+        "pattern": "^enter continue · esc back$"
+      },
+      "codex.headline": {
+        "agents": ["codex", "agy", "gemini", "qwen"], "reader": "headline", "kind": "headline",
+        "pattern": "do you trust the (?:contents of this (?:directory|project)|files in this folder)|trust this folder\\?", "flags": "i",
+        "note": "Codex's folder-trust screen (wording differs across releases; agy asks about the contents of a project). Gemini CLI 0.35.3/0.65.0 and Qwen Code 0.26.1 ask the same \"files in this folder\" / \"this folder?\" (measured)."
+      },
+      "qwen.ready.question": {
+        "agents": ["qwen"], "reader": "ready", "kind": "question",
+        "pattern": "Do[\\s│]*you[\\s│]*trust[\\s│]*this[\\s│]*folder\\?",
+        "note": "The folder-trust question, then its last choice (\"3. Don't trust (esc)\", cut with \"…\" in a narrow pane); a narrow box puts its border between words."
+      },
+      "qwen.ready.end": {
+        "agents": ["qwen"], "reader": "ready", "kind": "end",
+        "pattern": "3\\.[\\s│]*Don"
+      },
+      "gemini.ready.question": {
+        "agents": ["gemini"], "reader": "ready", "kind": "question",
+        "pattern": "Do[\\s│]*you[\\s│]*trust[\\s│]*the[\\s│]*files[\\s│]*in[\\s│]*this[\\s│]*folder\\?",
+        "note": "Live capture, 0.35.3 and 0.65.0: drawn at startup in a boxed frame."
+      },
+      "gemini.ready.end": {
+        "agents": ["gemini"], "reader": "ready", "kind": "end",
+        "pattern": "3\\.[\\s│]*Don"
+      },
+      "agy.line.question": {
+        "agents": ["agy"], "reader": "line", "kind": "question",
+        "pattern": "^\\s*Do\\s*you\\s*trust\\s*the\\s*contents\\s*of\\s*this\\s*project\\?"
+      },
+      "agy.screen.question": {
+        "agents": ["agy"], "reader": "screen", "kind": "question",
+        "pattern": "^Do\\s+you\\s+trust\\s+the\\s+contents\\s+of\\s+this\\s+project\\?$"
+      },
+      "agy.screen.footer": {
+        "agents": ["agy"], "reader": "screen", "kind": "footer",
+        "pattern": "^(?:↑\\/↓|↑↓)\\s+Navigate\\s*[·•]\\s*enter\\s+Confirm$", "flags": "i"
+      },
+      "pi.ready.question": {
+        "agents": ["pi"], "reader": "ready", "kind": "question",
+        "pattern": "Trust\\s*project\\s*folder\\?",
+        "note": "Pi 1.4.0 project-trust selector (live capture): the question, then the key footer that is the selector's last row (a narrow pane wraps `cancel`)."
+      },
+      "pi.ready.end": {
+        "agents": ["pi"], "reader": "ready", "kind": "end",
+        "pattern": "escape\\/ctrl\\+c\\s*cancel"
+      },
+      "pi.screen.question": {
+        "agents": ["pi"], "reader": "screen", "kind": "question",
+        "pattern": "^Trust project folder\\?$"
+      },
+      "pi.screen.footer": {
+        "agents": ["pi"], "reader": "screen", "kind": "footer",
+        "pattern": "^↑↓ navigate\\s+enter select\\s+escape\\/ctrl\\+c cancel$"
+      }
+    }
+  }
+}

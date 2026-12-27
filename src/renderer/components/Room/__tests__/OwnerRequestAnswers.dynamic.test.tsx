@@ -5,7 +5,7 @@
 // Bots lists names and use, never values.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setFactoryBotPort, type FactoryBotPort, type FactoryBotRow } from '../factoryPorts';
 import { setBotSecretPort, type BotSecretPort, type SecretDeclineResult } from '../botSecrets';
 import { OwnerRequestAnswers, isOwnerRequestCard } from '../OwnerRequestAnswers';
@@ -93,6 +93,8 @@ afterEach(() => {
   setBotSecretPort(null);
 });
 
+/** As long as Allow waits (steadyPress.ts). */
+const steady = () => vi.waitFor(async () => { await flush(); expect((container.querySelector('[data-testid="secret-request-allow"]') as HTMLButtonElement).disabled).toBe(false); }, { timeout: 10_000 });
 async function flush(): Promise<void> {
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 }
@@ -152,6 +154,8 @@ describe('OwnerRequestAnswers', () => {
     expect(button('enter')).toBeNull();
     expect(button('not-allowed').textContent).toBe('botSecret.notAllowed');
     expect(button('decline').textContent).toBe('botSecret.dontAllow');
+    expect(button('allow').disabled).toBe(true);
+    await steady();
     await act(async () => button('allow').click());
     await act(async () => button('decline').click());
     const at = { workspaceId: card.workspaceId, cardId: card.id };
@@ -167,6 +171,7 @@ describe('OwnerRequestAnswers', () => {
     act(() => root.render(<OwnerRequestAnswers card={card} t={t} />));
     await flush();
     const button = (id: string) => container.querySelector(`[data-testid="secret-request-${id}"]`) as HTMLButtonElement | null;
+    await steady();
     await act(async () => button('allow')!.click());
     await act(async () => changed());
     await flush();

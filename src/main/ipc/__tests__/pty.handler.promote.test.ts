@@ -347,10 +347,17 @@ describe('attach without promote (#2398)', () => {
   it('daemon.holdSession stamps the pending recovery or disk-only record and saves', () => {
     const start = daemon.indexOf("pipeServer.onRpc('daemon.holdSession'");
     expect(start).toBeGreaterThan(0);
-    const region = daemon.slice(start, start + 800);
+    const region = daemon.slice(start, start + 1300);
+    expect(region).toMatch(/applyLayoutHold\(/);
     expect(region).toMatch(/sessionManager\.getPendingRecovery\(id\) \?\? diskOnlySessions\.find/);
     expect(region).toMatch(/stampHeld\(record, now\)/);
     expect(region).toMatch(/stateWriter\.saveDebounced\(buildState\(sessionManager\)\)/);
+  });
+
+  it('a promoted session starts out held by its pane, and a recovered one keeps its hold', () => {
+    expect(daemon).toContain('promotedSession.meta.heldAt = new Date().toISOString();');
+    expect(daemon).toContain('if (persisted.heldAt) managed.meta.heldAt = persisted.heldAt;');
+    expect(daemon).toContain('if (meta.heldAt) fresh.meta.heldAt = meta.heldAt;');
   });
 
   it('daemon.attachSession leaves a pending recovery pending with promote:false', () => {

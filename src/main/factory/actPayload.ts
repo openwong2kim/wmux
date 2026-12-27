@@ -22,6 +22,7 @@
 // secret the room would redact, or a `wmux-approval` marker of its own.
 // docs/phone-client-contract.md carries the same rule for the phone.
 
+import { hasHiddenText } from '../../shared/botTextScan';
 import { createHash } from 'node:crypto';
 
 export const PAYLOAD_FENCE_INFO = 'wmux-payload';
@@ -48,10 +49,17 @@ export function normalizeActText(text: string): string {
 // eslint-disable-next-line no-control-regex
 export const UNSHOWABLE =/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/u;
 
+/** Whether a card would not show a text as it is: UNSHOWABLE, or any other
+ *  character that shows nothing where writing does not need it (an emoji's
+ *  style and the flags stay). Pure. */
+export function hidesText(text: string): boolean {
+  return UNSHOWABLE.test(text) || hasHiddenText(text);
+}
+
 /** Why a normalised text cannot be shown and posted as the same bytes, or
  *  null. `redact` is the room's redaction (stored secrets). Pure. */
 export function actTextProblem(text: string, redact: (t: string) => string): string | null {
-  if (UNSHOWABLE.test(text)) return 'it holds control, bidi or zero-width characters, which the card would not show as they are posted';
+  if (hidesText(text)) return 'it holds control, bidi, zero-width or other hidden characters, which the card would not show as they are posted';
   if (/wmux-approval/i.test(text)) return 'it holds "wmux-approval", which wmux keeps for its own marker line';
   if (redact(text) !== text) return 'it holds a stored secret, which the card would hide and the post would publish';
   return null;

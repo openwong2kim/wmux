@@ -2,10 +2,10 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { StateWriter, detachedTtlHoursFor } from '../StateWriter';
+import { StateWriter, detachedExpired, detachedTtlHoursFor } from '../StateWriter';
 import { REMOTE_DURABLE_MARKER, REMOTE_DURABLE_TTL_HOURS } from '../../shared/sshPcContract';
 import type { DaemonState, DaemonSession } from '../types';
-import { releaseCoreHold } from '../heldSessions';
+import { LAYOUT_HELD_TTL_HOURS, releaseCoreHold } from '../heldSessions';
 import { waitForCondition } from './_waitForFile';
 
 let tmpDir: string;
@@ -608,9 +608,38 @@ describe('StateWriter', () => {
     expect(ids).toEqual(['remote-9h']);
   });
 
+  it('load keeps a silent terminal the layout held for a week, and ends one nobody holds after 8 h', () => {
+    const now = Date.now();
+    const HOUR = 60 * 60 * 1000;
+    const at = (hours: number) => new Date(now - hours * HOUR).toISOString();
+    writer.saveImmediate(makeState([
+      // wmux closed overnight: silent and last held 14 h ago.
+      makeSession({ id: 'overnight', lastActivity: at(14), heldAt: at(14) }),
+      // Silent for ten days in a pane of an open wmux, closed last night.
+      makeSession({ id: 'long-silent', lastActivity: at(240), heldAt: at(14) }),
+      makeSession({ id: 'orphan', lastActivity: at(14) }),
+      makeSession({ id: 'week-over', lastActivity: at(8 * 24), heldAt: at(8 * 24) }),
+    ]));
+
+    expect(writer.load().sessions.map((s) => s.id)).toEqual(['overnight', 'long-silent']);
+  });
+
+  it('detachedExpired is the one rule of load and of the hourly sweep', () => {
+    const now = Date.now();
+    const at = (hours: number) => new Date(now - hours * 60 * 60 * 1000).toISOString();
+    // Stashed while wmux stays open: the hold is renewed, however long it is silent.
+    expect(detachedExpired({ lastActivity: at(240), heldAt: at(1) }, 8, now)).toBe(false);
+    expect(detachedExpired({ lastActivity: at(8), heldAt: undefined }, 8, now)).toBe(true);
+    expect(detachedExpired({ lastActivity: at(7), heldAt: undefined }, 8, now)).toBe(false);
+    expect(detachedExpired({ lastActivity: at(1), heldAt: at(240) }, 8, now)).toBe(false);
+    const daemon = fs.readFileSync(path.join(__dirname, '..', 'index.ts'), 'utf-8');
+    expect(daemon).toContain('if (detachedExpired(managed.meta, config.session.detachedTtlHours, Date.now())) {');
+  });
+
   it('detachedTtlHoursFor gives the hourly sweep the same bound as load', () => {
     expect(detachedTtlHoursFor({}, 8)).toBe(8);
     expect(detachedTtlHoursFor({ [REMOTE_DURABLE_MARKER]: true }, 8)).toBe(REMOTE_DURABLE_TTL_HOURS);
+    expect(detachedTtlHoursFor({ heldAt: '2026-10-01T00:00:00.000Z' }, 8)).toBe(LAYOUT_HELD_TTL_HOURS);
     // A configured detached TTL longer than the remote bound is never shortened.
     expect(detachedTtlHoursFor({ [REMOTE_DURABLE_MARKER]: true }, 400)).toBe(400);
   });

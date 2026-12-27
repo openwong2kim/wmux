@@ -28,6 +28,7 @@ import { getFactoryBotPort } from './factoryPorts';
 import { useFactoryBots } from './useFactoryBots';
 import { getBotSecretPort, type BotSecretPort } from './botSecrets';
 import { AppRequestAnswers } from './AppRequest';
+import { useSteadyPress } from './steadyPress';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -321,6 +322,8 @@ export function OwnerRequestAnswers({ card, t }: { card: RoomCard; t: T }): Reac
   const [halfAllowed, setHalfAllowed] = useState(false);
   const port = getBotSecretPort();
   const key = useAskedKey(card, port);
+  const share = card.kind === 'secret_request' && !key.connection && (key.notAllowed || halfAllowed);
+  const steady = useSteadyPress(`${card.id} ${card.title}\n${card.body ?? ''}`, share);
   if (!isOwnerRequestCard(card)) return null;
   if (card.refs?.label === 'app') return <AppRequestAnswers card={card} t={t} />;
   const secret = card.kind === 'secret_request';
@@ -347,16 +350,15 @@ export function OwnerRequestAnswers({ card, t }: { card: RoomCard; t: T }): Reac
     setError(await answer());
     setBusy(false);
   };
-  const share = secret && !key.connection && (key.notAllowed || halfAllowed);
   const canDecline = secret && (key.connection || key.notAllowed || key.stored === false);
   return (
-    <div data-card-answers={card.kind} className="mt-1.5 flex flex-wrap items-center gap-1.5">
+    <div ref={steady.ref} data-card-answers={card.kind} className="mt-1.5 flex flex-wrap items-center gap-1.5">
       {secret && key.connection
         ? <p data-testid="secret-request-connection" className="m-0 w-full text-[12px] text-[var(--text-sub)]">{t('botSecret.connectionKey')}</p>
         : share ? (
           <>
             {key.notAllowed && <p data-testid="secret-request-not-allowed" className="m-0 w-full text-[12px] text-[var(--text-sub)]">{t('botSecret.notAllowed')}</p>}
-            <Button size="sm" variant="primary" disabled={busy} data-testid="secret-request-allow" onClick={() => void answerOnCard(allow)}>{t('botSecret.allow')}</Button>
+            <Button size="sm" variant="primary" disabled={busy || !steady.armed || steady.unseen} data-testid="secret-request-allow" onClick={(e) => steady.press(e, () => void answerOnCard(allow))}>{t('botSecret.allow')}</Button>
           </>
         ) : (
           <Button size="sm" variant="primary" disabled={busy} data-testid={secret ? 'secret-request-enter' : 'login-request-open-dialog'} onClick={() => setOpen(true)}>
@@ -366,6 +368,7 @@ export function OwnerRequestAnswers({ card, t }: { card: RoomCard; t: T }): Reac
       {canDecline && (
         <Button size="sm" variant="secondary" disabled={busy} data-testid="secret-request-decline" onClick={() => void answerOnCard(decline)}>{t(key.connection ? 'botSecret.closeRequest' : share ? 'botSecret.dontAllow' : 'botSecret.decline')}</Button>
       )}
+      {share && steady.unseen && <p data-approval-unseen className="m-0 w-full text-[11px] text-[var(--text-muted)]">{t('room.approval.unseen')}</p>}
       {error && <p role="alert" className="m-0 w-full text-[12px] text-[var(--accent-red)]">{error}</p>}
       {open && (secret
         ? <SecretRequestDialog card={card} t={t} onClose={() => setOpen(false)} {...(canDecline ? { onDecline: decline } : {})} />

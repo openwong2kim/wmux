@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import { AcpBrainAdapter, type AcpHermesPolicy } from '../AcpBrainAdapter';
+import { AcpBrainAdapter, hermesAsk, type AcpHermesPolicy, type HermesAsk } from '../AcpBrainAdapter';
 import { HERMES_MCP_MISSING_LEAD, HERMES_TOOLS_CHANGED_LEAD, HERMES_WEB_UNSAVED_LEAD, HERMES_TOOLS_UNREAD_LEAD } from '../../factory/engineError';
 import { commanderTokenWorkspace, resolveCommanderToken } from '../commanderTrust';
 import * as fs from 'node:fs';
@@ -448,7 +448,7 @@ function hermesAgent(script: {
 }
 
 function hermesPolicy(over: Partial<AcpHermesPolicy> = {}) {
-  const asks: Array<{ req: { title: string; command: string }; signal: AbortSignal; answer: (ok: boolean) => void }> = [];
+  const asks: Array<{ req: HermesAsk; signal: AbortSignal; answer: (ok: boolean) => void }> = [];
   const policy: AcpHermesPolicy = {
     prepare: async () => ({ ok: true, env: { HERMES_HOME: '/r' } }),
     sessionStarted: () => null,
@@ -477,6 +477,18 @@ const permRequest = (id: string, toolCallId: string, kind: string, command?: str
 const answerOf = (child: FakeChild, id: string) =>
   (child.sent.find((s) => s.msg.id === id && s.msg.method === undefined)?.msg.result as Record<string, unknown> | undefined)?.outcome;
 
+describe('what Hermes asks, for the card', () => {
+  it('is a command with all that came with it; an edit\'s files and lines; or what it was called with', () => {
+    expect(hermesAsk({ title: 'run', kind: 'execute', rawInput: { command: 'make', cwd: '/w/other', timeout: 5 } }))
+      .toEqual({ title: 'run', kind: 'command', text: 'make', also: '{\n  "cwd": "/w/other",\n  "timeout": 5\n}' });
+    expect(hermesAsk({ title: 'run', kind: 'execute', rawInput: { command: 'make' } })).toEqual({ title: 'run', kind: 'command', text: 'make' });
+    expect(hermesAsk({ title: 'Edit', kind: 'edit', rawInput: { path: 'x' }, content: [{ type: 'content' }, { type: 'diff', path: '/w/a.sh', oldText: 'old', newText: 'new\nmore' }, { type: 'diff', path: '/w/b', newText: 'b' }] }))
+      .toEqual({ title: 'Edit', kind: 'edit', files: ['/w/a.sh', '/w/b'], text: '/w/a.sh\n- old\n+ new\n+ more\n\n/w/b\n+ b' });
+    expect(hermesAsk({ title: 'Edit', kind: 'edit', rawInput: { path: 'x' } })).toEqual({ title: 'Edit', kind: 'edit', text: '{\n  "path": "x"\n}' });
+    expect(hermesAsk({ title: 'Edit', kind: 'edit' })).toEqual({ title: 'Edit', kind: 'edit', text: '' });
+  });
+});
+
 describe('AcpBrainAdapter (Hermes preset)', () => {
   it('cards only command approvals: clarify, model confirmation and a second request are rejected at once; approve answers allow_once', async () => {
     const { policy, asks } = hermesPolicy();
@@ -501,7 +513,7 @@ describe('AcpBrainAdapter (Hermes preset)', () => {
     const child = agent.children[0];
     for (const id of ['r-clarify', 'r-model', 'r-second']) expect(answerOf(child, id)).toEqual({ outcome: 'selected', optionId: 'deny' });
     expect(answerOf(child, 'r-cmd')).toBeUndefined();
-    expect(asks[0].req).toEqual({ title: 'rm -rf build', command: 'rm -rf build' });
+    expect(asks[0].req).toEqual({ title: 'rm -rf build', kind: 'command', text: 'rm -rf build' });
     asks[0].answer(true);
     const events = await turn;
     expect(answerOf(child, 'r-cmd')).toEqual({ outcome: 'selected', optionId: 'allow_once' });

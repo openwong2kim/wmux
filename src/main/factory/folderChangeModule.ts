@@ -46,17 +46,18 @@ type Rooms = Pick<RoomWriter, 'post' | 'touch' | 'ownerCards'>;
 export function showChange(writer: Rooms | null, bot: Bot | null, v: FolderChangeView): boolean {
   if (!writer || !bot) return false;
   const puts = v.steps.filter((s) => s.op === 'put').length;
-  const moves = v.steps.length - puts;
+  const trash = v.steps.filter((s) => s.op === 'trash').length;
+  const moves = v.steps.length - puts - trash;
   const state = waits(v.state) ? 'open' as const : 'resolved' as const;
   const r = writer.post({
     workspaceId: bot.workspaceId,
     threadId: dmThreadId(bot.id),
     kind: 'folder_change',
     actor: { kind: 'system' },
-    title: `${bot.name}, changes in your folders: ${puts} new, ${moves} moved`,
+    title: trash > 0 ? `${bot.name}, changes in your folders: ${trash} to the Trash${puts + moves > 0 ? `, ${puts + moves} other` : ''}` : `${bot.name}, changes in your folders: ${puts} new, ${moves} moved`,
     body: 'Nothing happens before you approve it. See every step and answer it on your computer.',
     refs: { folderChangeId: v.id },
-    notice: { code: 'folder.change', args: { bot: bot.name, puts, moves } },
+    notice: trash > 0 ? { code: 'folder.changeTrash', args: { bot: bot.name, trash, others: puts + moves } } : { code: 'folder.change', args: { bot: bot.name, puts, moves } },
     state,
     clientPostId: `folder-change:${v.id}`,
   });
@@ -126,10 +127,11 @@ export function folderChangeHandlers(getWindow: () => BrowserWindow | null, deps
     deny: with_<FolderChangeAnswer>((all, id) => all.deny(id)),
     finish: with_<FolderChangeAnswer>((all, id) => all.finish(id)),
     putBack: with_<FolderChangeAnswer>((all, id) => all.putBack(id)),
+    release: with_<FolderChangeAnswer>((all, id) => all.release(id)),
     show: with_<{ ok: true } | { ok: false; error: string }>((all, id, req) => {
       const v = all.get(id);
       const s = typeof req.step === 'number' ? v?.steps[req.step] : undefined;
-      const at = s && (s.done ? s.to : s.op === 'move' ? s.from : null);
+      const at = s && (s.op === 'trash' ? (s.done ? null : s.from) : s.done ? s.to : s.op === 'move' ? s.from : null);
       if (!at) return fail('That file is not there.');
       deps.showInFolder(at);
       return { ok: true };
@@ -180,7 +182,7 @@ registerFactoryRpcModule('folder-changes', (router, deps) => {
       workFolder: (botId) => getBotStore()?.get(botId)?.folder?.path ?? null,
       enabled: (botId) => botCommandsEnabled(botId),
       noted: (botId) => conversationNoted(botId, 'noSearch'),
-      trash: (abs) => trashItem(abs),
+      trash: trashItem,
       changed,
     });
     const all = store;
@@ -214,7 +216,7 @@ registerFactoryRpcModule('folder-changes', (router, deps) => {
     const r = await all.propose(raw, { botId, wmuxDir: deps.wmuxDir(), folder: folder.path, hidden: botCwd(deps.wmuxDir(), botId), records: getBotFileRecords(deps.wmuxDir()) });
     if (!r.ok) return refuse('invalid', r.error);
     if (!showChange(getRoomWriter(), bot(botId), r.change)) {
-      await all.withdraw(r.change.id, 'its card could not be shown to you').catch(() => undefined);
+      await all.withdraw(r.change.id, 'no-card').catch(() => undefined);
       return refuse('not_started', 'the owner\'s card could not be written, so nothing waits; try again later');
     }
     return { ok: true, id: r.change.id, steps: r.change.steps.length, message: 'It waits for the owner on a card in your chat. Nothing is done yet.' };

@@ -45,6 +45,8 @@ function scrollbackFilePath(surfaceId: string): string {
  */
 export function registerSessionHandlers(
   isDaemonConnected: () => boolean = () => false,
+  /** Each layout handed over for saving (layoutHold.ts). */
+  onLayout: (data: SessionData) => void = () => undefined,
 ): () => void {
   // Instrumentation: scrollback restore race investigation. This function is
   // called from `registerAllHandlers`, which is invoked both at module load
@@ -58,6 +60,7 @@ export function registerSessionHandlers(
   ipcMain.handle(IPC.SESSION_SAVE, wrapHandler(IPC.SESSION_SAVE, (_event: Electron.IpcMainInvokeEvent, data: SessionData) => {
     noteRendererScrollback(data);
     sessionManager.save(data);
+    onLayout(data);
     return { success: true };
   }));
 
@@ -69,6 +72,7 @@ export function registerSessionHandlers(
   ipcMain.handle(IPC.SESSION_SAVE_ASYNC, wrapHandler(IPC.SESSION_SAVE_ASYNC, (_event: Electron.IpcMainInvokeEvent, data: SessionData) => {
     noteRendererScrollback(data);
     sessionManager.saveAsync(data);
+    onLayout(data);
     return { success: true };
   }));
 

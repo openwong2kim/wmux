@@ -3494,3 +3494,10 @@ button.wmux-a2a-row:hover { background: var(--hover-fill); }
 .wmux-dictation-hint { color: var(--text-muted); }
 .wmux-dictation-progress { height: 4px; border-radius: 9999px; background: var(--selection); overflow: hidden; }
 .wmux-dictation-progress > span { display: block; height: 100%; border-radius: inherit; background: var(--text-sub); transition: width var(--motion-feedback, 120ms) ease-out; }
+
+/* What an approval card asks about is read whole: a long line goes on below,
+   not off to the right (Room/steadyPress.ts). */
+[data-card-kind='approval'] [data-brain-md-code] pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

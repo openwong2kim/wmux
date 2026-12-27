@@ -199,7 +199,7 @@ export interface ApprovalRequest {
   ownerProfile?: MemoryChange;
   /** `native_tool`: what the agent asked to run, as its permission request
    *  named it (secrets redacted, capped). `repoKey` is ''. */
-  nativeTool?: { title: string; command: string };
+  nativeTool?: { title: string; command: string; edit?: true };
   /** `key_use`: what the card shows. `payloadHash` is the fingerprint of the
    *  fan-out it stands for. `repoKey` is ''. */
   keyUse?: ApprovalKeyUse;
@@ -299,6 +299,8 @@ export interface ApprovalRoutine {
   schedule: RoutineSchedule;
   quietHours?: RoutineQuietHours;
   threadId?: ThreadId;
+  /** The apps it reads (BotRoutine.apps). */
+  apps?: string[];
 }
 
 /** `botApproval.request` params (bot). Head, login, workspace and thread are

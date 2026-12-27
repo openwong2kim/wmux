@@ -26,6 +26,7 @@ import {
   pruneWorkerLaunchFiles,
   reloadBotWorkerSessionsForTests,
   withBotWorkerMergeGuard,
+  writeWorkerLaunchFiles,
 } from '../botWorkerMergeGuard';
 import { BOT_WORKER_DENY, botWorkerSessionsPath, readBotWorkerSessions, spliceSettingsFlag, workerProjectSettingsRefusal } from '../../../shared/botWorkerGuard';
 import { buildWorkerMcpConfig, buildWorkerSettings, spliceWorkerLaunch, workerWmuxLevel } from '../../../shared/botWorkerMcp';
@@ -454,6 +455,15 @@ describe.skipIf(process.platform === 'win32')('a task with signed-in connections
     expect(settings.hooks.Stop[0].hooks[0].command).toBe(`node "${BRIDGE}" Stop`);
     // The record names the bearer (to keep it out of later stdio servers), never a value.
     expect(guardedLaunchOf(guarded).launch).toMatchObject({ level: 'core', settingSources: 'none', connectionKeys: [BEARER_NAME] });
+  });
+
+  it('carries the owner\'s own yes to working without questions, since it loads none of their settings; without it claude asks', () => {
+    const doc = (accepted: boolean) => readJson(wordsOf(guardWith({ gateway: gateway() }, { unattendedAccepted: () => accepted })!.initialCommand!).settings);
+    expect(doc(false)).not.toHaveProperty('skipDangerousModePermissionPrompt');
+    const yes = doc(true);
+    expect(yes).toEqual({ ...doc(false), skipDangerousModePermissionPrompt: true });
+    // A worker that loads the owner's settings is given nothing.
+    expect(JSON.stringify(writeWorkerLaunchFiles(dir, ENTRY, 'core', [], [], null, undefined, undefined, () => { throw new Error('asked'); }))).toContain('worker-settings');
   });
 
   it('keeps a bearer out of a stdio server\'s environment (pure)', () => {

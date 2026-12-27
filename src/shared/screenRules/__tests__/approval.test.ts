@@ -33,7 +33,9 @@ describe('approval rules', () => {
 
   it('hold exactly the patterns the readers had, source and flags, no more and no fewer', () => {
     const table = rows.map(([id, rule]) => `${id} ${rule.pattern.source} ${rule.pattern.flags}`).sort();
-    const originals = APPROVAL_ORIGINALS.map((o) => `${o.id} ${o.pattern.source} ${o.pattern.flags}`).sort();
+    // Written another way since, to match the same rows in time linear in the row (rules.test.ts).
+    const rewritten: Record<string, RegExp> = { 'qwen.line.waiting': /Waiting(?<=^[⠀-⣿]\s*Waiting)\s*for\s*user\s*confirmation\.\.\.$/ };
+    const originals = APPROVAL_ORIGINALS.map((o) => ({ ...o, pattern: rewritten[o.id] ?? o.pattern })).map((o) => `${o.id} ${o.pattern.source} ${o.pattern.flags}`).sort();
     expect(table).toEqual(originals);
   });
 
@@ -45,10 +47,12 @@ describe('approval rules', () => {
     }
   });
 
-  it('is a frozen leaf module: type-only imports', () => {
+  it('is a frozen module that imports only the rule data, so it is in no import cycle', () => {
     expect(Object.isFrozen(APPROVAL_RULES)).toBe(true);
-    const source = fs.readFileSync(path.resolve(__dirname, '..', 'approval.ts'), 'utf8');
-    for (const line of source.split('\n').filter((l) => l.startsWith('import '))) expect(line).toMatch(/^import type /);
+    const valueImports = (file: string): string[] => fs.readFileSync(path.resolve(__dirname, '..', file), 'utf8').split(/\r?\n/)
+      .filter((l) => l.startsWith('import ') && !l.startsWith('import type ')).map((l) => l.replace(/^.* from /, ''));
+    expect(valueImports('approval.ts')).toEqual(["'./table';"]);
+    expect(valueImports('table.ts')).toEqual(["'./rules.json';"]);
     for (const [id, rule] of rows) expect(rule.pattern, id).toBeInstanceOf(RegExp);
   });
 

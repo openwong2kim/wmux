@@ -27,7 +27,7 @@ import { shipBlock, shipState, type ShipAction, type ShipInput } from '../../../
 import type { ShipActionResult, ShipCommitOptions, ShipExpect, ShipStatusResult } from '../../../main/git/shipActions';
 
 interface ShipBridge {
-  shipStatus: (repoPath: string, ask?: boolean) => Promise<ShipStatusResult>;
+  shipStatus: (repoPath: string, ask?: boolean, byItself?: boolean) => Promise<ShipStatusResult>;
   shipCommit: (repoPath: string, message: string, expect: ShipExpect, opts?: ShipCommitOptions) => Promise<ShipActionResult>;
   shipPush: (repoPath: string, expect: ShipExpect) => Promise<ShipActionResult>;
   shipCreatePr: (repoPath: string, title: string, expect: ShipExpect) => Promise<ShipActionResult>;
@@ -175,13 +175,17 @@ export function ShipButton({ repoPath, mergeActive, refreshKey = 0, changeKey = 
   const req = useRef(0);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const read = useCallback(async () => {
+  // A reading somebody waits for is not answered yet: what replaces it is waited for too.
+  const awaited = useRef(false);
+  const read = useCallback(async (byItself = false) => {
     const bridge = getShipBridge();
     if (!bridge) return;
     const mine = ++req.current;
     const repo = repoPath;
-    const res = await bridge.shipStatus(repo);
+    awaited.current ||= !byItself;
+    const res = await (awaited.current ? bridge.shipStatus(repo) : bridge.shipStatus(repo, false, true));
     if (mine !== req.current || repoRef.current !== repo) return;
+    awaited.current = false;
     if (res.ok) {
       const now = mine > told.current.by ? res.status : { ...res.status, defaultBranch: res.status.defaultBranch ?? told.current.defaultBranch };
       landed.current = { by: mine, status: now };
@@ -200,8 +204,12 @@ export function ShipButton({ repoPath, mergeActive, refreshKey = 0, changeKey = 
     setRefusedOn(null);
     landed.current = { by: 0, status: null };
   }, [repoPath]);
+  const shown = useRef({ read, refreshKey, changeKey });
   useEffect(() => {
-    void read();
+    // Only the counts moved: nobody opened the page or pressed Refresh.
+    const was = shown.current;
+    shown.current = { read, refreshKey, changeKey };
+    void read(was.read === read && was.refreshKey === refreshKey && was.changeKey !== changeKey);
     return () => { req.current++; };
   }, [read, refreshKey, changeKey]);
 

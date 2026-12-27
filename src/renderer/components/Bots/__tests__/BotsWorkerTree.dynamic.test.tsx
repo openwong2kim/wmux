@@ -56,6 +56,12 @@ describe('BotsWorkerTree evidence grade', () => {
   });
 });
 
+describe('BotsWorkerTree first question', () => {
+  it('says on the row that claude asks whether it may work without questions, before what the task last said', () => {
+    const el = mount([{ ...row('t1'), state: 'needsYou', firstQuestion: true, needsInput: true, summary: 'older' }]);
+    expect(el.querySelector('[data-bots-worker="t1"] [data-bots-worker-summary]')?.textContent).toBe('botsPage.worker.firstQuestion');
+  });
+});
 describe('BotsWorkerTree connector calls', () => {
   it('shows a capped connection\'s count, then limit reached once a call was refused', () => {
     const el = mount([

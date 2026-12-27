@@ -7,7 +7,6 @@ import { FakeCodex, THREAD_ID } from './fakeCodex';
 import { tick, until } from './fakeClaude';
 
 const HOST_ID = '0f1e2d3c-4b5a-4968-8776-655443322110';
-const CHAT_ID = '6a7b8c9d-0e1f-4a2b-9c3d-4e5f60718293';
 
 function setup(spec: Partial<ChatV2DriverStart> = {}) {
   const fake = new FakeCodex();
@@ -27,7 +26,6 @@ function setup(spec: Partial<ChatV2DriverStart> = {}) {
     mode: 'default',
     model: '',
     providerSession: { id: HOST_ID, mode: 'new' },
-    chatSessionId: CHAT_ID,
     ...spec,
   }, sink);
   const running = async () => {
@@ -46,17 +44,16 @@ function setup(spec: Partial<ChatV2DriverStart> = {}) {
 const DIFF = '@@ -1,2 +1,2 @@\n keep\n-old\n+new\n';
 
 describe('CodexDriver', () => {
-  it('starts app-server with the chat record id as the argv marker and an explicit on-request thread', async () => {
+  it('starts app-server with no config override and an explicit on-request thread', async () => {
     const t = setup();
     await t.start();
-    // Not the provider session id: a new thread is bound to Codex's own id.
-    expect(t.fake.args).toEqual(['-c', `wmux_chat_session="${CHAT_ID}"`, 'app-server', '--listen', 'stdio://']);
-    expect(t.driver.marker).toBe(CHAT_ID);
+    // From 0.178.0 Codex exits on a `-c` key it does not know.
+    expect(t.fake.args).toEqual(['app-server', '--listen', 'stdio://']);
+    // The sweep finds this in that line; the thread's id is Codex's, and not on it.
+    expect(t.fake.args).toContain(t.driver.marker);
     expect(t.fake.calls('thread/start')[0].params).toMatchObject({ approvalPolicy: 'on-request', sandbox: 'workspace-write', cwd: '/tmp/x' });
     expect(t.events).toEqual([{ type: 'session.providerBound', providerSessionId: THREAD_ID }, { type: 'session.started' }]);
     await t.driver.stop();
-    await expect(setup({ chatSessionId: 'x" -c evil="1' }).start()).rejects.toThrow(/chat record id/);
-    await expect(setup({ chatSessionId: undefined }).start()).rejects.toThrow(/chat record id/);
   });
 
   it('refuses a bypass record, and a Codex below the measured floor', async () => {

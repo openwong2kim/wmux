@@ -15,7 +15,11 @@ import type { TaskReach } from './ledger';
 import type { ThreadId } from './room';
 
 /** Main-window IPC (operator only; the main window's top frame). */
-export const BOT_ACTIVITY_IPC = { list: 'factory:bot-activity:list' } as const;
+export const BOT_ACTIVITY_IPC = { list: 'factory:bot-activity:list', reads: 'factory:bot-activity:reads' } as const;
+
+/** The connections a bot looks things up in itself, one for each app, and when it
+ *  last did: for the line under it in the bot's settings. */
+export type BotAppReads = { ok: true; apps: { connectorId: string; last?: number }[] } | { ok: false; error: string };
 
 export const BOT_ACTIVITY_DAYS = 30;
 export const BOT_ACTIVITY_MAX = 500;

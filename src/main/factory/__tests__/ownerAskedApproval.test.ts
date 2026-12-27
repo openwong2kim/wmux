@@ -55,12 +55,12 @@ function rig(opts: { signedIn?: boolean; wakeTainted?: boolean; guest?: boolean 
   const writer = new RoomWriter({ dir: path.join(dir, 'rooms') });
   const store = new RoutineStore({
     file: routinesPath(dir), now: () => state.now, bots: () => ({ get: (id: string) => (id === A ? profile() : null) }),
-    wakes: () => null, factLog: () => null, rooms: () => writer, factoryEnabled: () => true, log: () => undefined,
+    wakes: () => null, factLog: () => null, rooms: () => writer, factoryEnabled: () => true, appsProblem: () => null, log: () => undefined,
   });
   stores.push(store);
   store.load();
   const skills = new BotSkillStore({ wmuxDir: dir, now: () => state.now });
-  const svc = new ApprovalService({
+  const make = () => new ApprovalService({
     file: path.join(dir, 'factory', 'approvals.json'),
     bots: () => ({ listEnabled: () => [profile()], get: (id) => (id === A ? profile() : null) }),
     runningWake: () => ({ wakeId: state.wakeId, attempt: 1, threadId: 'general' as never, tainted: true, guest: false, signedIn: false, ownerWords: true }),
@@ -74,6 +74,9 @@ function rig(opts: { signedIn?: boolean; wakeTainted?: boolean; guest?: boolean 
     now: () => state.now,
     log: () => undefined,
   });
+  const svc = make();
+  /** The same file, read by a new service. */
+  const restarted = () => make();
   const handlers = new Map<string, (raw: unknown, ctx?: RpcContext) => Promise<unknown>>();
   registerRoutineHandlers({ register: (m, h) => handlers.set(m, h as never) }, {
     store: () => store,
@@ -116,7 +119,7 @@ function rig(opts: { signedIn?: boolean; wakeTainted?: boolean; guest?: boolean 
     return posted.card;
   };
   const approvalCards = () => writer.read(WS, {}).cards.filter((c) => c.kind === 'approval');
-  return { state, writer, store, skills, teach, svc, setRoutine, note, ownerSays, runsOn, approvalCards };
+  return { state, writer, store, skills, teach, svc, restarted, setRoutine, note, ownerSays, runsOn, approvalCards };
 }
 
 const skillMd = (version: string, body: string) => `---\nname: report\ndescription: How to report\nversion: ${version}\n---\n${body}`;
@@ -279,6 +282,19 @@ describe('a routine the owner asked for in a tainted conversation', () => {
     expect(r.store.list(A)).toEqual([expect.objectContaining({ title: DAILY.title, prompt: DAILY.prompt, quietHours: { start: '22:00', end: '07:00' } })]);
     // Saved already: no Undo.
     expect(r.svc.decide({ requestId: id, decision: 'undo' }, 'desktop')).toMatchObject({ ok: false, code: 'too_late' });
+  });
+
+  it('that reads apps says so on the card, and still does once approved after a restart', async () => {
+    const r = rig();
+    r.ownerSays('every morning my mail');
+    const res = await r.setRoutine({ ...DAILY, apps: ['gmail', 'google-calendar'] });
+    const card = r.approvalCards()[0];
+    expect(card.body).toContain('Reads: Gmail, Google Calendar');
+    expect(card.body).toMatch(/wmux looks the prompt below up in the apps/);
+    expect(card.body).not.toMatch(/Each run wakes/);
+    const again = r.restarted();
+    expect(again.decide({ requestId: res.approvalId as string, decision: 'approve' }, 'desktop')).toMatchObject({ ok: true });
+    expect(r.store.list(A)).toEqual([expect.objectContaining({ apps: ['gmail', 'google-calendar'], threadId: dmThreadId(A) })]);
   });
 
   it('is refused without the owner\'s card, from a signed-in conversation or a tainted turn, as a change, or for another thread', async () => {

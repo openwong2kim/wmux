@@ -51,6 +51,12 @@ describe('AppLayout — update notices are pulled, not pushed', () => {
     expect(source).toMatch(/usePendingInstallNotice\(t\);/);
   });
 
+  it('asks again whether the panes stay when the daemon comes or goes', () => {
+    const body = hookBody('usePendingInstallNotice');
+    expect(body).toMatch(/onConnected\?\.\(\(\) => void recheck\(\)\)/);
+    expect(body).toMatch(/onDisconnected\?\.\(\(\) => void recheck\(\)\)/);
+  });
+
   it('shows it as a PERSISTENT toast', () => {
     // "An update is ready" is still true five minutes later. A toast that
     // auto-dismisses leaves the user exactly where they started — which is the

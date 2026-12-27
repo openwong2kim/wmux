@@ -127,7 +127,7 @@ import { agentDisplayToSlug } from '../../shared/agentIdentity';
 import { isWslShell } from '../../shared/imagePaste';
 import { normalizeResumeCwd, type ResumeBinding } from '../../shared/agentResume';
 import { assistantPreview } from '../../shared/assistantPreview';
-import { capSnapshot, DEFAULT_SNAPSHOT_WINDOW_BYTES } from './snapshotWindow';
+import { capSnapshot, DEFAULT_SNAPSHOT_WINDOW_BYTES, STREAM_SNAPSHOT_MAX_BYTES } from './snapshotWindow';
 import { renderStreamScreen, type StreamScreen } from './streamScreen';
 import { revokeDeviceAndDisconnect } from './deviceRevoke';
 import type { DeviceActor } from './deviceAudit';
@@ -144,6 +144,7 @@ import {
 } from './protocolVersion';
 import { onSseClose, startSseHeartbeat } from './sseHeartbeat';
 import { StreamResponseLimits } from './StreamResponseLimits';
+import { PaneStreamSender, encodeStreamFrame } from './paneStreamSender';
 import { BROWSER_STREAM_QUEUE_BYTES, BrowserStreamRegistry, parseBrowserStreamQuery, type BrowserStreamWho } from './browserStream';
 import {
   CHAT_LAUNCH_RETENTION_MS,
@@ -7858,8 +7859,10 @@ export class WebTerminalServer {
     // it paints the true screen. A longer one opens with the screen rendered
     // from the whole ring instead (#2125), which takes a parse: the stream
     // attaches once it lands, from the ring offset it was rendered at.
+    // A viewer that inflates raw deflate asks for it (paneStreamSender.ts).
+    const compress = url.searchParams.get('z') === '1';
     if (managed.ringBuffer.totalBytesWritten <= DEFAULT_SNAPSHOT_WINDOW_BYTES) {
-      this.openStream(req, res, sessionId, managed, principal, null);
+      this.openStream(res, sessionId, managed, principal, null, compress);
       return;
     }
     const bridge = managed.bridge;
@@ -7881,7 +7884,7 @@ export class WebTerminalServer {
       if (!screen.ok && screen.reason !== 'gone') {
         this.deps.log('info', `[web] stream ${sessionId} opens from the raw window: screen render failed (${screen.reason})`);
       }
-      if (this.openStream(req, res, sessionId, managed, principal, screen.ok ? screen : null) && exited) {
+      if (this.openStream(res, sessionId, managed, principal, screen.ok ? screen : null, compress) && exited) {
         try {
           writeSse(res, 'exit', '1');
         } catch {
@@ -7898,12 +7901,12 @@ export class WebTerminalServer {
    * False when the frame could not be built and the stream was ended.
    */
   private openStream(
-    req: http.IncomingMessage,
     res: http.ServerResponse,
     sessionId: string,
     managed: ManagedSession,
     principal: WebPrincipal,
     screen: Extract<StreamScreen, { ok: true }> | null,
+    compress: boolean,
   ): boolean {
     // The headers are already out, so there is no status code left to send on
     // failure — but `readAll()` + `Buffer.concat` on a ring of up to 64 MB can
@@ -7911,7 +7914,7 @@ export class WebTerminalServer {
     // `uncaughtException` and takes the whole daemon with it. One client's
     // initial paint is not worth the fleet.
     try {
-      this.writeSnapshotFrame(res, managed, screen);
+      this.writeSnapshotFrame(res, managed, screen, compress);
     } catch (err) {
       this.deps.log('warn', `[web] initial snapshot failed for ${sessionId}: ${errMsg(err)}`);
       try {
@@ -7932,6 +7935,10 @@ export class WebTerminalServer {
     // the ring), and the next drain repaints the viewer with a fresh meta +
     // snapshot pair, which every stream client takes as a start-over. An exit
     // seen meanwhile goes out after that frame.
+    const sender = new PaneStreamSender(res, (event, data) => writeSse(res, event, data), compress, (err) => {
+      this.deps.log('warn', `[web] stream ${sessionId} ended: a frame could not be made: ${errMsg(err)}`);
+      res.destroy(); // the viewer opens it again
+    });
     let behind = false;
     let exitPending = false;
     let detached = false;
@@ -7957,7 +7964,7 @@ export class WebTerminalServer {
       void repaintScreen().then((screen) => {
         if (gone()) return;
         try {
-          this.writeSnapshotFrame(res, managed, screen);
+          this.writeSnapshotFrame(res, managed, screen, compress);
           if (exitPending) writeSse(res, 'exit', '1');
         } catch (err) {
           this.deps.log('warn', `[web] stream ${sessionId} resync failed: ${errMsg(err)}`);
@@ -7976,14 +7983,12 @@ export class WebTerminalServer {
     };
     const onData = (data: Buffer): void => {
       if (behind) return;
-      try {
-        writeSse(res, 'data', data.toString('base64'));
-      } catch {
-        /* client stream broken — the 'close' handler cleans up */
-      }
-      if (res.writableLength > PANE_STREAM_RESYNC_BYTES + repaintQueued && !gone()) {
+      sender.push(data);
+      if (sender.queuedBytes > PANE_STREAM_RESYNC_BYTES + repaintQueued && !gone()) {
         behind = true;
-        this.deps.log('info', `[web] stream ${sessionId} fell behind (${res.writableLength} bytes queued): live output paused until it drains`);
+        this.deps.log('info', `[web] stream ${sessionId} fell behind (${sender.queuedBytes} bytes queued): live output paused until it drains`);
+        // The repaint is cut from the ring, which holds what was gathered.
+        sender.drop();
         res.once('drain', resync);
       }
     };
@@ -7992,6 +7997,7 @@ export class WebTerminalServer {
         exitPending = true;
         return;
       }
+      sender.flush();
       try {
         writeSse(res, 'exit', '1');
       } catch {
@@ -8016,6 +8022,7 @@ export class WebTerminalServer {
         resizeTimer = null;
         const current = this.deps.sessionManager.getSession(sessionId);
         if (!current) return;
+        sender.flush();
         try {
           writeSse(res, 'meta', JSON.stringify(this.streamMeta(current, { resize: true })));
         } catch {
@@ -8039,6 +8046,7 @@ export class WebTerminalServer {
 
     const detach = (): void => {
       detached = true;
+      sender.drop();
       res.removeListener('drain', resync);
       stopHeartbeat();
       if (resizeTimer) {
@@ -8115,16 +8123,19 @@ export class WebTerminalServer {
     res: http.ServerResponse,
     managed: ManagedSession,
     screen: Extract<StreamScreen, { ok: true }> | null,
+    compress: boolean,
   ): void {
     const raw = managed.ringBuffer.readAll();
     // The bytes since the render are the ring's newest, located by its
     // lifetime counter. The screen is dropped for the raw window when more
     // arrived than the ring still holds, or when the pane was resized since
-    // (the screen describes a grid the pane no longer has).
+    // (the screen describes a grid the pane no longer has), or when it is more
+    // than a client has to take in one frame.
     const since = screen ? managed.ringBuffer.totalBytesWritten - screen.writtenAt : 0;
     const rendered =
       screen && since >= 0 && since <= raw.length
         && screen.cols === managed.meta.cols && screen.rows === managed.meta.rows
+        && screen.payload.length + since <= STREAM_SNAPSHOT_MAX_BYTES
         ? Buffer.concat([screen.payload, raw.subarray(raw.length - since)])
         : null;
     // Capped to a window — the ring is 8 MB by default and up to 64 MB, and
@@ -8172,7 +8183,8 @@ export class WebTerminalServer {
         : snapshot.bytes;
     }
     writeSse(res, 'meta', JSON.stringify(meta));
-    writeSse(res, 'snapshot', payload.toString('base64'));
+    const frame = encodeStreamFrame('snapshot', payload, compress);
+    writeSse(res, frame.event, frame.data);
   }
 
   // --- input (opt-in) -----------------------------------------------------

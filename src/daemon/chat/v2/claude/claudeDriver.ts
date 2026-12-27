@@ -24,6 +24,7 @@ import {
 import type { NativeDecisionOutcome, NativeDecisionReply } from '../../../approvals/types';
 import { whichOnPath } from '../../../web/agentLaunch';
 import { ChildBackend } from '../childBackend';
+import { McpGate } from '../mcpGate';
 import type {
   ChatV2Driver,
   ChatV2DriverSink,
@@ -81,6 +82,7 @@ import {
   type ClaudeControlRequest,
   type ClaudeImage,
 } from './claudeProtocol';
+import { ClaudeRestGuard, claudeConversationSaved } from './claudeRest';
 
 /** The initialize handshake must answer within this long, or `start` rejects. */
 export const CLAUDE_INIT_TIMEOUT_MS = 20_000;
@@ -97,6 +99,8 @@ const ANSWERABLE_REQUEST_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 const STDERR_TAIL_BYTES = 2_048;
 /** A control request other than initialize (a model or effort change) must answer within this long. */
 export const CLAUDE_CONTROL_TIMEOUT_MS = 10_000;
+/** How often a resumed Claude is asked whether its MCP servers are up. */
+const MCP_POLL_MS = 100;
 /** Effort levels the flag-settings layer takes (`effortLevel`); `max` only as a start flag. */
 const LIVE_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh']);
 
@@ -162,7 +166,9 @@ export class ClaudeDriver implements ChatV2Driver {
   private initialized = false;
   private stopping = false;
   // Control requests awaiting their control_response, by request id.
-  private readonly controlWaiters = new Map<string, (answer: 'ok' | 'refused' | 'restart') => void>();
+  private readonly controlWaiters = new Map<string, (answer: 'ok' | 'refused' | 'restart', payload: Record<string, unknown> | null) => void>();
+  /** The first message of a resumed process waits here for its MCP servers. */
+  private readonly mcp = new McpGate();
   // What the process was started with, and what it runs now ('' = the CLI's default).
   private spawnModel = '';
   private spawnEffort = '';
@@ -200,6 +206,9 @@ export class ClaudeDriver implements ChatV2Driver {
   private backgroundKey = '';
   private taskNotes: string[] = [];
   private claudeTasks = new Map<string, TaskListItem>();
+  /** What this process holds that a resumed one would not (canRest). */
+  private rest = new ClaudeRestGuard('default');
+  private env: Record<string, string> = {};
 
   constructor(private readonly options: ClaudeDriverOptions) {
     this.backend = options.backend ?? new ChildBackend();
@@ -217,6 +226,8 @@ export class ClaudeDriver implements ChatV2Driver {
     this.claudeSessionId = spec.providerSession.id;
     this.spawnModel = this.model = spec.model;
     this.spawnEffort = this.effort = spec.effort ?? '';
+    this.env = spec.env;
+    this.rest = new ClaudeRestGuard(spec.mode === 'bypass' ? 'bypassPermissions' : 'default');
     const args = buildClaudeSpawnArgs({
       mode: spec.mode,
       model: spec.model,
@@ -257,6 +268,23 @@ export class ClaudeDriver implements ChatV2Driver {
     }
     this.emit({ type: 'session.providerBound', providerSessionId: this.claudeSessionId });
     this.emit({ type: 'session.started' });
+    this.mcp.close(spec.providerSession.mode === 'resume');
+    void this.watchMcpServers();
+  }
+
+  /** Open the gate once no MCP server is connecting any more. A Claude that cannot say is not waited for. */
+  private async watchMcpServers(): Promise<void> {
+    while (this.mcp.isClosed && this.backend.alive && !this.stopping) {
+      let servers: unknown;
+      const answer = await this.control({ subtype: 'mcp_status' }, (payload) => { servers = payload?.mcpServers; });
+      if (answer !== 'ok' || !Array.isArray(servers) || !servers.some((row) => stringField(asRecord(row) ?? {}, 'status') === 'pending')) break;
+      await new Promise<void>((resolve) => { setTimeout(resolve, MCP_POLL_MS).unref?.(); });
+    }
+    this.mcp.open();
+  }
+
+  ready(): Promise<void> | null {
+    return this.mcp.pass();
   }
 
   async send(turn: ChatV2DriverTurn): Promise<void> {
@@ -272,10 +300,12 @@ export class ClaudeDriver implements ChatV2Driver {
     const message = buildClaudeUserMessage({ text: turn.text, images, files });
     this.resetTurn();
     this.activeTurn = true;
+    this.rest.noteSend(turn.text);
     await this.write(message);
   }
 
   async interrupt(): Promise<boolean> {
+    if (this.mcp.stop()) return true;
     if (!this.activeTurn || !this.backend.alive) return false;
     this.interruptRequested = true;
     await this.write(buildControlRequest(this.nextControlId(), { subtype: 'interrupt' }));
@@ -350,17 +380,30 @@ export class ClaudeDriver implements ChatV2Driver {
     return { model: this.model, effort: this.effort };
   }
 
+  async canRest(spoken: boolean): Promise<boolean> {
+    const quiet = (): boolean => this.backend.alive && this.initialized && !this.stopping && !this.activeTurn
+      && this.pending.size === 0 && this.controlWaiters.size === 0 && this.rest.quiet && this.mcp.upInTime;
+    if (!quiet()) return false;
+    if (spoken && !(await claudeConversationSaved(this.claudeSessionId, this.env))) return false;
+    return quiet();
+  }
+
   /**
    * Send one control request and wait for its answer: `ok`; `refused` on an
    * error answer; `restart` when the CLI does not know the request, or on a
    * timeout, a failed write or an exit (whether it landed is unknown).
+   * `onAnswer` gets what an `ok` answer carried.
    */
-  private async control(request: Record<string, unknown>): Promise<'ok' | 'refused' | 'restart'> {
+  private async control(request: Record<string, unknown>, onAnswer?: (payload: Record<string, unknown> | null) => void): Promise<'ok' | 'refused' | 'restart'> {
     const requestId = this.nextControlId();
     const answered = new Promise<'ok' | 'refused' | 'restart'>((resolve) => {
       const timer = setTimeout(() => this.settleControl(requestId, 'restart'), CLAUDE_CONTROL_TIMEOUT_MS);
       timer.unref?.();
-      this.controlWaiters.set(requestId, (answer) => { clearTimeout(timer); resolve(answer); });
+      this.controlWaiters.set(requestId, (answer, payload) => {
+        clearTimeout(timer);
+        if (answer === 'ok') onAnswer?.(payload);
+        resolve(answer);
+      });
     });
     try {
       await this.write(buildControlRequest(requestId, request));
@@ -370,11 +413,11 @@ export class ClaudeDriver implements ChatV2Driver {
     return answered;
   }
 
-  private settleControl(requestId: string, answer: 'ok' | 'refused' | 'restart'): void {
+  private settleControl(requestId: string, answer: 'ok' | 'refused' | 'restart', payload: Record<string, unknown> | null = null): void {
     const waiter = this.controlWaiters.get(requestId);
     if (!waiter) return;
     this.controlWaiters.delete(requestId);
-    waiter(answer);
+    waiter(answer, payload);
   }
 
   /** Rejects when the process was not seen to exit: it may still be running. */
@@ -450,11 +493,12 @@ export class ClaudeDriver implements ChatV2Driver {
         else this.initDone?.(false, response.error ?? 'Claude Code refused its startup handshake.');
       } else if (response) {
         const unsupported = response.code === 'unsupported_request' || /unsupported control request/i.test(response.error ?? '');
-        this.settleControl(response.requestId, response.ok ? 'ok' : unsupported ? 'restart' : 'refused');
+        this.settleControl(response.requestId, response.ok ? 'ok' : unsupported ? 'restart' : 'refused', response.payload);
       }
       return;
     }
     if (!this.initialized || this.stopping) return;
+    this.rest.note(rec);
 
     const sessionIdFromLine = sessionIdFromMessage(rec);
     if (sessionIdFromLine && sessionIdFromLine !== this.claudeSessionId) {

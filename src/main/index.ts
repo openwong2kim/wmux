@@ -64,7 +64,7 @@ process.on('uncaughtException', (err) => {
 import { markBoot, emitBootSummary } from './util/bootTrace';
 import * as path from 'path';
 import * as os from 'os';
-import { app, BrowserWindow, dialog, ipcMain, powerMonitor, screen, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, powerMonitor, screen, shell } from 'electron';
 import { checkUserDataIsolation, claimPortableDataNotice, mayInstallDarwinCliShim, PORTABLE_DATA_SUFFIX, shouldUsePortableData } from './dataIsolation';
 import { createWindow, loadMainRenderer } from './window/createWindow';
 import { attachDesktopPresenceReporter, reportDesktopPresence } from './window/desktopPresence';
@@ -240,6 +240,7 @@ import { setConfiguredFirstPartyClients } from './mcp/firstParty';
 import { readConfiguredFirstPartyClients } from './mcp/firstPartyConfig';
 import { ClaudeWorker } from './a2a/ClaudeWorker';
 import { AutoUpdater } from './updater/AutoUpdater';
+import { followScreenRules, startScreenRulesFetch } from '../shared/screenRules/signedUpdate';
 import { squirrelInstallRootFor, warnOnInstallIntegrityGap } from './updater/installIntegrity';
 import { keepOneStartMenuEntry, shouldWriteStartMenuEntry } from './notification/startMenuEntry';
 import { readDaemonPid } from './updater/installTeardown';
@@ -301,6 +302,8 @@ import { AutomationClient } from './automation/AutomationClient';
 import { toastManager } from './notification/ToastManager';
 import { WorkspaceContextRouter } from './metadata/WorkspaceContextRouter';
 import { ensureDaemon, killDaemonByPidFile, describeDaemonKillOutcome, killVerifiedDaemonPid, checkProcessLiveness, isDaemonPipeGone } from './daemon/launcher';
+import { setWorkerFenceRuntime } from './agents/botWorkerFence';
+import { existsSync } from 'node:fs';
 import { DaemonRespawnController } from './daemon/DaemonRespawnController';
 import { createDaemonExitWatch } from './daemon/daemonExitWatch';
 import { loadConfig, getWmuxDir, isFailClosedConfig } from '../daemon/config';
@@ -357,6 +360,7 @@ import { ProcessMonitor } from '../daemon/ProcessMonitor';
 import { metadataStore } from './metadata/MetadataStore';
 import { collectLegacyMetadata } from './metadata/legacyMigration';
 import { sessionManager, registerSessionHandlers } from './ipc/handlers/session.handler';
+import { createLayoutHoldReporter } from './session/layoutHold';
 import { eventBus } from './events/EventBus';
 import { broadcastMetadataUpdate, currentPrOfPty, getCwd, paneFolders, resetPollCacheOnRendererLoad } from './ipc/handlers/metadata.handler';
 import { broadcastSettledIdle } from './notification/turnSettle';
@@ -861,8 +865,8 @@ ptyBridge.setApprovalScreenReader(createLocalApprovalScreenReader({
 const autoUpdater = new AutoUpdater(() => mainWindow, {
   onBeforeInstallQuit: () => prepareInstallQuit(),
   onInstallQuitAborted: () => abortInstallQuit(),
-  // #866: the Windows installer deletes the install root, and the daemon runs
-  // out of it. Flip the same flag the tray's "Shut down wmux" item uses so
+  // #866: the Windows installer deletes the install root, and this daemon runs
+  // out of it (one with its own copy of the app is left running instead). Flip the same flag the tray's "Shut down wmux" item uses so
   // before-quit takes the daemon.shutdown branch instead of detaching.
   onInstallRequiresFullShutdown: () => { fullShutdownRequested = true; },
   // The daemon this app is connected to: the install spares exactly that one
@@ -874,6 +878,7 @@ const autoUpdater = new AutoUpdater(() => mainWindow, {
     connected: daemonRespawnController?.isHealthy ?? false,
     connectedPid: daemonRespawnController?.connectedDaemonPid ?? null,
     pidFilePid: readDaemonPid(getWmuxDir()),
+    ownRuntime: daemonRespawnController?.connectedDaemonOwnRuntime ?? false,
   }),
   // #1250: seed the updater's enabled flag from session.json. The renderer
   // sends the toggle during loadSession, but that send races this module's
@@ -1148,6 +1153,11 @@ ipcMain.handle(IPC.PORTABLE_DATA_NOTICE_CLAIM, () =>
   claimPortableDataNotice(portableDataForced, path.join(getWmuxHomeDir(), 'portable-notice-shown')),
 );
 
+// The older daemon the app stayed attached to after an update, and the user's
+// word to end it. Outside the handler swap too: the restart itself swaps them.
+ipcMain.handle(IPC.DAEMON_KEPT_OLDER, () => daemonRespawnController?.keptOlderDaemon ?? null);
+ipcMain.handle(IPC.DAEMON_RESTART_KEPT, () => daemonRespawnController?.restartKeptDaemon() ?? false);
+
 ipcMain.handle('daemon:get-ready-state', async () => {
   if (!daemonReadyDecided) {
     await new Promise<void>((resolve) => {
@@ -1190,7 +1200,7 @@ const mcpHandlerOptions = {
 // is healthy. The getter closes over the `daemonClient` let above, so the
 // handlers see every connect/disconnect transition that mutates that
 // variable (no closure snapshot).
-registerSessionHandlers(() => daemonClient?.isConnected === true);
+registerSessionHandlers(() => daemonClient?.isConnected === true, createLayoutHoldReporter(() => daemonClient));
 
 // OAuth consent and terminal gateway leases belong to the app, not a daemon
 // connection. Keep them alive across registerAllHandlers teardown/reconnect.
@@ -3093,6 +3103,12 @@ app.on('ready', async () => {
     workspaceName: (id) => sessionManager.readWorkspaceName(id) ?? undefined,
     log: (message) => logLine('warn', 'a2a', message),
   });
+  setWorkerFenceRuntime(() => {
+    // The connected daemon's copy, not this version's: a worker's pane is that
+    // daemon's, and its copy stays while the pane runs (daemonRuntimeStage).
+    const exe = daemonRespawnController?.connectedDaemonRuntimeExe;
+    return exe && existsSync(exe) ? exe : null;
+  });
   daemonRespawnController = new DaemonRespawnController({
     ensureDaemon,
     // A daemon that stops answering but still uses CPU is slow (a system short
@@ -3866,6 +3882,10 @@ app.on('ready', async () => {
     .then(() => clearDeletedBotBrowsers(app.getPath('userData'), getBotStore()?.listRemoved() ?? []))
     .catch((err) => console.warn(`[bot-browser] deleted bots' browser data not checked: ${String(err)}`));
   autoUpdater.start();
+  // Both do nothing until a release names a signing key and an address (screenRules/remote.ts).
+  const screenRules = { dir: getWmuxDir(), log: (level: 'info' | 'warn', message: string) => console[level](message) };
+  followScreenRules(screenRules);
+  startScreenRulesFetch({ ...screenRules, fetch: (url, init) => net.fetch(url, init) });
   markBoot('ready-end');
   // Log sink is up by now, so the summary line (unlike the early per-mark
   // stderr lines) is durably teed into the daily log file for postmortems.
@@ -3903,7 +3923,7 @@ async function confirmQuit(win: BrowserWindow): Promise<void> {
       type: 'question',
       title: 'Quit wmux',
       message: 'Quit wmux?',
-      detail: 'Your terminal sessions keep running in the background and reattach the next time you open wmux.',
+      detail: 'Your terminal sessions keep running in the background for up to a week without output, and reattach the next time you open wmux.',
       buttons: ['Quit', 'Cancel'],
       defaultId: 1,
       cancelId: 1,

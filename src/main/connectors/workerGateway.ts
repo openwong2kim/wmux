@@ -39,6 +39,7 @@
 // the lease lives. Commands the worker runs get no bearer and no network
 // (the OS sandbox block, botWorkerMcp.ts buildWorkerSettings).
 
+import { noteAppPane } from './appPanes';
 import path from 'node:path';
 import { connectorLeaseKey, type Connector } from '../../shared/botConnector';
 import type { LedgerEntry } from '../../shared/ledger';
@@ -355,7 +356,7 @@ export class WorkerGatewayRegistry {
     return {
       routes,
       env,
-      bind: (sessionId) => { for (const o of opened) if (!o.lease.closed) o.lease.sessionId = sessionId; },
+      bind: (sessionId) => { noteAppPane(sessionId, input.connectors); for (const o of opened) if (!o.lease.closed) o.lease.sessionId = sessionId; },
       close: () => { for (const o of opened) this.closeLease(o.lease, 'rollback'); },
     };
   }

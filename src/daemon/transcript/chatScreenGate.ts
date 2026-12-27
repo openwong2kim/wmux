@@ -3,6 +3,7 @@ import { parseTerminalPrompt } from '../approvals/terminalPromptParse';
 import { screenReaderKeyRow, showsScreenReaderKeyRow } from '../approvals/screenReaderKeyRow';
 import { CLAUDE_IDLE_TITLE, CODEX_RUNNING_TITLE, RUNNING_TITLE } from '../../shared/agentTitleRules';
 import { spinnerPattern } from '../../shared/screenRules/spinner';
+import { unattendedQuestionOnScreen } from '../../shared/screenRules/unattended';
 import type { ProgramState } from '../programStatus';
 
 /**
@@ -146,7 +147,8 @@ const PROCEED_QUESTION_ROW = /\bDo you want to proceed\b/i;
 export function screenShowsAgentDialog(rows: readonly string[]): boolean {
   return looksLikeApprovalPrompt(rows)
     || rows.some((row) => DIALOG_FOOTER_ROW.test(row) || PROCEED_QUESTION_ROW.test(row))
-    || showsScreenReaderKeyRow(rows);
+    || showsScreenReaderKeyRow(rows)
+    || unattendedQuestionOnScreen(rows);
 }
 
 /**
@@ -159,10 +161,12 @@ export function screenShowsAgentDialog(rows: readonly string[]): boolean {
  * right under the options, nothing below it), or, for the other select
  * dialogs (AskUserQuestion, `/model`), when the last non-blank row is an
  * `Esc to …` footer or a cursor option row sits among the last few non-blank
- * rows, or when a screen-reader layout key row closes the screen.
+ * rows, or when a screen-reader layout key row closes the screen; and for
+ * claude's question whether it may work without asking, by its own reader (a
+ * narrow pane wraps its unnumbered choices and its key row).
  */
 export function screenShowsActiveDialog(rows: readonly string[]): boolean {
-  if (parseTerminalPrompt(rows)?.active || screenReaderKeyRow(rows) !== null) return true;
+  if (parseTerminalPrompt(rows)?.active || screenReaderKeyRow(rows) !== null || unattendedQuestionOnScreen(rows)) return true;
   const tail = rows.filter((row) => row.trim().length > 0).slice(-ACTIVE_DIALOG_TAIL_ROWS);
   const last = tail[tail.length - 1];
   if (last !== undefined && DIALOG_FOOTER_ROW.test(last)) return true;

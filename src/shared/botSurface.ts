@@ -87,7 +87,7 @@ export const FACTORY_RPC_METHODS: readonly RpcMethod[] = [
   PANE_SEND_RPC,
   ROUTINE_RPC.set, ROUTINE_RPC.list, ROUTINE_RPC.pause,
   // The owner's controls for a bot's routines (operator only).
-  ROUTINE_RPC.ownerSet, ROUTINE_RPC.ownerPause, ROUTINE_RPC.ownerRemove, ROUTINE_RPC.ownerRun,
+  ROUTINE_RPC.ownerSet, ROUTINE_RPC.ownerPause, ROUTINE_RPC.ownerRemove, ROUTINE_RPC.ownerRun, ROUTINE_RPC.ownerDropApp,
   WORKFLOW_RPC.create, WORKFLOW_RPC.read, WORKFLOW_RPC.advance,
   // A bot's own work items (shared/botWorkItem.ts).
   WORK_ITEM_RPC,

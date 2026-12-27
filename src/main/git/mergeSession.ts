@@ -17,6 +17,7 @@ import { join, dirname, basename, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { git } from './git';
+import { addWorktree } from './worktreeCheckout';
 import { getExecEnv } from '../../shared/execEnv';
 import { GIT_READ_ENV, GIT_READ_SETTINGS, NO_COMMAND_HOOKS } from '../../shared/gitReads';
 import { branchToDirName } from '../../shared/worktreeParse';
@@ -287,7 +288,7 @@ export async function createIntegrationWorktree(
   const path = resolve(parent, leaf);
   if (existsSync(path)) return { ok: false, error: `integration 경로가 이미 존재합니다: ${path}` };
   if (!existsSync(parent)) mkdirSync(parent, { recursive: true });
-  const r = await git(['worktree', 'add', '--detach', path, baseOid], mainWt);
+  const r = await addWorktree(['--detach', path, baseOid], mainWt);
   if (r.code !== 0) return { ok: false, error: r.stderr.slice(0, 300) };
   return { ok: true, path };
 }

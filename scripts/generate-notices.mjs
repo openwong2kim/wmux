@@ -358,7 +358,8 @@ for (const f of BUNDLED_FONTS) {
 //
 // License basis: NativeAOT compiles the helper from the runtime packs
 // Microsoft.NETCore.App.Runtime.win-x64 and runtime.win-x64.Microsoft.DotNet.
-// ILCompiler (with Microsoft.DotNet.ILCompiler), whose NuGet license expression
+// ILCompiler (with Microsoft.DotNet.ILCompiler), win-arm64 in place of win-x64
+// in an ARM64 build, whose NuGet license expression
 // is MIT at 10.0.14. Microsoft's Windows license page (dotnet/core
 // license-information-windows.md) puts coreclr.dll and runtimes inside
 // single-file publishes under the .NET Library License, for the Windows Error
@@ -375,7 +376,7 @@ const HELPER_COMPONENTS = [
       `The .NET runtime libraries, compiled into the helper by NativeAOT (.NET SDK\n` +
       `${HELPER_DOTNET_SDK}, runtime 10.0.14) from the MIT-licensed runtime packs\n` +
       'Microsoft.NETCore.App.Runtime.win-x64 and\n' +
-      'runtime.win-x64.Microsoft.DotNet.ILCompiler.',
+      'runtime.win-x64.Microsoft.DotNet.ILCompiler (win-arm64 in an ARM64 build).',
     licenseFile: 'LICENSE-DotNetRuntime.txt',
     noticesFile: 'THIRD-PARTY-NOTICES-DotNetRuntime.txt',
   },

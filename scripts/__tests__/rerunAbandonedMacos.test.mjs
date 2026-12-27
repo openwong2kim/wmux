@@ -168,8 +168,8 @@ describe('api', () => {
 });
 
 describe('the workflow', () => {
-  it('runs after CI, the Cross-Platform Baseline or Native hooks completes, on a failed first or second attempt', () => {
-    expect(doc.on).toEqual({ workflow_run: { workflows: ['CI', 'CI Cross-Platform Baseline', 'Native hooks'], types: ['completed'] } });
+  it('runs after each workflow with a macOS job on pull requests completes, on a failed first or second attempt', () => {
+    expect(doc.on).toEqual({ workflow_run: { workflows: ['CI', 'CI Cross-Platform Baseline', 'Native hooks', 'Native terminal core', 'Chrome pipe probe'], types: ['completed'] } });
     expect(doc.jobs.rerun.if).toContain("github.event.workflow_run.conclusion == 'failure'");
     expect(doc.jobs.rerun.if).toContain('github.event.workflow_run.run_attempt <= 2');
   });
@@ -218,5 +218,23 @@ describe('the workflow', () => {
     expect(hooks).toMatch(/^name: Native hooks$/m);
     expect(hooks).toContain('name: native-hooks (${{ matrix.name }})');
     expect(hooks).toContain('{ os: macos-15, name: macos-arm64 }');
+  });
+
+  // fail-fast would cancel the other legs with the abandoned one, and a run
+  // with those is not rerun. Neither runs on a push, so a rerun can always meet
+  // a newer run of its group, which `superseded` looks for.
+  it.each([
+    ['native-terminal-core.yml', 'Native terminal core', 'native-terminal', undefined],
+    ['chrome-pipe-probe.yml', 'Chrome pipe probe', 'probe', 'probe (${{ matrix.os }})'],
+  ])('names a job that exists in %s, whose other legs outlive a lost macOS runner', (file, name, id, jobName) => {
+    const workflow = YAML.parse(fs.readFileSync(path.join(ROOT, '.github', 'workflows', file), 'utf8'));
+    expect(workflow.name).toBe(name);
+    expect(workflow.jobs[id].name).toBe(jobName);
+    expect(workflow.jobs[id]).toMatchObject({ 'runs-on': '${{ matrix.os }}', strategy: { 'fail-fast': false } });
+    expect(workflow.jobs[id].strategy.matrix.os).toContain('macos-15');
+    expect(Object.keys(workflow.on)).not.toContain('push');
+    const passed = job(`${id} (ubuntu-22.04)`, 'success');
+    expect(decide(1, [passed, job(`${id} (macos-15)`, 'cancelled', [])]).rerun).toBe(true);
+    expect(decide(1, [passed, job(`${id} (macos-15)`, 'failure')]).rerun).toBe(false);
   });
 });

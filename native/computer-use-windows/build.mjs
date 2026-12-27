@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Builds the Windows computer-use helper (NativeAOT, win-x64) into
+// Builds the Windows computer-use helper (NativeAOT, for this Node's own
+// architecture: win-x64 or win-arm64) into
 // native/computer-use-windows/dist/wmux-computer-use.exe, the path a dev build
 // of wmux spawns, and stages a copy at <repo>/dist/computer-use-windows/, which
 // forge ships as resources/computer-use-windows/ (an extraResource).
@@ -44,7 +45,7 @@ if (!/^[0-9A-Za-z.+-]+$/.test(version)) {
 rmSync(out, { recursive: true, force: true });
 const publish = spawnSync(
   'dotnet',
-  ['publish', project, '-c', 'Release', '-r', 'win-x64', '-o', out, '--nologo', `-p:InformationalVersion=${version}`],
+  ['publish', project, '-c', 'Release', '-r', `win-${process.arch}`, '-o', out, '--nologo', `-p:InformationalVersion=${version}`],
   { stdio: 'inherit', shell: false },
 );
 if (publish.error) {
