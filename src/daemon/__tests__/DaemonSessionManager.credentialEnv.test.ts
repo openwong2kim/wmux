@@ -8,6 +8,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { IPty } from 'node-pty';
 
 class MockPty extends EventEmitter {
   pid = 4242;
@@ -94,6 +95,22 @@ describe('DaemonSessionManager credentialEnv (#3049)', () => {
     manager.destroySession('shell-2');
     await manager.createSessionAsync(replayOf(meta));
     expect(spawned.at(-1)?.opts.env?.GH_TOKEN).toBeUndefined();
+  });
+
+  it('a pane that is taken over still counts as signed in by its own key, which its record does not hold', async () => {
+    await manager.createSessionAsync({ ...replayOf(record('shell-moved')), credentialEnv: { ANTHROPIC_API_KEY: VALUE } });
+    const saved = manager.listSessions().find((s) => s.id === 'shell-moved')!;
+    expect([saved.signInEnv, saved.env.ANTHROPIC_API_KEY]).toEqual([true, undefined]);
+
+    const next = new DaemonSessionManager();
+    const adopt = (id: string, signInEnv?: boolean) => next.adoptSession({ ...replayOf(saved), id, signInEnv },
+      ({ command, cols, rows }) => new MockPty(command, [], { cols, rows }) as unknown as IPty).signInEnv;
+    try {
+      // Not known stays not known, which is refused like a key of its own.
+      expect([adopt('own-key', saved.signInEnv), adopt('no-key', false), adopt('unknown')]).toEqual([true, false, undefined]);
+    } finally {
+      next.disposeAll();
+    }
   });
 
   it('never overrides a key the env carries, and names nothing in WSLENV', async () => {

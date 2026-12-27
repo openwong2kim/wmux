@@ -38,7 +38,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function rig(lane: Lane, opts: { shellMarks?: 'exec' | 'integrated' | 'plain'; prefill?: string } = {}) {
+function rig(lane: Lane, opts: { shellMarks?: 'exec' | 'integrated' | 'plain'; prefill?: string; commandRuns?: boolean } = {}) {
   let onString: ((data: string) => void) | undefined;
   let onNative: ((chunk: NativeOutputChunk) => void) | undefined;
   const pty = {
@@ -56,7 +56,7 @@ function rig(lane: Lane, opts: { shellMarks?: 'exec' | 'integrated' | 'plain'; p
   const bridge = new DaemonPTYBridge();
   const live: Buffer[] = [];
   bridge.on('data', (b: Buffer) => live.push(Buffer.from(b)));
-  bridge.setupDataForwarding(pty, ring, 'marks', log, opts.shellMarks ?? 'integrated');
+  bridge.setupDataForwarding(pty, ring, 'marks', log, opts.shellMarks ?? 'integrated', undefined, opts.commandRuns);
   cleanups.push(() => { bridge.cleanup(); ring.dispose(); });
   const feed = (text: string) => {
     if (lane === 'native') onNative?.(chunkOf(text));
@@ -185,6 +185,17 @@ for (const lane of ['string', 'native'] as const) {
       expect(h.types()).toEqual([]);
       h.feed(mark('D;0') + mark('A'));
       expect(h.ring.readAll().toString()).toBe(mark('a') + mark('b') + mark('c') + mark('D;0') + mark('A'));
+    });
+
+    it('a shell taken over in the middle of a command goes on from there', () => {
+      const h = rig(lane);
+      expect(h.bridge.commandRuns).toBe(false);
+      h.feed(SHELL_C);
+      expect(h.bridge.commandRuns).toBe(true);
+      const next = rig(lane, { prefill: SHELL_C, commandRuns: h.bridge.commandRuns });
+      next.feed(mark('A') + 'kimi> ' + mark('D;0') + mark('A'));
+      expect(next.ring.readAll().toString()).toBe(SHELL_C + mark('a') + 'kimi> ' + mark('D;0') + mark('A'));
+      expect(next.bridge.commandRuns).toBe(false);
     });
 
     it('a recovered ring ending inside a shell command does not seed the state: the new shell starts at its prompt', () => {

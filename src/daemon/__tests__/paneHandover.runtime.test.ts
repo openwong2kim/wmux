@@ -167,6 +167,29 @@ setInterval(() => {}, 1000);
     await until(() => second.exitCode, (code) => code !== null, 'the second daemon ends');
   }, 120_000);
 
+  it('keeps what a pane has printed that nobody opened since the last start', async () => {
+    fs.mkdirSync(home, { recursive: true });
+    const program = path.join(home, 'unseen.cjs');
+    fs.writeFileSync(program, "console.log('hello ' + process.pid); setInterval(() => {}, 1000);");
+    const stopped = await startDaemon();
+    const id = 'unseen-pane';
+    await rpc('daemon.createSession', { id, cwd: home, cols: 100, rows: 30, ...running(program) });
+    const hello = async (): Promise<string[]> => [...(await text(id)).matchAll(/hello \d+/g)].map((m) => m[0]);
+    await until(hello, (all) => all.length === 1, 'the program starts');
+    await rpc('daemon.shutdown');
+    await until(() => stopped.exitCode, (code) => code !== null, 'the daemon ends');
+
+    // It starts anew, and its output waits for somebody to open the pane.
+    const first = await startDaemon();
+    const both = await until(hello, (all) => all.length === 2, 'it starts again');
+    expect(await rpc('daemon.handOver')).toMatchObject({ status: 'ok', panes: 1 });
+    await until(() => first.exitCode, (code) => code === 0, 'the first daemon ends');
+    const second = await startDaemon();
+    expect(await hello()).toEqual(both);
+    await rpc('daemon.shutdown');
+    await until(() => second.exitCode, (code) => code !== null, 'the second daemon ends');
+  }, 120_000);
+
   it('keeps a resume offer nobody has used yet, makes none for a pane that never had one, and finds the text of a pane that was not saved in time', async () => {
     fs.mkdirSync(home, { recursive: true });
     const state = path.join(home, 'sessions.json');

@@ -2455,6 +2455,8 @@ async function adoptPanes(
         supervision: session.supervision,
         scrollbackData,
         modesBefore: session.runsOn?.modes,
+        commandRuns: session.runsOn?.commandRuns,
+        signInEnv: session.signInEnv,
       }, ({ command, cols, rows }) => adoptTerminalPty(left.holder, handed.pane, command, { cols, rows }));
       processMonitor.watch(pane.id, pane.pid, () => {
         const managed = sessionManager.getSession(pane.id);
@@ -10597,10 +10599,11 @@ function toRecord(s: DaemonSession, sessionManager: DaemonSessionManager): Daemo
   try { modes = pane?.bridge.outputModes?.preamble(pane.ringBuffer.totalBytesWritten - pane.ringBuffer.size); } catch { /* no memory for it now: the next save has it */ }
   const usageLimit = usageLimits?.saved(s.id);
   const wslAgent = s.wslTarget ? wslAgentFor?.(s.id) : undefined;
+  const runsOn = { ...(modes ? { modes } : {}), ...(usageLimit ? { usageLimit } : {}), ...(wslAgent ? { wslAgent } : {}), ...(pane?.bridge.commandRuns ? { commandRuns: true as const } : {}) };
   return {
     ...s,
     ...(recoveredAgentShellIds.has(s.id) || recoveredCustomAgents.has(s.id) ? { resumeOffered: true as const } : {}),
-    ...(modes || usageLimit || wslAgent ? { runsOn: { ...(modes ? { modes } : {}), ...(usageLimit ? { usageLimit } : {}), ...(wslAgent ? { wslAgent } : {}) } } : {}),
+    ...(Object.keys(runsOn).length > 0 ? { runsOn } : {}),
   };
 }
 
@@ -10828,6 +10831,11 @@ async function shutdown(
   for (const managed of managedSessions) {
     if (managed.meta.state === 'dead') continue;
 
+    // What a pane nobody has opened since the last start printed is held beside
+    // the ring. Its program runs on, so nothing prints that again.
+    if (opts.letGo && managed.bridge.isMuted) {
+      try { managed.bridge.setMuted(false, { replayHeld: true }); } catch (err) { log('warn', `[handover] pane ${managed.meta.id} goes on without what it held:`, err); }
+    }
     const dumpPath = stateWriter.getBufferDumpPath(managed.meta.id);
     const sizeAtDump = managed.ringBuffer.size;
     dumpPromises.push(
