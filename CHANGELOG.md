@@ -1,5 +1,920 @@
 ## [Unreleased]
 
+## [4.21.0] — 2026-12-27
+
+On Ubuntu 24.04 and newer, take the `.deb`: the AppImage does not start there, as in 4.20.0.
+
+### Added
+
+- **Computer use can drive another wmux.** Settings › Computer use › Allow
+  other wmux windows (off by default) lets agents control a second profile or
+  a dev build, for example to test it. Before, every wmux window was refused.
+  The wmux running the agent always stays blocked. (#3851)
+
+- **"Ready for review" waits for the checks.** When a fan-out task says it is
+  ready for review while the checks of its pull request still run, the pane
+  that started it is told once they have passed or failed. It waits 30 minutes
+  at most; Settings › Git safety › "Wait for checks before ready for review"
+  changes that, and 0 turns it off. You can still close or merge the task at
+  any time. (#3862)
+
+- **Fleet says when a finished task still waits for its checks.** Its row under
+  Ready to review shows "Waiting on checks", or "Checks failed" with their
+  names. You can still open the changes or the pull request, or close the task.
+  (#3863)
+
+- **The Inbox lists plans and browser help requests.** A Claude plan waiting
+  for your review, and a browser that needs you to sign in or solve a step, now
+  show under Needs you. Before, they were only in Fleet › Approvals. Enter
+  opens the item there. (#3866)
+
+- **`wmux agent report` (experimental).** A custom agent, or a tool it runs,
+  can set the agent's state in its pane from the command line: `wmux agent
+  report --state working`, then `--state idle` when it is done. This is for
+  programs that have no terminal to print the state to. wmux finds the pane by
+  itself and accepts a report only from your custom agent in that pane or a
+  program it started. Tools can also call `daemon.agent.report`. See [How to
+  report a custom agent's state](docs/how-to/report-agent-state.md). (#3864,
+  #3868)
+
+- **`wmux doctor detect --explain` shows why a pane shows its agent state
+  (experimental).** Give it a pane name (`'#w1-2'`) or a terminal id. It prints
+  the state, what decided it, and the last 32 reports behind it. It says so
+  when the app shows something else. No text from the screen is stored or
+  shown. See [How to find out why a pane shows its agent
+  state](docs/how-to/explain-agent-state.md). (#3870, #3872)
+
+- **Other tools can follow when a custom agent ends a turn (experimental).**
+  When a custom agent reports the end of a turn with `wmux agent report` or OSC
+  7501, `events.poll` and `wmux_events_poll` now return an `agent.lifecycle`
+  event. It has `source: 'program'`, `agent: null` and the agent's name in
+  `customAgent`, so a client that needs `agent` should look at `source` first.
+  An agent must report `working` when a turn starts, and a pane sends at most
+  one such event every 2 seconds. (#3875, #3876)
+
+- **Catch up in the Inbox: what each agent said since you last looked.** Switch
+  the Inbox to Catch up to see one row per pane whose agent finished a turn:
+  how it ended, when, and its last message. Claude Code, OpenClaude and Codex
+  messages are quoted; for other agents, and for Codex in WSL, the row says
+  that no message came. Enter goes to the pane. Panes closed since then are
+  listed and marked. Opening Catch up marks everything as seen. (#3888, #3909)
+
+- **Open the Inbox on launch.** A new switch in Settings › Notifications, off
+  by default. wmux then opens the Inbox once when it starts, on Catch up if
+  agents finished turns since you last looked. (#3889)
+
+- **A bot's work items show in its chat.** Each one is a card that changes in
+  place: its state, what it waits for, its pull requests, and links to the
+  question and to its details. Before, they were only in the Work side panel.
+  (#3890)
+
+- **Needs you: one place for everything the bots wait for.** A row at the top
+  of the Bots list opens all open questions, plans, proposals, approvals and
+  access requests, and you answer them right there. Before, they were spread
+  over the chats and the bell. (#3890)
+
+- **Agents stopped by an expired sign-in go on once you sign in again.**
+  Before, every Claude Code pane on that account stayed stopped until someone
+  typed into it. Each now gets a short message to continue, one pane first and
+  the others at least 10 seconds apart. Panes with a draft or an open dialog
+  wait. Panes in WSL, and those that run on their own key, are left alone. The
+  setting is now called "Continue after a usage limit resets or you sign in
+  again" and is on by default. (#3906)
+
+- A skill's name on a bot's settings page opens its text: the version you approved and, when one waits, the proposed one. (#3918)
+
+- **Teach a skill** on the same page opens the chat with a starting sentence to finish. (#3918)
+
+- **A bot that stopped says so, and one button brings it back.** A bot stopped
+  by an error, such as Claude being signed out, used to look idle, with the
+  reason only on its settings page. It now counts as waiting for you, and its
+  chat shows the reason with a button that fixes it or resumes the bot. After
+  you sign in there, the bot goes on by itself. A blocked workflow counts too
+  and can be cancelled in Needs you. A bot you paused, or one at its usage
+  limit, is not counted. (#3922)
+
+- A bot's key request can be answered with **I don't have this key**: the request closes and the bot goes on without it. (#3923)
+
+- **Set up Claude for your first bot without leaving the Bots page.** When
+  Claude is signed out, you can sign in or enter a Claude API key there. When
+  Claude Code is missing, the page installs it in a terminal tab. (#3924)
+
+- **You decide when agents may bring windows to the front.** Settings ›
+  Computer use › Bring windows to the front: Any time (as before) or Never.
+  With Never, steps that work in the background go on. A step that needs the
+  window in front ends at once, and the agent does something else or tells you.
+  (#3939)
+
+- When a bot asks for a key stored for another bot, its card offers **Allow this bot** and **Don't allow**. (#3943)
+
+- Settings › Bots › Keys says which bots can use a key, and **Let every bot use it** opens it to all of them. (#3943)
+
+- wmux records each use of a stored key before giving it out: its name, the bot, the task and the time, never the value. (#3943)
+
+- **Two agents no longer work in the same desktop window.** The first agent
+  that acts in a window keeps it until its pane closes, you press the stop key,
+  or 10 minutes pass without use. Others can look at the window but not act in
+  it. (#3945)
+
+- **Agents leave the window you have in front alone** unless you asked them to
+  work there. (#3945)
+
+- A bot's skill that contains the value of a stored key says so in the bot's settings. It goes on loading. (#3946)
+
+- **Stop and send now.** When your message waits because a bot is busy, the
+  line above the message box can end that turn, so that waiting messages go on,
+  oldest first. The line now also shows when the bot is busy in another chat.
+  Not on My Hermes. (#3948)
+
+- **With Bring windows to the front set to Never, agents can work in many more
+  Windows programs.** Clicks, typing, scrolling and Ctrl or Shift shortcuts
+  reach many programs behind your own window. In some, clicks work only where
+  nothing covers them. Your pointer, your window and your typing stay yours.
+  If you press Ctrl, Shift, Alt or the Windows key just when an agent sends a
+  shortcut there, the agent is told to check the app. (#3949, #4010)
+
+- **Agents can also try a program wmux does not know in the background**, one
+  step at a time. They are told to check a screenshot, because some programs
+  act where your real pointer is. (#3949)
+
+- **Lock all keys** in Settings › Bots › Keys: while it is on, no stored key and no connection sign-in is given to a worker, a connection check or a terminal. The Claude API key and saved accounts are not covered. (#3951)
+
+- **Agents on Windows are told how to work in Outlook, Excel, Word and
+  PowerPoint without the window.** wmux names a way that needs no front window,
+  mouse or keyboard; for new Outlook it is the website. If you or your company
+  refuse that access, the agent stops and tells you. (#3960)
+
+- **Run it in a new conversation.** When a bot holds something back because its
+  conversation has read outside text or signed-in data, a card in the chat
+  offers to send your message again, photos included, to a new conversation.
+  The chat stays. (#3963)
+
+- **Every bot has a work folder.** It is `~/wmux/bots/<its name>`. A bot reads
+  and writes files there for you, without a repository, and on Windows too. It
+  leaves files you put there alone unless you ask, and before it changes one,
+  wmux keeps your version for 30 days. After it has read what a bot saved from
+  the web, a conversation runs no commands, and with data from a signed-in
+  connection a bot writes no files. (#3967)
+
+- **Bots can search the web themselves.** For a quick question a bot on Claude
+  looks things up on its own instead of starting a worker, and its card names
+  the pages it found. New bots have this on; bots you already have get a switch,
+  "Search the web", in their settings under Work. What a bot searches for
+  leaves your computer; it searches at most 8 times a turn and 100 times a day. After a search, that
+  conversation runs no commands and saves no routines until you start a new
+  one. Routines of such a bot each run in a conversation of their own;
+  ask about what one posted and the bot reads that card first. (#3971)
+
+- **A bot sorts the files in its work folder.** It moves and renames files and
+  folders and puts what you no longer want into the Trash. Nothing is
+  overwritten. This works on Windows too. (#3972)
+
+- **A bot's routines can save files**, such as a daily note: new files and ones
+  the bot made, never yours. You are told when a routine could not save.
+  (#3972)
+
+- **Bots can read a web page.** A Claude bot with "Search the web" on reads
+  the pages it finds, the addresses you give it and the sites you name, up to
+  10 a turn and 100 a day. A routine keeps those you named when you set it, so "check this page every
+  morning" works. It does not read pages that need a sign-in. (#3975)
+
+- **A bot's work folder, in its settings.** Open it, see the versions of your
+  files wmux kept before the bot changed them, and restore one with a click.
+  The version it replaces is kept too. (#3979)
+
+- **Drop files on a bot's chat** and they go into its work folder. Photos
+  still go on the message, with **Put in its folder** beside them. (#3979)
+
+- **Settings › Bots › Bots' files** picks another place for the work folders. (#3979)
+
+- **What a research task found is in the bot's work folder**, in a folder with
+  the date and the task's title. (#3979)
+
+- **A pane says when a message waits for Enter.** When a message from wmux is
+  left in an agent's input box, the pane's header says "Press Enter to send"
+  until the text is sent or cleared. (#3985)
+
+- **With Bring windows to the front set to Never, your window stays in front on
+  Windows, also while you type.** When a program an agent works in comes
+  forward by itself or opens a dialog or a menu, your window is back within a
+  moment. Where you go yourself, with Alt+Tab, the taskbar or a click, you
+  stay. (#3987)
+
+- **What a Hermes bot reads online is now marked.** After it goes online, that
+  conversation saves no routines and cannot message workers it started before,
+  until you start a new one, as a bot on Claude does after a search. Reports of
+  tasks that used a signed-in connection go to you on a card in its chat
+  instead of to the bot, and its routines each run in a conversation of their
+  own. New Hermes bots work this way; the ones you have get a
+  button for it, "Mark what it reads online", in their settings under Work.
+  Hermes searches with its own tools, so wmux cannot turn that off or limit it. (#3990)
+
+- **Connect a folder of yours to a bot,** on its page, and it reads and
+  searches there in your turns and your routines. It changes nothing there, its
+  commands do not reach it, and files with hidden names, keys and password
+  lists stay closed. Two rules per folder: treat its files as outside text (on
+  for Downloads), and no web search after reading. (#3995)
+
+- **Connect folders while you add a bot,** on the first screen and in Add bot. (#3999)
+
+- **Look around works in connected folders too,** with or without a code
+  repository. It only reads there. (#3999)
+
+- **Add now.** A message you send while a Claude bot works in your 1:1 can go
+  into the running turn instead of waiting for it to end. Waiting stays the
+  default, and Stop and send now is still there. (#4000)
+
+- **Bring windows to the front: "Only when I'm away".** A third choice between Any time and Never (Settings › Computer use). While you use the computer, agents work behind your windows. After three minutes without your keyboard or mouse they may use the front. Your first key, click or mouse movement stops them, and the window you left is in front again, also when an agent had left a dialog there. On macOS, keys you press while an agent is typing are noticed when it has finished that text; a moved mouse is noticed at once. (#4001)
+
+- **Ready-made skills.** A bot's settings page lists six skills for everyday work: inbox summary, reply draft, meeting preparation, research with sources, table check and text summary. Offer puts one on an approval card in the bot's chat, in English or Korean, and nothing loads until you approve it. Try it puts an example sentence in the chat box. (#4005)
+
+- **A bot can propose new files and moves in the folders you connected.** It
+  shows every step on a card in its chat, and nothing happens before you approve
+  it there. It never overwrites or changes a file, and never deletes one for
+  good. Undo works for 30 days. Per folder you choose Ask me first or Read only. (#4008)
+
+- **Long skills.** A bot can propose a skill too long for an approval card. Open to read, in the chat and on the bot's settings page, counts under Needs you and shows each file whole, and Approve works once you opened them all. (#4012)
+
+- **One skill for several bots, and one step back.** Open a skill's text to give it to other bots, or to take the bot back to the version it had before. (#4012)
+
+- **My skills.** Add a skill from a folder or a SKILL.md file on your computer,
+  in a bot's settings beside Ready-made skills. wmux shows what it read, what
+  it leaves out (scripts always) and what is worth a look before you keep it.
+  No bot has it until you give it to one. (#4015)
+
+- **Skills page.** Plugins › Skills shows the skills that come with wmux, your
+  own, and which bot has which. Give one to several bots at once from there. (#4020)
+
+- **Five more ready-made skills**, in English and Korean: notes to tasks,
+  compare options, document draft, tidy a folder (it only proposes) and hand
+  work over. (#4020)
+
+- **See what a bot's worker is doing.** Its row in the Bots list and the top of
+  its panel say it in one line, such as "Editing login.ts", with how many steps
+  it took and how long. Click the count for the newest steps. Commands show no
+  arguments, and a task with a signed-in connection shows no names. (#4021)
+
+- **A bot can learn a long skill from a page or a file.** After it has read outside text, a skill too long for an approval card is no longer refused when you asked for it: up to 32 KB waits in the skill window, with your message, the lines worth a look first, and Approve once you have read every file to its end. (#4030)
+
+- **New files in a connected folder can start a bot.** On Schedules, under Bot
+  routines, "When new files come" asks for the bot, the folder, file endings if
+  you like, and what to do; a link on the folder's line in the bot's settings
+  opens the same form. wmux looks every 30 seconds and hands over files once
+  they have not changed between two looks. In such a run the bot reads only that folder, writes only to
+  you, and changes nothing without your approval. Files that came while wmux
+  was closed start nothing by themselves: the routine says how many there are,
+  with "Start with them". (#4031)
+
+- **A finished pane can blink as a whole, not only its border.** In Settings →
+  Notifications → Finished pane, choose the border (as before), the whole pane
+  three times, or the whole pane until you look. (#4032)
+
+- **Ask a bot to keep how it did something.** "+" in a bot's chat has a first message for it, and the bot is then told how to write a good skill. When it had read only the start of a long page, the approval says so. (#4033)
+
+- **A key can ask you before each use.** Settings › Bots › Keys has a switch per
+  key, "Ask me before each use". A bot's task that needs the key then waits for
+  a card in its chat that shows the whole task. Allow once is for exactly that
+  start; a changed task asks again. Connections you signed in to are not asked
+  about. (#4044)
+
+- **Disconnecting an app ends its access at the service too.** wmux removes the sign-in here at once, asks the service to end it, and says whether it accepted that. Where it did not confirm, a button leads to the service's own page or help for several services. (#4045)
+
+- **A bot can ask for an app.** When a task you gave it needs Notion, Linear or another app of wmux's list, a card in its chat lets you connect it: sign in in your browser, look at the list of reading tools, and give them to that bot. Not now is remembered until you write to it again. Google and Slack need a one-time setup on the Connectors page first. (#4048)
+
+- **A workspace can resume its agents by itself after a restart.** Right-click
+  it and turn on "Resume agents after a restart": Claude Code and Codex go on
+  with the conversation they had, and Claude Code keeps the permission mode it
+  ran in. Until now this was one setting for all workspaces; that setting stays,
+  and a workspace can also be left out of it. (#4053)
+
+- **A bot asks before it passes on what it read in your folders.** When a bot's
+  conversation has read a folder you connected and text from outside (a web
+  page, an issue), a card shows you the whole text before it starts a worker,
+  writes to one, or resumes one with words. Allow once is for exactly that
+  text. It then opens only web
+  pages whose address it did not put together itself, and types into no pane you
+  handed it. A bot that read only one of the two works as before, and so does
+  one that read only its own repository and starts a worker in it. A bot's own
+  web searches are not asked about: the words of a search, up to 400 characters,
+  go to the search provider. (#4052)
+
+- **A Files button beside Work in a bot's chat lists what the bot made, newest first.** The files on its messages, those it saved in its own folder and what its routines reported are in one list with a filter; a click opens one beside the chat. Reports are listed from this version on. (#4054)
+
+- **A bot's saved words keep the folder they come from.** What a bot notes,
+  puts into a work item, a routine, its job or a file after it read a folder you
+  connected keeps that folder's name. A later conversation that is given those
+  words counts as having read there, so you are asked before they go to a worker
+  that can use the web. In Memory, a routine, a work item and the job a line says
+  "From your folder Bills · Mark as not private"; one press ends it for exactly those
+  words. A folder's "No web search" goes along with them. (#4059)
+
+- **Activity, beside Items and Files in a bot's chat, lists what the bot did in the last 30 days.** Finished tasks, routine runs, files, keys used and what was posted or merged on GitHub are in one list in plain words, and each leads to its page, thread or file. Each day also has the number of its web searches and of the pages it opened, by their times alone. Went out keeps what wmux posted or published for it, and says what wmux cannot tell. (#4061)
+
+- **Ask a bot what is in a connected app.** "What is on my calendar today?" is looked up with the reading tools you gave the bot, and the answer comes into your chat with it, without a worker. The bot itself does not see the answer, so its conversation stays free for everything else. While it runs there is a Stop, and without an answer a line says why. For bots on Claude, not on Windows yet. (#4062)
+
+- **A routine can read your apps and bring one report.** "Every morning at 7, tell me what is on today and which mail needs me" now comes into your chat with the bot, from up to three apps of one vendor, without waking the bot and without it seeing the answer. When a sign-in is over, the card has Sign in again and the report comes after it. For bots on Claude, not on Windows yet. (#4063)
+
+- **A bot can propose files for the Trash.** Ask it to clean up a folder you
+  connected, and the files it would put away stand on its card, by folder and
+  with their names. Nothing goes before you approve, a proposal from a routine
+  waits in the same way, and Undo brings the files back. A file the Trash has no
+  room for stays where it is. On macOS and Windows. (#4068)
+
+- **A worker's panel shows what the bot asked it.** What was asked, on top of the panel, unfolds to the bot's own words as plain text, without wmux's instructions; known keys are masked. Once the bot wrote to the worker again, the line says that these are the words from the start. (#4070)
+
+- **Settings › General says when the terminals still run on the version before an update.** wmux keeps that version while your panes run in it. The new line names it and has a button to restart the terminals when it suits you; it asks first, because everything running in them ends. (#4074)
+
+- **A bot's settings say when it reads each app.** Under an app a bot looks things up in: "Reads when you ask", the routines that read it, and when it last did. Taking an app away that a routine reads asks first. (#4095)
+
+### Changed
+
+- **The Inbox lists a pane that waits at a prompt in its terminal.** When an
+  agent asks for a permission or "Do you want to proceed?", its pane shows
+  under Needs you, and Enter takes you there. The row goes away once the prompt
+  is answered, in the terminal or on the phone. Before, there was only a
+  notification, which stayed after the answer. (#3871)
+
+- **Chat View says when Claude started without your customizations.** Claude
+  can start in a "bare" mode that skips your sign-in, hooks and MCP servers.
+  Chat View now says so in one line. Before, it showed Claude's "Not logged in"
+  reply, although you were signed in. (#3873)
+
+- **The worker fence checks itself more thoroughly before a fenced worker
+  starts.** A fenced worker line that starts Claude with `--bare` is refused,
+  with a message that says so. Lines without a fence are unaffected. (#3873)
+
+- **An agent that types at a worker's approval prompt is told who answers it.**
+  wmux still refuses to type there. It now says that a person answers, in the
+  pane, in Fleet or on a paired phone, and that the agent should tell its user.
+  Before, it named tools the agent did not have. (#3869, #3878)
+
+- **Bot chats are easier to read.** A bot's replies are plain text beside its
+  picture, a little larger and with more room; your messages stay bubbles on
+  the right. Long replies fold, with Show more. A card that waits for you shows
+  its question before the buttons. (#3890)
+
+- **Showing a pane's git branch takes less memory on macOS and Linux.** On macOS
+  the process that reads your panes' folders now uses about 2 MB instead of
+  64 MB. (#3892)
+
+- **A headless Linux server takes less memory to show a pane's git branch.**
+  (#3895)
+
+- **Claude Code hooks and the statusline on a headless Linux server need no
+  Node.** `wmux setup-hooks` and `wmux setup-statusline` now set them up as on
+  the Linux desktop. Run them again to change what is already set up. (#3895)
+
+- Unsent words in a bot's 1:1 chat stay while you open its settings or another chat. (#3918)
+
+- A bot can now propose a skill when you ask it to learn one. (#3918)
+
+- The key dialog says what the key is and what it is for before the name of its environment variable. (#3923)
+
+- When you ask a bot to learn a skill in a conversation that has read outside text, the skill goes to your approval card instead of being refused. (#3925)
+
+- **Stopping a bot now lets it rest until you resume it.** Stop used to pause
+  its routines without saying so, and they stayed paused after you resumed the
+  bot. It is now "Stop and rest": it says how many routines go quiet, and
+  Resume brings them back. Routines you paused yourself stay paused. Stop all
+  bots does the same for every bot, and Resume all brings them back. (#3927)
+
+- **Hermes bots sign in on their own.** A Hermes bot that used your Claude Code
+  or Codex sign-in must sign in again: open the bot's settings, Engine, and run
+  the setup. (#3928)
+
+- **Stopping a My Hermes bot leaves your Hermes gateway running.** One gateway
+  serves all your Hermes profiles. When a bot had started it, stopping the bot
+  ended it for the others too. (#3932)
+
+- **A bot's worker no longer opens pages in the app's browser with `wmux open`.**
+  Workers are started without the browser tools, and the command now follows the
+  same rule. Your own panes and other agents are not affected. (#3941)
+
+- A new key is kept for the bot that asked for it. Keys you stored before stay open to every bot. (#3943)
+
+- **New conversation leaves a bot's earlier messages behind.** What the bot
+  wrote after reading outside text no longer comes back into the next
+  conversation by itself; it can still look its earlier messages up. Your own
+  messages, other bots' and what it told you about a mail stay. (#3955)
+
+- **A bot's research tasks work in a folder of their own.** Before, their
+  folders lay inside the bot's own folder. The bot still reads the results and
+  hands the files over. Tasks started before the update finish where they are.
+  (#3959)
+
+- **A bot's commands start in its work folder.** Before, they ran in a hidden
+  folder. Files a bot wrote there can still be read. (#3967)
+
+- **A bot's command keeps your version of a file for 30 days before it writes
+  over it**, and does not delete files the bot did not make. A program you
+  allowed for the bot yourself is not held to this. (#3972)
+
+- **Adding a bot starts with where it works,** not with a repository. A code
+  repository is optional, and wmux no longer comments on a folder you did not
+  pick. (#3979)
+
+- **The commands switch says that it covers files,** and a bot on Windows has
+  it too. Deleting a bot says that its work folder stays. (#3979)
+
+- **Three more Outlook addresses are treated like the first one.** In the browser tools, outlook.office.com, outlook.office365.com and outlook.cloud.microsoft now follow the same cookie and storage rules as outlook.live.com. (#3988)
+
+- A bot's commands no longer read other drives in the places the system puts
+  them (`/Volumes`, `/mnt`, `/media`, `/run/media`), as they already read
+  nothing of your home folder. A work folder on one stays open. A repository on another
+  drive is read with the bot's file tools, not with `git -C` or other commands.
+  Programs you allowed for a bot lose other drives too. (#3991)
+
+- **Some keys into an in-app tab are refused, with what to do instead.** Those
+  are Cmd+C, Cmd+X and Cmd+V on macOS, since the clipboard is yours. Nothing is
+  sent. (#3993)
+
+- **A routine's workers report back to the routine.** For a bot that searches
+  the web, the result of a worker one of its routines started no longer comes
+  into the bot's main conversation, so a daily routine leaves that one as it
+  was. (#3996)
+
+- Imported skills are checked like the ones a bot proposes, and checked again when you approve them. A bot file's preview says which skill it leaves out and why. (#4004)
+
+- A skill's row says **Not given to workers** when only the bot itself reads it. (#4004)
+
+- **A folder whose repository is at a network address (`\\server\share`) shows
+  no branch and no change counts.** Map the share to a drive letter to see
+  them. A pane that goes to such an address itself keeps the branch of the
+  folder it came from, as before. (#4009)
+
+- **PowerShell and Git Bash panes that run without wmux's background process no
+  longer run git at every prompt on Windows.** The branch comes from wmux's own
+  watcher there too, as in every other pane. (#4009)
+
+- **The branch badge and the change counts use the same git settings as the
+  phone's diff.** So do Fleet's counts and the check for files two worktrees
+  both change. They leave the index file as it is and fetch nothing. Of the
+  content filters that only a repository sets up, git-lfs is applied. With
+  another one, such as git-crypt or nbstripout, a file that was merely saved
+  again can count as changed; set the filter up in your own git settings
+  (`git config --global`) to have it applied. (#4011)
+
+- **The Git page asks the server for the default branch only when you press
+  Create PR.** Where the repository does not know it itself, the button can now
+  be pressed on the default branch too, and then says why no pull request can
+  come from it. The page no longer waits for a server that does not answer.
+  (#4011)
+
+- **The Git page no longer counts edits inside a submodule, like the badge
+  beside a pane.** A submodule at another commit is counted. A worktree
+  with submodules checked out is no longer offered under Cleanup candidates.
+  (#4011)
+
+- A skill's approval card has its title and explanations in the app's language. (#4012)
+
+- **On Windows, tabs that agents open in your own Chrome can stay behind your
+  windows.** With Bring windows to the front set to Never or Only when I'm away,
+  each one gets a window of its own behind all others, and the agent works there
+  while it is covered. Closing the workspace closes these windows, except one
+  you had in front. (#4016)
+
+- **Show in Chrome also works for your own Chrome.** It shows a tab wmux opened
+  there for that workspace, never one of yours. (#4016)
+
+- **A merge that wmux finds after a restart waits for you.** The Git page shows it, and its checks start when you press Run checks. Before, they started when the page was opened. (#4026)
+
+- **The install notes say the Windows installer is signed.** The README, the
+  security notes and the install script no longer call `Setup.exe` test-signed
+  or unsigned. They name its publisher, SIGNPATH FOUNDATION, and say what is
+  not signed yet: `wmux.exe` and the other programs it installs. (#4028)
+
+- **Connecting an app asks for less.** For Linear, Atlassian, Supabase, Canva and Dropbox, wmux now asks for reading rights only; tick "Also allow changes there" for tools you use in your own terminals. Known services open the browser right after Connect, without a second approval. (#4036)
+
+- **Asana is under the advanced connections**, since it needs your own OAuth client. (#4036)
+
+- **Signing in to an app may take ten minutes instead of two**, and a sign-in left open no longer holds up the renewals of your other connections. With your own OAuth client it stays two minutes. (#4046)
+
+- With Bring windows to the front set to Never, an agent no longer clicks such a row once, as only a real click chooses it; it is told what works instead. A double click still opens the row while its window is in front (#4049)
+
+- **A bot on Claude can ask for an app without workers.** It no longer needs a worker limit above 0 or the command sandbox for that, since it can have your questions looked up itself. (#4062)
+
+- **The cards of routines are in your language:** created, changed, paused, missed or could not start, with their schedule. The routine's own title and text stay as written. (#4063)
+
+- With Microsoft's build of git, the branch, the change counts, the Git page and the pull requests that wmux shows by itself no longer use its virtual file system, its command hooks or its helper for missing objects. A repository of VFS for Git shows its branch without counts, and is committed and pushed from a terminal. Your own commits, pushes and terminals run as before. (#4064)
+
+- **A folder card says in your language why something was not done.** The reason
+  stands once, under its file, instead of twice and in English. (#4068)
+
+- **Installing a new version over a running wmux on Windows keeps its panes.** wmux used to restart its terminal service after every version change, which ended every pane. It now keeps the running service while a pane is open in it, and starts the new one when none is. This works from this version on. (#4072)
+
+- **A chat you are not using no longer holds its agent's memory.** After ten
+  minutes with nothing happening in a chat, wmux stops its Claude or Codex
+  (about 135 MB each or more) and starts it again with your next message, in the
+  same conversation. It used to run until the chat was closed. An agent that is
+  working, waiting for your answer, running something in the background, holding
+  a scheduled prompt or that has used one of your MCP servers is left alone. (#4073)
+
+- **Approval cards wait a moment before they take a press.** A card that has just come, changed or moved takes no click for a moment, and Approve waits until a long text was seen to its end. Long lines in it wrap now. (#4078)
+
+- **An approval card shows the whole command.** A Hermes command that does not fit on its card, or that holds characters that do not show, is sent back to the bot with the reason. Such characters are also refused in other text a bot sends out or runs from a card, and left out of its reasons and of what it saves about you. (#4078)
+
+- **wmux opens faster from the second start of a version on.** Each start used
+  to compile the whole app and its terminal service again; now they reuse the
+  code compiled on an earlier start. The files are in `~/.wmux`, about 4 MB, and
+  a new version deletes the old one's. (#4083)
+
+- **A new task's folder is ready sooner on Windows.** Its files are written
+  by up to four writers at once instead of one, which takes a quarter to a
+  third less time. A number of your own in git's `checkout.workers` stands.
+  (#4084)
+
+- **A pane watched from a browser or another PC takes less than half the data.** A 1.1 MB coloured diff went from 1.5 MB on the wire to 0.4 MB. Output that arrives close together now travels as one message, compressed, instead of one uncompressed message per read. On a 1 MB/s link a pane that prints 2 MB a second is shown as it happens; it used to run seconds behind and skip part of the output. Older clients keep working as they are, and so does the iOS app, which can ask for compression with `z=1` (`docs/phone-client-contract.md`). (#4085)
+
+- **wmux's terminal service starts a little faster on Windows.** It checked the
+  LAN Link key on every start, even with LAN Link off and nothing paired. It now
+  does that when a paired computer needs the key. (#4088)
+
+- **Updating from inside wmux on Windows no longer closes the running panes.** The programs in them go on while the new version installs, and wmux says beforehand whether they will. This works from this version on. (#4089)
+
+- **The Claude model lists offer the current models.** Fable 5.2, Opus 5.6, Sonnet 5.6 and Haiku 5.5 are in the lists for the managed chat, bots and role bindings, and `fable` joins `opus`, `sonnet` and `haiku` as a short name for the latest one. If you had picked Opus 5.5, Sonnet 5.5 or Haiku 4.5, that choice stays. (#4094)
+
+- **A pane whose agent has a key that asks you before each use can be handed to
+  a bot to read only.** The dialog names the key. (#4105)
+
+### Removed
+
+- **`approval_press`, `approval.press` and `deck.completeWork`.** They belonged
+  to the old orchestrator, which is gone, and nothing else could call them.
+  Bots and the `--commander` flag stay as they are. (#3879)
+
+### Fixed
+
+- **The Close button shows again in dark themes when you close a task from the
+  sidebar.** It was there, but could not be seen. From adaalif's fork.
+  (#3850)
+
+- **A pane stays connected when a window reconnects to it right after leaving
+  it.** The end of the first connection could cut off the new one. From
+  marginsystems/wmux. (#3850)
+
+- **The sidebar no longer falls back to an older answer.** If you switched the
+  branch, or made a pull request on the Git page, just while wmux was looking,
+  the old numbers could stay for 15 seconds, or "no PR" for five minutes. From
+  skflowne/fmux. (#3850)
+
+- **A page snapshot keeps its marks for menus that open on hover, also on a
+  slow machine.** (#3853)
+
+- **"Close finished tasks" counts every finished task.** The number in the
+  sidebar left out closed tasks whose agent still sat at its prompt, and tasks
+  that had ended (completed, failed or cancelled) but were not closed yet. A
+  task with a turn still running is never counted. The phone's task list
+  follows the same rule. (#3856, #3858)
+
+- **A protected browser starts on a slow machine too.** Its start check gave up
+  after 10 seconds, even while Chrome was still loading. It now waits for
+  Chrome's answer. (#3861)
+
+- **Fleet shows one current approval at a time.** When a plan had the focus,
+  the first approval in the list looked selected as well. (#3867)
+
+- **Pane names such as `#w1-2` work in `wmux` commands when wmux enforces
+  permissions.** `wmux send --to '#w1-2'` was refused there; a terminal id
+  worked. (#3872)
+
+- **On macOS and Linux, that process ends with wmux.** It could stay behind when wmux ended
+  abruptly while a folder did not answer. (#3892)
+
+- **The shared MCP process no longer runs when no agent can use it.** On
+  Windows, turning on Settings › Claude Code › Shared MCP process started a
+  process that every agent ignored, and Settings did not say so. Where agents
+  cannot connect, wmux now leaves it off and the setting says that each agent
+  keeps its own MCP server. Your choice is kept, and wmux checks again at every
+  start. (#3893, #3904)
+
+- **A fan-out worker stopped by an expired sign-in says so.** Its row now says
+  at once that the agent is signed out or has reached its usage limit. Before,
+  it said "working", and after 15 minutes only that the worker was idle. When
+  the pane that started the task is signed out itself, its notices wait up to
+  30 minutes for the new sign-in. (#3900)
+
+- **Claude hooks on macOS and Linux recover when wmux's hook program is
+  deleted.** When `~/.wmux/hooks/wmux-claude-hook` was gone, every Claude hook
+  failed until you pressed Update. wmux now puts it back at the next start.
+  (#3902)
+
+- **Closing a pane on Windows ends only that pane's programs.** In rare cases
+  an unrelated program that had just started could be taken for one of them and
+  ended. (#3903)
+
+- **Codex on macOS and Linux keeps wmux's fast notify program after a slow
+  check.** After an update wmux tests it once. When that test only took too
+  long, Codex was moved to the slower Node version for good. wmux now keeps the
+  fast one and tests again at the next start. (#3904)
+
+- **Agents can use parts of a page that come from another site, such as an
+  embedded form, more reliably.** When that part was off screen, a click took
+  30 seconds, and scrolling to it or taking a screenshot of it failed. After
+  `browser_resize` on a high-resolution display, clicks there could fail and
+  screenshots could show something else. (#3905)
+
+- **A screenshot no longer offers an agent things that are scrolled out of
+  view.** `browser_screenshot` with `refs:true` listed them at a place where
+  something else was showing, so a click there pressed the wrong thing and
+  reported success. (#3907)
+
+- **With a phone preset on, taps in a part of the page from another site hit
+  the right thing.** With a `browser_emulate` preset, recent Chrome versions
+  could give such a part the wrong size, so a tap landed on something else and
+  still reported success. wmux now uses your display's own pixel ratio there
+  and says so in the result. (#3911)
+
+- **The Bots first screen starts a bot with a saved Claude API key.** Before,
+  it always asked for a Claude sign-in and kept Start off. (#3917)
+
+- A bot's request for a connection's key says where to enter it, and can be closed. (#3923)
+
+- **A Claude Code installed while wmux is running is found without a restart.**
+  (#3924)
+
+- **Bot routines keep running after wmux restarts.** After a restart every
+  active routine read "Paused (bots off)" and did not run until you turned the
+  bots off and on or resumed it by hand. Routines that were left paused this
+  way come back by themselves and run at their next time. Those paused by you
+  or the bot stay paused. (#3926)
+
+- **A drag in the browser starts and ends where the agent meant it.** When one
+  end was off screen, `browser_drag` could drag something else, or nothing, and
+  still report success, also in the built-in browser. wmux now brings both ends
+  into view first. When they do not fit on the screen together, or something
+  covers one of them, nothing is dragged and the agent is told why. (#3929,
+  #3933)
+
+- **The signed-out notice comes back after an app restart.** The [Sign in
+  again] notice and the red mark in the sidebar were gone after a restart,
+  while the agent still waited in its pane. (#3930)
+
+- **Bots run on current Hermes releases, 1.0 included.** wmux's own Hermes and
+  My Hermes both work with 0.22.5 and later 0.22 releases, and with 1.0.6 and
+  later 1.0 releases. For its own Hermes, wmux downloads about 650 MB once per
+  Hermes release. When an install cannot be used, wmux says what to do.
+  A bot that wakes, or a message you send, during a Hermes update waits until
+  it is done. (#3928, #3932, #3934, #3950)
+
+- **A Claude API key that does not work no longer replaces the saved one.**
+  wmux tries a new key first and does not save one that Claude refuses. When it
+  cannot tell, such as without a network, it saves the key and says that it
+  could not confirm it. (#3935)
+
+- **A message wmux could not submit no longer blocks the pane.** Sometimes wmux
+  puts a message into an agent's input box and cannot press Enter. It then took
+  the text for a draft of yours and refused every later message to that pane.
+  Now the next message first takes that text out, if nobody has typed since.
+  Text that may exist nowhere else, such as a hand-off, a broadcast or a
+  scheduled prompt, stays for you. (#3936)
+
+- **Taking such a message back clears all of it.** When it took up more than
+  one row, only the last row was erased. (#3936)
+
+- **A bot that could not be deleted gets its routines back when you turn it on
+  again.** Before, each had to be resumed by hand. (#3937)
+
+- **Stop all bots says that it also pauses the routines of bots that are off.**
+  (#3937)
+
+- **A task's message that could not be submitted is no longer lost.** wmux
+  types it again when the pane can take it, at most five times and before later
+  messages of that task. If you submit or clear the text yourself, it is not
+  typed again. (#3938, #3970)
+
+- **A computer use step that did nothing no longer makes other agents wait 15
+  seconds.** (#3939)
+
+- **A message to a bot that could not be sent after you left its chat comes
+  back.** It returns with its photos once the box is empty, and sending it
+  again does not post it twice. (#3940, #3956)
+
+- Approving a bot's skill checks again that it holds no stored key, and the bot is told when an approved skill could not be loaded. (#3942)
+
+- **Stop ends only the turn you see, also while a bot is still starting.** A
+  click just after a turn ended could stop your next message, and a very early
+  one had no effect. (#3948)
+
+- **A bot's conversation keeps its marks after its repository or model
+  changes.** Going back to an earlier conversation now brings back what wmux
+  had noted about that one, not about the one in between. (#3952)
+
+- **An agent sees more of a page in the built-in browser.** It now gets the
+  labels of checkboxes and fields and the choices of an open menu, no longer
+  gets controls the page does not show, and is told how many elements did not
+  fit. It can also filter the list by text. (#3953)
+
+- **A double click in the built-in browser is a double click.** It used to
+  click once and report two. (#3953)
+
+- **Agents can use buttons and text boxes whose label the page restyles.** When
+  a page showed a label in capitals through its styling, such as "LOG IN" for
+  "Log in", the agent saw the button, but a click failed. (#3974, #3981)
+
+- **An agent that tries to type into a drop-down list is told to choose an
+  option instead.** (#3974)
+
+- **A failed Codex turn is listed once.** A turn that stopped at the usage
+  limit, for example, could appear in the run history as failed and again as
+  completed. (#3978)
+
+- **Removing wmux's statusline always brings yours back.** If wmux ended just
+  as it updated its statusline, it could forget the one it had replaced.
+  (#3980)
+
+- **`wmux setup-hooks --runtime node` covers Codex too.** It moved only the
+  Claude hooks to Node and left Codex on the native helper. Codex now follows
+  the choice. Codex hooks that already work stay where they are, because Codex
+  would switch changed ones off until you approve them again; the command says
+  so and how to move them anyway. (#3982)
+
+- **Uninstalling wmux on Windows stops it and removes its files again.** Since
+  4.15.0 the background process and the programs in its panes kept running, and
+  the PATH entry, the Desktop shortcut and about 450 MB in
+  `.wmux\daemon-runtime` stayed. A program with its own window that you started
+  from a pane, such as an editor, stays open. If you uninstalled one of those
+  versions, restart the PC and delete that folder by hand. (#3984)
+
+- A channel mention's notice that stayed in an agent's input box, and that you sent or cleared yourself, is no longer typed a second time. (#3986)
+
+- When wmux cannot check what a bot's tool returned, the bot now gets a note in
+  place of the result, whichever tool it was. (#3992)
+
+- **Text for a page stays in the page.** Text and keys an agent types into an
+  in-app browser tab go to that page, also when a terminal or a chat box has
+  the focus, and also in a tab nobody has looked at yet. When a page
+  gives no sign of a key, the result says so. (#3993)
+
+- **Stop and Take over end what an agent is doing in a browser tab right now.**
+  They used to hold back only its next action: a click, a drag or a page load
+  that was already under way could still land after you had taken the tab.
+  Nothing stays pressed, and a stopped drag is let go where it began. (#3998)
+
+- **Your phone works in a tab you have taken over.** A tab you had stopped or
+  taken over at the computer refused your own taps and text from the phone.
+  Only agents are held back now. (#3998)
+
+- Emoji and joined scripts in an imported bot's job and skills keep their form. (#4004)
+
+- **A repository in git's reftable format shows its branch** instead of
+  `.invalid`. (#4009)
+
+- **On Windows, the regular Git checks of a pane on a network drive no longer
+  stop the whole app for minutes when the drive's server goes silent.** (#4011)
+
+- **An agent is no longer told "CI failed" about a merged or closed pull
+  request.** Nor does one count as a failed fix or open an Inbox to-do. (#4013)
+
+- **A cancelled check is no longer reported as a failure, again and again.** A
+  job that found no free machine, for example, is cancelled and started again.
+  The agent is now told once per commit, in those words, and only when nothing
+  else failed or still runs. (#4013)
+
+- **A pull request whose checks could not start no longer looks green.** A
+  workflow that failed to start, needs an action or went stale now shows as
+  failing in the sidebar and on the Git page. (#4013)
+
+- **A short network problem no longer repeats a notice.** When wmux could not
+  read a pull request, it took that for "no pull request" and told the agent
+  about the same failure again afterwards. (#4013)
+
+- **Agents can click and drag with Shift, Control, Alt or Meta held in a tab
+  of the built-in browser.** The keys go with the click itself, so nothing is
+  typed anywhere. (#4017)
+
+- **Key names work again in a tab of the built-in browser:** `Minus`, `Equal`,
+  `Backquote` and the like, `NumpadEnter`, and Shift or another modifier on its
+  own. (#4017)
+
+- **On Windows, an agent's click is no longer lost in a program that is slow for
+  a moment.** Your window could come back to the front before the program had
+  handled the click, and nothing happened there although the agent was told it
+  had clicked. If you start to type meanwhile, your window comes back at once
+  and the agent is told to check. (#4018)
+
+- **You can type right away after pressing Commit or Create PR on the Git
+  page.** The close button had the focus, so nothing was typed until you clicked
+  into the field. The same is fixed for the name of a bot group, and for the
+  group name when you move an account to a group or rename the group. (#4019)
+
+- **Holding Enter on a Delete, Remove or Stop button on the Bots page no longer
+  confirms it as well.** The question that opened in its place was answered by
+  the same key press. Pressing Enter a second time still confirms. The same is
+  fixed where Settings asks this way, for example for a stored key. (#4023)
+
+- **Holding Enter no longer confirms three steps that cannot be undone:**
+  deleting an archived workspace, ending a running session that has no pane, and
+  revoking a paired device. The button asked first, but the same key press
+  answered it. Pressing Enter a second time still confirms. (#4025)
+
+- With the browser debugging port turned off (`browser.cdp.enabled = false`), browser tools in an in-app tab no longer take 1.6 seconds or more per call, and an agent can answer a page's OK/Cancel question there. (#4027)
+
+- **A file you drop on a pane goes to that pane.** In a split workspace its path
+  was typed in the focused pane, wherever you dropped it. The pane that will
+  take the file is now outlined while you drag, and typing goes on there after
+  the drop. (#4029)
+
+- **A dropped file's path arrives as one path, whatever is in its name.** Only a
+  space was handled: `report(final).pdf` was a syntax error in zsh, and in Git
+  Bash the path lost its backslashes. The path is now quoted for the pane's own
+  shell. In a WSL pane it is the path Linux knows, also for a file from
+  Explorer's WSL folder. A file whose name the shell cannot take is named in a
+  message. A file copied in Finder and a pasted picture follow the same rule.
+  (#4034)
+
+- **Giving a connection to one more bot no longer ends the calls of the others.** A worker that was using the connection goes on; a bot it is taken from still loses it at once. The connections in your own terminals also stay open when something else in the list changes. A sign-in renewed at the same moment is kept too. (#4035)
+
+- **"Resume Claude" no longer covers a pane's tabs.** After an agent ended, the
+  button lay over the tab's name, its close button and the drag handle. It now
+  sits beside them in the tab strip, as an arrow only on a narrow pane. (#4037)
+
+- **On Windows, wmux's list of panes no longer waits for an agent's folder on a network drive that has stopped answering.** (#4040)
+
+- **Fleet's activity line shows `[redacted]` in place of a key or password** in
+  a command, a search or a task's description, as wmux's logs do. The same goes
+  for the sidebar and the tool rows of a terminal's Chat View. (#4041)
+
+- **On Windows, an open Hermes chat no longer waits for the folders of other agents' panes on a network drive that has stopped answering.** (#4043)
+
+- **Signing in to Google services from the connector list works.** It stopped before the browser opened. (#4046)
+
+- **A download an agent begins no longer opens a save box on your screen.** In
+  the built-in browser, a file that an agent's click, key or navigation starts
+  to download is stopped: the tab says so in one line, and the agent is told to
+  ask you to click it. Downloads you start yourself work as before. (#4047)
+
+- On Windows, an agent's single click on a row of a list no longer opens it as a double click would. This is about the list boxes and list views of classic Windows programs, C++ (MFC) and C# (WinForms) (#4049)
+
+- The click lands on the part of the row that takes it, and not on a check box, a scroll bar or whatever lies where a drop-down list was before it closed (#4049)
+
+- On Windows, an agent's single click on a file or folder in Explorer, or in an open dialog, chooses it and no longer opens it (#4049)
+
+- On Windows, an agent's click on something beyond the edge of the screen is refused. It used to land on whatever was at the edge (#4049)
+
+- **Turning on automatic resume no longer types into a pane that already offers
+  Resume.** The setting now counts from the next restart. (#4053)
+
+- **Agents you do not see resume after a restart too.** With automatic resume
+  on, an agent in a workspace outside the multiview grid, in a stashed pane or
+  beside a focused browser or editor waited until you opened or clicked it. It
+  now goes on by itself. (#4053)
+
+- A worker start you allowed on a card is no longer followed by a notice that it
+  was accepted without approval. (#4059)
+
+- On Windows, an agent's click on a row of a list that had changed meanwhile could hit the neighbouring row, for example when a new mail came in on top. Now nothing is clicked, and the agent looks at the list again. This is about the list boxes and list views of classic Windows programs (#4060)
+
+- **On Windows, a file larger than the Recycle Bin was removed for good without
+  asking.** It happened when a plugin or a bot put it into the Trash: Windows
+  deleted it and said that all went well. Such a file now stays where it is, and
+  the plugin or the bot is told why. (#4065)
+
+- **A task's update is no longer lost after a crash in the middle of a write.** The next entry of the task ledger went onto the line the crash had cut short, and was gone at the next start; it now has a line of its own. (#4061)
+
+- **Ctrl+C stops the running program in a Windows pane again.** With the Rust terminal core, a dev server, a build or `ping -t` kept running after Ctrl+C. Programs that read the key themselves, such as Claude Code, were not affected. (#4071)
+
+- **A bot's worker that is still starting reads "Starting…", not "Done".** In the bot's list and in the worker's panel it had a check mark over an empty pane until it ran. A worker of which no task is known now reads "Not running" instead of done. (#4075)
+
+- **After a crash or a power cut, panes beyond the 40 used last come back too.** wmux restores the 40 most recently used panes at once; the others showed "Session ended" and opened an empty shell. Now each of them keeps its session and starts it when you open the pane. (#4076)
+
+- **Very long lines of output are read faster.** Five of the patterns wmux reads
+  agents' screens with (Qwen, Aider, Antigravity) could take up to 1.2 seconds
+  on one very long line, and every pane waited. They now take under a
+  millisecond. (#4077)
+
+- **Codex chats start again on Codex 0.178 and later.** wmux put a setting of
+  its own on Codex's launch line, which newer versions refuse, so a new or
+  reopened chat ended with "unknown configuration field". Older versions keep
+  working. (#4081)
+
+- **A large repository's new worktree is no longer given up after 30
+  seconds.** On a slow disk the checkout can take longer than that, and the
+  task then failed. It now has ten minutes. (#4084)
+
+- **Opening a diff no longer waits behind wmux's own git.** Once a minute
+  wmux looks at every workspace, and started git for all of them at once: with
+  20 of them in large repositories, a diff opened just then took about three
+  times as long. Git that wmux runs by itself now takes turns, and git you ask
+  for starts right away. (#4086)
+
+- **The end of a long output shows as soon as the program stops.** A program that printed faster than its pane could draw piled its output up in the window: the pane painted old output for a second or more after the program ended, sometimes never reached the last line, and typing in the pane beside it lagged by 50 to 100 ms. The program now waits for its pane, so the last line shows about a tenth of a second after it is printed and typing next to it stays quick. (#4090)
+
+- **Hand to bot offers Drive only where the bot has the same apps.** When the agent in a pane can use a connected app that the chosen bot does not have, the pane can be handed to that bot to watch only, and the dialog names the app. A bot that has the app sees no difference. (#4092)
+
+- Stopping a bot, ending its conversation, or reaching its time limit now also ends a Claude Code process that hangs: it has five seconds to end by itself. Before, it could go on running until wmux was closed. After a stop, your next message goes on with the conversation. (#4093)
+
+- **A quiet terminal survives the night.** With wmux closed, or its pane stashed
+  since before the last start, a terminal that had printed nothing for 8 hours was
+  ended, and an agent waiting for an answer was gone in the morning. A terminal
+  that a pane holds now stays for up to a week without output. One that no pane
+  holds any more is still ended after 8 hours. (#4096)
+
+- **A bot's worker no longer stands still at Claude's first question.** Where you
+  have told Claude once that it may work without asking, a worker in the fence
+  and one that uses a signed-in app now know it. Where you have not, its row and
+  "Needs you" say what Claude asks, and only you can answer it, in the pane.
+  (#4099)
+
 ## [4.20.0] — 2026-12-17
 
 ### Added

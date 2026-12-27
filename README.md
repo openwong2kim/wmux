@@ -53,7 +53,7 @@ winget install openwong2kim.wmux    # or: choco install wmux
 
 **iPhone** — [wmux for iOS on the App Store](https://apps.apple.com/app/wmux-workspace-for-ai-agents/id6797904556) (free). In wmux, open **Remote** on the rail, choose **Pair a phone…**, press **Pair**, and scan the QR code with the app.
 
-**Linux** — experimental AppImage / .deb / .rpm builds are on the [releases page](https://github.com/openwong2kim/wmux/releases/latest).
+**Linux** — experimental AppImage / .deb / .rpm builds are on the [releases page](https://github.com/openwong2kim/wmux/releases/latest). On Ubuntu 24.04 and newer, take the .deb: the AppImage does not start there.
 
 <sub>Windows x64 and macOS arm64 update themselves: wmux checks for a release every 30 minutes and verifies it against a published SHA-256 before installing. How releases are signed: [code signing policy](#code-signing-policy). What wmux connects to on its own: [PRIVACY.md](PRIVACY.md).</sub>
 
