@@ -99,15 +99,20 @@ function mirrorToFile(chunk: unknown): void {
 
 export { DAEMON_STDERR_TO_FILE_ENV };
 
+let launcherFile = false;
+
 /**
  * Read and remove the launcher's flag, so the PTYs this daemon starts (and a
  * daemon started from one of their shells) do not inherit it.
  */
 function stderrIsLauncherFile(): boolean {
-  const set = process.env[DAEMON_STDERR_TO_FILE_ENV] === '1';
+  launcherFile = process.env[DAEMON_STDERR_TO_FILE_ENV] === '1';
   delete process.env[DAEMON_STDERR_TO_FILE_ENV];
-  return set;
+  return launcherFile;
 }
+
+/** The flag as this daemon got it, for one that goes on in this process with the same stderr. */
+export const stderrFlagForNextDaemon = (): Record<string, string> => (launcherFile ? { [DAEMON_STDERR_TO_FILE_ENV]: '1' } : {});
 
 /** Whether `chunk` reached the daily log (false: no log dir, or the append failed). */
 function writeDailyLog(chunk: unknown): boolean {

@@ -9,6 +9,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { deliberateSleep } from '../../test-utils/waitFor';
 import { daemonProcessArgs } from '../../shared/daemon/daemonLauncherCore';
 
 const SUFFIX = '-handover-test';
@@ -315,6 +316,39 @@ process.stdin.on('data', (d) => { if (String(d).includes('ping')) console.log('p
     await rpc('daemon.shutdown');
     await until(() => daemons.at(-1)!.exitCode, (code) => code !== null, 'the last daemon ends');
   }, 240_000);
+
+  it('keeps what a pane has printed that nobody opened since the last start', async () => {
+    fs.mkdirSync(home, { recursive: true });
+    const program = path.join(home, 'unseen.cjs');
+    const started = path.join(home, 'unseen-pids');
+    fs.writeFileSync(program, "require('fs').appendFileSync(process.argv[2], process.pid + ' '); console.log('hello ' + process.pid); setInterval(() => {}, 1000);");
+    const pids = (): string[] => fs.readFileSync(started, 'utf8').trim().split(' ');
+    const stopped = await startDaemon();
+    const id = 'unseen-pane';
+    await rpc('daemon.createSession', { id, cwd: home, cols: 100, rows: 30, ...running(program, started) });
+    await until(pids, (all) => all.length === 1, 'the program starts');
+    await rpc('daemon.shutdown');
+    await until(() => stopped.exitCode, (code) => code !== null, 'the daemon ends');
+
+    // It starts anew, and its output waits for somebody to open the pane.
+    const first = await startDaemon();
+    const pid = (await until(pids, (all) => all.length === 2, 'it starts again'))[1];
+    await deliberateSleep(1_000, 'the output arrives, but no call shows it while it is held');
+    expect(await text(id)).not.toContain(`hello ${pid}`);
+    if (win) {
+      expect(await rpc('daemon.handOver')).toMatchObject({ status: 'ok', panes: 1 });
+      await until(() => first.exitCode, (code) => code === 0, 'the first daemon ends');
+      await startDaemon();
+    } else {
+      const next = { file: runtime, args: daemonProcessArgs(bundle), env: { ...asNode, WMUX_SPAWNED_BY_VERSION: '99.0.0' } };
+      expect(await rpc('daemon.handOver', { next })).toMatchObject({ status: 'ok', panes: 1 });
+      await until(() => rpc<{ spawnedByVersion: string }>('daemon.ping'), (p) => p.spawnedByVersion === '99.0.0', 'the next daemon answers');
+    }
+    expect(pids()).toHaveLength(2);
+    await until(() => text(id), (s) => s.includes(`hello ${pid}`), 'its output is kept');
+    await rpc('daemon.shutdown');
+    await until(() => daemons.at(-1)!.exitCode, (code) => code !== null, 'the last daemon ends');
+  }, 120_000);
 
   it('keeps a resume offer nobody has used yet, makes none for a pane that never had one, and finds the text of a pane that was not saved in time', async () => {
     fs.mkdirSync(home, { recursive: true });

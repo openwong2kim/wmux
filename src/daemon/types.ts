@@ -237,6 +237,8 @@ export interface DaemonSession {
     usageLimit?: SavedUsageLimit;
     /** The agent of a WSL pane: only its hooks name that process, and a quiet one sends none. */
     wslAgent?: WslReportedAgent;
+    /** Its shell runs a command, so the OSC 133 marks in its output are that program's own. */
+    commandRuns?: true;
   };
   /** Exact thread observed on this pane's owned Codex TUI relay. Never hook-derived. */
   codexRelayResume?: {threadId:string;cwd:string;codeHome:string;transcriptPath:string};
