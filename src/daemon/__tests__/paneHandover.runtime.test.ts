@@ -9,6 +9,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { deliberateSleep } from '../../test-utils/waitFor';
 import { daemonProcessArgs } from '../../shared/daemon/daemonLauncherCore';
 
 const SUFFIX = '-handover-test';
@@ -304,8 +305,7 @@ process.stdin.on('data', (d) => { if (String(d).includes('ping')) console.log('p
     // It starts anew, and its output waits for somebody to open the pane.
     const first = await startDaemon();
     const pid = (await until(pids, (all) => all.length === 2, 'it starts again'))[1];
-    // No call shows output that is held, so this only gives it time to arrive.
-    await new Promise((r) => setTimeout(r, 1_000));
+    await deliberateSleep(1_000, 'the output arrives, but no call shows it while it is held');
     expect(await text(id)).not.toContain(`hello ${pid}`);
     if (win) {
       expect(await rpc('daemon.handOver')).toMatchObject({ status: 'ok', panes: 1 });
@@ -317,7 +317,7 @@ process.stdin.on('data', (d) => { if (String(d).includes('ping')) console.log('p
       await until(() => rpc<{ spawnedByVersion: string }>('daemon.ping'), (p) => p.spawnedByVersion === '99.0.0', 'the next daemon answers');
     }
     expect(pids()).toHaveLength(2);
-    expect(await text(id)).toContain(`hello ${pid}`);
+    await until(() => text(id), (s) => s.includes(`hello ${pid}`), 'its output is kept');
     await rpc('daemon.shutdown');
     await until(() => daemons.at(-1)!.exitCode, (code) => code !== null, 'the last daemon ends');
   }, 120_000);
