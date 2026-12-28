@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { SessionData } from '../../../shared/types';
 import { createLayoutHoldReporter, LAYOUT_HOLD_RENEW_MS } from '../layoutHold';
 
@@ -28,6 +30,23 @@ describe('createLayoutHoldReporter', () => {
     expect(state.client!.rpc).toHaveBeenLastCalledWith('daemon.holdSession', { ids: [], layout: ['a', 'hidden'] });
     report({ ...layoutOf(['a']), floatingPanePtyId: 'floating' });
     expect(state.client!.rpc).toHaveBeenLastCalledWith('daemon.holdSession', { ids: [], layout: ['a', 'floating', 'hidden'] });
+  });
+
+  it('marks a report from an unknown prior layout so existing holds are preserved', () => {
+    const { state } = setup();
+    const report = createLayoutHoldReporter(() => state.client, () => 0, () => true);
+    report(layoutOf(['a']));
+    expect(state.client!.rpc.mock.calls).toEqual([[
+      'daemon.holdSession',
+      { ids: [], layout: ['a', 'hidden'], layoutUnknown: true },
+    ]]);
+  });
+
+  it('main passes the session recovery state to the layout hold reporter', () => {
+    const main = fs.readFileSync(path.join(__dirname, '..', '..', 'index.ts'), 'utf8');
+    expect(main).toMatch(
+      /createLayoutHoldReporter\(\(\) => daemonClient, Date\.now, \(\) => sessionManager\.hasUnknownPriorLayout\(\)\)/,
+    );
   });
 
   it('renews an unchanged layout every hour', () => {

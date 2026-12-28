@@ -51,7 +51,7 @@ function setup(opts: { platform?: NodeJS.Platform; pane?: Partial<PausedPane> | 
     platform: opts.platform ?? 'darwin',
     onChange: (id, paused, reason) => changes.push([id, paused, reason]),
   });
-  return { pauses, procs, log, saved, changes };
+  return { pauses, procs, log, saved, changes, signal, store };
 }
 
 describe('PaneTreePauses', () => {
@@ -272,6 +272,58 @@ describe('PaneTreePauses across a daemon that becomes the next one', () => {
     await pauses.endLeftovers();
     expect(pauses.isPaused('s')).toBe(false);
     expect(procs[10].state).toBe('zombie');
+  });
+
+  it.each([[null], ['zombie' as const]])('keeps the pane paused when its shell reads as %s, so Resume still works', async (state) => {
+    const { pauses, procs, signal } = next(await leave());
+    signal.state = () => state;
+    await pauses.endLeftovers();
+    await pauses.takeOver();
+    expect(pauses.isPaused('s')).toBe(true);
+    if (state !== null) return;
+    expect(await pauses.resume('s')).toEqual({ ok: true });
+    expect([procs[10].state, procs[11].state]).toEqual(['running', 'running']);
+  });
+
+  /** The file as it would be on disk: a slow write lands when it ends, not when it was asked for. */
+  const slowFile = async () => {
+    const made = setup();
+    let file: PausedRecord[] = [];
+    let land!: () => void;
+    made.store.saveSync = (records) => { file = records; };
+    made.store.save = async (records) => { file = records; };
+    await made.pauses.pause('s');
+    made.store.save = (records) => {
+      made.store.save = async (later) => { file = later; };
+      return new Promise<void>((resolve) => { land = () => { file = records; resolve(); }; });
+    };
+    void (made.pauses as unknown as { persist: () => Promise<void> }).persist(); // under way, without the mark
+    await Promise.resolve();
+    await Promise.resolve();
+    made.pauses.leaveForNext();
+    return { ...made, land: () => land(), file: () => file };
+  };
+  const marked = [expect.objectContaining({ sessionId: 's', leftBy: 1000 })];
+
+  it('waits for an older write under way, which lands without the mark, and its own behind it', async () => {
+    const { pauses, land, file } = await slowFile();
+    let waited = false;
+    const saved = pauses.savedForNext(60_000).then(() => { waited = true; });
+    await new Promise((r) => setImmediate(r));
+    expect(waited).toBe(false);
+    land();
+    expect(file()).not.toEqual(marked);
+    await saved;
+    expect(file()).toEqual(marked);
+  });
+
+  it('waits no longer than it may, and writes the mark once more right before the next daemon starts', async () => {
+    const { pauses, land, file } = await slowFile();
+    await pauses.savedForNext(1);
+    land();
+    expect(file()).not.toEqual(marked);
+    pauses.saveForNext();
+    expect(file()).toEqual(marked);
   });
 
   it('continues the pane when its pause cannot be written down', async () => {

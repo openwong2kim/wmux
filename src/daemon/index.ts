@@ -2274,11 +2274,14 @@ async function acquireLock(): Promise<boolean> {
   } catch (err: unknown) {
     if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
       // Lock file exists — check if the owning process is still alive
+      let ours = false;
       try {
         const existingPid = parseInt(fs.readFileSync(LOCK_FILE, 'utf-8').trim(), 10);
         // Our own pid: this process was the last daemon and is now the next
-        // one (paneHandover.ts), or a dead daemon had the pid before us.
-        if (!isNaN(existingPid) && existingPid !== process.pid) {
+        // one (paneHandover.ts), or a dead daemon had the pid before us. The
+        // file stays: without it for a moment, another start could take it.
+        ours = existingPid === process.pid;
+        if (!isNaN(existingPid) && !ours) {
           // 3-state liveness (Defect-1 fix): a probe FAILURE is `unknown`, never
           // `dead`. The lock is reclaimable ONLY on positive confirmation of
           // death — `alive` OR `unknown` (a flaky tasklist) means "assume a live
@@ -2308,17 +2311,21 @@ async function acquireLock(): Promise<boolean> {
           }
         }
         // Stale lock — owning process is dead, remove and retry
-        log('warn', `Removing stale lock file (PID ${existingPid})`);
-        fs.unlinkSync(LOCK_FILE);
+        if (!ours) {
+          log('warn', `Removing stale lock file (PID ${existingPid})`);
+          fs.unlinkSync(LOCK_FILE);
+        }
       } catch {
         // Corrupted lock file — remove and retry
         try { fs.unlinkSync(LOCK_FILE); } catch { /* ignore */ }
       }
       // Retry exclusive create after removing stale lock
       try {
-        const fd = fs.openSync(LOCK_FILE, 'wx');
-        fs.writeSync(fd, String(process.pid));
-        fs.closeSync(fd);
+        if (!ours) {
+          const fd = fs.openSync(LOCK_FILE, 'wx');
+          fs.writeSync(fd, String(process.pid));
+          fs.closeSync(fd);
+        }
       } catch {
         log('error', 'Failed to acquire lock after cleanup');
         return false;
@@ -2396,6 +2403,8 @@ function keepLockForNext(): void {
 
 /** How long a daemon that leaves its panes may take to save them. Below the app's wait for its answer (HANDOVER_BUDGET_MS). */
 const HANDOVER_SHUTDOWN_LIMIT_MS = 20_000;
+/** Beside it: how long the next daemon's paused panes may take to be on disk. */
+const PAUSES_SAVE_LIMIT_MS = 2_000;
 
 /** Turn into the next daemon, panes and all (paneHandover.ts). Never returns: Node ends the process when it cannot. */
 function becomeNextDaemon(next: NextDaemon): void {
@@ -2404,6 +2413,7 @@ function becomeNextDaemon(next: NextDaemon): void {
   // Helpers of this daemon that still run or were not collected yet: the next one does it.
   try { env[LEFT_CHILDREN_ENV] = loadNativeTerminalCore('pane-handover-v1').ownChildren?.().join(',') ?? ''; } catch { /* they stay until that daemon ends */ }
   log('info', `[handover] this process goes on as the next daemon: ${next.file}`);
+  paneTreePausesRef?.saveForNext();
   // An exec runs no exit hook, and the lines still held in memory go with this image.
   daemonLogWriter.flush();
   process.execve!(next.file, [next.file, ...next.args], env);
@@ -3737,11 +3747,16 @@ function registerRpcHandlers(
       if (stampHeld(record, now)) stamped++;
     }
     // `layout`: every terminal the app's layout holds, for the running ones.
+    // `layoutUnknown`: the app recovered from a corrupt session and cannot know
+    // what the previous layout held, so stamp the listed ones without releasing
+    // existing holds for omitted terminals.
     const layout = params?.['layout'];
+    const layoutUnknown = params?.['layoutUnknown'] === true;
     const layoutChanged = Array.isArray(layout) && applyLayoutHold(
       sessionManager.listManagedSessions().map((m) => m.meta),
       new Set(layout.filter((id): id is string => typeof id === 'string')),
       now,
+      { preserveUnlisted: layoutUnknown },
     );
     if (stamped > 0 || layoutChanged) stateWriter.saveDebounced(buildState(sessionManager));
     return Promise.resolve({ ok: true, stamped });
@@ -9177,6 +9192,7 @@ function registerRpcHandlers(
         becomeNextDaemon(next);
       } },
     );
+    if (next) await paneTreePausesRef?.savedForNext(PAUSES_SAVE_LIMIT_MS);
     // ack flushes after this return; then the pipe + process tear down.
     //
     // Orphan-daemon fix: `pipeServer.stop()` awaits `server.close(cb)`, and

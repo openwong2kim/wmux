@@ -192,6 +192,46 @@ describe.runIf(native && process.platform !== 'win32')('a pane kept across an ex
     }
   }, 60_000);
 
+  // Out of descriptors, the reader cannot start. The second try waited for ever for a wake the first had taken out.
+  it('reads on at the second try when its reader could not start at the first', async () => {
+    const script = path.join(dir, 'retry.cjs');
+    fs.writeFileSync(script, `
+const fs = require('fs');
+const { NativeTransport } = require(process.argv[2]);
+let text = '', left = false;
+const pane = new NativeTransport('/bin/cat', [], process.cwd(), { ...process.env }, 80, 24, () => pump());
+function pump() {
+  if (left) return;
+  const read = pane.readChunk(false);
+  text += read.chunk.text;
+  read.chunk.dispose();
+  if (read.more) setImmediate(pump);
+  if (read.eof) { left = true; again(); }
+  if (text.includes('again')) { console.log('reads on'); process.exit(0); }
+}
+function again() {
+  const taken = [];
+  try { for (;;) taken.push(fs.openSync('/dev/null')); } catch { /* none left */ }
+  let failed = false;
+  try { pane.resumeOutput(); } catch { failed = true; }
+  for (const fd of taken) fs.closeSync(fd);
+  if (failed) console.log('failed once');
+  pane.leaveOutput();
+  pane.resumeOutput();
+  left = false;
+  pane.write(Buffer.from('again\\n'));
+}
+setTimeout(() => pane.leaveOutput(), 300);
+`);
+    const child = spawn('/bin/sh', ['-c', 'ulimit -n 256; exec "$@"', 'sh', process.execPath, script, nativeCorePath()], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    child.stdout.on('data', (d: Buffer) => { out += d.toString(); });
+    try {
+      await until(() => child.exitCode !== null, 20_000);
+      expect(out).toBe('failed once\nreads on\n');
+    } finally { child.kill('SIGKILL'); }
+  }, 40_000);
+
   it('gives up a pane nobody goes on with: its terminal closes', async () => {
     const pty = spawnTerminalPty('/bin/sh', ['-c', 'echo up; sleep 60'], { cols: 100, rows: 30 }) as TerminalPty;
     let text = '';

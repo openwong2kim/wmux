@@ -687,7 +687,8 @@ export class DaemonRespawnController {
   private async settleInPlace(oldClient: DaemonClient, pid: number, rep: DaemonReplacementHooks): Promise<ReplacementOutcome> {
     await oldClient.disconnect().catch(() => { /* best-effort */ });
     const settled = await rep.waitInPlace?.(pid);
-    if (this.disposed) return 'cancelled';
+    // A full shutdown ends the panes through the daemon that has them now.
+    if (this.disposed && !(rep.isFullShutdown?.() ?? false)) return 'cancelled';
     return settled ? 'old-daemon-dead' : 'dead-end';
   }
 

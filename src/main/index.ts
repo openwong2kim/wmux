@@ -1201,7 +1201,10 @@ const mcpHandlerOptions = {
 // is healthy. The getter closes over the `daemonClient` let above, so the
 // handlers see every connect/disconnect transition that mutates that
 // variable (no closure snapshot).
-registerSessionHandlers(() => daemonClient?.isConnected === true, createLayoutHoldReporter(() => daemonClient));
+registerSessionHandlers(
+  () => daemonClient?.isConnected === true,
+  createLayoutHoldReporter(() => daemonClient, Date.now, () => sessionManager.hasUnknownPriorLayout()),
+);
 
 // OAuth consent and terminal gateway leases belong to the app, not a daemon
 // connection. Keep them alive across registerAllHandlers teardown/reconnect.

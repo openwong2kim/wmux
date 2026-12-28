@@ -70,8 +70,9 @@ async function rpc<T>(method: string, params: Record<string, unknown> = {}, asAp
       socket.on('close', () => reject(new Error(`${method}: closed`)));
       socket.on('data', (d) => {
         text += d.toString();
-        const line = text.split('\n').find((l) => l.includes('"id":"t"'));
-        if (!line || !text.includes('\n')) return;
+        // Whole lines only: the last one may still be arriving.
+        const line = text.split('\n').slice(0, -1).find((l) => l.includes('"id":"t"'));
+        if (!line) return;
         const reply = JSON.parse(line) as { ok: boolean; result: T; error?: unknown };
         if (reply.ok) resolve(reply.result); else reject(new Error(`${method}: ${JSON.stringify(reply.error)}`));
       });

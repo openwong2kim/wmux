@@ -1289,6 +1289,12 @@ impl NativeTransport {
         let _holds = self.state.holds.lock().unwrap_or_else(|p| p.into_inner());
         !self.state.leave.swap(true, Ordering::AcqRel)
     }
+    #[cfg(unix)]
+    fn wake_left_reader(&self) {
+        if let Some(cancel) = &*self.state.cancel.lock().unwrap_or_else(|p| p.into_inner()) {
+            let _ = (&*cancel).write(&[0]);
+        }
+    }
     fn read_on(&mut self) -> Result<()> {
         if !self.output_left() {
             return Err(Error::from_reason("The output is still being read"));
@@ -1322,19 +1328,25 @@ impl NativeTransport {
             return;
         }
         // Wakes a reader waiting on the terminal, which then sees `leave`.
-        if let Some(cancel) = &*self.state.cancel.lock().unwrap_or_else(|p| p.into_inner()) {
-            let _ = (&*cancel).write(&[0]);
-        }
+        self.wake_left_reader();
     }
 
     /// Read on after `leave_output` and `eof`.
     #[napi(catch_unwind)]
     pub fn resume_output(&mut self) -> Result<()> {
-        if let (true, Some(io)) = (self.output_left(), &self.io) {
+        let left = self.output_left();
+        if let (true, Some(io)) = (left, &self.io) {
             let _ = (&io.cancel).read(&mut [0]);
             self.state.reader_done.store(false, Ordering::Release);
         }
-        self.read_on()
+        let going = self.read_on();
+        if left && going.is_err() {
+            // Still left, with its wake back: without one, the next try would
+            // wait for it on the thread every pane needs.
+            self.state.reader_done.store(true, Ordering::Release);
+            self.wake_left_reader();
+        }
+        going
     }
 
     /// Keep the pane's PTY open across an exec of this process (`holder` is
