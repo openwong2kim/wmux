@@ -34,6 +34,13 @@ describe('A6 — session.handler daemon-mode short-circuit (source-level)', () =
     expect(body).toMatch(/if\s*\(\s*isDaemonConnected\(\)\s*\)\s*\{[\s\S]*?return\s*\{\s*success:\s*true[\s\S]*?skipped:\s*true/);
   });
 
+  it('session:load returns the data with whether the prior layout is unknown', () => {
+    const start = src.indexOf('ipcMain.handle(IPC.SESSION_LOAD');
+    expect(start).toBeGreaterThan(0);
+    const body = src.slice(start, start + 400);
+    expect(body).toMatch(/return\s*\{\s*data,\s*layoutUnknown:\s*sessionManager\.hasUnknownPriorLayout\(\)\s*\}/);
+  });
+
   it('scrollback:load handler returns null when daemon is connected', () => {
     const start = src.indexOf('// scrollback:load');
     expect(start).toBeGreaterThan(0);

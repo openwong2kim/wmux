@@ -50,13 +50,18 @@ export const LAYOUT_HELD_TTL_HOURS = 7 * 24;
  * so after a quit the marks say what the layout held when it was last open.
  * Returns whether anything changed (a save is due).
  */
-export function applyLayoutHold(records: Iterable<DaemonSession>, layout: ReadonlySet<string>, nowMs: number): boolean {
+export function applyLayoutHold(
+  records: Iterable<DaemonSession>,
+  layout: ReadonlySet<string>,
+  nowMs: number,
+  options: { preserveUnlisted?: boolean } = {},
+): boolean {
   let changed = false;
   for (const record of records) {
     if (record.state !== 'attached' && record.state !== 'detached') continue;
     if (layout.has(record.id)) {
       if (restamp(record, nowMs)) changed = true;
-    } else if (record.heldAt !== undefined) {
+    } else if (!options.preserveUnlisted && record.heldAt !== undefined) {
       delete record.heldAt;
       changed = true;
     }

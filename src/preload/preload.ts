@@ -101,7 +101,7 @@ import type { AgentId, AgentSetupStatus } from '../shared/agentSetup';
 import type { AgentSetupPlan, SetAgentPathResult } from '../shared/agentInstall';
 import { isFileDrag } from '../shared/dragDrop';
 import { parseWindowsBuildNumber } from '../shared/platform';
-import type { NotificationCategory, StallPrefillResult } from '../shared/types';
+import type { NotificationCategory, SessionData, StallPrefillResult } from '../shared/types';
 import type { ComputerUseSettingsPayload } from '../shared/computer/config';
 import type { AgentMarkerEntry } from '../shared/computer/agentMarker';
 import type { QuickLaunchSettingsPayload } from '../shared/quickLaunch';
@@ -627,7 +627,7 @@ const electronAPI = {
     // A4: non-blocking periodic autosave — main writes async (no main-loop
     // block). Same payload/atomicity as save. Used by the 5s crash-safety tick.
     saveAsync: (data: unknown) => ipcRenderer.invoke(IPC.SESSION_SAVE_ASYNC, data),
-    load: () => ipcRenderer.invoke(IPC.SESSION_LOAD),
+    load: () => ipcRenderer.invoke(IPC.SESSION_LOAD) as Promise<{ data: SessionData | null; layoutUnknown: boolean }>,
   },
   system: {
     /**

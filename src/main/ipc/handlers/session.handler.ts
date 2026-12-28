@@ -80,7 +80,7 @@ export function registerSessionHandlers(
   ipcMain.handle(IPC.SESSION_LOAD, wrapHandler(IPC.SESSION_LOAD, () => {
     const data = sessionManager.load();
     noteRendererScrollback(data);
-    return data;
+    return { data, layoutUnknown: sessionManager.hasUnknownPriorLayout() };
   }));
 
   // scrollback:dump — write terminal buffer to file.
