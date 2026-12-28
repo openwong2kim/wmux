@@ -29,9 +29,13 @@ import type { ProcessLiveness } from '../../shared/processLiveness';
 export const REPLACEMENT_SHUTDOWN_BUDGET_MS = 8_000;
 
 // A handover is not cut short: a shutdown sent into it would end the panes with
-// the daemon. It answers or is gone within its own limits: 10 s, after at most
-// 3 s for the panes to stop, 3 s for the web server and the chats' own limit.
-export const HANDOVER_BUDGET_MS = 30_000;
+// the daemon. It answers or is gone within its own limits: 20 s
+// (HANDOVER_SHUTDOWN_LIMIT_MS), after at most 3 s for the panes to stop, 3 s for
+// the web server and the chats' own limit (5 s).
+export const HANDOVER_BUDGET_MS = 35_000;
+/** How often a daemon that cannot move its panes just now is asked, and the pause between. */
+export const HANDOVER_TRIES = 6;
+export const HANDOVER_AGAIN_MS = 1_000;
 
 export const REPLACEMENT_DEATH_POLL_INTERVAL_MS = 250;
 // Normal post-ack exit is ~1.05s (50ms ack flush + 1s force-exit timer);
@@ -163,6 +167,8 @@ export type ReplacementOutcome =
 export interface ShutdownRpcResult {
   acked: boolean;
   stateSaved?: boolean;
+  /** The old daemon's process goes on as the next daemon (macOS, Linux). */
+  samePid?: true;
 }
 
 export interface ReplacementDeps {

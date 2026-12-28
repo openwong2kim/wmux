@@ -51,7 +51,7 @@ function setup(opts: { platform?: NodeJS.Platform; pane?: Partial<PausedPane> | 
     platform: opts.platform ?? 'darwin',
     onChange: (id, paused, reason) => changes.push([id, paused, reason]),
   });
-  return { pauses, procs, log, saved, changes };
+  return { pauses, procs, log, saved, changes, signal, store };
 }
 
 describe('PaneTreePauses', () => {
@@ -222,6 +222,117 @@ describe('PaneTreePauses rollback and leftovers', () => {
     expect(saved.at(-1)?.map((r) => r.entries.map((e) => e.pid))).toEqual([[11]]);
     pauses.resumeAllForShutdown();
     expect(saved.at(-1)?.map((r) => r.sessionId)).toEqual(['old']);
+  });
+});
+
+describe('PaneTreePauses across a daemon that becomes the next one', () => {
+  /** Pauses 's', then leaves it as at a handover; returns what the next daemon reads. */
+  const leave = async () => {
+    const first = setup();
+    expect(await first.pauses.pause('s', 'auto')).toEqual({ ok: true });
+    first.pauses.leaveForNext();
+    await new Promise((resolve) => { setImmediate(resolve); });
+    expect([first.procs[10].state, first.procs[11].state]).toEqual(['stopped', 'stopped']);
+    expect(first.log.filter(([, sig]) => sig !== 'SIGSTOP')).toEqual([]);
+    expect(first.saved.at(-1)).toEqual([expect.objectContaining({ sessionId: 's', leftBy: 1000 })]);
+    return first.saved.at(-1)!;
+  };
+  const next = (stored: PausedRecord[], pane?: Partial<PausedPane> | null) => {
+    const made = setup({ stored, ...(pane === undefined ? {} : { pane }) });
+    made.procs[10].state = 'stopped';
+    made.procs[11].state = 'stopped';
+    return made;
+  };
+
+  it('keeps the pane paused, and the next daemon can resume it', async () => {
+    const { pauses, procs, log, saved, changes } = next(await leave());
+    await pauses.endLeftovers();
+    expect(log).toEqual([]);
+    expect(pauses.isPaused('s')).toBe(true); // before its session is back
+    await pauses.takeOver();
+    expect(log).toEqual([]);
+    expect(changes).toEqual([['s', { at: expect.any(Number), by: 'auto' }, undefined]]);
+    expect(pauses.list()).toEqual([{ sessionId: 's', at: expect.any(Number), by: 'auto' }]);
+    expect(saved.at(-1)?.[0]).not.toHaveProperty('leftBy'); // a crash from here on ends it as ever
+    expect(await pauses.resume('s')).toEqual({ ok: true });
+    expect([procs[10].state, procs[11].state]).toEqual(['running', 'running']);
+    expect(saved.at(-1)).toEqual([]);
+  });
+
+  it('ends what was paused in a pane the next daemon could not take', async () => {
+    const { pauses, procs } = next(await leave(), null);
+    await pauses.endLeftovers();
+    await pauses.takeOver();
+    expect(pauses.isPaused('s')).toBe(false);
+    expect([procs[10].state, procs[11].state]).toEqual(['zombie', 'zombie']);
+  });
+
+  it('ends it at the start of a daemon in another process: the first never became the next', async () => {
+    const { pauses, procs } = next((await leave()).map((r) => ({ ...r, leftBy: 999 })));
+    await pauses.endLeftovers();
+    expect(pauses.isPaused('s')).toBe(false);
+    expect(procs[10].state).toBe('zombie');
+  });
+
+  it.each([[null], ['zombie' as const]])('keeps the pane paused when its shell reads as %s, so Resume still works', async (state) => {
+    const { pauses, procs, signal } = next(await leave());
+    signal.state = () => state;
+    await pauses.endLeftovers();
+    await pauses.takeOver();
+    expect(pauses.isPaused('s')).toBe(true);
+    if (state !== null) return;
+    expect(await pauses.resume('s')).toEqual({ ok: true });
+    expect([procs[10].state, procs[11].state]).toEqual(['running', 'running']);
+  });
+
+  /** The file as it would be on disk: a slow write lands when it ends, not when it was asked for. */
+  const slowFile = async () => {
+    const made = setup();
+    let file: PausedRecord[] = [];
+    let land!: () => void;
+    made.store.saveSync = (records) => { file = records; };
+    made.store.save = async (records) => { file = records; };
+    await made.pauses.pause('s');
+    made.store.save = (records) => {
+      made.store.save = async (later) => { file = later; };
+      return new Promise<void>((resolve) => { land = () => { file = records; resolve(); }; });
+    };
+    void (made.pauses as unknown as { persist: () => Promise<void> }).persist(); // under way, without the mark
+    await Promise.resolve();
+    await Promise.resolve();
+    made.pauses.leaveForNext();
+    return { ...made, land: () => land(), file: () => file };
+  };
+  const marked = [expect.objectContaining({ sessionId: 's', leftBy: 1000 })];
+
+  it('waits for an older write under way, which lands without the mark, and its own behind it', async () => {
+    const { pauses, land, file } = await slowFile();
+    let waited = false;
+    const saved = pauses.savedForNext(60_000).then(() => { waited = true; });
+    await new Promise((r) => setImmediate(r));
+    expect(waited).toBe(false);
+    land();
+    expect(file()).not.toEqual(marked);
+    await saved;
+    expect(file()).toEqual(marked);
+  });
+
+  it('waits no longer than it may, and writes the mark once more right before the next daemon starts', async () => {
+    const { pauses, land, file } = await slowFile();
+    await pauses.savedForNext(1);
+    land();
+    expect(file()).not.toEqual(marked);
+    pauses.saveForNext();
+    expect(file()).toEqual(marked);
+  });
+
+  it('continues the pane when its pause cannot be written down', async () => {
+    const { pauses, procs } = setup();
+    await pauses.pause('s');
+    const store = (pauses as unknown as { deps: { store: PausedTreeStore } }).deps.store;
+    store.saveSync = () => { throw new Error('disk full'); };
+    pauses.leaveForNext();
+    expect([procs[10].state, procs[11].state]).toEqual(['running', 'running']);
   });
 });
 

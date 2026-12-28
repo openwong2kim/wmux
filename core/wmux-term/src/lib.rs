@@ -184,6 +184,15 @@ mod pane_stop_win;
 ))]
 mod pane_handover_win;
 
+// The same across an exec of the daemon, where its panes stay its children.
+#[cfg(all(
+    unix,
+    feature = "native-core",
+    feature = "bindings",
+    not(target_arch = "wasm32")
+))]
+mod pane_handover_unix;
+
 // The daemon's side of the pane reaper (#3776): pane job handles held by a
 // process that outlives a crashed daemon.
 #[cfg(all(

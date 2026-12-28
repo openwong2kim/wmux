@@ -621,6 +621,16 @@ jobs:
           WMUX_E2E_REQUIRE_NATIVE_HELPER: ${{ runner.os == 'Windows' && '1' || '' }}
         run: npm run e2e:first-run -- --app ${{ matrix.app }}
 
+      # On the app's own Electron and from its own files: on macOS the daemon
+      # turns into the next one there with process.execve.
+      - name: A pane goes on across two daemons of the packaged app
+        if: needs.changes.outputs.app != 'false'
+        env:
+          WMUX_REQUIRE_PANE_HANDOVER: '1'
+          WMUX_PANE_HANDOVER_APP: ${{ matrix.app }}
+          WMUX_TERMINAL_CORE_MODULE: ${{ github.workspace }}/dist/wmux-native/index.cjs
+        run: npx vitest run --config vitest.runtime.config.ts src/daemon/__tests__/paneHandover.runtime.test.ts
+
       - name: Upload first-run evidence
         if: needs.changes.outputs.app != 'false' && failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

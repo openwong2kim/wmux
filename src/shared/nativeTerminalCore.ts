@@ -59,6 +59,10 @@ export interface NativeTerminalCore {
   unholdPanes?(): void;
   /** The process that keeps an earlier daemon's panes. Throws when `pid` is not the one created at `created`. */
   PaneHolder?: new (pid: number, created?: string) => NativePaneHolder;
+  /** macOS and Linux: this process's children, read before it turns into the next daemon; and what
+   *  collects those of an earlier image as they end, which Node there knows nothing of. */
+  ownChildren?(): number[];
+  collectChildren?(pids: number[]): void;
   /** The running reaper's pid, null when none runs. */
   paneReaperPid?(): number | null;
   nativeCoreAbiVersion(): number;
@@ -68,8 +72,8 @@ export interface NativeTerminalCore {
   NativeOutputDecoder?: new () => { feed(bytes: Uint8Array, finish: boolean): NativeOutputChunk };
   NativeOutputInterpreter?: new () => NativeOutputInterpreter;
   NativeTransport: (new (command: string, args: string[], cwd: string, env: Record<string, string>, cols: number, rows: number, wake: () => void, conptyDll?: string, parentWindow?: Uint8Array) => NativeTransport) & {
-    /** `pane-handover-v1` (Windows): go on with a pane another process holds. */
-    adopt?(holder: NativePaneHolder, pane: HandedPane, cols: number, rows: number, wake: () => void, conptyDll: string): NativeTransport;
+    /** `pane-handover-v1`: go on with a pane another process holds, or (macOS, Linux) one this process kept across an exec. */
+    adopt?(holder: NativePaneHolder, pane: HandedPane, cols: number, rows: number, wake: () => void, conptyDll?: string): NativeTransport;
   };
   /** Windows, macOS and Linux (`process-table-v1`); macOS reads the walk only (no created/cmdline). Linux
    *  (`process-table-linux-v1`) fills created, state, pgid and tpgid on every row, and cmdline with command lines. */
@@ -110,6 +114,8 @@ export interface PanesHeld { pid: number; created: string; event: string }
 export interface NativePaneHolder {
   /** The panes were taken: the holder ends and stops none of them. False when it could not be told. */
   taken(event: string): boolean;
+  /** macOS and Linux: close a pane that no session goes on with. Not after `adopt` was asked for it. */
+  giveUp?(pane: HandedPane): void;
 }
 /** A pane as another process holds it: its handles' values there, and the start of a
  *  character whose rest is still unread. */
@@ -133,7 +139,7 @@ export interface NativeTransport {
   readonly readerBlockedMs?: number;
   /** Output bytes sent but not read yet (absent on cores before it). */
   readonly queuedOutputBytes?: number;
-  /** `pane-handover-v1` (Windows), see terminalPty's PtyHandover. */
+  /** `pane-handover-v1`, see terminalPty's PtyHandover. */
   leaveOutput?(): void;
   resumeOutput?(): void;
   handOver?(holder: number): HandedPane | null;

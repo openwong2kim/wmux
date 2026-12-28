@@ -31,5 +31,7 @@ Unix changes:
   Other Unix targets use the per-descriptor path. Successful exec still closes
   all non-stdio inherited descriptors.
 
+- `unix::adopt_master` goes on with a master that stayed open across an exec.
+
 The wmux N-API adapter supplies bounded queues and dedicated read/write/wait
 threads separately.

@@ -70,13 +70,11 @@ impl NativeOutputChunk {
 }
 impl NativeOutputDecoder {
     /// The incomplete character held for the next read.
-    #[cfg(any(windows, test))]
     pub(crate) fn pending(&self) -> &[u8] {
         &self.pending[..self.pending_len]
     }
 
     /// A decoder that goes on from another one's `pending`.
-    #[cfg(any(windows, test))]
     pub(crate) fn after(pending: &[u8]) -> Self {
         let mut decoder = Self::default();
         let len = incomplete_suffix(pending);

@@ -28,6 +28,8 @@ import {
   type RecoveringWaitOutcome,
   type RecoveringWaitDeps,
   type DaemonReadinessPollOptions,
+  nextDaemonInPlace as nextDaemonInPlaceCore,
+  waitForDaemonInPlace,
 } from '../../shared/daemon/daemonLauncherCore';
 
 // Re-exported so existing importers (main/index.ts, the launcher.*.test.ts
@@ -242,4 +244,14 @@ export async function prepareNextDaemon(): Promise<boolean> {
  */
 export async function ensureDaemon(): Promise<DaemonInfo> {
   return ensureDaemonCore(electronDeps);
+}
+
+/** The daemon a running one can turn into on macOS and Linux (`daemon.handOver`); null on Windows, where a new process takes over. */
+export function nextDaemonInPlace(): ReturnType<typeof nextDaemonInPlaceCore> {
+  return process.platform === 'win32' ? null : nextDaemonInPlaceCore(electronDeps);
+}
+
+/** Waits for the daemon `pid` to answer as this app's, or to be gone. */
+export function waitForThisAppsDaemon(pid: number): Promise<boolean> {
+  return waitForDaemonInPlace(pid, app.getVersion());
 }

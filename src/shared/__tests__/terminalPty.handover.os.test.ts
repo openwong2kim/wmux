@@ -12,6 +12,9 @@ import { adoptTerminalPty, bundledConptyPath, spawnTerminalPty, type TerminalPty
 const native = (() => {
   try { return loadNativeTerminalCore('pane-handover-v1'); } catch { return null; }
 })();
+it.runIf(process.env.WMUX_REQUIRE_PANE_HANDOVER === '1')('the core can hand panes over here (else every case below is skipped)', () => {
+  expect(native).not.toBeNull();
+});
 const core = process.platform === 'win32' && native ? nativeCorePath() : '';
 /** The built `wmux-native` (native-hooks.yml names it); the reaper's cases skip without it. */
 const helper = process.env.WMUX_NATIVE_HOOKS_BIN ?? '';
@@ -151,5 +154,137 @@ describe.skipIf(!core)('a pane moved to another process', () => {
     pty.handover!.resumeOutput();
     await until(() => numbers(text).length > numbers(left).length + 200);
     expect(text).not.toContain('\uFFFD');
+  }, 60_000);
+});
+
+describe.runIf(native && process.platform !== 'win32')('a pane kept across an exec', () => {
+  it('stays when its program has not read its input, which it still gets', async () => {
+    const pty = spawnTerminalPty('/bin/sh', ['-c', 'stty raw -echo; echo up; sleep 2; head -c 200000 | wc -c; sleep 60'], { cols: 100, rows: 30 }) as TerminalPty;
+    open.push(pty);
+    let text = '';
+    let exited = false;
+    pty.onData((d) => { text += d; });
+    pty.onExit(() => { exited = true; });
+    await until(() => text.includes('up'));
+    pty.write('a'.repeat(200_000));
+    await pty.handover!.leaveOutput();
+    await deliberateSleep(300, 'the writer must see that it was left');
+    expect(pty.handover!.handOver(process.pid)).toBeNull();
+    pty.handover!.resumeOutput();
+    await until(() => text.includes('200000'));
+    expect(exited).toBe(false);
+  }, 60_000);
+
+  it('goes on after it was asked twice to leave its output, and the move was called off', async () => {
+    const pty = spawnTerminalPty('/bin/cat', [], { cols: 100, rows: 30 }) as TerminalPty;
+    open.push(pty);
+    let text = '';
+    let exited = false;
+    pty.onData((d) => { text += d; });
+    pty.onExit(() => { exited = true; });
+    for (const word of ['one', 'two', 'three']) {
+      void pty.handover!.leaveOutput();
+      await pty.handover!.leaveOutput();
+      pty.handover!.resumeOutput();
+      pty.write(`${word}\n`);
+      await until(() => exited || text.includes(word), 5_000);
+      expect(exited).toBe(false);
+    }
+  }, 60_000);
+
+  // Out of descriptors, the reader cannot start. The second try waited for ever for a wake the first had taken out.
+  it('reads on at the second try when its reader could not start at the first', async () => {
+    const script = path.join(dir, 'retry.cjs');
+    fs.writeFileSync(script, `
+const fs = require('fs');
+const { NativeTransport } = require(process.argv[2]);
+let text = '', left = false;
+const pane = new NativeTransport('/bin/cat', [], process.cwd(), { ...process.env }, 80, 24, () => pump());
+function pump() {
+  if (left) return;
+  const read = pane.readChunk(false);
+  text += read.chunk.text;
+  read.chunk.dispose();
+  if (read.more) setImmediate(pump);
+  if (read.eof) { left = true; again(); }
+  if (text.includes('again')) { console.log('reads on'); process.exit(0); }
+}
+function again() {
+  const taken = [];
+  try { for (;;) taken.push(fs.openSync('/dev/null')); } catch { /* none left */ }
+  let failed = false;
+  try { pane.resumeOutput(); } catch { failed = true; }
+  for (const fd of taken) fs.closeSync(fd);
+  if (failed) console.log('failed once');
+  pane.leaveOutput();
+  pane.resumeOutput();
+  left = false;
+  pane.write(Buffer.from('again\\n'));
+}
+setTimeout(() => pane.leaveOutput(), 300);
+`);
+    const child = spawn('/bin/sh', ['-c', 'ulimit -n 256; exec "$@"', 'sh', process.execPath, script, nativeCorePath()], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    child.stdout.on('data', (d: Buffer) => { out += d.toString(); });
+    try {
+      await until(() => child.exitCode !== null, 20_000);
+      expect(out).toBe('failed once\nreads on\n');
+    } finally { child.kill('SIGKILL'); }
+  }, 40_000);
+
+  it('gives up a pane nobody goes on with: its terminal closes', async () => {
+    const pty = spawnTerminalPty('/bin/sh', ['-c', 'echo up; sleep 60'], { cols: 100, rows: 30 }) as TerminalPty;
+    let text = '';
+    pty.onData((d) => { text += d; });
+    await until(() => text.includes('up'));
+    const { pid } = pty;
+    await pty.handover!.leaveOutput();
+    const pane = pty.handover!.handOver(process.pid)!;
+    pty.handover!.letGo();
+    await deliberateSleep(300, 'letting go must not end it');
+    expect(alive(pid)).toBe(true);
+    new native!.PaneHolder!(process.pid).giveUp!(pane);
+    await until(() => !alive(pid));
+  }, 60_000);
+
+  // Node waits for the children it started itself, so after an exec nobody would.
+  it('the next image collects the children it was left', async () => {
+    const script = path.join(dir, 'children.cjs');
+    fs.writeFileSync(script, `
+const core = require(process.argv[2]);
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+if (!process.env.LEFT) {
+  const { pid } = require('child_process').spawn('sleep', ['1']);
+  process.execve(process.execPath, process.argv, { ...process.env, LEFT: core.ownChildren().join(), CHILD: String(pid) });
+}
+const child = Number(process.env.CHILD);
+const left = process.env.LEFT.split(',').map(Number);
+if (!left.includes(child) || left.includes(process.ppid) || !alive(child)) process.exit(2);
+core.collectChildren(left);
+const by = Date.now() + 20_000;
+setInterval(() => { if (!alive(child)) process.exit(0); if (Date.now() > by) process.exit(3); }, 100);
+`);
+    const child = spawn(process.execPath, [script, nativeCorePath()], { stdio: 'inherit' });
+    expect(await new Promise((resolve) => child.once('close', resolve))).toBe(0);
+  }, 60_000);
+
+  // Else the terminal never hangs up, and on macOS its programs cannot finish
+  // their exit (paneHangup.engines.os.test.ts sees that there).
+  it.runIf(process.platform === 'linux')('a closed pane keeps no descriptor of its terminal', async () => {
+    // The terminals this process holds a master of, by index: read from its own
+    // descriptors, not from what the `tty` of the machine prints.
+    const terminals = (): string[] => fs.readdirSync('/proc/self/fdinfo').flatMap((fd) => {
+      try { return /^tty-index:\s*(\d+)$/m.exec(fs.readFileSync(`/proc/self/fdinfo/${fd}`, 'utf8'))?.[1] ?? []; } catch { return []; }
+    });
+    const before = terminals();
+    const pty = spawnTerminalPty('/bin/sh', ['-c', 'sleep 60'], { cols: 100, rows: 30 }) as TerminalPty;
+    const index = terminals().find((i) => !before.includes(i));
+    expect(index).toBeDefined();
+    const masters = (): number => terminals().filter((i) => i === index).length;
+    pty.kill();
+    pty.dispose!();
+    await until(() => masters() === 0, 5_000);
+    // Still referenced here, so its close did it and not the garbage collector.
+    expect(pty.pid).toBeGreaterThan(0);
   }, 60_000);
 });

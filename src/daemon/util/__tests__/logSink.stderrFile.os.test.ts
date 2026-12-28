@@ -61,6 +61,7 @@ describe('daemon log sink: stderr as the launcher file', () => {
     expect(sink.DAEMON_STDERR_TO_FILE_ENV).toBe(ENV);
     sink.initDaemonLogSink(dir);
     expect(process.env[ENV]).toBeUndefined();
+    expect(sink.stderrFlagForNextDaemon()).toEqual({ [ENV]: '1' });
     expect(sink.stdioErrorsConsumed()).toBe(true);
 
     const done = vi.fn();
