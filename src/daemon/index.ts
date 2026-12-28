@@ -1165,6 +1165,28 @@ function createApprovalRegistry(sessionManager: DaemonSessionManager): ApprovalR
  * Never rejects (restoreWebServer swallows), so awaiting it is always safe.
  */
 let webRestore: Promise<void> | null = null;
+/** How long a shutdown waits for the web server to stop. */
+const WEB_STOP_TIMEOUT_MS = 3_000;
+
+/**
+ * The web server's stop in a shutdown. With a limit of its own: the hard
+ * shutdown timeout is not armed yet then, and an app that waits for the panes to
+ * move counts on an end.
+ */
+async function stopWebServer(server: WebTerminalServer): Promise<void> {
+  const stop = async (): Promise<void> => {
+    // Let an in-flight boot restore (#596) finish first. Stopping mid-bind
+    // would find `server === null`, no-op, and then the restore would bring a
+    // listener up that nothing owns. Never rejects, and the bind is local.
+    if (webRestore) await webRestore;
+    // A shutdown: queued phone chat messages read `daemon-restart`, not revoked.
+    await server.stop({ shutdown: true });
+  };
+  await Promise.race([
+    stop().catch(() => { /* never block shutdown on the optional web server */ }),
+    new Promise<void>((resolve) => setTimeout(resolve, WEB_STOP_TIMEOUT_MS).unref()),
+  ]);
+}
 
 /**
  * Record the running server's exact shape so the next daemon can reproduce it
@@ -10816,19 +10838,7 @@ async function shutdown(
   // Tear down the wmux web server first (best-effort) so its HTTP listener +
   // SSE streams release before the session pipes do. The OS would reclaim the
   // port on exit anyway; this just makes a graceful shutdown clean.
-  if (webTerminalServer) {
-    try {
-      // Let an in-flight boot restore (#596) finish first. Stopping mid-bind
-      // would find `server === null`, no-op, and then the restore would bring a
-      // listener up that nothing owns. Never rejects, and the bind is local, so
-      // this cannot outlast the hard shutdown timeout below.
-      if (webRestore) await webRestore;
-      // A shutdown: queued phone chat messages read `daemon-restart`, not revoked.
-      await webTerminalServer.stop({ shutdown: true });
-    } catch {
-      /* ignore — never block shutdown on the optional web server */
-    }
-  }
+  if (webTerminalServer) await stopWebServer(webTerminalServer);
 
   // Stop the hook flood logger. Its timer is unref'd so it never held the
   // process open; clearing it just keeps a shutdown from logging one last
