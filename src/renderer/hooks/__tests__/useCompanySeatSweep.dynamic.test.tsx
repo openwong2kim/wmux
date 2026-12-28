@@ -22,11 +22,12 @@ let container: HTMLDivElement;
 let root: Root;
 let sweepCompanySeats: ReturnType<typeof vi.fn>;
 
-function Probe({ loaded }: { loaded: boolean }) {
-  useCompanySeatSweep(loaded);
+function Probe({ loaded, layoutUnknown = false }: { loaded: boolean; layoutUnknown?: boolean }) {
+  useCompanySeatSweep(loaded, layoutUnknown);
   return null;
 }
-const render = (loaded: boolean) => act(() => root.render(createElement(Probe, { loaded })));
+const render = (loaded: boolean, layoutUnknown = false) =>
+  act(() => root.render(createElement(Probe, { loaded, layoutUnknown })));
 const flush = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
 
 beforeEach(() => {
@@ -80,6 +81,16 @@ describe('useCompanySeatSweep', () => {
     await flush();
     expect(sweepCompanySeats).toHaveBeenCalledTimes(1);
     expect(sweepCompanySeats.mock.calls[0][0].sort()).toEqual(['/seats/a', '/seats/archived', '/seats/b', '/seats/starting', '/seats/stashed']);
+  });
+
+  it('does not sweep while the prior layout is unknown, even after a workspace goes', async () => {
+    render(true, true);
+    await flush();
+    expect(sweepCompanySeats).not.toHaveBeenCalled();
+    act(() => useStore.setState({ workspaces: useStore.getState().workspaces.filter((w) => w.id !== 'ws-a') } as never));
+    vi.advanceTimersByTime(COMPANY_SEAT_SWEEP_DEBOUNCE_MS);
+    await flush();
+    expect(sweepCompanySeats).not.toHaveBeenCalled();
   });
 
   it('asks once, a few seconds after workspaces go, without the closed ones\' folders', async () => {

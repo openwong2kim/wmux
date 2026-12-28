@@ -3667,11 +3667,16 @@ function registerRpcHandlers(
       if (stampHeld(record, now)) stamped++;
     }
     // `layout`: every terminal the app's layout holds, for the running ones.
+    // `layoutUnknown`: the app recovered from a corrupt session and cannot know
+    // what the previous layout held, so stamp the listed ones without releasing
+    // existing holds for omitted terminals.
     const layout = params?.['layout'];
+    const layoutUnknown = params?.['layoutUnknown'] === true;
     const layoutChanged = Array.isArray(layout) && applyLayoutHold(
       sessionManager.listManagedSessions().map((m) => m.meta),
       new Set(layout.filter((id): id is string => typeof id === 'string')),
       now,
+      { preserveUnlisted: layoutUnknown },
     );
     if (stamped > 0 || layoutChanged) stateWriter.saveDebounced(buildState(sessionManager));
     return Promise.resolve({ ok: true, stamped });

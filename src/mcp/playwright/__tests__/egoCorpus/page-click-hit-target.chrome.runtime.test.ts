@@ -17,6 +17,9 @@ import { CASE_TIMEOUT_MS, openPage, refFor, serveCorpus } from './_support';
 /** Bound on a click that is expected to be refused. */
 const REFUSAL_TIMEOUT_MS = 500;
 
+/** Most a click may take that does not have to wait for anything. */
+const PROMPT_CLICK_MS = 4_000;
+
 const read = (page: Page, key: string) =>
   page.evaluate((k) => (window as unknown as Record<string, unknown>)[k], key);
 
@@ -150,6 +153,47 @@ for (const mode of MODES) {
         expect(await read(page, '__descendantClicks')).toBe(1);
         await clickByRef(page, 'Ancestor receives click', 1_500);
         expect(await read(page, '__ancestorHitClicks')).toBe(1);
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('lands at once, and one time, on an element that does not fill its box', { timeout: 90_000 }, async (ctx) => {
+      if (h.skipUnless(ctx)) return;
+      const page = await openPage(h, '/no-frame');
+      try {
+        // How many of 25 points in the part of its box a click aims at are not the element.
+        const beside = await page.evaluate(() => {
+          document.body.innerHTML =
+            '<p style="position:fixed;left:100px;top:100px;width:600px;margin:0;font:16px/30px monospace">' +
+            '<span style="display:inline-block;width:300px"></span><a id="two-lines" href="#to">Two line<br>link</a></p>' +
+            '<div id="rotated" role="button" tabindex="0" style="position:fixed;left:600px;top:400px;width:300px;height:30px;' +
+            'background:#ccc;transform:rotate(45deg)">Rotated bar</div>';
+          const w = window as unknown as { __pressed: string[] };
+          w.__pressed = [];
+          for (const type of ['mousedown', 'click']) {
+            addEventListener(type, (e) => w.__pressed.push(`${type} ${(e.target as Element).id || 'something else'}`), true);
+          }
+          return ['two-lines', 'rotated'].map((id) => {
+            const el = document.getElementById(id)!;
+            const r = el.getBoundingClientRect();
+            const at = [0.2, 0.35, 0.5, 0.65, 0.8];
+            return at.flatMap((x) => at.map((y) => document.elementFromPoint(r.x + r.width * x, r.y + r.height * y)))
+              .filter((hit) => hit !== el).length;
+          });
+        });
+        expect(Math.min(...beside)).toBeGreaterThan(12);
+
+        for (const [name, id] of [['Two line', 'two-lines'], ['Rotated bar', 'rotated']]) {
+          for (let i = 0; i < 10; i++) {
+            await page.evaluate(() => { (window as unknown as { __pressed: string[] }).__pressed = []; });
+            const started = Date.now();
+            // A click that waits does so for longer than it may take.
+            await clickByRef(page, name, PROMPT_CLICK_MS + 1_000);
+            expect(Date.now() - started, `click ${i + 1} on ${id}`).toBeLessThan(PROMPT_CLICK_MS);
+            expect(await read(page, '__pressed')).toEqual([`mousedown ${id}`, `click ${id}`]);
+          }
+        }
       } finally {
         await page.close();
       }
