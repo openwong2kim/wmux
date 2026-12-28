@@ -29,8 +29,8 @@ import type { ProcessLiveness } from '../../shared/processLiveness';
 export const REPLACEMENT_SHUTDOWN_BUDGET_MS = 8_000;
 
 // A handover is not cut short: a shutdown sent into it would end the panes with
-// the daemon. It answers or is gone within its own limit (10 s, after at most
-// 3 s for the panes to stop).
+// the daemon. It answers or is gone within its own limits: 10 s, after at most
+// 3 s for the panes to stop, 3 s for the web server and the chats' own limit.
 export const HANDOVER_BUDGET_MS = 30_000;
 
 export const REPLACEMENT_DEATH_POLL_INTERVAL_MS = 250;
