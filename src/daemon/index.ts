@@ -9116,6 +9116,7 @@ function registerRpcHandlers(
 
   /** Why the panes cannot leave this daemon now, or null. What it names lives in this process and would end with it. */
   const handoverBlocker = (): string | null => {
+    if (shuttingDown) return 'the daemon is stopping';
     for (const { meta } of sessionManager.listManagedSessions()) {
       if (meta.state !== 'attached' && meta.state !== 'detached') continue;
       if (automationEngine?.ownsPane(meta.id) || isHeadlessPane(meta.id)) return 'an automation is running';
@@ -9130,8 +9131,7 @@ function registerRpcHandlers(
   // daemon.handOver — daemon.shutdown for a restart that keeps the panes: they
   // go to the daemon the caller starts next (paneHandover.ts). `refused`: this
   // daemon goes on as it was, and nothing was lost.
-  pipeServer.onRpc('daemon.handOver', async () => {
-    if (shuttingDown) return { status: 'refused', reason: 'the daemon is stopping' };
+  const handOver = async () => {
     const live = () => sessionManager.listManagedSessions()
       .filter(({ meta }) => meta.state === 'attached' || meta.state === 'detached')
       .map(({ meta, ptyProcess }) => ({ id: meta.id, pid: meta.pid, handover: (ptyProcess as TerminalPty).handover }));
@@ -9140,7 +9140,8 @@ function registerRpcHandlers(
       let native;
       try { native = loadNativeTerminalCore('pane-handover-v1'); } catch { reason = 'this build cannot move panes'; }
       if (native) {
-        const left = await leavePanes({ panes: live, native, file: HANDOVER_FILE, stopping: () => shuttingDown });
+        // The blocker is asked again after the wait: a chat may have begun a turn meanwhile.
+        const left = await leavePanes({ panes: live, native, file: HANDOVER_FILE, blocker: handoverBlocker });
         if (left.ok) {
           log('info', `[handover] left ${left.panes} pane(s) for the next daemon`);
           return { ...(await shutdownForRpc('rpc.handOver', left.letGo)), panes: left.panes };
@@ -9150,7 +9151,11 @@ function registerRpcHandlers(
     }
     log('info', `[handover] refused: ${reason}`);
     return { status: 'refused', reason };
-  });
+  };
+  // One move at a time: whoever asks during one gets its answer. A second would
+  // stop and start the same panes' output across the first.
+  let moving: ReturnType<typeof handOver> | null = null;
+  pipeServer.onRpc('daemon.handOver', () => (moving ??= handOver().finally(() => { moving = null; })));
 }
 
 let ableToHandOver: boolean | undefined;

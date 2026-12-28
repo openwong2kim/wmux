@@ -99,9 +99,21 @@ The old daemon keeps running, as in the first stage, when any of these is live:
 - a pane on the in-box ConPTY,
 - input a program has not read yet after a short wait.
 
+The list is read again once the panes have stopped being read: a chat may have
+begun a turn meanwhile. A second request while one is under way gets its answer.
+
 A step that fails before the old daemon exits leaves it running as it was: it
 resumes reading. A pane the new daemon cannot adopt is recovered as after a
 restart, with its old shell stopped first.
+
+### When the app quits meanwhile
+
+Panes that were left wait a minute for a daemon, so a quit does not stop the
+move. The app waits longer for the old daemon's answer than that daemon needs,
+and takes one that went without an answer as one that left its panes. It starts
+the next daemon, up to three times, and then quits. "Shut down completely" does
+the same and then ends that daemon, which ends the panes: the holder has no
+request for it.
 
 ## Crash
 

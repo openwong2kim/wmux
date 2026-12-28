@@ -1,7 +1,7 @@
 import { DaemonClient } from '../DaemonClient';
 import type { DaemonInfo, DaemonPingResult } from './launcher';
 import type { ProcessLiveness } from '../../shared/processLiveness';
-import { isDaemonOlder, REPLACEMENT_SHUTDOWN_BUDGET_MS, runDaemonReplacement, type ShutdownRpcResult } from './daemonReplacement';
+import { HANDOVER_BUDGET_MS, isDaemonOlder, REPLACEMENT_SHUTDOWN_BUDGET_MS, runDaemonReplacement, type ShutdownRpcResult } from './daemonReplacement';
 import { keepOlderDaemon } from '../../shared/daemon/daemonCompat';
 import type { DaemonExitWatch } from './daemonExitWatch';
 import { hangDumpForPid } from '../../daemon/hangEvidence';
@@ -96,10 +96,10 @@ export interface DaemonReplacementHooks {
   raceShutdown: (client: DaemonClient, timeoutMs: number) => Promise<ShutdownRpcResult>;
   /**
    * Ask the old daemon to end and leave its panes, still running, for the one
-   * started next (`daemon.handOver`). Not acked when it cannot: it refused and
-   * goes on as it was, or it predates the call.
+   * started next (`daemon.handOver`). Not acked when it cannot: `refused`,
+   * and it goes on as it was, or it predates the call. Neither: it did not answer.
    */
-  handOver?: (client: DaemonClient, timeoutMs: number) => Promise<ShutdownRpcResult & { reason?: string }>;
+  handOver?: (client: DaemonClient, timeoutMs: number) => Promise<ShutdownRpcResult & { refused?: boolean; reason?: string }>;
   /** Everything slow the next daemon needs, before the panes wait for it. False: it cannot take them. */
   prepareHandOver?: () => Promise<boolean>;
   checkLiveness: (pid: number) => ProcessLiveness;
@@ -195,6 +195,9 @@ const BUSY_LAG_WARN_MS = 1_000;
 /** Tries at reading the connected daemon's start time, and the wait between them. */
 const BIND_ATTEMPTS = 3;
 const BIND_RETRY_MS = 1_000;
+/** Tries at starting the daemon that panes left by the last one wait for, and the wait between them. */
+const HANDED_SPAWN_ATTEMPTS = 3;
+const HANDED_SPAWN_RETRY_MS = 1_000;
 
 /** Where the daemon that answered this ping runs from. */
 function runtimeOf(pong: { ownRuntime?: unknown; runtimeExe?: unknown } | null | undefined): { ownRuntime: boolean; runtimeExe?: string } {
@@ -482,9 +485,18 @@ export class DaemonRespawnController {
       if (movable) this.movingPanes = new Promise((resolve) => { moved = () => { this.movingPanes = null; resolve(); }; });
       let handed: Awaited<ReturnType<NonNullable<DaemonReplacementHooks['handOver']>>> | undefined;
       try {
-        handed = movable ? await rep.handOver?.(client, REPLACEMENT_SHUTDOWN_BUDGET_MS) : undefined;
+        handed = movable ? await rep.handOver?.(client, HANDOVER_BUDGET_MS) : undefined;
+        // It went without an answer: its panes may wait for the next one all the same.
+        if (handed && !handed.acked && !handed.refused && !client.isConnected) handed = { ...handed, acked: true };
         if (handed?.acked) return await this.replaceStaleDaemon(client, answered, rep, verdict.reason, handed);
       } finally { moved(); }
+      if (handed && !handed.refused) {
+        // No word from it. It may still be leaving its panes, and a shutdown sent now would end them with it.
+        this.replacedOnceThisRun = true;
+        this.lastError = `the older daemon did not say whether its panes move: ${handed.reason ?? 'no answer'}`;
+        this.deps.logger.warn(this.lastError);
+        return client;
+      }
       if (handed) this.deps.logger.info(`the older daemon's panes do not move: ${handed.reason ?? 'no answer'}`);
       const kept = verdict.older && !verdict.epochOlder && !this.replaceKept ? keepOlderDaemon(pong) : null;
       if (kept?.keep) {
@@ -555,8 +567,8 @@ export class DaemonRespawnController {
       // Absent hook → always "not gone", i.e. exactly the pre-#545 behavior.
       isPipeGone: rep.isPipeGone ?? (async () => false),
       sleep,
-      // Panes that were left wait for a daemon, also when the app quits without them.
-      isCancelled: () => this.disposed && !(handed && !(rep.isFullShutdown?.() ?? false)),
+      // Panes that were left wait for a daemon, also when the app quits: one that goes on with them, or that ends them.
+      isCancelled: () => this.disposed && !handed,
       log: (level, msg) => { this.deps.logger[level](msg); },
     });
 
@@ -578,10 +590,27 @@ export class DaemonRespawnController {
     // 'old-daemon-dead' — spawn the fresh daemon through the normal path
     // (dead pid → stale-file cleanup → spawn, all existing launcher logic).
     let freshInfo: DaemonInfo;
-    try {
-      freshInfo = await this.deps.ensureDaemon();
-    } catch (err) {
-      this.lastError = `replacement spawn failed: ${this.stringifyError(err)}`;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        freshInfo = await this.deps.ensureDaemon();
+        break;
+      } catch (err) {
+        this.lastError = `replacement spawn failed: ${this.stringifyError(err)}`;
+        // Panes that were left wait a minute, and after a quit no respawn follows.
+        if (!handed || attempt >= HANDED_SPAWN_ATTEMPTS || err instanceof DaemonStartRefusedError) return null;
+        this.deps.logger.warn(`${this.lastError} — trying again for the panes that wait`);
+        await sleep(HANDED_SPAWN_RETRY_MS);
+      }
+    }
+    if (this.disposed && handed && (rep.isFullShutdown?.() ?? false)) {
+      // "Shut down completely" while the panes moved: only the daemon that took
+      // them can end them at once. It answers after it has them.
+      const ender = this.deps.createClient(freshInfo.pipeName, freshInfo.authToken);
+      const ended = await ender.connect()
+        .then(async (up) => up && (await rep.raceShutdown(ender, REPLACEMENT_SHUTDOWN_BUDGET_MS)).acked)
+        .catch(() => false);
+      await ender.disconnect().catch(() => { /* best-effort */ });
+      if (!ended && freshInfo.spawned && freshInfo.pid !== null) rep.killVerifiedPid(freshInfo.pid);
       return null;
     }
     if (this.disposed) {

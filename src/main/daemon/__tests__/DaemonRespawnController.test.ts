@@ -6,6 +6,7 @@ import {
   type DaemonReplacementHooks,
   type RespawnEvent,
 } from '../DaemonRespawnController';
+import { HANDOVER_BUDGET_MS } from '../daemonReplacement';
 import { DAEMON_PROTOCOL } from '../../../shared/daemon/daemonCompat';
 import type { DaemonClient } from '../../DaemonClient';
 import type { DaemonInfo } from '../launcher';
@@ -1078,7 +1079,7 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       expect(older.disconnectCalls).toBe(1);
     });
 
-    it.each([[false, 2], [true, 1]])('a quit while they move (ending the panes: %s) still starts the daemon that goes on with them, unless it ends them', async (fullShutdown, starts) => {
+    it.each([false, true])('a quit while they move still starts the daemon that goes on with them, or that ends them (a full shutdown: %s)', async (fullShutdown) => {
       let left!: () => void;
       const answered = new Promise<void>((resolve) => { left = resolve; });
       let asked!: () => void;
@@ -1095,7 +1096,9 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       });
       const older = new FakeDaemonClient();
       older.rpcImpl = async () => KEPT_PONG;
-      h.clientQueue.push(older);
+      const fresh = new FakeDaemonClient();
+      h.clientQueue.push(older, fresh);
+      const ended = vi.spyOn(hooks, 'raceShutdown');
       expect(h.controller.movingPanes).toBeNull();
       const installed = h.controller.bootstrap();
       await reached;
@@ -1104,10 +1107,53 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       h.controller.dispose();
       left();
       await moving;
-      expect(h.ensureDaemonCalls).toBe(starts);
+      expect(h.ensureDaemonCalls).toBe(2);
+      expect(ended.mock.calls.map(([client]) => client)).toEqual(fullShutdown ? [fresh] : []);
       expect(hooks.killCalls).toEqual([]);
       expect(await installed).toBeNull();
       expect(h.controller.movingPanes).toBeNull();
+    });
+
+    it('starts the next daemon again when it fails, also after a quit: the panes wait for it', async () => {
+      const hooks = Object.assign(makeReplacementHooks(), { handOver: async () => ({ acked: true, stateSaved: true }) });
+      let starting = 0;
+      const h = makeHarness({
+        replacement: hooks,
+        config: { healthIntervalMs: 0 },
+        ensureDaemonImpl: async () => {
+          if (++starting === 1) return { pid: 4242, authToken: 'tok', pipeName: 'pipe', spawned: false };
+          h.controller.dispose();
+          if (starting === 2) throw new Error('spawn failed once');
+          return { pid: 5000, authToken: 'tok2', pipeName: 'pipe', spawned: true };
+        },
+      });
+      const older = new FakeDaemonClient();
+      older.rpcImpl = async () => KEPT_PONG;
+      h.clientQueue.push(older);
+      const installed = h.controller.bootstrap();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await installed).toBeNull();
+      expect(h.ensureDaemonCalls).toBe(3);
+      expect(hooks.killCalls).toEqual([]);
+    });
+
+    it('is not shut down while it may still be leaving its panes: no answer is not a no', async () => {
+      const handOver = vi.fn(async () => ({ acked: false, reason: 'daemon.handOver race timeout' }));
+      const { installed, older, hooks, h } = await start({ ...KEPT_PONG, ownRuntime: false }, { handOver });
+      expect(handOver).toHaveBeenCalledWith(older, HANDOVER_BUDGET_MS);
+      expect(hooks.raceShutdownCalls).toBe(0);
+      expect(hooks.killCalls).toEqual([]);
+      // It goes on until it is done; the disconnect then finds the next one.
+      expect(installed).toBe(older);
+      expect(h.controller.keptOlderDaemon).toBeNull();
+    });
+
+    it('is followed by the next daemon when it goes without an answer', async () => {
+      const { installed, fresh, hooks } = await start(KEPT_PONG, {
+        handOver: async (client) => { client.disconnectSync(); return { acked: false, reason: 'DaemonClient disconnected' }; },
+      });
+      expect(installed).toBe(fresh);
+      expect(hooks.raceShutdownCalls).toBe(0);
     });
 
     it('is not asked for them, and nothing is prepared, when it never said it can', async () => {
@@ -1127,7 +1173,7 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
     });
 
     it('is kept when it refuses to hand them over', async () => {
-      const { installed, older, hooks, h } = await start(KEPT_PONG, { handOver: async () => ({ acked: false, reason: 'refused: a chat is working' }) });
+      const { installed, older, hooks, h } = await start(KEPT_PONG, { handOver: async () => ({ acked: false, refused: true, reason: 'refused: a chat is working' }) });
       expect(installed).toBe(older);
       expect(hooks.raceShutdownCalls).toBe(0);
       expect(h.controller.keptOlderDaemon).toEqual({ version: '3.16.0' });

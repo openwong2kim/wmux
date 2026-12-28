@@ -294,7 +294,13 @@ impl State {
     }
     /// Whether reads take nothing now. Once the child has exited, no reason
     /// holds: they are cleared here, before the read that follows the exit.
+    /// While the output is being left (`leave_output`) none holds either, and
+    /// they hold again when the move is called off.
     fn output_held(&self) -> bool {
+        #[cfg(windows)]
+        if self.leave.load(Ordering::Acquire) {
+            return false;
+        }
         let mut holds = self.holds.lock().unwrap_or_else(|p| p.into_inner());
         if !holds.is_empty()
             && self
@@ -1140,10 +1146,10 @@ impl NativeTransport {
             fn CancelSynchronousIo(thread: *mut std::ffi::c_void) -> i32;
         }
         let Some(reader) = &self.reader else { return };
-        // A viewer that holds the output must not keep it from ending here.
-        let mut holds = self.state.holds.lock().unwrap_or_else(|p| p.into_inner());
+        // Also lifts what holds the output (`output_held`): a viewer must not
+        // keep it from ending here. Under the lock, as `hold` checks it there.
+        let holds = self.state.holds.lock().unwrap_or_else(|p| p.into_inner());
         self.state.leave.store(true, Ordering::Release);
-        holds.clear();
         drop(holds);
         let Ok(thread) = std::os::windows::io::AsHandle::as_handle(reader).try_clone_to_owned()
         else {
@@ -1167,7 +1173,11 @@ impl NativeTransport {
         }
         self.state.leave.store(false, Ordering::Release);
         let (tx, rx) = sync_channel::<Vec<u8>>(CHANNEL_READS);
-        self.start_reader(tx)?;
+        if let Err(e) = self.start_reader(tx) {
+            // Still left, so that it can be tried again.
+            self.state.leave.store(true, Ordering::Release);
+            return Err(e);
+        }
         self.receiver = Some(rx);
         self.eof = false;
         Ok(())
