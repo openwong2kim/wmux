@@ -1151,12 +1151,16 @@ export default function AppLayout() {
   // (the ref intentionally stays false then — see the save guards below).
   const [sessionLoaded, setSessionLoaded] = useState(false);
   const [sessionLoadFailed, setSessionLoadFailed] = useState(false);
+  // A clean recovery from corrupt session slots has no idea which folders the
+  // lost layout held; keep layout-dependent cleanup off while the dated marker
+  // says so.
+  const [sessionLayoutUnknown, setSessionLayoutUnknown] = useState(false);
   // New agent sessions counted by main, toward the sidebar's star row. Taken
   // only once the saved session is restored, so loadSession cannot drop them.
   useStarPromptSessionBridge(sessionLoaded);
   // Company seat worktrees nothing uses any more: swept once the saved
   // session is in the store (its folders are kept), and after a workspace goes.
-  useCompanySeatSweep(sessionLoaded);
+  useCompanySeatSweep(sessionLoaded, sessionLayoutUnknown);
   // Fix 0: monotonic startup generation counter. Each mount-effect run
   // bumps it; the startup catch only applies its fallback if its own
   // gen still matches the current ref. Prevents a stale startup from
@@ -1548,7 +1552,9 @@ export default function AppLayout() {
         // blank-terminal exactly as if reconcile never happened.
         const { saved, daemonConnected } = await loadSessionThenDaemonDecision({
           load: async () => {
-            const saved = await window.electronAPI.session.load();
+            const loaded = await window.electronAPI.session.load();
+            const saved = loaded.data;
+            if (loaded.layoutUnknown) setSessionLayoutUnknown(true);
             // loadSession switches to the session's language in the same tick,
             // so its table loads first. index.tsx has normally loaded it already.
             if (saved) await loadLocale(sessionLocaleOf(saved));

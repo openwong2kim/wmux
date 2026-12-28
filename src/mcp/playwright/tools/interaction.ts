@@ -664,7 +664,7 @@ interface ApproachTarget {
   click(options?: { position?: { x: number; y: number }; trial?: boolean }): Promise<void>;
   dblclick(options?: { position?: { x: number; y: number } }): Promise<void>;
   scrollIntoViewIfNeeded?(): Promise<void>;
-  evaluate?(fn: (node: Element) => unknown): Promise<unknown>;
+  evaluate?(fn: (node: Element, arg?: unknown) => unknown, arg?: unknown): Promise<unknown>;
 }
 
 interface ApproachPage {
@@ -678,6 +678,40 @@ interface ApproachPage {
  * could achieve is landing on a border.
  */
 const MIN_OFFSET_SIZE_PX = 24;
+
+/**
+ * Runs in the page. `at` is a point in `node`'s bounding box, as fractions of
+ * it. That box also holds what is not the element: the text beside a link that
+ * runs over two lines, the corners around a rotated element. When a press at
+ * `at` would miss, this gives a point where one lands: the same place within
+ * one of its lines, or a line's middle. Undefined when `at` is fine, and when
+ * no point tried lands, so that a covered element is waited for as before.
+ *
+ * Lands means on the element or inside it, slots included, or on the button or
+ * link it is in, as Playwright's own check has it. A container does not count:
+ * beside a link, that is the paragraph.
+ */
+function pointThatLands(node: Element, at: unknown): { x: number; y: number } | undefined {
+  const { x: fx, y: fy } = at as { x: number; y: number };
+  const root = node.getRootNode() as Document | ShadowRoot;
+  const box = node.getBoundingClientRect();
+  const aim = (!node.matches('input,textarea,select') && node.closest('button,[role="button"],a,[role="link"]')) || node;
+  const lands = (x: number, y: number): boolean => {
+    // Playwright adds the border to the position it is given.
+    let hit: Node | null = root.elementFromPoint(x + node.clientLeft, y + node.clientTop);
+    while (hit && hit !== aim) hit = (hit as Element).assignedSlot || hit.parentNode || (hit as ShadowRoot).host;
+    return !!hit;
+  };
+  if (lands(box.left + box.width * fx, box.top + box.height * fy)) return undefined;
+  for (const line of Array.from(node.getClientRects())) {
+    for (const [u, v] of [[fx, fy], [0.5, 0.5]]) {
+      const x = line.left + line.width * u;
+      const y = line.top + line.height * v;
+      if (lands(x, y)) return { x: (x - box.left) / box.width, y: (y - box.top) / box.height };
+    }
+  }
+  return undefined;
+}
 
 /**
  * Click `el`, but move the pointer there first and land off-centre.
@@ -733,11 +767,19 @@ export async function clickWithApproach(
   }
 
   // A small control has no room for a meaningful offset — aim at the centre.
-  const target = beside
+  let target = beside
     ? { x: box.x + beside.position.x, y: box.y + beside.position.y }
     : box.width < MIN_OFFSET_SIZE_PX || box.height < MIN_OFFSET_SIZE_PX
       ? { x: box.x + box.width / 2, y: box.y + box.height / 2 }
       : clickPointInBox(box);
+
+  // Ask the page once whether that point is the element. No answer: go on with it.
+  if (!beside) {
+    const landing = (await el
+      .evaluate?.(pointThatLands, { x: (target.x - box.x) / box.width, y: (target.y - box.y) / box.height })
+      .catch(() => undefined)) as { x: number; y: number } | undefined;
+    if (typeof landing?.x === 'number') target = { x: box.x + landing.x * box.width, y: box.y + landing.y * box.height };
+  }
 
   // Still off-screen, or in a frame whose coordinates we cannot place: a path
   // to a point outside the viewport is worse than no path at all.
@@ -802,10 +844,9 @@ export async function clickWithApproach(
     // from Playwright's wait AFTER the press, not a missed click. A second
     // click would press the element again — a second popup, a second submit.
     if (popup?.fired()) return 'mouse';
-    // The element moved, something now covers the point we aimed at, or the
-    // element is rotated so a point inside its axis-aligned box is outside the
-    // element itself. Playwright's own centre-targeted click resolves all
-    // three, so give it exactly one go before surfacing the failure.
+    // The element moved, or something covers the point we aimed at. Playwright's
+    // own centre-targeted click may still land, so give it exactly one go
+    // before surfacing the failure.
     await plainClick();
   }
   return 'mouse';

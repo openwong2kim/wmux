@@ -67,6 +67,14 @@ describe('applyLayoutHold', () => {
     expect(orphan).not.toHaveProperty('heldAt');
   });
 
+  it('can stamp listed sessions while preserving holds for unlisted ones', () => {
+    const shown = running('shown', { state: 'attached' });
+    const previouslyHeld = running('held', { heldAt: '2026-09-30T00:00:00.000Z' });
+    expect(applyLayoutHold([shown, previouslyHeld], new Set(['shown']), now, { preserveUnlisted: true })).toBe(true);
+    expect(shown.heldAt).toBe(new Date(now).toISOString());
+    expect(previouslyHeld.heldAt).toBe('2026-09-30T00:00:00.000Z');
+  });
+
   it('leaves suspended and ended records alone, and changes nothing for a fresh mark', () => {
     const heldAt = new Date(now - HOLD_RESTAMP_MS + 1).toISOString();
     const records = [suspended({ heldAt }), running('ended', { state: 'dead' }), running('fresh', { heldAt })];
