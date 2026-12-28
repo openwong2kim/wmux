@@ -5,18 +5,23 @@ import type { SessionData } from '../../shared/types';
 import type { PersistedShape } from '../metadata/MetadataStore';
 import { METADATA_SCHEMA_VERSION } from '../metadata/MetadataStore';
 import {
-  applyMigrations,
   atomicReadJSONSync,
   atomicWriteJSON,
   atomicWriteJSONSync,
-  BACKUP_SUFFIXES,
   createMigrator,
   SESSION_DATA_REGISTRY,
+  stateSlotsOnDisk,
 } from '../../daemon/util/atomicWrite';
+import { LAYOUT_HELD_TTL_HOURS } from '../../daemon/heldSessions';
 import { AsyncQueue } from '../../daemon/util/AsyncQueue';
 
 const DEBOUNCE_MS = 30_000;
 const QUEUE_KEY = 'session';
+
+/** Dated marker next to session.json: this profile recovered from corrupt
+ *  slots, so the layout it used to hold is unknown. Honoured for
+ *  LAYOUT_HELD_TTL_HOURS so holds and layout-dependent cleanup stay safe. */
+export const LAYOUT_UNKNOWN_MARKER_FILE = 'session-layout-unknown.json';
 
 export class SessionManager {
   /**
@@ -229,12 +234,36 @@ export class SessionManager {
   }
 
   /**
-   * True when load() recovered from a session where every slot was corrupt.
-   * The fresh session contains no information about the previous layout, so a
-   * layout report must not release holds of terminals that layout used to hold.
+   * True while this run or the dated marker next to session.json remembers a
+   * clean recovery from corrupt slots. The marker lasts as long as a layout
+   * hold (LAYOUT_HELD_TTL_HOURS), so later boots keep preserving the terminals
+   * the lost layout may have held and skip cleanup that needs its keep set.
    */
-  hasUnknownPriorLayout(): boolean {
-    return this.priorLayoutUnknown;
+  hasUnknownPriorLayout(now: number = Date.now()): boolean {
+    if (this.priorLayoutUnknown) return true;
+    try {
+      const parsed: unknown = JSON.parse(fs.readFileSync(this.layoutUnknownMarkerPath, 'utf8'));
+      const at = typeof parsed === 'object' && parsed !== null
+        ? (parsed as Record<string, unknown>)['at']
+        : undefined;
+      if (typeof at !== 'number' || !Number.isFinite(at)) return false;
+      return now - at < LAYOUT_HELD_TTL_HOURS * 60 * 60 * 1000;
+    } catch {
+      return false;
+    }
+  }
+
+  private get layoutUnknownMarkerPath(): string {
+    return path.join(path.dirname(this.filePath), LAYOUT_UNKNOWN_MARKER_FILE);
+  }
+
+  private markUnknownPriorLayout(now: number = Date.now()): void {
+    this.priorLayoutUnknown = true;
+    try {
+      fs.writeFileSync(this.layoutUnknownMarkerPath, `${JSON.stringify({ at: now })}\n`, 'utf8');
+    } catch (err) {
+      console.warn('[SessionManager] could not write layout recovery marker:', err);
+    }
   }
 
   /** Await any queued async writes. Also cancels the pending debounce timer. */
@@ -506,7 +535,15 @@ export class SessionManager {
     // the renderer's startup catch runs the clearAllPtyState fallback with
     // sessionLoadedRef=false, which gates ALL saves — the on-disk layout
     // survives for the next boot.
-    const hadFile = fs.existsSync(this.filePath);
+    //
+    // Checked before the read: a validator rejection quarantines (moves) the
+    // file during the read, and a boot-time targeted read (e.g.
+    // readSpellcheckEnabled) may already have quarantined it before load runs.
+    // stateSlotsOnDisk counts kept copies, so either still looks like a
+    // session existed rather than a first launch.
+    const hadSession = stateSlotsOnDisk(this.filePath);
+    let unreadable = false;
+    let migratorFailed = false;
     try {
       // T7: wire the lazy-migration hook. Production registry ships
       // as identity (v1, no steps) and `createMigrator` safely
@@ -518,24 +555,34 @@ export class SessionManager {
         SESSION_DATA_REGISTRY,
         this.filePath,
       );
+      const trackedMigrator = (data: unknown, fromVersion: number): { data: SessionData; version: number } => {
+        try {
+          return migrator(data, fromVersion);
+        } catch (err) {
+          migratorFailed = true;
+          throw err;
+        }
+      };
       const loaded = atomicReadJSONSync<SessionData>(this.filePath, {
         validate: SessionManager.isSessionData,
-        migrator,
+        migrator: trackedMigrator,
+        onUnreadable: () => { unreadable = true; },
       });
       // The atomic-read helper swallows read/validate failures internally
-      // (falls through the .bak chain, then returns null) — so a locked or
-      // fully-corrupt-with-backups file surfaces as null, indistinguishable
-      // from first launch. Promote that to an error when the file EXISTS:
-      // refusing to load is recoverable (next boot retries; the file is
-      // preserved for salvage), silently treating it as first launch is not
-      // (the next save overwrites the user's layout with the default).
-      if (loaded === null && hadFile) {
-        if (SessionManager.allSessionSlotsCorrupt(this.filePath)) {
+      // (falls through the .bak chain, then returns null). A read error on
+      // any slot, or a throwing migrator, means we cannot tell "corrupt" from
+      // "locked/unsupported": keep refusing so a good file is never replaced.
+      // Otherwise every slot was readable and invalid — nothing left to
+      // salvage — so start clean and remember that the old layout is unknown.
+      if (loaded === null) {
+        if (unreadable || migratorFailed) {
+          throw new Error('session.json exists but could not be read/validated — refusing to treat as first launch');
+        }
+        if (hadSession) {
           console.warn('[SessionManager] session.json and all backups are corrupt — starting a clean session');
-          this.priorLayoutUnknown = true;
+          this.markUnknownPriorLayout();
           return null;
         }
-        throw new Error('session.json exists but could not be read/validated — refusing to treat as first launch');
       }
       // v2 RCA fix (axis A ③): log which ptyIds we actually loaded. Correlated
       // with the daemon's recovery log, a mismatch here is the fossil-reattach
@@ -544,7 +591,7 @@ export class SessionManager {
       return loaded;
     } catch (err) {
       console.error('[SessionManager] Failed to load session:', err);
-      if (hadFile) throw err;
+      if (hadSession || unreadable || migratorFailed) throw err;
       return null;
     }
   }
@@ -588,50 +635,6 @@ export class SessionManager {
       }
     }
     return ids;
-  }
-
-  /**
-   * True when every session slot that exists is readable but invalid: either
-   * JSON.parse fails (a zero-filled or truncated file) or the decoded payload
-   * fails SessionData validation after the migrations load() applies. A
-   * missing slot is skipped, while any other read error (EBUSY/EACCES) returns
-   * false: those bytes may be fine, so the caller must keep the file untouched
-   * and rethrow as before. Read directly instead of probing with existsSync,
-   * which reports false for some access failures. Slots already quarantined by
-   * atomicReadJSONSync are gone from disk; with no readable slot left there is
-   * nothing to salvage, so an empty set counts as corrupt.
-   */
-  private static allSessionSlotsCorrupt(filePath: string): boolean {
-    const slots = [filePath, ...BACKUP_SUFFIXES.map((suffix) => `${filePath}${suffix}`)];
-    for (const slot of slots) {
-      let raw: string;
-      try {
-        raw = fs.readFileSync(slot, 'utf8');
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException | undefined)?.code;
-        if (code === 'ENOENT' || code === 'ENOTDIR') continue;
-        return false;
-      }
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(raw);
-      } catch {
-        continue;
-      }
-      try {
-        const version =
-          typeof parsed === 'object' && parsed !== null && typeof (parsed as Record<string, unknown>)['version'] === 'number'
-            ? ((parsed as Record<string, unknown>)['version'] as number)
-            : 0;
-        const migrated = applyMigrations<unknown>(parsed, version, SESSION_DATA_REGISTRY).data;
-        if (SessionManager.isSessionData(migrated)) return false;
-      } catch {
-        // A migration failure is not proof the file is corrupt; keep the
-        // conservative throw so a readable older session is never discarded.
-        return false;
-      }
-    }
-    return true;
   }
 
   /**

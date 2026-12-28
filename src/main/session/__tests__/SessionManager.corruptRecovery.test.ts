@@ -20,7 +20,9 @@ vi.mock('electron', () => ({
   },
 }));
 
-import { SessionManager } from '../SessionManager';
+import { LAYOUT_UNKNOWN_MARKER_FILE, SessionManager } from '../SessionManager';
+import { SESSION_DATA_REGISTRY } from '../../../daemon/util/atomicWrite';
+import { LAYOUT_HELD_TTL_HOURS } from '../../../daemon/heldSessions';
 import type { SessionData } from '../../../shared/types';
 
 const SESSION_SLOTS = ['', '.bak', '.bak.1', '.bak.2', '.bak.3'] as const;
@@ -32,6 +34,10 @@ function freshDir(): void {
 
 function sessionPath(suffix: (typeof SESSION_SLOTS)[number] = ''): string {
   return path.join(tmpRoot, `session.json${suffix}`);
+}
+
+function markerPath(): string {
+  return path.join(tmpRoot, LAYOUT_UNKNOWN_MARKER_FILE);
 }
 
 function makeSession(ptyId: string): SessionData {
@@ -78,13 +84,58 @@ describe('SessionManager — corrupt session recovery', () => {
     expect(sm.load()).toBeNull();
     expect(warningLines(warn).some((line) => line.includes('all backups are corrupt'))).toBe(true);
     expect(sm.hasUnknownPriorLayout()).toBe(true);
+    expect(fs.existsSync(markerPath())).toBe(true);
+    expect(typeof (JSON.parse(fs.readFileSync(markerPath(), 'utf8')) as { at: unknown }).at).toBe('number');
 
     // The recovered session can save again, and the unreadable primary is kept
     // in corrupted/ by the atomic write path rather than silently thrown away.
     sm.save(makeSession('pty-recovered'));
     expect(new SessionManager().load()?.workspaces[0]?.id).toBe('ws-1');
+    // The dated marker keeps the unknown-layout state true across instances.
+    expect(new SessionManager().hasUnknownPriorLayout()).toBe(true);
     const kept = fs.readdirSync(path.join(tmpRoot, 'corrupted'));
     expect(kept.some((name) => name.startsWith('session.json.') && name.endsWith('.bak'))).toBe(true);
+  });
+
+  it('honours the layout-unknown marker for LAYOUT_HELD_TTL_HOURS and then expires it', () => {
+    const at = Date.parse('2026-12-28T00:00:00.000Z');
+    fs.writeFileSync(markerPath(), JSON.stringify({ at }), 'utf8');
+    const sm = new SessionManager();
+    const ttlMs = LAYOUT_HELD_TTL_HOURS * 60 * 60 * 1000;
+    expect(sm.hasUnknownPriorLayout(at + ttlMs - 1)).toBe(true);
+    expect(sm.hasUnknownPriorLayout(at + ttlMs)).toBe(false);
+  });
+
+  it('recovers after a boot-time targeted read already quarantined the invalid primary', () => {
+    fs.writeFileSync(sessionPath(), JSON.stringify({ workspaces: 'not-an-array', activeWorkspaceId: 'ws-1' }), 'utf8');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const sm = new SessionManager();
+
+    expect(sm.readSpellcheckEnabled()).toBeNull();
+    expect(fs.existsSync(sessionPath())).toBe(false);
+    expect(sm.hasUnknownPriorLayout()).toBe(false);
+
+    expect(sm.load()).toBeNull();
+    expect(sm.hasUnknownPriorLayout()).toBe(true);
+    expect(fs.existsSync(markerPath())).toBe(true);
+    expect(warningLines(warn).some((line) => line.includes('all backups are corrupt'))).toBe(true);
+  });
+
+  it('does not recover when a migration throws', () => {
+    fs.writeFileSync(sessionPath(), JSON.stringify(makeSession('pty-migrator')), 'utf8');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const steps = SESSION_DATA_REGISTRY.steps;
+    try {
+      SESSION_DATA_REGISTRY.steps = [{
+        fromVersion: 0,
+        toVersion: 1,
+        migrate: () => { throw new Error('migration failed'); },
+      }];
+      expect(() => new SessionManager().load()).toThrow('refusing to treat as first launch');
+      expect(fs.existsSync(markerPath())).toBe(false);
+    } finally {
+      SESSION_DATA_REGISTRY.steps = steps;
+    }
   });
 
   it('keeps the prior-layout flag clear for a first launch and a valid backup load', () => {
@@ -174,28 +225,24 @@ describe('SessionManager — corrupt session recovery', () => {
     expect(warningLines(warn).some((line) => line.includes('all backups are corrupt'))).toBe(false);
   });
 
-  it('still throws when a corrupt primary has a backup that cannot be read', () => {
-    fs.writeFileSync(sessionPath(), Buffer.alloc(256));
-    fs.writeFileSync(sessionPath('.bak'), Buffer.alloc(256));
+  it('still throws when a slot is unreadable on the first read, even if a later read would succeed', () => {
+    writeZeroSlots();
     const read = fs.readFileSync.bind(fs);
-    const exists = fs.existsSync.bind(fs);
+    let bakReads = 0;
     vi.spyOn(fs, 'readFileSync').mockImplementation(((file: fs.PathOrFileDescriptor, options?: unknown) => {
       if (String(file).endsWith('.bak')) {
-        throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' });
+        bakReads += 1;
+        if (bakReads === 1) throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' });
+        return '\0'.repeat(256);
       }
       return read(file, options as never);
     }) as typeof fs.readFileSync);
-    // existsSync reports false for some access failures; the scan must still
-    // attempt the read and treat the failure as an unresolved slot.
-    vi.spyOn(fs, 'existsSync').mockImplementation((file) => {
-      if (String(file).endsWith('.bak')) return false;
-      return exists(file);
-    });
 
     expect(() => new SessionManager().load()).toThrow('refusing to treat as first launch');
-    // The unreadable slot is not treated as corrupt and is left on disk untouched.
+    // The first read's error is final: no second scan, and no recovery marker.
+    expect(bakReads).toBe(1);
     expect(read(sessionPath()).equals(Buffer.alloc(256))).toBe(true);
-    expect(exists(sessionPath('.bak'))).toBe(true);
-    expect(exists(path.join(tmpRoot, 'corrupted'))).toBe(false);
+    expect(fs.existsSync(markerPath())).toBe(false);
+    expect(fs.existsSync(path.join(tmpRoot, 'corrupted'))).toBe(false);
   });
 });
