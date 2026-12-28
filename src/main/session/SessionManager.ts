@@ -5,9 +5,11 @@ import type { SessionData } from '../../shared/types';
 import type { PersistedShape } from '../metadata/MetadataStore';
 import { METADATA_SCHEMA_VERSION } from '../metadata/MetadataStore';
 import {
+  applyMigrations,
   atomicReadJSONSync,
   atomicWriteJSON,
   atomicWriteJSONSync,
+  BACKUP_SUFFIXES,
   createMigrator,
   SESSION_DATA_REGISTRY,
 } from '../../daemon/util/atomicWrite';
@@ -83,6 +85,7 @@ export class SessionManager {
         atomicWriteJSONSync(this.filePath, this.pendingData, {
           validate: SessionManager.isSessionData,
           rotationEnabled: true,
+          durable: true,
         });
         this.pendingData = null;
       }
@@ -95,6 +98,10 @@ export class SessionManager {
    * .tmp → session.json. If the process crashes mid-write, only the
    * .tmp file is corrupted; the original session.json (or .bak)
    * remains intact.
+   *
+   * Every session write is durable (the temp file is fsynced before the
+   * rename): a hard power loss or bugcheck can otherwise replay the
+   * directory entries while the file data is still zero-filled.
    *
    * Synchronous — used by IPC handlers and the Windows session-end
    * emergency path, both of which require the write to complete
@@ -111,6 +118,7 @@ export class SessionManager {
       atomicWriteJSONSync(this.filePath, data, {
         validate: SessionManager.isSessionData,
         rotationEnabled: true,
+        durable: true,
       });
       this.pendingData = null;
       this.lastCommittedEpoch = epoch;
@@ -165,6 +173,7 @@ export class SessionManager {
       await atomicWriteJSON(this.filePath, payload, {
         validate: SessionManager.isSessionData,
         rotationEnabled: true,
+        durable: true,
       });
       this.lastCommittedEpoch = Math.max(this.lastCommittedEpoch, epoch);
       if (this.pendingData === payload) {
@@ -179,6 +188,7 @@ export class SessionManager {
         await atomicWriteJSON(this.filePath, sync.data, {
           validate: SessionManager.isSessionData,
           rotationEnabled: true,
+          durable: true,
         });
         restoredEpoch = sync.epoch;
         console.log(
@@ -254,6 +264,7 @@ export class SessionManager {
         atomicWriteJSONSync(this.filePath, data, {
           validate: SessionManager.isSessionData,
           rotationEnabled: true,
+          durable: true,
         });
         // v2 RCA fix (axis A ③): session-end's LAST write must be observable too
         // — same ptyId summary as save()/load() so a reboot postmortem can see
@@ -509,6 +520,10 @@ export class SessionManager {
       // preserved for salvage), silently treating it as first launch is not
       // (the next save overwrites the user's layout with the default).
       if (loaded === null && hadFile) {
+        if (SessionManager.allSessionSlotsCorrupt(this.filePath)) {
+          console.warn('[SessionManager] session.json and all backups are corrupt — starting a clean session');
+          return null;
+        }
         throw new Error('session.json exists but could not be read/validated — refusing to treat as first launch');
       }
       // v2 RCA fix (axis A ③): log which ptyIds we actually loaded. Correlated
@@ -562,6 +577,47 @@ export class SessionManager {
       }
     }
     return ids;
+  }
+
+  /**
+   * True when every session slot that exists is readable but invalid: either
+   * JSON.parse fails (a zero-filled or truncated file) or the decoded payload
+   * fails SessionData validation after the migrations load() applies. A read
+   * error (EBUSY/EACCES) returns false: those bytes may be fine, so the caller
+   * must keep the file untouched and rethrow as before. Slots already
+   * quarantined by atomicReadJSONSync are gone from disk; with no readable slot
+   * left there is nothing to salvage, so an empty set counts as corrupt.
+   */
+  private static allSessionSlotsCorrupt(filePath: string): boolean {
+    const slots = [filePath, ...BACKUP_SUFFIXES.map((suffix) => `${filePath}${suffix}`)];
+    for (const slot of slots) {
+      if (!fs.existsSync(slot)) continue;
+      let raw: string;
+      try {
+        raw = fs.readFileSync(slot, 'utf8');
+      } catch {
+        return false;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        continue;
+      }
+      try {
+        const version =
+          typeof parsed === 'object' && parsed !== null && typeof (parsed as Record<string, unknown>)['version'] === 'number'
+            ? ((parsed as Record<string, unknown>)['version'] as number)
+            : 0;
+        const migrated = applyMigrations<unknown>(parsed, version, SESSION_DATA_REGISTRY).data;
+        if (SessionManager.isSessionData(migrated)) return false;
+      } catch {
+        // A migration failure is not proof the file is corrupt; keep the
+        // conservative throw so a readable older session is never discarded.
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
