@@ -201,7 +201,8 @@ setInterval(() => {}, 1000);
     const id = 'moved-pane';
     await rpc('daemon.createSession', { id, cwd: home, cols: 100, rows: 30, ...running(program, started) });
     const pids = (await until(() => fs.readFileSync(started, 'utf8'), (s) => s.endsWith('.'), 'both programs start')).split(' ').slice(0, 2).map(Number);
-    expect(await rpc('daemon.handOver')).toMatchObject({ status: 'ok', panes: 1 });
+    // Asked twice at once, it leaves them once.
+    for (const answer of await Promise.all([rpc('daemon.handOver'), rpc('daemon.handOver')])) expect(answer).toMatchObject({ status: 'ok', panes: 1 });
     await until(() => first.exitCode, (code) => code === 0, 'the first daemon ends');
     const second = await startDaemon();
     expect(pids.map(alive)).toEqual([true, true]);
