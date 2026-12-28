@@ -4,4 +4,4 @@
 
 /// Passed as the reaper's first argument. A reaper that speaks another one
 /// exits at once, and the daemon runs without it.
-pub(crate) const PROTOCOL: &str = "3";
+pub(crate) const PROTOCOL: &str = "4";

@@ -156,11 +156,39 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
     await until(() => second.exitCode, (code) => code !== null, 'the second daemon ends');
   }, 120_000);
 
+  // The crash case is Windows only: elsewhere a pane is its daemon's child.
+  it.runIf(win)('a crash leaves the pane to the next daemon, but not twice in a row', async () => {
+    fs.mkdirSync(home, { recursive: true });
+    const program = path.join(home, 'program.cjs');
+    const started = path.join(home, 'started-crash');
+    fs.writeFileSync(program, PROGRAM);
+    const first = await startDaemon();
+    const id = 'crash-pane';
+    await rpc('daemon.createSession', { id, cwd: home, cols: 100, rows: 30, ...running(program, started) });
+    const pid = Number(await until(() => fs.readFileSync(started, 'utf8').trim(), (s) => /^\d+$/.test(s), 'the program starts'));
+    await until(() => text(id), (s) => ticks(s).length > 5, 'its output');
+    // TerminateProcess: the daemon runs nothing more.
+    first.kill();
+    await until(() => fs.existsSync(path.join(home, 'pane-handover.json')), (there) => there, 'the reaper says where the pane is');
+    expect(alive(pid)).toBe(true);
+
+    const second = await startDaemon();
+    const now = ticks(await until(() => text(id), (s) => ticks(s).length > 0, 'the pane goes on')).pop()!;
+    await until(() => text(id), (s) => (ticks(s).pop() ?? 0) > now + 20, 'its output goes on');
+    expect(alive(pid)).toBe(true);
+    expect(fs.readFileSync(started, 'utf8')).toBe(`${pid}\n`);
+    expect(await rpc('daemon.listSessions')).toEqual([expect.objectContaining({ id, state: 'detached' })]);
+
+    second.kill();
+    await until(() => alive(pid), (up) => !up, 'a second crash soon after ends the pane');
+    expect(fs.existsSync(path.join(home, 'pane-handover.json'))).toBe(false);
+  }, 120_000);
+
   // The console host of a pane that moved is the first daemon's child, not the second's. If the second
   // does not know it, the pane's programs look like ones a terminal took over, which a close leaves running.
   // Windows itself ends the first program seconds after the console closed, and Node's job then ends what it
   // started. So the second one is detached: nothing but the pane's stop ends that.
-  it.runIf(process.platform === 'win32')('closing a pane that moved ends a program that ignores it, and a detached one it started', async () => {
+  it.runIf(win)('closing a pane that moved ends a program that ignores it, and a detached one it started', async () => {
     fs.mkdirSync(home, { recursive: true });
     const program = path.join(home, 'stays.cjs');
     const started = path.join(home, 'stays-pids');
@@ -378,13 +406,17 @@ require(process.argv[1]);
     }
     expect(await panes()).toEqual(before);
     expect(await text('runs-on')).toContain(printed);
-    if (win) return;
-    // An exited child nobody collected still counts as alive.
-    await until(() => alive(Number(read('helper'))), (up) => !up, 'the helper is collected');
-    // The shells were its children too, and their exits are still the panes' to report.
-    const shells = before.map(([, pid]) => pid);
-    expect(read('children').split(',').map(Number)).toEqual(expect.arrayContaining(shells));
-    process.kill(shells[0], 'SIGKILL');
-    await until(() => rpc<Array<{ id: string; state: string; exitCode?: number | null }>>('daemon.listSessions'), (all) => all.find((x) => x.id === 'offered')?.state !== 'detached', 'its exit is reported');
+    if (!win) {
+      // An exited child nobody collected still counts as alive.
+      await until(() => alive(Number(read('helper'))), (up) => !up, 'the helper is collected');
+      // The shells were its children too, and their exits are still the panes' to report.
+      const shells = before.map(([, pid]) => pid);
+      expect(read('children').split(',').map(Number)).toEqual(expect.arrayContaining(shells));
+      process.kill(shells[0], 'SIGKILL');
+      await until(() => rpc<Array<{ id: string; state: string; exitCode?: number | null }>>('daemon.listSessions'), (all) => all.find((x) => x.id === 'offered')?.state !== 'detached', 'its exit is reported');
+    }
+    // A killed daemon leaves its panes for a minute, and their shells stand in the folder that goes next.
+    await rpc('daemon.shutdown');
+    await until(() => daemons.at(-1)!.exitCode, (code) => code !== null, 'the last daemon ends');
   }, 120_000);
 });

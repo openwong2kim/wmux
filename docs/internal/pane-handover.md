@@ -137,17 +137,45 @@ the next daemon, up to three times, and then quits. "Shut down completely" does
 the same and then ends that daemon, which ends the panes: the holder has no
 request for it.
 
+Whoever removes `pane-handover.json` has the panes. A daemon that cannot remove
+it takes nothing and restores the sessions. At the end of the minute the holder
+removes it and stops the panes; when it is gone by then, a daemon is taking them,
+and the holder waits once more as long.
+
 ## Crash
 
-The daemon's own job ends OpenConsole together with a crashed daemon. The holder
-gets a copy of that job as well, so the job no longer closes by itself. When the
-daemon goes without a word, the holder ends the job's members that are not a held
-pane's console, waits for the next daemon for the grace period, and gives it the
-panes the same way. This needs the handles handed over when a pane opens rather
-than at the handover.
+Windows only: elsewhere a pane is its daemon's child.
 
-A pane whose output crashes the daemon would crash the next one too. A pane that
-was being read at two crashes in a row is therefore not adopted again.
+Nobody is there to hand the panes over, so the daemon does it ahead of time. Once
+it has recovered its sessions it tells the holder to stand by, and from then on
+gives it all six handles of each pane when the pane opens. The daemon's own job
+ends OpenConsole together with a crashed daemon, so the holder gets a copy of
+that job as well, and the job no longer closes by itself.
+
+When the daemon goes without a word, the holder writes the handover file, ends
+the members of that job that are not a pane's console (git helpers, chat agents),
+and waits for the next daemon for the same grace period. It knows no session ids,
+so it names each pane by its shell's pid. The app starts the next daemon, so with
+wmux closed the period runs out and the panes end.
+
+Windows gives a pid out again, so several saved sessions can carry the same one.
+The next daemon gives each pane to one session: the one whose recorded shell
+creation time matches the shell that runs now, and a running session before a
+suspended one where no time can be compared.
+
+What depended on the dead daemon is not adopted but recovered as after a restart:
+panes that ran Codex through the daemon's relay, and automation runs. So is a
+pane whose shell Windows did not let out of the daemon's job, because a job above
+refuses it: it ends with that job, so the holder is never given it.
+
+A pane whose output crashes the daemon would crash the next one too. So a daemon
+that took panes from a crash stands by only after it ran for a minute. A second
+crash within that minute ends the panes, as a crash did before.
+
+The app sometimes ends a daemon itself. A hung one is replaced, and its panes
+move as after a crash. "Quit and stop sessions" means the panes too, so it leaves
+`pane-handover.json.end`, and the holder then stops them at once, also when it
+was waiting already.
 
 ## Steps
 
