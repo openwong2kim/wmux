@@ -458,6 +458,32 @@ fn a_crash_stops_whole_panes_nobody_takes() {
 }
 
 #[test]
+fn a_daemon_that_took_the_file_in_time_may_finish_after_the_limit() {
+    let file = std::env::temp_dir().join(format!("wmux reaper slow {}.json", std::process::id()));
+    let taken = taken_event();
+    let (mut reaper, mut pane, _of_daemon) = crashed_standing_by(&file, taken, 5_000);
+    let by = Instant::now() + Duration::from_secs(4);
+    while !file.exists() && Instant::now() < by {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::remove_file(&file).unwrap();
+    assert!(!reaper.exits_within(6_500), "it is being taken");
+    assert!(alive(&mut pane.shell));
+    assert_ne!(unsafe { SetEvent(taken) }, 0);
+    assert!(reaper.exits_within(5_000));
+    assert!(alive(&mut pane.shell), "it stopped nothing");
+}
+
+#[test]
+fn a_daemon_that_took_the_file_and_never_finished_does_not_keep_the_panes() {
+    let file = std::env::temp_dir().join(format!("wmux reaper stuck {}.json", std::process::id()));
+    let (mut reaper, mut pane, _of_daemon) = crashed_standing_by(&file, taken_event(), 1_000);
+    let _ = std::fs::remove_file(&file);
+    assert!(ends_within(&mut pane.shell, 15_000));
+    assert!(reaper.exits_within(10_000));
+}
+
+#[test]
 fn a_crash_after_a_release_stops_nothing_of_that_pane() {
     let mut daemon = Daemon::start();
     let mut reaper = Reaper::start(&daemon);

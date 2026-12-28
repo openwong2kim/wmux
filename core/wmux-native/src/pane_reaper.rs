@@ -321,7 +321,6 @@ mod windows {
             }
             return true;
         }
-        let _ = std::fs::remove_file(&by.file);
         eprintln!("wmux-native pane-reaper: no daemon took the panes over");
         false
     }
@@ -331,17 +330,39 @@ mod windows {
         std::fs::remove_file(format!("{file}.end")).is_ok()
     }
 
-    /// Whether the next daemon signals within `ms` that it took the panes.
+    /// Whether the next daemon signals within `ms` that it took the panes. Who
+    /// removes the file has them (takePanes): a daemon that did so in time gets
+    /// as long again to finish, and one that comes later finds nothing.
     fn taken_in_time(taken: &Owned, ms: u32, file: Option<&str>) -> bool {
-        let until = Instant::now() + Duration::from_millis(ms.into());
+        let limit = Duration::from_millis(ms.into());
+        let mut until = Instant::now() + limit;
+        // Neither removed nor gone: another program has it open. For as long again too.
+        let give_up = until + limit;
+        let mut being_taken = false;
         loop {
             let left = until.saturating_duration_since(Instant::now());
             let slice = left.min(Duration::from_millis(250)).as_millis() as u32;
             if unsafe { WaitForSingleObject(taken.0, slice) } == WAIT_OBJECT_0 {
                 return true;
             }
-            if left.is_zero() || file.is_some_and(told_to_end) {
+            if file.is_some_and(told_to_end) {
+                let _ = file.map(std::fs::remove_file);
                 return false;
+            }
+            if !left.is_zero() {
+                continue;
+            }
+            let Some(file) = file.filter(|_| !being_taken) else {
+                return false;
+            };
+            match std::fs::remove_file(file) {
+                Ok(()) => return false,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    being_taken = true;
+                    until = Instant::now() + limit;
+                }
+                Err(_) if Instant::now() < give_up => std::thread::sleep(Duration::from_millis(50)),
+                Err(_) => return false,
             }
         }
     }
@@ -460,9 +481,6 @@ mod windows {
             let file = stand_by.as_ref().map(|by| by.file.as_str());
             if taken_in_time(&taken, ms, file) {
                 return 0;
-            }
-            if let Some(file) = file {
-                let _ = std::fs::remove_file(file);
             }
             eprintln!("wmux-native pane-reaper: no daemon took the panes over");
         } else if let Some(by) = &stand_by {

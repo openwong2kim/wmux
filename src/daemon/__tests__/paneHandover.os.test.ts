@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HandedPane } from '../../shared/nativeTerminalCore';
 import type { PtyHandover } from '../../shared/terminalPty';
-import { leavePanes, paneHolding, parseNextDaemon, CRASH_LOOP_MS, standByForCrash, takePanes, type LeavingPane } from '../paneHandover';
+import { keptShellPids, leavePanes, paneHolding, parseNextDaemon, CRASH_LOOP_MS, standByForCrash, takePanes, type LeavingPane } from '../paneHandover';
 
 /** For a handover, which names its sessions: nothing is looked up. */
 const NOBODY = { sessions: [], createdAt: () => { throw new Error('not asked'); } };
@@ -118,6 +118,16 @@ describe('takePanes', () => {
     expect(takePanes({ file, open: () => { throw new Error('PANE_HOLDER_GONE'); }, log, ...NOBODY })).toBeNull();
     expect(log).toHaveBeenLastCalledWith('warn', expect.stringContaining('PANE_HOLDER_GONE'));
   });
+
+  it.each(['ENOENT', 'EPERM'])('takes nothing when it cannot remove the file itself (%s): then the reaper may have, and stops the panes', (code) => {
+    fs.writeFileSync(file, JSON.stringify({ version: 1, holder: HOLDER, panes: [] }));
+    const open = vi.fn(() => ({ taken: () => true }));
+    const unlink = vi.spyOn(fs, 'unlinkSync').mockImplementationOnce(() => { throw Object.assign(new Error(code), { code }); });
+    try {
+      expect(takePanes({ file, open, log: () => undefined, ...NOBODY })).toBeNull();
+    } finally { unlink.mockRestore(); }
+    expect(open).not.toHaveBeenCalled();
+  });
 });
 
 describe('after a crash', () => {
@@ -132,6 +142,20 @@ describe('after a crash', () => {
     return owners.map((s) => s.id);
   };
   const known = (id: string, state: string, pidCreatedAtFt?: string, pid = 10): Known => ({ id, pid, state, ...(pidCreatedAtFt ? { pidCreatedAtFt } : {}) });
+
+  it('keeps every cleanup off the shell of a taken pane, whichever record names it, and off no other', () => {
+    fs.writeFileSync(file, JSON.stringify({ version: 1, crashed: true, holder: HOLDER, panes: [10, 11, 12].map((pid) => ({ pid, handles: ['1', '2'] })) }));
+    const sessions = [
+      known('a', 'detached', '133'), known('old', 'detached'), known('older', 'dead'), // one shell, three records
+      known('lost', 'detached', '134', 11), // its pane is not for it (a scheduled run, a Codex pane)
+      known('gone', 'detached', '99', 12), // the shell is another's now
+      known('b', 'detached', '135', 13), // left by no daemon
+    ];
+    const taken = takePanes({ file, open: () => ({ taken: () => true }), log: () => undefined, sessions, createdAt: (pid) => String(123 + pid) })!;
+    const left = { of: (s: { id: string }) => (s.id === 'lost' ? undefined : taken.of(s)) };
+    expect([...keptShellPids(left, sessions)]).toEqual([10]);
+    expect([...keptShellPids(null, sessions)]).toEqual([]);
+  });
 
   it('finds the panes the reaper wrote down by their shells', () => {
     expect(owner('133', [known('other', 'detached', '133', 11), known('a', 'detached', '133')])).toEqual(['a']);

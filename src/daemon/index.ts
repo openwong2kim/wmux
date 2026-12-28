@@ -25,7 +25,7 @@ import { CodexRelayUnavailableError } from './web/codexTuiRelay';
 import { paneCodexSettings } from './web/paneCodexSettings';
 import { createPaneJob } from './paneJob';
 import { createNativePaneStop } from './nativePaneStop';
-import { leavePanes, paneHolding, parseNextDaemon, standByForCrash, takePanes, type NextDaemon, type PanesToTake } from './paneHandover';
+import { keptShellPids, leavePanes, paneHolding, parseNextDaemon, standByForCrash, takePanes, type NextDaemon, type PanesToTake } from './paneHandover';
 import { adoptTerminalPty } from '../shared/terminalPty';
 import { loadNativeTerminalCore } from '../shared/nativeTerminalCore';
 import { CodexPaneRelays, paneCodexHome } from './web/codexPaneRelays';
@@ -2656,6 +2656,7 @@ async function recoverSessions(
     },
   } : taken;
   tookFromCrash = left?.crashed === true;
+  const keptPids = keptShellPids(left, state.sessions);
 
   // Stop each live session's previous shell if it is still running and is
   // ours. Each check costs a tasklist call, plus a process probe when the pid
@@ -2671,7 +2672,7 @@ async function recoverSessions(
     : startLeftoverShellReaps(
       state.sessions.filter((s) =>
         s.state !== 'dead' && s.state !== 'suspended'
-        && !automationRunPtyIds.has(s.id) && !isWslShell(s.cmd) && !left?.of(s)
+        && !automationRunPtyIds.has(s.id) && !isWslShell(s.cmd) && !keptPids.has(s.pid)
         && leftoverReapEligible(s, sameBootProven))
         .sort((a, b) => Number(recoverableIds.has(b.id)) - Number(recoverableIds.has(a.id))),
       {
@@ -2694,6 +2695,7 @@ async function recoverSessions(
   // nothing may start a second shell beside the first.
   const reapWslSurvivor = async (session: DaemonSession): Promise<void> => {
     if (rebooted || session.state === 'suspended' || !leftoverReapEligible(session, sameBootProven)) return;
+    if (keptPids.has(session.pid)) return;
     await reapIfIdentityConfirmed({ pid: session.pid, cmd: session.cmd,
       storedCreatedAtFt: session.pidCreatedAtFt, storedStartTime: session.pidStartTime, storedStartKernel: session.pidStartKernel,
       reason: `WSL recovery of ${session.id}` });
@@ -2718,7 +2720,7 @@ async function recoverSessions(
       // daemon by 11–12 days. Reconcile here: PROVEN same boot (so the pid
       // cannot have been recycled), pid still alive, and it really is our
       // shell → it is an orphan of that bug, so reap it.
-      if (shouldReconcileTombstone(session, { sameBootProven, alive: isPidAlive })) {
+      if (!keptPids.has(session.pid) && shouldReconcileTombstone(session, { sameBootProven, alive: isPidAlive })) {
         const pid = session.pid;
         const reaped = await reapIfIdentityConfirmed({
           pid,
@@ -2741,7 +2743,7 @@ async function recoverSessions(
     if (automationRunPtyIds.has(session.id)) {
       // Same proof the tombstone reconciliation uses: only a proven same boot
       // plus a confirmed process identity may kill; otherwise just tombstone.
-      if (sameBootProven && await ProcessMonitor.isAlive(session.pid)) {
+      if (sameBootProven && !keptPids.has(session.pid) && await ProcessMonitor.isAlive(session.pid)) {
         await reapIfIdentityConfirmed({
           pid: session.pid,
           cmd: session.cmd,

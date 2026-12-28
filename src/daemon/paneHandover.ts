@@ -177,6 +177,15 @@ function ownersAfterCrash(panes: Iterable<LeftPane>, sessions: readonly PaneOwne
   return owners;
 }
 
+/**
+ * The shells that go on in a taken pane. No cleanup may stop one of them, also
+ * not for another record that names the same pid: an old one, from before
+ * Windows gave the pid out again. A pane nobody owns is not among them.
+ */
+export function keptShellPids(left: Pick<PanesToTake, 'of'> | null, sessions: readonly { id: string; pid: number }[]): ReadonlySet<number> {
+  return new Set(left ? sessions.filter((s) => left.of(s)).map((s) => s.pid) : []);
+}
+
 /** What the daemon before this one left. Read once: the file is gone afterwards. Null when it left nothing usable. */
 export function takePanes(opts: {
   file: string;
@@ -188,9 +197,10 @@ export function takePanes(opts: {
 }): PanesToTake | null {
   let text: string;
   try { text = fs.readFileSync(opts.file, 'utf8'); } catch { return null; }
+  // Who removes the file has the panes: at the end of its wait the reaper does, and stops them.
   try { fs.unlinkSync(opts.file); } catch (err) {
-    // It would be read again by a later daemon, but its holder will be gone then.
-    opts.log('warn', `[handover] ${opts.file} could not be removed: ${String(err)}`);
+    opts.log('warn', `[handover] the panes the last daemon left cannot be claimed (${String(err)}); they are restored instead`);
+    return null;
   }
   try {
     const content = parseHandover(JSON.parse(text));

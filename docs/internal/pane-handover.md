@@ -137,6 +137,11 @@ the next daemon, up to three times, and then quits. "Shut down completely" does
 the same and then ends that daemon, which ends the panes: the holder has no
 request for it.
 
+Whoever removes `pane-handover.json` has the panes. A daemon that cannot remove
+it takes nothing and restores the sessions. At the end of the minute the holder
+removes it and stops the panes; when it is gone by then, a daemon is taking them,
+and the holder waits once more as long.
+
 ## Crash
 
 Windows only: elsewhere a pane is its daemon's child.

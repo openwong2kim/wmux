@@ -2104,9 +2104,8 @@ export function killDaemonByPidFileOutcome(scriptCandidates: string[] = []): Dae
     // Relaxed mode: no image lookup, but never a kill without script identity.
     return killVerifiedDaemonPidOutcome(pid, { definitiveOnly: false, scriptCandidates });
   })();
-  // Panes of a daemon already gone may wait there now.
-  const waited = outcome === 'killed' || (outcome === 'dead' && fs.existsSync(handover));
-  if (!waited) try { fs.rmSync(`${handover}.end`, { force: true }); } catch { /* the next daemon removes it */ }
+  // Panes of a daemon already gone may wait there, or will as soon as the reaper sees that it is.
+  if (outcome !== 'killed' && outcome !== 'dead') try { fs.rmSync(`${handover}.end`, { force: true }); } catch { /* the next daemon removes it */ }
   return outcome;
 }
 
