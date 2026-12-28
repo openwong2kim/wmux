@@ -14,6 +14,7 @@ import {
 } from '../../daemon/util/atomicWrite';
 import { LAYOUT_HELD_TTL_HOURS } from '../../daemon/heldSessions';
 import { AsyncQueue } from '../../daemon/util/AsyncQueue';
+import { writeJsonAtomic } from '../../shared/settingsFile';
 
 const DEBOUNCE_MS = 30_000;
 const QUEUE_KEY = 'session';
@@ -79,7 +80,7 @@ export class SessionManager {
   private writeEpoch = 0;
   private lastCommittedEpoch = 0;
   private lastSyncCommit: { epoch: number; data: SessionData } | null = null;
-  private priorLayoutUnknown = false;
+  private priorLayoutUnknownAt: number | null = null;
 
   constructor() {
     // Paths deliberately NOT captured here — see the filePath getter.
@@ -240,27 +241,44 @@ export class SessionManager {
    * the lost layout may have held and skip cleanup that needs its keep set.
    */
   hasUnknownPriorLayout(now: number = Date.now()): boolean {
-    if (this.priorLayoutUnknown) return true;
-    try {
-      const parsed: unknown = JSON.parse(fs.readFileSync(this.layoutUnknownMarkerPath, 'utf8'));
-      const at = typeof parsed === 'object' && parsed !== null
-        ? (parsed as Record<string, unknown>)['at']
-        : undefined;
-      if (typeof at !== 'number' || !Number.isFinite(at)) return false;
-      return now - at < LAYOUT_HELD_TTL_HOURS * 60 * 60 * 1000;
-    } catch {
-      return false;
-    }
+    const inMemory = this.priorLayoutUnknownAt;
+    const marker = this.layoutUnknownMarkerTime(now);
+    const latest = Math.max(inMemory ?? Number.NEGATIVE_INFINITY, marker ?? Number.NEGATIVE_INFINITY);
+    return Number.isFinite(latest) && now - latest < LAYOUT_HELD_TTL_HOURS * 60 * 60 * 1000;
   }
 
   private get layoutUnknownMarkerPath(): string {
     return path.join(path.dirname(this.filePath), LAYOUT_UNKNOWN_MARKER_FILE);
   }
 
-  private markUnknownPriorLayout(now: number = Date.now()): void {
-    this.priorLayoutUnknown = true;
+  /** Dated marker timestamp, falling back to its mtime when unreadable or
+   *  malformed. Null when there is no marker; a present marker that cannot be
+   *  inspected at all counts as fresh so protection never drops on an I/O error. */
+  private layoutUnknownMarkerTime(now: number): number | null {
+    let stat: fs.Stats;
     try {
-      fs.writeFileSync(this.layoutUnknownMarkerPath, `${JSON.stringify({ at: now })}\n`, 'utf8');
+      stat = fs.statSync(this.layoutUnknownMarkerPath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      return code === 'ENOENT' || code === 'ENOTDIR' ? null : now;
+    }
+    if (!stat.isFile()) return null;
+    try {
+      const parsed: unknown = JSON.parse(fs.readFileSync(this.layoutUnknownMarkerPath, 'utf8'));
+      const at = typeof parsed === 'object' && parsed !== null
+        ? (parsed as Record<string, unknown>)['at']
+        : undefined;
+      if (typeof at === 'number' && Number.isFinite(at)) return at;
+    } catch {
+      // Unreadable or malformed marker: the modification time still dates it.
+    }
+    return stat.mtimeMs;
+  }
+
+  private markUnknownPriorLayout(now: number = Date.now()): void {
+    this.priorLayoutUnknownAt = now;
+    try {
+      writeJsonAtomic(this.layoutUnknownMarkerPath, { at: now });
     } catch (err) {
       console.warn('[SessionManager] could not write layout recovery marker:', err);
     }

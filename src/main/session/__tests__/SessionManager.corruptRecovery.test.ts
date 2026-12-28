@@ -106,6 +106,29 @@ describe('SessionManager — corrupt session recovery', () => {
     expect(sm.hasUnknownPriorLayout(at + ttlMs)).toBe(false);
   });
 
+  it('applies the TTL to the in-memory recovery state when the marker is gone', () => {
+    writeZeroSlots();
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const sm = new SessionManager();
+    expect(sm.load()).toBeNull();
+    fs.rmSync(markerPath());
+
+    const now = Date.now();
+    const ttlMs = LAYOUT_HELD_TTL_HOURS * 60 * 60 * 1000;
+    expect(sm.hasUnknownPriorLayout(now + ttlMs - 60_000)).toBe(true);
+    expect(sm.hasUnknownPriorLayout(now + ttlMs + 60_000)).toBe(false);
+  });
+
+  it('falls back to the marker modification time when the marker is malformed, and expires it', () => {
+    fs.writeFileSync(markerPath(), 'not json', 'utf8');
+    const sm = new SessionManager();
+    expect(sm.hasUnknownPriorLayout()).toBe(true);
+
+    const old = new Date(Date.now() - LAYOUT_HELD_TTL_HOURS * 60 * 60 * 1000 - 60_000);
+    fs.utimesSync(markerPath(), old, old);
+    expect(sm.hasUnknownPriorLayout()).toBe(false);
+  });
+
   it('recovers after a boot-time targeted read already quarantined the invalid primary', () => {
     fs.writeFileSync(sessionPath(), JSON.stringify({ workspaces: 'not-an-array', activeWorkspaceId: 'ws-1' }), 'utf8');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);

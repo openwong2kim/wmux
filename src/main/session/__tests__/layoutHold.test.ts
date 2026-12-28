@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { SessionData } from '../../../shared/types';
 import { createLayoutHoldReporter, LAYOUT_HOLD_RENEW_MS } from '../layoutHold';
 
@@ -38,6 +40,13 @@ describe('createLayoutHoldReporter', () => {
       'daemon.holdSession',
       { ids: [], layout: ['a', 'hidden'], layoutUnknown: true },
     ]]);
+  });
+
+  it('main passes the session recovery state to the layout hold reporter', () => {
+    const main = fs.readFileSync(path.join(__dirname, '..', '..', 'index.ts'), 'utf8');
+    expect(main).toMatch(
+      /createLayoutHoldReporter\(\(\) => daemonClient, Date\.now, \(\) => sessionManager\.hasUnknownPriorLayout\(\)\)/,
+    );
   });
 
   it('renews an unchanged layout every hour', () => {
