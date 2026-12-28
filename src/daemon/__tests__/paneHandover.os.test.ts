@@ -71,12 +71,18 @@ describe('leavePanes', () => {
     expect(fs.existsSync(file)).toBe(false);
   });
 
-  it('leaves nothing when the daemon was told to stop meanwhile', async () => {
-    let stopping = false;
-    const panes = [pane('a', 10, { leaveOutput: async () => { stopping = true; } })];
-    expect(await leavePanes({ panes: () => panes, native: native(), file, stopping: () => stopping })).toEqual({ ok: false, reason: 'the daemon is stopping' });
+  it('leaves nothing when something came up during the wait that keeps the panes here', async () => {
+    let working = false;
+    const panes = [pane('a', 10, { leaveOutput: async () => { working = true; } })];
+    expect(await leavePanes({ panes: () => panes, native: native(), file, blocker: () => (working ? 'a chat is working' : null) })).toEqual({ ok: false, reason: 'a chat is working' });
     expect(calls).toEqual(['resume a']);
     expect(fs.existsSync(file)).toBe(false);
+  });
+
+  it('goes on with every pane when one cannot be told to stop reading', async () => {
+    const panes = [pane('a', 10), pane('b', 20, { leaveOutput: async () => { throw new Error('native fault'); } })];
+    expect(await leavePanes({ panes: () => panes, native: native(), file })).toEqual({ ok: false, reason: 'native fault' });
+    expect(calls).toEqual(['leave a', 'resume a', 'resume b']);
   });
 
   it('goes on when a pane does not stop reading, or the panes changed while it waited', async () => {

@@ -68,8 +68,8 @@ export async function leavePanes(opts: {
   panes: () => LeavingPane[];
   native: Native;
   file: string;
-  /** The daemon was told to stop meanwhile: its panes then stop with it. */
-  stopping?: () => boolean;
+  /** Asked again after the wait: why the panes may not leave after all, or null. */
+  blocker?: () => string | null;
   graceMs?: number;
   leaveTimeoutMs?: number;
 }): Promise<LeaveResult> {
@@ -94,13 +94,18 @@ export async function leavePanes(opts: {
   };
 
   let timer: NodeJS.Timeout | undefined;
-  const left = await Promise.race([
-    Promise.all(panes.map((p) => p.handover!.leaveOutput())).then(() => true),
-    new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), opts.leaveTimeoutMs ?? LEAVE_TIMEOUT_MS); }),
-  ]);
-  clearTimeout(timer);
+  let left: boolean;
+  try {
+    left = await Promise.race([
+      Promise.all(panes.map((p) => p.handover!.leaveOutput())).then(() => true),
+      new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), opts.leaveTimeoutMs ?? LEAVE_TIMEOUT_MS); }),
+    ]);
+  } catch (err) {
+    return callOff(err instanceof Error ? err.message : String(err));
+  } finally { clearTimeout(timer); }
   // From here to the return everything is synchronous: no pane can appear or end unseen.
-  if (opts.stopping?.()) return callOff('the daemon is stopping');
+  const blocked = opts.blocker?.();
+  if (blocked) return callOff(blocked);
   if (!left) return callOff('a pane did not stop reading in time', true);
   const now = opts.panes();
   if (now.length !== panes.length || now.some((p, i) => p.pid !== panes[i].pid)) return callOff('the panes changed meanwhile', true);

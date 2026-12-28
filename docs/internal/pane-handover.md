@@ -113,6 +113,9 @@ to keep, so it is replaced as before this change: the panes close and come back.
 - a pane on the in-box ConPTY,
 - input a program has not read yet after a short wait.
 
+The list is read again once the panes have stopped being read: a chat may have
+begun a turn meanwhile. A second request while one is under way gets its answer.
+
 Some of it is over a moment later: input that is read, a pane that opened or
 closed just then, a pane slow to stop. The answer says so (`again`), and where a
 no would end the panes the app asks a few times more before it replaces.
@@ -124,6 +127,15 @@ panes together with the daemon.
 A step that fails before the old daemon exits leaves it running as it was: it
 resumes reading. A pane the new daemon cannot adopt is recovered as after a
 restart, with its old shell stopped first.
+
+### When the app quits meanwhile
+
+Panes that were left wait a minute for a daemon, so a quit does not stop the
+move. The app waits longer for the old daemon's answer than that daemon needs,
+and takes one that went without an answer as one that left its panes. It starts
+the next daemon, up to three times, and then quits. "Shut down completely" does
+the same and then ends that daemon, which ends the panes: the holder has no
+request for it.
 
 ## Crash
 

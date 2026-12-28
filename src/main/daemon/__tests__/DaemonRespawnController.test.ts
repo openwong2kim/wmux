@@ -1089,7 +1089,7 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       expect(hooks.raceShutdownCalls).toBe(0);
     });
 
-    it.each([[false, 2], [true, 1]])('a quit while they move (ending the panes: %s) still starts the daemon that goes on with them, unless it ends them', async (fullShutdown, starts) => {
+    it.each([false, true])('a quit while they move still starts the daemon that goes on with them, or that ends them (a full shutdown: %s)', async (fullShutdown) => {
       let left!: () => void;
       const answered = new Promise<void>((resolve) => { left = resolve; });
       let asked!: () => void;
@@ -1106,7 +1106,9 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       });
       const older = new FakeDaemonClient();
       older.rpcImpl = async () => KEPT_PONG;
-      h.clientQueue.push(older);
+      const fresh = new FakeDaemonClient();
+      h.clientQueue.push(older, fresh);
+      const ended = vi.spyOn(hooks, 'raceShutdown');
       expect(h.controller.movingPanes).toBeNull();
       const installed = h.controller.bootstrap();
       await reached;
@@ -1115,10 +1117,42 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       h.controller.dispose();
       left();
       await moving;
-      expect(h.ensureDaemonCalls).toBe(starts);
+      expect(h.ensureDaemonCalls).toBe(2);
+      expect(ended.mock.calls.map(([client]) => client)).toEqual(fullShutdown ? [fresh] : []);
       expect(hooks.killCalls).toEqual([]);
       expect(await installed).toBeNull();
       expect(h.controller.movingPanes).toBeNull();
+    });
+
+    it('starts the next daemon again when it fails, also after a quit: the panes wait for it', async () => {
+      const hooks = Object.assign(makeReplacementHooks(), { handOver: async () => ({ acked: true, stateSaved: true }) });
+      let starting = 0;
+      const h = makeHarness({
+        replacement: hooks,
+        config: { healthIntervalMs: 0 },
+        ensureDaemonImpl: async () => {
+          if (++starting === 1) return { pid: 4242, authToken: 'tok', pipeName: 'pipe', spawned: false };
+          h.controller.dispose();
+          if (starting === 2) throw new Error('spawn failed once');
+          return { pid: 5000, authToken: 'tok2', pipeName: 'pipe', spawned: true };
+        },
+      });
+      const older = new FakeDaemonClient();
+      older.rpcImpl = async () => KEPT_PONG;
+      h.clientQueue.push(older);
+      const installed = h.controller.bootstrap();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await installed).toBeNull();
+      expect(h.ensureDaemonCalls).toBe(3);
+      expect(hooks.killCalls).toEqual([]);
+    });
+
+    it('is followed by the next daemon when it goes without an answer', async () => {
+      const { installed, fresh, hooks } = await start(KEPT_PONG, {
+        handOver: async (client) => { client.disconnectSync(); return { acked: false, reason: 'DaemonClient disconnected' }; },
+      });
+      expect(installed).toBe(fresh);
+      expect(hooks.raceShutdownCalls).toBe(0);
     });
 
     it('is not asked for them, and nothing is prepared, when it never said it can', async () => {
@@ -1183,15 +1217,14 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       expect(h.controller.keptOlderDaemon).toBeNull();
     });
 
-    it('that went without an answer is left to the respawn, which finds the next one', async () => {
-      const { installed, older, fresh, hooks, h } = await start({ ...KEPT_PONG, ownRuntime: false }, {
-        handOver: async (client: unknown) => { (client as FakeDaemonClient).connected = false; return { acked: false, reason: 'the connection closed' }; },
+    it('that went without an answer is waited for, not ended, when its process may be the next one by then', async () => {
+      const waitInPlace = vi.fn(async () => true);
+      const { installed, fresh, hooks } = await start({ ...KEPT_PONG, ownRuntime: false }, {
+        handOver: async (client) => { client.disconnectSync(); return { acked: false, samePid: true as const, reason: 'the connection closed' }; }, waitInPlace,
       });
-      expect(installed).toBeNull();
-      await vi.advanceTimersByTimeAsync(5_000);
-      expect(h.controller.getClient()).toBe(fresh);
-      expect(older.isConnected).toBe(false);
-      expect(hooks.raceShutdownCalls).toBe(0);
+      expect(waitInPlace).toHaveBeenCalledWith(4242);
+      expect(installed).toBe(fresh);
+      expect([hooks.raceShutdownCalls, hooks.killCalls]).toEqual([0, []]);
     });
 
     it('is ended and replaced when the user asks, its panes notwithstanding', async () => {

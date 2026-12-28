@@ -9178,6 +9178,7 @@ function registerRpcHandlers(
 
   /** Why the panes cannot leave this daemon now, or null. What it names lives in this process and would end with it. */
   const handoverBlocker = (): string | null => {
+    if (shuttingDown) return 'the daemon is stopping';
     for (const { meta } of sessionManager.listManagedSessions()) {
       if (meta.state !== 'attached' && meta.state !== 'detached') continue;
       if (automationEngine?.ownsPane(meta.id) || isHeadlessPane(meta.id)) return 'an automation is running';
@@ -9193,7 +9194,6 @@ function registerRpcHandlers(
   // go to the daemon the caller starts next (paneHandover.ts). `refused`: this
   // daemon goes on as it was, and nothing was lost. `again`: only for now.
   const handOver = async (params: Record<string, unknown>) => {
-    if (shuttingDown) return { status: 'refused', reason: 'the daemon is stopping' };
     const asked = process.platform === 'win32' ? undefined : parseNextDaemon(params['next']);
     const unable = asked === undefined ? null : cannotBecome(asked);
     if (unable !== null) return { status: 'refused', reason: unable };
@@ -9206,7 +9206,8 @@ function registerRpcHandlers(
       let native;
       try { native = loadNativeTerminalCore('pane-handover-v1'); } catch { reason = 'this build cannot move panes'; }
       if (native) {
-        const left = await leavePanes({ panes: live, native: paneHolding(native), file: HANDOVER_FILE, stopping: () => shuttingDown });
+        // The blocker is asked again after the wait: a chat may have begun a turn meanwhile.
+        const left = await leavePanes({ panes: live, native: paneHolding(native), file: HANDOVER_FILE, blocker: handoverBlocker });
         if (left.ok) {
           log('info', `[handover] left ${left.panes} pane(s) for the next daemon`);
           next = asked ?? undefined;

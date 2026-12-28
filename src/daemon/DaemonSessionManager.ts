@@ -1207,6 +1207,10 @@ export class DaemonSessionManager extends EventEmitter {
     // would replay its alt-screen frames onto a client still on the normal
     // buffer — the exact garbling util/outputModeTracker.ts exists to prevent.
     if (params.scrollbackData && params.scrollbackData.length > 0) {
+      // A smaller buffer than the last daemon's drops the start of the text, and
+      // a mode switched on there is still on in the program that runs.
+      const dropped = params.adopted ? params.scrollbackData.length - bufferSize : 0;
+      if (dropped > 0) params.modesBefore = (params.modesBefore ?? '') + params.scrollbackData.toString('utf8', 0, dropped);
       ringBuffer.write(params.scrollbackData);
       // The ring holds its own copy. The listeners below capture `params`, so
       // without this the whole dump would stay alive as long as the session.

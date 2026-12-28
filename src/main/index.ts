@@ -3581,7 +3581,7 @@ app.on('ready', async () => {
         // A daemon that is gone answers no more: do not wait out the time for it.
         const gone = new Promise<DaemonShutdownRaceResult>((resolve) => { client.once('disconnected', () => resolve({ ok: false, error: 'the connection closed' })); });
         const r = await Promise.race([raceDaemonShutdown(client, timeoutMs, 'daemon.handOver', next ? { next } : {}), gone]);
-        return { acked: r.ok, stateSaved: r.stateSaved, samePid: r.samePid, refused: r.refused, again: r.again, reason: r.error };
+        return { acked: r.ok, stateSaved: r.stateSaved, samePid: r.samePid ?? (next && !r.ok && !r.refused ? true : undefined), refused: r.refused, again: r.again, reason: r.error };
       },
       waitInPlace: waitForThisAppsDaemon,
       checkLiveness: checkProcessLiveness,
@@ -4351,11 +4351,26 @@ app.on('before-quit', async (e) => {
   // A full shutdown keeps watching the daemon's exit past dispose(). A detach
   // Quit leaves the daemon alive on purpose: nothing to watch.
   if (fullShutdownRequested) startStopExitReport();
-  const movingPanes = fullShutdownRequested ? null : daemonRespawnController?.movingPanes;
+  const movingPanes = daemonRespawnController?.movingPanes;
   safeStep('daemonRespawnController.dispose', () => {
     daemonRespawnController?.dispose();
     daemonRespawnController = null;
   });
+
+  // Before the teardown: a full shutdown ends the daemon that is alive by then,
+  // and one ended while it leaves its panes would let them run on for a minute.
+  if (movingPanes) {
+    // The one exception to "never cleared": the later deadline is armed first.
+    armQuitDeadline(QUIT_HARD_DEADLINE_MS + MOVING_PANES_WAIT_MS);
+    clearTimeout(quitDeadline);
+    logLine('info', 'main', 'quit: the next daemon is being started for the panes the last one left');
+    let waitTimer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      movingPanes,
+      new Promise<void>((resolve) => { waitTimer = setTimeout(resolve, MOVING_PANES_WAIT_MS); }),
+    ]);
+    clearTimeout(waitTimer);
+  }
 
   // tmux-style persistence (the entire reason the daemon exists): a normal
   // Quit must NOT kill the daemon. We DETACH — close our control socket and
@@ -4447,19 +4462,6 @@ app.on('before-quit', async (e) => {
         logLine('warn', 'main', `full-shutdown: post-throw pid-kill backstop ${describeDaemonKillOutcome(outcome)}`);
       });
     }
-  }
-
-  if (movingPanes) {
-    // The one exception to "never cleared": the later deadline is armed first.
-    armQuitDeadline(QUIT_HARD_DEADLINE_MS + MOVING_PANES_WAIT_MS);
-    clearTimeout(quitDeadline);
-    logLine('info', 'main', 'quit: the next daemon is being started for the panes the last one left');
-    let waitTimer: NodeJS.Timeout | undefined;
-    await Promise.race([
-      movingPanes,
-      new Promise<void>((resolve) => { waitTimer = setTimeout(resolve, MOVING_PANES_WAIT_MS); }),
-    ]);
-    clearTimeout(waitTimer);
   }
 
   // The daemon goes after its ack, not with it: wait for its exit line.
