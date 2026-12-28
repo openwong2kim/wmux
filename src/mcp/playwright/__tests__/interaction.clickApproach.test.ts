@@ -55,6 +55,52 @@ function makeEl(box: typeof BOX | null, opts: { clickThrows?: boolean } = {}) {
   };
 }
 
+/**
+ * An element whose `evaluate` runs in a stand-in page: `lines` are its client
+ * rects and `on` says where a press reaches it. Elsewhere it reaches the
+ * paragraph around it. `scale` is how much larger the frame is drawn.
+ */
+function makeElInPage(lines: (typeof BOX)[], on: (x: number, y: number) => boolean, opts: { slotted?: boolean; scale?: number } = {}) {
+  const left = Math.min(...lines.map((l) => l.x));
+  const top = Math.min(...lines.map((l) => l.y));
+  const box = {
+    x: left,
+    y: top,
+    width: Math.max(...lines.map((l) => l.x + l.width)) - left,
+    height: Math.max(...lines.map((l) => l.y + l.height)) - top,
+  };
+  const rect = (b: typeof BOX) => ({ left: b.x, top: b.y, width: b.width, height: b.height });
+  const paragraph = { parentNode: null };
+  const node: Record<string, unknown> = {
+    tagName: 'A',
+    parentNode: paragraph,
+    clientLeft: 0,
+    clientTop: 0,
+    matches: () => false,
+    closest: () => null,
+    getBoundingClientRect: () => rect(box),
+    getClientRects: () => lines.map(rect),
+  };
+  const hit = opts.slotted ? { assignedSlot: { parentNode: node }, parentNode: paragraph } : node;
+  node.getRootNode = () => ({ elementFromPoint: (x: number, y: number) => (on(x, y) ? hit : paragraph) });
+  const scale = opts.scale ?? 1;
+  const drawn = { x: box.x * scale, y: box.y * scale, width: box.width * scale, height: box.height * scale };
+  const made = makeEl(drawn);
+  const evaluate = vi.fn(async (fn: (node: Element, arg?: unknown) => unknown, arg?: unknown) => fn(node as never, arg));
+  return {
+    calls: made.calls,
+    el: { ...made.el, evaluate },
+    /** Where the click went, in the frame's own coordinates. */
+    pressed: () => {
+      const position = made.el.click.mock.calls.at(-1)?.[0]?.position;
+      if (!position) throw new Error('expected the click to carry a position');
+      return { x: (drawn.x + position.x) / scale, y: (drawn.y + position.y) / scale };
+    },
+  };
+}
+
+const within = (b: typeof BOX) => (x: number, y: number) => x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height;
+
 describe('clickWithApproach', () => {
   it('moves the pointer before clicking, and lands inside the box', async () => {
     const { page, move } = makePage();
@@ -177,5 +223,84 @@ describe('clickWithApproach', () => {
     const dy = Math.abs(startOfSecond[1] - endOfFirst[1]);
     // One step's worth of travel, not a jump back across the viewport.
     expect(Math.hypot(dx, dy)).toBeLessThan(Math.hypot(800 - 400, 500 - 300));
+  });
+});
+
+describe('clickWithApproach on an element that does not fill its box', () => {
+  // The end of one line and the start of the next.
+  const LINES = [
+    { x: 560, y: 300, width: 40, height: 20 },
+    { x: 400, y: 330, width: 60, height: 20 },
+  ];
+  const onLink = (x: number, y: number) => LINES.some((line) => within(line)(x, y));
+  // A bar turned by 45 degrees: its box is mostly not the bar.
+  const SQUARE = { x: 400, y: 200, width: 200, height: 200 };
+  const onBar = (x: number, y: number) => Math.abs(x - 500 - (y - 300)) < 20;
+
+  it.each([1, 2])('presses a link over two lines on one of them, in a frame drawn %i times its size', async (scale) => {
+    for (let i = 0; i < 50; i++) {
+      const { page, move } = makePage();
+      const { el, calls, pressed } = makeElInPage(LINES, onLink, { scale });
+
+      await clickWithApproach(page, el, false);
+
+      const { x, y } = pressed();
+      expect(onLink(x, y)).toBe(true);
+      expect(calls).toEqual(['scroll', 'click:positioned']);
+      // The pointer went there too.
+      expect(move.mock.calls.at(-1)?.[0]).toBeCloseTo(x * scale);
+      expect(move.mock.calls.at(-1)?.[1]).toBeCloseTo(y * scale);
+    }
+  });
+
+  it('presses a rotated element on itself', async () => {
+    for (let i = 0; i < 50; i++) {
+      const { el, calls, pressed } = makeElInPage([SQUARE], onBar);
+
+      await clickWithApproach(makePage().page, el, false);
+
+      const { x, y } = pressed();
+      expect(onBar(x, y)).toBe(true);
+      expect(calls).toEqual(['scroll', 'click:positioned']);
+    }
+  });
+
+  it('taps such a link on one of its lines', async () => {
+    for (let i = 0; i < 50; i++) {
+      const { el } = makeElInPage(LINES, onLink);
+      const tap = vi.fn(async (_point: { x: number; y: number }) => undefined);
+
+      expect(await clickWithApproach(makePage().page, el, false, tap)).toBe('touch');
+
+      expect(tap).toHaveBeenCalledTimes(1);
+      expect(onLink(tap.mock.calls[0][0].x, tap.mock.calls[0][0].y)).toBe(true);
+      // The trial that comes before a tap, and no mouse click.
+      expect(el.click.mock.calls).toEqual([[expect.objectContaining({ trial: true })]]);
+    }
+  });
+
+  it.each([
+    ['the point lands on the element', () => makeElInPage([BOX], within(BOX))],
+    ['the point lands on content slotted into it', () => makeElInPage([BOX], within(BOX), { slotted: true })],
+    ['it is covered all over', () => makeElInPage([BOX], () => false)],
+    ['the page cannot be asked', () => {
+      const made = makeElInPage([BOX], () => false);
+      made.el.evaluate.mockRejectedValue(new Error('Execution context was destroyed'));
+      return made;
+    }],
+  ])('keeps its first aim when %s', async (_when, make) => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      const { el, calls } = make();
+
+      await clickWithApproach(makePage().page, el, false);
+
+      expect(calls).toEqual(['scroll', 'click:positioned']);
+      const position = el.click.mock.calls[0]?.[0]?.position;
+      expect(position?.x).toBeCloseTo(BOX.width * 0.2);
+      expect(position?.y).toBeCloseTo(BOX.height * 0.2);
+    } finally {
+      random.mockRestore();
+    }
   });
 });
