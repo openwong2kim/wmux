@@ -77,6 +77,7 @@ describe('SessionManager — corrupt session recovery', () => {
 
     expect(sm.load()).toBeNull();
     expect(warningLines(warn).some((line) => line.includes('all backups are corrupt'))).toBe(true);
+    expect(sm.hasUnknownPriorLayout()).toBe(true);
 
     // The recovered session can save again, and the unreadable primary is kept
     // in corrupted/ by the atomic write path rather than silently thrown away.
@@ -84,6 +85,18 @@ describe('SessionManager — corrupt session recovery', () => {
     expect(new SessionManager().load()?.workspaces[0]?.id).toBe('ws-1');
     const kept = fs.readdirSync(path.join(tmpRoot, 'corrupted'));
     expect(kept.some((name) => name.startsWith('session.json.') && name.endsWith('.bak'))).toBe(true);
+  });
+
+  it('keeps the prior-layout flag clear for a first launch and a valid backup load', () => {
+    const first = new SessionManager();
+    expect(first.load()).toBeNull();
+    expect(first.hasUnknownPriorLayout()).toBe(false);
+
+    fs.writeFileSync(sessionPath(), Buffer.alloc(256));
+    fs.writeFileSync(sessionPath('.bak'), JSON.stringify(makeSession('pty-from-backup')), 'utf8');
+    const fromBackup = new SessionManager();
+    expect(fromBackup.load()).not.toBeNull();
+    expect(fromBackup.hasUnknownPriorLayout()).toBe(false);
   });
 
   it('recovers when only a zero-filled primary exists and no backups were written yet', () => {
@@ -165,17 +178,24 @@ describe('SessionManager — corrupt session recovery', () => {
     fs.writeFileSync(sessionPath(), Buffer.alloc(256));
     fs.writeFileSync(sessionPath('.bak'), Buffer.alloc(256));
     const read = fs.readFileSync.bind(fs);
+    const exists = fs.existsSync.bind(fs);
     vi.spyOn(fs, 'readFileSync').mockImplementation(((file: fs.PathOrFileDescriptor, options?: unknown) => {
       if (String(file).endsWith('.bak')) {
         throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' });
       }
       return read(file, options as never);
     }) as typeof fs.readFileSync);
+    // existsSync reports false for some access failures; the scan must still
+    // attempt the read and treat the failure as an unresolved slot.
+    vi.spyOn(fs, 'existsSync').mockImplementation((file) => {
+      if (String(file).endsWith('.bak')) return false;
+      return exists(file);
+    });
 
     expect(() => new SessionManager().load()).toThrow('refusing to treat as first launch');
     // The unreadable slot is not treated as corrupt and is left on disk untouched.
-    expect(fs.readFileSync(sessionPath()).equals(Buffer.alloc(256))).toBe(true);
-    expect(fs.existsSync(sessionPath('.bak'))).toBe(true);
-    expect(fs.existsSync(path.join(tmpRoot, 'corrupted'))).toBe(false);
+    expect(read(sessionPath()).equals(Buffer.alloc(256))).toBe(true);
+    expect(exists(sessionPath('.bak'))).toBe(true);
+    expect(exists(path.join(tmpRoot, 'corrupted'))).toBe(false);
   });
 });

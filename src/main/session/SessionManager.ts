@@ -74,6 +74,7 @@ export class SessionManager {
   private writeEpoch = 0;
   private lastCommittedEpoch = 0;
   private lastSyncCommit: { epoch: number; data: SessionData } | null = null;
+  private priorLayoutUnknown = false;
 
   constructor() {
     // Paths deliberately NOT captured here — see the filePath getter.
@@ -225,6 +226,15 @@ export class SessionManager {
         await this.writeStagedAsync(epoch, 'saveDebounced');
       });
     }, DEBOUNCE_MS);
+  }
+
+  /**
+   * True when load() recovered from a session where every slot was corrupt.
+   * The fresh session contains no information about the previous layout, so a
+   * layout report must not release holds of terminals that layout used to hold.
+   */
+  hasUnknownPriorLayout(): boolean {
+    return this.priorLayoutUnknown;
   }
 
   /** Await any queued async writes. Also cancels the pending debounce timer. */
@@ -522,6 +532,7 @@ export class SessionManager {
       if (loaded === null && hadFile) {
         if (SessionManager.allSessionSlotsCorrupt(this.filePath)) {
           console.warn('[SessionManager] session.json and all backups are corrupt — starting a clean session');
+          this.priorLayoutUnknown = true;
           return null;
         }
         throw new Error('session.json exists but could not be read/validated — refusing to treat as first launch');
@@ -582,20 +593,23 @@ export class SessionManager {
   /**
    * True when every session slot that exists is readable but invalid: either
    * JSON.parse fails (a zero-filled or truncated file) or the decoded payload
-   * fails SessionData validation after the migrations load() applies. A read
-   * error (EBUSY/EACCES) returns false: those bytes may be fine, so the caller
-   * must keep the file untouched and rethrow as before. Slots already
-   * quarantined by atomicReadJSONSync are gone from disk; with no readable slot
-   * left there is nothing to salvage, so an empty set counts as corrupt.
+   * fails SessionData validation after the migrations load() applies. A
+   * missing slot is skipped, while any other read error (EBUSY/EACCES) returns
+   * false: those bytes may be fine, so the caller must keep the file untouched
+   * and rethrow as before. Read directly instead of probing with existsSync,
+   * which reports false for some access failures. Slots already quarantined by
+   * atomicReadJSONSync are gone from disk; with no readable slot left there is
+   * nothing to salvage, so an empty set counts as corrupt.
    */
   private static allSessionSlotsCorrupt(filePath: string): boolean {
     const slots = [filePath, ...BACKUP_SUFFIXES.map((suffix) => `${filePath}${suffix}`)];
     for (const slot of slots) {
-      if (!fs.existsSync(slot)) continue;
       let raw: string;
       try {
         raw = fs.readFileSync(slot, 'utf8');
-      } catch {
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException | undefined)?.code;
+        if (code === 'ENOENT' || code === 'ENOTDIR') continue;
         return false;
       }
       let parsed: unknown;

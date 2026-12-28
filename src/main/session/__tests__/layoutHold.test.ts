@@ -30,6 +30,16 @@ describe('createLayoutHoldReporter', () => {
     expect(state.client!.rpc).toHaveBeenLastCalledWith('daemon.holdSession', { ids: [], layout: ['a', 'floating', 'hidden'] });
   });
 
+  it('marks a report from an unknown prior layout so existing holds are preserved', () => {
+    const { state } = setup();
+    const report = createLayoutHoldReporter(() => state.client, () => 0, () => true);
+    report(layoutOf(['a']));
+    expect(state.client!.rpc.mock.calls).toEqual([[
+      'daemon.holdSession',
+      { ids: [], layout: ['a', 'hidden'], layoutUnknown: true },
+    ]]);
+  });
+
   it('renews an unchanged layout every hour', () => {
     const { state, report, pass } = setup();
     report(layoutOf(['a']));
