@@ -1124,6 +1124,37 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       expect(h.controller.movingPanes).toBeNull();
     });
 
+    it('a full shutdown while its process becomes the new one ends the panes through that one', async () => {
+      let settled!: () => void;
+      const waiting = new Promise<boolean>((resolve) => { settled = () => resolve(true); });
+      let reached!: () => void;
+      const asked = new Promise<void>((resolve) => { reached = resolve; });
+      const hooks = Object.assign(makeReplacementHooks(), {
+        isFullShutdown: () => true,
+        handOver: async () => ({ acked: true, samePid: true as const }),
+        waitInPlace: async () => { reached(); return waiting; },
+      });
+      const h = makeHarness({
+        replacement: hooks,
+        config: { healthIntervalMs: 0 },
+        ensureDaemonImpl: async () => ({ pid: 4242, authToken: 'tok', pipeName: 'pipe', spawned: false }),
+      });
+      const older = new FakeDaemonClient();
+      older.rpcImpl = async () => KEPT_PONG;
+      const fresh = new FakeDaemonClient();
+      h.clientQueue.push(older, fresh);
+      const ended = vi.spyOn(hooks, 'raceShutdown');
+      const installed = h.controller.bootstrap();
+      await asked;
+      const moving = h.controller.movingPanes;
+      h.controller.dispose();
+      settled();
+      await moving;
+      expect(ended.mock.calls.map(([client]) => client)).toEqual([fresh]);
+      expect(hooks.killCalls).toEqual([]);
+      expect(await installed).toBeNull();
+    });
+
     it('starts the next daemon again when it fails, also after a quit: the panes wait for it', async () => {
       const hooks = Object.assign(makeReplacementHooks(), { handOver: async () => ({ acked: true, stateSaved: true }) });
       let starting = 0;

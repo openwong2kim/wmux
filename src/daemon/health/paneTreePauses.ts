@@ -304,6 +304,25 @@ export class PaneTreePauses {
     void this.persist();
   }
 
+  /** After leaveForNext: its record is on disk behind every write that was under way, or `limitMs` is over. */
+  async savedForNext(limitMs: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      this.saving.catch(() => undefined),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, limitMs); }),
+    ]);
+    clearTimeout(timer);
+  }
+
+  /** Right before this process becomes the next daemon, which may be without savedForNext: the record once more. Synchronous. */
+  saveForNext(): void {
+    try {
+      this.deps.store.saveSync(this.leftovers);
+    } catch (err) {
+      this.deps.log?.(`paused-trees.json write before the next daemon failed: ${String(err)}`);
+    }
+  }
+
   /** At start, after the sessions are recovered: the panes this daemon took over stay paused, the others' processes end. */
   async takeOver(): Promise<void> {
     const left = this.fromLast;
@@ -313,8 +332,9 @@ export class PaneTreePauses {
     for (const { leftBy: _leftBy, ...record } of left) {
       if (this.deps.pane(record.sessionId)?.pid !== record.rootPid
         || sameKernelStart(this.deps.signal.startOf(record.rootPid), record.rootStartKernel) !== true) gone.push(record);
-      // Continued by someone else meanwhile: then it is not paused any more.
-      else if (this.deps.signal.state(record.rootPid) === 'stopped') this.set(record.sessionId, record);
+      // Continued by someone else meanwhile: then it is not paused any more. One
+      // whose state cannot be read stays paused, so that Resume still works.
+      else if (this.deps.signal.state(record.rootPid) !== 'running') this.set(record.sessionId, record);
     }
     await this.end(gone);
   }
