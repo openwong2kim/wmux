@@ -157,6 +157,28 @@ describe.skipIf(!core)('a pane moved to another process', () => {
   }, 60_000);
 });
 
+describe.runIf(native)('a pane whose move is called off', () => {
+  it.each(['before', 'while', 'after'])('stays paused when the move is called off: paused %s its output was left', async (when) => {
+    const pty = spawnTerminalPty(process.execPath, [counter], { cols: 100, rows: 30, useConptyDll: true }) as TerminalPty;
+    open.push(pty);
+    let text = '';
+    pty.onData((d) => { text += d; });
+    await until(() => numbers(text).length > 20);
+    if (when === 'before') pty.pause();
+    const leaving = pty.handover!.leaveOutput();
+    if (when === 'while') pty.pause();
+    await leaving;
+    if (when === 'after') pty.pause();
+    pty.handover!.resumeOutput();
+    expect(pty.outputHeld).toBe(true);
+    const left = text;
+    await deliberateSleep(300, 'nothing may arrive while the pane is paused');
+    expect(text).toBe(left);
+    pty.resume();
+    await until(() => numbers(text).length > numbers(left).length + 20);
+  }, 60_000);
+});
+
 describe.runIf(native && process.platform !== 'win32')('a pane kept across an exec', () => {
   it('stays when its program has not read its input, which it still gets', async () => {
     const pty = spawnTerminalPty('/bin/sh', ['-c', 'stty raw -echo; echo up; sleep 2; head -c 200000 | wc -c; sleep 60'], { cols: 100, rows: 30 }) as TerminalPty;

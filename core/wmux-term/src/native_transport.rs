@@ -923,8 +923,10 @@ impl NativeTransport {
     /// child exited.
     #[napi(catch_unwind)]
     pub fn hold(&self, reason: String) -> bool {
+        // Output that is being left ends only here: `hold` counts again when the
+        // move is called off (`output_held`).
         if self.state.closed.load(Ordering::Acquire)
-            || self.ended()
+            || (self.ended() && !self.state.leave.load(Ordering::Acquire))
             || self
                 .state
                 .exited
@@ -935,9 +937,6 @@ impl NativeTransport {
             return false;
         }
         let mut holds = self.state.holds.lock().unwrap_or_else(|p| p.into_inner());
-        if self.state.leave.load(Ordering::Acquire) {
-            return false;
-        }
         if !holds.contains(&reason) {
             holds.push(reason);
         }
@@ -1283,10 +1282,8 @@ impl NativeTransport {
     }
     /// Nothing reads from here on but what was read already. Also lifts what
     /// holds the output (`output_held`): a viewer must not keep it from ending.
-    /// Under the lock, as `hold` checks it there. False when it was asked to
-    /// already.
+    /// False when it was asked to already.
     fn leave(&self) -> bool {
-        let _holds = self.state.holds.lock().unwrap_or_else(|p| p.into_inner());
         !self.state.leave.swap(true, Ordering::AcqRel)
     }
     #[cfg(unix)]
