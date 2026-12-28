@@ -100,6 +100,9 @@ pub fn native_core_capabilities() -> Vec<String> {
         // v1 plus the client token read and the pipe owner check.
         #[cfg(windows)]
         "pipe-listener-v2".into(),
+        // NativeTransport `leaveOutput`/`handOver`/`letGo` and `adopt`.
+        #[cfg(windows)]
+        "pane-handover-v1".into(),
     ]
 }
 

@@ -605,6 +605,23 @@ export class DaemonSessionManager extends EventEmitter {
     return this.registerSpawned(prepared, ptyProcess, conptyBackend, spawnMark);
   }
 
+  /**
+   * Registers a pane whose shell runs already, left by the daemon before this
+   * one (paneHandover.ts). `open` goes on with it at the size given. The ring
+   * is filled as in a recovery, but nothing separates old output from new: the
+   * same program goes on writing.
+   */
+  adoptSession(
+    params: Parameters<DaemonSessionManager['prepareSpawn']>[0],
+    open: (at: { command: string; cols: number; rows: number }) => IPty,
+  ): DaemonSession {
+    const cmd = this.resolveShellPath(params.cmd) || this.getDefaultShell();
+    const wsl = params.wslTarget ? { cwd: params.cwd ?? '', target: params.wslTarget } : undefined;
+    const prepared = this.prepareSpawn({ ...params, cmd, adopted: true }, wsl);
+    const ptyProcess = open({ command: prepared.cmd, cols: prepared.cols, rows: prepared.rows });
+    return this.registerSpawned(prepared, ptyProcess, 'bundled', null);
+  }
+
   async createSessionAsync(params: Parameters<DaemonSessionManager['prepareSpawn']>[0]): Promise<DaemonSession> {
     const cmd = this.resolveShellPath(params.cmd) || this.getDefaultShell();
     if (this.pendingCreates.has(params.id)) throw new Error(`Session '${params.id}' creation is already pending`);
@@ -749,6 +766,14 @@ export class DaemonSessionManager extends EventEmitter {
      * directly, not on the muted PTY data path.
      */
     deferOutput?: boolean;
+    /** Set by adoptSession only: the shell runs already. */
+    adopted?: true;
+    /** With `adopted`: sets the terminal modes in force where `scrollbackData` begins. */
+    modesBefore?: string;
+    /** With `adopted`: its shell is in the middle of a command. */
+    commandRuns?: boolean;
+    /** With `adopted`: as the record has it. The credentials it is read from are not kept. */
+    signInEnv?: boolean;
     /**
      * X8 exec-style unit: run `command` as the pane's root process via a
      * non-interactive wrapper shell (params.cmd, when classifiable, else a
@@ -1129,7 +1154,7 @@ export class DaemonSessionManager extends EventEmitter {
       // retention; a brand-new session takes the current config default
       // (codex P2 — recovery must not silently restamp existing retention).
       deadTtlHours: params.deadTtlHours ?? cfg.session.deadSessionTtlHours,
-      signInEnv: [env, secretEnv, credentialEnv].some((e) => !!e && Object.keys(e).some(isContinueSignInName)),
+      signInEnv: params.adopted ? params.signInEnv : [env, secretEnv, credentialEnv].some((e) => !!e && Object.keys(e).some(isContinueSignInName)),
     };
     if (params.agent) {
       meta.agent = params.agent;
@@ -1182,6 +1207,10 @@ export class DaemonSessionManager extends EventEmitter {
     // would replay its alt-screen frames onto a client still on the normal
     // buffer — the exact garbling util/outputModeTracker.ts exists to prevent.
     if (params.scrollbackData && params.scrollbackData.length > 0) {
+      // A smaller buffer than the last daemon's drops the start of the text, and
+      // a mode switched on there is still on in the program that runs.
+      const dropped = params.adopted ? params.scrollbackData.length - bufferSize : 0;
+      if (dropped > 0) params.modesBefore = (params.modesBefore ?? '') + params.scrollbackData.toString('utf8', 0, dropped);
       ringBuffer.write(params.scrollbackData);
       // The ring holds its own copy. The listeners below capture `params`, so
       // without this the whole dump would stay alive as long as the session.
@@ -1195,7 +1224,7 @@ export class DaemonSessionManager extends EventEmitter {
       // agree on. Written into the ring (not the PTY): it is display state
       // for clients, and it must sit between the dump and the first live
       // bytes on every future replay of this ring.
-      ringBuffer.write(Buffer.from(restoreSeam(rows), 'utf8'));
+      if (!params.adopted) ringBuffer.write(Buffer.from(restoreSeam(rows), 'utf8'));
     }
 
     // Bridge: PTY data → RingBuffer + events
@@ -1423,13 +1452,13 @@ export class DaemonSessionManager extends EventEmitter {
     // renderer will: the backend is bundled, and the chunk is not reaching a
     // renderer live — muted (recovery) or no flushed session pipe yet. The
     // backend is read when the query arrives, not here, so tests can set it.
-    bridge.armStartupDa1Reply(
+    if (!params.adopted) bridge.armStartupDa1Reply(
       () => managed.conptyBackend === 'bundled'
         && (bridge.isMuted || !this.liveRendererProbe(params.id)),
       () => console.log(`[DaemonSessionManager] session ${params.id}: answered the bundled ConPTY startup DA1`),
     );
     if (isWslShell(cmd) || isWslDistroSpawnArgs(cmd, params.args)) bridge.markWslDistro();
-    bridge.setupDataForwarding(ptyProcess, ringBuffer, params.id, promptLog, shellMarks);
+    bridge.setupDataForwarding(ptyProcess, ringBuffer, params.id, promptLog, shellMarks, params.modesBefore, params.commandRuns);
 
     // #646: stamp the pid's OS creation time so later reaping paths can tell
     // OUR shell from whatever process inherits the pid after recycling. If the

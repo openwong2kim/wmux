@@ -32,6 +32,7 @@ type ResizeFn = unsafe extern "system" fn(HPCON, COORD) -> HRESULT;
 type CloseFn = unsafe extern "system" fn(HPCON);
 type ClearFn = unsafe extern "system" fn(HPCON) -> HRESULT;
 type ReparentFn = unsafe extern "system" fn(HPCON, HWND) -> HRESULT;
+type PackFn = unsafe extern "system" fn(HANDLE, HANDLE, HANDLE, *mut HPCON) -> HRESULT;
 #[allow(non_snake_case)]
 struct ConPtyFuncs {
     library: winapi::shared::minwindef::HMODULE,
@@ -41,6 +42,7 @@ struct ConPtyFuncs {
     clear: Option<ClearFn>,
     release: Option<ClearFn>,
     reparent: Option<ReparentFn>,
+    pack: Option<PackFn>,
 }
 unsafe impl Send for ConPtyFuncs {}
 impl Drop for ConPtyFuncs {
@@ -77,6 +79,8 @@ fn load_conpty(dll: Option<&Path>) -> Result<ConPtyFuncs, Error> {
     let release = symbol("ReleasePseudoConsole");
     // Only the bundled conpty.dll exports it (ConptyReparentPseudoConsole); kernel32 has none.
     let reparent = symbol("ReparentPseudoConsole");
+    // Bundled conpty.dll only too: builds a pseudoconsole from handles this process was given.
+    let pack = symbol("PackPseudoConsole");
     Ok(ConPtyFuncs { library,
         CreatePseudoConsole: unsafe { mem::transmute(create) },
         ResizePseudoConsole: unsafe { mem::transmute(resize) },
@@ -84,6 +88,7 @@ fn load_conpty(dll: Option<&Path>) -> Result<ConPtyFuncs, Error> {
         clear: if clear.is_null() { None } else { Some(unsafe { mem::transmute(clear) }) },
         release: if release.is_null() { None } else { Some(unsafe { mem::transmute(release) }) },
         reparent: if reparent.is_null() { None } else { Some(unsafe { mem::transmute(reparent) }) },
+        pack: if pack.is_null() { None } else { Some(unsafe { mem::transmute(pack) }) },
     })
 }
 
@@ -119,6 +124,39 @@ impl PsuedoCon {
             "Cannot launch conpty: HRESULT {}",
             result
         );
+        Ok(Self { con, functions })
+    }
+
+    /// The two handles that keep this pseudoconsole running, valid while it is:
+    /// its control pipe and its console host process. Whoever holds copies of
+    /// both can go on with it (`adopt`) once this process has ended.
+    ///
+    /// The bundled conpty.dll gives no call for them, only the reverse one
+    /// (ConptyPackPseudoConsole), so they are read from the block its HPCON
+    /// points to: control pipe, start reference, host process. The dll ships
+    /// with wmux at one pinned version, and what is read must be a pipe and a
+    /// process, or there is no answer. None with the in-box ConPTY.
+    pub fn handles(&self) -> Option<(HANDLE, HANDLE)> {
+        self.functions.pack?;
+        let [control, _reference, host] = unsafe { *(self.con as *const [HANDLE; 3]) };
+        let is_pipe = unsafe { winapi::um::fileapi::GetFileType(control) } == winapi::um::winbase::FILE_TYPE_PIPE;
+        let is_process = unsafe { GetProcessId(host) } != 0;
+        (is_pipe && is_process).then_some((control, host))
+    }
+
+    /// Go on with a running pseudoconsole from copies of its `handles`.
+    pub fn adopt(control: OwnedHandle, host: OwnedHandle, dll: &Path) -> Result<Self, Error> {
+        let functions = load_conpty(Some(dll))?;
+        let pack = functions.pack.ok_or_else(|| anyhow::anyhow!("this conpty.dll cannot adopt a pseudoconsole"))?;
+        // The start reference is gone once the shell runs, but the call wants a
+        // valid handle in its place: any will do, and release closes it.
+        let reference = control.try_clone()?;
+        let mut con: HPCON = INVALID_HANDLE_VALUE;
+        let result = unsafe { pack(host.as_raw_handle() as _, reference.as_raw_handle() as _, control.as_raw_handle() as _, &mut con) };
+        ensure!(result == S_OK, "Cannot adopt a pseudoconsole: HRESULT {}", result);
+        // The pseudoconsole owns the three from here.
+        mem::forget((control, host, reference));
+        if let Some(release) = functions.release { unsafe { release(con); } }
         Ok(Self { con, functions })
     }
 

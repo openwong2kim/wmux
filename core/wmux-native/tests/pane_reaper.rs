@@ -10,6 +10,9 @@ use std::os::windows::process::CommandExt;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "../../wmux-term/src/pane_reaper_protocol.rs"]
+mod pane_reaper_protocol;
+
 type Handle = *mut c_void;
 
 const KILL_ON_JOB_CLOSE: u32 = 0x2000;
@@ -19,6 +22,8 @@ const LIMIT_FLAGS_OFFSET: usize = 16;
 /// What the daemon duplicates a pane's job and shell with (pane_reaper_win.rs in wmux-term).
 const JOB_ACCESS: u32 = 0x0004 | 0x0002;
 const SHELL_ACCESS: u32 = 0x0010_0000 | 0x0001 | 0x1000;
+/// SYNCHRONIZE | EVENT_MODIFY_STATE.
+const EVENT_ACCESS: u32 = 0x0010_0000 | 0x0002;
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -26,6 +31,8 @@ extern "system" {
     fn SetInformationJobObject(job: Handle, class: u32, info: *const c_void, length: u32) -> i32;
     fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
     fn CloseHandle(handle: Handle) -> i32;
+    fn CreateEventW(attributes: *mut c_void, manual: i32, initial: i32, name: *const u16) -> Handle;
+    fn SetEvent(event: Handle) -> i32;
     fn GetCurrentProcess() -> Handle;
     fn GetProcessHandleCount(process: Handle, count: *mut u32) -> i32;
     fn DuplicateHandle(
@@ -158,7 +165,11 @@ struct Reaper {
 impl Reaper {
     fn start(daemon: &Daemon) -> Reaper {
         let mut child = Command::new(env!("CARGO_BIN_EXE_wmux-native"))
-            .args(["pane-reaper", "2", &daemon.0.id().to_string()])
+            .args([
+                "pane-reaper",
+                pane_reaper_protocol::PROTOCOL,
+                &daemon.0.id().to_string(),
+            ])
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
@@ -312,6 +323,45 @@ fn a_crash_with_keep_on_ends_only_the_shell() {
         !ends_within(&mut held.others[windowless], 1_000),
         "kept with the setting on"
     );
+}
+
+/// The event a daemon that takes the panes signals.
+fn taken_event() -> Handle {
+    let event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, std::ptr::null()) };
+    assert!(!event.is_null());
+    event
+}
+
+#[test]
+fn held_panes_go_on_once_the_next_daemon_took_them() {
+    let mut daemon = Daemon::start();
+    let mut reaper = Reaper::start(&daemon);
+    let mut held = Held::new();
+    reaper.hand(1, &held);
+    let taken = taken_event();
+    reaper.send(&format!("hold {} 60000", reaper.give(taken, EVENT_ACCESS)));
+    daemon.crash();
+    reaper.input = None;
+    assert!(!reaper.exits_within(1_000), "it waits for the next daemon");
+    assert!(alive(&mut held.shell));
+    assert_ne!(unsafe { SetEvent(taken) }, 0);
+    assert!(reaper.exits_within(5_000));
+    assert!(reaper.exited_cleanly());
+    assert!(!ends_within(&mut held.shell, 500), "it stopped nothing");
+}
+
+#[test]
+fn held_panes_nobody_takes_are_stopped() {
+    let mut daemon = Daemon::start();
+    let mut reaper = Reaper::start(&daemon);
+    let mut held = Held::new();
+    reaper.hand(1, &held);
+    settle();
+    reaper.send(&format!("hold {} 1000", reaper.give(taken_event(), EVENT_ACCESS)));
+    daemon.crash();
+    reaper.input = None;
+    assert!(ends_within(&mut held.shell, 10_000));
+    assert!(reaper.exits_within(10_000));
 }
 
 #[test]

@@ -210,9 +210,12 @@ describe('turnRunningSince wiring', () => {
     const rec = src.slice(src.indexOf('function finishRecoveredPane('));
     expect(rec).toMatch(/if \(m\.resumeContinuePending && recordedTurnStillOpen\(recoveredResumeBindings\.get\(recoveredId\) \?\? m\.resumeBinding, m\.env\)\) \{\s*recoveredWasRunning\.add\(recoveredId\);\s*\} else delete m\.resumeContinuePending;/);
     // The carry-forward reads the OLD record into the owed continue, before
-    // the merged recovery save, and never copies the raw mark onto the new meta.
+    // the merged recovery save, and copies the raw mark onto the new meta only
+    // of a pane that never stopped (paneHandover.ts), whose turn still runs.
     const carry = src.slice(src.indexOf('for (const persisted of state.sessions) {'), src.indexOf('diskOnlySessions = state.sessions.filter('));
-    expect(carry).not.toMatch(/turnRunningSince/);
+    const kept = /if \(adoptedIds\.has\(persisted\.id\) && !persisted\.resumeOffered\) \{\s*if \(persisted\.turnRunningSince !== undefined\) managed\.meta\.turnRunningSince = persisted\.turnRunningSince;\s*\} else /;
+    expect(carry).toMatch(kept);
+    expect(carry.replace(kept, '')).not.toMatch(/turnRunningSince/);
     expect(carry).toMatch(/if \(recordWasMidTurn\(persisted, Date\.now\(\)\)\) managed\.meta\.resumeContinuePending = true;/);
   });
 

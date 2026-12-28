@@ -78,6 +78,23 @@ describe('daemon runtime staging', () => {
     }
   });
 
+  it('leaves a copy whole while a pane opened from it runs, and removes it afterwards', async () => {
+    const consoleHost = path.join(appDir, 'resources', 'daemon-bundle', 'node_modules', 'node-pty', 'prebuilds', `win32-${process.arch}`, 'conpty', 'OpenConsole.exe');
+    fs.mkdirSync(path.dirname(consoleHost), { recursive: true });
+    fs.writeFileSync(consoleHost, 'host');
+    const first = (await stage())!;
+    const next = (treeFs?: TreeFs) => {
+      const later = new Date(Date.now() + 60_000 * Math.ceil(Math.random() * 1000));
+      fs.utimesSync(path.join(appDir, 'resources', 'daemon-bundle', 'index.js'), later, later);
+      return stageDaemonRuntime({ appDir, exeName: 'wmux.exe', stageRoot, version: '4.13.0', treeFs });
+    };
+    const busy = { ...fs, promises: { ...fs.promises, open: async () => { throw Object.assign(new Error('running'), { code: 'EBUSY' }); } } } as unknown as TreeFs;
+    expect(await next(busy)).not.toBeNull();
+    expect(fs.readFileSync(first.nodePath, 'utf8')).toBe('exe');
+    expect(await next()).not.toBeNull();
+    expect(fs.existsSync(first.dir)).toBe(false);
+  });
+
   it('rebuilds a copy whose wmux.exe a prune removed', async () => {
     const first = (await stage())!;
     fs.rmSync(first.nodePath);

@@ -230,6 +230,7 @@ export class DaemonPTYBridge extends EventEmitter {
    */
   private heldTail: RingBuffer | null = null;
   private static readonly MAX_HELD_TAIL_BYTES = 2 * 1024 * 1024;
+  private marks: ShellMarkIngress | null = null;
   /** The unmuted capture path, set by setupDataForwarding; replays held chunks. */
   private captureChunk: ((data: string, buf: Buffer) => void) | null = null;
   /** The current setup's pending chunk analysis (setupDataForwarding): run it now, or drop it. */
@@ -2491,6 +2492,10 @@ export class DaemonPTYBridge extends EventEmitter {
      * `plain`.
      */
     shellMarks: 'exec' | 'integrated' | 'plain' = 'plain',
+    /** Of a program that runs on: sets the modes in force where the ring begins. */
+    modesBefore = '',
+    /** Of a shell that runs on: it is in the middle of a command, not at its prompt. */
+    commandRuns = false,
   ): void {
     // A respawn: the previous process's chunks are analysed against its own
     // state (interpreter, detector, ring) before any of it is replaced.
@@ -2524,14 +2529,16 @@ export class DaemonPTYBridge extends EventEmitter {
       if (!isNativeAllocFailure(error)) throw error;
       console.error(`[pty] ${sessionId}: recovered scrollback not read for mode tracking: ${describeNativeError(error)}`);
     }
+    if (modesBefore) interpreter.seedModes(modesBefore, ringBuffer.totalBytesWritten - ringBuffer.size);
     if (prefilled && prefilled.length > 0) {
       interpreter.seedModes(prefilled.toString('utf8'), ringBuffer.totalBytesWritten, prefilled);
     }
-    // A bridge is built only for a freshly spawned process (a recovered
-    // ring holds the dead one's scrollback), so an integrated shell starts at
-    // its prompt and an exec unit's program starts running.
-    const marks = shellMarks === 'plain' ? null : new ShellMarkIngress(shellMarks === 'exec' ? 'running' : 'idle',
+    // A freshly spawned integrated shell starts at its prompt (a recovered
+    // ring holds the dead one's scrollback), and an exec unit's program starts
+    // running. Of a shell taken over, the daemon before this one says which.
+    const marks = shellMarks === 'plain' ? null : new ShellMarkIngress(shellMarks === 'exec' || commandRuns ? 'running' : 'idle',
       () => console.log(`[pty] ${sessionId}: program-written OSC 133 marks lowercased (shell command running)`));
+    this.marks = marks;
 
     // With OSC 133 parsed here, the detector ends the agent on its markers in
     // stream order itself (see the command start/end branch below).
@@ -3468,6 +3475,11 @@ export class DaemonPTYBridge extends EventEmitter {
     this.evidence.push({ t: Date.now(), status, outcome, ...report });
   }
 
+  /** Whether the pane's shell is in the middle of a command, as its own marks say. */
+  get commandRuns(): boolean {
+    return this.marks?.state === 'running';
+  }
+
   /** Whether the bridge is currently dropping PTY output. */
   get isMuted(): boolean {
     return this.muted;
@@ -3597,6 +3609,7 @@ export class DaemonPTYBridge extends EventEmitter {
     this.outputInterpreter?.dispose();
     this.outputInterpreter = null;
     this.modeTracker = null;
+    this.marks = null;
     this.agentDetector?.clearTrustedIdentity();
     this.agentDetector = null;
     this.activityMonitor = null;

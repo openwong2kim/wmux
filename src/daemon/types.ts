@@ -11,7 +11,29 @@ import type { PhoneDecisionsConfig } from './approvals/decisionConfig';
 import type { NotifySinkConfig } from './push/WebhookSink';
 import type { PushPresenceSuppressionConfig } from './push/presence';
 import type { PaneAccountVendor, StoredHandoffFrom } from '../shared/phonePaneAccount';
+import type { PaneUsageLimit } from '../shared/usageLimit';
 import type { REMOTE_DURABLE_MARKER } from '../shared/sshPcContract';
+
+// The two below are kept with DaemonSession.runsOn. They stand here and not
+// beside their code, which this file must not pull into the MCP bundle.
+
+/** A usage-limit hold as the next daemon takes it over (UsageLimitRegistry). */
+export interface SavedUsageLimit {
+  limit: PaneUsageLimit;
+  /** The agent the limit was seen on. */
+  identity: { slug: AgentSlug; incarnationId: string } | null;
+}
+
+/** An agent in WSL as its own hook reported it (wslAgentProcess.ts). */
+export interface WslReportedAgent {
+  pid: number;
+  start: string;
+  bootId: string;
+  slug: AgentSlug;
+  /** The reported pids ABOVE the agent: a tracked agent among them means this
+   *  one is nested inside it (a `claude -p` run by the pane's own claude). */
+  ancestors: number[];
+}
 
 /** Session lifecycle state */
 export type DaemonSessionState = 'detached' | 'attached' | 'dead' | 'suspended';
@@ -197,6 +219,27 @@ export interface DaemonSession {
    * dies again before the pane resumed still continues the turn.
    */
   resumeContinuePending?: true;
+  /**
+   * The pane holds a resume offer nobody has used yet. Written only into the
+   * persisted state, for a daemon that takes the running shell over
+   * (paneHandover.ts): it cannot tell that shell from one whose agent ended.
+   */
+  resumeOffered?: true;
+  /**
+   * What a daemon that takes this pane over, still running, cannot read off
+   * its saved text (paneHandover.ts). Written only into the persisted state,
+   * and read for such a pane only: after a restart its program began anew.
+   */
+  runsOn?: {
+    /** Sets the terminal modes in force where the saved text begins: the program switched them on before that. */
+    modes?: string;
+    /** Its usage-limit hold, with the choice to continue once the limit resets. */
+    usageLimit?: SavedUsageLimit;
+    /** The agent of a WSL pane: only its hooks name that process, and a quiet one sends none. */
+    wslAgent?: WslReportedAgent;
+    /** Its shell runs a command, so the OSC 133 marks in its output are that program's own. */
+    commandRuns?: true;
+  };
   /** Exact thread observed on this pane's owned Codex TUI relay. Never hook-derived. */
   codexRelayResume?: {threadId:string;cwd:string;codeHome:string;transcriptPath:string};
   /**

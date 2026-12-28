@@ -454,6 +454,7 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   'daemon.phone.browserStream': { capability: 'wmux.internal' },
   'daemon.ping':             { capability: 'wmux.internal' },
   'daemon.shutdown':         { capability: 'wmux.internal' },
+  'daemon.handOver':         { capability: 'wmux.internal' },
   'daemon.compact':          { capability: 'wmux.internal' },
   // X8 supervision control is renderer-only (main IPC → daemon). External
   // clients must never re-arm a tripped runaway guard or stop supervision —

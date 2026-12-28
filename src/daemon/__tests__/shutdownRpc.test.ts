@@ -85,7 +85,7 @@ describe('A2 — daemon.shutdown RPC + shutdown() opts (source-level invariants)
     expect(defEnd, 'end of shutdown function not found').toBeGreaterThan(defStart);
     const defBody = lines.slice(defStart, defEnd + 1).join('\n');
 
-    expect(defBody).toMatch(/opts:\s*{\s*skipPipeStop\?:\s*boolean;\s*skipExit\?:\s*boolean\s*}/);
+    expect(defBody).toMatch(/opts:\s*{\s*skipPipeStop\?:\s*boolean;\s*skipExit\?:\s*boolean;/);
 
     // Body must gate pipeServer.stop() on !opts.skipPipeStop.
     expect(defBody).toMatch(/if\s*\(\s*!opts\.skipPipeStop\s*\)\s*{[\s\S]*?pipeServer\.stop/);

@@ -226,6 +226,12 @@ describe('createSnapshotRunner (A1b — extracted from periodic interval body)',
     expect(persisted.sessions[0].rows).toBe(24);
   });
 
+  it('writes the record the other saves write, so a snapshot takes nothing back', async () => {
+    manager.createSession({ id: 's1', cmd: 'bash', cwd: tmpDir, env: {}, cols: 80, rows: 24 });
+    await createSnapshotRunner(manager, writer, { getBootId: () => 'a1b-test-boot', toRecord: (s) => ({ ...s, resumeOffered: true }) })();
+    expect(writer.load().sessions).toEqual([expect.objectContaining({ id: 's1', resumeOffered: true })]);
+  });
+
   it('continues after a per-session dumpToFile failure (isolated error handling)', async () => {
     manager.createSession({ id: 'fail-one', cmd: 'bash', cwd: tmpDir, env: {}, cols: 80, rows: 24 });
     manager.createSession({ id: 'ok-two', cmd: 'bash', cwd: tmpDir, env: {}, cols: 80, rows: 24 });

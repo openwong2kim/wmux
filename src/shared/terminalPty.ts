@@ -3,7 +3,7 @@ import { StringDecoder } from 'node:string_decoder';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { describeNativeError, isNativeAllocFailure, loadNativeTerminalCore, type NativeTransport, type NativeOutputChunk } from './nativeTerminalCore';
+import { describeNativeError, isNativeAllocFailure, loadNativeTerminalCore, type HandedPane, type NativePaneHolder, type NativeTerminalCore, type NativeTransport, type NativeOutputChunk } from './nativeTerminalCore';
 
 export interface TerminalPty extends IPty {
   readonly backend?: 'node' | 'rust';
@@ -30,6 +30,20 @@ export interface TerminalPty extends IPty {
   readonly outputHeld?: boolean;
   /** How long the native reader has waited on output nobody took (held or not yet read), in ms. */
   readonly readerBlockedMs?: number;
+  /** Moving this pane to another process (docs/internal/pane-handover.md); absent where it cannot be. */
+  readonly handover?: PtyHandover;
+}
+export interface PtyHandover {
+  /** Stop reading. Resolves once everything read so far was delivered: the rest stays in the PTY. */
+  leaveOutput(): Promise<void>;
+  /** After leaveOutput: copy the pane into the process `holder`. Null when this pane cannot move. */
+  handOver(holder: number): HandedPane | null;
+  /** After handOver, before resumeOutput: the move is off. */
+  takeBack(holder: number, pane: HandedPane): void;
+  /** After handOver: this process is done with the pane, which runs on. No exit is reported. */
+  letGo(): void;
+  /** After leaveOutput, in place of letGo: go on here. */
+  resumeOutput(): void;
 }
 const backends = new WeakMap<IPty, 'node' | 'rust'>();
 export const ptyBackend = (pty: IPty): 'node' | 'rust' => backends.get(pty) ?? 'node';
@@ -69,9 +83,34 @@ export function spawnTerminalPty(command: string, args: string[], options: Spawn
   let native;
   try { native = loadNativeTerminalCore('pty-v1'); }
   catch (error) { throw new TerminalCoreMissingError(error instanceof Error ? error.message : String(error)); }
-  const result = new RustPty(command, args, options, native.NativeTransport);
+  const result = new RustPty(command, options, spawnTransport(command, args, options, native));
   backends.set(result, 'rust');
   return result;
+}
+
+/** Go on with a pane that `holder` holds. Its shell runs already: `options` gives the
+ *  size and the flow control only. Throws when the holder is gone or the pane is not its. */
+export function adoptTerminalPty(holder: NativePaneHolder, pane: HandedPane, command: string, options: SpawnOptions): IPty {
+  const native = loadNativeTerminalCore('pane-handover-v1');
+  const result = new RustPty(command, options, (wake, cols, rows) => native.NativeTransport.adopt!(holder, pane, cols, rows, wake, bundledConpty()));
+  backends.set(result, 'rust');
+  return result;
+}
+
+function bundledConpty(): string {
+  const require = createRequire(path.join(__dirname, 'wmux-pty-assets.cjs'));
+  return bundledConptyPath(require.resolve('node-pty/package.json'), globalThis.process.arch);
+}
+
+/** The arguments of a pane's own spawn, on the core's constructor. */
+function spawnTransport(command: string, args: string[], options: SpawnOptions, native: NativeTerminalCore) {
+  return (wake: () => void, cols: number, rows: number): NativeTransport => {
+    const env: Record<string, string> = {};
+    for (const [key, value] of Object.entries(options.env ?? globalThis.process.env)) if (value !== undefined) env[key] = value;
+    env.TERM = options.name ?? 'xterm-256color';
+    const conptyDll = globalThis.process.platform === 'win32' && options.useConptyDll ? bundledConpty() : undefined;
+    return new native.NativeTransport(command, args, options.cwd ?? globalThis.process.cwd(), env, cols, rows, wake, conptyDll, options.parentWindow);
+  };
 }
 
 /** The native input queue takes a write whole or not at all, against its 8 MiB limit
@@ -121,6 +160,9 @@ class RustPty implements TerminalPty {
   readonly onNativeData?: TerminalPty['onNativeData'];
   private readonly exit = new Set<(event: { exitCode: number; signal?: number }) => void>();
   private readonly drain = new Set<() => void>();
+  readonly handover?: PtyHandover;
+  /** Resolves handover.leaveOutput. */
+  private outputLeft: (() => void) | undefined;
   private scheduled = false;
   /** The pending delayed pump (see COALESCE_MS). */
   private pumpTimer: ReturnType<typeof setTimeout> | undefined;
@@ -174,25 +216,27 @@ class RustPty implements TerminalPty {
   readonly onInputDrain = (listener: () => void) => {
     this.drain.add(listener); return { dispose: () => { this.drain.delete(listener); } };
   };
-  constructor(command: string, args: string[], private readonly options: SpawnOptions,
-    Constructor: new (command: string, args: string[], cwd: string, env: Record<string, string>, cols: number, rows: number, wake: () => void, conptyDll?: string, parentWindow?: Uint8Array) => NativeTransport) {
+  constructor(command: string, private readonly options: SpawnOptions, open: (wake: () => void, cols: number, rows: number) => NativeTransport) {
     this.cols = options.cols ?? 80; this.rows = options.rows ?? 24;
     this.process = path.basename(command); this.handleFlowControl = options.handleFlowControl ?? false;
-    const env: Record<string, string> = {};
-    for (const [key, value] of Object.entries(options.env ?? globalThis.process.env)) if (value !== undefined) env[key] = value;
-    env.TERM = options.name ?? 'xterm-256color';
-    let conptyDll: string | undefined;
-    if (globalThis.process.platform === 'win32' && options.useConptyDll) {
-      const require = createRequire(path.join(__dirname, 'wmux-pty-assets.cjs'));
-      conptyDll = bundledConptyPath(require.resolve('node-pty/package.json'), globalThis.process.arch);
-    }
-    try { this.transport = new Constructor(command, args, options.cwd ?? globalThis.process.cwd(), env, this.cols, this.rows, this.wake, conptyDll, options.parentWindow); }
+    try { this.transport = open(this.wake, this.cols, this.rows); }
     catch (error) { this.ended = true; throw error; }
     this.pid = this.transport.pid;
     // Optional capability keeps older ABI-1 native modules usable.
     if (this.transport.readChunk) this.onNativeData = (listener) => {
       this.nativeData.add(listener); this.wake();
       return { dispose: () => { this.nativeData.delete(listener); } };
+    };
+    if (this.transport.handOver) this.handover = {
+      leaveOutput: () => new Promise((resolve) => { this.outputLeft = resolve; this.transport.leaveOutput!(); this.wake(); }),
+      handOver: (holder) => (this.ended || this.queuedBytes ? null : this.transport.handOver!(holder)),
+      takeBack: (holder, pane) => this.transport.takeBack!(holder, pane),
+      letGo: () => { if (!this.ended) this.transport.letGo!(); this.dispose(); },
+      resumeOutput: () => {
+        const resume = () => { if (!this.ended) { this.transport.resumeOutput!(); this.wake(); } };
+        // Still stopping: read on as soon as it has.
+        if (this.outputLeft) this.outputLeft = resume; else resume();
+      },
     };
   }
   get pendingInputBytes(): number { return this.transport.pendingInputBytes + this.queuedBytes; }
@@ -362,6 +406,8 @@ class RustPty implements TerminalPty {
       try { this.transport.kill(globalThis.process.platform === 'win32' ? undefined : os.constants.signals.SIGKILL); }
       catch { this.fail(); return; }
     }
+    // The end of the output, the shell's exit aside: everything read was delivered above.
+    if (result.eof && this.outputLeft) { const left = this.outputLeft; this.outputLeft = undefined; left(); }
     // The child is gone: no reason may keep its last output (and the exit behind it) unread.
     if (result.childExited && !this.childExited) {
       this.childExited = true;

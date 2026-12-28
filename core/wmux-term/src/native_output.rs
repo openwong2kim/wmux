@@ -69,6 +69,22 @@ impl NativeOutputChunk {
     }
 }
 impl NativeOutputDecoder {
+    /// The incomplete character held for the next read.
+    #[cfg(any(windows, test))]
+    pub(crate) fn pending(&self) -> &[u8] {
+        &self.pending[..self.pending_len]
+    }
+
+    /// A decoder that goes on from another one's `pending`.
+    #[cfg(any(windows, test))]
+    pub(crate) fn after(pending: &[u8]) -> Self {
+        let mut decoder = Self::default();
+        let len = incomplete_suffix(pending);
+        decoder.pending[..len].copy_from_slice(&pending[pending.len() - len..]);
+        decoder.pending_len = len;
+        decoder
+    }
+
     /// `feed`'s body, on the bytes.
     pub(crate) fn feed_bytes(
         &mut self,
@@ -294,5 +310,17 @@ mod tests {
         }
         let chunk = decoder.feed_bytes(&smile[2..], false).unwrap();
         assert_eq!(chunk.text(), "😀");
+    }
+
+    #[test]
+    fn a_character_split_across_two_decoders_is_whole() {
+        let bytes = "한글".as_bytes();
+        for cut in 0..=bytes.len() {
+            let mut first = NativeOutputDecoder::default();
+            let mut text = decode(&mut first, &bytes[..cut], false);
+            let mut next = NativeOutputDecoder::after(first.pending());
+            text.extend(decode(&mut next, &bytes[cut..], true));
+            assert_eq!(text, bytes, "cut at {cut}");
+        }
     }
 }

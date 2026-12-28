@@ -226,6 +226,16 @@ const electronDeps: DaemonLauncherDeps = {
 };
 
 /**
+ * Before a running daemon hands its panes over: makes the copy the next one
+ * runs from, which takes seconds to minutes and would otherwise fall in the
+ * time the panes wait for it. False when it cannot be made.
+ */
+export async function prepareNextDaemon(): Promise<boolean> {
+  if (!daemonStageRoot() || !isSquirrelInstall(path.dirname(process.execPath))) return true;
+  return (await electronDeps.stageDaemonRuntime!()) !== null;
+}
+
+/**
  * `ensureDaemon()` — same zero-argument signature every existing caller
  * (main/index.ts, DaemonRespawnController) already uses, now delegating to
  * the shared, Electron-free implementation bound with the real app's deps.

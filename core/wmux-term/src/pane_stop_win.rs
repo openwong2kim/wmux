@@ -27,6 +27,7 @@ const ERROR_MORE_DATA: u32 = 234;
 const JOB_BASIC_PROCESS_ID_LIST: u32 = 3;
 /// JobObjectExtendedLimitInformation.
 const JOB_EXTENDED_LIMIT_INFORMATION: u32 = 9;
+const KILL_ON_JOB_CLOSE: u32 = 0x2000;
 /// ProcessBasicInformation.
 const PROCESS_BASIC_INFORMATION: u32 = 0;
 /// ProcessConsoleHostProcess: the pid of the process hosting a process's
@@ -328,7 +329,8 @@ pub(crate) struct WinStop<F: FnOnce()> {
     shell: Handle,
     close_console: Option<F>,
     daemon: u32,
-    /// The pane's console host as read at its spawn, for a stop after a crash.
+    /// The pane's console host as read before this stop, where this process did not
+    /// start it: after a crash, and for a pane taken over from another daemon.
     host: Option<u32>,
     /// The daemon is gone (the pane reaper's stop): its console host ended
     /// with it, so no member gets the close event the grace waits for.
@@ -339,13 +341,18 @@ pub(crate) struct WinStop<F: FnOnce()> {
 
 impl<F: FnOnce()> WinStop<F> {
     /// `shell` is borrowed: the caller keeps it open for the whole stop.
-    pub(crate) fn new(job: std::sync::Arc<RawJob>, shell: Handle, close_console: F) -> Self {
+    pub(crate) fn new(
+        job: std::sync::Arc<RawJob>,
+        shell: Handle,
+        host: Option<u32>,
+        close_console: F,
+    ) -> Self {
         WinStop {
             job,
             shell,
             close_console: Some(close_console),
             daemon: unsafe { GetCurrentProcessId() },
-            host: None,
+            host,
             crashed: false,
             opened: HashMap::new(),
         }
@@ -541,7 +548,19 @@ impl<F: FnOnce()> StopOps for WinStop<F> {
 
 /// Clear every limit flag on a job, KILL_ON_JOB_CLOSE included.
 fn clear_limit(job: Handle) -> bool {
-    let info: ExtendedLimitInformation = unsafe { std::mem::zeroed() };
+    set_limit(job, 0)
+}
+
+/// Whether the job's processes end with its last handle again, as at a pane's
+/// spawn: a pane that changed daemons may come with its limit cleared.
+#[allow(dead_code)] // the daemon's side only; wmux-native shares this file
+pub(crate) fn arm_limit(job: Handle) -> bool {
+    set_limit(job, KILL_ON_JOB_CLOSE)
+}
+
+fn set_limit(job: Handle, flags: u32) -> bool {
+    let mut info: ExtendedLimitInformation = unsafe { std::mem::zeroed() };
+    info.limit_flags = flags;
     unsafe {
         SetInformationJobObject(
             job,
@@ -672,7 +691,6 @@ mod tests {
     use std::process::{Child, Command};
 
     const DETACHED_PROCESS: u32 = 0x0000_0008;
-    const KILL_ON_JOB_CLOSE: u32 = 0x2000;
 
     #[link(name = "kernel32")]
     extern "system" {
@@ -738,7 +756,9 @@ mod tests {
         let mut gui = spawn_in(&job, &mut Command::new("notepad.exe"));
         let mut closed = false;
         let report = {
-            let mut ops = WinStop::new(job.clone(), shell.as_raw_handle() as _, || closed = true);
+            let mut ops = WinStop::new(job.clone(), shell.as_raw_handle() as _, None, || {
+                closed = true
+            });
             run_stop(&mut ops, shell.id(), false)
         };
         assert!(closed, "the console is closed with the shell");
@@ -770,7 +790,7 @@ mod tests {
             .spawn()
             .expect("spawn");
         let pids = {
-            let mut ops = WinStop::new(job.clone(), shell.as_raw_handle() as _, || {});
+            let mut ops = WinStop::new(job.clone(), shell.as_raw_handle() as _, None, || {});
             let members = ops.members_of(vec![member.id(), outside.id()]);
             assert!(!ops.opened.contains_key(&outside.id()));
             assert!(ops.opened.contains_key(&member.id()));
@@ -788,7 +808,7 @@ mod tests {
         let mut shell = windowless(&job);
         let mut server = windowless(&job);
         let report = {
-            let mut ops = WinStop::new(job.clone(), shell.as_raw_handle() as _, || {});
+            let mut ops = WinStop::new(job.clone(), shell.as_raw_handle() as _, None, || {});
             run_stop(&mut ops, shell.id(), true)
         };
         assert!(report.limit_cleared);

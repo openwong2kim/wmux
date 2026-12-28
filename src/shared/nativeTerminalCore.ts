@@ -53,13 +53,24 @@ export interface NativeTerminalCore {
   disarmPaneJobs?(): { cleared: number; refused: number };
   /** pane-reaper-v1 (#3776): start `wmux-native pane-reaper` for this daemon. Windows only. */
   startPaneReaper?(exe: string): { pid: number; brokeAway: boolean };
+  /** `pane-handover-v1` (Windows): the reaper keeps the panes handed to it for `ms` after this
+   *  process ends. The last step of a daemon that leaves them to the next one; `unholdPanes` calls it off. */
+  holdPanes?(ms: number): PanesHeld;
+  unholdPanes?(): void;
+  /** The process that keeps an earlier daemon's panes. Throws when `pid` is not the one created at `created`. */
+  PaneHolder?: new (pid: number, created?: string) => NativePaneHolder;
+  /** The running reaper's pid, null when none runs. */
+  paneReaperPid?(): number | null;
   nativeCoreAbiVersion(): number;
   nativeCoreCapabilities(): string[];
   /** `compress` keeps finished chunks compressed (`ring-compress-v1`); an older core ignores it. */
   NativeRing: new (capacity: number, compress?: boolean) => NativeRingStorage;
   NativeOutputDecoder?: new () => { feed(bytes: Uint8Array, finish: boolean): NativeOutputChunk };
   NativeOutputInterpreter?: new () => NativeOutputInterpreter;
-  NativeTransport: new (command: string, args: string[], cwd: string, env: Record<string, string>, cols: number, rows: number, wake: () => void, conptyDll?: string, parentWindow?: Uint8Array) => NativeTransport;
+  NativeTransport: (new (command: string, args: string[], cwd: string, env: Record<string, string>, cols: number, rows: number, wake: () => void, conptyDll?: string, parentWindow?: Uint8Array) => NativeTransport) & {
+    /** `pane-handover-v1` (Windows): go on with a pane another process holds. */
+    adopt?(holder: NativePaneHolder, pane: HandedPane, cols: number, rows: number, wake: () => void, conptyDll: string): NativeTransport;
+  };
   /** Windows, macOS and Linux (`process-table-v1`); macOS reads the walk only (no created/cmdline). Linux
    *  (`process-table-linux-v1`) fills created, state, pgid and tpgid on every row, and cmdline with command lines. */
   processTable?(withCommandLines: boolean): Promise<Array<{
@@ -95,6 +106,14 @@ export interface NativeOutputInterpreter {
   skipBytes?(bytes: Uint8Array, end: number): void;
   dispose(): void;
 }
+export interface PanesHeld { pid: number; created: string; event: string }
+export interface NativePaneHolder {
+  /** The panes were taken: the holder ends and stops none of them. False when it could not be told. */
+  taken(event: string): boolean;
+}
+/** A pane as another process holds it: its handles' values there, and the start of a
+ *  character whose rest is still unread. */
+export interface HandedPane { handles: string[]; partial: Buffer }
 export interface NativeTransport {
   readonly pid: number;
   readonly pendingInputBytes: number;
@@ -114,6 +133,12 @@ export interface NativeTransport {
   readonly readerBlockedMs?: number;
   /** Output bytes sent but not read yet (absent on cores before it). */
   readonly queuedOutputBytes?: number;
+  /** `pane-handover-v1` (Windows), see terminalPty's PtyHandover. */
+  leaveOutput?(): void;
+  resumeOutput?(): void;
+  handOver?(holder: number): HandedPane | null;
+  takeBack?(holder: number, pane: HandedPane): void;
+  letGo?(): void;
   resize(cols: number, rows: number): void;
   kill(signal?: number): void;
   close(): void;

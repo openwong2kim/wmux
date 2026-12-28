@@ -55,7 +55,8 @@ import os from 'os';
 import { AGENT_ROWS, AGENT_SLUG_SET, type AgentSlug } from '../shared/agentIdentity';
 import { customProcessNameForm } from '../shared/customAgents';
 import { npmSpecName } from '../shared/installCommandParse';
-import type { WslAgentLocation, WslReportedAgent, WslWatchedAgent } from './wslAgentProcess';
+import type { WslReportedAgent } from './types';
+import type { WslAgentLocation, WslWatchedAgent } from './wslAgentProcess';
 import { linuxArgsTableUsable, readLinuxProcessTable, readNativeProcessTable, type NativeProcessRow } from './nativeProcessTable';
 import { procTable } from './procfs';
 

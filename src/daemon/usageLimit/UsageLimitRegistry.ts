@@ -11,6 +11,7 @@
 // `autoResume: true` gets one continue message; nothing is ever sent otherwise.
 
 import type { AgentSlug } from '../../shared/agentIdentity';
+import type { SavedUsageLimit } from '../types';
 import type { DaemonEvent } from '../../shared/rpc';
 import type { SessionPromptScheduleResult } from '../../shared/sessionPromptSchedule';
 import {
@@ -42,6 +43,8 @@ export interface UsageLimitRegistryDeps {
   broadcast: (event: DaemonEvent) => void;
   /** The pane's current verified agent, or null when none is verified. */
   identify: (sessionId: string) => UsageLimitAgentIdentity | null;
+  /** Look at the pane's processes for its agent now; `identify` knows it once that is done. For a pane taken over (`takeOver`). */
+  look?: (sessionId: string) => void;
   /**
    * Paste and submit the continue message through the scheduled-prompt proof,
    * expecting the agent recorded when the limit was seen. `stillWanted` is
@@ -76,6 +79,8 @@ interface HoldMeta {
   generation: number;
   identity: UsageLimitAgentIdentity | null;
   busyRetries: number;
+  /** Taken over from the last daemon, and this one has not seen the pane's agent yet: that is no sign that it is gone. */
+  unseen?: true;
 }
 
 export class UsageLimitRegistry {
@@ -104,6 +109,21 @@ export class UsageLimitRegistry {
   /** True while automatic input into this pane must wait. */
   holds(sessionId: string): boolean {
     return usageLimitHolds(this.limits.get(sessionId), this.now());
+  }
+
+  /** The pane's hold, for the daemon that goes on with the pane. */
+  saved(sessionId: string): SavedUsageLimit | undefined {
+    const limit = this.limits.get(sessionId);
+    return limit && { limit, identity: this.meta.get(sessionId)?.identity ?? null };
+  }
+
+  /** Goes on with the hold of a pane this daemon took over. One seen here since is newer. */
+  takeOver(sessionId: string, { limit, identity }: SavedUsageLimit): void {
+    if (this.limits.has(sessionId)) return;
+    this.meta.set(sessionId, { generation: ++this.generation, identity, busyRetries: 0, unseen: true });
+    this.limits.set(sessionId, limit);
+    this.changed(sessionId, limit);
+    this.ensureTimer();
   }
 
   /** One line for a refusal: what holds the pane and until when. */
@@ -287,7 +307,12 @@ export class UsageLimitRegistry {
       return !!current && !!limit && current.generation === generation && (!armed || limit.autoResume === true);
     };
     let result: SessionPromptScheduleResult;
-    if (!meta.identity) {
+    if (meta.unseen && this.deps.identify(sessionId)) delete meta.unseen;
+    if (meta.unseen) {
+      // An agent that sits at its limit says nothing by itself.
+      this.deps.look?.(sessionId);
+      result = 'busy';
+    } else if (!meta.identity) {
       result = 'unavailable'; // never saw which agent hit the limit: nothing to resume into
     } else {
       this.resuming.add(sessionId);

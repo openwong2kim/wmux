@@ -633,6 +633,7 @@ export type RpcMethod =
   | 'daemon.readPromptEvents'
   | 'daemon.ping'
   | 'daemon.shutdown'
+  | 'daemon.handOver'
   | 'daemon.compact'
   | 'daemon.superviseRearm'
   | 'daemon.superviseStop'
@@ -1052,6 +1053,7 @@ export const ALL_RPC_METHODS = [
   'daemon.readPromptEvents',
   'daemon.ping',
   'daemon.shutdown',
+  'daemon.handOver',
   'daemon.compact',
   'daemon.superviseRearm',
   'daemon.superviseStop',

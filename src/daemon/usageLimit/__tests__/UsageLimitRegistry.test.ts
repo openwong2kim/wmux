@@ -48,6 +48,39 @@ describe('UsageLimitRegistry', () => {
     expect(registry.holds('p1')).toBe(false);
   });
 
+  it('goes on in the next daemon with a pane that runs on, and waits there until its agent was seen', async () => {
+    const first = setup();
+    first.registry.noteHookSignal('p1', limitHit);
+    await first.registry.update('p1', { autoResume: true });
+    const saved = JSON.parse(JSON.stringify(first.registry.saved('p1')));
+    expect(first.registry.saved('p2')).toBeUndefined();
+
+    const next = setup('sent', null);
+    next.registry.takeOver('p1', saved);
+    expect(next.registry.holds('p1')).toBe(true);
+    expect(next.events.at(-1)).toMatchObject({ type: 'usage.limit.changed', data: { limit: { autoResume: true, resetsAt: RESET } } });
+    next.advance(PAST_RESET);
+    await next.registry.tick();
+    expect(next.deliverContinue).not.toHaveBeenCalled();
+    next.swapAgent({ slug: 'claude', incarnationId: 'inc-1' });
+    await next.registry.tick();
+    expect(next.deliverContinue).toHaveBeenCalledWith('p1', { slug: 'claude', incarnationId: 'inc-1' }, expect.any(Function), true);
+    expect(next.registry.get('p1')).toBeUndefined();
+  });
+
+  it('a person\'s Continue on such a pane looks for the agent too, and keeps the hold until it was found', async () => {
+    const first = setup();
+    first.registry.noteHookSignal('p1', limitHit);
+    const next = setup('sent', null);
+    next.registry.takeOver('p1', first.registry.saved('p1')!);
+    await next.registry.update('p1', { resumeNow: true });
+    expect(next.deliverContinue).not.toHaveBeenCalled();
+    expect(next.registry.holds('p1')).toBe(true);
+    next.swapAgent({ slug: 'claude', incarnationId: 'inc-1' });
+    await next.registry.update('p1', { resumeNow: true });
+    expect(next.deliverContinue).toHaveBeenCalledTimes(1);
+  });
+
   it('holds a session from the usage-limit error its own transcript shows (no hook), with the same reset', () => {
     const { registry, advance } = setup();
     registry.noteTranscriptLimit('p1', LIMIT_TEXT);

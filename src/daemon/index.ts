@@ -25,6 +25,9 @@ import { CodexRelayUnavailableError } from './web/codexTuiRelay';
 import { paneCodexSettings } from './web/paneCodexSettings';
 import { createPaneJob } from './paneJob';
 import { createNativePaneStop } from './nativePaneStop';
+import { leavePanes, takePanes, type PanesToTake } from './paneHandover';
+import { adoptTerminalPty } from '../shared/terminalPty';
+import { loadNativeTerminalCore } from '../shared/nativeTerminalCore';
 import { CodexPaneRelays, paneCodexHome } from './web/codexPaneRelays';
 import { createCodexAccountStatusReader } from './web/codexAccountStatus';
 import { buildAgentLaunch, installedAgentLaunchOptions, webPaneSpawn } from './web/agentLaunch';
@@ -292,7 +295,7 @@ import { initDaemonLogSink, isBrokenPipeError, stdioErrorsConsumed } from './uti
 import { installExitEvidence, noteExitReason } from './exitEvidence';
 import { startHangWatchdog } from './hangWatchdog';
 import { newerTimestamp } from './util/idleAnchor';
-import type { DaemonSession, DaemonState } from './types';
+import type { DaemonSession, DaemonState, SavedUsageLimit, WslReportedAgent } from './types';
 import { retireAdopted, withDiskOnlySessions } from './diskOnlySessions';
 import { applyLayoutHold, storeCapSkipped, releaseCoreHold, stampHeld } from './heldSessions';
 import { suspendedListEntry } from './suspendedListEntry';
@@ -537,6 +540,12 @@ let externalSessions: ExternalSessionRegistry | null = null;
 let detectionAgreementLog: DetectionAgreementLog | null = null;
 /** Panes held at a provider usage limit (shared/usageLimit). Built once delivery exists. */
 let usageLimits: UsageLimitRegistry | null = null;
+/** Holds of panes the last daemon left running, until the registry is built. */
+const usageLimitsTakenOver = new Map<string, SavedUsageLimit>();
+/** The panes the last daemon left running, with the agent of a WSL one, until the process tracker looked at them. */
+const panesTakenOver = new Map<string, WslReportedAgent | undefined>();
+/** The process tracker's WSL agents, for the session records. */
+let wslAgentFor: ((sessionId: string) => WslReportedAgent | undefined) | null = null;
 /** Codex panes waiting on their provider, by session (shared/providerWait). */
 const providerWaits = new Map<string, ProviderWait & { since: number; updatedAt: number }>();
 /** Waits seen before the pane's Codex process was verified, checked again until it is. */
@@ -1156,6 +1165,28 @@ function createApprovalRegistry(sessionManager: DaemonSessionManager): ApprovalR
  * Never rejects (restoreWebServer swallows), so awaiting it is always safe.
  */
 let webRestore: Promise<void> | null = null;
+/** How long a shutdown waits for the web server to stop. */
+const WEB_STOP_TIMEOUT_MS = 3_000;
+
+/**
+ * The web server's stop in a shutdown. With a limit of its own: the hard
+ * shutdown timeout is not armed yet then, and an app that waits for the panes to
+ * move counts on an end.
+ */
+async function stopWebServer(server: WebTerminalServer): Promise<void> {
+  const stop = async (): Promise<void> => {
+    // Let an in-flight boot restore (#596) finish first. Stopping mid-bind
+    // would find `server === null`, no-op, and then the restore would bring a
+    // listener up that nothing owns. Never rejects, and the bind is local.
+    if (webRestore) await webRestore;
+    // A shutdown: queued phone chat messages read `daemon-restart`, not revoked.
+    await server.stop({ shutdown: true });
+  };
+  await Promise.race([
+    stop().catch(() => { /* never block shutdown on the optional web server */ }),
+    new Promise<void>((resolve) => setTimeout(resolve, WEB_STOP_TIMEOUT_MS).unref()),
+  ]);
+}
 
 /**
  * Record the running server's exact shape so the next daemon can reproduce it
@@ -1630,6 +1661,8 @@ function getBootIdSync(): string {
 }
 const PID_FILE = path.join(wmuxDir, 'daemon.pid');
 const LOCK_FILE = path.join(wmuxDir, 'daemon.lock');
+/** Panes left for the next daemon (paneHandover.ts); there only between two daemons. */
+const HANDOVER_FILE = path.join(wmuxDir, 'pane-handover.json');
 // Issue #546 — "I am booting, do not kill me" marker. Lives only for the span
 // between lock acquisition and the pipe file being written. See acquireLock().
 const BOOT_MARKER_FILE = path.join(wmuxDir, 'daemon-booting');
@@ -2401,6 +2434,74 @@ function finishRecoveredPane(sessionManager: DaemonSessionManager, recoveredId: 
 // recoverSessions); a held user shell's promote gets the same budget (#3049).
 const RECOVERY_PTY_RETRIES = 8;
 
+/**
+ * Goes on with the panes the daemon before this one left (paneHandover.ts).
+ * Returns the ids of those it took. The rest of `sessions` is recovered as
+ * after any restart; a left pane that cannot be taken has its shell stopped
+ * first, so two never run side by side.
+ */
+async function adoptPanes(
+  left: PanesToTake,
+  sessions: DaemonSession[],
+  sessionManager: DaemonSessionManager,
+  processMonitor: ProcessMonitor,
+  stateWriter: StateWriter,
+): Promise<Set<string>> {
+  const adopted = new Set<string>();
+  for (const session of sessions) {
+    const handed = left.panes.get(session.id);
+    if (!handed || session.state === 'dead') continue;
+    try {
+      if (handed.pid !== session.pid) throw new Error(`it holds pid ${handed.pid}, not ${session.pid}`);
+      let scrollbackData: Buffer | undefined;
+      // The last daemon may not have finished saving this pane's text: then the last snapshot's is still there.
+      // Read or not, the pane goes on.
+      const dump = session.bufferDumpPath ?? stateWriter.getBufferDumpPath(session.id);
+      try { if (fs.existsSync(dump)) scrollbackData = readBufferDump(dump); } catch (err) { log('warn', `[handover] pane ${session.id} goes on without its text:`, err); }
+      const pane = sessionManager.adoptSession({
+        id: session.id,
+        cmd: session.cmd,
+        wslTarget: session.wslTarget,
+        ...(session.args ? { args: session.args } : {}),
+        cwd: session.cwd,
+        spawnCwd: session.spawnCwd,
+        env: session.env,
+        cols: session.cols,
+        rows: session.rows,
+        agent: session.agent,
+        incarnationId: session.incarnationId,
+        createdAt: session.createdAt,
+        lastActivity: session.lastActivity,
+        deadTtlHours: session.deadTtlHours,
+        exec: session.exec,
+        supervision: session.supervision,
+        scrollbackData,
+        modesBefore: session.runsOn?.modes,
+        commandRuns: session.runsOn?.commandRuns,
+        signInEnv: session.signInEnv,
+      }, ({ command, cols, rows }) => adoptTerminalPty(left.holder, handed.pane, command, { cols, rows }));
+      processMonitor.watch(pane.id, pane.pid, () => {
+        const managed = sessionManager.getSession(pane.id);
+        if (managed && managed.meta.state !== 'dead' && managed.meta.state !== 'suspended') {
+          managed.meta.state = 'dead';
+          sessionManager.emit('session:died', { id: pane.id, exitCode: null, reason: 'recovery' });
+        }
+      });
+      if (session.bufferDumpPath) removeBufferDump(session.bufferDumpPath);
+      adopted.add(session.id);
+      panesTakenOver.set(session.id, session.runsOn?.wslAgent);
+      if (session.runsOn?.usageLimit) usageLimitsTakenOver.set(session.id, session.runsOn.usageLimit);
+    } catch (err) {
+      log('warn', `[handover] pane ${session.id} could not be taken over; restoring it instead:`, err);
+      await reapIfIdentityConfirmed({ pid: session.pid, cmd: session.cmd, storedCreatedAtFt: session.pidCreatedAtFt,
+        storedStartTime: session.pidStartTime, storedStartKernel: session.pidStartKernel, reason: `failed handover of ${session.id}` });
+    }
+  }
+  if (!left.done()) log('warn', '[handover] the pane reaper could not be told; it ends the panes nobody took by itself');
+  log('info', `[handover] took over ${adopted.size} of ${left.panes.size} pane(s), still running`);
+  return adopted;
+}
+
 async function recoverSessions(
   stateWriter: StateWriter,
   sessionManager: DaemonSessionManager,
@@ -2475,6 +2576,11 @@ async function recoverSessions(
     );
   }
 
+  // Panes the last daemon left running for this one (paneHandover.ts).
+  const left = terminalCoreMissing === null
+    ? takePanes({ file: HANDOVER_FILE, log, open: (pid, created) => new (loadNativeTerminalCore('pane-handover-v1').PaneHolder!)(pid, created) })
+    : null;
+
   // Stop each live session's previous shell if it is still running and is
   // ours. Each check costs a tasklist call, plus a process probe when the pid
   // is alive: 0.6-1.2 s per session on Windows. Asked one at a time inside the
@@ -2489,7 +2595,7 @@ async function recoverSessions(
     : startLeftoverShellReaps(
       state.sessions.filter((s) =>
         s.state !== 'dead' && s.state !== 'suspended'
-        && !automationRunPtyIds.has(s.id) && !isWslShell(s.cmd)
+        && !automationRunPtyIds.has(s.id) && !isWslShell(s.cmd) && !left?.panes.has(s.id)
         && leftoverReapEligible(s, sameBootProven))
         .sort((a, b) => Number(recoverableIds.has(b.id)) - Number(recoverableIds.has(a.id))),
       {
@@ -2517,7 +2623,13 @@ async function recoverSessions(
       reason: `WSL recovery of ${session.id}` });
   };
 
+  // Before anything below starts a shell.
+  const adoptedIds = left ? await adoptPanes(left, state.sessions, sessionManager, processMonitor, stateWriter) : new Set<string>();
+  for (const id of adoptedIds) recoveredIds.add(id);
+  if (adoptedIds.size > 0) changed = true;
+
   for (const session of state.sessions) {
+    if (adoptedIds.has(session.id)) continue;
     if (session.state === 'dead') {
       // #646: a tombstone is supposed to mean "the process is gone". Before
       // this fix a phantom PTY exit could write one while the shell kept
@@ -2886,7 +2998,11 @@ async function recoverSessions(
       // The dead daemon's last word on the turn, read off the OLD record (its
       // raw mid-turn mark is never carried), or a continue an earlier recovery
       // still owed. On the meta, so every save keeps it until spent.
-      if (recordWasMidTurn(persisted, Date.now())) managed.meta.resumeContinuePending = true;
+      // A pane that never stopped is owed nothing: its turn runs on.
+      // Its shell may still wait for the agent of an earlier restart, though.
+      if (adoptedIds.has(persisted.id) && !persisted.resumeOffered) {
+        if (persisted.turnRunningSince !== undefined) managed.meta.turnRunningSince = persisted.turnRunningSince;
+      } else if (recordWasMidTurn(persisted, Date.now())) managed.meta.resumeContinuePending = true;
     }
   }
   // Everything recovery left untouched (originally-dead within TTL, plus any
@@ -2913,7 +3029,11 @@ async function recoverSessions(
   // markers onto managed.meta, so the live meta is the single source that reflects
   // every capture path. Exec/supervised panes are excluded — they already
   // auto-resume via execLaunchCommand (Feature ①).
-  for (const recoveredId of recoveredIds) finishRecoveredPane(sessionManager, recoveredId);
+  // A pane that was taken over runs on; only an offer it still held is made again.
+  const offeredIds = new Set(state.sessions.filter((s) => s.resumeOffered).map((s) => s.id));
+  for (const recoveredId of recoveredIds) {
+    if (!adoptedIds.has(recoveredId) || offeredIds.has(recoveredId)) finishRecoveredPane(sessionManager, recoveredId);
+  }
 
   // Clean up orphaned buffer files. Preserve buffers for both the
   // recovered sessions and the cap-skipped suspended ones — the latter
@@ -7306,6 +7426,10 @@ function registerRpcHandlers(
       const slug = state.agentName ? agentDisplayToSlug(state.agentName) : undefined;
       return slug && state.agentVerified && state.incarnationId ? { slug, incarnationId: state.incarnationId } : null;
     },
+    look: (id) => {
+      const managed = sessionManager.getSession(id);
+      if (managed && (managed.meta.state === 'attached' || managed.meta.state === 'detached')) agentProcessTracker.armIfAgent(id, managed.meta.pid);
+    },
     deliverContinue: async (id, expected, stillWanted, armed) => {
       // A person's Continue stops only at a prompt seen (a dialog is one).
       // Any refusal answers 'folder_trust', which waits without spending the
@@ -7319,6 +7443,8 @@ function registerRpcHandlers(
     },
     log: (message) => log('info', message),
   });
+  for (const [id, saved] of usageLimitsTakenOver) usageLimits.takeOver(id, saved);
+  usageLimitsTakenOver.clear();
   // A pane whose turn died on an expired sign-in: one continue once its account
   // works, to exactly the process that failed. Panes whose retry has another
   // owner are never taken: a scheduled run, a bot's brain, an agent another PC
@@ -8003,6 +8129,8 @@ function registerRpcHandlers(
       ownRuntime: OWN_RUNTIME,
       // The hooks of the panes this daemon opens run from its copy, which stays as long as they do.
       ...(OWN_RUNTIME ? { runtimeExe: process.execPath } : {}),
+      // A newer app asks for the panes (daemon.handOver) only where this says so.
+      ...(handsOverPanes() ? { handsOverPanes: true } : {}),
       ...pingFormatVersionField(activeEventLogFormatVersion),
       // Whether THIS caller still receives pushed events. broadcast() drops a
       // subscriber whose socket buffer passes the backpressure cap but leaves
@@ -8954,10 +9082,12 @@ function registerRpcHandlers(
   // process.exit to setImmediate so the RPC ack actually flushes back to
   // the caller. Callers (e.g., main before-quit / WM_ENDSESSION) can
   // await this with a per-call timeoutMs override (DaemonClient.rpc opt).
-  pipeServer.onRpc('daemon.shutdown', async () => {
-    log('info', 'Shutdown requested via RPC');
+  let ending: Promise<{ status: 'ok'; stateSaved: boolean }> | null = null;
+  // A second request joins the first: answered on its own, it would end the process before the first had saved.
+  const shutdownForRpc = (signal: string, letGo?: () => void): Promise<{ status: 'ok'; stateSaved: boolean }> => (ending ??= endForRpc(signal, letGo));
+  const endForRpc = async (signal: string, letGo?: () => void): Promise<{ status: 'ok'; stateSaved: boolean }> => {
     const { stateSaved } = await shutdown(
-      'rpc.shutdown',
+      signal,
       sessionManager,
       pipeServer,
       stateWriter,
@@ -8966,7 +9096,7 @@ function registerRpcHandlers(
       sessionPipes,
       processMonitor,
       watchdog,
-      { skipPipeStop: true, skipExit: true },
+      { skipPipeStop: true, skipExit: true, letGo },
     );
     // ack flushes after this return; then the pipe + process tear down.
     //
@@ -8997,7 +9127,7 @@ function registerRpcHandlers(
         void pipeServer.stop().catch(() => { /* best effort */ }).finally(() => {
           clearTimeout(forceExit);
           // Issue #545 — last line before control leaves us. See logExitHandoff.
-          logExitHandoff('rpc.shutdown');
+          logExitHandoff(signal);
           process.exit(0);
         });
       }, 50);
@@ -9005,7 +9135,63 @@ function registerRpcHandlers(
     // `stateSaved` is additive (B′ auto-replace): false tells the caller the
     // suspended records did not land and recovery will be snapshot-grade.
     return { status: 'ok', stateSaved };
+  };
+  pipeServer.onRpc('daemon.shutdown', () => {
+    log('info', 'Shutdown requested via RPC');
+    return shutdownForRpc('rpc.shutdown');
   });
+
+  /** Why the panes cannot leave this daemon now, or null. What it names lives in this process and would end with it. */
+  const handoverBlocker = (): string | null => {
+    if (shuttingDown) return 'the daemon is stopping';
+    for (const { meta } of sessionManager.listManagedSessions()) {
+      if (meta.state !== 'attached' && meta.state !== 'detached') continue;
+      if (automationEngine?.ownsPane(meta.id) || isHeadlessPane(meta.id)) return 'an automation is running';
+      if (codexPaneRelays.liveSelection(meta.id, sessionManager.getSession(meta.id)).live) return 'a Codex pane is connected through the daemon';
+    }
+    for (const id of chatV2Host?.activePaneIds() ?? []) {
+      const status = chatV2Host?.statusForPane(id);
+      if (status === 'starting' || status === 'running' || status === 'needs-input') return 'a chat is working';
+    }
+    return null;
+  };
+  // daemon.handOver — daemon.shutdown for a restart that keeps the panes: they
+  // go to the daemon the caller starts next (paneHandover.ts). `refused`: this
+  // daemon goes on as it was, and nothing was lost.
+  const handOver = async () => {
+    const live = () => sessionManager.listManagedSessions()
+      .filter(({ meta }) => meta.state === 'attached' || meta.state === 'detached')
+      .map(({ meta, ptyProcess }) => ({ id: meta.id, pid: meta.pid, handover: (ptyProcess as TerminalPty).handover }));
+    let reason = handoverBlocker();
+    if (!reason) {
+      let native;
+      try { native = loadNativeTerminalCore('pane-handover-v1'); } catch { reason = 'this build cannot move panes'; }
+      if (native) {
+        // The blocker is asked again after the wait: a chat may have begun a turn meanwhile.
+        const left = await leavePanes({ panes: live, native, file: HANDOVER_FILE, blocker: handoverBlocker });
+        if (left.ok) {
+          log('info', `[handover] left ${left.panes} pane(s) for the next daemon`);
+          return { ...(await shutdownForRpc('rpc.handOver', left.letGo)), panes: left.panes };
+        }
+        reason = left.reason;
+      }
+    }
+    log('info', `[handover] refused: ${reason}`);
+    return { status: 'refused', reason };
+  };
+  // One move at a time: whoever asks during one gets its answer. A second would
+  // stop and start the same panes' output across the first.
+  let moving: ReturnType<typeof handOver> | null = null;
+  pipeServer.onRpc('daemon.handOver', () => (moving ??= handOver().finally(() => { moving = null; })));
+}
+
+let ableToHandOver: boolean | undefined;
+/** Whether daemon.handOver can work here at all. What the panes do now is a question for the call itself. */
+function handsOverPanes(): boolean {
+  if (ableToHandOver === undefined) {
+    try { loadNativeTerminalCore('pane-handover-v1'); ableToHandOver = true; } catch { ableToHandOver = false; }
+  }
+  return ableToHandOver;
 }
 
 // === Event wiring ===
@@ -10439,8 +10625,22 @@ function paneLiveAgent(sessionManager: DaemonSessionManager, agentProcessTracker
   return pane.promptLog.commandRunningIfKnown() === false && !live ? undefined : canonical.slug;
 }
 
+function toRecord(s: DaemonSession, sessionManager: DaemonSessionManager): DaemonSession {
+  const pane = s.state === 'dead' ? undefined : sessionManager.getSession(s.id);
+  let modes: string | undefined;
+  try { modes = pane?.bridge.outputModes?.preamble(pane.ringBuffer.totalBytesWritten - pane.ringBuffer.size); } catch { /* no memory for it now: the next save has it */ }
+  const usageLimit = usageLimits?.saved(s.id);
+  const wslAgent = s.wslTarget ? wslAgentFor?.(s.id) : undefined;
+  const runsOn = { ...(modes ? { modes } : {}), ...(usageLimit ? { usageLimit } : {}), ...(wslAgent ? { wslAgent } : {}), ...(pane?.bridge.commandRuns ? { commandRuns: true as const } : {}) };
+  return {
+    ...s,
+    ...(recoveredAgentShellIds.has(s.id) || recoveredCustomAgents.has(s.id) ? { resumeOffered: true as const } : {}),
+    ...(Object.keys(runsOn).length > 0 ? { runsOn } : {}),
+  };
+}
+
 function sessionsToSave(sessionManager: DaemonSessionManager): DaemonSession[] {
-  const managed = sessionManager.listSessions();
+  const managed = sessionManager.listSessions().map((s) => toRecord(s, sessionManager));
   diskOnlySessions = retireAdopted(managed, diskOnlySessions);
   return withDiskOnlySessions(managed, diskOnlySessions);
 }
@@ -10492,6 +10692,15 @@ let dumpsCompleted = false;
 // the suspend loop's own state save.
 const interruptedTimers = new Map<string, NodeJS.Timeout>();
 
+/**
+ * What a pane nobody has opened since the last start printed is held beside the
+ * ring. A pane left for the next daemon runs on, so nothing prints that again.
+ */
+function keepHeldOutput({ meta, bridge }: ManagedSession): void {
+  if (!bridge.isMuted) return;
+  try { bridge.setMuted(false, { replayHeld: true }); } catch (err) { log('warn', `[handover] pane ${meta.id} goes on without what it held:`, err); }
+}
+
 async function shutdown(
   signal: string,
   sessionManager: DaemonSessionManager,
@@ -10502,7 +10711,8 @@ async function shutdown(
   sessionPipes: Map<string, SessionPipe>,
   processMonitor: ProcessMonitor,
   watchdog: Watchdog,
-  opts: { skipPipeStop?: boolean; skipExit?: boolean } = {},
+  /** `letGo`: the panes were left for the next daemon, so nothing here may end them. */
+  opts: { skipPipeStop?: boolean; skipExit?: boolean; letGo?: () => void } = {},
 ): Promise<{ stateSaved: boolean }> {
   if (shuttingDown) return { stateSaved: false };
   shuttingDown = true;
@@ -10513,8 +10723,9 @@ async function shutdown(
   // then would take every pane's tree with it.
   paneJob.disarm();
   // #3768: each Windows pane's own job too, and from here a pane's stop ends
-  // only its shell (nativePaneStop.ts).
-  nativePaneStop.disarm();
+  // only its shell (nativePaneStop.ts). Panes left for the next daemon keep
+  // theirs, and the reaper that holds them.
+  if (!opts.letGo) nativePaneStop.disarm();
   // A stopped process ignores the hangup the closing terminals send: every
   // paused tree is continued first, so it ends or lives on like any pane's.
   try { paneTreePausesRef?.resumeAllForShutdown(); } catch { /* best effort */ }
@@ -10527,19 +10738,7 @@ async function shutdown(
   // Tear down the wmux web server first (best-effort) so its HTTP listener +
   // SSE streams release before the session pipes do. The OS would reclaim the
   // port on exit anyway; this just makes a graceful shutdown clean.
-  if (webTerminalServer) {
-    try {
-      // Let an in-flight boot restore (#596) finish first. Stopping mid-bind
-      // would find `server === null`, no-op, and then the restore would bring a
-      // listener up that nothing owns. Never rejects, and the bind is local, so
-      // this cannot outlast the hard shutdown timeout below.
-      if (webRestore) await webRestore;
-      // A shutdown: queued phone chat messages read `daemon-restart`, not revoked.
-      await webTerminalServer.stop({ shutdown: true });
-    } catch {
-      /* ignore — never block shutdown on the optional web server */
-    }
-  }
+  if (webTerminalServer) await stopWebServer(webTerminalServer);
 
   // Stop the hook flood logger. Its timer is unref'd so it never held the
   // process open; clearing it just keeps a shutdown from logging one last
@@ -10661,6 +10860,7 @@ async function shutdown(
   for (const managed of managedSessions) {
     if (managed.meta.state === 'dead') continue;
 
+    if (opts.letGo) keepHeldOutput(managed);
     const dumpPath = stateWriter.getBufferDumpPath(managed.meta.id);
     const sizeAtDump = managed.ringBuffer.size;
     dumpPromises.push(
@@ -10670,7 +10870,8 @@ async function shutdown(
         log('info', `Suspended session ${managed.meta.id} (buffer: ${sizeAtDump} bytes)`);
       }).catch((err) => {
         log('warn', `Failed to dump buffer for ${managed.meta.id}:`, err);
-        managed.meta.state = 'dead';
+        // A pane left for the next daemon still runs: it goes on there without its scrollback.
+        managed.meta.state = opts.letGo ? 'suspended' : 'dead';
       }),
     );
   }
@@ -10700,7 +10901,7 @@ async function shutdown(
   // Dispose all sessions (kills PTYs, clears map)
   const disposeStart = phaseStartedAt();
   const disposedCount = sessionManager.listManagedSessions().length;
-  sessionManager.disposeAll();
+  if (opts.letGo) opts.letGo(); else sessionManager.disposeAll();
   await codexPaneRelays.shutdown();
   phaseLog('disposeAll', disposeStart, { count: disposedCount });
 
@@ -11767,6 +11968,11 @@ async function main(): Promise<void> {
     watcher: new WslPidWatcher(),
     isRunning: (agent) => checkWslAgentRunning(agent),
   });
+  wslAgentFor = (id) => {
+    const agent = agentProcessTracker.wslAgentFor(id);
+    const slug = agentProcessTracker.identityFor(id)?.slug;
+    return agent && slug ? { pid: agent.pid, start: agent.start, bootId: agent.bootId, slug, ancestors: [] } : undefined;
+  };
   // The operator's custom agents (Settings → Roles & fan-out): a pane running
   // one is labelled with its name. Read from main's file, never written here.
   const customAgentNames = new CustomAgentNames(getWmuxDir());
@@ -13282,6 +13488,14 @@ async function main(): Promise<void> {
 
   // 6. Wire events
   wireEvents(sessionManager, pipeServer, stateWriter, sessionPipes, processMonitor, agentProcessTracker, sessionDataListeners);
+  // An agent that ran before this daemon gives no launch to go by, and a quiet one no hook either.
+  for (const [id, wslAgent] of panesTakenOver) {
+    const meta = sessionManager.getSession(id)?.meta;
+    if (!meta) continue;
+    if (!meta.wslTarget) agentProcessTracker.armIfAgent(id, meta.pid);
+    else if (wslAgent) agentProcessTracker.armWsl(id, { shell: meta.cmd, target: meta.wslTarget, hostPid: meta.pid }, wslAgent);
+  }
+  panesTakenOver.clear();
 
   // 6b-X8. Supervisor lifecycle hooks. `session:died` = the PTY exited on
   // its own → policy evaluation. `session:destroyed` = the USER closed the
@@ -13515,6 +13729,7 @@ async function main(): Promise<void> {
       if (!cachedBootId) cachedBootId = getBootIdSync();
       return cachedBootId;
     },
+    toRecord: (s) => toRecord(s, sessionManager),
   });
   runSnapshotOnceRef = runSnapshotOnce;
   // Idle-pane buffer hibernation rides the same tick, after the dumps (it
