@@ -10,10 +10,16 @@ import os from 'node:os';
 import path from 'node:path';
 
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn(), removeHandler: vi.fn() } }));
+const refusal = vi.hoisted(() => ({ of: null as 'network' | null }));
+vi.mock('../../pty/networkRepo', async (original) => ({
+  ...(await original<typeof import('../../pty/networkRepo')>()),
+  networkRepoRefusal: async () => refusal.of,
+}));
 
 import { ipcMain } from 'electron';
 import { SHIP_GIT_TIMEOUT_MS, ShipActions, classifyShipFailure, shipActions, signerAskEnv, spawnRun } from '../shipActions';
 import { setSecretGuardEnabled } from '../secretGuardSetting';
+import { secretHooks } from '../secretHookHost';
 import { registerGitShipHandlers } from '../../ipc/handlers/gitShip.handler';
 import { IPC } from '../../../shared/constants';
 
@@ -569,6 +575,31 @@ describe('the IPC handler', () => {
     expect(absent).toEqual(there);
     // A network path is never looked up on disk, so it is never called missing.
     expect(await handlerFor(IPC.GIT_SHIP_STATUS)({}, '\\\\server\\share\\repo')).toEqual({ ok: false, error: 'repoPath required' });
+  });
+
+  it('asks the remote only on a press, and checks the hook of every repository that is read', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'wmux-shipfail-status-'));
+    dirs.push(root);
+    const status = vi.spyOn(shipActions, 'status').mockResolvedValue({ ok: false, error: 'no answer' });
+    const hook = vi.spyOn(secretHooks, 'ensure').mockReturnValue(null);
+    const handler = handlerFor(IPC.GIT_SHIP_STATUS);
+    await handler({}, root);
+    await handler({}, root, 'yes');
+    await handler({}, root, true);
+    expect(status.mock.calls.map((c) => c[1])).toEqual([false, false, true]);
+    expect(hook).toHaveBeenCalledTimes(3);
+    // Not after the status: that one may wait for the pull request or the remote.
+    status.mockReturnValue(new Promise(() => undefined));
+    void handler({}, root);
+    await vi.waitFor(() => expect(hook).toHaveBeenCalledTimes(4), { timeout: 5_000 });
+    status.mockResolvedValue({ ok: false, error: 'not read' });
+    refusal.of = 'network';
+    try {
+      expect(await handler({}, root)).toMatchObject({ ok: false });
+    } finally {
+      refusal.of = null;
+    }
+    expect(hook).toHaveBeenCalledTimes(4);
   });
 
   it('commits unsigned only when that call says noSign: true', async () => {

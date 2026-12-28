@@ -21,7 +21,7 @@ vi.mock('electron', () => ({
 type Factory = {
   listBots: (req?: { workspaceId?: string }) => Promise<unknown>;
   onBotEvent: (cb: () => void) => () => void;
-  botAction: (action: string, botId: string) => Promise<{ ok: boolean; message?: string; code?: string }>;
+  botAction: (action: string, botId: string, parkedAt?: number, wakeId?: string) => Promise<{ ok: boolean; message?: string; code?: string }>;
   updateBot: (botId: string, patch: Record<string, unknown>) => Promise<{ ok: boolean; message?: string; code?: string }>;
   getSettings: () => Promise<unknown>;
   setSettings: (patch: Record<string, unknown>) => Promise<unknown>;
@@ -43,6 +43,9 @@ describe('preload factory bridge', () => {
     expect(invoke).toHaveBeenLastCalledWith('rpc:invoke', 'bot.wake', { botId: 'bot-0000000a' });
     invoke.mockResolvedValueOnce({ id: 'x', ok: true, result: { ok: false, code: 'not_running', message: 'not running a turn' } });
     expect(await f.botAction('interrupt', 'bot-0000000a')).toEqual({ ok: false, message: 'not running a turn', code: 'not_running' });
+    invoke.mockResolvedValueOnce({ id: 'x', ok: true, result: { ok: true } });
+    await f.botAction('interrupt', 'bot-0000000a', undefined, 'wake-1');
+    expect(invoke).toHaveBeenLastCalledWith('rpc:invoke', 'bot.interrupt', { botId: 'bot-0000000a', wakeId: 'wake-1' });
     // A repository refusal keeps its code, so the renderer can tell them apart.
     invoke.mockResolvedValueOnce({ id: 'x', ok: true, result: { ok: false, code: 'repo_mismatch', message: 'another repository' } });
     expect(await f.updateBot('bot-0000000a', { repo: '/r' })).toEqual({ ok: false, message: 'another repository', code: 'repo_mismatch' });

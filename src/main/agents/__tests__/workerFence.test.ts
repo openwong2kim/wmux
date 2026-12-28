@@ -1,6 +1,7 @@
 // The worker fence's pure parts: the settings it builds and how a launch
 // line and the launch's other settings are merged with it.
 // @wmux-lane unit — `win32` is only an argument to a pure function here.
+import { botWorkRoots } from '../../factory/botWorkFolder';
 import { describe, it, expect } from 'vitest';
 import * as path from 'node:path';
 import {
@@ -269,6 +270,8 @@ describe('the credential set', () => {
     expect(paths).not.toContain(path.join(HOME, '.claude'));
     expect(paths.some((p) => p.endsWith('shell-snapshots'))).toBe(false);
     expect(paths).not.toContain(path.join(HOME, '.claude', '.claude.json'));
+    // The files bots keep for the owner.
+    for (const root of botWorkRoots(HOME)) expect(paths).toContain(root);
     for (const p of [path.join(HOME, '.ssh'), path.join(HOME, '.aws'), path.join(HOME, '.claude.json'), path.join(HOME, '.claude', '.credentials.json'), path.join(cfg, '.credentials.json'), path.join(cfg, '.claude.json')]) {
       expect(paths, p).toContain(p);
     }

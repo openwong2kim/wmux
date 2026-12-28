@@ -84,6 +84,11 @@ describe('factFromBusEvent', () => {
     expect(factFromBusEvent(lifecycle({ kind: 'agent.stop', source: 'detector' }), task(), stopped)).toBeNull();
     expect(factFromBusEvent(lifecycle({ kind: 'agent.stop', source: 'hook', decision: 'dedup' }), task(), stopped)).toBeNull();
     expect(factFromBusEvent(lifecycle({ kind: 'agent.stop', source: 'hook' }), task('working', {}), stopped)).toBeNull();
+    // A signed-in task's says that it stopped, not on what.
+    const signedIn = { dispatch: { ...BOT_DISPATCH.dispatch, gatewayConnectors: ['mail'] } } as Partial<LedgerEntry>;
+    const s = factFromBusEvent(lifecycle({ kind: 'agent.stop', source: 'hook' }), task('working', signedIn), stopped);
+    expect(s?.kind).toBe('pane.idle');
+    expect(s?.payload).not.toHaveProperty('stoppedAfter');
     // A permission prompt is not a turn that stopped on a refusal.
     expect(factFromBusEvent(lifecycle(), task(), stopped)?.payload).not.toHaveProperty('stoppedAfter');
   });
@@ -151,6 +156,20 @@ describe('factFromLedgerTransition', () => {
     expect(plain?.payload).toMatchObject({ summary: 'done' });
   });
 
+  it('says what kind of worker it was, without a connection\'s name; an unknown dispatch says nothing', () => {
+    const reach = (dispatch?: Record<string, unknown>) => {
+      const d = factFromLedgerTransition(transition('working', 'review_requested', (dispatch ? { dispatch: { origin: { kind: 'bot', botId: 'bot-lead1' }, ...dispatch } } : {}) as never));
+      expect(JSON.stringify(d)).not.toContain('notion');
+      return d?.payload.reach;
+    };
+    expect(reach({})).toEqual(['code']);
+    expect(reach({ preset: 'research' })).toEqual(['research']);
+    expect(reach({ preset: 'research', gatewayConnectors: ['notion'] })).toEqual(['connections']);
+    expect(reach({ connectors: ['notion'] })).toEqual(['connections', 'code']);
+    expect(reach({ preset: 'browser', browser: { kind: 'x' } })).toEqual(['web']);
+    expect([reach({ reconciled: true }), reach({ origin: { kind: 'pane' } }), reach()]).toEqual([undefined, undefined, undefined]);
+  });
+
   it('scopes to the owner workspace, keys on the task, and caps text', () => {
     const d = factFromLedgerTransition({
       ...transition('working', 'review_requested', {
@@ -194,6 +213,7 @@ describe('factFromVerdict / factFromMergeEffect / factFromBotRefusal', () => {
     const d = factFromVerdict(verdict());
     expect(d).toMatchObject({ workspaceId: 'ws-v', actor: { kind: 'bot', id: 'bot-v' }, ref: { taskId: 'wtask-9' } });
     expect(keyOf(d)).toBe(`verdict.recorded:github.com/o/r#3:${SHA}:bot-v`);
+    expect(factFromVerdict(verdict({ readFolders: ['/docs'] }))?.payload).toMatchObject({ readFolders: ['/docs'] });
   });
 
   it('a pane verdict keys on its workspace', () => {

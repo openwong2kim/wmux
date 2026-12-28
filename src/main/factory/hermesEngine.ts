@@ -10,8 +10,14 @@
 // them back with `hermes config get --json` before every agent spawn; a
 // setting that does not read back as written refuses the spawn. The tool
 // surface is an allowlist (`platform_toolsets.acp`), the disabled list is a
-// second layer, and the first turn of every session is checked again against
-// the tools the session really holds (AcpBrainAdapter `toolsCheck`).
+// second layer, and the tools a session really holds are checked before its
+// first prompt from each agent process and after its first turn
+// (AcpBrainAdapter hermesFirstPromptCheck, hermesToolsCheck).
+//
+// Before any Hermes process runs in R: the install is a release wmux supports
+// (hermesInstall.ts), config.yaml keeps Hermes off the owner's other sign-ins
+// (seedHermesHome), and R has its own copy of the install's dependencies,
+// built once per install commit (HermesPreparer).
 //
 // Hermes runs each turn in a detached gateway process (one per home) that
 // takes the environment of whatever starts it first. Every Hermes process
@@ -32,15 +38,19 @@ import path from 'node:path';
 import { spawn, execFile } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { isExecutableFile } from '../claude/resolveClaudeExecutable';
+import { killProcessTree } from '../../daemon/automation/treeKill';
 import {
   HERMES_MCP_FIX_COMMAND,
+  HERMES_STABLE_COMMAND,
+  HERMES_UPDATE_COMMAND,
   HERMES_VERSION_BELOW,
-  HERMES_VERSION_MIN,
+  hermesUpdateTo,
   hermesVersionStatus,
   type HermesReadiness,
 } from '../../shared/hermesEngine';
-import { HERMES_NOT_READY_LEAD } from './engineError';
-import { hermesInstallVersion } from './hermesInstall';
+import { HERMES_NOT_READY_LEAD, HERMES_NOT_YET_LEAD } from './engineError';
+import { readHermesInstall, type HermesInstall, type HermesInstallRead } from './hermesInstall';
+import { parseDocument, isMap, isScalar } from 'yaml';
 
 /** wmux's Hermes home for this data dir. */
 export function hermesRoot(wmuxDir: string): string {
@@ -108,6 +118,10 @@ export const HERMES_SETTINGS: readonly HermesSetting[] = [
   { key: 'approvals.timeout', write: '300', ok: (v) => v === 300 },
   { key: 'gateway.unmanaged_idle_exit_seconds', write: '600', ok: (v) => v === 600 },
   { key: 'security.allow_private_urls', write: 'false', ok: (v) => v === false },
+  // Hermes would otherwise use and refresh the sign-ins of the owner's other
+  // apps (Claude Code, Codex). Seeded before any Hermes process (seedHermesHome).
+  { key: 'auth.adopt_external_logins', write: 'false', ok: (v) => v === false },
+  { key: 'security.allow_lazy_installs', write: 'false', ok: (v) => v === false },
   { key: 'context.engine', write: 'compressor', ok: (v) => v === undefined || v === 'compressor' },
   { key: 'mcp_servers', write: UNSET, ok: emptyish },
   { key: 'plugins.enabled', write: UNSET, ok: emptyish },
@@ -117,6 +131,46 @@ export const HERMES_SETTINGS: readonly HermesSetting[] = [
 /** The settings whose resolved values are wrong. Pure. */
 export function hermesSettingsMismatches(values: ReadonlyMap<string, unknown>): string[] {
   return HERMES_SETTINGS.filter((s) => !s.ok(values.get(s.key))).map((s) => s.key);
+}
+
+/** What must be in R's config.yaml before any Hermes process reads it:
+ *  - the owner's other sign-ins are not used;
+ *  - nothing is installed on demand: Hermes would add its default plugins to
+ *    R at its first start. What a bot needs is installed once, by
+ *    HermesPreparer. */
+const SEED: readonly (readonly [string, string])[] = [['auth', 'adopt_external_logins'], ['security', 'allow_lazy_installs']];
+
+/** Make sure R's config.yaml says so (SEED, each `false`). Keeps the rest of
+ *  the file. Null when it does, else why no Hermes may run in R. */
+export function seedHermesHome(root: string): string | null {
+  const file = path.join(root, 'config.yaml');
+  try {
+    fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+    let text = '';
+    try {
+      text = fs.readFileSync(file, 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+    const doc = parseDocument(text);
+    const empty = doc.contents === null;
+    if (doc.errors.length > 0 || (!empty && !isMap(doc.contents))) return `wmux could not read ${file}; fix it or remove it.`;
+    const missing = SEED.filter((key) => empty || doc.getIn(key) !== false);
+    if (missing.length === 0) return null;
+    for (const [section, key] of missing) {
+      const at: unknown = empty ? undefined : doc.get(section, true);
+      if (isMap(at) || at === undefined) doc.setIn([section, key], false);
+      // A bare `security:` line holds null.
+      else if (isScalar(at) && at.value === null) doc.set(section, doc.createNode({ [key]: false }));
+      else return `wmux could not read ${file}; fix it or remove it.`;
+    }
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, doc.toString(), { mode: 0o600 });
+    fs.renameSync(tmp, file);
+    return null;
+  } catch (err) {
+    return `wmux could not write ${file} (${(err as NodeJS.ErrnoException)?.code ?? 'error'}).`;
+  }
 }
 
 // ── the environment every Hermes process gets ──────────────────────────────
@@ -147,6 +201,33 @@ export function hermesEnv(root: string, base: NodeJS.ProcessEnv = process.env, p
   out.HERMES_HOME = root;
   out.PYTHONIOENCODING = 'utf-8';
   return out;
+}
+
+/** `p` without links, or as given when it does not resolve. */
+export function realPath(p: string): string {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return p;
+  }
+}
+
+/** The environment of wmux's own Hermes home: hermesEnv with HOME and R
+ *  spelled without links (Hermes compares paths by spelling), and the lock
+ *  Hermes keeps per user moved into R, so R's gateway never holds the one the
+ *  owner's gateway wants. */
+export function managedHermesEnv(root: string, base: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const home = realPath(root);
+  const env = hermesEnv(home, base);
+  if (env.HOME) env.HOME = realPath(env.HOME);
+  env.HERMES_GATEWAY_LOCK_DIR = path.join(home, 'locks');
+  return env;
+}
+
+/** Hermes's default home (hermes_constants.py): `~/.hermes`, on Windows
+ *  `%LOCALAPPDATA%\\hermes`. */
+export function defaultHermesHome(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, home: string = os.homedir()): string {
+  return platform === 'win32' ? path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'hermes') : path.join(home, '.hermes');
 }
 
 /** Where the official installer publishes `hermes`: `~/.local/bin`
@@ -195,11 +276,24 @@ export type HermesRun = (exe: string, args: string[], opts: { env: Record<string
 
 /** Run `hermes <args>` to completion (bounded). Never throws. */
 export const runHermes: HermesRun = (exe, args, opts) => new Promise((resolve) => {
-  execFile(exe, args, { env: opts.env, timeout: opts.timeoutMs, windowsHide: true, maxBuffer: 1024 * 1024, cwd: opts.env.HERMES_HOME },
+  // An install runs through child processes that outlive the one started
+  // here: at the limit its whole tree goes, and with it Hermes's install lock.
+  const install = args[0] === 'pm';
+  const child = execFile(exe, args, { env: opts.env, timeout: install ? 0 : opts.timeoutMs, windowsHide: true, maxBuffer: 1024 * 1024, cwd: opts.env.HERMES_HOME },
     (err, stdout, stderr) => {
+      clearTimeout(limit);
       const code = err ? (typeof (err as NodeJS.ErrnoException & { code?: unknown }).code === 'number' ? (err as unknown as { code: number }).code : 1) : 0;
       resolve({ code, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
     });
+  const limit = !install ? undefined : setTimeout(() => {
+    void (async () => {
+      if (child.pid && child.exitCode === null && child.signalCode === null) await killProcessTree(child.pid);
+      // A process that is no longer below it may still hold the output open.
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      resolve({ code: 1, stdout: '', stderr: `not done after ${Math.round(opts.timeoutMs / 60_000)} min` });
+    })();
+  }, opts.timeoutMs);
 });
 
 /** The resolved value of `key` in R (undefined: not set). Throws when Hermes
@@ -244,6 +338,335 @@ export function hermesHasModel(model: unknown): boolean {
   return false;
 }
 
+// ── preparing R ─────────────────────────────────────────────────────────────
+
+/** Hermes keeps a checkout's dependencies once per home, so R needs its own
+ *  copy, built once per install commit. */
+/** What every bot needs. Web search without a key needs no package more. */
+export const HERMES_EXTRAS_NEEDED: readonly string[] = ['acp', 'mcp'];
+/** What Hermes would install when it is first used, which R does not allow:
+ *  the model providers that need a package (agent/*_adapter.py) and the web
+ *  search services that do when they have a key (plugins/web). All of them,
+ *  since the setup asks for the provider only later and each further build is
+ *  another full copy; in a step of their own, so that one that cannot be
+ *  downloaded keeps no bot from running. */
+export const HERMES_EXTRAS_OPTIONAL: readonly string[] = ['anthropic', 'bedrock', 'vertex', 'azure-identity', 'exa', 'firecrawl', 'parallel-web', 'ddgs'];
+const prepareArgs = (extras: readonly string[]): string[] => ['pm', 'install', ...extras.flatMap((e) => ['--extra', e])];
+/** A first build downloads Python packages. */
+export const HERMES_PREPARE_TIMEOUT_MS = 30 * 60_000;
+/** Another Hermes process holds the install lock: ask again soon. */
+const PREPARE_BUSY_RETRY_MS = 15_000;
+/** No try is started with less time than this left. */
+const PREPARE_MIN_MS = 60_000;
+/** After a build that failed. */
+export const HERMES_PREPARE_RETRY_MS = 5 * 60_000;
+/** After the optional packages failed (bots run without them meanwhile). */
+export const HERMES_OPTIONAL_RETRY_MS = 30 * 60_000;
+/** The optional step is cut off here, since bots wait for it. What it
+ *  downloaded is kept for the next try. */
+export const HERMES_OPTIONAL_TIMEOUT_MS = 5 * 60_000;
+const PREPARED_FILE = '.wmux-prepared.json';
+const HERMES_INSTALL_BUSY = /another Hermes process is installing|update is still running/i;
+/** A failure that is not a package's: another install, or the time limit. */
+const PREPARE_NOT_A_PACKAGE = new RegExp(`${HERMES_INSTALL_BUSY.source}|^not done after`, 'i');
+
+const factsFile = (root: string, install: HermesInstall): string => path.join(root, 'installs', install.key, 'facts.json');
+
+/** What PREPARED_FILE says R holds for `install` at its commit, or null. */
+function preparedExtras(root: string, install: HermesInstall): string[] | null {
+  try {
+    const done = JSON.parse(fs.readFileSync(path.join(root, PREPARED_FILE), 'utf8')) as { checkout?: unknown; commit?: unknown; extras?: unknown };
+    if (done.checkout !== install.checkout || done.commit !== install.commit || !fs.existsSync(factsFile(root, install))) return null;
+    const extras = typeof done.extras === 'string' ? done.extras.split(' ') : [];
+    return HERMES_EXTRAS_NEEDED.every((e) => extras.includes(e)) ? extras : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether R holds what every bot needs of `install` at its commit. */
+export function hermesPrepared(root: string, install: HermesInstall): boolean {
+  return preparedExtras(root, install) !== null;
+}
+
+/** The folder under `environments/` R's facts.json selects; null when it does
+ *  not name a copy there. */
+function selectedCopy(root: string, install: HermesInstall): string | null {
+  try {
+    const venv = (JSON.parse(fs.readFileSync(factsFile(root, install), 'utf8')) as { packages?: { venv?: { environment?: unknown } } }).packages?.venv;
+    if (typeof venv?.environment !== 'string') return null;
+    const rel = path.relative(fs.realpathSync.native(path.join(root, 'installs', install.key, 'environments')), fs.realpathSync.native(venv.environment)).split(path.sep);
+    return COPY_NAME.test(rel[0]) && fs.statSync(venv.environment).isDirectory() ? rel[0] : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A copy's folder name (Hermes pm/packages.py: uuid4().hex). */
+const COPY_NAME = /^[0-9a-f]{32}$/;
+
+/** The extras facts.json records ([] when it cannot be read). */
+function recordedExtras(facts: string): string[] {
+  try {
+    const extras = (JSON.parse(fs.readFileSync(facts, 'utf8')) as { packages?: { venv?: { extras?: unknown } } }).packages?.venv?.extras;
+    return Array.isArray(extras) ? extras.filter((e): e is string => typeof e === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** How long after a process last started from a copy, and after a copy was
+ *  made, it may still be in use or being built. Hermes's own cleanup waits a
+ *  day as well (runtime_state.py collect_generations). */
+const COPY_LEASE_MS = 24 * 60 * 60_000;
+const COPY_BUILD_MS = 60 * 60_000;
+
+/** The copies of Hermes's dependencies in R that nothing uses any more: every
+ *  `hermes pm install` builds a new one, and Hermes removes old ones only in
+ *  steps wmux does not run. For when no agent and no gateway of R runs. Only
+ *  real folders directly under R's own `installs/<key>/environments` that
+ *  facts.json does not name; none when anything is not as expected, or when R
+ *  could be the owner's own Hermes home. Left for later: a copy a process
+ *  started from in the last day (its lease file), such as a setup tab, and one
+ *  made in the last hour, unless it is one of `built`, wmux's own finished ones. Of those
+ *  whose build never finished the newest stays a day: Hermes builds one at a
+ *  time, so only that one can still be at it. A lease counts by its
+ *  file's age: whether its lock is still held needs a lock call Node does not
+ *  have, so a copy a process has run on for over a day without a new lease can
+ *  be removed under it. */
+export function oldHermesCopies(root: string, install: HermesInstall, built: ReadonlySet<string> = new Set(), now = Date.now(), ownerHome = defaultHermesHome()): string[] {
+  try {
+    const home = fs.realpathSync.native(root);
+    for (const owner of [ownerHome, install.recordHome].filter(Boolean).map(realPath)) if (home === owner || home.startsWith(owner + path.sep)) return [];
+    if (!/^[0-9a-f]{16}$/.test(install.key)) return [];
+    const state = path.join(home, 'installs', install.key);
+    const dir = path.join(state, 'environments');
+    // No link on the way there.
+    if (fs.realpathSync.native(dir) !== dir || !selectedCopy(home, install)) return [];
+    const facts = fs.readFileSync(factsFile(home, install), 'utf8');
+    const entries = (d: string): string[] => {
+      try {
+        return fs.readdirSync(d);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+        throw err;
+      }
+    };
+    const leased = (name: string): boolean => [path.join(state, 'leases', 'environments', name), path.join(dir, name, '.leases')]
+      .some((d) => entries(d).some((f) => (fs.lstatSync(path.join(d, f), { throwIfNoEntry: false })?.mtimeMs ?? 0) > now - COPY_LEASE_MS));
+    const made = (name: string): number => {
+      const st = fs.lstatSync(path.join(dir, name));
+      return Math.max(st.mtimeMs, st.birthtimeMs);
+    };
+    const unfinished = entries(dir).filter((name) => COPY_NAME.test(name) && fs.existsSync(path.join(dir, name, '.build-incomplete')));
+    const newest = unfinished.reduce<string | null>((a, b) => (a === null || made(b) > made(a) ? b : a), null);
+    return entries(dir).filter((name) => {
+      const full = path.join(dir, name);
+      if (!COPY_NAME.test(name) || facts.includes(name)) return false;
+      const st = fs.lstatSync(full);
+      if (!st.isDirectory() || fs.realpathSync.native(full) !== full) return false;
+      return !leased(name) && (built.has(name) || made(name) < now - (name === newest ? COPY_LEASE_MS : COPY_BUILD_MS));
+    }).map((name) => path.join(dir, name));
+  } catch {
+    return [];
+  }
+}
+
+export type HermesPreparation =
+  /** `optional`: the optional packages could not be added; tried again later. */
+  | { state: 'ready'; optional?: 'failed' }
+  | { state: 'preparing'; done: Promise<void> }
+  /** An install is due, and a bot is in a turn. */
+  | { state: 'waiting' }
+  | { state: 'failed'; detail: string; retryInMs: number };
+
+interface BuildFailure { commit: string; detail: string; until: number }
+
+/** Builds R's copy of Hermes's dependencies: first what every bot needs, then
+ *  the optional packages, without which bots run too when that step fails.
+ *  Every Hermes process that starts during an install waits for it (Hermes's
+ *  install lock), so bots start after both steps, and a failed optional step
+ *  is tried again only when the host says so (retryOptional). One process at a time, not waited on
+ *  by readiness. A build cut short (wmux quit) is asked for again on the next
+ *  start; Hermes's own lock makes that one wait for the first. */
+export class HermesPreparer {
+  private building: Promise<void> | null = null;
+  private failure: BuildFailure | null = null;
+  /** The commit whose optional packages could not be added. */
+  private optionalFailed: string | null = null;
+  /** When the optional packages were added in this run (ms; 0: they were not):
+   *  a gateway started before does not see them. */
+  optionalAt = 0;
+  /** The copies installed in this run (their folders' names). */
+  readonly built = new Set<string>();
+
+  constructor(private readonly run: HermesRun, private readonly opts: { now?: () => number; sleep?: (ms: number) => Promise<void>; /** An install starts: every Hermes that starts now waits for it. */
+    onStart?: () => void; onOptionalFailed?: (detail: string) => void } = {}) {}
+
+  /** Whether an install runs now. */
+  get busy(): boolean {
+    return this.building !== null;
+  }
+
+  private now(): number {
+    return (this.opts.now ?? Date.now)();
+  }
+
+  /** Let the next `ensure` try the optional packages again. For when no Hermes
+   *  process of a bot or a check runs or is about to. */
+  retryOptional(): void {
+    this.optionalFailed = null;
+  }
+
+  ensure(root: string, install: HermesInstall, exe: string, env: Record<string, string>, mayInstall = true): HermesPreparation {
+    if (this.building) return { state: 'preparing', done: this.building };
+    const has = preparedExtras(root, install);
+    if (has) {
+      if (HERMES_EXTRAS_OPTIONAL.every((e) => has.includes(e))) return { state: 'ready' };
+      if (this.optionalFailed === install.commit) return { state: 'ready', optional: 'failed' };
+    } else if (this.failure && this.failure.commit === install.commit && this.failure.until > this.now()) {
+      return { state: 'failed', detail: this.failure.detail, retryInMs: this.failure.until - this.now() };
+    }
+    if (!mayInstall) return { state: 'waiting' };
+    this.opts.onStart?.();
+    const done = this.steps(root, install, exe, env, has !== null).finally(() => {
+      this.building = null;
+    });
+    this.building = done;
+    return { state: 'preparing', done };
+  }
+
+  private async steps(root: string, install: HermesInstall, exe: string, env: Record<string, string>, hasNeeded: boolean): Promise<void> {
+    if (!hasNeeded) {
+      const detail = await this.needed(root, install, exe, env);
+      this.failure = detail === null ? null : { commit: install.commit, detail, until: this.now() + HERMES_PREPARE_RETRY_MS };
+      if (detail !== null) return;
+    }
+    const detail = await this.build(root, install, exe, env, [...HERMES_EXTRAS_NEEDED, ...HERMES_EXTRAS_OPTIONAL], HERMES_OPTIONAL_TIMEOUT_MS);
+    this.optionalFailed = detail === null ? null : install.commit;
+    if (detail === null) this.optionalAt = this.now();
+    else this.opts.onOptionalFailed?.(detail);
+  }
+
+  /** What every bot needs. Hermes adds the extras recorded in R's facts.json
+   *  to each install, so after a release that had the optional ones a package
+   *  that cannot be downloaded fails this step too: then once more without
+   *  that record, which is put back when this fails as well. */
+  private async needed(root: string, install: HermesInstall, exe: string, env: Record<string, string>): Promise<string | null> {
+    const facts = factsFile(root, install);
+    const aside = `${facts}.wmux-aside`;
+    // The record as it was, unless an install (this one, or the owner's) has
+    // written one since that names a finished copy.
+    const putBack = (): void => {
+      if (!fs.existsSync(aside)) return;
+      if (selectedCopy(root, install)) fs.rmSync(aside, { force: true });
+      else fs.renameSync(aside, facts);
+    };
+    const run = (): Promise<string | null> => this.build(root, install, exe, env, HERMES_EXTRAS_NEEDED, HERMES_PREPARE_TIMEOUT_MS);
+    try {
+      // Set aside by a run that was cut short.
+      putBack();
+      const detail = await run();
+      if (detail === null || PREPARE_NOT_A_PACKAGE.test(detail) || !recordedExtras(facts).some((e) => HERMES_EXTRAS_OPTIONAL.includes(e))) return detail;
+      fs.renameSync(facts, aside);
+      try {
+        return await run();
+      } finally {
+        putBack();
+      }
+    } catch (err) {
+      return `could not set facts.json aside (${(err as NodeJS.ErrnoException)?.code ?? 'error'})`;
+    }
+  }
+
+  /** One `hermes pm install` of `extras`, noted in PREPARED_FILE: null, or why
+   *  it failed. `limitMs` is for all of it, the waits for another install
+   *  included. */
+  private async build(root: string, install: HermesInstall, exe: string, env: Record<string, string>, extras: readonly string[], limitMs: number): Promise<string | null> {
+    const sleep = this.opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    const until = this.now() + limitMs;
+    for (;;) {
+      const r = await this.run(exe, prepareArgs(extras), { env, timeoutMs: Math.max(until - this.now(), PREPARE_MIN_MS) });
+      if (r.code === 0 && fs.existsSync(factsFile(root, install))) {
+        try {
+          fs.writeFileSync(path.join(root, PREPARED_FILE), `${JSON.stringify({ checkout: install.checkout, commit: install.commit, extras: extras.join(' ') })}\n`, { mode: 0o600 });
+          const name = selectedCopy(root, install);
+          if (name) this.built.add(name);
+          return null;
+        } catch (err) {
+          return `could not write ${PREPARED_FILE} (${(err as NodeJS.ErrnoException)?.code ?? 'error'})`;
+        }
+      }
+      const out = `${r.stdout}\n${r.stderr}`;
+      // Another Hermes process is at it (pm/install.py, hermes_cli/venv_sync.py): not a failure.
+      if (HERMES_INSTALL_BUSY.test(out) && this.now() + PREPARE_BUSY_RETRY_MS + PREPARE_MIN_MS <= until) {
+        await sleep(PREPARE_BUSY_RETRY_MS);
+        continue;
+      }
+      return out.split('\n').map((l) => l.trim()).filter(Boolean).pop()?.slice(0, 200) ?? `exit ${r.code}`;
+    }
+  }
+}
+
+/** What a file manager leaves in a folder it showed. */
+const FOLDER_NOTES = new Set(['.ds_store', 'thumbs.db', 'desktop.ini']);
+
+/** Whether `dir` is empty (but for FOLDER_NOTES) or missing. */
+function isEmptyDir(dir: string): boolean {
+  try {
+    return fs.readdirSync(dir).every((n) => FOLDER_NOTES.has(n.toLowerCase()));
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+}
+
+/** The install, version and preparation checks every use of R's Hermes
+ *  passes first; only the build itself runs Hermes. */
+export type HermesGate =
+  | { ok: true; install: HermesInstall; optional?: 'failed' }
+  /** `waiting`: an install is due, and a bot is in a turn. */
+  | { ok: false; readiness: HermesReadiness; waiting?: true };
+
+export function hermesGate(deps: {
+  root: string;
+  exe: string | null;
+  env: Record<string, string>;
+  preparer: HermesPreparer;
+  /** False while a bot is in a turn: no install starts then. */
+  mayInstall?: boolean;
+  read?: (exe: string) => HermesInstallRead;
+}): HermesGate {
+  const no = (readiness: HermesReadiness): HermesGate => ({ ok: false, readiness });
+  if (!deps.exe) return no(notReady('not-installed', 'Hermes is not installed (no hermes executable found).'));
+  const r = (deps.read ?? ((exe) => readHermesInstall(exe, realPath(defaultHermesHome()))))(deps.exe);
+  if (!r.ok) {
+    if (r.why === 'unreadable') {
+      return no(r.version && hermesVersionStatus(r.version) === 'outdated'
+        ? notReady('outdated', `Hermes ${r.version} is older than ${hermesUpdateTo(r.version)}.`, r.version)
+        : { ...notReady('no-release', r.message), command: HERMES_UPDATE_COMMAND });
+    }
+    const command = r.why === 'main-branch' ? HERMES_STABLE_COMMAND : r.why === 'install-unclear' ? HERMES_UPDATE_COMMAND : undefined;
+    return no({ ...notReady(r.why, r.message, r.version), ...(command ? { command } : {}) });
+  }
+  const { version } = r.install;
+  const status = hermesVersionStatus(version);
+  if (status === 'outdated') return no(notReady('outdated', `Hermes ${version} is older than ${hermesUpdateTo(version)}.`, version));
+  if (status === 'unsupported') return no(notReady('unsupported', `Hermes ${version} is newer than the versions wmux was tested with (below ${HERMES_VERSION_BELOW}).`, version));
+  const unseeded = seedHermesHome(deps.root);
+  if (unseeded) return no(notReady('unknown', unseeded, version));
+  const plugins = path.join(deps.root, 'plugins');
+  if (!isEmptyDir(plugins)) return no({ ...notReady('plugins', `wmux's Hermes home holds plugins in ${plugins}.`, version), place: plugins });
+  const prep = deps.preparer.ensure(realPath(deps.root), r.install, deps.exe, deps.env, deps.mayInstall);
+  if (prep.state === 'waiting') return { ...no(notReady('updating', 'Another Hermes bot is finishing its turn before wmux prepares its copy of Hermes.', version)), waiting: true } as HermesGate;
+  if (prep.state === 'preparing') {
+    return no({ ...notReady('preparing', `wmux is preparing its own copy of what Hermes needs in ${deps.root}.`, version), place: deps.root });
+  }
+  if (prep.state === 'failed') {
+    return no(notReady('prepare-failed', `wmux could not prepare its copy of Hermes (${prep.detail}). It tries again in ${Math.max(1, Math.ceil(prep.retryInMs / 60_000))} min.`, version));
+  }
+  return { ok: true, install: r.install, ...(prep.optional ? { optional: prep.optional } : {}) };
+}
+
 // ── the gateway ─────────────────────────────────────────────────────────────
 
 export interface HermesGatewayState {
@@ -251,12 +674,16 @@ export interface HermesGatewayState {
   argv: string[];
   hermesHome: string;
   platforms: Record<string, unknown>;
+  /** The profiles it serves, when it serves more than its own home. */
+  servedProfiles?: string[];
   /** Hermes's start record of the gateway process (gateway/status.py:472-504): on
    *  macOS and Windows its creation time in centiseconds since the epoch, on Linux
    *  its start in clock ticks since boot (/proc/<pid>/stat field 22). */
   startTime?: number;
   /** When the file was last written (ms). */
   writtenAt: number;
+  /** The commit the gateway runs (gateway/status.py `code_sha`). */
+  codeSha?: string;
 }
 
 /** R's gateway_state.json, when it names a gateway. */
@@ -270,12 +697,32 @@ export function readHermesGatewayState(root: string): HermesGatewayState | null 
       pid: pid as number,
       ...(Number.isSafeInteger(raw.start_time) && (raw.start_time as number) > 0 ? { startTime: raw.start_time as number } : {}),
       writtenAt: fs.statSync(file).mtimeMs,
+      ...(typeof raw.code_sha === 'string' && raw.code_sha ? { codeSha: raw.code_sha } : {}),
       argv: Array.isArray(raw.argv) ? raw.argv.filter((a): a is string => typeof a === 'string') : [],
       hermesHome: typeof raw.hermes_home === 'string' ? raw.hermes_home : '',
+      ...(Array.isArray(raw.served_profiles) ? { servedProfiles: raw.served_profiles.filter((p): p is string => typeof p === 'string') } : {}),
       platforms: raw.platforms && typeof raw.platforms === 'object' && !Array.isArray(raw.platforms) ? raw.platforms as Record<string, unknown> : {},
     };
   } catch {
     return null;
+  }
+}
+
+/** Whether `root` has a gateway_state.json that cannot be read: a gateway may
+ *  be running there, and nothing says how. */
+export function hermesGatewayStateUnreadable(root: string): boolean {
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(root, 'gateway_state.json'), 'utf8');
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code !== 'ENOENT' && code !== 'ENOTDIR';
+  }
+  try {
+    const raw: unknown = JSON.parse(text);
+    return !raw || typeof raw !== 'object' || Array.isArray(raw);
+  } catch {
+    return true;
   }
 }
 
@@ -388,6 +835,15 @@ export function liveGatewayOf(
   return live.createdAt <= recorded + CREATED_SLACK_MS;
 }
 
+/** Whether `live`, the process of a gateway's PID, may still be that gateway:
+ *  it could not be read, or it is a gateway whose home and start time cannot
+ *  be told. Another program that got the PID since is not. Pure. */
+export function mayBeGateway(live: LiveProcess | null, state: Pick<HermesGatewayState, 'startTime'>, platform: NodeJS.Platform = process.platform): boolean {
+  if (!live) return true;
+  if (!/hermes_cli/.test(live.command) || !/\bgateway\s+run\b/.test(live.command) || live.hermesHome !== undefined) return false;
+  return platform === 'linux' ? live.startTicks === undefined || state.startTime === undefined : live.createdAt === undefined;
+}
+
 // ── the probe: can Hermes start an MCP server? ──────────────────────────────
 
 /** A minimal MCP server (stdio) run on wmux's own binary in Node mode: it
@@ -485,15 +941,15 @@ export async function probeHermesMcp(exe: string, env: Record<string, string>, o
 
 export interface HermesReadinessDeps {
   root: string;
-  resolveExe: () => string | null;
-  /** The version of the install `exe` runs, read from its files (default:
-   *  hermesInstall.ts hermesInstallVersion). Never `hermes --version`, whose
-   *  update check fetches in that install. */
-  version?: (exe: string) => string | null;
+  exe: string;
+  /** The version hermesGate read from the install's files. Never `hermes
+   *  --version`, whose update check fetches in that install. */
+  version: string;
   run: HermesRun;
-  env: (root: string) => Record<string, string>;
+  env: Record<string, string>;
   /** The probe (default probeHermesMcp); `null` result: skipped. */
   probe: (exe: string, env: Record<string, string>) => Promise<HermesProbeResult>;
+  platform?: NodeJS.Platform;
   /** The mtime of the executable, for the probe cache. */
   stamp?: (exe: string) => string;
 }
@@ -509,21 +965,11 @@ function notReady(reason: NonNullable<HermesReadiness['reason']>, message: strin
   return { ready: false, reason, message, ...(version ? { version } : {}) };
 }
 
-/** Whether a Hermes bot can run here. Never throws. Writes R's settings when
- *  they are wrong (creating R first). */
+/** Whether a Hermes bot can run in R, once hermesGate passed. Never throws.
+ *  Writes R's settings when they are wrong. */
 export async function hermesReadiness(deps: HermesReadinessDeps): Promise<HermesReadiness> {
   try {
-    const exe = deps.resolveExe();
-    if (!exe) return notReady('not-installed', 'Hermes is not installed (no hermes executable found).');
-    fs.mkdirSync(deps.root, { recursive: true, mode: 0o700 });
-    const env = deps.env(deps.root);
-    // Read from the install's files: `hermes --version` would run Hermes's
-    // update check, which fetches in the install `hermes` resolves to.
-    const version = (deps.version ?? hermesInstallVersion)(exe);
-    if (!version) return notReady('unknown', 'wmux could not read the version of the Hermes install that `hermes` runs.');
-    const status = hermesVersionStatus(version);
-    if (status === 'outdated') return notReady('outdated', `Hermes ${version} is older than ${HERMES_VERSION_MIN}.`, version);
-    if (status === 'unsupported') return notReady('unsupported', `Hermes ${version} is newer than the versions wmux was tested with (below ${HERMES_VERSION_BELOW}).`, version);
+    const { exe, env, version } = deps;
     const wrong = await applyHermesSettings(deps.run, exe, env);
     if (wrong.length > 0) return notReady('config-mismatch', `wmux could not apply these Hermes settings: ${wrong.join(', ')}.`, version);
     if (!hermesHasModel(await hermesConfigGet(deps.run, exe, env, 'model'))) {
@@ -537,19 +983,37 @@ export async function hermesReadiness(deps: HermesReadinessDeps): Promise<Hermes
       // (HERMES_MCP_FIX_COMMAND) without touching the executable.
       if (probe.ok) probeCache.set(key, probe);
     }
-    if (!probe.ok) return notReady(probe.reason === 'mcp-missing' ? 'mcp-missing' : 'unknown', probe.detail, version);
+    if (!probe.ok) {
+      if (probe.reason !== 'mcp-missing') return notReady('unknown', probe.detail, version);
+      const command = hermesHomeLine(deps.platform ?? process.platform, env, HERMES_MCP_FIX_COMMAND);
+      return { ...notReady('mcp-missing', probe.detail, version), ...(command ? { command } : {}) };
+    }
     return { ready: true, version };
   } catch (err) {
     return notReady('unknown', `Hermes could not be checked (${err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200)}).`);
   }
 }
 
-/** The turn error for a not-ready engine (classified `hermes_not_ready`). Pure. */
+/** The turn error for a not-ready engine: classified `hermes_not_ready`, or
+ *  one worth trying again when Hermes will be ready by itself. Pure. */
 export function hermesNotReadyMessage(r: HermesReadiness): string {
-  return `${HERMES_NOT_READY_LEAD} ${r.message ?? r.reason ?? 'unknown reason'}`;
+  const lead = r.reason === 'preparing' || r.reason === 'prepare-failed' || r.reason === 'updating' ? HERMES_NOT_YET_LEAD : HERMES_NOT_READY_LEAD;
+  return `${lead} ${r.message ?? r.reason ?? 'unknown reason'}`;
 }
 
 // ── the setup tab ───────────────────────────────────────────────────────────
+
+const pwshQuote = (s: string): string => `'${s.replace(/['‘’‚‛]/g, (c) => c + c)}'`;
+const shQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/** `command` (a `hermes …` line) for the owner's shell, with R named: as
+ *  written it would change the owner's own Hermes home. Null when R cannot be
+ *  typed. Pure. */
+export function hermesHomeLine(platform: NodeJS.Platform, env: Record<string, string>, command: string): string | null {
+  const root = env.HERMES_HOME;
+  if (!root || /[\r\n\0]/.test(root)) return null;
+  return platform === 'win32' ? `$env:HERMES_HOME=${pwshQuote(root)}; ${command}` : `HERMES_HOME=${shQuote(root)} ${command}`;
+}
 
 /** The line a terminal tab runs for the one-time setup: Hermes's own `hermes
  *  model` against R, with the allowlisted environment on POSIX (`env -i`).
@@ -563,12 +1027,12 @@ export function hermesSetupLine(platform: NodeJS.Platform, shell: string | undef
     const base = (shell ?? '').split(/[\\/]/).pop()?.toLowerCase() ?? '';
     if (base.startsWith('cmd')) {
       if (/["%]/.test(exe + root)) return null;
-      return `set "HERMES_HOME=${root}" & "${exe}" model`;
+      const locks = env.HERMES_GATEWAY_LOCK_DIR;
+      return `set "HERMES_HOME=${root}" & ${locks ? `set "HERMES_GATEWAY_LOCK_DIR=${locks}" & ` : ''}"${exe}" model`;
     }
-    const q = (s: string): string => `'${s.replace(/['‘’‚‛]/g, (c) => c + c)}'`;
-    return `$env:HERMES_HOME=${q(root)}; & ${q(exe)} model`;
+    const locks = env.HERMES_GATEWAY_LOCK_DIR;
+    return `$env:HERMES_HOME=${pwshQuote(root)}; ${locks ? `$env:HERMES_GATEWAY_LOCK_DIR=${pwshQuote(locks)}; ` : ''}& ${pwshQuote(exe)} model`;
   }
-  const q = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
-  const vars = Object.entries(env).filter(([k]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k)).map(([k, v]) => `${k}=${q(v)}`).join(' ');
-  return `env -i ${vars} ${q(exe)} model`;
+  const vars = Object.entries(env).filter(([k]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k)).map(([k, v]) => `${k}=${shQuote(v)}`).join(' ');
+  return `env -i ${vars} ${shQuote(exe)} model`;
 }

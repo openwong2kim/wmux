@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { NO_CWD_EXE_SEARCH_ENV, resolveExecutable } from '../../shared/exeSearch';
+import { GIT_READ_SETTINGS, NO_COMMAND_HOOKS } from '../../shared/gitReads';
 
 /**
  * "What did this agent change?" — the working-tree diff of a pane's repository,
@@ -12,7 +13,7 @@ import { NO_CWD_EXE_SEARCH_ENV, resolveExecutable } from '../../shared/exeSearch
  *
  * Security posture (the whole reason this is a separate module):
  *   - READ-ONLY git only. Fixed argv: `rev-parse --is-inside-work-tree
- *     --show-toplevel`, `config --list --name-only`, `diff`, `diff --cached`,
+ *     --show-toplevel`, `config --list`, `diff`, `diff --cached`,
  *     `status --porcelain`, and one `diff --no-index` per untracked file.
  *     Nothing here writes, fetches, checks out, or runs a hook.
  *   - NO REF ARGUMENTS FROM THE CLIENT. There is no `?ref=`, no `?base=`, no
@@ -81,10 +82,8 @@ export const UNTRACKED_DIFF_LIMIT = 20;
  * Each one disables a mechanism by which the repository under inspection could
  * make a "read-only" git command execute something, or lie about what it read:
  *
- *   - `core.fsmonitor=false` — the value is a command git spawns on almost
- *     every operation, including `status`. Repo-local config sets it.
- *   - `diff.external=` — the value is a command that REPLACES git's own diff
- *     engine. Empty means "there is none".
+ *   - `GIT_READ_SETTINGS` — what the app's own branch badge and change counts
+ *     are read with too (shared/gitReads.ts).
  *   - `diff.noprefix=false` — a repo that sets `noprefix` produces a patch
  *     without the `a/`…`b/` prefixes, i.e. a differently-shaped document than
  *     the client was promised.
@@ -102,8 +101,7 @@ export const UNTRACKED_DIFF_LIMIT = 20;
  * converts working-tree content, which `git diff` and `git status` both do.
  */
 export const GIT_HARDENING_CONFIG: readonly string[] = [
-  '-c', 'core.fsmonitor=false',
-  '-c', 'diff.external=',
+  ...GIT_READ_SETTINGS,
   '-c', 'diff.noprefix=false',
   '-c', 'diff.relative=false',
   // No transport of any kind: phone Git work is local, and a partial clone
@@ -126,7 +124,7 @@ const FILTER_SUBKEYS = ['clean', 'smudge', 'process'] as const;
 
 /**
  * Extract the filter names a config listing defines, from
- * `git config --list --name-only -z` output.
+ * `git config --list -z` output, with the values or without.
  *
  * A key is `filter.<name>.<subkey>` and `<name>` MAY CONTAIN DOTS
  * (`filter.my.weird.name.clean` is one filter called `my.weird.name`), so the
@@ -135,8 +133,8 @@ const FILTER_SUBKEYS = ['clean', 'smudge', 'process'] as const;
  */
 export function parseFilterNames(configList: string): string[] {
   const names = new Set<string>();
-  for (const key of configList.split('\0')) {
-    const k = key.trim();
+  for (const entry of configList.split('\0')) {
+    const k = entry.split('\n', 1)[0].trim();
     if (!k.startsWith('filter.')) continue;
     const lastDot = k.lastIndexOf('.');
     if (lastDot <= 'filter.'.length - 1) continue;
@@ -147,6 +145,9 @@ export function parseFilterNames(configList: string): string[] {
   }
   return [...names];
 }
+
+/** Whether a virtual file system gives the files (VFS for Git), by `git config --list -z` output. */
+export const hasVirtualFiles = (configList: string): boolean => /(?:^|\0)core\.virtualfilesystem\n[^\0]/.test(configList);
 
 /** `-c` overrides that disarm every named filter. */
 export function filterOverrideArgs(names: readonly string[]): string[] {
@@ -175,18 +176,19 @@ export function filterOverrideArgs(names: readonly string[]): string[] {
  * attribute resolves to — which requires knowing their names, which means
  * asking git for them first.
  *
- * `git config --list --name-only` reads config and prints KEY NAMES only; it
- * converts no content and spawns nothing, so it is safe to run first. This
- * FAILS CLOSED: if we cannot enumerate the filters we cannot claim to have
- * disarmed them, so the request errors instead of running a diff we have not
- * hardened.
+ * `git config --list` reads config and prints it; it converts no content and
+ * spawns nothing, so it is safe to run first. This FAILS CLOSED: if we cannot
+ * enumerate the filters we cannot claim to have disarmed them, so the request
+ * errors instead of running a diff we have not hardened. It fails as well
+ * where a virtual file system gives the files: git is not asked for it.
  */
 export async function resolveFilterOverrides(
   cwd: string,
   run: GitRunner,
 ): Promise<{ ok: true; args: string[] } | { ok: false; detail: string }> {
-  const listed = await run(gitArgv('config', '--list', '--name-only', '-z'), cwd);
+  const listed = await run(gitArgv('config', '--list', '-z'), cwd);
   if (!listed.ok) return { ok: false, detail: firstLine(listed.stderr) };
+  if (hasVirtualFiles(listed.stdout)) return { ok: false, detail: 'a virtual file system gives the files' };
   return { ok: true, args: filterOverrideArgs(parseFilterNames(listed.stdout)) };
 }
 
@@ -246,6 +248,7 @@ export function buildGitEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.Proce
   // Phone reads are local: a partial clone must not fetch missing objects
   // (git 2.45+; `protocol.allow=never` in GIT_HARDENING_CONFIG covers older).
   env.GIT_NO_LAZY_FETCH = '1';
+  Object.assign(env, NO_COMMAND_HOOKS);
   // A pager or a credential prompt would hang until the timeout; neither has
   // anywhere to draw on a daemon's stdio.
   env.GIT_PAGER = 'cat';

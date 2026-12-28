@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { liveRecoveryHint, markCwdMissing, namedAgentAlive } from '../recoveryHint';
+import { conversationFolder, liveRecoveryHint, markCwdMissing, namedAgentAlive } from '../recoveryHint';
 
 describe('liveRecoveryHint', () => {
   const make = () => ({
@@ -68,6 +68,13 @@ describe('markCwdMissing', () => {
     expect(markCwdMissing(binding, {}, () => false, gone)).toBe(binding);
   });
 
+  it('names the folder to ask about, only where the answer is used', () => {
+    expect(conversationFolder(binding, { cmd: '/bin/zsh' })).toBe('/repo/wt-gone');
+    for (const pane of [{ exec: { command: 'claude' } }, { supervision: {} }, { wslTarget: { distro: 'Ubuntu' } }]) expect(conversationFolder(binding, pane)).toBeNull();
+    // A look at a WSL share starts a distro that is stopped.
+    for (const cwd of ['', '\\\\wsl.localhost\\Ubuntu\\home\\me', '\\\\wsl$\\Ubuntu\\x', '\\\\server\\share']) expect(conversationFolder({ ...binding, cwd }, {})).toBeNull();
+  });
+
   it('never probes a network, device or WSL share path', () => {
     let probed = 0;
     const probe = () => { probed++; return false; };
@@ -80,12 +87,12 @@ describe('markCwdMissing', () => {
   it('is what daemon.listSessions hands out for a listed binding', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'index.ts'), 'utf-8');
     const at = src.indexOf("pipeServer.onRpc('daemon.listSessions'");
-    expect(src.slice(at, at + 12000)).toMatch(/resumeBinding: markCwdMissing\(surfacedBinding, s, bindingTranscriptLives, fs\.existsSync\)/);
+    expect(src.slice(at, at + 12000)).toMatch(/resumeBinding: markCwdMissing\(surfacedBinding, s, bindingTranscriptLives, folderKnown\)/);
   });
 
   it('is what /api/workspaces resumes from, so a remote pane never matches a gone folder', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'index.ts'), 'utf-8');
     const at = src.indexOf('readResumeStateForWeb = (id) =>');
-    expect(src.slice(at, at + 1500)).toMatch(/markCwdMissing\(durable, managed\.meta, bindingTranscriptLives, fs\.existsSync\)/);
+    expect(src.slice(at, at + 1500)).toMatch(/markCwdMissing\(durable, managed\.meta, bindingTranscriptLives, folderKnown\)/);
   });
 });

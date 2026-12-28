@@ -149,7 +149,7 @@ export interface ChannelWakeWorkerDeps {
    * later tick), and a nudge whose line stays in the box records one, under
    * the pane's lock. Absent: not consulted.
    */
-  unsentPaste?: { held(sessionId: string): boolean; wrote(sessionId: string): void; record(sessionId: string, writer: string): void };
+  unsentPaste?: { held(sessionId: string): boolean; wrote(sessionId: string): void; record(sessionId: string, writer: string, text?: string): void };
   /** Broadcast a daemon event (nudge exhaustion → human attention). */
   broadcast(event: Record<string, unknown>): void;
   log(level: 'debug' | 'info' | 'warn', message: string): void;
@@ -670,7 +670,7 @@ export class ChannelWakeWorker {
     }
     /** Not submitted and not taken back: the line stays in the box, recorded before the pane's lock goes back. */
     const leftInBox = (): void => {
-      this.deps.unsentPaste?.record(sessionId, 'channel wake nudge');
+      this.deps.unsentPaste?.record(sessionId, 'channel wake nudge', line);
       report(false);
     };
     const commit = (): void => {

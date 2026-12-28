@@ -26,6 +26,7 @@ import { parseSkillFrontmatter } from './skillFrontmatter';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import YAML from 'yaml';
 import { BOT_JOB_MAX, HERMES_PROFILE_RE, isHermesEngine, normalizeBotName, type BotProfile } from '../../shared/bot';
@@ -76,6 +77,38 @@ export const NODE_FS: ReadFs = {
   readdirSync: (p) => fs.readdirSync(p, { withFileTypes: true }),
 };
 
+/** The same calls, each answering later (readUnderAsync). */
+export interface AsyncReadFs {
+  platform: NodeJS.Platform;
+  openSync: (p: string, flags: number) => Promise<number>;
+  fstatSync: (fd: number, opts: { bigint: true }) => Promise<fs.BigIntStats>;
+  readSync: (fd: number, buf: Buffer, offset: number, length: number, position: number) => Promise<number>;
+  closeSync: (fd: number) => Promise<void>;
+  realpath: (p: string) => Promise<string>;
+  lstatSync: (p: string, opts: { bigint: true }) => Promise<fs.BigIntStats>;
+  /** At most `max` entries of a folder; `more`: it holds more. */
+  entries: (p: string, max: number) => Promise<{ list: fs.Dirent[]; more: boolean }>;
+}
+
+export const NODE_FS_ASYNC: AsyncReadFs = {
+  platform: process.platform,
+  openSync: (p, flags) => promisify(fs.open)(p, flags),
+  fstatSync: (fd, opts) => promisify<number, { bigint: true }, fs.BigIntStats>(fs.fstat)(fd, opts),
+  readSync: async (fd, buf, offset, length, position) => (await promisify(fs.read)(fd, buf, offset, length, position)).bytesRead,
+  closeSync: promisify(fs.close),
+  realpath: (p) => promisify(fs.realpath.native)(p),
+  lstatSync: (p, opts) => fs.promises.lstat(p, opts),
+  entries: async (p, max) => {
+    const list: fs.Dirent[] = [];
+    // Read as it goes: a huge folder is left at the limit.
+    for await (const e of await fs.promises.opendir(p)) {
+      if (list.length >= max) return { list, more: true };
+      list.push(e);
+    }
+    return { list, more: false };
+  },
+};
+
 // Exact everywhere a name came from readdir and a root from realpath; on
 // Windows only, a drive letter may differ in case.
 const samePath = (a: string, b: string, platform: NodeJS.Platform): boolean => (platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
@@ -86,14 +119,14 @@ const fileId = (s: { dev: number | bigint; ino: number | bigint }): string => `$
 /** Read `rel` under `folderReal` (a real path recorded at list time), at
  *  most `maxBytes`: no link or junction anywhere below the folder, a regular
  *  file, and its real path exactly folder + rel. */
-export function readUnder(folderReal: string, rel: string, maxBytes: number, fsx: ReadFs = NODE_FS, opts: { cut?: boolean } = {}): SafeRead & { cut?: true } {
+function* readSteps(folderReal: string, rel: string, maxBytes: number, fsx: ReadFs | AsyncReadFs, opts: { cut?: boolean }): Generator<unknown, SafeRead & { cut?: true }, never> {
   if (neverReadReason(rel)) return { ok: false, why: 'never-read' };
   const parts = rel.split('/').filter(Boolean);
   if (parts.some((p) => p === '.' || p === '..')) return { ok: false, why: 'never-read' };
   const target = path.join(folderReal, ...parts);
   let before: string;
   try {
-    before = fsx.realpath(target);
+    before = yield fsx.realpath(target);
   } catch {
     return { ok: false, why: 'missing' };
   }
@@ -101,7 +134,7 @@ export function readUnder(folderReal: string, rel: string, maxBytes: number, fsx
   // Only a regular file is opened: a FIFO or a device would block the open.
   let pre: fs.BigIntStats;
   try {
-    pre = fsx.lstatSync(target, { bigint: true });
+    pre = yield fsx.lstatSync(target, { bigint: true });
   } catch {
     return { ok: false, why: 'missing' };
   }
@@ -114,18 +147,18 @@ export function readUnder(folderReal: string, rel: string, maxBytes: number, fsx
     // the check does not block. Windows has neither flag: the real path is
     // taken again once the file is open.
     const flags = fs.constants.O_RDONLY | (fsx.platform === 'win32' ? 0 : fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
-    fd = fsx.openSync(target, flags);
-    const st = fsx.fstatSync(fd, { bigint: true });
+    fd = yield fsx.openSync(target, flags);
+    const st: fs.BigIntStats = yield fsx.fstatSync(fd, { bigint: true });
     if (!st.isFile()) return { ok: false, why: 'not-a-file' };
     // The file opened is the one checked.
     if (fileId(st) !== fileId(pre)) return { ok: false, why: 'link' };
-    if (!samePath(fsx.realpath(target), target, fsx.platform)) return { ok: false, why: 'link' };
+    if (!samePath(yield fsx.realpath(target), target, fsx.platform)) return { ok: false, why: 'link' };
     const buf = Buffer.alloc(maxBytes + 1);
-    const n = fsx.readSync(fd, buf, 0, buf.length, 0);
+    const n: number = yield fsx.readSync(fd, buf, 0, buf.length, 0);
     // Node has no descriptor-relative open: the path is checked once more
     // after the read, so a folder swapped in and back around the open is
     // seen (its file is not the one at the path now).
-    if (!samePath(fsx.realpath(target), target, fsx.platform) || fileId(fsx.lstatSync(target, { bigint: true })) !== fileId(st)) return { ok: false, why: 'link' };
+    if (!samePath(yield fsx.realpath(target), target, fsx.platform) || fileId(yield fsx.lstatSync(target, { bigint: true })) !== fileId(st)) return { ok: false, why: 'link' };
     if (n > maxBytes) {
       if (!opts.cut) return { ok: false, why: 'too-big' };
       return { ok: true, text: buf.subarray(0, maxBytes).toString('utf8'), cut: true };
@@ -134,8 +167,32 @@ export function readUnder(folderReal: string, rel: string, maxBytes: number, fsx
   } catch (err) {
     return { ok: false, why: (err as NodeJS.ErrnoException)?.code === 'ELOOP' ? 'link' : 'unreadable' };
   } finally {
-    if (fd !== null) try { fsx.closeSync(fd); } catch { /* already closed */ }
+    if (fd !== null) try { yield fsx.closeSync(fd); } catch { /* already closed */ }
   }
+}
+
+export function readUnder(folderReal: string, rel: string, maxBytes: number, fsx: ReadFs = NODE_FS, opts: { cut?: boolean } = {}): SafeRead & { cut?: true } {
+  const run = readSteps(folderReal, rel, maxBytes, fsx, opts);
+  let step = run.next();
+  while (!step.done) step = run.next(step.value as never);
+  return step.value;
+}
+
+/** `readUnder`, the same steps without holding up the caller's thread. */
+export async function readUnderAsync(folderReal: string, rel: string, maxBytes: number, fsx: AsyncReadFs = NODE_FS_ASYNC, opts: { cut?: boolean } = {}): Promise<SafeRead & { cut?: true }> {
+  const run = readSteps(folderReal, rel, maxBytes, fsx, opts);
+  let step = run.next();
+  while (!step.done) {
+    let got: unknown;
+    try {
+      got = await step.value;
+    } catch (err) {
+      step = run.throw(err);
+      continue;
+    }
+    step = run.next(got as never);
+  }
+  return step.value;
 }
 
 /** The plain child folders of `dirReal` (no link, no hidden one), sorted. */
@@ -384,10 +441,11 @@ export function entryOf(b: FoundBot): BotImportAppEntry {
 
 /** A skill's SKILL.md made into the form a wmux skill takes: name a slug,
  *  version 1.0.0, only name/description/version in its front matter.
- *  Returns what was dropped from the front matter. */
-export function convertSkill(folderName: string, text: string): { ok: true; name: string; content: string; dropped: string[]; unread?: true } | { ok: false; why: string } {
+ *  Returns what was dropped from the front matter, its fields as they were,
+ *  the body, and the description before its cut. */
+export function convertSkill(folderName: string, text: string): { ok: true; name: string; content: string; dropped: string[]; fields: Record<string, unknown>; body: string; described: string; unread?: true } | { ok: false; why: string } {
   const body0 = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(body0);
+  const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(body0);
   let fields: Record<string, unknown> = {};
   let unread = false;
   if (m) {
@@ -396,11 +454,11 @@ export function convertSkill(folderName: string, text: string): { ok: true; name
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) fields = parsed as Record<string, unknown>;
     } catch {
       // Not strict YAML (an unquoted "description: Use when: …"): the plain
-      // `name:` and `description:` lines are taken as they are.
+      // `key: value` lines are taken as they are.
       unread = true;
       for (const line of m[1].split(/\r?\n/)) {
-        const kv = /^(name|description)[ \t]*:[ \t]*(.*)$/.exec(line);
-        if (kv && !(kv[1] in fields)) fields[kv[1]] = kv[2].replace(/^["']|["']$/g, '').trim();
+        const kv = /^([A-Za-z][\w-]*)[ \t]*:[ \t]*(.*)$/.exec(line);
+        if (kv && !Object.hasOwn(fields, kv[1])) fields[kv[1]] = kv[2].replace(/^["']|["']$/g, '').trim();
       }
     }
   }
@@ -410,7 +468,8 @@ export function convertSkill(folderName: string, text: string): { ok: true; name
   if (!SKILL_NAME_RE.test(name)) return { ok: false, why: 'its name cannot be a skill name here' };
   const firstLine = body.split('\n').map((l) => l.replace(/^#+\s*/, '').trim()).find(Boolean) ?? '';
   // A run of hyphens would end the front matter early when it is read.
-  const description = withoutHiddenText(typeof fields.description === 'string' ? fields.description : firstLine).replace(/\s+/g, ' ').replace(/-{3,}/g, '–').trim().slice(0, SKILL_LIMITS.DESCRIPTION_MAX);
+  const described = withoutHiddenText(typeof fields.description === 'string' ? fields.description : firstLine).replace(/\s+/g, ' ').replace(/-{3,}/g, '–').trim();
+  const description = described.slice(0, SKILL_LIMITS.DESCRIPTION_MAX).replace(/[\uD800-\uDBFF]$/, '');
   if (!description) return { ok: false, why: 'it has no description' };
   if (!body) return { ok: false, why: 'it is empty' };
   const dropped = Object.keys(fields).filter((k) => k !== 'name' && k !== 'description');
@@ -418,7 +477,7 @@ export function convertSkill(folderName: string, text: string): { ok: true; name
   // Read back as a wmux skill is read, so a failure says why.
   const back = parseSkillFrontmatter(content);
   if (!back.ok) return { ok: false, why: `it does not read as a skill here (${back.error})` };
-  return { ok: true, name, content, dropped, ...(unread ? { unread: true as const } : {}) };
+  return { ok: true, name, content, dropped, fields, body, described, ...(unread ? { unread: true as const } : {}) };
 }
 
 /** The job from its sources: every source key-scanned whole first (a key

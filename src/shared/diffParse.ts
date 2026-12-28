@@ -148,6 +148,8 @@ export interface DiffReadResult {
 export interface DiffStatusResult {
   readonly ok: true;
   readonly files: number;
+  /** No path changed, but submodules are checked out there: changes inside them are not counted. */
+  readonly submodules?: true;
 }
 
 export interface DiffReadError {

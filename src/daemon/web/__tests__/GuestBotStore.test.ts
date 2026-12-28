@@ -152,6 +152,15 @@ describe('GuestBotStore', () => {
     expect(again.enabled()).toBe(false);
     expect(again.list()).toEqual([]);
     expect(fs.readdirSync(dir).some((f) => f.startsWith(`${GUEST_BOTS_FILE}.corrupt-`))).toBe(true);
+    // Whole only since then, for every later start too.
+    expect(s.wholeSince()).toBe(clock);
+    expect(make().wholeSince()).toBe(clock);
+  });
+
+  it('is whole from the start without a damaged file, and not known when the file cannot be read', () => {
+    expect(make().wholeSince()).toBe(0);
+    fs.mkdirSync(path.join(dir, GUEST_BOTS_FILE));
+    expect(make().wholeSince()).toBeNull();
   });
 
   it('touch records lastSeenAt, persisted at most once a minute', async () => {

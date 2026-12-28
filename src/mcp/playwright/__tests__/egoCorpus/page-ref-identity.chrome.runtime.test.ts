@@ -56,15 +56,10 @@ for (const mode of MODES) {
         expect(partial).not.toContain('First ref action');
 
         // getByRole searches the descendants of the scope root, never the root
-        // itself, so the ref of the element the snapshot was scoped TO has
-        // nothing to resolve to while that snapshot is the latest one.
-        await expectKnownGap(
-          'the scope root of a selector-scoped snapshot resolves to nothing',
-          /resolved to nothing/,
-          () => clickRef(page, secondRef),
-        );
-        // The refused click reached neither button.
-        expect(await clicks(page)).toEqual({ first: 0, second: 0 });
+        // itself; the ref of the element the snapshot was scoped TO is found
+        // by its node (resolveByNode).
+        await clickRef(page, secondRef);
+        expect(await clicks(page)).toEqual({ first: 0, second: 1 });
       } finally {
         await page.close();
       }

@@ -1,4 +1,5 @@
 import type { Page } from 'playwright-core';
+import { typeCharInTab } from './tabKeyboard';
 import {
   generateKeyHolds,
   generateKeystrokeSchedule,
@@ -41,6 +42,7 @@ function sleep(ms: number): Promise<void> {
  * dropping them entirely is not an option.
  */
 async function pressWithHold(page: Page, char: string, holdMs: number): Promise<void> {
+  if (await typeCharInTab(page, char, holdMs)) return;
   try {
     await page.keyboard.down(char);
   } catch {
@@ -108,8 +110,10 @@ export async function typeHumanlike(
   // gaps alone let a long text overrun its cap by the sum of every dwell.
   const { delays, holds } = generateKeystrokeSchedule(text, options);
 
-  for (let i = 0; i < text.length; i++) {
-    await pressWithHold(page, text[i], holds[i]);
+  let i = 0;
+  for (const char of text) { // by character: an emoji is two units of the text
+    await pressWithHold(page, char, holds[i]);
     await sleep(delays[i]);
+    i += char.length;
   }
 }

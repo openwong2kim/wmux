@@ -15,7 +15,9 @@
 // Before a report a task is `working` or `needs_input`; a task that ended
 // without a passing system gate is `closed` (completed by hand), `failed` or
 // `cancelled`. A task that waits for an agent slot before its worker starts
-// (main/factory/agentSlots.ts) has no ledger row yet: `waiting_slot`.
+// (main/factory/agentSlots.ts) has no ledger row yet: `waiting_slot`; nor has
+// one whose worker is being started: `starting`, until the row is there or the
+// start failed.
 
 import type { LedgerEntry, LedgerGateResult, LedgerPrGradeValue, LedgerStatus } from './ledger';
 
@@ -29,7 +31,8 @@ export type BotTaskStage =
   | 'closed'
   | 'failed'
   | 'cancelled'
-  | 'waiting_slot';
+  | 'waiting_slot'
+  | 'starting';
 
 /** The pull request opened from a task's branch, as repo-watch last saw it. */
 export interface BotTaskPr {
@@ -80,6 +83,8 @@ export interface BotTaskView {
   /** The checks of the PRs its report named, as main graded them after the
    *  report (the ledger row's prGrades). */
   prGrades?: BotTaskPrGrade[];
+  /** Its worker has a signed-in connection: what it reads is its bot's alone. */
+  signedIn?: true;
   updatedAt: number;
 }
 

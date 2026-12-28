@@ -228,7 +228,8 @@ export async function focusBuiltinTab(
 ): Promise<boolean> {
   const workspace = await send('workspace.focus', { id: workspaceId }) as { ok?: unknown } | undefined;
   if (workspace?.ok !== true) return false;
-  const tab = await send('browser.tabs', { action: 'select', workspaceId, surfaceId }) as { ok?: unknown } | undefined;
+  // Straight to the window: it is the owner's tap, so a bot's tab is in reach too.
+  const tab = await send('browser.tabs', { action: 'select', workspaceId, surfaceId, botTabs: 'any' }) as { ok?: unknown } | undefined;
   return tab?.ok === true;
 }
 

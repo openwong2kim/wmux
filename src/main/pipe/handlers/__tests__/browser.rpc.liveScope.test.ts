@@ -150,6 +150,7 @@ function register(options: {
     // way the real manager answers a default-target lookup. None of the live
     // tab ids below match it, which is what keeps the mixed-mode escape hatch
     // out of these cases — it has its own test.
+    botOfTab: () => undefined,
     getTarget: vi.fn(() => (hasTarget ? TARGET : null)),
     listTargets: vi.fn(() => (hasTarget ? [TARGET] : [])),
     // One surface id models a builtin guest the renderer has unmounted.
@@ -642,6 +643,7 @@ describe('browser_tabs borrow / return', () => {
     const router = dispatchAsClaimedCaller(new RpcRouter());
     const live = makeFakeLive();
     const cdp = {
+      botOfTab: () => undefined,
       getTarget: vi.fn(() => TARGET),
       listTargets: vi.fn(() => [TARGET]),
       getCdpPort: vi.fn(() => 18800),

@@ -9,7 +9,7 @@
 // browserPaneActions.ts.
 
 import type { Pane, PaneLeaf, Surface } from '../../shared/types';
-import { isPrivateBrowserPartition, isPrivateBrowserSurface } from '../../shared/privateBrowser';
+import { browserTabKind } from '../../shared/privateBrowser';
 import { splitShownTerminal } from '../components/Pane/surfaceKinds';
 
 /** CustomEvent name BrowserPanel listens on for imperative navigation. */
@@ -145,19 +145,20 @@ export type OpenUrlResult =
   | { ok: false; error: 'workspace-not-found' | 'pane-cap' | 'invalid-url' };
 
 /** First browser surface of the requested kind: a private open only ever
- * reuses a private tab, and every other open only ever reuses a normal one. */
+ * reuses a private tab, a bot's only a tab of its own profile, and every other
+ * open only ever reuses a normal one. */
 function findFirstBrowserSurface(
   root: Pane,
-  wantPrivate: boolean,
+  kind: string,
 ): { paneId: string; surface: Surface } | null {
   if (root.type === 'leaf') {
     const surface = root.surfaces.find(
-      (s) => s.surfaceType === 'browser' && isPrivateBrowserSurface(s) === wantPrivate,
+      (s) => s.surfaceType === 'browser' && browserTabKind(s.browserPartition) === kind,
     );
     return surface ? { paneId: root.id, surface } : null;
   }
   for (const child of root.children) {
-    const found = findFirstBrowserSurface(child, wantPrivate);
+    const found = findFirstBrowserSurface(child, kind);
     if (found) return found;
   }
   return null;
@@ -209,7 +210,7 @@ export function openUrlInBrowserPaneImpl(
   const focusPane = opts.focusPane ?? true;
 
   if (!opts.forceNew) {
-    const existing = findFirstBrowserSurface(ws.rootPane, isPrivateBrowserPartition(opts.partition));
+    const existing = findFirstBrowserSurface(ws.rootPane, browserTabKind(opts.partition));
     if (existing) {
       const { paneId } = existing;
       let surface = existing.surface;

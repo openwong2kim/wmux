@@ -114,6 +114,8 @@ public static class Tree
     // skipped (a 10 000-row list would otherwise eat the node budget).
     private static readonly HashSet<string> RowRoles = ["ListItem", "TreeItem", "DataItem"];
 
+    public static bool IsRow(string role) => RowRoles.Contains(role);
+
     private enum Keep { Always, IfText, IfNamed, IfNamedOrActionable }
 
     private static Keep KeepRule(string role) =>

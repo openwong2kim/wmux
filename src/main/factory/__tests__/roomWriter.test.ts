@@ -4,8 +4,9 @@ import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BotProfile } from '../../../shared/bot';
 import type { Fact, FactKind } from '../../../shared/facts';
-import { ROOM_LIMITS, type RoomCard } from '../../../shared/room';
+import { ROOM_LIMITS, cardForBot, type RoomCard } from '../../../shared/room';
 import { STOPPED_BY_OWNER } from '../factoryStop';
+import { cardOfBot, cardRows } from '../botFilesList';
 import {
   RoomWriter,
   WakeOrdinals,
@@ -14,6 +15,7 @@ import {
   sanitizeRefs,
   setFactGuestProbe,
   setGuestTurnProbe,
+  setRoutineRunProbe,
   expectGuestProbes,
   systemCardForFact,
   writeFactCards,
@@ -138,6 +140,18 @@ describe('RoomWriter store', () => {
     expect(reloaded).toMatchObject({ ok: true, duplicate: true });
   });
 
+  it('a clientPostId another used gives nobody their card', () => {
+    const w = writer();
+    const ada = { kind: 'bot' as const, workspaceId: 'ws1', botId: 'bot-0000aaaa' };
+    const post = (actor: Parameters<typeof w.post>[0]['actor'], clientPostId: string) => w.post({ workspaceId: 'ws1', kind: 'status', actor, title: `of ${actor.kind}`, clientPostId });
+    expect(post(SYS, 'app-answer:c-1').ok).toBe(true);
+    expect(post(ada, 'k-1').ok).toBe(true);
+    for (const [actor, key] of [[ada, 'app-answer:c-1'], [{ kind: 'human' as const }, 'k-1'], [{ ...ada, botId: 'bot-0000bbbb' }, 'k-1']] as const) {
+      expect(post(actor, key)).toEqual({ ok: false, code: 'invalid', message: 'that clientPostId is already used in this room' });
+    }
+    expect(post(ada, 'k-1')).toMatchObject({ ok: true, duplicate: true, card: { title: 'of bot' } });
+  });
+
   it('a guest card\'s clientPostId returns it only to another guest post', () => {
     const w = writer();
     const guest = { workspaceId: 'ws1', kind: 'guest' as const, actor: SYS, title: 'External guest: G', body: 'GUEST-WORDS', guest: { guestId: '0b5f6a7e-1c2d-4e3f-8a9b-0c1d2e3f4a5b', name: 'G' }, clientPostId: 'guest:g:m1' };
@@ -224,6 +238,28 @@ describe('RoomWriter store', () => {
     expect(writer({ limits: { maxCards: 3 } }).read('ws1').cards.map((c) => c.id)).toContain(open.id);
     // Next seq never goes back after a cap.
     expect(w.append({ workspaceId: 'ws1', kind: 'status', actor: SYS, title: 's5' })!.seq).toBe(7);
+  });
+
+  it('says up to when cards may be missing: dropped for the count, or a line it could not read', () => {
+    const lost = (w: RoomWriter) => w.ownerCards('ws1', () => true).lostUpTo;
+    const w = writer({ limits: { maxCards: 3, compactSlack: 4 } });
+    for (let i = 0; i < 3; i += 1) { now += 1000; w.append({ workspaceId: 'ws1', kind: 'status', actor: SYS, title: `s${i}` }); }
+    expect(lost(w)).toBe(0);
+    const first = w.read('ws1').cards[0].at;
+    now += 1000;
+    w.append({ workspaceId: 'ws1', kind: 'status', actor: SYS, title: 's3' });
+    expect(lost(w)).toBe(first);
+    expect(lost(writer())).toBe(first);
+    const file = path.join(dir, 'ws1.jsonl');
+    const lines = fs.readFileSync(file, 'utf8').trim().split('\n');
+    fs.writeFileSync(file, [...lines.slice(0, -1), '{torn', lines.at(-1), ''].join('\n'));
+    // As of the start that found it: the next line may be an old card's newer version.
+    now += 1000;
+    const found = now;
+    expect(lost(writer())).toBe(found);
+    // Later starts do not move it on.
+    now += 5000;
+    expect(lost(writer())).toBe(found);
   });
 
   it('skips torn and foreign lines on load', () => {
@@ -347,6 +383,12 @@ describe('facts → system cards', () => {
 
   it('a cross-workspace handoff shows in both rooms', () => {
     const w = writer();
+    // A task started from a conversation that read connected folders: its card says so.
+    const [told] = writeFactCards(w, fact('task.done', { workspaceId: 'ws1', ref: { taskId: 'wtask-1', botId: 'bot-0000000a' }, payload: { title: 'Acme figures' } }), bots, undefined, () => ({ dispatch: { origin: { kind: 'bot', botId: 'bot-0000000a' }, readFolders: ['/docs'] } }));
+    expect(told.marks).toEqual({ botId: 'bot-0000000a', conversation: 'task:wtask-1', connectedRead: ['/docs'] });
+    // A verdict's words are its bot's, not its task's.
+    const [verdict] = writeFactCards(w, fact('verdict.recorded', { workspaceId: 'ws1', repoKey: 'github.com/o/r', ref: { pr: 3, headSha: 'a'.repeat(40), taskId: 'wtask-2', botId: 'bot-0000000a' }, payload: { verdict: 'pass', summary: 'owes 82,000', readFolders: ['/docs'] } }), bots, undefined, () => ({ dispatch: { origin: { kind: 'bot', botId: 'bot-0000000a' } } }));
+    expect(verdict.marks).toEqual({ botId: 'bot-0000000a', conversation: 'task:wtask-2', connectedRead: ['/docs'] });
     writeFactCards(w, fact('handoff.received', { workspaceId: 'ws2', ref: { handoffId: 'h-9' }, payload: { handoffKind: 'dispatch', title: 'x', threadId: 'handoff:h-9', toWorkspaceId: 'ws2', fromWorkspaceId: 'hq' } }), bots);
     expect(w.read('ws2').cards).toHaveLength(1);
     expect(w.read('hq').cards).toHaveLength(1);
@@ -663,5 +705,36 @@ describe('RoomWriter — external guests\' cards', () => {
     expect(w.read('ws', { sinceSeq: 1, limit: 1 })).toMatchObject({ cards: [{ title: 'three' }], hasMore: false });
     expect(w.find('ws', (c) => c.kind === 'guest')).toBeNull();
     expect(w.find('ws', (c) => c.kind === 'guest', { guests: true })?.title).toBe('External guest: G');
+  });
+});
+
+describe('a routine\'s run on a bot\'s card', () => {
+  const run = { routineId: 'r1', wakeId: 'wake-1', title: 'Morning\nreport' };
+  const asBot = { kind: 'bot', workspaceId: 'ws1', botId: 'bot-0000000a' } as const;
+  afterEach(() => setRoutineRunProbe(null));
+
+  it('comes from the turn main runs, stays over a restart, and is no one else\'s to set', () => {
+    setRoutineRunProbe((botId) => (botId === asBot.botId ? run : null));
+    const w = writer();
+    const card = w.append({ workspaceId: 'ws1', kind: 'status', actor: asBot, title: 'All quiet', body: 'nothing new' });
+    expect(card?.routineRun).toEqual({ ...run, title: 'Morning report' });
+    expect(w.append({ workspaceId: 'ws1', kind: 'status', actor: { ...asBot, botId: 'bot-0000000b' }, title: 'x' })).not.toHaveProperty('routineRun');
+    // A post that began earlier brings the run it began in; the owner's card never has one.
+    expect(w.append({ workspaceId: 'ws1', kind: 'status', actor: asBot, title: 'x', routineRun: null })).not.toHaveProperty('routineRun');
+    expect(w.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title: 'x', routineRun: run })).not.toHaveProperty('routineRun');
+    expect(w.append({ workspaceId: 'ws1', kind: 'fact', actor: SYS, title: 'x' })).not.toHaveProperty('routineRun');
+    // wmux's own card only when main names the run: a report from the owner's apps.
+    const report = w.append({ workspaceId: 'ws1', kind: 'report', actor: SYS, title: 'x', refs: { botId: 'bot-0000000a' }, routineRun: { ...run, title: 'Morning report' } })!;
+    const kept = writer().get('ws1', report.id)!;
+    expect(kept.routineRun).toEqual({ ...run, title: 'Morning report' });
+    expect([cardOfBot(kept, 'bot-0000000a'), cardOfBot(kept, 'bot-0000000b')]).toEqual([true, false]);
+    expect(cardRows([kept])).toMatchObject([{ ref: { kind: 'report', cardId: report.id }, file: { name: 'Morning report' } }]);
+    expect(writer().get('ws1', card!.id)?.routineRun).toEqual({ ...run, title: 'Morning report' });
+    expect(cardForBot(card!)).not.toHaveProperty('routineRun');
+  });
+
+  it('a probe that fails leaves the card as it is', () => {
+    setRoutineRunProbe(() => { throw new Error('no'); });
+    expect(writer().append({ workspaceId: 'ws1', kind: 'status', actor: asBot, title: 'x' })).not.toHaveProperty('routineRun');
   });
 });

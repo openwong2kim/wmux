@@ -22,7 +22,8 @@
 // turns the bots on if they are off and adds the bot to the current
 // workspace; its 1:1 opens at once, "Starting…" until its greeting arrives.
 // When the Claude engine cannot sign in, the panel says why and offers
-// Log in to Claude, and Start waits. "+" is always there; adding a bot while
+// Log in to Claude or a Claude API key typed in place, or installs Claude Code,
+// and Start waits. "+" is always there; adding a bot while
 // the bots are off turns them on after one inline confirm. With the bots off
 // and some added, the page stays: the conversations and live workers
 // read-only under a "Bots are off" banner with Turn bots on. The header's
@@ -42,22 +43,26 @@ import Popover from '../ui/Popover';
 import { getFactoryBotPort, getFactorySettingsPort, type FactoryBotPort, type FactoryBotRow, type FactorySettingsPort } from '../Room/factoryPorts';
 import Dialog, { DialogBody, DialogHeader } from '../ui/Dialog';
 import Input from '../ui/Input';
-import { AddBotForm, AddBotRepoRow, addBotBlockedReason, pickFolderDialog, teamNames, teamPlan, useAddBotRepo } from '../Settings/FactoryTab';
+import { AddBotForm, AddBotRepoRow, addBotBlockedReason, attachFolders, pickFolderDialog, teamNames, teamPlan, useAddBotRepo } from '../Settings/FactoryTab';
 import { TEAM_TEMPLATES } from '../../../shared/botCreate';
 import { PresenceDot, botPresence } from '../Room/BotChips';
-import { actorLabel, formatCardTime } from '../Room/roomFormat';
+import { actorLabel, appCardText, routineCardText, formatCardTime, noticeText } from '../Room/roomFormat';
 import BotAvatar from '../Room/BotAvatar';
 import { RoomAvatar } from './BotsAvatar';
 import BotsWorkerTree, { TreeToggle } from './BotsWorkerTree';
 import { mergeChatSearch, useBotsChatSearch } from './useBotsChatSearch';
 import { BotsChat, BotsNeedsYou } from './BotsChat';
 import { BotSettingsPage } from './BotSettingsPage';
+import { startDraft } from './botsDrafts';
 import { createBot, openFactorySettings, turnBotsOn } from './botsAddBot';
 import { confirmBotsAlreadyOn, useBotsPlanConsent } from './BotsPlanConsent';
 import { showWorkspaces } from '../../utils/showWorkspaces';
 import { selectBotTaskOwners, withoutBotTasks } from '../Sidebar/botTasks';
+import { NewBotFolders, useNewBotFolders } from './BotConnectedFolders';
+import { WorksIn } from './WorksIn';
+import { FirstBotEngine, pushAwayToast } from './FirstBotEngine';
+import { bridgeClaudeAuthPort, type ClaudeAuthPort } from '../Settings/ClaudeAuthSection';
 import { blocksStart, bridgeEnginePort, useEngineReadiness, type EnginePort } from './botsEngine'
-import { CLAUDE_CODE_INSTALL_URL } from '../../../shared/factoryEngine';
 import { isValidWslDistroName, isWslShellPath } from '../../../shared/wslDistro';
 import { BOT_NAME_MAX, isCoordinatorBot, normalizeBotName, type BotProfile } from '../../../shared/bot';
 import { listedWorkspaces } from '../../../shared/pcRail';
@@ -72,11 +77,12 @@ import type { BotGroup } from '../../../shared/botGroup';
 import { unreadCount } from './botsTimeline';
 import { BOTS_SESSION_START } from '../../stores/slices/roomSlice';
 import { loadWholeThread, useBots, useBotsSync } from './useBots';
-import { botsStopPort, stopAllSummary, toastStoppedWork, type BotsStopPort } from './botsStop';
+import { useBotRoutines } from '../Schedules/BotRoutines';
+import { botsStopPort, offRoutinesText, restConfirmText, restingByStopAll, resumeAllBots, stopAllSummary, toastStoppedWork, type BotsStopPort } from './botsStop';
 import { InlineConfirm } from './InlineConfirm';
 import GuestBotsDialog, { type GuestConversationOption } from './GuestBotsDialog';
 import { getGuestBotPort, type GuestBotPort } from './guestBots';
-import { lastBotsConversation, rememberBotsConversation } from './botsSelection';
+import { firstBotName, lastBotsConversation, rememberBotsConversation, rememberFirstBotName } from './botsSelection';
 import { NEEDS_YOU_ID, needsYouHome } from './botsNeedsYou';
 import './bots.css';
 
@@ -108,13 +114,16 @@ export function conversationPreview(
 ): string {
   if (c.kind === 'bot' && c.elsewhere) {
     const group = titleOf(c.elsewhere.conversationId);
-    return group ? t('botsPage.inGroup', { group, text: c.elsewhere.card.title }) : c.elsewhere.card.title;
+    const text = (noticeText(c.elsewhere.card, t) ?? appCardText(c.elsewhere.card, t) ?? routineCardText(c.elsewhere.card, t))?.title ?? c.elsewhere.card.title;
+    return group ? t('botsPage.inGroup', { group, text }) : text;
   }
   const last: RoomCard | null = c.last;
   if (!last) return t('botsPage.noMessages');
   if (last.actor.kind === 'human') return t('botsPage.you', { text: last.title });
-  if (c.kind === 'room' && last.actor.kind === 'bot') return `${actorLabel(last.actor, t, bots, actors)}: ${last.title}`;
-  return last.title;
+  // A card main words by its code (a question about a key) is in the reader's language here too.
+  const text = (noticeText(last, t) ?? appCardText(last, t) ?? routineCardText(last, t))?.title ?? last.title;
+  if (c.kind === 'room' && last.actor.kind === 'bot') return `${actorLabel(last.actor, t, bots, actors)}: ${text}`;
+  return text;
 }
 
 /** A bot just added is "starting" until its first message arrives (its
@@ -211,6 +220,7 @@ function PausedBanner({ t, settings, confirmOn }: { t: T; settings: FactorySetti
 function engineLine(r: ReturnType<typeof useEngineReadiness>['readiness'], t: T): string | null {
   if (!blocksStart(r)) return null;
   if (r?.reason === 'claude-not-installed') return t('botsPage.onboarding.notInstalled');
+  if (r?.reason === 'claude-key-missing') return t('botsPage.onboarding.keyMissing');
   if (r?.reason === 'claude-unusable') return t('botsPage.onboarding.unusable');
   return t('botsPage.onboarding.notLoggedIn');
 }
@@ -268,15 +278,11 @@ function ListWslWorkersLine({ t }: { t: T }) {
   return <WslWorkersLine t={t} where={useWslWorkersDistro()} className="mx-3 mb-2" />;
 }
 
-function openClaudeInstallPage(): void {
-  void window.electronAPI?.shell?.openExternal?.(CLAUDE_CODE_INSTALL_URL)?.catch?.(() => undefined);
-}
-
 /** The first screen, with no bot yet: name a bot and Start (DESIGN.md ›
  *  Bots › First run). The page is reached with the bots on; Start adds the
  *  bot to the current workspace (turning the bots on first only if they went
  *  off meanwhile). */
-function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine, onStarted, onTeam, onRecipe, rows = [] }: {
+function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine, auth, onStarted, onTeam, onRecipe, rows = [] }: {
   t: T;
   workspace: { id: string; name: string } | null;
   botPort: FactoryBotPort;
@@ -287,28 +293,37 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
   confirmOn: () => Promise<boolean>;
   on: boolean;
   engine: EnginePort;
+  auth: ClaudeAuthPort;
   onStarted: (bot: BotProfile) => void;
   /** A team was added: the page offers a group chat with it. */
   onTeam: (team: readonly BotProfile[]) => void;
   /** Opens the full Add bot form, where a recipe is picked. */
   onRecipe: () => void;
 }) {
-  const [name, setName] = useState('');
+  // Installing or signing in leaves the page: the name typed is still there on
+  // the way back.
+  const [name, setName] = useState(firstBotName);
+  useEffect(() => rememberFirstBotName(name), [name]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { readiness, checking, recheck, login } = useEngineReadiness(engine);
+  // How bots sign in is a setting: ask again when main pushes a change, its
+  // settings loading after this page opened included.
+  useEffect(() => botPort.subscribe(recheck), [botPort, recheck]);
   const repo = useAddBotRepo(botPort, rows, workspace?.id ?? '', pickFolderDialog);
+  const folders = useNewBotFolders(t);
   const typed = normalizeBotName(name);
   const blocked = addBotBlockedReason({ canCreate: !!botPort.create, workspaceId: workspace?.id ?? '', name, jobOk: true, repoPending: repo.pending });
   const engineText = engineLine(readiness, t);
   const wslFound = engineText && readiness?.reason === 'claude-not-installed' ? readiness.wslClaudeDistro : undefined;
-  const wslLines = firstScreenWslLines(wslFound, useWslWorkersDistro());
-  const canLogin = !!engineText && readiness?.reason === 'claude-not-logged-in' && !!engine.login;
+  const workersDistro = useWslWorkersDistro();
+  const wslLines = firstScreenWslLines(wslFound, workersDistro);
   // Start waits for the engine's first answer (a build that cannot ask never waits).
   const engineUnanswered = !!engine.readiness && readiness === null;
   // Start and Add a team also wait for main's repository answer (a bot made
   // before it would miss the workspace's repository).
-  const startable = !busy && !blocked && !engineText && !engineUnanswered && !repo.pending;
+  // Start waits too while a picked folder is looked at.
+  const startable = !busy && !folders.busy && !blocked && !engineText && !engineUnanswered && !repo.pending;
   // Add a team: the five team bots here at once, with no name to type; the
   // same readiness as Start, and its lead's chat opens.
   const teamable = !busy && !!workspace && !!botPort.createTeam && !engineText && !engineUnanswered && !repo.pending;
@@ -326,7 +341,11 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
         if (r !== 'on') { setError(t('settings.factory.notStarted')); return; }
       }
       const r = await createBot(botPort, { workspaceId: workspace.id, name: typed, ...repo.request });
-      if (r.ok) onStarted(r.bot);
+      if (r.ok) {
+        await attachFolders(folders, r.bot, true, t);
+        rememberFirstBotName('');
+        onStarted(r.bot);
+      }
       else setError(r.message || t('settings.factory.addBotFailed'));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -366,7 +385,7 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
     try {
       await login();
       const st = useStore.getState();
-      st.pushToast({ message: t('botsPage.onboarding.loginOpened'), level: 'info' });
+      pushAwayToast(t('botsPage.onboarding.loginOpened'), t);
       showWorkspaces(st);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -402,8 +421,13 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
           </Button>
         </form>
         {workspace && (
-          <AddBotRepoRow view={repo.view} t={t} busy={busy} onChoose={() => void repo.choose()} onNone={repo.chooseNone} onRecheck={repo.recheck} />
+          <div className="flex flex-col gap-2" data-bots-first-places>
+            <WorksIn name={name} t={t} />
+            <NewBotFolders state={folders} t={t} disabled={busy} />
+            <AddBotRepoRow view={repo.view} t={t} busy={busy} onChoose={() => void repo.choose()} onNone={repo.chooseNone} onRecheck={repo.recheck} />
+          </div>
         )}
+        <p data-bots-web-note className="text-[11px] leading-snug text-[var(--text-muted)]">{t('bots.web.newBots')}</p>
         {/* The other ways to begin are quiet links, so Start stays the one
             action the card leads with. */}
         {workspace && (
@@ -436,18 +460,17 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
         )}
         {blocked && name.trim() !== '' && <p data-bots-first-blocked className="text-[11px] text-[var(--text-muted)]">{t(blocked, { max: BOT_NAME_MAX })}</p>}
         {!workspace && <p data-bots-first-blocked className="text-[11px] text-[var(--text-muted)]">{t('settings.factory.addBotNeedWorkspace')}</p>}
-        {engineText && (
-          <div data-bots-engine={readiness?.reason} role="status" className="flex flex-wrap items-center gap-2 rounded-[10px] bg-[var(--selection-subtle)] px-3 py-2">
-            <p className="min-w-0 flex-1 text-[12px] leading-snug text-[var(--text-sub)]">{engineText}</p>
-            {readiness?.reason === 'claude-not-installed' && (
-              <Button size="sm" variant="primary" data-bots-engine-install onClick={openClaudeInstallPage}>{t('botsPage.onboarding.install')}</Button>
-            )}
-            {canLogin && (
-              <Button size="sm" variant="primary" data-bots-engine-login onClick={() => void loginNow()}>{t('botsPage.onboarding.login')}</Button>
-            )}
-            <Button size="sm" variant="ghost" data-bots-engine-recheck disabled={checking} onClick={recheck}>{t('botsPage.onboarding.checkAgain')}</Button>
-          </div>
-        )}
+        <FirstBotEngine
+          t={t}
+          text={engineText}
+          readiness={readiness}
+          checking={checking}
+          recheck={recheck}
+          {...(engine.login ? { onLogin: () => void loginNow() } : {})}
+          workersHere={workersDistro === null}
+          auth={auth}
+          settings={settings}
+        />
         {wslLines.engine && (
           <p data-bots-engine-wsl className="text-[11px] leading-snug text-[var(--text-muted)]">{t(wslLines.engine.key, { distro: wslLines.engine.distro })}</p>
         )}
@@ -477,7 +500,7 @@ function StartingChat({ bot, t, onBack }: { bot: BotProfile; t: T; onBack: () =>
 }
 
 /** The list header's menu: Stop all bots (only when main offers it). */
-function HeaderMenu({ t, onStopAll, onGuests }: { t: T; onStopAll: (() => void) | null; onGuests: (() => void) | null }) {
+function HeaderMenu({ t, onStopAll, onResumeAll, onGuests }: { t: T; onStopAll: (() => void) | null; onResumeAll: (() => void) | null; onGuests: (() => void) | null }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLSpanElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -522,12 +545,24 @@ function HeaderMenu({ t, onStopAll, onGuests }: { t: T; onStopAll: (() => void) 
               {t('botsPage.guest.menu')}
             </button>
           )}
+          {onResumeAll && (
+            <button
+              type="button"
+              role="menuitem"
+              data-bots-resume-all
+              autoFocus={!onGuests}
+              onClick={() => { close(); onResumeAll(); }}
+              className={`ui-section-row w-full text-left text-[13px] text-[var(--text-main)] ${FOCUS_RING}`}
+            >
+              {t('botsPage.stop.resumeAll')}
+            </button>
+          )}
           {onStopAll && (
             <button
               type="button"
               role="menuitem"
               data-bots-stop-all
-              autoFocus={!onGuests}
+              autoFocus={!onGuests && !onResumeAll}
               onClick={() => { setOpen(false); onStopAll(); }}
               className={`ui-section-row w-full text-left text-[13px] text-[var(--accent-red)] ${FOCUS_RING}`}
             >
@@ -645,7 +680,7 @@ function TeamNotice({ t, workspace, onMake, onDismiss }: { t: T; workspace: stri
   );
 }
 
-export default function BotsPage({ onAddBot, port, api, now, settings, stop, engine, groupPort, folderPort, guestPort }: {
+export default function BotsPage({ onAddBot, port, api, now, settings, stop, engine, claudeAuth, groupPort, folderPort, guestPort }: {
   /** What "+" does instead of the in-page add form (tests). */
   onAddBot?: () => void;
   /** Tests: the bot port and the rooms bridge. */
@@ -657,6 +692,8 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
   stop?: BotsStopPort;
   /** Tests: the engine's readiness and login (default: the preload's). */
   engine?: EnginePort;
+  /** Tests: the bots' Claude API key (default: the preload's). */
+  claudeAuth?: ClaudeAuthPort;
   /** Tests: the group chats port (default: the preload's). */
   groupPort?: BotGroupPort;
   /** Tests: the bot folders port (default: the preload's). */
@@ -790,8 +827,11 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
     setWorkAsk(null);
   };
   const select = (id: string) => guard(() => selectNow(id));
+  // The ask the open settings came from, and the section it named.
+  const [settingsAt, setSettingsAt] = useState<{ botId: string; section?: 'memory'; nonce: number } | null>(null);
   const openSettingsOf = (botId: string) => () => openSettings(botId);
-  const openSettings = (botId: string) => guard(() => {
+  const openSettings = (botId: string, at: typeof settingsAt = null) => guard(() => {
+    setSettingsAt(at);
     setSelectedId(botConversationId(botId));
     setView('chat');
     setThreadAsk(null);
@@ -803,7 +843,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
   useEffect(() => {
     if (!settingsAsk) return;
     useStore.setState({ botsSettingsAsk: null });
-    openSettings(settingsAsk.botId);
+    openSettings(settingsAsk.botId, settingsAsk);
     // `openSettings` is a fresh closure each render; only a new ask matters.
   }, [settingsAsk]);
   // The Inbox asks through the store too: a card opens where it was asked
@@ -827,6 +867,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
         selectNow(groupConversationId(groupId));
         return;
       }
+      if (openAsk.draft) startDraft(dmThreadId(openAsk.botId), openAsk.draft);
       selectNow(conversationId);
       if (thread && dmThreadBot(thread.threadId) !== openAsk.botId) setThreadAsk({ conversationId, ...thread, nonce: openAsk.nonce });
       if (openAsk.workItem !== undefined) setWorkAsk({ conversationId, n: openAsk.workItem, nonce: openAsk.nonce });
@@ -974,7 +1015,10 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
     // Asked once per opening: a new language or stop port must not ask again.
   }, [settingsPort, askConsent]);
   const enginePort = useMemo(() => engine ?? bridgeEnginePort(), [engine]);
+  const authPort = useMemo(() => claudeAuth ?? bridgeClaudeAuthPort(), [claudeAuth]);
   const [confirmStopAll, setConfirmStopAll] = useState(false);
+  const readRoutines = useBotRoutines();
+  const routines = readRoutines?.failed ? undefined : readRoutines?.routines;
   const [stopping, setStopping] = useState(false);
   const stopAll = async () => {
     if (!stopPort.stopAll) return;
@@ -1039,6 +1083,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
         confirmOn={confirmOn}
         on={on}
         engine={enginePort}
+        auth={authPort}
         onStarted={started}
         onTeam={onTeam}
         onRecipe={() => openAdd(currentWorkspace?.id ?? null)}
@@ -1161,6 +1206,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
               <HeaderMenu
                 t={t}
                 onStopAll={stopPort.stopAll ? () => setConfirmStopAll(true) : null}
+                onResumeAll={!paused && restingByStopAll(bots).length > 0 ? () => void resumeAllBots(bots, botPort.act, t, useStore.getState()) : null}
                 onGuests={guestsPort.available ? () => setGuestsOpen(true) : null}
               />
             )}
@@ -1178,7 +1224,10 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
           {confirmStopAll && (
             <div className="px-4 pb-3">
               <InlineConfirm
-                text={t('botsPage.stop.allConfirm')}
+                text={[
+                  paused ? t('botsPage.stop.allConfirm') : restConfirmText(null, bots.filter((r) => r.bot.enabled).map((r) => r.bot.id), routines, t),
+                  offRoutinesText(bots, paused, routines, t),
+                ].filter(Boolean).join(' ')}
                 confirmLabel={t('botsPage.stop.allAction')}
                 cancelLabel={t('room.hq.cancel')}
                 busy={stopping}
@@ -1351,6 +1400,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
             stopPort={stopPort}
             readOnly={paused}
             onBack={() => guard(() => setSettingsBotId(null))}
+            openAt={settingsAt?.botId === settingsOf.row.bot.id ? settingsAt : null}
             onDirtyChange={onSettingsDirty}
             leaveAsk={leaveAsk ? {
               onDiscard: () => { settingsDirty.current = false; setLeaveAsk(null); leaveAsk.go(); },

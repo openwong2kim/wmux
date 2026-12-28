@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BotRoutine } from '../../../../shared/botRoutine';
 import { useStore } from '../../../stores';
 import SchedulesView from '../SchedulesView';
-import { routineScheduleText, routineStateText } from '../BotRoutines';
+import { routineScheduleText, routineStateText, useBotRoutines } from '../BotRoutines';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -47,7 +47,7 @@ describe('Schedules › Bot routines', () => {
   async function mount(routines: BotRoutine[], owner: (action: string) => OwnerResult = () => ({ ok: true })) {
     let onEvent: (() => void) | null = null;
     const listRoutines = vi.fn(async () => routines);
-    const routineOwner = vi.fn(async (action: string, _botId: string, _routineId: string) => owner(action));
+    const routineOwner = vi.fn(async (action: string, _botId: string, _routineId: string, _card?: undefined, _app?: string) => owner(action));
     vi.stubGlobal('electronAPI', {
       factory: {
         listRoutines,
@@ -103,6 +103,17 @@ describe('Schedules › Bot routines', () => {
     expect(detail(container)?.getAttribute('data-routine-detail')).toBe('r-a');
     expect(container.querySelector('[data-routine-meta]')?.textContent).toContain('Wmux Issue · Every 1 h');
     expect(container.querySelector('[data-routine-prompt]')?.textContent).toBe('Check the open PRs');
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it('shows the apps a routine reads and how its last run ended, and takes one away', async () => {
+    const { container, root, routineOwner } = await mount([routine('r-a', { apps: ['google-calendar', 'gmail'], lastRun: { at: NOW, ended: 'nothing' } })]);
+    await click(container.querySelector('[data-bot-routine="r-a"] button'));
+    expect(container.querySelector('[data-routine-apps]')?.textContent).toMatch(/Google Calendar.*Gmail/);
+    expect(container.querySelector('[data-routine-last-run]')?.textContent).toMatch(/nothing to report$/);
+    await click(container.querySelector('[data-routine-drop-app="gmail"]'));
+    expect(routineOwner).toHaveBeenCalledWith('drop-app', 'bot-0000000a', 'r-a', undefined, 'gmail');
     act(() => root.unmount());
     container.remove();
   });
@@ -170,6 +181,24 @@ describe('Schedules › Bot routines', () => {
 });
 
 describe('Schedules › Bot routines, out of order', () => {
+  it('routines that could not be read are not an empty list, until a read works', async () => {
+    let onEvent: (() => void) | null = null;
+    const listRoutines = vi.fn(async (): Promise<BotRoutine[]> => []).mockRejectedValueOnce(new Error('no'));
+    vi.stubGlobal('electronAPI', {
+      factory: { listRoutines, listBots: async () => ({ bots: [] }), onBotEvent: (cb: () => void) => { onEvent = cb; return () => undefined; } },
+    });
+    const seen: Array<ReturnType<typeof useBotRoutines>> = [];
+    function Probe() { seen.push(useBotRoutines()); return null; }
+    const root = createRoot(document.createElement('div'));
+    vi.useFakeTimers();
+    await act(async () => root.render(<Probe />));
+    expect(seen[0]).toBeNull();
+    expect(seen.at(-1)).toEqual({ routines: [], names: {}, failed: true });
+    await act(async () => { onEvent?.(); await vi.advanceTimersByTimeAsync(300); });
+    expect(seen.at(-1)).toEqual({ routines: [], names: {} });
+    act(() => root.unmount());
+  });
+
   it('applies only the newest read when reads overlap', async () => {
     const active = routine('r-a');
     const paused = routine('r-a', { state: 'paused', paused: { reason: 'owner', at: 1 } });

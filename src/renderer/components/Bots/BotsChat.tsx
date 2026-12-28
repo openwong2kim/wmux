@@ -55,7 +55,9 @@
 // in a group suggests its bots.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { TidyReviewFromChat } from './BotMemoryTidy';
-import { dmThreadBot, dmThreadId, groupThreadGroup, type RoomCard as RoomCardData, type ThreadId, type ThreadSummary } from '../../../shared/room';
+import { skillToReadBot } from '../../../shared/botsWork';
+import { SkillWindow, skillWindowPort } from './SkillWindow';
+import { dmThreadBot, dmThreadId, groupThreadGroup, isOwnerOnlyCard, isRerunCard, type RoomCard as RoomCardData, type ThreadId, type ThreadSummary } from '../../../shared/room';
 import { FOCUS_RING } from '../focusRing';
 import Button from '../ui/Button';
 import Popover from '../ui/Popover';
@@ -63,8 +65,12 @@ import { IconFanOut, IconGear, IconImage, IconPlus } from '../icons';
 import { ChatAttachmentChips } from '../Chat/ChatAttachmentViews';
 import { spliceAtCaret, type ChatAttachment } from '../Chat/chatAttachments';
 import { DictationButton, dictationAvailable } from '../Dictation/DictationButton';
+import { getBotWorkFolderPort, putDrop, putSaid } from './BotWorkFolder';
 import { CardPhotos, ROOM_PHOTO_LIMIT, isRoomPhotoPath, photoOnlyCard, registerBotsDropTarget } from './BotsPhotos';
 import BotsFilePanel, { CardFiles, type OpenRoomFile } from './BotsFiles';
+import BotsActivityPanel from './BotsActivity';
+import BotsFilesPanel, { SideTabs, type SideView } from './BotsFilesList';
+import { CardSources } from './CardSources';
 import { renderBrainMarkdown, type MarkdownOptions } from '../shared/BrainMarkdown';
 import { getLocale } from '../../i18n';
 import { normalizeRepoKey } from '../../../shared/repoKey';
@@ -75,13 +81,16 @@ import { getFactoryBotPort, type FactoryBotPort, type FactoryBotRow } from '../R
 import { RoomCard, useIdLabels } from '../Room/RoomCard';
 import { CardAnswers, useWorkspaceNames } from '../Room/CardAnswers';
 import { RoutineRunAgain } from '../Room/RoutineRunAgain';
+import { RunInNewConversation } from '../Room/RunInNewConversation';
 import { isNotStartedCard } from '../../../shared/botRoutine';
+import { isAppText, isSignInOver } from '../../../shared/connectApp';
 import { ApprovePendingChip } from '../Room/ApprovalAnswers';
+import { AppRequestAnswers, openConnectors, stopAppLook } from '../Room/AppRequest';
 import { pendingForChip, useApprovals } from '../Room/approvalsStore';
 import { PresenceDot, botPresence } from '../Room/BotChips';
 import { deliveryLine, deliveryTaken, photoPostParams, roomLead, roomPostParams, sentFrom, useMentionPicks, type SentTo } from '../Room/RoomComposer';
 import { actorLabel, cardApplyTaskId, cardResumeTaskId, cardTone, isRefThread, kindLabel, onceText, ownerCardText, planTextWithNames, requestTitles, threadLabel, threadRef, type IdLabels, type RoomActorView } from '../Room/roomFormat';
-import { botTemplate, delegatesFromConversation, type BotPresence, type BotProfile as BotProfileData } from '../../../shared/bot';
+import { botTemplate, delegatesFromConversation, isOwnHermesEngine, type BotPresence, type BotProfile as BotProfileData } from '../../../shared/bot';
 import { templateJob } from '../Settings/FactoryTab';
 import BotAvatar, { botHueIndex, botIdentityColor, noteRemovedBotHues } from '../Room/BotAvatar';
 import { RoomAvatar } from './BotsAvatar';
@@ -91,7 +100,7 @@ import { loadWholeThread } from './useBots';
 import { loadRoomActors } from '../../hooks/useRoomSync';
 import { useShallow } from 'zustand/react/shallow';
 import type { BotTaskView, FactoryTaskApplyResult } from '../../../shared/botTask';
-import { stopBotSummary, useWorkerStopUnfinished, type BotsStopPort } from './botsStop';
+import { restConfirmText, stopBotSummary, useWorkerStopUnfinished, type BotsStopPort } from './botsStop';
 import { InlineConfirm } from './InlineConfirm';
 import BotsWorkerPanel from './BotsWorkerPanel';
 import BotsWorkPanel, { useHeldItems } from './BotsWorkPanel';
@@ -106,11 +115,15 @@ import { BOTS_SESSION_START, selectWorkerPanelHost } from '../../stores/slices/r
 import { buildTimeline, clockTime, elapsed, fullTime, hasKindWord, isLongMessage, liveNewAfter, separatorLabel, splitThreads, threadCards, type ThreadView, type TimelineItem } from './botsTimeline';
 import { conversationStartedThreads, workView } from './botsWork';
 import BotsWorkCard from './BotsWorkCard';
+import { useBotRoutines } from '../Schedules/BotRoutines';
 import BotsWorkflowCard from './BotsWorkflowCard';
+import type { WorkflowView } from '../../../shared/botWorkflow';
+import { BotParkedLine } from './BotToday';
 import { countNewWorkflows, withWorkflows, type WorkflowTimelineItem } from './botsWorkflow';
 import { useTranscriptWindow } from '../shared/useTranscriptWindow';
 import { useConversationWorkflows } from './useBotWorkflows';
 import { BotSuggestions, draftStillSuggested, useLookAround } from './BotLookAround';
+import { dropDraft, keepDraft, keptDraft, keptFailedPost, keptPhotos, movingPhotos, openDraftBox, photosArrived, photosSetOut, returnMessage, takeDraftFocus, takeReturned, type FailedPost } from './botsDrafts';
 import '../Chat/chatMono.css';
 
 const EMPTY_TREE: readonly BotTreeRow[] = [];
@@ -153,8 +166,9 @@ export function oneToOneRefusal(row: FactoryBotRow, t: T): string | null {
   return row.bot.enabled ? null : t('botsPage.botOff', { name: row.bot.name });
 }
 
-/** The quiet line by a 1:1's composer while the owner has paused its bot:
- *  a message still goes, and the bot reads it once resumed. Null otherwise.
+/** The quiet line by a thread's composer beside a 1:1 while the owner has
+ *  paused its bot: a message still goes, and the bot reads it once resumed
+ *  (the 1:1 says it above its composer, BotParkedLine). Null otherwise.
  *  Pure. */
 export function pausedHint(row: FactoryBotRow, t: T): string | null {
   return row.bot.enabled && row.bot.parked?.reason === 'human' ? t('botsPage.pausedHint', { name: row.bot.name }) : null;
@@ -163,7 +177,11 @@ export function pausedHint(row: FactoryBotRow, t: T): string | null {
 /** The composer's placeholder: a Lead's empty 1:1 says what to ask it for
  *  (the first task after adding it), any other "Message <name>". Pure. */
 export function composerHint(conversation: Conversation, shown: number, title: string, t: T): string {
-  if (conversation.kind === 'bot' && conversation.row.bot.role === 'lead' && shown === 0) return t('botsPage.leadHint', { name: title });
+  if (conversation.kind === 'bot' && conversation.row.bot.role === 'lead' && shown === 0) {
+    // Without a repository an issue is no example: its files are.
+    if (conversation.row.bot.repo) return t('botsPage.leadHint', { name: title });
+    if (conversation.row.bot.engine.kind === 'claude-sdk') return t('botsPage.leadHintFiles', { name: title });
+  }
   return t('botsPage.messageTo', { name: title });
 }
 
@@ -408,7 +426,7 @@ function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers
   // one superseded it, the bots were turned off): the body comes back.
   useEffect(() => { if (!answers) setEditing(false); }, [answers]);
   const isPlan = card.kind === 'plan';
-  const shown = ownerCardText(card, ctx.botNames, ctx.idLabels);
+  const shown = ownerCardText(card, ctx.botNames, ctx.idLabels, t);
   const rawTitle = isPlan ? planTextWithNames(shown.title, ctx.nameOf, t) : shown.title;
   const rawBody = (isPlan ? planTextWithNames(shown.body, ctx.nameOf, t) : shown.body).trim();
   // A body that repeats the title is printed once (a card with answers keeps
@@ -453,7 +471,7 @@ function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers
       {/* What it asks comes before the answers: the owner reads what a yes
           does, then answers (an edit replaces the body while it is open).
           An access request's body is the phone's line; here its rows say it. */}
-      {body && !editing && card.kind !== 'access_request' && (
+      {body && !editing && !isOwnerOnlyCard(card) && (
         <div data-card-body className="wmux-bots-prose mt-1 break-words">
           {renderBrainMarkdown(body, ctx.markdown)}
         </div>
@@ -504,7 +522,7 @@ function MessageRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 
   // always marked external.
   const guest = card.kind === 'guest';
   // wmux's access request names its author (wmux), as a guest's card does.
-  const access = card.kind === 'access_request';
+  const access = isOwnerOnlyCard(card);
   const showName = guest || access || group || (!!ctx.selfBot && !!botId && botId !== ctx.selfBot);
   const name = human ? t('room.actor.you')
     : guest ? t('botsPage.guest.author', { name: card.guest?.name ?? t('botsPage.guest.unnamed') })
@@ -519,7 +537,8 @@ function MessageRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 
   // An approval card always shows its request's state (answers only while
   // the bots run); a plan or proposal its answers while it waits.
   const answers = !human && ((!ctx.readOnly && waiting) || card.kind === 'approval' || access);
-  const line = human && card.id in ctx.sent ? deliveryLine(ctx.sent[card.id], ctx.bots, t, ctx.started.has(card.id), ctx.actors) : null;
+  const added = human ? ctx.bots.flatMap((b) => b.status?.addedMessages ?? []).find((m) => m.cardId === card.id)?.state : undefined;
+  const line = added ? t(`botsPage.chat.${added === 'next' ? 'runsNext' : added}`) : human && card.id in ctx.sent ? deliveryLine(ctx.sent[card.id], ctx.bots, t, ctx.started.has(card.id), ctx.actors) : null;
   const linked = linkedThread(card);
   const chip = (id: ThreadId) => <ThreadChip threadId={id} t={t} onPick={(th) => ctx.onThread(card.workspaceId, th)} taskTitle={ctx.taskTitle} requestTitle={ctx.requestTitle} />;
   // A thread's root names its thread only when the name says something (a
@@ -534,7 +553,7 @@ function MessageRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 
       {own && inThread && <span data-bots-in-thread className="text-[11px] text-[var(--text-muted)]">{t('botsPage.chat.inThread')}</span>}
       {own && chip(card.threadId)}
       {link && chip(link)}
-      {line && <span data-bots-delivery className="text-[11px] text-[var(--text-muted)]">{line}</span>}
+      {line && <span data-bots-delivery={added ?? ''} className="text-[11px] text-[var(--text-muted)]">{line}</span>}
     </div>
   );
   if (human) {
@@ -580,7 +599,7 @@ function MessageRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 
           </div>
         )}
         {question ? (
-          <RoomCard card={card} workspaceId={card.workspaceId} t={t} bots={ctx.bots} roomsBridge={ctx.api} now={ctx.now} />
+          <RoomCard card={card} workspaceId={card.workspaceId} t={t} bots={ctx.bots} roomsBridge={ctx.api} now={ctx.now} readOnly={ctx.readOnly} />
         ) : (
           <div className={waiting ? 'wmux-bots-waiting' : 'wmux-bots-bubble wmux-bots-bubble-bot'} title={fullTime(card.at)}>
             {/* The author for assistive tech where no name is shown. */}
@@ -591,6 +610,7 @@ function MessageRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 
         {/* Its files sit under the bubble, outside it (a chip's fill never
             sits on the bubble's). */}
         {ctx.onOpenFile && <CardFiles card={card} t={t} shownId={ctx.shownFileId} onOpen={ctx.onOpenFile} />}
+        <CardSources card={card} t={t} />
         <CardReactions card={card} ctx={ctx} />
         {chips}
         {thread && thread.replies > 0 && <ThreadSummaryLine thread={thread} ctx={ctx} />}
@@ -713,10 +733,17 @@ function WorkRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 'wo
 /** Consecutive system cards of one thread: one line naming each (a
  *  refusal's or a budget's word kept in its colour) and how many, which
  *  opens into the cards themselves. A lone card is its own line. */
-function SystemGroup({ cards, thread, ctx }: { cards: RoomCardData[]; thread?: ThreadView; ctx: RowCtx }) {
+/** The line of an app that is no longer being looked up: its answer, or why
+ *  there is none, stands below it. */
+const lookedUp = (c: RoomCardData): boolean => c.actor.kind === 'system' && c.notice?.code === 'app.looking' && c.state !== 'open';
+/** What the owner asked an app for is never one of "3 events". */
+const APP_LINES: ReadonlySet<string> = new Set(['app.looking', 'app.answer', 'app.cut', 'app.notAnswered', 'app.report', 'app.reportLate', 'app.routineFailed']);
+
+function SystemGroup({ cards: all, thread, ctx }: { cards: RoomCardData[]; thread?: ThreadView; ctx: RowCtx }) {
   const [open, setOpen] = useState(false);
   const { t } = ctx;
-  const onThread = (th: ThreadId) => ctx.onThread(cards[0].workspaceId, th);
+  const cards = all.filter((c) => !lookedUp(c));
+  const onThread = (th: ThreadId) => ctx.onThread(all[0].workspaceId, th);
   // A task's start roots its thread: its replies open from here, and the
   // line names no chip the summary already opens.
   const summary = thread && thread.replies > 0 ? (
@@ -724,6 +751,7 @@ function SystemGroup({ cards, thread, ctx }: { cards: RoomCardData[]; thread?: T
       <ThreadSummaryLine thread={thread} ctx={ctx} />
     </div>
   ) : null;
+  if (cards.length === 0) return summary;
   const hide = summary ? thread!.threadId : ctx.hideThread;
   const resume = ctx.resume;
   const resumeOf = (c: RoomCardData): string | null => (resume ? cardResumeTaskId(c, resume.resumable) : null);
@@ -732,9 +760,11 @@ function SystemGroup({ cards, thread, ctx }: { cards: RoomCardData[]; thread?: T
     const id = apply ? cardApplyTaskId(c, apply.applicable) : null;
     return id && !apply?.folded?.has(id) ? id : null;
   };
-  // A run holding a card with a Resume, an Apply or a Run again shows its lines, so the button shows.
-  const runAgain = (c: RoomCardData): boolean => !ctx.readOnly && isNotStartedCard(c) && c.state !== 'resolved';
-  if (cards.length === 1 || open || cards.some((c) => resumeOf(c) !== null || applyOf(c) !== null || runAgain(c))) {
+  // A run holding a card with a Resume, an Apply, a Run again or a Run it in a new conversation shows its lines, so the button shows.
+  const runAgain = (c: RoomCardData): boolean => !ctx.readOnly && (isNotStartedCard(c) || isRerunCard(c)) && c.state !== 'resolved';
+  // So does one with a skill to read: its window opens from its line.
+  const toRead = (c: RoomCardData): boolean => !ctx.readOnly && skillToReadBot(c) !== null;
+  if (cards.length === 1 || open || cards.some((c) => resumeOf(c) !== null || applyOf(c) !== null || runAgain(c) || toRead(c) || (c.actor.kind === 'system' && APP_LINES.has(c.notice?.code ?? '')))) {
     return (
       <div data-bots-system-group={cards.length > 1 ? cards.length : undefined}>
         {cards.map((c) => {
@@ -860,21 +890,48 @@ function useSecondTick(on: boolean): number {
   return now;
 }
 
+/** How long the buttons of a turn that follows a stopped one take no click:
+ *  the second click of a double click would stop it too. */
+const NEXT_TURN_HOLD_MS = 1_000;
+/** The turn (its wake) last stopped here, per bot, until the hold of the next
+ *  one is over. Not in the line's state: the line goes between two turns. */
+const stoppedTurns = new Map<string, string>();
+
 /** One bot's running turn in the rail: "<bot> working · 0:14", its queue,
  *  and Stop — the turn only, neutral (the profile's Stop also ends its
- *  workers). The outcome is a toast. */
-function TurnLine({ row, t, now, readOnly }: { row: FactoryBotRow; t: T; now?: number; readOnly: boolean }) {
+ *  workers). While the owner's message waits behind it (`ahead`: how many
+ *  wakes run before that one), also Stop and send now, and Add now while the
+ *  turn can take it (`addable`). The outcome is a toast. */
+function TurnLine({ row, ahead, addable, t, now, readOnly }: { row: FactoryBotRow; ahead?: number; addable?: boolean; t: T; now?: number; readOnly: boolean }) {
   const [busy, setBusy] = useState(false);
   const started = row.status?.currentTurn?.startedAt;
   const tick = useSecondTick(now === undefined);
   const at = now ?? tick;
   const queued = row.status?.queueDepth ?? 0;
-  const stop = async () => {
+  const wakeId = row.status?.currentTurn?.wakeId;
+  const botId = row.bot.id;
+  const [, setHeldOver] = useState(0);
+  const stoppedWake = stoppedTurns.get(botId);
+  const held = stoppedWake !== undefined && stoppedWake !== wakeId;
+  useEffect(() => {
+    if (!held) return undefined;
+    const id = window.setTimeout(() => {
+      stoppedTurns.delete(botId);
+      setHeldOver((n) => n + 1);
+    }, NEXT_TURN_HOLD_MS);
+    return () => window.clearTimeout(id);
+  }, [held, botId, wakeId]);
+  const stop = async (send = false) => {
+    if (wakeId) stoppedTurns.set(botId, wakeId);
     setBusy(true);
     try {
-      const r = await getFactoryBotPort().act('interrupt', row.bot.id);
+      // Only the turn shown: one that ended by itself first needs no stop,
+      // and what waited runs already.
+      const r = await getFactoryBotPort().act('interrupt', row.bot.id, undefined, wakeId);
+      if (wakeId && (r.code === 'turn_changed' || r.code === 'not_running')) return;
+      const stopped = !send ? 'botsPage.chat.turnStopped' : ahead ? 'botsPage.chat.stoppedEarlierFirst' : 'botsPage.chat.stoppedSending';
       useStore.getState().pushToast({
-        message: r.ok ? t('botsPage.chat.turnStopped', { name: row.bot.name }) : (r.message || t('botsPage.chat.turnStopFailed', { name: row.bot.name })),
+        message: r.ok ? t(stopped, { name: row.bot.name }) : (r.message || t('botsPage.chat.turnStopFailed', { name: row.bot.name })),
         level: r.ok ? 'info' : 'error',
       });
     } catch (err) {
@@ -883,6 +940,20 @@ function TurnLine({ row, t, now, readOnly }: { row: FactoryBotRow; t: T; now?: n
       setBusy(false);
     }
   };
+  const add = async () => {
+    setBusy(true);
+    try {
+      const r = await getFactoryBotPort().act('addNow', botId, undefined, wakeId);
+      // Too late for this turn: the message runs next, as its line says.
+      if (r.ok || r.code === 'turn_changed' || r.code === 'not_running') return;
+      useStore.getState().pushToast({ message: t('botsPage.chat.addNowFailed', { name: row.bot.name }), level: 'info' });
+    } catch (err) {
+      useStore.getState().pushToast({ message: `${t('botsPage.chat.addNowFailed', { name: row.bot.name })} ${err instanceof Error ? err.message : String(err)}`, level: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const canAdd = !readOnly && addable === true && !!wakeId;
   return (
     <div className="wmux-bots-rail-row" data-bots-turn={row.bot.id}>
       <span aria-hidden="true" className="inline-block h-[6px] w-[6px] shrink-0 rounded-full bg-[var(--text-muted)]" />
@@ -890,13 +961,24 @@ function TurnLine({ row, t, now, readOnly }: { row: FactoryBotRow; t: T; now?: n
         {t('botsPage.chat.botWorking', { name: row.bot.name })}
         {typeof started === 'number' && <span className="tabular-nums text-[var(--text-muted)]">{` · ${elapsed(at - started)}`}</span>}
         {queued > 0 && <span className="text-[var(--text-muted)]">{` · ${t('botsPage.chat.queued', { count: queued })}`}</span>}
+        {!!ahead && <span className="text-[var(--text-muted)]">{` · ${t('botsPage.chat.earlierFirst')}`}</span>}
       </span>
+      {canAdd && (
+        <Button size="sm" variant="secondary" className="ml-auto" disabled={busy || held} data-bots-turn-add-now={botId} onClick={() => void add()}>
+          {t('botsPage.chat.addNow')}
+        </Button>
+      )}
+      {!readOnly && ahead !== undefined && wakeId && (
+        <Button size="sm" variant="secondary" className={canAdd ? '' : 'ml-auto'} disabled={busy || held} data-bots-turn-send-now={row.bot.id} onClick={() => void stop(true)}>
+          {t('botsPage.chat.stopAndSend')}
+        </Button>
+      )}
       {!readOnly && (
         <Button
           size="sm"
           variant="secondary"
-          className="ml-auto"
-          disabled={busy}
+          className={ahead !== undefined && wakeId ? '' : 'ml-auto'}
+          disabled={busy || held}
           data-bots-turn-stop={row.bot.id}
           aria-label={t('botsPage.chat.stopTurnName', { name: row.bot.name })}
           onClick={() => void stop()}
@@ -908,14 +990,18 @@ function TurnLine({ row, t, now, readOnly }: { row: FactoryBotRow; t: T; now?: n
   );
 }
 
-/** A rail task's state in words: waiting for a slot, or how it ended
+/** A rail task's state in words: waiting for a slot, being started, open
+ *  with its worker's pane gone, or how it ended
  *  (cancelled, failed, in review, done), and whether its worker can resume. */
 function taskRailState(task: BotTaskView, t: T): string {
   if (task.stage === 'waiting_slot') return t('botsPage.worker.waitingSlot');
+  if (task.stage === 'starting') return t('botsPage.worker.starting');
   const state = task.stage === 'cancelled' ? 'taskStatus.cancelled'
     : task.stage === 'failed' ? 'botsPage.worker.failed'
       : task.stage === 'coded' ? 'botsPage.worker.inReview'
-        : null;
+        : task.stage === 'needs_input' ? 'botsPage.worker.needsInput'
+          : task.stage === 'working' ? 'botsPage.worker.notRunning'
+            : null;
   if (!state) return t(task.worker === 'resumable' ? 'botsPage.worker.resumable' : 'botsPage.worker.done');
   return task.worker === 'resumable' ? `${t(state)} · ${t('botsPage.worker.canResume')}` : t(state);
 }
@@ -943,12 +1029,12 @@ function TaskRow({ task, t, resumePort, readOnly, shownId, onOpen }: { task: Bot
     live.current.mounted = true;
     return () => { live.current.mounted = false; };
   }, []);
-  const waiting = task.stage === 'waiting_slot';
+  const waiting = task.stage === 'waiting_slot' || task.stage === 'starting';
   const resumable = task.worker === 'resumable';
   const paneWorkspaceId = task.workerWorkspaceId ?? task.taskWorkspaceId;
   const paneOpen = useStore((s) => !!paneWorkspaceId && s.workspaces.some((w) => w.id === paneWorkspaceId));
   return (
-    <div className="wmux-bots-rail-row" data-bots-task={task.taskId} data-task-state={waiting ? 'waiting_slot' : resumable ? 'resumable' : 'done'}>
+    <div className="wmux-bots-rail-row" data-bots-task={task.taskId} data-task-state={waiting ? task.stage : resumable ? 'resumable' : 'done'}>
       <span aria-hidden="true" className="inline-block h-[6px] w-[6px] shrink-0 rounded-full border-[1.5px] border-[var(--text-muted)]" />
       <span className="min-w-0 flex-1 truncate text-[12px]" title={[task.title, error ?? taskRailState(task, t), connectorCallsLabel(task.connectorCalls, t)].filter(Boolean).join(' · ')}>
         <span className="text-[var(--text-main)]">{task.title}</span>
@@ -1012,7 +1098,7 @@ const RAIL_ROWS_MAX = 3;
  *  card). Nothing at all while nothing works; with the bots off, no turns
  *  and no Stop or Resume. */
 function WorkingRail({ turns, tasks, t, now, readOnly, resumePort, shownId, onOpen }: {
-  turns: readonly FactoryBotRow[];
+  turns: ReturnType<typeof conversationTurns>;
   tasks: readonly BotTaskView[];
   t: T;
   now?: number;
@@ -1029,7 +1115,7 @@ function WorkingRail({ turns, tasks, t, now, readOnly, resumePort, shownId, onOp
   const more = rows.length - shownRows.length;
   return (
     <div className="wmux-bots-rail" data-bots-rail role="group" aria-label={t('botsPage.chat.rail')}>
-      {live.map((row) => <TurnLine key={row.bot.id} row={row} t={t} now={now} readOnly={readOnly} />)}
+      {live.map(({ row, ahead, addable }) => <TurnLine key={row.bot.id} row={row} ahead={ahead} addable={addable} t={t} now={now} readOnly={readOnly} />)}
       {shownRows}
       {(more > 0 || all) && rows.length > RAIL_ROWS_MAX && (
         <button
@@ -1047,7 +1133,15 @@ function WorkingRail({ turns, tasks, t, now, readOnly, resumePort, shownId, onOp
 }
 
 /** Suggested first messages for an empty 1:1. */
-const SUGGESTION_KEYS = ['botsPage.chat.suggestDo', 'botsPage.chat.suggestStart', 'botsPage.chat.suggestStatus'] as const;
+function suggestionKeys(bot: Pick<BotProfileData, 'repo' | 'engine'> | null): readonly string[] {
+  const middle = !bot || bot.repo ? ['botsPage.chat.suggestStart'] : bot.engine.kind === 'claude-sdk' ? ['botsPage.chat.suggestFiles'] : [];
+  return ['botsPage.chat.suggestDo', ...middle, 'botsPage.chat.suggestStatus'];
+}
+
+/** wmux's sentences that ask a bot for a skill: the message says so to main
+ *  while one is still in it (the prompt then says how to write one). */
+const LEARN_KEYS = ['bots.skills.teachStart', 'botsPage.chat.learnHow'] as const;
+export const asksToLearn = (text: string, t: T): boolean => LEARN_KEYS.some((key) => text.includes(t(key).trim()));
 
 /** An empty 1:1's start: the bot's face and name, its job in one line, and
  *  a few first messages to pick from (each fills the composer). */
@@ -1060,7 +1154,7 @@ function ChatIntro({ row, t, onPick, readOnly }: { row: FactoryBotRow; t: T; onP
       {job && <p className="mt-0.5 line-clamp-2 text-[13px] text-[var(--text-muted)]">{job}</p>}
       {!readOnly && (
         <div className="mt-3 flex flex-wrap gap-1.5">
-          {SUGGESTION_KEYS.map((key) => (
+          {suggestionKeys(row.bot).map((key) => (
             <button key={key} type="button" data-bots-suggestion={key} onClick={() => onPick(t(key))} className={`wmux-bots-suggestion ${FOCUS_RING}`}>
               {t(key)}
             </button>
@@ -1278,9 +1372,18 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
   const tidyBot = card.actor.kind === 'system' && card.notice?.code === 'memory.tidied' ? dmThreadBot(card.threadId) : null;
   // A bot whose sign-in ran out: Sign in opens it for that bot's account.
   const signInBot = card.actor.kind === 'system' && card.notice?.code === 'bot.signedOut' && !readOnly && typeof card.refs?.botId === 'string' ? card.refs.botId : null;
+  // A skill too long for a card opens in a window of its own.
+  const skillPort = card.actor.kind === 'system' && card.notice?.code === 'skill.toRead' && card.state !== 'resolved' && !readOnly ? skillWindowPort() : null;
+  const skillReview = skillPort && typeof card.notice?.args?.review === 'string' ? card.notice.args.review : null;
   const [reviewing, setReviewing] = useState(false);
+  // An app being looked up: its line has Stop, and goes once the answer is there.
+  const looking = card.actor.kind === 'system' && card.notice?.code === 'app.looking';
+  // The line under a bot's first answer from an app leads to where it is taken away.
+  const appAccess = card.actor.kind === 'system' && card.notice?.code === 'app.first' && !readOnly;
   const { title, body } = ownerCardText(card, botNames, undefined, t);
-  const foldable = body.length > SYSTEM_FOLD_CHARS || body.includes('\n');
+  // What the button of a held-back bot's card does shows whole.
+  // So does what the owner asked an app for.
+  const foldable = !isRerunCard(card) && !isAppText(card) && (body.length > SYSTEM_FOLD_CHARS || body.includes('\n'));
   const word = card.kind === 'refusal' || card.kind === 'budget' ? kindLabel(card.kind, t) : null;
   const chip = !isConversationThread(card.threadId) && card.threadId !== hideThread;
   // One alignment per line: a bare line is centred; one with evidence under
@@ -1292,18 +1395,33 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
         <div className={`flex min-w-0 items-baseline ${align} gap-1`}>
           {word && <span className={card.kind === 'refusal' ? 'shrink-0 text-[var(--accent-red)]' : 'shrink-0 text-[var(--accent-yellow)]'}>{word}</span>}
           <span className="min-w-0 break-words text-[var(--text-sub)]">{title}</span>
+          {appAccess && (
+            <button type="button" data-bots-app-access onClick={openConnectors} className={`shrink-0 underline underline-offset-2 hover:text-[var(--text-main)] ${FOCUS_RING}`}>
+              {t('botsPage.chat.appAccess')}
+            </button>
+          )}
           <span className="shrink-0 tabular-nums" title={fullTime(card.at)}>· {clockTime(card.at)}</span>
         </div>
         {body && (
-          <div data-card-body data-clamped={foldable && !expanded ? 'true' : undefined} className={`mt-0.5 text-left text-[12px] leading-relaxed text-[var(--text-sub)] break-words ${foldable && !expanded ? 'max-h-[39px] overflow-hidden' : ''}`}>
+          <div data-card-body data-clamped={foldable && !expanded ? 'true' : undefined} className={isAppText(card) ? 'wmux-bots-prose mt-1 text-left' : `mt-0.5 text-left text-[12px] leading-relaxed text-[var(--text-sub)] break-words ${foldable && !expanded ? 'max-h-[39px] overflow-hidden' : ''}`}>
             {renderBrainMarkdown(body, { links: true, richCode: true, strictEmphasis: true })}
           </div>
         )}
-        {(foldable || chip || onResume || onApply || tidyBot || signInBot) && (
+        {(foldable || chip || onResume || onApply || tidyBot || signInBot || skillReview || (looking && !readOnly)) && (
           <div className={`mt-0.5 flex items-center ${align} gap-2`}>
+            {looking && !readOnly && (
+              <Button size="sm" variant="secondary" data-bots-card-stop-look onClick={() => { void stopAppLook(card); }}>
+                {t('botsPage.chat.stopTurn')}
+              </Button>
+            )}
             {signInBot && (
               <Button size="sm" variant="secondary" data-bots-card-signin onClick={() => { void signIn(signInBot, t); }}>
                 {t('room.signIn')}
+              </Button>
+            )}
+            {skillReview && (
+              <Button size="sm" variant="secondary" data-bots-card-read-skill aria-haspopup="dialog" onClick={() => setReviewing(true)}>
+                {t('bots.skillWindow.openToRead')}
               </Button>
             )}
             {tidyBot && (
@@ -1335,7 +1453,12 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
           </div>
         )}
         {applied && <ApplyResultLine result={applied} t={t} />}
-        <RoutineRunAgain card={card} t={t} readOnly={readOnly} />
+        <div className="flex flex-wrap items-start gap-x-1.5">
+          {isSignInOver(card) && !readOnly && card.state !== 'resolved' && <AppRequestAnswers card={card} t={t} />}
+          <RoutineRunAgain card={card} t={t} readOnly={readOnly} />
+        </div>
+        <RunInNewConversation card={card} t={t} readOnly={readOnly} />
+        {reviewing && skillReview && skillPort && <SkillWindow req={{ kind: 'review', id: skillReview }} port={skillPort} t={t} onClose={() => setReviewing(false)} />}
         {reviewing && tidyBot && <TidyReviewFromChat botId={tidyBot} t={t} onClose={() => setReviewing(false)} />}
       </div>
     </div>
@@ -1433,6 +1556,7 @@ function ApplyResultLine({ result, t }: { result: FactoryTaskApplyResult; t: T }
 }
 
 function workerState(worker: BotWorker): string {
+  if (worker.firstQuestion) return 'botsPage.worker.firstQuestion';
   if (worker.needsInput) return 'botsPage.worker.needsInput';
   return worker.waiting ? 'botsPage.worker.waiting' : 'botsPage.worker.running';
 }
@@ -1454,6 +1578,16 @@ function workerPanelView(workspaceId: string, workers: readonly BotWorker[], tre
   if (task) return { name: task.title, state: taskRailState(task, t), attention: false };
   const ws = useStore.getState().workspaces.find((w) => w.id === workspaceId);
   return { name: displayWorkspaceName(ws?.name ?? '', true), state: null, attention: false };
+}
+
+/** What the owner wrote of `text`: the drafted suggestions left out. */
+function withoutSuggested(text: string, suggested: readonly string[]): string {
+  return suggested.reduce((words, s) => words.replace(s, () => ''), text);
+}
+
+/** Words were added to the message `sent` while it was sending. */
+function addedTo(sent: string, now: string): boolean {
+  return !!sent.trim() && now !== sent && now.includes(sent.trim());
 }
 
 function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, bots, placeholder, t, api, onSent, readOnly, cards = [], prefill, onDraftGone }: {
@@ -1479,13 +1613,18 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   /** The bots are paused: nothing is sent. */
   readOnly?: boolean;
 }) {
-  const [text, setText] = useState('');
+  const [text, setText] = useState(() => keptDraft(threadId));
   const [inFlight, setInFlight] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Photos staged for the next message (BotsPhotos.tsx): local paths main
   // copies into the room when the message is sent.
-  const [photos, setPhotos] = useState<ChatAttachment[]>([]);
-  const failedPost = useRef<{ key: string; clientPostId: string } | null>(null);
+  const [photos, setPhotos] = useState<ChatAttachment[]>(() => keptPhotos(threadId));
+  // On their way into the bot's folder: a message sent meanwhile goes without.
+  const [moving, setMoving] = useState<readonly string[]>(() => movingPhotos(threadId));
+  const sendable = useMemo(() => photos.filter((p) => !moving.includes(p.path)), [photos, moving]);
+  const photosNow = useRef(photos);
+  photosNow.current = photos;
+  const failedPost = useRef<FailedPost | null>(keptFailedPost(threadId));
   const textNow = useRef(text);
   const workspaceId = workspaceOverride ?? conversation.workspaceId;
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -1513,6 +1652,45 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   }, [suggested, text]);
   // The box closes (another chat, the settings) with a draft in it.
   useEffect(() => () => { if (suggestedNow.current.length > 0) draftGone.current?.(false); }, []);
+  // A 1:1's typed words wait for the chat to open again (botsDrafts.ts): not
+  // a message being sent, nor a suggestion, which is offered again.
+  const sending = useRef<{ text: string; paths: readonly string[] } | null>(null);
+  const closed = useRef(false);
+  const [cameBack, setCameBack] = useState(0);
+  useEffect(() => {
+    closed.current = false;
+    if (takeDraftFocus(threadId)) {
+      pendingCaret.current = textNow.current.length;
+      inputRef.current?.focus();
+    }
+    const closeBox = openDraftBox(threadId, (gone) => {
+      setMoving(movingPhotos(threadId));
+      if (gone?.length) setPhotos((current) => current.filter((p) => !gone.includes(p.path)));
+      setCameBack((n) => n + 1);
+    });
+    return () => {
+      closed.current = true;
+      closeBox();
+      const out = sending.current;
+      const left = textNow.current === out?.text ? '' : textNow.current;
+      // Photos being sent stay with their message, or with its edited words.
+      const kept = out && !addedTo(out.text, textNow.current) ? photosNow.current.filter((p) => !out.paths.includes(p.path)) : photosNow.current;
+      keepDraft(threadId, withoutSuggested(left, suggestedNow.current), failedPost.current, kept);
+    };
+  }, [threadId]);
+  // A message that did not go after its chat closed comes back, photos
+  // included, once the box is empty and nothing is being sent, with the line
+  // that says it failed.
+  useEffect(() => {
+    if (textNow.current || photos.length > 0 || inFlight) return;
+    const back = takeReturned(threadId);
+    if (!back) return;
+    failedPost.current = back.post;
+    textNow.current = back.text;
+    setText(back.text);
+    setPhotos(back.photos);
+    setError(t('room.composer.failed'));
+  }, [text, photos, inFlight, cameBack, threadId]);
   // The pending approval requests whose cards this conversation shows now,
   // whatever thread a card sits in (a 1:1: this bot's, in any room; a view
   // narrowed to a thread shows that thread's cards and those linking it).
@@ -1552,7 +1730,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
     if (inFlight || refusal) return;
     const bridge = api === undefined ? roomsApi() : api;
     const submitted = text;
-    const paths = photos.map((p) => p.path);
+    const paths = sendable.map((p) => p.path);
     const key = JSON.stringify([workspaceId, threadId, text, mentions, paths]);
     const clientPostId = failedPost.current?.key === key ? failedPost.current.clientPostId : newClientPostId();
     const params = paths.length > 0
@@ -1565,8 +1743,16 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
     }
     setInFlight(true);
     setError(null);
+    sending.current = { text: submitted, paths };
+    const offered = suggestedNow.current;
+    let went = false;
+    // Main posted it but a bot could not take it: only the same message,
+    // whole, is a retry.
+    let posted = false;
     try {
-      const r = await bridge.post(params);
+      const r = await bridge.post(conversation.kind === 'bot' && asksToLearn(submitted, t) ? { ...params, learn: true } : params);
+      went = r.ok;
+      posted = !r.ok && r.code === 'queue_full';
       failedPost.current = r.ok ? null : { key, clientPostId };
       if (r.ok) {
         if (textNow.current === submitted) {
@@ -1583,6 +1769,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
         // The photos this message took leave the draft; one added while it
         // was sending stays for the next message.
         setPhotos((current) => current.filter((p) => !paths.includes(p.path)));
+        if (closed.current && paths.length > 0) keepDraft(threadId, keptDraft(threadId), keptFailedPost(threadId), keptPhotos(threadId).filter((p) => !paths.includes(p.path)));
         onSent(r.card.id, sentFrom(r));
       } else if (r.code === 'attachment' && 'reason' in r) {
         setError(t(`room.attach.${r.reason}`, { count: ROOM_PHOTO_LIMIT }));
@@ -1593,9 +1780,12 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
       failedPost.current = { key, clientPostId };
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      sending.current = null;
+      // Words added to it while it was sending: kept as edited, not twice.
+      if (closed.current && !went && !addedTo(submitted, textNow.current)) returnMessage(threadId, { text: posted ? submitted : withoutSuggested(submitted, offered), photos: sendable, post: failedPost.current });
       setInFlight(false);
     }
-  }, [api, inFlight, refusal, text, photos, workspaceId, threadId, mentions, picks, t, locale, onSent]);
+  }, [api, inFlight, refusal, text, sendable, workspaceId, threadId, mentions, picks, t, locale, onSent]);
 
   // Photos: from the picker, a paste or a drop on the window; PNG and JPEG,
   // at most ROOM_PHOTO_LIMIT; a refused one says why in the status line.
@@ -1618,9 +1808,29 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
     }
     inputRef.current?.focus();
   }, [refusal, t]);
-  const addPhotosRef = useRef(addPhotos);
-  addPhotosRef.current = addPhotos;
-  useEffect(() => (readOnly ? undefined : registerBotsDropTarget((paths) => void addPhotosRef.current(paths))), [readOnly]);
+  // In a bot's 1:1, dropped files go into its work folder. Photos alone go on
+  // the message, as many as it takes; beside them, Put in its folder.
+  const folderBot = !refusal && conversation.kind === 'bot' && conversation.row.bot.engine.kind === 'claude-sdk' && getBotWorkFolderPort().available ? conversation.row.bot : null;
+  const takeDrop = (paths: string[], registerDrop?: () => Promise<string | null>): void => {
+    const forMessage = paths.every(isRoomPhotoPath) && photos.length + paths.length <= ROOM_PHOTO_LIMIT;
+    if (!folderBot || !registerDrop || forMessage) { void addPhotos(paths); return; }
+    void putDrop(folderBot.id, folderBot.name, registerDrop, t).then((said) => { if (said) useStore.getState().pushToast(said); });
+  };
+  const photosToFolder = async (): Promise<void> => {
+    const put = getBotWorkFolderPort().putPhotos;
+    if (!folderBot || !put || moving.length > 0) return;
+    const paths = photos.map((p) => p.path);
+    photosSetOut(threadId, paths);
+    const r = await put({ botId: folderBot.id, paths }).catch(() => null);
+    // Those that went are in its folder now, whatever chat is open; one that
+    // did not stays on the message.
+    photosArrived(threadId, r?.ok ? paths.filter((_, i) => !r.refused.some((f) => f.at === i)) : []);
+    const said = putSaid(r, folderBot.name, t);
+    if (said) useStore.getState().pushToast(said);
+  };
+  const takeDropRef = useRef(takeDrop);
+  takeDropRef.current = takeDrop;
+  useEffect(() => (readOnly ? undefined : registerBotsDropTarget((paths, registerDrop) => takeDropRef.current(paths, registerDrop))), [readOnly]);
   const pickPhotos = useCallback(async () => {
     const bridge = api === undefined ? roomsApi() : api;
     const picked = await bridge?.pickAttachments?.().catch(() => null);
@@ -1720,7 +1930,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
       setPhotos((current) => current.slice(0, -1));
     }
   };
-  const line = error ?? refusal ?? (conversation.kind === 'bot' ? pausedHint(conversation.row, t) : null);
+  const line = error ?? refusal ?? (conversation.kind === 'bot' && !isConversationThread(threadId) ? pausedHint(conversation.row, t) : null);
   // "+": what to put in the box — a suggested message, or (in a room) a bot
   // to address. It closes on a pick, Escape or a press outside it.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1796,7 +2006,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
       )}
       {menuOpen && (
         <Popover ref={menuRef} role="menu" data-bots-composer-menu aria-label={t('botsPage.chat.add')} className="wmux-bots-composer-menu">
-          {SUGGESTION_KEYS.map((key) => (
+          {[...suggestionKeys(conversation.kind === 'bot' ? conversation.row.bot : null), ...(conversation.kind === 'bot' && !isOwnHermesEngine(conversation.row.bot.engine) ? ['botsPage.chat.learnHow'] : [])].map((key) => (
             <button key={key} type="button" role="menuitem" data-bots-composer-suggestion={key} className="ui-section-row w-full text-left text-[13px]" onClick={() => putText(t(key))}>{t(key)}</button>
           ))}
           {roomCandidates.map((row) => (
@@ -1819,6 +2029,9 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
       {photos.length > 0 && (
         <div data-bots-composer-photos>
           <ChatAttachmentChips items={photos} onRemove={(path) => setPhotos((current) => current.filter((p) => p.path !== path))} />
+          {folderBot && getBotWorkFolderPort().putPhotos && (
+            <Button size="sm" variant="secondary" data-testid="bots-photos-to-folder" disabled={moving.length > 0 || inFlight} onClick={() => void photosToFolder()}>{t('bots.folder.putPhotos')}</Button>
+          )}
         </div>
       )}
     <form
@@ -1887,7 +2100,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
         <button
           type="submit"
           data-testid="bots-composer-send"
-          disabled={(!text.trim() && photos.length === 0) || inFlight || !!refusal}
+          disabled={(!text.trim() && sendable.length === 0) || inFlight || !!refusal}
           aria-label={t('room.composer.send')}
           title={t('room.composer.send')}
           className={`wmux-bots-composer-send ${FOCUS_RING}`}
@@ -1996,6 +2209,11 @@ export function StopBot({ row, port, t }: { row: FactoryBotRow; port: BotsStopPo
   const [confirming, setConfirming] = useState(false);
   const [confirmingNew, setConfirmingNew] = useState(false);
   const [busy, setBusy] = useState(false);
+  const readRoutines = useBotRoutines();
+  const routines = readRoutines?.failed ? undefined : readRoutines?.routines;
+  // A bot that is off has nothing to rest from.
+  const rests = row.bot.enabled;
+  const stopLabel = t(rests ? 'botsPage.stop.rest' : 'botsPage.stop.bot');
   const stopBot = port.stopBot;
   const newConversation = port.newConversation;
   if (!stopBot && !newConversation) return null;
@@ -2034,8 +2252,8 @@ export function StopBot({ row, port, t }: { row: FactoryBotRow; port: BotsStopPo
     <div data-bots-stop-bot={row.bot.id}>
       {confirming && stopBot ? (
         <InlineConfirm
-          text={t('botsPage.stop.botConfirm', { name: row.bot.name })}
-          confirmLabel={t('botsPage.stop.bot')}
+          text={rests ? restConfirmText(row.bot.name, [row.bot.id], routines, t) : t('botsPage.stop.botConfirm', { name: row.bot.name })}
+          confirmLabel={stopLabel}
           cancelLabel={t('room.hq.cancel')}
           busy={busy}
           onConfirm={() => void run()}
@@ -2055,7 +2273,7 @@ export function StopBot({ row, port, t }: { row: FactoryBotRow; port: BotsStopPo
       ) : (
         <div className="flex items-center gap-2">
           {newConversation && <Button size="sm" variant="secondary" data-testid="bots-new-conversation" onClick={() => setConfirmingNew(true)}>{t('botsPage.newConversation')}</Button>}
-          {stopBot && <Button size="sm" variant="destructive" data-testid="bots-stop-bot" onClick={() => setConfirming(true)}>{t('botsPage.stop.bot')}</Button>}
+          {stopBot && <Button size="sm" variant="destructive" data-testid="bots-stop-bot" onClick={() => setConfirming(true)}>{stopLabel}</Button>}
         </div>
       )}
     </div>
@@ -2081,6 +2299,7 @@ export function DeleteBot({ row, port, t }: { row: FactoryBotRow; port?: BotAdmi
       noteRemovedBotHues([[row.bot.id, hue]]);
       const r = await remove(row.bot.id, hue);
       if (r.ok) {
+        dropDraft(dmThreadId(row.bot.id));
         useStore.getState().pushToast({ message: t('botsPage.delete.done', { name: row.bot.name }), level: 'info' });
         void loadRoomActors();
       } else {
@@ -2371,7 +2590,16 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   // The file a bot attached that the side panel shows.
   const [openFile, setOpenFile] = useState<OpenRoomFile | null>(null);
   // A bot's work items in the side panel (a 1:1 only).
-  const [workOpen, setWorkOpen] = useState(false);
+  const [side, setSide] = useState<SideView | null>(null);
+  const workOpen = side === 'items';
+  /** The Files list's filter: kept while a file of it is shown. */
+  const [filesFilter, setFilesFilter] = useState('');
+  const filesReturn = useRef<string | null>(null);
+  /** The list a file was opened from: Back leads there. */
+  const listedIn = useRef<SideView>('files');
+  const [activityOut, setActivityOut] = useState(false);
+  // Whether the panel's own control was used to change it: the focus stays there.
+  const byTabs = useRef(false);
   const [prefill, setPrefill] = useState<{ text: string; nonce: number; suggested?: true } | undefined>(undefined);
   // The draft's bot, while paused too: its draft is still cleared.
   const lookBotId = conversation.kind === 'bot' && !removedBot ? conversation.row.bot.id : null;
@@ -2567,28 +2795,30 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const openWorker = useCallback((workspaceId: string) => {
     setOpenThread(null);
     setOpenFile(null);
-    setWorkOpen(false);
+    setSide(null);
     useStore.getState().setBotsWorkerPanel({ workspaceId, conversationId });
   }, [conversationId]);
   const onThread = useCallback((workspaceId: string, threadId: ThreadId) => {
     useStore.getState().setBotsWorkerPanel(null);
     setOpenFile(null);
-    setWorkOpen(false);
+    setSide(null);
     setOpenThread({ workspaceId, threadId });
   }, []);
   // Another file replaces the one shown.
   const onOpenFile = useCallback((open: OpenRoomFile) => {
     useStore.getState().setBotsWorkerPanel(null);
     setOpenThread(null);
-    setWorkOpen(false);
+    setSide(null);
     setOpenFile(open);
   }, []);
-  const toggleWork = useCallback(() => {
+  const toggleSide = useCallback((want: SideView) => {
     setItemAsk(null);
     useStore.getState().setBotsWorkerPanel(null);
     setOpenThread(null);
     setOpenFile(null);
-    setWorkOpen((v) => !v);
+    byTabs.current = false;
+    filesReturn.current = null;
+    setSide((v) => (v === want ? null : want));
   }, []);
   // The chat and its side panel share the width by the splitter.
   const areaRef = useRef<HTMLDivElement>(null);
@@ -2636,7 +2866,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     useStore.getState().setBotsWorkerPanel(null);
     setOpenThread(null);
     setOpenFile(null);
-    setWorkOpen(true);
+    setSide('items');
   }, [workNonce]);
   // A worker picked in the list while a thread, a file or the work items are
   // open takes the side.
@@ -2644,10 +2874,15 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     if (!shownId) return;
     setOpenThread(null);
     setOpenFile(null);
-    setWorkOpen(false);
+    setSide(null);
   }, [shownId]);
   const tree = conversation.kind === 'bot' ? conversation.tree : EMPTY_TREE;
-  const shown = shownId && !openThread && !openFile && !workOpen ? workerPanelView(shownId, workers, tree, tasks, t) : null;
+  const shown = shownId && !openThread && !openFile && !side ? workerPanelView(shownId, workers, tree, tasks, t) : null;
+  // A group chat has no tree: the live worker and its bot's tasks say the same.
+  const shownRow = shown ? tree.find((r) => r.workspaceId === shownId) : undefined;
+  const shownLive = shown ? workers.find((w) => w.workspaceId === shownId) : undefined;
+  const shownRunning = shownRow ? shownRow.state === 'running' : !!shownLive && !shownLive.waiting && shownLive.cls !== 'error';
+  const shownTargets = shownRow ? !!shownRow.targets : !!shown?.taskId && taskRows.some((row) => (row.tasks ?? []).some((task) => task.taskId === shown.taskId && !task.signedIn));
   // A Stop worker under way, or one main answered partial, keeps the item
   // offered once its task is cancelled, so the owner can stop again.
   const stopUnfinished = useWorkerStopUnfinished(shown?.taskId);
@@ -2661,9 +2896,10 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     return tasks.filter((task) => {
       const pane = task.workerWorkspaceId ?? task.taskWorkspaceId;
       const ended = task.status === 'completed' || task.status === 'cancelled' || task.status === 'failed';
+      if (task.stage === 'starting') return !tree.some((r) => r.taskId === task.taskId);
       return task.stage === 'waiting_slot' || (!ended && (!pane || !open.has(pane)));
     });
-  }, [tasks, openWorkspaceIds]);
+  }, [tasks, tree, openWorkspaceIds]);
   // PR and issue links become chips: titled from a thread this conversation
   // holds, which they open beside the chat.
   const markdown = useChatMarkdown(bots, cards, roomThreads, onThread);
@@ -2694,7 +2930,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     setOpenThread(null);
     setOpenFile(null);
     setItemAsk({ n, nonce: Date.now() });
-    setWorkOpen(true);
+    setSide('items');
   }, []);
   const itemsCtx = useMemo((): RowCtx['items'] => (itemBot ? {
     held: heldItems,
@@ -2719,6 +2955,9 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   }, [openThread]);
   const threadShown = openThread ? threadCards(roomCards, openThread.workspaceId, openThread.threadId) : null;
   const workPanel = workOpen && conversation.kind === 'bot' && !removedBot;
+  const filesPanel = side === 'files' && conversation.kind === 'bot';
+  const activityPanel = side === 'activity' && conversation.kind === 'bot' && !removedBot;
+  const sideTabs = removedBot || !side ? undefined : <SideTabs value={side} focus={byTabs.current} t={t} onChange={(v) => { setItemAsk(null); byTabs.current = true; filesReturn.current = null; setSide(v); }} />;
   // An item's question: its thread opens in the side panel; a question asked
   // in the 1:1 itself is scrolled to in the chat, the Work panel staying.
   // One older than the mounted rows is revealed first, then scrolled to
@@ -2747,7 +2986,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const empty = shownItems.length === 0;
 
   return (
-    <div ref={areaRef} className="wmux-bots-chat-area" data-worker-open={shownId || openThread || openFile || workPanel ? 'true' : undefined}>
+    <div ref={areaRef} className="wmux-bots-chat-area" data-worker-open={shownId || openThread || openFile || workPanel || filesPanel || activityPanel ? 'true' : undefined}>
     <section className="wmux-bots-chat" data-bots-chat={conversation.id} aria-label={title}>
       <div className="wmux-bots-chat-head">
         <button type="button" data-bots-back onClick={onBack} aria-label={t('botsPage.back')} title={t('botsPage.back')} className={`wmux-bots-back ${FOCUS_RING}`}>
@@ -2774,11 +3013,24 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
               type="button"
               data-bots-work-open
               aria-pressed={workOpen}
-              onClick={toggleWork}
+              onClick={() => toggleSide('items')}
               title={t('botsPage.items.openDesc', { name: title })}
               className={`wmux-bots-icon-button wmux-bots-head-text ${workOpen ? 'is-open' : ''} ${FOCUS_RING}`}
             >
               {t('botsPage.items.open')}
+            </button>
+          )}
+          {conversation.kind === 'bot' && (
+            <button
+              type="button"
+              data-bots-files-open
+              data-alone={removedBot ? 'true' : undefined}
+              aria-pressed={side === 'files'}
+              onClick={() => toggleSide('files')}
+              title={t('botsPage.files.openDesc', { name: title })}
+              className={`wmux-bots-icon-button wmux-bots-head-text ${side === 'files' ? 'is-open' : ''} ${FOCUS_RING}`}
+            >
+              {t('botsPage.files.open')}
             </button>
           )}
           {conversation.kind === 'bot' && !removedBot && onOpenSettings && (
@@ -2842,6 +3094,9 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
           />
         )}
         <WorkingRail turns={turns} tasks={railTasks} t={t} now={now} readOnly={readOnly} resumePort={resumePort} shownId={shownId} onOpen={openWorker} />
+        {!readOnly && !removedBot && conversation.kind === 'bot' && (
+          <BotParkedLine key={conversation.id} row={conversation.row} act={jobPort?.act} t={t} className="wmux-bots-parked" />
+        )}
         {removedBot ? (
           <>
             <p data-bots-removed-note className="py-3 text-center text-[12px] text-[var(--text-muted)]">{t('botsPage.removedChat')}</p>
@@ -2866,7 +3121,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         )}
       </div>
     </section>
-    {((openThread && threadShown) || (shownId && shown) || openFile || workPanel) && <SideSplitter areaRef={areaRef} split={split} t={t} onChange={onSplit} />}
+    {((openThread && threadShown) || (shownId && shown) || openFile || workPanel || filesPanel || activityPanel) && <SideSplitter areaRef={areaRef} split={split} t={t} onChange={onSplit} />}
     {openThread && threadShown && (
       <BotsThreadPanel
         key={`${openThread.workspaceId}:${openThread.threadId}`}
@@ -2891,6 +3146,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         api={api}
         t={t}
         onClose={() => setOpenFile(null)}
+        {...(openFile.listed && { onBack: () => { filesReturn.current = openFile.file.id; setOpenFile(null); byTabs.current = false; setSide(listedIn.current); }, ...(listedIn.current === 'activity' && { backLabel: t('botsPage.activity.back') }) })}
         style={sideStyle}
       />
     )}
@@ -2903,9 +3159,44 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         name={title}
         t={t}
         readOnly={readOnly}
-        onClose={() => { setItemAsk(null); setWorkOpen(false); }}
+        onClose={() => { setItemAsk(null); setSide(null); }}
         onOpenAsk={openAsk}
         {...(itemAsk ? { itemAsk } : {})}
+        tabs={sideTabs}
+        style={sideStyle}
+      />
+    )}
+    {filesPanel && conversation.kind === 'bot' && (
+      <BotsFilesPanel
+        key={conversation.row.bot.id}
+        botId={conversation.row.bot.id}
+        workspaceId={conversation.row.bot.workspaceId}
+        name={title}
+        t={t}
+        tabs={sideTabs}
+        filter={filesFilter}
+        onFilter={setFilesFilter}
+        onOpen={(open) => { listedIn.current = 'files'; onOpenFile(open); }}
+        returnTo={filesReturn.current}
+        onClose={() => setSide(null)}
+        style={sideStyle}
+      />
+    )}
+    {activityPanel && conversation.kind === 'bot' && (
+      <BotsActivityPanel
+        key={conversation.row.bot.id}
+        botId={conversation.row.bot.id}
+        workspaceId={conversation.row.bot.workspaceId}
+        name={title}
+        t={t}
+        tabs={sideTabs}
+        out={activityOut}
+        onOut={setActivityOut}
+        onOpenFile={(open) => { listedIn.current = 'activity'; onOpenFile(open); }}
+        onOpenThread={onThread}
+        {...(onOpenSettings && { onOpenSettings })}
+        returnTo={filesReturn.current}
+        onClose={() => setSide(null)}
         style={sideStyle}
       />
     )}
@@ -2916,6 +3207,9 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         name={shown.name}
         state={shown.state}
         attention={shown.attention}
+        running={shownRunning}
+        targets={shownTargets}
+        {...(shown.taskId && { taskId: shown.taskId })}
         t={t}
         onClose={() => useStore.getState().setBotsWorkerPanel(null)}
         onResume={shown.resumeTaskId && !readOnly && resumePort?.resumeWorker ? () => resumeShown(shown.resumeTaskId!) : undefined}
@@ -2932,8 +3226,9 @@ const NO_STARTED: ReadonlySet<string> = new Set();
 
 /** The Needs you home (botsNeedsYou.ts) in the chat's place: one summary
  *  line, then each bot that waits on the owner — its waiting cards drawn as
- *  in its chat and answered right here, each with where it was asked, and
- *  its workers waiting on input. Nothing waiting: one quiet line. */
+ *  in its chat and answered right here, each with where it was asked, the
+ *  bot itself when an error stopped it (BotParkedLine), its blocked
+ *  workflows, and its workers waiting on input. Nothing waiting: one quiet line. */
 export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = false, jobPort, titleOf, onOpen, onOpenWorker, onBack }: {
   home: NeedsYouHome;
   /** Every card read, across rooms: they name threads as the chat does. */
@@ -2943,7 +3238,7 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
   api?: RoomsApi | null;
   now?: number;
   readOnly?: boolean;
-  jobPort?: Pick<FactoryBotPort, 'update'>;
+  jobPort?: Pick<FactoryBotPort, 'update'> & Partial<Pick<FactoryBotPort, 'act' | 'cancelWorkflow'>>;
   /** A conversation's name as the list shows it. */
   titleOf: (conversationId: string) => string;
   /** Opens a conversation, with a thread beside it when the card lives in one. */
@@ -2979,6 +3274,9 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
     return (id: string) => byId.get(id) ?? null;
   }, [bots]);
   const botNames = useMemo(() => bots.map((b) => b.bot.name), [bots]);
+  // The list re-reads once the cancel lands (main says the bots changed).
+  const cancelPort = jobPort?.cancelWorkflow;
+  const cancelWorkflow = cancelPort && ((w: WorkflowView) => cancelPort({ botId: w.botId, workspaceId: w.workspaceId, workflowId: w.id, expectedRevision: w.revision }));
   const title = t('botsPage.needsYou.title');
   const summary = needsYouSummary(home, (c) => titleOf(c.id), t);
   return (
@@ -3014,10 +3312,13 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
                       {t('botsPage.needsYou.openChat')}
                     </button>
                   </div>
+                  {b.stopped && <BotParkedLine row={b.conversation.row} act={jobPort?.act} t={t} className="wmux-bots-needs-worker" />}
                   {/* An access request reads as a message with its answers, as in the 1:1. */}
                   {b.waiting.map(({ card, conversationId }) => (
                     <div key={card.id} data-bots-needs-card={card.id}>
-                      <MessageRow item={{ kind: 'message', key: card.id, card, continuation: false, runEnd: true, waiting: card.kind !== 'access_request' }} ctx={ctx} group={false} />
+                      {skillToReadBot(card)
+                        ? <SystemLine card={card} t={t} onThread={(th) => ctx.onThread(card.workspaceId, th)} now={now} botNames={botNames} readOnly={readOnly} hideThread={card.threadId} />
+                        : <MessageRow item={{ kind: 'message', key: card.id, card, continuation: false, runEnd: true, waiting: !isOwnerOnlyCard(card) }} ctx={ctx} group={false} />}
                       <button
                         type="button"
                         data-bots-needs-where={conversationId}
@@ -3029,13 +3330,24 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
                       </button>
                     </div>
                   ))}
+                  {b.workflows.map(({ workflow, conversationId }) => (
+                    <div key={workflow.id} className="wmux-bots-needs-workflow" data-bots-needs-workflow={workflow.id}>
+                      <BotsWorkflowCard workflow={workflow} t={t} onCancel={cancelWorkflow} />
+                      {/* A group's is not in the bot's own chat. */}
+                      {conversationId !== b.conversation.id && (
+                        <button type="button" data-bots-needs-where={conversationId} onClick={() => onOpen(conversationId)} title={fullTime(workflow.createdAt)} className={`wmux-bots-needs-where ${FOCUS_RING}`}>
+                          {t('botsPage.needsYou.savedIn', { where: titleOf(conversationId), time: clockTime(workflow.createdAt) })}
+                        </button>
+                      )}
+                    </div>
+                  ))}
                   {b.workers.map((r) => (
                     <div key={r.workspaceId} className="wmux-bots-needs-worker" data-bots-needs-worker={r.workspaceId}>
                       <span aria-hidden="true" className="wmux-bots-work-dot" style={{ background: r.cls === 'error' ? 'var(--accent-red)' : 'var(--attention)' }} />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[13px] text-[var(--text-main)]">{r.name}</span>
                         <span className={`block truncate text-[12px] ${r.cls === 'error' ? 'text-[var(--accent-red)]' : 'text-[var(--attention-text)]'}`}>
-                          {r.cls === 'error' ? t('botsPage.needsYou.workerError') : (r.needsInput && r.summary) || t('botsPage.needsYou.workerWaits')}
+                          {r.cls === 'error' ? t('botsPage.needsYou.workerError') : r.firstQuestion ? t('botsPage.worker.firstQuestion') : (r.needsInput && r.summary) || t('botsPage.needsYou.workerWaits')}
                         </span>
                       </span>
                       <button type="button" data-bots-needs-worker-open={r.workspaceId} onClick={() => onOpenWorker(bot.id, r.workspaceId)} className={`wmux-bots-work-link ${FOCUS_RING}`}>

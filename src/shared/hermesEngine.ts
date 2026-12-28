@@ -12,17 +12,46 @@ export const HERMES_INSTALL_URL = 'https://github.com/NousResearch/hermes-agent'
 /** The oldest Hermes wmux runs bots on. */
 export const HERMES_VERSION_MIN = '0.22.5';
 /** The first Hermes release wmux has not been tested against. */
-export const HERMES_VERSION_BELOW = '0.23.0';
+export const HERMES_VERSION_BELOW = '1.1.0';
+/** The releases wmux runs bots on: from `min`, below `below`. One between two
+ *  ranges is updated to the next. */
+export const HERMES_VERSION_RANGES: readonly { min: string; below: string }[] = [
+  { min: HERMES_VERSION_MIN, below: '0.23.0' },
+  { min: '1.0.6', below: HERMES_VERSION_BELOW },
+];
 
-/** What adds Hermes's MCP support to an install that lacks it. */
+/** What adds Hermes's MCP support to an install that lacks it. For wmux's own
+ *  home it needs that home named (main/factory/hermesEngine.ts hermesHomeLine). */
 export const HERMES_MCP_FIX_COMMAND = 'hermes pm install --extra mcp';
 
 export type HermesNotReadyReason =
   | 'not-installed'
-  /** Older than HERMES_VERSION_MIN: the owner updates Hermes. */
+  /** Older than the tested range it is next to: the owner updates Hermes. */
   | 'outdated'
   /** At or past HERMES_VERSION_BELOW: wmux has not been tested on it. */
   | 'unsupported'
+  /** A checkout of Hermes's main branch, past its last release: the owner
+   *  moves it to the stable channel. */
+  | 'main-branch'
+  /** Hermes inside its desktop app, which wmux cannot prepare a copy from. */
+  | 'desktop-app'
+  /** The install does not say which release it is (no install stamp): the
+   *  owner updates Hermes. */
+  | 'no-release'
+  /** The install is half updated (its stamp names another commit, or its own
+   *  dependencies are not recorded): the owner runs `hermes update`. */
+  | 'install-unclear'
+  /** The install names itself through a link (`/tmp/x` for `/private/tmp/x`);
+   *  running it from wmux would rewrite its launchers. */
+  | 'linked-path'
+  /** The owner's Hermes is being updated right now. */
+  | 'updating'
+  /** wmux's copy of Hermes's dependencies is being built (`place`). */
+  | 'preparing'
+  /** That build failed; wmux tries it again by itself. */
+  | 'prepare-failed'
+  /** wmux's Hermes home holds plugins (`place`), which a bot does not run with. */
+  | 'plugins'
   /** wmux's Hermes home has no model yet: the owner runs the setup once. */
   | 'not-set-up'
   /** Hermes cannot load MCP servers (its `mcp` extra is missing), so a bot
@@ -41,6 +70,13 @@ export interface HermesReadiness {
   version?: string;
   /** A short, credential-free detail for the owner (English). */
   message?: string;
+  /** `preparing`: the folder the copy goes to. `plugins`: their folder. */
+  place?: string;
+  /** A command that fixes it, for the owner's shell. */
+  command?: string;
+  /** The packages some model providers and web search services need could not
+   *  be added (tried again later). Bots run without. */
+  optional?: 'failed';
 }
 
 function compareVersions(a: string, b: string): number {
@@ -53,14 +89,22 @@ function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-/** Where `version` (X.Y.Z, or X.Y.Z-<pre>) stands against the tested range.
+/** Where `version` (X.Y.Z, or X.Y.Z-<pre>) stands against the tested ranges.
  *  A pre-release comes before its release, so 0.22.5-rc1 is outdated. Pure. */
 export function hermesVersionStatus(version: string): 'ok' | 'outdated' | 'unsupported' {
   const [core, pre] = version.split('-', 2);
-  const min = compareVersions(core, HERMES_VERSION_MIN);
-  if (min < 0 || (min === 0 && pre !== undefined)) return 'outdated';
-  if (compareVersions(core, HERMES_VERSION_BELOW) >= 0) return 'unsupported';
-  return 'ok';
+  for (const r of HERMES_VERSION_RANGES) {
+    const min = compareVersions(core, r.min);
+    if (min < 0 || (min === 0 && pre !== undefined)) return 'outdated';
+    if (compareVersions(core, r.below) < 0) return 'ok';
+  }
+  return 'unsupported';
+}
+
+/** The release an outdated `version` is updated to, at least. Pure. */
+export function hermesUpdateTo(version: string): string {
+  const core = version.split('-', 1)[0];
+  return HERMES_VERSION_RANGES.find((r) => compareVersions(core, r.min) <= 0)?.min ?? HERMES_VERSION_MIN;
 }
 
 // ─── My Hermes: the owner's own Hermes profile (FACTORY_MY_HERMES) ─────────
@@ -69,6 +113,10 @@ export function hermesVersionStatus(version: string): 'ok' | 'outdated' | 'unsup
 // Hermes profile: `~/.hermes` (profile `default`) or `~/.hermes/profiles/<n>`.
 // wmux never writes there; its readiness is read-only (main/factory/
 // myHermes.ts). This version stores the choice but does not run it.
+
+/** What moves a main-branch checkout to releases: the first command only
+ *  records the channel. */
+export const HERMES_STABLE_COMMAND = 'hermes update --set-channel stable; hermes update';
 
 /** What the owner runs to update their own Hermes (wmux never does). */
 export const HERMES_UPDATE_COMMAND = 'hermes update';
@@ -94,6 +142,22 @@ export type MyHermesNotReadyReason =
   | 'messengers'
   /** The profile's gateway is running messaging platforms now. */
   | 'gateway-messengers'
+  /** The profile is standalone now, and the shared gateway still serves it for
+   *  a moment. */
+  | 'gateway-switching'
+  /** The gateway's state file cannot be read (`file`). */
+  | 'gateway-state'
+  /** The default profile's gateway, which serves this profile, connects to
+   *  messaging platforms. */
+  | 'shared-messengers'
+  /** That gateway connects to messaging platforms for another profile. */
+  | 'other-messengers'
+  /** As in HermesNotReadyReason: what is wrong with the install. */
+  | 'no-release'
+  | 'updating'
+  | 'main-branch'
+  | 'desktop-app'
+  | 'install-unclear'
   | 'unknown';
 
 /** What the owner should know but that does not stop the bot. */
@@ -109,7 +173,10 @@ export interface MyHermesReadiness {
   ready: boolean;
   reason?: MyHermesNotReadyReason;
   version?: string;
-  /** Messaging platforms found on (`messengers`, `gateway-messengers`). */
+  /** The file it is about (`gateway-state`), as the owner writes it. */
+  file?: string;
+  /** Messaging platforms found on (`messengers`, `gateway-messengers`,
+   *  `shared-messengers`; with the profile's name in `other-messengers`). */
   platforms?: string[];
   /** A short, credential-free detail for the owner (English). */
   message?: string;

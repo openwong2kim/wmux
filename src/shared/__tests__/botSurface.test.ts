@@ -60,7 +60,7 @@ describe('ROLE_SURFACES', () => {
 
   it('holds the shared bot tools: own job, routines, stop, approval and secret requests', () => {
     for (const tool of ['job_set', 'routine_set', 'routine_list', 'routine_pause', 'stop_my_work',
-      'approval_request', 'approval_list', 'secret_request', 'secret_list', 'login_request']) {
+      'approval_request', 'approval_list', 'secret_request', 'secret_list', 'login_request', 'app_ask']) {
       expect(SHARED_SURFACE.tools.has(tool), tool).toBe(true);
     }
   });

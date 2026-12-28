@@ -20,12 +20,13 @@ import {
   importLegacyMoaHandoffs,
   type HandoffTaintPort,
 } from '../handoffRouter';
-import { expectWakeTaint } from '../wakeTaint';
+import { conversationHoldsBoth, expectWakeTaint } from '../wakeTaint';
 import { runFactoryMigrations } from '../migrate';
 import { RoomWriter, writeFactCards, type FactoryRoomPorts } from '../roomWriter';
 import { TriggerEngine, botSeesFact } from '../triggerEngine';
 import { handleRoomPost } from '../../pipe/handlers/room.rpc';
 import type { RpcContext } from '../../../shared/rpc';
+import { __resetConversationMarksForTesting, noteConversationSaved, setConversationMarkSaver, setSignedInStaysOut, startConversation } from '../conversationMarks';
 import { defaultTriggers } from '../roleDefaults';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../guestWorkspaces';
 
@@ -148,6 +149,66 @@ describe('handoff.send — addressee, attribution, delivery', () => {
     // A bot is named by its name alone: its internal role never shows.
     expect(h.rooms.read('ws1').cards[0].title).toBe('dispatch → Ada: Fix the login bug');
     expect(h.router.summarize(r.handoffId)).toEqual({ handoffId: r.handoffId, kind: 'dispatch', from: 'Boss', title: 'Fix the login bug', body: 'details', fromWorkspaceId: 'hq' });
+  });
+
+  it('a bot kept from signed-in data gets no words of another bot\'s that may hold some, and is told so; the owner sees them', async () => {
+    const a = bot('ws1', 'lead');
+    const b = bot('ws1', 'lead');
+    const h = await harness([a, b]);
+    try {
+      startConversation(b.id, { tainted: false, signedIn: false }, { fresh: true, maybeSignedIn: true });
+      setSignedInStaysOut((id) => id === a.id);
+      const r = h.router.send(binding(b), { kind: 'dispatch', toBotId: a.id, title: 'Chase Acme about invoice 4411', body: 'It is overdue.' });
+      if (!r.ok) throw new Error(r.message);
+      await settle();
+      const woken = h.router.summarize(r.handoffId);
+      expect(woken).toMatchObject({ kind: 'dispatch', title: 'words wmux kept from you', body: expect.stringContaining('refusal') });
+      const fact = h.facts.find((f) => f.kind === 'handoff.received');
+      if (!fact) throw new Error('no fact');
+      expect(JSON.stringify(fact)).not.toContain('4411');
+      const room = new RoomWriter({ dir: path.join(dir, 'owner-room'), now: () => now, log: () => undefined });
+      expect(writeFactCards(room, fact, undefined, (id) => h.router.get(id)).some((c) => c.title.includes('4411'))).toBe(true);
+      // Only what asks for something is to be answered.
+      const m = h.router.send(binding(b), { kind: 'message', toBotId: a.id, title: 'About 4411', body: 'x' });
+      if (!m.ok) throw new Error(m.message);
+      expect(h.router.summarize(m.handoffId)?.body).toContain('Send nothing back');
+      // Not sent to it at all: the sender is told no once, in clean words, and a no is not answered.
+      const woke = h.wakes.length;
+      h.router.sendBackApart(binding(a), r.handoffId);
+      h.router.sendBackApart(binding(a), r.handoffId);
+      await settle();
+      const back = h.router.list({}).filter((x) => x.kind === 'refusal');
+      expect(back).toEqual([expect.objectContaining({ replyTo: r.handoffId, to: expect.objectContaining({ botId: b.id }) })]);
+      expect(back[0].marks).toBeUndefined();
+      expect(h.wakes.slice(woke).map((w) => w.botId)).toEqual([b.id]);
+      h.router.sendBackApart(binding(b), back[0].id);
+      expect(h.router.list({}).filter((x) => x.kind === 'refusal')).toHaveLength(1);
+      // Any other bot gets them as before.
+      setSignedInStaysOut(null);
+      expect(h.router.summarize(r.handoffId)?.title).toBe('Chase Acme about invoice 4411');
+    } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('words from a conversation that read connected folders bring that to the bot they are handed to', async () => {
+    const [a, b] = [bot('ws1', 'lead'), bot('ws1', 'lead')];
+    const h = await harness([a, b]);
+    setConversationMarkSaver(async () => undefined);
+    try {
+      startConversation(a.id, { tainted: false, signedIn: false }, { fresh: true });
+      startConversation(b.id, { tainted: true, signedIn: false }, { fresh: true });
+      await noteConversationSaved(a.id, ['connectedRead'], ['/docs']);
+      const r = h.router.send(binding(a), { kind: 'dispatch', toBotId: b.id, title: 'File the receipts', body: 'Acme 82,000' });
+      if (!r.ok) throw new Error(r.message);
+      expect(h.router.get(r.handoffId)?.marks).toMatchObject({ connectedRead: ['/docs'] });
+      expect(conversationHoldsBoth(b.id)).toBeNull();
+      h.router.summarize(r.handoffId);
+      expect(conversationHoldsBoth(b.id)).toEqual({ folders: ['/docs'] });
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('any bot may dispatch into another workspace (messaging is every bot\'s); its chain starts at depth 1', async () => {
@@ -511,6 +572,20 @@ describe('crash and write-failure boundaries', () => {
 });
 
 describe('ask_person', () => {
+  it('an answer about a worker\'s task names the task and brings the question back', async () => {
+    const lead = bot('ws1', 'lead');
+    const h = await harness([lead]);
+    const ask = await h.router.askPerson(binding(lead), { title: 'Which one?', body: 'A or B, says the page', refs: { taskId: 'wtask-1' }, threadId: 'pr:github.com/acme/app#7' });
+    if (!ask.ok) throw new Error(ask.message);
+    expect(h.router.answerTask(ask.handoffId)).toBeNull();
+    const d = loadThreadDecision('ws1', 'pr:github.com/acme/app#7', dir)!;
+    await resolveThreadDecision('ws1', d.id, 'A', {}, dir);
+    await h.router.reconcile();
+    const reason = h.wakes[0].reason as { handoffId: string };
+    expect(h.router.answerTask(reason.handoffId)).toBe('wtask-1');
+    expect(h.router.summarize(reason.handoffId)).toMatchObject({ kind: 'answer', body: 'A', about: { taskId: 'wtask-1', question: 'A or B, says the page' } });
+  });
+
   it('raises a decision in the thread, then the owner\'s answer wakes the bot that asked', async () => {
     const lead = bot('ws1', 'lead');
     const h = await harness([lead]);
@@ -1140,6 +1215,8 @@ describe('closing questions nobody needs to answer (A5)', () => {
     // Nor do words to the room that only its coordinator got.
     expect(await h.router.closeAnsweredInChat(other.id, { ...ownerWake('general', now), reason: { kind: 'human', text: 'Hi', source: 'desktop', lead: true } })).toEqual([]);
     expect(await h.router.closeAnsweredInChat(other.id, ownerWake('general', now))).toEqual([greeting.handoffId]);
+    // Nor does a message sent again (freshRun.ts), whose words are older.
+    expect(await h.router.closeAnsweredInChat(lead.id, { ...ownerWake('pr:github.com/acme/app#2', now + 10), reason: { kind: 'human', text: 'Hi', source: 'desktop', fresh: 'conv-1' } })).toEqual([]);
     // A wake that is not the owner's words closes nothing.
     expect(await h.router.closeAnsweredInChat(lead.id, { ...ownerWake('pr:github.com/acme/app#2', now + 10), reason: { kind: 'manual', by: 'human' } })).toEqual([]);
     expect(h.wakes).toEqual([]);

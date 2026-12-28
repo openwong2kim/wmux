@@ -197,6 +197,27 @@ function readBounded(fd: number, max: number): Buffer | null {
   return Buffer.concat(chunks, total);
 }
 
+/** A regular file's bytes, at most `max`, without following a link; or null. */
+export function readRegularFile(file: string, max: number): Buffer | null {
+  let fd: number;
+  try {
+    const st = fs.lstatSync(file);
+    if (!st.isFile() || st.size > max) return null;
+    fd = fs.openSync(file, OPEN_FLAGS);
+  } catch {
+    return null;
+  }
+  try {
+    const fst = fs.fstatSync(fd);
+    if (!fst.isFile() || fst.size > max) return null;
+    return readBounded(fd, max);
+  } catch {
+    return null;
+  } finally {
+    try { fs.closeSync(fd); } catch { /* closed */ }
+  }
+}
+
 /** A directory that is not a link. */
 function isRealDir(dir: string): boolean {
   try {
@@ -306,24 +327,7 @@ export class RoomFileStore {
   /** The stored copy's bytes (read without following a link), or null. */
   read(workspaceId: string, id: string): Buffer | null {
     const file = this.file(workspaceId, id);
-    if (!file) return null;
-    let fd: number;
-    try {
-      const st = fs.lstatSync(file);
-      if (!st.isFile() || st.size > ROOM_FILE_LIMITS.MAX_BYTES) return null;
-      fd = fs.openSync(file, OPEN_FLAGS);
-    } catch {
-      return null;
-    }
-    try {
-      const fst = fs.fstatSync(fd);
-      if (!fst.isFile() || fst.size > ROOM_FILE_LIMITS.MAX_BYTES) return null;
-      return readBounded(fd, ROOM_FILE_LIMITS.MAX_BYTES);
-    } catch {
-      return null;
-    } finally {
-      try { fs.closeSync(fd); } catch { /* closed */ }
-    }
+    return file ? readRegularFile(file, ROOM_FILE_LIMITS.MAX_BYTES) : null;
   }
 
   /**

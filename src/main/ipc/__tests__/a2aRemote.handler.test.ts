@@ -16,6 +16,7 @@ vi.mock('electron', () => {
 });
 
 vi.mock('../../github/PrProvider', () => ({ detectRemote: vi.fn(async () => null) }));
+vi.mock('../../pty/networkRepo', () => ({ networkRepoRefusal: vi.fn(async (cwd: string) => (cwd === '/there' ? 'network' : null)) }));
 
 // Lineage owners by workspace: what main's fan-out guards would say.
 const lineage = new Map<string, string>();
@@ -28,6 +29,7 @@ import * as electron from 'electron';
 import { IPC } from '../../../shared/constants';
 import { defaultSpawnPolicy } from '../../../shared/a2aSpawn';
 import { registerA2aRemoteHandlers } from '../handlers/a2aRemote.handler';
+import { detectRemote } from '../../github/PrProvider';
 import type { DaemonClient } from '../../DaemonClient';
 
 const handlers = (electron as unknown as { __handlers: Map<string, (...args: unknown[]) => Promise<unknown>> }).__handlers;
@@ -80,6 +82,24 @@ describe('a2aRemote handlers before the daemon connects', () => {
     const client = fakeClient();
     cleanups.push(registerA2aRemoteHandlers(client));
     expect(client.a2aRemotePairBegin).not.toHaveBeenCalled();
+  });
+});
+
+describe('a2aRemote pane snapshot', () => {
+  it('names the remote of a shared pane, except where its repository is not read', async () => {
+    const publish = vi.fn(async () => undefined);
+    const client = {
+      ...fakeClient(),
+      a2aRemoteOffersList: vi.fn(async () => ({ offers: [] })),
+      a2aRemoteExposureList: vi.fn(async () => ({ exposures: [{ v: 1, hostId: 'h', workspaceIds: ['w7'], updatedAt: '' }] })),
+      a2aRemoteExposurePublish: publish,
+    } as unknown as DaemonClient;
+    cleanups.push(registerA2aRemoteHandlers(client));
+    vi.mocked(detectRemote).mockResolvedValueOnce({ host: 'github.com', key: 'github.com/o/r' });
+    await invoke(IPC.A2A_REMOTE_SNAPSHOT, { workspaces: [{ id: 'w7', name: 'API', panes: [{ paneId: 'p7', cwd: '/here' }, { paneId: 'p8', cwd: '/there' }] }] });
+    const pane = { kind: 'pane', workspaceId: 'w7', workspaceName: 'API' };
+    expect(publish).toHaveBeenLastCalledWith([{ ...pane, paneId: 'p7', cwd: '/here', gitRemote: 'github.com/o/r' }, { ...pane, paneId: 'p8', cwd: '/there' }], true);
+    expect(detectRemote).not.toHaveBeenCalledWith('/there');
   });
 });
 

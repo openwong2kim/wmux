@@ -26,7 +26,16 @@ vi.mock('node:child_process', async (orig) => {
   };
 });
 
-import { hermesInstallVersion, launcherExecTargets, parseInstallVersion, shFirstWord } from '../hermesInstall';
+import { hermesVersionFiles, launcherExecTargets, parseInstallVersion, shFirstWord } from '../hermesInstall';
+
+/** The version in the first module `hermesVersionFiles` names that has one. */
+const hermesInstallVersion = (exe: string, deps: Parameters<typeof hermesVersionFiles>[1] = {}): string | null => {
+  for (const file of hermesVersionFiles(exe, deps)) {
+    const v = parseInstallVersion((deps?.readText ?? ((f: string) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null)))(file, 64 * 1024) ?? '');
+    if (v) return v;
+  }
+  return null;
+};
 
 const WIN = process.platform === 'win32';
 

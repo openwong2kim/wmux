@@ -18,7 +18,7 @@ export interface ActiveRepo {
 }
 
 type Bridges = {
-  diff?: { resolveRepo?: (cwd: string) => Promise<{ ok: true; repoPath: string } | { ok: false }> };
+  diff?: { resolveRepo?: (cwd: string) => Promise<{ ok: true; repoPath: string } | { ok: false; unread?: true }> };
   worktree?: { list?: (p: string) => Promise<{ ok: true; mainPath: string; worktrees: { path: string }[] } | { ok: false }> };
   github?: { repoKey?: (p: string) => Promise<{ key: string | null }> };
 };
@@ -61,7 +61,7 @@ export function useActiveRepo(refreshKey: number): { repo: ActiveRepo | null; lo
         if (!live) return;
         if (top !== null) break;
       }
-      if (top === null) return done(null);
+      if (!top) return done(null);
       const plat = hostPlatform();
       const mainPath = await mainPathCached(list, top, plat, force);
       if (!live) return;

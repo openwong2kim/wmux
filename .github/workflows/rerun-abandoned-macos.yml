@@ -3,11 +3,12 @@ name: Rerun abandoned macOS jobs
 # When no hosted macOS runner picks up a macos-15 job, GitHub cancels or
 # abandons it before it runs a step: "first-run e2e (macos-15)" in CI,
 # "Baseline (macos-15)" in the Cross-Platform Baseline, "native-hooks
-# (macos-arm64)" (on macos-15) in Native hooks. The run goes red over a runner,
-# not the code, and had to be rerun by hand. This reruns the failed jobs of such
-# a run, after its first and second attempts (so at most two automatic reruns),
-# and only when every job that did not pass is a macOS job abandoned before any
-# step.
+# (macos-arm64)" (on macos-15) in Native hooks, "native-terminal (macos-15)" in
+# Native terminal core, "probe (macos-15)" in the Chrome pipe probe. The run
+# goes red over a runner, not the code, and had to be rerun by hand. This reruns
+# the failed jobs of such a run, after its first and second attempts (so at most
+# two automatic reruns), and only when every job that did not pass is a macOS
+# job abandoned before any step.
 #
 # Such a run concludes `failure` even when the abandoned job, which reads
 # `cancelled`, is its only bad one (run 51137502989, attempt 1). A run someone
@@ -18,7 +19,7 @@ name: Rerun abandoned macOS jobs
 #
 # A pull request's run is rerun only while it is still the newest run of its
 # workflow on that branch from the same head repository (a fork can have a
-# branch of the same name): all three workflows cancel a pull request's
+# branch of the same name): each of these workflows cancels a pull request's
 # in-progress run when a newer one starts, so rerunning a superseded run would
 # cancel the run of the newer commit. A push run (main) is rerun regardless,
 # since each commit there has a group of its own, with one exception: the
@@ -33,6 +34,11 @@ name: Rerun abandoned macOS jobs
 # The run is read again then, and a run already on a new attempt is not an
 # error.
 #
+# A read GitHub answers with a 5xx, or not at all, is tried three times (on
+# 2026-12-23 one 502 while it listed the jobs left a run red). The rerun request
+# is sent once: by a second try a newer run may have started, and the rerun
+# would cancel it.
+#
 # It reads job metadata through the API and calls one rerun endpoint. It does
 # not check out or run any code from the run it looks at, so it is the same for
 # a fork's pull request: the rerun repeats jobs that already exist, with the
@@ -40,7 +46,7 @@ name: Rerun abandoned macOS jobs
 
 on:
   workflow_run:
-    workflows: [CI, CI Cross-Platform Baseline, Native hooks]
+    workflows: [CI, CI Cross-Platform Baseline, Native hooks, Native terminal core, Chrome pipe probe]
     types: [completed]
 
 permissions:
@@ -98,18 +104,37 @@ jobs:
             return runs.find((r) => r.head_repository?.full_name === repo);
           }
           // decide:end
+          // api:start
+          /** The pauses between the three tries of one read. */
+          const PAUSES_MS = [5_000, 15_000];
+          /** One try's own limit: fetch waits 300 s for an answer, as long as this whole job may run. */
+          const TRY_MS = 30_000;
           const api = async (path, init = {}) => {
-            const res = await fetch(`https://api.github.com/repos/${process.env.REPO}${path}`, {
-              ...init,
-              headers: {
-                accept: 'application/vnd.github+json',
-                authorization: `Bearer ${process.env.GH_TOKEN}`,
-                'x-github-api-version': '2022-11-28',
-              },
-            });
-            if (!res.ok) throw new Error(`${init.method ?? 'GET'} ${path}: ${res.status}`);
-            return res.status === 204 || res.status === 201 ? null : res.json();
+            for (let tries = 0; ; tries += 1) {
+              let failure;
+              try {
+                const res = await fetch(`https://api.github.com/repos/${process.env.REPO}${path}`, {
+                  ...init,
+                  signal: AbortSignal.timeout(TRY_MS),
+                  headers: {
+                    accept: 'application/vnd.github+json',
+                    authorization: `Bearer ${process.env.GH_TOKEN}`,
+                    'x-github-api-version': '2022-11-28',
+                  },
+                });
+                if (res.ok) return res.status === 204 || res.status === 201 ? null : await res.json();
+                failure = new Error(`${init.method ?? 'GET'} ${path}: ${res.status}`);
+                // GitHub answered and meant it: the same request gets the same answer.
+                if (res.status < 500) tries = PAUSES_MS.length;
+              } catch (err) {
+                failure = err;
+              }
+              if (init.method === 'POST' || tries >= PAUSES_MS.length) throw failure;
+              console.log(`${failure.message}: trying again in ${PAUSES_MS[tries] / 1000} s`);
+              await new Promise((resolve) => setTimeout(resolve, PAUSES_MS[tries]));
+            }
           };
+          // api:end
           const runId = process.env.RUN_ID;
           const attempt = Number(process.env.RUN_ATTEMPT);
           const jobs = [];

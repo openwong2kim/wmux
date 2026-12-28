@@ -21,6 +21,7 @@ import {
   applyUserAgentEmulation,
   clearUserAgentEmulation,
   hasUserAgentEmulation,
+  resizePresetPage,
 } from '../ua-emulation';
 import {
   allowScopedRpcFallback,
@@ -886,8 +887,9 @@ export function registerStateTools(server: McpServer, deps: BrowserToolDeps): vo
               const current = page.viewportSize();
               let summary: string;
               // Without a Playwright viewport the size is browser_resize's own
-              // or the window's. A resize under the preset gave the page a
-              // Playwright one; from then on only Playwright may set it.
+              // or the window's. One Playwright holds was there before the
+              // preset (a resize under it adds none); then only Playwright may
+              // set the size, or the two disagree.
               const restored = current ? null : await restoreResizedPage(page);
               if (restored) {
                 summary = `viewport ${restored.width}x${restored.height} restored`;
@@ -1009,7 +1011,9 @@ export function registerStateTools(server: McpServer, deps: BrowserToolDeps): vo
         if (page) {
           // A page with a Playwright viewport or a device preset keeps that lane:
           // its pixel ratio was chosen, not the display's.
-          if (page.viewportSize() || hasUserAgentEmulation(page.context())) {
+          if (hasUserAgentEmulation(page.context()) && (await resizePresetPage(page, { width, height }))) {
+            // Done on the preset's session.
+          } else if (page.viewportSize() || hasUserAgentEmulation(page.context())) {
             await releaseResizedPage(page);
             await page.setViewportSize({ width, height });
           } else {

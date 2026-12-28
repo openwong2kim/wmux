@@ -1,4 +1,4 @@
-import type { Locator, Page } from 'playwright-core';
+import type { ElementHandle, Locator, Page } from 'playwright-core';
 import type { JsonEvaluator } from './page-eval';
 import { scopeOrRefuse } from '../connectionScope';
 import {
@@ -19,6 +19,8 @@ import {
   uniqueDescriptorMatch,
   type RefDescriptor,
 } from './refDescriptors';
+import { queryPattern } from './queryPattern';
+import { resolveByNode } from './nodeLookup';
 
 // ---------------------------------------------------------------------------
 // Shared interactive-element selector
@@ -34,7 +36,7 @@ import {
  * across the two tools — only the element set is.
  */
 export const INTERACTIVE_SELECTOR =
-  'a[href], button, input:not([type="hidden"]), textarea, select, [role="button"], [role="link"], [role="textbox"], [role="checkbox"], [role="radio"], [role="combobox"], [role="searchbox"], [role="tab"], [contenteditable="true"]';
+  'a[href], button, summary, input:not([type="hidden"]), textarea, select, [role="button"], [role="link"], [role="textbox"], [role="checkbox"], [role="radio"], [role="combobox"], [role="searchbox"], [role="tab"], [role="option"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [contenteditable="true"]';
 
 /**
  * DOM-based snapshot expression (single source of truth).
@@ -100,6 +102,8 @@ export interface DomSnapshotEntry {
   ref: number;
   role: string;
   name: string;
+  /** DescribableElement.kindIndex. */
+  kindIndex?: number;
 }
 
 export interface DomSnapshotPayload {
@@ -109,6 +113,8 @@ export interface DomSnapshotPayload {
 
 export interface DomSnapshotExpressionOptions {
   filter?: 'interactive';
+  /** List only what matches this text (queryPattern.ts), before the cap. */
+  q?: string;
   /** Previous generations' descriptors + the first unspent number (#1355). */
   stable?: { prior: readonly RefDescriptor[]; nextRef: number };
   /** Return `{ text, entries }` rather than the listing text alone. */
@@ -167,11 +173,107 @@ const PAGE_TEXT_JS = String.raw`
     const quotedPageText = (s, max) => pageText(s, max).replace(/[\\"]/g, '\\$&');
 `;
 
+/** How many elements one DOM listing holds. */
+export const LISTED_ELEMENT_CAP = 100;
+/** Of those, how many an open list's or menu's items may take when it is cut. */
+const LISTED_ITEM_CAP = 50;
+
+/**
+ * In-page helpers both DOM listings pick their elements with.
+ *
+ * What the page does not show (a closed menu, a field behind a button) is left
+ * out, except what still works: a file input or a <select>, which upload and
+ * select reach, and a button or link that keeps its place on the page and may
+ * show once the pointer is there. Those are marked hidden. A hidden checkbox or
+ * radio with a shown label is listed, and its number goes on the label. A
+ * document with no layout of its own shows nothing at all, so nothing is left
+ * out there: a background surface must still list (see above).
+ *
+ * `capListed` cuts to the cap. The first items of an open list or menu are kept
+ * ahead of the rest: pages often put it at the very end of the document.
+ *
+ * `describe` numbers each element among ALL of its role and name, listed or
+ * not, so that what is left out never moves another element's ref.
+ */
+const LISTED_ELEMENTS_JS = `
+    const canTell = document.documentElement.getClientRects().length > 0 && typeof document.documentElement.checkVisibility === 'function';
+    const seen = new Map();
+    const isShown = (el) => {
+      if (!canTell) return true;
+      let shown = seen.get(el);
+      if (shown === undefined) {
+        shown = el.checkVisibility({ visibilityProperty: true });
+        // display: contents has no box of its own, only its content's.
+        if (!shown && getComputedStyle(el).display === 'contents') {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          shown = range.getClientRects().length > 0;
+        }
+        seen.set(el, shown);
+      }
+      return shown;
+    };
+    const isItem = (el) => /^(option|menuitem)/.test(el.getAttribute('role') || '');
+    const worksHidden = (el) => el.tagName === 'SELECT' || (el.tagName === 'INPUT' && el.type === 'file')
+      || (!/^(INPUT|TEXTAREA)$/.test(el.tagName) && !el.isContentEditable && !isItem(el) && el.checkVisibility() && el.getClientRects().length > 0);
+    let labels;
+    const labelsOf = (el) => {
+      if (!labels) {
+        labels = new Map();
+        for (const l of document.querySelectorAll('label')) if (l.control) labels.set(l.control, [...(labels.get(l.control) || []), l]);
+      }
+      return labels.get(el) || [];
+    };
+    // Where an element's number goes: itself, a label that stands in for it, or nowhere.
+    const targetOf = (el) => {
+      if (isShown(el) || worksHidden(el)) return el;
+      if (el.tagName !== 'INPUT' || !/^(checkbox|radio)$/.test(el.type)) return null;
+      return labelsOf(el).find((l) => isShown(l) && !l.matches(sel)) || null;
+    };
+    const stateOf = (el, target) => (target !== el ? 'by its label' : isShown(el) ? '' : 'hidden');
+    const labelText = (el) => {
+      const ids = (el.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean);
+      const named = ids.map((id) => document.getElementById(id)).filter(Boolean);
+      const from = named.length > 0 ? named : labelsOf(el);
+      return from.map((l) => {
+        const own = l !== el && l.contains(el) ? el.textContent || '' : '';
+        const t = l.textContent || '';
+        return own ? t.replace(own, ' ') : t;
+      }).join(' ').replace(/\\s+/g, ' ').trim();
+    };
+    const describe = (els, roleOf, nameOf) => {
+      const totals = new Map();
+      const out = els.map((el) => {
+        const role = roleOf(el);
+        const name = nameOf(el);
+        const kind = role + '\\u0000' + name;
+        const kindIndex = totals.get(kind) || 0;
+        totals.set(kind, kindIndex + 1);
+        return { el, target: targetOf(el), kind, role, name, kindIndex };
+      });
+      for (const d of out) d.kindTotal = totals.get(d.kind);
+      return out;
+    };
+    const capListed = (list) => {
+      const cap = ${LISTED_ELEMENT_CAP};
+      if (list.length <= cap) return list;
+      const items = list.filter((d) => isItem(d.el));
+      const rest = list.filter((d) => !isItem(d.el));
+      const keep = new Set(items.slice(0, ${LISTED_ITEM_CAP}));
+      for (const d of [...rest.filter((r) => isShown(r.target)), ...rest, ...items]) {
+        if (keep.size >= cap) break;
+        keep.add(d);
+      }
+      return list.filter((d) => keep.has(d));
+    };
+`;
+
 export function buildDomSnapshotExpression(
   rootSelector?: string,
   opts?: DomSnapshotExpressionOptions,
 ): string {
   const miss = `'No element matches selector: ' + rootSel`;
+  const query = opts?.q ? queryPattern(opts.q) : null;
   return `(() => {
     const sel = ${JSON.stringify(INTERACTIVE_SELECTOR)};
     const rootSel = ${JSON.stringify(rootSelector ?? null)};
@@ -189,19 +291,56 @@ export function buildDomSnapshotExpression(
     // A read that runs after the caller stopped waiting must not stamp refs
     // nobody will be told about.
     if (frameNotAfter !== null && Date.now() > frameNotAfter) return null;
-    document.querySelectorAll('[data-wmux-ref]').forEach(el => el.removeAttribute('data-wmux-ref'));
-    const interactives = [...root.querySelectorAll(sel)].slice(0, 100);
+    ${LISTED_ELEMENTS_JS}
+    const query = ${JSON.stringify(query && { regex: query.regex ?? null, literal: query.literal })};
+    const queryRe = query && query.regex ? new RegExp(query.regex.source, query.regex.flags) : null;
+    const matchesQuery = (t) => !query || (queryRe ? queryRe.test(t) : t.toLowerCase().includes(query.literal));
+    const lineOf = ({ el, target }) => {
+      const tag = el.tagName.toLowerCase();
+      const role = pageText(el.getAttribute('role'));
+      const text = pageText(el.textContent, 60);
+      const label = pageText(el.getAttribute('aria-label'));
+      const labelled = pageText(labelText(el), 60);
+      const name = pageText(el.getAttribute('name'));
+      const type = pageText(el.getAttribute('type'));
+      const placeholder = pageText(el.getAttribute('placeholder'));
+      const href = pageText(el.getAttribute('href'), 60);
+      let desc = tag;
+      if (type) desc += '[type=' + type + ']';
+      if (role) desc += '[role=' + role + ']';
+      if (name) desc += ' name="' + name + '"';
+      if (label) desc += ' "' + label + '"';
+      else if (text) desc += ' "' + text + '"';
+      if (labelled && labelled !== label && labelled !== text) desc += ' label="' + labelled + '"';
+      if (placeholder) desc += ' placeholder="' + placeholder + '"';
+      if (href) desc += ' -> ' + href.substring(0, 60);
+      const state = stateOf(el, target);
+      if (state) desc += ' [' + state + ']';
+      return desc;
+    };
+    // What q is matched against: the element's own words, whole, never the
+    // listing's (a line has 'name=' in it, and room for 60 characters).
+    const wordsOf = (el) => [
+      el.tagName.toLowerCase(), labelText(el), el.textContent,
+      ...['role', 'type', 'name', 'aria-label', 'placeholder', 'href'].map((a) => el.getAttribute(a)),
+    ].map((t) => pageText(t)).filter(Boolean).join(' ');
     // The descriptor this lane identifies an element by. Only ever compared
     // against descriptors this same lane recorded, so the tag-name role and the
     // label-or-text name need agree with nothing else.
-    const described = interactives.map(el => ({
-      role: el.getAttribute('role') || el.tagName.toLowerCase(),
-      name: (el.getAttribute('aria-label')
+    const listable = describe(
+      [...root.querySelectorAll(sel)],
+      (el) => el.getAttribute('role') || el.tagName.toLowerCase(),
+      (el) => (el.getAttribute('aria-label')
         || (el.textContent || '').trim()
         || el.getAttribute('placeholder')
         || el.getAttribute('name')
         || '').substring(0, 120),
-    }));
+    ).filter((d) => d.target && (!query || matchesQuery(wordsOf(d.el))));
+    const interactives = capListed(listable);
+    const headings = interactiveOnly ? [] : [...root.querySelectorAll('h1,h2,h3')].filter((h) => matchesQuery(pageText(h.textContent)));
+    // Only now, with everything matched: a pattern stopped before this leaves
+    // the numbers the caller holds where they are.
+    document.querySelectorAll('[data-wmux-ref]').forEach(el => el.removeAttribute('data-wmux-ref'));
     // Hover triggers (hoverSurfaces.ts phase 1). This lane has no a11y tree to
     // annotate, so the marker goes on the listing line instead. Its own try:
     // the scan is an annotation, and a stylesheet that behaves unexpectedly
@@ -213,37 +352,24 @@ export function buildDomSnapshotExpression(
       hoverTriggers = new Set();
     }
     const refs = frameSeed === null
-      ? assignStableRefs(prior, seedNext, described).refs
-      : assignStableRefs(framePrior, frameSeed, described).refs;
-    interactives.forEach((el, i) => el.setAttribute('data-wmux-ref', String(refs[i])));
+      ? assignStableRefs(prior, seedNext, interactives).refs
+      : assignStableRefs(framePrior, frameSeed, interactives).refs;
+    interactives.forEach((d, i) => d.target.setAttribute('data-wmux-ref', String(refs[i])));
     const title = pageText(document.title);
     const url = location.href;
     const lines = frameSeed === null ? ['Page: ' + title, 'URL: ' + url, ''] : [];
     if (rootSel) lines.push('Scope: ' + rootSel, '');
-    if (!interactiveOnly) root.querySelectorAll('h1,h2,h3').forEach(h => {
-      lines.push(h.tagName + ': ' + pageText(h.textContent, 80));
-    });
+    for (const h of headings) lines.push(h.tagName + ': ' + pageText(h.textContent, 80));
     if (frameSeed === null) lines.push('', 'Interactive elements (use ref number for click/fill/type):');
-    interactives.forEach((el, i) => {
-      const tag = el.tagName.toLowerCase();
-      const role = pageText(el.getAttribute('role'));
-      const text = pageText(el.textContent, 60);
-      const label = pageText(el.getAttribute('aria-label'));
-      const name = pageText(el.getAttribute('name'));
-      const type = pageText(el.getAttribute('type'));
-      const placeholder = pageText(el.getAttribute('placeholder'));
-      const href = pageText(el.getAttribute('href'), 60);
-      let desc = '  [ref=' + refs[i] + '] ' + tag;
-      if (type) desc += '[type=' + type + ']';
-      if (role) desc += '[role=' + role + ']';
-      if (name) desc += ' name="' + name + '"';
-      if (label) desc += ' "' + label + '"';
-      else if (text) desc += ' "' + text + '"';
-      if (placeholder) desc += ' placeholder="' + placeholder + '"';
-      if (href) desc += ' -> ' + href.substring(0, 60);
-      if (hoverTriggers.has(el)) desc += ${JSON.stringify(HAS_SUBMENU_DOM_MARKER)};
+    interactives.forEach((d, i) => {
+      let desc = '  [ref=' + refs[i] + '] ' + lineOf(d);
+      if (hoverTriggers.has(d.el)) desc += ${JSON.stringify(HAS_SUBMENU_DOM_MARKER)};
       lines.push(desc);
     });
+    if (query && interactives.length === 0) lines.push('  (no element matches q)');
+    if (listable.length > interactives.length) {
+      lines.push('  (+' + (listable.length - interactives.length) + ' more elements not listed: only ${LISTED_ELEMENT_CAP} fit; narrow with selector or q)');
+    }
     // Where a frame points, as an origin: a path, query or credentials can
     // carry a token, and the boundary is all the caller needs.
     const FRAME_SELECTOR = 'iframe,frame,object,embed,fencedframe';
@@ -297,7 +423,7 @@ export function buildDomSnapshotExpression(
     if (!withEntries) return text;
     return {
       text,
-      entries: described.map((d, i) => ({ ref: refs[i], role: d.role, name: d.name })),
+      entries: interactives.map((d, i) => ({ ref: refs[i], role: d.role, name: d.name, kindIndex: d.kindIndex })),
     };
   })()`;
 }
@@ -330,6 +456,8 @@ export interface IndexedElement {
    * selector that already names one element.
    */
   sameNameIndex: number;
+  /** How many the page had of this role and name, listed or not (RPC lane). */
+  kindTotal?: number;
   /** How many elements the snapshot listed with this role+name. */
   sameNameTotal: number;
   /**
@@ -342,6 +470,8 @@ export interface IndexedElement {
    */
   roleIndex: number;
   roleTotal: number;
+  /** The DOM node it was listed for (nodeLookup.ts). Absent on the RPC lane. */
+  backendDOMNodeId?: number;
   /**
    * `role "name"` of the nearest named structural ancestor at snapshot time —
    * the same string the accessibility-lane snapshot mints (see
@@ -369,6 +499,8 @@ export interface SmartSnapshot {
   elements: IndexedElement[];
   /** Truncated page text content */
   content: string;
+  /** Elements left out past the listing's cap (the DOM route only). */
+  omitted?: number;
 }
 
 export interface SmartSnapshotOptions {
@@ -807,6 +939,7 @@ function collectInteractiveElements(
     seen.add(backendId);
     const element: IndexedElement = {
       ref: assignSmartRef(identity, backendId),
+      backendDOMNodeId: backendId,
       role,
       name,
       locator: buildLocatorString(role, name),
@@ -1081,8 +1214,8 @@ export async function getSmartSnapshotViaEval(
   const prior = priorRefDescriptors(descriptorKey, 1);
   const seedNext = nextRefFor(descriptorKey, 1);
 
-  // Note: the selector + .slice(0, 100) cap mirror browser_snapshot's RPC
-  // fallback (inspection.ts) via INTERACTIVE_SELECTOR; the stamp does not.
+  // Note: the selector, what is left out and the cap are browser_snapshot's
+  // own DOM listing's (LISTED_ELEMENTS_JS); the stamp is not.
   const script = `(() => {
     const sel = ${JSON.stringify(INTERACTIVE_SELECTOR)};
     const max = ${maxContentLength};
@@ -1090,7 +1223,7 @@ export async function getSmartSnapshotViaEval(
     const redactedPassword = ${JSON.stringify(REDACTED_PASSWORD)};
     const attr = ${JSON.stringify(SMART_REF_ATTRIBUTE)};
     document.querySelectorAll('[' + attr + ']').forEach((el) => el.removeAttribute(attr));
-    const els = [...document.querySelectorAll(sel)].slice(0, 100);
+    ${LISTED_ELEMENTS_JS}
     const roleFor = (el) => {
       const explicit = el.getAttribute('role');
       if (explicit) return explicit;
@@ -1110,19 +1243,20 @@ export async function getSmartSnapshotViaEval(
       return 'generic';
     };
     const nameFor = (el) => (el.getAttribute('aria-label')
+      || labelText(el)
       || (el.textContent || '').trim()
       || el.getAttribute('placeholder')
       || el.getAttribute('name')
       || '').substring(0, 120);
     const assignStableRefs = (${STABLE_REF_ASSIGNMENT_JS});
-    const described = els.map((el) => ({ role: roleFor(el), name: nameFor(el) }));
+    const listable = describe([...document.querySelectorAll(sel)], roleFor, nameFor).filter((d) => d.target);
+    const listed = capListed(listable);
     // 1-based — matches getSmartSnapshot / getLocatorByRef.
-    const assigned = assignStableRefs(${JSON.stringify(prior)}, ${JSON.stringify(seedNext)}, described);
-    const elements = els.map((el, i) => {
+    const assigned = assignStableRefs(${JSON.stringify(prior)}, ${JSON.stringify(seedNext)}, listed);
+    const elements = listed.map(({ el, target, role, name, kindIndex, kindTotal }, i) => {
       const ref = assigned.refs[i];
-      el.setAttribute(attr, String(ref));
-      const name = described[i].name;
-      const out = { ref, role: described[i].role, name };
+      target.setAttribute(attr, String(ref));
+      const out = { ref, role, name, kindIndex, kindTotal };
       // el.value is the plaintext for EVERY input type, password included —
       // this path has no a11y tree doing the masking for it (redact.ts).
       const val = el.value;
@@ -1130,19 +1264,21 @@ export async function getSmartSnapshotViaEval(
         out.value = isPasswordField(el) ? redactedPassword : val;
       }
       const desc = el.getAttribute('aria-description');
-      if (desc) out.description = desc;
+      const state = stateOf(el, target);
+      if (desc || state) out.description = desc || state;
       return out;
     });
     let content = (document.body && document.body.innerText) || '';
     if (content.length > max) content = content.slice(0, max) + '\\n... (truncated)';
-    return { url: location.href, title: document.title, content, elements };
+    return { url: location.href, title: document.title, content, elements, omitted: listable.length - listed.length };
   })()`;
 
   const raw = (await evaluate(script)) as {
     url?: string;
     title?: string;
     content?: string;
-    elements?: Array<{ ref: number; role: string; name: string; value?: string; description?: string }>;
+    omitted?: number;
+    elements?: Array<{ ref: number; role: string; name: string; kindIndex?: number; kindTotal?: number; value?: string; description?: string }>;
   } | null;
 
   const elements: IndexedElement[] = (raw?.elements ?? []).map((e) => ({
@@ -1151,6 +1287,7 @@ export async function getSmartSnapshotViaEval(
     name: e.name,
     ...(e.value !== undefined && { value: e.value }),
     ...(e.description !== undefined && { description: e.description }),
+    ...(e.kindTotal !== undefined && { kindTotal: e.kindTotal }),
     locator: smartRefSelector(e.ref),
     // No named-ancestor pass on the RPC lane, and none is needed: this lane
     // records no ref axis (smartRefAxisEntry returns null for its locator).
@@ -1175,13 +1312,14 @@ export async function getSmartSnapshotViaEval(
     generation: 0,
     documentEpoch: 0,
   });
-  recordRefGeneration(descriptorKey, 1, elements);
+  recordRefGeneration(descriptorKey, 1, raw?.elements ?? []);
 
   return {
     url: raw?.url ?? '',
     title: raw?.title ?? '',
     elements,
     content: raw?.content ?? '',
+    ...(raw?.omitted ? { omitted: raw.omitted } : {}),
   };
 }
 
@@ -1269,14 +1407,17 @@ export interface ResolveSmartRefOptions {
   /**
    * Sink for anything the caller should pass on to the agent — today only the
    * "this ref came from an earlier snapshot" note (#1355). A sink rather than a
-   * return value because the resolver's contract is a Locator, and every
+   * return value because the resolver's contract is the element, and every
    * existing caller that does not care keeps its one-line call.
    */
   notes?: string[];
+  /** Most the lookup by node may take; it has a limit of its own. */
+  timeout?: number;
 }
 
 /**
- * Resolve a smart ref to a live Playwright locator.
+ * Resolve a smart ref to a live Playwright locator, or to the element itself
+ * when only its node still leads to it (nodeLookup.ts).
  *
  * The two lanes store two different kinds of locator and only one of them is a
  * selector: the RPC lane's smartRefSelector(N) is CSS and goes straight to
@@ -1295,7 +1436,7 @@ export async function resolveSmartRefLocator(
   page: Page,
   ref: number,
   options?: ResolveSmartRefOptions,
-): Promise<Locator> {
+): Promise<Locator | ElementHandle> {
   const record = getSnapshotRecord();
   let element = record.elements.find((e) => e.ref === ref);
   let recovered = '';
@@ -1404,6 +1545,12 @@ export async function resolveSmartRefLocator(
     );
   }
   if (count === 0) {
+    // CSS can change the name Chrome gave the snapshot; getByRole never sees it.
+    const same = await resolveByNode(page, page, element, options?.timeout);
+    if (same) {
+      if (recovered) options?.notes?.push(recovered);
+      return same;
+    }
     throw new StaleSmartRefError(
       `smartRef=${ref} is stale — no ${element.role} element` +
         `${named ? ` named "${element.name}"` : ''} is on the page any more. ${RESNAPSHOT}`,

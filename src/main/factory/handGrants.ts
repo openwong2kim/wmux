@@ -273,6 +273,7 @@ interface ReadRecord {
  */
 export class HandReads {
   private readonly byBot = new Map<string, ReadRecord>();
+  private readonly kept = new Map<string, ReadRecord | undefined>();
 
   /** A pane read. `handed`: through a hand grant; `taintedNow`: the
    *  conversation's mark before this read. */
@@ -327,6 +328,32 @@ export class HandReads {
   startFresh(botId: string): void {
     this.byBot.set(botId, { reads: new Set(), otherTaint: false, handed: false });
   }
+
+  /** Whether what the conversation read may keep it from driving some pane. */
+  blocked(botId: string): boolean {
+    const r = this.byBot.get(botId);
+    return !r || r.reads.size > 0;
+  }
+
+  /** A routine's own conversation runs: it has a record of its own, and the
+   *  bot's conversation gets its own one back after. */
+  aside(botId: string): void {
+    this.kept.set(botId, this.byBot.get(botId));
+    this.startFresh(botId);
+  }
+
+  back(botId: string): void {
+    const r = this.kept.get(botId);
+    this.kept.delete(botId);
+    if (r) this.byBot.set(botId, r);
+    else this.byBot.delete(botId);
+  }
+
+  /** The bot went back to an older conversation: what that one read is not
+   *  known any more (as after an app restart). */
+  forget(botId: string): void {
+    this.byBot.delete(botId);
+  }
 }
 
 let grantsSingleton: HandGrants | null = null;
@@ -344,7 +371,7 @@ export function getHandReads(): HandReads {
   if (!readsSingleton) {
     const reads = new HandReads();
     readsSingleton = reads;
-    setHandReadHooks({ otherTaint: (botId) => reads.noteOtherTaint(botId), fresh: (botId) => reads.startFresh(botId) });
+    setHandReadHooks({ otherTaint: (botId) => reads.noteOtherTaint(botId), fresh: (botId) => reads.startFresh(botId), other: (botId) => reads.forget(botId), aside: (botId) => reads.aside(botId), back: (botId) => reads.back(botId), blocked: (botId) => reads.blocked(botId) });
   }
   return readsSingleton;
 }

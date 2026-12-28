@@ -49,7 +49,7 @@ export interface PhoneWorkerResumeDeps {
 
 function defaultDeps(): PhoneWorkerResumeDeps {
   return {
-    resume: (taskId) => ownerResumeWorker(taskId),
+    resume: (taskId) => ownerResumeWorker(taskId, undefined, undefined, true),
     taskKnown: (taskId) => getTaskLedger().get(taskId) !== null || !!getWorkerResumePorts()?.store.get(taskId),
     now: () => Date.now(),
     log: (line) => console.log(line),

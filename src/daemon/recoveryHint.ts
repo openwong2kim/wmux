@@ -33,26 +33,35 @@ export function liveRecoveryHint<S, B>(
   return slug;
 }
 
+type ListedPane = { exec?: unknown; supervision?: unknown; wslTarget?: unknown; cmd?: string };
+
+/**
+ * The folder markCwdMissing goes by for a pane, or null where it marks
+ * nothing. Exec and supervised panes resume on their own; a WSL pane's folder
+ * is in the distro. A network, device or WSL share path (`\\server`, `\\?\`,
+ * `\\wsl.localhost`) is not asked about: it reaches out to that host, or
+ * starts the distro.
+ */
+export function conversationFolder(binding: ResumeBinding, pane: ListedPane): string | null {
+  if (pane.exec || pane.supervision || pane.wslTarget || isWslShell(pane.cmd)) return null;
+  return binding.cwd && !/^[\\/]{2}/.test(binding.cwd) ? binding.cwd : null;
+}
+
 /**
  * The binding a person-driven pane lists, marked `cwdMissing` when the folder
  * its conversation ran in is gone (a removed worktree) while the transcript
  * still exists. `--resume <id>` runs only from that folder, so the pane names
  * the conversation and its folder instead of opening a picker that cannot list
- * it. Read on a copy: the stored binding never carries the mark. Exec and
- * supervised panes resume on their own and are not marked; a WSL pane's folder
- * is in the distro and a network, device or WSL share path is not probed, so
- * neither is.
+ * it. Read on a copy: the stored binding never carries the mark.
  */
 export function markCwdMissing(
   binding: ResumeBinding,
-  pane: { exec?: unknown; supervision?: unknown; wslTarget?: unknown; cmd?: string },
+  pane: ListedPane,
   transcriptLives: (binding: ResumeBinding) => boolean,
   folderExists: (dir: string) => boolean,
 ): ResumeBinding {
-  if (pane.exec || pane.supervision || pane.wslTarget || isWslShell(pane.cmd)) return binding;
-  // A network, device or WSL share path (`\\server`, `\\?\`, `\\wsl.localhost`)
-  // is not probed: a stat there can stall every listing on a host or a distro.
-  if (!binding.cwd || /^[\\/]{2}/.test(binding.cwd) || folderExists(binding.cwd)) return binding;
+  const folder = conversationFolder(binding, pane);
+  if (folder === null || folderExists(folder)) return binding;
   return transcriptLives(binding) ? { ...binding, cwdMissing: true } : binding;
 }
 

@@ -464,9 +464,6 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   // handler) after env-first ptyId resolution. External clients must never set a
   // pane's resume binding — same internal-only posture as supervision control.
   'daemon.setResumeBinding': { capability: 'wmux.internal' },
-  // Main → daemon only. A plugin that could write this table would choose
-  // which panes an automated approval may be pressed into.
-  'daemon.workspaceFacts.set': { capability: 'wmux.internal' },
   // Main → daemon only. A client that could write this would put approval
   // banners of its choosing on the owner's phone.
   'daemon.botApprovals.set': { capability: 'wmux.internal' },
@@ -708,6 +705,7 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   'bot.park':          { capability: 'wmux.internal' },
   'bot.resume':        { capability: 'wmux.internal' },
   'bot.interrupt':     { capability: 'wmux.internal' },
+  'bot.addNow':        { capability: 'wmux.internal' },
   'room.post':         { capability: 'wmux.internal' },
   'room.read':         { capability: 'wmux.internal' },
   'room.search':       { capability: 'wmux.internal' },
@@ -727,6 +725,7 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   'bot.stopMyWork':      { capability: 'wmux.internal' },
   'bot.resumeWorker':    { capability: 'wmux.internal' },
   'bot.workerMessage':   { capability: 'wmux.internal' },
+  'bot.webRead':         { capability: 'wmux.internal' },
   'bot.paneSend':        { capability: 'wmux.internal' },
   'bot.questionClose':   { capability: 'wmux.internal' },
   'routine.set':         { capability: 'wmux.internal' },
@@ -736,6 +735,7 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   'routine.ownerPause':  { capability: 'wmux.internal' },
   'routine.ownerRemove': { capability: 'wmux.internal' },
   'routine.ownerRun':    { capability: 'wmux.internal' },
+  'routine.ownerDropApp': { capability: 'wmux.internal' },
   'workflow.create':     { capability: 'wmux.internal' },
   'workflow.read':       { capability: 'wmux.internal' },
   'workflow.advance':    { capability: 'wmux.internal' },
@@ -745,9 +745,12 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   'botSecret.request':   { capability: 'wmux.internal' },
   'botSecret.list':      { capability: 'wmux.internal' },
   'botLogin.request':    { capability: 'wmux.internal' },
+  'botApp.ask':          { capability: 'wmux.internal' },
   'skill.propose':       { capability: 'wmux.internal' },
   'skill.read':          { capability: 'wmux.internal' },
   'memory.update':       { capability: 'wmux.internal' },
+  'folder.move':         { capability: 'wmux.internal' },
+  'folder.propose':      { capability: 'wmux.internal' },
   'look.suggest':        { capability: 'wmux.internal' },
 
   // --- Task lifecycle (pipe/handlers/worktask.rpc.ts) ---

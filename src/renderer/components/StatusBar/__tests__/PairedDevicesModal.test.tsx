@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import PairedDevicesModal from '../PairedDevicesModal';
+import { pressEnter } from '../../ui/__tests__/heldEnter';
 import type { WebDeviceSummary } from '../../../../shared/web';
 
 function render(ui: React.ReactElement) {
@@ -136,6 +137,23 @@ describe('PairedDevicesModal', () => {
 
     expect(deviceRevoke).not.toHaveBeenCalled();
     expect(container.textContent).toContain('Revoke for good?');
+
+    unmount();
+  });
+
+  it('a held Enter only asks; a fresh one revokes', async () => {
+    const { container, unmount } = render(<PairedDevicesModal onClose={() => { /* noop */ }} />);
+    await flush();
+
+    act(() => revokeButtons(container)[0]!.focus());
+    pressEnter();
+    pressEnter(true);
+    pressEnter(true);
+    expect(container.textContent).toContain('Revoke for good?');
+    expect(deviceRevoke).not.toHaveBeenCalled();
+    pressEnter();
+    await flush();
+    expect(deviceRevoke).toHaveBeenCalledWith('dev-phone');
 
     unmount();
   });

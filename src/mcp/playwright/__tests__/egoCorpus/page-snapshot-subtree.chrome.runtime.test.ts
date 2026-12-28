@@ -37,13 +37,10 @@ for (const mode of MODES) {
         expect(subtree).not.toContain('Duplicate action');
         expect(refFor(subtree!, 'Increment counter')).toBe(rootRef);
 
-        // The root's own ref: getByRole only searches below the scope root.
-        await expectKnownGap(
-          'the scope root of a selector-scoped snapshot resolves to nothing',
-          /resolved to nothing/,
-          () => clickRef(page, rootRef),
-        );
-        expect(await clicks(page)).toBe(0);
+        // The root's own ref: getByRole only searches below the scope root, so
+        // it is found by its node (resolveByNode).
+        await clickRef(page, rootRef);
+        expect(await clicks(page)).toBe(1);
       } finally {
         await page.close();
       }

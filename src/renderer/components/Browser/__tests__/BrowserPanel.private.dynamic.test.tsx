@@ -137,3 +137,26 @@ describe('private badge in a narrow toolbar', () => {
     expect(privateBadgeCompact(520)).toBe(false);
   });
 });
+
+describe('a download main stopped', () => {
+  it('is said in its tab, also in one main does not know yet, until it is closed', () => {
+    let tell: (surfaceId: string | null, name: string, pageId: number) => void = () => undefined;
+    const before = window.electronAPI;
+    (window as unknown as { electronAPI: unknown }).electronAPI = { browser: { agentControl: { list: async () => [], onChanged: () => () => undefined, onDownloadStopped: (f: typeof tell) => { tell = f; return () => undefined; } } } };
+    try {
+      render(panel('persist:wmux-default'));
+      const line = () => document.querySelector('[data-browser-download-stopped]');
+      (webview() as unknown as { getWebContentsId: () => number }).getWebContentsId = () => 7;
+      act(() => { tell('another', 'a.zip', 8); tell(null, 'a.zip', 8); });
+      expect(line()).toBeNull();
+      act(() => tell(null, 'a.zip', 7));
+      expect(line()?.textContent).toContain('a.zip');
+      act(() => line()?.querySelector('button')?.click());
+      expect(line()).toBeNull();
+      act(() => tell('surf-p', 'b.zip', 9));
+      expect(line()?.textContent).toContain('b.zip');
+    } finally {
+      window.electronAPI = before;
+    }
+  });
+});

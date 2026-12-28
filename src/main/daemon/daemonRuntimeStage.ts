@@ -294,6 +294,14 @@ export function removeDaemonRuntimeStages(stageRoot: string): boolean {
 export const STOPPED_DAEMON_EXIT_WAIT_MS = 5_000;
 const EXIT_POLL_MS = 100;
 
+export interface ExitWait {
+  liveness: (pid: number) => ProcessLiveness;
+  waitMs?: number;
+  /** Test seams. */
+  sleep?: (ms: number) => void;
+  now?: () => number;
+}
+
 /**
  * Uninstall: removes every staged copy once the daemons stopped from them have
  * exited. taskkill /F returns before a process has exited, and a delete that
@@ -304,14 +312,15 @@ const EXIT_POLL_MS = 100;
 export function removeDaemonRuntimeStagesAfterExit(
   stageRoot: string,
   stopped: readonly number[],
-  opts: {
-    liveness: (pid: number) => ProcessLiveness;
-    waitMs?: number;
-    /** Test seams. */
-    sleep?: (ms: number) => void;
-    now?: () => number;
-  },
+  opts: ExitWait,
 ): { exiting: number[]; removed: boolean } {
+  const exiting = waitForExit(stopped, opts);
+  if (exiting.length > 0) return { exiting, removed: false };
+  return { exiting, removed: removeDaemonRuntimeStages(stageRoot) };
+}
+
+/** Waits for these processes to exit; returns those not seen gone by the deadline. */
+export function waitForExit(stopped: readonly number[], opts: ExitWait): number[] {
   const now = opts.now ?? Date.now;
   const sleep = opts.sleep ?? ((ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms));
   const deadline = now() + (opts.waitMs ?? STOPPED_DAEMON_EXIT_WAIT_MS);
@@ -324,6 +333,5 @@ export function removeDaemonRuntimeStagesAfterExit(
     sleep(EXIT_POLL_MS);
     exiting = stillRunning(exiting);
   }
-  if (exiting.length > 0) return { exiting, removed: false };
-  return { exiting, removed: removeDaemonRuntimeStages(stageRoot) };
+  return exiting;
 }

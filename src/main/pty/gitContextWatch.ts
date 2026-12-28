@@ -1,6 +1,8 @@
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isUncOrDevicePath } from '../../shared/cwdShape';
+import { mayReadGitDir, mayReadGitDirSync } from '../../shared/networkServers';
 import { watchTarget } from '../../shared/watchTarget';
 import { wslPathToHost } from '../../mcp/wslPaths';
 import { ChildProbeReader, InProcessProbeReader, TAIL_MAX_BYTES, type ProbeReader, type ProbeReaderFactory } from './shareReader';
@@ -102,6 +104,8 @@ export function resolveRepo(startDir: string): ResolvedRepo | null {
  * that hit MAX_WALK_UP, an unreadable `.git`, a `.git` file without a
  * `gitdir:` line, a directory holding a `HEAD` (a bare repository), or a cwd
  * whose real path cannot be read is inconclusive — git may still find a repo.
+ * So is a repository at a network address that is not opened (`refused`): main
+ * makes the same check before it asks git (networkRepo.ts).
  */
 export function resolveRepoState(startDir: string, mapGitDir?: GitDirMapper): RepoState {
   const walk = resolveSteps(startDir, mapGitDir);
@@ -118,11 +122,11 @@ export async function resolveRepoStateAsync(
 ): Promise<RepoState> {
   const walk = resolveSteps(startDir, mapGitDir);
   let step = walk.next();
-  while (!step.done) step = walk.next(await io(step.value));
+  while (!step.done) step = walk.next(await (step.value.op === 'may-read' ? answerAsync : io)(step.value));
   return step.value;
 }
 
-type RepoState = { repo: ResolvedRepo | null; conclusive: boolean };
+type RepoState = { repo: ResolvedRepo | null; conclusive: boolean; refused?: true };
 
 /**
  * One filesystem question the walk asks. The walk is written once and the
@@ -133,12 +137,17 @@ type RepoState = { repo: ResolvedRepo | null; conclusive: boolean };
  *   realpath → the physical path, or null when it cannot be resolved
  *   open     → 'opened' once the directory could be opened (what fs.watch
  *              does to its target), or null. Never asked by the walk.
+ *   readlink → where the link leads, or null for anything else. Never asked by
+ *              the walk.
+ *   may-read → 'yes' when the git dir `path`, named by a file in the folder
+ *              `dir`, may be opened (networkServers.ts), or null. Answered
+ *              without touching it, in this process, never by a reader.
  */
 /**
  * `tail` reads at most TAIL_MAX_BYTES of a file from byte `from` and answers
  * `{"size","ino","bytes"}` (bytes as base64), or null when it cannot be read.
  */
-export interface Probe { op: 'stat' | 'read' | 'realpath' | 'open' | 'tail'; path: string; from?: number }
+export interface Probe { op: 'stat' | 'read' | 'realpath' | 'open' | 'tail' | 'readlink' | 'may-read'; path: string; from?: number; dir?: string }
 export type ProbeAnswer = 'dir' | 'file' | 'other' | 'missing' | 'error' | string | null;
 export type ProbeIo = (probe: Probe) => Promise<ProbeAnswer>;
 type Walk = Generator<Probe, RepoState, ProbeAnswer>;
@@ -183,6 +192,12 @@ function* walkUp(startDir: string, mapGitDir?: GitDirMapper): Walk {
       if (m) {
         const gitdir = m[1].trim();
         const target = path.resolve(dir, mapGitDir && gitdir.startsWith('/') ? mapGitDir(gitdir) : gitdirAsHostPath(gitdir));
+        // A repository at a network address shows no branch, as a pane's own
+        // folder may not be at one (cwdShape.ts), unless this folder is really
+        // on that server or the person has a drive from it. Not conclusive:
+        // one can be mapped later.
+        const from = isUncOrDevicePath(target) ? yield { op: 'realpath', path: dir } : null;
+        if ((yield { op: 'may-read', path: target, dir: from ?? dir }) === null) return { repo: null, conclusive: false, refused: true };
         // A submodule also uses the gitdir file (…/.git/modules/…); only
         // `…/worktrees/<name>` is a linked worktree. Either way the HEAD
         // at the target describes this checkout.
@@ -243,9 +258,11 @@ async function tailAsync(p: string, from: number | undefined): Promise<string> {
 
 function answerSync(probe: Probe): ProbeAnswer {
   try {
+    if (probe.op === 'may-read') return mayReadGitDirSync(probe.path, probe.dir ?? '') ? 'yes' : null;
     if (probe.op === 'tail') return tailSync(probe.path, probe.from);
     if (probe.op === 'read') return fs.readFileSync(probe.path, 'utf8');
     if (probe.op === 'realpath') return fs.realpathSync.native(probe.path);
+    if (probe.op === 'readlink') return fs.readlinkSync(probe.path);
     if (probe.op === 'open') { fs.opendirSync(probe.path).closeSync(); return 'opened'; }
     return statKind(fs.statSync(probe.path));
   } catch (err) {
@@ -253,11 +270,13 @@ function answerSync(probe: Probe): ProbeAnswer {
   }
 }
 
-async function answerAsync(probe: Probe): Promise<ProbeAnswer> {
+export async function answerAsync(probe: Probe): Promise<ProbeAnswer> {
   try {
+    if (probe.op === 'may-read') return await mayReadGitDir(probe.path, probe.dir ?? '') ? 'yes' : null;
     if (probe.op === 'tail') return await tailAsync(probe.path, probe.from);
     if (probe.op === 'read') return await fs.promises.readFile(probe.path, 'utf8');
     if (probe.op === 'realpath') return await fs.promises.realpath(probe.path);
+    if (probe.op === 'readlink') return await fs.promises.readlink(probe.path);
     if (probe.op === 'open') { await (await fs.promises.opendir(probe.path)).close(); return 'opened'; }
     return statKind(await fs.promises.stat(probe.path));
   } catch (err) {
@@ -307,7 +326,7 @@ function shareOf(p: string): string {
 }
 
 /** Settles with `work`'s value, or `undefined` once `ms` pass first or `work` fails. */
-async function within<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+export async function within<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
   let timer: NodeJS.Timeout | undefined;
   const deadline = new Promise<undefined>((resolve) => {
     timer = setTimeout(() => resolve(undefined), ms);
@@ -335,7 +354,8 @@ export function parseHead(content: string): string | null {
   const trimmed = content.trim();
   if (!trimmed) return null;
   const ref = trimmed.match(/^ref:\s*refs\/heads\/(.+)$/);
-  if (ref) return ref[1];
+  // The reftable format keeps the branch elsewhere and this name here.
+  if (ref) return ref[1] === '.invalid' ? null : ref[1];
   // Detached HEAD — show the short commit id.
   if (/^[0-9a-f]{40}$/i.test(trimmed)) return trimmed.slice(0, 8);
   // Other refs (refs/tags/… via symbolic-ref) — last path segment.
@@ -492,10 +512,12 @@ export class GitContextWatcher extends EventEmitter {
     // A local answer supersedes a WSL-share resolve still in flight.
     this.dropPending(sessionId);
     const state = resolveRepoState(cwd, mapGitDir);
-    if (state.repo && this.isRemote(state.repo.gitDir)) {
+    if (state.refused || (state.repo && this.isRemote(state.repo.gitDir))) {
       // A worktree on a host drive whose repository lives in a distro: the
       // walk was local, but its HEAD is on the share. Read it the share's
-      // way, timeout and stale guard included.
+      // way, timeout and stale guard included. So is one at an address that
+      // is not opened: the drives are asked for off this thread, and its poll
+      // looks again.
       this.updateRemote(sessionId, cwd, mapGitDir);
       return;
     }
@@ -562,7 +584,7 @@ export class GitContextWatcher extends EventEmitter {
         // offLoop, off any share: fs.watch opens its target on this thread,
         // so it may only be armed where the reader has just opened it.
         let watchable = false;
-        if (!failed && this.offLoop && !this.isRemote(wanted.cwd) && !(state.repo && this.isRemote(state.repo.gitDir))) {
+        if (!failed && !state.refused && this.offLoop && !this.isRemote(wanted.cwd) && !(state.repo && this.isRemote(state.repo.gitDir))) {
           const target = state.repo ? state.repo.gitDir : wanted.cwd;
           try { watchable = (await io({ op: 'open', path: target })) === 'opened'; } catch { /* poll instead */ }
         }

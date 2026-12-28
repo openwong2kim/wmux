@@ -17,6 +17,7 @@ import Button from '../ui/Button';
 import { ApprovalAnswers } from './ApprovalAnswers';
 import { OwnerRequestAnswers, isOwnerRequestCard } from './OwnerRequestAnswers';
 import { AccessRequestAnswers } from './AccessRequestAnswers';
+import { FolderChangeAnswers } from './FolderChange';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -137,6 +138,7 @@ export function CardAnswers({ card, workspaceId, t, api, onEditingChange, readOn
   if (card.kind === 'approval') return <ApprovalAnswers card={card} t={t} readOnly={readOnly} />;
   // wmux writes it (a system card): its rows and answers come from main.
   if (card.kind === 'access_request') return <AccessRequestAnswers card={card} t={t} readOnly={readOnly} />;
+  if (card.kind === 'folder_change') return <FolderChangeAnswers card={card} t={t} readOnly={readOnly} />;
   if (card.actor.kind !== 'bot' || card.state !== 'open') return null;
   if (isOwnerRequestCard(card)) return <OwnerRequestAnswers card={card} t={t} />;
   if (card.kind === 'plan') return <PlanAnswers card={card} workspaceId={workspaceId} t={t} api={api} onEditingChange={onEditingChange} />;

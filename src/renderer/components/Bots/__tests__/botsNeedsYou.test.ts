@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_BOT_BUDGETS, type BotProfile } from '../../../../shared/bot';
 import type { BotTaskView } from '../../../../shared/botTask';
 import type { RoomCard, ThreadId } from '../../../../shared/room';
-import { buildBots, type BotsInput } from '../botsModel';
+import type { WorkflowView } from '../../../../shared/botWorkflow';
+import { buildBots, stoppedByError, type BotsInput } from '../botsModel';
 import { needsYouHome, needsYouSummary } from '../botsNeedsYou';
 
 const LEAD = 'bot-0000000a';
@@ -27,6 +28,16 @@ const build = (over: Partial<BotsInput>) => buildBots({
   bots: [row(LEAD, 'Lead'), row(DEV, 'Dev')], cards: new Map(), threads: {}, botTaskOf: {}, workerClass: {}, workspaceName: (id) => id, ...over,
 });
 
+const parkedRow = (parked: BotProfile['parked'], over: Partial<BotProfile> = {}) => {
+  const r = row(LEAD, 'Lead');
+  return { ...r, bot: { ...r.bot, ...over, ...(parked ? { parked } : {}) } };
+};
+const flow = (id: string, over: Partial<WorkflowView> = {}): WorkflowView => ({
+  id, clientWorkflowId: id, botId: LEAD, workspaceId: 'w1', repoKey: 'r', threadId: `dm:${LEAD}` as ThreadId, tainted: false, title: id,
+  steps: [{ title: 's', prompt: 'p', state: 'blocked', dispatchKey: 'k', taskId: `task-${id}`, error: 'x' }],
+  state: 'blocked', revision: 1, createdAt: 1, updatedAt: 1, blockedReason: 'x', lastVerifiedResult: null, ...over,
+});
+
 const CASES: Array<[string, Partial<BotsInput>, number]> = [
   ['only a waiting worker', { bots: [row(LEAD, 'Lead', [task('a')])] }, 1],
   ['a worker in error', { botTaskOf: { t9: LEAD }, workerClass: { t9: 'error' } }, 1],
@@ -38,6 +49,19 @@ const CASES: Array<[string, Partial<BotsInput>, number]> = [
   ['an access request, a plan and another bot\'s approval', { cards: new Map([['w1', [
     card(LEAD, { kind: 'access_request', actor: { kind: 'system' } }), card(LEAD, { kind: 'plan' }), card(LEAD, { kind: 'plan' }), card(DEV, { kind: 'approval' }),
   ]]]) }, 3],
+  ['a bot an error stopped', { bots: [parkedRow({ reason: 'error', at: 5 })] }, 1],
+  ['a bot at its usage limit comes back by itself', { bots: [parkedRow({ reason: 'error', at: 5, until: 99 })] }, 0],
+  ['a bot out of turns comes back by itself', { bots: [parkedRow({ reason: 'budget', at: 5 })] }, 0],
+  ['a bot the owner paused, its blocked workflow with it', { bots: [parkedRow({ reason: 'human', at: 5 })], workflows: [flow('a')] }, 0],
+  ['a bot turned off after an error', { bots: [parkedRow({ reason: 'error', at: 5 }, { enabled: false })], workflows: [flow('a')] }, 0],
+  ['a blocked workflow', { workflows: [flow('a')] }, 1],
+  ['a stopped bot and its blocked workflow: two things', { bots: [parkedRow({ reason: 'error', at: 5 })], workflows: [flow('a')] }, 2],
+  ['a workflow running, done, cancelled by the owner, or superseded by a newer one there', { workflows: [
+    flow('a'), flow('b', { state: 'active', createdAt: 2 }), flow('c', { state: 'completed', threadId: 'general' }), flow('d', { stoppedByOwner: true, threadId: 'task:x' as ThreadId }),
+  ] }, 0],
+  ['a blocked workflow whose resumed worker waits: the worker, once', { bots: [row(LEAD, 'Lead', [task('task-a')])], workflows: [flow('a')] }, 1],
+  ['a blocked workflow of a group the bot is not in', { workflows: [flow('a', { threadId: 'group:grp-000000c9' as ThreadId })] }, 0],
+  ['a blocked workflow whose task the bot already asks about: one thing', { workflows: [flow('a')], cards: new Map([['w1', [card(LEAD, { kind: 'question', refs: { taskId: 'task-a' } })]]]) }, 1],
 ];
 
 describe('needsYouHome', () => {
@@ -47,12 +71,31 @@ describe('needsYouHome', () => {
       const home = needsYouHome(model.conversations);
       expect(model.needsYou).toBe(total);
       expect(home.total).toBe(total);
-      for (const b of home.bots) expect([b.conversation.id, b.waiting.length + b.workers.length]).toEqual([b.conversation.id, b.count]);
+      for (const b of home.bots) expect([b.conversation.id, b.waiting.length + b.workers.length + (b.stopped ? 1 : 0) + b.workflows.length]).toEqual([b.conversation.id, b.count]);
     });
   }
 
+  it('puts the bot that stopped last first', () => {
+    const model = build({ bots: [parkedRow({ reason: 'error', at: 1e6 }), row(DEV, 'Dev')], cards: new Map([['w1', [card(DEV, {})]]]) });
+    expect(needsYouHome(model.conversations).bots.map((b) => b.conversation.row.bot.id)).toEqual([LEAD, DEV]);
+  });
+
+  it('a stopped bot\'s row leads to its own chat, where its line is, and a group\'s blocked workflow to that group', () => {
+    const group = { id: 'grp-000000c1', workspaceId: 'w1', name: 'G', memberIds: [LEAD, DEV], threadId: 'group:grp-000000c1' as ThreadId, createdAt: 1, updatedAt: 1 };
+    const lead = (over: Partial<BotsInput>) => build({ groups: [group], workflows: [flow('a', { threadId: group.threadId })], ...over })
+      .conversations.find((c) => c.id === `bot:${LEAD}`) as { needsAt?: { conversationId: string } };
+    // A group's workflow leads there.
+    expect(lead({}).needsAt?.conversationId).toBe('group:grp-000000c1');
+    expect(lead({ bots: [parkedRow({ reason: 'error', at: 5 })] }).needsAt).toBeUndefined();
+  });
+
+  it('only an error park with no time is stopped for the owner', () => {
+    expect(stoppedByError({ enabled: true, parked: { reason: 'error', at: 1 } })).toBe(true);
+    expect(stoppedByError({ enabled: true })).toBe(false);
+  });
+
   it('is empty while the bots are paused', () => {
-    const model = build({ bots: [row(LEAD, 'Lead', [task('a')])], cards: new Map([['w1', [card(LEAD, {})]]]), readOnly: true });
+    const model = build({ bots: [{ ...row(LEAD, 'Lead', [task('a')]), bot: parkedRow({ reason: 'error', at: 5 }).bot }], workflows: [flow('a')], cards: new Map([['w1', [card(LEAD, {})]]]), readOnly: true });
     expect(needsYouHome(model.conversations)).toEqual({ bots: [], total: 0 });
     expect(model.needsYou).toBe(0);
   });

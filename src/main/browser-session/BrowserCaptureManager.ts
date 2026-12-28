@@ -1,5 +1,6 @@
 import { webContents } from 'electron';
 import type { GuestDialogNote } from './guestDialogs';
+import type { StoppedDownload } from './guestDownloads';
 
 // ---------------------------------------------------------------------------
 // Main-process CDP event capture for MCP browser_console / browser_network /
@@ -72,10 +73,12 @@ interface NetEntry extends NetworkEntry {
 // loop compression): main-frame navigations, load completion, guest closure,
 // and page dialogs answered while an agent drove the tab.
 export interface LifecycleEntry {
-  type: 'navigated' | 'loaded' | 'closed' | 'dialog';
+  type: 'navigated' | 'loaded' | 'closed' | 'dialog' | 'download';
   url?: string;
   ts: number;
   dialog?: GuestDialogNote;
+  /** One an agent's step began, and which was not saved (guestDownloads.ts). */
+  download?: StoppedDownload;
 }
 
 // Lifecycle ring bound: these are drained on nearly every browser_* tool call,
@@ -184,6 +187,9 @@ export class BrowserCaptureManager {
   // moves undrained events plus a synthesized `closed` record here, keyed by
   // the departed webContentsId, so the next drain can still report the close.
   private pendingClosures = new Map<number, LifecycleEntry[]>();
+  // Stopped downloads of a page without a capture (a new tab opened at a
+  // file, DevTools holding the debugger): told once there is one again.
+  private readonly waitingDownloads = new Map<number, LifecycleEntry[]>();
 
   /**
    * Ensure capture is active for a guest webContents, enabling the CDP domains
@@ -262,6 +268,8 @@ export class BrowserCaptureManager {
     dbg.on('message', state.onMessage);
     dbg.on('detach', state.onDetach);
     this.states.set(webContentsId, state);
+    for (const entry of this.waitingDownloads.get(webContentsId) ?? []) this.pushLifecycle(state, entry);
+    this.waitingDownloads.delete(webContentsId);
 
     try {
       await dbg.sendCommand('Runtime.enable');
@@ -457,6 +465,21 @@ export class BrowserCaptureManager {
     if (state) this.pushLifecycle(state, { type: 'dialog', ts: dialog.at, dialog });
   }
 
+  /** Report a stopped download in the next tool result, if this guest is captured. */
+  noteDownload(webContentsId: number, download: StoppedDownload): void {
+    const entry: LifecycleEntry = { type: 'download', ts: Date.now(), download };
+    const state = this.states.get(webContentsId);
+    if (state) this.pushLifecycle(state, entry);
+    else this.keepDownloads(webContentsId, [entry]);
+  }
+
+  /** Until the page is captured again: the agent hears of each once. */
+  private keepDownloads(webContentsId: number, entries: LifecycleEntry[]): void {
+    if (entries.length === 0) return;
+    this.waitingDownloads.set(webContentsId, [...(this.waitingDownloads.get(webContentsId) ?? []), ...entries].slice(-MAX_LIFECYCLE_ENTRIES));
+    if (this.waitingDownloads.size > MAX_PENDING_CLOSURES) this.waitingDownloads.delete(this.waitingDownloads.keys().next().value as number);
+  }
+
   private pushLifecycle(state: CaptureState, entry: LifecycleEntry): void {
     state.lifecycle.push(entry);
     if (state.lifecycle.length > MAX_LIFECYCLE_ENTRIES) {
@@ -606,6 +629,8 @@ export class BrowserCaptureManager {
         if (oldest === undefined) break;
         this.pendingClosures.delete(oldest);
       }
+    } else {
+      this.keepDownloads(webContentsId, state.lifecycle.filter((e) => e.type === 'download'));
     }
   }
 

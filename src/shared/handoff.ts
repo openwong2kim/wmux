@@ -8,7 +8,7 @@
 // question card (a WorkspaceDecision in the thread) and on the phone.
 
 import type { FactRef } from './facts';
-import type { ThreadId } from './room';
+import type { CardMarks, ThreadId } from './room';
 
 export type Party =
   | { kind: 'bot'; workspaceId: string; botId: string }
@@ -66,6 +66,9 @@ export interface Handoff {
    *  is made (a question and an answer always say); the cards derived from
    *  it carry RoomCard.origin 'guest'. Main-written. */
   guestSourced?: boolean;
+  /** Main-written: the marks of the bot's conversation when it wrote this (an
+   *  answer: its question's), for the cards that repeat its title later. */
+  marks?: CardMarks;
   /** dispatch: the bots that take the work after the addressee, in order
    *  (a relay). Named by a coordinator only; see HandoffSendParams.next. */
   next?: string[];

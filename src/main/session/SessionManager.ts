@@ -10,11 +10,19 @@ import {
   atomicWriteJSONSync,
   createMigrator,
   SESSION_DATA_REGISTRY,
+  stateSlotsOnDisk,
 } from '../../daemon/util/atomicWrite';
+import { LAYOUT_HELD_TTL_HOURS } from '../../daemon/heldSessions';
 import { AsyncQueue } from '../../daemon/util/AsyncQueue';
+import { writeJsonAtomic } from '../../shared/settingsFile';
 
 const DEBOUNCE_MS = 30_000;
 const QUEUE_KEY = 'session';
+
+/** Dated marker next to session.json: this profile recovered from corrupt
+ *  slots, so the layout it used to hold is unknown. Honoured for
+ *  LAYOUT_HELD_TTL_HOURS so holds and layout-dependent cleanup stay safe. */
+export const LAYOUT_UNKNOWN_MARKER_FILE = 'session-layout-unknown.json';
 
 export class SessionManager {
   /**
@@ -72,6 +80,7 @@ export class SessionManager {
   private writeEpoch = 0;
   private lastCommittedEpoch = 0;
   private lastSyncCommit: { epoch: number; data: SessionData } | null = null;
+  private priorLayoutUnknownAt: number | null = null;
 
   constructor() {
     // Paths deliberately NOT captured here — see the filePath getter.
@@ -83,6 +92,7 @@ export class SessionManager {
         atomicWriteJSONSync(this.filePath, this.pendingData, {
           validate: SessionManager.isSessionData,
           rotationEnabled: true,
+          durable: true,
         });
         this.pendingData = null;
       }
@@ -95,6 +105,10 @@ export class SessionManager {
    * .tmp → session.json. If the process crashes mid-write, only the
    * .tmp file is corrupted; the original session.json (or .bak)
    * remains intact.
+   *
+   * Every session write is durable (the temp file is fsynced before the
+   * rename): a hard power loss or bugcheck can otherwise replay the
+   * directory entries while the file data is still zero-filled.
    *
    * Synchronous — used by IPC handlers and the Windows session-end
    * emergency path, both of which require the write to complete
@@ -111,6 +125,7 @@ export class SessionManager {
       atomicWriteJSONSync(this.filePath, data, {
         validate: SessionManager.isSessionData,
         rotationEnabled: true,
+        durable: true,
       });
       this.pendingData = null;
       this.lastCommittedEpoch = epoch;
@@ -165,6 +180,7 @@ export class SessionManager {
       await atomicWriteJSON(this.filePath, payload, {
         validate: SessionManager.isSessionData,
         rotationEnabled: true,
+        durable: true,
       });
       this.lastCommittedEpoch = Math.max(this.lastCommittedEpoch, epoch);
       if (this.pendingData === payload) {
@@ -179,6 +195,7 @@ export class SessionManager {
         await atomicWriteJSON(this.filePath, sync.data, {
           validate: SessionManager.isSessionData,
           rotationEnabled: true,
+          durable: true,
         });
         restoredEpoch = sync.epoch;
         console.log(
@@ -215,6 +232,56 @@ export class SessionManager {
         await this.writeStagedAsync(epoch, 'saveDebounced');
       });
     }, DEBOUNCE_MS);
+  }
+
+  /**
+   * True while this run or the dated marker next to session.json remembers a
+   * clean recovery from corrupt slots. The marker lasts as long as a layout
+   * hold (LAYOUT_HELD_TTL_HOURS), so later boots keep preserving the terminals
+   * the lost layout may have held and skip cleanup that needs its keep set.
+   */
+  hasUnknownPriorLayout(now: number = Date.now()): boolean {
+    const inMemory = this.priorLayoutUnknownAt;
+    const marker = this.layoutUnknownMarkerTime(now);
+    const latest = Math.max(inMemory ?? Number.NEGATIVE_INFINITY, marker ?? Number.NEGATIVE_INFINITY);
+    return Number.isFinite(latest) && now - latest < LAYOUT_HELD_TTL_HOURS * 60 * 60 * 1000;
+  }
+
+  private get layoutUnknownMarkerPath(): string {
+    return path.join(path.dirname(this.filePath), LAYOUT_UNKNOWN_MARKER_FILE);
+  }
+
+  /** Dated marker timestamp, falling back to its mtime when unreadable or
+   *  malformed. Null when there is no marker; a present marker that cannot be
+   *  inspected at all counts as fresh so protection never drops on an I/O error. */
+  private layoutUnknownMarkerTime(now: number): number | null {
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(this.layoutUnknownMarkerPath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      return code === 'ENOENT' || code === 'ENOTDIR' ? null : now;
+    }
+    if (!stat.isFile()) return null;
+    try {
+      const parsed: unknown = JSON.parse(fs.readFileSync(this.layoutUnknownMarkerPath, 'utf8'));
+      const at = typeof parsed === 'object' && parsed !== null
+        ? (parsed as Record<string, unknown>)['at']
+        : undefined;
+      if (typeof at === 'number' && Number.isFinite(at)) return at;
+    } catch {
+      // Unreadable or malformed marker: the modification time still dates it.
+    }
+    return stat.mtimeMs;
+  }
+
+  private markUnknownPriorLayout(now: number = Date.now()): void {
+    this.priorLayoutUnknownAt = now;
+    try {
+      writeJsonAtomic(this.layoutUnknownMarkerPath, { at: now });
+    } catch (err) {
+      console.warn('[SessionManager] could not write layout recovery marker:', err);
+    }
   }
 
   /** Await any queued async writes. Also cancels the pending debounce timer. */
@@ -254,6 +321,7 @@ export class SessionManager {
         atomicWriteJSONSync(this.filePath, data, {
           validate: SessionManager.isSessionData,
           rotationEnabled: true,
+          durable: true,
         });
         // v2 RCA fix (axis A ③): session-end's LAST write must be observable too
         // — same ptyId summary as save()/load() so a reboot postmortem can see
@@ -485,7 +553,15 @@ export class SessionManager {
     // the renderer's startup catch runs the clearAllPtyState fallback with
     // sessionLoadedRef=false, which gates ALL saves — the on-disk layout
     // survives for the next boot.
-    const hadFile = fs.existsSync(this.filePath);
+    //
+    // Checked before the read: a validator rejection quarantines (moves) the
+    // file during the read, and a boot-time targeted read (e.g.
+    // readSpellcheckEnabled) may already have quarantined it before load runs.
+    // stateSlotsOnDisk counts kept copies, so either still looks like a
+    // session existed rather than a first launch.
+    const hadSession = stateSlotsOnDisk(this.filePath);
+    let unreadable = false;
+    let migratorFailed = false;
     try {
       // T7: wire the lazy-migration hook. Production registry ships
       // as identity (v1, no steps) and `createMigrator` safely
@@ -497,19 +573,34 @@ export class SessionManager {
         SESSION_DATA_REGISTRY,
         this.filePath,
       );
+      const trackedMigrator = (data: unknown, fromVersion: number): { data: SessionData; version: number } => {
+        try {
+          return migrator(data, fromVersion);
+        } catch (err) {
+          migratorFailed = true;
+          throw err;
+        }
+      };
       const loaded = atomicReadJSONSync<SessionData>(this.filePath, {
         validate: SessionManager.isSessionData,
-        migrator,
+        migrator: trackedMigrator,
+        onUnreadable: () => { unreadable = true; },
       });
       // The atomic-read helper swallows read/validate failures internally
-      // (falls through the .bak chain, then returns null) — so a locked or
-      // fully-corrupt-with-backups file surfaces as null, indistinguishable
-      // from first launch. Promote that to an error when the file EXISTS:
-      // refusing to load is recoverable (next boot retries; the file is
-      // preserved for salvage), silently treating it as first launch is not
-      // (the next save overwrites the user's layout with the default).
-      if (loaded === null && hadFile) {
-        throw new Error('session.json exists but could not be read/validated — refusing to treat as first launch');
+      // (falls through the .bak chain, then returns null). A read error on
+      // any slot, or a throwing migrator, means we cannot tell "corrupt" from
+      // "locked/unsupported": keep refusing so a good file is never replaced.
+      // Otherwise every slot was readable and invalid — nothing left to
+      // salvage — so start clean and remember that the old layout is unknown.
+      if (loaded === null) {
+        if (unreadable || migratorFailed) {
+          throw new Error('session.json exists but could not be read/validated — refusing to treat as first launch');
+        }
+        if (hadSession) {
+          console.warn('[SessionManager] session.json and all backups are corrupt — starting a clean session');
+          this.markUnknownPriorLayout();
+          return null;
+        }
       }
       // v2 RCA fix (axis A ③): log which ptyIds we actually loaded. Correlated
       // with the daemon's recovery log, a mismatch here is the fossil-reattach
@@ -518,7 +609,7 @@ export class SessionManager {
       return loaded;
     } catch (err) {
       console.error('[SessionManager] Failed to load session:', err);
-      if (hadFile) throw err;
+      if (hadSession || unreadable || migratorFailed) throw err;
       return null;
     }
   }
@@ -537,10 +628,11 @@ export class SessionManager {
 
   /**
    * v2 RCA fix (axis A ③): enumerate every persisted surface ptyId in a
-   * SessionData snapshot. Used only for save/load logging so fossil-ptyId
-   * persistence and `.bak`-fallback resurrection are observable in the log.
+   * SessionData snapshot. Used for save/load logging, so fossil-ptyId
+   * persistence and `.bak`-fallback resurrection are observable in the log,
+   * and for the list of terminals the layout holds (layoutHold.ts).
    */
-  private static collectPtyIds(data: SessionData): string[] {
+  static collectPtyIds(data: SessionData): string[] {
     const ids: string[] = [];
     const walk = (pane: unknown): void => {
       if (!pane || typeof pane !== 'object') return;

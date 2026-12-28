@@ -4,6 +4,7 @@ import { chromeDriver, createPhoneChromeDeps, phoneChromeHelpTabs, phoneChromeTa
 import { ChromePageSessionError, type ChromeBackendClient, type ChromeOpenedSurface, type ChromeTargetInfo } from '../../browser-session/ChromeLauncher';
 import type { RpcResponse } from '../../../shared/rpc';
 import { browserHelpRow } from '../PhoneBrowserHelp';
+import { handleBrowserTabsRpc, type BrowserTabsStoreLike } from '../../../renderer/utils/browserTabs';
 
 const METRICS = { cssVisualViewport: { clientWidth: 1000, clientHeight: 700, pageX: 0, pageY: 40, scale: 1 } };
 
@@ -351,12 +352,25 @@ describe('phone preview on dedicated-profile Chrome', () => {
     expect(await focusBuiltinTab(send({ 'workspace.focus': { ok: true }, 'browser.tabs': { ok: true } }), 'pane', 'ws-2')).toBe(true);
     expect(calls).toEqual([
       ['workspace.focus', { id: 'ws-2' }],
-      ['browser.tabs', { action: 'select', workspaceId: 'ws-2', surfaceId: 'pane' }],
+      ['browser.tabs', { action: 'select', workspaceId: 'ws-2', surfaceId: 'pane', botTabs: 'any' }],
     ]);
     calls.length = 0;
     expect(await focusBuiltinTab(send({ 'workspace.focus': { ok: false } }), 'pane', 'ws-2')).toBe(false);
     expect(calls.map(([method]) => method)).toEqual(['workspace.focus']);
     expect(await focusBuiltinTab(send({ 'workspace.focus': { ok: true }, 'browser.tabs': { ok: false } }), 'pane', 'ws-2')).toBe(false);
+  });
+
+  it('focus reaches a bot\'s own tab: the window\'s real handler selects it', async () => {
+    const focusPaneSurface = vi.fn(() => true);
+    const tab = (id: string, browserPartition: string) => ({ id, ptyId: '', title: 'Browser', shell: '', cwd: '', surfaceType: 'browser', browserPartition });
+    const state = {
+      workspaces: [{ id: 'ws-2', name: 'W', activePaneId: 'p', rootPane: { id: 'p', type: 'leaf', activeSurfaceId: 'mine', surfaces: [tab('mine', 'persist:wmux-default'), tab('bots', 'persist:wmux-bot-0000beef')] } }],
+      activeWorkspaceId: 'ws-2', focusPaneSurface, closeSurface: vi.fn(), closePane: vi.fn(),
+    } as unknown as BrowserTabsStoreLike;
+    const send = async (method: string, params: Record<string, unknown>) =>
+      (method === 'browser.tabs' ? handleBrowserTabsRpc(params, { getState: () => state, openUrl: vi.fn() }) : { ok: true });
+    for (const id of ['bots', 'mine']) expect(await focusBuiltinTab(send, id, 'ws-2'), id).toBe(true);
+    expect(focusPaneSurface.mock.calls).toEqual([['ws-2', 'p', 'bots'], ['ws-2', 'p', 'mine']]);
   });
 
   it('opens a Chrome tab only in a dedicated profile', async () => {

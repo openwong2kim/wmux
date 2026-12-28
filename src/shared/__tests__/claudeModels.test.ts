@@ -6,11 +6,14 @@ import {
 } from '../claudeModels';
 
 describe('claudeModels', () => {
-  it('offers the 5.5 models by full id', () => {
+  it('offers the current models by full id, and each by its short name', () => {
     const ids = CLAUDE_MODEL_OPTIONS.map((o) => o.value);
-    expect(ids).toContain('claude-opus-5-5');
-    expect(ids).toContain('claude-sonnet-5-5');
-    expect(ids[0]).toBe('');
+    expect(ids).toEqual(['', 'claude-fable-5-2', 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'fable', 'opus', 'sonnet', 'haiku']);
+  });
+
+  it('names a stored model that is no longer offered', () => {
+    expect(claudeModelLabel('claude-opus-5-5')).toBe('Opus 5.5');
+    expect(claudeModelLabel('claude-haiku-4-5-20251001')).toBe('Haiku 4.5');
   });
 
   it('labels a known id and echoes an unknown one', () => {

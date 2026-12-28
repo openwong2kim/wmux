@@ -156,6 +156,7 @@ export function registerExtractionTools(server: McpServer, deps: BrowserToolDeps
           for (const el of snapshot.elements) {
             lines.push(`  [${el.ref}] ${el.role} "${el.name}"${el.description ? ` - ${el.description}` : ''}`);
           }
+          if (snapshot.omitted) lines.push(`  (+${snapshot.omitted} more elements not listed; browser_snapshot takes a selector or q to narrow)`);
           lines.push('');
         }
 

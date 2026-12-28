@@ -38,7 +38,7 @@ function fakeBrowser(targetsDelayMs = 0) {
     }),
     detach: vi.fn(async () => undefined),
   };
-  const page = { url: () => 'https://guest.test/', click, context: () => context, on: vi.fn(), off: vi.fn(), once: vi.fn() };
+  const page = { url: () => 'https://guest.test/', click, keyboard: {}, context: () => context, on: vi.fn(), off: vi.fn(), once: vi.fn() };
   const context = { pages: () => [page], newCDPSession: vi.fn(async () => session) };
   const browser = {
     isConnected: () => true,

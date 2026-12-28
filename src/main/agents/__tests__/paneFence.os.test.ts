@@ -1,5 +1,6 @@
 // A person's pane in the worker fence (paneFence.ts): the fenced line, every
 // refusal, and the session record write-launch reads (paneFenceSessions.ts).
+import { botWorkRoot } from '../../factory/botWorkFolder';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -66,6 +67,23 @@ const refusalOf = (fn: () => unknown): string => {
 };
 
 describe.skipIf(isWin)('an opted-in pane\'s launch', () => {
+  it('carries the owner\'s own yes to working without questions, and nothing where there is none', () => {
+    const key = 'skipDangerousModePermissionPrompt';
+    expect(settingsOf(paneFenceLaunch('claude --dangerously-skip-permissions', repo, {}, deps())!.line)).not.toHaveProperty(key);
+    fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({ [key]: true, hooks: { Stop: [] } }));
+    const s = settingsOf(paneFenceLaunch('claude --dangerously-skip-permissions', repo, {}, deps())!.line);
+    expect(s[key]).toBe(true);
+    // A pane bound to an account asks as it would without the fence: by that account's folder.
+    const account = path.join(root, 'account');
+    fs.mkdirSync(account);
+    const bound = () => settingsOf(paneFenceLaunch('claude --dangerously-skip-permissions', repo, {}, deps({ fence: { runtime: RUNTIME, home, env: { CLAUDE_CONFIG_DIR: account }, accountConfigDirs: [account] } }))!.line);
+    expect(bound()).not.toHaveProperty(key);
+    fs.writeFileSync(path.join(account, 'settings.json'), JSON.stringify({ [key]: true }));
+    fs.rmSync(path.join(home, '.claude', 'settings.json'));
+    expect(bound()[key]).toBe(true);
+  });
+
   it('is fenced in every permission mode, loads only project settings, and carries wmux\'s status hooks', () => {
     for (const line of ['claude', 'claude --permission-mode acceptEdits', 'claude --dangerously-skip-permissions']) {
       const out = paneFenceLaunch(line, repo, {}, deps());
@@ -163,6 +181,14 @@ describe.skipIf(isWin)('an opted-in pane\'s launch', () => {
     expect(refusalOf(() => paneFenceLaunch('claude', '/', {}, deps()))).toContain('root of the disk');
     expect(refusalOf(() => paneFenceLaunch('claude', root, {}, deps()))).toContain('the fence keeps unreadable');
     expect(refusalOf(() => paneFenceLaunch('claude', undefined, {}, deps()))).toContain('no folder');
+  });
+
+  it('a project that holds the bots\' work folders stays open; one of those folders does not', () => {
+    const project = path.dirname(botWorkRoot(home));
+    fs.mkdirSync(path.join(botWorkRoot(home), 'Desk'), { recursive: true });
+    execFileSync('git', ['init', '-q', project]);
+    expect(() => paneFenceLaunch('claude', project, {}, deps())).not.toThrow();
+    expect(refusalOf(() => paneFenceLaunch('claude', path.join(botWorkRoot(home), 'Desk'), {}, deps()))).toContain('the fence keeps unreadable');
   });
 
   it('refuses a folder whose project settings run a program, as a bot worker\'s does', () => {

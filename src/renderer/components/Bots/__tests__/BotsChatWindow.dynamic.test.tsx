@@ -13,6 +13,7 @@ import type { RoomCard } from '../../../../shared/room';
 import { DEFAULT_BOT_BUDGETS, type BotProfile } from '../../../../shared/bot';
 import type { Pane, Workspace } from '../../../../shared/types';
 import { TRANSCRIPT_WINDOW_SIZE } from '../../shared/transcriptWindow';
+import { loadLocale, setLocale } from '../../../i18n';
 import BotsPage from '../BotsPage';
 
 // Neither the worker's terminal nor the PDF preview is under test here.
@@ -36,18 +37,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('a long 1:1 mounts its newest messages, not the whole history', async () => {
+/** The page with the bot's conversation open. */
+async function openChat(cards: RoomCard[]): Promise<HTMLDivElement> {
   const bot: BotProfile = {
     version: 1, id: LEAD, workspaceId: 'w1', role: 'lead', name: 'Lead', engine: { kind: 'claude-sdk' }, triggers: [],
     budget: DEFAULT_BOT_BUDGETS.lead, enabled: true, createdAt: 2, updatedAt: 2,
   };
   const bots: FactoryBotRow[] = [{ bot, status: { botId: LEAD, presence: 'idle', queueDepth: 0, budgetLeft: { turnsHour: 5, turnsDay: 30, workerHoursDay: 4 } } }];
-  const cards: RoomCard[] = [];
-  for (let i = 0; i < 300; i++) {
-    const at = 1_000 + i * 100;
-    cards.push({ version: 1, id: `q${i}`, seq: 2 * i + 1, workspaceId: 'w1', threadId: 'general', kind: 'human', actor: { kind: 'human' }, title: `question ${i} end`, refs: { botId: LEAD }, at });
-    cards.push({ version: 1, id: `a${i}`, seq: 2 * i + 2, workspaceId: 'w1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'w1', botId: LEAD }, title: `answer ${i} end`, at: at + 50 });
-  }
   setFactoryBotPort({ available: true, list: async () => bots, subscribe: () => () => undefined, act: async () => ({ ok: true }) } as FactoryBotPort);
   setBotGroupPort({ available: true, list: async () => ({ ok: true, groups: [] }) } as unknown as BotGroupPort);
   setRoomsApiForTests({
@@ -80,8 +76,36 @@ it('a long 1:1 mounts its newest messages, not the whole history', async () => {
   await act(async () => { root!.render(<BotsPage />); });
   await act(async () => { await Promise.resolve(); });
   act(() => container!.querySelector<HTMLElement>(`[data-bots-row="bot:${LEAD}"]`)!.click());
-  const shown = [...container.querySelectorAll('[data-bots-messages] [data-room-card-id]')].map((el) => el.getAttribute('data-room-card-id'));
+  return container;
+}
+
+it('a long 1:1 mounts its newest messages, not the whole history', async () => {
+  const cards: RoomCard[] = [];
+  for (let i = 0; i < 300; i++) {
+    const at = 1_000 + i * 100;
+    cards.push({ version: 1, id: `q${i}`, seq: 2 * i + 1, workspaceId: 'w1', threadId: 'general', kind: 'human', actor: { kind: 'human' }, title: `question ${i} end`, refs: { botId: LEAD }, at });
+    cards.push({ version: 1, id: `a${i}`, seq: 2 * i + 2, workspaceId: 'w1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'w1', botId: LEAD }, title: `answer ${i} end`, at: at + 50 });
+  }
+  const page = await openChat(cards);
+  const shown = [...page.querySelectorAll('[data-bots-messages] [data-room-card-id]')].map((el) => el.getAttribute('data-room-card-id'));
   expect(shown.length).toBeLessThanOrEqual(2 * TRANSCRIPT_WINDOW_SIZE);
   expect(shown.at(-1)).toBe('a299');
   expect(shown).not.toContain('q0');
+});
+
+it('a folder change is titled in the reader\'s language, not in the English main wrote', async () => {
+  await loadLocale('ko');
+  setLocale('ko');
+  try {
+    const page = await openChat([{
+      version: 1, id: 'c1', seq: 1, workspaceId: 'w1', threadId: `dm:${LEAD}`, kind: 'folder_change', actor: { kind: 'system' }, state: 'open',
+      title: 'Lead, changes in your folders: 0 new, 3 moved', body: 'Nothing happens before you approve it.',
+      refs: { folderChangeId: 'chg-1' }, notice: { code: 'folder.change', args: { bot: 'Lead', puts: 0, moves: 3 } }, at: 1_000,
+    }]);
+    const text = page.querySelector('[data-room-card-id="c1"]')?.textContent;
+    expect(text).toContain('Lead, 폴더 변경: 이동 3개');
+    expect(text).not.toContain('changes in your folders');
+  } finally {
+    setLocale('en');
+  }
 });

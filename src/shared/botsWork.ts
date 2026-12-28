@@ -248,7 +248,7 @@ export function workLatest(cards: readonly RoomCard[], delegateId: string | null
 }
 
 /** The task stages whose task is not over. */
-const LIVE_STAGE: ReadonlySet<BotTaskView['stage']> = new Set<BotTaskView['stage']>(['working', 'needs_input', 'waiting_slot', 'coded']);
+const LIVE_STAGE: ReadonlySet<BotTaskView['stage']> = new Set<BotTaskView['stage']>(['working', 'needs_input', 'waiting_slot', 'starting', 'coded']);
 
 /** An ended task's outcome. */
 function endedState(stage: BotTaskView['stage']): WorkState {
@@ -289,7 +289,7 @@ export function workState(cards: readonly RoomCard[], waits: (card: RoomCard) =>
   const known = tasks.filter((task) => ids.has(task.taskId));
   const live = known.filter((task) => LIVE_STAGE.has(task.stage));
   if (live.some((task) => task.stage === 'needs_input')) return 'needsYou';
-  if (live.some((task) => task.stage === 'working' || task.stage === 'waiting_slot')) return 'working';
+  if (live.some((task) => task.stage === 'working' || task.stage === 'waiting_slot' || task.stage === 'starting')) return 'working';
   if (live.length > 0) return 'review';
   let state: WorkState = 'working';
   let saidAt = -Infinity;
@@ -465,6 +465,13 @@ export function placeWork(entries: readonly WorkEntry[], opts: { work?: Readonly
     for (const id of after.get(e.card.id) ?? []) out.push(byId.get(id)!);
   }
   return { entries: out, at };
+}
+
+/** The bot whose long skill waits to be read, by the line in the chat that
+ *  leads to it (skill.rpc.ts postSkillToReadCard); null for any other card.
+ *  It waits on the owner as an approval card does. Pure. */
+export function skillToReadBot(c: Pick<RoomCard, 'actor' | 'state' | 'notice' | 'refs'>): string | null {
+  return c.actor.kind === 'system' && c.state === 'open' && c.notice?.code === 'skill.toRead' && typeof c.refs?.botId === 'string' ? c.refs.botId : null;
 }
 
 /** The pull request each task opened, as a GitHub URL (`prUrl` for

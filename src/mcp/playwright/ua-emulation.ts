@@ -79,6 +79,9 @@ export interface EmulatedDeviceMetrics {
   screenHeight?: number;
 }
 
+/** Most a page gets to answer the switch to the display's pixel ratio. */
+const SWITCH_BOUND_MS = 2_000;
+
 /** What a touchscreen device reports for `navigator.maxTouchPoints`. */
 const TOUCH_POINTS = 5;
 
@@ -86,6 +89,12 @@ interface EmulationState {
   override: UserAgentOverride;
   /** Absent when the caller emulated a UA without a device preset. */
   metrics?: EmulatedDeviceMetrics;
+  /** The page's pixel ratio before the preset: the display's own. */
+  displayRatio?: number;
+  /** The preset's ratio, from the switch to the display's until a frame was seen to follow it. */
+  unconfirmedFrom?: number;
+  /** Sizes browser_resize gave single pages under the preset. */
+  sizes: WeakMap<Page, { width: number; height: number }>;
   /** Live sessions, one per page, held open so the override survives. */
   sessions: Map<Page, CDPSession>;
   /** Listener re-applying the override to pages opened later. */
@@ -115,11 +124,12 @@ const stateByContext = new WeakMap<BrowserContext, EmulationState>();
 type LooseSession = { send(method: string, params?: unknown): Promise<unknown> };
 const loose = (session: CDPSession): LooseSession => session as unknown as LooseSession;
 
-/** Send the whole preset — UA override, metrics, touch — on one session. */
-async function sendOverrides(session: CDPSession, state: EmulationState): Promise<void> {
-  await loose(session).send('Emulation.setUserAgentOverride', state.override);
-  if (!state.metrics) return;
-  const m = state.metrics;
+async function sendMetrics(
+  session: CDPSession,
+  metrics: EmulatedDeviceMetrics,
+  size?: { width: number; height: number },
+): Promise<void> {
+  const m = { ...metrics, ...size };
   const portrait = m.mobile && (m.screenHeight ?? m.height) >= (m.screenWidth ?? m.width);
   await loose(session).send('Emulation.setDeviceMetricsOverride', {
     width: m.width,
@@ -135,6 +145,14 @@ async function sendOverrides(session: CDPSession, state: EmulationState): Promis
     // this for its mobile contexts too.
     ...(portrait && { screenOrientation: { angle: 0, type: 'portraitPrimary' } }),
   });
+}
+
+/** Send the whole preset — UA override, metrics, touch — on one session. */
+async function sendOverrides(session: CDPSession, state: EmulationState, page: Page): Promise<void> {
+  await loose(session).send('Emulation.setUserAgentOverride', state.override);
+  if (!state.metrics) return;
+  await sendMetrics(session, state.metrics, state.sizes.get(page));
+  const m = state.metrics;
   // Sent on both branches: a preset that turns touch OFF (a desktop preset
   // after a phone one) has to say so, and "enabled: false" is how.
   //
@@ -159,7 +177,7 @@ async function applyToPage(
   let session: CDPSession | undefined;
   try {
     session = await context.newCDPSession(page);
-    await sendOverrides(session, state);
+    await sendOverrides(session, state, page);
     state.sessions.set(page, session);
     // Playwright re-initialises its own emulation on a cross-process
     // navigation, so ours has to be written again afterwards or the preset
@@ -167,7 +185,7 @@ async function applyToPage(
     const reapply = (): void => {
       const live = state.sessions.get(page);
       if (!live) return;
-      void sendOverrides(live, state).catch(() => {});
+      void sendOverrides(live, state, page).catch(() => undefined);
     };
     state.onNavigated.set(page, reapply);
     page.on('framenavigated', (frame) => {
@@ -189,9 +207,9 @@ async function applyToPage(
       if (realUserAgent) {
         await loose(session)
           .send('Emulation.setUserAgentOverride', buildUserAgentOverride(realUserAgent))
-          .catch(() => {});
+          .catch(() => undefined);
       }
-      await session.detach().catch(() => {});
+      await session.detach().catch(() => undefined);
     }
     return false;
   }
@@ -212,14 +230,26 @@ export async function applyUserAgentEmulation(
   locale?: string | null,
   metrics?: EmulatedDeviceMetrics,
 ): Promise<boolean> {
+  // Read once, before the first preset: right after a preset is cleared the page
+  // may still report that one's ratio. A Playwright viewport has a ratio of its
+  // own, so then the display's stays unknown.
+  const before = stateByContext.get(context);
+  let displayRatio = before?.displayRatio;
   await clearUserAgentEmulation(context);
+  if (metrics && !before?.metrics && !page.viewportSize()) {
+    displayRatio = await page.evaluate(() => devicePixelRatio).catch(() => undefined);
+  }
 
   const state: EmulationState = {
     override: buildUserAgentOverride(userAgent, locale),
-    ...(metrics && { metrics }),
+    // 0 is the display's own ratio to CDP: it also follows the window to a
+    // display with another one.
+    ...(metrics && { metrics: metrics.deviceScaleFactor === displayRatio ? { ...metrics, deviceScaleFactor: 0 } : metrics }),
+    ...(displayRatio !== undefined && { displayRatio }),
+    sizes: new WeakMap(),
     sessions: new Map(),
     onNavigated: new Map(),
-    onPage: () => {},
+    onPage: () => undefined,
   };
   state.onPage = (opened: Page) => {
     void applyToPage(context, opened, state);
@@ -243,7 +273,7 @@ export async function applyUserAgentEmulation(
   // back to the host's while the UA string, pixel ratio and touch points all
   // held, which is precisely the disagreement the preset removes.
   const primary = state.sessions.get(page);
-  if (primary) await sendOverrides(primary, state).catch(() => {});
+  if (primary) await sendOverrides(primary, state, page).catch(() => undefined);
   return true;
 }
 
@@ -270,27 +300,27 @@ export async function clearUserAgentEmulation(context: BrowserContext): Promise<
     if (realUserAgent) {
       await loose(session)
         .send('Emulation.setUserAgentOverride', buildUserAgentOverride(realUserAgent))
-        .catch(() => {});
+        .catch(() => undefined);
     }
     if (state.metrics) {
       // Undo the physical half too. A reset that restored the desktop UA but
       // left devicePixelRatio 3 and five touch points behind would be the
       // same contradiction the preset path exists to remove, only pointing
       // the other way.
-      await loose(session).send('Emulation.clearDeviceMetricsOverride').catch(() => {});
+      await loose(session).send('Emulation.clearDeviceMetricsOverride').catch(() => undefined);
       // No maxTouchPoints — see the note in applyMetrics: 0 is refused by CDP
       // and the catch below would hide it, leaving the touchscreen installed.
       await loose(session)
         .send('Emulation.setTouchEmulationEnabled', { enabled: false })
-        .catch(() => {});
+        .catch(() => undefined);
       // Clearing the override drops the viewport emulation Playwright thinks
       // it still has, so its cached size — the one screenshots clip to and
       // coordinate clicks are scaled by — would describe a window that no
       // longer exists. Writing the size back re-syncs both sides.
       const size = page.viewportSize();
-      if (size) await page.setViewportSize(size).catch(() => {});
+      if (size) await page.setViewportSize(size).catch(() => undefined);
     }
-    await session.detach().catch(() => {});
+    await session.detach().catch(() => undefined);
   }
   state.sessions.clear();
   state.onNavigated.clear();
@@ -318,7 +348,7 @@ export async function reassertUserAgentEmulation(page: Page): Promise<void> {
   if (!state) return;
   const session = state.sessions.get(page);
   if (!session) return;
-  await loose(session).send('Emulation.setUserAgentOverride', state.override).catch(() => {});
+  await loose(session).send('Emulation.setUserAgentOverride', state.override).catch(() => undefined);
 }
 
 /**
@@ -355,6 +385,73 @@ export function hasUserAgentEmulation(context: BrowserContext): boolean {
 }
 
 /**
+ * The pixel ratio a device preset gives `page`, and the display's own as read
+ * before the preset. Undefined without one, and once it uses the display's.
+ */
+export function emulatedPixelRatio(page: Page): { ratio: number; display?: number } | undefined {
+  try {
+    const state = stateByContext.get(page.context());
+    const ratio = state?.unconfirmedFrom ?? state?.metrics?.deviceScaleFactor;
+    return ratio ? { ratio, ...(state?.displayRatio !== undefined && { display: state.displayRatio }) } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Keep the preset, but with the display's own pixel ratio, on every tab it
+ * covers. Until `confirmDisplayPixelRatio`, `emulatedPixelRatio` still answers
+ * with the old one, so an action that was refused is checked again.
+ */
+export async function useDisplayPixelRatio(page: Page): Promise<void> {
+  const state = stateByContext.get(page.context());
+  if (!state?.metrics) return;
+  state.unconfirmedFrom ??= state.metrics.deviceScaleFactor;
+  state.metrics = { ...state.metrics, deviceScaleFactor: 0 };
+  // A tab whose main thread hangs never answers: only the tab in use is waited
+  // for, and that one not for ever. Its failure must not pass for a switch.
+  let inUse: Promise<void> | undefined;
+  for (const [tab, session] of state.sessions) {
+    const sent = sendMetrics(session, state.metrics, state.sizes.get(tab));
+    if (tab === page) inUse = sent;
+    else void sent.catch(() => undefined);
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error('Timeout: the page did not answer while the device preset\'s pixel ratio was switched. Nothing was sent to the element.')),
+      SWITCH_BOUND_MS,
+    );
+  });
+  try {
+    await Promise.race([inUse, bound]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function confirmDisplayPixelRatio(page: Page): void {
+  const state = stateByContext.get(page.context());
+  if (state) delete state.unconfirmedFrom;
+}
+
+/**
+ * Resize one page under a device preset, on the preset's own session: the size
+ * survives a navigation, and Playwright's pixel ratio of 1 does not replace the
+ * preset's. False when no preset holds this page's size.
+ */
+export async function resizePresetPage(page: Page, size: { width: number; height: number }): Promise<boolean> {
+  const state = stateByContext.get(page.context());
+  const session = state?.sessions.get(page);
+  if (!state?.metrics || !session) return false;
+  // A viewport Playwright already holds has to stay in step; ours is sent last.
+  if (page.viewportSize()) await page.setViewportSize(size);
+  await sendMetrics(session, state.metrics, size);
+  state.sizes.set(page, size);
+  return true;
+}
+
+/**
  * The browser's own UA string, read from the version endpoint rather than from
  * a page — a page under an override would report the override back.
  */
@@ -369,7 +466,7 @@ async function realUserAgentFor(context: BrowserContext): Promise<string | undef
       };
       return version?.userAgent;
     } finally {
-      await session.detach().catch(() => {});
+      await session.detach().catch(() => undefined);
     }
   } catch {
     return undefined;

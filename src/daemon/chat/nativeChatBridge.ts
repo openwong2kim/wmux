@@ -830,7 +830,7 @@ export function createChatBridge<P extends ChatPane>(deps: NativeChatBridgeDeps<
           return sent;
         } finally {
           // Written and not submitted, or thrown after a write before its Enter: what was typed stays in the box.
-          if (sent !== 'sent' && wrote && !submitted) deps.unsentPaste?.record(id, 'chat send');
+          if (sent !== 'sent' && wrote && !submitted) deps.unsentPaste?.record(id, 'chat send', req.text);
         }
       };
       const result = (deps.paneLock ? await deps.paneLock(id, held) : await held()) ?? 'busy';

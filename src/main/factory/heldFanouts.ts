@@ -32,8 +32,8 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { BotBudget } from '../../shared/bot';
-import { parseThreadId, type ThreadId } from '../../shared/room';
-import { WAKE_LIMITS, isHeldWakeKind, type HeldFanoutArgs, type HeldWakeKind, type WakeItem } from '../../shared/wake';
+import { parseThreadId, sanitizeConversationFolders, type ThreadId } from '../../shared/room';
+import { WAKE_LIMITS, isHeldWakeKind, sanitizeRoutineRun, type HeldFanoutArgs, type HeldWakeKind, type RoutineRun, type WakeItem } from '../../shared/wake';
 import { FANOUT_MAX_TASKS, FANOUT_PROMPT_MAX_BYTES } from '../../shared/workTask';
 import { workerSlotsFull } from './budget';
 import { onHolderInputsChanged } from './holderInputs';
@@ -78,6 +78,14 @@ export interface HeldFanout {
    *  (its `tainted` is that wake's own mark, fanout.rpc.ts). Recorded for
    *  recipe schedules; nothing reads it yet. */
   wakeKind?: HeldWakeKind;
+  /** The wake that asked for it (earlierRuns.ts). */
+  askedBy?: string;
+  /** The owner allowed its keys then (keyAsk.ts); absent, it waited for a slot only. */
+  allowedAt?: number;
+  /** The routine run it was asked in (LedgerDispatch.routineRun). */
+  routineRun?: RoutineRun;
+  /** The connected folders the asking conversation had read (LedgerDispatch.readFolders). */
+  readFolders?: string[];
 }
 
 export type HoldInput = Omit<HeldFanout, 'id' | 'heldAt' | 'titles' | 'count' | 'fingerprint' | 'args'> & {
@@ -220,6 +228,10 @@ function parseHeld(raw: unknown): HeldFanout | null {
     ...(typeof r.guest === 'boolean' ? { guest: r.guest } : {}),
     ...(typeof r.handoffId === 'string' ? { handoffId: r.handoffId } : {}),
     ...(isHeldWakeKind(r.wakeKind) ? { wakeKind: r.wakeKind } : {}),
+    ...(ok(r.askedBy) ? { askedBy: r.askedBy } : {}),
+    ...(Number.isSafeInteger(r.allowedAt) ? { allowedAt: r.allowedAt as number } : {}),
+    ...(sanitizeConversationFolders(r.readFolders) ? { readFolders: sanitizeConversationFolders(r.readFolders) } : {}),
+    ...(sanitizeRoutineRun(r.routineRun) ? { routineRun: sanitizeRoutineRun(r.routineRun) } : {}),
   };
 }
 
@@ -236,6 +248,11 @@ export class HeldFanouts {
   private readonly booked = new Set<string>();
   /** The held wakes queued or running at the last wake-queue change. */
   private liveHeldWakes = new Set<string>();
+
+  /** The bot's requests held now. */
+  heldOf(botId: string): HeldFanout[] {
+    return this.held.filter((h) => h.botId === botId).map((h) => ({ ...h }));
+  }
 
   constructor(private readonly ports: HeldFanoutPorts, private readonly file?: string) {
     this.persister = file ? createFilePersister(file, () => ({ version: HELD_FANOUTS_VERSION, held: this.held })) : null;
@@ -286,6 +303,10 @@ export class HeldFanouts {
       ...(typeof input.guest === 'boolean' ? { guest: input.guest } : {}),
       ...(input.handoffId ? { handoffId: input.handoffId } : {}),
       ...(input.wakeKind ? { wakeKind: input.wakeKind } : {}),
+      ...(input.askedBy ? { askedBy: input.askedBy } : {}),
+      ...(input.allowedAt !== undefined ? { allowedAt: input.allowedAt } : {}),
+      ...(input.routineRun ? { routineRun: input.routineRun } : {}),
+      ...(input.readFolders ? { readFolders: input.readFolders } : {}),
     };
     // The same request refused again (a retry from the same thread and
     // handoff) is held once, as the latest.
@@ -486,6 +507,10 @@ export class HeldFanouts {
           ...(h.args ? { args: h.args } : {}), fingerprint: h.fingerprint, tainted: h.tainted,
           ...(typeof h.guest === 'boolean' ? { guest: h.guest } : {}), ...(h.handoffId ? { handoffId: h.handoffId } : {}),
           ...(h.wakeKind ? { wakeKind: h.wakeKind } : {}),
+          ...(h.askedBy ? { askedBy: h.askedBy } : {}),
+          ...(h.allowedAt !== undefined ? { allowedAt: h.allowedAt } : {}),
+          ...(h.routineRun ? { routineRun: h.routineRun } : {}),
+          ...(h.readFolders ? { readFolders: h.readFolders } : {}),
         },
         priority: 1,
         ...(h.threadId ? { threadId: h.threadId } : {}),
@@ -528,10 +553,24 @@ export class HeldFanouts {
 }
 
 let instance: HeldFanouts | null = null;
+const forgetListeners = new Set<(botId: string) => void>();
+
+/** Told when the owner stopped a bot's work (forgetHeldFanouts). */
+export function onHeldFanoutsForgotten(fn: (botId: string) => void): () => void {
+  forgetListeners.add(fn);
+  return () => { forgetListeners.delete(fn); };
+}
 
 /** The owner stopped a bot's work: what it had held does not start later.
  *  Never throws. */
 export function forgetHeldFanouts(botId: string): void {
+  for (const fn of [...forgetListeners]) {
+    try {
+      fn(botId);
+    } catch {
+      /* the others still hear it */
+    }
+  }
   try {
     instance?.dropFor(botId);
   } catch {

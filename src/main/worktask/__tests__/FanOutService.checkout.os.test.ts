@@ -3,6 +3,7 @@
 // branch, and registered in the ledger with the dispatch the merge lane reads
 // as evidence (origin, preset, checkout).
 
+import { setVaultLocked } from '../../factory/vaultLock';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,6 +15,8 @@ import { TaskLedger } from '../../../daemon/ledger/TaskLedger';
 import { setTaskLedgerForTests } from '../../deck/taskLedgerHost';
 import { FanOutGuards, setFanOutGuardsForTests } from '../fanoutGuards';
 import { setSecretGrantSource } from '../../factory/secretGrants';
+import { setSecretUseLog } from '../../factory/vaultLog';
+import type { Connector } from '../../../shared/botConnector';
 import { ConnectorStore, setConnectorStore } from '../../factory/connectorStore';
 
 const SHA = 'b'.repeat(40);
@@ -300,11 +303,45 @@ describe('FanOutService — detached checkout + dispatch record', () => {
       // Not a name a grant can carry: no grant, so no launch.
       secretNames: ['not a valid name!'],
     });
-    expect(res.tasks[0]).toMatchObject({ ok: false, error: 'not launched: a secret it names is not stored any more' });
+    expect(res.tasks[0]).toMatchObject({ ok: false, error: 'not launched: the keys it names are not a valid list' });
     expect(r.spawn).not.toHaveBeenCalled();
     expect(r.worktrees.removeWorktree).toHaveBeenCalledWith('/repo', 'h', expect.any(String), undefined, { force: true });
     expect(res.tasks[0].preservedWorktree).toBeUndefined();
     expect(ledger.get(res.tasks[0].taskId!)).toMatchObject({ status: 'cancelled' });
+  });
+
+  it('a key that is not given out ends the launch with the true reason, before any pane', async () => {
+    const r = rig();
+    setSecretGrantSource(() => ({ readyRefusal: () => ({ code: 'ended', names: ['API_KEY'] }) }) as never);
+    try {
+      const res = await r.svc.start({ ...base, checkout: { sha: SHA, detached: true }, secretNames: ['API_KEY'] });
+      expect(res.tasks[0]).toMatchObject({ ok: false, error: expect.stringMatching(/^not launched: past the end date the owner set: API_KEY/) });
+    } finally {
+      setSecretGrantSource(null);
+    }
+    expect(r.spawn).not.toHaveBeenCalled();
+  });
+
+  it('a task with a sign-in alone is not launched while its use cannot be recorded', async () => {
+    const gmail = { id: 'con-0000000a', name: 'gmail', transport: 'http', remote: { url: 'https://mcp.example.com', headers: {} }, secrets: [], tools: { mode: 'all' }, scope: { kind: 'all' }, offFor: [], enabled: true, createdAt: 0, updatedAt: 0 } as unknown as Connector;
+    setConnectorStore({ get: () => gmail, forBot: () => [gmail], list: () => [gmail] } as never);
+    const r = rig();
+    const start = (key: string) => r.svc.start({ ...base, idempotencyKey: key, checkout: { sha: SHA, detached: true }, connectors: [gmail], gatewayConnectors: ['gmail'] });
+    try {
+      setSecretUseLog({ writable: () => false } as never);
+      expect((await start('k-full')).tasks[0]).toMatchObject({ ok: false, error: expect.stringMatching(/^not launched: the record of its use .* cannot be written/) });
+      expect(r.spawn).not.toHaveBeenCalled();
+      setSecretUseLog({ writable: () => true } as never);
+      setVaultLocked(true);
+      expect((await start('k-locked')).tasks[0]).toMatchObject({ ok: false, error: expect.stringMatching(/^not launched: the owner locked all keys/) });
+      expect(r.spawn).not.toHaveBeenCalled();
+      setVaultLocked(false);
+      await start('k-room');
+      expect(r.spawn).toHaveBeenCalledTimes(1);
+    } finally {
+      setSecretUseLog(null);
+      setConnectorStore(null);
+    }
   });
 
   it('a slot granted to a task whose launch is then refused is given back', async () => {
@@ -340,7 +377,7 @@ describe('FanOutService — detached checkout + dispatch record', () => {
     const r = rig();
     const release = vi.fn();
     const hold = vi.fn();
-    setSecretGrantSource(() => ({ values: () => { throw new Error('key store failed'); } }) as never);
+    setSecretGrantSource(() => ({ readyRefusal: () => { throw new Error('key store failed'); } }) as never);
     try {
       await r.svc.start({
         ...base,

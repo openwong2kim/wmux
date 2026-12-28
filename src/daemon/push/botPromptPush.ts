@@ -22,6 +22,8 @@ function summary(row: BotPromptPushRow): string {
     case 'question':
       return 'Has a question for you';
     case 'login_request':
+      // The app's name is on the card.
+      if (row.loginService === 'app') return 'Asks to use an app of yours';
       return row.loginService && row.loginService !== 'website'
         ? `Asks you to sign in to ${LOGIN_NAMES[row.loginService]}`
         : 'Asks you to log in to a website';

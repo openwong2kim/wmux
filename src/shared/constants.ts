@@ -6,6 +6,10 @@ export const IPC = {
   // Main → renderer: a pty:write for this id was dropped (no live session
   // pipe, or the local fallback has no such pty). Payload: (id).
   PTY_WRITE_DROPPED: 'pty:write-dropped',
+  // Renderer → main: the renderer is done with this many chars of a pane's live
+  // output. Payload: (id, chars); ('', 0) once when a page starts listening.
+  // See main/ipc/handlers/rendererOutputFlow.ts.
+  PTY_OUTPUT_ACK: 'pty:output-ack',
   // A whole launch line (a resume) typed into a pane: main applies the bot
   // worker merge guard first (main/agents/botWorkerMergeGuard.ts).
   PTY_WRITE_LAUNCH: 'pty:write-launch',
@@ -437,6 +441,8 @@ export const IPC = {
   // Read what Settings › Updates must say even when no event reached it:
   // in-app updates are off for this instance (a data suffix), or the
   // published update failed verification and is not retried until it changes.
+  /** Whether installing now can leave the running panes alone (Windows). */
+  UPDATE_KEEPS_PANES: 'update:keeps-panes',
   UPDATE_GET_NOTICE: 'update:get-notice',
   // Settings sync (renderer → main)
   TOAST_ENABLED: 'settings:toast-enabled',
@@ -454,6 +460,8 @@ export const IPC = {
   REVIEW_NUDGE_HOLD_MINUTES: 'settings:review-nudge-hold-minutes',
   // Settings › Language and updates "Spell check" (main/spellcheckSetting.ts).
   SPELLCHECK_ENABLED: 'settings:spellcheck-enabled',
+  DAEMON_KEPT_OLDER: 'daemon:kept-older',
+  DAEMON_RESTART_KEPT: 'daemon:restart-kept',
   TERMINAL_CORE_SETTINGS_GET: 'settings:terminal-core:get',
   LABS_SETTINGS_GET: 'settings:labs:get',
   LABS_SETTINGS_SET: 'settings:labs:set',
@@ -549,6 +557,7 @@ export const IPC = {
   // Git 탭 머지 세션 — 격리 integration 워크트리 기반(start/status/land/discard)
   WORKTREE_MERGE_START: 'worktree:mergeStart',
   WORKTREE_MERGE_STATUS: 'worktree:mergeStatus',
+  WORKTREE_MERGE_VERIFY: 'worktree:mergeVerify',
   WORKTREE_MERGE_LAND: 'worktree:mergeLand',
   WORKTREE_MERGE_DISCARD: 'worktree:mergeDiscard',
   // Sibling worktree collision watch: renderer sends pane folders + setting,
@@ -643,6 +652,7 @@ export const IPC = {
   FACTORY_BOT_SET_AVATAR: 'factory:bot:setAvatar',
   // "Add bot"'s repository for a workspace (shared/botCreate.ts); main window only.
   FACTORY_BOT_SUGGEST_REPO: 'factory:bot:suggestRepo',
+  FACTORY_BOT_CHECK_REPO: 'factory:bot:checkRepo',
   // Take a deleted bot's 1:1 out of the Bots page's Archive
   // (shared/botCreate.ts); main window only.
   FACTORY_BOT_CLEAR_REMOVED: 'factory:bot:clearRemoved',
@@ -651,6 +661,9 @@ export const IPC = {
   FACTORY_STOP_ALL: 'factory:stop:all',
   FACTORY_STOP_BOT: 'factory:stop:bot',
   FACTORY_BOT_NEW_CONVERSATION: 'factory:bot:newConversation',
+  // The owner's message again in a new conversation, from its card
+  // (main/factory/freshRun.ts); main window only.
+  FACTORY_BOT_RERUN: 'factory:bot:rerun',
   // Stop one bot task's worker (factoryStop.ts stopFactoryTask): its row
   // cancelled, its gate and worker stopped; main window only.
   FACTORY_STOP_TASK: 'factory:stop:task',

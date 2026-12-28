@@ -13,6 +13,7 @@
 // New conversation, Stop, Delete bot) act at once, as they always have.
 // Leaving with unsaved changes asks first (BotsPage holds the ask).
 
+import { SavedFromLine } from './SavedFromLine';
 import BotHandedPanes from './BotHandedPanes';
 import { BotLookAroundRows, useLookAround } from './BotLookAround';
 import { BotExportRow, BotFirstOnConfirm } from './BotPackageDialogs';
@@ -20,9 +21,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Input from '../ui/Input';
 import Select from '../ui/Select';
+import Switch from '../ui/Switch';
 import { FOCUS_RING } from '../focusRing';
 import { useStore } from '../../stores';
-import { BOT_JOB_MAX, BOT_NAME_MAX, isHermesEngine, isOwnHermesEngine, botTemplate } from '../../../shared/bot';
+import { BOT_JOB_MAX, BOT_NAME_MAX, botWebApart, isHermesEngine, isOwnHermesEngine, botTemplate } from '../../../shared/bot';
 import { DEFAULT_BOT_WORKER_AGENT, botWorkerAgentLabel, type BotWorkerAgentOption } from '../../../shared/botWorkerAgent';
 import type { FactoryBotPort, FactoryBotRow } from '../Room/factoryPorts';
 import BotAvatar from '../Room/BotAvatar';
@@ -37,10 +39,13 @@ import { BotConnections } from './BotConnections';
 import { BotRecipeChecklist } from './BotRecipes';
 import { BotSkills } from './BotSkills';
 import { BotMemory } from './BotMemory';
-import { BotToday, blockerText, workerTimeText } from './BotToday';
+import { BotConnectedFolders } from './BotConnectedFolders';
+import { BotWorkFolder } from './BotWorkFolder';
+import { BotWebHint, HermesWeb } from './BotWebHint';
+import { BotToday, blockerText, parkedText, workerTimeText } from './BotToday';
 import { botBudgetView } from './botBudgetView';
 import { CANNOT_DO_MY_HERMES, botCanDo } from './botsProfile';
-import { botWakesOn, changedFields, settingsForm, settingsSave, type BotSettingsForm } from './botSettings';
+import { botWakesOn, changedFields, settingsEdits, settingsForm, settingsSave, type BotSettingsForm } from './botSettings';
 import { InlineConfirm } from './InlineConfirm';
 import { BotAskers } from './BotAskers';
 import { AskerGrantConfirm } from './AskerGrantConfirm';
@@ -149,7 +154,7 @@ function StatusStrip({ row, port, t, readOnly }: { row: FactoryBotRow; port: Bot
           {...(row.bot.parked ? { 'data-bots-profile-parked': row.bot.parked.reason } : {})}
           className="text-[var(--text-sub)]"
         >
-          {blockerText(view.blocker, row.bot.name, t)}
+          {parkedText(row, t) ?? blockerText(view.blocker, row.bot.name, t)}
         </span>
       )}
       {counts.map((c) => <span key={c} className="tabular-nums text-[var(--text-sub)]">{c}</span>)}
@@ -196,7 +201,9 @@ function useTrustedAuthors(read: boolean): string[] | null {
   return list;
 }
 
-export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort, readOnly = false, onBack, onDirtyChange, leaveAsk, pickFolder = pickFolderDialog }: {
+export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, stopPort, readOnly = false, onBack, onDirtyChange, leaveAsk, pickFolder = pickFolderDialog }: {
+  /** The section to open at. */
+  openAt?: { section?: BotSettingsSection; nonce: number } | null;
   row: FactoryBotRow;
   /** Its live workers (the strip's count and the profile's Today). */
   workers: readonly BotWorker[];
@@ -217,9 +224,10 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
   const id = bot.id;
   const startingJob = templateJob(botTemplate(bot), t);
   const commandsView = useBotCommands(id);
-  const commands = commandsView?.available ? commandsView.enabled : null;
+  const commands = commandsView && (commandsView.available || commandsView.files) ? commandsView.enabled : null;
   const base = useMemo(() => settingsForm(bot, startingJob, commands), [bot, startingJob, commands]);
-  const [edits, setEdits] = useState<Partial<BotSettingsForm>>({});
+  const [allEdits, setEdits] = useState<Partial<BotSettingsForm>>({});
+  const edits = settingsEdits(base, allEdits);
   const form: BotSettingsForm = { ...base, ...edits };
   const dirty = changedFields(base, edits).length > 0;
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
@@ -295,6 +303,12 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
     }
   };
 
+  // A link may lead to one section (an approval card's "Open its memory").
+  useEffect(() => {
+    if (openAt?.section) goTo(openAt.section, 'auto');
+  // Once, for each time it is asked.
+  }, [openAt]);
+
   // The nav marks the section at the top of the scroll; a click scrolls to it.
   const onScroll = () => {
     const el = scrollRef.current;
@@ -309,9 +323,9 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
     }
     setActive(current);
   };
-  const goTo = (s: BotSettingsSection) => {
+  const goTo = (s: BotSettingsSection, behavior: ScrollBehavior = 'smooth') => {
     setActive(s);
-    scrollRef.current?.querySelector<HTMLElement>(`[data-bot-settings-section="${s}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    scrollRef.current?.querySelector<HTMLElement>(`[data-bot-settings-section="${s}"]`)?.scrollIntoView({ block: 'start', behavior });
   };
 
   const shownAvatar = form.picture === undefined ? bot.avatar : form.picture ?? undefined;
@@ -382,15 +396,18 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                   onKeyDown={(e) => e.stopPropagation()}
                   className={`w-full rounded-[6px] border border-[var(--line)] focus:border-[var(--line-strong)] bg-transparent px-2 py-1.5 text-[13px] text-[var(--text-main)] outline-none ${FOCUS_RING}`}
                 />
+                {bot.job && <SavedFromLine botId={id} texts={[bot.job]} t={t} disabled={readOnly || form.job !== bot.job} />}
               </Row>
               <Row label={t('botsPage.profile.workspace')}><span data-bot-settings-workspace className="wmux-bot-settings-value">{workspaceName}</span></Row>
+              <BotWorkFolder botId={bot.id} name={bot.name} t={t} Row={Row} />
+              <BotConnectedFolders key={bot.id} botId={bot.id} t={t} Row={Row} />
               <Row label={t('botsPage.profile.repo')} testId="repo" hint={bot.repo ? undefined : <span data-bots-profile-repo-hint>{t('botsPage.profile.repoHint')}</span>}>
                 <div className="flex min-w-0 items-center gap-2 text-[13px]" data-bots-profile-repo>
-                  <span data-bots-profile-repo-key className="wmux-bot-settings-value min-w-0 truncate" title={form.repoFolder ?? bot.repo?.repoPath}>
-                    {form.repoFolder ?? (bot.repo ? repoKeyLabel(bot.repo.repoKey) : t('botsPage.profile.noRepo'))}
-                  </span>
-                  <Button size="sm" variant="ghost" data-testid="bots-profile-repo-change" onClick={() => void pickRepo()}>
-                    {t(bot.repo || form.repoFolder ? 'settings.factory.addBotChangeFolder' : 'settings.factory.addBotChooseFolder')}
+                  {(form.repoFolder || bot.repo) && <span data-bots-profile-repo-key className="wmux-bot-settings-value min-w-0 truncate" title={form.repoFolder ?? bot.repo?.repoPath}>
+                    {form.repoFolder ?? (bot.repo ? repoKeyLabel(bot.repo.repoKey) : '')}
+                  </span>}
+                  <Button size="sm" variant={bot.repo || form.repoFolder ? 'ghost' : 'secondary'} data-testid="bots-profile-repo-change" onClick={() => void pickRepo()}>
+                    {t(bot.repo || form.repoFolder ? 'settings.factory.addBotChangeFolder' : 'settings.factory.addBotConnectRepo')}
                   </Button>
                 </div>
               </Row>
@@ -423,6 +440,19 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                   <WorkerModelFields agent={form.workerAgent} model={form.workerModel} effort={form.workerEffort} onModel={(m) => edit({ workerModel: m })} onEffort={(e) => edit({ workerEffort: e })} t={t} />
                 </Row>
                 <BotCommands row={row} t={t} {...(form.commands !== null ? { enabled: form.commands } : {})} onEnabledChange={(v) => edit({ commands: v })} />
+                {form.web !== null && (
+                  <Row label={t('bots.web.label')} hint={<BotWebHint offer={bot.web !== true} t={t} />} testId="web">
+                    <div className="flex items-center gap-2 text-[12px]">
+                      <span className="min-w-0 flex-1 text-[var(--text-main)]">{t('bots.web.switch')}</span>
+                      <Switch checked={form.web} aria-label={t('bots.web.switch')} data-testid="bot-web-switch" onCheckedChange={(v) => edit({ web: v })} />
+                    </div>
+                  </Row>
+                )}
+                {isHermesEngine(bot.engine) && !isOwnHermesEngine(bot.engine) && (
+                  <Row label={t('bots.web.label')} hint={botWebApart(bot) ? <BotWebHint offer={false} hermes t={t} /> : t('bots.web.hermes.hint')} testId="web">
+                    <HermesWeb botId={bot.id} apart={botWebApart(bot)} update={update} t={t} />
+                  </Row>
+                )}
                 <LookRows botId={bot.id} t={t} />
                 <Row label={t('botsPage.askers.title')} testId="askers">
                   <BotAskers bot={bot} value={form.askers} onChange={(next) => edit({ askers: next })} trusted={trusted} t={t} handle={botHandles(allBots.map((r) => r.bot)).get(bot.id)} />

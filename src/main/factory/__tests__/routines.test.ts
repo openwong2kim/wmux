@@ -11,6 +11,7 @@ import type { FactDraft } from '../../../shared/facts';
 import { ROUTINE_LIMITS, type RoutineSchedule } from '../../../shared/botRoutine';
 import type { WakeEnqueueInput } from '../wakeQueue';
 import type { RoomCardInput } from '../roomWriter';
+import { onBotLifecycle } from '../../pipe/handlers/routine.rpc';
 import { ONCE_GRACE_MS, RoutineStore, inQuietHours, latestSlot, nextSlot, parseQuietHours, parseSchedule, routinesPath, scheduleLabel } from '../routines';
 
 const MIN = 60_000;
@@ -44,7 +45,7 @@ function track(s: RoutineStore): RoutineStore {
   return s;
 }
 
-function rig(over: { bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: string, workspaceId: string, threadId: string) => string | undefined } = {}) {
+function rig(over: { files?: boolean; foldersOf?: () => string[] | null; bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: string, workspaceId: string, threadId: string) => string | undefined } = {}) {
   const bots = over.bots ?? [profile(A), profile(B)];
   const facts: FactDraft[] = [];
   const wakes: WakeEnqueueInput[] = [];
@@ -53,7 +54,7 @@ function rig(over: { bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: s
   const events: BotEventPayload[] = [];
   const timers: Array<{ fn: () => void; ms: number }> = [];
   let n = 0;
-  const state = { enabled: over.enabled ?? true };
+  const state = { enabled: over.enabled ?? true, missed: 0 };
   const make = () => track(new RoutineStore({
     file: routinesPath(dir),
     now: () => clock,
@@ -66,7 +67,12 @@ function rig(over: { bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: s
     factLog: () => ({ append: (d) => { facts.push(d); return null; } }),
     rooms: () => ({ append: (c, extra) => { cards.push(extra?.replyTo ? { ...c, replyTo: extra.replyTo } as RoomCardInput : c); return null; } }),
     ...(over.replyTo ? { replyTo: over.replyTo } : {}),
+    ...(over.foldersOf ? { foldersOf: over.foldersOf } : {}),
     factoryEnabled: () => state.enabled,
+    ...(over.files ? {
+      filesFolder: (botId: string, folder: string) => (botId === A && folder === path.resolve('/d/in') ? null : 'not connected'),
+      watch: { changed: () => undefined, counts: () => ({ waiting: 0, missed: state.missed }), startMissed: () => { const n = state.missed; state.missed = 0; return n; } },
+    } : {}),
     emit: (e) => events.push(e),
     newId: () => `r-test${String(n += 1).padStart(6, '0')}`,
     setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
@@ -94,6 +100,103 @@ describe('routine cards answer the owner message', () => {
     expect(r.cards[1]).toMatchObject({ kind: 'routine', actor: { kind: 'human' } });
     expect(r.cards[1]).not.toHaveProperty('replyTo');
     expect(asked).toHaveLength(1);
+  });
+});
+
+describe('a routine\'s cards', () => {
+  it('have its prompt only where it is set or changed, and say which folders its words come from', () => {
+    const r = rig({ foldersOf: () => ['/docs/Bills'] });
+    const made = set(r);
+    if (!made.ok) throw new Error('set failed');
+    set(r, A, { routineId: made.routine.id, title: 'Check bills' });
+    r.store.pause({ kind: 'owner' }, made.routine.id, true);
+    r.store.pause({ kind: 'owner' }, made.routine.id, false);
+    r.store.pauseFor(A, 'stop');
+    r.store.remove(A, made.routine.id);
+    const prompt = 'Read the open PRs and say what needs me.';
+    expect(r.cards.map((c) => [c.title.split(':')[0], c.body?.includes(prompt)])).toEqual([
+      ['Routine created', true], ['Routine changed', true], ['Routine paused', false], ['Routine resumed', false], ['Routine paused (stopped)', false], ['Routine deleted', false],
+    ]);
+    for (const c of r.cards) expect(c.marks).toEqual({ botId: A, conversation: `routine:${made.routine.id}`, connectedRead: ['/docs/Bills'] });
+    const clean = rig();
+    set(clean);
+    expect(clean.cards[0].marks).toBeUndefined();
+    // One that new files start: its cards too, and the one that says why it stopped.
+    const byFiles = rig({ files: true, foldersOf: () => ['/docs/Bills'] });
+    const one = set(byFiles, A, { schedule: { kind: 'files', folder: path.resolve('/d/in') } });
+    if (!one.ok) throw new Error('set failed');
+    byFiles.store.pauseFiles(one.routine.id, 'many');
+    expect(byFiles.cards.map((c) => [c.body?.includes(prompt), c.body?.includes('more names'), c.marks?.connectedRead])).toEqual([[true, false, ['/docs/Bills']], [false, true, ['/docs/Bills']]]);
+  });
+});
+
+describe('a routine started by new files', () => {
+  const files: RoutineSchedule = { kind: 'files', folder: path.resolve('/d/in'), endings: ['pdf'] };
+  const store_ = (r: ReturnType<typeof rig>) => {
+    fs.mkdirSync(path.dirname(routinesPath(dir)), { recursive: true });
+    fs.writeFileSync(routinesPath(dir), JSON.stringify({ version: 1, routines: [{ id: 'r-files0001', botId: A, workspaceId: 'ws-1', title: 'Sort', prompt: 'Sort them.', schedule: files, state: 'active', createdAt: 1, updatedAt: 1, nextDueAt: 5 }] }));
+    r.store.load();
+    return () => r.store.get('r-files0001');
+  };
+
+  it('is made by the bot, a card or the owner for a folder connected to that bot, and runs in its 1:1; run now hands over what was missed', () => {
+    const r = rig({ files: true });
+    const fields = { title: 't', prompt: 'p', schedule: files };
+    expect(set(r, A, { schedule: files })).toMatchObject({ ok: true, routine: { schedule: files, state: 'active' } });
+    expect(r.store.check({ botId: A }, fields)).toMatchObject({ ok: true });
+    const mine = r.store.ownerSet({ botId: A, workspaceId: 'ws-1' }, { botId: A, ...fields });
+    if (!mine.ok) throw new Error(mine.message);
+    expect(mine.routine).toMatchObject({ author: 'owner', threadId: `dm:${A}` });
+    expect(r.cards.at(-1)).toMatchObject({ threadId: `dm:${A}`, body: expect.stringContaining('changes nothing there without your approval') });
+    for (const res of [set(r, B, { schedule: files }), r.store.ownerSet({ botId: B, workspaceId: 'ws-1' }, { botId: B, ...fields }), r.store.check({ botId: A }, { ...fields, schedule: { ...files, folder: path.resolve('/d') } })]) {
+      expect(res).toMatchObject({ ok: false, message: 'not connected' });
+    }
+    expect(r.store.runNow(A, mine.routine.id)).toMatchObject({ ok: false, message: expect.stringContaining('no file waits') });
+    r.state.missed = 3;
+    expect(r.store.runNow(A, mine.routine.id)).toMatchObject({ ok: true, routine: { files: { missed: 0 } } });
+    expect(r.wakes).toEqual([]);
+    r.store.pause({ kind: 'owner' }, mine.routine.id, true);
+    r.state.missed = 3;
+    expect(r.store.runNow(A, mine.routine.id)).toMatchObject({ ok: false, message: expect.stringContaining('paused') });
+    r.events.length = 0;
+    r.store.filesCounted(A);
+    expect(r.events).toEqual([{ type: 'routines-changed', botId: A }]);
+  });
+
+  it('is read from the file, and not made where no folder can be asked for', () => {
+    const r = rig();
+    expect(parseSchedule({ ...files, endings: ['PDF', 'pdf'] })).toEqual(files);
+    expect(parseSchedule({ kind: 'files', folder: 'in' })).toMatch(/whole path/);
+    expect(parseSchedule({ ...files, endings: ['../x'] })).toMatch(/endings/);
+    for (const res of [set(r, A, { schedule: files }), r.store.ownerSet({ botId: A, workspaceId: 'ws-1' }, { botId: A, title: 't', prompt: 'p', schedule: files }), r.store.check({ botId: A }, { title: 't', prompt: 'p', schedule: files })]) {
+      expect(res).toMatchObject({ ok: false, message: 'schedule.kind must be interval, daily or once' });
+    }
+    expect(store_(r)()).toMatchObject({ schedule: files, state: 'active' });
+  });
+
+  it('has no slot, is fired by its files alone, and is paused with why until the owner resumes it', async () => {
+    const r = rig();
+    const get = store_(r);
+    expect(get()).not.toHaveProperty('nextDueAt');
+    clock += 40 * 24 * HOUR;
+    expect(r.store.tick()).toEqual([]);
+    expect(r.store.runNow(A, 'r-files0001')).toMatchObject({ ok: false });
+    expect(r.store.fireFiles('r-files0001', clock)).toBe(true);
+    expect(r.wakes).toMatchObject([{ reason: { kind: 'routine', routineId: 'r-files0001', dueAt: clock, files: true }, priority: 2, threadId: `dm:${A}` }]);
+    expect(r.facts[0].payload).toEqual({ routineId: 'r-files0001', title: 'Sort', dueAt: clock });
+    // A wake the queue let go of is tried again, with no card at every try.
+    r.store.couldNotStart({ id: 'w', botId: A, workspaceId: 'ws-1', reason: { kind: 'routine', routineId: 'r-files0001', dueAt: clock }, priority: 2, enqueuedAt: 1, attempts: 0, state: 'dropped', dropped: { code: 'queue_full' } });
+    expect(r.cards).toEqual([]);
+    r.store.pauseFiles('r-files0001', 'many');
+    expect(get()).toMatchObject({ state: 'paused', paused: { reason: 'files', files: 'many' } });
+    expect(r.cards[0]).toMatchObject({ actor: { kind: 'system' }, title: 'Routine paused: Sort', body: expect.stringContaining('more names than wmux watches') });
+    expect(r.store.fireFiles('r-files0001', clock)).toBe(false);
+    expect(r.store.pause({ kind: 'bot', botId: A, workspaceId: 'ws-1' }, 'r-files0001', false)).toMatchObject({ ok: false, code: 'not_authorized' });
+    await r.store.flush();
+    r.store.load();
+    expect(get()).toMatchObject({ paused: { reason: 'files', files: 'many' } });
+    expect(r.store.pause({ kind: 'owner' }, 'r-files0001', false)).toMatchObject({ ok: true, routine: { state: 'active' } });
+    expect(get()).not.toHaveProperty('nextDueAt');
   });
 });
 
@@ -245,7 +348,7 @@ describe('RoutineStore', () => {
     expect(r.store.tick()).toEqual([]);
   });
 
-  it('pauseFor / resumeFor: a stop stays until resumed by hand; a park or an off switch lifts with its cause', () => {
+  it('pauseFor / resumeFor: a stop does not lift with a park or an off switch; those lift with their cause', () => {
     const bots = [profile(A), profile(B)];
     const r = rig({ bots });
     const a = set(r, A);
@@ -269,7 +372,7 @@ describe('RoutineStore', () => {
     expect(r.store.get(a.routine.id)).toMatchObject({ state: 'paused', paused: { reason: 'stop' } });
   });
 
-  it('a pause takes back the routine\'s wake still queued; a stop takes over a park or off pause', () => {
+  it('a pause takes back the routine\'s wake still queued; a stop that stays takes over a park or off pause, the owner\'s Stop does not', () => {
     const r = rig();
     const a = set(r, A);
     const b = set(r, B);
@@ -282,12 +385,71 @@ describe('RoutineStore', () => {
     // Parked, then stopped: lifting the park does not resume it.
     expect(r.store.pauseFor(B, 'park')).toBe(1);
     expect(r.queued[1].state).toBe('dropped');
+    expect(r.store.pauseFor(B, 'stop', new Set([B]))).toBe(0);
+    expect(r.store.get(b.routine.id)).toMatchObject({ state: 'paused', paused: { reason: 'park' } });
     expect(r.store.pauseFor(B, 'stop')).toBe(1);
-    expect(r.store.get(b.routine.id)).toMatchObject({ state: 'paused', paused: { reason: 'stop' } });
+    expect(r.store.get(b.routine.id)).toMatchObject({ state: 'paused', paused: { reason: 'stop', stays: true } });
     expect(r.store.resumeFor(B, 'park')).toBe(0);
     expect(r.store.resumeFor(undefined, 'off')).toBe(0);
     // A stop again changes nothing; a bot's own pause is left as it is.
     expect(r.store.pauseFor(B, 'stop')).toBe(0);
+  });
+
+  it('resuming a rested bot brings back what the stop, an older build\'s stop or a park paused, at the next slot, also across a restart', async () => {
+    const r = rig();
+    const ids: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const x = set(r, A);
+      if (!x.ok) throw new Error('create');
+      ids.push(x.routine.id);
+    }
+    const [stopped, byOwner, stays, parked, off] = ids;
+    r.store.pause({ kind: 'owner' }, byOwner, true);
+    // One paused by the bots' off switch, one by stop_my_work, one by a park: set on disk.
+    r.store.pauseFor(A, 'stop', new Set([A]));
+    await r.store.flush();
+    const file = routinesPath(dir);
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const at = (id: string) => saved.routines.find((x: { id: string }) => x.id === id);
+    at(stays).paused.stays = true;
+    at(parked).paused.reason = 'park';
+    at(off).paused.reason = 'off';
+    fs.writeFileSync(file, JSON.stringify(saved));
+    clock += 5 * HOUR + 10 * MIN;
+    const again = r.make();
+    again.load();
+    // The owner pauses one of the stopped ones during the rest: it stays paused.
+    again.pause({ kind: 'owner' }, ids[5], true);
+    onBotLifecycle(again, A, 'resumed_rest');
+    const state = (id: string) => again.get(id)?.state;
+    expect(ids.map(state)).toEqual(['active', 'paused', 'paused', 'active', 'paused', 'paused']);
+    expect(again.get(stopped)?.nextDueAt).toBeGreaterThan(clock);
+    // No catch-up run for the slots slept through.
+    expect(again.tick()).toEqual([]);
+  });
+
+  it('Stop all takes over the off pause of a bot that is off, not put to rest: turned on, its routine stays paused', () => {
+    const r = rig();
+    const on = set(r, A);
+    const off = set(r, B);
+    if (!on.ok || !off.ok) throw new Error('create');
+    onBotLifecycle(r.store, B, 'disabled');
+    expect(r.store.pauseFor(undefined, 'stop', new Set([A]))).toBe(2);
+    expect(r.store.get(off.routine.id)).toMatchObject({ state: 'paused', paused: { reason: 'stop', stays: true } });
+    onBotLifecycle(r.store, B, 'enabled');
+    expect(r.store.get(off.routine.id)?.state).toBe('paused');
+    // The one put to rest comes back with its Resume.
+    onBotLifecycle(r.store, A, 'resumed_rest');
+    expect(r.store.get(on.routine.id)?.state).toBe('active');
+  });
+
+  it('a plain Resume leaves a stopped routine paused', () => {
+    const r = rig();
+    const a = set(r, A);
+    if (!a.ok) throw new Error('create');
+    r.store.pauseFor(A, 'stop', new Set([A]));
+    onBotLifecycle(r.store, A, 'resumed');
+    expect(r.store.get(a.routine.id)?.state).toBe('paused');
   });
 
   it('a pause also takes back the routine\'s wake parked with its bot, so a resumed bot does not run it', () => {

@@ -10,7 +10,7 @@ import { normWorktreePath } from './worktreeRows';
 
 const TTL_MS = 30_000;
 
-type ResolveRepo = (cwd: string) => Promise<{ ok: true; repoPath: string } | { ok: false }>;
+type ResolveRepo = (cwd: string) => Promise<{ ok: true; repoPath: string } | { ok: false; unread?: true }>;
 type ListWorktrees = (repoPath: string) => Promise<
   { ok: true; mainPath: string; worktrees: { path: string }[] } | { ok: false }
 >;
@@ -27,14 +27,14 @@ function fresh<T>(m: Map<string, { value: T; at: number }>, k: string, force: bo
   return !force && hit && Date.now() - hit.at < TTL_MS ? hit : null;
 }
 
-/** cwd → its worktree toplevel (null when not in a repo). */
+/** cwd → its worktree toplevel. Null when not in a repo; '' when its repo is not read, so that no other folder's is shown instead. */
 export async function resolveRepoCached(resolveRepo: ResolveRepo, cwd: string, force = false): Promise<string | null> {
   const hit = fresh(repoOf, cwd, force);
   if (hit) return hit.value;
   let value: string | null = null;
   try {
     const r = await resolveRepo(cwd);
-    value = r.ok ? r.repoPath : null;
+    value = r.ok ? r.repoPath : r.unread ? '' : null;
   } catch {
     value = null;
   }

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const send = vi.hoisted(() => vi.fn());
 vi.mock('../../pipe/handlers/_bridge', () => ({ sendToRenderer: send }));
-import { fitSidebarToBudget, handlePhoneWorkspaces, PHONE_WORKSPACES_REPLY_BUDGET_BYTES } from '../PhoneWorkspaces';
+import { fitSidebarToBudget, handlePhoneWorkspaces, PHONE_WORKSPACES_REPLY_BUDGET_BYTES, withWorkerSteps } from '../PhoneWorkspaces';
 import type { PhoneSidebarSnapshot } from '../../../shared/phoneFleetSidebar';
 let directory: string;
 const requestId = '01234567-89ab-4cde-8123-456789abcdef';
@@ -282,5 +282,15 @@ describe('phone workspace bridge', () => {
   it('does not dispatch arbitrary operations', async () => {
     await expect(handlePhoneWorkspaces('workspace.close', {}, () => null)).rejects.toThrow('Unsupported');
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('withWorkerSteps', () => {
+  it('lets a worker\'s steps out only for a known task with no signed-in connection, whatever the window sent', () => {
+    const origin = { kind: 'bot', botId: 'bot-1' };
+    const rows: Record<string, unknown> = { plain: { dispatch: { origin } }, signed: { dispatch: { origin, gatewayConnectors: ['mail'] } } };
+    const worker = (workspaceId: string) => ({ workspaceId, botId: 'bot-1', showSteps: true as const });
+    const out = withWorkerSteps({ workspaces: [], panes: [], botWorkers: ['plain', 'signed', 'unknown'].map(worker) } as never, (id) => rows[id] as never);
+    expect(out.botWorkers?.map((w) => [w.workspaceId, w.showSteps])).toEqual([['plain', true], ['signed', undefined], ['unknown', undefined]]);
   });
 });

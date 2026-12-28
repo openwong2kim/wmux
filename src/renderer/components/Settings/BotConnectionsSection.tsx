@@ -16,6 +16,7 @@ import type { FactoryBotRow } from '../Room/factoryPorts';
 import { getBotConnectorPort, useBotConnectors, type BotConnectorPort } from '../Room/botConnectors';
 import { otherConnectorsUsing, type ConnectorView } from '../../../shared/botConnector';
 import { ConnectionDialog } from './ConnectionDialog';
+import { tellAfterRemoval } from '../Connectors/tellAfterRemoval';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -39,7 +40,7 @@ export function RemoveConnection({ c, all, t, port, onDone }: { c: ConnectorView
   const remove = async () => {
     setBusy(true);
     try {
-      await port.remove({ id: c.id, deleteKeys });
+      if ((await port.remove({ id: c.id, deleteKeys })).ok) void tellAfterRemoval(c, t);
     } finally {
       setBusy(false);
       onDone();

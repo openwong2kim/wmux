@@ -11,7 +11,7 @@ import { getBotDirectory } from './botStore';
 import { getBotRuntime } from './BotRuntime';
 import { getWakeQueue, type WakeSinkApi } from './wakeQueue';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeTainted, type GuestProvenance } from './wakeTaint';
-import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, signedInRefusal } from './conversationMarks';
+import { foldersOfWords, noteFoldersShown, saveConversationNotes, TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteMarkRefusal, signedInRefusal } from './conversationMarks';
 import { getTaskLedger } from '../deck/taskLedgerHost';
 import { workflowWorkerPrompt } from './workflowPrompt';
 import { isWakeStoppedByOwner } from './factoryStop';
@@ -66,9 +66,23 @@ export function registerWorkflowRpc(router: FactoryRouter, p: WorkflowPorts): vo
   router.register(WORKFLOW_RPC.read, async (params, ctx) => {
     const bot = owner(ctx, p);
     if (!bot) return refuse('NOT_AUTHORIZED', 'workflow.read requires the owning factory bot');
-    if (params.workflowId === undefined) return { ok: true, workflows: p.store.list(bot.id, bot.workspaceId).map(workflowView) };
-    const workflow = typeof params.workflowId === 'string' ? p.store.get(params.workflowId, bot.id, bot.workspaceId) : null;
-    return workflow ? { ok: true, workflow: workflowView(workflow) } : refuse('NOT_FOUND', 'workflow not found');
+    const one = typeof params.workflowId === 'string' ? p.store.get(params.workflowId, bot.id, bot.workspaceId) : null;
+    const shown = params.workflowId === undefined ? p.store.list(bot.id, bot.workspaceId) : one ? [one] : [];
+    // Their steps and results may come from connected folders: noted first.
+    for (const w of shown) {
+      if (w.readFolders) noteFoldersShown(bot.id, w.readFolders);
+      for (const step of w.steps) {
+        const read = step.taskId ? p.rows().find((r) => r.id === step.taskId)?.dispatch?.readFolders : undefined;
+        if (read) noteFoldersShown(bot.id, read);
+      }
+    }
+    try {
+      await saveConversationNotes(bot.id);
+    } catch {
+      return refuse('FAILED_PRECONDITION', 'wmux could not save that this conversation reads the workflow; try again');
+    }
+    if (params.workflowId === undefined) return { ok: true, workflows: shown.map(workflowView) };
+    return one ? { ok: true, workflow: workflowView(one) } : refuse('NOT_FOUND', 'workflow not found');
   });
   router.register(WORKFLOW_RPC.create, async (params, ctx) => {
     const bot = owner(ctx, p);
@@ -78,7 +92,10 @@ export function registerWorkflowRpc(router: FactoryRouter, p: WorkflowPorts): vo
     if (p.guestSourced(bot.id) !== false) return refuse('FAILED_PRECONDITION', `workflow.create: ${GUEST_TURN_STARTS_NO_WORKERS}`);
     // Nor from a conversation that took in outside text, on any words.
     const tainted = (): boolean => (p.conversationTainted ?? conversationTainted)(bot.id) !== false;
-    if (tainted()) return refuse('FAILED_PRECONDITION', `workflow.create: ${TAINTED_CONVERSATION_SAVES_NOTHING}`);
+    if (tainted()) {
+      noteMarkRefusal(bot.id, 'tainted');
+      return refuse('FAILED_PRECONDITION', `workflow.create: ${TAINTED_CONVERSATION_SAVES_NOTHING}`);
+    }
     if (!validateWorkflowInput(params)) return refuse('INVALID_ARGUMENT', 'provide a stable clientWorkflowId, title and one to eight titled step prompts');
     try {
       // Judged again in the write's own turn: the same wake, still clean.
@@ -86,7 +103,7 @@ export function registerWorkflowRpc(router: FactoryRouter, p: WorkflowPorts): vo
         : p.guestSourced(bot.id) !== false ? `workflow.create: ${GUEST_TURN_STARTS_NO_WORKERS}`
         : tainted() ? `workflow.create: ${TAINTED_CONVERSATION_SAVES_NOTHING}` : null;
       const workflow = await p.store.create({ botId: bot.id, workspaceId: bot.workspaceId, repoKey: bot.repo.repoKey,
-        threadId: turn.threadId ?? GENERAL_THREAD, tainted: p.tainted(bot.id) !== false, guest: false }, params, refusal);
+        threadId: turn.threadId ?? GENERAL_THREAD, tainted: p.tainted(bot.id) !== false, guest: false, ...(foldersOfWords(bot.id) ? { readFolders: foldersOfWords(bot.id) ?? [] } : {}) }, params, refusal);
       await wakeReadyWorkflows(p, [workflow]);
       return { ok: true, workflow: workflowView(p.store.get(workflow.id, bot.id, bot.workspaceId) ?? workflow) };
     } catch (error) { return refuse('FAILED_PRECONDITION', String(error)); }
@@ -122,8 +139,10 @@ export function registerWorkflowRpc(router: FactoryRouter, p: WorkflowPorts): vo
       const step = claim.workflow.steps[claim.step];
       const predecessor = claim.workflow.steps[claim.step - 1]?.result;
       const prompt = workflowWorkerPrompt(step.prompt, predecessor);
+      const before = predecessor ? p.rows().find((r) => r.id === predecessor.taskId)?.dispatch?.readFolders : undefined;
+      const from = claim.workflow.readFolders || before ? [...new Set([...(claim.workflow.readFolders ?? []), ...(before ?? [])])] : undefined;
       const dispatch = await fanout({ prompt, titles: [step.title], preset: 'default', idempotencyKey: key, threadId: workflow.threadId }, ctx,
-        { id: workflow.id, step: claim.step, tainted: workflow.tainted, repoKey: workflow.repoKey, ...(predecessor?.headSha ? { baseSha: predecessor.headSha } : {}),
+        { id: workflow.id, step: claim.step, tainted: workflow.tainted, repoKey: workflow.repoKey, ...(predecessor?.headSha ? { baseSha: predecessor.headSha } : {}), ...(from ? { readFolders: from } : {}),
           onStartFailed: (reason) => { if (!p.active()) return; void blockAndWake(workflow.id, claim.step, reason).catch((error) => console.warn('[workflow] start failure persistence:', error)); } });
       if (!p.active()) return refuse('FAILED_PRECONDITION', 'workflow module stopped while fan-out was pending');
       if (!dispatch || typeof dispatch !== 'object' || !('ok' in dispatch) || dispatch.ok !== true

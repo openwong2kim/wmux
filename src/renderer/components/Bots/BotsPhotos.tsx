@@ -30,16 +30,18 @@ export function photoOnlyCard(card: Pick<RoomCardData, 'attachments' | 'body'>):
 /**
  * A file dropped on the window while the Bots page shows belongs to the open
  * composer. AppLayout owns the window-wide drop; the mounted composer
- * registers here (the newest registration takes it).
+ * registers here (the newest registration takes it). `registerDrop` names the
+ * drop to main, for files that go into a bot's work folder.
  */
-let dropTarget: ((paths: string[]) => void) | null = null;
-export function registerBotsDropTarget(take: (paths: string[]) => void): () => void {
+type BotsDrop = (paths: string[], registerDrop?: () => Promise<string | null>) => void;
+let dropTarget: BotsDrop | null = null;
+export function registerBotsDropTarget(take: BotsDrop): () => void {
   dropTarget = take;
   return () => { if (dropTarget === take) dropTarget = null; };
 }
-export function deliverBotsDrop(paths: string[]): boolean {
+export function deliverBotsDrop(paths: string[], registerDrop?: () => Promise<string | null>): boolean {
   if (!dropTarget) return false;
-  dropTarget(paths);
+  dropTarget(paths, registerDrop);
   return true;
 }
 

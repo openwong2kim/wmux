@@ -33,7 +33,32 @@ public sealed class OwnInputLedger
     private bool savedHave;
     private bool savedSent;
 
+    // The latest input that was not the helper's own, over all its actions.
+    private uint? personTick;
+
     public bool ActionSent => actionSent;
+
+    /// <summary>
+    /// How long ago the person last used the keyboard or the mouse, or null
+    /// when it was never read. Input nobody can tell from theirs (before the
+    /// helper's first own input, or a clock that cannot be read) is theirs.
+    /// </summary>
+    public uint? PersonIdle(uint lastInput, uint now)
+    {
+        SeePerson(lastInput, now);
+        return personTick is { } tick ? unchecked(now - tick) : null;
+    }
+
+    /// <summary>The person is there: seen another way than by GetLastInputInfo.</summary>
+    public void PersonSeen(uint now) => personTick = now;
+
+    private void SeePerson(uint lastInput, uint now)
+    {
+        // The clock wraps, so ticks can be compared over 24 days only. A helper can live longer.
+        if (haveOwn && !callOpen && unchecked(now - ownTick) > int.MaxValue / 2) haveOwn = false;
+        if (lastInput == 0) personTick = now;
+        else if (OwnUntil(now) is not { } own || ForegroundReturn.Later(lastInput, own)) personTick = lastInput;
+    }
 
     public void BeginAction(uint lastInput)
     {
@@ -54,6 +79,7 @@ public sealed class OwnInputLedger
     /// </summary>
     public void Note(bool call, uint now, uint lastBefore)
     {
+        SeePerson(lastBefore, now);
         if (!callOpen && ForegroundReturn.UserInputAfter(lastBefore, actionSince, OwnUntil(now)))
         {
             if (!userSeen || ForegroundReturn.Later(lastBefore, userSeenTick)) userSeenTick = lastBefore;
@@ -69,6 +95,12 @@ public sealed class OwnInputLedger
         haveOwn = true;
         callOpen = call;
         actionSent = true;
+    }
+
+    /// <summary>The system has only now handed on our last batch: its events are stamped up to here.</summary>
+    public void Arrived(uint now)
+    {
+        if (haveOwn && !callOpen) ownTick = now;
     }
 
     /// <summary>A UIA call returned: input after the slack is the user's again.</summary>

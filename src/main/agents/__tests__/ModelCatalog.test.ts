@@ -67,7 +67,7 @@ describe('ModelCatalog', () => {
     const run = vi.fn();
     const r = await make(run).list('claude');
     expect(r.status).toBe('static');
-    expect(r.models.map((m) => m.id)).toContain('claude-opus-5-5');
+    expect(r.models.map((m) => m.id)).toContain('claude-opus-5-6');
     expect(run).not.toHaveBeenCalled();
   });
 

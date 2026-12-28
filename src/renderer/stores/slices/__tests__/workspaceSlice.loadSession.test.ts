@@ -640,6 +640,20 @@ describe('loadSession — notification effects (#2294)', () => {
     }
   });
 
+  it('restores what blinks on a finished pane; anything unknown is the border', () => {
+    for (const [saved, loaded] of [['pane', 'pane'], ['pane-three', 'pane-three'], ['x', 'border'], [undefined, 'border']] as const) {
+      const store = createTestStore();
+      store.getState().loadSession(sessionWith({ finishedPaneMode: saved }));
+      expect((store.getState() as unknown as { finishedPaneMode: string }).finishedPaneMode).toBe(loaded);
+    }
+  });
+
+  it('restores how a finished pane blinks from a session without any workspace', () => {
+    const store = createTestStore();
+    store.getState().loadSession({ ...sessionWith({ finishedPaneMode: 'pane' }), workspaces: [] });
+    expect((store.getState() as unknown as { finishedPaneMode: string }).finishedPaneMode).toBe('pane');
+  });
+
   it('clamps a persisted opacity the way the setter does', () => {
     for (const [saved, loaded] of [[0.2, 0.6], [3, 1]] as const) {
       const store = createTestStore();
@@ -1677,6 +1691,21 @@ describe('loadSession — Claude resume-on-start setting (#1826)', () => {
     expect(store.getState().claudeResumeOnStart).toBe(true);
     store.getState().loadSession(sessionWith(false));
     expect(store.getState().claudeResumeOnStart).toBe(false);
+  });
+});
+
+describe("loadSession — a workspace's own choice to resume its agents", () => {
+  it('restores only an explicit boolean', () => {
+    const store = createTestStore();
+    const values: unknown[] = [true, false, 'true', 1, null, undefined];
+    const workspaces = values.map((value, i) => ({
+      id: `ws-${i}`, name: `W${i}`, rootPane: makeBrowserSurfaceTree('https://example.com'), activePaneId: 'pane-root',
+      ...(value !== undefined ? { resumeAgentsOnStart: value } : {}),
+    }));
+    const saved = JSON.parse(JSON.stringify({ workspaces, activeWorkspaceId: 'ws-0', sidebarVisible: true })) as SessionData;
+    store.getState().loadSession(saved);
+    expect(store.getState().workspaces.map((w) => w.resumeAgentsOnStart))
+      .toEqual([true, false, undefined, undefined, undefined, undefined]);
   });
 });
 

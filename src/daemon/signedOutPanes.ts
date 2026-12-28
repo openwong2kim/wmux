@@ -1,4 +1,4 @@
-import { authLostKey, type AuthLostAgent } from '../shared/agentAuthLost';
+import { authLostKey, type AuthLostAgent, type SignedOutAccount } from '../shared/agentAuthLost';
 
 /**
  * The panes whose own agent was seen signed out (its turn failed on the
@@ -9,24 +9,36 @@ import { authLostKey, type AuthLostAgent } from '../shared/agentAuthLost';
  * first proof that the pane's account works, or with the pane's agent.
  */
 export class SignedOutPanes {
-  private readonly keys = new Map<string, string>();
+  private readonly panes = new Map<string, { agent: AuthLostAgent; configDir: string | null }>();
 
   /** `sessionId` is empty for a loss no pane reported (a scheduled run). */
   note(sessionId: string, agent: AuthLostAgent, configDir: string | null): void {
-    if (sessionId) this.keys.set(sessionId, authLostKey(agent, configDir));
+    if (sessionId) this.panes.set(sessionId, { agent, configDir });
   }
 
   works(agent: AuthLostAgent, configDir: string | null): void {
     const key = authLostKey(agent, configDir);
-    for (const [id, k] of this.keys) if (k === key) this.keys.delete(id);
+    for (const [id, p] of this.panes) if (authLostKey(p.agent, p.configDir) === key) this.panes.delete(id);
   }
 
   /** The pane's agent ended or was replaced, or the pane closed. */
   drop(sessionId: string): void {
-    this.keys.delete(sessionId);
+    this.panes.delete(sessionId);
   }
 
   has(sessionId: string): boolean {
-    return this.keys.has(sessionId);
+    return this.panes.has(sessionId);
+  }
+
+  /** The signed-out accounts with their panes, for an app that was not running when they were reported. */
+  list(): SignedOutAccount[] {
+    const accounts = new Map<string, SignedOutAccount>();
+    for (const [id, { agent, configDir }] of this.panes) {
+      const key = authLostKey(agent, configDir);
+      const account = accounts.get(key);
+      if (account) account.sessionIds.push(id);
+      else accounts.set(key, { agent, configDir, sessionIds: [id] });
+    }
+    return [...accounts.values()];
   }
 }

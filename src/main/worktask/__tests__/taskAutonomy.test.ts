@@ -4,7 +4,6 @@ import path from 'node:path';
 import os from 'node:os';
 import { inheritTaskAutonomy, planOwnerDowngrades, reconcileOwnerDowngrades } from '../taskAutonomy';
 import { loadDeckAutonomy, loadWorkspaceMode, setWorkspaceMode } from '../../deck/deckAutonomyStore';
-import { buildWorkspaceFacts } from '../../workspace/workspaceFactsFeed';
 
 let dir: string;
 beforeEach(() => {
@@ -56,28 +55,6 @@ describe('inheritTaskAutonomy (A-2 precondition)', () => {
 
     expect(res).toEqual({ mode: 'off', written: false });
     expect(loadDeckAutonomy(dir)['ws task/../escape']).toBeUndefined();
-  });
-
-  it('is what makes the pushed fact table authorize a press at all', async () => {
-    // The end the precondition exists for: `decideApprovalPress` reads this row.
-    await setWorkspaceMode('ws-owner', 'danger', dir);
-    await inheritTaskAutonomy('ws-owner', 'ws-task', dir);
-
-    const rows = buildWorkspaceFacts({
-      push: async () => undefined,
-      ledger: () =>
-        ({
-          list: () => [{ taskWorkspaceId: 'ws-task' }],
-        }) as never,
-      autonomy: () => loadDeckAutonomy(dir),
-    });
-
-    expect(rows.find((r) => r.workspaceId === 'ws-task')).toEqual({
-      workspaceId: 'ws-task',
-      isTaskWorkspace: true,
-      autonomyMode: 'danger',
-      approvalPress: true,
-    });
   });
 });
 

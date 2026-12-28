@@ -58,20 +58,21 @@ export class ForegroundLease {
       // The label, never the key: the key carries pane ids.
       throw new ComputerError('input_busy', `${this.holder.label} is using the desktop`);
     }
-    const busy = this.holder?.agentKey === agent.key ? this.holder.busy : 0;
-    this.holder = { agentKey: agent.key, label: agent.label, lastUsedAt: now, busy: busy + 1 };
+    const own = this.holder?.agentKey === agent.key ? this.holder : null;
+    this.holder = { agentKey: agent.key, label: agent.label, lastUsedAt: own?.lastUsedAt ?? -Infinity, busy: (own?.busy ?? 0) + 1 };
     return { agentKey: agent.key, epoch: this.epoch };
   }
 
   /**
    * The request `ticket` was taken for settled: the idle time starts now. A
    * no-op once a stop cleared the lease it was taken in, even when the same
-   * agent has taken the lease again since.
+   * agent has taken the lease again since. `sentNothing`: the request ended
+   * with no input sent, so it starts no idle time for the others to wait out.
    */
-  touch(ticket: LeaseTicket, now: number): void {
+  touch(ticket: LeaseTicket, now: number, sentNothing = false): void {
     if (!this.holder || ticket.epoch !== this.epoch || this.holder.agentKey !== ticket.agentKey) return;
     this.holder.busy = Math.max(0, this.holder.busy - 1);
-    this.holder.lastUsedAt = now;
+    if (!sentNothing) this.holder.lastUsedAt = now;
   }
 
   /** The label of the agent holding it now, or null. */
@@ -185,6 +186,8 @@ export interface LaneRequest {
   modifiers?: Modifier[];
   text?: string;
   direction?: ScrollDirection;
+  /** The user never lends the front, or the agent asked for background input: the helper may send Ctrl and Shift chords there. */
+  background?: boolean;
 }
 
 /**
@@ -194,13 +197,16 @@ export interface LaneRequest {
  * win32, row for row the Windows helper's Core `Background.ActionRefusal`
  * (native/computer-use-windows/src/Core/Background.cs):
  *   - scroll: left or right only. The vertical wheel is posted to an Edit or
- *     RichEdit control, and the helper answers needs_foreground for any
+ *     RichEdit control (`background`: also to a toolkit window), and the helper answers needs_foreground for any
  *     other window;
  *   - click: the middle button, any modifiers, a right click with more than
  *     one click. A right click and a double or triple left click are posted
- *     to a Chromium or Electron window, and the helper answers
+ *     to a Chromium or Electron window (`background`: also a toolkit window), and the helper answers
  *     needs_foreground for any other window;
- *   - hotkey: only with modifiers (one without is a plain key there);
+ *   - hotkey: only with modifiers (one without is a plain key there). With
+ *     `background`, Ctrl and Shift go to the helper first: it sends them to
+ *     the windows that was measured with, and answers needs_foreground for
+ *     any other;
  *   - type: text that can move focus (Core `Background.MovesFocus`);
  *   - pressKey, setValue: never. setValue is a UIA call, which brings a
  *     covered window to the front, so the helper answers needs_foreground
@@ -230,7 +236,7 @@ export function foregroundCertain(req: LaneRequest, os: HelperHello['os']): bool
       return button === 'right' && (req.clickCount ?? 1) > 1;
     }
     case 'hotkey':
-      return (req.modifiers?.length ?? 0) > 0;
+      return (req.modifiers ?? []).some((m) => !req.background || (m !== 'ctrl' && m !== 'shift'));
     case 'type':
       return typeof req.text === 'string' && textMovesFocus(req.text);
     default:

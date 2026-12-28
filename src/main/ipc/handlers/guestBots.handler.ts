@@ -108,6 +108,7 @@ export async function listGuestBots(dc: Pick<DaemonClient, 'rpc' | 'isConnected'
     return {
       ok: true,
       guests: guests as GuestBotView[],
+      wholeSince: typeof res.wholeSince === 'number' ? res.wholeSince : null,
       gates: { enabled: bool(g.enabled), serverRunning: bool(g.serverRunning), transcript: bool(g.transcript), input: bool(g.input), secureTransport: bool(g.secureTransport) },
       workspaces: workspaces.list(),
     };

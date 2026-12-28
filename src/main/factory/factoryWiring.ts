@@ -69,9 +69,18 @@ import { onBotHook, type BotHookEvent } from './botHooks';
 import { normalizeRepoKey } from './repoWatch';
 import { setFactoryTriggerPorts, type BotDirectoryApi, type FactLogApi, type FactoryTrustApi } from './triggerEngine';
 import { ROOM_ATTACHMENTS_DIRNAME, RoomAttachmentStore, cardImages, getRoomAttachmentStore, setRoomAttachmentStore } from './roomAttachments';
-import { ROOM_FILES_DIRNAME, RoomFileStore, setRoomFileStore } from './roomFiles';
+import { ROOM_FILES_DIRNAME, RoomFileStore, getRoomFileStore, setRoomFileStore } from './roomFiles';
+import { noteWebApart, postApartResults, webApart } from './webApart';
+import { setSavedTextFolders, setSignedInStaysOut } from './conversationMarks';
+import { foldersAtStart, foldersOfJob, foldersOfRoutine } from './rememberedTexts';
+import { getSavedFrom } from './savedFrom';
+import { botResearchRoot } from './botFolderPath';
 import { capBody, getRoomWriter, oneLine, setFactoryRoomPorts, type FactoryRoomPorts, type RoomBotHookEvent, type RoomWriter, type RunningWake } from './roomWriter';
 import { getBotRuntime, setBotRuntimePorts } from './BotRuntime';
+import { placeSources } from './botWeb';
+import { addNowOf, ownerWordsOf } from './ownerAsked';
+import { startedBefore } from './earlierRuns';
+import { offerFreshRun } from './freshRun';
 import { getHandoffRouter, summarizeHandoff } from './handoffRouter';
 import { taskIdOfFactId } from './wakePrompt';
 import { getApprovalService } from './approvals';
@@ -102,6 +111,8 @@ import { liveNoChangesCheck } from './noChangesCheck';
 import { TaskBranchCache, setBotTaskSources } from './botTasks';
 import { WORKSPACES_LOADING, installLateStopSweep, setFactoryStopPorts, type FactoryStopPorts } from './factoryStop';
 import { getRoutineStore } from './routines';
+import { fileWatchReady } from './fileWatch';
+import { noteRoutineStopped, routineStopped } from './routineRuns';
 import { getGroupStore } from './groupStore';
 import { getAgentSlots } from './agentSlots';
 import { getWorkerResumePorts, isTaskOwnWorkerPane, isWslWorkerPane, reclaimedWorkerState, stopResumedWorker, stopResumedWorkers, workerWorkspaceOf, type WorkerSessionInfo, type WorkerSessionRecordOf } from './workerReclaim';
@@ -438,6 +449,7 @@ export function runningWakeOf(botId: string): RunningWake | null {
     reasonKind: r.kind,
     ...(taskIds.size === 1 ? { taskId: [...taskIds][0] } : {}),
     ...(ownerCardId ? { ownerCardId } : {}),
+    ...(r.kind === 'human' && r.fresh ? { sentAgainAt: item.enqueuedAt } : {}),
   };
 }
 
@@ -861,22 +873,47 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
     uiLocale: uiLocaleNow,
     group: (workspaceId, threadId) => getGroupStore()?.byThread(workspaceId, threadId) ?? null,
   });
+  setSignedInStaysOut(webApart);
+  // Here, not in a module's start: the first turn after a launch asks already.
+  setSavedTextFolders((origin) => getSavedFrom(deps.wmuxDir()).foldersOf(origin));
   setBotRuntimePorts({
+    rememberedFolders: (bot) => foldersAtStart(deps.wmuxDir(), bot),
+    jobFolders: (botId) => foldersOfJob(deps.wmuxDir(), botId),
+    routineFolders: (botId, id) => foldersOfRoutine(deps.wmuxDir(), botId, id),
     resolveFacts: (ids) => resolveFactsFrom(getFactLog(), ids),
     resolveHandoff: summarizeHandoff,
     taskHandoff: (item) => taskWakeHandoff(item.reason, (id) => getTaskLedger().get(id)),
     readThreadTail: (workspaceId, threadId, n, opts) => threadTail(getRoomWriter(), workspaceId, threadId, n, opts),
     wakeGuest: (item) => getWakeTaint()?.wakeGuest(item) ?? 'unknown',
-    wakeContext: (profile, item) => wakeContext(contextPorts(profile.id), profile, item),
+    wakeContext: (profile, item, renewedAt) => ({ ...wakeContext(contextPorts(profile.id), profile, item, renewedAt), startedBefore: startedBefore(item) }),
     wakeImages: (profile, item) => wakeImagesOf(getRoomWriter(), getRoomAttachmentStore(), profile, item),
-    onTurnDone: (profile, item) => getHandoffRouter()?.closeAnsweredInChat(profile.id, item),
+    offerFreshRun: (profile, item, conversation) => offerFreshRun(getRoomWriter(), profile, item, conversation),
+    ownerWords: (item) => ownerWordsOf(item, getRoomWriter(), (id) => getHandoffRouter()?.get(id), getWakeQueue()?.list?.() ?? []),
+    addNow: (profile, item) => addNowOf(item, profile.id, getRoomWriter(), getWakeQueue()?.list?.() ?? []),
+    onTurnDone: (profile, item) => {
+      placeSources(profile.id, getRoomWriter());
+      void getHandoffRouter()?.closeAnsweredInChat(profile.id, item);
+    },
     // The runtime starts before these modules (modules.ts): a wake restored
     // at launch waits for its handoff, thread and routine to be readable.
     // The taint tracker too: no turn's conversation is marked by a guess
     // (BotRuntime.ts taintReady waits for it past this wait as well).
-    contextReady: () => getRoomWriter() !== null && getHandoffRouter() !== null && getRoutineStore() !== null && getWakeTaint() !== null,
+    contextReady: () => getRoomWriter() !== null && getHandoffRouter() !== null && getRoutineStore() !== null && getWakeTaint() !== null && fileWatchReady(),
     // A bot on My Hermes (myHermesTurn.ts): its 1:1 chat must hold no other
     // bot's or guest's card, and a wake it is not sent says why there.
+    postApartResults: (profile, item, factIds, files) => postApartResults({
+      writer: getRoomWriter, task: (id) => getTaskLedger().get(id), factTask: (id) => resolveFactsFrom(getFactLog(), [id])[0]?.ref?.taskId ?? null, fileStore: getRoomFileStore, taskRoot: (id) => botResearchRoot(deps.wmuxDir(), id),
+    }, profile, item, factIds, files),
+    runOfAnswer: (handoffId) => {
+      const taskId = getHandoffRouter()?.answerTask(handoffId);
+      return (taskId && getTaskLedger().get(taskId)?.dispatch?.routineRun) || null;
+    },
+    routineStopped,
+    noteRoutineStopped: (profile, item) => noteRoutineStopped(getRoomWriter(), profile, item),
+    noteWebApart: (profile, item, conversation, facts) => {
+      noteWebApart(getRoomWriter(), profile, item, conversation, facts);
+      if (item.reason.kind === 'handoff' || item.reason.kind === 'mention') getHandoffRouter()?.sendBackApart({ workspaceId: profile.workspaceId, botId: profile.id, role: profile.role }, item.reason.handoffId);
+    },
     ownHermesRoomClean: (profile) => ownHermesRoomClean(getRoomWriter(), profile.workspaceId, profile.id),
     noteOwnHermesRefusal: (profile, item, why, code) => {
       noticeBot({ factLog: getFactLog, wakes: getWakeQueue }, {
@@ -950,10 +987,10 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
   const daemon = (): Daemon | null => deps.getDaemonClient?.() ?? null;
 
   /** The Bots page re-reads its bots (and their tasks) on any BOT_EVENT. */
-  const pushBotsChanged = (): void => {
+  const pushBotsChanged = (botId?: string): void => {
     try {
       const win = deps.getMainWindow?.();
-      if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, { type: 'bots-changed' });
+      if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, { type: 'bots-changed', ...(botId ? { botId } : {}) });
     } catch {
       /* best effort */
     }
@@ -1094,6 +1131,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
         },
         folderKept: (taskId) => getTaskFolderPorts()?.store.get(taskId)?.state === 'kept_dirty',
         waiting: () => getAgentSlots()?.waiting() ?? [],
+        starting: () => getAgentSlots()?.starting() ?? [],
         branches: (rows) => branches.branches(rows),
         prFacts: () => prFactsOf(getFactLog()),
       });
@@ -1104,7 +1142,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
         gates: getSharedTaskGateRunner,
         stopWorker: (entry, opts) => stopTaskWorker(entry, daemon, taskWorkspacePtys, { ...opts, sessionRecordOf: (id) => botWorkerSessionRecord(id) }),
         isOff: () => !settings().enabled,
-        pauseRoutines: (botId) => getRoutineStore()?.pauseFor(botId, 'stop') ?? 0,
+        pauseRoutines: (botId, resting) => getRoutineStore()?.pauseFor(botId, 'stop', resting) ?? 0,
         blockWorkflows: (botId) => getBotWorkflowStore()?.blockFor(botId) ?? Promise.resolve(0),
         stopResumed: async (botId) => {
           const p = getWorkerResumePorts();
@@ -1135,7 +1173,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
       });
       offTasks.push(installLateStopSweep({ ...stopPorts, onTransition: (fn) => ledger.onTransition(fn) }));
       offTasks.push(ledger.onTransition((t) => {
-        if (t.entry.dispatch?.origin.kind === 'bot') pushBotsChanged();
+        if (t.entry.dispatch?.origin.kind === 'bot') pushBotsChanged(t.entry.dispatch.origin.botId);
       }));
       const offPrFacts = getFactLog()?.subscribe((f) => {
         if (f.kind === 'pr.opened' || f.kind === 'pr.merged' || f.kind === 'pr.closed') pushBotsChanged();

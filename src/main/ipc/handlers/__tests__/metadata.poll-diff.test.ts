@@ -30,7 +30,7 @@ vi.mock('../../../metadata/MetadataCollector', () => ({
   },
 }));
 vi.mock('../../../metadata/PrStatusCache', () => ({
-  prStatusCache: { get: vi.fn(async () => null) },
+  prStatusCache: { lookupFailed: () => false, get: vi.fn(async () => null) },
 }));
 
 /** Fake visible window that records webContents.send payloads. */

@@ -35,6 +35,7 @@ const TABS = [
 function register(options: { live?: boolean } = {}) {
   const router = dispatchAsClaimedCaller(new RpcRouter());
   const cdp = {
+    botOfTab: () => undefined,
     getTarget: vi.fn(() => null),
     listTargets: vi.fn(() => []),
     getCdpPort: vi.fn(() => 18800),

@@ -76,6 +76,7 @@ describe('PR owner nudge', () => {
   it.each([
     ['pr.ci_failed', '[wmux] PR #123: CI failed — gh pr checks 123'],
     ['pr.merge_conflict', '[wmux] PR #123: merge conflict — gh pr view 123'],
+    ['pr.checks_cancelled', '[wmux] PR #123: a check was cancelled, none failed — gh pr checks 123'],
     ['pr.review_comment', '[wmux] PR #123: new review comment — gh pr view 123 --comments'],
     ['pr.checks_passed', '[wmux] PR #123: checks passed, ready for review — gh pr view 123'],
   ])('%s → one line to the pane whose checkout is the PR', async (kind, line) => {
@@ -85,6 +86,13 @@ describe('PR owner nudge', () => {
     expect(calls()).toEqual([
       { ptyId: PTY, ownerWorkspaceId: WS, incarnationId: 'inc-1', text: line, prs: [{ number: 123, url: URL }] },
     ]);
+  });
+
+  it.each(['merged', 'closed'])('a queued CI line is dropped when the PR is %s before it is typed', async (state) => {
+    receivePrOwnerEvent(prEvent('pr.ci_failed'));
+    notePanePr(PTY, { url: URL, state });
+    await windowElapses();
+    expect(submit).not.toHaveBeenCalled();
   });
 
   it('checks passed is off by default, and only it', async () => {

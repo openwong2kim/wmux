@@ -219,3 +219,26 @@ describe('getPageForScope write intent on Live Chrome', () => {
     ).rejects.toThrow(AGENT_WINDOW_SCOPE_CODE);
   });
 });
+
+describe('the keyboard of a page that is handed out', () => {
+  const handedOut = async (workspaceBackend: string | undefined) => {
+    const own = { press: vi.fn(async () => undefined) };
+    const page = { ...makeFakePage('agent-tab'), keyboard: own };
+    const { press } = own;
+    const info = { workspaceBackend, targets: LIVE_INFO.targets };
+    const { engine } = engineWith(page, info);
+    mockSendRpc.mockResolvedValue(info);
+    const got = await engine.getPageForScope(SCOPE, { intent: 'write' });
+    await got!.keyboard.press('z');
+    return { own: press.mock.calls.length, main: mockSendRpc.mock.calls.filter(([m]) => m === 'browser.press.cdp').map(([, p]) => p) };
+  };
+
+  it('goes through main for an in-app tab, also when the backend is not known, and is Playwright\'s own for Chrome', async () => {
+    for (const backend of ['builtin', undefined]) {
+      mockSendRpc.mockClear();
+      expect(await handedOut(backend), String(backend)).toEqual({ own: 0, main: [expect.objectContaining({ key: 'z', surfaceId: 'agent-tab', workspaceId: 'ws-1' })] });
+    }
+    mockSendRpc.mockClear();
+    expect(await handedOut('chrome')).toEqual({ own: 1, main: [] });
+  });
+});

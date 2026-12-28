@@ -19,6 +19,8 @@ export const DELIVERY_RESERVE_MS = 21_000;
 
 export interface PaneInputState {
   hasDraft?: boolean;
+  /** The box holds wmux's own unsent paste and no key came since: the draft is not a person's. */
+  unsentPasteHeld?: boolean;
   keyInputIdleMs?: number;
   keyInputQuiet?: boolean;
   /** The daemon's key-input counter: one per write that can act on the screen. */
@@ -43,7 +45,7 @@ export interface AgentBaseline {
 /** Quiet now: no draft, and keys idle for the window (an older daemon without
  *  the idle time answers with its short quiet flag). Pure. */
 export function isPaneQuiet(s: PaneInputState, quietMs = QUIET_INPUT_MS): boolean {
-  if (s.hasDraft === true) return false;
+  if (s.hasDraft === true && s.unsentPasteHeld !== true) return false;
   if (typeof s.keyInputIdleMs === 'number') return s.keyInputIdleMs >= quietMs;
   return s.keyInputQuiet !== false;
 }

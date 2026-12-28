@@ -112,6 +112,32 @@ describe('in-process frames on the RPC lane', () => {
     expect(calls('browser.type.cdp')[0]).toMatchObject({ text: '4111' });
   });
 
+  it('searches frames for q too', async () => {
+    answer();
+    const out = textOf(await tool('browser_snapshot')({ q: 'card' }));
+    expect(out).toContain('(q="card": matching elements only)');
+    expect(calls('browser.frames.read')[0]).toMatchObject({ q: 'card' });
+    // A pattern runs in the page: main is told when to stop it.
+    expect(calls('browser.evaluate').some((p) => p.timeoutMs === 5000)).toBe(true);
+    // An element's place among its twins comes back with it for the next listing.
+    answer({ 'browser.frames.read': () => ({ frames: [{ value: { text: '  [ref=9] input name="cc"', entries: [{ ref: 9, role: 'input', name: 'cc', kindIndex: 3 }] } }], nextRef: 10 }) });
+    await tool('browser_snapshot')({ q: 'card' });
+    await tool('browser_snapshot')({});
+    expect((calls('browser.frames.read').at(-1)?.frames as Array<{ prior: unknown[] }>)[0].prior).toEqual([{ ref: 9, role: 'input', name: 'cc', kindIndex: 3 }]);
+  });
+
+  it('asks main for two presses on a double click, and never reports one press as two', async () => {
+    answer({ 'browser.click.cdp': (p) => ({ ok: true, dispatch: 'mouse', clickCount: p.clickCount ?? 1 }) });
+    await tool('browser_snapshot')({});
+    expect(textOf(await tool('browser_click')({ ref: '0', double: true }))).toContain('Clicked (double)');
+    expect(calls('browser.click.cdp').at(-1)).toMatchObject({ clickCount: 2 });
+    // An older main process ignores the count.
+    answer({ 'browser.click.cdp': () => ({ ok: true, dispatch: 'mouse' }) });
+    const once = await tool('browser_click')({ ref: '0', double: true });
+    expect(once.isError).toBe(true);
+    expect(textOf(once)).toContain('clicked once, not twice');
+  });
+
   it('redacts what is typed into a password field inside a frame', async () => {
     answer({
       'browser.frames.read': (p) => {

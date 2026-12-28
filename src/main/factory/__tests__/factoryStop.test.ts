@@ -2,6 +2,7 @@
 // cancelled ("stopped by owner") without waking their bots, running gates
 // cancelled, worker processes stopped; idempotent; the main window only.
 import * as fs from 'node:fs';
+import { onBotHalted } from '../botHalts';
 import { __resetHandForTesting, getHandGrants } from '../handGrants';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -91,6 +92,39 @@ function ports(over: Partial<FactoryStopPorts> = {}) {
 }
 
 describe('stopFactoryWork', () => {
+  it('puts the bots the owner stopped to rest before their turn is interrupted, and no others', async () => {
+    const calls: string[] = [];
+    const run = async (scope: Parameters<typeof stopFactoryWork>[1], over: Partial<FactoryStopPorts> = {}) => {
+      calls.length = 0;
+      const { p, runtime } = ports(over);
+      runtime.interrupt.mockImplementation((id: string) => { calls.push(`interrupt ${id}`); return { ok: true }; });
+      await stopFactoryWork({ ...p, runtime: () => ({ ...runtime, rest: (id: string, by: string) => { calls.push(`rest ${id} ${by}`); return id === LEAD; }, }) }, scope);
+      return [...calls];
+    };
+    expect(await run({ botId: LEAD })).toEqual([`rest ${LEAD} bot`, `interrupt ${LEAD}`]);
+    expect(await run({})).toEqual([`rest ${LEAD} all`, `interrupt ${LEAD}`, `rest ${TRIAGE} all`]);
+    expect(await run({ botId: LEAD, keepTurn: true })).toEqual([]);
+    expect(await run({ off: true })).toEqual([`interrupt ${LEAD}`]);
+    expect(await run({}, { isOff: () => true })).toEqual([`interrupt ${LEAD}`]);
+    // Only a bot that rests gets its routines back with Resume.
+    const pauseRoutines = vi.fn(() => 0);
+    const { p, runtime } = ports({ pauseRoutines });
+    const r = await stopFactoryWork({ ...p, runtime: () => ({ ...runtime, rest: (id: string) => id === LEAD }) });
+    expect(pauseRoutines).toHaveBeenCalledWith(undefined, new Set([LEAD]));
+    expect(r.botsRested).toBe(1);
+  });
+
+  it('reaches what runs beside a bot whose turn is over, and one listener that fails keeps no other from it', async () => {
+    const heard: Array<string | null> = [];
+    const off = [onBotHalted(() => { throw new Error('no'); }), onBotHalted((id) => heard.push(id))];
+    const { p } = ports({ runtime: () => ({ currentTurn: () => null, interrupt: () => ({ ok: false, code: 'not_running' }) }) });
+    await stopFactoryWork(p, { botId: TRIAGE });
+    expect(heard).toEqual([TRIAGE]);
+    await stopFactoryWork(p, {});
+    expect(heard).toEqual([TRIAGE, LEAD, TRIAGE]);
+    off.forEach((f) => f());
+  });
+
   it('takes back the panes the owner handed the stopped bot, and only that bot\'s', async () => {
     __resetHandForTesting();
     const live = () => ({ live: true });
@@ -359,10 +393,17 @@ describe('stopFactoryWork', () => {
     const pauseRoutines = vi.fn((botId?: string) => (botId ? 1 : 3));
     const one = await stopFactoryWork(ports({ pauseRoutines }).p, { botId: TRIAGE });
     expect(one).toMatchObject({ ok: true, routinesPaused: 1 });
-    expect(pauseRoutines).toHaveBeenLastCalledWith(TRIAGE);
+    expect(pauseRoutines).toHaveBeenLastCalledWith(TRIAGE, new Set());
     const all = await stopFactoryWork(ports({ pauseRoutines }).p);
     expect(all).toMatchObject({ ok: true, routinesPaused: 3 });
-    expect(pauseRoutines).toHaveBeenLastCalledWith(undefined);
+    expect(pauseRoutines).toHaveBeenLastCalledWith(undefined, new Set());
+    // stop_my_work, turning the bots off, and a stop retried while they are off: Resume does not undo them.
+    await stopFactoryWork(ports({ pauseRoutines }).p, { botId: TRIAGE, keepTurn: true });
+    expect(pauseRoutines).toHaveBeenLastCalledWith(TRIAGE, undefined);
+    await stopFactoryWork(ports({ pauseRoutines }).p, { off: true });
+    expect(pauseRoutines).toHaveBeenLastCalledWith(undefined, undefined);
+    await stopFactoryWork(ports({ pauseRoutines, isOff: () => true }).p);
+    expect(pauseRoutines).toHaveBeenLastCalledWith(undefined, undefined);
     const broken = await stopFactoryWork(ports({ pauseRoutines: () => { throw new Error('disk'); } }).p);
     expect(broken).toMatchObject({ ok: false, code: 'partial' });
     expect(broken.routinesPaused).toBeUndefined();

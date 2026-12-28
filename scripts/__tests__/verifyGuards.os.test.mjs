@@ -81,6 +81,25 @@ describe('guardTests', () => {
     }
   });
 
+  it('finds a guard by its name, committed or not, and names one the change renamed away', () => {
+    const root = tempRepo();
+    try {
+      const at = (name) => `src/shared/__tests__/${name}`;
+      for (const name of ['old.guard.test.ts', 'kept.driftguard.test.ts', 'slow.guard.runtime.test.ts', 'fitGuard.test.ts']) write(root, at(name), '');
+      write(root, 'rig/sim/x.guard.test.ts', '');
+      git(root, 'add', '-A');
+      git(root, 'commit', '-q', '-m', 'base');
+      const base = git(root, 'rev-parse', 'HEAD');
+      fs.renameSync(path.join(root, at('old.guard.test.ts')), path.join(root, at('old.test.ts')));
+      write(root, at('new.guard.os.test.ts'), '');
+      const { run, missing } = guardTests({ root, base });
+      expect(run.sort()).toEqual([at('kept.driftguard.test.ts'), at('new.guard.os.test.ts')]);
+      expect(missing).toEqual([at('old.guard.test.ts')]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('has nothing to run when neither the base nor the tree has a list', () => {
     const root = tempRepo();
     try {
@@ -134,6 +153,17 @@ describe('this repository\'s guard list', () => {
       expect(entry, entry).toMatch(/^(?:(?:src|integrations)\/.*__tests__\/.*\.test\.tsx?|scripts\/__tests__\/.*\.test\.mjs|relay\/__tests__\/.*\.test\.ts)$/);
       expect(entry, entry).not.toMatch(/\.runtime\.test\./);
     }
+  });
+
+  it('adds every guard named as one', () => {
+    const { run, missing } = guardTests({ root: REPO_ROOT, base: '' });
+    expect(run).toEqual(expect.arrayContaining([
+      'src/shared/__tests__/windowsHide.guard.test.ts',
+      'src/shared/__tests__/tokenUsageProviderList.guard.test.ts',
+      'src/main/account/__tests__/spawnRouting.driftguard.test.ts',
+      'src/renderer/stores/slices/__tests__/activeWorkspaceIdAssignment.guard.test.ts',
+    ]));
+    expect(missing).toEqual([]);
   });
 
   it('is what verify.sh runs after the related tests', () => {

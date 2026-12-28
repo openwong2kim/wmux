@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { botsStopPort, stopAllSummary, stopBotSummary, stopTaskSummary, stoppedWorkOf, toastStoppedWork } from '../botsStop';
+import { botsStopPort, offRoutinesText, restConfirmText, restingByStopAll, resumeAllBots, stopAllSummary, stopBotSummary, stopTaskSummary, stoppedWorkOf, toastStoppedWork } from '../botsStop';
 import type { FactoryBotPort } from '../../Room/factoryPorts';
 
 const t = (key: string, vars?: Record<string, string | number>) => `${key}${vars ? JSON.stringify(vars) : ''}`;
@@ -52,6 +52,65 @@ describe('a partial stop carries main\'s reason', () => {
     expect(stoppedWorkOf({ stoppedWork: { workers: 0, tasks: 1, ok: false, message: why } })).toEqual({ workers: 0, tasks: 1, ok: false, message: why });
     toastStoppedWork({ stoppedWork: { workers: 0, tasks: 1, ok: false, message: why } }, t, { pushToast }, {});
     expect(pushToast.mock.calls[0][0]).toMatchObject({ message: `settings.factory.offStopFailed ${why}`, level: 'error' });
+  });
+});
+
+describe('Stop and rest', () => {
+  const routine = (botId: string, state: string, reason?: string) => ({ botId, state, ...(reason ? { paused: { reason, at: 1 } } : {}) }) as never;
+
+  it('the confirm counts the routines that go quiet and come back with Resume', () => {
+    const list = [routine('a', 'active'), routine('a', 'paused', 'park'), routine('a', 'paused', 'owner'), routine('a', 'paused', 'stop'), routine('a', 'done'), routine('b', 'active')];
+    expect(restConfirmText('Lead', ['a'], list, t)).toBe('botsPage.stop.restConfirm{"name":"Lead"} botsPage.stop.routines{"count":3}');
+    expect(restConfirmText(null, ['b'], list, t)).toBe('botsPage.stop.allRestConfirm botsPage.stop.routinesOne');
+    expect(restConfirmText('Lead', ['a'], [], t)).toBe('botsPage.stop.restConfirm{"name":"Lead"}');
+    // Not read yet, or not readable: never looks like none.
+    expect(restConfirmText('Lead', ['a'], undefined, t)).toBe('botsPage.stop.restConfirm{"name":"Lead"} botsPage.stop.routinesUnread');
+  });
+
+  it('Resume all resumes only the bots Stop all put to rest, and names a refusal', async () => {
+    const row = (id: string, parked?: object, enabled = true) => ({ bot: { id, name: id, enabled, ...(parked ? { parked } : {}) }, status: null }) as never;
+    const rows = [row('a', { reason: 'human', at: 1, byStop: 'all' }), row('b', { reason: 'human', at: 1, byStop: 'bot' }), row('c', { reason: 'human', at: 1 }), row('d'), row('e', { reason: 'human', at: 1, byStop: 'all' }, false), row('f', { reason: 'human', at: 1, byStop: 'all' })];
+    expect(restingByStopAll(rows).map((r) => r.bot.id)).toEqual(['a', 'f']);
+    const act = vi.fn(async (_a: string, id: string) => (id === 'f' ? { ok: false, message: 'no' } : { ok: true }));
+    const pushToast = vi.fn();
+    await resumeAllBots(rows, act as never, t, { pushToast });
+    expect(act.mock.calls.map((c) => c[1])).toEqual(['a', 'f']);
+    expect(pushToast.mock.calls.map((c) => c[0].message)).toEqual(['room.bot.actionFailed{"name":"f","reason":"no"}', 'botsPage.stop.resumedAll{"count":1}']);
+  });
+
+  it('Resume all leaves a bot that was paused again while it ran', async () => {
+    const parks = new Map([['a', 1], ['b', 1]]);
+    const rows = [...parks].map(([id, at]) => ({ bot: { id, name: id, enabled: true, parked: { reason: 'human', at, byStop: 'all' } }, status: null })) as never;
+    // As main answers: a park named by its time is lifted only while it is that one.
+    const act = vi.fn(async (_a: string, id: string, parkedAt?: number) => {
+      if (parkedAt !== undefined && parks.get(id) !== parkedAt) return { ok: false, code: 'park_changed', message: 'changed' };
+      parks.delete(id);
+      // While the first one resumes, the owner resumes the second and pauses it again.
+      if (id === 'a') parks.set('b', 2);
+      return { ok: true };
+    });
+    const pushToast = vi.fn();
+    await resumeAllBots(rows, act as never, t, { pushToast });
+    expect([...parks]).toEqual([['b', 2]]);
+    // The owner's own pause is no failure to report.
+    expect(pushToast.mock.calls.map((c) => c[0].message)).toEqual(['botsPage.stop.resumedAll{"count":1}']);
+  });
+
+  it('Stop all says when it also pauses routines of bots that are off', () => {
+    const row = (id: string, enabled: boolean, parked?: object) => ({ bot: { id, enabled, ...(parked ? { parked } : {}) }, status: null }) as never;
+    const rows = [row('on', true), row('off', false)];
+    const said = 'botsPage.stop.routinesOff';
+    expect(offRoutinesText(rows, false, [routine('off', 'paused', 'off')], t)).toBe(said);
+    expect(offRoutinesText(rows, false, [routine('off', 'active')], t)).toBe(said);
+    // Paused already until the owner acts, or of a bot that is on: nothing to say.
+    expect(offRoutinesText(rows, false, [routine('off', 'paused', 'owner'), routine('off', 'paused', 'stop'), routine('off', 'done'), routine('on', 'active')], t)).toBe('');
+    // One resting by an earlier Stop keeps its place: Resume brings its routines back.
+    expect(offRoutinesText([row('off', false, { reason: 'human', at: 1, byStop: 'all' })], false, [routine('off', 'paused', 'off')], t)).toBe('');
+    // With "Run bots" off every bot is off.
+    expect(offRoutinesText(rows, true, [routine('on', 'paused', 'off')], t)).toBe(said);
+    // Not read: said while any bot is off.
+    expect(offRoutinesText(rows, false, undefined, t)).toBe(said);
+    expect(offRoutinesText([row('on', true)], false, undefined, t)).toBe('');
   });
 });
 

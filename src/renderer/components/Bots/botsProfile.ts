@@ -10,13 +10,20 @@
 // ROOM_POST_SURFACE_TOOLS): it answers in its own 1:1 with its Hermes's own
 // tools, so it has its own short list, checked against that surface.
 
-import { isCoordinatorBot, isOwnHermesEngine, type BotEngine, type BotProfile, type BotRole, type BotTemplate, type BotWorkerAgent } from '../../../shared/bot';
+import { botEngineGatesTools, isCoordinatorBot, isHermesEngine, isOwnHermesEngine, type BotEngine, type BotProfile, type BotRole, type BotTemplate, type BotWorkerAgent } from '../../../shared/bot';
 import { ROOM_POST_SURFACE_TOOLS, SHARED_SURFACE, type BotToolName } from '../../../shared/botSurface';
+import { trashesInFolders } from '../../../shared/botFolderChange';
 import { CLAUDE_EFFORT_LEVELS, claudeModelLabel } from '../../../shared/claudeModels';
 import { validateBotBrainModel, validateFanoutModel } from '../../../shared/fanoutPreset';
 import { DEFAULT_BOT_WORKER_AGENT, botWorkerAgentLabel, validateBotWorkerAgent } from '../../../shared/botWorkerAgent';
 
 /** Owner phrases in display order: the i18n key and the tools it stands for. */
+/** Only a bot that reads the owner's folders proposes changes there. */
+const CAN_DO_FOLDERS = 'botsPage.canDo.folders';
+const CAN_DO_FOLDERS_NO_TRASH = 'botsPage.canDo.foldersNoTrash';
+/** Only where wmux can hold the app's tools back per call (appAsks.ts). */
+const CAN_DO_APPS = 'botsPage.canDo.apps';
+
 export const CAN_DO_PHRASES: ReadonlyArray<{ key: string; tools: readonly BotToolName[] }> = [
   { key: 'botsPage.canDo.talk', tools: ['room_post', 'room_read', 'room_search', 'handoff_send', 'bot_list'] },
   { key: 'botsPage.canDo.ask', tools: ['ask_person', 'question_close'] },
@@ -31,18 +38,25 @@ export const CAN_DO_PHRASES: ReadonlyArray<{ key: string; tools: readonly BotToo
   { key: 'botsPage.canDo.routines', tools: ['routine_set', 'routine_list', 'routine_pause'] },
   { key: 'botsPage.canDo.skills', tools: ['skill_propose', 'skill_read'] },
   { key: 'bots.memory.canDo', tools: ['memory_update'] },
+  { key: 'botsPage.canDo.files', tools: ['folder_move'] },
+  { key: CAN_DO_FOLDERS, tools: ['folder_propose'] },
+  { key: CAN_DO_APPS, tools: ['app_ask'] },
   { key: 'botsPage.canDo.stop', tools: ['stop_my_work'] },
   { key: 'botsPage.canDo.approval', tools: ['approval_request', 'approval_list'] },
   { key: 'botsPage.canDo.secrets', tools: ['secret_request', 'secret_list', 'login_request'] },
 ];
 
+/** What folder_move alone lets a bot do. */
+export const CAN_DO_FILES_HERMES = 'botsPage.canDo.filesSort';
+
 /** The Coordinator template's one extra power (reads in every workspace). */
 export const CAN_DO_COORDINATOR = 'botsPage.canDo.coordinator';
 
 /** Surface tools with no owner phrase: event feeds the bot reads to follow
- *  the factory, not powers the owner grants, and look_suggest, which works
- *  only in a look around the owner turns on per bot. */
-export const CAN_DO_UNLISTED: ReadonlySet<BotToolName> = new Set<BotToolName>(['fact_poll', 'look_suggest']);
+ *  the factory, not powers the owner grants, look_suggest, which works only in
+ *  a look around the owner turns on per bot, and web_read, which has a switch
+ *  of its own in the bot's settings. */
+export const CAN_DO_UNLISTED: ReadonlySet<BotToolName> = new Set<BotToolName>(['fact_poll', 'look_suggest', 'web_read']);
 
 /** A My Hermes bot's phrases: the wmux tools it holds (room_post), then its
  *  Hermes's own tools (no wmux tool stands for them). */
@@ -54,12 +68,17 @@ export const CAN_DO_MY_HERMES: ReadonlyArray<{ key: string; tools: readonly stri
 /** What a My Hermes bot cannot do that every other bot can. */
 export const CANNOT_DO_MY_HERMES = 'botsPage.canDo.myHermesCannot';
 
-/** The i18n keys of what a bot can do, in display order. Pure. */
-export function botCanDo(bot: { role: BotRole; template?: BotTemplate; engine?: BotEngine }): string[] {
+/** The system wmux runs on; tests have none. */
+export const systemHere = (): string => (globalThis as { electronAPI?: { platform?: string } }).electronAPI?.platform ?? 'darwin';
+
+/** The i18n keys of what a bot can do, in display order. */
+export function botCanDo(bot: { role: BotRole; template?: BotTemplate; engine?: BotEngine }, platform = systemHere()): string[] {
   if (isOwnHermesEngine(bot.engine)) {
     return CAN_DO_MY_HERMES.filter((p) => p.tools.every((tool) => ROOM_POST_SURFACE_TOOLS.has(tool))).map((p) => p.key);
   }
-  const keys = CAN_DO_PHRASES.filter((p) => p.tools.some((tool) => SHARED_SURFACE.tools.has(tool))).map((p) => p.key);
+  // A Hermes bot has folder_move, but no tool that reads or writes a file.
+  const hermes = isHermesEngine(bot.engine);
+  const keys = CAN_DO_PHRASES.filter((p) => p.tools.some((tool) => SHARED_SURFACE.tools.has(tool)) && !(hermes && p.key === CAN_DO_FOLDERS) && (p.key !== CAN_DO_APPS || botEngineGatesTools(bot.engine))).map((p) => (hermes && p.key === 'botsPage.canDo.files' ? CAN_DO_FILES_HERMES : p.key === CAN_DO_FOLDERS && !trashesInFolders(platform) ? CAN_DO_FOLDERS_NO_TRASH : p.key));
   return isCoordinatorBot(bot) ? [...keys, CAN_DO_COORDINATOR] : keys;
 }
 

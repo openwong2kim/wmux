@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useStore } from '../stores';
+import { UNATTENDED_QUESTION } from '../../shared/screenRules/unattended';
 import type { AgentStatus, NotificationCategory, NotificationType, Pane, Workspace } from '../../shared/types';
 import type { AgentSlug } from '../../shared/events';
 import { playNotificationSound } from './useNotificationSound';
@@ -951,6 +952,11 @@ export function useNotificationListener() {
         // signal for a pane whose previous turn ended on a question.
         if (typeof pendingQuestion === 'string') {
           state.setSurfacePendingQuestion(ptyId, pendingQuestion);
+        } else if (typeof rest.agentStatus === 'string' && rest.agentStatus !== 'awaiting_input'
+          && useStore.getState().surfacePendingQuestion[ptyId] === UNATTENDED_QUESTION) {
+          // Read off the screen, so any later state means it is not there any
+          // more (answered with No, claude is gone and no turn ever ends).
+          state.setSurfacePendingQuestion(ptyId, null);
         }
         // Same shape again: main truncates, every turn boundary writes it, and
         // '' clears.

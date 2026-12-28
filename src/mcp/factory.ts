@@ -84,7 +84,7 @@ registerToolModule({
         + 'Cards an external guest agent wrote (and cards written in a turn one started) are left out; include_guest returns '
         + 'them only in a turn an external guest\'s message started, and is refused in any other.',
       {
-        thread_id: THREAD_ID.optional(),
+        thread_id: THREAD_ID.optional().describe('A room thread, as in room_post.'),
         since_seq: z.number().int().min(0).optional().describe('Cards after this seq.'),
         limit: z.number().int().min(1).max(ROOM_LIMITS.PAGE).optional(),
         workspace_id: z.string().min(1).max(80).optional().describe('HQ bot: another workspace\'s room.'),
@@ -123,7 +123,7 @@ registerToolModule({
         to_bot_id: BOT_ID.optional().describe('The bot to wake (bot_list); required for a message.'),
         to_workspace_id: z.string().min(1).max(80).optional(),
         reply_to: z.string().min(1).max(100).optional().describe('The handoff this answers.'),
-        thread_id: THREAD_ID.optional(),
+        thread_id: THREAD_ID.optional().describe('A room thread, as in room_post.'),
         refs: REFS,
         next: z.array(BOT_ID).min(1).max(HANDOFF_LIMITS.MAX_RELAY).optional().describe('Dispatch, coordinator only: the bots that follow, in order.'),
       },

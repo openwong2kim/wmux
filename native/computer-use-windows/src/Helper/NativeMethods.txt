@@ -51,6 +51,7 @@ SetForegroundWindow
 GetGUIThreadInfo
 GetAncestor
 WindowFromPoint
+FindWindowEx
 GetWindowRect
 GetCursorPos
 SetCursorPos
@@ -77,6 +78,10 @@ VerQueryValue
 SendInput
 MapVirtualKey
 GetAsyncKeyState
+AttachThreadInput
+GetKeyboardState
+SetKeyboardState
+GetCurrentThreadId
 // Background (posted) input
 PostMessage
 IsWindowEnabled
@@ -84,6 +89,7 @@ ScreenToClient
 GetClientRect
 GetLastInputInfo
 MonitorFromPoint
+MonitorFromRect
 IVirtualDesktopManager
 OpenInputDesktop
 CloseDesktop

@@ -22,7 +22,9 @@ import { wrapHandler } from '../wrapHandler';
 import { getBotStore } from '../../factory/botStore';
 import { getBotRuntime, type BotRuntime } from '../../factory/BotRuntime';
 import { getFactorySettings, getFactorySettingsStore, type FactorySettings } from '../../factory/factorySettings';
-import { createBotFromFolder, createTeamFromFolder, greetNewBot, suggestBotRepo, type BotRepoDeps, type BotRepoSuggestDeps } from '../../factory/botCreate';
+import { createBotFromFolder, createTeamFromFolder, greetNewBot, checkPickedRepo, suggestBotRepo, type BotRepoDeps, type BotRepoSuggestDeps } from '../../factory/botCreate';
+import { runFromCard, type FreshRunResult } from '../../factory/freshRun';
+import { getRoomWriter } from '../../factory/roomWriter';
 import { getWakeQueue } from '../../factory/wakeQueue';
 import type {
   FactoryBotAvatarPickResult,
@@ -62,7 +64,7 @@ import { getHermesHost, type HermesHost } from '../../factory/hermesHost';
 import type { HermesReadiness, MyHermesStatus } from '../../../shared/hermesEngine';
 import { confirmMyHermesNatively, myHermesBindRefusal, myHermesStatus, type MyHermesBindDeps, type MyHermesConfirm } from '../../factory/myHermesBind';
 import { getGroupStore } from '../../factory/groupStore';
-import { checkClaudeApiKey, getClaudeApiKeyStore, type ClaudeApiKeyCheck, type ClaudeApiKeySetResult, type ClaudeApiKeyStatus, type ClaudeApiKeyStore } from '../../factory/claudeApiKey';
+import { checkClaudeApiKey, getClaudeApiKeyStore, resolveBotClaudeAuth, type ClaudeApiKeyCheck, type ClaudeApiKeySetResult, type ClaudeApiKeyStatus, type ClaudeApiKeyStore } from '../../factory/claudeApiKey';
 
 export interface FactoryBotRow {
   bot: BotProfile;
@@ -155,6 +157,20 @@ export function factoryBotNewConversationHandler(
   };
 }
 
+/** FACTORY_BOT_RERUN's body: the sender check, the card's ids, then
+ *  freshRun.ts runFromCard. */
+export function factoryBotRerunHandler(
+  getWindow: () => BrowserWindow | null,
+  run: (workspaceId: string, cardId: string) => Promise<FreshRunResult> = (ws, id) => runFromCard(getRoomWriter(), getWakeQueue(), ws, id),
+): (e: { sender?: unknown; senderFrame?: unknown }, req?: unknown) => Promise<FreshRunResult | { ok: false; code: string; message: string }> {
+  return async (e, req) => {
+    if (!isMainWindowSender(e, getWindow())) return { ok: false, code: 'operator_only', message: 'only the main window may send a message again' };
+    const r = req && typeof req === 'object' && !Array.isArray(req) ? (req as { workspaceId?: unknown; cardId?: unknown }) : {};
+    if (typeof r.workspaceId !== 'string' || typeof r.cardId !== 'string') return { ok: false, code: 'invalid_argument', message: 'workspaceId and cardId are required' };
+    return run(r.workspaceId, r.cardId);
+  };
+}
+
 /** FACTORY_WORKER_RESUME's body: the sender check, the task id, then the
  *  owner's resume (workerReclaim.ts ownerResumeWorker, which the phone's
  *  Resume runs too). */
@@ -190,6 +206,7 @@ export function factoryTaskApplyHandler(
 
 const DEFAULT_READINESS_DEPS: EngineReadinessDeps = {
   claudeExecutable: resolveClaudeExecutable,
+  claudeAuth: () => resolveBotClaudeAuth(),
   credential: async () => {
     // The folder the bot engine's claude reads (it inherits main's env).
     const r = await loadClaudeCredential(botClaudeConfigDir());
@@ -307,6 +324,7 @@ function defaultEngineLoginDeps(getWindow: () => BrowserWindow | null): Omit<Eng
     openTab: async (shell, initialCommand) =>
       (await sendToRenderer(getWindow, 'surface.new', { ...(shell ? { shell } : {}), initialCommand, signIn: true }, { timeoutMs: 15_000 })) as { ptyId?: unknown; error?: unknown } | null,
     windowsShell: () => new ShellDetector().getDefault(),
+    claudeExecutable: resolveClaudeExecutable,
   };
 }
 
@@ -327,13 +345,16 @@ export function factoryHermesReadinessHandler(
  *  model` against wmux's Hermes home; main window only. */
 export function factoryHermesSetupHandler(
   getWindow: () => BrowserWindow | null,
-  deps: Omit<EngineLoginDeps, 'platform' | 'configDir'> & { platform?: NodeJS.Platform; host?: () => Pick<HermesHost, 'setupLine'> },
+  deps: Omit<EngineLoginDeps, 'platform' | 'configDir'> & { platform?: NodeJS.Platform; host?: () => Pick<HermesHost, 'setupLine' | 'setupBlocked'> },
 ): (e: { sender?: unknown; senderFrame?: unknown }) => Promise<void> {
   return async (e) => {
     if (!isMainWindowSender(e, getWindow())) throw new Error('only the main window may start the Hermes setup');
     const platform = deps.platform ?? process.platform;
     const shell = platform === 'win32' ? deps.windowsShell() : undefined;
-    const line = (deps.host ?? getHermesHost)().setupLine(platform, shell);
+    const host = (deps.host ?? getHermesHost)();
+    const blocked = host.setupBlocked();
+    if (blocked) throw new Error(blocked);
+    const line = host.setupLine(platform, shell);
     if (line === null) throw new Error('wmux could not find Hermes, or cannot type its setup in this shell.');
     let r: Awaited<ReturnType<EngineLoginDeps['openTab']>>;
     try {
@@ -515,6 +536,18 @@ export function factoryBotSuggestRepoHandler(
   };
 }
 
+/** FACTORY_BOT_CHECK_REPO's body: the sender check, then what the folder the
+ *  owner picked is (as the create that names it would find). */
+export function factoryBotCheckRepoHandler(
+  getWindow: () => BrowserWindow | null,
+  deps: BotRepoSuggestDeps = {},
+): (e: { sender?: unknown; senderFrame?: unknown }, req: unknown) => Promise<FactoryBotRepoSuggestion> {
+  return async (e, req) => {
+    if (!isMainWindowSender(e, getWindow())) return { ok: false, code: 'operator_only' };
+    return checkPickedRepo(req && typeof req === 'object' ? (req as { folder?: unknown }).folder : undefined, deps);
+  };
+}
+
 /** The picker over Electron: the open dialog on the main window, the file's
  *  size, `nativeImage` as the decoder. An isolated instance
  *  (WMUX_DATA_SUFFIX) started with WMUX_TEST_AVATAR_FILE takes that file
@@ -648,22 +681,39 @@ export function factoryClaudeAuthHandlers(
   const denied = { ok: false as const, code: 'operator_only' as const, message: 'only the main window may do this' };
   const failed = { ok: false as const, code: 'error' as const, message: 'The request failed.' };
   type E = { sender?: unknown; senderFrame?: unknown };
+  // Counts the saves and removals: one that waited for its check while a
+  // later one came in changes nothing.
+  let latest = 0;
   return {
     status: (e: E): ClaudeApiKeyStatus | null => {
       if (!isMainWindowSender(e, getWindow())) return null;
       try { return store().status(); } catch { return null; }
     },
-    setKey: (e: E, req: unknown): ClaudeApiKeySetResult | typeof denied | typeof failed => {
+    // The key is tried before it is saved, so one the API refuses never takes
+    // the place of a key that works. No answer from the API saves it unchecked,
+    // and so does a 403, which a proxy on the way or a key without the right to
+    // list models gives too.
+    setKey: async (e: E, req: unknown): Promise<(Extract<ClaudeApiKeySetResult, { ok: true }> & { checked: ClaudeApiKeyCheck }) | (Extract<ClaudeApiKeySetResult, { ok: false }>) | { ok: false; code: 'refused'; status?: number; message: string } | { ok: false; code: 'error'; message: string } | typeof denied | typeof failed> => {
       if (!isMainWindowSender(e, getWindow())) return denied;
       try {
         const key = req && typeof req === 'object' ? (req as { key?: unknown }).key : undefined;
-        return store().set(key);
+        const vetted = store().vet(key);
+        if (!vetted.ok) return vetted;
+        const mine = ++latest;
+        const checked = await check(vetted.key);
+        if (mine !== latest) return { ok: false, code: 'error', message: 'The key was changed again meanwhile.' };
+        if (!checked.ok && checked.code === 'invalid_key' && checked.status !== 403) {
+          return { ok: false, code: 'refused', message: 'The Claude API refused this key.', ...(checked.status !== undefined ? { status: checked.status } : {}) };
+        }
+        const saved = store().set(vetted.key);
+        return saved.ok ? { ...saved, checked } : saved;
       } catch {
         return failed;
       }
     },
     removeKey: (e: E): { ok: boolean; status?: ClaudeApiKeyStatus } => {
       if (!isMainWindowSender(e, getWindow())) return { ok: false };
+      latest += 1;
       try {
         const s = store();
         return s.remove() ? { ok: true, status: s.status() } : { ok: false };
@@ -710,10 +760,12 @@ export function registerFactoryHandlers(
     IPC.FACTORY_BOT_PICK_AVATAR,
     IPC.FACTORY_BOT_SET_AVATAR,
     IPC.FACTORY_BOT_SUGGEST_REPO,
+    IPC.FACTORY_BOT_CHECK_REPO,
     IPC.FACTORY_BOT_CLEAR_REMOVED,
     IPC.FACTORY_STOP_ALL,
     IPC.FACTORY_STOP_BOT,
     IPC.FACTORY_BOT_NEW_CONVERSATION,
+    IPC.FACTORY_BOT_RERUN,
     IPC.FACTORY_STOP_TASK,
     IPC.FACTORY_WORKER_RESUME,
     IPC.FACTORY_TASK_APPLY,
@@ -787,6 +839,7 @@ export function registerFactoryHandlers(
   ipcMain.handle(IPC.FACTORY_BOT_SET_AVATAR, wrapHandler(IPC.FACTORY_BOT_SET_AVATAR, factoryBotSetAvatarHandler(getWindow)));
 
   ipcMain.handle(IPC.FACTORY_BOT_SUGGEST_REPO, wrapHandler(IPC.FACTORY_BOT_SUGGEST_REPO, factoryBotSuggestRepoHandler(getWindow, suggestDeps)));
+  ipcMain.handle(IPC.FACTORY_BOT_CHECK_REPO, wrapHandler(IPC.FACTORY_BOT_CHECK_REPO, factoryBotCheckRepoHandler(getWindow)));
 
   ipcMain.handle(IPC.FACTORY_BOT_CLEAR_REMOVED, wrapHandler(IPC.FACTORY_BOT_CLEAR_REMOVED, factoryBotClearRemovedHandler(getWindow)));
 
@@ -795,6 +848,8 @@ export function registerFactoryHandlers(
   ipcMain.handle(IPC.FACTORY_STOP_BOT, wrapHandler(IPC.FACTORY_STOP_BOT, factoryStopHandler(getWindow, 'bot')));
 
   ipcMain.handle(IPC.FACTORY_BOT_NEW_CONVERSATION, wrapHandler(IPC.FACTORY_BOT_NEW_CONVERSATION, factoryBotNewConversationHandler(getWindow)));
+
+  ipcMain.handle(IPC.FACTORY_BOT_RERUN, wrapHandler(IPC.FACTORY_BOT_RERUN, factoryBotRerunHandler(getWindow)));
 
   ipcMain.handle(IPC.FACTORY_STOP_TASK, wrapHandler(IPC.FACTORY_STOP_TASK, factoryStopHandler(getWindow, 'task')));
 

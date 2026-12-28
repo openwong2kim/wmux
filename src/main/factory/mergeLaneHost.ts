@@ -636,6 +636,12 @@ export class MergeLaneHost {
 // ── Module ─────────────────────────────────────────────────────────────────
 
 let approvalHost: ApprovalMergeHost | null = null;
+let laneEffects: (() => readonly MergeEffect[]) | null = null;
+
+/** The merge outbox's rows, or null while the lane host is not up. */
+export function mergeEffects(): readonly MergeEffect[] | null {
+  return laneEffects?.() ?? null;
+}
 
 /** The executor's side for owner and rule approvals (approvals.ts), or null
  *  while the merge lane host is not running. */
@@ -770,6 +776,7 @@ async function productionHost(deps: FactoryHostDeps): Promise<{ host: MergeLaneH
     return log.readWhere(0, (f) => f.at >= since && LANE_FACT_KINDS.has(f.kind), 1000).facts;
   };
   const host = laneHost;
+  laneEffects = () => effects.list();
   approvalHost = {
     enqueue: (r, approvedBy) => effects.enqueueApproval({
       requestId: r.requestId, approvedBy, repoKey: r.repoKey, repoPath: r.repoPath, prNumber: r.prNumber as number, expectHead: r.headSha as string,
@@ -818,6 +825,7 @@ export function createMergeLaneModule(deps: FactoryHostDeps): FactoryModuleHandl
     async dispose() {
       disposed = true;
       approvalHost = null;
+      laneEffects = null;
       off?.();
       off = null;
       laneHost?.dispose();

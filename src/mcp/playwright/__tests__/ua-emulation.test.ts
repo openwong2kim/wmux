@@ -4,8 +4,12 @@ import {
   activeTouchSession,
   applyUserAgentEmulation,
   clearUserAgentEmulation,
+  confirmDisplayPixelRatio,
+  emulatedPixelRatio,
   hasUserAgentEmulation,
   reassertUserAgentEmulation,
+  resizePresetPage,
+  useDisplayPixelRatio,
 } from '../ua-emulation';
 
 // A device preset is one identity, not a UA string with some hardware left over
@@ -292,5 +296,87 @@ describe('activeTouchSession', () => {
     await clearUserAgentEmulation(h.context);
 
     expect(activeTouchSession(h.page)).toBeUndefined();
+  });
+});
+
+describe('the pixel ratio of a preset', () => {
+  /** A page that follows its window, on a display with `ratio`. */
+  const windowPage = (h: ReturnType<typeof harness>, ratio: () => number) =>
+    Object.assign(h.page, { viewportSize: () => null, evaluate: async () => ratio() });
+  const lastMetrics = (sent: Sent[]) =>
+    sent.filter((s) => s.method === 'Emulation.setDeviceMetricsOverride').at(-1)?.params;
+  const apply = (h: ReturnType<typeof harness>, deviceScaleFactor = 3) =>
+    applyUserAgentEmulation(h.context, h.page, IPHONE_UA, null, { ...IPHONE_METRICS, deviceScaleFactor });
+
+  it('follows the display when the preset has the same ratio', async () => {
+    const h = harness();
+    windowPage(h, () => 1);
+    await apply(h, 1);
+    expect(lastMetrics(h.sent)).toMatchObject({ width: 390, deviceScaleFactor: 0 });
+    expect(emulatedPixelRatio(h.page)).toBeUndefined();
+  });
+
+  it('stays to be checked after the switch until it is confirmed', async () => {
+    const h = harness();
+    windowPage(h, () => 2);
+    await apply(h);
+    expect(emulatedPixelRatio(h.page)).toEqual({ ratio: 3, display: 2 });
+    await useDisplayPixelRatio(h.page);
+    expect(lastMetrics(h.sent)).toMatchObject({ width: 390, mobile: true, deviceScaleFactor: 0 });
+    expect(emulatedPixelRatio(h.page)).toEqual({ ratio: 3, display: 2 });
+    confirmDisplayPixelRatio(h.page);
+    expect(emulatedPixelRatio(h.page)).toBeUndefined();
+  });
+
+  it("does not take the previous preset's ratio for the display's", async () => {
+    const h = harness();
+    let ratio = 2;
+    windowPage(h, () => ratio);
+    await apply(h);
+    // The page still answers with the preset that was just cleared.
+    ratio = 3;
+    await apply(h);
+    expect(emulatedPixelRatio(h.page)).toEqual({ ratio: 3, display: 2 });
+    await clearUserAgentEmulation(h.context);
+
+    const unknown = harness(); // Playwright holds a viewport: the ratio is not read
+    await apply(unknown);
+    windowPage(unknown, () => 3);
+    await apply(unknown);
+    expect(emulatedPixelRatio(unknown.page)).toEqual({ ratio: 3 });
+  });
+
+  it('does not wait for a hung tab, nor for ever for the tab in use', async () => {
+    const h = harness();
+    const hung = h.makePage();
+    h.pages.push(hung);
+    await apply(h);
+    const never = () => new Promise(() => undefined);
+    const sessions = await Promise.all(vi.mocked(h.context.newCDPSession).mock.results.map((r) => r.value as { send: ReturnType<typeof vi.fn> }));
+    // Sessions are opened for the tab in use first, then for the other one.
+    sessions[1].send.mockImplementation(never);
+    await useDisplayPixelRatio(h.page);
+
+    vi.useFakeTimers();
+    try {
+      sessions[0].send.mockImplementation(never);
+      const refused = expect(useDisplayPixelRatio(h.page)).rejects.toThrow('did not answer');
+      await vi.advanceTimersByTimeAsync(2_000);
+      await refused;
+      // Not confirmed: the next action is checked again.
+      expect(emulatedPixelRatio(h.page)).toMatchObject({ ratio: 3 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a resize under the preset through the switch, also beside a Playwright viewport', async () => {
+    const h = harness();
+    await apply(h);
+    expect(await resizePresetPage(h.page, { width: 500, height: 900 })).toBe(true);
+    expect(h.page.setViewportSize).toHaveBeenCalledWith({ width: 500, height: 900 });
+    expect(lastMetrics(h.sent)).toMatchObject({ width: 500, height: 900, deviceScaleFactor: 3 });
+    await useDisplayPixelRatio(h.page);
+    expect(lastMetrics(h.sent)).toMatchObject({ width: 500, height: 900, deviceScaleFactor: 0 });
   });
 });

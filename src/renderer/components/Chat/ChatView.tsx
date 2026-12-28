@@ -108,7 +108,9 @@ function ChatThread({ ptyId, data, onTerminal }: { ptyId: string; data: ReturnTy
   }, [canAttach, t]);
   const addPathsRef = useRef(addPaths);
   addPathsRef.current = addPaths;
-  useEffect(() => registerChatDropTarget(ptyId, (paths) => void addPathsRef.current(paths)), [ptyId]);
+  // Until the first status is read, what the agent takes is not known: a drop waits.
+  const statusRead = data.status.reason !== 'loading';
+  useEffect(() => (statusRead ? registerChatDropTarget(ptyId, (paths) => void addPathsRef.current(paths)) : undefined), [ptyId, statusRead]);
   const pasteImage = useCallback(async () => {
     if (!canAttach) { setAttachError(t('chat.attach.unsupported')); return; }
     const path = await window.clipboardAPI?.readImage?.(ptyId).catch(() => null);

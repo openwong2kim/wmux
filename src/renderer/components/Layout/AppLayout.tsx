@@ -1,15 +1,13 @@
 import { useEffect, useState, useRef, useCallback, useSyncExternalStore, lazy, Suspense } from 'react';
 import { HandDialogHost } from '../Bots/HandDialog';
 import { isBrowserBackend } from '../../../shared/browserBackend';
-import { deliverChatDrop } from '../Chat/chatAttachments';
-import { deliverBotsDrop } from '../Bots/BotsPhotos';
+import { useFileDrop } from './useFileDrop';
 import type { AgentSlug } from '../../../shared/events';
 import type { ResumeBinding } from '../../../shared/agentResume';
 import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
-import { loadLocale, t as translate } from '../../i18n';
+import { loadLocale } from '../../i18n';
 import { sessionLocaleOf } from '../../stores/slices/workspaceSlice';
-import { deliverMirrorDrop, showRemoteSendNotice } from '../Remote/mirrorFileSend';
 import Sidebar from '../Sidebar/Sidebar';
 import MiniSidebar from '../Sidebar/MiniSidebar';
 import { SidebarSlot } from './SidebarSlot';
@@ -109,7 +107,6 @@ import { usePaneDecorationChannel } from '../../plugins/usePaneDecorationChannel
 import { useIpc } from '../../hooks/useIpc';
 import type { SessionData, PaneLeaf, Pane, StashedPane, Surface, Workspace } from '../../../shared/types';
 import { FIRST_RUN_REOPEN_EVENT } from '../../../shared/firstRun';
-import { isFileDrag } from '../../../shared/dragDrop';
 import { terminalRegistry, watchColdFramePersistence } from '../../hooks/useTerminal';
 import { watchScrollbackBookmarks } from '../Terminal/scrollbackBookmarks';
 import { clearPersistedColdFrames, restoreColdFrames } from '../../terminal/coldFrame';
@@ -130,7 +127,6 @@ import AttachRemoteModal from '../Sidebar/AttachRemoteModal';
 import PhonePairDialog from '../StatusBar/PhonePairDialog';
 import { probeProjectConfig, maybeAutoApplyProjectLayout, workspaceProbeCwd } from '../../utils/projectConfigProbe';
 import { serializeTerminalBuffer } from '../../utils/scrollbackDump';
-import { pastePtyChunked } from '../../utils/clipboardChunk';
 import { isDaemonModeActive, setDaemonModeActive } from '../../daemon/daemonMode';
 import { noteDaemonConnected, noteDaemonDisconnected, noteDaemonGaveUp, noteDaemonReconnecting, notePaneReattached, notePaneWriteDropped, setDaemonLinkSurfaceResolver, type DaemonPaneRef } from '../../daemon/daemonLinkNotice';
 import { planAgentCandidateSeed, planLiveAgentSeed, asAgentSlug, markSeedAttempted } from '../../channels/agentCandidateSeed';
@@ -145,7 +141,6 @@ import {
   createDeadPaneRecovery,
   type DeadPaneSessionSnapshot,
 } from '../../../shared/ptyRecovery';
-import { isChatV2Covering } from '../ChatV2/coverage';
 import { overlayColors } from '../../utils/titlebarOverlay';
 import { multiviewGroupsForSave } from '../../utils/multiviewGroups';
 
@@ -518,6 +513,7 @@ function buildSessionData(dumped: Map<string, boolean>): SessionData {
     notificationRingEnabled: state.notificationRingEnabled,
     paneRingEnabled: state.paneRingEnabled,
     paneFlashEnabled: state.paneFlashEnabled,
+    finishedPaneMode: state.finishedPaneMode,
     taskbarFlashEnabled: state.taskbarFlashEnabled,
     taskbarBadgeEnabled: state.taskbarBadgeEnabled,
     paneGlowOpacity: state.paneGlowOpacity,
@@ -679,9 +675,21 @@ function usePendingInstallNotice(
     // user pressed Install again) replaces it instead of stacking a copy.
     let sacToastId: string | null = null;
 
-    const announce = (version: string, currentVersion: string): void => {
+    // Asked when it is said: whether the panes stay depends on the daemon
+    // connected right now (AutoUpdater.daemonOutlivesInstall).
+    const askKeepsPanes = async (): Promise<boolean> => await window.electronAPI.updater.keepsPanes?.().catch(() => false) ?? false;
+    // Says the toast on screen again when that answer has changed since.
+    let recheck: () => Promise<void> = async () => undefined;
+
+    const announce = async (version: string, currentVersion: string): Promise<void> => {
       if (cancelled || announcedVersion === version) return;
       announcedVersion = version;
+      const keepsPanes = await askKeepsPanes();
+      // The component went away, or a newer release took over, while asking.
+      if (cancelled || announcedVersion !== version) return;
+      show(version, currentVersion, keepsPanes);
+    };
+    const show = (version: string, currentVersion: string, keepsPanes: boolean): void => {
       if (announcedToastId) useStore.getState().dismissToast(announcedToastId);
       announcedToastId = useStore.getState().pushToast({
         level: 'info',
@@ -689,10 +697,12 @@ function usePendingInstallNotice(
         // t() interpolates; a hand-rolled `.replace()` chain substitutes only
         // the FIRST occurrence of each placeholder, so a locale that names a
         // version twice would silently ship a raw `{version}`.
-        message: t('update.readyToInstall', { version, current: currentVersion }),
+        message: keepsPanes
+          ? t('update.readyToInstallKeepsPanes', { version, current: currentVersion })
+          : t('update.readyToInstall', { version, current: currentVersion }),
         action: {
           label: t('update.installNow'),
-          // Every pane closes with the app — the toast is the last warning,
+          // Panes can close with the app — the toast is the last warning,
           // so the label says "install", not something softer.
           onClick: () => {
             installRequestedAt = Date.now();
@@ -701,7 +711,15 @@ function usePendingInstallNotice(
           },
         },
       });
+      const shown = announcedToastId;
+      recheck = async () => {
+        const now = await askKeepsPanes();
+        // Not one the user has closed, pressed, or a newer release replaced.
+        const open = announcedToastId === shown && useStore.getState().toasts.some((toast) => toast.id === shown);
+        if (!cancelled && open && now !== keepsPanes) show(version, currentVersion, now);
+      };
     };
+    const offDaemon = [window.electronAPI.daemon?.onConnected?.(() => void recheck()), window.electronAPI.daemon?.onDisconnected?.(() => void recheck())];
 
     // 1. What was ALREADY true when this mounted: a poll that finished before
     //    the window existed (or before this surface did).
@@ -806,7 +824,7 @@ function usePendingInstallNotice(
       });
     });
 
-    return () => { cancelled = true; unsubscribe?.(); unsubscribeError?.(); };
+    return () => { cancelled = true; unsubscribe?.(); unsubscribeError?.(); for (const off of offDaemon) off?.(); };
   }, [t]);
 }
 
@@ -1125,8 +1143,7 @@ export default function AppLayout() {
   }, [browserBackend, browserBackendHydrated]);
 
   // ─── File drop — handled in preload where File.path is accessible ──────
-  const [isDragging, setIsDragging] = useState(false);
-  const dragCounterRef = useRef(0);
+  const filesOverBots = useFileDrop();
   const sessionLoadedRef = useRef(false);
   // #1276: render-visible mirror of sessionLoadedRef, so the onboarding-start
   // effect re-runs when the session lands and the cheat-sheet gate reads the
@@ -1134,12 +1151,16 @@ export default function AppLayout() {
   // (the ref intentionally stays false then — see the save guards below).
   const [sessionLoaded, setSessionLoaded] = useState(false);
   const [sessionLoadFailed, setSessionLoadFailed] = useState(false);
+  // A clean recovery from corrupt session slots has no idea which folders the
+  // lost layout held; keep layout-dependent cleanup off while the dated marker
+  // says so.
+  const [sessionLayoutUnknown, setSessionLayoutUnknown] = useState(false);
   // New agent sessions counted by main, toward the sidebar's star row. Taken
   // only once the saved session is restored, so loadSession cannot drop them.
   useStarPromptSessionBridge(sessionLoaded);
   // Company seat worktrees nothing uses any more: swept once the saved
   // session is in the store (its folders are kept), and after a workspace goes.
-  useCompanySeatSweep(sessionLoaded);
+  useCompanySeatSweep(sessionLoaded, sessionLayoutUnknown);
   // Fix 0: monotonic startup generation counter. Each mount-effect run
   // bumps it; the startup catch only applies its fallback if its own
   // gen still matches the current ref. Prevents a stale startup from
@@ -1161,94 +1182,6 @@ export default function AppLayout() {
   // #582: monotonic reconcile cycle counter for clearer console logs —
   // distinguishes "1 cycle walking 4 workspaces" from "4 cycles" (#582).
   const reconcileCycleRef = useRef(0);
-
-  useEffect(() => {
-    // File drop via preload onFileDrop (reliable cross-platform)
-    const removeDrop = window.electronAPI.onFileDrop((paths, registerDrop) => {
-      setIsDragging(false);
-      dragCounterRef.current = 0;
-
-      const state = useStore.getState();
-      // The Bots page: a drop is photos for its open composer, never a path
-      // typed into a pane the page covers.
-      if (state.appRoute === 'bots') {
-        deliverBotsDrop(paths);
-        return;
-      }
-      const ws = state.workspaces.find((w) => w.id === state.activeWorkspaceId);
-      if (!ws) return;
-
-      const findLeaf = (pane: typeof ws.rootPane): PaneLeaf | null => {
-        if (pane.type === 'leaf') return pane.id === ws.activePaneId ? pane : null;
-        for (const child of pane.children) {
-          const found = findLeaf(child);
-          if (found) return found;
-        }
-        return null;
-      };
-      const leaf = findLeaf(ws.rootPane);
-      if (!leaf) return;
-
-      const activeSurface = leaf.surfaces.find((s) => s.id === leaf.activeSurfaceId);
-      // browser/editor/diff는 PTY가 없어 경로 붙여넣기 대상이 아님(J2 — diff 추가).
-      if (!activeSurface || isWorkSurfaceType(activeSurface.surfaceType)) return;
-      // Another PC's pane: a dropped path names a file on this machine, so the
-      // mirror showing it uploads the files to that PC and types their paths there.
-      if (activeSurface.surfaceType === 'remote-terminal') {
-        if (!deliverMirrorDrop(activeSurface.id, registerDrop)) {
-          showRemoteSendNotice('not-connected', translate('remote.hostFallback'));
-        }
-        return;
-      }
-
-      // Chat view shows the drop as a composer chip; typing the path into the
-      // hidden terminal would attach it where the user cannot see it. With no
-      // composer to take it, the drop is dropped — never typed into the PTY.
-      if ((activeSurface.viewMode === 'chat' && state.chatViewEnabled) || isChatV2Covering(activeSurface.ptyId)) {
-        if (activeSurface.ptyId) deliverChatDrop(activeSurface.ptyId, paths);
-        return;
-      }
-
-      const text = paths.map((p) => (p.includes(' ') ? `"${p}"` : p)).join(' ');
-      // Route the joined path string through the paste chunker. Single-file
-      // drops fit easily in one write, but a multi-file drop with long
-      // Windows paths (UNC, OneDrive, long-form Program Files) can blow
-      // through the main process's 100KB silent backstop. Chunking also
-      // paces the IPC writes so the conpty input pipe drains between
-      // sends. No bracketed-paste markers — drag-drop targets the prompt,
-      // not a paste-aware foreground app.
-      const surfacePtyId = activeSurface.ptyId;
-      void pastePtyChunked(
-        (d) => window.electronAPI.pty.write(surfacePtyId, d),
-        text,
-        null,
-      ).catch((err) => console.error('[wmux:drag-drop] chunk write failed:', err));
-    });
-
-    // Visual drag overlay
-    const onEnter = (e: DragEvent) => {
-      if (!isFileDrag(e.dataTransfer)) return;
-      e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-      dragCounterRef.current++;
-      if (dragCounterRef.current === 1) setIsDragging(true);
-    };
-    const onLeave = (e: DragEvent) => {
-      if (!isFileDrag(e.dataTransfer)) return;
-      dragCounterRef.current--;
-      if (dragCounterRef.current <= 0) {
-        dragCounterRef.current = 0;
-        setIsDragging(false);
-      }
-    };
-    document.addEventListener('dragenter', onEnter, true);
-    document.addEventListener('dragleave', onLeave, true);
-    return () => {
-      removeDrop();
-      document.removeEventListener('dragenter', onEnter, true);
-      document.removeEventListener('dragleave', onLeave, true);
-    };
-  }, []);
 
   // Fix 0 — reconcile saved PTY IDs with daemon's active sessions.
   //
@@ -1619,7 +1552,9 @@ export default function AppLayout() {
         // blank-terminal exactly as if reconcile never happened.
         const { saved, daemonConnected } = await loadSessionThenDaemonDecision({
           load: async () => {
-            const saved = await window.electronAPI.session.load();
+            const loaded = await window.electronAPI.session.load();
+            const saved = loaded.data;
+            if (loaded.layoutUnknown) setSessionLayoutUnknown(true);
             // loadSession switches to the session's language in the same tick,
             // so its table loads first. index.tsx has normally loaded it already.
             if (saved) await loadLocale(sessionLocaleOf(saved));
@@ -1965,6 +1900,14 @@ export default function AppLayout() {
     const offReplacing = window.electronAPI.daemon.onReplacing(() => {
       useStore.getState().pushToast({ level: 'info', message: t('daemon.replacingToast') });
     });
+    // An update kept the older daemon for its running panes (daemonCompat.ts):
+    // said once per start, with where to restart it.
+    void window.electronAPI.daemon.whenReady()
+      .then(() => window.electronAPI.daemon.keptOlder?.())
+      .then((kept) => {
+        if (kept) useStore.getState().pushToast({ level: 'info', message: t('daemon.keptOlderToast', { version: kept.version }) });
+      })
+      .catch(() => undefined);
     return () => {
       offConnected();
       offDisconnected();
@@ -2543,10 +2486,11 @@ export default function AppLayout() {
           never opens by itself. */}
       {firstRunCompleted && cheatSheetForceShown && <KeyboardCheatSheet />}
 
-      {/* Visual drag indicator — pointer-events always 'none' so it never
-          blocks clicks, scrolling, or keyboard. Drop handling is done entirely
-          via the window-level listeners registered in the useEffect above. */}
-      {isDragging && (
+      {/* Files dragged over the Bots page, which takes them anywhere; over
+          panes the one that will take them is marked instead (useFileDrop).
+          pointer-events always 'none' so it never blocks clicks, scrolling,
+          or keyboard. */}
+      {filesOverBots && (
         <div
           style={{
             position: 'fixed',

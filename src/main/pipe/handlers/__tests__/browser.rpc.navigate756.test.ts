@@ -60,6 +60,7 @@ const TARGET = { surfaceId: 'surface-own', targetId: 'T-own', webContentsId: 7, 
 
 function register(targets: Array<typeof TARGET>) {
   const cdp = {
+    botOfTab: () => undefined,
     getTarget: vi.fn((surfaceId?: string, ws?: string) => {
       const owns = (t: typeof TARGET): boolean => !ws || t.workspaceId === ws;
       if (surfaceId) {

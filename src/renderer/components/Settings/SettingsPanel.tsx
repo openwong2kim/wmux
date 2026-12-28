@@ -1,4 +1,6 @@
+import type { FinishedPaneMode } from '../../../shared/finishedPane';
 import { TerminalEngineSetting } from './TerminalEngineSetting';
+import { KeptDaemonRow } from './KeptDaemonRow';
 import { PR_FIX_CYCLE_CAP_MAX, PR_FIX_CYCLE_CAP_MIN } from '../../../shared/prFixCycleCap';
 import { REVIEW_NUDGE_HOLD_MINUTES_MAX, REVIEW_NUDGE_HOLD_MINUTES_MIN } from '../../../shared/reviewNudgeHold';
 import { DEFAULT_FANOUT_ACCOUNT_POOL_SETTINGS, normalizeFanoutAccountPoolSettings, type FanoutAccountPoolSettings } from '../../../shared/fanoutAccountPool';
@@ -1459,6 +1461,25 @@ function UpdateStatus() {
     return () => { cancelled = true; };
   }, []);
 
+  // Whether the running panes can stay up through the install. Until it is
+  // known the row warns.
+  const [keepsPanes, setKeepsPanes] = useState(false);
+  useEffect(() => {
+    if (state !== 'downloaded') return;
+    let ask = 0;
+    const refresh = () => {
+      const request = ++ask;
+      setKeepsPanes(false);
+      void window.electronAPI.updater.keepsPanes?.()
+        .then((keeps) => { if (request === ask) setKeepsPanes(keeps); })
+        .catch(() => { /* the row keeps its warning */ });
+    };
+    refresh();
+    // The answer is about the daemon connected right now.
+    const offs = [window.electronAPI.daemon?.onConnected?.(refresh), window.electronAPI.daemon?.onDisconnected?.(refresh)];
+    return () => { ask++; for (const off of offs) off?.(); };
+  }, [state]);
+
   // Same pull, for what no event may have reached this panel with.
   useEffect(() => {
     const read = window.electronAPI?.updater?.getNotice;
@@ -1568,13 +1589,14 @@ function UpdateStatus() {
               {t('settings.updateVerifyFailed', { version: verifyFailedVersion })}
             </span>
           )}
-          {/* #866: the Windows install has to run against a dead tree, so the
-              daemon goes down with the app and live panes do not survive it.
+          {/* #866: the Windows install has to run against a dead tree, so a
+              daemon that runs from it goes down with the app and live panes do
+              not survive it. One with its own copy of the app stays up.
               Said before the button is pressed, not after — the old copy
               promised the opposite ("sessions persist in the daemon"). */}
           {state === 'downloaded' && (
             <span className="ui-field-description">
-              {t('settings.updateEndsSessions')}
+              {keepsPanes ? t('settings.updateKeepsPanes') : t('settings.updateEndsSessions')}
             </span>
           )}
           {state === 'downloading' && (
@@ -1742,6 +1764,7 @@ function TabGeneral() {
           />
         </SettingRow>
         <UpdateStatus />
+        <KeptDaemonRow />
         <SettingRow id="spellcheck" label={t('settings.spellcheck')} description={t('settings.spellcheckDesc')}>
           <Toggle checked={spellcheckEnabled} onChange={setSpellcheckEnabled} label={t('settings.spellcheck')} />
         </SettingRow>
@@ -4576,6 +4599,8 @@ export interface NotificationsViewProps {
   onChangePaneGlowOpacity: (v: number) => void;
   paneFlashEnabled: boolean;
   onChangePaneFlashEnabled: (v: boolean) => void;
+  finishedPaneMode: FinishedPaneMode;
+  onChangeFinishedPaneMode: (mode: FinishedPaneMode) => void;
   taskbarFlashEnabled: boolean;
   onChangeTaskbarFlashEnabled: (v: boolean) => void;
   /** Windows taskbar overlay count + running progress; the row shows on win32 only. */
@@ -4640,6 +4665,7 @@ export function NotificationsView(props: NotificationsViewProps) {
     paneRingEnabled, onChangePaneRingEnabled,
     paneGlowOpacity, onChangePaneGlowOpacity,
     paneFlashEnabled, onChangePaneFlashEnabled,
+    finishedPaneMode, onChangeFinishedPaneMode,
     taskbarFlashEnabled, onChangeTaskbarFlashEnabled,
     taskbarBadgeEnabled, onChangeTaskbarBadgeEnabled,
     inboxOnLaunch, onChangeInboxOnLaunch,
@@ -4714,6 +4740,19 @@ export function NotificationsView(props: NotificationsViewProps) {
             onChange={onChangePaneFlashEnabled}
             label={t('settings.paneFlash')}
             disabled={!paneRingEnabled}
+          />
+        </SettingRow>
+
+        {/* Not part of the ring above: a finished pane blinks with it off, too. */}
+        <SettingRow id="finishedpane" label={t('settings.finishedPane')} description={t('settings.finishedPaneDesc')}>
+          <SegmentedControl
+            value={finishedPaneMode}
+            onValueChange={onChangeFinishedPaneMode}
+            options={[
+              { value: 'border', label: t('settings.finishedPaneBorder') },
+              { value: 'pane-three', label: t('settings.finishedPaneThree') },
+              { value: 'pane', label: t('settings.finishedPaneWhole') },
+            ]}
           />
         </SettingRow>
 
@@ -4890,6 +4929,8 @@ function TabNotifications() {
   const setPaneGlowOpacity       = useStore((s) => s.setPaneGlowOpacity);
   const paneFlashEnabled         = useStore((s) => s.paneFlashEnabled);
   const setPaneFlashEnabled      = useStore((s) => s.setPaneFlashEnabled);
+  const finishedPaneMode         = useStore((s) => s.finishedPaneMode);
+  const setFinishedPaneMode      = useStore((s) => s.setFinishedPaneMode);
   const taskbarFlashEnabled      = useStore((s) => s.taskbarFlashEnabled);
   const setTaskbarFlashEnabled   = useStore((s) => s.setTaskbarFlashEnabled);
   const taskbarBadgeEnabled      = useStore((s) => s.taskbarBadgeEnabled);
@@ -4934,6 +4975,8 @@ function TabNotifications() {
       onChangePaneGlowOpacity={setPaneGlowOpacity}
       paneFlashEnabled={paneFlashEnabled}
       onChangePaneFlashEnabled={setPaneFlashEnabled}
+      finishedPaneMode={finishedPaneMode}
+      onChangeFinishedPaneMode={setFinishedPaneMode}
       taskbarFlashEnabled={taskbarFlashEnabled}
       onChangeTaskbarFlashEnabled={setTaskbarFlashEnabled}
       taskbarBadgeEnabled={taskbarBadgeEnabled}

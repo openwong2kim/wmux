@@ -283,6 +283,18 @@ describe('HeldFanouts', () => {
     again.dispose();
   });
 
+  it('keeps the routine run a request was asked in, over a restart and into its wake', async () => {
+    const routineRun = { routineId: 'rt-1', wakeId: 'w-1' };
+    const first = rig(dir);
+    first.open.set(BOT_A, 1);
+    first.held.hold({ ...request(BOT_A, 'x'), routineRun });
+    await first.held.flush();
+    const r = rig(dir);
+    expect(r.held.list(BOT_A)[0].routineRun).toEqual(routineRun);
+    await r.held.releaseNow();
+    expect(r.queue.list({ botId: BOT_A })[0].reason).toMatchObject({ kind: 'held_fanout', routineRun });
+  });
+
   it('keeps a GitLab merge request\'s checkout; a hold that needs its arguments is refused without them', () => {
     const r = rig(dir);
     const gitlab = { ...request(BOT_A, 'verify !7'), args: { ...request(BOT_A, 'verify !7').args, checkout: { sha: SHA, fetch_ref: 'merge-requests/7/head' } } };

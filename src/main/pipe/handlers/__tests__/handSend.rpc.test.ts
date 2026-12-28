@@ -2,6 +2,8 @@
 // reads from main (not from the request), who reaches the RPC, and that the
 // grant IPC answers the main window only.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as connectorStore from '../../../factory/connectorStore';
+import { __resetAppPanesForTesting, appsNotOf, noteAppPane } from '../../../connectors/appPanes';
 
 const h = vi.hoisted(() => ({
   wake: null as null | { reason: { kind: string; routineId?: string } },
@@ -13,6 +15,7 @@ const h = vi.hoisted(() => ({
   handlers: new Map<string, (e: unknown, req: unknown) => Promise<unknown>>(),
   mainSender: true,
   factoryOn: true,
+  keys: [] as string[] | null,
 }));
 
 vi.mock('electron', () => ({
@@ -23,18 +26,21 @@ vi.mock('electron', () => ({
 }));
 vi.mock('../../../ipc/mainWindowSender', () => ({ isMainWindowSender: () => h.mainSender }));
 vi.mock('../../../factory/wakeQueue', () => ({ currentWakeItem: () => h.wake }));
-vi.mock('../../../factory/wakeTaint', () => ({ runningWakeTainted: () => h.wakeTainted }));
+vi.mock('../../../factory/wakeTaint', () => ({ runningWakeTainted: () => h.wakeTainted, conversationHoldsBoth: () => null }));
 vi.mock('../../../factory/conversationMarks', () => ({
   conversationSignedIn: () => h.signedIn || h.heldForWake,
   conversationMarks: () => ({ tainted: h.signedIn, signedIn: h.signedIn }),
   signedInHeldForWake: () => h.heldForWake,
   conversationTainted: () => false,
   setHandReadHooks: () => undefined,
+  noteMarkRefusal: () => undefined,
 }));
 vi.mock('../../../factory/routines', () => ({ getRoutineStore: () => ({ get: () => ({ author: h.routineAuthor }) }) }));
 vi.mock('../routine.rpc', () => ({ turnOnOwnerWords: () => h.ownerWords }));
 vi.mock('../../../factory/factorySettings', () => ({ getFactorySettings: () => ({ enabled: h.factoryOn }), onFactorySettingsChanged: () => () => undefined }));
 vi.mock('../../../factory/botStore', () => ({ getBotStore: () => ({ get: (id: string) => (id === 'bot-0a1b2c3d' ? { id, name: 'B', enabled: true } : null) }) }));
+
+vi.mock('../../../factory/keyPanes', () => ({ askingKeysOf: async () => h.keys }));
 
 import { BOT_HAND_IPC, PANE_SEND_RPC } from '../../../../shared/botHand';
 import { __resetHandForTesting, getHandGrants, getHandReads } from '../../../factory/handGrants';
@@ -45,7 +51,7 @@ const BOT = 'bot-0a1b2c3d';
 
 beforeEach(() => {
   __resetHandForTesting();
-  Object.assign(h, { wake: { reason: { kind: 'human' } }, wakeTainted: false, signedIn: false, heldForWake: false, ownerWords: true, routineAuthor: undefined, mainSender: true, factoryOn: true });
+  Object.assign(h, { wake: { reason: { kind: 'human' } }, wakeTainted: false, signedIn: false, heldForWake: false, ownerWords: true, routineAuthor: undefined, mainSender: true, factoryOn: true, keys: [] });
   h.handlers.clear();
 });
 afterEach(() => __resetHandForTesting());
@@ -110,8 +116,13 @@ describe('a hand send after a handed read of a signed-in task\'s pane', () => {
       wake: handWakeVerdict,
       wakeId: () => 'w-1',
       conversationTainted: () => true,
+      holdsBoth: () => false,
       approvalPress: () => false,
       bypass: async () => false,
+      // As after a restart of wmux, which no longer knows of its app.
+      apps: () => [],
+      askingKeys: async () => [],
+      mayUseKeys: () => false,
       paneWorkspace: async () => 'ws-dev',
       submit: vi.fn(async () => ({ ok: true }) as never),
     };
@@ -185,6 +196,28 @@ describe('grantFromWindow', () => {
     const full = { tier: 'process', slug: 'claude', input: 'full', bracketedPaste: true };
     expect(await grantFromWindow(req, withDaemon([{ id: 'pty-api', liveClaudeBypass: true }], full))).toMatchObject({ ok: false, code: 'drive_refused' });
     expect(await grantFromWindow(req, withDaemon([{ id: 'pty-api' }], { ...full, input: 'pointer' }))).toMatchObject({ ok: false, code: 'drive_refused' });
+    // Its agent can use an app the bot does not have: to read only.
+    noteAppPane('pty-api', [{ id: 'con-0000000a', name: 'mail' }]);
+    expect(await checkFromWindow({ workspaceId: 'ws-dev', ptyIds: ['pty-api'], botId: BOT }, withDaemon([{ id: 'pty-api' }], full))).toMatchObject({ panes: [{ canDrive: false, noDrive: 'app', apps: ['mail'] }] });
+    expect(await grantFromWindow(req, withDaemon([{ id: 'pty-api' }], full))).toMatchObject({ ok: false, code: 'drive_refused' });
+    expect((await grantFromWindow({ ...req, panes: req.panes.map((p) => ({ ...p, level: 'watch' })) }, withDaemon([{ id: 'pty-api' }], full))).ok).toBe(true);
+    // A bot that has it itself loses nothing by it, until it is taken from it.
+    const mine = vi.spyOn(connectorStore, 'getConnectorStore').mockReturnValue({ forBot: (b: string) => (b === BOT ? [{ id: 'con-0000000a' }] : []) } as never);
+    __resetHandForTesting();
+    expect((await grantFromWindow(req, withDaemon([{ id: 'pty-api' }], full))).ok).toBe(true);
+    expect([appsNotOf('pty-api', BOT), appsNotOf('pty-api', 'bot-0000000b')]).toEqual([[], ['mail']]);
+    mine.mockRestore();
+    __resetAppPanesForTesting();
+    __resetHandForTesting();
+    // It holds a key that asks the owner first, or that cannot be read: to read only.
+    for (const [keys, noDrive] of [[['NPM_TOKEN'], 'key'], [null, 'unchecked']] as const) {
+      h.keys = keys && [...keys];
+      expect(await checkFromWindow({ workspaceId: 'ws-dev', ptyIds: ['pty-api'], botId: BOT }, withDaemon([{ id: 'pty-api' }], full))).toEqual({ ok: true, panes: [{ ptyId: 'pty-api', live: true, canDrive: false, noDrive, ...(keys ? { keys } : {}) }] });
+      expect(await grantFromWindow(req, withDaemon([{ id: 'pty-api' }], full))).toMatchObject({ ok: false, code: 'drive_refused' });
+    }
+    expect((await grantFromWindow({ ...req, panes: req.panes.map((p) => ({ ...p, level: 'watch' })) }, withDaemon([{ id: 'pty-api' }], full))).ok).toBe(true);
+    h.keys = [];
+    __resetHandForTesting();
     // A passing "none" (a busy composer) is not pointer-only.
     expect((await grantFromWindow(req, withDaemon([{ id: 'pty-api' }], { tier: 'none', reason: 'composer-busy' }))).ok).toBe(true);
     __resetHandForTesting();
@@ -241,7 +274,8 @@ describe('handChangeReporter', () => {
   it('pushes every change and posts a 1:1 line only when a hand-off is made or ends, naming the panes', () => {
     const sent: unknown[] = [];
     const posted: string[] = [];
-    const report = handChangeReporter({ send: (p) => sent.push(p), post: (_b, l) => posted.push(l) });
+    const drives: boolean[] = [];
+    const report = handChangeReporter({ send: (p) => sent.push(p), post: (_b, l, d) => { posted.push(l); drives.push(d); } });
     const until = new Date(2026, 11, 9, 15, 0).getTime();
     const grant = { grantId: 'g-1', botId: BOT, workspaceId: 'ws', createdAt: 0, until, log: [], panes: [{ ptyId: 'p1', level: 'drive' as const, tag: 'api' }, { ptyId: 'p2', level: 'watch' as const }] };
     report(BOT, grant, { kind: 'granted' });
@@ -257,6 +291,8 @@ describe('handChangeReporter', () => {
       '#api is yours again: the agent in it changed.',
       'a pane is yours again: you took it back.',
     ]);
+    // The last one it could only read.
+    expect(drives).toEqual([true, true, true, false]);
     expect(handLine(grant, { kind: 'logged' }, [])).toBeNull();
   });
 });

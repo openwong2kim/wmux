@@ -20,6 +20,7 @@ vi.mock('../wmux-client', async (importOriginal) => {
 import { createWmuxServer } from '../index';
 import { getWorkspaceToken, noteScopedOutcome, runWithStaleIdentityHandler, setWorkspaceToken } from '../wmux-client';
 import { __resetPaneResolverForTesting } from '../paneResolver';
+import { browserWorkerAnswer } from '../../main/browser-session/botBrowserAccess';
 
 async function connect(
   opts: { envWorkspaceHint?: string; envPtyHint?: string; commanderToken?: string } = {},
@@ -190,6 +191,35 @@ describe('browser tools — a claim that is gone after a wmux restart', () => {
     expect(getWorkspaceToken()).toBe('claim-after-restart');
   });
 
+  it('a bot\'s browser worker recovers too: main\'s own refusal makes it walk again', async () => {
+    const walk = walkMinting(['claim-before-restart', 'claim-after-restart']);
+    mockSendRpc.mockImplementation(async (method: string) => {
+      if (method === 'a2a.resolve.identity') return walk();
+      if (method !== 'browser.close') throw new Error(`rpc-down: ${method}`);
+      const answer = browserWorkerAnswer(
+        { method, ptys: ['pty-1'], marked: true, claim: getWorkspaceToken() === 'claim-after-restart' ? { kind: 'bound', workspaceId: 'ws-walk', ptyId: 'pty-1' } : { kind: 'stale' } },
+        {
+          taskOf: () => 'wtask-1',
+          row: () => ({ taskWorkspaceId: 'ws-walk', status: 'working', dispatch: { origin: { kind: 'bot', botId: 'bot-0000beef' }, preset: 'browser' } }) as never,
+          bot: () => ({ browser: { enabled: true, source: 'bot' } }),
+        },
+      );
+      if (answer && 'refuse' in answer) {
+        noteScopedOutcome(method, answer.refuse, true);
+        throw new Error(answer.refuse);
+      }
+      noteScopedOutcome(method, { ok: true }, false);
+      return { ok: true };
+    });
+    const client = await connect();
+
+    const res = await callTool(client, 'browser_close');
+
+    expect(res.isError, res.text).toBeFalsy();
+    expect(browserCalls('browser.close')).toHaveLength(2);
+    expect(getWorkspaceToken()).toBe('claim-after-restart');
+  });
+
   it('runs it at most once more: a second refusal reaches the agent', async () => {
     const walk = walkMinting(['claim-dead']);
     mockSendRpc.mockImplementation(async (method: string) => {
@@ -337,6 +367,20 @@ describe('browser tools — the pane the env names', () => {
 
     expect(res.isError).toBe(true);
     expect(res.text).toMatch(/could not verify/);
+    expect(mockSendRpc.mock.calls.some(([m]) => m === 'mcp.claimWorkspace')).toBe(false);
+    expect(browserCalls('browser.close')).toHaveLength(0);
+  });
+
+  it('a bot\'s browser worker with no pane found is refused, never given a workspace of its own', async () => {
+    routing({ live: false });
+    process.env.WMUX_BROWSER_WORKER = '1';
+    try {
+      const res = await callTool(await connect(), 'browser_close');
+      expect(res.isError).toBe(true);
+      expect(res.text).toMatch(/could not verify this browser worker/);
+    } finally {
+      delete process.env.WMUX_BROWSER_WORKER;
+    }
     expect(mockSendRpc.mock.calls.some(([m]) => m === 'mcp.claimWorkspace')).toBe(false);
     expect(browserCalls('browser.close')).toHaveLength(0);
   });

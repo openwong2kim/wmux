@@ -43,6 +43,7 @@
  */
 import * as path from 'path';
 import { execFileSync } from 'child_process';
+import { waitForExit, type ExitWait } from './daemon/daemonRuntimeStage';
 
 export type WmuxProcessKind = 'self' | 'helper' | 'daemon' | 'squirrel-hook' | 'app';
 
@@ -191,6 +192,16 @@ export function forceKillArgs(pid: number): string[] {
 }
 
 /**
+ * What the uninstall hook has left of `budgetMs`, counted from process start,
+ * in whole ms: its steps pass this on as a child process timeout, and Node
+ * throws ERR_OUT_OF_RANGE for a fractional one before it starts anything.
+ * process.uptime() has a fraction. Negative once the budget is spent.
+ */
+export function hookTimeLeftMs(budgetMs: number, uptimeSeconds: number): number {
+  return Math.floor(budgetMs - uptimeSeconds * 1000);
+}
+
+/**
  * PIDs of daemons running from a staged runtime copy under `stageRoot`
  * (daemonRuntimeStage.ts). Only an uninstall stops them: the copy lives
  * outside the install, so Squirrel's own kill no longer reaches them.
@@ -224,45 +235,75 @@ export function terminateRunningAppInstances(): number[] {
   return killed;
 }
 
+/** The most `wmux daemon stop` may take. Panes alone take well under a second,
+ *  an open chat or a headless task longer; a daemon that has not answered by
+ *  then is killed. With no more than ASK_MIN_MS left it is not asked. */
+const ASK_LIMIT_MS = 3_000;
+const ASK_MIN_MS = 1_000;
+/** A daemon that answered ends by itself within about a second. */
+const EXIT_AFTER_ANSWER_MS = 1_500;
+
+/** `wmux daemon stop`, run as the CLI shim runs it. False when it failed or
+ *  the daemon did not answer in time. */
+function askDaemonToStop(timeoutMs: number): boolean {
+  const cli = path.join(path.dirname(process.execPath), 'resources', 'cli-bundle', 'index.js');
+  try {
+    execFileSync(process.execPath, [cli, 'daemon', 'stop'], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      timeout: timeoutMs,
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Uninstall only: stop the daemons running from staged copies under
  * `stageRoot`. Returns every daemon found, whether or not its kill succeeded,
  * so the caller waits on each one; null when the processes could not be
  * listed, which must not be read as "no daemon".
+ *
+ * The daemon is asked first, as the tray's full shutdown asks it: it ends its
+ * panes itself, and a program with a window that was started from one (an
+ * editor with unsaved text) stays open. `taskkill /T` ends that too, so it is
+ * only for a daemon that still runs afterwards.
+ *
+ * `limitMs` bounds each step (the uninstall hook passes what its budget leaves).
  */
-export function terminateStagedDaemons(stageRoot: string, timeoutMs = 10_000): number[] | null {
-  return terminateSameImage((rows) => selectStagedDaemonPids(rows, process.pid, stageRoot), timeoutMs)?.found ?? null;
-}
-
-/** null: the processes could not be listed. `timeoutMs` bounds the listing
- *  and each kill (the uninstall hook passes what its budget leaves). */
-function terminateSameImage(select: (rows: WmuxProcessRow[]) => number[], timeoutMs = 10_000): { found: number[]; killed: number[] } | null {
-  if (process.platform !== 'win32') return { found: [], killed: [] };
+export function terminateStagedDaemons(stageRoot: string, exit: ExitWait, limitMs: () => number = () => 10_000): number[] | null {
+  if (process.platform !== 'win32') return [];
   const exeName = path.basename(process.execPath);
   // The name lands inside a CIM filter string — refuse anything that could
   // escape the quoting rather than attempting to sanitize it.
   if (!/^[\w][\w .-]*\.exe$/i.test(exeName) || exeName.includes("'")) return null;
 
   const systemRoot = process.env.SystemRoot || 'C:\\Windows';
-  const rows = listProcesses(systemRoot, ` -Filter "Name='${exeName}'"`, 'ProcessId,CommandLine', timeoutMs);
+  const rows = listProcesses(systemRoot, ` -Filter "Name='${exeName}'"`, 'ProcessId,CommandLine', limitMs());
   if (!rows) return null;
 
-  const targets = select(rows);
+  const found = selectStagedDaemonPids(rows, process.pid, stageRoot);
+  if (found.length === 0) return found;
+  const askMs = Math.min(ASK_LIMIT_MS, limitMs());
+  const running = askMs > ASK_MIN_MS && askDaemonToStop(askMs)
+    ? waitForExit(found, { waitMs: Math.min(EXIT_AFTER_ANSWER_MS, limitMs()), ...exit })
+    : found;
+  if (running.length > 0) console.warn(`[Squirrel] staged daemon(s) ${running.join(', ')} did not end when asked; killing them with all they started`);
   const taskkill = path.join(systemRoot, 'System32', 'taskkill.exe');
-  const killed: number[] = [];
-  for (const pid of targets) {
+  for (const pid of running) {
     try {
       execFileSync(taskkill, ['/PID', String(pid), '/T', '/F'], {
-        timeout: timeoutMs,
+        timeout: limitMs(),
         windowsHide: true,
         stdio: 'ignore',
       });
-      killed.push(pid);
     } catch {
       /* best-effort — a survivor is no worse than the pre-fix status quo */
     }
   }
-  return { found: targets, killed };
+  return found;
 }
 
 /** null: the processes could not be listed. */

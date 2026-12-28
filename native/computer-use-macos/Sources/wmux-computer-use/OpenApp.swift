@@ -27,6 +27,7 @@ enum OpenApp {
             throw HelperError("app_blocked", "that is the computer-use helper itself")
         }
 
+        try AwayFront.shared.require()
         let app: NSRunningApplication
         if let url {
             app = try await launch(url, name: running?.name ?? url.deletingPathExtension().lastPathComponent)
@@ -36,16 +37,20 @@ enum OpenApp {
         } else {
             throw HelperError("app_not_found", "no app matches \"\(s.prefix(80))\"")
         }
+        AwayFront.shared.work(in: app.processIdentifier)
         let resolved = ResolvedApp(app: app)
         _ = await waitUntil(deadline) { app.isFinishedLaunching }
+        try AwayFront.shared.require()
         activate(app)
 
         var window = await waitForWindow(resolved, until: min(deadline, Date().addingTimeInterval(firstWindowWait)))
         if window == nil, let url {
+            try AwayFront.shared.require()
             // Opening a running app again makes LaunchServices send it a reopen event.
             _ = try? await launch(url, name: resolved.name)
             window = await waitForWindow(resolved, until: min(deadline, Date().addingTimeInterval(reopenWindowWait)))
         }
+        try AwayFront.shared.require()
         guard let window else {
             return ["app": resolved.json, "window": NSNull()]
         }
@@ -98,7 +103,8 @@ enum OpenApp {
     /// bundle that is already running by then is used instead of failing.
     private static func launch(_ url: URL, name: String) async throws -> NSRunningApplication {
         let config = NSWorkspace.OpenConfiguration()
-        config.activates = true
+        // The person may come back while it starts; `open` brings it forward itself.
+        config.activates = !AwayFront.shared.onlyWhileAway
         config.addsToRecentItems = false
         config.promptsUserIfNeeded = false
         let result: Result<NSRunningApplication, HelperError> = await withCheckedContinuation { cont in
@@ -153,7 +159,7 @@ enum OpenApp {
     private static func waitUntil(_ deadline: Date, _ condition: () -> Bool) async -> Bool {
         while true {
             if condition() { return true }
-            if Date() >= deadline { return false }
+            if Date() >= deadline || AwayFront.shared.personIsBack { return false }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
     }

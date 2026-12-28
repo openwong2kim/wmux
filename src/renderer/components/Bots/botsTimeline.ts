@@ -26,7 +26,8 @@
 // (botsWork.ts).
 //
 // Pure; times are local.
-import type { RoomCard, ThreadId } from '../../../shared/room';
+import { isOwnerOnlyCard, type RoomCard, type ThreadId } from '../../../shared/room';
+import { isAppReply } from '../../../shared/connectApp';
 import type { RoomEntry } from './botsModel';
 import { RUN_WINDOW_MS, placeWork, threadKey, workDelegate, type ThreadView, type WorkThread } from '../../../shared/botsWork';
 import { getLocale } from '../../i18n';
@@ -145,9 +146,9 @@ export function buildTimeline(entries: readonly RoomEntry[], opts: {
     }
     const prev = out[out.length - 1];
     // A guest's card is a message in the conversation (marked external in
-    // its row), not one of wmux's own system lines; so is an access request,
-    // which holds the owner's answers.
-    if (card.actor.kind === 'system' && card.kind !== 'guest' && card.kind !== 'access_request') {
+    // its row), not one of wmux's own system lines; so is an access request
+    // or a folder change, which holds the owner's answers.
+    if (card.actor.kind === 'system' && card.kind !== 'guest' && !isOwnerOnlyCard(card)) {
       const thread = opts.threads?.get(card.id);
       if (prev?.kind === 'system' && prev.cards[0].threadId === card.threadId && prev.cards[0].workspaceId === card.workspaceId) {
         prev.cards.push(card);
@@ -240,10 +241,11 @@ export function elapsed(ms: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 }
 
-/** The cards a reader has not seen: bot messages written after `since`. */
+/** The cards a reader has not seen: bot messages, and what an app answered
+ *  them, written after `since`. */
 export function unreadCount(cards: readonly RoomCard[], since: number): number {
   let n = 0;
-  for (const c of cards) if (c.actor.kind === 'bot' && c.at > since) n += 1;
+  for (const c of cards) if ((c.actor.kind === 'bot' || isAppReply(c)) && c.at > since) n += 1;
   return n;
 }
 

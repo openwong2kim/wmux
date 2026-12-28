@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { app } from 'electron';
 import { getExecEnv } from '../../shared/execEnv';
+import { GIT_READ_ENV, GIT_READ_SETTINGS } from '../../shared/gitReads';
 import { getWmuxHomeDir } from '../../shared/constants';
 import { filePrefs, SecretHookInstaller, wslChmodArgs, type SecretHookRuntime } from './secretHook';
 
@@ -21,7 +22,7 @@ function runtime(): SecretHookRuntime | null {
 
 export const secretHooks = new SecretHookInstaller(runtime, {
   git: (args, cwd) => new Promise((resolve) => {
-    execFile('git', args, { cwd, env: getExecEnv(), timeout: 15_000, windowsHide: true }, (err, stdout) => resolve(err ? null : stdout));
+    execFile('git', [...GIT_READ_SETTINGS, ...args], { cwd, env: { ...getExecEnv(), ...GIT_READ_ENV }, timeout: 15_000, windowsHide: true }, (err, stdout) => resolve(err ? null : stdout));
   }),
   chmodInWsl: (distro, linuxPath) => new Promise((resolve) => {
     execFile('wsl.exe', wslChmodArgs(distro, linuxPath), { timeout: 15_000, windowsHide: true }, (err) => resolve(!err));

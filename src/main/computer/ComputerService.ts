@@ -20,6 +20,7 @@
 // into acting on an app main never vetted. openApp has no snapshot: it checks
 // the selector before the launch and the launched app after it.
 
+import { AWAY_MS, AWAY_WORDS, type BringToFront } from '../../shared/computer/config';
 import { ComputerError, inputActionError } from '../../shared/computer/errors';
 import {
   BLOCK_REASON_TEXT,
@@ -61,6 +62,7 @@ import type { AgentMarkers } from './agentMarkers';
 import { appBundleSelector } from './appBundleId';
 import { thinTreeReason } from './axFirst';
 import { ForegroundLease, INPUT_LOCK_IDLE_MS, PidLanes, foregroundCertain, type LeaseTicket } from './inputLanes';
+import { WindowOwners, inFront, type WindowUse } from './windowOwners';
 import { createHash } from 'node:crypto';
 import {
   desktopSchema,
@@ -84,7 +86,11 @@ export { INPUT_LOCK_IDLE_MS };
 
 /** What main needs from a helper; HelperProcess implements it. */
 export interface HelperLike {
-  request<M extends HelperMethod>(method: M, params: HelperMethods[M]['params']): Promise<HelperMethods[M]['result']>;
+  /**
+   * `beforeSend` runs when the request's turn in the queue has come, right
+   * before it is written; what it throws ends the request, `not_delivered`.
+   */
+  request<M extends HelperMethod>(method: M, params: HelperMethods[M]['params'], beforeSend?: () => void): Promise<HelperMethods[M]['result']>;
   abort(reason?: string): void;
   dispose(): void;
   /** Whether the running helper's hello listed `method`; undefined while none runs. */
@@ -111,7 +117,7 @@ export interface HelperLike {
  * in, and, when the agent named no mode and main added a screenshot to a thin
  * tree, why.
  */
-export type ObservedAppState = AppState & { mode: ObservationMode; screenshotAdded?: string };
+export type ObservedAppState = AppState & { mode: ObservationMode; screenshotAdded?: string; usedBy?: string };
 
 /** What `capabilities` tells an agent: the helper's answer minus what cannot work. */
 export type AgentCapabilities = HelperCapabilities & { missingPermissions?: Array<'accessibility' | 'screenRecording'> };
@@ -161,6 +167,8 @@ export interface ComputerServiceDeps {
   isEnabled: () => boolean;
   /** Settings › Computer use › Ask before each app. Read per call; off by default. */
   askPerApp: () => boolean;
+  /** Settings › Computer use › Bring windows to the front. Read per real input; `always` without it. */
+  bringToFront?: () => BringToFront;
   /** Null when this OS has no helper (unsupported_platform). */
   createHelper: (() => HelperLike) | null;
   requestConsent: ConsentRequester;
@@ -267,6 +275,19 @@ export interface ControlParams {
   amount?: number;
   /** Leave the target in front after the action (protocol `keepFront`). */
   keepFront?: boolean;
+  /** The agent knows the person has this window in front, and was asked to work in it. */
+  personWindow?: boolean;
+  /** Windows: send in the background to a kind of window wmux does not know (protocol `tryBackground`). */
+  tryBackground?: boolean;
+}
+
+/** How far an input action got, and the window it claimed. */
+interface InputProgress {
+  requested: boolean;
+  done: boolean;
+  use?: WindowUse;
+  /** WindowOwners.paneEnds when the call began. */
+  paneEnds: number;
 }
 
 let shutDown = false;
@@ -306,6 +327,7 @@ export class ComputerService {
   private consentAbort = new AbortController();
   /** Real input: one agent at a time (inputLanes.ts). */
   private readonly lease = new ForegroundLease();
+  private readonly owners = new WindowOwners();
   /** Background input: one action at a time per target pid. */
   private readonly lanes = new PidLanes();
   private abortedUntil = 0;
@@ -387,7 +409,7 @@ export class ComputerService {
    * window keeps its id and bounds with a blank title, and an agent with an
    * empty key (caller not identified) gets no title at all.
    */
-  async listWindows(agent: ComputerAgent, app?: string): Promise<{ windows: Array<WindowInfo & { blocked?: string }> }> {
+  async listWindows(agent: ComputerAgent, app?: string): Promise<{ windows: Array<WindowInfo & { blocked?: string; usedBy?: string }> }> {
     const helper = this.ensureReady();
     const [{ windows }, { apps }] = await Promise.all([
       helper.request('listWindows', app ? { app } : {}),
@@ -402,12 +424,15 @@ export class ComputerService {
       const reason = blockReasonFor(a, ctx);
       if (reason) blockedByPid.set(a.pid, BLOCK_REASON_TEXT[reason]);
     }
+    const now = this.now();
     return {
-      windows: windows.map((w) => {
+      windows: windows.map((listed) => {
+        const usedBy = this.owners.other(agent, listed, now);
+        const w = usedBy ? { ...listed, usedBy } : listed;
         const blocked = blockedByPid.get(w.pid) ?? (ctx.selfPids?.has(w.pid) ? BLOCK_REASON_TEXT.wmux : undefined);
         if (!blocked && (!askPerApp || (agent.key && this.grants.get(grantKey(agent, w.appId)) === true))) return w;
         // A folder location says as much as a title, so it needs the same consent.
-        const hidden: WindowInfo & { blocked?: string } = { ...w, title: '', ...(blocked && { blocked }) };
+        const hidden: WindowInfo & { blocked?: string; usedBy?: string } = { ...w, title: '', ...(blocked && { blocked }) };
         delete hidden.shellLocation;
         return hidden;
       }),
@@ -467,7 +492,9 @@ export class ComputerService {
       }),
       expiresAt: this.now() + SNAPSHOT_TTL_MS,
     });
-    return { ...state, mode, ...(screenshotAdded && { screenshotAdded }) };
+    this.owners.looked(agent, state.window, this.now());
+    const usedBy = this.owners.other(agent, state.window, this.now());
+    return { ...state, mode, ...(screenshotAdded && { screenshotAdded }), ...(usedBy && { usedBy }) };
   }
 
   /**
@@ -490,14 +517,17 @@ export class ComputerService {
    * then in its app's slot like any input action, under the stop key, the
    * rate cap and the marker, never under the foreground lease.
    */
-  async desktopAct(agent: ComputerAgent, params: { command: unknown; args?: unknown }): Promise<ActionResult> {
+  async desktopAct(agent: ComputerAgent, params: { command: unknown; args?: unknown; personWindow?: boolean }): Promise<ActionResult> {
     return this.inDesktopQueue(agent, async () => {
-      const sent = { requested: false, done: false };
+      const sent: InputProgress = { requested: false, done: false, paneEnds: this.owners.paneEnds(agent) };
       try {
         const result = await this.dispatchDesktopAction(agent, params, sent);
+        this.settleUse(sent.use, result.disposition !== 'not_delivered');
         return { ...result, disposition: result.disposition ?? (result.verification === 'verified' ? 'delivered' : 'delivered_unverified') };
       } catch (err) {
-        throw inputActionError(err, sent.requested, sent.done);
+        const error = inputActionError(err, sent.requested, sent.done);
+        this.settleUse(sent.use, error.disposition !== 'not_delivered');
+        throw error;
       }
     });
   }
@@ -586,6 +616,7 @@ export class ComputerService {
       assertConsistent(resolved.app, resolved.window);
       target = resolved;
     }
+    if (target) this.owners.looked(agent, target.window, now);
 
     // Without a ref, agent-desktop finds the app by display name. A snapshot
     // is tied to the vetted process by its refmap and window; any other
@@ -706,8 +737,8 @@ export class ComputerService {
 
   private async dispatchDesktopAction(
     agent: ComputerAgent,
-    params: { command: unknown; args?: unknown },
-    sent: { requested: boolean; done: boolean },
+    params: { command: unknown; args?: unknown; personWindow?: boolean },
+    sent: InputProgress,
   ): Promise<ActionResult> {
     this.ensureReady();
     const desktop = this.deps.desktop;
@@ -721,6 +752,7 @@ export class ComputerService {
     if (record.surface !== 'window') {
       fail('invalid_argument', `actions take refs from a snapshot or find of a window; ${ref.ref} comes from ${record.surface ? `a ${record.surface} snapshot` : 'a wait'}`);
     }
+    this.requireWindow(agent, record.app, record.window, params.personWindow);
     await this.vet(agent, record.app, record.window, generation);
     this.assertCurrent(generation);
     // The app's slot, as every input action on it takes; never the lease:
@@ -736,6 +768,7 @@ export class ComputerService {
         fail('snapshot_unknown', `consent for ${current.app.name} is not given for this agent any more; take a snapshot to ask again`);
       }
       await this.checkActionRef(desktop, ref, current, generation);
+      sent.use = this.useWindow(agent, current.app, current.window, params.personWindow, sent.paneEnds);
       // Refused before the rate slot and the marker, which only a run that starts may take.
       if (this.desktopRuns >= DESKTOP_MAX_RUNS) {
         fail('input_busy', `${DESKTOP_MAX_RUNS} desktop commands are already running; try again when one finishes`);
@@ -817,25 +850,63 @@ export class ComputerService {
    * or `delivered_unverified` when there is none.
    */
   async control(agent: ComputerAgent, params: ControlParams): Promise<ActionResult> {
-    const sent = { requested: false, done: false };
+    const sent: InputProgress = { requested: false, done: false, paneEnds: this.owners.paneEnds(agent) };
     try {
       const result = await this.dispatchControl(agent, params, sent);
+      this.settleUse(sent.use, true);
       return { ...result, disposition: result.verification === 'verified' ? 'delivered' : 'delivered_unverified' };
     } catch (err) {
-      throw inputActionError(err, sent.requested, sent.done);
+      const error = inputActionError(err, sent.requested, sent.done);
+      this.settleUse(sent.use, error.disposition !== 'not_delivered');
+      throw error;
     }
+  }
+
+  /**
+   * One window, one agent (windowOwners.ts): refuses input into a window
+   * another agent uses. The window the person had in front is refused too,
+   * until the agent says it means that one: wmux cannot know whether the
+   * person asked for work exactly there.
+   */
+  private requireWindow(agent: ComputerAgent, app: AppInfo, window: WindowInfo, personWindow: boolean | undefined): void {
+    const now = this.now();
+    const other = this.owners.other(agent, window, now);
+    if (other) fail('window_in_use', `${other} is working in this window of ${app.name}. Nothing was sent`);
+    if (personWindow !== true && inFront(app, window) && !this.owners.owns(agent, window, now)) {
+      fail('person_window', `the user has this window of ${app.name} in front. Nothing was sent`);
+    }
+  }
+
+  /** A call that outlived its pane sends nothing and holds nothing. */
+  private requirePane(agent: ComputerAgent, paneEnds: number): void {
+    if (this.owners.paneEnds(agent) !== paneEnds) fail('aborted', 'the pane of this agent was closed');
+  }
+
+  private useWindow(agent: ComputerAgent, app: AppInfo, window: WindowInfo, personWindow: boolean | undefined, paneEnds: number): WindowUse {
+    this.requirePane(agent, paneEnds);
+    this.requireWindow(agent, app, window, personWindow);
+    return this.owners.claim(agent, this.deps.markers?.markerFor(agent).label ?? agent.label, window, this.now());
+  }
+
+  private settleUse(use: WindowUse | undefined, sent: boolean): void {
+    if (use) this.owners.settle(use, sent, this.now());
+  }
+
+  /** The agent's pane is gone: the windows it used are free. */
+  endPane(ptyId: string): void {
+    this.owners.endPane(ptyId);
   }
 
   private async dispatchControl(
     agent: ComputerAgent,
     params: ControlParams,
-    sent: { requested: boolean; done: boolean },
+    sent: InputProgress,
   ): Promise<ActionResult> {
     const ready = this.ensureReady();
     const helper = {
-      async request<M extends HelperMethod>(method: M, p: HelperMethods[M]['params']): Promise<HelperMethods[M]['result']> {
+      async request<M extends HelperMethod>(method: M, p: HelperMethods[M]['params'], beforeSend?: () => void): Promise<HelperMethods[M]['result']> {
         sent.requested = true;
-        const result = await ready.request(method, p);
+        const result = await ready.request(method, p, beforeSend);
         sent.done = true;
         return result;
       },
@@ -850,6 +921,7 @@ export class ComputerService {
     // Keys and modifiers are checked before consent or the lock: a refused
     // chord raises no prompt and takes nothing.
     const keys = this.resolveKeys(params);
+    this.requireWindow(agent, snap.app, snap.window, params.personWindow);
     // Consent may have been revoked (abort clears grants) since the snapshot.
     await this.vet(agent, snap.app, snap.window, generation);
     // Whether this helper can be told to stay in the background decides the
@@ -874,17 +946,37 @@ export class ComputerService {
     // waiting for the lease is shown in its own colour too.
     const marker = this.deps.markers?.markerFor(agent);
     const waiting = marker && { marker, ...target };
-    const send = (foreground?: 'allow' | 'refuse'): Promise<ActionResult> =>
-      helper.request(call.method, {
+    const send = (foreground?: 'allow' | 'refuse'): Promise<ActionResult> => {
+      const request: Record<string, unknown> = {
         ...call.params,
         ...(marker && { marker }),
         ...(foreground && { foreground }),
         ...(params.keepFront === true && { keepFront: true }),
-      } as never) as Promise<ActionResult>;
+        ...(params.tryBackground === true && { tryBackground: true }),
+      };
+      // Runs at the request's turn, right before it is written, so it goes by
+      // the setting of that moment.
+      return helper.request(call.method, request as never, () => {
+        if (foreground !== 'refuse') this.requireFrontAllowed();
+        // An app may come forward by itself after background input; under
+        // `never` it is not left there.
+        // With no front to take, the helper also tries the toolkits that
+        // mostly work without it.
+        const front = this.frontSetting();
+        delete request.awayMs;
+        if (front === 'never') {
+          delete request.keepFront;
+          if (os === 'win32') request.neverFront = true;
+        } else if (front === 'away') {
+          request.awayMs = AWAY_MS;
+        }
+      }) as Promise<ActionResult>;
+    };
 
     if (!defer) {
       // A helper that cannot defer real input: the single lease of before,
       // taken at once or refused at once (input_busy, not_delivered).
+      sent.use = this.useWindow(agent, snap.app, snap.window, params.personWindow, sent.paneEnds);
       return this.underLease(agent, now, sent, () => {
         this.checkRate(agent.key, now);
         this.deps.onControl?.({ agent, action: params.action, window: snap.window });
@@ -899,6 +991,7 @@ export class ComputerService {
       modifiers: keys?.modifiers ?? params.modifiers,
       text: params.text,
       direction: params.direction,
+      background: params.tryBackground === true || this.frontSetting() !== 'always',
     }, os);
     // Every action on this app takes its slot first, foreground or not, so
     // one app's actions run in arrival order; other apps' agents never wait
@@ -909,6 +1002,7 @@ export class ComputerService {
     try {
       now = this.now();
       this.recheckInLane(agent, snapshotId, target.pid, generation, now);
+      sent.use = this.useWindow(agent, snap.app, snap.window, params.personWindow, sent.paneEnds);
       if (foreground) {
         const at = now;
         return await this.underLease(agent, at, sent, () => {
@@ -921,10 +1015,15 @@ export class ComputerService {
       // queued (a stop) costs no rate budget.
       this.checkRate(agent.key, now);
       this.deps.onControl?.({ agent, action: params.action, window: snap.window });
+      let wayOn: string | undefined;
       try {
         return await send('refuse');
       } catch (err) {
         if (!(err instanceof ComputerError && err.code === 'needs_foreground')) throw err;
+        // The Windows helper names the field where it is a way on, and says
+        // what works for a row of a list (Core Background.Describe and
+        // RowNeedsRealClick).
+        wayOn = /\((.*(?:tryBackground: true|only by a real click).*)\)/.exec(err.message)?.[1];
         // Re-sent only when the helper says nothing went out (protocol
         // ForegroundMode rule). Any other verdict ends here: a re-send could
         // deliver it twice.
@@ -936,7 +1035,8 @@ export class ComputerService {
       sent.requested = false;
       now = this.now();
       this.recheckInLane(agent, snapshotId, target.pid, generation, now);
-      return await this.underLease(agent, now, sent, () => send('allow'), waiting);
+      if (wayOn) this.requireFrontAllowed(wayOn);
+      return await this.underLease(agent, now, sent, () => send('allow'), waiting, wayOn);
     } finally {
       release();
     }
@@ -949,7 +1049,8 @@ export class ComputerService {
    * lease stays busy, however long the request waits in the helper's queue,
    * so it cannot lapse while its own real input is still on the way. A
    * needs_foreground answer never reaches the agent. `waiting`: the marker
-   * and window to show as waiting when another agent holds the lease.
+   * and window to show as waiting when another agent holds the lease. `wayOn`:
+   * as for requireFrontAllowed.
    */
   private async underLease<T>(
     agent: ComputerAgent,
@@ -957,7 +1058,9 @@ export class ComputerService {
     sent: { requested: boolean },
     send: () => Promise<T>,
     waiting?: Omit<AgentMarkerWaitParams, 'waitingFor'>,
+    wayOn?: string,
   ): Promise<T> {
+    this.requireFrontAllowed();
     let ticket: LeaseTicket;
     try {
       ticket = this.lease.take(agent, now);
@@ -966,13 +1069,36 @@ export class ComputerService {
       if (waiting && err instanceof ComputerError && err.code === 'input_busy') this.showWaiting(waiting, now);
       throw err;
     }
+    let sentNothing = false;
     try {
       return await send();
     } catch (err) {
+      sentNothing = err instanceof ComputerError && err.disposition === 'not_delivered';
+      // Only the helper can tell whether the person is away (protocol `awayMs`).
+      if (sentNothing && (err as ComputerError).code === 'front_not_allowed') failFront(this.frontSetting() === 'never' ? 'never' : 'away', wayOn);
       throw needsForegroundAsInternal(err, sent);
     } finally {
-      this.lease.touch(ticket, this.now());
+      this.lease.touch(ticket, this.now(), sentNothing);
     }
+  }
+
+  /**
+   * Settings › Computer use › Bring windows to the front. Real input takes the
+   * front window, the pointer or the focus, so it is asked before the lease,
+   * and again when the request's turn in the helper's queue has come: the
+   * person may have changed the setting meanwhile. Never waits. `wayOn`:
+   * the helper's reason, where the agent can still ask for background input.
+   */
+  private requireFrontAllowed(wayOn?: string): void {
+    if (this.frontSetting() === 'never') failFront('never', wayOn);
+  }
+
+  /** The setting of this moment. A helper that cannot tell whether the person is away never gets the front. */
+  private frontSetting(): BringToFront {
+    const setting = this.deps.bringToFront?.() ?? 'always';
+    const hello = this.helper?.hello;
+    // With no helper up nothing is known yet; it is asked again once the request's turn has come.
+    return setting === 'away' && hello && hello.capabilities.input?.whenAway !== true ? 'never' : setting;
   }
 
   /**
@@ -1065,7 +1191,7 @@ export class ComputerService {
    * selector is checked against the blocklist before anything launches, and
    * the app the helper opened is checked again after.
    */
-  async openApp(agent: ComputerAgent, params: { app: string }): Promise<{ app: AppInfo; window: WindowInfo | null }> {
+  async openApp(agent: ComputerAgent, params: { app: string }): Promise<{ app: AppInfo; window: (WindowInfo & { usedBy?: string }) | null }> {
     let requested = false;
     try {
       return await this.dispatchOpenApp(agent, params, () => { requested = true; });
@@ -1078,9 +1204,10 @@ export class ComputerService {
     agent: ComputerAgent,
     params: { app: string },
     onLaunch: () => void,
-  ): Promise<{ app: AppInfo; window: WindowInfo | null }> {
+  ): Promise<{ app: AppInfo; window: (WindowInfo & { usedBy?: string }) | null }> {
     const helper = this.ensureReady();
     if (!this.deps.stopKey.arm()) fail('stop_key_unavailable', STOP_KEY_UNAVAILABLE);
+    const paneEnds = this.owners.paneEnds(agent);
     const generation = this.generation;
     if (typeof params.app !== 'string' || !params.app.trim()) fail('invalid_argument', 'openApp needs app');
     const coolingMs = this.abortedUntil - this.now();
@@ -1131,7 +1258,12 @@ export class ComputerService {
     const opened = await this.underLease(agent, now, { requested: true }, () => {
       this.checkRate(agent.key, now);
       onLaunch();
-      return helper.request('openApp', { app: params.app, ...(marker && { marker }) });
+      const request: HelperMethods['openApp']['params'] = { app: params.app, ...(marker && { marker }) };
+      return helper.request('openApp', request, () => {
+        this.requireFrontAllowed();
+        if (this.frontSetting() === 'away') request.awayMs = AWAY_MS;
+        this.requirePane(agent, paneEnds);
+      });
     });
     this.assertCurrent(generation);
     const reason = blockReasonFor(opened.app, { ...this.deps.blockContext(), allowOtherWmux: false });
@@ -1140,6 +1272,10 @@ export class ComputerService {
       assertConsistent(opened.app, opened.window);
       await this.vet(agent, opened.app, opened.window, generation);
       this.deps.onControl?.({ agent, action: 'openApp', window: opened.window });
+      const usedBy = this.owners.other(agent, opened.window, this.now());
+      if (usedBy) return { ...opened, window: { ...opened.window, usedBy } };
+      // The agent put this window in front itself, so it is not asked about it.
+      this.settleUse(this.useWindow(agent, opened.app, opened.window, true, paneEnds), true);
     }
     return opened;
   }
@@ -1168,6 +1304,7 @@ export class ComputerService {
     this.helper?.abort('stopped by the user');
     this.deps.desktop?.abort();
     this.lease.clear();
+    this.owners.clear();
     // Every action still waiting for its app's slot ends `aborted` without
     // reaching the helper.
     this.lanes.abortWaiting();
@@ -1403,6 +1540,14 @@ export function capabilitiesForAgent(helperCaps: HelperCapabilities): AgentCapab
   // No Accessibility, no input at all: background ways of sending it do not apply.
   const { input, ...rest } = caps;
   return { ...rest, ...(caps.permissions.accessibility && input ? { input } : {}), actions, modes, missingPermissions: missing };
+}
+
+/** What an agent hears when its step needs the front and may not have it. */
+function failFront(setting: 'away' | 'never', wayOn: string | undefined): never {
+  const why = setting === 'away'
+    ? `who is at the computer and lets agents do that only when away (no keyboard or mouse for ${AWAY_WORDS}). Nothing was sent. Go on with work that does not need it, or try again later`
+    : 'and the user does not let agents bring windows to the front. Nothing was sent';
+  throw new ComputerError('front_not_allowed', `this step needs the app in front of the user, ${why}${wayOn ? `: ${wayOn}` : ''}`, 'not_delivered');
 }
 
 /**

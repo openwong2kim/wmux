@@ -5,6 +5,7 @@ import { closesFence, fenceOpenLength } from '../../../shared/markdownFence';
 import { toPlatformClipboardText } from '../../../shared/clipboardText';
 import SandboxedHtmlFrame, { sandboxedHtmlDocument } from './SandboxedHtml';
 import SegmentedControl from '../ui/SegmentedControl';
+import { CHAT_URL } from '../../../shared/chatLinks';
 
 // ─── Command Deck — orchestrator prose markdown (dep-free subset) ────────────
 //
@@ -360,7 +361,7 @@ function renderInline(raw: string, keyPrefix: string, opts: MarkdownOptions = {}
   if (opts.githubHtml) opts = { ...opts, githubHtml: false };
   const parts: React.ReactNode[] = [];
   const regex = opts.links
-    ? /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(\[[^[\]\n]+\]\([^()\n]+\))|(https?:\/\/[^\s<>()[\]]*[^\s<>()[\].,;:!?'"])/g
+    ? new RegExp(`(\`[^\`\\n]+\`)|(\\*\\*[^*\\n]+\\*\\*)|(\\*[^*\\n]+\\*)|(\\[[^[\\]\\n]+\\]\\([^()\\n]+\\))|(${CHAT_URL.source})`, 'g')
     : /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(\[[^[\]\n]+\]\([^()\n]+\))/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;

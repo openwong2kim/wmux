@@ -315,6 +315,21 @@ async function exchangePairCode(
   return { ok: true, token: parsed.token };
 }
 
+// A send names an OS drop by the token preload asked for when the drop
+// happened (REMOTE_DROP_REGISTER), never by a path. One use each.
+const DROP_PATHS_MAX = 200;
+const dropTokens = new Map<string, { senderId: number; paths: string[]; more: number; expiresAt: number }>();
+
+/** The paths of a drop on the window `senderId`, taken once (a bot's work
+ *  folder takes dropped files too, pipe/handlers/workFolder.rpc.ts). `more`:
+ *  how many there were beyond them. */
+export function takeDroppedPaths(token: unknown, senderId: number): { paths: string[]; more: number } | null {
+  const drop = typeof token === 'string' ? dropTokens.get(token) : undefined;
+  if (!drop || drop.senderId !== senderId || drop.expiresAt <= Date.now()) return null;
+  dropTokens.delete(token as string);
+  return { paths: drop.paths, more: drop.more };
+}
+
 export function registerRemoteHandlers(deps: RegisterRemoteHandlersDeps): () => void {
   const { store, attachments } = deps;
   const makeAttentionSubscriber =
@@ -334,9 +349,6 @@ export function registerRemoteHandlers(deps: RegisterRemoteHandlersDeps): () => 
   // Same lifetime as allowInputCache. A miss is probed before a send; a host's
   // 403 `uploads-disabled:` is written back, so the next send asks no one.
   const uploadGrantsCache = new Map<string, UploadGrants>(); // hostId -> upload grants
-  // A send names an OS drop by the token preload asked for when the drop
-  // happened (REMOTE_DROP_REGISTER), never by a path. One use each.
-  const dropTokens = new Map<string, { senderId: number; paths: string[]; expiresAt: number }>();
   // The send in flight per stream (one at a time per pane), and which view
   // started it: closing that view or the stream stops it.
   const sendsInFlight = new Map<string, { viewer: string; controller: AbortController }>(); // stream attachId -> send
@@ -1059,8 +1071,9 @@ export function registerRemoteHandlers(deps: RegisterRemoteHandlersDeps): () => 
       for (const [token, drop] of dropTokens) if (drop.expiresAt <= now) dropTokens.delete(token);
       while (dropTokens.size >= DROP_TOKEN_MAX) dropTokens.delete(dropTokens.keys().next().value as string);
       const token = randomUUID();
-      // One past the limit is kept, so a send can still say "too many".
-      dropTokens.set(token, { senderId: e.sender.id, paths: (paths as string[]).slice(0, REMOTE_UPLOAD_LIMITS.MAX_FILES + 1), expiresAt: now + DROP_TOKEN_TTL_MS });
+      // Past every limit (a send's, a bot's folder's), so each can still say
+      // "too many".
+      dropTokens.set(token, { senderId: e.sender.id, paths: (paths as string[]).slice(0, DROP_PATHS_MAX), more: Math.max(0, paths.length - DROP_PATHS_MAX), expiresAt: now + DROP_TOKEN_TTL_MS });
       return token;
     }));
 

@@ -300,6 +300,72 @@ describe('createFactLog', () => {
   });
 });
 
+describe('wholeSince', () => {
+  const START = NOW - 30 * DAY;
+  it('is the start of the retain window while nothing is missing', () => {
+    const log = make();
+    log.append(taskDone('t1'));
+    expect(log.wholeSince()).toBe(START);
+    log.dispose();
+    expect(make().wholeSince()).toBe(START);
+  });
+
+  it('is the start that found a damaged line, whatever the next line says, and does not move with later starts', () => {
+    const log = make();
+    log.append(taskDone('t1', { at: NOW - 9 * DAY }));
+    log.append(taskDone('t2', { at: NOW - 5 * DAY }));
+    log.append(taskDone('t3', { at: NOW - DAY }));
+    log.dispose();
+    const [a, b, c] = lines();
+    fs.writeFileSync(path.join(dir, FACTS_FILENAME), [a, 'not json', b, c, ''].join('\n'));
+    const again = make();
+    expect(again.wholeSince()).toBe(NOW);
+    again.dispose();
+    expect(lines()).toHaveLength(3);
+    expect(make({ now: () => NOW + 3 * DAY }).wholeSince()).toBe(NOW);
+  });
+
+  it('is saved when a fact could not be written, though the app then crashes', () => {
+    vi.useFakeTimers();
+    try {
+      const log = make();
+      log.append(taskDone('t1'));
+      const full = (): never => { throw new Error('disk full'); };
+      const spies = [vi.spyOn(fsModule, 'writeSync').mockImplementation(full), vi.spyOn(fsModule, 'writeFileSync').mockImplementation(full)];
+      expect(log.append(taskDone('t2'))).toBeNull();
+      // The mark cannot be saved at first, either.
+      vi.advanceTimersByTime(1_500);
+      spies.forEach((x) => x.mockRestore());
+      vi.advanceTimersByTime(5_000);
+      // No dispose: a crash.
+      expect(make({ now: () => NOW + DAY }).wholeSince()).toBe(NOW);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is saved before the start drops the damaged line with the old ones, though the app then crashes', () => {
+    const log = make();
+    log.append(taskDone('t1', { at: NOW - 29 * DAY }));
+    log.append(taskDone('t2', { at: NOW - 5 * DAY }));
+    log.dispose();
+    const [a, b] = lines();
+    fs.rmSync(path.join(dir, FACT_CURSORS_FILENAME));
+    fs.writeFileSync(path.join(dir, FACTS_FILENAME), [a, 'torn', b, ''].join('\n'));
+    // Two days on, t1 is past the window: the file is written again without it.
+    const later = { now: () => NOW + 2 * DAY };
+    make(later);
+    expect(lines()).toHaveLength(1);
+    // No dispose: a crash. The next start still knows.
+    expect(make({ now: () => NOW + 4 * DAY }).wholeSince()).toBe(NOW + 2 * DAY);
+  });
+
+  it('is now when the file could not be read', () => {
+    fs.mkdirSync(path.join(dir, FACTS_FILENAME));
+    expect(make().wholeSince()).toBe(NOW);
+  });
+});
+
 describe('factMatchesFilter', () => {
   const fact = (over: Partial<Fact>): Fact => ({
     id: 'f', seq: 1, kind: 'pr.labelled', at: 0, dedupeKey: 'k', payload: {}, ...over,

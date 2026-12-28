@@ -26,7 +26,6 @@ import {
   type NativeDecisionRef,
   type NativeDecisionReply,
 } from '../types';
-import { parseApprovalResolveRequest } from '../resolveRequest';
 import { coercePhoneDecisions, type PhoneDecisionsConfig } from '../decisionConfig';
 
 const DIALOG = [
@@ -216,17 +215,13 @@ describe('native decision records', () => {
     expect(h.native.map((c) => c.reply)).toEqual([{ decision: 'deny', formKind: 'permission' }]);
   });
 
-  // Rule 4: the web markers. The pipe and MCP approval_press carry none.
-  it('the pipe RPC and MCP approval_press cannot answer it', async () => {
+  // Rule 4: the web markers.
+  it('an answer without a web marker, or an automated one, cannot answer it', async () => {
     const h = makeRegistry();
     const record = await nativePermission(h);
     settle(h);
-    for (const isFirstParty of [true, false]) {
-      const parsed = parseApprovalResolveRequest({ id: record.id, decision: 'approve', choiceKey: '1' }, { isFirstParty });
-      if ('ok' in parsed) throw new Error('parse refused');
-      expect(await h.registry.resolve({ ...parsed, promptFingerprint: record.promptFingerprint }))
-        .toMatchObject({ ok: false, reason: 'answer-in-terminal', answerRefusal: 'no-capability' });
-    }
+    expect(await h.registry.resolve({ id: record.id, decision: 'approve', choiceKey: '1', resolvedBy: 'pipe', promptFingerprint: record.promptFingerprint }))
+      .toMatchObject({ ok: false, reason: 'answer-in-terminal', answerRefusal: 'no-capability' });
     // Even a marked call is refused once it declares itself automated.
     expect(await h.registry.resolve(v1Answer(record, { resolver: 'automated' })))
       .toMatchObject({ reason: 'answer-in-terminal', answerRefusal: 'no-capability' });

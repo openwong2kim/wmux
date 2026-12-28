@@ -37,6 +37,8 @@ export interface BotSettingsForm {
   workerEffort: string;
   /** The commands switch; null where the bot runs no commands. */
   commands: boolean | null;
+  /** Search the web; null on another engine than Claude. */
+  web: boolean | null;
   /** Who can ask it (botAskersForm.ts). */
   askers: BotAskers;
 }
@@ -63,8 +65,18 @@ export function settingsForm(bot: BotProfile, startingJob: string, commands: boo
     workerModel: w?.model ?? '',
     workerEffort: w?.effort ?? '',
     commands,
+    web: sdk ? bot.web === true : null,
     askers: askersDraft(bot.askers),
   };
+}
+
+/** The edits that still stand on `base`: the web switch's not once the bot
+ *  moved to an engine without one (the page stays open over the move). Pure. */
+export function settingsEdits(base: BotSettingsForm, edits: Partial<BotSettingsForm>): Partial<BotSettingsForm> {
+  if (base.web !== null || edits.web === undefined) return edits;
+  const kept = { ...edits };
+  delete kept.web;
+  return kept;
 }
 
 /** The fields the owner changed from `base`. Pure. */
@@ -134,6 +146,7 @@ export function settingsSave(bot: BotProfile, base: BotSettingsForm, form: BotSe
     if (!next.ok) return { ok: false, error: next.model !== undefined ? t('botsPage.models.invalid', { model: next.model }) : next.error };
     patch.workerAgent = next.workerAgent;
   }
+  if (changed.has('web') && form.web !== null) patch.web = form.web;
   if (changed.has('askers')) patch.askers = askersPatch(form.askers);
   return {
     ok: true,

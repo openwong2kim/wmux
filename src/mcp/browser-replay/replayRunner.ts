@@ -1,5 +1,7 @@
 import type { ElementHandle, Page } from 'playwright-core';
+import { fillElement } from '../playwright/tabKeyboard';
 import { generateSnapshot, listRefEntries, resolveRef, StaleRefError } from '../playwright/snapshot';
+import { dragEnds } from '../playwright/dragEnds';
 import { waitForIsolated } from '../playwright/isolated-eval';
 import { countSmartNamedPopulation } from '../playwright/dom-intelligence';
 import { describeToolError } from '../playwright/toolError';
@@ -493,10 +495,10 @@ async function runStep(
       const newlineKey =
         args.newline === 'enter' ? 'Enter' : args.newline === 'shift-enter' ? 'Shift+Enter' : null;
       if (newlineKey === null) {
-        await element.fill(typed);
+        await fillElement(page, element, typed);
       } else {
         const segments = typed.split('\n');
-        await element.fill(segments[0]);
+        await fillElement(page, element, segments[0]);
         for (const segment of segments.slice(1)) {
           await page.keyboard.press(newlineKey);
           if (segment.length > 0) await page.keyboard.insertText(segment);
@@ -506,7 +508,7 @@ async function runStep(
       return { detail: `typed into ${describeAxis(step.axis)}` };
     }
     case 'browser_fill':
-      await element.fill(String(args.value ?? ''));
+      await fillElement(page, element, String(args.value ?? ''));
       return { detail: `filled ${describeAxis(step.axis)}` };
     case 'browser_hover':
       await element.hover();
@@ -532,12 +534,11 @@ async function runStep(
       if (!step.target2) return { error: 'the recorded drag has no target' };
       const target = await resolveAxis(page, step.target2);
       if ('error' in target) return target;
-      const from = await element.boundingBox();
-      const to = await target.element.boundingBox();
-      if (!from || !to) return { error: 'the drag source or target has no box on screen' };
-      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+      // Throws when the ends cannot both be shown, which stops the replay here.
+      const [from, to] = await dragEnds(page, element, target.element);
+      await page.mouse.move(from.x, from.y);
       await page.mouse.down();
-      await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 10 });
+      await page.mouse.move(to.x, to.y, { steps: 10 });
       await page.mouse.up();
       return { detail: `dragged ${describeAxis(step.axis)}` };
     }

@@ -1,0 +1,79 @@
+name: Gate
+
+# The completion gate, scripts/verify.sh, on a GitHub runner instead of the
+# machine the change was written on: `gh workflow run gate.yml --ref <branch>`.
+# It checks what the branch changed since it left main. Started by hand only;
+# nothing requires it, and a pull request's own CI still runs the whole suite.
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: Runner to use
+        type: choice
+        default: ubuntu-latest
+        options: [ubuntu-latest, macos-15, windows-latest]
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run per branch and runner: a newer one replaces it.
+  group: gate-${{ github.ref }}-${{ inputs.os }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: verify (${{ inputs.os }})
+    runs-on: ${{ inputs.os }}
+    # A change to package.json or a test config runs every test, on half the
+    # cores like everywhere else.
+    timeout-minutes: 75
+    env:
+      WMUX_TERMINAL_CORE_MODULE: ${{ github.workspace }}/dist/wmux-native/index.cjs
+    steps:
+      # The whole history: verify.sh compares with the merge base on main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Same pins and toolchain as ci.yml; see the comments there.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        with:
+          node-version: '>=24.21.0 <25'
+          cache: npm
+
+      - name: Use npm 11
+        run: npm install -g npm@11
+
+      # See the checks job in ci.yml for the key. Restore only: the jobs there
+      # save it.
+      - name: Restore node_modules
+        id: node-modules
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-${{ hashFiles('package-lock.json', 'patches/**', 'scripts/fix-node-pty.js', 'scripts/apply-patches.mjs') }}
+
+      - name: Install dependencies
+        if: steps.node-modules.outputs.cache-hit != 'true'
+        run: npm ci
+
+      # Some integration tests start a real Electron, which npm does not download.
+      - name: Install the Electron binary
+        run: npx install-electron
+
+      - name: Build the terminal core
+        uses: ./.github/actions/terminal-core
+
+      # Two runtime suites drive the bundled daemon and skip without it; see
+      # runtime.yml.
+      - name: Build the daemon bundle
+        run: npm run build:daemon
+
+      - name: Verify
+        shell: bash
+        env:
+          WMUX_REQUIRE_DAEMON_BUNDLE: '1'
+        run: bash scripts/verify.sh

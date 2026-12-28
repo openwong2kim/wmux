@@ -4,7 +4,9 @@
 // renderer's copy (its toast and the sidebar's "Signed out") in step. An entry
 // goes when the account is seen to work again: any pane or run of it finished a
 // confirmed turn or its status said signed in (daemon), or the renderer's
-// [Sign in again] saw the agent's status say signed in.
+// [Sign in again] saw the agent's status say signed in. The board is app
+// memory and the daemon outlives the app, so on each connection main asks the
+// daemon which panes are still signed out and fills the board, silently.
 
 import { ipcMain, type BrowserWindow } from 'electron';
 import { IPC } from '../../shared/constants';
@@ -17,9 +19,11 @@ import {
   parseContinueAfterSignIn,
   type AgentAuthLost,
   type AuthLostEntry,
+  type SignedOutAccount,
 } from '../../shared/agentAuthLost';
 import { withFreshWindowsPath } from '../../shared/windowsPathEnv';
 import { AgentSetupDetector } from '../firstRun/AgentSetupDetector';
+import { broadcastMetadataUpdate, getLastBroadcastAgentStatus } from '../ipc/handlers/metadata.handler';
 import { dispatchNotification } from '../notification/dispatchNotification';
 import type { DaemonClient } from '../DaemonClient';
 import { getAccountStore } from '../account/accountStore';
@@ -40,6 +44,39 @@ export class AuthLostBoard {
   private readonly generations = new Map<string, number>();
   /** Every account ever reported: a sign-in someone waits on is still asked about after its entry went. */
   private readonly known = new Map<string, KnownAccount>();
+
+  /** Restored panes whose failed turn the daemon still shows as an error, with their agent's name. */
+  readonly restoredErrors = new Map<string, string>();
+  /** Restores whose question to the daemon is out, each with what was seen since it was asked. */
+  private readonly restores = new Set<{ worked: Set<string>; gone: Set<string> }>();
+
+  /**
+   * Fill in the panes the daemon already knew as signed out; answers the panes
+   * that were new to the board. What happened while the question was out is newer than
+   * its answer: an account seen to work stays cleared, a closed pane stays out.
+   */
+  async restore(ask: () => Promise<readonly SignedOutAccount[]>): Promise<string[]> {
+    const since = { worked: new Set<string>(), gone: new Set<string>() };
+    this.restores.add(since);
+    try {
+      const restored: string[] = [];
+      for (const { agent, configDir, sessionIds } of await ask()) {
+        const key = authLostKey(agent, configDir);
+        const ptyIds = sessionIds.filter((id) => !since.gone.has(id));
+        if (since.worked.has(key) || ptyIds.length === 0) continue;
+        this.known.set(key, { key, agent, configDir });
+        const entry = this.entries.get(key) ?? { key, agent, configDir, ptyIds: [] };
+        const added = ptyIds.filter((id) => !entry.ptyIds.includes(id));
+        if (added.length === 0) continue;
+        entry.ptyIds.push(...added);
+        this.entries.set(key, entry);
+        restored.push(...added);
+      }
+      return restored;
+    } finally {
+      this.restores.delete(since);
+    }
+  }
 
   /** Record a report; true when it opened a new entry (the one that gets a notification). */
   report(ptyId: string, lost: AgentAuthLost): boolean {
@@ -66,6 +103,7 @@ export class AuthLostBoard {
 
   /** A pane closed: it stops being one of the entry's panes; the entry stays. */
   forgetPane(ptyId: string): boolean {
+    for (const r of this.restores) r.gone.add(ptyId);
     let changed = false;
     for (const entry of this.entries.values()) {
       const at = entry.ptyIds.indexOf(ptyId);
@@ -78,6 +116,7 @@ export class AuthLostBoard {
   }
 
   clear(key: string): boolean {
+    for (const r of this.restores) r.worked.add(key);
     return this.entries.delete(key);
   }
 
@@ -87,6 +126,11 @@ export class AuthLostBoard {
 
   account(key: string): KnownAccount | undefined {
     return this.known.get(key);
+  }
+
+  /** Whether an entry still names this pane: not closed, and its account not seen to work. */
+  holds(ptyId: string): boolean {
+    return [...this.entries.values()].some((e) => e.ptyIds.includes(ptyId));
   }
 
   list(): AuthLostEntry[] {
@@ -176,6 +220,20 @@ export function registerAgentAuthHandlers(
     if (win && !win.isDestroyed()) win.webContents.send(IPC.AGENT_AUTH_LOST_CHANGED, board.list());
   };
 
+  // The failed turn's error mark, for the panes a restore brought back: the
+  // window keeps statuses in memory only, so a restarted app shows none. Only
+  // an error, and only while nothing live was sent for the pane.
+  const sendError = (ptyId: string, agentName: string): void =>
+    broadcastMetadataUpdate(getWindow(), { ptyId, agentStatus: 'error', ...(agentName ? { agentName } : {}) });
+  const restoreErrors = async (client: DaemonClient, ptyIds: readonly string[]): Promise<void> => {
+    await Promise.all(ptyIds.map(async (ptyId) => {
+      const state = await client.getAgentState(ptyId);
+      if (state?.agentStatus !== 'error' || getLastBroadcastAgentStatus(ptyId) !== undefined || !board.holds(ptyId)) return;
+      board.restoredErrors.set(ptyId, state.agentName ?? '');
+      sendError(ptyId, state.agentName ?? '');
+    }));
+  };
+
   const onAuthLost = (payload: { sessionId: string; lost?: unknown; works?: unknown; wsl?: unknown }): void => {
     const works = parseAuthAccount(payload.works);
     noteWslHomeAuth(payload.wsl, works ?? parseAgentAuthLost(payload.lost), works !== null);
@@ -203,7 +261,13 @@ export function registerAgentAuthHandlers(
   };
 
   ipcMain.removeHandler(IPC.AGENT_AUTH_LOST_LIST);
-  ipcMain.handle(IPC.AGENT_AUTH_LOST_LIST, () => board.list());
+  ipcMain.handle(IPC.AGENT_AUTH_LOST_LIST, () => {
+    // The window asks as it mounts, so a mark sent before that reached nobody.
+    for (const [ptyId, agentName] of board.restoredErrors) {
+      if (board.holds(ptyId) && getLastBroadcastAgentStatus(ptyId) === 'error') sendError(ptyId, agentName);
+    }
+    return board.list();
+  });
   // Only an entry the daemon reported can be asked about or cleared: the
   // renderer names a key, never a folder, so it cannot point a probe anywhere.
   ipcMain.removeHandler(IPC.AGENT_AUTH_LOGIN_STATE);
@@ -234,6 +298,16 @@ export function registerAgentAuthHandlers(
     daemonClient.on('agent:authLost', onAuthLost);
     daemonClient.on('session:died', onGone);
     daemonClient.on('session:destroyed', onGone);
+    // After the listeners, so nothing falls between the answer and the first
+    // event. No notification, also for a loss from while the app was closed:
+    // the window's own notice shows both.
+    void board.restore(() => daemonClient.listSignedOutAccounts())
+      .then((restored) => {
+        if (restored.length === 0) return undefined;
+        publish();
+        return restoreErrors(daemonClient, restored);
+      })
+      .catch((err: unknown) => console.warn('[agentAuth] signed-out panes not restored:', err));
   }
 
   return () => {

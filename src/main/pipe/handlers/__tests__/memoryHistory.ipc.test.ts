@@ -1,5 +1,6 @@
 // The notes history over IPC: the main window only; Undo takes a note's
 // approval with it, and tells the profile to read again.
+import { foldersOfOrigins, setSavedTextFolders } from '../../../factory/conversationMarks';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -26,6 +27,8 @@ import { BOT_MEMORY_IPC, type MemoryHistoryResult } from '../../../../shared/bot
 import { MEMORY_TIDY_IPC } from '../../../../shared/botMemoryTidy';
 import { applyMemoryChange, commitTidy, readMemoryView, readTidyInput, updateMemory } from '../../../factory/botMemory';
 import { approvedKeys, recordApprovedEntry } from '../../../factory/botMemoryTidy';
+import { SAVED_FROM_IPC } from '../../../../shared/botSavedFrom';
+import { getSavedFrom } from '../../../factory/savedFrom';
 import { registerMemoryIpc } from '../memory.rpc';
 
 const BOT = 'bot-0000000a';
@@ -49,6 +52,9 @@ function call(channel: string, req: unknown): Promise<unknown> {
   if (!h) throw new Error(`no handler for ${channel}`);
   return Promise.resolve(h({} as never, req));
 }
+
+beforeEach(() => setSavedTextFolders((o) => getSavedFrom(dir).foldersOf(o)));
+afterEach(() => setSavedTextFolders(null));
 
 describe('history IPC', () => {
   it('answers only the main window', async () => {
@@ -115,5 +121,23 @@ describe('history IPC', () => {
     expect(row).toMatchObject({ undoable: false, why: 'changed' });
     expect(await call(BOT_MEMORY_IPC.historyUndo, { botId: BOT, id: row?.id })).toMatchObject({ ok: false, why: 'changed' });
     expect(emit).not.toHaveBeenCalled();
+  });
+});
+
+describe('where saved words come from, over IPC', () => {
+  it('answers only the main window: the folders, one press that ends them, and the way back', async () => {
+    expect(getSavedFrom(dir).saving(BOT, 'Acme owes 82,000', ['/docs/Bills'])).toBe(true);
+    const req = { botId: BOT, texts: ['Acme owes 82,000', 7] };
+    sender.allowed = false;
+    for (const c of [SAVED_FROM_IPC.read, SAVED_FROM_IPC.set]) expect(await call(c, { ...req, private: false })).toEqual({ ok: false });
+    expect(await call(SAVED_FROM_IPC.elsewhere, req)).toEqual([]);
+    sender.allowed = true;
+    expect(await call(SAVED_FROM_IPC.read, req)).toEqual({ ok: true, folders: ['/docs/Bills'] });
+    expect(await call(SAVED_FROM_IPC.set, req)).toEqual({ ok: false });
+    expect(await call(SAVED_FROM_IPC.set, { ...req, private: false })).toEqual({ ok: true });
+    expect(await call(SAVED_FROM_IPC.read, req)).toEqual({ ok: true, folders: null });
+    expect(await call(SAVED_FROM_IPC.set, { ...req, private: true })).toEqual({ ok: true });
+    expect(await call(SAVED_FROM_IPC.read, req)).toEqual({ ok: true, folders: ['/docs/Bills'] });
+    expect(emit).toHaveBeenCalledTimes(2);
   });
 });

@@ -2,8 +2,9 @@
 // (shared/heldDelivery). It sits in the tab strip's flow beside the Paused
 // and Hand chips: "N held" in --text-sub, no colour (wmux types them on its
 // own; nothing waits on the person). The target pane says how many wait to be
-// typed there; the pane that sent the task says whom it waits for. A label,
-// not a control.
+// typed there; the pane that sent the task says whom it waits for. While text
+// wmux pasted sits unsubmitted in the pane's input box (a message or a
+// notice), the chip says that one Enter sends it. A label, not a control.
 import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
 import { findSurfaceByPtyId } from '../../utils/paneTraversal';
@@ -16,6 +17,7 @@ export default function HeldDeliveryChip({ ptyId, paneId, surfaceId }: {
 }) {
   const t = useT();
   const here = useStore((s) => (ptyId ? s.heldDeliveries.reduce((n, c) => (c.ptyId === ptyId ? n + c.count : n), 0) : 0));
+  const inBox = useStore((s) => !!ptyId && s.heldDeliveries.some((c) => c.ptyId === ptyId && c.inBox === true));
   // Held for the task's other side on a task this pane sent: main's held
   // list names each task's sender pane (from the task row, kept across an
   // app restart). A held entry on this pane itself is not the other side.
@@ -41,10 +43,12 @@ export default function HeldDeliveryChip({ ptyId, paneId, surfaceId }: {
   const [sentCount, sentNames] = sent ? sent.split('\u0000') : ['0', ''];
   const out = Number(sentCount);
   // Both waits show when the tab has both: "2 held · 1 sent".
-  const label = here > 0 && out > 0
+  const label = inBox
+    ? t('held.labelInBox')
+    : here > 0 && out > 0
     ? t('held.labelBoth', { count: here, sent: out })
     : t('held.label', { count: here > 0 ? here : out });
-  const hereTitle = here === 1 ? t('held.titleHereOne') : t('held.titleHere', { count: here });
+  const hereTitle = inBox ? t('held.titleInBox') : here === 1 ? t('held.titleHereOne') : t('held.titleHere', { count: here });
   const sentTitle = sentNames ? t('held.titleSent', { name: sentNames }) : t('held.titleSentUnnamed');
   const title = here > 0 && out > 0 ? `${hereTitle} ${sentTitle}` : here > 0 ? hereTitle : sentTitle;
   return (

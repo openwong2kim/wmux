@@ -25,6 +25,8 @@ export interface ChecksGrade {
   failing?: string[];
   /** The PR is a draft. */
   draft?: true;
+  /** The PR is merged or closed. */
+  over?: true;
 }
 
 export function gradeChecks(facts: Pick<PrLaneFacts, 'state' | 'headRefOid' | 'checksHeadOid' | 'checks' | 'checksTruncated'> & { isDraft?: boolean }): ChecksGrade {
@@ -39,6 +41,8 @@ export function gradeChecks(facts: Pick<PrLaneFacts, 'state' | 'headRefOid' | 'c
     if (facts.checksTruncated || counted.some((c) => c.bucket === 'pending')) return { grade: 'pending', headSha };
     return { grade: 'green', headSha };
   })();
-  if (facts.state !== 'OPEN' && (graded.grade === 'pending' || graded.grade === 'none')) return { grade: 'closed', headSha };
+  if (facts.state !== 'OPEN') {
+    return graded.grade === 'pending' || graded.grade === 'none' ? { grade: 'closed', headSha, over: true } : { ...graded, over: true };
+  }
   return facts.isDraft === true ? { ...graded, draft: true } : graded;
 }

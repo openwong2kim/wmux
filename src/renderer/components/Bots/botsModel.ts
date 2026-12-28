@@ -41,22 +41,26 @@
 //
 // Needs you lives on the 1:1 rows only — a bot's open questions, its open
 // plan (the newest one; an older plan left open is superseded) and open
-// proposals, in its 1:1 or a group chat, plus its workers waiting on the
+// proposals, in its 1:1 or a group chat, its workers waiting on the
 // owner (a worker its bot's open
-// question already asks about, by task, is that question) — so each waiting
+// question already asks about, by task, is that question), the bot itself
+// when an error stopped it for good (stoppedByError), and its blocked
+// workflows waiting on the owner — so each waiting
 // thing is counted once, and the rail badge is the sum of those rows
 // (botsNeedsYou). While the bots are paused the page is read-only and
 // nothing on it is counted.
 
-import { dmThreadBot, dmThreadId, groupThreadGroup, type RoomCard, type ThreadId, type ThreadSummary } from '../../../shared/room';
+import { dmThreadBot, dmThreadId, groupThreadGroup, isOwnerOnlyCard, type RoomCard, type ThreadId, type ThreadSummary } from '../../../shared/room';
+import { isAppReply } from '../../../shared/connectApp';
 import { DEFAULT_BOT_BUDGETS, type BotProfile } from '../../../shared/bot';
+import { workflowsWaitingOnOwner, type WorkflowView } from '../../../shared/botWorkflow';
 import type { BotGroup } from '../../../shared/botGroup';
 import type { BotFolder } from '../../../shared/botFolder';
 import type { FleetAttentionClass } from '../../stores/selectors/fleet';
 import type { RoomTimeline } from '../../stores/slices/roomSlice';
 import type { FactoryBotRow } from '../Room/factoryPorts';
 import type { BotTaskView } from '../../../shared/botTask';
-import { awaitsApproval, dmStartedThreads, groupStartedThreads, livePlanIds } from '../../../shared/botsWork';
+import { awaitsApproval, dmStartedThreads, groupStartedThreads, livePlanIds, skillToReadBot } from '../../../shared/botsWork';
 
 export { awaitsApproval, dmStartedThreads, groupStartedThreads, livePlanIds } from '../../../shared/botsWork';
 
@@ -74,6 +78,8 @@ export interface BotWorker {
   /** The task's ledger says its worker asked for input (a stopped agent's
    *  pane reads idle, so this is the stage, not the attention class). */
   needsInput?: boolean;
+  /** Its claude stands at its first question: may it work without asking. */
+  firstQuestion?: boolean;
   /** The bot's task, when the worker is known from its ledger row. */
   taskId?: string;
   /** The task's latest summary (for a worker waiting on input: what it
@@ -119,6 +125,12 @@ export interface BotConversation extends ConversationBase {
   /** Its workers waiting on the owner that `needsYou` counts by themselves
    *  (no open question of its asks about their task). Absent: none. */
   waitingWorkers?: BotWorker[];
+  /** An error stopped it and only the owner brings it back (one thing
+   *  waiting). Absent: no (and always while read-only). */
+  stopped?: true;
+  /** Its blocked workflows waiting on the owner, newest first, each with the
+   *  conversation that shows it. Absent: none. */
+  blockedWorkflows?: Array<{ workflow: WorkflowView; conversationId: string }>;
   /** The bot was deleted: its 1:1 stays to read (its messages stay), at the
    *  bottom of the list, with nothing to send or change. `row` then holds
    *  only what its tombstone kept. */
@@ -139,10 +151,11 @@ export interface RemovedBotRef {
 export interface BotTreeRow {
   workspaceId: string;
   title: string;
-  /** running · waits on the owner · errored, live; review (reported for
-   *  review: still open, its worker not running); done · failed · cancelled
-   *  (stopped by the owner: not an error), ended. */
-  state: 'running' | 'needsYou' | 'error' | 'review' | 'done' | 'failed' | 'cancelled';
+  /** starting (no ledger row yet); running · waits on the owner · errored,
+   *  live; review (reported for review: still open, its worker not running);
+   *  done · failed · cancelled (stopped by the owner: not an error), ended;
+   *  notRunning: no task of it is known, so how it ended is not, either. */
+  state: 'starting' | 'running' | 'needsYou' | 'error' | 'review' | 'done' | 'failed' | 'cancelled' | 'notRunning';
   taskId?: string;
   /** An ended task whose stopped worker can resume the same conversation. */
   resumable: boolean;
@@ -156,6 +169,8 @@ export interface BotTreeRow {
   folderKept?: boolean;
   /** The task's ledger says its worker asked for input. */
   needsInput?: boolean;
+  /** Its claude stands at its first question: may it work without asking. */
+  firstQuestion?: boolean;
   /** What a worker waiting on input waits for (its task's summary). */
   summary?: string;
   /** A reported non-code task's evidence grade (BotTaskView.verification). */
@@ -164,6 +179,9 @@ export interface BotTreeRow {
   connectorCalls?: BotTaskView['connectorCalls'];
   /** Its task's reported PRs' checks (BotTaskView.prGrades). */
   prGrades?: BotTaskView['prGrades'];
+  /** What its worker acts on may be shown: its task is known and has no
+   *  signed-in connection. */
+  targets?: true;
 }
 
 /** A group chat the owner made (shared/botGroup.ts). */
@@ -189,13 +207,19 @@ export interface BotsInput {
   threads: Readonly<Record<string, readonly ThreadSummary[] | undefined>>;
   /** Task workspace id → the bot that owns it (Sidebar/botTasks.ts). */
   botTaskOf: Readonly<Record<string, string>>;
+  /** Task workspace id → the task it was opened for (workTaskSlice.ts fanoutTaskId). */
+  taskIdOf?: Readonly<Record<string, string>>;
   /** Task workspace id → its attention class; open workspaces only. */
   workerClass: Readonly<Record<string, FleetAttentionClass | undefined>>;
+  /** The workspaces where a claude stands at its first question. */
+  firstQuestion?: Readonly<Record<string, true>>;
   workspaceName: (workspaceId: string) => string | null;
   /** The bots are paused: the page is read-only, so nothing waits on it. */
   readOnly?: boolean;
   /** Deleted bots: each whose 1:1 holds messages gets a read-only row. */
   removed?: readonly RemovedBotRef[];
+  /** The bots' saved workflows (those waiting on the owner are enough). */
+  workflows?: readonly WorkflowView[];
 }
 
 export interface BotsModel {
@@ -346,15 +370,17 @@ export function conversationCards(cards: readonly RoomCard[], botId: string, opt
  *  started, to that group; any other thread to the room's General (a group
  *  living there). A turn whose thread is not known shows in its bot's 1:1,
  *  and a bot whose General is no group's shows its General turns there too.
- *  Pure. */
-export function conversationTurns(conversation: Conversation, bots: readonly FactoryBotRow[], cards: readonly RoomCard[], threads: ThreadsByWorkspace = {}): FactoryBotRow[] {
+ *  A turn the owner's message waits behind also shows where the message was
+ *  written, wherever the turn answers (`ahead`: how many wakes run before
+ *  their latest one there). Pure. */
+export function conversationTurns(conversation: Conversation, bots: readonly FactoryBotRow[], cards: readonly RoomCard[], threads: ThreadsByWorkspace = {}): { row: FactoryBotRow; ahead?: number; addable?: true }[] {
   const started = dmStartedThreads(cards, threads);
   const fromGroups = groupStartedThreads(cards, threads);
   const running = (r: FactoryBotRow): boolean => r.status?.presence === 'running';
-  /** The conversation thread the turn's thread belongs to (`dm:<bot>` or
-   *  `group:<id>`), null for General, undefined when the turn names none. */
-  const owner = (r: FactoryBotRow): string | null | undefined => {
-    const threadId = r.status?.currentTurn?.threadId as ThreadId | undefined;
+  /** The conversation thread a bot's thread belongs to (`dm:<bot>` or
+   *  `group:<id>`), null for General, undefined without one. */
+  const owner = (r: FactoryBotRow, thread: string | undefined): string | null | undefined => {
+    const threadId = thread as ThreadId | undefined;
     if (!threadId) return undefined;
     if (groupThreadGroup(threadId)) return threadId;
     const key = threadKeyOf({ workspaceId: r.bot.workspaceId, threadId });
@@ -362,15 +388,23 @@ export function conversationTurns(conversation: Conversation, bots: readonly Fac
     if (dm) return `dm:${dm}`;
     return fromGroups.get(key) ?? null;
   };
-  if (conversation.kind === 'room') {
-    const general = !groupThreadGroup(conversation.threadId);
-    return conversation.bots.filter((r) => running(r) && (general ? !owner(r) : owner(r) === conversation.threadId));
-  }
-  const me = conversation.row;
-  const dm = `dm:${me.bot.id}`;
-  const own = owner(me);
-  const mine = running(me) && (own === undefined || own === dm || (conversation.lone && own === null)) ? [me] : [];
-  return [...mine, ...bots.filter((r) => r.bot.id !== me.bot.id && running(r) && owner(r) === dm)];
+  const general = conversation.kind === 'room' && !groupThreadGroup(conversation.threadId);
+  const here = (r: FactoryBotRow, thread: string | undefined): boolean => {
+    const own = owner(r, thread);
+    if (conversation.kind === 'room') return general ? !own : own === conversation.threadId;
+    if (own === `dm:${conversation.row.bot.id}`) return true;
+    return r.bot.id === conversation.row.bot.id && (own === undefined || (conversation.lone === true && own === null));
+  };
+  // A room's own bots, then one outside it the owner answered there.
+  const members = new Set(conversation.kind === 'room' ? conversation.bots.map((r) => r.bot.id) : []);
+  const rows = conversation.kind === 'room' ? [...conversation.bots, ...bots.filter((r) => r.bot.workspaceId === conversation.workspaceId && !members.has(r.bot.id))] : [conversation.row, ...bots.filter((r) => r.bot.id !== conversation.row.bot.id)];
+  return rows.filter(running).flatMap((row) => {
+    const waiting = row.status?.ownerMessages?.filter((m) => here(row, m.threadId)) ?? [];
+    const ahead = waiting.at(-1)?.ahead;
+    if (ahead !== undefined) return [{ row, ahead, ...(waiting.some((m) => m.addable) ? { addable: true as const } : {}) }];
+    if (conversation.kind === 'room' && !members.has(row.bot.id)) return [];
+    return here(row, row.status?.currentTurn?.threadId) ? [{ row }] : [];
+  });
 }
 
 /** Whether no group chat lives in a workspace's General: its bots' 1:1s
@@ -423,14 +457,15 @@ export function openQuestionsBy(
   return n;
 }
 
-/** The bot's live plan and open proposals, and the open access requests
- *  (people it did not let ask it) main wrote in its 1:1. Pure. */
+/** The bot's live plan and open proposals, and what main asks for it in its
+ *  1:1 (people it did not let ask it, changes in connected folders, a skill
+ *  to read). Pure. */
 export function openApprovalsBy(cards: readonly RoomCard[], botId: string): number {
   const live = livePlanIds(cards);
   let n = 0;
   for (const c of cards) {
     if (c.actor.kind === 'bot' && c.actor.botId === botId && awaitsApproval(c, live)) n += 1;
-    else if (c.kind === 'access_request' && c.state === 'open' && dmThreadBot(c.threadId) === botId) n += 1;
+    else if ((isOwnerOnlyCard(c) && c.state === 'open' && dmThreadBot(c.threadId) === botId) || skillToReadBot(c) === botId) n += 1;
   }
   return n;
 }
@@ -489,7 +524,8 @@ export function botWorkers(
 const ENDED_STAGE: ReadonlySet<BotTaskView['stage']> = new Set<BotTaskView['stage']>(['coded', 'checked', 'waiting_to_merge', 'merged', 'closed', 'failed', 'cancelled']);
 
 /** The worker rows nested under a bot in the list (owner decision
- *  2026-10-14, the Sidebar's task tree): its live workers, then its ended
+ *  2026-10-14, the Sidebar's task tree): its live workers, those being
+ *  started, then its ended
  *  tasks whose workspace is still open, newest first, then every other open
  *  workspace the bot's fan-out made — one whose task is older than the task
  *  list the bot reports. The Workspaces sidebar and Fleet hide every bot
@@ -502,6 +538,7 @@ export function botWorkerTree(
   workspaceName: BotsInput['workspaceName'],
   owners: BotsInput['botTaskOf'] = {},
   workerClass: BotsInput['workerClass'] = {},
+  taskIdOf: BotsInput['taskIdOf'] = {},
 ): BotTreeRow[] {
   // A reported task's evidence grade stays on its row while a resumed
   // worker runs (the rail shows it whatever the worker does).
@@ -516,12 +553,21 @@ export function botWorkerTree(
     resumable: false,
     ...(w.taskId && tasks.some((task) => task.taskId === w.taskId && WORKING_STAGE.has(task.stage)) ? { stoppable: true as const } : {}),
     ...(w.needsInput ? { needsInput: true } : {}),
+    ...(w.firstQuestion ? { firstQuestion: true } : {}),
     ...(w.needsInput && w.summary ? { summary: w.summary } : {}),
     ...(verificationOf(w.taskId) ? { verification: verificationOf(w.taskId) } : {}),
     ...(callsOf(w.taskId) ? { connectorCalls: callsOf(w.taskId) } : {}),
     ...(gradesOf(w.taskId) ? { prGrades: gradesOf(w.taskId) } : {}),
+    ...(w.taskId && tasks.some((task) => task.taskId === w.taskId && !task.signedIn) ? { targets: true as const } : {}),
   }));
   const seen = new Set(out.map((r) => r.workspaceId));
+  for (const task of tasks) {
+    if (task.botId !== botId || task.stage !== 'starting') continue;
+    const workspaceId = Object.keys(taskIdOf).find((id) => taskIdOf[id] === task.taskId);
+    if (!workspaceId || seen.has(workspaceId) || workspaceName(workspaceId) === null) continue;
+    seen.add(workspaceId);
+    out.push({ workspaceId, title: task.title, state: 'starting', taskId: task.taskId, resumable: false });
+  }
   const ended = tasks
     .filter((task) => task.botId === botId && ENDED_STAGE.has(task.stage))
     .sort((a, b) => b.updatedAt - a.updatedAt);
@@ -542,6 +588,7 @@ export function botWorkerTree(
       ...(task.verification ? { verification: task.verification } : {}),
       ...(task.connectorCalls ? { connectorCalls: task.connectorCalls } : {}),
       ...(task.prGrades ? { prGrades: task.prGrades } : {}),
+      ...(task.signedIn ? {} : { targets: true as const }),
     });
   }
   const others: BotTreeRow[] = [];
@@ -554,7 +601,7 @@ export function botWorkerTree(
     others.push({
       workspaceId,
       title: name,
-      state: cls === 'error' ? 'error' : cls === 'needsYou' ? 'needsYou' : cls === 'running' ? 'running' : 'done',
+      state: cls === 'error' ? 'error' : cls === 'needsYou' ? 'needsYou' : cls === 'running' ? 'running' : 'notRunning',
       resumable: false,
     });
   }
@@ -562,14 +609,26 @@ export function botWorkerTree(
 }
 
 /** The newest message, a bot's or the owner's: wmux's own lines (a relay
- *  hop, a task's start) are never a conversation's preview. */
+ *  hop, a task's start) are never a conversation's preview, but for what an
+ *  app answered the owner. */
 function lastOf(cards: readonly RoomCard[]): RoomCard | null {
-  for (let i = cards.length - 1; i >= 0; i--) if (cards[i].actor.kind !== 'system') return cards[i];
+  for (let i = cards.length - 1; i >= 0; i--) if (cards[i].actor.kind !== 'system' || isAppReply(cards[i])) return cards[i];
   return null;
+}
+
+/** Whether an error stopped the bot until the owner brings it back: not one
+ *  the owner paused, one that comes back by itself (a usage limit's `until`,
+ *  out of turns) or one turned off. Pure. */
+export function stoppedByError(bot: Pick<BotProfile, 'enabled' | 'parked'>): boolean {
+  return bot.enabled && bot.parked?.reason === 'error' && bot.parked.until === undefined;
 }
 
 /** The conversations, newest first. */
 export function buildBots(input: BotsInput): BotsModel {
+  // A worker at claude's first question waits, whatever else is known of its pane.
+  const workerClass: BotsInput['workerClass'] = input.firstQuestion
+    ? { ...input.workerClass, ...Object.fromEntries(Object.keys(input.firstQuestion).map((id) => [id, input.workerClass[id] === 'error' ? 'error' as const : 'needsYou' as const])) }
+    : input.workerClass;
   const bots = [...input.bots].sort((a, b) => a.bot.createdAt - b.bot.createdAt || a.bot.id.localeCompare(b.bot.id));
   const groups = input.groups ?? [];
   // One row per group chat the owner made; no workspace has one by itself.
@@ -613,7 +672,7 @@ export function buildBots(input: BotsInput): BotsModel {
     const inGroups = rooms
       .filter((r) => r.workspaceId === row.bot.workspaceId)
       .flatMap((r) => groupViewCards(input.cards.get(r.workspaceId) ?? [], r.group, input.threads)
-        .filter((c) => c.actor.kind === 'bot' && c.actor.botId === row.bot.id && !ownIds.has(c.id))
+        .filter((c) => ((c.actor.kind === 'bot' && c.actor.botId === row.bot.id) || skillToReadBot(c) === row.bot.id) && !ownIds.has(c.id))
         .map((card) => ({ card, conversationId: r.id })));
     const asked = [...own, ...inGroups.map((g) => g.card)];
     const openQuestions = openQuestionsBy(asked, row.bot.id, input.threads);
@@ -621,21 +680,50 @@ export function buildBots(input: BotsInput): BotsModel {
     // The row leads where the owner answers: its 1:1 while anything it
     // waits on is there, else the group holding the newest such card.
     const live = livePlanIds(asked);
-    const waits = (c: RoomCard): boolean => isOpenQuestion(c, input.threads) || awaitsApproval(c, live);
+    const waits = (c: RoomCard): boolean => isOpenQuestion(c, input.threads) || awaitsApproval(c, live) || skillToReadBot(c) === row.bot.id;
     const groupWait = own.some((c) => c.actor.kind === 'bot' && c.actor.botId === row.bot.id && waits(c))
       ? undefined
       : newestOf(inGroups.filter((g) => waits(g.card)));
-    const lastGroupPost = newestOf(inGroups);
+    const lastGroupPost = newestOf(inGroups.filter((g) => g.card.actor.kind === 'bot'));
     const ownId = botConversationId(row.bot.id);
     const waitsHere = (c: RoomCard): boolean => (c.actor.kind === 'bot' && c.actor.botId === row.bot.id && waits(c))
-      || (c.kind === 'access_request' && c.state === 'open' && dmThreadBot(c.threadId) === row.bot.id);
+      || (isOwnerOnlyCard(c) && c.state === 'open' && dmThreadBot(c.threadId) === row.bot.id)
+      || skillToReadBot(c) === row.bot.id;
     const waiting = input.readOnly ? [] : [
       ...own.filter(waitsHere).map((card) => ({ card, conversationId: ownId })),
       ...inGroups.filter((g) => waitsHere(g.card)),
     ].sort((a, b) => b.card.at - a.card.at || b.card.seq - a.card.seq);
-    const workers = botWorkers(row.bot.id, input.botTaskOf, input.workerClass, input.workspaceName, row.tasks);
+    const workers = botWorkers(row.bot.id, input.botTaskOf, workerClass, input.workspaceName, row.tasks).map((w) => {
+      // One that waits before its task has a row is that task's worker, not a
+      // second one beside its "Starting…".
+      const starting = w.taskId ? undefined : row.tasks?.find((task) => task.stage === 'starting' && task.taskId === input.taskIdOf?.[w.workspaceId]);
+      return { ...w, ...(starting ? { taskId: starting.taskId, name: starting.title } : {}), ...(input.firstQuestion?.[w.workspaceId] ? { waiting: true, firstQuestion: true } : {}) };
+    });
     // A waiting worker whose question the bot already asked counts once.
-    const held = input.readOnly ? [] : waitingWorkers(workers, openQuestionTasks(asked, row.bot.id, input.threads));
+    const askedTasks = openQuestionTasks(asked, row.bot.id, input.threads);
+    const held = input.readOnly ? [] : waitingWorkers(workers, askedTasks);
+    const stopped = !input.readOnly && stoppedByError(row.bot);
+    // A bot turned off or paused by the owner: its blocked workflow waits
+    // with it. One whose task an open question asks about, or whose worker
+    // waits on the owner, is that question or worker; one saved in a group
+    // the bot is no longer in (or that is gone) is shown nowhere.
+    const resting = input.readOnly || !row.bot.enabled || row.bot.parked?.reason === 'human';
+    const counted = new Set([...askedTasks, ...held.flatMap((w) => (w.taskId ? [w.taskId] : []))]);
+    const flowAt = (w: WorkflowView): string | undefined => (!groupThreadGroup(w.threadId) ? ownId
+      : rooms.find((r) => r.workspaceId === w.workspaceId && r.threadId === w.threadId && r.bots.some((b) => b.bot.id === row.bot.id))?.id);
+    const blocked = resting ? [] : workflowsWaitingOnOwner((input.workflows ?? []).filter((w) => w.botId === row.bot.id && w.workspaceId === row.bot.workspaceId))
+      .filter((w) => !counted.has(w.steps.find((s) => s.state === 'blocked')?.taskId ?? ''))
+      .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
+      .flatMap((workflow) => {
+        const conversationId = flowAt(workflow);
+        return conversationId ? [{ workflow, conversationId }] : [];
+      });
+    const groupFlow = blocked.find((b) => b.conversationId !== ownId);
+    const waitsInOwn = stopped || blocked.some((b) => b.conversationId === ownId);
+    const needsAt = waitsInOwn ? undefined
+      : groupWait ? { conversationId: groupWait.conversationId, workspaceId: groupWait.card.workspaceId, threadId: groupWait.card.threadId }
+        : groupFlow && !own.some(waitsHere) ? { conversationId: groupFlow.conversationId, workspaceId: groupFlow.workflow.workspaceId, threadId: groupFlow.workflow.threadId }
+          : undefined;
     return {
       kind: 'bot',
       id: botConversationId(row.bot.id),
@@ -646,13 +734,15 @@ export function buildBots(input: BotsInput): BotsModel {
       openQuestions,
       openApprovals,
       workers,
-      tree: botWorkerTree(row.bot.id, workers, row.tasks, input.workspaceName, input.botTaskOf, input.workerClass),
+      tree: botWorkerTree(row.bot.id, workers, row.tasks, input.workspaceName, input.botTaskOf, workerClass, input.taskIdOf),
       lone,
-      ...(groupWait ? { needsAt: { conversationId: groupWait.conversationId, workspaceId: groupWait.card.workspaceId, threadId: groupWait.card.threadId } } : {}),
+      ...(needsAt ? { needsAt } : {}),
       ...(lastGroupPost && (!last || lastGroupPost.card.at > last.at) ? { elsewhere: lastGroupPost } : {}),
       ...(waiting.length > 0 ? { waiting } : {}),
       ...(held.length > 0 ? { waitingWorkers: held } : {}),
-      needsYou: input.readOnly ? 0 : openQuestions + openApprovals + held.length,
+      ...(stopped ? { stopped: true as const } : {}),
+      ...(blocked.length > 0 ? { blockedWorkflows: blocked } : {}),
+      needsYou: input.readOnly ? 0 : openQuestions + openApprovals + held.length + (stopped ? 1 : 0) + blocked.length,
     };
   });
 
@@ -753,14 +843,14 @@ const RESUMABLE_SHOWN_MS = 24 * 3_600_000;
 const RESUMABLE_SHOWN_MAX = 3;
 
 /** The tasks a bot's chat lists at its foot besides its live workers: every
- *  worker still waiting for an agent slot, and the newest ended tasks whose
+ *  worker still waiting for an agent slot or being started, and the newest ended tasks whose
  *  stopped worker can resume the same conversation or whose folder was kept
  *  for uncommitted changes. Pure. */
 export function taskBubbles(tasks: readonly BotTaskView[] | undefined, now: number): BotTaskView[] {
   const list = tasks ?? [];
-  const waiting = list.filter((t) => t.stage === 'waiting_slot');
+  const waiting = list.filter((t) => t.stage === 'waiting_slot' || t.stage === 'starting');
   const resumable = list
-    .filter((t) => (t.worker === 'resumable' || t.folder === 'kept_dirty') && t.stage !== 'waiting_slot' && now - t.updatedAt <= RESUMABLE_SHOWN_MS)
+    .filter((t) => (t.worker === 'resumable' || t.folder === 'kept_dirty') && !waiting.includes(t) && now - t.updatedAt <= RESUMABLE_SHOWN_MS)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, RESUMABLE_SHOWN_MAX);
   return [...waiting, ...resumable];

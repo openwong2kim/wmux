@@ -19,6 +19,7 @@ import { useNotificationListener } from '../useNotificationListener';
 import { useStore } from '../../stores';
 import { createWorkspace, type MetadataUpdatePayload, type Surface } from '../../../shared/types';
 import { isHookRunning } from '../../stores/selectors/fleet';
+import { UNATTENDED_QUESTION } from '../../../shared/screenRules/unattended';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -120,6 +121,21 @@ afterEach(() => {
   unmount();
   act(() => {
     useStore.setState((s) => { s.surfaceActivityAt = {}; s.surfaceTurnOpenAt = {}; });
+  });
+});
+
+describe('useNotificationListener — claude\'s first question in bypassPermissions', () => {
+  it('stands while the pane waits and leaves with any later state; another question stays', () => {
+    seedActivePaneSurface('pty-first');
+    const asked = () => useStore.getState().surfacePendingQuestion['pty-first'];
+    act(() => { metaCb!({ ptyId: 'pty-first', agentStatus: 'awaiting_input', pendingQuestion: UNATTENDED_QUESTION }); });
+    act(() => { metaCb!({ ptyId: 'pty-first', agentStatus: 'awaiting_input' }); });
+    expect(asked()).toBe(UNATTENDED_QUESTION);
+    act(() => { metaCb!({ ptyId: 'pty-first', agentStatus: 'idle' }); });
+    expect(asked()).toBeUndefined();
+    act(() => { metaCb!({ ptyId: 'pty-first', agentStatus: 'complete', pendingQuestion: 'Which one?' }); });
+    act(() => { metaCb!({ ptyId: 'pty-first', agentStatus: 'idle' }); });
+    expect(asked()).toBe('Which one?');
   });
 });
 

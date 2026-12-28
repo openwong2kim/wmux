@@ -190,7 +190,10 @@ export interface GuestWorkspaceList {
 }
 
 export type GuestBotListResult =
-  | { ok: true; guests: GuestBotView[]; gates: GuestBotGates; workspaces: GuestWorkspaceList }
+  | { ok: true; guests: GuestBotView[]; gates: GuestBotGates; workspaces: GuestWorkspaceList;
+      /** Since when the list is whole (0: always); null: it could not be read,
+       *  or the daemon does not say. */
+      wholeSince: number | null }
   | { ok: false; code: GuestBotErrorCode };
 
 export type GuestBotCreateResult =

@@ -17,7 +17,7 @@ import type { BotProfile } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
 import type { LedgerEntry } from '../../shared/ledger';
 import { BOT_TASK_SUMMARY_MAX, botTaskStage, type BotTaskPr, type BotTaskView } from '../../shared/botTask';
-import { isRemoteTask, isResearchDispatch } from '../../shared/ledger';
+import { taskSignedIn, isRemoteTask, isResearchDispatch } from '../../shared/ledger';
 import { nonCodeVerificationState } from '../../shared/nonCodeTaskEvidence';
 import { normalizeRepoKey } from '../../shared/repoKey';
 
@@ -103,6 +103,7 @@ export function botTaskView(row: LedgerEntry, pr: BotTaskPr | null): BotTaskView
     ...(verification ? { verification } : {}),
     ...(connectorCalls.length > 0 ? { connectorCalls } : {}),
     ...(prGrades.length > 0 ? { prGrades } : {}),
+    ...(taskSignedIn(row) ? { signedIn: true as const } : {}),
     updatedAt: row.updatedAt,
   };
 }
@@ -168,6 +169,8 @@ export interface BotTaskSources {
   folderKept?: (taskId: string) => boolean;
   /** Bot workers waiting for an agent slot (agentSlots.ts), oldest first. */
   waiting?: () => ReadonlyArray<{ taskId: string; title: string; botId: string; ownerWorkspaceId: string; since: number }>;
+  /** Bot workers being started, with no ledger row yet (agentSlots.ts). */
+  starting?: () => ReadonlyArray<{ taskId: string; title: string; botId: string; ownerWorkspaceId: string; since: number }>;
   branches: (rows: readonly LedgerEntry[]) => Promise<Map<string, string | null>>;
   /** The PR facts in the fact log's window, oldest first ([] when not running). */
   prFacts: () => readonly Fact[];
@@ -187,6 +190,16 @@ export async function botTaskViews(
   } catch {
     rows = [];
   }
+  const unregistered = (read: BotTaskSources['waiting'], stage: 'waiting_slot' | 'starting') => {
+    try {
+      return (read?.() ?? []).map((w) => ({ ...w, stage }));
+    } catch {
+      return [];
+    }
+  };
+  // Read in the same instant as the rows: a start is in one of the two.
+  const hasRow = new Set(rows.map((r) => r.id));
+  const pending = [...unregistered(sources.waiting, 'waiting_slot'), ...unregistered(sources.starting, 'starting')].filter((w) => !hasRow.has(w.taskId));
   const byBot = new Map<string, LedgerEntry[]>();
   for (const r of rows) {
     const origin = r.dispatch?.origin;
@@ -201,7 +214,7 @@ export async function botTaskViews(
     byBot.set(botId, list.slice(0, BOT_TASK_VIEW_MAX));
     shown.push(...(byBot.get(botId) ?? []));
   }
-  if (shown.length === 0 && !sources.waiting) return out;
+  if (shown.length === 0 && pending.length === 0) return out;
   let branches = new Map<string, string | null>();
   try {
     branches = await sources.branches(shown);
@@ -214,16 +227,10 @@ export async function botTaskViews(
   } catch {
     index = indexPrFacts([]);
   }
-  let waiting: ReturnType<NonNullable<BotTaskSources['waiting']>> = [];
-  try {
-    waiting = sources.waiting?.() ?? [];
-  } catch {
-    waiting = [];
-  }
   for (const b of bots) {
-    const views: BotTaskView[] = waiting.filter((w) => w.botId === b.id).map((w) => ({
+    const views: BotTaskView[] = pending.filter((w) => w.botId === b.id).map((w) => ({
       taskId: w.taskId, taskWorkspaceId: '', ownerWorkspaceId: w.ownerWorkspaceId, botId: w.botId,
-      title: w.title, status: 'working', stage: 'waiting_slot', updatedAt: w.since,
+      title: w.title, status: 'working', stage: w.stage, updatedAt: w.since,
     }));
     for (const r of byBot.get(b.id) ?? []) {
       const v = botTaskView(r, prOfBranch(index, b.repo?.repoKey, branches.get(r.id)));

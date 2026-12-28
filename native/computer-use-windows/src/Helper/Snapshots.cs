@@ -24,9 +24,10 @@ internal sealed unsafe class Snapshot(string id, uint pid, HWND window, List<nin
     /// <summary>
     /// Re-resolves one indexed element and checks it is still the element the
     /// snapshot saw: the same RuntimeId, in the same process. The whole tree
-    /// is not re-walked.
+    /// is not re-walked. `anyRow`: it does not matter which row is at that
+    /// place now (scroll).
     /// </summary>
-    public IUIAutomationElement* Element(int index)
+    public IUIAutomationElement* Element(int index, bool anyRow = false)
     {
         if (index < 0 || index >= Elements.Count)
         {
@@ -48,7 +49,45 @@ internal sealed unsafe class Snapshot(string id, uint pid, HWND window, List<nin
         {
             throw new HelperError("element_stale", $"element {index} changed since snapshot {Id} was taken");
         }
+        if (!anyRow && IsKnownByPlace(el) && !SameText(el, orNone: true))
+        {
+            throw new HelperError("element_stale", $"another row is at the place of element {index} now, or its text changed; nothing was sent. Call getAppState again");
+        }
         return el;
+    }
+
+    /// <summary>
+    /// A row of a classic list box or list view: its runtime id is the window
+    /// and the row's number, so after a new row on top it is that of another.
+    /// What cannot be read counts as one: then the text decides.
+    /// </summary>
+    private static bool IsKnownByPlace(IUIAutomationElement* el)
+    {
+        try
+        {
+            if (!Tree.IsRow(ControlTypes.Name((int)el->CurrentControlType))) return false;
+            var list = Uia.WindowOf(el);
+            return list != HWND.Null && Background.RowsAreKnownByPlace(Win.ClassName(list));
+        }
+        catch (Exception e) when (e is not HelperError)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>The element still has the text it was looked at with. `orNone`: or it had none, and has none.</summary>
+    public static bool SameText(IUIAutomationElement* el, bool orNone)
+    {
+        try
+        {
+            var then = Uia.Take(el->CachedName);
+            var now = Uia.Take(el->CurrentName);
+            return string.IsNullOrEmpty(then) ? orNone && string.IsNullOrEmpty(now) : then == now;
+        }
+        catch (Exception e) when (e is not HelperError)
+        {
+            return false;
+        }
     }
 
     /// <summary>The window's current frame (it may have moved since the snapshot).</summary>

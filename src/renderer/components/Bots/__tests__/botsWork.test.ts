@@ -248,6 +248,8 @@ describe('the work card view', () => {
     // A live task wins over the cards' words.
     expect(workState(w.all, never, [task('t1', 'coded')])).toBe('review');
     expect(workState(w.all, never, [task('t1', 'working')])).toBe('working');
+    // One not running yet is at work, not over.
+    expect(workState(w.all, never, [task('t1', 'starting')])).toBe('working');
     expect(workState(w.all, never, [task('t1', 'needs_input')])).toBe('needsYou');
     // Card words alone.
     expect(workState([s.hop], never)).toBe('working');

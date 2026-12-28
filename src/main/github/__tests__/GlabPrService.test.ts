@@ -110,7 +110,10 @@ describe('GlabPrService — glab environment', () => {
     expect(exec.mock.calls.length).toBeGreaterThan(0);
     for (const call of exec.mock.calls as unknown[][]) {
       expect((call[2] as { env: NodeJS.ProcessEnv }).env.GLAB_SEND_TELEMETRY).toBe('0');
+      // For the git that glab starts, as in every read of wmux's own.
+      expect((call[2] as { env: NodeJS.ProcessEnv }).env.COMMAND_HOOK_LOCK).toBe('true');
     }
+    expect(portTarget.env.COMMAND_HOOK_LOCK).toBe('true');
   });
 });
 

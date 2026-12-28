@@ -1,9 +1,12 @@
+import { labelPress, type LabelPoint } from '../../../shared/labelPress';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Page } from 'playwright-core';
 import { z } from 'zod';
 import { PlaywrightEngine } from '../PlaywrightEngine';
 import { leasedMutation } from '../automationLease';
+import { dragEnds, viewportSizeOf } from '../dragEnds';
 import { scrollFrameTarget } from '../frameScroll';
+import { matchPresetFrame } from '../presetFrame';
 import {
   browserScopeKey,
   frameRefFallbackMessage,
@@ -21,6 +24,7 @@ import {
   RESNAPSHOT as SMART_RESNAPSHOT,
 } from '../dom-intelligence';
 import { typeHumanlike } from '../human-typing';
+import { fillElement, isInAppTab } from '../tabKeyboard';
 import type { RpcFrameRef } from '../rpcFrames';
 import { evaluateIsolated } from '../isolated-eval';
 import {
@@ -37,10 +41,12 @@ import { hasTouchEmulation, touchDragFor, touchTapFor } from '../touch-input';
 import { describeToolError } from '../toolError';
 import {
   EFFECT_TRAILER_NOTE,
+  effectTagOf,
   taggedFailure,
   withEffectTrailer,
   type EffectProbe,
   type EffectState,
+  type ToolErrorCode,
 } from '../resultTrailer';
 import { settleAfterAction } from '../actionSettle';
 import {
@@ -145,7 +151,7 @@ const BROWSER_PRESS_KEY_SHAPE = {
   key: z
     .string()
     .describe(
-      'Examples: Enter, Tab, Escape, ArrowDown, Control+a, Meta+c.',
+      'Examples: Enter, Tab, Escape, ArrowDown, Control+a, Shift+Tab.',
     ),
   surfaceId: optionalSurfaceId,
 };
@@ -264,6 +270,39 @@ function notNativeSelect(ref: string): string {
   );
 }
 
+/** Fill one field; a native `<select>`, which takes a choice and no text, is sent to the tool for it. */
+async function fillField(page: Page, el: TypeTarget, value: string): Promise<void> {
+  try {
+    await fillElement(page, el, value);
+  } catch (error) {
+    if (!/Element is not an <input>/.test(String(error))) throw error;
+    if (!(await el.evaluate((node) => node.nodeName === 'SELECT').catch(() => false))) throw error;
+    throw choiceNotText();
+  }
+}
+
+/** For text sent to a native `<select>`. */
+const choiceNotText = (): Error =>
+  taggedFailure('element_not_interactable', 'This field is a <select>: choose its option with browser_select.', 'none');
+
+/**
+ * main refuses a drag before it presses anything, in one of these words
+ * (browser.drag.cdp in browser.rpc.ts). Anything else, a timeout above all, may
+ * have come after the press. A refusal after the pointer walked to the source
+ * says so, and the page may have reacted to that.
+ */
+const DRAG_REFUSALS: ReadonlyArray<readonly [RegExp, ToolErrorCode]> = [
+  [/nothing was dragged: the source and the target do not show/, 'element_not_visible'],
+  [/nothing was dragged: |Refusing to drag /, 'element_not_interactable'],
+  [/Element not found: /, 'ref_not_found'],
+];
+
+function dragRefusal(error: unknown): unknown {
+  const message = error instanceof Error ? error.message : String(error);
+  const refusal = DRAG_REFUSALS.find(([words]) => words.test(message));
+  return refusal ? taggedFailure(refusal[1], message, message.includes('the pointer had already moved') ? undefined : 'none') : error;
+}
+
 /** Playwright's refusal for selectOption on a non-`<select>` element. */
 function notASelectElement(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
@@ -321,22 +360,61 @@ const TOUCH_MODIFIERS_REFUSAL =
 
 /**
  * The distinct modifier keys asked for, or undefined when none were. Refused
- * outright where they cannot be honoured — no page to hold keys on, or a
- * touchscreen preset where the gesture is not a mouse gesture at all — rather
- * than performing the gesture without them.
+ * outright under a touchscreen preset, where the gesture is not a mouse gesture
+ * at all, rather than performing the gesture without them. Without a page main
+ * tells them with the mouse event (browser.click.cdp, browser.drag.cdp).
  */
 function modifierKeysFor(
   modifiers: readonly string[] | undefined,
   page: Page | null,
-  pageError: unknown,
-  instead: string,
 ): string[] | undefined {
   if (!modifiers || modifiers.length === 0) return undefined;
-  if (!page) {
-    throw taggedFailure('not_supported', livePageRequired('Modifier keys', pageError, instead));
-  }
-  if (hasTouchEmulation(page)) throw taggedFailure('not_supported', TOUCH_MODIFIERS_REFUSAL);
+  if (page && hasTouchEmulation(page)) throw taggedFailure('not_supported', TOUCH_MODIFIERS_REFUSAL);
   return [...new Set(modifiers)];
+}
+
+/** In every frame of the page: a link clicked with Alt is not followed. */
+const keepLinksUnsaved = (): boolean => {
+  const w = window as unknown as { __wmuxAlt?: { stop: () => boolean } };
+  let kept = false;
+  const onClick = (e: MouseEvent): void => {
+    const onLink = e.composedPath().some((n) => /^(?:a|area)$/.test((n as Element).localName ?? '')
+      && ((n as Element).hasAttribute('href') || (n as Element).hasAttribute('xlink:href')));
+    if (!e.altKey || !onLink) return;
+    e.preventDefault();
+    kept = true;
+  };
+  addEventListener('click', onClick, true);
+  w.__wmuxAlt = { stop: () => { removeEventListener('click', onClick, true); delete w.__wmuxAlt; return kept; } };
+  return true;
+};
+
+/**
+ * Alt on a link asks the built-in browser to save what it leads to. In a tab
+ * without a page main refuses such a click (browser.click.cdp). Here the press
+ * is Playwright's, and where it lands is known only then: the page gets its
+ * click, the link is not saved, and the caller is told.
+ */
+async function withoutSaving<T>(page: Page, keys: readonly string[], gesture: () => Promise<T>): Promise<T> {
+  if (!keys.includes('Alt') || !isInAppTab(page)) return gesture();
+  const frames = page.frames();
+  // A frame that is loading may answer never: a second is enough for the others.
+  const inFrames = (run: () => boolean): Promise<boolean[]> => Promise.all(frames.map((frame) => Promise.race([
+    frame.evaluate(run).catch(() => false),
+    new Promise<boolean>((resolve) => { setTimeout(resolve, 1_000, false).unref(); }),
+  ])));
+  await inFrames(keepLinksUnsaved);
+  let kept: boolean[] = [];
+  let result: T;
+  try {
+    result = await gesture();
+  } finally {
+    kept = await inFrames(() => (window as unknown as { __wmuxAlt?: { stop: () => boolean } }).__wmuxAlt?.stop() ?? false);
+  }
+  if (kept.includes(true)) {
+    throw taggedFailure('not_supported', 'The page got the click, but Alt on a link would save it as a file, so the link was not followed. Click without Alt to open it.');
+  }
+  return result;
 }
 
 /**
@@ -373,7 +451,7 @@ async function withModifiers<T>(
       await page.keyboard.down(key);
       held.push(key);
     }
-    result = await gesture();
+    result = await withoutSaving(page, keys, gesture);
   } catch (error) {
     await releaseAll();
     throw error;
@@ -399,17 +477,7 @@ function modifiersNote(keys: readonly string[] | undefined): string {
  * success). When neither source reports a size only the negative check applies.
  */
 async function viewportBoundsCheck(page: Page): Promise<(x: number, y: number) => void> {
-  let viewport = (page as unknown as { viewportSize?: () => { width: number; height: number } | null })
-    .viewportSize?.();
-  if (!viewport) {
-    const size = await evaluateIsolated(
-      page,
-      '[window.innerWidth, window.innerHeight]',
-    ).catch(() => null);
-    if (Array.isArray(size) && typeof size[0] === 'number' && typeof size[1] === 'number') {
-      viewport = { width: size[0], height: size[1] };
-    }
-  }
+  const viewport = await viewportSizeOf(page);
   return (x, y) => {
     if (x < 0 || y < 0) {
       throw badArgs(`Coordinates must be inside the viewport; got (${x}, ${y}).`);
@@ -596,7 +664,7 @@ interface ApproachTarget {
   click(options?: { position?: { x: number; y: number }; trial?: boolean }): Promise<void>;
   dblclick(options?: { position?: { x: number; y: number } }): Promise<void>;
   scrollIntoViewIfNeeded?(): Promise<void>;
-  evaluate?(fn: (node: Element) => void): Promise<unknown>;
+  evaluate?(fn: (node: Element, arg?: unknown) => unknown, arg?: unknown): Promise<unknown>;
 }
 
 interface ApproachPage {
@@ -610,6 +678,40 @@ interface ApproachPage {
  * could achieve is landing on a border.
  */
 const MIN_OFFSET_SIZE_PX = 24;
+
+/**
+ * Runs in the page. `at` is a point in `node`'s bounding box, as fractions of
+ * it. That box also holds what is not the element: the text beside a link that
+ * runs over two lines, the corners around a rotated element. When a press at
+ * `at` would miss, this gives a point where one lands: the same place within
+ * one of its lines, or a line's middle. Undefined when `at` is fine, and when
+ * no point tried lands, so that a covered element is waited for as before.
+ *
+ * Lands means on the element or inside it, slots included, or on the button or
+ * link it is in, as Playwright's own check has it. A container does not count:
+ * beside a link, that is the paragraph.
+ */
+function pointThatLands(node: Element, at: unknown): { x: number; y: number } | undefined {
+  const { x: fx, y: fy } = at as { x: number; y: number };
+  const root = node.getRootNode() as Document | ShadowRoot;
+  const box = node.getBoundingClientRect();
+  const aim = (!node.matches('input,textarea,select') && node.closest('button,[role="button"],a,[role="link"]')) || node;
+  const lands = (x: number, y: number): boolean => {
+    // Playwright adds the border to the position it is given.
+    let hit: Node | null = root.elementFromPoint(x + node.clientLeft, y + node.clientTop);
+    while (hit && hit !== aim) hit = (hit as Element).assignedSlot || hit.parentNode || (hit as ShadowRoot).host;
+    return !!hit;
+  };
+  if (lands(box.left + box.width * fx, box.top + box.height * fy)) return undefined;
+  for (const line of Array.from(node.getClientRects())) {
+    for (const [u, v] of [[fx, fy], [0.5, 0.5]]) {
+      const x = line.left + line.width * u;
+      const y = line.top + line.height * v;
+      if (lands(x, y)) return { x: (x - box.left) / box.width, y: (y - box.top) / box.height };
+    }
+  }
+  return undefined;
+}
 
 /**
  * Click `el`, but move the pointer there first and land off-centre.
@@ -638,10 +740,12 @@ export async function clickWithApproach(
   tap?: (point: { x: number; y: number }) => Promise<void>,
   popup?: Pick<PopupWatch, 'arm' | 'fired'>,
 ): Promise<'touch' | 'mouse'> {
+  // A label with a link in it: a point beside the link, for every press below.
+  let beside: { position: { x: number; y: number } } | undefined;
   const plainClick = async (): Promise<'mouse'> => {
     popup?.arm();
-    if (double) await el.dblclick();
-    else await el.click();
+    if (double) await el.dblclick(beside);
+    else await el.click(beside);
     return 'mouse';
   };
 
@@ -653,16 +757,29 @@ export async function clickWithApproach(
     await el.scrollIntoViewIfNeeded().catch(() => undefined);
   }
 
+  const at = (await el.evaluate?.(labelPress as (node: Element) => unknown).catch(() => undefined)) as LabelPoint | null | undefined;
+  if (at === null) throw new Error('This label is a link or button from end to end, so pressing it would not tick its box. Click the link itself, or the box another way.');
+  if (typeof at?.dx === 'number') beside = { position: { x: at.dx, y: at.dy } };
+
   const box = await el.boundingBox().catch(() => null);
   if (!box || box.width <= 0 || box.height <= 0) {
     return plainClick();
   }
 
   // A small control has no room for a meaningful offset — aim at the centre.
-  const target =
-    box.width < MIN_OFFSET_SIZE_PX || box.height < MIN_OFFSET_SIZE_PX
+  let target = beside
+    ? { x: box.x + beside.position.x, y: box.y + beside.position.y }
+    : box.width < MIN_OFFSET_SIZE_PX || box.height < MIN_OFFSET_SIZE_PX
       ? { x: box.x + box.width / 2, y: box.y + box.height / 2 }
       : clickPointInBox(box);
+
+  // Ask the page once whether that point is the element. No answer: go on with it.
+  if (!beside) {
+    const landing = (await el
+      .evaluate?.(pointThatLands, { x: (target.x - box.x) / box.width, y: (target.y - box.y) / box.height })
+      .catch(() => undefined)) as { x: number; y: number } | undefined;
+    if (typeof landing?.x === 'number') target = { x: box.x + landing.x * box.width, y: box.y + landing.y * box.height };
+  }
 
   // Still off-screen, or in a frame whose coordinates we cannot place: a path
   // to a point outside the viewport is worse than no path at all.
@@ -727,20 +844,22 @@ export async function clickWithApproach(
     // from Playwright's wait AFTER the press, not a missed click. A second
     // click would press the element again — a second popup, a second submit.
     if (popup?.fired()) return 'mouse';
-    // The element moved, something now covers the point we aimed at, or the
-    // element is rotated so a point inside its axis-aligned box is outside the
-    // element itself. Playwright's own centre-targeted click resolves all
-    // three, so give it exactly one go before surfacing the failure.
+    // The element moved, or something covers the point we aimed at. Playwright's
+    // own centre-targeted click may still land, so give it exactly one go
+    // before surfacing the failure.
     await plainClick();
   }
   return 'mouse';
 }
 
+const KEYS_NOT_TOLD = 'The mouse gesture was made without the keys: this wmux app does not send held keys. Restart wmux to finish its update.';
+
 async function rpcClick(
   ref: string,
   scope: BrowserTargetScope,
-  _double?: boolean,
+  double?: boolean,
   smart = false,
+  modifiers?: readonly string[],
 ): Promise<'touch' | 'mouse'> {
   // Use CDP click: first get element coordinates via JS, then dispatch mouse events.
   // A smartRef is numbered by browser_smart_snapshot's own count
@@ -776,15 +895,22 @@ async function rpcClick(
   // The handler decides between a tap and a press — it is the side that knows
   // whether a device preset with a touchscreen is on this WebContents — and
   // names which one it sent.
-  let res: { dispatch?: string } | undefined;
+  let res: { dispatch?: string; clickCount?: number; modifiers?: number } | undefined;
   try {
-    res = await sendForTarget<{ dispatch?: string }>('browser.click.cdp', scope, target, { selector: target.selector });
+    res = await sendForTarget<{ dispatch?: string; clickCount?: number; modifiers?: number }>('browser.click.cdp', scope, target, {
+      selector: target.selector,
+      ...(double && { clickCount: 2 }), ...(modifiers && { modifiers }),
+    });
   } catch (err) {
     if (smart && /Element not found/.test(err instanceof Error ? err.message : String(err))) {
       throw taggedFailure('ref_not_found', `smartRef=${ref} is stale — the element it named is no longer in the page. ${SMART_RESNAPSHOT}`);
     }
     throw err;
   }
+  if (double && res?.clickCount !== 2) {
+    throw new Error('The element was clicked once, not twice: this wmux app does not send double clicks. Restart wmux to finish its update.');
+  }
+  if (modifiers && !res?.modifiers) throw new Error(KEYS_NOT_TOLD);
   return res?.dispatch === 'touch' ? 'touch' : 'mouse';
 }
 
@@ -798,6 +924,8 @@ async function rpcClick(
  */
 async function rpcFill(target: RpcTarget, value: string, scope: BrowserTargetScope): Promise<void> {
   const { selector } = target;
+  const isList = await rpcEval(`String(document.querySelector(${jsStringLiteral(selector)})?.nodeName === 'SELECT')`, scope, target).catch(() => '');
+  if (isList === 'true') throw choiceNotText();
   // Click on the element first to focus it
   await sendForTarget('browser.click.cdp', scope, target, { selector });
   // Small delay for focus
@@ -872,7 +1000,7 @@ const ADDRESS_MODE_HELP: Record<AddressMode, string> = {
 interface TypeTarget {
   click(): Promise<void>;
   fill(value: string): Promise<void>;
-  evaluate<R>(fn: (node: Element) => R): Promise<R>;
+  evaluate<R, A = undefined>(fn: (node: Element, arg: A) => R, arg?: A): Promise<R>;
 }
 
 /** Reject an address that names no element, or more than one. */
@@ -1099,7 +1227,7 @@ async function typeIntoTarget(
         await el.click();
         await typeHumanlike(page, '', segment);
       } else {
-        await el.fill(segment);
+        await fillField(page, el, segment);
       }
       continue;
     }
@@ -1252,10 +1380,9 @@ async function rpcIsPasswordElement(target: RpcTarget, scope: BrowserTargetScope
   }
 }
 
-async function rpcPressKey(key: string, scope: BrowserTargetScope): Promise<void> {
-  await sendScopedBrowserRpc('browser.press.cdp', scope, {
-    key,
-  });
+/** Answers main's note about the press, if it has one (tabKeyboard.ts `press`). */
+async function rpcPressKey(key: string, scope: BrowserTargetScope): Promise<string | undefined> {
+  return (await sendScopedBrowserRpc<{ note?: string } | null>('browser.press.cdp', scope, { key }))?.note;
 }
 
 /**
@@ -1500,7 +1627,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
         // A click that holds keys is not recorded on any path: a trace step
         // carries no modifiers, so a replay would perform a different click
         // (a plain click where a Ctrl-click multi-selected).
-        const modifierKeys = modifierKeysFor(modifiers, page, pageError, 'click without modifiers');
+        const modifierKeys = modifierKeysFor(modifiers, page);
 
         if (hasCoords && page) {
           // Refuse a coordinate the viewport does not contain instead of
@@ -1580,6 +1707,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
               // element resolves through its descriptor and says so (#1355).
               const refNotes: string[] = [];
               const locator = await resolveSmartRefLocator(page, smartRef, { notes: refNotes });
+              const ratioNote = await matchPresetFrame(page, locator);
               const dispatch = await settledDispatch(effect, page, () =>
                 withModifiers(page, modifierKeys, () =>
                   untilClickLands(
@@ -1607,7 +1735,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
               }
               return withEffectTrailer(
                 {
-                  content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element smartRef=${smartRef}${modifiersNote(modifierKeys)}${dispatchNote(!!tapper, double, dispatch)}${refNotes.map((n) => `\n${n}`).join('')}${await popupNote()}` }],
+                  content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element smartRef=${smartRef}${modifiersNote(modifierKeys)}${dispatchNote(!!tapper, double, dispatch)}${refNotes.map((n) => `\n${n}`).join('')}${await popupNote()}${ratioNote}` }],
                 },
                 effect.success(),
               );
@@ -1617,6 +1745,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
 
             const el = await resolveRef(page, ref);
             if (!el) throw refMissing(ref, page);
+            const ratioNote = await matchPresetFrame(page, el);
             const dispatch = await settledDispatch(effect, page, () =>
               withModifiers(page, modifierKeys, () =>
                 untilClickLands(
@@ -1637,7 +1766,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
             }
             return withEffectTrailer(
               {
-                content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element ref=${ref}${modifiersNote(modifierKeys)}${dispatchNote(!!tapper, double, dispatch)}${await popupNote()}` }],
+                content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element ref=${ref}${modifiersNote(modifierKeys)}${dispatchNote(!!tapper, double, dispatch)}${await popupNote()}${ratioNote}` }],
               },
               effect.success(),
             );
@@ -1652,17 +1781,18 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
         if (!ref && smartRef === undefined) throw badArgs('Either ref or smartRef must be provided.');
         // smartRef takes priority over ref, as on the Playwright lane above.
         const resolvedRef = smartRef !== undefined ? String(smartRef) : (ref as string);
-        const rpcDispatch = await effect.dispatch(() => rpcClick(resolvedRef, scope, double, smartRef !== undefined));
-        recordAction(deps, {
+        const rpcDispatch = await effect.dispatch(() => rpcClick(resolvedRef, scope, double, smartRef !== undefined, modifierKeys));
+        if (!modifierKeys) recordAction(deps, {
           scope,
           tool: 'browser_click',
           page: null,
           ...(smartRef !== undefined ? { selector: smartRefSelector(smartRef) } : { ref: resolvedRef }),
+          ...(double && { args: { double: true } }),
         });
         const named = smartRef !== undefined ? `smartRef=${smartRef}` : `ref=${resolvedRef}`;
         return withEffectTrailer(
           {
-            content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element ${named}${rpcDispatch === 'touch' ? ' (touch tap)' : ''}` }],
+            content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element ${named}${modifiersNote(modifierKeys)}${rpcDispatch === 'touch' ? ' (touch tap)' : ''}` }],
           },
           effect.success(),
         );
@@ -1701,6 +1831,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
         // navigate the page out from under a later lookup.
         let isPassword: boolean;
         let segments: string[];
+        let submitNote: string | undefined;
         const refNotes: string[] = [];
 
         if (page) {
@@ -1710,7 +1841,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
           // up once, after the Enter, and Enter is sent whenever submit is set.
           segments = await settledDispatch(effect, page, async () => {
             const typed = await typeIntoTarget(page, el, text, { humanlike, newlineKey });
-            if (submit) await page.keyboard.press('Enter');
+            if (submit) submitNote = (await (page.keyboard.press('Enter') as Promise<unknown>)) as string | undefined;
             return typed;
           });
         } else {
@@ -1726,7 +1857,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
           segments = await effect.dispatch(() =>
             rpcTypeInto(rpcSelector, text, scope, newlineKey),
           );
-          if (submit) await rpcPressKey('Enter', scope);
+          if (submit) submitNote = await rpcPressKey('Enter', scope);
         }
 
         // The typed text is echoed so the agent can see what landed in the
@@ -1762,7 +1893,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
             content: [
               {
                 type: 'text' as const,
-                text: `Typed "${echoed}" into element ${describeAddress(addr)}${lineNote}${submit ? ' and submitted' : ''}${refNotes.map((n) => `\n${n}`).join('')}`,
+                text: `Typed "${echoed}" into element ${describeAddress(addr)}${lineNote}${submit ? ' and submitted' : ''}${submitNote ? `\n${submitNote}` : ''}${refNotes.map((n) => `\n${n}`).join('')}`,
               },
             ],
           },
@@ -1798,6 +1929,8 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
         // read off the failure object (resultTrailer.ts), and the first field to
         // fail is the one the caller has to fix.
         let firstError: unknown;
+        // Whether every failure so far can prove its field was left alone.
+        let untouched = true;
         // Which fields were credentials. Decided per field BEFORE the fill, the
         // same rule and the same predicate browser_type uses: a form filled in
         // one call may well be a login form, and recording it wholesale would
@@ -1821,7 +1954,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
               if (page) {
                 const el = await resolveTypeTarget(page, addr, refNotes);
                 isPassword[i] = await isPasswordElement(el);
-                await effect.dispatch(() => el.fill(field.value));
+                await effect.dispatch(() => fillField(page, el, field.value));
               } else {
                 const rpcSelector = rpcSelectorFor(addr, scope);
                 isPassword[i] = await rpcIsPasswordElement(rpcSelector, scope);
@@ -1830,6 +1963,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
               filled++;
             } catch (err) {
               if (firstError === undefined) firstError = err;
+              if (effectTagOf(err)?.effect !== 'none') untouched = false;
               errors.push(describeToolError(err));
             }
           }
@@ -1872,7 +2006,9 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
             content: [{ type: 'text' as const, text: resultText }],
             ...(filledNothing ? { isError: true } : {}),
           },
-          filledNothing ? effect.failure(firstError) : effect.success(),
+          filledNothing
+            ? { ...effect.failure(firstError), effect: effect.dispatched && !untouched ? 'unknown' : 'none' }
+            : effect.success(),
         );
       } catch (error) {
         const message = describeToolError(error);
@@ -1896,18 +2032,19 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
     BROWSER_PRESS_KEY_SHAPE,
     async ({ key, surfaceId }) => leasedMutation(deps, surfaceId, async (scope, effect) => {
       try {
+        let note: string | undefined;
         const page = await engine.getPageForScope(scope, { intent: 'write' }).catch(allowScopedRpcFallback);
 
         if (page) {
-          await settledDispatch(effect, page, () => page.keyboard.press(key));
+          note = (await settledDispatch<unknown>(effect, page, () => page.keyboard.press(key))) as string | undefined;
         } else {
-          await effect.dispatch(() => rpcPressKey(key, scope));
+          note = await effect.dispatch(() => rpcPressKey(key, scope));
         }
 
         recordAction(deps, { scope, tool: 'browser_press_key', page, args: { key } });
 
         return withEffectTrailer(
-          { content: [{ type: 'text' as const, text: `Pressed key: ${key}` }] },
+          { content: [{ type: 'text' as const, text: `Pressed key: ${key}${note ? `\n${note}` : ''}` }] },
           effect.success(),
         );
       } catch (error) {
@@ -1934,11 +2071,13 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
       try {
         const page = await engine.getPageForScope(scope, { intent: 'write' }).catch(allowScopedRpcFallback);
         let touchNote = '';
+        let ratioNote = '';
 
         if (page) {
           const el = await resolveRef(page, ref);
           if (!el) throw refMissing(ref, page);
           if (hasTouchEmulation(page)) touchNote = TOUCH_HOVER_NOTE;
+          ratioNote = await matchPresetFrame(page, el);
           await effect.dispatch(() => el.hover());
         } else {
           // RPC fallback: real pointer movement over CDP Input. The synthetic
@@ -1957,7 +2096,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
         recordAction(deps, { scope, tool: 'browser_hover', page, ref });
 
         return withEffectTrailer(
-          { content: [{ type: 'text' as const, text: `Hovered over element ref=${ref}${touchNote}` }] },
+          { content: [{ type: 'text' as const, text: `Hovered over element ref=${ref}${touchNote}${ratioNote}` }] },
           effect.success(),
         );
       } catch (error) {
@@ -2021,7 +2160,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
               'Path drags are mouse-only, and a device preset with a touchscreen is active on this page (its touch drag takes one start and one end point). Drag by sourceRef/targetRef, or reset the preset with browser_emulate.',
             );
           }
-          const modifierKeys = modifierKeysFor(modifiers, page, pageError, 'drag without modifiers');
+          const modifierKeys = modifierKeysFor(modifiers, page);
           const inBounds = await viewportBoundsCheck(page);
           for (const point of path) inBounds(point.x, point.y);
 
@@ -2046,8 +2185,9 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
 
         const source = sourceRef as string;
         const target = targetRef as string;
-        const modifierKeys = modifierKeysFor(modifiers, page, pageError, 'drag without modifiers');
+        const modifierKeys = modifierKeysFor(modifiers, page);
         let dragNote = '';
+        let ratioNote = '';
 
         if (page) {
           const sourceEl = await resolveRef(page, source);
@@ -2055,19 +2195,9 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
           const targetEl = await resolveRef(page, target);
           if (!targetEl) throw refMissing(target, page);
 
-          const sourceBox = await sourceEl.boundingBox();
-          const targetBox = await targetEl.boundingBox();
-          if (!sourceBox || !targetBox) {
-            throw taggedFailure(
-              'element_not_visible',
-              'Could not determine bounding box for source or target element.',
-            );
-          }
+          ratioNote = (await matchPresetFrame(page, sourceEl)) || (await matchPresetFrame(page, targetEl));
 
-          const sourceX = sourceBox.x + sourceBox.width / 2;
-          const sourceY = sourceBox.y + sourceBox.height / 2;
-          const targetX = targetBox.x + targetBox.width / 2;
-          const targetY = targetBox.y + targetBox.height / 2;
+          const [from, to] = await dragEnds(page, sourceEl, targetEl);
 
           // A drag under a touchscreen preset is a finger sliding across the
           // glass: press, a bounded run of moves, lift — the same three phases
@@ -2079,7 +2209,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
           if (touchDrag) {
             try {
               await effect.dispatch(() =>
-                touchDrag({ x: sourceX, y: sourceY }, { x: targetX, y: targetY }),
+                touchDrag(from, to),
               );
               dragged = true;
               dragNote = ' (touch drag)';
@@ -2095,7 +2225,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
             // the approach starts where the pointer was last left.
             await effect.dispatch(() =>
               withModifiers(page, modifierKeys, () =>
-                mouseDragThrough(page, [{ x: sourceX, y: sourceY }, { x: targetX, y: targetY }]),
+                mouseDragThrough(page, [from, to]),
               ),
             );
           }
@@ -2107,11 +2237,15 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
           const safeSrc = sanitizeRef(source, scope);
           const safeTgt = sanitizeRef(target, scope);
           const res = await effect.dispatch(() =>
-            sendScopedBrowserRpc<{ dispatch?: string }>('browser.drag.cdp', scope, {
+            sendScopedBrowserRpc<{ dispatch?: string; modifiers?: number }>('browser.drag.cdp', scope, {
               sourceSelector: `[data-wmux-ref="${safeSrc}"]`,
               targetSelector: `[data-wmux-ref="${safeTgt}"]`,
+              ...(modifierKeys && { modifiers: modifierKeys }),
             }),
-          );
+          ).catch((error) => {
+            throw dragRefusal(error);
+          });
+          if (modifierKeys && !res?.modifiers) throw new Error(KEYS_NOT_TOLD);
           if (res?.dispatch === 'touch') dragNote = ' (touch drag)';
         }
 
@@ -2123,7 +2257,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
 
         return withEffectTrailer(
           {
-            content: [{ type: 'text' as const, text: `Dragged element ref=${source} to ref=${target}${modifiersNote(modifierKeys)}${dragNote}` }],
+            content: [{ type: 'text' as const, text: `Dragged element ref=${source} to ref=${target}${modifiersNote(modifierKeys)}${dragNote}${ratioNote}` }],
           },
           effect.success(),
         );
@@ -2230,11 +2364,13 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
     BROWSER_SCROLL_INTO_VIEW_SHAPE,
     async ({ ref, surfaceId }) => leasedMutation(deps, surfaceId, async (scope, effect) => {
       try {
+        let ratioNote = '';
         const page = await engine.getPageForScope(scope, { intent: 'write' }).catch(allowScopedRpcFallback);
 
         if (page) {
           const el = await resolveRef(page, ref);
           if (!el) throw refMissing(ref, page);
+          ratioNote = await matchPresetFrame(page, el);
           await effect.dispatch(async () => {
             await scrollFrameTarget(el);
             await el.scrollIntoViewIfNeeded();
@@ -2254,7 +2390,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
         recordAction(deps, { scope, tool: 'browser_scroll_into_view', page, ref });
 
         return withEffectTrailer(
-          { content: [{ type: 'text' as const, text: `Scrolled element ref=${ref} into view` }] },
+          { content: [{ type: 'text' as const, text: `Scrolled element ref=${ref} into view${ratioNote}` }] },
           effect.success(),
         );
       } catch (error) {

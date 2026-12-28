@@ -272,6 +272,13 @@ export function deleteRemovedNotes(wmuxDir: string, botId: string): void {
   fs.rmSync(file, { force: true });
 }
 
+/** Every removed note as it is stored (savedFrom.ts asks for them). */
+export function removedTexts(wmuxDir: string, botId: string): string[] {
+  const file = removedNotesFile(wmuxDir, botId);
+  const cur = file ? readRecord(file) : null;
+  return cur?.kind === 'ok' ? cur.notes.map((n) => n.text) : [];
+}
+
 /** What the bot reads: newest first, within the caps, without a note its
  *  notes hold again (`present`), each checked as a session load checks a
  *  note (an instruction or a key drops it; stored secret values masked),

@@ -2,7 +2,7 @@
 //
 // A pane whose checkout is a PR's head branch is told, in one fixed line, that
 // something happened on that PR (CI failed, a merge conflict, a review comment
-// from someone else, checks passed). Same shape and the same two checks as the
+// from someone else, a cancelled check, checks passed). Same shape and the same two checks as the
 // fan-out caller nudge (shared/fanoutCallerNudge): the line is fixed text plus
 // a PR number, never a log line or a comment body, and anything that does not
 // match the template is refused in main and again in the daemon.
@@ -12,13 +12,14 @@
 
 import { buildFanoutCallerNudge, FANOUT_CALLER_BODY_SOURCE } from './fanoutCallerNudge';
 
-export type PrOwnerKind = 'pr.ci_failed' | 'pr.merge_conflict' | 'pr.review_comment' | 'pr.checks_passed';
+export type PrOwnerKind = 'pr.ci_failed' | 'pr.merge_conflict' | 'pr.review_comment' | 'pr.checks_cancelled' | 'pr.checks_passed';
 
 /** Most severe first; checks passed is the low-priority pointer. */
 export const PR_OWNER_KINDS: readonly PrOwnerKind[] = [
   'pr.ci_failed',
   'pr.merge_conflict',
   'pr.review_comment',
+  'pr.checks_cancelled',
   'pr.checks_passed',
 ];
 
@@ -27,17 +28,18 @@ export function isPrOwnerKind(v: unknown): v is PrOwnerKind {
 }
 
 /**
- * Which pending slot a kind fills for one PR. CI failed and checks passed are
- * two answers to the same question, so the newer replaces the older.
+ * Which pending slot a kind fills for one PR. CI failed, a cancelled check and
+ * checks passed answer the same question, so the newer replaces the older.
  */
 export function prOwnerSlot(kind: PrOwnerKind): 'ci' | 'conflict' | 'review' {
-  return kind === 'pr.ci_failed' || kind === 'pr.checks_passed' ? 'ci' : kind === 'pr.merge_conflict' ? 'conflict' : 'review';
+  return kind === 'pr.merge_conflict' ? 'conflict' : kind === 'pr.review_comment' ? 'review' : 'ci';
 }
 
 const PHRASE: Record<PrOwnerKind, string> = {
   'pr.ci_failed': 'CI failed',
   'pr.merge_conflict': 'merge conflict',
   'pr.review_comment': 'new review comment',
+  'pr.checks_cancelled': 'a check was cancelled, none failed',
   'pr.checks_passed': 'checks passed, ready for review',
 };
 
@@ -45,6 +47,7 @@ const COMMAND: Record<PrOwnerKind, (n: number) => string> = {
   'pr.ci_failed': (n) => `gh pr checks ${n}`,
   'pr.merge_conflict': (n) => `gh pr view ${n}`,
   'pr.review_comment': (n) => `gh pr view ${n} --comments`,
+  'pr.checks_cancelled': (n) => `gh pr checks ${n}`,
   'pr.checks_passed': (n) => `gh pr view ${n}`,
 };
 

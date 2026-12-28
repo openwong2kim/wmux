@@ -89,8 +89,10 @@ export interface BotNoticePayload {
    *  signed in again (one notice per pause: its messageId names the pause).
    *  `wake.refused`: a bot on My Hermes was not sent a wake (myHermesTurn.ts).
    *  `turn.unsettled`: its cancelled turn did not end in time and wmux closed
-   *  its own Hermes ACP process (myHermesHost.ts). */
-  topic: 'worker.started' | 'worker.start_failed' | 'worker.report_after_end' | 'worker.paused' | 'worker.connection_lost' | 'approval.decided' | 'pr.merged' | 'wake.refused' | 'turn.unsettled' | 'google.paused' | 'look.off';
+   *  its own Hermes ACP process (myHermesHost.ts).
+   *  `app.answered`: the owner answered the bot's card for an app
+   *  (appCards.ts). */
+  topic: 'worker.started' | 'worker.start_failed' | 'worker.report_after_end' | 'worker.paused' | 'worker.connection_lost' | 'approval.decided' | 'pr.merged' | 'wake.refused' | 'turn.unsettled' | 'google.paused' | 'look.off' | 'routine.write_refused' | 'folder.decided' | 'app.answered';
   /** One line, main's words. */
   title: string;
   /** More of main's words (optional). */
@@ -104,6 +106,8 @@ export interface BotNoticePayload {
   card?: boolean;
   /** It carries text from outside (detail): wakeTaint counts it. */
   tainted?: boolean;
+  /** The connected folders its words come from (LedgerDispatch.readFolders). */
+  readFolders?: string[];
   /** Guest provenance of what it tells of (wakeTaint.ts); main writes it on
    *  every notice. */
   guest?: boolean;
@@ -136,6 +140,15 @@ export const DIRECTED_FACT_KINDS: ReadonlySet<FactKind> = new Set<FactKind>(['ha
 /** The bot a fact is addressed to, or null when it is for its scope. Pure. */
 export function factAddressee(f: Pick<Fact, 'kind' | 'ref'>): string | null {
   return DIRECTED_FACT_KINDS.has(f.kind) && typeof f.ref?.botId === 'string' && f.ref.botId ? f.ref.botId : null;
+}
+
+/** A fact as a bot reads it: without `reach` (ledger.ts taskReach), which is
+ *  for the owner's Activity list. Pure. */
+export function factForBot<F extends Pick<Fact, 'payload'>>(f: F): F {
+  if (!f.payload || !('reach' in f.payload)) return f;
+  const payload = { ...f.payload };
+  delete payload.reach;
+  return { ...f, payload };
 }
 
 /** A fact before the log assigns id, seq and key. */

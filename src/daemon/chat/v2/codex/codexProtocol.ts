@@ -17,12 +17,17 @@ import { asRecord } from '../claude/claudeProtocol';
 /** The release whose approval semantics were measured. Anything older (or unreadable) is refused. */
 export const CODEX_MIN_VERSION = '0.162.1';
 /**
- * A config key Codex ignores, set on the launch line so the process carries
- * the chat record's id in its argv: the orphan sweep kills a driver left by a
- * previous daemon only when its command line holds that marker. Not the
- * provider session id: a new thread's id is Codex's, known only after spawn.
+ * The launch line, the same for every chat. It carries no key of wmux's own:
+ * from 0.178.0 Codex exits on a `-c` key it does not know.
  */
-export const CODEX_MARKER_KEY = 'wmux_chat_session';
+export const CODEX_SPAWN_ARGS: readonly string[] = ['app-server', '--listen', 'stdio://'];
+/**
+ * What the orphan sweep looks for in the command line, beside the pid and
+ * start time that name the process. Not a conversation id: a new thread's id
+ * is Codex's own, known only after the spawn. One word, so no shell quoting
+ * of the line splits it.
+ */
+export const CODEX_PROCESS_MARKER = 'app-server';
 /** The `clientInfo.name` sent in `initialize`; Codex echoes it before its own version in the userAgent. */
 export const CODEX_CLIENT_NAME = 'wmux_chat';
 /** Always explicit: a chat Codex never inherits an unattended mode from config. */
@@ -33,11 +38,6 @@ export const CODEX_CANCEL_LABEL = 'No, stop the turn';
 
 export function str(value: unknown): string {
   return typeof value === 'string' ? value : '';
-}
-
-/** `chatSessionId` must already match CHATV2_PROVIDER_SESSION_ID (the driver checks). */
-export function codexSpawnArgs(chatSessionId: string): string[] {
-  return ['-c', `${CODEX_MARKER_KEY}="${chatSessionId}"`, 'app-server', '--listen', 'stdio://'];
 }
 
 /**

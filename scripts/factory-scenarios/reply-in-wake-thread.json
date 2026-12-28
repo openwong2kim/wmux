@@ -18,7 +18,7 @@
     ]
   },
   "actions": [
-    { "do": "emit", "label": "issue", "fact": { "kind": "issue.opened", "repoKey": "{{repoKey}}", "ref": { "issue": 7 }, "actor": { "kind": "github" }, "payload": { "author": "octo", "title": "crash on start", "labels": [] } } },
+    { "do": "emit", "label": "issue", "fact": { "kind": "issue.opened", "repoKey": "{{repoKey}}", "ref": { "issue": 7 }, "payload": { "author": "octo", "title": "crash on start", "labels": [] } } },
     { "do": "waitFor", "label": "triage turn done", "cond": { "wakes": { "bot": "triage", "state": "done" } }, "timeoutMs": 90000 },
     { "do": "waitFor", "label": "quiet", "cond": { "idle": true, "quietMs": 2000 }, "timeoutMs": 30000 }
   ],

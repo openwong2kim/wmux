@@ -175,6 +175,41 @@ comments carry no event; ignore them.
 | `exit` | `1` |
 | `agent.liveness` | `{sessionId, state, agent, at}` — what this pane's agent is doing right now |
 
+**Compressed frames (`&z=1`, optional).** A client that can inflate raw deflate
+adds `z=1` to the URL. The server then sends `snapshot` and `data` frames of
+1 KB or more under two other names, and everything else unchanged:
+
+| Event | Data |
+| --- | --- |
+| `zsnapshot` | base64 of a raw deflate stream (RFC 1951) of what `snapshot` carries |
+| `zdata` | the same for `data` |
+
+- Each frame is a complete deflate stream. Nothing carries over from the frame
+  before, so a client needs no state and may inflate frames in parallel, as long
+  as it handles them in order: plain and compressed frames mix freely.
+- Inflated, one `zdata` is at most 64 KB and one `zsnapshot` at most 2 MB
+  (`snapshot` too), usually under 300 KB. A server that predates `z` ignores it
+  and sends only the plain events, so handle both. Without `z` nothing changes.
+- A frame that does not inflate, or comes to more than that, leaves a hole in
+  the screen. Close the stream and open it again: it starts over with `meta` and
+  a snapshot. If it happens a second time on the same pane, leave `z` out, even
+  when readable frames came in between.
+- A character can be split between two frames, as between two `data` frames.
+- **Why frames are compressed one at a time, and small ones not at all.** The
+  size of compressed text reveals repetition. A pane prints secrets next to text
+  other people wrote, and a dictionary shared by the whole stream would let
+  someone who sees the encrypted traffic's sizes test guesses against a secret
+  printed long before (CRIME, BREACH). A frame here says something only about
+  output of the same few milliseconds, and typing and prompts are sent as they
+  are. A client that wants no part of the rest leaves `z` out. Do not put gzip
+  on `/api/stream` in a proxy.
+
+Live output is **batched** for every client: the first bytes after a quiet
+12 ms go out at once, what follows within that time goes out as one frame.
+`exit` and a resize `meta` come after the output before them. `agent.liveness`,
+`critical` and `notify` are neither batched nor held back, so one of them can
+arrive ahead of output the pane printed earlier: do not order them against it.
+
 The first paint is **capped**, and never cut mid-character or mid-escape. When
 `truncated` is true, `omittedBytes` says how much history is above — surface it
 rather than pretending the buffer starts there.
@@ -638,8 +673,9 @@ tree before the close (`setsid`, or a daemon that forked away). On Windows the
 programs attached to the pane's console get its close event, and background
 programs still running 2 seconds later are stopped. A program with a window, or
 with a console window of its own, is left running, with everything it started.
-With the setting on, only the shell ends. The answer comes before the stop
-finishes.
+With the setting on, background programs are left running too: only the shell
+ends, and what is attached to the pane's terminal gets its hangup (on Windows
+its close event). The answer comes before the stop finishes.
 
 `POST` answers with a single session row in the same shape `/api/sessions`
 returns, so append it to the list rather than refetching. Omit `cwd` for the
@@ -2856,8 +2892,21 @@ listed `capabilities: ["botPromptPush"]`**. Sealed plaintext:
 - `body` is built from structured fields only, never from text the bot wrote:
   `Has a question for you`; `Asks you to sign in to GitHub` / `… to Claude`;
   `Asks you to log in to a website` (the URL stays on the card);
+  `Asks to use an app of yours` (its name stays on the card);
   `Asks for the secret <NAME>`. A secret request names the secret and never
   carries a value; the card holds none either.
+- A `secret_request` is answered on the computer only: no route takes the
+  answer, and the phone must not offer a field for a value. The owner either
+  enters the key there or, when it is stored already but not for this bot,
+  allows it or not. Which of the two it is cannot be told from the push or
+  the card (`refs.secretName` is the only field about the key, and the card
+  does not change when the key's rules do), so word it for both, such as
+  "Answer on your computer".
+- A `login_request` whose `refs.label` is `app` asks for an app of wmux's list
+  (Notion, Linear, …), named in the card's `title`. It is answered on the
+  computer only, where the sign-in returns to: show "Open wmux on your
+  computer". A daemon older than this drops the push of such a card; the card
+  itself is in the room.
 - No `risk`: presence holds these like a `normal` approval.
 - `botId` may be absent.
 - APNs collapse id: `botprompt-<botPromptId>`.
@@ -3539,7 +3588,8 @@ input grant and an attachable session, rooted in its trusted `spawnCwd`.
   Later index edits are retained. Phone commits use the
   Mac's Git identity, are unsigned, and bypass hooks; the UI states this. This
   does not push. Merge/rebase/sequencer state, detached HEAD, unmerged indexes,
-  and configured content filters require desktop Git. Filters are refused
+  configured content filters, and files given by a virtual file system (VFS for
+  Git) require desktop Git. Filters are refused
   rather than silently committing unconverted content.
 - Successful request IDs are cached per canonical repository (up to 1,024) for
   the server lifetime. Reuse with another payload is refused. This is not a
@@ -4708,6 +4758,17 @@ live panes, so its rows still come back. One additive key marks them:
 - `taskId` — optional: the desktop's task record for the workspace
   (`wtask-…`). It is **not** an A2A task id, so it never matches a Fleet
   ticket's or a delegation's `taskId`. Absent until the desktop has the record.
+- `steps` — optional, on `GET /api/sessions` rows only: what the worker did so
+  far, `{ "count": 7, "seconds": 118, "last": { "verb": "ran", "target": "npm test" } }`.
+  `count` is its tool calls since its conversation began and `seconds` the time
+  from its first to its newest entry. `last` is the newest call: `verb` is one
+  of `edited`, `ran`, `read`, `searched`, `delegated`, `skill`, `browsed`,
+  `called`, `used` (word an unknown one as `used`), and `target` one line of
+  plain text of at most 48 characters, or `""` when it is not shown (a command
+  gives its program, with the subcommand of a few such as `git`, and nothing more). While the pane's agent works, `last` is what it does
+  now. Sent only with the transcript grant (`--allow-transcript`), never for a
+  task with a signed-in connection, and left out of a poll that ran out of time:
+  keep the last value shown until the pane stops or a new one comes.
 - Absent means one of: the row is not a bot's worker, the desktop's snapshot
   does not have it yet (no desktop attached, or the first poll after start),
   the desktop's reply was over its size budget (this list is the first thing
@@ -5177,10 +5238,10 @@ arrival order (`seq`, increasing; never sort by `at`).
     asks the owner; answered through the approvals inbox), `approval` (a bot
     asking the owner for an act, `refs.approvalId`; see
     [Bot approvals](#bot-approvals-apibot-approvals)), `secret_request` (a bot
-    asks for a named secret, `refs.secretName`; the value is entered on the
-    desktop and never appears in a room), `login_request` (a bot asks the
+    asks for a named secret, `refs.secretName`; answered on the desktop only, a
+    value never appears in a room; see [Bot prompts](#bot-prompts--a-question-a-login-or-a-secret-a-bot-is-waiting-on)), `login_request` (a bot asks the
     owner to log in, `refs.label` the service and, for a website, `refs.url`
-    the login page), `routine` (a routine created or changed,
+    the login page; `app` for an app of wmux's list), `routine` (a routine created or changed,
     `refs.routineId`; `actor` may also be the owner or the system), `job_changed` (a bot's
     job changed; `actor` may also be the owner; Undo is on the desktop).
   - The owner: `human` (`actor.kind: "human"`), from the desktop or a phone.
@@ -5209,7 +5270,8 @@ arrival order (`seq`, increasing; never sort by `at`).
 - `greeting: true` — on a `question` card only: the bot's greeting question,
   asked in its first turn after the owner added it. It closes once the bot has
   a job.
-- `notice` — on a system card (`actor.kind: "system"`) only: `{code, args?}`,
+- `notice` — on a system card (`actor.kind: "system"`) and on an approval card
+  (`kind: "approval"`, whose actor is the bot): `{code, args?}`,
   the card's stable code and the values its words need, so the app can word
   the card in the reader's language. Served only for a code listed in
   [Room card notice codes](#room-card-notice-codes), with only the args that
@@ -5299,7 +5361,7 @@ bot-authored), checked before anything else; no input grant. Every answer is
 
 #### Room card notice codes
 
-A system card's `notice.code` is one of these. The desktop words the card's
+A system card's `notice.code`, and an approval card's (`key.ask`, `start.ask`, `message.ask`, `resume.ask`), is one of these. The desktop words the card's
 title from the code with the English template below, `{name}` being the
 card's arg of that name; it carries the same templates in every language it
 ships. A card's `body` is served as written: show it as is. A code a later
@@ -5355,12 +5417,25 @@ worded (the values listed); a value not listed means the English `title`.
 | `budget.exhausted` | `bot` string, `limit` string, `until` number | `{bot} is out of turns for this hour`<br>`{bot} is out of turns for today`<br>`{bot} is running as many workers as it may at once`<br>`{bot} has used its worker hours for today`<br>`{bot} waits: the bots are running as many workers as they may at once` | One title per `limit`, in this order: `turns_hour`, `turns_day`, `concurrent_workers`, `worker_hours_day`, `factory_workers`. `until`: when it picks up by itself. |
 | `workers.full` | `bot` string, `scope` string, `inUse` number, `cap` number, `held` number | `{bot} is waiting for a worker slot: {inUse} of its {cap} are in use`<br>`{bot} is waiting for a worker slot: the bots use {inUse} of {cap}`<br>`{bot} is waiting: all {cap} tasks that can run at once are in use (including yours)` | One title per `scope`, in this order: `bot` (the bot's own worker slots), `factory` (every bot's workers counted), `wmux` (every live fan-out task across wmux, the owner's included). Not a budget limit: a slot frees when a running worker ends. `held`: 1 when the request is held and starts by itself (body `It will start automatically when one finishes. This is not a budget limit.`); absent when it was refused unheld (a batch larger than the bot's slots). |
 | `workers.off` | `bot` string | `{bot} started no workers: its worker limit is 0` | A bot with no worker slots (the first run's) asked for workers: nothing was started and nothing waits. Body `Nothing was started, pushed or opened as a pull request. Allow workers in its settings, then ask it again.` |
+| `key.ask` | `bot` string, `keys` string | `Let {bot}'s task use {keys}?` | `keys`: names joined by `, `; a list too long for a notice ends in `+n`, the number of names left out. Card kind `approval` (its approval's action is `key_use`): a bot wants to start tasks with keys the owner is asked about before each use. It is answered on the computer, where the whole task is shown; the phone's decision is refused with `not_on_phone`. |
+| `start.ask` | `bot` string | `Let {bot} start this task?` | The same card for a start from a conversation that read both outside text and the owner's connected folders. Answered on the computer only. |
+| `message.ask` | `bot` string | `Let {bot} send this to its worker?` | As `start.ask`, for a message to a running worker. |
+| `resume.ask` | `bot` string | `Let {bot} resume its worker with this?` | As `start.ask`, for resuming a stopped worker with words. |
 | `budget.held` | `bot` string, `until` number | `Queued: {bot} is out of turns` | `until`: when it has turns again. |
 | `bot.usageLimit` | `bot` string, `until` number | `{bot} hit its usage limit; it picks up again at {time}` | `{time}` is `until`. |
 | `bot.error` | `bot` string | `{bot} hit an error` | — |
+| `conversation.refused` | `bot` string | `{bot} could not do all of this here` | The bot was held back because its conversation has read outside text or signed-in data. On the computer the card sends the owner's message again to a new conversation, once; the card then turns `resolved`. |
+| `folder.change` | `bot` string, `puts` number, `moves` number | `{bot}, changes in your folders: {puts} new, {moves} moved` | Card kind `folder_change`: a bot proposes new files and moves in folders the owner connected. `open` while it waits for the owner. It is answered on the computer only, which shows every step. |
+| `folder.changeTrash` | `bot` string, `trash` number, `others` number | `{bot}, changes in your folders: {trash} to the Trash, {others} other` | The same card for a proposal that puts files into the Trash. With `others` 0 the desktop's title ends after `to the Trash`. |
 | `bot.signedOut` | `bot` string | `{bot} is signed out of Claude` | Its sign-in ran out; signing in again fixes it (on the computer). |
 | `task.done` | `title` string | `Task done: {title}` | — |
 | `task.reported` | `title` string | `Task reported · in review: {title}` | — |
+| `task.apart` | `title` string | `"{title}": its worker's report is on this card. This bot goes to the web by itself, so it was not given it.` | A task that used a signed-in connection, of a bot whose own web use is marked. The card's body is the report; the bot never sees it. Files of the report follow on a card of the bot's in the same thread. |
+| `task.apartEmpty` | `title` string | `"{title}": its worker wrote no report. This bot goes to the web by itself, so it was not told.` | As `task.apart`, with no report to show. |
+| `task.apartWaiting` | `title` string | `"{title}": its worker is waiting for an answer. This bot goes to the web by itself, so it was not told. Answer in the worker's pane.` | As `task.apart`; the body is the worker's question. |
+| `task.apartUnknown` | — | `This bot was not told of some of its work: wmux could not check whether it used a signed-in connection. Look at its workers.` | — |
+| `wake.apart` | `bot` string | `{bot} was not sent this: its conversation may hold signed-in data, and it goes to the web by itself. Start a new conversation with it.` | The body, when there is one, is what it was not told. |
+| `routine.workersDropped` | `bot` string | `{bot} did not start the workers that were waiting for a free slot: their routine was paused or removed.` | — |
 | `task.failed` | `title` string | `Task failed: {title}` | — |
 | `task.cancelled` | `title` string | `Task cancelled: {title}` | — |
 | `task.stoppedByOwner` | `title` string | `Task cancelled · stopped by owner: {title}` | — |
@@ -5373,9 +5448,29 @@ worded (the values listed); a value not listed means the English `title`.
 | `thread.finished` | `title` string | `Finished: {title}` | — |
 | `thread.stopped` | `title` string | `Stopped: {title}` | — |
 | `skill.archived` | `skill` string | `Skill archived: {skill}` | `skill`: the skill's name. |
+| `skill.toRead` | `skill` string, `version` string | `A skill waits for you to read it: {skill} {version}` | A skill too long for an approval card. It is read and approved in wmux on the computer; the phone shows the notice only. |
 | `memory.tidied` | `count` number | `Tidied its notes · {count} changes` | `count`: how many changes the bot's nightly memory tidy-up applied. |
 | `memory.tidyOff` | — | `Stopped tidying its notes after several failed runs; turn it on again in Memory upkeep.` | — |
 | `secret.deleted` | `name` string | `Key deleted: {name}` | `name`: the key's name (never its value). |
+| `secret.declined` | `name` string | `Key not available: {name}` | `name`: the key's name. The owner said on the computer that they do not have the key a bot asked for; the `secret_request` card (and the same bot's other open ones for that name) turns `resolved`, as when a key is saved. |
+| `secret.allowed` | `name` string | `Allowed to use the key: {name}` | `name`: the key's name. A key the bot asked for was already stored on the computer but not for that bot, and the owner let it use the key; the open `secret_request` cards of that bot for that name turn `resolved`. |
+| `secret.refused` | `name` string | `Not allowed to use the key: {name}` | `name`: the key's name. As above, but the owner did not let the bot use it. |
+| `app.connected` | `app` string, `count` number | `Connected: {app} · {count} tools` | `app`: the app's name in wmux's list. The owner answered a bot's `login_request` card for it on the computer; `count`: how many of its tools the bot has. |
+| `app.declined` | `app` string | `Not connected: {app}` | As above, but the owner said Not now. |
+| `app.declinedKept` | `app` string | `Not connected: {app}. Your sign-in stays stored until you disconnect it in Connectors` | As `app.declined`, after the owner had signed in to it from the card. |
+| `app.first` | `app` string, `bot` string | `{bot} now reads {app} itself` | Once per bot and app, under its first answer. The desktop's line has a link to the app's connection. |
+| `app.looking` | `app` string | `Looking in {app}` | wmux looks up the owner's question in an app for the bot. The card is `open` while it runs and `resolved` after; Stop is on the computer. |
+| `app.answer` | `app` string | `From {app}` | The answer, in `body`. It is the owner's: the bot has not seen it. |
+| `app.cut` | `app` string | `Not everything from {app} fitted. Ask for less at once for the rest` | After an answer that left something out. |
+| `app.notAnswered` | `app` string, `why` string | `No answer from {app}: something else was being looked up`<br>`No answer from {app}: the bot's access changed meanwhile`<br>`No answer from {app}: all keys and sign-ins are locked`<br>`No answer from {app}: the sign-in is over. Sign in again in Connectors`<br>`No answer from {app}: it does not mark its tools clearly enough to be read here`<br>`No answer from {app}: it could not be reached`<br>`No answer from {app}: you stopped it`<br>`No answer from {app}: it took too long`<br>`No answer from {app}: nothing came back`<br>`No answer from {app}: Claude cannot be used right now (sign-in or usage limit)`<br>`No answer from {app}: wmux was closed meanwhile`<br>`No answer from {app}: the bot has used up its turns for now` | One title per `why`, in this order: `busy`, `no_app`, `locked`, `sign_in`, `no_tools`, `unavailable`, `stopped`, `timeout`, `no_answer`, `no_claude`, `quit`, `budget`. |
+| `app.report` | `routine` string, `app` string | `{routine} · from {app}` | The report of a routine that reads apps, in `body`; `app` may name several. The bot has not seen it. |
+| `app.reportLate` | `routine` string, `app` string, `when` string | `{routine} · for {when} · from {app}` | The same, brought later than its time (`when`, as text: the computer was off). |
+| `app.routineFailed` | `routine` string, `app` string, `why` string | `No report: {routine}` | Its report did not come; `why` as in `app.notAnswered`, in words in `body`. Said once, until a report came again. |
+| `command.long` | — | `Not run: a command from Hermes; it is too long for a card` | A Hermes command that needs a yes and does not fit on its card. It did not run; the bot is told how to go on. |
+| `command.hidden` | — | `Not run: a command from Hermes; it holds characters that do not show` | As above, for such characters. |
+| `command.key` | — | `Not run: a command from Hermes; it holds a saved key` | As above, for the value of a key wmux keeps. |
+| `edit.long` | — | `Not made: an edit from Hermes; it is too long for a card` | As `command.long`, for an edit of a file of which not even the first and last lines fit. |
+| `edit.key` | — | `Not made: an edit from Hermes; it holds a saved key` | As `command.key`, for an edit of a file. |
 | `wake.refused` | `refusal` string | `My Hermes runs only routines you set for it yourself; a bot wrote this one, so it is paused.`<br>`My Hermes runs routines only in its 1:1 chat, so this one is paused.`<br>`wmux could not check that this conversation is clean, so this run of the routine was not sent to My Hermes.`<br>`This conversation has taken in outside text, so wmux paused this routine; start a new conversation with My Hermes, then resume it.`<br>`Another bot or a guest has written in this chat, so wmux no longer sends it to My Hermes. The routine is paused.`<br>`My Hermes answers only your own messages in its 1:1 chat, so this was not sent to it.`<br>`My Hermes talks with you one to one, so a message outside its 1:1 chat was not sent to it.`<br>`wmux could not confirm this message is yours alone, so it was not sent to My Hermes.`<br>`wmux could not read this chat to check who wrote in it, so this was not sent to My Hermes.`<br>`Another bot or a guest has written in this chat, so wmux no longer sends it to My Hermes.` | A bot on My Hermes was not sent a wake. One title per `refusal`, in this order: `routineBotWritten`, `routineOutsideDm`, `routineCleanUnknown`, `routineTainted`, `roomDirtyPaused`, `notOwnerMessage`, `outsideDm`, `notAttended`, `roomUnreadable`, `roomDirty`. |
 | `turn.unsettled` | — | `My Hermes did not stop the last turn cleanly, so wmux closed its connection to Hermes. Your next message reconnects, in a new conversation if this one cannot resume.` | A bot on My Hermes: its stopped turn did not end within wmux's bound, so wmux closed the Hermes process it started for the bot (never the owner's gateway). |
 

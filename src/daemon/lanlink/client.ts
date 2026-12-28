@@ -99,6 +99,7 @@ export interface PairJoinOptions {
 
 /** JOIN a pairing the peer armed with `enterPairingMode`. Persists on success. */
 export async function pairWithPeer(opts: PairJoinOptions): Promise<PairResult> {
+  opts.peers.prepareForPairing(); // throws before the other computer is asked
   const socket = (opts.connect ?? defaultConnect)(opts.host, opts.port);
   const stream = new FrameStream(socket);
   try {

@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ChatView from '../ChatView';
-import { deliverChatDrop } from '../chatAttachments';
+import { deliverChatDrop, dropOnChat } from '../chatAttachments';
 
 const fixture = vi.hoisted(() => ({ events: [] as unknown[], extra: {} as Record<string, unknown>, session: 's1', clearTurn: (() => undefined) as (id: string) => void }));
 vi.mock('../../../stores', () => {
@@ -50,6 +50,17 @@ const submit = async () => act(async () => { host.querySelector('form')!.dispatc
 const preview = (path: string) => ({ ok: true, path, name: path.split('/').pop(), bytes: 10, thumbnail: `data:image/png;base64,${path.length}` });
 
 describe('composer attachments', () => {
+  it('takes an image dropped before the conversation was read, without saying it cannot', async () => {
+    vi.stubGlobal('electronAPI', { chat: { attachment: vi.fn(async ({ path }: { path: string }) => preview(path)) } });
+    fixture.extra = { available: false, reason: 'loading', agentSessionId: undefined };
+    dropOnChat('pty-1', ['/tmp/a.png'], () => true);
+    await render();
+    expect(host.textContent).not.toContain('chat.attach.unsupported');
+    fixture.extra = idle();
+    await render();
+    expect([...host.querySelectorAll('.wmux-chat-attachment-name')].map((n) => n.textContent)).toEqual(['a.png']);
+  });
+
   it('shows a dropped image as a chip, removable with × and Backspace, and sends its path', async () => {
     const send = vi.fn(async () => ({ result: 'sent' }));
     const attachment = vi.fn(async ({ path }: { path: string }) => preview(path));

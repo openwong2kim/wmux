@@ -429,6 +429,17 @@ describe('ComputerService.desktopAct', () => {
     expect(desktop.run).not.toHaveBeenCalled();
   });
 
+  it('refuses a ref action in a window another agent works in', async () => {
+    const { service, runs } = makeService();
+    const a = await snapshotOf(service);
+    await service.desktopAct(AGENT_A, { command: 'click', args: { ref: `@${a}:e1` } });
+    const b = await snapshotOf(service, AGENT_B);
+    const before = runs.length;
+    await expect(service.desktopAct(AGENT_B, { command: 'click', args: { ref: `@${b}:e1` } }))
+      .rejects.toMatchObject({ code: 'window_in_use', disposition: 'not_delivered' });
+    expect(runs).toHaveLength(before);
+  });
+
   it('acts on a ref of the agent\'s window snapshot in the background, with no lease, and reports it unverified', async () => {
     const { service, runs, calls } = makeService({ refmap: oneButton });
     const id = await snapshotOf(service);

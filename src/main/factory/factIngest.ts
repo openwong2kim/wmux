@@ -26,7 +26,7 @@
 
 import type { WmuxEvent } from '../../shared/events';
 import type { Fact, FactDraft } from '../../shared/facts';
-import { taskSignedIn, type LedgerEntry, type LedgerStatus } from '../../shared/ledger';
+import { taskReach, taskSignedIn, type LedgerEntry, type LedgerStatus } from '../../shared/ledger';
 import type { LedgerTransition } from '../../daemon/ledger/TaskLedger';
 import type { PrVerdictRecord } from '../../shared/prVerdict';
 import type { MergeEffect } from '../../shared/moaDecision';
@@ -80,7 +80,8 @@ export function factFromBusEvent(
       workspaceId: task.ownerWorkspaceId,
       ref: { ptyId: ev.ptyId, taskId: task.id, botId },
       actor: { kind: 'system' },
-      payload: { taskWorkspaceId: ev.workspaceId, agent: ev.agent, source: ev.source, ...originThread(task), ...(stoppedAfter ? { stoppedAfter: cap(stoppedAfter, TEXT_CAP) } : {}) },
+      // What a signed-in task's worker was doing is no fact's to tell.
+      payload: { taskWorkspaceId: ev.workspaceId, agent: ev.agent, source: ev.source, ...originThread(task), ...(stoppedAfter && !taskSignedIn(task) ? { stoppedAfter: cap(stoppedAfter, TEXT_CAP) } : {}) },
     };
   }
   return null;
@@ -114,6 +115,7 @@ export function factFromLedgerTransition(t: LedgerTransition): FactDraft | null 
   else return null;
   const e = t.entry;
   const botId = botOrigin(e);
+  const reach = taskReach(e);
   return {
     kind,
     at: e.updatedAt,
@@ -126,6 +128,8 @@ export function factFromLedgerTransition(t: LedgerTransition): FactDraft | null 
       status: t.to,
       from: t.from,
       by: t.by.kind,
+      // For the owner's list; a bot reads the fact without it (factForBot).
+      ...(reach ? { reach } : {}),
       // A signed-in task's summary is what its worker read with the owner's
       // sign-in: it reaches its bot in that bot's own wake (the task's row),
       // never a fact every reader of the log, or a card, could carry on.
@@ -155,6 +159,7 @@ export function factFromVerdict(r: PrVerdictRecord): FactDraft | null {
       summary: cap(r.summary, TEXT_CAP),
       agent: r.principal.agent,
       ...(r.evidence ? { gateHeadSha: r.evidence.gateHeadSha } : {}),
+      ...(r.readFolders ? { readFolders: r.readFolders } : {}),
     },
   };
 }

@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { webContents } from 'electron';
 import { WebviewCdpManager } from '../WebviewCdpManager';
+import { botOfContents } from '../botBrowserSession';
+
+vi.mock('../botBrowserSession', () => ({ botOfContents: vi.fn(() => undefined) }));
 
 const answerCommands = async (method: string): Promise<unknown> =>
   method === 'Target.getTargetInfo' ? { targetInfo: { targetId: 'target-abc' } } : {};
@@ -46,6 +50,35 @@ describe('WebviewCdpManager', () => {
     expect(mockDebugger.attach).toHaveBeenCalledWith('1.3');
     expect(mockDebugger.detach).not.toHaveBeenCalled();
     expect(manager.getTarget('surface-1')?.targetId).toBe('target-abc');
+  });
+
+  it('a tab of a bot\'s own profile is never the default tab, awake or asleep', async () => {
+    const botPage = { ...mockWebContents, session: 'bot-session' };
+    vi.mocked(botOfContents).mockImplementation((wc) => ((wc as unknown) === botPage ? 'bot-0000beef' : undefined));
+    vi.mocked(webContents.fromId).mockImplementation((id) => (id === 7 ? botPage : mockWebContents) as never);
+    await manager.register('bots', 7, 'ws-1');
+    expect(manager.getTarget(undefined, 'ws-1')).toBeNull();
+    expect(manager.getTarget('bots', 'ws-1')?.botId).toBe('bot-0000beef');
+    await manager.register('normal', 42, 'ws-1');
+    expect(manager.getTarget(undefined, 'ws-1')?.surfaceId).toBe('normal');
+
+    manager.unregister('normal');
+    manager.setDiscardHooks({ onDiscard: () => undefined, onWake: () => undefined });
+    vi.useFakeTimers();
+    try {
+      manager.setLightweightMode(true);
+      manager.setDiscardMode(true);
+      manager.setVisibility('bots', false);
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(manager.isDiscarded('bots')).toBe(true);
+    expect([manager.botOfTab('bots'), manager.sleepingBotTab('bot-0000beef', 'ws-1'), manager.sleepingBotTab('bot-0000beef', 'ws-2')]).toEqual(['bot-0000beef', 'bots', undefined]);
+    expect(await manager.ensureAwake(undefined, 'ws-1')).toBeNull();
+    manager.forget('bots');
+    expect([manager.isDiscarded('bots'), manager.sleepingBotTab('bot-0000beef', 'ws-1'), manager.botOfTab('bots'), manager.workspaceOfTab('bots')]).toEqual([false, undefined, 'bot-0000beef', 'ws-1']);
+    vi.mocked(webContents.fromId).mockImplementation(() => mockWebContents as never);
   });
 
   describe('page dialogs', () => {
@@ -440,7 +473,7 @@ describe('WebviewCdpManager lightweight mode (#517)', () => {
       manager.setVisibility('s1', false);
       // fn hangs forever (dogfood repro: Page.captureScreenshot on a
       // display:none guest never resolves).
-      void manager.withAutomationLease('s1', () => new Promise<never>(() => {}));
+      void manager.withAutomationLease('s1', () => new Promise<never>(() => undefined));
       expect(lastThrottle()).toBe(false); // leased
       vi.advanceTimersByTime(60_100 + 5_100); // failsafe + idle grace
       expect(lastThrottle()).toBe(true); // force-released → re-throttled

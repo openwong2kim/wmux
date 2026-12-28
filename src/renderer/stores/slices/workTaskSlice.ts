@@ -139,7 +139,11 @@ export interface WorkTaskSlice {
    * Session-only.
    */
   fanoutSpawnOwner: Record<string, string>;
-  noteFanoutSpawn: (workspaceId: string, ownerWorkspaceId: string, origin?: FanoutOrigin) => void;
+  noteFanoutSpawn: (workspaceId: string, ownerWorkspaceId: string, origin?: FanoutOrigin, taskId?: string) => void;
+  /** Task workspace id → the task it was opened for, noted by the spawn: the
+   *  task has no ledger row, and so names no workspace, until its worker runs.
+   *  This window's spawns only. */
+  fanoutTaskId: Record<string, string>;
   /**
    * Task workspace id → who asked for it (pane ids + a name snapshot, the
    * orchestrator, or the GUI), from the lineage stamp's `origin`. Seeded by
@@ -233,6 +237,7 @@ export const createWorkTaskSlice: StateCreator<
   fanoutProvenance: {},
   fanoutSpawnOwner: {},
   fanoutOrigin: {},
+  fanoutTaskId: {},
   fanoutLineage: {},
   taskLedgerEnded: {},
   taskPrChecks: {},
@@ -250,15 +255,17 @@ export const createWorkTaskSlice: StateCreator<
       delete state.fanoutLineage[workspaceId];
       delete state.fanoutProvenance[workspaceId];
       delete state.fanoutOrigin[workspaceId];
+      delete state.fanoutTaskId[workspaceId];
       delete state.taskLedgerEnded[workspaceId];
       delete state.taskPrChecks[workspaceId];
     }),
 
-  noteFanoutSpawn: (workspaceId, ownerWorkspaceId, origin) =>
+  noteFanoutSpawn: (workspaceId, ownerWorkspaceId, origin, taskId) =>
     set((state: StoreState) => {
       if (!workspaceId || !ownerWorkspaceId) return;
       state.fanoutSpawnOwner[workspaceId] = ownerWorkspaceId;
       if (origin) state.fanoutOrigin[workspaceId] = origin;
+      if (taskId) state.fanoutTaskId[workspaceId] = taskId;
       unpinNestedTasks(state);
     }),
 
@@ -317,6 +324,7 @@ export const createWorkTaskSlice: StateCreator<
         for (const [id, p] of Object.entries(provenance)) if (live.has(id)) kept[id] = p;
         if (!sameProvenance(state.fanoutProvenance, kept)) state.fanoutProvenance = kept;
       }
+      for (const id of Object.keys(state.fanoutTaskId)) if (!live.has(id)) delete state.fanoutTaskId[id];
       // A spawn stamp is only a bridge until the durable records answer.
       for (const id of Object.keys(state.fanoutSpawnOwner)) {
         if (!live.has(id) || state.fanoutLineage[id] || state.missionByPaneGroup[id]) {

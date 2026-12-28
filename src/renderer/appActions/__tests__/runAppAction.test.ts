@@ -245,6 +245,7 @@ describe('settings', () => {
     'notifications.osRing': 'off',
     'notifications.paneRing': 'off',
     'notifications.paneFlash': 'off',
+    'notifications.finishedPane': 'pane-three',
     'notifications.taskbarFlash': 'off',
     'notifications.taskbarBadge': 'off',
     'notifications.glowOpacity': '0.75',

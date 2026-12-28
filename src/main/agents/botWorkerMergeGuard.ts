@@ -41,6 +41,8 @@ import {
   workerProjectSettingsRefusal,
   type BotWorkerLaunchFiles,
   type BotWorkerSessionRecord,
+  UNATTENDED_ACCEPTED,
+  ownerAcceptedUnattended,
 } from '../../shared/botWorkerGuard';
 import {
   buildWorkerMcpConfig,
@@ -64,6 +66,7 @@ import { dataDirNoShellRefusal } from '../../shared/promptFileArgument';
 import { dataSuffix } from '../../shared/constants';
 import { bridgeHookGroups, findBridgeSourceFrom } from '../../cli/commands/setupHooks';
 import { attachWorkerFence, lastWorkerFenceSupport, pruneWorkerTempDirs, writeContentFile, type WorkerFenceAttach, type WorkerFenceAttachInput, type WorkerFenceStrength, type WorkerFenceSupport } from './botWorkerFence';
+import { getBotStore } from '../factory/botStore';
 import { isWorkerFenceOff } from './workerFencePolicy';
 import { paneFenceNamedPaths } from './paneFenceSessions';
 import { mergeWorkerFenceSettings, workerFenceLaunch } from './workerFence';
@@ -82,6 +85,9 @@ export {
 } from '../../shared/botWorkerGuard';
 
 export interface BotWorkerGuardDeps {
+  /** Whether the owner accepted that claude works without asking
+   *  (botWorkerGuard.ts unattendedAccepted). */
+  unattendedAccepted?: () => boolean;
   /** The instance data dir (default: getWmuxDir()). */
   dir?: string;
   writeSettings?: (dir: string) => string;
@@ -123,7 +129,7 @@ export interface BotWorkerGuardDeps {
    *  its worktree (default: its task ledger row). */
   taskFacts?: (taskWorkspaceId: string) => { ownerWorkspaceId?: string; gitCommonDir?: string; gitWorktreeDir?: string } | null;
   /** The fence's own inputs, for tests (its hook runtime, home, env). */
-  fence?: Pick<WorkerFenceAttachInput, 'runtime' | 'home' | 'env' | 'accountConfigDirs' | 'platform' | 'claudeTempRoots'>;
+  fence?: Pick<WorkerFenceAttachInput, 'runtime' | 'home' | 'env' | 'accountConfigDirs' | 'platform' | 'claudeTempRoots' | 'closedFolders'>;
 }
 
 /** pty.handler points the guard at the app's MCP bundle and the owner's
@@ -485,7 +491,7 @@ interface FencePlan {
   recorded?: { strength: WorkerFenceStrength; tempDir?: string; branch?: string | null };
 }
 
-type TaskFacts = { ownerWorkspaceId?: string; gitCommonDir?: string; gitWorktreeDir?: string };
+type TaskFacts = { ownerWorkspaceId?: string; botId?: string; gitCommonDir?: string; gitWorktreeDir?: string };
 
 function taskFactsOf(taskWorkspaceId: string, deps: BotWorkerGuardDeps): TaskFacts | null {
   try {
@@ -500,9 +506,16 @@ function ledgerTaskFacts(taskWorkspaceId: string): TaskFacts | null {
   if (!row) return null;
   return {
     ownerWorkspaceId: row.ownerWorkspaceId,
+    ...(row.dispatch?.origin.kind === 'bot' && row.dispatch.origin.botId ? { botId: row.dispatch.origin.botId } : {}),
     ...(row.dispatch?.gitCommonDir ? { gitCommonDir: row.dispatch.gitCommonDir } : {}),
     ...(row.dispatch?.gitWorktreeDir ? { gitWorktreeDir: row.dispatch.gitWorktreeDir } : {}),
   };
+}
+
+/** The connected folders a bot's workers do not read. */
+function closedFoldersOf(botId: string | undefined): string[] {
+  const bot = botId ? getBotStore()?.get(botId) : null;
+  return (bot?.connected ?? []).filter((f) => f.outside || f.noSearch).map((f) => f.path);
 }
 
 /** The worker fence for a launch of `line` (none for a gateway worker, whose
@@ -525,6 +538,7 @@ function fenceFor(where: string, line: string, dir: string, deps: BotWorkerGuard
       wsl: plan.kind === 'legacy',
       dir,
       switchedOff,
+      closedFolders: closedFoldersOf(facts?.botId),
       ...(plan.fence.recorded ? { recorded: plan.fence.recorded } : {}),
       support: deps.fenceSupport ?? lastWorkerFenceSupport(),
       ...(facts?.gitCommonDir || facts?.gitWorktreeDir ? { expectedGit: { ...(facts.gitCommonDir ? { gitCommonDir: facts.gitCommonDir } : {}), ...(facts.gitWorktreeDir ? { gitWorktreeDir: facts.gitWorktreeDir } : {}) } } : {}),
@@ -615,7 +629,7 @@ function guardLaunchLine(where: string, line: string, deps: BotWorkerGuardDeps, 
   if (fenced && !ownBridge) throw new Error(`${where}: worker fence: wmux's hook bridge was not found, so a fenced worker could not report`);
   let files: BotWorkerLaunchFiles;
   try {
-    files = writeWorkerLaunchFiles(dir, entry, plan.level, plan.connectors, plan.strayKeys, ownBridge, plan.gateway, fence.kind === 'fence' ? fence : undefined);
+    files = writeWorkerLaunchFiles(dir, entry, plan.level, plan.connectors, plan.strayKeys, ownBridge, plan.gateway, fence.kind === 'fence' ? fence : undefined, deps.unattendedAccepted ?? (() => ownerAcceptedUnattended(deps.fence?.home, deps.fence?.env)));
   } catch (err) {
     if ((err as Error).message.startsWith('worker fence:')) throw new Error(`${where}: ${(err as Error).message}`);
     throw guardError(where, `the worker's MCP and rules files could not be written: ${String(err)}`);
@@ -636,7 +650,7 @@ function guardLaunchLine(where: string, line: string, deps: BotWorkerGuardDeps, 
 /** A worker launch's two files under `<dir>/factory/` (0600, folders 0700),
  *  named by their content, and each stdio connection's run folder with its
  *  empty npm user config. They hold names and paths only. */
-export function writeWorkerLaunchFiles(dir: string, entry: string, level: WorkerWmuxLevel, connectors: readonly Connector[], strayKeys: readonly string[] = [], ownBridge: string | null = null, gateway?: WorkerGatewayLaunch, fence?: Extract<WorkerFenceAttach, { kind: 'fence' }>): BotWorkerLaunchFiles {
+export function writeWorkerLaunchFiles(dir: string, entry: string, level: WorkerWmuxLevel, connectors: readonly Connector[], strayKeys: readonly string[] = [], ownBridge: string | null = null, gateway?: WorkerGatewayLaunch, fence?: Extract<WorkerFenceAttach, { kind: 'fence' }>, accepted: () => boolean = () => ownerAcceptedUnattended()): BotWorkerLaunchFiles {
   const factory = path.join(dir, 'factory');
   const { runDir, npmrc } = prepareConnectorRunDirs(dir, connectors);
   const mcp = `${JSON.stringify(buildWorkerMcpConfig({ entry, level, connectors, runDir, npmrc, strayKeys, ...(gateway ? { gateway: gateway.routes } : {}) }), null, 2)}\n`;
@@ -660,6 +674,15 @@ export function writeWorkerLaunchFiles(dir: string, entry: string, level: Worker
     if (!merged.ok) throw new Error(`worker fence: the worker's own settings change the fence's ${merged.key}`);
     doc = merged.settings;
   }
+  // Its hooks are in its own file: the user's (which name the shared
+  // bridge) are not loaded. A worker with a signed-in connection loads no
+  // settings but that file: none from its folder either. A fenced worker
+  // loads no user or local settings (their hooks would run outside the
+  // fence), only its folder's project settings, checked first.
+  const settingSources = gateway ? 'none' as const : ownBridge ? 'project' as const : undefined;
+  // Without the user's settings claude would ask it what the owner answered
+  // long ago, in a pane nobody looks at.
+  if (settingSources && accepted()) doc = { ...doc, [UNATTENDED_ACCEPTED]: true };
   const settings = `${JSON.stringify(doc, null, 2)}\n`;
   const recorded = fence ? fenceRecord(fence) : undefined;
   return {
@@ -667,12 +690,7 @@ export function writeWorkerLaunchFiles(dir: string, entry: string, level: Worker
     mcpConfigFile: writeContentFile(path.join(factory, 'worker-mcp'), mcp),
     level,
     ...(connectionKeys.length > 0 ? { connectionKeys } : {}),
-    // Its hooks are in its own file: the user's (which name the shared
-    // bridge) are not loaded. A worker with a signed-in connection loads no
-    // settings but that file: none from its folder either. A fenced worker
-    // loads no user or local settings (their hooks would run outside the
-    // fence), only its folder's project settings, checked first.
-    ...(gateway ? { settingSources: 'none' as const } : ownBridge ? { settingSources: 'project' as const } : {}),
+    ...(settingSources ? { settingSources } : {}),
     ...(recorded ? { fence: recorded } : {}),
   };
 }
@@ -810,6 +828,13 @@ export function isFencedBotWorkerSession(sessionId: string, dir: string = getWmu
   if (fencedSessions.has(sessionId)) return true;
   const rec = botWorkerSessionRecord(sessionId, dir);
   return rec !== null && isFencedRecord(rec);
+}
+
+/** The bot task a session was launched for: a bot worker's. A pane the owner
+ *  opened in the task's workspace is recorded without one, and is the
+ *  owner's; so is every session while the record is unreadable. */
+export function botWorkerTaskOf(sessionId: string, dir: string = getWmuxDir()): string | undefined {
+  return botWorkerSessionRecord(sessionId, dir)?.taskId;
 }
 
 /** A bot worker's session — every session while the record is unreadable. */

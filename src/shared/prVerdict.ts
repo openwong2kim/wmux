@@ -91,6 +91,8 @@ export interface PrVerdictRecord {
   /** v2 only. */
   evidence?: PrVerdictEvidence;
   summary: string;
+  /** The connected folders its bot's words come from (LedgerDispatch.readFolders). */
+  readFolders?: string[];
   at: number;
 }
 

@@ -76,6 +76,9 @@ export type BotRepoResult =
 const NEEDS_HOSTED_ORIGIN =
   'A bot pushes its work to origin and opens pull requests there, so origin must be an https or ssh address of an owner/repo repository, such as https://github.com/<owner>/<repo>.git. A local path or a bare repository on disk cannot be used. Set it with "git remote set-url origin <address>" (or "git remote add origin <address>") and choose the folder again.';
 
+/** What a repository is for, said when a picked folder is none. */
+const NEEDS_NO_REPOSITORY = 'A bot needs one only to change code and open pull requests; it works without one.';
+
 function taskFoldersFor(folder: string): string | undefined {
   return /^(?:\\\\|\/\/)(?:wsl\$|wsl\.localhost)[\\/]/i.test(folder) ? path.join(getWmuxHomeDir(), 'worktrees') : undefined;
 }
@@ -94,7 +97,7 @@ export async function resolveBotRepo(folder: unknown, deps: BotRepoDeps = {}): P
     // for Windows) is not "not a checkout": say what to run.
     const untrusted = top ? dubiousOwnership(top.stderr, folder) : null;
     if (untrusted) return { ok: false, code: 'repo_untrusted', message: dubiousOwnershipMessage(folder, untrusted.command, taskFoldersFor(folder)) };
-    return { ok: false, code: 'not_a_repo', message: `${folder} is not a git checkout.` };
+    return { ok: false, code: 'not_a_repo', message: `${folder} is not a code repository. ${NEEDS_NO_REPOSITORY}` };
   }
   let repoPath = root;
   try {
@@ -516,6 +519,14 @@ export function homeShortPath(p: string, home: string): string {
   if (!home) return p;
   if (p === home) return '~';
   return p.startsWith(home + path.sep) ? `~${p.slice(home.length)}` : p;
+}
+
+/** FACTORY_BOT_CHECK_REPO's answer: a folder the owner picked, before
+ *  the bot is made: its repository, or why it does not fit. */
+export async function checkPickedRepo(folder: unknown, deps: BotRepoSuggestDeps = {}): Promise<FactoryBotRepoSuggestion> {
+  const r = await resolveBotRepo(folder, deps);
+  if (r.ok) return { ok: true, repoKey: r.repo.repoKey, root: r.repo.repoPath, displayRoot: homeShortPath(r.repo.repoPath, deps.homeDir ?? os.homedir()), inherited: false };
+  return { ok: false, code: r.code, message: r.message, ...(r.originSet ? { originSet: true } : {}) };
 }
 
 /** FACTORY_BOT_SUGGEST_REPO's answer: the repo "Add bot" offers a workspace.

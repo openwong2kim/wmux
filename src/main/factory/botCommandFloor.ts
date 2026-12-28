@@ -368,7 +368,8 @@ function rmRefusal(args: readonly string[]): string | null {
 }
 
 export interface FloorContext {
-  /** The bot's own folder (its session cwd): every relative path resolves here. */
+  /** The bot's work folder: the line runs there, and every relative path
+   *  resolves there. */
   botDir: string;
   /** The repository the bot reads, if any (`git -C` may name it). */
   repoRoot?: string;
@@ -513,4 +514,12 @@ export function commandLineToRun(pipelines: readonly Pipeline[], joins: readonly
   return pipelines
     .map((p) => p.map(simple).join(' | '))
     .reduce((line, part, k) => (k === 0 ? part : `${line} ${joins[k - 1] ?? ';'} ${part}`), '');
+}
+
+/** An allowed line as claude gets it: in the bot's work folder, wherever the
+ *  session's shell is. `\\builtin cd` is the shell's own in bash and zsh, past
+ *  an alias or a function named `cd`; when it fails, nothing of the line
+ *  runs. Pure. */
+export function commandInFolder(folder: string, run: string): string {
+  return `\\builtin cd -- ${shellQuote(folder)} && { ${run}; }`;
 }

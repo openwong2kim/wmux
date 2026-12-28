@@ -26,6 +26,7 @@ import {
   pruneWorkerLaunchFiles,
   reloadBotWorkerSessionsForTests,
   withBotWorkerMergeGuard,
+  writeWorkerLaunchFiles,
 } from '../botWorkerMergeGuard';
 import { BOT_WORKER_DENY, botWorkerSessionsPath, readBotWorkerSessions, spliceSettingsFlag, workerProjectSettingsRefusal } from '../../../shared/botWorkerGuard';
 import { buildWorkerMcpConfig, buildWorkerSettings, spliceWorkerLaunch, workerWmuxLevel } from '../../../shared/botWorkerMcp';
@@ -380,17 +381,18 @@ describe('the grant carries a connection\'s keys to its own launch only', () => 
     __resetSecretGrantsForTesting();
     try {
       const cwd = path.join(dir, 'wt');
-      const g = mintSecretGrant({ botId: 'bot-0000000a', taskId: 't-1', ownerWorkspaceId: 'ws', cwd, names: [], connectionNames: ['GH_MCP_TOKEN'] })!;
+      const minted = (r: ReturnType<typeof mintSecretGrant>): string => (r.ok ? r.id : '');
+      const g = minted(mintSecretGrant({ botId: 'bot-0000000a', taskId: 't-1', ownerWorkspaceId: 'ws', cwd, names: [], connectionNames: ['GH_MCP_TOKEN'] }));
       expect(g).toBeTruthy();
       // A spawn without that connection does not get its key.
       expect(resolveSecretGrant(g, { strictBotWorker: true, fanoutTaskOf: 'ws', cwd, spawns: [{ botId: 'bot-0000000a', taskId: 't-1' }] }).ok).toBe(false);
-      const g2 = mintSecretGrant({ botId: 'bot-0000000a', taskId: 't-1', ownerWorkspaceId: 'ws', cwd, names: [], connectionNames: ['GH_MCP_TOKEN'] })!;
+      const g2 = minted(mintSecretGrant({ botId: 'bot-0000000a', taskId: 't-1', ownerWorkspaceId: 'ws', cwd, names: [], connectionNames: ['GH_MCP_TOKEN'] }));
       const ok = resolveSecretGrant(g2, { strictBotWorker: true, fanoutTaskOf: 'ws', cwd, spawns: [{ botId: 'bot-0000000a', taskId: 't-1', connectors: [con()] }] });
       expect(ok).toMatchObject({ ok: true, env: { GH_MCP_TOKEN: VALUE } });
       // A plain secret is never a connection's key, and a connection list only holds them.
-      expect(mintSecretGrant({ botId: 'bot-0000000a', taskId: 't-1', ownerWorkspaceId: 'ws', cwd, names: ['GH_MCP_TOKEN'] })).toBeNull();
+      expect(mintSecretGrant({ botId: 'bot-0000000a', taskId: 't-1', ownerWorkspaceId: 'ws', cwd, names: ['GH_MCP_TOKEN'] }).ok).toBe(false);
       secrets.set('NPM_TOKEN', 'npm_plain_value_123456');
-      expect(mintSecretGrant({ botId: 'bot-0000000a', taskId: 't-1', ownerWorkspaceId: 'ws', cwd, names: [], connectionNames: ['NPM_TOKEN'] })).toBeNull();
+      expect(mintSecretGrant({ botId: 'bot-0000000a', taskId: 't-1', ownerWorkspaceId: 'ws', cwd, names: [], connectionNames: ['NPM_TOKEN'] }).ok).toBe(false);
       await lib.flush();
     } finally {
       setSecretGrantSource(null);
@@ -453,6 +455,15 @@ describe.skipIf(process.platform === 'win32')('a task with signed-in connections
     expect(settings.hooks.Stop[0].hooks[0].command).toBe(`node "${BRIDGE}" Stop`);
     // The record names the bearer (to keep it out of later stdio servers), never a value.
     expect(guardedLaunchOf(guarded).launch).toMatchObject({ level: 'core', settingSources: 'none', connectionKeys: [BEARER_NAME] });
+  });
+
+  it('carries the owner\'s own yes to working without questions, since it loads none of their settings; without it claude asks', () => {
+    const doc = (accepted: boolean) => readJson(wordsOf(guardWith({ gateway: gateway() }, { unattendedAccepted: () => accepted })!.initialCommand!).settings);
+    expect(doc(false)).not.toHaveProperty('skipDangerousModePermissionPrompt');
+    const yes = doc(true);
+    expect(yes).toEqual({ ...doc(false), skipDangerousModePermissionPrompt: true });
+    // A worker that loads the owner's settings is given nothing.
+    expect(JSON.stringify(writeWorkerLaunchFiles(dir, ENTRY, 'core', [], [], null, undefined, undefined, () => { throw new Error('asked'); }))).toContain('worker-settings');
   });
 
   it('keeps a bearer out of a stdio server\'s environment (pure)', () => {

@@ -791,8 +791,15 @@ describe('task.push RPC', () => {
     const landed = setup({ head: sha });
     expect(await landed.call({ senderPtyId: 'pty-1' }, local)).toMatchObject({ ok: true });
     expect(taskPushRecordOf(landed.dir).get('wtask-1')).toBe(sha);
-    // A fresh reader of the same file (after a restart) sees it too.
-    expect(new TaskPushRecord(path.join(landed.dir, 'factory', TASK_PUSHES_FILENAME)).get('wtask-1')).toBe(sha);
+    // A fresh reader of the same file (after a restart) sees it too, and when.
+    const file = path.join(landed.dir, 'factory', TASK_PUSHES_FILENAME);
+    const again = new TaskPushRecord(file);
+    expect(again.get('wtask-1')).toBe(sha);
+    expect(Date.now() - (again.at('wtask-1') ?? 0)).toBeLessThan(60_000);
+    // One of before the time was kept.
+    fs.writeFileSync(file, JSON.stringify({ version: 1, pushes: [{ taskId: 'wtask-1', sha }] }));
+    const old = new TaskPushRecord(file);
+    expect([old.get('wtask-1'), old.at('wtask-1')]).toEqual([sha, undefined]);
     const refused = setup({ head: sha, fail: true });
     expect(await refused.call({ senderPtyId: 'pty-1' }, local)).toMatchObject({ ok: false });
     expect(taskPushRecordOf(refused.dir).get('wtask-1')).toBeNull();

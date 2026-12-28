@@ -1,9 +1,12 @@
 // What the owner reads of a card or a thread: names, never internal ids,
 // role tags or machine codes.
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardKind, RoomCard } from '../../../../shared/room';
+import { SKILL_CARD_LINES } from '../../../../shared/botSkill';
+import type { RoutineSchedule } from '../../../../shared/botRoutine';
+import { FILES_MAY, FILES_STOPS, scheduleLabel } from '../../../../main/factory/routines';
 import { loadLocale, setLocale, t as i18nT } from '../../../i18n';
-import { actorLabel, cardApplyTaskId, cardResumeTaskId, kindLabel, formatCardTime, formatNoticeTime, noticeText, onceText, ownerCardText, requestTitles, routineCardBody, threadLabel, withoutInternalIds, withoutReasonCodes, withoutRoleTags } from '../roomFormat';
+import { actorLabel, cardApplyTaskId, cardResumeTaskId, kindLabel, formatCardTime, formatNoticeTime, noticeText, onceText, ownerCardText, requestTitles, routineCardBody, routineCardText, threadLabel, withoutInternalIds, withoutReasonCodes, withoutRoleTags } from '../roomFormat';
 
 // Tables other than English load on demand; the tests below read Korean, Polish and Chinese synchronously.
 beforeAll(() => Promise.all((['ko', 'pl', 'zh'] as const).map(loadLocale)));
@@ -12,6 +15,8 @@ const t = (key: string) => key;
 const system = { kind: 'system' as const };
 const bot = { kind: 'bot' as const, workspaceId: 'w1', botId: 'bot-0000000a' };
 const base = (over: Partial<RoomCard>): Pick<RoomCard, 'kind' | 'title' | 'body' | 'actor'> => ({ kind: 'fact', title: '', actor: system, ...over });
+
+afterEach(() => setLocale('en'));
 
 describe('threadLabel', () => {
   it('keeps a PR or issue reference, names a task by its title, else by its kind word', () => {
@@ -49,6 +54,35 @@ describe('threadLabel', () => {
 });
 
 describe('owner text', () => {
+  it('a routine card is in the owner\'s language, its title as written', () => {
+    setLocale('ko');
+    const said = (title: string, body = '') => routineCardText({ kind: 'routine', title, body }, i18nT);
+    expect(said('Routine created: 아침 보고', 'daily at 07:00\nReads: Google Calendar, Gmail\n\nWhat is on?')).toEqual({ title: '루틴을 만들었습니다: 아침 보고', body: expect.stringMatching(/07:00\n읽는 앱: Google Calendar, Gmail$/) });
+    expect(said('Routine paused (stopped): x', 'every 2 h, quiet 22:00–07:00\n\np')).toEqual({ title: '중지로 루틴이 멈췄습니다: x', body: '2시간마다 · 22:00–07:00에는 쉼' });
+    expect(said("Couldn't start: x", "The bot's queue was full, so this run was not queued.")?.body).toBe('봇의 대기열이 가득 차서 이번 실행은 들어가지 못했습니다.');
+    expect(said("Couldn't run again: x", 'An earlier try failed, and the retry waited more than 6 h, so it was dropped.')?.body).toContain('6시간');
+    expect(said('No report: 메일 확인')?.title).toBe('보고 없음: 메일 확인');
+    // What this build does not know stays as it is.
+    expect(said('Routine moved: x')).toBeNull();
+    expect(said('Routine changed: a: b', 'each full moon')).toEqual({ title: '루틴을 바꿨습니다: a: b', body: 'each full moon' });
+  });
+
+  it('words every schedule main writes', () => {
+    setLocale('ko');
+    const now = new Date(2026, 11, 25, 9, 5).getTime();
+    for (const s of [{ kind: 'interval', everyMs: 900_000 }, { kind: 'interval', everyMs: 7_200_000 }, { kind: 'daily', hour: 7, minute: 0 }, { kind: 'daily', hour: 7, minute: 5, weekdays: [1, 3] }, { kind: 'once', at: now }, { kind: 'files', folder: '/v/Bills' }, { kind: 'files', folder: '/v/New files', endings: ['pdf', 'jpg'] }] as RoutineSchedule[]) {
+      const line = scheduleLabel(s);
+      const out = routineCardText({ kind: 'routine', title: 'Routine created: x', body: line }, i18nT)!.body;
+      expect(out, line).not.toMatch(/every|daily|once|when|come into|room\.|schedules\./);
+    }
+    // So is what main adds for a routine that new files start.
+    for (const [title, line] of [['Routine created: x', `when new files come into /v\n${FILES_MAY}`], ...Object.values(FILES_STOPS).map((why) => ['Routine paused: x', why])]) {
+      const out = routineCardText({ kind: 'routine', title, body: line }, i18nT)!.body;
+      expect(out, line).toMatch(/[가-힣]/);
+      expect(out, line).not.toMatch(/folder|schedules\.|version/);
+    }
+  });
+
   it('a routine card shows its schedule, not the instructions the bot gave itself', () => {
     expect(routineCardBody('every 30 min\n\nissue_read로 열린 이슈를 읽고 bot-556702fb에 넘겨라.')).toBe('every 30 min');
     expect(routineCardBody(undefined)).toBe('');
@@ -386,6 +420,22 @@ describe('factory system cards in the reader\'s language (RoomCard.notice)', () 
       .toBe('Worker resumed: {who} {place}');
   });
 
+  it('says in the reader\'s language what the bot is told of a command that did not run', () => {
+    for (const code of ['command.long', 'command.hidden', 'command.key', 'edit.long', 'edit.key']) {
+      const said = noticeText(card({ body: 'English for the bot', notice: { code, args: {} } }), i18nT);
+      expect(said?.body, code).toBeTruthy();
+      expect(said?.body, code).not.toContain('English for the bot');
+    }
+  });
+
+  it('a folder change says only what there is', () => {
+    const title = (puts: number, moves: number) => noticeText(card({ notice: { code: 'folder.change', args: { bot: 'Desk', puts, moves } } }), i18nT)?.title;
+    expect([title(1, 2), title(0, 3), title(2, 0)]).toEqual(['Desk, changes in your folders: 1 new, 2 moved', 'Desk, changes in your folders: 3 moved', 'Desk, changes in your folders: 2 new']);
+    setLocale('ko');
+    expect(title(0, 3)).toBe('Desk, 폴더 변경: 이동 3개');
+    setLocale('en');
+  });
+
   it('English words match what main writes', () => {
     expect(noticeText(card({ notice: { code: 'worker.done', args: { status: 'failed' } } }), i18nT)?.body)
       .toBe('Task failed: its Claude stopped because the task ended. Its pane stays open until you have looked at it, then closes. The worktree is kept; no conversation was recorded to resume.');
@@ -450,7 +500,7 @@ describe('kindLabel', () => {
   const ALL: Record<CardKind, true> = {
     fact: true, dispatch: true, status: true, triage: true, verdict: true, report: true, plan: true, proposal: true, opinion: true,
     question: true, human: true, refusal: true, budget: true, approval: true, routine: true, secret_request: true, login_request: true,
-    job_changed: true, guest: true, access_request: true,
+    job_changed: true, guest: true, access_request: true, folder_change: true,
   };
 
   it.each(['en', 'ko', 'pl', 'zh'] as const)('names every card kind in %s, never by its key', (locale) => {
@@ -464,5 +514,22 @@ describe('kindLabel', () => {
     } finally {
       setLocale('en');
     }
+  });
+});
+
+describe('skillCardText', () => {
+  const ko = i18nT;
+  beforeEach(() => setLocale('ko'));
+  afterEach(() => setLocale('en'));
+  it('words a skill card\'s title and wmux\'s own lines, and nothing inside its blocks', () => {
+    const body = `Ada asks: a short way\n\n${SKILL_CARD_LINES.update}\n\n\`\`\`diff\n${SKILL_CARD_LINES.add}\n+ Ada asks: x\n\`\`\``;
+    const card = { kind: 'approval' as const, title: 'Update the skill report 1.1.0?', body, actor: { kind: 'bot', workspaceId: 'w', botId: 'b' } as never };
+    const got = ownerCardText(card, [], undefined, ko);
+    expect(got.title).toBe(ko('room.approval.skill.updateTitle', { skill: 'report', version: '1.1.0' }));
+    expect(got.body).toBe(`${ko('room.approval.skill.asks', { name: 'Ada', reason: 'a short way' })}\n\n${ko('room.approval.skill.update')}\n\n\`\`\`diff\n${SKILL_CARD_LINES.add}\n+ Ada asks: x\n\`\`\``);
+    // In English it reads as it is stored, title of an update aside.
+    setLocale('en');
+    expect(ownerCardText(card, [], undefined, i18nT).body).toBe(body);
+    expect(ownerCardText({ ...card, title: 'Merge PR #1?' }, [], undefined, i18nT)).toEqual({ title: 'Merge PR #1?', body });
   });
 });

@@ -16,6 +16,7 @@
 
 import path from 'node:path';
 import { ipcMain, type BrowserWindow } from 'electron';
+import { getKeyAsks } from '../../factory/keyAsk';
 import { BOT_EVENT } from '../../../shared/bot';
 import {
   CONNECTOR_ID_RE,
@@ -143,6 +144,9 @@ export async function saveConnector(raw: unknown, deps: ConnectorIpcDeps): Promi
   const lib = store.list();
   const ownNames = new Set(prior?.secrets.map((s) => s.secret) ?? []);
   for (const n of names) {
+    // Possibly a bot's key whose rule cannot be read now.
+    const lost = !ownNames.has(n) && secrets?.ruleLost(n) ? secrets.rulesRefusal() : null;
+    if (lost) return { ok: false, code: lost.code, field: 'secrets', message: lost.message };
     if (ownNames.has(n) || !secrets?.list().some((e) => e.name === n)) continue;
     if (secrets.isConnectorKey(n) || otherConnectorsUsing(lib, n, c.id ?? '').length > 0) continue;
     return { ok: false, code: 'key_in_use', field: 'secrets', message: `${n} is a key bots use for their own workers. Give this connection its own key name.` };
@@ -251,6 +255,8 @@ export function createConnectorModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'g
         onChange: () => {
           const win = deps.getMainWindow();
           if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, { type: 'connectors-changed' });
+          // A question about a key says where its connection leads.
+          getKeyAsks()?.sync();
         },
       });
       store.load();

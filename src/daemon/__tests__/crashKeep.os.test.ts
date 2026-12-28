@@ -105,14 +105,15 @@ describe.skipIf(!ready)('Windows daemon crash', () => {
       expect(isAlive(gui)).toBe(true);
     }, 60_000);
 
-    it('with keep on, a crash ends only the shell', async () => {
+    // The close event of the pane's console would have ended the console program.
+    it('with keep on, a crash ends the shell and the console program, and keeps the GUI and the windowless one', async () => {
       const { d, gui, bg, con } = await startPane({ reaperExe });
       await d.command('keep');
       d.crash();
       await waitFor(() => !isAlive(d.reaper?.pid ?? 0), 15_000, 'the reaper stops the pane and exits');
-      await waitFor(() => !isAlive(d.shell), 10_000, 'the shell is ended');
+      await waitFor(() => ![d.shell, con].some(isAlive), 10_000, 'the shell and the console program are ended');
       await deliberateSleep(1_000, 'a stop that kept nothing would have ended them by now');
-      expect([gui, bg, con].every(isAlive)).toBe(true);
+      expect([gui, bg].every(isAlive)).toBe(true);
     }, 60_000);
 
     it('a reaper that stops reading is replaced without holding up the daemon, and the new one keeps the pane', async () => {

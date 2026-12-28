@@ -39,6 +39,8 @@ const fakeWindow = {} as BrowserWindow;
  * any other text + Enter moves it into the transcript.
  */
 interface PaneOptions {
+  /** The first Enter after the text is refused and the daemon takes the paste back whole. */
+  takenBackOnce?: boolean;
   binding?: RoleBinding;
   hooks?: boolean;
   clearNeverLands?: boolean;
@@ -125,7 +127,23 @@ function scriptedPane(opts: PaneOptions = {}) {
       }
       return true;
     },
+    // The daemon's pane lock; it takes a refused paste back whole.
+    ...(opts.takenBackOnce ? {
+      acquirePaneLock: async () => ({ held: true as const, token: 'tok' }),
+      releasePaneLock: () => undefined,
+      reportUnsentPaste: async () => true,
+      writeHeld: async (id: string, _token: string, data: string) => {
+        dc.writeToSession(id, data);
+        return { ok: true as const, written: 1 };
+      },
+      takeBackPaste: async () => {
+        composer = '';
+        revision += 1;
+        return 'gone' as const;
+      },
+    } : {}),
   };
+  let refuseEnter = opts.takenBackOnce === true;
   sendToRendererMock.mockImplementation((_w: unknown, method: string, params?: { tail_lines?: number }) => {
     if (method === 'input.findOwnerWorkspace') return Promise.resolve({ workspaceId: 'ws-self' });
     if (method === 'input.readScreen' && params?.tail_lines !== undefined) {
@@ -150,7 +168,13 @@ function scriptedPane(opts: PaneOptions = {}) {
       sleep: async () => undefined,
       answerPolicy: async () => ({ allowed: false, reason: 'autonomy-off' }),
       // A tracked agent process in the pane (deliveries wait for one).
-      deliveryPresence: async () => ({ tier: 'process', slug: 'claude', input: 'full', bracketedPaste: true }),
+      deliveryPresence: async (_id, _agent, check) => {
+        if (refuseEnter && check.phase === 'enter' && check.shownText === 'new task') {
+          refuseEnter = false;
+          return { tier: 'none', reason: 'not-foreground', pasteShown: true };
+        }
+        return { tier: 'process', slug: 'claude', input: 'full', bracketedPaste: true };
+      },
       readScreenText: async () => {
         if (++gateReads === opts.humanKeyOnGateRead) {
           revision += 1;
@@ -344,6 +368,14 @@ describe('gated submit, new-task delivery (#1680)', () => {
     await retryPendingDeliveries('pty-a');
     expect(writes.filter((w) => w === '/clear')).toHaveLength(1);
     expect(writes.some((w) => w.includes('new task'))).toBe(true);
+  });
+
+  it('a new task taken back whole after its clear is typed again without a second clear', async () => {
+    const { writes, gatedSubmit, retryPendingDeliveries } = scriptedPane({ binding: FRESH, hooks: true, takenBackOnce: true });
+    expect(await gatedSubmit('pty-a', 'new task', 'Claude Code', NEW)).toMatchObject({ ok: false, takenBack: true, freshContextApplied: true, stored: true });
+    expect(writes).toEqual(['/clear', '\r', '\x1b[200~new task\x1b[201~']);
+    await retryPendingDeliveries('pty-a');
+    expect(writes.slice(3)).toEqual(['\x1b[200~new task\x1b[201~', '\r']);
   });
 
   it('a stored new task whose task ended before its retry clears nothing', async () => {

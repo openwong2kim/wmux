@@ -28,7 +28,7 @@
 //                   `author: 'owner'` and runs it in the bot's 1:1; it changes
 //                   only a routine the owner wrote. Only such a routine is sent
 //                   to My Hermes (myHermesTurn.ts).
-//   routine.ownerPause / ownerRemove / ownerRun
+//   routine.ownerPause / ownerRemove / ownerRun / ownerDropApp
 //                   the operator only, for any bot's routines: the owner
 //                   pauses or resumes, deletes (the routine and its queued
 //                   wake; nothing else) or runs now any routine of the named
@@ -48,28 +48,38 @@
 // Anyone else is refused. Before the module started every method answers
 // `not_started`.
 //
+// A `files` routine (new files in a connected folder, factory/fileWatch.ts) is
+// not set through any of these yet: the store refuses the kind.
+//
 // start() loads routines.json, starts the timer that fires them, lets the
 // bot runtime show a routine in its wake and tell this module about parks,
 // off switches and removals, and pauses / resumes routines with the "Run
 // bots" switch.
 
 import path from 'node:path';
+import { powerMonitor } from 'electron';
 import { BOT_EVENT, BOT_RPC, BOT_ID_RE, isOwnHermesEngine, type BotBinding, type BotEventPayload, type BotProfile } from '../../../shared/bot';
-import { ROUTINE_RPC, ROUTINE_LIMITS, type RoutineOwnerSetParams, type RoutineSetParams } from '../../../shared/botRoutine';
+import { ROUTINE_RPC, ROUTINE_LIMITS, type BotRoutine, type RoutineOwnerSetParams, type RoutineResult, type RoutineSetParams } from '../../../shared/botRoutine';
 import { dmThreadId, parseThreadId } from '../../../shared/room';
 import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } from '../../factory/factoryHost';
-import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted } from '../../factory/conversationMarks';
+import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationNoted, conversationSignedIn, conversationTainted, noteFoldersShown, noteMarkRefusal, saveConversationNotes } from '../../factory/conversationMarks';
+import { getSavedFrom, savingFromConversation } from '../../factory/savedFrom';
+import { sameRequestBefore } from '../../factory/earlierRuns';
 import { getApprovalService, type ApprovalRoutineHost, type ApprovalService } from '../../factory/approvals';
-import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
-import { RoutineStore, getRoutineStore, routinesPath, scheduleLabel, setRoutineStore } from '../../factory/routines';
-import { getBotDirectory } from '../../factory/botStore';
-import { getWakeQueue, currentWakeItem, onWakeDropped } from '../../factory/wakeQueue';
+import { runningOwnerCardProof, runningOwnerWords, turnOnOwnerWords, type OwnerCardProof } from '../../factory/ownerAsked';
+import { getAppRoutines } from '../../factory/appRoutines';
+import { TICK_MIN_MS, RoutineStore, getRoutineStore, routinesPath, scheduleLabel, setRoutineStore } from '../../factory/routines';
+import { getBotDirectory, getBotStore } from '../../factory/botStore';
+import { botCommandsEnabled } from '../../factory/botCommandRules';
+import { FileWatch, setFileWatch, type FileWatchDeps, type WatchedFolder } from '../../factory/fileWatch';
+import { getFolderChanges, onFolderClosed } from '../../factory/folderChanges';
+import { getWakeQueue, onWakeDropped } from '../../factory/wakeQueue';
 import { getFactLog } from '../../factory/factLog';
-import { getRoomWriter, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo } from '../../factory/roomWriter';
-import { getFactorySettings, onFactorySettingsChanged } from '../../factory/factorySettings';
+import { getRoomWriter, oneLine, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo, type RoomWriter } from '../../factory/roomWriter';
+import { cardWords, ownerAddresses, routineAddresses, routineWeb } from '../../factory/webAddresses';
+import { getFactorySettings, getFactorySettingsStore, onFactorySettingsChanged } from '../../factory/factorySettings';
 import { setBotRuntimePorts, type BotLifecycleEvent } from '../../factory/BotRuntime';
-import { summarizeHandoff } from '../../factory/handoffRouter';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
 import { getFactoryStopPorts, stopFactoryWork } from '../../factory/factoryStop';
 
@@ -83,33 +93,18 @@ function obj(raw: unknown): Record<string, unknown> {
   return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
 }
 
+export { turnOnOwnerWords };
+
 const NOT_STARTED = refuse('not_started', 'routines are not running yet');
 
 /** What a bot hears when its routine waits on the owner's card. */
-export const ROUTINE_PENDING = 'Waiting for the owner: this conversation has read outside text, so the routine is on an approval card that shows it whole, and only their Approve saves it. Tell them it is there.';
+export const ROUTINE_PENDING = 'Waiting for the owner: this conversation has read outside text or your owner\'s connected folders, so the routine is on an approval card that shows it whole, and only their Approve saves it. Tell them it is there.';
 
 /** Why a routine is not changed from a conversation that took in outside text. */
-export const ROUTINE_CHANGE_REFUSED = 'this conversation has taken in outside text, so it changes no routine, even on the owner\'s words (it may only propose a new one for the owner to approve); ask the owner to start a new conversation with you (New conversation, on your profile in the Bots page) and to ask for it again there';
+export const ROUTINE_CHANGE_REFUSED = 'this conversation has taken in outside text (or, for a routine that reads apps, a connected folder), so it changes no routine, even on the owner\'s words (it may only propose a new one for the owner to approve); ask the owner to start a new conversation with you (New conversation, on your profile in the Bots page) and to ask for it again there';
 
 /** Why a routine from such a conversation does not run in that thread. */
 export const ROUTINE_THREAD_REFUSED = 'a routine proposed from a conversation that has read outside text runs in your 1:1 or in the thread the owner asked in; leave thread_id out (it runs where the owner asked) or name your 1:1';
-
-/** The running turn of a bot is on the owner's words: their message, or an
- *  answer to the bot's question (not one closed without an answer). Never
- *  throws. */
-export function turnOnOwnerWords(botId: string, deps: { wake?: typeof currentWakeItem; handoff?: typeof summarizeHandoff } = {}): boolean {
-  try {
-    const item = (deps.wake ?? currentWakeItem)(botId);
-    if (!item) return false;
-    if (item.reason.kind === 'human') return true;
-    if (item.reason.kind !== 'handoff') return false;
-    const h = (deps.handoff ?? summarizeHandoff)(item.reason.handoffId);
-    // A question the owner closed without an answer gave no instruction.
-    return h?.ownerWords === true && h.dismissed !== true;
-  } catch {
-    return false;
-  }
-}
 
 export interface RoutineHandlerDeps {
   store: () => RoutineStore | null;
@@ -122,12 +117,22 @@ export interface RoutineHandlerDeps {
   /** Whether the bot's live conversation holds a signed-in task's data
    *  (none: yes). Default: conversationMarks.ts. */
   conversationSignedIn?: (botId: string) => boolean;
+  /** Whether the bot's conversation read in a folder the owner connected.
+   *  Default: conversationMarks.ts. */
+  readFolder?: (botId: string) => boolean;
+  /** Records where a saved text's words come from; false: not on disk.
+   *  Default: savedFrom.ts. */
+  savingFrom?: typeof savingFromConversation;
   /** Whether the bot's running wake is tainted (unknown: yes). Default: wakeTaint.ts. */
   wakeTainted?: (botId: string) => boolean;
   /** The owner's card the running wake is on, or null. Default: ownerAsked.ts. */
   ownerCard?: (botId: string) => OwnerCardProof | null;
+  /** What the owner wrote in the running wake. Default: ownerAsked.ts. */
+  ownerSaid?: (botId: string) => string;
   /** The approval store. Default: getApprovalService. */
   approvals?: () => Pick<ApprovalService, 'proposeOwnerAsked'> | null;
+  /** Why a request of a message sent again is not made twice. Default: earlierRuns.ts. */
+  askedBefore?: typeof sameRequestBefore;
   /** The default idempotency key of a routine set in the running turn. */
   defaultKey?: (botId: string) => string | undefined;
   stop?: (botId: string) => Promise<{ ok: boolean; workersStopped: number; gatesCancelled: number; routinesPaused?: number; code?: string; message?: string }>;
@@ -136,7 +141,7 @@ export interface RoutineHandlerDeps {
 }
 
 /** The bot an owner routine call names, or why not. Without `anyEngine`
- *  (ownerSet) it must be on My Hermes. */
+ *  (ownerSet, but for new files) it must be on My Hermes. */
 function ownerRoutineBot(raw: Record<string, unknown>, ctx: RpcContext | undefined, deps: RoutineHandlerDeps, anyEngine = false): { ok: true; bot: BotProfile } | Refusal {
   if (ctx?.operator !== true) return refuse('not_authorized', 'only the owner, in the wmux window, manages these routines');
   const botId = raw.botId;
@@ -169,15 +174,38 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     // that took in outside text, whatever the owner answered in it, but the
     // owner's own message there may have it proposed on their card.
     if ((deps.conversationTainted ?? conversationTainted)(bot.botId) !== false) return proposeRoutine(bot, store, p, deps);
+    // Its text goes to the apps' search each time, and may hold what the bot
+    // read in the owner's folders: they see it whole first.
+    if (readsApps(store, p) && (deps.readFolder ?? ((id: string) => conversationNoted(id, 'connectedRead')))(bot.botId)) return proposeRoutine(bot, store, p, deps);
+    const before = (deps.askedBefore ?? sameRequestBefore)(bot.botId, 'routine');
+    if (before) return refuse('not_authorized', `routine_set: ${before}`);
     const key = p.clientRoutineId ?? deps.defaultKey?.(bot.botId);
-    return store.set({ botId: bot.botId, workspaceId: bot.workspaceId }, { ...(p as RoutineSetParams), ...(key ? { clientRoutineId: key } : {}) });
+    // Its runs are given these words again (savedFrom.ts); of a changed one,
+    // the words it had may be in them.
+    const had = typeof p.routineId === 'string' ? store.get(p.routineId) : null;
+    // The title as the store keeps it.
+    for (const text of [oneLine(p.title, ROUTINE_LIMITS.TITLE_MAX), p.prompt]) {
+      if (typeof text === 'string' && !(deps.savingFrom ?? savingFromConversation)(bot.botId, text, had?.botId === bot.botId ? [had.title, had.prompt] : [])) {
+        return refuse('not_started', 'wmux could not save where these words come from, so the routine was not saved; try again');
+      }
+    }
+    return answerBot(store.set({ botId: bot.botId, workspaceId: bot.workspaceId }, { ...(p as RoutineSetParams), ...(key ? { clientRoutineId: key } : {}) },
+      (f, had) => routineAddresses(bot.botId, `${f.title}\n${f.prompt}`, (deps.ownerSaid ?? runningOwnerWords)(bot.botId), had)));
   });
 
   router.register(ROUTINE_RPC.list, async (raw, ctx?: RpcContext) => {
     const store = deps.store();
     if (ctx?.bot) {
       if (!store) return NOT_STARTED;
-      return { ok: true, routines: store.list(ctx.bot.botId) };
+      const routines = store.list(ctx.bot.botId);
+      const from = getSavedFrom().of(ctx.bot.botId, routines.flatMap((r) => [r.title, r.prompt]));
+      if (from) noteFoldersShown(ctx.bot.botId, from);
+      try {
+        await saveConversationNotes(ctx.bot.botId);
+      } catch {
+        return refuse('not_started', 'wmux could not save that this conversation reads your routines; try again');
+      }
+      return { ok: true, routines: routines.map(forBot) };
     }
     if (ctx?.operator !== true) return refuse('not_authorized', 'this call needs a bot identity or the operator');
     if (!store) return NOT_STARTED;
@@ -188,7 +216,8 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
 
   router.register(ROUTINE_RPC.ownerSet, async (raw, ctx?: RpcContext) => {
     const p = obj(raw);
-    const who = ownerRoutineBot(p, ctx, deps);
+    // New files start one for any bot that has the folder connected.
+    const who = ownerRoutineBot(p, ctx, deps, obj(p.schedule).kind === 'files');
     if (!who.ok) return who;
     const store = deps.store();
     if (!store) return NOT_STARTED;
@@ -231,6 +260,14 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     return store.runNow(who.bot.id, p.routineId, opts);
   });
 
+  router.register(ROUTINE_RPC.ownerDropApp, async (raw, ctx?: RpcContext) => {
+    const p = obj(raw);
+    const who = ownerRoutineBot(p, ctx, deps, true);
+    if (!who.ok) return who;
+    const store = deps.store();
+    return store ? store.dropApp(who.bot.id, p.routineId, p.app) : NOT_STARTED;
+  });
+
   router.register(ROUTINE_RPC.pause, async (raw, ctx?: RpcContext) => {
     if (!ctx?.bot) return refuse('not_authorized', 'a bot pauses its own routines');
     const store = deps.store();
@@ -238,7 +275,7 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     const p = obj(raw);
     // Pausing is always allowed; a resumed routine wakes the bot later as clean work.
     if (p.paused !== true && (deps.guestWake ?? guestOfRunningWake)(ctx.bot.botId) !== false) return refuse('not_authorized', GUEST_TURN_STARTS_NO_WORKERS);
-    return store.pause({ kind: 'bot', botId: ctx.bot.botId, workspaceId: ctx.bot.workspaceId }, p.routineId, p.paused);
+    return answerBot(store.pause({ kind: 'bot', botId: ctx.bot.botId, workspaceId: ctx.bot.workspaceId }, p.routineId, p.paused));
   });
 
   router.register(BOT_RPC.stopMyWork, async (_raw, ctx?: RpcContext) => {
@@ -252,25 +289,45 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
   });
 }
 
+/** A routine as its bot sees it: not how the last run ended, since "nothing to
+ *  report" or a report says something of the owner's apps (a mail came). */
+function forBot(r: BotRoutine): BotRoutine {
+  const { lastRun: _lastRun, ...rest } = r;
+  return rest;
+}
+const answerBot = (r: RoutineResult): RoutineResult => (r.ok ? { ...r, routine: forBot(r.routine) } : r);
+
+/** Whether the routine reads apps, before or after this change. */
+function readsApps(store: RoutineStore, p: Partial<RoutineSetParams>): boolean {
+  const had = typeof p.routineId === 'string' ? store.get(p.routineId)?.apps : undefined;
+  return !!had?.length || (Array.isArray(p.apps) && p.apps.length > 0);
+}
+
 /** routine.set from a conversation that took in outside text: a new
  *  routine the owner's own card asked for goes to their approval card;
  *  anything else is refused as before. Fails closed. */
 function proposeRoutine(bot: BotBinding, store: RoutineStore, p: Partial<RoutineSetParams>, deps: RoutineHandlerDeps): unknown {
   const refused = refuse('not_authorized', TAINTED_CONVERSATION_SAVES_NOTHING);
+  // Refused by what the conversation holds (freshRun.ts).
+  const heldBack = <R>(answer: R, by: 'tainted' | 'signedIn' = 'tainted'): R => {
+    noteMarkRefusal(bot.botId, by);
+    return answer;
+  };
   try {
     // Before any card: a turn started from outside text, and a conversation
     // holding what a signed-in task read (a prompt could carry it out), or
     // none at all, save nothing.
     if ((deps.wakeTainted ?? runningWakeTainted)(bot.botId) !== false) return refused;
-    if ((deps.conversationSignedIn ?? conversationSignedIn)(bot.botId) !== false) return refused;
+    if ((deps.conversationSignedIn ?? conversationSignedIn)(bot.botId) !== false) return heldBack(refused, 'signedIn');
     const proof = (deps.ownerCard ?? runningOwnerCardProof)(bot.botId);
-    if (!proof) return refused;
+    if (!proof) return heldBack(refused);
     // Rewriting a routine the owner already trusts is not proposed.
-    if (p.routineId !== undefined) return refuse('not_authorized', ROUTINE_CHANGE_REFUSED);
+    if (p.routineId !== undefined) return heldBack(refuse('not_authorized', ROUTINE_CHANGE_REFUSED));
     // Left out, it runs where the owner asked, written into the routine so
-    // the card and what is saved name the same thread.
-    const thread = p.threadId === undefined ? proof.threadId : parseThreadId(p.threadId);
-    if (thread !== null && thread !== dmThreadId(bot.botId) && thread !== proof.threadId) return refuse('not_authorized', ROUTINE_THREAD_REFUSED);
+    // the card and what is saved name the same thread. One that reads apps
+    // reports in the 1:1 whatever is named (RoutineStore fields).
+    const thread = readsApps(store, p) ? dmThreadId(bot.botId) : p.threadId === undefined ? proof.threadId : parseThreadId(p.threadId);
+    if (thread !== null && thread !== dmThreadId(bot.botId) && thread !== proof.threadId) return heldBack(refuse('not_authorized', ROUTINE_THREAD_REFUSED));
     const checked = store.check(bot, { ...p, threadId: thread ?? p.threadId } as RoutineSetParams);
     if (!checked.ok) return checked;
     const service = (deps.approvals ?? getApprovalService)();
@@ -286,13 +343,19 @@ function proposeRoutine(bot: BotBinding, store: RoutineStore, p: Partial<Routine
 /** What a `routine` request's Approve does: the routine on the card, saved
  *  through routine.set's checks as of now, keyed by the request so it is
  *  saved once. */
-export function routineApprovalHost(store: () => RoutineStore | null): ApprovalRoutineHost {
+export function routineApprovalHost(store: () => RoutineStore | null, cards: () => Pick<RoomWriter, 'get'> | null = getRoomWriter): ApprovalRoutineHost {
   return {
     approve(r) {
       const s = store();
       if (!s) return 'routines are not running';
       if (!r.routine) return 'the request names no routine';
-      const res = s.set({ botId: r.botId, workspaceId: r.workspaceId }, { ...r.routine, clientRoutineId: `approval:${r.requestId}` });
+      const res = s.set({ botId: r.botId, workspaceId: r.workspaceId }, { ...r.routine, clientRoutineId: `approval:${r.requestId}` }, (f) => {
+        // The sites the owner named in the message it was asked in, and each
+        // address the approved card shows, that address only.
+        const card = r.ownerCardId ? cards()?.get(r.workspaceId, r.ownerCardId) : null;
+        const said = ownerAddresses(card ? cardWords(card) : '');
+        return routineWeb({ hosts: said.hosts, urls: [...new Set([...said.urls, ...ownerAddresses(`${f.title}\n${f.prompt}`).urls])] });
+      });
       return res.ok ? null : res.message;
     },
   };
@@ -322,6 +385,7 @@ export function onBotLifecycle(
   switch (event) {
     case 'parked': store.pauseFor(botId, 'park'); break;
     case 'resumed': store.resumeFor(botId, 'park'); break;
+    case 'resumed_rest': store.resumeFor(botId, 'park'); store.resumeFor(botId, 'stop'); break;
     case 'disabled': store.pauseFor(botId, 'off'); break;
     // A bot switched back on resumes what its own off switch paused, unless
     // "Run bots" is off too (that one resumes them when it is switched on).
@@ -330,13 +394,48 @@ export function onBotLifecycle(
   }
 }
 
+/** The folder of a bot's `files` routine as its profile has it now; null while
+ *  the bots are not loaded. */
+export function watchedFolder(botId: string, folder: string, bot: (id: string) => BotProfile | null = (id) => getBotStore()?.get(id) ?? null, enabled: (botId: string) => boolean = botCommandsEnabled): WatchedFolder {
+  const b = bot(botId);
+  if (!b) return null;
+  const f = b.engine.kind === 'claude-sdk' ? b.connected?.find((c) => c.path === folder) : undefined;
+  if (!f) return { ok: false, why: 'disconnected' };
+  if (!enabled(botId)) return { ok: false, why: 'switched_off' };
+  return { ok: true, noSearch: f.noSearch === true, readOnly: f.access === 'read' };
+}
+
+/** Why new files in `folder` cannot start a routine of this bot, or null. */
+export function filesFolderRefusal(botId: string, folder: string, at: (botId: string, folder: string) => WatchedFolder = watchedFolder): string | null {
+  const f = at(botId, folder);
+  if (f?.ok) return null;
+  if (f?.why === 'switched_off') return 'the bot\'s file tools are switched off, so it can do nothing with new files';
+  return `${JSON.stringify(folder)} is not a folder connected to this bot; give the whole path of one that is`;
+}
+
+const watchedRoutines = (of: () => RoutineStore): FileWatchDeps['routines'] => ({
+  list: (botId) => of().list(botId),
+  fireFiles: (id, dueAt) => of().fireFiles(id, dueAt),
+  pauseFiles: (id, why) => of().pauseFiles(id, why),
+});
+
 export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMainWindow'>): { start(): void; dispose(): void } {
   let off: (() => void) | null = null;
   return {
     start() {
       if (getRoutineStore()) return;
-      const store = new RoutineStore({
+      const files: FileWatch = new FileWatch({
+        dir: path.join(path.dirname(routinesPath(deps.wmuxDir())), 'file-watch'),
+        routines: watchedRoutines(() => store),
+        wakes: getWakeQueue,
+        folder: watchedFolder,
+        changes: getFolderChanges,
+        counted: (botId) => store.filesCounted(botId),
+      });
+      const store: RoutineStore = new RoutineStore({
         file: routinesPath(deps.wmuxDir()),
+        watch: { changed: () => files.changed(), counts: (id) => files.counts(id), startMissed: (id) => files.startMissed(id) },
+        filesFolder: filesFolderRefusal,
         minIntervalMs: routineMinIntervalMs(),
         bots: getBotDirectory,
         wakes: getWakeQueue,
@@ -346,7 +445,10 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
           const writer = getRoomWriter();
           return writer ? wakeReplyTo(writer, runningWake(resolveRoomPorts(), botId), workspaceId, threadId) : undefined;
         },
+        foldersOf: (r) => getSavedFrom().of(r.botId, [r.title, r.prompt]),
         factoryEnabled: () => getFactorySettings().enabled,
+        apps: getAppRoutines,
+        appsProblem: (botId, apps) => { const a = getAppRoutines(); return a ? a.problem(botId, apps) : 'apps are not running yet'; },
         emit: (payload: BotEventPayload) => {
           const win = deps.getMainWindow();
           if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, payload);
@@ -359,6 +461,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
         return;
       }
       setRoutineStore(store);
+      setFileWatch(files);
       setBotRuntimePorts({
         resolveRoutine: (routineId) => {
           const r = getRoutineStore()?.get(routineId);
@@ -366,28 +469,70 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
             ? {
                 routineId: r.id,
                 title: r.title,
+                ...(r.state === 'paused' ? { paused: true as const } : {}),
                 prompt: r.prompt,
                 schedule: scheduleLabel(r.schedule),
                 botId: r.botId,
                 workspaceId: r.workspaceId,
                 ...(r.author ? { author: r.author } : {}),
                 ...(r.threadId ? { threadId: r.threadId } : {}),
+                ...(r.web ? { web: r.web } : {}),
               }
             : null;
         },
+        routineFiles: (routineId, dueAt) => files.forWake(routineId, dueAt),
+        routineFilesCut: (routineId, dueAt) => files.cut(routineId, dueAt),
         onBotLifecycle: (botId, event) => onBotLifecycle(getRoutineStore(), botId, event),
         pauseRefusedRoutine: (botId, routineId) => getRoutineStore()?.pauseRefused(botId, routineId) ?? false,
       });
+      // This module may start before the bots module loads the settings, and
+      // is disposed after it lets them go: no settings is not "bots off", and
+      // the timer runs only while they are there, so a slot that comes due
+      // without them is caught up later instead of skipped for want of a bot.
+      let started = false;
+      let firstResume: ReturnType<typeof setTimeout> | null = null;
       const syncSwitch = () => {
-        if (getFactorySettings().enabled) store.resumeFor(undefined, 'off');
-        else store.pauseFor(undefined, 'off');
+        if (firstResume) clearTimeout(firstResume);
+        firstResume = null;
+        if (!getFactorySettingsStore()) {
+          if (started) {
+            store.dispose();
+            files.dispose();
+          }
+          started = false;
+          return;
+        }
+        const starting = !started;
+        started = true;
+        if (starting) {
+          store.start();
+          files.start();
+        }
+        if (!getFactorySettings().enabled) store.pauseFor(undefined, 'off');
+        // At the start the rooms are not up yet, and a one-time routine whose
+        // time passed says so in its bot's room: resume at the first tick.
+        else if (starting) firstResume = setTimeout(() => { store.resumeFor(undefined, 'off'); }, TICK_MIN_MS);
+        else store.resumeFor(undefined, 'off');
       };
       syncSwitch();
       const offSwitch = onFactorySettingsChanged(syncSwitch);
       // A routine wake the queue dropped by its own rule gets its card.
       const offDropped = onWakeDropped((item) => getRoutineStore()?.couldNotStart(item));
-      off = () => { offSwitch(); offDropped(); };
-      store.start();
+      const offClosed = onFolderClosed(() => files.changed());
+      const sleep = (): void => files.sleep(true);
+      const wake = (): void => files.sleep(false);
+      powerMonitor.on('suspend', sleep);
+      powerMonitor.on('resume', wake);
+      off = () => {
+        offSwitch();
+        offDropped();
+        offClosed();
+        powerMonitor.off('suspend', sleep);
+        powerMonitor.off('resume', wake);
+        files.dispose();
+        setFileWatch(null);
+        if (firstResume) clearTimeout(firstResume);
+      };
     },
     dispose() {
       off?.();

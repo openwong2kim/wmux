@@ -17,7 +17,7 @@ vi.mock('electron', () => ({
   },
 }));
 
-import { registerWorktreeHandlers } from '../worktree.handler';
+import { registerWorktreeHandlers, type WorktreeRow } from '../worktree.handler';
 import { IPC } from '../../../../shared/constants';
 import type { WorktreeEntry } from '../../../../shared/worktreeParse';
 
@@ -98,6 +98,37 @@ describe('worktree.handler — list/add/remove 왕복', () => {
     expect(r.ok).toBe(true);
     const l2 = (await list({}, scn.repo)) as ListRes;
     expect(l2.worktrees!.map((w) => w.branch)).not.toContain('feat/x');
+  });
+
+  it('list — a merge that stands still, with the date of every branch, read without a filter or a fetch', async () => {
+    const list = async () => (await captured.get(IPC.WORKTREE_LIST)!({}, scn.repo)) as { worktrees: WorktreeRow[] };
+    for (const [branch, text] of [['side', 'side'], ['main', 'main']]) {
+      g(scn.repo, ['checkout', '-q', ...(branch === 'side' ? ['-b'] : []), branch]);
+      for (const file of ['a.txt', 'sp ace ü.txt']) writeFileSync(join(scn.repo, file), `${text}\n`);
+      g(scn.repo, ['add', '-A']);
+      g(scn.repo, ['commit', '-q', '-m', text]);
+    }
+    try { g(scn.repo, ['merge', 'side']); } catch { /* it stops */ }
+    const seen = join(scn.base, 'seen').split('\\').join('/');
+    const marks = (rest: string) => `echo ran >> '${seen}'; ${rest}`;
+    const ran = () => { const yes = existsSync(seen); rmSync(seen, { force: true }); return yes; };
+    g(scn.repo, ['config', 'filter.tidy.clean', marks('cat')]);
+    writeFileSync(join(scn.repo, '.git', 'info', 'attributes'), '*.txt filter=tidy\n');
+    writeFileSync(join(scn.repo, 'a.txt'), 'not yet\n');
+    g(scn.repo, ['diff', '--name-only']);
+    expect(ran()).toBe(true);
+    const [main] = (await list()).worktrees;
+    expect(main).toMatchObject({ merging: true, conflicts: 2, lastCommitAt: Number(g(scn.repo, ['log', '-1', '--format=%ct'])) * 1000 });
+    expect(ran()).toBe(false);
+
+    // A partial clone that lacks a branch's last commit does not fetch it here.
+    for (const [key, value] of [['core.repositoryformatversion', '1'], ['extensions.partialclone', 'origin'], ['remote.origin.promisor', 'true'],
+      ['remote.origin.url', templateRepo], ['remote.origin.uploadpack', marks('false')], ['protocol.file.allow', 'always']]) g(scn.repo, ['config', key, value]);
+    writeFileSync(join(scn.repo, '.git', 'refs', 'heads', 'away'), `${'1'.repeat(40)}\n`);
+    expect(() => g(scn.repo, ['for-each-ref', '--format=%(committerdate)', 'refs/heads/away'])).toThrow();
+    expect(ran()).toBe(true);
+    expect((await list()).worktrees[0]).toMatchObject({ merging: true, conflicts: 2 });
+    expect(ran()).toBe(false);
   });
 
   it('add — 기존 브랜치는 -b 없이 체크아웃', async () => {

@@ -37,8 +37,8 @@ describe('pane delivery lock daemon wiring', () => {
   });
 
   it('the Hermes and native-bridge sends hold the pane through their Enter; the wake nudge takes it without waiting', () => {
-    expect(src).toContain("paneLock: (id, send) => paneLocks.runLocked(id, 'hermes-chat', PANE_LOCK_DAEMON_WAIT_MS, send),");
-    expect(src).toContain("paneLock: (id, send) => paneLocks.runLocked(id, 'native-chat', PANE_LOCK_DAEMON_WAIT_MS, send),");
+    expect(src).toContain("paneLock: (id, send) => paneLocks.runLocked(id, 'hermes-chat', PANE_LOCK_DAEMON_WAIT_MS, afterTakeBack(id, send)),");
+    expect(src).toContain("paneLock: (id, send) => paneLocks.runLocked(id, 'native-chat', PANE_LOCK_DAEMON_WAIT_MS, afterTakeBack(id, send)),");
     expect(block('channelWakeWorkerRef = new ChannelWakeWorker({', 600)).toContain("paneLocks.acquire(id, { key: 'daemon:channel wake' }, 0)");
   });
 

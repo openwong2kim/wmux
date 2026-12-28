@@ -12,6 +12,7 @@ import { stopFactoryWork, __resetFactoryStopForTesting } from '../factoryStop';
 import { workflowWorkerPrompt } from '../workflowPrompt';
 import { setRedactedSecrets, __resetRedactedSecretsForTesting } from '../secretRedaction';
 import { WakeTaint } from '../wakeTaint';
+import { __resetConversationMarksForTesting, conversationFolders, noteConversationSaved, setConversationMarkSaver, startConversation } from '../conversationMarks';
 import { composeBotWorkerPrompt } from '../../worktask/botFanoutPresets';
 import { FANOUT_PROMPT_MAX_BYTES } from '../../../shared/workTask';
 import { WORKFLOW_RPC, WORKFLOW_LIMITS, workflowReadyFactId, type BotWorkflow } from '../../../shared/botWorkflow';
@@ -125,6 +126,28 @@ describe('owner workflow cancellation and readback', () => {
     const botRead = await h.call(WORKFLOW_RPC.read, { workflowId: w.id });
     expect(botRead).toMatchObject({ ok: true, workflow: { blockedReason: 'Worker capacity refused', lastVerifiedResult: { taskId: 'wtask-one', headSha: sha } } });
     expect(await handlers.read(event, req(w))).toMatchObject({ ok: true, workflows: [(botRead as { workflow: unknown }).workflow] });
+  });
+
+  it('keeps the connected folders its text comes from: on its steps, on the step after, and for whoever reads it', async () => {
+    setConversationMarkSaver(async () => undefined);
+    try {
+      const store = open(); const h = harness(store);
+      startConversation(owner.botId, { tainted: false, signedIn: false }, { fresh: true });
+      await noteConversationSaved(owner.botId, ['connectedRead'], ['/docs']);
+      const made = await h.call(WORKFLOW_RPC.create, { ...input });
+      expect(made).toMatchObject({ ok: true, workflow: { readFolders: ['/docs'] } });
+      const w = open().list(owner.botId, owner.workspaceId)[0];
+      expect(w.readFolders).toEqual(['/docs']);
+      startConversation(owner.botId, { tainted: true, signedIn: false }, { fresh: true });
+      await h.call(WORKFLOW_RPC.advance, { workflowId: w.id, idempotencyKey: 'wake:one:1' });
+      expect(h.fanout.mock.calls[0][2]).toMatchObject({ readFolders: ['/docs'] });
+      expect(conversationFolders(owner.botId)).toEqual([]);
+      await h.call(WORKFLOW_RPC.read, { workflowId: w.id });
+      expect(conversationFolders(owner.botId)).toEqual(['/docs']);
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('drains a real cancellation queued behind the claim before invoking fan-out', async () => {

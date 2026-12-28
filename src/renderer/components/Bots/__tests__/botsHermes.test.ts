@@ -12,6 +12,12 @@ describe('readHermesReadiness', () => {
     expect(readHermesReadiness({ ready: false, reason: 'on-fire' })).toEqual({ ready: false, reason: 'unknown' });
   });
 
+  it('says when the optional packages could not be added', () => {
+    expect(readHermesReadiness({ ready: true, version: '1.0.8', optional: 'failed' })).toEqual({ ready: true, version: '1.0.8', optional: 'failed' });
+    expect(readHermesReadiness({ ready: false, reason: 'not-set-up', optional: 'failed' })).toEqual({ ready: false, reason: 'not-set-up', optional: 'failed' });
+    expect(readHermesReadiness({ ready: true, optional: 'x' })).toEqual({ ready: true });
+  });
+
   it('keeps a known reason, and trims and caps the version and message', () => {
     expect(readHermesReadiness({ ready: true, version: ' 0.22.5 \n', message: 'ignored' })).toEqual({ ready: true, version: '0.22.5' });
     const r = readHermesReadiness({ ready: false, reason: 'unknown', version: `  ${'9'.repeat(80)}`, message: `  ${'x'.repeat(400)}  ` });
@@ -30,16 +36,26 @@ describe('hermesReadinessView', () => {
       'mcp-missing': 'recheck', 'config-mismatch': 'recheck', unknown: 'recheck',
     });
     expect(hermesReadinessView({ ready: false, reason: 'mcp-missing' }).command).toBe(HERMES_MCP_FIX_COMMAND);
-    expect(hermesReadinessView({ ready: false, reason: 'unsupported', version: '0.23.1' }).vars).toEqual({ version: '0.23.1', tested: '0.22.x' });
+    expect(hermesReadinessView({ ready: false, reason: 'unsupported', version: '1.1.0' }).vars).toEqual({ version: '1.1.0', tested: '0.22.x, 1.0.x' });
+    expect(hermesReadinessView({ ready: false, reason: 'outdated', version: '0.23.1' }).vars).toEqual({ version: '0.23.1', min: '1.0.6' });
     expect(hermesReadinessView({ ready: false, reason: 'outdated', version: '0.21.0' }).vars).toEqual({ version: '0.21.0', min: '0.22.5' });
     // Only an unknown answer carries its raw detail.
     expect(hermesReadinessView({ ready: false, reason: 'unknown', message: 'spawn EACCES' }).detail).toBe('spawn EACCES');
     expect(hermesReadinessView({ ready: false, reason: 'config-mismatch', message: 'x' }).detail).toBeUndefined();
   });
 
-  it('a ready answer has no fix and names the version when known', () => {
-    expect(hermesReadinessView({ ready: true, version: '0.22.6' })).toEqual({ key: 'botsPage.hermes.ready', vars: { version: '0.22.6' } });
-    expect(hermesReadinessView({ ready: true })).toEqual({ key: 'botsPage.hermes.readyNoVersion', vars: {} });
+  it('a ready answer names the version when known and keeps the setup, where the sign-in changes', () => {
+    expect(hermesReadinessView({ ready: true, version: '0.22.6' })).toEqual({ key: 'botsPage.hermes.ready', vars: { version: '0.22.6' }, fix: 'setup' });
+    expect(hermesReadinessView({ ready: true })).toEqual({ key: 'botsPage.hermes.readyNoVersion', vars: {}, fix: 'setup' });
+  });
+
+  it('an install wmux cannot use shows main\'s command; preparing says where and offers nothing to press', () => {
+    const read = (raw: unknown) => hermesReadinessView(readHermesReadiness(raw));
+    expect(read({ ready: false, reason: 'main-branch', command: 'hermes update --set-channel stable' })).toEqual({ key: 'botsPage.hermes.mainBranch', vars: {}, fix: 'recheck', command: 'hermes update --set-channel stable' });
+    expect(read({ ready: false, reason: 'mcp-missing', command: "HERMES_HOME='/r' hermes pm install --extra mcp" }).command).toContain('/r');
+    const long = `HERMES_HOME='/${'d'.repeat(900)}' hermes pm install --extra mcp`;
+    expect(read({ ready: false, reason: 'mcp-missing', command: long }).command).toBe(long);
+    expect(read({ ready: false, reason: 'preparing', place: '/data/hermes' })).toEqual({ key: 'botsPage.hermes.preparing', vars: { place: '/data/hermes' } });
   });
 });
 
@@ -47,5 +63,10 @@ describe('myHermesReadinessView', () => {
   it('names the config file of the profile that has the wmux MCP server', () => {
     expect(myHermesReadinessView({ ready: false, reason: 'wmux-mcp', notices: [] })).toEqual({ key: 'botsPage.myHermes.wmuxMcp', vars: { file: '~/.hermes/config.yaml' } });
     expect(myHermesReadinessView({ ready: false, reason: 'wmux-mcp', notices: [] }, 'coder').vars).toEqual({ file: '~/.hermes/profiles/coder/config.yaml' });
+  });
+
+  it('says what to run for an install without a release, and whose gateway connects to a messenger', () => {
+    expect(myHermesReadinessView({ ready: false, reason: 'no-release', notices: [] })).toEqual({ key: 'botsPage.hermes.noRelease', vars: {}, command: 'hermes update' });
+    expect(myHermesReadinessView({ ready: false, reason: 'shared-messengers', platforms: ['telegram'], notices: [] }, 'coder')).toEqual({ key: 'botsPage.myHermes.sharedMessengers', vars: { platforms: 'telegram' } });
   });
 });

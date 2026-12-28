@@ -23,6 +23,7 @@ import {
 } from '../../shared/botHand';
 import type { GatedSubmitResult } from '../../shared/ptyMessageDelivery';
 import { registerDeliveryCheck } from '../pipe/deliveryGuards';
+import { noteMarkRefusal } from './conversationMarks';
 import type { HandGrants, HandReads } from './handGrants';
 
 export interface HandSendPorts {
@@ -39,6 +40,9 @@ export interface HandSendPorts {
   wakeId: (botId: string) => string | null;
   /** Whether the bot's live conversation is tainted (none: yes). */
   conversationTainted: (botId: string) => boolean;
+  /** Whether it holds both outside text and what the bot read in a connected
+   *  folder (wakeTaint.ts conversationHoldsBoth). */
+  holdsBoth: (botId: string) => boolean;
   /** Whether the workspace lets automation answer approvals. */
   approvalPress: (workspaceId: string) => boolean;
   /** The workspace that holds the pane now (null: none, or unknown). */
@@ -47,6 +51,14 @@ export interface HandSendPorts {
    *  as far as wmux can tell from its launch; 'unknown' when the daemon
    *  could not be asked or does not list the pane (refused). */
   bypass: (ptyId: string) => Promise<boolean | 'unknown'>;
+  /** The connections its agent was given and the bot does not have
+   *  (connectors/appPanes.ts). */
+  apps: (ptyId: string, botId: string) => string[];
+  /** The keys its agent holds that ask the owner before each use; null: that
+   *  could not be read (refused). */
+  askingKeys: (ptyId: string) => Promise<string[] | null>;
+  /** Whether the bot may use these keys itself: only then are they named to it. */
+  mayUseKeys: (botId: string, names: readonly string[]) => boolean;
   /** The gated submit (main/index.ts wires input.rpc's). */
   submit: (ptyId: string, text: string, opts: { guardKey: string; expectIncarnation: string }) => Promise<GatedSubmitResult>;
   now?: () => number;
@@ -55,6 +67,8 @@ export interface HandSendPorts {
 function refuse(code: HandRefusalCode, message: string): Extract<HandResult, { ok: false }> {
   return { ok: false, code, message };
 }
+
+const HOLDS_BOTH = 'this conversation has read outside text (a pane\'s output counts) and one of the owner\'s connected folders, so it sends nothing to a pane; tell the owner what you would send';
 
 let guardSeq = 0;
 /** Panes with a send in flight: one at a time per pane. */
@@ -88,10 +102,12 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
   const startWake = ports.wakeId(botId);
   const reads = ports.reads.mayDrive(botId, pane.ptyId, ports.conversationTainted(botId));
   if (!reads.ok) {
+    noteMarkRefusal(botId, reads.code === 'tainted' ? 'tainted' : 'reads');
     return refused(reads.code, reads.code === 'read_other_pane'
       ? 'this conversation has read another pane, so it sends only to that one; ask your owner to start a new conversation'
       : 'this conversation has taken in outside text, so it sends nothing to a pane');
   }
+  if (ports.holdsBoth(botId)) return refused('tainted', HOLDS_BOTH);
   // A pane moved out of the workspace it was handed in leaves its grant; a
   // lookup that gave no answer refuses this send only.
   const holder = await ports.paneWorkspace(pane.ptyId).catch(() => null);
@@ -103,6 +119,15 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
   }
   if (ports.approvalPress(grant.workspaceId)) {
     return refused('drive_refused', 'that pane\'s workspace lets automation answer approvals, so no bot types into it');
+  }
+  const apps = ports.apps(pane.ptyId, botId).join(', ');
+  if (apps) return refused('drive_refused', `the agent in that pane can use ${apps}, which you do not have; ask the owner to give you ${apps}, or to do it themselves`);
+  const keys = await ports.askingKeys(pane.ptyId).catch(() => null);
+  if (!keys) return refused('gate', 'wmux could not check which keys that pane\'s agent holds, so it can be read only for now; tell the owner');
+  if (keys.length > 0) {
+    return refused('drive_refused', ports.mayUseKeys(botId, keys)
+      ? `the agent in that pane holds ${keys.join(', ')}, and the owner is asked before each use of it, which a message there cannot do; ask them to do it themselves, or start a worker with the key`
+      : 'the agent in that pane holds a key that asks the owner first, which a message there cannot do; ask them to do it themselves');
   }
   const bypass = await ports.bypass(pane.ptyId).catch(() => 'unknown' as const);
   if (bypass === 'unknown') return refused('gate', 'that pane\'s agent could not be checked right now; try again');
@@ -124,10 +149,14 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
     const w = ports.wake(botId);
     if (!w.ok) return w.message;
     if (ports.approvalPress(grant.workspaceId)) return 'that pane\'s workspace now lets automation answer approvals';
+    if (ports.apps(pane.ptyId, botId).length > 0) return 'that pane\'s agent can use an app you do not have';
+    const asked = await ports.askingKeys(pane.ptyId).catch(() => null);
+    if (asked?.length !== 0) return 'that pane\'s agent may hold a key the owner is asked about before each use';
     // A switch to bypassed prompts during the wait stops it too.
     const b = await ports.bypass(pane.ptyId).catch(() => 'unknown' as const);
     if (b !== false) return 'that pane\'s agent may now run with its permission prompts bypassed';
     const again = ports.reads.mayDrive(botId, pane.ptyId, ports.conversationTainted(botId));
+    if (ports.holdsBoth(botId)) return HOLDS_BOTH;
     return again.ok ? null : 'this conversation may no longer send to that pane';
   };
 

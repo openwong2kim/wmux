@@ -68,11 +68,11 @@ export function readBotFile(filePath: string): { ok: true; text: string } | { ok
 }
 
 /** A test harness's file for main's open or save dialog (`WMUX_TEST_BOT_FILE`,
- *  `WMUX_TEST_BOT_SAVE`): only with the harness's env opt-in
+ *  `WMUX_TEST_BOT_SAVE`; a skill's file or folder, `WMUX_TEST_SKILL_PATH`): only with the harness's env opt-in
  *  (`WMUX_TEST_CDP_PORT=1`) on a suffixed, non-portable instance
  *  (cdpTestOptIn's env and suffix rules), so the default instance and a
  *  portable copy never skip the dialog. */
-export function harnessPath(name: 'WMUX_TEST_BOT_FILE' | 'WMUX_TEST_BOT_SAVE', env: NodeJS.ProcessEnv = process.env, suffix: string = dataSuffix()): string | null {
+export function harnessPath(name: 'WMUX_TEST_BOT_FILE' | 'WMUX_TEST_BOT_SAVE' | 'WMUX_TEST_SKILL_PATH', env: NodeJS.ProcessEnv = process.env, suffix: string = dataSuffix()): string | null {
   const v = env[name];
   if (!v || !path.isAbsolute(v)) return null;
   return cdpTestOptIn({ env, suffix, cdpEnabled: true }) ? v : null;

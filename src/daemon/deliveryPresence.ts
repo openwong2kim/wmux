@@ -47,6 +47,9 @@ export interface PresenceSession {
  */
 const HOLDS_INPUT_MID_TURN: ReadonlySet<AgentSlug> = new Set(['codex']);
 
+/** Whether `slug`'s input box keeps a text that an Enter is pressed on while a turn runs. */
+export const holdsInputMidTurn = (slug: AgentSlug): boolean => HOLDS_INPUT_MID_TURN.has(slug);
+
 export interface DeliveryPresenceDeps {
   /** A live (attached or detached) session, or undefined. */
   session(id: string): PresenceSession | undefined;

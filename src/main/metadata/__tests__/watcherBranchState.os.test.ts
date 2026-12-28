@@ -21,7 +21,7 @@ vi.mock('../MetadataCollector', () => ({
   },
 }));
 vi.mock('../PrStatusCache', () => ({
-  prStatusCache: { get: vi.fn(async () => null) },
+  prStatusCache: { lookupFailed: () => false, get: vi.fn(async () => null) },
 }));
 vi.mock('../GitSyncStatusCache', () => ({
   gitSyncStatusCache: { get: vi.fn(async () => null), invalidate: vi.fn() },

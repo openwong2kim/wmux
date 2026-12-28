@@ -576,7 +576,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   workers button (an icon and the count) right of it that opens the bot's worker tree as a
   popover, so a worker is reached without going back to the list.
 - **List:** the 16px title with Search, `⋯` (the page menu: Stop all
-  bots, when main offers it) and `+` (a menu: Add bot — the Settings add
+  bots, when main offers it, which rests every bot the same way — its confirm
+  also says when routines of bots that are off pause too, each until the owner
+  resumes it — and Resume all while bots rest because of it) and `+` (a menu: Add bot — the Settings add
   form in a dialog; the bot it adds is selected — Add team — the same
   dialog with only the workspace and the repository (Add team, below) — and
   New group chat) as 28px icon buttons, in every state
@@ -660,7 +662,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   indented row each on a `--stroke` guide under the avatar — the Sidebar's
   status mark (running a muted dot, waiting on the owner the attention
   ring, an error a cross, done a check, a task the owner stopped no mark
-  and the neutral word "Cancelled"), the fan-out mark and the task's
+  and the neutral word "Cancelled"; one still starting the running dot and
+  "Starting…"; one no task is known of no mark and "Not running", never a
+  check), the fan-out mark and the task's
   title in 12px, what a worker waiting on input asks in the needs-you text,
   and under it the branch with its `+N −N` diff counts. Live workers come
   first, then ended tasks (done, failed or cancelled) while their workspace is still
@@ -735,7 +739,13 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   row: its open questions, its open plan (its newest; an older plan left
   open is superseded) and open proposals, plus its workers waiting on the
   owner — a waiting worker its bot's open question already asks about (the
-  question's task) counts once. What a bot asks in a group counts on that
+  question's task) counts once. Two more count (owner-approved plan
+  2026-12-23): the bot itself while an error keeps it stopped until the
+  owner brings it back, and each of its blocked workflows the owner has not
+  cancelled and no newer one in the same thread supersedes. Not counted: a
+  bot the owner paused (its blocked workflows neither), one that comes back
+  by itself (the usage limit until a time, out of turns), and one turned
+  off. What a bot asks in a group counts on that
   bot's row too, and while nothing it waits on is in its 1:1 the row leads
   to it: a click opens that group with the newest waiting card's thread
   beside the chat. Group rows carry none (every question has a bot that asked it), and the
@@ -756,7 +766,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   newest first drawn exactly as in its chat and answered right there, each
   with its files (a file opens in the side panel beside the home) and
   one 11px muted "Asked in <conversation> · <clock>" under it that opens
-  that conversation (the card's thread beside it), then its workers
+  that conversation (the card's thread beside it), its blocked workflows as
+  their own cards with Cancel (one saved in a group with a link to it), and, first of all, the bot itself when an
+  error stopped it: the chat's stopped line (Stopped line, below) in one
+  needs-you-hairline row, with its button; then its workers
   waiting on it, one needs-you-hairline row each (the needs-you dot, the
   title, what it waits for in the needs-you text, **Open**; one stopped
   with an error has the danger dot and "Stopped with an error" in red). A
@@ -795,12 +808,17 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   hidden under a 640px page) beside the scrolling sections, each a 13px
   `--text-sub` heading over 140px-label rows: **Basics** (name and
   picture, job — one value: its own, else its template's starting job with
-  a hint naming the template — workspace, read-only, and repository, Add
+  a hint naming the template — workspace, read-only, its work folder
+  (below), and repository, Add
   bot's folder picker and wording), **Engine** (the engine picker with its
   readiness, as below; Thinks on: model combobox and effort Select, or the
   Hermes model as text), **Work** (workers run on, worker model and effort,
-  the commands switch with its log and rules, Look around (below), Who can ask
-  (below), and Wakes up on: its messages and handoffs, then one phrase per kind of fact its triggers
+  the commands switch with its log and rules, Search the web (a switch, on a
+  bot on Claude only, on for a new bot; off, its hint starts with one line
+  that offers it; its hint says that queries leave this computer and the
+  limits, the rest behind Show more; a bot on Hermes goes online by itself,
+  so words stand where the switch would, and one from before its web use was
+  marked gets one button for that, confirmed in place, with no way back), Look around (below), Who can ask (below), and Wakes up on: its messages and handoffs, then one phrase per kind of fact its triggers
   name, then the routines it set itself), **Limits** (turns a day, turns an
   hour — empty for none — workers at once; a muted line with its worker
   time a day; then Today, below, without its own blocker line or Resume,
@@ -810,8 +828,11 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   alert dialog: one grouped row per thing it reaches, and where it reaches
   far, a muted "This connection reaches far." and what to narrow, with Edit
   connection… (words only, no tone colour); an untick, or a connection with
-  no tool picked, acts at once; Add connection opens the dialog scoped to
-  this bot; the recipe's
+  no tool picked, acts at once; under an app the bot looks things up in
+  itself, one muted 11px line: "Reads when you ask", the routines that read it
+  (each a link to it in Schedules) and when it last did; an untick of one a
+  routine reads asks in place, with the primary; Add connection opens the
+  dialog scoped to this bot; the recipe's
   checklist), **Memory & skills** (Skills and Memory, below), **What it can
   do** (by engine, below) and **Stop or remove** (New conversation, Stop,
   Delete bot, below). A My Hermes bot shows no Work or
@@ -864,12 +885,18 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   with no confirm; New conversation a neutral secondary that asks in place ("Start a new
   conversation with <name>? It forgets this conversation; its open cards
   and queued work stay."), its result a toast, mid-turn saying to stop the
-  turn first; Stop — the bot's turn and its workers — a destructive
-  secondary that asks in place, the solid red only on its final confirm,
+  turn first; **Stop and rest** (owner-approved plan 2026-12-23) — the
+  bot's turn and its workers stop, and it takes no new turn until the owner
+  resumes it — a destructive
+  secondary that asks in place, naming what stops and how many routines go
+  quiet until then ("Stop Lead and let it rest? … 2 routines go quiet until
+  then."); Resume brings those routines back at their next slot, with no
+  catch-up run, never one the owner, the bot itself or an off switch
+  paused (a stop from before this plan reads as the owner's) — the solid red only on its final confirm,
   never a window dialog; under it Delete bot, the same, its confirm saying
   what happens: its messages stay, its running workers stop, its routines
   go. A stop's result is a toast naming what stopped (counts at zero left
-  out).
+  out) and that the bot rests until it is resumed.
 - **Skills (2026-10-16):** a bot writes its own skills — procedures, not
   facts — and the owner approves each one. On its settings page, under
   Memory & skills, a Skills row lists them one line each: the name, then muted
@@ -883,18 +910,74 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   yet"); one approved and unused for 30 days carries a neutral **Stale**
   tag (`--selection`, `--chip-radius`, 11px; no colour — it still loads,
   its tooltip says so) and stale ones sort first, longest unused first, so
-  the owner can archive them. Each one not archived
+  the owner can archive them. One whose text holds the value of a key stored
+  since carries the same neutral tag, **Holds a stored key**: it still loads,
+  and its tooltip says to have the bot use the key by its name. One that holds
+  an inline command carries the same neutral tag, **Not given to workers**: the
+  bot still reads it. A skill's name is a button (underlined on
+  hover): it opens a Dialog (640px, Done) with the text as plain text, never
+  formatted, each file under its name in 11px muted (SKILL.md, then its
+  references) in a mono block on `--selection-subtle`: the approved version,
+  then, when a proposal waits, the proposed one marked as not loaded yet. An
+  approved skill whose files changed on disk says so and that its approved
+  text cannot be shown; the changed text is never shown. Reading it here is
+  not the bot's use. Each one not archived
   has a muted text button, Archive, which acts at once (a skill is
   proposed again by the bot, never restored by hand); a failure is one red
-  line under the list. With none, one muted line says when a bot proposes
-  one. There is no Approve on the settings page: a proposal is decided on its
+  line under the list. With none, one muted line says what a skill is. Under
+  the list, **Teach a skill**, a muted text button, opens the bot's chat with
+  a starting sentence in the composer, focused with the caret at its end, for
+  the owner to finish and send; nothing is sent by itself. It joins after
+  words already typed there (a 1:1's unsent text is kept in memory while its
+  chat is closed). Beside it, **Ready-made skills** opens a Dialog
+  (640px, Done) with the skills that come with wmux: name, one line on what it
+  does and works best with, and a small neutral Offer button, which puts it on
+  an approval card in the bot's 1:1. One that waits says so in muted text, and
+  the footer then has Open the chat; one the bot has shows Try it (ghost),
+  which puts an example sentence in the composer. Then **My skills**, a
+  Dialog (640px) with the owner's own: name, muted version and source, two
+  lines of its description, a small neutral Give to bots, a muted Remove that
+  asks in place; the footer has Add a folder and Add a file (secondary) and
+  Done. What was read is shown before Keep (the one primary): where it came
+  from, a list of what changed or stays out and why, the description to
+  shorten when it is over 300 characters, and every file as plain text. Give
+  to bots opens the skill window below; no bot starts ticked. A My Hermes bot,
+  which proposes no skills, has none of the three buttons. A proposal is decided on its
   approval card in the chat, the same card as every other approval
   (Approve / Deny, no Always allow — a rule never covers a skill, and the
   owner's typed "ok" does not approve one), titled "Add the skill <name>
   <version>?" or "Update the skill …", its body the bot's one line, what
   Approve and Deny do, then the change as a `diff` code block (removed
-  lines `- `, added `+ `), always whole: a proposal whose change would not
-  fit the card is refused to the bot, never cut.
+  lines `- `, added `+ `), always whole, never cut; the card's title and
+  wmux's own sentences are in the app's language, the text stays as written.
+  A proposal too long for a card has none: a system line in the chat and a row
+  above the skills list each have a small neutral **Open to read**, which opens
+  the skill window; the line counts under Needs you, and stands there, until the
+  owner decides. The window is a Dialog (640px): the bot's own words are led in
+  as such ("Ada asks:", "Its description says:"), one muted line says when the
+  text came from outside or that nobody knows, another that wmux cannot judge an
+  instruction, then it shows one file at a time as plain text in a mono block that
+  scrolls. Its files are neutral toggle chips with their size, "not opened"
+  until opened, and What changes comes first when the bot has a version. Under it,
+  a checkbox per bot with what it has now and any waiting proposal of its own
+  that the press drops; only the proposing bot starts
+  ticked. The footer says how many files are left to open; Approve (the one
+  primary) works once none is and a bot is ticked. Deny is beside it, Not now
+  leaves the proposal waiting. A bot that did not get it is a red line in
+  place of the text. A text from outside is read to its end: the lines worth a
+  look come first (a list of quiet text buttons, each leads to its line, which
+  then stands on `--selection`), and a file counts as read once it was scrolled
+  from its start to its end; a jump to a line does not count. One the bot
+  proposed after reading outside text also asks "Did you ask for this skill?"
+  with the owner's message, in place of the bot's words, says which pages the
+  bot read only the start of, and is at most 32 KB.
+  The Dialog with a skill's text leads to the same window
+  twice: **Give to other bots** (secondary), and **Back to <version>** (ghost)
+  when the version before is kept. In a conversation that has
+  read outside text, only a new skill the owner's own message asked for gets
+  a card: it starts with why it is asked and the owner's message, then shows
+  SKILL.md and each reference whole in fences of their own; one too long for
+  a card waits in the skill window.
 - **Memory (2026-10-21):** under Skills, a Memory row shows what the bot
   keeps for its later sessions in two lists: its own notes, and About you
   (the owner's profile, shared by every bot). Each list's muted title
@@ -909,6 +992,16 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   profile?", "Change this in your profile?" or "Remove this from your
   profile?", the exact entry fenced, replace showing Now and Becomes),
   approved on the card only, as a skill is.
+  Under a note the bot saved after it read a folder the owner connected stands
+  one muted 11px line, "From your folder Bills · Mark as not private": the last
+  words are an underlined text button, one press and no confirm, and the line then reads "Not
+  private · Undo". The same line stands under a routine's text, a work item and
+  the job. Under the stores a muted "Its other words from your folders" names
+  those three when they have it, each with its line. No count, colour or badge.
+  The press is for the whole text: what of it is not shown above stands under
+  the title in 12px, folded to three lines when long, with an underlined "Show
+  all" that has to be used first; a character a reader would not see is marked
+  where it sits, with a muted line that counts them.
 - **Memory upkeep (2026-12-07):** under Memory, a Memory upkeep row: the
   Switch "Tidy its notes at night" (on by default for the subscription,
   off for a Claude API key), a muted hint (the 3–6 AM window, one short
@@ -943,8 +1036,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   repository or keys); it opens a Dialog listing, under muted labels, what
   goes (main-text lines) and what stays here (muted lines), then main's
   save dialog. A key in the bot refuses the export in one red line and
-  disables Export. Add bot's footer has the muted text button "Add from a
-  file…", which opens main's open dialog and then a Dialog: muted group
+  disables Export. Add bot has the muted text button "Add from a
+  file…" on a line above its buttons, which opens main's open dialog and then a Dialog: muted group
   labels (Comes, Asks you first, Off until you turn it on, Set up yourself,
   Not included, Warnings) over plain-text lines, the job in full, a muted
   note that each skill is its own approval card, then Cancel (focus) and
@@ -983,11 +1076,32 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   schedule while a signed-in task can run only once per bot conversation.
   The first-run panel offers the same form under its repository line, as
   the muted text button "Start from a recipe…".
-- **Commands (2026-10-21):** under Memory, only where the bot runs
-  commands at all (a Claude SDK bot, the OS sandbox present, a new enough
-  Claude Code), a Commands row: first "Let this bot run commands" with a
-  Switch (on by default; off, the bot holds none of the command tools) and
-  a muted hint; then Recent, main's decisions newest first, 20 at a time
+- **Work folder:** the path on a main-text mono line (where it will
+  be, before there is one) with a secondary Open folder at its
+  end, and a muted hint. Under it, only when there are any, "Your versions,
+  kept before the bot changed them": a mono line each with a muted time and
+  a muted Restore, five at a time with Show more. Restore acts at once and
+  says so in one muted line, since the replaced version is kept too; a
+  refusal is one red line. Files dropped on the bot's chat go
+  into the folder and a toast names them, and what was left out and why.
+  Photos alone, up to what a message takes, are staged on the message with
+  a secondary "Put in its folder" beside them. Delete bot's confirm
+  says the folder stays. No fills, no chips.
+- **Connected folders:** under the work folder, one line per folder the
+  owner connected (the path on a main-text mono line, a muted "When new
+  files come" that opens that form on Schedules with the bot and the folder
+  filled in, a muted Rules and a muted Disconnect that acts at once), then a secondary "Connect a folder…".
+  Rules opens, under its line, "Changes there" (Read only / Ask me first, a
+  segmented control) and the folder's two switches, each with a muted hint; one that came on by itself (Downloads) is shown open, with one muted
+  line that says why. A folder that is not taken is one red line. Add bot and
+  the first screen have the same button under where the bot works, with a mono
+  line and a muted Remove per picked folder; the rules stay on the bot's page.
+- **Commands (2026-10-21):** a Commands row for every Claude SDK bot: first
+  "Let this bot run commands and keep files" with a
+  Switch (on by default; off, the bot holds neither the command nor the file
+  tools) and
+  a muted hint; where the bot runs no commands (no OS sandbox, an older
+  Claude Code) the row is Files, "Let this bot keep files", without the rules; then Recent, main's decisions newest first, 20 at a time
   with a muted Show more: the command or path on a main-text mono line,
   under it one muted line — Allowed, or Refused in the danger red (the
   word only), the time, the tool, where it was decided (a reviewer
@@ -1002,7 +1116,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   folder.", with Allow anyway and Cancel. A rule covers only a line that
   is that one command, with no redirect. Main's refusal shows as one red
   line. The reviewer itself is one factory-wide switch in Settings ›
-  Bots, "Review unlisted bot commands" (on by default).
+  Bots, "Review unlisted bot commands" (on by default). Above it, "Bots'
+  files": the place of the work folders on a mono line, a ghost Use default
+  once another was picked, and a secondary Choose….
   Last, Your rules, one mono line each with a muted Remove that acts at
   once; empty lists are one muted line. No fills, no chips.
 - **Messages in runs (owner decision 2026-12-22, replacing the 2026-10-14
@@ -1047,7 +1163,27 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   component: a plan's Approve — the primary — Edit and Decline, a
   proposal's Approve / Decline) under the title and the body (owner
   decision 2026-12-22: what a yes does is read before the answers; an Edit
-  hides the body while it is open). A plan names each
+  hides the body while it is open). A key request takes Enter key (the
+  primary) and, while no such key is stored, **I don't have this key**
+  (secondary, also in the dialog): it acts at once, closes the bot's open
+  requests for that key, and one notice in the chat says the bot is to
+  go on without it. A connection's key has no Enter key; one muted-sub line says to
+  enter it in Settings › Bots › Connections, and the one button is Close
+  request, stored or not. A key stored for other bots has no Enter key
+  either: one muted line says so, then **Allow this bot** (the primary)
+  and **Don't allow** (secondary); nothing is typed again. A request for an
+  app takes **Connect…** (the primary; Go on… while a step runs, Pick tools…
+  once the list is there) and **Not now** (secondary, also in the dialog).
+  Its dialog (460px) says in wmux's words what the bot would get and which
+  account is used, follows the steps (the browser, the addresses wmux does
+  not know, reading the tools), then lists the reading tools with a tick each,
+  all ticked, and one sub line with the number left out; the bot's reason is
+  the last line, labelled as its own. An app that needs a setup first says so
+  there, and its primary is Open Connectors. Settings › Bots ›
+  Keys starts with one switch, **Lock all keys**, which acts at once both
+  ways; while it is on, one 12px sub line says how many workers already hold
+  a key, with **Stop them** (confirmed in place). The dialog says what the key is
+  and what it is for first, the environment variable's name after them. A plan names each
   workspace by its name, never its id ("a workspace" when it is not one
   here). The delivery line ("Sent to Lead", "Queued for Lead") sits under a
   message sent from here; once the bot has taken the message up it stays
@@ -1074,6 +1210,17 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   its task, or written in a thread it wrote in. Those of the work a 1:1 or a
   group started — and main's lines about it there, "Finished: …" — are
   steps of its work card (Threads), not lines (owner decision 2026-10-16).
+- **An app's answer:** while an app is looked up for the owner, one system
+  line says so ("Looking in Google Calendar") with **Stop** (secondary, sm)
+  under it; it goes once the look-up ends. The answer is a system line too
+  ("From Google Calendar"), never the bot's bubble, since the bot has not
+  seen it: its text shows whole, in the size and ink of a message, and none
+  of these lines is ever one of "3 events". It counts as unread and is the
+  chat's preview, as a bot's message is. Without an answer one line says why.
+  The report of a routine that reads apps is the same line ("Morning report ·
+  from Google Calendar, Gmail"; later than its time: "for 07:00"). One that
+  did not come says why, with **Sign in again** (primary) when that is it,
+  and **Run again** (secondary) beside it.
 - **Threads (owner decision 2026-10-14):** a thread other than General shows
   in the timeline as its first card (its root) — a system line (a task's
   start) as much as a message — carrying the thread's chip when its name
@@ -1126,18 +1273,55 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   again" line, so the card reads as done and takes no second use; a refusal
   shows main's reason in red under the button. A Bots conversation shown
   read-only (the bots are off) does not draw the button.
+- **Web sources:** a card a bot wrote after searching the web or reading a page carries up to 8
+  of the pages its searches returned, those it links first: one 11px muted
+  line under the bubble, "Sources" and the first three site names as links in
+  `--text-sub` (the page's title and address on hover), then "5 more", which
+  shows the rest in place. A card that links none of them ("Still looking")
+  has none; when no card does, the turn's last card gets them. The first run,
+  Add bot and Add team say in one 11px muted line that new bots can search
+  the web and that queries leave this computer.
+- **A bot held back in its conversation:** after a turn in which a bot was
+  refused something because its conversation has read outside text or
+  signed-in data, one system card says so and takes one secondary **Run it in
+  a new conversation** under the text. It sends the owner's message again,
+  photos with it, to a new conversation; the card then reads "Sent again" and
+  takes no second press. No card when a new conversation would be held back
+  the same way. Refusals and read-only as for Run again above.
 - **Working rail (owner decision 2026-10-14):** what is happening now sits
   in one rail right above the composer, never at the end of the history.
   Each bot whose turn runs, on one line: a steady 6px muted dot, "<name>
   working · 0:14" (the elapsed time in tabular figures, ticking each
   second), its queue ("2 queued") when it has one, and **Stop** — a neutral
   secondary that interrupts the turn only (the settings page's Stop also ends the
-  bot's workers); the outcome is a toast. The workers themselves are rows
+  bot's workers); the outcome is a toast. While a message of the owner's
+  waits behind the turn, the line also shows in the conversation it was
+  written in, with **Stop and send now** before Stop, a neutral secondary:
+  the turn ends and the queue goes on, oldest first ("earlier ones go first"
+  when something waits before the message). In the 1:1 with a Claude bot,
+  while a turn the owner started can take a message, **Add now** stands
+  before it, a neutral secondary: the waiting message goes into the running
+  turn, and the muted line under it says "Added", or "Will run next" when it
+  came too late. Waiting stays the default. Not on My Hermes. The workers themselves are rows
   under their bot in the list (above), not here; the rail keeps only the
-  tasks the list cannot show — waiting for an agent slot, or done and
+  tasks the list cannot show — waiting for an agent slot, being started with
+  no workspace open yet ("Starting…"), or done and
   resumable with their pane cleared — one 28px row each with Resume; three
   rows, then "+N more". No spinner or shimmer. With nothing working it is
   not drawn.
+- **Stopped line (owner-approved plan 2026-12-23):** while a bot is parked,
+  its 1:1 says why in one 12px line right above the composer, under the
+  working rail, with one button. Stopped by an error it does not leave by
+  itself: a steady 6px danger dot, the reason in `--text-sub` and the fix as
+  the primary — the engine error's own (Log in to Claude, Install Claude
+  Code, Open settings, Fix), else Resume. A fix that only opens something
+  gives way to Resume once opened, until the bot stops again; after a Log in
+  opened here, wmux resumes the bot by itself once it sees the sign-in land
+  (the default Claude sign-in only). Resting (paused
+  by the owner, at the usage limit until a time, out of turns): muted, no
+  dot, Resume as a neutral secondary. The words are one source with the
+  Needs you home and the settings page's strip. Not drawn while the bots, or
+  this bot, are off.
 - **Max calls per task (2026-12-11):** in the connection dialog, a remote
   HTTP connection that sends no key (no key, no Authorization or Cookie header: one
   that runs on a sign-in, whose calls go through wmux) has one stacked field
@@ -1187,7 +1371,14 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   44px header on one line — the worker's name in 13px/500, "· its state" in
   11px (the needs-you text while it waits), a `⋯` menu (Open in Workspaces,
   and Resume for an ended task that can resume) and Close as 28px icon
-  buttons — and the terminal right under it, live and typed into in place.
+  buttons — then one line saying what the worker does now (12px, plain
+  words) with "7 steps, 1:58" as a muted toggle at its end that lists the
+  newest steps under it (12px muted, the same kind in a row on one line),
+  and the terminal right under that, live and typed into in place. A running
+  worker's row in the list carries the same two as one 11px muted line. A
+  command shows its program ("npm test", "git commit" for a known few) and
+  never its arguments; a task with a signed-in connection shows
+  no names at all.
   The panel only views the worker: the pane's tab strip and its split,
   browser and zoom controls stay on Workspaces. A side panel and the chat
   share the area right of the list across the 6px drag handle on their seam
@@ -1196,7 +1387,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   window. A drag moves a guide and applies the width on release, so the
   terminal is resized once. A bot worker's launch line clears the screen
   before it runs, so the panel starts at the agent's own screen. Under a 720px chat area the panel covers the chat until Close.
-  One side panel at a time: a worker's, a thread's or the bot's Work.
+  One side panel at a time: a worker's, a thread's, or the bot's Work or
+  Files.
   A file a bot attached opens in that side panel from its chip (44px header:
   the name, "· its size", Save a copy, Close). An HTML file opens as Preview,
   the same Preview / Code control in the header before Save a copy, the page
@@ -1248,6 +1440,41 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   (waiting or stale); a snoozed one shows Unsnooze. A move refused because
   the item changed meanwhile reads the list again and says so in one
   muted line. Read on open and on every bot event.
+- **What was asked (2026-12-25):** on top of a bot worker's panel, above
+  the line that says what it does now, one folded 11px muted toggle, **What
+  was asked** (**What was asked at the start** once the bot wrote to the
+  worker again). Open: the bot's own words as plain text, 12px `--text-sub`,
+  at most 200px high with a scroll of its own; a muted last line says when
+  they were cut. Nothing kept, no line. Not on the phone.
+- **Files (2026-12-25):** what a bot made, in one list in the same side
+  panel, opened by a **Files** text button beside Work. The panel's head
+  holds a segmented control, **Items | Files | Activity**, in the title's place (an
+  item's detail and a file keep their Back and title). In a chat
+  column under 560px (a side panel open, or a narrow window) one of the two
+  buttons stays: Work, or Files while the files show; the control leads to
+  the other. A removed bot has Files alone. Under the head a 28px filter (name or
+  folder), then groups: Today, Yesterday, Last 7 days, then by month (12px/500
+  `--text-sub`, no counts). A row: the file glyph, the name in 13px, the size
+  muted at the right; under it in 11px muted where it is ("In the chat", "In a
+  group chat", "In its folder", "In <folder>", "Report") and when. A
+  routine's report that is a message shows under its routine's name. A row
+  opens the file in the panel's place with a back chevron; a file of the
+  bot's folder has **Show in folder** where a message's file has Save a copy.
+  A last muted line says how far back it goes. No count or dot on either
+  button: nothing here waits for the owner. Not on the phone.
+- **Activity (2026-12-25):** the third part of that control: what the bot did
+  in the last 30 days, from records wmux keeps anyway. Under the head one
+  28px line, **Went out** with a switch, then the groups of Files. A row is
+  one plain sentence in 13px ("Finished: <task>", "Merged #12", "Made
+  report.md") over its 11px muted detail and time; no glyph, no status
+  colour. It leads to the page on GitHub, the task's thread, the file or the
+  routines' settings; one with nowhere to go is text without a hover fill.
+  Three or more files, key uses or runs of one routine in a row fold into
+  one with a chevron. With **Went out** on, one muted line stands above the
+  rows: "wmux posted or published nothing for this bot in the last 30 days"
+  when there is no row, and at most one reason, the strongest, why wmux
+  cannot tell more; with a gap in its records only the gap. Never a warning
+  per row. Not for a removed bot, not on the phone.
 - **Work items in the chat (owner decision 2026-12-22):** each item also
   shows in the bot's 1:1 as one card at the time the bot added it, drawn as
   the item stands now, so a change updates the same card in place and adds
@@ -1271,10 +1498,12 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   counts in the "N new" pill. A group chat shows none.
 - **Empty 1:1:** the bot's 48px face, "Start your chat with <name>", its
   job in one muted line, and three first messages as chips (the composer's
-  chip style) that fill the composer (they never send by themselves).
+  chip style; without a repository they and the placeholder speak of its
+  files, not of issues) that fill the composer (they never send by themselves).
 - **Composer:** one rounded pill at the foot (22px radius, a `--line`
   hairline, `--line-strong` while focused): "+" on the left — a menu of
-  first messages to put in the box and, in a group, the bots to address —
+  first messages to put in the box (in a 1:1 also one that asks the bot to save
+  how it did something as a skill) and, in a group, the bots to address —
   a muted picture button beside it (Attach photos: a PNG/JPEG picker), the
   text ("Message <name>"; "Reply in thread" in a thread), the muted
   dictation mic (see Dictation under Component Rules), and the
@@ -1333,7 +1562,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   in These people, a ghost "Copy the trusted authors". One muted 11px
   notes line closes the group: Save asks first when it lets someone new in;
   guests are set in their own conversations; bots it hands work to wake
-  even when set to Only me. A bot whose engine cannot hold its tools back
+  even when set to Only me. Without a repository only the control stays,
+  over one line: issues and pull requests can ask it once one is
+  connected. A bot whose engine cannot hold its tools back
   (or the owner's own Hermes) shows one muted line saying so, keeps Trusted
   authors and Only me, and offers no add field. Part of the page's draft:
   the footer's Save sends it. A Save that lets anyone new ask opens the
@@ -1360,6 +1591,34 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   a new card comes at most once an hour per bot, six an hour in all. The
   card's body is the phone's read-only line and is not drawn on the
   desktop. Bots never read these cards.
+- **Folder change card (pending owner approval, 2026-12-25):** wmux's own
+  card in a bot's 1:1, kind `folder_change`, for new files and moves the bot
+  proposes in the owner's connected folders. Like the access request card it is
+  a message bubble named "wmux", and everything under its title comes from the
+  change main holds. In this order: when outside text or a routine was
+  involved, one main-text line that says which; a main-text line that counts
+  the steps a double click runs and those that look like something already
+  there, if any; the steps, grouped by the folder
+  they go to (its whole path in 11px mono, `~` for the home folder, "new folder" in words), at most
+  320px high and scrolled inside; the bot's reason in quotes, muted, called the
+  bot's words. A step is the file's name in 12px mono, wrapped and never cut,
+  with what does not show in it written out ([U+202E]), then one muted 11px
+  line (new or moved from where, its old name, its ending, its size), a
+  main-text 11px line each when a double click runs it and when its name looks
+  like one already there, and a muted one when it holds outside text. "Show in folder" is the only
+  link; nothing opens a file. While it waits: Deny (secondary) and Approve
+  (the one primary). Stopped part way: why, in red, under the file where
+  it stopped, and one red line that names it (or says why, where it is about no
+  file), Put back and Finish (secondary). Done: "Done" in `--accent-green`, Undo (secondary) with
+  one muted line on what Undo does and until when. Files for the Trash stand
+  last, grouped by the folder they are in with "to the Trash" in words beside
+  it, and are counted first in the main-text line above the steps; they have no
+  colour or icon of their own. In a synced or shared folder one main-text line
+  says that they go for the others too. Where wmux may not look
+  into the Trash, one muted line above Undo says so for all of them, and a
+  ghost button beside Undo deletes the copies kept for it, with their size.
+  Colour carries the state only. What has no card any more (of a removed bot, or a record that cannot
+  be read) is a stacked row in Settings › Bots, there only while there is one.
 - **Grant confirm (pending owner approval, 2026-12-07):** the connection
   tick's quiet alert dialog shape (480px): title "Let <identity> wake
   <bot>?", one muted tier line under it ("This reaches far: its workers
@@ -1390,8 +1649,13 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   shows and GitHub does not. A text that would not fit the card is refused
   to the bot, never cut. When the bot's conversation holds a signed-in
   task's data, one more plain line asks the owner to check the text shares
-  none of it. The code blocks are the chat's own (Copy, the 320px cap);
-  nothing is tinted. A comment or a new issue has Approve / Deny only, and
+  none of it. The code blocks are the chat's own (Copy, the 320px cap), with
+  long lines wrapped; nothing is tinted. On the computer, the buttons of every approval
+  card (the chip too) are off for 1.5 s after it came or
+  changed, a click counts where they stood still for half a second, and
+  Approve waits, with one muted 11px line, until each part the owner can
+  scroll or open was seen to its end (`Room/steadyPress.ts`); the chip counts
+  only the requests whose card has nothing left to read. No button takes the focus. A comment or a new issue has Approve / Deny only, and
   only these card buttons (desktop or phone) approve it: typed words and
   the chip do not, and an approval carries the card's payload hash, so a
   phone that cannot show the text answers "Approve on the desktop". Once
@@ -1401,6 +1665,31 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   interrupted try; then "Done" in `--accent-green` (an outcome card links
   the comment or issue) or "Not done: <why, in words>" in
   `--accent-red`. Colour carries the state only: no wash, no tinted card.
+- **A key that asks first, on its approval card (2026-12-25):** the card
+  is titled with the bot's name and names the keys (mono), any other keys the
+  task gets without asking ("Also gets"), the kind of worker in words, each
+  connection the task gets with the address or program it leads to, and the
+  tasks, under one line that marks them as the bot's words. While the card
+  waits, each task's whole text is open under its title as plain text in a
+  bordered box (12 lines, then it scrolls, with "More lines below: n" under
+  it); a text button folds it, and an answered card starts folded. Nothing is
+  cut, and a text that could not be shown whole is refused to the bot instead.
+  Two muted 11px lines sit right above the buttons: that the bot can send its
+  running worker more messages and resume it, and, when it had read outside
+  text, that it did. Deny and **Allow once**; no Always allow. A question
+  that can no longer be answered (keys locked, the key removed, a connection
+  changed, wmux restarted) loses its buttons and says why in one muted line.
+  The same card asks before a bot whose conversation has read both outside
+  text and a connected folder starts a worker, writes to one, or resumes one
+  with words ("Let Desk start this task?"): no key line, the repository when
+  there is one, and right above the buttons one muted line that says the text
+  goes to a worker that can use the web and names the folders; a second one
+  before it when the repository lies in a connected folder. With a key that
+  asks as well it stays one card. No warning colour.
+  When the bot has not read the folder in this conversation and only remembers
+  something from it, the line says that instead, and ends in the underlined
+  "Open its memory", which opens the bot's settings at Memory; the question
+  stays open.
 - **Bots off (owner decision 2026-10-15):** the page and its rail item
   exist only while the bots are on. They are turned on in Settings › Bots
   (the "Bots on" switch, whose description says it adds Bots to the
@@ -1417,9 +1706,14 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   name (required), picture, "Start from" template chips (the composer's
   chip style; one pressed at most) that prefill the job — a chip replaces
   only its own prefill, never words the owner typed — the job (an optional
-  plain textarea) and the repository, always shown as one line — "Works on
-  owner/repo" with Change and None (inherited, suggested, or a picked
-  folder; None works on no repository), never attached silently. A
+  plain textarea), then **where it works**: "Works in" and its own folder
+  on a mono line (`~/wmux/bots/Ada`, following the name as it is typed;
+  Add team: "A folder of its own in" and the place), and under it what it
+  is given besides, one line each. The code repository is such an extra:
+  "Code repository owner/repo" with Change and None (inherited, suggested,
+  or a picked folder; None works on no repository), never attached
+  silently, or one button, "Connect a code repository (optional)…", with a
+  muted hint that it is only for work on code. A
   workspace's repository is asked once (owner decision 2026-10-25): the
   suggestion reads the folder the workspace was opened on, and only a
   workspace opened on no folder falls back to its panes' folders; while
@@ -1427,16 +1721,18 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   folder…" and Add, Add team and the first-run Start wait, for ten seconds
   at most; when main cannot be asked (one red line) or does not answer in
   time (one muted line) Add makes the bot without a repository and
-  remembers nothing; a refused folder shows "No repository" with one muted
-  line saying why and how to fix it (a folder with no origin remote a bot
+  remembers nothing. A folder the owner did not pick is never judged: when
+  the workspace's holds no usable repository, only the button shows. A
+  picked folder is checked when it is picked; one that does not fit gets
+  one muted line saying so, what a repository is for and that the bot
+  works without one (a folder with no origin remote a bot
   can push to: one plain line, then Copy command — `git remote add origin
   <address>`, or `set-url` when origin is set but names no host; a copy the
   clipboard refused shows the command to select instead of Copied — Check
   again, which asks main for the folder once more, and Show details, which
   holds main's full reason with the folder's path), and an add from there remembers
-  nothing, so the folder is offered again once it is fixed; None is
-  remembered for the workspace ("You chose no repository for this
-  workspace…", with Choose folder…), so later adds and Add team do not ask
+  nothing; None is
+  remembered for the workspace (only the button shows), so later adds and Add team do not ask
   again. The workspace's repository is checked again before every new bot
   takes it: one no bot holds is offered with Change and forgotten when it
   no longer resolves to the same repository (a picked folder replaces it);
@@ -1482,7 +1778,18 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   adds the bot to the current workspace and opens its 1:1, where its
   greeting arrives. When the Claude engine cannot sign in the panel says why in
   one line and offers Log in to Claude (and Check again); Start waits until
-  it can. A build that cannot tell never blocks Start. On Windows, when
+  it can. With Bots set to a Claude API key (Settings › Bots) no sign-in is
+  asked for: a usable saved key is enough, and without one the line says so
+  over the key field, with Open settings (Settings › Bots) second. Beside Log
+  in to Claude, Use an API key opens the same password field in the panel: the
+  key is checked, saved unless the API refuses it, then bots switch to it; one line says the usage is
+  billed to it and that workers still use this computer's Claude Code
+  sign-in, so with that signed out Log in to Claude stays as a link. A saved
+  key is offered by its last four characters; with no encrypted storage the
+  field is off and says why. With Claude Code missing the panel holds the
+  first-run wizard's install card for Claude (the exact line, a confirm step,
+  a visible terminal tab). The install and the sign-in open their tab in
+  Workspaces under a notice with Back to Bots, and the typed name is kept. A build that cannot tell never blocks Start. On Windows, when
   Claude Code is not installed but the WSL distro wmux opens finds a
   `claude`, one muted line under that panel says it was found in WSL
   (<distro>) and that Bots need the Windows version. With WSL as the
@@ -1490,8 +1797,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   exist) says workers run in WSL (<distro>) and use the Claude Code signed
   in there. When both apply on this screen they are one line: found in WSL
   (<distro>), Bots also need it installed on Windows, and their workers
-  will then use the one in WSL. Under it the
-  repository line of Add bot, with its Checking state and its reason line;
+  will then use the one in WSL. Under it Add
+  bot's lines: where it works, then the repository, with its Checking state
+  and its reason line;
   then one muted line of text links: **Add a team (lead + 4 roles)**, which
   does the same for the five-bot team (no name to type), opens the lead's
   chat and offers the group chat row (Add bot, above), and Start from a
@@ -1547,14 +1855,24 @@ as always.
   `ui-note` line under its row: "Ran in the shared default Chrome profile".
 - **Bot routines:** under the schedules, a muted "Bot routines" heading and
   one row per routine a bot keeps for itself (its title over a muted
-  `bot · schedule · next run` line; a paused one dimmed, with why). Not drawn
-  when there are none. A row selects like a schedule row, and the main pane
+  `bot · schedule · next run` line; a paused one dimmed, with why). As soon as
+  a bot has a connected folder, a row above them, "When new files come" (the
+  New schedule row's look), opens a form in the main pane for a routine that
+  new files start: the bot, one of its connected folders, file endings
+  (optional), what the bot should do, the name (it follows the first line),
+  one `ui-note` sentence of what such a run may do, Cancel and Create. The
+  section is not drawn with neither a routine nor such a bot. A row selects like a schedule row, and the main pane
   shows the routine in the Detail grammar: its title, the muted
   `bot · schedule · state` line, then Run now (secondary; an active routine
   only), Pause or Resume (ghost) and Delete (ghost). Under them, "What the
   bot is told" with its prompt, and one `ui-note` line saying the bot keeps
   it and the owner can run, pause or delete it here. A bot still sets and
-  changes them in chat. Delete opens the same alertdialog as a schedule's:
+  changes them in chat; one the owner made in the form has Edit (ghost). A
+  routine that new files start has no Run now, but a "New files" part above
+  what the bot is told: why its folder cannot be read now (an error line, only
+  while it lasts), how many files wait, how many came while wmux was not
+  watching with "Start with them" (secondary, small) beside it, and the
+  sentence of what a run may do. Delete opens the same alertdialog as a schedule's:
   "Delete this routine?", one line that only that routine is removed and
   the bot is not changed, Cancel and Delete (danger). A refused action is an
   error toast with the reason; Run now that was queued says "Routine
@@ -1874,6 +2192,10 @@ refresh button. Nothing about branches or worktrees sits above the lists.
   cannot run is disabled with its reason in a muted line (a merge session,
   a detached HEAD, no upstream, behind the upstream, the default branch).
   Commit needs no upstream; Push and Create PR do. main re-checks each step.
+  Where the repository does not know its remote's default branch, a press of
+  Create PR asks the remote first (the button reads Loading…); on the default
+  branch the button then says so and is disabled, and a press from the menu
+  gets its reason in the same muted line.
 - **Tabs:** text tabs **Issues · Pull requests**, then **Worktrees** as a
   quieter, secondary tab at the end, set apart by a gap with no rule (the
   active one carries the 2px accent bar; a first visit opens on Issues,
@@ -1950,7 +2272,9 @@ refresh button. Nothing about branches or worktrees sits above the lists.
   Nothing selected is one quiet line, drawn only while the list has a row
   to select; otherwise the pane stays empty.
 - **Worktrees tab:** the new-worktree line and, while one runs, the merge
-  session on top, then the worktrees in the flat list's who-acts-next
+  session on top (one found on the disk after a restart waits as Ready with
+  Run checks: opening the page starts nothing), then the worktrees in the
+  flat list's who-acts-next
   grammar, as fold sections in order: **In use** (a workspace on it),
   **Uncommitted changes** (no workspace, changes on disk: work nobody is
   on), **No open PR** (no workspace, a tree known to be clean, a branch,
@@ -1962,8 +2286,9 @@ refresh button. Nothing about branches or worktrees sits above the lists.
   clean, and detached, or no commits in 14 days with a held, complete
   open PR list that has none from it),
   captioned as something to check before removing, never as safe to
-  delete, and **No workspace** (the rest). The main worktree, a locked one
-  and a merge session's are never candidates. The sections are judged from
+  delete, and **No workspace** (the rest). The main worktree, a locked one,
+  a merge session's and one with submodules checked out (changes inside them
+  are not counted) are never candidates. The sections are judged from
   what wmux already reads: the worktree list, every worktree's uncommitted
   state (the diff counts where a workspace sits, a status-only count
   elsewhere: local git, once per load, a few reads at a time; a failed
@@ -2066,7 +2391,8 @@ a rebindable shortcut with no default key) or the `connectors` route.
   muted headings, in order: **Signature** (catalog entries whose data flag
   `signature` is set — today Office), **Catalog** (the other catalog
   entries — today Agent status), **Installed** (every installed bundle that
-  is not in the catalog; drawn only when there is one) and **Connectors**
+  is not in the catalog; drawn only when there is one), **Skills** (one row,
+  only while the bots are on) and **Connectors**
   (one row, "MCP connectors", that shows the existing Connectors content in
   the detail). A section with nothing in it is not drawn. A row is a 32px
   tile with the entry's glyph (`--selection` fill; a Signature entry's tile
@@ -2092,6 +2418,13 @@ a rebindable shortcut with no default key) or the `connectors` route.
   text (`terminal.read`, `pane.search`, `notifications.read`,
   `computer.observe`) — a muted no-entry mark and "No access to terminal
   content".
+- **Skills detail:** the name, one line on what a skill is and is not, then
+  three sections under 12px headings: **Comes with wmux** (title, one line, a
+  small neutral Give to bots), **Mine** (the My skills list, with Add a folder
+  and Add a file under it) and **Your bots'** (each bot's name, which opens its
+  settings, over its skills and versions, a ready-made one by its title; over 15, one muted line advises
+  fewer). A muted line under a skill names the bots that have one of that name
+  and which version. Give to bots opens the skill window of Bots.
 - **Actions, one primary per state:** available → **Install** + README
   (opens the bundle's README on GitHub); installed but not approved →
   **Review permissions to open** + Uninstall; approved → **Open** + Disable
@@ -2405,6 +2738,13 @@ emphasised by weight, not a wash.
 
 A pane is a terminal column plus, when it needs one, a work area.
 
+A file dragged in from Finder or Explorer outlines the one pane that will take
+it with the line a dragged pane draws for a swap (2px `--accent-blue`): the pane
+under the pointer, or the focused one beside every pane. A pane that cannot take
+it (an editor, a diff) shows no line and the cursor refuses, as it does on a page
+that covers the panes. The window is never tinted for it, except on the Bots
+page, which takes files anywhere.
+
 ```
 ┌ pane tab strip ───────────────┬ work strip ───────────────────── [◫]┐
 │ ⠿ w1-1  Zsh  claude  [cluster]│ Example Domain   app.tsx   diff     │
@@ -2592,6 +2932,10 @@ always neutral (the fill ladder).
   idle = no mark. Selection is never painted as a status. The collapsed
   rail draws the same marks (`StatusMarkView`), never text glyphs, and names
   each workspace `name, status` for assistive tech.
+- **Resume chip.** A pane whose agent has ended offers "↩ Resume Claude" in its
+  tab strip's flow, beside the other chips, never over the tabs; a narrow pane
+  shows the arrow only. Its panel opens under it like the usage-limit card, and
+  closes on Escape, an outside click or a resize.
 - **Usage-limit chip and card** (owner handoff 2026-10-22).
   - **The chip.** A pane held at its provider's usage limit shows one chip in its tab strip's flow, never a new row, so the terminal does not shrink: a muted clock, "Limit" and "resets 3:16 PM · 2h 4m", then Resume once the reset has passed, and ×. The clock wears `--accent` only while the pane will resume on its own, since that is when the system acts. Clicking the chip opens the usage-limit card.
   - **The card.** It is a padded popover anchored to the chip and placed with `placePopover`, and it closes on Escape, an outside click or a resize. It opens by itself once per limit, and only for the pane in front. It holds:
@@ -3022,6 +3366,14 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
   dim on one shared clock (a flip every 600ms; the slow pulses take 2.4s),
   never an infinite CSS animation, which redraws every frame. They hold steady
   and bright while the window is hidden or unfocused and under reduced motion.
+- **Finished pane** (Settings → Notifications, per user). A pane whose agent
+  finished blinks until it is visited: its border (the default), the whole pane
+  three times and then the border, or the whole pane until it is visited. The
+  whole pane is a `--accent-green` fill at 18% over it, tab strip included, on
+  the same clock; the border stands still meanwhile. The one fill of its kind,
+  because the user chose it: it shows only while the clock runs, never at rest.
+  Three times means three seen: the clock's beats count while the pane is on
+  the screen, once per finished turn.
 - Tokens: feedback 120ms (`--motion-feedback`), ease-out
   `cubic-bezier(0.22, 1, 0.36, 1)`; transitions only for state changes
   (hover, expand, open). Theme swaps are not animated. Reduced motion
@@ -3211,6 +3563,11 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-21 | Orchestrator decision (roadmap #1904): the Inbox gains a Catch up view, one row per pane whose agent finished a turn since the person last opened it, quoting the agent's own last message from the daemon's run history, with the outcome, the time and the pane, Enter going to the pane, and closed panes' runs listed but not jumpable. Amends Components › Inbox. On the 2026-12-19 rule ("a fixed phrase keeps command lines and secrets on screen out of a floating list"): Catch up quotes only the agent's own final prose, the hook's `last_assistant_message` (on a failed turn, the provider's error text), never screen text, a command line or tool input. It shows only after the person opens Catch up, clamped to 4 lines. The phone's run history already shows the same text. A turn with no such words shows a fixed line, never the daemon's placeholder as if the agent said it | After time away, the person had no single place to read what each agent ended on: the record existed for the phone but not on the desktop. Quoting, not summarising, keeps the agent's own words. A seen marker keeps the view to what is new |
 | 2026-12-21 | Orchestrator decision (roadmap #1904, "the attention inbox as the first screen"): Settings › Notifications gains "Open the Inbox on launch", off by default. When on, the main window opens the Inbox once at launch, on Catch up when there are new turns, else on the Inbox list; the check does not move the seen marker, and it never reopens on its own. Catch up's Show all label now starts on the words' left edge. Amends Components › Inbox | A person who wants the Inbox as the first screen had to press Ctrl+I every launch. Opt-in keeps the default launch unchanged; opening once and never again respects a closed panel |
 | 2026-12-22 | Owner decision (Bots UI, asked for the type size, how much text pours out, line spacing and where the bubbles sit): a bot's messages are text on the page with no bubble, across the column, its avatar at the run's start; the owner's stay bubbles on the right at 75% at most. Message text 15px/1.6 (was 14px/1.45), paragraphs 10px apart (6px), runs 18px apart (12px), the composer 15px/1.5. A bot message past 900 characters or 14 lines folds to 12 lines at most with Show more, when that hides more than a line. Replaces the 2026-10-14 bot bubbles and "in full (no Show more)" | Long bot replies filled the screen in small, tight type inside 78%-wide bubbles; text on the page reads like a document, the larger leading suits Korean and English alike, and the fold keeps one reply from burying the rest of the chat |
+| 2026-12-23 | Owner-approved plan: the Bots first run follows how bots sign in. With Bots set to a Claude API key, a usable saved key is enough and no Claude sign-in is asked for; with no usable key the panel says so in one line and offers Open settings (Settings › Bots), and Start waits. Subscription mode is unchanged. Amends Bots › First run | A person who had saved an API key was still told to log in to Claude and could not start a bot that would have run |
+| 2026-12-23 | Owner-approved plan (Bots, a stopped bot recovers from its chat): a bot an error stopped until the owner brings it back, and a blocked workflow waiting on the owner, count as things waiting (the bot's row, its folder, the rail badge and the Needs you home). A parked bot's 1:1 says why above the composer with one button (its fix, else Resume); resting by the owner or until a time it says so muted. |
+| 2026-12-23 | Owner-approved plan (one meaning for Stop): Stop for one bot becomes Stop and rest, and Stop all does the same for every bot, with Resume all in the page menu. This reverses the 2026-10-15 rule that routines a stop paused stay paused: resuming the bot from that rest brings them back at their next slot. A bot's own stop_my_work and turning the bots off keep that rule. |
+| 2026-12-25 | Owner decision: a finished pane can blink as a whole. Settings → Notifications → Finished pane: Border (default, as before), Whole pane three times, or Whole pane until I look; `--accent-green` at 18% on the shared status clock, off whenever the clock stands still | The owner likes the blinking border and wants the pane itself to blink; 18% keeps the terminal's default text at 6:1 or better in every look |
+| 2026-12-25 | Owner decision: a workspace can resume its agents by itself after a restart, chosen in its row menu (Resume agents after a restart); without a choice it follows the app setting. Through this choice Claude Code comes back in the permission mode it ran in, bypass included; through the app setting alone never in bypass | All or nothing did not fit: some workspaces should go on unattended after a reboot, others not |
 
 ### Desktop conversation view
 
@@ -3388,6 +3745,12 @@ no empty reply row or reserved gap under the latest prompt.
   takes the target row's pin state, so dropping beside a pinned row pins and
   beside an unpinned row unpins. Pinning lands the row at the end of the
   group; unpinning at the top of the rest.
+- **Resume agents after a restart:** a check item in the row menu, under
+  Configure profile, on every local workspace. The check shows the state that
+  counts: the workspace's own choice, else the app setting (Settings › Claude
+  Code). The row itself carries no mark. Switched on while wmux does not
+  start at login (macOS, Windows), one toast says the agents go on once wmux is
+  opened, with Open settings.
 - **Bookmarked:** row menu › Bookmark / Remove bookmark (or the palette's
   "Toggle bookmark for this workspace"), on any row. A bookmark
   never moves a row — order is the pin's job — and only feeds the filter's

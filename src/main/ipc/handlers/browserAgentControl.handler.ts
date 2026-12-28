@@ -12,6 +12,8 @@ import { wrapHandler } from '../wrapHandler';
 export interface BrowserAgentControlIpcDeps {
   getWindow: () => BrowserWindow | null;
   control: Pick<BrowserAgentControl, 'list' | 'apply'>;
+  /** The person used a tab's own bar: a download it begins is theirs. */
+  personActs?: (surfaceId: string) => void;
   /** Live Chrome tabs lent to a workspace, and handing one back. */
   live: {
     list: (workspaceId: string) => Promise<LentLiveTab[]>;
@@ -51,6 +53,13 @@ export function registerBrowserAgentControlIpc(
         return { ok: true, ...deps.control.apply(surfaceId, p.intent) };
       },
     ),
+  );
+
+  ipcMain.handle(
+    BROWSER_AGENT_CONTROL_IPC.personActs,
+    wrapHandler(BROWSER_AGENT_CONTROL_IPC.personActs, (event: IpcMainInvokeEvent, surfaceId: unknown): void => {
+      if (trusted(event) && typeof surfaceId === 'string') deps.personActs?.(surfaceId);
+    }),
   );
 
   ipcMain.handle(

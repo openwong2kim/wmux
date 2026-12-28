@@ -45,10 +45,13 @@ export function PresenceDot({ presence }: { presence: BotPresence }): React.Reac
   );
 }
 
+/** The menu's verbs: Add now stands on a waiting message, never here. */
+type MenuAction = Exclude<BotAction, 'addNow'>;
+
 /** Which verbs make sense now (the runtime re-checks every one). A bot
  *  parked during its running turn is reported running until the turn ends:
  *  its park is what Resume undoes. */
-export function botActionsFor(row: FactoryBotRow): Record<BotAction, boolean> {
+export function botActionsFor(row: FactoryBotRow): Record<MenuAction, boolean> {
   const presence = botPresence(row);
   const parked = presence === 'parked' || !!row.bot.parked;
   return {
@@ -67,7 +70,7 @@ export function budgetShare(row: FactoryBotRow): number | null {
   return Math.max(0, Math.min(1, left / max));
 }
 
-const ACTIONS: readonly BotAction[] = ['wake', 'park', 'resume', 'interrupt'];
+const ACTIONS: readonly MenuAction[] = ['wake', 'park', 'resume', 'interrupt'];
 
 /** The verb menu's size, to place it before it renders (four 32px rows —
  *  `.ui-section-row`'s height — the popover's padding and hairline; its min

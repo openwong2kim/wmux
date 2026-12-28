@@ -7,7 +7,7 @@
  * then refuses the pane, and nothing the person can type clears it.
  *
  * A resize makes Claude repaint its whole frame. So once the pane is at rest
- * (no turn running, no key typed lately, nothing wmux pasted waiting in it),
+ * (no turn running, no key typed lately; text waiting in the box is redrawn with it),
  * and its composer is what holds the unseen cells, the pane is resized one
  * column wider and straight back, and a fresh checkpoint is taken from the
  * repaint. One redraw per rebuilt chain: a repaint that still leaves cells
@@ -17,7 +17,7 @@
 import type { ScreenRepairLineage } from './screenCheckpoint';
 
 export interface ScreenRepairDeps {
-  /** The pane is at rest: its agent is Claude, no turn runs, no key was typed lately, no paste of wmux's waits in it. */
+  /** The pane is at rest: its agent is Claude, no turn runs, no key was typed lately. */
   atRest(): boolean;
   /** The composer on screen now holds cells the read could not see (claudeComposerUnseen). */
   composerUnseen(): Promise<boolean>;

@@ -12,8 +12,8 @@
 //   dispatch's repo key): report text never picks the host gh is asked;
 // - on only while "Show pull request status" is on (checked here and before
 //   every read);
-// - a red grade becomes an Inbox to-do (PrCiTodos.noteGraded), and a later
-//   grade of that PR that is not red takes it off;
+// - a red grade of an open PR becomes an Inbox to-do (PrCiTodos.noteGraded),
+//   and a later grade of that PR that is not red takes it off;
 // - at start, a PR whose grade is still pending (within the watch's 2 h) is
 //   watched again: an app restart or the handler registering again ended
 //   its watch. A red to-do is not rebuilt (its row keeps the grade);
@@ -91,20 +91,28 @@ export function gradedPrUrls(entry: Pick<LedgerEntry, 'dispatch'>, report: Ledge
 
 /** Start grading; returns the stop (quit, or the handler registering again). */
 export function startPrGrading(deps: PrGradeHostDeps): () => void {
+  /** PRs last read merged or closed: their red checks are nobody's to-do. */
+  const over = new Set<string>();
   const watch = new PrSettleWatch({
-    read: (url) => readChecksGrade(deps.laneFacts, url),
+    read: async (url) => {
+      const grade = await readChecksGrade(deps.laneFacts, url);
+      if (grade?.over) over.add(url);
+      else if (grade) over.delete(url);
+      return grade;
+    },
     enabled: deps.enabled,
     observe: deps.observe,
     log: deps.log,
     record: async (taskId, url, grade) => {
       const kept = await deps.recordPrGrade(taskId, url, grade);
       if (!kept) return false;
+      if (over.has(url)) deps.notRed(url);
       // A repeat (a task joining, or a completion after its report) changes
       // nothing: a dismissed to-do is not brought back.
       if (!kept.changed) return true;
       const row = kept.entry;
       if (grade.grade !== 'red') deps.notRed(url);
-      else deps.red({ url, prNumber: grade.prNumber, headSha: grade.headSha, failing: grade.failing ?? [], taskTitle: row.title });
+      else if (!over.has(url)) deps.red({ url, prNumber: grade.prNumber, headSha: grade.headSha, failing: grade.failing ?? [], taskTitle: row.title });
       if (row.dispatch?.origin.kind === 'bot') deps.botTaskChanged();
       return true;
     },

@@ -121,6 +121,16 @@ async function traceStarts(pid: number, during: () => Promise<void>): Promise<st
   return processStarts(fs.readFileSync(out, 'utf8'));
 }
 
+/** SIGTERM `child` and wait until it is gone; SIGKILL when it takes longer than `ms`. */
+async function stop(child: ChildProcess, ms = 10_000): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+  const killer = setTimeout(() => child.kill('SIGKILL'), ms);
+  child.kill('SIGTERM');
+  await exited;
+  clearTimeout(killer);
+}
+
 describe.runIf(enabled)('an idle Linux daemon starts no process', { timeout: IDLE_MS + 120_000 }, () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-idle-forks-'));
   const suffix = `-idlefork-${process.pid}`;
@@ -159,9 +169,10 @@ describe.runIf(enabled)('an idle Linux daemon starts no process', { timeout: IDL
     await deliberateSleep(10_000, "the sessions' shells start and boot-time tasks finish before anything is counted");
   });
 
-  afterAll(() => {
+  afterAll(async () => {
     control?.close();
-    daemon?.kill('SIGTERM');
+    // The daemon writes under `home` until it exits, so that comes first.
+    if (daemon) await stop(daemon);
     fs.rmSync(home, { recursive: true, force: true });
   });
 
@@ -177,6 +188,27 @@ describe.runIf(enabled)('an idle Linux daemon starts no process', { timeout: IDL
     await deliberateSleep(5_000, 'the control session settles before the idle window');
     const starts = await traceStarts(daemon?.pid as number, () => deliberateSleep(IDLE_MS, 'the idle window: nothing should start in it'));
     expect(starts).toEqual([]);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('stop', () => {
+  const child = async (code: string): Promise<ChildProcess> => {
+    const c = spawn(process.execPath, ['-e', `${code}; setInterval(() => {}, 1000); console.log('up')`], { stdio: ['ignore', 'pipe', 'ignore'] });
+    await new Promise((resolve) => c.stdout?.once('data', resolve));
+    return c;
+  };
+
+  it('returns once the process has exited, and at once for one already gone', async () => {
+    const c = await child("process.on('SIGTERM', () => setTimeout(() => process.exit(3), 100))");
+    await stop(c);
+    expect(c.exitCode).toBe(3);
+    await stop(c);
+  });
+
+  it('kills a process that ignores SIGTERM after the bound', async () => {
+    const c = await child("process.on('SIGTERM', () => {})");
+    await stop(c, 200);
+    expect(c.signalCode).toBe('SIGKILL');
   });
 });
 

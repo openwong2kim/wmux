@@ -351,16 +351,20 @@ export function resolveCodexExecutable(env?: Record<string, string | undefined>)
   return resolveAgentExecutableWith(liveResolveEnv(env), 'codex');
 }
 
+let chosenClaude: () => string | null = () => null;
+
+/** Where the path the user typed on the install card is read from
+ *  (FirstRunOrchestrator), so the bots run the claude that card found. */
+export function setChosenClaudePath(read: () => string | null): void {
+  chosenClaude = read;
+}
+
+/** The typed path while it still runs, else the search, on Windows over the
+ *  PATH as the registry has it now: a claude installed while wmux runs is
+ *  found without a restart. The order AgentSetupDetector uses. */
 export function resolveClaudeExecutable(): string | null {
-  const found = resolveClaudeExecutableWith({
-    platform: process.platform,
-    env: process.env,
-    homedir: os.homedir(),
-    isFile: isExecutableFile,
-    readDir,
-    readText,
-    loginShellPath: cachedLoginShellPath,
-  });
+  const chosen = chosenClaude();
+  const found = chosen && isExecutableFile(chosen) ? chosen : resolveClaudeExecutableWith(liveResolveEnv(withFreshWindowsPath(process.env)));
   if (found !== lastLogged) {
     lastLogged = found;
     console.log(`[claude] executable: ${found ?? 'not found'}`);

@@ -2,6 +2,9 @@
 // lifecycle: start loads the stores and publishes the singletons, a wake runs
 // a turn, a bot-origin task transition wakes its bot, dispose clears them.
 
+import { getSavedFrom } from '../../../factory/savedFrom';
+import { getWmuxDir } from '../../../../daemon/config';
+import { foldersAtStart } from '../../../factory/rememberedTexts';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -30,11 +33,12 @@ vi.mock('../../../deck/taskLedgerHost', () => ({ getTaskLedger: () => ledgerMock
 
 import type { RpcContext } from '../../../../shared/rpc';
 import type { BrainAdapter, BrainEvent } from '../../../deck/BrainAdapter';
-import { registerBotRpcHandlers, botRuntimeModule, statusFor, wakeOnOwnerAnswer, wakeTaskFiles, type SetJobPorts } from '../bot.rpc';
+import { registerBotRpcHandlers, botRuntimeModule, runOfTaskFact, statusFor, wakeOnOwnerAnswer, wakeTaskFiles, type SetJobPorts } from '../bot.rpc';
 import { BOT_EVENT } from '../../../../shared/bot';
 import { DISMISSED_ANSWER } from '../../../factory/handoffRouter';
 import { WakeTaint } from '../../../factory/wakeTaint';
-import { TAINTED_CONVERSATION_SAVES_NOTHING } from '../../../factory/conversationMarks';
+import { createFactLog, getFactLog, setFactLog } from '../../../factory/factLog';
+import { TAINTED_CONVERSATION_SAVES_NOTHING, __resetConversationMarksForTesting, conversationFolders, conversationRemembers, foldersOfOrigins, noteConversationSaved, setConversationMarkSaver, setSavedTextFolders, startConversation } from '../../../factory/conversationMarks';
 import { persisterWritesSettled } from '../../../factory/versionedFile';
 import type { Handoff } from '../../../../shared/handoff';
 import type { ThreadId } from '../../../../shared/room';
@@ -42,6 +46,8 @@ import type { BotRuntime } from '../../../factory/BotRuntime';
 import type { WakeQueue } from '../../../factory/wakeQueue';
 import type { FactoryHostDeps, FactoryRouter } from '../../../factory/factoryHost';
 import { BotStore, botsFilePath, getBotDirectory } from '../../../factory/botStore';
+import { RoutineStore, routinesPath } from '../../../factory/routines';
+import { onBotLifecycle } from '../routine.rpc';
 import { getWakeQueue } from '../../../factory/wakeQueue';
 import { getBotRuntime } from '../../../factory/BotRuntime';
 import { factorySettingsPath, getFactorySettingsStore } from '../../../factory/factorySettings';
@@ -80,6 +86,9 @@ afterEach(async () => {
   await persisterWritesSettled();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+beforeEach(() => setSavedTextFolders((o) => getSavedFrom().foldersOf(o)));
+afterEach(() => setSavedTextFolders(null));
 
 describe('bot.* auth matrix', () => {
   it('refuses a caller that is neither the operator nor a bot, for every method', async () => {
@@ -159,12 +168,20 @@ describe('bot.remove', () => {
     if (!created.ok) throw new Error('create');
     const botId = created.bot.id;
     const order: string[] = [];
+    const routines = new RoutineStore({
+      file: routinesPath(dir), bots: () => store, wakes: () => null, factLog: () => null, rooms: () => null,
+      factoryEnabled: () => true, emit: () => undefined, setTimer: () => 0, clearTimer: () => undefined, log: () => undefined,
+    });
+    routines.load();
     const runtime = {
       remove: (id: string, opts: { hue?: number }) => {
         order.push('remove');
         return store.remove(id, opts);
       },
-      profileChanged: (id: string) => { order.push(`off ${String(store.get(id)?.enabled)}`); },
+      profileChanged: (id: string) => {
+        order.push(`off ${String(store.get(id)?.enabled)}`);
+        onBotLifecycle(routines, id, store.get(id)?.enabled ? 'enabled' : 'disabled', () => true);
+      },
       currentTurn: () => null,
       interrupt: () => ({ ok: false, code: 'not_running' }),
     } as unknown as BotRuntime;
@@ -196,6 +213,7 @@ describe('bot.remove', () => {
         return 1;
       },
       stopResumed: async () => 0,
+      pauseRoutines: (id: string | undefined, resting: ReadonlySet<string> | undefined) => routines.pauseFor(id, 'stop', resting),
       launchesInFlight: () => [],
       log: () => undefined,
     } : null;
@@ -205,7 +223,7 @@ describe('bot.remove', () => {
       afterRemove: async (id: string) => { order.push(`forget ${id === botId ? 'it' : id}`); },
     });
     const call = (p: Record<string, unknown>) => (handlers.get('bot.remove') as Handler)(p, OPERATOR);
-    return { store, botId, order, updates, workersStopped, call };
+    return { store, botId, order, updates, workersStopped, call, routines, runtime };
   }
 
   it('stops that bot\'s work as Stop does (its tasks end "stopped by owner"), then removes it with a tombstone', async () => {
@@ -232,6 +250,25 @@ describe('bot.remove', () => {
     expect(r.store.listRemoved()).toEqual([]);
   });
 
+  it('a refused delete leaves the kept bot\'s routines as its off switch left them: turned on again, they run', async () => {
+    const r = rigRemove(true, false);
+    const add = () => {
+      const made = r.routines.set({ botId: r.botId, workspaceId: 'ws-1' }, { title: 'Check PRs', prompt: 'Read the open PRs.', schedule: { kind: 'interval', everyMs: 3_600_000 } });
+      if (!made.ok) throw new Error(made.message);
+      return made.routine.id;
+    };
+    const running = add();
+    const byOwner = add();
+    r.routines.pause({ kind: 'owner' }, byOwner, true);
+    expect(await r.call({ botId: r.botId })).toMatchObject({ ok: false, code: 'stop_failed' });
+    expect(r.routines.get(running)?.state).toBe('paused');
+    r.store.update(r.botId, { enabled: true });
+    r.runtime.profileChanged(r.botId);
+    expect(r.routines.get(running)?.state).toBe('active');
+    expect(r.routines.get(byOwner)?.state).toBe('paused');
+    await r.routines.flush();
+  });
+
   it('refuses a bad colour slot or an unknown bot; without a stop it still removes', async () => {
     const r = rigRemove(false);
     expect(await r.call({ botId: r.botId, hue: 8 })).toMatchObject({ ok: false, code: 'invalid_argument' });
@@ -252,7 +289,8 @@ describe('bot.setJob', () => {
     const changed = vi.fn();
     const posted: Posted[] = [];
     const given: string[] = [];
-    const runtime = { profileChanged: changed, status: () => null } as unknown as BotRuntime;
+    const mark = vi.fn(async (_botId: string) => undefined);
+    const runtime = { profileChanged: changed, status: () => null, markOwnConversation: mark } as unknown as BotRuntime;
     const queue = {
       get: (id: string) => (id === 'w-run' && wake ? { id, botId: wake.owner === 'other' ? 'bot-ffffffff' : botId, state: wake.state, reason: wake.reason } : null),
     } as unknown as WakeQueue;
@@ -269,7 +307,7 @@ describe('bot.setJob', () => {
     });
     const ctx: RpcContext = { origin: 'local', commanderWorkspace: 'ws-1', bot: { workspaceId: 'ws-1', botId, role: 'lead' } };
     const call = (p: Record<string, unknown>, c: RpcContext = ctx) => (handlers.get('bot.setJob') as Handler)(p, c);
-    return { store, botId, changed, posted, given, call, handlers };
+    return { store, botId, changed, posted, given, call, handlers, mark };
   }
 
   it('a bot sets its own job during a wake on the owner\'s words; main posts a job_changed card carrying the previous job', async () => {
@@ -291,6 +329,57 @@ describe('bot.setJob', () => {
     // Having a job closes the greeting question (A5).
     expect(r.given).toContain(r.botId);
     await r.store.flush();
+  });
+
+  it('bot.list brings a bot the folders the jobs in it come from; the owner none', async () => {
+    const r = rigJob({ state: 'running', reason: { kind: 'human' } });
+    setConversationMarkSaver(async () => undefined);
+    try {
+      const other = r.store.create({ workspaceId: 'ws-1', name: 'Books', job: 'Remind Acme of the 82,000.' });
+      if (!other.ok) throw new Error('create');
+      expect(getSavedFrom().saving(other.bot.id, 'Remind Acme of the 82,000.', ['/docs/Bills'])).toBe(true);
+      const list = (ctx: RpcContext) => (r.handlers.get('bot.list') as Handler)({}, ctx);
+      startConversation(r.botId, { tainted: false, signedIn: false }, { fresh: true });
+      await list({ origin: 'local', operator: true } as RpcContext);
+      expect(conversationFolders(r.botId)).toEqual([]);
+      const mine: RpcContext = { origin: 'local', commanderWorkspace: 'ws-1', bot: { workspaceId: 'ws-1', botId: r.botId, role: 'lead' } };
+      expect(await list(mine)).toMatchObject({ ok: true });
+      expect(conversationFolders(r.botId)).toEqual(['/docs/Bills']);
+      // Another bot's words, not what this one remembers.
+      expect(conversationRemembers(r.botId)).toBe(false);
+      startConversation(r.botId, { tainted: false, signedIn: false }, { fresh: true });
+      setConversationMarkSaver(async () => { throw new Error('disk'); });
+      expect(await list(mine)).toMatchObject({ ok: false });
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+      await r.store.flush();
+    }
+  });
+
+  it('one set after reading a connected folder keeps where it comes from; the owner\'s own does not', async () => {
+    const r = rigJob({ state: 'running', reason: { kind: 'human' } });
+    setConversationMarkSaver(async () => undefined);
+    try {
+      startConversation(r.botId, { tainted: false, signedIn: false }, { fresh: true });
+      await noteConversationSaved(r.botId, ['connectedRead'], ['/docs/Bills']);
+      expect(await r.call({ job: 'Remind Acme of the 82,000.' })).toMatchObject({ ok: true });
+      const bot = r.store.get(r.botId);
+      expect(foldersOfOrigins((bot && foldersAtStart(getWmuxDir(), bot)) ?? ['none'])).toEqual(['/docs/Bills']);
+      // The owner corrects a word: it is still from there, and so is the card that shows the job as it was.
+      expect(await (r.handlers.get('bot.update') as Handler)({ botId: r.botId, patch: { job: 'Remind Acme of the 82,500.' } }, OPERATOR)).toMatchObject({ ok: true });
+      const fixed = r.store.get(r.botId);
+      expect(foldersOfOrigins((fixed && foldersAtStart(getWmuxDir(), fixed)) ?? ['none'])).toEqual(['/docs/Bills']);
+      expect(await r.call({ botId: r.botId, job: 'Remind Acme.' }, OPERATOR)).toMatchObject({ ok: true });
+      expect(foldersOfOrigins((r.posted.at(-1) as { marks?: { connectedRead?: string[] } }).marks?.connectedRead ?? ['none'])).toEqual(['/docs/Bills']);
+      r.store.setJob(r.botId, 'Keep the books.');
+      const own = r.store.get(r.botId);
+      expect(own && foldersAtStart(getWmuxDir(), own)).toBeNull();
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+      await r.store.flush();
+    }
   });
 
   it('a job the bot sets in an owner-message wake answers that message; the owner\'s own change answers nothing', async () => {
@@ -414,6 +503,17 @@ describe('bot.setJob', () => {
     // The owner's profile edit gives one too.
     expect(await (r.handlers.get('bot.update') as Handler)({ botId: r.botId, patch: { job: 'Triage issues.' } }, OPERATOR)).toMatchObject({ ok: true });
     expect(r.given).toEqual([r.botId, r.botId]);
+    // A Hermes bot's web use is marked from now on: its conversation first, and nothing when that fails.
+    const engine = { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes' };
+    expect(r.store.update(r.botId, { engine, web: true }).ok).toBe(true);
+    (r.store as unknown as { bots: Map<string, unknown> }).bots.set(r.botId, { ...r.store.get(r.botId), web: undefined });
+    r.mark.mockRejectedValueOnce(new Error('disk full')).mockResolvedValue(undefined);
+    const markWeb = () => (r.handlers.get('bot.update') as Handler)({ botId: r.botId, patch: { web: true } }, OPERATOR);
+    expect(await markWeb()).toMatchObject({ ok: false, code: 'not_saved' });
+    expect(r.store.get(r.botId)?.web).toBeUndefined();
+    expect(await markWeb()).toMatchObject({ ok: true, bot: { web: true } });
+    expect(r.mark).toHaveBeenCalledTimes(2);
+    expect(r.store.update(r.botId, { engine: { kind: 'claude-sdk' }, web: false }).ok).toBe(true);
     // A repository change goes through the folder, resolved as Add bot does.
     const update = r.handlers.get('bot.update') as Handler;
     const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'lfui-botrepo-'));
@@ -736,9 +836,36 @@ describe('wakeTaskFiles', () => {
         ['wtask-review', { files: [path.join(folder('wtask-review'), 'wtask-review.png')] }],
       ]);
       expect([...await wakeTaskFiles(BOT, ['task.input_required:wtask-mine@4'], folders)]).toEqual([]);
+      // For the owner's own card: a research task main completed, told by its gate; still not another bot's.
+      expect([...(await wakeTaskFiles(BOT, ['task.gated:wtask-settled@5', 'task.gated:wtask-foreign@2'], folders, true)).keys()]).toEqual(['wtask-settled']);
     } finally {
       for (const id of [...ledgerMock.rows.keys()]) if (id.startsWith('wtask-')) ledgerMock.rows.delete(id);
       fs.rmSync(wmux, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('runOfTaskFact', () => {
+  it('a task\'s fact, and the owner\'s answer about words to its worker, belong to the routine run it was started in', () => {
+    const run = { routineId: 'r-1', wakeId: 'w-a' };
+    ledgerMock.rows.set('wtask-1', { id: 'wtask-1', dispatch: { routineRun: run } });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-runoffact-'));
+    const before = getFactLog();
+    const log = createFactLog(dir, { log: () => undefined });
+    log.start();
+    setFactLog(log);
+    try {
+      const notice = (topic: string, messageId: string) => log.append({ kind: 'bot.notice', at: Date.now(), workspaceId: 'ws-1', ref: { botId: 'bot-0000000a', messageId, taskId: 'wtask-1' }, payload: { topic, title: 'x' } });
+      const answer = notice('approval.decided', 'approval:apr-1:allowed');
+      const other = notice('worker.started', 'started:1');
+      expect(runOfTaskFact(answer?.id ?? '')).toEqual(run);
+      expect(runOfTaskFact(other?.id ?? '')).toBeNull();
+      expect(runOfTaskFact('task.done:wtask-1@2')).toEqual(run);
+      expect(runOfTaskFact('bot.notice:gone')).toBeNull();
+    } finally {
+      setFactLog(before);
+      log.dispose();
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

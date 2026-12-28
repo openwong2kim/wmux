@@ -5,7 +5,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { computerUseConfigPath, readComputerUseEnabled } from '../../shared/computer/config';
+import { computerUseConfigPath, isBringToFront, readComputerUseEnabled, type BringToFront } from '../../shared/computer/config';
 
 /**
  * `elevated`: wmux runs as administrator, and the helper refuses to (Windows).
@@ -35,6 +35,7 @@ export interface ComputerUseSettingsPatch {
   askPerApp?: boolean;
   overlay?: boolean;
   allowOtherWmux?: boolean;
+  bringToFront?: BringToFront;
 }
 
 /**
@@ -57,6 +58,7 @@ export function writeComputerUseSettings(patch: ComputerUseSettingsPatch, config
   for (const key of ['enabled', 'askPerApp', 'overlay', 'allowOtherWmux'] as const) {
     if (typeof patch[key] === 'boolean') config[key] = patch[key];
   }
+  if (isBringToFront(patch.bringToFront)) config.bringToFront = patch.bringToFront;
   const tmpPath = `${configPath}.tmp`;
   fs.mkdirSync(path.dirname(configPath), { recursive: true });
   fs.writeFileSync(tmpPath, JSON.stringify(config, null, 2), { encoding: 'utf-8', mode: 0o600 });

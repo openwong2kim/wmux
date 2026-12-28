@@ -239,6 +239,59 @@ function scrolledPlaceholderOf(shown: string, pasted: PastedText): boolean {
   return collapsedFormOf(`[Pastedtext#${digits || '1'}+${rows}lines]`, pasted);
 }
 
+/** The input a composer's rows show, without the prompt glyph and without whitespace. */
+const shownInput = (rows: readonly string[]): string =>
+  squash(rows.map((row, i) => (i === 0 ? row.replace(/^\s*[❯›][ \u00a0]*/, '') : row).trim()).join(''));
+
+/** What a recognised input box holds: its text without whitespace ('' = proven empty), and the same as drawn, row by row. */
+export interface BoxInput {
+  text: string;
+  drawn: string;
+}
+
+/**
+ * Null is no answer, never "empty": no frame, cells the read could not see, a
+ * dialog or a mode over the box, or no composer wmux can read.
+ */
+export function boxInput(frame: DeliveryFrame | null): BoxInput | null {
+  if (!frame) return null;
+  for (const slug of Object.keys(PLAIN_PROMPT) as PlainPromptAgent[]) {
+    // A suggestion dimmed into an empty box reads as empty in the paste phase only.
+    if (PLAIN_PROMPT[slug](frame.rows, 'paste').verdict === 'plain') return { text: '', drawn: '' };
+    // The enter phase does not take the box's own text for a dialog.
+    const { verdict, span } = PLAIN_PROMPT[slug](frame.rows, 'enter');
+    if (!span) continue;
+    if (verdict !== 'plain') return null;
+    const rows = frame.rows.slice(span.from, span.to);
+    return { text: shownInput(rows), drawn: rows.map((row) => row.trimEnd()).join('\n') };
+  }
+  return null;
+}
+
+/** Whether the text shows on a plain line: wholly seen, and no input box is on screen. */
+export function onPlainLine(frame: DeliveryFrame | null, pasted: PastedText): boolean {
+  if (!frame || unseenFrom(frame.rows, 0)) return false;
+  const boxed = (Object.keys(PLAIN_PROMPT) as PlainPromptAgent[]).some((slug) => PLAIN_PROMPT[slug](frame.rows, 'enter').span);
+  return !boxed && frameShowsPaste(frame, pasted);
+}
+
+const placeholderShape = (text: string): string => text.replace(/\d+/g, '0');
+/** Claude's placeholder, whitespace removed and each number as 0. */
+const PLACEHOLDER_SHAPE = '[Pastedtext#0+0lines]';
+
+/** Whether a box that showed exactly this paste showed it whole, or as the agent's own collapsed form: not only its start. */
+export const showsWholePaste = (first: string, pasted: PastedText): boolean =>
+  pasted.text !== undefined || PLACEHOLDER_SHAPE.includes(placeholderShape(first)) || first.replace(SQUASHED_PLACEHOLDER, '') === '';
+
+/**
+ * Whether `left` can be what is left of `first` (BoxInput text, the box showing exactly this paste) after rows were
+ * erased from its end. A narrow box scrolls an earlier part back into view, of the text or of its placeholder.
+ */
+export function isRestOfPaste(left: string, first: string, pasted: PastedText): boolean {
+  if (first.startsWith(left) || (pasted.text !== undefined && squash(pasted.text).includes(left))) return true;
+  return PLACEHOLDER_SHAPE.includes(placeholderShape(first)) && PLACEHOLDER_SHAPE.includes(placeholderShape(left));
+}
+
 /**
  * Does the pane still show what this delivery pasted, where it would sit, and
  * only that? In a recognised composer, on its own rows: the text's start, or
@@ -255,9 +308,7 @@ export function frameShowsPaste(frame: DeliveryFrame | null, pasted: PastedText)
     .find((found) => found !== undefined);
   if (!span) return frame.cursorRow >= 0 && (frame.rows[frame.cursorRow] ?? '').includes(pasted.probe);
   const rows = frame.rows.slice(span.from, span.to);
-  // The input without the prompt glyph, its rows joined as the composer wraps them.
-  const content = rows.map((row, i) => (i === 0 ? row.replace(/^\s*[❯›][ \u00a0]*/, '') : row).trim()).filter(Boolean);
-  const shown = squash(content.join(''));
+  const shown = shownInput(rows);
   const placeholders = shown.match(SQUASHED_PLACEHOLDER) ?? [];
   if (placeholders.length > 1) return false;
   // The collapsed paste is the whole input: the prompt glyph, it (on one row or wrapped), and blank rows.

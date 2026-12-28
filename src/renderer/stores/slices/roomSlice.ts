@@ -85,9 +85,9 @@ export interface RoomSlice {
   /** A bot whose settings page the Bots page should show (a new nonce asks
    *  again), or null. Every entry to a bot's settings goes through
    *  openBotSettings. */
-  botsSettingsAsk: { botId: string; nonce: number } | null;
+  botsSettingsAsk: { botId: string; nonce: number; section?: 'memory' } | null;
   /** Open the Bots page on a bot's settings page. */
-  openBotSettings: (botId: string) => void;
+  openBotSettings: (botId: string, section?: 'memory') => void;
   /** Where the Bots page should open from the Inbox (a new nonce asks
    *  again), or null. Every entry goes through openBotFromInbox. */
   botsOpenAsk: BotsOpenAsk | null;
@@ -120,6 +120,9 @@ export interface BotsOpenAsk {
   thread?: { workspaceId: string; threadId: ThreadId };
   /** A work item to open in the bot's Work panel. */
   workItem?: number;
+  /** A sentence to start in the chat's composer, never sent by itself
+   *  (Bots/botsDrafts.ts). */
+  draft?: string;
   nonce: number;
 }
 
@@ -244,8 +247,8 @@ export const createRoomSlice: StateCreator<StoreState, [['zustand/immer', never]
   },
   setBotsWorkerPanel: (panel) => set((s) => { s.botsWorkerPanel = panel; }),
   setBotsLeaveGuard: (guard) => set((s) => { s.botsLeaveGuard = guard; }),
-  openBotSettings: (botId) => {
-    set((s) => { s.botsSettingsAsk = { botId, nonce: Date.now() }; });
+  openBotSettings: (botId, section) => {
+    set((s) => { s.botsSettingsAsk = { botId, nonce: Date.now(), ...(section ? { section } : {}) }; });
     get().openBotsPage();
   },
   openBotFromInbox: (ask) => {

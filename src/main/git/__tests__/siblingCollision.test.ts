@@ -102,7 +102,7 @@ const P = {
 const ok = (stdout: string, code = 0): GitRun => ({ code, stdout, stderr: '', failed: false });
 
 /** A fake repo: worktrees /r/a and /r/b (and /r/c when listed), conflicting on f.txt. */
-function fakeGit(opts: { conflict?: boolean; dirty?: Record<string, string>; fail?: () => boolean } = {}) {
+function fakeGit(opts: { conflict?: boolean; dirty?: Record<string, string>; fail?: () => boolean; noMerge?: () => boolean } = {}) {
   const calls: Array<{ args: string[]; cwd: string }> = [];
   let inFlight = 0;
   let maxInFlight = 0;
@@ -122,8 +122,9 @@ function fakeGit(opts: { conflict?: boolean; dirty?: Record<string, string>; fai
     if (cmd === 'rev-parse') return ok(`${cwd.endsWith('a') ? 'a'.repeat(40) : cwd.endsWith('orphan') ? 'c'.repeat(40) : 'b'.repeat(40)}\n`);
     if (cmd === 'status') return ok(opts.dirty?.[cwd] ?? '');
     if (cmd === 'merge-tree' && args.includes('c'.repeat(40))) return ok('fatal: refusing to merge unrelated histories\n', 128);
+    if (cmd === 'merge-tree' && opts.noMerge?.()) return ok('', 128);
     if (cmd === 'merge-tree') return opts.conflict ? ok(`${TREE}\0f.txt\0`, 1) : ok(`${TREE}\0`);
-    if (cmd === 'merge-base') return ok(`${'c'.repeat(40)}\n`);
+    if (cmd === 'merge-base') return args.includes('c'.repeat(40)) ? ok('', 1) : ok(`${'d'.repeat(40)}\n`);
     if (cmd === 'diff') return ok(args.at(-1)!.startsWith('a') ? 'f.txt\0a-only.txt\0' : 'f.txt\0');
     return ok('');
   };
@@ -185,6 +186,19 @@ describe('SiblingCollisionWatcher', () => {
     expect(git.calls.filter((c) => c.args[0] === 'merge-tree')).toHaveLength(1);
   });
 
+  it('goes by the names where git cannot merge, until it can', async () => {
+    let noMerge = true;
+    const git = fakeGit({ conflict: true, noMerge: () => noMerge });
+    const h = harness(git);
+    h.watcher.configure({ enabled: true, intervalMs: 60_000, cwds: [P.a, P.b] });
+    await h.tick();
+    expect(h.emitted.at(-1)!.byCwd[P.a].peers).toEqual([{ worktreePath: P.b, conflicts: [], overlaps: ['f.txt'] }]);
+    expect(h.timers.map((t) => t.ms)).toEqual([60_000]);
+    noMerge = false;
+    await h.tick();
+    expect(h.emitted.at(-1)!.byCwd[P.a].peers).toEqual([{ worktreePath: P.b, conflicts: ['f.txt'], overlaps: [] }]);
+  });
+
   it('reports an uncommitted shared file as an overlap, not a conflict', async () => {
     const git = fakeGit({ conflict: false, dirty: { [P.b]: ' M f.txt\0' } });
     const h = harness(git);
@@ -236,7 +250,7 @@ describe('SiblingCollisionWatcher', () => {
   });
 
   it('a folder that is gone or a pair git refuses does not stall the others', async () => {
-    const git = fakeGit({ conflict: true });
+    const git = fakeGit({ conflict: true, dirty: { [P.a]: ' M f.txt\0', [P.orphan]: ' M f.txt\0' } });
     const h = harness(git);
     h.watcher.configure({ enabled: true, intervalMs: 60_000, cwds: [P.gone, P.a, P.b, P.orphan] });
     await h.tick();

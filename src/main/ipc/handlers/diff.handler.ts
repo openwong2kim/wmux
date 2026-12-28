@@ -10,16 +10,19 @@
 //   (plans/apply-hunks-toctou-design.md).
 import { ipcMain } from 'electron';
 import { readFile, lstat, realpath } from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import { join, isAbsolute, normalize, dirname, parse } from 'node:path';
 import { IPC } from '../../../shared/constants';
+import { getExecEnv } from '../../../shared/execEnv';
 import { wrapHandler } from '../wrapHandler';
 import { getTaskLedger } from '../../deck/taskLedgerHost';
 import { getFanOutGuards, isNestedFanoutTask } from '../../worktask/fanoutGuards';
-import { git } from '../../git/git';
+import { git, type GitResult } from '../../git/git';
+import { execInPaneFolder, readFilesInPaneFolder } from '../../metadata/paneFolderExec';
+import { networkRepoRefusal } from '../../pty/networkRepo';
 import { localSpelling, resolveAccessiblePath } from './fs.handler';
 import { scanRepos } from '../../git/scanRepos';
 import { metaDirForWorktree } from '../../worktask/TaskWorktreeManager';
@@ -122,12 +125,15 @@ function parsePorcelainZ(raw: string): StatusEntry[] {
 }
 
 // 타겟 스냅샷 수집(§2 드리프트 게이트 재료).
-async function collectSnapshot(targetRepoPath: string): Promise<DiffTargetSnapshot> {
+// `shown`: for a diff that is only shown, read as the counts beside a pane are.
+async function collectSnapshot(targetRepoPath: string, shown = false): Promise<DiffTargetSnapshot> {
   const [head, branch, status] = await Promise.all([
     git(['rev-parse', 'HEAD'], targetRepoPath),
     git(['rev-parse', '--abbrev-ref', 'HEAD'], targetRepoPath),
     // F1: -z + quotepath=false로 특수문자 파일명을 원문 파싱. rename은 newpath만.
-    git(['-c', 'core.quotepath=false', 'status', '--porcelain', '-z'], targetRepoPath),
+    shown
+      ? readFiles(['status', '--porcelain', '-z', '--ignore-submodules=dirty'], targetRepoPath, true)
+      : git(['-c', 'core.quotepath=false', 'status', '--porcelain', '-z'], targetRepoPath),
   ]);
   const dirty: string[] = [];
   for (const e of parsePorcelainZ(status.stdout)) {
@@ -281,7 +287,7 @@ async function resolveDiffTarget(worktreePath: string, readOnly: boolean): Promi
 async function nestedForkRefusal(worktreePath: string, parentRepo: string): Promise<string | null> {
   const base = await readTaskBaseOid(worktreePath);
   if (!base) return null;
-  const contained = await git(['merge-base', '--is-ancestor', base, 'HEAD'], parentRepo);
+  const contained = await readCommits(['merge-base', '--is-ancestor', base, 'HEAD'], parentRepo);
   return contained.code === 0
     ? null
     : "The branch of the task that started this one no longer contains the commit this task started from (it was reset or rewritten), so its diff cannot be told apart from that task's own changes. Rebase this task onto that branch first.";
@@ -308,7 +314,7 @@ async function taskMergeBase(worktreePath: string, targetRepoPath: string, targe
   // task's HEAD, so the parent's own commits never show as its change.
   const baseOid = nested ? undefined : await readTaskBaseOid(worktreePath);
   // mergeBase = merge-base HEAD {targetHeadOid} — 단일 출처(§2 G8).
-  const mb = await git(['merge-base', 'HEAD', baseOid ?? headOid], worktreePath);
+  const mb = await readCommits(['merge-base', 'HEAD', baseOid ?? headOid], worktreePath);
   return mb.code === 0 && mb.stdout.trim() ? mb.stdout.trim() : (baseOid ?? headOid);
 }
 
@@ -347,11 +353,48 @@ function countFileLines(path: string): Promise<{ lines: number; binary: boolean 
  * folder counts once and is not walked file by file.
  */
 export async function readUncommittedCount(worktreePath: string): Promise<DiffStatusResult | DiffReadError> {
-  const status = await git(['-c', 'core.quotepath=false', 'status', '--porcelain', '--untracked-files=normal', '-z'], worktreePath);
+  const status = await readFiles(['status', '--porcelain', '--untracked-files=normal', '-z', '--ignore-submodules=dirty'], worktreePath);
   if (status.code !== 0) {
     return { ok: false, error: `git status failed: ${status.stderr.slice(0, 200)}`, code: 'status-fail' };
   }
-  return { ok: true, files: parsePorcelainZ(status.stdout).length };
+  const files = parsePorcelainZ(status.stdout).length;
+  if (files > 0) return { ok: true, files };
+  // Not known to be clean where submodules are checked out.
+  const modules = (await git(['rev-parse', '--git-path', 'modules'], worktreePath)).stdout.trim();
+  const submodules = !modules || existsSync(isAbsolute(modules) ? modules : join(worktreePath, modules));
+  return { ok: true, files, ...(submodules ? { submodules } : {}) };
+}
+
+/**
+ * git() for counts and diffs that are only shown: read as the ones beside a
+ * pane are (paneFolderExec.ts). `requested` for a folder the person asked for.
+ */
+async function readFiles(args: string[], cwd: string, requested = false, read = readFilesInPaneFolder): Promise<GitResult> {
+  try {
+    const { stdout } = await read('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotepath=false', ...args], { cwd, requested, timeout: 30_000, windowsHide: true, maxBuffer: 16 * 1024 * 1024, env: getExecEnv() });
+    return { stdout, stderr: '', code: 0 };
+  } catch (err) {
+    return { stdout: '', stderr: (err as { stderr?: string }).stderr || String(err), code: 1 };
+  }
+}
+/** The same for the commit a diff is measured from: no file is read, nothing fetched. */
+const readCommits = (args: string[], cwd: string): Promise<GitResult> => readFiles(args, cwd, true, execInPaneFolder);
+
+/**
+ * `git diff --numstat` against `base`. With the index left as it is, git also
+ * lists a binary file that only got a new date: kept are those that `entries`
+ * (git status) has or that were committed since `base`.
+ */
+async function readNumstat(cwd: string, base: string, entries: readonly StatusEntry[], requested = false): Promise<GitResult & { rows: DiffNumstat[] }> {
+  const num = await readFiles(['diff', DIFF_ALGORITHM, '--numstat', '--ignore-submodules=dirty', base], cwd, requested);
+  let rows = parseNumstat(num.stdout);
+  if (rows.some((r) => r.additions === null)) {
+    const committed = await readFiles(['diff', DIFF_ALGORITHM, '--numstat', base, 'HEAD'], cwd, requested);
+    const changed = new Set([...entries, ...parseNumstat(committed.stdout)].map((e) => e.path));
+    // A rename is listed as `old => new`, and a name with a quote mark in quotes.
+    if (committed.code === 0) rows = rows.filter((r) => r.additions !== null || changed.has(r.path) || r.path.includes(' => ') || r.path.startsWith('"'));
+  }
+  return { ...num, rows };
 }
 
 /**
@@ -362,7 +405,12 @@ export async function readUncommittedCount(worktreePath: string): Promise<DiffSt
  * are skipped — a redraw or a re-render asks again for free.
  */
 export async function readDiffSummary(worktreePath: string, knownStateKey: string): Promise<DiffSummaryResult | DiffReadError> {
-  const target = await resolveDiffTarget(worktreePath, true);
+  // First: a folder that is not read ends here.
+  const status = await readFiles(['status', '--porcelain', '-uall', '-z', '--ignore-submodules=dirty'], worktreePath);
+  if (status.code !== 0) {
+    return { ok: false, error: `git status failed: ${status.stderr.slice(0, 200)}`, code: 'status-fail' };
+  }
+  const [target, head] = await Promise.all([resolveDiffTarget(worktreePath, true), git(['rev-parse', 'HEAD'], worktreePath)]);
   if (target && 'refusal' in target) return { ok: false, error: target.refusal, code: 'no-repo' };
   const targetRepoPath = target?.path;
   if (!targetRepoPath) {
@@ -371,13 +419,6 @@ export async function readDiffSummary(worktreePath: string, knownStateKey: strin
   if (target?.nested) {
     const fork = await nestedForkRefusal(worktreePath, targetRepoPath);
     if (fork) return { ok: false, error: fork, code: 'no-repo' };
-  }
-  const [head, status] = await Promise.all([
-    git(['rev-parse', 'HEAD'], worktreePath),
-    git(['-c', 'core.quotepath=false', 'status', '--porcelain', '-uall', '-z'], worktreePath),
-  ]);
-  if (status.code !== 0) {
-    return { ok: false, error: `git status failed: ${status.stderr.slice(0, 200)}`, code: 'status-fail' };
   }
   const entries = parsePorcelainZ(status.stdout);
   // State key: HEAD + status + each changed path's size/mtime (a second edit
@@ -398,7 +439,7 @@ export async function readDiffSummary(worktreePath: string, knownStateKey: strin
   if (knownStateKey && knownStateKey === stateKey) return { ok: true, stateKey, unchanged: true };
 
   const mergeBase = await taskMergeBase(worktreePath, targetRepoPath, '', !!target?.nested);
-  const num = await git(['diff', DIFF_ALGORITHM, '--numstat', mergeBase], worktreePath);
+  const num = await readNumstat(worktreePath, mergeBase, entries);
   if (num.code !== 0) {
     return { ok: false, error: `git diff --numstat failed: ${num.stderr.slice(0, 200)}`, code: 'numstat-fail' };
   }
@@ -406,7 +447,7 @@ export async function readDiffSummary(worktreePath: string, knownStateKey: strin
   let additions = 0;
   let deletions = 0;
   let binary = 0;
-  for (const n of parseNumstat(num.stdout)) {
+  for (const n of num.rows) {
     files += 1;
     if (n.additions === null || n.deletions === null) binary += 1;
     additions += n.additions ?? 0;
@@ -441,7 +482,7 @@ export async function readDiffSummary(worktreePath: string, knownStateKey: strin
 //    (`git diff HEAD` + untracked). 본 repo로 매핑하지 않는다 — 그러면 linked
 //    worktree의 브랜치 커밋 전체가 diff로 새어 나온다(Codex P2). 첫 커밋 전
 //    repo는 HEAD가 없으므로 empty-tree 대비로 전 파일을 added로 보여준다.
-async function readDiff(
+export async function readDiff(
   worktreePath: string,
   targetHeadOid: string,
   mode: 'task' | 'workspace' | 'since' = 'task',
@@ -502,25 +543,30 @@ async function readDiff(
   // Both split what the user sees from what would be adopted. --numstat
   // deliberately gets neither flag: measured to be unaffected by both (a
   // line-doubling textconv driver still reports the raw counts).
-  const diffRes = await git(
-    ['diff', '--no-ext-diff', '--no-textconv', DIFF_ALGORITHM, mergeBase],
-    worktreePath,
-  );
+  // A task's diff is applied as it is shown, so its files are read with every
+  // setting of the repository, as git reads them for a commit.
+  const shown = mode !== 'task';
+  const patch = ['--no-ext-diff', '--no-textconv', DIFF_ALGORITHM];
+  const diffRes = shown
+    ? await readFiles(['diff', ...patch, '--ignore-submodules=dirty', mergeBase], worktreePath, true)
+    : await git(['diff', ...patch, mergeBase], worktreePath);
   if (diffRes.code !== 0) {
     return { ok: false, error: `git diff failed: ${diffRes.stderr.slice(0, 200)}`, code: 'diff-fail' };
   }
-  const numRes = await git(['diff', DIFF_ALGORITHM, '--numstat', mergeBase], worktreePath);
 
   // untracked 수집 → 정식 new-file 헤더 합성(§2 R4).
   // F1: -z + quotepath=false로 특수문자 untracked 파일명을 원문 파싱.
-  const utRes = await git(
-    ['-c', 'core.quotepath=false', 'status', '--porcelain', '-uall', '-z'],
-    worktreePath,
-  );
+  const utRes = shown
+    ? await readFiles(['status', '--porcelain', '-uall', '-z', '--ignore-submodules=dirty'], worktreePath, true)
+    : await git(['-c', 'core.quotepath=false', 'status', '--porcelain', '-uall', '-z'], worktreePath);
   const untracked: string[] = [];
-  for (const e of parsePorcelainZ(utRes.stdout)) {
+  const entries = parsePorcelainZ(utRes.stdout);
+  for (const e of entries) {
     if (e.xy === '??') untracked.push(e.path);
   }
+  const counted = shown
+    ? (await readNumstat(worktreePath, mergeBase, entries, true)).rows
+    : parseNumstat((await git(['diff', DIFF_ALGORITHM, '--numstat', mergeBase], worktreePath)).stdout);
 
   let diffText = diffRes.stdout;
   const truncated: string[] = [];
@@ -583,12 +629,12 @@ async function readDiff(
     files.push({ ...final, digest: fileDigest(final) });
   }
 
-  const collected = await collectSnapshot(targetRepoPath);
+  const collected = await collectSnapshot(targetRepoPath, shown);
   // A nested task's diff names the task branch it applies onto (#3021).
   const snapshot = nestedTarget
     ? { ...collected, nestedParent: { title: nestedTarget.parentTitle, branch: nestedTarget.parentBranch } }
     : collected;
-  const numstat = [...parseNumstat(numRes.stdout), ...extraNumstat];
+  const numstat = [...counted, ...extraNumstat];
 
   return { ok: true, files, numstat, snapshot, truncated, unsupported };
 }
@@ -1039,12 +1085,17 @@ export function registerDiffHandlers(opts: { listTasks?: DiffNestedDeps['listTas
       async (
         _event: Electron.IpcMainInvokeEvent,
         cwd: unknown,
-      ): Promise<{ ok: true; repoPath: string } | { ok: false }> => {
+        requested: unknown,
+      ): Promise<{ ok: true; repoPath: string } | { ok: false; unread?: true }> => {
         if (typeof cwd !== 'string' || !cwd) return { ok: false };
         // F2 (#615): confine the renderer path before it reaches `git -C`.
         const safeCwd = await resolveAccessiblePath(cwd);
         if (!safeCwd) return { ok: false };
-        const r = await git(['rev-parse', '--show-toplevel'], safeCwd);
+        // The file tree asks this by itself whenever the pane changes folder,
+        // so a repository at a network address is not read, as for the badge. A
+        // bare one, which has no files to show, is none.
+        if (requested !== true && await networkRepoRefusal(safeCwd)) return { ok: false, unread: true };
+        const r = await git(['-c', 'safe.bareRepository=explicit', 'rev-parse', '--show-toplevel'], safeCwd);
         // git answers a mapped drive's folder as its share: spelled from the drive again.
         const top = r.code === 0 && r.stdout.trim() ? localSpelling(r.stdout.trim(), safeCwd) : null;
         return top ? { ok: true, repoPath: top } : { ok: false };
@@ -1081,6 +1132,7 @@ export function registerDiffHandlers(opts: { listTasks?: DiffNestedDeps['listTas
         const repoPaths = await scanRepos(
           safeCwd,
           async (dir) => {
+            if (await networkRepoRefusal(dir)) return null;
             const r = await git(['rev-parse', '--show-toplevel'], dir);
             return r.code === 0 && r.stdout.trim() ? localSpelling(r.stdout.trim(), dir) : null;
           },

@@ -141,8 +141,11 @@ export interface HeldDeliveryListResult {
 /** One pane's held count for one task, as the renderer's chip reads it. */
 export interface HeldDeliveryCount {
   ptyId: string;
+  /** '' for a notice of wmux's own left in the pane's input box: it belongs to no stored message. */
   taskId: string;
   count: number;
+  /** One of them sits in the pane's input box, not submitted: an Enter there sends it. */
+  inBox?: true;
   /** The task's sender pane, when known: it shows the "Waiting for" chip. */
   fromPaneId?: string;
   /** The sender tab in that pane, when known: only it shows the chip. */

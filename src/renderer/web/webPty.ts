@@ -44,6 +44,7 @@ import {
   STALE_REPLAY_DISPLAY_RESETS,
   staleReplayResetLevel,
 } from '../../shared/terminal/staleReplayModeReset';
+import { PANE_STREAM_COMPRESS_QUERY, PANE_STREAM_UNREADABLE_LIMIT, canInflateFrames, createFrameOrder } from '../../shared/terminal/paneStreamFrames';
 import { isFocusReport } from './viewerParser';
 import { FOLDER_TRUST_LAUNCH_REFUSAL } from '../../shared/folderTrustWording';
 import { isRefused, requestInitFor, type WebCredential } from './webCredential';
@@ -197,6 +198,9 @@ export function createWebPty(deps: WebPtyDeps) {
   const viewerVisible = new Map<string, boolean>();
   const streams = new Map<string, Stream>();
   const failures = new Map<string, number>();
+  /** Frames of a pane that could not be read, over the life of the page: a
+   *  snapshot that arrives between two of them clears `failures`, not this. */
+  const unreadableFrames = new Map<string, number>();
   const failed = new Set<string>();
   const geometry = new Map<string, PaneGeometry>();
   const gates = new Map<string, SnapshotGate>();
@@ -250,7 +254,8 @@ export function createWebPty(deps: WebPtyDeps) {
   };
 
   const streamUrl = (ptyId: string): string => {
-    const base = `/api/stream?session=${encodeURIComponent(ptyId)}`;
+    const compress = canInflateFrames() && (unreadableFrames.get(ptyId) ?? 0) < PANE_STREAM_UNREADABLE_LIMIT;
+    const base = `/api/stream?session=${encodeURIComponent(ptyId)}${compress ? PANE_STREAM_COMPRESS_QUERY : ''}`;
     switch (credential.kind) {
       // A device credential is durable: it never goes into a URL.
       case 'device': return `${base}&ticket=${encodeURIComponent(ticket)}`;
@@ -291,6 +296,8 @@ export function createWebPty(deps: WebPtyDeps) {
   const streamFailed = (ptyId: string, stream: Stream) => {
     const n = (failures.get(ptyId) ?? 0) + 1;
     failures.set(ptyId, n);
+    // Frames of this stream that are still waiting their turn come to nothing.
+    stream.gen = -1;
     stream.es = null;
     if (n >= STREAM_FAIL_LIMIT) {
       failed.add(ptyId);
@@ -320,7 +327,28 @@ export function createWebPty(deps: WebPtyDeps) {
       const es = createEventSource(streamUrl(ptyId));
       stream.es = es;
       let snapshotGate: SnapshotGate | undefined;
-      es.addEventListener('meta', (ev) => {
+      // Compressed frames inflate asynchronously; every frame keeps its turn.
+      const order = createFrameOrder((err) => {
+        if (!current()) return;
+        console.error('[wmux web] pane stream frame', err);
+        try { es.close(); } catch { /* closed */ }
+        unreadableFrames.set(ptyId, (unreadableFrames.get(ptyId) ?? 0) + 1);
+        streamFailed(ptyId, stream);
+      });
+      const onBytes = (event: 'snapshot' | 'data', take: (bytes: Uint8Array) => void) => {
+        const read = (ev: MessageEvent): Uint8Array | null => {
+          try { return b64ToBytes(String(ev.data)); } catch { return null; }
+        };
+        es.addEventListener(event, (ev) => {
+          const bytes = read(ev);
+          if (bytes) order.run(() => { if (current()) take(bytes); });
+        });
+        es.addEventListener(`z${event}`, (ev) => {
+          const bytes = read(ev);
+          if (bytes) order.inflate(bytes, (inflated) => { if (current()) take(inflated); });
+        });
+      };
+      es.addEventListener('meta', (ev) => order.run(() => {
         if (!current()) return;
         let meta: Record<string, unknown>;
         try { meta = JSON.parse(String(ev.data)) as Record<string, unknown>; } catch { return; }
@@ -339,11 +367,8 @@ export function createWebPty(deps: WebPtyDeps) {
             ...(typeof meta.resumeAgent === 'string' ? { resumeAgent: meta.resumeAgent } : {}),
           };
         }
-      });
-      es.addEventListener('snapshot', (ev) => {
-        if (!current()) return;
-        let bytes: Uint8Array;
-        try { bytes = b64ToBytes(String(ev.data)); } catch { return; }
+      }));
+      onBytes('snapshot', (bytes) => {
         failures.delete(ptyId);
         // The snapshot starts the stream over; live bytes continue it through
         // the same decoder, so a character split across the boundary survives.
@@ -354,10 +379,7 @@ export function createWebPty(deps: WebPtyDeps) {
         emitData(ptyId, RIS + stream.decoder.decode(bytes, { stream: true }) + snapshotTail(snapshotGate), true);
         for (const l of [...flushListeners]) l(ptyId, bytes.length);
       });
-      es.addEventListener('data', (ev) => {
-        if (!current()) return;
-        let bytes: Uint8Array;
-        try { bytes = b64ToBytes(String(ev.data)); } catch { return; }
+      onBytes('data', (bytes) => {
         const text = stream.decoder.decode(bytes, { stream: true });
         if (text) emitData(ptyId, text, false);
       });

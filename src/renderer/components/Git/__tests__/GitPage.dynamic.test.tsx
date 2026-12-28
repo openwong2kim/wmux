@@ -127,6 +127,22 @@ describe('Git page', () => {
     expect(tab('prs').getAttribute('aria-selected')).toBe('true');
   });
 
+  it('shows no repo, and none in its place, for a pane whose repo is not read', async () => {
+    const api = (window as unknown as { electronAPI: { diff: { resolveRepo: ReturnType<typeof vi.fn> }; worktree: { list: ReturnType<typeof vi.fn> } } }).electronAPI;
+    api.diff.resolveRepo.mockImplementation(async (cwd: string) => (cwd === '/code/unread' ? { ok: false, unread: true } : { ok: true, repoPath: cwd }));
+    act(() => useStore.setState({ workspaces: [workspace('a', '/code/unread')], startupDirectory: '/code/alpha', gitPage: { ...initialGitPageState(), tab: 'worktrees' } }));
+    act(() => root.render(createElement(GitPage)));
+    await settle();
+    expect(api.diff.resolveRepo).toHaveBeenCalledWith('/code/unread');
+    expect(api.worktree.list).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain('alpha');
+    // Any other folder outside a repo still hands over to the starting directory.
+    api.diff.resolveRepo.mockImplementation(async (cwd: string) => (cwd === '/code/plain' ? { ok: false } : { ok: true, repoPath: cwd }));
+    act(() => useStore.setState({ workspaces: [workspace('a', '/code/plain')] }));
+    await settle();
+    expect(api.worktree.list).toHaveBeenCalledWith('/code/alpha');
+  });
+
   it('the header leads with owner/repo as a link to it, and the open counts', async () => {
     const issues = Array.from({ length: 100 }, (_, i) => ({
       number: i + 1, title: `i${i}`, state: 'open', author: 'a', labels: [], assignees: [], updatedAt: '2026-10-01T00:00:00Z',

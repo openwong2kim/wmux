@@ -6,6 +6,8 @@ export interface WorkflowDispatchBinding extends WorkflowTaskBinding {
   tainted: boolean;
   repoKey: string;
   baseSha?: string;
+  /** What its steps' text, and the earlier step's result, come from. */
+  readFolders?: string[];
   onStartFailed(reason: string): void;
 }
 export type WorkflowFanout = (params: Record<string, unknown>, ctx: RpcContext, binding: WorkflowDispatchBinding) => Promise<unknown>;

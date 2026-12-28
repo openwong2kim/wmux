@@ -397,6 +397,46 @@ screen owns the keyboard. Every method except `capabilities`, `listApps`,
 `releaseInput` and `configure` then answers `window_not_focused` and says
 the screen is locked.
 
+## Without the front
+
+What an agent can still do while Settings › Computer use › Bring windows to
+the front keeps it in the background (`foreground: 'refuse'`, above; an
+action that needs more answers `front_not_allowed`):
+
+| Target | Works | Does not |
+| --- | --- | --- |
+| Any app | listing, reading the tree, screenshots, `setValue`, pressing an element that has a press action, single and double click, scroll, `type`, `pressKey`, `hotkey` | any other button, a triple click, a window that is minimized, hidden or on another Space, `openApp` |
+| Chrome and other Chromium browsers | the same | shortcuts with Command; on macOS 14 all keys |
+| Electron | the same | scroll, shortcuts with Command; on macOS 14 all keys |
+| Terminals that can turn on Secure Keyboard Entry | reading, clicks, scroll | keys |
+| Apps that read the real pointer (Tk, LibreOffice) | reading, `setValue`, press actions, keys | clicks, scroll |
+
+Clicks and keys are also refused for a window of the app the person has in
+front when another of its windows has the focus.
+
+## Only while the person is away
+
+With `awayMs` (protocol) the helper answers `front_not_allowed` while the
+person used the keyboard or the mouse within that time: for `openApp`, and
+for input that may be real (`foreground: 'allow'`). Background input goes on.
+
+- **Whose input it is.** The HID idle time holds only the latest input, and a
+  posted event can reset it. So it is read before every post, for keys and
+  pointer apart, and input that no post explains is the person's
+  (`PersonInput` in ComputerUseCore). It needs no further permission.
+- **When they come back.** It is asked again before every key, chunk of text,
+  click and scroll notch, and before an app is brought forward. After real
+  input the agent's app stays in front, so `AwayFront` remembers the app and
+  window the person left and gives them the front at their first input: within
+  50 ms between two actions, or as soon as the running one has stopped.
+- **Limits.** Typing of theirs while the helper itself is typing shows only
+  when that ends; a moved mouse shows at once. An app that comes forward
+  again later is not sent back. A step that has begun to bring an app forward
+  finishes that (half a second at most) before it stops; `openApp` starts the
+  app in the background then, and an app that activates itself keeps the front
+  until it has started. wmux quitting while the screen is locked leaves the
+  front as it is.
+
 ## openApp
 
 `openApp { app }` is an optional method (protocol `OPTIONAL_HELPER_METHODS`),

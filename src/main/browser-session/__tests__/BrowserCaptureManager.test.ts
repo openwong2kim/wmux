@@ -199,6 +199,20 @@ describe('BrowserCaptureManager', () => {
     expect(mgr.getConsole(1)).toEqual([]);
   });
 
+  it('a stopped download outlives a dropped capture and one that never began, and is told once', async () => {
+    const download = (name: string) => ({ name, host: 'files.example' });
+    mgr.noteDownload(1, download('early.zip'));
+    await mgr.ensure(1);
+    mgr.noteDownload(1, download('held.zip'));
+    mgr.drop(1);
+    mgr.noteDownload(1, download('between.zip'));
+    await mgr.ensure(1);
+    expect(mgr.drainLifecycle(1).map((e) => e.download?.name)).toEqual(['early.zip', 'held.zip', 'between.zip']);
+    mgr.drop(1);
+    await mgr.ensure(1);
+    expect(mgr.drainLifecycle(1)).toEqual([]);
+  });
+
   it('debugger detach (e.g. DevTools opened) drops capture (C4)', async () => {
     await mgr.ensure(1);
     emit(fakeWc!, 'Runtime.consoleAPICalled', { type: 'log', args: [{ type: 'string', value: 'x' }] });

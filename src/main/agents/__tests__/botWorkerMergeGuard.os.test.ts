@@ -18,6 +18,7 @@ import { clearedLaunchLine,
   isQuotable,
   isSingleCommand,
   noteBotWorkerSession,
+  botWorkerTaskOf,
   reloadBotWorkerSessionsForTests,
   spliceSettingsFlag,
   withBotWorkerMergeGuard,
@@ -380,6 +381,17 @@ describe('bot worker sessions survive a restart', () => {
     reloadBotWorkerSessionsForTests();
     expect(botWorkerSessionRecord('daemon-launch', dir)?.taskId).toBe('wtask-abc-12345678');
     expect(botWorkerSessionRecord('daemon-split', dir)).not.toHaveProperty('taskId');
+    // Only the first is a worker's: the owner's own shell beside it, and a
+    // pane of no bot task (an ordinary fan-out worker's too), are not.
+    expect(botWorkerTaskOf('daemon-launch', dir)).toBeDefined();
+    expect(botWorkerTaskOf('daemon-split', dir)).toBeUndefined();
+    expect(botWorkerTaskOf('daemon-human', dir)).toBeUndefined();
+    // On codex too.
+    noteBotWorkerSession('daemon-codex', 'ws-task', dir, { agent: 'codex', cwd: dir, taskId: 'wtask-abc-12345679' });
+    expect(botWorkerTaskOf('daemon-codex', dir)).toBeDefined();
+    // A claude the owner opens beside it is guarded, and stays the owner's.
+    noteBotWorkerSession('daemon-owner-wsl', 'ws-task', dir, { wsl: true });
+    expect(botWorkerTaskOf('daemon-owner-wsl', dir)).toBeUndefined();
   });
 
   it('keeps the conversation the launch line pinned and the mode it started in across a restart', () => {
@@ -411,6 +423,8 @@ describe('bot worker sessions survive a restart', () => {
       expect(() => guardSessionLaunch('daemon-anyone', 'codex resume && claude', { dir })).toThrow(/codex is not started again/);
       expect(() => guardRefireLine('daemon-anyone', 'codex "$(cat \'/p\')"', { dir })).toThrow(/codex is not re-fired/);
       expect(botWorkerForCreate({ workspaceId: 'ws-any' }, { dir, isBotTaskWorkspace: () => false })).toEqual({ workspaceId: 'ws-any', strict: false });
+      // The owner's panes stay theirs.
+      expect(botWorkerTaskOf('daemon-human', dir)).toBeUndefined();
       expect(() => noteBotWorkerSession('daemon-new', 'ws-task', dir)).toThrow(/sessions record is unreadable/);
       expect(fs.readFileSync(botWorkerSessionsPath(dir), 'utf8')).toBe(bad);
     }

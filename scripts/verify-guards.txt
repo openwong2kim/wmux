@@ -5,6 +5,10 @@
 # one it imports. scripts/verify.sh therefore runs every file listed here on
 # every change, after the related tests.
 #
+# A guard named `<rule>.guard.test.ts` (`.guard.os.test.ts` in the integration
+# lane) or `.driftguard.test.` is found by its name: name a new one so, and it
+# needs no line. This list is for the guards with other names.
+#
 # One path per line, relative to the repository root; `#` starts a comment.
 # Only main-lane tests (vitest.config.ts), not *.runtime.test.* files.
 #
@@ -57,3 +61,39 @@ scripts/__tests__/testCdpOptIn.guard.test.mjs
 # It reads the workflow, main.rs and hookFlavours.ts as text, so a workflow
 # edit is not a change it imports.
 scripts/__tests__/buildNativeHooks.os.test.mjs
+
+# Rules checked by a scan of the source tree, a stylesheet or locale folder, or
+# the workflows: which file may call what, who reads a new kind, colours and
+# sizes, which commands and channels are declared.
+scripts/__tests__/internalDocGuard.os.test.mjs
+scripts/__tests__/nativeCorePanicContainment.test.mjs
+scripts/__tests__/sourceControlBytes.os.test.mjs
+scripts/__tests__/workflowSecurity.test.mjs
+src/daemon/__tests__/DaemonPipeServer.a2aFirstParty.os.test.ts
+src/daemon/__tests__/DaemonSessionManager.listeners.test.ts
+src/daemon/__tests__/daemonExecuteWall.test.ts
+src/main/a2a/__tests__/taskSupervisorGrantReach.test.ts
+src/main/account/__tests__/storeAccountLoginStatus.test.ts
+src/main/browser-session/__tests__/pageTyping.os.test.ts
+src/main/factory/__tests__/guestEnumerations.test.ts
+src/main/ipc/__tests__/rpcInvokeAllowlist.test.ts
+src/main/lanlink/__tests__/remoteInboxNoPaste.test.ts
+src/main/mcp/__tests__/firstParty.test.ts
+src/main/mcp/__tests__/internalCli.test.ts
+src/main/pipe/__tests__/RpcDispatchProvenance.sourceInvariant.test.ts
+src/main/pipe/handlers/__tests__/a2a.rpc.callerWorkspace.test.ts
+src/mcp/__tests__/fanout.test.ts
+src/mcp/playwright/__tests__/workspaceScope.test.ts
+src/renderer/__tests__/chromeOverflowClip.test.ts
+src/renderer/__tests__/reducedMotionCss.test.ts
+src/renderer/__tests__/sheetFrame.test.ts
+src/renderer/__tests__/themeTextContrast.test.ts
+src/renderer/__tests__/tokenDiscipline.test.ts
+src/renderer/components/Settings/__tests__/tokenUsageCssTokens.test.ts
+src/renderer/components/Settings/__tests__/tokenUsageLocaleKeys.test.ts
+src/renderer/components/__tests__/chromeHitArea.test.ts
+src/renderer/i18n/__tests__/crossPcLinkLocale.test.ts
+src/renderer/i18n/__tests__/pcRailColumnLocale.test.ts
+src/renderer/utils/__tests__/paneShellCallSites.test.ts
+src/shared/__tests__/a2aTaskSupervisor.test.ts
+src/shared/__tests__/spawnPtySeam.test.ts

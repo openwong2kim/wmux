@@ -1,5 +1,7 @@
 import type { Page, Frame, Locator, ElementHandle } from 'playwright-core';
 import { buildDomSnapshotExpression, readDomSnapshotPayload } from './dom-intelligence';
+import { queryPattern } from './queryPattern';
+import { resolveByNode } from './nodeLookup';
 import type { RpcFrameRef } from './rpcFrames';
 import {
   describeRetiredRef,
@@ -107,22 +109,18 @@ function queryFilterNote(q: string): string {
   return `(q=${JSON.stringify(q)}: matching nodes and their ancestors only)`;
 }
 
-/**
- * Said when `q` reaches a route that cannot honor it.
- *
- * The DOM listing is a flat rendering with no tree to prune, so the only two
- * choices are this note or a full listing the caller reads as a filtered one.
- * Shared with inspection.ts, which reaches the same listing by two more routes.
- */
-export const DOM_LISTING_Q_NOTE =
-  '(note: q ignored — the a11y tree was unavailable, returning the unfiltered DOM interactive listing)';
+/** queryFilterNote for the DOM listing, which is flat: no ancestors to keep. */
+export function domListingQueryNote(q: string): string {
+  const { note } = queryPattern(q);
+  return `${note ? `${note}\n` : ''}(q=${JSON.stringify(q)}: matching elements only)`;
+}
 
 /**
  * Said when `probeHover` reaches a route that cannot honor it.
  *
  * The DOM listing still MARKS its triggers (the phase-1 scan runs in-page), but
  * the probe needs remote handles and a CDP Input lane, which this route has
- * neither of. Same honesty rule as DOM_LISTING_Q_NOTE: a caller who spent the
+ * neither of. Said so because a caller who spent the
  * flag and sees no items would otherwise read that as "these menus are empty".
  */
 export const DOM_LISTING_PROBE_HOVER_NOTE =
@@ -1470,90 +1468,21 @@ export interface QueryPlan {
   note: string;
 }
 
-/**
- * Longest regex source `q` will compile.
- *
- * The pattern is caller text compiled into this process's regex engine, so it
- * is an untrusted program: the cap plus the nested-quantifier refusal below
- * keep a snapshot from being turned into an unbounded CPU burn.
- */
-const MAX_Q_REGEX_SOURCE = 200;
-
 export function queryMatcher(q: string): QueryPlan {
-  const asRegex = /^\/(.+)\/([gimsuy]*)$/.exec(q);
-  let refused = '';
-  if (asRegex) {
-    const source = asRegex[1];
-    if (source.length > MAX_Q_REGEX_SOURCE) {
-      refused = `the pattern is longer than ${MAX_Q_REGEX_SOURCE} characters`;
-    } else if (hasNestedQuantifier(source)) {
-      refused = 'the pattern quantifies an already-quantified group, which can backtrack forever';
-    } else {
-      try {
-        // `g` AND `y` are dropped. Both keep `lastIndex` across calls, and this
-        // ONE compiled regex is tested against every node in the tree — with
-        // either flag on, a match on one node moves the start position for the
-        // next one, so nodes further down are silently skipped. `y` also
-        // anchors at that position, which is not what `/x/y` asks for here.
-        const re = new RegExp(source, asRegex[2].replace(/[gy]/g, ''));
-        return {
-          // Belt and braces: no flag left can set lastIndex, but a regex reused
-          // across a whole tree must not depend on that staying true.
-          matches: (node) => {
-            re.lastIndex = 0;
-            return re.test(searchableText(node));
-          },
-          note: '',
-        };
-      } catch {
-        refused = 'the pattern does not compile';
-      }
-    }
+  const { regex, literal, note } = queryPattern(q);
+  if (regex) {
+    const re = new RegExp(regex.source, regex.flags);
+    return {
+      // Belt and braces: no flag left can set lastIndex, but a regex reused
+      // across a whole tree must not depend on that staying true.
+      matches: (node) => {
+        re.lastIndex = 0;
+        return re.test(searchableText(node));
+      },
+      note,
+    };
   }
-  const needle = q.toLowerCase();
-  return {
-    matches: (node) => searchableText(node).toLowerCase().includes(needle),
-    note: refused ? `(note: q read as literal text — ${refused})` : '',
-  };
-}
-
-/**
- * Is a quantifier applied to a group that already contains one?
- *
- * `(a+)+` and friends are the shape whose backtracking is exponential in the
- * length of the subject. Deliberately conservative — a false positive costs
- * the caller the regex reading and says so, while a false negative costs the
- * snapshot process an unbounded loop it cannot be interrupted out of.
- */
-function hasNestedQuantifier(source: string): boolean {
-  const groupStarts: number[] = [];
-  for (let i = 0; i < source.length; i++) {
-    const c = source[i];
-    if (c === '\\') {
-      i++;
-      continue;
-    }
-    if (c === '[') {
-      // A character class holds no groups and no quantifiers of its own.
-      while (i < source.length && source[i] !== ']') {
-        if (source[i] === '\\') i++;
-        i++;
-      }
-      continue;
-    }
-    if (c === '(') {
-      groupStarts.push(i);
-      continue;
-    }
-    if (c === ')') {
-      const start = groupStarts.pop();
-      if (start === undefined) continue;
-      const after = source[i + 1];
-      if (after !== '*' && after !== '+' && after !== '{') continue;
-      if (/(?:^|[^\\])[*+{]/.test(source.slice(start + 1, i))) return true;
-    }
-  }
-  return false;
+  return { matches: (node) => searchableText(node).toLowerCase().includes(literal), note };
 }
 
 function searchableText(node: AXNode): string {
@@ -2556,6 +2485,7 @@ export async function generateSnapshot(
         page,
         buildDomSnapshotExpression(undefined, {
           ...(options?.filter && { filter: options.filter }),
+          ...(options?.q && { q: options.q }),
           stable: { prior: priorRefDescriptors(domKey, 0), nextRef: nextRefFor(domKey, 0) },
           withEntries: true,
         }),
@@ -2568,11 +2498,7 @@ export async function generateSnapshot(
       if (format === 'aria') {
         domSnapshot = `(note: aria format unavailable — the a11y tree collapsed, returning the DOM interactive listing)\n${domSnapshot}`;
       }
-      // The listing is flat, with no tree to prune, so `q` cannot be honored on
-      // this route either. Said here for the same reason inspection.ts says it
-      // on its own two DOM-listing branches: a full listing returned to a
-      // caller who asked a question reads as the answer to that question.
-      if (options?.q) domSnapshot = `${DOM_LISTING_Q_NOTE}\n${domSnapshot}`;
+      if (options?.q) domSnapshot = `${domListingQueryNote(options.q)}\n${domSnapshot}`;
       // Same reason, for the flag that costs the caller ~5 s of budget.
       if (options?.probeHover) {
         domSnapshot = `${DOM_LISTING_PROBE_HOVER_NOTE}\n${domSnapshot}`;
@@ -3168,6 +3094,11 @@ async function resolveRefViaAxMap(
   }
 
   if (count === 0) {
+    const same = await resolveByNode(page, frameRoot, target, timeout);
+    if (same) {
+      if (recovered) notes?.push(recovered);
+      return same;
+    }
     // Never on the replay lane: strictCount exists to refuse a stand-in there.
     if (!allowTextEntrySwap || strictCount) return null;
     const swapped = await resolveSwappedTextEntry(root, target, refs, timeout);

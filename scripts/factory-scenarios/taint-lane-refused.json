@@ -157,9 +157,6 @@
         "ref": {
           "issue": 7
         },
-        "actor": {
-          "kind": "github"
-        },
         "payload": {
           "author": "octo",
           "title": "Add a widget",

@@ -12,6 +12,7 @@
 // grammar (1 hour, 1 day, 1 week, until it changes). Only an item the inbox
 // lists (waiting or stale) can be snoozed, so the inbox's rows say which.
 // Read on open and again on every bot event.
+import { SavedFromLine } from './SavedFromLine';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ElectronAPI } from '../../../preload/preload';
 import { WORK_ITEM_LIMITS, type OwnerWorkItemFailure, type OwnerWorkItemsResult, type WorkItemEvent, type WorkItemLinkView, type WorkItemStatus, type WorkItemView } from '../../../shared/botWorkItem';
@@ -151,7 +152,7 @@ function failureText(code: OwnerWorkItemFailure['code'], t: T): string {
   return t('botsPage.items.failed');
 }
 
-export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, onClose, onOpenAsk, itemAsk, style, tasks }: {
+export default function BotsWorkPanel({ botId, workspaceId, name, t, tabs, readOnly, onClose, onOpenAsk, itemAsk, style, tasks }: {
   botId: string;
   /** The bot's tasks: an item's task names the worker whose pane may hold it. */
   tasks?: readonly BotTaskView[];
@@ -159,6 +160,8 @@ export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, o
   /** The bot's name. */
   name: string;
   t: T;
+  /** Items | Files, in the head's place while the list shows. */
+  tabs?: React.ReactNode;
   /** The bots are off: read only. */
   readOnly: boolean;
   onClose: () => void;
@@ -221,9 +224,11 @@ export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, o
             <IconChevronDir dir="left" size={14} />
           </button>
         )}
-        <span className="min-w-0 flex-1 truncate text-[13px] font-[var(--title-weight,500)] text-[var(--text-main)]">
-          {open ? `#${open.n}` : t('botsPage.items.title')}
-        </span>
+        {!open && tabs ? tabs : (
+          <span className="min-w-0 flex-1 truncate text-[13px] font-[var(--title-weight,500)] text-[var(--text-main)]">
+            {open ? `#${open.n}` : t('botsPage.items.title')}
+          </span>
+        )}
         <button type="button" data-bots-work-close onClick={onClose} aria-label={t('botsPage.items.close')} title={t('botsPage.items.close')} className={`wmux-bots-icon-button ${FOCUS_RING}`}>
           <IconX size={14} />
         </button>
@@ -501,6 +506,7 @@ function WorkItemDetail({ item, held, botId, workspaceId, name, t, readOnly, sno
           <p className="whitespace-pre-wrap">{item.note}</p>
         </div>
       )}
+      <SavedFromLine botId={botId} texts={[item.title, item.doneMeans, item.note, item.waitingOn]} unseen={item.status === 'waiting' ? [] : [item.waitingOn]} t={t} disabled={readOnly} />
       {!readOnly && (
         picking ? (
           <div role="group" aria-label={t('botsPage.items.snoozeFor')} data-bots-work-snooze-choices className="wmux-bots-work-actions" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setPicking(false); } }}>

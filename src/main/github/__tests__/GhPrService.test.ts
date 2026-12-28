@@ -17,15 +17,15 @@ afterEach(() => {
   forge.hosts = { gh: new Set(), glab: new Map() };
 });
 
-type ExecCall = { cmd: string; args: string[] };
+type ExecCall = { cmd: string; args: string[]; env: NodeJS.ProcessEnv };
 
 function makeService(
   handler: (args: string[]) => { stdout: string } | Error,
   nowRef: { t: number } = { t: 1000 },
 ) {
   const calls: ExecCall[] = [];
-  const exec = vi.fn(async (cmd: string, args: string[]) => {
-    calls.push({ cmd, args });
+  const exec = vi.fn(async (cmd: string, args: string[], { env }: { env: NodeJS.ProcessEnv }) => {
+    calls.push({ cmd, args, env });
     const r = handler(args);
     if (r instanceof Error) throw r;
     return r;
@@ -62,6 +62,13 @@ const LIST_JSON = JSON.stringify([
 ]);
 
 describe('mapGhListItem / mapGhDetail — 매핑 계약', () => {
+  it('a check that could not start, needs an action or went stale is failing', () => {
+    const [item] = JSON.parse(LIST_JSON) as Parameters<typeof mapGhListItem>[0][];
+    for (const conclusion of ['STARTUP_FAILURE', 'ACTION_REQUIRED', 'STALE']) {
+      expect(mapGhListItem({ ...item, statusCheckRollup: [{ status: 'COMPLETED', conclusion }] })?.checks, conclusion).toBe('failing');
+    }
+  });
+
   it('state·draft·checks·reviewDecision 매핑, malformed는 null', () => {
     const arr = JSON.parse(LIST_JSON) as Parameters<typeof mapGhListItem>[0][];
     const a = mapGhListItem(arr[0])!;
@@ -277,6 +284,8 @@ describe('GhPrService — 목록 TTL·상세 updatedAt 캐시', () => {
     }, nowRef);
     const r1 = await svc.listPrs('D:/r');
     expect(r1.ok && r1.prs.length).toBe(2); // malformed 1건 필터.
+    // gh asks git for the repository, as in every read of wmux's own.
+    expect(calls.map((c) => c.env.COMMAND_HOOK_LOCK)).toEqual(['true']);
     await svc.listPrs('D:/r');
     expect(calls.filter((c) => c.args[1] === 'list').length).toBe(1);
     nowRef.t = 31_000;

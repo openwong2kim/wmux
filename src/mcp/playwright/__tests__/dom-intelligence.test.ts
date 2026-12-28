@@ -76,7 +76,7 @@ describe('getSmartSnapshotViaEval', () => {
     expect(script).toContain('assignStableRefs');
     expect(script).toContain('assigned.refs[i]');
     expect(script).toContain('button'); // INTERACTIVE_SELECTOR embedded
-    expect(script).toContain('slice(0, 100)');
+    expect(script).toContain('capListed');
   });
 
   it('populates elementCache so getLocatorByRef resolves after a null->page flip', async () => {

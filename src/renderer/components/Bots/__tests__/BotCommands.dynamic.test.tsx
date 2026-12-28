@@ -50,6 +50,12 @@ describe('BotCommands', () => {
     expect($('[data-bots-profile-commands]')).toBeNull();
   });
 
+  it('is the switch for its files where it only keeps those: no rules', async () => {
+    await act(async () => root.render(<BotCommands row={row} t={t} port={fakePort({ available: false, files: true })} />));
+    expect($('[data-bots-profile-commands]')?.textContent).toContain('bots.files.switch');
+    expect($('[data-bot-commands-rules]')).toBeNull();
+  });
+
   it('the switch sends the owner\'s choice', async () => {
     const port = fakePort();
     await act(async () => root.render(<BotCommands row={row} t={t} port={port} />));

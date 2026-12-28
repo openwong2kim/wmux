@@ -7,7 +7,7 @@
 
 # wmux API Reference (generated)
 
-> **Generated from wmux v4.20.0 sources.** This file is produced by
+> **Generated from wmux v4.21.0 sources.** This file is produced by
 > `scripts/gen-api-reference.mjs` directly from the code — it lists every
 > RPC method, event type, required capability, and the key event-bus
 > constants exactly as the running daemon sees them. For the hand-curated
@@ -26,7 +26,7 @@ returns `EPERM`. Wire framing: newline-delimited JSON, one object per line.
 
 ## RPC methods
 
-Total: **343** methods (`ALL_RPC_METHODS` in
+Total: **348** methods (`ALL_RPC_METHODS` in
 `src/shared/rpc.ts`). Capability and risk class are read from
 `src/main/mcp/methodCapabilityMap.ts`:
 
@@ -340,7 +340,6 @@ Total: **343** methods (`ALL_RPC_METHODS` in
 | `daemon.phone.keepAwake` | `wmux.internal` |  |
 | `daemon.paneClose.set` | `wmux.internal` |  |
 | `daemon.phone.browserStream` | `wmux.internal` |  |
-| `daemon.workspaceFacts.set` | `wmux.internal` |  |
 | `daemon.botApprovals.set` | `wmux.internal` |  |
 | `daemon.botPrompts.set` | `wmux.internal` |  |
 | `daemon.moa.set` | `wmux.internal` |  |
@@ -411,6 +410,7 @@ Total: **343** methods (`ALL_RPC_METHODS` in
 | `bot.park` | `wmux.internal` |  |
 | `bot.resume` | `wmux.internal` |  |
 | `bot.interrupt` | `wmux.internal` |  |
+| `bot.addNow` | `wmux.internal` |  |
 | `room.post` | `wmux.internal` |  |
 | `room.read` | `wmux.internal` |  |
 | `room.search` | `wmux.internal` |  |
@@ -430,6 +430,7 @@ Total: **343** methods (`ALL_RPC_METHODS` in
 | `bot.stopMyWork` | `wmux.internal` |  |
 | `bot.resumeWorker` | `wmux.internal` |  |
 | `bot.workerMessage` | `wmux.internal` |  |
+| `bot.webRead` | `wmux.internal` |  |
 | `bot.paneSend` | `wmux.internal` |  |
 | `bot.questionClose` | `wmux.internal` |  |
 | `routine.set` | `wmux.internal` |  |
@@ -439,6 +440,7 @@ Total: **343** methods (`ALL_RPC_METHODS` in
 | `routine.ownerPause` | `wmux.internal` |  |
 | `routine.ownerRemove` | `wmux.internal` |  |
 | `routine.ownerRun` | `wmux.internal` |  |
+| `routine.ownerDropApp` | `wmux.internal` |  |
 | `workflow.create` | `wmux.internal` |  |
 | `workflow.read` | `wmux.internal` |  |
 | `workflow.advance` | `wmux.internal` |  |
@@ -448,9 +450,12 @@ Total: **343** methods (`ALL_RPC_METHODS` in
 | `botSecret.request` | `wmux.internal` |  |
 | `botSecret.list` | `wmux.internal` |  |
 | `botLogin.request` | `wmux.internal` |  |
+| `botApp.ask` | `wmux.internal` |  |
 | `skill.propose` | `wmux.internal` |  |
 | `skill.read` | `wmux.internal` |  |
 | `memory.update` | `wmux.internal` |  |
+| `folder.move` | `wmux.internal` |  |
+| `folder.propose` | `wmux.internal` |  |
 | `look.suggest` | `wmux.internal` |  |
 | `task.gate.run` | `task.write` | `a2a` |
 | `task.gate.cancel` | `task.write` | `a2a` |

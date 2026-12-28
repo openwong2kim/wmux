@@ -229,9 +229,8 @@ describe('CLIPBOARD_READ — macOS Finder file-copy path resolution', () => {
     copiedFile('file:///Users/foo/' + encodeURIComponent(nfd));
 
     const handler = getHandler(IPC.CLIPBOARD_READ);
-    // 한글은 SAFE_PATH_RE 밖 → pty용 단일따옴표 인용. 핵심 단언은 따옴표 안이
-    // NFC(완성형 '한글')이라는 것 — NFD였다면 자모가 분해돼 다른 문자열이 된다.
-    await expect(handler({} as never)).resolves.toBe("'/Users/foo/한글'");
+    // NFC (composed syllables): in NFD the letters come apart and this is another string.
+    await expect(handler({} as never)).resolves.toBe('/Users/foo/한글');
   });
 
   it('darwin readText fallback NFC-normalizes NFD text (Finder "경로명 복사")', async () => {
@@ -242,13 +241,13 @@ describe('CLIPBOARD_READ — macOS Finder file-copy path resolution', () => {
     await expect(handler({} as never)).resolves.toBe('/Users/foo/한글');
   });
 
-  it('single-quotes the resolved path when it contains spaces', async () => {
+  it('quotes the resolved path when it contains spaces', async () => {
     setPlatform('darwin');
     copiedFile('file:///.file/id=1');
     mockResolverStdout('/Users/foo/My Folder/file.txt\n');
 
     const handler = getHandler(IPC.CLIPBOARD_READ);
-    await expect(handler({} as never)).resolves.toBe("'/Users/foo/My Folder/file.txt'");
+    await expect(handler({} as never)).resolves.toBe('"/Users/foo/My Folder/file.txt"');
   });
 
   it('neutralizes shell metacharacters in filenames ($, backtick, ", ;) via single-quoting', async () => {
@@ -262,14 +261,22 @@ describe('CLIPBOARD_READ — macOS Finder file-copy path resolution', () => {
     await expect(handler({} as never)).resolves.toBe(`'/Users/foo/we$ird \`name";dir'`);
   });
 
-  it("escapes embedded single quotes with the POSIX '\\'' idiom", async () => {
+  it("keeps a name with an apostrophe in one pair of quotes, and escapes it where it needs single ones", async () => {
     setPlatform('darwin');
     copiedFile('file:///.file/id=1');
     mockResolverStdout("/Users/foo/it's here\n");
 
     const handler = getHandler(IPC.CLIPBOARD_READ);
-    // '...'가 '에서 닫히고 \' 리터럴을 잇고 다시 '로 열린다: 'it'\''s here'
-    await expect(handler({} as never)).resolves.toBe(`'/Users/foo/it'\\''s here'`);
+    await expect(handler({} as never)).resolves.toBe('"/Users/foo/it\'s here"');
+    mockResolverStdout("/Users/foo/it's $5\n");
+    await expect(handler({} as never)).resolves.toBe(`'/Users/foo/it'\\''s $5'`);
+  });
+
+  it('pastes nothing for a name with a control character, never the bare name', async () => {
+    setPlatform('darwin');
+    copiedFile('file:///tmp/one%09two.txt');
+    readText.mockResolvedValue('one\ttwo.txt');
+    await expect(getHandler(IPC.CLIPBOARD_READ)({} as never)).resolves.toBe('');
   });
 
   it('falls back to readText when the resolver fails (non-zero exit / timeout)', async () => {

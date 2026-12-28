@@ -43,6 +43,18 @@ describe('ForegroundLease', () => {
     expect(lease.label(20_000 + INPUT_LOCK_IDLE_MS + 1)).toBe('agent D');
   });
 
+  it('a request that sent nothing holds nobody up, and does not extend an earlier hold', () => {
+    const lease = new ForegroundLease();
+    const a = { key: 'a', label: 'agent A' };
+    const b = { key: 'b', label: 'agent B' };
+    lease.touch(lease.take(a, 0), 1_000, true);
+    expect(lease.label(1_000)).toBeNull();
+    lease.touch(lease.take(b, 1_000), 1_000);
+    lease.touch(lease.take(b, 14_000), 14_000, true);
+    expect(() => lease.take(a, 1_000 + INPUT_LOCK_IDLE_MS)).toThrow(/agent B/);
+    lease.take(a, 1_000 + INPUT_LOCK_IDLE_MS + 1);
+  });
+
   it('a touch after a stop cleared the lease, or by another agent, changes nothing', () => {
     const lease = new ForegroundLease();
     const a = { key: 'a', label: 'agent A' };
@@ -153,6 +165,8 @@ describe('foregroundCertain', () => {
     ['click: plain left', { action: 'click' as const }, false],
     ['click: explicit plain left', { action: 'click' as const, button: 'left' as const, clickCount: 1, modifiers: [] }, false],
     ['hotkey: with modifiers (a chord)', { action: 'hotkey' as const, modifiers: ['ctrl' as const] }, true],
+    ['hotkey: Ctrl and Shift in the background (the helper decides)', { action: 'hotkey' as const, modifiers: ['ctrl' as const, 'shift' as const], background: true }, false],
+    ['hotkey: Alt in the background', { action: 'hotkey' as const, modifiers: ['ctrl' as const, 'alt' as const], background: true }, true],
     ['hotkey: without modifiers (a plain key)', { action: 'hotkey' as const, modifiers: [] }, false],
     ['hotkey: modifiers left out', { action: 'hotkey' as const }, false],
     ['type: plain text', { action: 'type' as const, text: 'hello' }, false],

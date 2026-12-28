@@ -101,6 +101,7 @@ export function registerChatHandlers(
     [CHAT_IPC.snapshot]: (e, id, before) => trusted(e) && validId(id) &&
       (before === undefined || (Number.isSafeInteger(before) && before >= 0))
       ? rpc('daemon.transcript.snapshot', { id, ...(before === undefined ? {} : { before }) }, null) : null,
+    [CHAT_IPC.steps]: (e, id) => (trusted(e) && validId(id) ? rpc('daemon.transcript.steps', { id }, null) : null),
     [CHAT_IPC.subscribe]: async (e, id) => {
       if (!trusted(e) || !validId(id) || !client?.isConnected) return { ok: false, status: unavailable };
       const epoch = generation;

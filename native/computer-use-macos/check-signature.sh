@@ -42,7 +42,9 @@ NESTED_ENTITLEMENTS="$(codesign -d --entitlements - "$NESTED" 2>/dev/null || tru
 [ -z "$NESTED_ENTITLEMENTS" ] || fail "agent-desktop carries entitlements: $NESTED_ENTITLEMENTS"
 # The build host's macOS is later than the oldest one the helper supports, so
 # a minimum taken from the host would only show on a user's older Mac.
-NESTED_MINOS="$(vtool -show-build "$NESTED" 2>/dev/null | awk '$1 == "minos" { print $2; exit }')"
+# An Intel build for an old enough macOS names it in the older load command.
+NESTED_MINOS="$(vtool -show-build "$NESTED" 2>/dev/null \
+  | awk '$2 == "LC_VERSION_MIN_MACOSX" { old = 1 } $1 == "minos" || (old && $1 == "version") { print $2; exit }')"
 [ -n "$NESTED_MINOS" ] || fail "agent-desktop: no minimum macOS version in its build info"
 awk -v v="$NESTED_MINOS" 'BEGIN { split(v, p, "."); exit !((p[1] + 0) < 14 || ((p[1] + 0) == 14 && (p[2] + 0) == 0 && (p[3] + 0) == 0)) }' \
   || fail "agent-desktop requires macOS $NESTED_MINOS; the helper supports 14.0"

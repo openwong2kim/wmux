@@ -79,8 +79,45 @@ public static class ForegroundReturn
     /// <summary>The longest an action waits for the user to stop before answering user_input_active.</summary>
     public const int MaxPreWaitMs = 1000;
 
-    /// <summary>The bound of the WM_NULL round trip that lets the target handle our input before the front goes back.</summary>
+    /// <summary>The bound of the WM_NULL round trips that let the target handle our input before the front goes back.</summary>
     public const int InputHandledTimeoutMs = 200;
+
+    /// <summary>The same after a click or a wheel turn, which the target may handle slowly.</summary>
+    public const int PointerHandledTimeoutMs = 1000;
+
+    /// <summary>
+    /// After the round trips: how long to wait for a target that still has the
+    /// mouse. One that answers messages in the middle of handling the press (a
+    /// COM call does) answers all trips there. A dropdown keeps it for longer.
+    /// </summary>
+    public const int CaptureMs = 400;
+
+    /// <summary>What the agent hears when the user's input ended the wait.</summary>
+    public const string UserCame = "The user began to type or to move the mouse before the app had surely handled the input, so the window they had in front got the front back at once. Check whether the action took effect.";
+
+    /// <summary>One round trip waits this long, so that the user's input is noticed in between.</summary>
+    public const uint TripMs = 50;
+
+    /// <summary>
+    /// How many WM_NULL round trips show that the target has handled a batch of
+    /// `pointerEvents`. The thread answers a sent message between two events of
+    /// its queue, before the next event, so the first answer only says that it
+    /// is done with the one before: the front and the pointer would be gone
+    /// while it handles the button's release. Each trip covers one more event;
+    /// two are spare.
+    /// </summary>
+    public static int RoundTrips(int pointerEvents) => pointerEvents == 0 ? 1 : pointerEvents + 2;
+
+    /// <summary>
+    /// The target has handled our input, as far as can be told after `trips`
+    /// answers and `waitedMs`, or it takes too long. `sinceTripsMs`: since the
+    /// last of the needed answers.
+    /// </summary>
+    public static bool Handled(int pointerEvents, int trips, bool hasCapture, long waitedMs, long sinceTripsMs)
+    {
+        if (waitedMs >= (pointerEvents == 0 ? InputHandledTimeoutMs : PointerHandledTimeoutMs)) return true;
+        return trips >= RoundTrips(pointerEvents) && !(pointerEvents > 0 && hasCapture && sinceTripsMs < CaptureMs);
+    }
 
     /// <summary>
     /// How long the front stays with a Chromium window after keys were sent to

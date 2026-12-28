@@ -184,6 +184,34 @@ describe('diff:read — 워킹트리 대조·untracked 합성·스냅샷', { tim
   });
   afterEach(() => scn.cleanup());
 
+  it('a diff to apply holds what a commit would, with the content filter of the repository', async () => {
+    g(scn.repoRoot, ['config', 'filter.tidy.clean', 'sed -e /^out:/d']);
+    writeFileSync(join(scn.repoRoot, '.git', 'info', 'attributes'), '*.txt filter=tidy\n');
+    appendFileSync(join(scn.worktreePath, 'a.txt'), 'out: 1\n');
+    const read = async (mode?: string) => (await captured.get(IPC.DIFF_READ)!({}, scn.worktreePath, scn.targetHeadOid, mode)) as ReadLike & {
+      files: Array<{ hunks: Array<{ lines: string[] }> }>; numstat: Array<{ path: string; additions: number }>; snapshot: DiffApplyRequest['snapshot'];
+    };
+    const task = await read();
+    expect(task.numstat.find((r) => r.path === 'a.txt')?.additions).toBe(1);
+    expect(JSON.stringify(task.files)).not.toContain('out: 1');
+    const applied = await captured.get(IPC.DIFF_APPLY_HUNKS)!({}, { snapshot: task.snapshot, selections: [pick(task, 'a.txt', [0])] }, scn.worktreePath);
+    expect(applied).toMatchObject({ ok: true });
+    expect(readFileSync(join(scn.repoRoot, 'a.txt'), 'utf8')).toBe('a1\nCHANGED2\na3\na4\na5\n');
+    // One to look at counts like the badge beside the pane.
+    expect((await read('workspace')).numstat.find((r) => r.path === 'a.txt')?.additions).toBe(2);
+  });
+
+  it('a diff to apply is measured from the common commit whatever the repository sets up', async () => {
+    writeFileSync(join(scn.repoRoot, 'later.txt'), 'later\n');
+    g(scn.repoRoot, ['add', 'later.txt']);
+    g(scn.repoRoot, ['commit', '-q', '-m', 'later on main']);
+    // A setting no `-c` can take back: such a repository has no counts.
+    g(scn.repoRoot, ['config', 'lfs.extension.case.clean', 'cat']);
+    const read = async (mode?: string) => (await captured.get(IPC.DIFF_READ)!({}, scn.worktreePath, '', mode)) as { ok: boolean; numstat?: Array<{ path: string }> };
+    expect((await read('workspace')).ok).toBe(false);
+    expect((await read()).numstat?.map((r) => r.path).sort()).toEqual(['a.txt', 'b.txt', 'c.txt']);
+  });
+
   it('미커밋 3파일(수정2+untracked1)을 파일 트리·numstat로 반환', async () => {
     const read = captured.get(IPC.DIFF_READ)!;
     const res = (await read({}, scn.worktreePath, scn.targetHeadOid)) as {

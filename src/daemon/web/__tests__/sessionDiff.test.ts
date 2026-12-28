@@ -122,7 +122,7 @@ describe('collectSessionDiff', () => {
     expect(git.calls.map((c) => body(c.args))).toEqual([
       ['rev-parse', '--is-inside-work-tree', '--show-toplevel'],
       // Filter discovery, before anything reads working-tree content.
-      ['config', '--list', '--name-only', '-z'],
+      ['config', '--list', '-z'],
       ['diff', '--histogram', '--cached', '--no-ext-diff', '--no-textconv'],
       ['diff', '--histogram', '--no-ext-diff', '--no-textconv'],
       ['status', '--porcelain', '-z', '--untracked-files=all'],
@@ -208,6 +208,7 @@ describe('collectSessionDiff', () => {
     expect(env.GIT_ATTR_NOSYSTEM).toBe('1');
     // #7: never take .git/index.lock — a read must not block the agent's commit.
     expect(env.GIT_OPTIONAL_LOCKS).toBe('0');
+    expect(env.COMMAND_HOOK_LOCK).toBe('true');
   });
 
   it('★ PINS the locale, because git\'s messages are parsed', async () => {
@@ -475,6 +476,8 @@ describe('collectSessionDiff', () => {
     ]);
     // Keys that are not a filter command, and non-filter keys, are ignored.
     expect(parseFilterNames(`filter.x.somethingelse${NUL}core.bare${NUL}filter${NUL}`)).toEqual([]);
+    // With the values, as the listing is read.
+    expect(parseFilterNames(`filter.a.clean\nfilter.b.clean${NUL}filter.c.required${NUL}user.name\nfilter.d.clean${NUL}`)).toEqual(['a', 'c']);
   });
 
   it('★ a BROKEN repository is git-failed, not "this is not a git repository"', async () => {

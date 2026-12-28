@@ -4,7 +4,7 @@ import type { Pane, PaneLeaf, Surface, SurfaceHandoff, Workspace } from '../../.
 import { createRemoteSurface, createSurface, generateId } from '../../../shared/types';
 import { isPlausibleCwd } from '../../../shared/cwdShape';
 import { getLeafPanes, getWorkspaceLeafPanes } from '../../../shared/paneUtils';
-import { isPrivateBrowserPartition, isPrivateBrowserSurface } from '../../../shared/privateBrowser';
+import { browserTabKind } from '../../../shared/privateBrowser';
 import { dropStalePaneFoldKeys } from '../../utils/sidebarLayout';
 import { isSafeBrowserUrl } from '../../utils/browserPane';
 import { clearNudgesFor } from '../../hooks/channelMentionRateLimit';
@@ -745,8 +745,8 @@ export const createSurfaceSlice: StateCreator<StoreState, [['zustand/immer', nev
             if (surfaceId && surface.id !== surfaceId) continue;
             // A profile switch never turns a private tab into a normal one or
             // back: that would move its browsing into (or out of) a persistent
-            // session.
-            if (isPrivateBrowserSurface(surface) !== isPrivateBrowserPartition(partition)) continue;
+            // session. A tab of a bot's own profile stays in it the same way.
+            if (browserTabKind(surface.browserPartition) !== browserTabKind(partition)) continue;
             surface.browserPartition = partition;
             updated = true;
           }

@@ -10,6 +10,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Page } from 'playwright-core';
 import { describe, expect, it } from 'vitest';
 import { MODES, harnessFor } from '../../../test-utils/realBrowserHarness';
+import { LABEL_PRESS_JS } from '../../../shared/labelPress';
+import { clickWithApproach } from '../../../mcp/playwright/tools/interaction';
 import { FrameTarget, FrameWorlds, evaluateInFrame, listChildFrames, type CdpSend } from '../frameAccess';
 
 const CLICK_RECORDER = `<script>
@@ -41,6 +43,14 @@ function serve(req: IncomingMessage, res: ServerResponse): void {
         <button id="pay" data-wmux-ref="7">Pay</button>
         <iframe id="nested" src="/leaf.html" style="border:3px solid #333;width:200px;height:80px"></iframe>
         ${CLICK_RECORDER}`);
+    // The middle of the first two labels is a link; the last is nothing else.
+    case '/labels.html':
+      return html(`<style>input{display:none} label{display:inline-block;border:1px solid} #wrap{width:180px}</style>
+        <input type="checkbox" id="a"><label id="la" for="a">I agree to <a href="#terms">the Terms of Service and Privacy Policy</a> of it</label><br>
+        <label id="wrap"><input type="checkbox" id="b"><button type="button">Every word of the first line</button> and then the words after</label><br>
+        <input type="checkbox" id="c"><label id="lc" for="c"><a href="#all">Only a link</a></label>`);
+    case '/framed.html':
+      return html('<iframe id="f" name="labels" src="/labels.html" style="border:5px solid;padding:9px;width:460px;height:260px"></iframe>');
     case '/leaf.html':
       return html(`<button id="leaf">Leaf</button>${CLICK_RECORDER}`);
     default:
@@ -231,6 +241,51 @@ for (const mode of MODES) {
         }
         expect(ids.size).toBe(frames.length);
         expect(created).toBeLessThanOrEqual(frames.length);
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('presses a label beside the link in it, on a page and in a frame, and never the link', async (ctx) => {
+      if (h.skipUnless(ctx)) return;
+      const page = (await h.browser().newPage()) as Page;
+      try {
+        const state = (root: Page | import('playwright-core').Frame) => root.evaluate(() =>
+          ({ hash: location.hash, ticked: ['a', 'b', 'c'].map((id) => (document.getElementById(id) as HTMLInputElement).checked) }));
+
+        await page.goto(`${h.origin().replace(/\/$/, '')}/labels.html`, { waitUntil: 'load' });
+        // The middle of the first label is its link: a press there would follow it.
+        expect(await page.evaluate(() => {
+          const r = document.getElementById('la')!.getBoundingClientRect();
+          return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.tagName;
+        })).toBe('A');
+        for (const id of ['la', 'wrap']) {
+          const at = await page.evaluate(`(${LABEL_PRESS_JS})(document.getElementById('${id}'))`) as { x: number; y: number };
+          await page.mouse.click(at.x, at.y);
+        }
+        expect(await page.evaluate(`(${LABEL_PRESS_JS})(document.getElementById('lc'))`)).toBeNull();
+        expect(await state(page)).toEqual({ hash: '', ticked: [true, true, false] });
+        // The Playwright route.
+        for (const id of ['la', 'wrap']) await clickWithApproach(page as never, page.locator(`#${id}`) as never, false);
+        await expect(clickWithApproach(page as never, page.locator('#lc') as never, false)).rejects.toThrow(/link or button from end to end/);
+        expect(await state(page)).toEqual({ hash: '', ticked: [false, false, false] });
+
+        await page.goto(`${h.origin().replace(/\/$/, '')}/framed.html`, { waitUntil: 'load' });
+        await page.frameLocator('#f').locator('#lc').waitFor({ state: 'attached' });
+        const send = await sessionOf(page);
+        const worlds = new FrameWorlds(send);
+        const frame = (await listChildFrames(send)).find((f) => f.name === 'labels')!;
+        const hits: boolean[] = [];
+        for (const id of ['la', 'wrap', 'lc']) {
+          const target = await FrameTarget.resolve(send, worlds, frame.frameId, frame.loaderId, `#${id}`);
+          if (!(target instanceof FrameTarget)) throw new Error('not reached');
+          const at = (await target.point())!;
+          hits.push(await target.hits(at));
+          if (hits.at(-1)) await page.mouse.click(at.x, at.y);
+          await target.release();
+        }
+        expect(hits).toEqual([true, true, false]);
+        expect(await state(page.frame({ name: 'labels' })!)).toEqual({ hash: '', ticked: [true, true, false] });
       } finally {
         await page.close();
       }

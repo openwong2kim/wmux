@@ -34,6 +34,7 @@ import { selectOwnerWorkspaces } from '../Sidebar/botTasks';
 import { selectApprovalInbox } from '../../stores/selectors/approvalInbox';
 import { TITLEBAR_HEIGHT } from '../Titlebar/Titlebar';
 import { NOTIFICATION_TOGGLE_ATTR } from '../StatusBar/StatusBar';
+import { routineCardText } from '../Room/roomFormat';
 
 /** A listed row's focusable element, by its key. */
 function rowFocusTarget(list: HTMLElement | null, key: string): HTMLElement | null {
@@ -942,7 +943,8 @@ export default function NotificationPanel() {
         const bot = (row.botId && actors[row.botId]?.name) || t('inbox.bot');
         out[e.key] = {
           title: `${bot} · ${t(botKindKey(row))}`,
-          body: e.gone ? t('inbox.gone') : row.title,
+          // A routine's row is its card's title: main's words of it in the reader's language.
+          body: e.gone ? t('inbox.gone') : (row.kind === 'routine' && routineCardText({ kind: 'routine', title: row.title }, t)?.title) || row.title,
           ...(row.workItem ? { label: `#${row.workItem.n} ${row.workItem.title}` } : {}),
           ...(row.itemState ? { label: itemStateLabel(row.itemState, t) } : {}),
           ...(row.outside ? { outside: true } : {}),

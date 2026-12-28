@@ -11,6 +11,7 @@ import { BOT_COMMAND_LOG_LIMIT } from '../../../shared/botCommand';
 import { BOT_COMMAND_LOG_VERSION, BotCommandLog, botCommandLogDir, botCommandLogFile } from '../botCommandLog';
 import { logBotExecDecision, setBotExecDecisionSink, type BotExecDecisionRecord } from '../botExec';
 import { __resetRedactedSecretsForTesting, setRedactedSecrets } from '../secretRedaction';
+import { persisterWritesSettled } from '../versionedFile';
 
 const A = 'bot-0000000a';
 const B = 'bot-0000000b';
@@ -52,6 +53,31 @@ describe('the decision log', () => {
     expect(raw.entries).toHaveLength(BOT_COMMAND_LOG_LIMIT);
     // A new instance (a restart) reads the same log back.
     expect(newLog().entries(A).map((e) => e.target)).toEqual(shown.map((e) => e.target));
+  });
+
+  it('says when commands ran, without what they were, and how far back it goes', async () => {
+    const log = newLog();
+    log.record(A, { tool: 'Bash', decision: 'allow', layer: 'builtin', target: 'ls' });
+    log.record(A, deny('rm x'));
+    log.record(A, { tool: 'Write', decision: 'allow', layer: 'path', target: 'a.md' });
+    log.record(A, { tool: 'Bash', decision: 'allow', layer: 'builtin', target: 'wc' });
+    expect(log.ran(A)).toEqual({ at: [1_003, 1_000] });
+    for (let k = 0; k < BOT_COMMAND_LOG_LIMIT; k++) log.record(A, deny(`cmd${k}`));
+    expect(log.ran(A)).toEqual({ at: [], since: 1_004 });
+    fs.mkdirSync(botCommandLogDir(dir), { recursive: true });
+    fs.writeFileSync(botCommandLogFile(dir, B) as string, '{"version":99}');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(log.ran(B)).toEqual({ at: [], unread: true });
+    // One entry it could not read, or none at all where they belong.
+    for (const entries of [[{}], 'x']) {
+      fs.writeFileSync(botCommandLogFile(dir, B) as string, JSON.stringify({ version: 1, entries }));
+      const found = newLog().ran(B).since as number;
+      // Written again without it: a later start does not find it anew.
+      await persisterWritesSettled();
+      expect(newLog().ran(B)).toEqual({ at: [], since: found });
+    }
+    fs.writeFileSync(botCommandLogFile(dir, B) as string, JSON.stringify({ version: 1, entries: [] }));
+    expect(newLog().ran(B)).toEqual({ at: [] });
   });
 
   it('keeps each bot\'s decisions apart', async () => {

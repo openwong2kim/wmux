@@ -3,9 +3,10 @@
 // The commands and file edits a bot runs in its own folder (shared/
 // botCommand.ts), through the preload bridge `electronAPI.factory.commands`
 // (main-window IPC). Shown only where the bot runs commands at all (a Claude
-// SDK bot on a machine with the OS sandbox and a new enough Claude Code).
-// One switch lets the bot run them (on by default; off, it holds none of the
-// tools). Under it main's recent decisions, newest first, a few at a time:
+// SDK bot on a machine with the OS sandbox and a new enough Claude Code), or
+// at least keeps files in its work folder (every Claude SDK bot): then without
+// the rules. One switch lets the bot do both (on by default; off, it holds
+// none of the tools). Under it main's recent decisions, newest first, a few at a time:
 // when, the command or path, allowed or refused (a refusal's word red) and
 // why (a reviewer verdict with its risk and rationale);
 // every one warns and asks to confirm first, since a program not on the
@@ -88,7 +89,7 @@ export function useBotCommands(botId: string, p: BotCommandPort = getBotCommandP
   return state;
 }
 
-const KNOWN_LAYERS = new Set(['attended', 'parse', 'floor', 'allowlist', 'rule', 'unlisted', 'script', 'reviewer', 'path', 'input', 'off']);
+const KNOWN_LAYERS = new Set(['attended', 'parse', 'floor', 'allowlist', 'rule', 'unlisted', 'script', 'reviewer', 'path', 'input', 'off', 'outside']);
 
 /** Where a decision was made, in the owner's words (an unknown layer as it
  *  is). Pure but for `t`. */
@@ -123,7 +124,9 @@ export function BotCommands({ row, t, port: p = getBotCommandPort(), enabled, on
   const [confirming, setConfirming] = useState<string | null>(null);
   // One request at a time (the ref holds it between a click and the next render).
   const inFlight = useRef(false);
-  if (!p.available || !view || !view.available) return null;
+  if (!p.available || !view || (!view.available && !view.files)) return null;
+  // Where the sandbox does not run (Windows) a bot only keeps files.
+  const text = (k: 'label' | 'switch' | 'hint'): string => t(`bots.${view.available ? 'commands' : 'files'}.${k}`);
   const act = (run: () => Promise<BotCommandSimpleResult>, failed: string): void => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -139,19 +142,19 @@ export function BotCommands({ row, t, port: p = getBotCommandPort(), enabled, on
   const entries = view.entries.slice(0, shown);
   return (
     <div className="flex items-baseline gap-3 py-1 text-[12px]" data-bots-profile-commands>
-      <span className="w-[112px] shrink-0 text-[var(--text-muted)]">{t('bots.commands.label')}</span>
+      <span className="w-[112px] shrink-0 text-[var(--text-muted)]">{text('label')}</span>
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex items-center gap-2">
-          <span className="min-w-0 flex-1 text-[var(--text-main)]">{t('bots.commands.switch')}</span>
+          <span className="min-w-0 flex-1 text-[var(--text-main)]">{text('switch')}</span>
           <Switch
             checked={enabled ?? view.enabled}
             disabled={busy}
-            aria-label={t('bots.commands.switch')}
+            aria-label={text('switch')}
             data-testid="bot-commands-switch"
             onCheckedChange={(v) => (onEnabledChange ? onEnabledChange(v) : act(() => p.setEnabled({ botId, enabled: v }), t('bots.commands.switchFailed')))}
           />
         </div>
-        <p className="text-[11px] text-[var(--text-muted)]">{t('bots.commands.hint')}</p>
+        <p className="text-[11px] text-[var(--text-muted)]">{text('hint')}</p>
         <div data-bot-commands-log>
           <span className="text-[var(--text-muted)]">{t('bots.commands.recent')}</span>
           {view.entries.length === 0 && <p className="text-[var(--text-muted)]">{t('bots.commands.empty')}</p>}
@@ -196,7 +199,7 @@ export function BotCommands({ row, t, port: p = getBotCommandPort(), enabled, on
             </button>
           )}
         </div>
-        <div data-bot-commands-rules>
+        {view.available && <div data-bot-commands-rules>
           <span className="text-[var(--text-muted)]">{t('bots.commands.rules')}</span>
           {view.rules.length === 0 && <p className="text-[var(--text-muted)]">{t('bots.commands.rulesEmpty')}</p>}
           <ul className="space-y-0.5">
@@ -209,7 +212,7 @@ export function BotCommands({ row, t, port: p = getBotCommandPort(), enabled, on
               </li>
             ))}
           </ul>
-        </div>
+        </div>}
         {error && <p role="alert" className="text-[var(--accent-red)]">{error}</p>}
       </div>
     </div>

@@ -191,6 +191,21 @@ describe('the store', () => {
     expect(again.suggestions(BOT).map((x) => x.title)).toEqual(['Step 1']);
   });
 
+  it('keeps what the look had read by then, also in its file; disconnecting a folder clears what came from it', async () => {
+    store.suggest(BOT, 'w-1', s(1), REPO);
+    store.suggest(BOT, 'w-1', s(2), REPO, { noSearch: true, folders: ['/d', '/e'] });
+    store.suggest(BOT, 'w-1', s(3), REPO, { folders: ['/e'] });
+    store.ended(BOT, 'w-1', 'done', now);
+    await store.flush();
+    const again = new LookAroundStore({ file: path.join(dir, 'look-around.json'), now: () => now });
+    again.load();
+    expect(again.suggestions(BOT).map((x) => [x.noSearch, x.folders])).toEqual([[undefined, undefined], [true, ['/d', '/e']], [undefined, ['/e']]]);
+    again.suggest(BOT, 'w-2', s(4), REPO, { folders: ['/d'] });
+    again.forgetFolder(BOT, '/d');
+    again.ended(BOT, 'w-2', 'done', now);
+    expect(again.suggestions(BOT).map((x) => x.title)).toEqual(['Step 1', 'Step 3']);
+  });
+
   it('drops a stored link that is not a PR, issue or CI run URL, and malformed runs', () => {
     const file = path.join(dir, 'look-around.json');
     fs.writeFileSync(file, JSON.stringify({ version: 1, bots: { [BOT]: {
@@ -264,6 +279,9 @@ describe('the module', () => {
     expect(lookUnavailable(bot(), () => false)).toBeNull();
     expect(lookUnavailable(bot({ engine: { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes', mode: 'managed' } }), () => false)).toBe('engine');
     expect(lookUnavailable(bot({ repo: undefined }), () => false)).toBe('no_repo');
+    const folders = bot({ repo: undefined, connected: [{ path: '/d', access: 'ask' }] });
+    expect(lookUnavailable(folders, () => false, () => true)).toBeNull();
+    expect(lookUnavailable(folders, () => false, () => false)).toBe('no_repo');
     expect(lookUnavailable(bot(), () => true)).toBe('guest');
   });
 

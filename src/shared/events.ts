@@ -553,7 +553,9 @@ export interface ChannelNudgeExhaustedEvent extends WmuxEventBase {
  * transition: the metadata poll (PrCiRouter) tracks the last-seen checks state
  * per pty and fires only on passing/pending → failing, never repeatedly while
  * the PR stays red. `checks` is always 'failing' (the event only exists for
- * that transition); `prNumber`/`url` point the woken brain at the PR without a
+ * that transition), and `cancelled` marks the one where a check was cancelled
+ * and none failed, sent once per pane and head commit. A merged or closed PR
+ * sends nothing. `prNumber`/`url` point the woken brain at the PR without a
  * poll. Scoped to the owning workspace (base workspaceId); dropped when it
  * can't be resolved (workspace isolation, same as agent.lifecycle).
  */
@@ -563,6 +565,7 @@ export interface PrCiEvent extends WmuxEventBase {
   prNumber: number;
   url: string;
   checks: 'failing';
+  cancelled?: true;
 }
 
 /**

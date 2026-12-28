@@ -67,6 +67,8 @@ describe('status marks in globals.css', () => {
       ":root[data-status-dim~='fast'] .tab-status-blink {\n  opacity: 0.2;",
       ":root[data-status-dim~='slow'] .sidebar-dot-running::after,\n:root[data-status-dim~='fast'] .sidebar-dot-waiting::after {\n  opacity: 0.4;",
     ]) expect(css).toContain(rule);
+    // The finished pane's fill is the other way round: lit only in a phase the running clock has.
+    expect(css.match(/[^{}]*pane-finished-fill[^{}]*(?=\{)/g)?.every((selector) => selector.includes(":root[data-status-dim~='fast']"))).toBe(true);
     expect(css).not.toMatch(/\.(notification-ring|pane-complete-blink|tab-status-blink|sidebar-dot-running|sidebar-dot-waiting)[^{}]*\{[^{}]*animation:[^{}]*infinite/);
   });
 });

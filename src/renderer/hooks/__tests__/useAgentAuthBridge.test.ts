@@ -126,6 +126,18 @@ describe('waiting on a sign-in', () => {
 });
 
 describe('lost sign-in bridge', () => {
+  it('offers the sign-in for an entry that was already there when the window mounted', async () => {
+    vi.stubGlobal('electronAPI', { agentAuth: { loginState, setContinue: async () => ({ ok: true }), list: async () => [entry()], onChanged: () => () => undefined } });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const root = createRoot(document.createElement('div'));
+    const Host = () => { useAgentAuthBridge(); return null; };
+    act(() => root.render(createElement(Host)));
+    await settled();
+    expect(useStore.getState().toasts.map((t) => t.action?.label)).toEqual(['Sign in again']);
+    expect(workspaceHasAuthLost(useStore.getState(), 'ws-1')).toBe(true);
+    act(() => root.unmount());
+  });
+
   it('shows one [Sign in again] toast per agent and account and takes it and the sidebar mark away when the entry goes', () => {
     applyAuthLostEntries([entry(), entry({ key: 'codex:', agent: 'codex', ptyIds: [] })]);
     expect(useStore.getState().toasts.map((t) => t.action?.label)).toEqual(['Sign in again', 'Sign in again']);

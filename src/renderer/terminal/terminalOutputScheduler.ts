@@ -62,7 +62,7 @@ import { containsTerminalQuery } from '../../shared/replayQuerySanitizer';
 /** Minimal surface the scheduler needs — keeps the module xterm-agnostic and
  *  unit-testable with plain fakes. */
 export interface SchedulableTerminal {
-  write(data: string): void;
+  write(data: string, callback?: () => void): void;
 }
 
 interface WriteOptions {
@@ -78,6 +78,9 @@ interface WriteOptions {
    *  terminal.write (glyph-repaint cadence tracks WRITE calls, not IPC
    *  receipt — see glyphRepaint.ts header). */
   onWritten?: (chars: number) => void;
+  /** Fires with the char count once terminal.write has PARSED those bytes
+   *  (outputFlow.ts). Not for writes that go through `write` below. */
+  onParsed?: (chars: number) => void;
   /** Optional hand-off used when these bytes need parse-scoped behavior.
    *  Queued chunks retain whether they need this writer, while the queue entry
    *  keeps the latest mount's function so parked terminals can be adopted
@@ -124,6 +127,7 @@ interface QueueEntry {
    *  rather than on the redraw tick. */
   queryPending?: boolean;
   onWritten?: (chars: number) => void;
+  onParsed?: (chars: number) => void;
   /** The synthetic END the last release queued: everything up to it ends
    *  outside any escape sequence (see peelIncompleteEscape). */
   groundChunk?: QueuedChunk;
@@ -151,6 +155,12 @@ const MAX_WRITES_PER_DRAIN = 2;
 // (8 × 16KB = 128KB/tick). Without this, foreground streaming demoted into the
 // queue would drain at only 2 writes/tick and lag.
 const PRIORITY_MAX_WRITES_PER_DRAIN = 8;
+// The main drain's budget while a visible pane is behind (drainQueuedOutput):
+// 256 K a tick, about one 12 ms parse slice of xterm's. With 128 K xterm ran dry
+// before the next tick (a nested timer, 4 ms at the least), and a flood was
+// shown a quarter slower than the pane can parse it. More would only queue
+// inside xterm. Input still gets in between two slices.
+const BACKLOG_MAX_WRITES_PER_DRAIN = 16;
 const DRAIN_TIME_BUDGET_MS = 8;
 // Interactive window: keystroke echo and input-driven TUI redraws arrive within
 // a short window after the user types. ONLY output inside this window keeps the
@@ -428,6 +438,7 @@ function getOrCreateEntry(
   }
   // Latest registration wins — the hook closure belongs to the current mount.
   entry.onWritten = options.onWritten;
+  if (options.onParsed) entry.onParsed = options.onParsed;
   if (options.write) entry.customWrite = options.write;
   return entry;
 }
@@ -488,6 +499,11 @@ function hasQueuedChunks(entry: QueueEntry): boolean {
   return entry.chunkIndex < entry.chunks.length;
 }
 
+function writeParsed(terminal: SchedulableTerminal, data: string, onParsed: ((chars: number) => void) | undefined): void {
+  if (onParsed) terminal.write(data, () => onParsed(data.length));
+  else terminal.write(data);
+}
+
 /** Hand one bounded chunk to xterm. Returns false when the terminal is gone
  *  (disposed mid-flight) and the entry should be abandoned. */
 function writeQueuedChunk(entry: QueueEntry): boolean {
@@ -510,7 +526,7 @@ function writeQueuedChunk(entry: QueueEntry): boolean {
     if (customWrite) {
       customWrite(chunk.data);
     } else {
-      entry.terminal.write(chunk.data);
+      writeParsed(entry.terminal, chunk.data, entry.onParsed);
     }
     entry.onWritten?.(chunk.data.length);
     return true;
@@ -662,7 +678,7 @@ function drainQueuedOutput(): void {
   let writes = 0;
   // Foreground/priority backlog drains at the higher write budget so demoted
   // visible streaming catches up fast; background stays at the small budget.
-  const maxWrites = hasPriorityBacklog() ? PRIORITY_MAX_WRITES_PER_DRAIN : MAX_WRITES_PER_DRAIN;
+  const maxWrites = hasPriorityBacklog() ? BACKLOG_MAX_WRITES_PER_DRAIN : MAX_WRITES_PER_DRAIN;
 
   while (hasDrainableEntries() && writes < maxWrites) {
     const entry = takeNextEntry();
@@ -1076,7 +1092,7 @@ export function writeTerminalOutput(
   ) {
     try {
       if (options.write) options.write(data);
-      else terminal.write(data);
+      else writeParsed(terminal, data, options.onParsed);
       options.onWritten?.(data.length);
     } catch {
       // Disposed-terminal race — nothing to clean up on the direct path.

@@ -37,6 +37,8 @@ export interface BrowserTabDescriptor {
   /** True on a private tab: in-memory session, wiped when the last private tab
    *  closes, never restored after a restart. Absent on a normal tab. */
   private?: boolean;
+  /** The bot whose own browser profile the tab uses. Absent on other tabs. */
+  botId?: string;
   /**
    * Whether the CALLING connection opened this surface, as main recorded it.
    * Absent when nobody claims it: restored after a restart, opened by a
@@ -100,12 +102,13 @@ export interface BrowserTabsErrorResult {
 
 export type BrowserTabsSuccessResult =
   | { ok: true; action: 'list'; tabs: BrowserTabDescriptor[] }
-  | { ok: true; action: 'new'; tab: BrowserTabDescriptor }
+  // `note`: what the agent must know about it, such as that the user does not see it.
+  | { ok: true; action: 'new'; tab: BrowserTabDescriptor; note?: string }
   // #517 external backend: the tab was opened in the OS default browser.
   // Fire-and-forget — there is no BrowserTabDescriptor because wmux gets no
   // handle on the opened tab (it cannot be listed, selected, or closed).
   | { ok: true; action: 'new'; backend: 'external'; opened: true; url: string }
-  | { ok: true; action: 'select'; tab: BrowserTabDescriptor }
+  | { ok: true; action: 'select'; tab: BrowserTabDescriptor; note?: string }
   | { ok: true; action: 'close'; closed: BrowserTabDescriptor }
   // The user lent this tab to the calling workspace. `result` is always
   // 'borrowed' on the success shape — every other outcome is an error result,

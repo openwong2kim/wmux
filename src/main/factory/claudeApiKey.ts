@@ -200,14 +200,20 @@ export class ClaudeApiKeyStore {
     return this.key() !== null;
   }
 
-  /** Save (or replace) the key. */
-  set(input: unknown): ClaudeApiKeySetResult {
+  /** The key as `set` would save it, or why it would not (nothing is written). */
+  vet(input: unknown): { ok: true; key: string } | Extract<ClaudeApiKeySetResult, { ok: false }> {
     const key = typeof input === 'string' ? input.trim() : '';
     if (key.length < KEY_MIN || key.length > KEY_MAX || !KEY_RE.test(key)) {
       return { ok: false, code: 'invalid_key', message: 'That does not look like an API key: paste the whole key, with no spaces.' };
     }
-    const refusal = this.refusal();
-    if (refusal) return refusal;
+    return this.refusal() ?? { ok: true, key };
+  }
+
+  /** Save (or replace) the key. */
+  set(input: unknown): ClaudeApiKeySetResult {
+    const vetted = this.vet(input);
+    if (!vetted.ok) return vetted;
+    const { key } = vetted;
     let cipher: string;
     try {
       cipher = this.opts.crypto.encrypt(key).toString('base64');

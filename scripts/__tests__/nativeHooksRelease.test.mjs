@@ -118,6 +118,15 @@ describe('release.yml native hook bridge', () => {
     expect(check).toMatch(/if \(\$sig\.SignerCertificate\.Thumbprint -ne \$env:EXPECTED_THUMBPRINT\.ToUpper\(\)\) \{ Write-Error [^\n]*; exit 1 \}/);
   });
 
+  it('fails a tag that ships no exe once its signing variable is set, and only warns by hand', () => {
+    const check = step(WINDOWS, CHECK);
+    expect(WINDOWS).toContain("NATIVE_EXPECTED: ${{ vars.SIGNPATH_NATIVE_ARTIFACT_CONFIGURATION_SLUG != '' }}");
+    const unsigned = check.slice(check.indexOf("-ne 'true') {"), check.indexOf('# Only the app'));
+    expect(unsigned).toMatch(/if \(\$env:NATIVE_EXPECTED -eq 'true'\) \{[\s\S]*GITHUB_EVENT_NAME -eq 'push'\) \{ Write-Host "::error::\$missing"; exit 1 \}\n\s*Write-Host "::warning::\$missing"\n\s*exit 0/);
+    // Signing on and nothing packaged fails either way.
+    expect(check).toMatch(/if \(\$exes\.Count -eq 0\) \{ Write-Error [^\n]*; exit 1 \}/);
+  });
+
   // The SignPath Foundation terms want the project's name and one version on
   // every signed file, enforced by the artifact configuration.
   it('requires the product name and version before signing and on every packaged copy', () => {

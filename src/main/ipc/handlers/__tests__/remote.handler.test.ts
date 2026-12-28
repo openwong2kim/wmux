@@ -52,7 +52,7 @@ vi.mock('electron', () => {
 });
 
 import { clipboard } from 'electron';
-import { registerRemoteHandlers } from '../remote.handler';
+import { registerRemoteHandlers, takeDroppedPaths } from '../remote.handler';
 import { IPC } from '../../../../shared/constants';
 import type { RemoteAttachmentDescriptor, RemoteHost, RemoteHostPublic, RemoteWorkspacesResponse } from '../../../../shared/remoteHosts';
 import { REMOTE_POLL_INTERVAL_MS } from '../../../../shared/remoteHosts';
@@ -1783,6 +1783,13 @@ describe('remote.handler — sending files to a pane', () => {
     (await getHandler(IPC.REMOTE_PANE_ATTACH)({ sender }, 'h1', 'session-1') as { attachId: string }).attachId;
   const send = (sender: unknown, attachId: string, source: unknown) =>
     getHandler(IPC.REMOTE_PANE_SEND_FILES)({ sender }, attachId, source, { wsl: false }) as Promise<{ ok: boolean; reason?: string; text?: string }>;
+
+  it('a drop remembers how many files it had beyond those it keeps', async () => {
+    setup();
+    const token = await getHandler(IPC.REMOTE_DROP_REGISTER)({ sender: fakeSender(303) }, Array.from({ length: 203 }, (_, i) => `/f${i}`));
+    const drop = takeDroppedPaths(token, 303);
+    expect([drop?.paths.length, drop?.more]).toEqual([200, 3]);
+  });
 
   it('names a drop only by a token its own window registered, once', async () => {
     const { client } = setup();

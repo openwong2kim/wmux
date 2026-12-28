@@ -250,6 +250,7 @@ async function build(opts) {
   const dist = path.join(repoRoot, 'dist');
   requireFile(path.join(dist, 'cli-bundle', 'index.js'), 'run `npm run build:cli` first');
   requireFile(path.join(dist, 'daemon-bundle', 'index.js'), 'run `npm run build:daemon` first');
+  requireFile(path.join(dist, 'daemon-bundle', 'daemon.js'), 'run `npm run build:daemon` first');
   requireFile(path.join(dist, 'daemon-web', 'terminal.html'), 'run `npm run build:daemon` first');
 
   const nodeTarball = await fetchNode(arch, opts.cache ?? path.join(os.tmpdir(), 'wmux-server-node'));

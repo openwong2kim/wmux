@@ -13,6 +13,7 @@ import type { PTYManager } from '../../../pty/PTYManager';
 import type { TaskLedger } from '../../../../daemon/ledger/TaskLedger';
 import type { LedgerDispatch } from '../../../../shared/ledger';
 import { setRedactedSecrets } from '../../../factory/secretRedaction';
+import { __resetConversationMarksForTesting, conversationFolders, setConversationMarkSaver, startConversation } from '../../../factory/conversationMarks';
 
 const { sendToRendererMock } = vi.hoisted(() => ({ sendToRendererMock: vi.fn() }));
 vi.mock('../_bridge', () => ({ sendToRenderer: sendToRendererMock }));
@@ -135,6 +136,30 @@ describe('input.readScreen — bot scope', () => {
       sendToRendererMock.mockClear();
       expect(await asBot(router, { ptyId }), ptyId).toMatchObject({ ok: false, error: expect.stringContaining('signed-in connection is not read by a bot') });
       expect(sendToRendererMock.mock.calls.some((c) => c[1] === 'input.readScreen'), ptyId).toBe(false);
+    }
+  });
+
+  it('a pane whose task came from a connected folder brings that folder to the conversation, open or reopened', async () => {
+    const router = wire();
+    setConversationMarkSaver(async () => undefined);
+    try {
+      for (const [ptyId, id] of [['pty-mine', 't-mine'], ['pty-reclaimed', 't-reopened']]) {
+        const row = ENTRIES.find((e) => e.id === id) as Entry;
+        const was = row.dispatch as LedgerDispatch;
+        startConversation(BOT.botId, { tainted: true, signedIn: false }, { fresh: true });
+        await asBot(router, { ptyId });
+        expect(conversationFolders(BOT.botId), ptyId).toEqual([]);
+        row.dispatch = { ...was, readFolders: ['/docs'] };
+        try {
+          expect(await asBot(router, { ptyId }), ptyId).toMatchObject({ ok: true });
+          expect(conversationFolders(BOT.botId), ptyId).toEqual(['/docs']);
+        } finally {
+          row.dispatch = was;
+        }
+      }
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
     }
   });
 

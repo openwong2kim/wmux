@@ -130,10 +130,11 @@ describe('looksLikeFolderTrustDialog', () => {
     ])).toBe(true);
   });
 
+  it('keeps Claude Code\'s question whether it may work without asking for the person too', () => {
+    expect(looksLikeFolderTrustDialog(screen('terminal-prompts', 'claude-bypass-warning-menu'))).toBe(true);
+  });
+
   it('leaves an ordinary unnumbered menu alone', () => {
-    // Claude Code 2.1.283's Bypass Permissions warning: "❯ No, exit" and the
-    // same key hint, but no trust question.
-    expect(looksLikeFolderTrustDialog(screen('terminal-prompts', 'claude-bypass-warning-menu'))).toBe(false);
     expect(looksLikeFolderTrustDialog([
       ' Choose the text style that looks best with your terminal',
       '     Auto (match terminal)',

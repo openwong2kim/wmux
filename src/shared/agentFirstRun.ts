@@ -48,13 +48,14 @@
 // "A menu with a cursor row and an Enter/Esc footer" also describes an
 // AskUserQuestion prompt and a permission gate — the two things that must NEVER
 // be answered by a blind keystroke from main (that is what the approval
-// registry, its hook provenance and `decideApprovalPress` exist for). So the
+// registry and its hook provenance exist for). So the
 // detector requires a known first-run HEADLINE as well. A new Claude Code
 // release that invents a new interstitial therefore falls through to "stuck",
 // which reports and waits: the safe direction.
 
 import { looksLikeApprovalPrompt, readFolderTrustScreen } from '../daemon/approvals/approvalKeystrokes';
 import { showsScreenReaderKeyRow } from '../daemon/approvals/screenReaderKeyRow';
+import { unattendedQuestionOnScreen } from './screenRules/unattended';
 import { CODEX_TRUST_HEADLINE, TRUST_HEADLINE } from './folderTrustWording';
 import { promptPattern } from './screenRules/promptReady';
 
@@ -251,6 +252,10 @@ export function detectFirstRunPrompt(screen: string): FirstRunPrompt | null {
   const rows = screen.split('\n');
   const hasFooter = CONFIRM_FOOTER.test(screen);
   if (hasFooter && TRUST_HEADLINE.test(screen)) return { kind: 'trust', headline: 'workspace trust dialog' };
+  // Whether claude may work without asking is no first-run screen to report on
+  // the task: the pane itself says that it waits, and stops saying so once its
+  // person answered, which a note on the task would not. Never answered here.
+  if (unattendedQuestionOnScreen(rows)) return null;
   // Other agents' trust dialogs (Gemini CLI and Qwen Code draw no confirm
   // footer), read as the input guard reads them; one too narrow to read its
   // choices is still the dialog.
@@ -495,7 +500,8 @@ export async function watchFolderTrust(
       // A viewport we cannot read is no evidence — keep watching.
       screen = '';
     }
-    if (readFolderTrustScreen(screen.split('\n')) !== null) {
+    const rows = screen.split('\n');
+    if (readFolderTrustScreen(rows) !== null && !unattendedQuestionOnScreen(rows)) {
       log(`pane ${ptyId} is on its folder trust dialog; wmux does not answer it. Accept the folder once by hand.`);
       return { status: 'stuck', headline: 'folder trust dialog', reason: 'trust' };
     }

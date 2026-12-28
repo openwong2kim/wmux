@@ -32,7 +32,7 @@ import { atomicReadJSONSync, atomicWriteJSONSync, atomicWriteTextSync } from '..
 import { BOT_ID_RE, normalizeBotJob, type BotProfile } from '../../shared/bot';
 import { isBotSecretName } from '../../shared/botSecret';
 import type { Fact, FactDraft, FactRef } from '../../shared/facts';
-import type { Party } from '../../shared/handoff';
+import type { Handoff, Party } from '../../shared/handoff';
 import type { WakeReason } from '../../shared/wake';
 import {
   GENERAL_THREAD,
@@ -49,14 +49,21 @@ import {
   taskOriginThread,
   type CardKind,
   type CardNotice,
+  type CardRoutineRun,
   type RoomCard,
   type RoomSearchHit,
   type ThreadId,
   type ThreadSummary,
+  type CardMarks,
+  sanitizeConversationFolders,
+  sanitizeRoomSources,
+  type RoomSource,
 } from '../../shared/room';
 import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
 import { formatLaneRefusal } from './laneRefusalText';
+import type { LedgerEntry } from '../../shared/ledger';
+import { fitOrigins, cardMarksOf } from './conversationMarks';
 import { redactStoredSecrets, redactStoredSecretsDeep } from './secretRedaction';
 import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
 import type { BotGroup } from '../../shared/botGroup';
@@ -85,7 +92,7 @@ const URL_MAX = 500;
 export const CARD_KINDS: readonly CardKind[] = [
   'fact', 'dispatch', 'status', 'triage', 'verdict', 'report', 'plan', 'proposal', 'opinion',
   'question', 'human', 'refusal', 'budget',
-  'approval', 'routine', 'secret_request', 'login_request', 'job_changed', 'guest', 'access_request',
+  'approval', 'routine', 'secret_request', 'login_request', 'job_changed', 'guest', 'access_request', 'folder_change',
 ];
 
 // ── Ports (design §14; resolved at module start, wired by the factory host) ─
@@ -134,6 +141,8 @@ export interface RunningWake {
   /** An owner-message wake: the owner's `human` card that started it, which
    *  the cards the bot writes in its turn answer (wakeReplyTo). */
   ownerCardId?: string;
+  /** The owner's message sent again (freshRun.ts): when. */
+  sentAgainAt?: number;
 }
 
 type RoomPortsResolver = () => Partial<FactoryRoomPorts> | null;
@@ -259,6 +268,31 @@ export function setGuestTurnProbe(probe: ((botId: string) => boolean) | null): v
  *  (false without one). */
 export function isGuestSourcedTurn(botId: string): boolean {
   return guestSourcedTurn({ kind: 'bot', workspaceId: '', botId });
+}
+
+/** The routine's run a bot's running turn belongs to; set by the taint module.
+ *  Its cards then say so (RoomCard.routineRun). */
+let routineRunProbe: ((botId: string) => CardRoutineRun | null) | null = null;
+
+export function setRoutineRunProbe(probe: ((botId: string) => CardRoutineRun | null) | null): void {
+  routineRunProbe = probe;
+}
+
+/** The routine's run bot `botId`'s turn belongs to now, as the probe says. */
+export function routineRunNow(botId: string): CardRoutineRun | undefined {
+  try {
+    return sanitizeRoutineRun(redactStoredSecretsDeep(routineRunProbe?.(botId)));
+  } catch {
+    return undefined;
+  }
+}
+
+/** RoomCard.routineRun, or undefined. */
+function sanitizeRoutineRun(value: unknown): CardRoutineRun | undefined {
+  const v = value && typeof value === 'object' ? (value as Partial<CardRoutineRun>) : {};
+  const title = oneLine(v.title, ROOM_LIMITS.TITLE_MAX);
+  if (typeof v.routineId !== 'string' || !v.routineId || v.routineId.length > 80 || typeof v.wakeId !== 'string' || !v.wakeId || v.wakeId.length > 200 || !title) return undefined;
+  return { routineId: v.routineId, wakeId: v.wakeId, title };
 }
 
 /** Whether a fact is not known clean of a guest's words (wakeTaint.ts
@@ -460,6 +494,9 @@ export function sanitizeParty(value: unknown): Party | null {
   return null;
 }
 
+const sameParty = (a: Party, b: Party | null): boolean => a.kind === b?.kind
+  && (a.kind !== 'bot' || (b.kind === 'bot' && a.botId === b.botId && a.workspaceId === b.workspaceId));
+
 const REF_STRING_KEYS = [
   'taskId', 'botId', 'handoffId', 'check', 'ptyId', 'label', 'scheduleId', 'method', 'messageId', 'factId', 'decisionId',
   'approvalId', 'routineId', 'requestCardId',
@@ -486,7 +523,9 @@ export function sanitizeRefs(value: unknown): RoomCard['refs'] | undefined {
     if (ids.length > 0) out.botIds = ids;
   }
   if (isBotSecretName(r.secretName)) out.secretName = r.secretName;
+  if (typeof r.appId === 'string' && /^[a-z0-9-]{1,40}$/.test(r.appId)) out.appId = r.appId;
   if (typeof r.accessRequestId === 'string' && ACCESS_REQUEST_ID_RE.test(r.accessRequestId)) out.accessRequestId = r.accessRequestId;
+  if (typeof r.folderChangeId === 'string' && /^chg-[0-9a-f]{16}$/.test(r.folderChangeId)) out.folderChangeId = r.folderChangeId;
   if (r.pointer === 'askedIn') out.pointer = 'askedIn';
   // The subject thread a card links (an approval card's PR thread).
   const linked = parseThreadId(r.threadId);
@@ -542,14 +581,17 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
   const body = typeof c.body === 'string' ? capBody(c.body) : undefined;
   const refs = sanitizeRefs(c.refs);
   const jobChange = c.kind === 'job_changed' ? sanitizeJobChange(c.jobChange) : undefined;
-  const notice = actor.kind === 'system' ? sanitizeNotice(c.notice) : undefined;
+  const notice = actor.kind === 'system' || c.kind === 'approval' ? sanitizeNotice(c.notice) : undefined;
   const attachments = c.kind === 'human' && actor.kind === 'human' ? parseRoomAttachments(c.attachments) : undefined;
   const routed = c.kind === 'human' && actor.kind === 'human' ? sanitizeRouted(c.routed) : undefined;
   const files = actor.kind === 'bot' ? parseRoomFiles(c.files) : undefined;
+  const sources = actor.kind === 'bot' ? sanitizeRoomSources(c.sources) : undefined;
   const guest = c.kind === 'guest' && actor.kind === 'system' ? sanitizeGuestRef(c.guest) : undefined;
   // A guest card that does not say whose it is is not a card of this room.
   if (c.kind === 'guest' && !guest) return null;
   const reactions = sanitizeReactions(c.reactions, (id) => BOT_ID_RE.test(id));
+  const marks = sanitizeCardMarks(c.marks);
+  const routineRun = actor.kind === 'bot' || actor.kind === 'system' ? sanitizeRoutineRun(c.routineRun) : undefined;
   return {
     version: 1,
     id: c.id,
@@ -572,12 +614,23 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
     ...(attachments ? { attachments } : {}),
     ...(routed ? { routed } : {}),
     ...(files ? { files } : {}),
+    ...(sources ? { sources } : {}),
     ...(guest ? { guest } : {}),
     ...(c.origin === 'guest' ? { origin: 'guest' as const } : {}),
     ...(reactions ? { reactions } : {}),
     ...(typeof c.changedSeq === 'number' && Number.isSafeInteger(c.changedSeq) && c.changedSeq > c.seq ? { changedSeq: c.changedSeq } : {}),
     ...(c.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
+    ...(marks ? { marks } : {}),
+    ...(routineRun ? { routineRun } : {}),
   };
+}
+
+/** RoomCard.marks, or undefined. */
+export function sanitizeCardMarks(value: unknown): CardMarks | undefined {
+  const v = value && typeof value === 'object' ? (value as Partial<CardMarks>) : {};
+  const read = sanitizeConversationFolders(v.connectedRead);
+  if (typeof v.botId !== 'string' || !v.botId || typeof v.conversation !== 'string' || !v.conversation || (v.tainted !== true && v.signedIn !== true && v.maybeSignedIn !== true && !read)) return undefined;
+  return { botId: v.botId, conversation: v.conversation, ...(v.tainted === true ? { tainted: true as const } : {}), ...(v.signedIn === true ? { signedIn: true as const } : {}), ...(v.maybeSignedIn === true ? { maybeSignedIn: true as const } : {}), ...(read ? { connectedRead: read } : {}), ...(v.ofWake === true ? { ofWake: true as const } : {}), ...(v.routine === true ? { routine: true as const } : {}), ...(Number.isSafeInteger(v.option) && (v.option as number) > 0 ? { option: v.option } : {}) };
 }
 
 /** A `guest` card's author (RoomCard.guest), or undefined. */
@@ -619,7 +672,7 @@ export interface RoomCardInput {
   jobChange?: RoomCard['jobChange'];
   /** `question` cards only (RoomCard.greeting). */
   greeting?: true;
-  /** System cards only (RoomCard.notice). */
+  /** System and approval cards only (RoomCard.notice). */
   notice?: CardNotice;
   /** The owner's `human` cards only (RoomCard.attachments): photos already
    *  in the room's store. */
@@ -629,6 +682,8 @@ export interface RoomCardInput {
   /** Bot cards only (RoomCard.files): files already in the room's file
    *  store (roomFiles.ts). */
   files?: RoomCard['files'];
+  /** Bot cards only (RoomCard.sources). */
+  sources?: RoomCard['sources'];
   /** `guest` cards only, actor system (RoomCard.guest). */
   guest?: RoomCard['guest'];
   /** RoomCard.origin, from the item the card comes from: a bot card the
@@ -640,6 +695,12 @@ export interface RoomCardInput {
   origin?: 'guest' | 'clean';
   /** Bot cards only (RoomCard.groupTurn). */
   groupTurn?: true;
+  /** RoomCard.marks of the bot's words this card repeats, or null when they
+   *  had none. Absent on a bot's card: its live conversation's. */
+  marks?: CardMarks | null;
+  /** RoomCard.routineRun as it was when the post began, or null when there
+   *  was none. Absent on a bot's card: its running turn's. */
+  routineRun?: CardRoutineRun | null;
 }
 
 /** A post from a bot or the owner: idempotent by clientPostId, and a replyTo
@@ -673,6 +734,9 @@ interface RoomState {
   readThrough: Record<string, number>;
   /** The room's file was there but could not be read: it started empty. */
   unreadable?: true;
+  /** Cards of up to then may be missing: dropped past the cap, or a line
+   *  that could not be read. Kept in the seq mark's line. */
+  lostUpTo: number;
 }
 
 export interface RoomWriterOptions {
@@ -780,6 +844,8 @@ export class RoomWriter {
       }
     }
     let highWater = 0;
+    let lostUpTo = 0;
+    let torn = false;
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       lines += 1;
@@ -787,20 +853,30 @@ export class RoomWriter {
       try {
         raw = JSON.parse(line);
       } catch {
+        torn = true;
         continue;
       }
       const mark = seqMark(raw);
       if (mark !== null) {
         highWater = Math.max(highWater, mark);
+        const lost = (raw as { lostUpTo?: unknown }).lostUpTo;
+        if (typeof lost === 'number' && Number.isFinite(lost)) lostUpTo = Math.max(lostUpTo, lost);
         continue;
       }
       const card = parseCardLine(raw, workspaceId);
       if (card) byId.set(card.id, card);
+      else torn = true;
     }
+    // Of when is not known: the next line may be an old card's newer version.
+    if (torn) lostUpTo = this.now();
     const cutoff = this.now() - ROOM_LIMITS.RETAIN_DAYS * DAY_MS;
     let cards = [...byId.values()].filter((c) => c.at >= cutoff || c.state === 'open');
     cards.sort((a, b) => a.seq - b.seq);
-    if (cards.length > this.maxCards) cards = capCards(cards, this.maxCards);
+    if (cards.length > this.maxCards) {
+      const all = cards;
+      cards = capCards(all, this.maxCards);
+      lostUpTo = Math.max(lostUpTo, droppedUpTo(all, cards));
+    }
     const state: RoomState = {
       cards,
       byId: new Map(cards.map((c) => [c.id, c])),
@@ -809,9 +885,11 @@ export class RoomWriter {
       seenFacts: new Set(cards.filter((c) => c.refs?.factId).map(factCardKey).slice(-ROOM_STORE_LIMITS.SEEN_FACTS)),
       byClientId: new Map(cards.filter((c) => c.clientPostId).map((c) => [c.clientPostId as string, c.id])),
       readThrough: this.loadReadThrough(workspaceId),
+      lostUpTo,
       ...(unreadable ? { unreadable: true as const } : {}),
     };
-    if (state.lines - state.cards.length >= this.compactSlack || state.cards.length < byId.size) {
+    // Once for a damaged line, too: read again, it would count as of then.
+    if (torn || state.lines - state.cards.length >= this.compactSlack || state.cards.length < byId.size) {
       this.compact(workspaceId, state);
     }
     return state;
@@ -822,7 +900,7 @@ export class RoomWriter {
       fs.mkdirSync(this.opts.dir, { recursive: true });
       // The seq high-water mark goes first, so a room emptied by retention
       // never hands out a seq a reader already passed.
-      const lines = [JSON.stringify({ version: 1, seqMark: state.nextSeq - 1 }), ...state.cards.map((c) => JSON.stringify(c))];
+      const lines = [JSON.stringify({ version: 1, seqMark: state.nextSeq - 1, ...(state.lostUpTo > 0 ? { lostUpTo: state.lostUpTo } : {}) }), ...state.cards.map((c) => JSON.stringify(c))];
       atomicWriteTextSync(this.file(workspaceId), `${lines.join('\n')}\n`);
       state.lines = lines.length;
     } catch (err) {
@@ -846,7 +924,9 @@ export class RoomWriter {
   /** Cap and compact after a successful write. */
   private afterWrite(workspaceId: string, state: RoomState): void {
     if (state.cards.length > this.maxCards) {
-      state.cards = capCards(state.cards, this.maxCards);
+      const all = state.cards;
+      state.cards = capCards(all, this.maxCards);
+      state.lostUpTo = Math.max(state.lostUpTo, droppedUpTo(all, state.cards));
       state.byId = new Map(state.cards.map((c) => [c.id, c]));
       this.compact(workspaceId, state);
     } else if (state.lines - state.cards.length >= this.compactSlack) {
@@ -875,14 +955,18 @@ export class RoomWriter {
     const body = capBody(typeof input.body === 'string' ? redactStoredSecrets(input.body) : input.body);
     const refs = sanitizeRefs(redactStoredSecretsDeep(input.refs));
     const jobChange = input.kind === 'job_changed' ? sanitizeJobChange(redactStoredSecretsDeep(input.jobChange)) : undefined;
-    const notice = actor.kind === 'system' ? sanitizeNotice(redactStoredSecretsDeep(input.notice)) : undefined;
+    const notice = actor.kind === 'system' || input.kind === 'approval' ? sanitizeNotice(redactStoredSecretsDeep(input.notice)) : undefined;
     const attachments = input.kind === 'human' && actor.kind === 'human' ? parseRoomAttachments(input.attachments) : undefined;
     const routed = input.kind === 'human' && actor.kind === 'human' ? sanitizeRouted(input.routed) : undefined;
     const files = actor.kind === 'bot' ? parseRoomFiles(input.files) : undefined;
+    const sources = actor.kind === 'bot' ? sanitizeRoomSources(input.sources) : undefined;
     const guest = input.kind === 'guest' && actor.kind === 'system' ? sanitizeGuestRef(input.guest) : undefined;
     if (input.kind === 'guest' && !guest) return null;
     // A system card derived from a guest-sourced item passes its origin too.
     const fromGuestTurn = input.origin === 'guest' || (input.origin === undefined && actor.kind === 'bot' && guestSourcedTurn(actor));
+    const marks = input.marks !== undefined ? input.marks : actor.kind === 'bot' ? cardMarksOf(actor.botId) : undefined;
+    // A system card's only when main names it: the report of a routine that reads apps.
+    const routineRun = actor.kind === 'system' ? sanitizeRoutineRun(redactStoredSecretsDeep(input.routineRun)) : actor.kind !== 'bot' ? undefined : input.routineRun !== undefined ? sanitizeRoutineRun(input.routineRun) : routineRunNow(actor.botId);
     // A fact delivered twice (a re-subscribe, a replay) writes one card.
     const factKey = refs?.factId ? factCardKey({ refs, threadId, kind: input.kind }) : null;
     if (factKey && state.seenFacts.has(factKey)) return null;
@@ -906,9 +990,12 @@ export class RoomWriter {
       ...(attachments ? { attachments } : {}),
       ...(routed ? { routed } : {}),
       ...(files ? { files } : {}),
+      ...(sources ? { sources } : {}),
       ...(guest ? { guest } : {}),
       ...(fromGuestTurn ? { origin: 'guest' as const } : {}),
       ...(input.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
+      ...(marks ? { marks } : {}),
+      ...(routineRun ? { routineRun } : {}),
       ...(extra?.replyTo ? { replyTo: extra.replyTo } : {}),
       ...(extra?.clientPostId ? { clientPostId: extra.clientPostId } : {}),
     };
@@ -938,13 +1025,16 @@ export class RoomWriter {
     const clientPostId = isClientId(input.clientPostId) ? input.clientPostId : undefined;
     if (clientPostId) {
       const prior = state.byId.get(state.byClientId.get(clientPostId) ?? '');
+      const used = { ok: false, code: 'invalid', message: 'that clientPostId is already used in this room' } as const;
+      // Another's card is no duplicate of this post, and its text not an answer to it.
+      if (prior && !sameParty(prior.actor, sanitizeParty(input.actor))) return used;
       // A guest-sourced card is returned only to a post of the same kind
       // (a guest's, or a bot's in a guest-sourced turn): any other reader
       // gets it only by asking (read's `guests`).
       if (prior && isGuestSourcedCard(prior)) {
         const actor = sanitizeParty(input.actor);
         const sameSource = prior.kind === 'guest' ? input.kind === 'guest' : input.origin === 'guest' || (input.origin === undefined && !!actor && guestSourcedTurn(actor));
-        if (!sameSource) return { ok: false, code: 'invalid', message: 'that clientPostId is already used in this room' };
+        if (!sameSource) return used;
       }
       if (prior) return { ok: true, card: prior, duplicate: true };
     }
@@ -987,6 +1077,23 @@ export class RoomWriter {
     if (!state || !cur || cur.state === next) return null;
     const { state: _was, ...rest } = cur;
     const card: RoomCard = next ? { ...rest, state: next } : rest;
+    if (!this.writeLine(workspaceId, state, card)) return null;
+    state.byId.set(id, card);
+    const idx = state.cards.findIndex((c) => c.id === id);
+    if (idx >= 0) state.cards[idx] = card;
+    this.afterWrite(workspaceId, state);
+    this.push(workspaceId, card);
+    return card;
+  }
+
+  /** Put a bot card's web sources on it once its turn is done (same id and
+   *  seq; botWeb.ts placeSources). */
+  setSources(workspaceId: string, id: string, raw: RoomSource[]): RoomCard | null {
+    const state = this.room(workspaceId);
+    const cur = state?.byId.get(id);
+    const sources = sanitizeRoomSources(raw);
+    if (!state || !cur || cur.actor.kind !== 'bot' || !sources) return null;
+    const card: RoomCard = { ...cur, sources };
     if (!this.writeLine(workspaceId, state, card)) return null;
     state.byId.set(id, card);
     const idx = state.cards.findIndex((c) => c.id === id);
@@ -1070,9 +1177,9 @@ export class RoomWriter {
    *  inbox, main/factory/inboxSources.ts). Never handed to a bot. `whole`
    *  is false when the room's file could not be read: the cards written
    *  since are listed, the older ones are unknown, not none. */
-  ownerCards(workspaceId: string, match: (c: RoomCard) => boolean): { cards: RoomCard[]; whole: boolean } {
+  ownerCards(workspaceId: string, match: (c: RoomCard) => boolean): { cards: RoomCard[]; whole: boolean; lostUpTo: number } {
     const state = this.room(workspaceId);
-    return { cards: redactStoredSecretsDeep((state?.cards ?? []).filter(match)), whole: state?.unreadable !== true };
+    return { cards: redactStoredSecretsDeep((state?.cards ?? []).filter(match)), whole: state?.unreadable !== true, lostUpTo: state?.lostUpTo ?? 0 };
   }
 
   /** The first card of the room that matches, newest first. An external
@@ -1152,7 +1259,7 @@ export class RoomWriter {
         hasMore = true;
         break;
       }
-      hits.push({ seq: c.seq, cardId: c.id, threadId: c.threadId, kind: c.kind, at: c.at, actor: c.actor, title, snippet });
+      hits.push({ seq: c.seq, cardId: c.id, threadId: c.threadId, kind: c.kind, at: c.at, actor: c.actor, title, snippet, ...(c.marks ? { marks: c.marks } : {}) });
     }
     return { hits, nextBefore: hits[hits.length - 1]?.seq ?? 0, hasMore };
   }
@@ -1248,6 +1355,12 @@ function sanitizeRouted(raw: unknown): RoomCard['routed'] {
 }
 
 /** Keep `max` cards: open ones first, then the newest; seq order kept. */
+/** The time of the newest card `kept` lacks. */
+function droppedUpTo(all: readonly RoomCard[], kept: readonly RoomCard[]): number {
+  const ids = new Set(kept.map((c) => c.id));
+  return all.reduce((at, c) => (ids.has(c.id) ? at : Math.max(at, c.at)), 0);
+}
+
 function capCards(cards: RoomCard[], max: number): RoomCard[] {
   const open = cards.filter((c) => c.state === 'open');
   const rest = cards.filter((c) => c.state !== 'open');
@@ -1609,8 +1722,30 @@ export function systemCardForFact(fact: Fact, bots?: BotDirectoryApi): SystemCar
   }
 }
 
-/** Write the system cards of one fact. Never throws. */
-export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirectoryApi): RoomCard[] {
+const HANDOFF_CARD_FACTS: ReadonlySet<string> = new Set(['handoff.received', 'handoff.refused']);
+
+/** Write the system cards of one fact. Never throws. `handoffOf`:
+ *  the handoff a fact names. */
+/** The marks of a fact about a task that was started from a conversation that
+ *  had read connected folders: its title, and what its worker reports. */
+function taskWordMarks(fact: Fact, taskOf: ((taskId: string) => Pick<LedgerEntry, 'dispatch'> | null | undefined) | undefined): CardMarks | undefined {
+  const taskId = fact.ref?.taskId;
+  const d = taskId ? taskOf?.(taskId)?.dispatch : undefined;
+  // A verdict's own words come from its bot's conversation (PrVerdictRecord).
+  const own = fact.kind === 'verdict.recorded' ? sanitizeConversationFolders(fact.payload?.readFolders) : undefined;
+  const botId = own ? fact.ref?.botId : d?.origin.botId;
+  const read = own ? fitOrigins([...own, ...(d?.readFolders ?? [])]) : d?.readFolders;
+  return read && botId ? { botId, conversation: `task:${taskId}`, connectedRead: read } : undefined;
+}
+
+export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirectoryApi, handoffOf?: (handoffId: string) => Pick<Handoff, 'marks' | 'payload'> | null | undefined, taskOf?: (taskId: string) => Pick<LedgerEntry, 'dispatch'> | null | undefined): RoomCard[] {
+  // A handoff's title is its bot's words: the card keeps their marks, and the
+  // words of a signed-in one, which its fact does not carry.
+  const handoff = HANDOFF_CARD_FACTS.has(fact.kind) && fact.ref?.handoffId ? handoffOf?.(fact.ref.handoffId) : undefined;
+  const marks = handoff?.marks ?? taskWordMarks(fact, taskOf);
+  if (handoff && (marks?.signedIn || marks?.maybeSignedIn)) {
+    fact = { ...fact, payload: { ...fact.payload, title: handoff.payload.title, ...(fact.payload?.answer !== undefined ? { answer: handoff.payload.body } : {}) } };
+  }
   let spec: SystemCard | null;
   try {
     spec = systemCardForFact(fact, bots);
@@ -1632,6 +1767,7 @@ export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirecto
       ...(spec.closes ? { closes: true as const } : {}),
       ...(spec.notice ? { notice: spec.notice } : {}),
       ...(guest ? { origin: 'guest' as const } : {}),
+      ...(marks ? { marks } : {}),
       at: fact.at,
     });
     if (card) out.push(card);

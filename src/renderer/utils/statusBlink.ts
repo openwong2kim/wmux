@@ -16,6 +16,21 @@
 import { prefersReducedMotion } from './reducedMotion';
 
 export const STATUS_DIM_ATTR = 'data-status-dim';
+
+const beatListeners = new Set<(lit: boolean) => void>();
+
+/** Called after every tick with isStatusLit(), also while the clock stands still. */
+export function onStatusBeat(listener: (lit: boolean) => void): () => void {
+  beatListeners.add(listener);
+  return () => { beatListeners.delete(listener); };
+}
+
+/** The phase in which a finished pane's fill shows: only while the clock runs,
+ *  so a fill, unlike the marks, is off when it stands still. */
+export function isStatusLit(): boolean {
+  return document.documentElement.getAttribute(STATUS_DIM_ATTR)?.split(' ').includes('fast') ?? false;
+}
+
 /** One flip: the old 1.2s blinks keep their period, the 2s pulses take 2.4s. */
 export const STATUS_BLINK_TICK_MS = 600;
 
@@ -43,6 +58,7 @@ export function installStatusBlinkClock(isActive: () => boolean = windowIsActive
   const timer = setInterval(() => {
     n = isActive() ? (n + 1) % 4 : 0;
     show(statusDimTokens(n));
+    for (const listener of [...beatListeners]) listener(isStatusLit());
   }, STATUS_BLINK_TICK_MS);
   return () => {
     clearInterval(timer);

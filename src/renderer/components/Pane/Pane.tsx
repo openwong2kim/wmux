@@ -31,15 +31,17 @@ import SurfaceTabs, {
   paneActionsMode,
   paneHeaderExtraChromeWidth,
   PANE_ACTIONS_MIN_PANE_WIDTH,
+  RESUME_CHIP_FULL_WIDTH,
   USAGE_LIMIT_CHIP_FULL_WIDTH,
   showsEnforcedModelBadge,
   type PaneActionsMode,
 } from './SurfaceTabs';
 import { PANE_CORNER_GUTTER, paneHeaderTailGap } from './paneChrome';
 import { readRemoteSpawnedBy } from '../../utils/remoteSpawnedBy';
-import { isTerminalKindSurfaceType, isTerminalSurfaceType, isWorkSurfaceType, pickSplitShownSurfaces } from './surfaceKinds';
+import { isTerminalKindSurfaceType, isTerminalSurfaceType, isWorkSurfaceType, pickSplitShownSurfaces, splitShownTerminal } from './surfaceKinds';
 import { isPlainTerminalPane } from './paneCorners';
 import { AUTO_RESUME_AGENTS } from '../../stores/selectors/surfaceShown';
+import { resumeOnStartFor } from '../../stores/selectors/resumeOnStart';
 import WorkTabs from './WorkTabs';
 import { CustomAgentResumePill } from './CustomAgentResumePill';
 import { usePaneEdgeDrop, type PaneBodyDropProps } from './paneEdgeDrop';
@@ -61,6 +63,7 @@ import { FOLDER_TRUST_UNREADABLE_REFUSAL } from '../../../shared/folderTrustWord
 import { nearLimitWindow } from '../../../shared/usageLimit';
 import { bringBackAt, findBringBackPair } from '../../utils/continueInAgent';
 import { agentRow } from '../../../shared/agentIdentity';
+import { useFinishedPaneFill } from './finishedPaneFill';
 
 interface PaneProps {
   pane: PaneLeaf;
@@ -105,8 +108,10 @@ export function composePaneClassName(opts: {
    *  generic notification ring (the completion blink IS the signal for that
    *  pane, so showing both the blue glow and the green blink would be noisy). */
   completeBlink?: boolean;
+  /** The whole pane blinks with it (Settings > Notifications > Finished pane). */
+  finishedFill?: boolean;
 }): string {
-  const { hasUnread, ringState, paneRingEnabled, flashing, completeBlink } = opts;
+  const { hasUnread, ringState, paneRingEnabled, flashing, completeBlink, finishedFill } = opts;
   // `isolate` gives the pane root its own stacking context (#957). Without it
   // a pane is `relative` with no z-index, so every z value inside one competes
   // document-wide: the pane decorations painting over modals (#946) was that
@@ -124,6 +129,7 @@ export function composePaneClassName(opts: {
   if (hasUnread) classes.push('notification-ring');
   if (completeBlink) {
     classes.push('pane-complete-blink');
+    if (finishedFill) classes.push('pane-finished-fill');
   } else {
     if (paneRingEnabled && ringState === 'flash') classes.push('pane-ring-flash');
     if (paneRingEnabled && ringState === 'glow') classes.push('pane-ring-glow');
@@ -370,6 +376,17 @@ export function claimAutoResume(ptyId: string): boolean {
 }
 
 /**
+ * Whether the automatic resume may still act on `ptyId`, asked once its resume
+ * is on offer. The first answer "off" stands for this run: the pane shows the
+ * pill from then on, and the choice made later is for the next restart. Without
+ * it a later pass (the session poll replaces every binding) would type into it.
+ */
+export function mayAutoResume(ptyId: string, enabled: boolean): boolean {
+  if (!enabled) autoResumedPtys.add(ptyId);
+  return !autoResumedPtys.has(ptyId);
+}
+
+/**
  * Whether the recovery pill must stay hidden because the pane's agent is live:
  * process truth or OSC 133 says so (strong evidence), or the daemon's screen
  * tier sighted it there since the restart and it is still on screen (#2408).
@@ -423,13 +440,15 @@ export function recoveryPillTarget(
  * Without one this returns null and the pill stays up, offering the session
  * picker (#1946): `claude --continue` would reopen the same newest conversation
  * in every recovered pane sharing the folder, and opening a picker in each pane
- * on start is not a resume. `--dangerously-skip-permissions` is never added
- * here: that is the pill toggle's explicit choice, not something to grant on
- * every start.
+ * on start is not a resume. `--dangerously-skip-permissions` is typed only with
+ * `keepBypass`, for a session that ran in that mode: the person chose this very
+ * workspace. Through the app setting alone it stays the pill toggle's choice.
  */
 export function planAutoResume(args: {
-  /** The user's opt-in setting (`claudeResumeOnStart`); off means the pill only. */
+  /** The user's opt-in (`resumeOnStartFor`); off means the pill only. */
   enabled: boolean;
+  /** Bring a session recorded in `bypassPermissions` back in it (`resumeOnStartFor`). */
+  keepBypass?: boolean;
   agent: string | undefined;
   binding: { agent?: string; cwd: string; sessionId?: string; permissionMode?: Parameters<typeof permissionFlagFor>[0]; cwdMissing?: boolean } | undefined;
   paneCwds: ReadonlyArray<string | undefined>;
@@ -466,19 +485,21 @@ export function planAutoResume(args: {
   const exact = !!binding && !!sessionId && binding.agent === agent && binding.cwdMissing !== true &&
     args.paneCwds.some((c) => !!c && normalizeResumeCwd(binding.cwd) === normalizeResumeCwd(c));
   if (!binding || !sessionId || !exact) return null; // #1946: the pill offers the picker
+  const bypass = args.keepBypass === true && agentSupportsPermissionFlag(agent) && binding.permissionMode === 'bypassPermissions';
   const plan = planRecoveryPillType({
     launcher: agent,
     sessionId,
-    // A saved bypassPermissions mode restores as the default mode here: only
-    // the pill's explicit toggle may type --dangerously-skip-permissions.
-    // Codex takes no Claude permission flag.
-    permFlag: agentSupportsPermissionFlag(agent) && binding.permissionMode !== 'bypassPermissions'
+    // Without keepBypass, a saved bypassPermissions mode restores as the
+    // default mode here: then only the pill's explicit toggle may type
+    // --dangerously-skip-permissions. Codex takes no Claude permission flag.
+    permFlag: agentSupportsPermissionFlag(agent) && (bypass || binding.permissionMode !== 'bypassPermissions')
       ? permissionFlagFor(binding.permissionMode)
       : '',
-    forceSkip: false,
-    // No bypass on the automatic path for any agent: Codex has no pill toggle,
-    // so without this a role's skipPermissions or bypass args would be typed.
-    withholdRoleSkip: true,
+    forceSkip: bypass,
+    // Otherwise no bypass on the automatic path for any agent: Codex has no
+    // pill toggle, so without this a role's skipPermissions or bypass args
+    // would be typed.
+    withholdRoleSkip: !bypass,
     // Both flags land on one line: the staged click flow does not apply here.
     resumeStage: 0,
     roleBinding: args.roleBinding,
@@ -494,6 +515,122 @@ export function planAutoResume(args: {
   }
   // The positional prompt goes last, after every option and the session id.
   return args.wasRunning === true ? `${line} "${AUTO_RESUME_CONTINUE_PROMPT}"` : line;
+}
+
+/**
+ * Resume a Claude Code or Codex pane automatically on app start, when the user
+ * opted in for its workspace or for all (`resumeOnStartFor`, off by default;
+ * off keeps the pill). The choice is read when the pane becomes ready, not
+ * subscribed to: turning it on must not type into panes already showing the
+ * pill. A pane recovered this boot that was running Claude Code or Codex gets
+ * its resume line typed and submitted once its shell is interactive, instead of
+ * waiting for the pill's click + Enter.
+ *
+ * `surface` is the terminal the pane draws, also while a browser or editor
+ * beside it has the focus. Run by each mounted pane, and by UnseenResumeHost
+ * for the panes nothing mounts.
+ */
+export function useAutoResume(pane: PaneLeaf, workspace: Pick<Workspace, 'metadata'>, surface: Surface | undefined): void {
+  const ptyId = surface?.ptyId;
+  const resumeHint = useStore((s) => (ptyId ? s.resumeHintByPtyId[ptyId] : undefined));
+  const resumeBinding = useStore((s) => (ptyId ? s.resumeBindingByPtyId[ptyId] : undefined));
+  const resumePtyReady = useStore((s) => (ptyId ? !!s.ptyReadyByPtyId[ptyId] : false));
+  const supervision = useStore((s) => (ptyId ? s.supervisionByPtyId[ptyId] : undefined));
+  const roleBinding = useStore((s) => {
+    const role = s.paneRole[pane.id];
+    return role ? s.orchestratorRoleBindings[role] : undefined;
+  });
+  // A chat-v2 conversation that still owns this pane is not resumed in its shell.
+  const chatV2Binding = usePaneChatV2Binding(ptyId || undefined, !!resumeBinding || !!resumeHint);
+  const chatV2OwnsPane = !!chatV2Binding && chatV2Binding.status !== 'handed-off';
+  const autoResumeCwds = [
+    surface?.cwd,
+    workspace.metadata?.cwd,
+  ];
+  useEffect(() => {
+    // Answered as soon as the offer is there, before the shell is ready: the
+    // pill shows by then, and a choice made after it is for the next restart.
+    if (!ptyId || !resumeHint || !mayAutoResume(ptyId, resumeOnStartFor(useStore.getState(), { ptyId }).enabled)) return;
+    if (!resumePtyReady || supervision || chatV2OwnsPane) return;
+    const planLine = (wasRunning: boolean) => planAutoResume({
+      ...resumeOnStartFor(useStore.getState(), { ptyId }),
+      agent: resumeHint,
+      binding: resumeBinding,
+      paneCwds: autoResumeCwds,
+      roleBinding,
+      commandRunning: useStore.getState().commandRunningByPtyId[ptyId],
+      agentAlive: useStore.getState().agentAliveByPtyId[ptyId],
+      agentSighted: useStore.getState().resumeAgentOnScreenByPtyId[ptyId] !== undefined,
+      wasRunning,
+    });
+    if (!planLine(false)) return;
+    // A beat after the first output, so the prompt is up and reading input.
+    let cancelled = false;
+    let retries = 0;
+    const attempt = () => {
+      if (!resumeOnStartFor(useStore.getState(), { ptyId }).enabled) return; // turned off meanwhile
+      if (useStore.getState().resumeHintByPtyId[ptyId] !== resumeHint) return; // typed into / dismissed meanwhile
+      // Re-checked here, not only when planning: the liveness snapshot lands
+      // with the session list, which can arrive after the pane is ready.
+      const { commandRunningByPtyId, agentAliveByPtyId, resumeAgentOnScreenByPtyId } = useStore.getState();
+      if (commandRunningByPtyId[ptyId] === true || agentAliveByPtyId[ptyId] === true) {
+        // The agent is already running in this pane: the hint is stale.
+        useStore.getState().clearResumeHint(ptyId);
+        return;
+      }
+      // Seen only by the screen tier: skip, but keep the offer (#2408).
+      if (resumeAgentOnScreenByPtyId[ptyId] !== undefined) return;
+      // The store's sighting is as old as the last list, and an agent banner
+      // or hook can land after it: ask the daemon once more right before
+      // typing, and type only while it still offers this resume. A list that
+      // fails types nothing; the pill stays.
+      void window.electronAPI.pty.list().then((sessions) => {
+        if (cancelled) return; // the pane changed hands meanwhile (chat-v2, supervision, another pty)
+        const now = sessions.find((s) => s.id === ptyId);
+        // A dead pane's offer lives in the renderer (deadPaneRecoveryOfferByPtyId);
+        // the daemon holds every other one.
+        const ownOffer = !!useStore.getState().deadPaneRecoveryOfferByPtyId[ptyId];
+        if (!now || (!ownOffer && now.resumeAgent !== resumeHint)) return;
+        if (now.resumeAgentOnScreen !== undefined || now.commandRunning === true || now.agentProcessAlive === true) return;
+        if (useStore.getState().resumeHintByPtyId[ptyId] !== resumeHint) return;
+        // Read off this last list, not the store: the daemon spends the mark on
+        // the pane's first submit, so only a list taken right before typing
+        // tells whether the turn the old daemon died in is still to continue.
+        // Planned again here, so a choice changed meanwhile counts: off types
+        // nothing, and no permission mode outlives the choice that allowed it.
+        const line = planLine(now.resumeWasRunning === true);
+        if (!line) return;
+        if (!claimAutoResume(ptyId)) return; // resumed already, or the pill was clicked meanwhile
+        // Through main, which guards a bot worker's resume (botWorkerMergeGuard).
+        // A refused line keeps the pill, so the pane can still be resumed by
+        // hand, and gives the claim back for the next pass (the pane shown, a
+        // new hint).
+        window.electronAPI.pty.writeLaunch(ptyId, line, true).then(
+          () => useStore.getState().clearResumeHint(ptyId),
+          (err: unknown) => {
+            releaseAutoResume(ptyId);
+            console.warn('[wmux:resume] the resume line was not typed', String(err));
+            // A fenced tab's refusal shows on its chip (utils/paneFence.ts),
+            // and is not tried again: the same line meets the same refusal.
+            const fenceRefused = notePaneFenceError(ptyId, err);
+            // A screen main could not read may become readable: try again a
+            // few times while this pane and binding stand (the cleanup below
+            // cancels it). Every check above runs again on each try.
+            const wait = cancelled || fenceRefused ? null : autoResumeRetryDelay(err, retries);
+            if (wait !== null) {
+              retries++;
+              timer = setTimeout(attempt, wait);
+            }
+          },
+        );
+      }, () => undefined);
+    };
+    let timer = setTimeout(attempt, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [ptyId, resumePtyReady, resumeHint, resumeBinding, supervision, chatV2OwnsPane]);
 }
 
 export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVisible = true, isZoomHidden = false, corners }: PaneProps) {
@@ -842,6 +979,10 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
   // separator drag, so they reach the header as CSS variables, not state —
   // a re-render of the whole pane per pointer move would be the cost.
   const splitHeaderRef = useRef<HTMLDivElement>(null);
+  const finishedPaneMode = useStore((st) => st.finishedPaneMode);
+  const finishedFill = useFinishedPaneFill({
+    mode: finishedPaneMode, finished: completeBlink, ptyId: activeSurfacePtyId, elementRef: splitHeaderRef,
+  });
   const terminalPanelId = `${pane.id}:terminals`;
   const workPanelId = `${pane.id}:work`;
   const handleSplitLayout = useCallback((layout: Layout) => {
@@ -891,6 +1032,8 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
   // So does the Paused chip (PaneTreePausedChip).
   const hasTreePaused = useStore((s) => !!stripPtyId && !!s.paneTreePaused[stripPtyId]);
   const customAgents = useStore((s) => s.customAgents);
+  const hasResumeOffer = useStore((s) => !!activeSurfacePtyId
+    && !!s.resumeBindingByPtyId[activeSurfacePtyId] && !s.resumeHintByPtyId[activeSurfacePtyId]);
   const headerExtraChrome = paneHeaderExtraChromeWidth({
     chatToggle: chatViewEnabled && isTerminalSurfaceType(activeSurfaceType),
     enforcedModelBadge: showsEnforcedModelBadge({
@@ -899,6 +1042,7 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
       customAgents,
     }),
     usageLimitChip: hasUsageLimit || hasProviderWait || hasTreePaused,
+    resumeChip: hasResumeOffer,
     remoteSpawnChip: !!readRemoteSpawnedBy(workspace),
   });
   // While the work area is expanded the terminal strip sizes to its content,
@@ -909,6 +1053,8 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
   // The full usage-limit chip needs room beyond the compact floor counted above.
   const usageLimitCompact = hasUsageLimit && stripWidth != null && stripWidth > 0
     && stripWidth < PANE_ACTIONS_MIN_PANE_WIDTH + headerExtraChrome + USAGE_LIMIT_CHIP_FULL_WIDTH;
+  const resumeChipCompact = stripWidth != null && stripWidth > 0
+    && stripWidth < PANE_ACTIONS_MIN_PANE_WIDTH + headerExtraChrome + RESUME_CHIP_FULL_WIDTH;
 
   // X8 supervision. Resolve the pane's active-surface ptyId → supervision
   // slice. The ⟳ badge itself is drawn by SurfaceTabs (it belongs to the header
@@ -951,99 +1097,8 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
   // on the same conversation. Asked only for panes that offer a resume.
   const chatV2Binding = usePaneChatV2Binding(activeSurfacePtyId || undefined, !!resumeBinding || !!resumeHint);
   const chatV2OwnsPane = !!chatV2Binding && chatV2Binding.status !== 'handed-off';
-  // Resume Claude Code and Codex panes automatically on app start, when the user opted
-  // in (`claudeResumeOnStart`, off by default; off keeps the pill). The setting
-  // is read when the pane becomes ready, not subscribed to: turning it on must
-  // not type into panes already showing the pill. A pane recovered this
-  // boot that was running Claude Code or Codex gets its resume line typed and
-  // submitted once its shell is interactive, instead of waiting for the pill's
-  // click + Enter.
-  const autoResumeCwds = [
-    pane.surfaces.find((s) => s.id === pane.activeSurfaceId)?.cwd,
-    workspace.metadata?.cwd,
-  ];
-  useEffect(() => {
-    const ptyId = activeSurfacePtyId;
-    if (!ptyId || !resumePtyReady || supervision || chatV2OwnsPane) return;
-    if (autoResumedPtys.has(ptyId)) return;
-    const planLine = (wasRunning: boolean) => planAutoResume({
-      enabled: useStore.getState().claudeResumeOnStart,
-      agent: resumeHint,
-      binding: resumeBinding,
-      paneCwds: autoResumeCwds,
-      roleBinding: paneRoleBinding,
-      commandRunning: useStore.getState().commandRunningByPtyId[ptyId],
-      agentAlive: useStore.getState().agentAliveByPtyId[ptyId],
-      agentSighted: useStore.getState().resumeAgentOnScreenByPtyId[ptyId] !== undefined,
-      wasRunning,
-    });
-    const planned = planLine(false);
-    if (!planned) return;
-    // A beat after the first output, so the prompt is up and reading input.
-    let cancelled = false;
-    let retries = 0;
-    const attempt = () => {
-      if (!useStore.getState().claudeResumeOnStart) return; // turned off meanwhile
-      if (useStore.getState().resumeHintByPtyId[ptyId] !== resumeHint) return; // typed into / dismissed meanwhile
-      // Re-checked here, not only when planning: the liveness snapshot lands
-      // with the session list, which can arrive after the pane is ready.
-      const { commandRunningByPtyId, agentAliveByPtyId, resumeAgentOnScreenByPtyId } = useStore.getState();
-      if (commandRunningByPtyId[ptyId] === true || agentAliveByPtyId[ptyId] === true) {
-        // The agent is already running in this pane: the hint is stale.
-        useStore.getState().clearResumeHint(ptyId);
-        return;
-      }
-      // Seen only by the screen tier: skip, but keep the offer (#2408).
-      if (resumeAgentOnScreenByPtyId[ptyId] !== undefined) return;
-      // The store's sighting is as old as the last list, and an agent banner
-      // or hook can land after it: ask the daemon once more right before
-      // typing, and type only while it still offers this resume. A list that
-      // fails types nothing; the pill stays.
-      void window.electronAPI.pty.list().then((sessions) => {
-        if (cancelled) return; // the pane changed hands meanwhile (chat-v2, supervision, another pty)
-        const now = sessions.find((s) => s.id === ptyId);
-        // A dead pane's offer lives in the renderer (deadPaneRecoveryOfferByPtyId);
-        // the daemon holds every other one.
-        const ownOffer = !!useStore.getState().deadPaneRecoveryOfferByPtyId[ptyId];
-        if (!now || (!ownOffer && now.resumeAgent !== resumeHint)) return;
-        if (now.resumeAgentOnScreen !== undefined || now.commandRunning === true || now.agentProcessAlive === true) return;
-        if (!useStore.getState().claudeResumeOnStart) return;
-        if (useStore.getState().resumeHintByPtyId[ptyId] !== resumeHint) return;
-        // Read off this last list, not the store: the daemon spends the mark on
-        // the pane's first submit, so only a list taken right before typing
-        // tells whether the turn the old daemon died in is still to continue.
-        const line = now.resumeWasRunning === true ? planLine(true) ?? planned : planned;
-        if (!claimAutoResume(ptyId)) return; // resumed already, or the pill was clicked meanwhile
-        // Through main, which guards a bot worker's resume (botWorkerMergeGuard).
-        // A refused line keeps the pill, so the pane can still be resumed by
-        // hand, and gives the claim back for the next pass (the pane shown, a
-        // new hint).
-        window.electronAPI.pty.writeLaunch(ptyId, line, true).then(
-          () => useStore.getState().clearResumeHint(ptyId),
-          (err: unknown) => {
-            releaseAutoResume(ptyId);
-            console.warn('[wmux:resume] the resume line was not typed', String(err));
-            // A fenced tab's refusal shows on its chip (utils/paneFence.ts),
-            // and is not tried again: the same line meets the same refusal.
-            const fenceRefused = notePaneFenceError(ptyId, err);
-            // A screen main could not read may become readable: try again a
-            // few times while this pane and binding stand (the cleanup below
-            // cancels it). Every check above runs again on each try.
-            const wait = cancelled || fenceRefused ? null : autoResumeRetryDelay(err, retries);
-            if (wait !== null) {
-              retries++;
-              timer = setTimeout(attempt, wait);
-            }
-          },
-        );
-      }, () => undefined);
-    };
-    let timer = setTimeout(attempt, 400);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [activeSurfacePtyId, resumePtyReady, resumeHint, resumeBinding, supervision, chatV2OwnsPane]);
+  // Automatic resume on app start: the terminal the pane draws, focused or not.
+  useAutoResume(pane, workspace, splitShownTerminal(pane));
   // The persistent resume chip's "is this pane's agent busy?" gate — and the
   // store-wide `agentClockMs` decay-clock subscription it needs — lives in the
   // <ResumeInfoChipGate> leaf below, NOT here: Pane mounts that leaf only when a
@@ -1096,7 +1151,7 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
   return (
     <div
       ref={paneRootRef}
-      className={composePaneClassName({ hasUnread, ringState, paneRingEnabled, flashing, completeBlink })}
+      className={composePaneClassName({ hasUnread, ringState, paneRingEnabled, flashing, completeBlink, finishedFill })}
       style={{
         // #949: dim level for the unread glow — consumed by .pane-ring-glow's
         // `opacity: var(--pane-glow-opacity, 0.6)`. Set unconditionally so a
@@ -1204,27 +1259,10 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
           ⤢
         </button>
       )}
-      {/* Persistent per-pane resume affordance — shown whenever this agent pane
-          carries a captured conversation binding but is NOT in the reboot-
-          recovery pill flow above (the pill takes precedence right after a
-          reboot). Reveals the conversation UUID and types the exact resume
-          command into this pane on 복구. */}
-      {resumeBinding && !resumeHint && activeSurfacePtyId && !chatV2OwnsPane && (
-        <ResumeInfoChipGate
-          ptyId={activeSurfacePtyId}
-          binding={resumeBinding}
-          roleBinding={paneRoleBinding}
-          role={paneRoleName}
-          paneCwds={[
-            pane.surfaces.find((s) => s.id === pane.activeSurfaceId)?.cwd,
-            workspace.metadata?.cwd,
-          ]}
-          shell={pane.surfaces.find((s) => s.id === pane.activeSurfaceId)?.shell}
-        />
-      )}
       {/* #645 — drop indicator. Drawn by the pane being hovered, not by the
           one being dragged, so it lands in the right coordinate space with no
-          overlay layer. Steel accent (navigation), a thin edge line, no wash —
+          overlay layer. A file dragged in from outside outlines the pane that
+          will take it the same way (useFileDrop). Steel accent (navigation), a thin edge line, no wash —
           DESIGN.md's two-accent grammar reserves amber for alive/attention. */}
       {dropIndicator && (
         <div
@@ -1275,6 +1313,25 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
         paneActive={isActive}
         actionsMode={actionsMode}
         usageLimitCompact={usageLimitCompact}
+        // Persistent per-pane resume affordance — shown whenever this agent pane
+        // carries a captured conversation binding but is NOT in the reboot-
+        // recovery pill flow below (the pill takes precedence right after a
+        // reboot). Reveals the conversation UUID and types the exact resume
+        // command into this pane on 복구.
+        resumeChip={resumeBinding && !resumeHint && activeSurfacePtyId && !chatV2OwnsPane ? (
+          <ResumeInfoChipGate
+            ptyId={activeSurfacePtyId}
+            binding={resumeBinding}
+            roleBinding={paneRoleBinding}
+            role={paneRoleName}
+            paneCwds={[
+              pane.surfaces.find((s) => s.id === pane.activeSurfaceId)?.cwd,
+              workspace.metadata?.cwd,
+            ]}
+            compact={resumeChipCompact}
+            shell={pane.surfaces.find((s) => s.id === pane.activeSurfaceId)?.shell}
+          />
+        ) : null}
         onSelect={(surfaceId) => setActiveSurface(pane.id, surfaceId, workspace.id)}
         onClose={handleCloseSurfaceFromTab}
         onSplitHorizontal={handleSplitHorizontal}
@@ -1972,7 +2029,7 @@ export function SplitSurfaceView({
           className={`w-px bg-[var(--border-soft)] hover:bg-[var(--accent-blue)] transition-colors cursor-col-resize${expanded ? ' hidden' : ''}`}
         />
 
-        <Panel id={split.workPanelId} defaultSize={50} minSize={20}>
+        <Panel id={split.workPanelId} defaultSize={50} minSize={20} data-split-work="">
           <div className="h-full w-full min-h-0 min-w-0 relative overflow-clip">
             {split.works.map((surface) => renderSurface(surface, surface.id === split.shownWorkId))}
           </div>

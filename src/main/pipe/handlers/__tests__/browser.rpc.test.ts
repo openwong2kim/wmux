@@ -44,6 +44,9 @@ const mockWebContents = {
   off: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
     wcListeners.get(event)?.delete(fn);
   }),
+  setIgnoreMenuShortcuts: vi.fn(),
+  insertText: vi.fn(async (_text: string) => undefined),
+  sendInputEvent: vi.fn((_e: { type: string; keyCode: string; modifiers: string[] }) => undefined),
   debugger: {
     sendCommand: vi.fn(async () => ({})),
     // EventEmitter-ish surface used by BrowserCaptureManager (#106).
@@ -392,6 +395,7 @@ describe('registerBrowserRpc', () => {
   ): RpcRouter {
     const router = dispatchAsClaimedCaller(new RpcRouter());
     const webviewCdpManager = {
+      botOfTab: () => undefined,
       getTarget: vi.fn(() => ({ surfaceId: 'surface-1', webContentsId: 42, targetId: 'target-1' })),
       listTargets: vi.fn(() => [{ surfaceId: 'surface-1', webContentsId: 42, targetId: 'target-1' }]),
       getCdpPort: vi.fn(() => 18800),
@@ -560,6 +564,7 @@ describe('registerBrowserRpc', () => {
     ): { router: RpcRouter; listTargets: typeof listTargets } {
       const router = dispatchAsClaimedCaller(new RpcRouter());
       const webviewCdpManager = {
+        botOfTab: () => undefined,
         getTarget: vi.fn(),
         listTargets,
         getCdpPort: vi.fn(() => 18800),
@@ -1713,6 +1718,7 @@ describe('registerBrowserRpc — browser.open / browser.close scoping (#922 PR-C
   it('browser.lifecycle.get answers a missing target with empty entries, not an error (Phase 1)', async () => {
     const router = dispatchAsClaimedCaller(new RpcRouter());
     const webviewCdpManager = {
+      botOfTab: () => undefined,
       getTarget: vi.fn(() => null),
       listTargets: vi.fn(() => []),
       getCdpPort: vi.fn(() => 18800),
@@ -1769,6 +1775,7 @@ describe('registerBrowserRpc — browser.open / browser.close scoping (#922 PR-C
   it('browser.console.get fails clearly when no webview target is registered (#106)', async () => {
     const router = dispatchAsClaimedCaller(new RpcRouter());
     const webviewCdpManager = {
+      botOfTab: () => undefined,
       getTarget: vi.fn(() => null),
       listTargets: vi.fn(() => []),
       getCdpPort: vi.fn(() => 18800),
@@ -1793,51 +1800,57 @@ describe('registerBrowserRpc — browser.open / browser.close scoping (#922 PR-C
     }
   });
 
-  // browser.press.cdp regression coverage (#353). The old handler dispatched
-  // non-named keys as CDP type:'char', which inserts text but fires NO keydown.
-  // Assert the handler now dispatches real keyDown/keyUp descriptors.
-  function keyEventCalls(): unknown[][] {
-    return (mockWebContents.debugger.sendCommand.mock.calls as unknown[][]).filter(
-      (c) => c[0] === 'Input.dispatchKeyEvent',
-    );
-  }
+  // browser.press.cdp regression coverage (#353): real keydown/keyup, given to
+  // the page itself, never the debugger's own key command (pageTyping.ts).
+  const debuggerInput = () => (mockWebContents.debugger.sendCommand.mock.calls as unknown[][]).filter((c) => String(c[0]).startsWith('Input.'));
 
-  it("browser.press.cdp {key:'z'} synthesizes keyDown (with text) + keyUp", async () => {
-    const router = register();
-    const response = await router.dispatch({
-      id: '12',
-      method: 'browser.press.cdp',
-      params: { key: 'z' },
-    });
+  /** One document with the focus in it. */
+  const oneFrame = (seen = true) => mockWebContents.debugger.sendCommand.mockImplementation((async (method: string, params?: { expression?: string }) => (
+    method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'top', loaderId: 'l', url: '' } } }
+      : method === 'Page.createIsolatedWorld' ? { executionContextId: 1 } : { result: params?.expression?.includes('isContentEditable') ? { value: 'yes' } : params?.expression === 'globalThis.wmuxKeySeen' ? { value: seen } : {} })) as never);
+  afterEach(() => { mockWebContents.debugger.sendCommand.mockImplementation(async () => ({})); });
 
+  it("browser.press.cdp {key:'z'} presses, types and releases it in the page", async () => {
+    oneFrame();
+    const response = await register().dispatch({ id: '12', method: 'browser.press.cdp', params: { key: 'z' } });
     expect(response.ok).toBe(true);
-    const calls = keyEventCalls();
-    expect(calls).toHaveLength(2);
-    expect(calls[0][1]).toMatchObject({
-      type: 'keyDown',
-      key: 'z',
-      code: 'KeyZ',
-      text: 'z',
-      windowsVirtualKeyCode: 90,
-    });
-    expect(calls[1][1]).toMatchObject({ type: 'keyUp', key: 'z' });
-    // keyUp must not re-insert the character.
-    expect(calls[1][1]).not.toHaveProperty('text');
+    expect(mockWebContents.sendInputEvent.mock.calls.map(([e]) => e)).toEqual([
+      { type: 'keyDown', keyCode: 'z', modifiers: [] }, { type: 'char', keyCode: 'z', modifiers: [] }, { type: 'keyUp', keyCode: 'z', modifiers: [] },
+    ]);
+    expect(debuggerInput()).toEqual([]);
   });
 
-  it("browser.press.cdp {key:'Control+a'} sets the modifier bitmask and suppresses text", async () => {
-    const router = register();
-    const response = await router.dispatch({
-      id: '13',
-      method: 'browser.press.cdp',
-      params: { key: 'Control+a' },
-    });
-
+  it("browser.press.cdp {key:'Control+a'} holds the modifier and types nothing", async () => {
+    oneFrame();
+    const response = await register().dispatch({ id: '13', method: 'browser.press.cdp', params: { key: 'Control+a' } });
     expect(response.ok).toBe(true);
-    const calls = keyEventCalls();
-    expect(calls[0][1]).toMatchObject({ type: 'keyDown', key: 'a', code: 'KeyA', modifiers: 2 });
-    // Shortcut semantics: no text insertion (Control+a selects all, not types "a").
-    expect(calls[0][1]).not.toHaveProperty('text');
+    expect(mockWebContents.sendInputEvent.mock.calls.map(([e]) => [e.type, e.modifiers])).toEqual([['keyDown', ['control']], ['keyUp', ['control']]]);
+  });
+
+  it.for<[string, unknown[]]>([
+    ['Minus', [['keyDown', '-', []], ['char', '-', []], ['keyUp', '-', []]]],
+    ['Shift+Equal', [['keyDown', '+', ['shift']], ['char', '+', ['shift']], ['keyUp', '+', ['shift']]]],
+    ['NumpadEnter', [['keyDown', 'Enter', []], ['char', '\r', []], ['keyUp', 'Enter', []]]],
+    ['Shift', [['keyDown', 'Shift', []], ['keyUp', 'Shift', []]]],
+  ])('browser.press.cdp gives the page the key named %s', async ([key, events]) => {
+    oneFrame();
+    const response = await register().dispatch({ id: '17', method: 'browser.press.cdp', params: { key } });
+    expect(response.ok).toBe(true);
+    expect(mockWebContents.sendInputEvent.mock.calls.map(([e]) => [e.type, e.keyCode, e.modifiers])).toEqual(events);
+  });
+
+  it('browser.press.cdp: a key the page gave no sign of is a success that says so', async () => {
+    oneFrame(false);
+    const response = await register().dispatch({ id: '16', method: 'browser.press.cdp', params: { key: 'Enter' } });
+    expect(response).toMatchObject({ ok: true, result: { ok: true, note: expect.stringContaining('look before pressing it again') } });
+  });
+
+  it('browser.type.cdp puts the text into the page', async () => {
+    oneFrame();
+    const response = await register().dispatch({ id: '15', method: 'browser.type.cdp', params: { text: '한글 a' } });
+    expect(response.ok).toBe(true);
+    expect(mockWebContents.insertText).toHaveBeenCalledExactlyOnceWith('한글 a');
+    expect(debuggerInput()).toEqual([]);
   });
 
   it("browser.press.cdp rejects multi-character text with a pointer to browser.type.cdp", async () => {
@@ -1852,7 +1865,7 @@ describe('registerBrowserRpc — browser.open / browser.close scoping (#922 PR-C
     if (!response.ok) {
       expect(response.error).toContain('browser.type.cdp');
     }
-    expect(keyEventCalls()).toHaveLength(0);
+    expect(mockWebContents.sendInputEvent).not.toHaveBeenCalled();
   });
 });
 
@@ -1863,6 +1876,7 @@ describe('browser.dialog.arm and input dispatch', () => {
     const router = dispatchAsClaimedCaller(new RpcRouter());
     const end = vi.fn();
     const manager = {
+      botOfTab: () => undefined,
       getTarget: vi.fn(() => ({ surfaceId: 'surface-1', webContentsId: 42, targetId: 'target-1' })),
       listTargets: vi.fn(() => [{ surfaceId: 'surface-1', webContentsId: 42, targetId: 'target-1' }]),
       getCdpPort: vi.fn(() => 18800),
@@ -1910,6 +1924,7 @@ describe('browser.cdp.info with no port up', () => {
   function registerWith(cdp: { port: number; disabled: boolean }): RpcRouter {
     const router = dispatchAsClaimedCaller(new RpcRouter());
     registerBrowserRpc(router, () => null, {
+      botOfTab: () => undefined,
       getTarget: vi.fn(),
       listTargets: vi.fn(() => [{ surfaceId: 'surface-1', targetId: 'target-1', workspaceId: 'ws-1' }]),
       getCdpPort: vi.fn(() => cdp.port),
@@ -1934,10 +1949,33 @@ describe('browser.cdp.info with no port up', () => {
     }
   });
 
-  it("refuses when the user turned CDP off, whatever the port says", async () => {
+  it('answers the same when the user turned CDP off, whatever the port says, with the reason', async () => {
     const response = await info(registerWith({ port: 18800, disabled: true }));
-    expect(response.ok).toBe(false);
-    if (!response.ok) expect(String(response.error)).toContain('CDP disabled by configuration');
+    expect(response.ok).toBe(true);
+    if (response.ok) {
+      expect(response.result).not.toHaveProperty('cdpPort');
+      expect(response.result).toMatchObject({
+        workspaceBackend: 'builtin',
+        targets: [{ surfaceId: 'surface-1', targetId: 'target-1', workspaceId: 'ws-1' }],
+        portOff: expect.stringContaining('CDP disabled by configuration'),
+      });
+    }
+  });
+
+  it('gives a caller that never gets the port no advice to turn it on', async () => {
+    const response = await registerWith({ port: 0, disabled: true }).dispatch(
+      { id: '1', method: 'browser.cdp.info', params: {}, clientName: 'claude-code' }, { firstParty: true, hostedWorkspace: 'ws-1' });
+    expect(response.ok).toBe(true);
+    if (response.ok) {
+      expect(response.result).not.toHaveProperty('portOff');
+      expect((response.result as { targets: unknown[] }).targets).toHaveLength(1);
+    }
+  });
+
+  it('gives no reason while the port is only not up yet', async () => {
+    const response = await info(registerWith({ port: 0, disabled: false }));
+    if (response.ok) expect(response.result).not.toHaveProperty('portOff');
+    expect(response.ok).toBe(true);
   });
 });
 
@@ -1947,6 +1985,7 @@ describe('browser.screenshot capture fallback (#529)', () => {
   function register(): RpcRouter {
     const router = dispatchAsClaimedCaller(new RpcRouter());
     const webviewCdpManager = {
+      botOfTab: () => undefined,
       getTarget: vi.fn(() => ({ surfaceId: 'surface-1', webContentsId: 42, targetId: 'target-1' })),
       listTargets: vi.fn(() => []),
       getCdpPort: vi.fn(() => 18800),
@@ -1986,7 +2025,7 @@ describe('browser.screenshot capture fallback (#529)', () => {
 
   it('falls back to capturePage when the CDP capture hangs', async () => {
     // A capture that never settles — the #529 compositor hang.
-    mockWebContents.debugger.sendCommand.mockReturnValueOnce(new Promise(() => {}));
+    mockWebContents.debugger.sendCommand.mockReturnValueOnce(new Promise(() => undefined));
     (mockWebContents as Record<string, unknown>)['capturePage'] = vi.fn(async () => ({
       isEmpty: () => false,
       toPNG: () => Buffer.from('fallback-png'),
@@ -2002,7 +2041,7 @@ describe('browser.screenshot capture fallback (#529)', () => {
   });
 
   it('fails with a clear error when the CDP capture hangs AND capturePage is empty', async () => {
-    mockWebContents.debugger.sendCommand.mockReturnValueOnce(new Promise(() => {}));
+    mockWebContents.debugger.sendCommand.mockReturnValueOnce(new Promise(() => undefined));
     (mockWebContents as Record<string, unknown>)['capturePage'] = vi.fn(async () => ({
       isEmpty: () => true,
       toPNG: () => Buffer.alloc(0),
@@ -2048,6 +2087,7 @@ describe('registerBrowserRpc — scoped callers stay inside their workspace (#69
     const sessions = new Map([[OWN.surfaceId, OWN], [FOREIGN.surfaceId, FOREIGN]]);
     const owns = (t: typeof OWN, ws?: string) => !ws || t.workspaceId === ws;
     const cdp = {
+      botOfTab: () => undefined,
       getTarget: vi.fn((surfaceId?: string, ws?: string) => {
         if (surfaceId) {
           const t = sessions.get(surfaceId);
@@ -2206,6 +2246,7 @@ describe('registerBrowserRpc — navigate fallback under a scope (#695)', () => 
   function registerWith(sessions: Map<string, typeof OWN>) {
     const owns = (t: typeof OWN, ws?: string) => !ws || t.workspaceId === ws;
     const cdp = {
+      botOfTab: () => undefined,
       getTarget: vi.fn((surfaceId?: string, ws?: string) => {
         if (surfaceId) {
           const t = sessions.get(surfaceId);

@@ -1,6 +1,8 @@
 // @wmux-lane integration
 // Builds a real Hermes SQLite database in a temp folder (hermesFixture) and reads it.
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readSourceText } from '../../../test-utils/sourceText';
 import type { DatabaseSync } from 'node:sqlite';
 import { HERMES_SEND_READ_MS, HermesChatService, routeTerminalChat, type HermesChatDeps } from '../HermesChatService';
 import { PaneDeliveryLocks } from '../../paneDeliveryLock';
@@ -71,6 +73,10 @@ describe('HermesChatService', () => {
     expect((await rig({ launchAt: () => undefined }).service.read('p1'))?.status).toMatchObject({ available: false, reason: 'stale-session' });
     // A session from before this Hermes started is an earlier conversation.
     expect((await rig({ launchAt: () => Date.now() }).service.read('p1'))?.status).toMatchObject({ available: false, reason: 'stale-session' });
+  });
+
+  it('looks up only the folders of panes that run Hermes too (index.ts)', () => {
+    expect(readSourceText(path.join(__dirname, '..', '..', 'index.ts'))).toContain('liveHermes(other.meta.id) && realCwd(other.meta.id) === cwd');
   });
 
   it('types a send into the prompt as one bracketed paste, then Enter', async () => {

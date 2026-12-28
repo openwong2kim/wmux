@@ -21,6 +21,8 @@ const RESET = Math.floor(Date.now() / 1000) + 3 * 3600;
 let root: string;
 let home: string;
 let tmp: string;
+/** Loaded into every spawned node: a push child leaves a file when it ends. */
+let endHook: string;
 /** The running case's signal, aborted when it times out (see waitFor). */
 let caseSignal: AbortSignal | undefined;
 
@@ -28,6 +30,11 @@ beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'wsp-'));
   tmp = path.join(root, 't');
   fs.mkdirSync(tmp);
+  endHook = path.join(root, 'end.cjs');
+  fs.writeFileSync(endHook, `if (process.argv[2] === '--push') process.on('exit', () => {
+  require('fs').writeFileSync(require('path').join(process.env.WMUX_TEST_PUSH_ENDS, process.pid + '-' + Date.now()), '');
+});
+`);
 });
 
 // Each test gets its own home. A detached `--push` child outlives the test that
@@ -38,6 +45,7 @@ beforeAll(() => {
 // test's directory.
 beforeEach((ctx) => {
   home = fs.mkdtempSync(path.join(root, 'h-'));
+  fs.mkdirSync(pushEnds());
   caseSignal = ctx.signal;
 });
 
@@ -74,6 +82,8 @@ function scrubbedEnv(socketPath: string, extra: NodeJS.ProcessEnv = {}): NodeJS.
     WMUX_DATA_SUFFIX: SUFFIX,
     WMUX_SOCKET_PATH: socketPath,
     WMUX_PTY_ID: 'pty-test',
+    WMUX_TEST_PUSH_ENDS: pushEnds(),
+    NODE_OPTIONS: `${env.NODE_OPTIONS ?? ''} --require "${endHook.replace(/\\/g, '/')}"`.trim(),
     ...extra,
   };
 }
@@ -98,11 +108,16 @@ function run(stdin: Record<string, unknown>, socketPath: string, extra: NodeJS.P
   });
 }
 
+let pipes = 0;
+/** A new name on every call: a retry must not meet the pipe its first try still holds. */
 function socketPathFor(name: string): string {
+  pipes += 1;
   return process.platform === 'win32'
-    ? `\\\\.\\pipe\\wmux${SUFFIX}-${name}-${process.pid}`
-    : path.join(root, `${name}.sock`);
+    ? `\\\\.\\pipe\\wmux${SUFFIX}-${name}-${process.pid}-${pipes}`
+    : path.join(root, `${name}${pipes}.sock`);
 }
+
+const pushEnds = (): string => path.join(home, 'push-ends');
 
 const stateDir = (): string => path.join(home, `.wmux${SUFFIX}`, 'statusline-push');
 
@@ -118,41 +133,84 @@ function clearState(): void {
   fs.rmSync(stateDir(), { recursive: true, force: true });
 }
 
-function readStates(): Array<{ sig: string; ok: boolean; at: number }> {
-  if (!fs.existsSync(stateDir())) return [];
-  return fs.readdirSync(stateDir())
-    .filter((f) => f.endsWith('.json'))
-    .map((f) => JSON.parse(fs.readFileSync(path.join(stateDir(), f), 'utf8')) as { sig: string; ok: boolean; at: number });
-}
-
 /**
- * Wait for what the detached push child does (a request reaching the fake
- * main, the state file it writes when done). It has no deadline of its own:
+ * Wait for what the detached push child does (end, or drop a
+ * connection). It has no deadline of its own:
  * the old 3 s cap was shorter than the case's own budget, and on
  * windows-latest a detached `node --push` child (spawn + module load) can
  * take most of that, so the helper threw "timed out waiting" while the child
  * was still on its way. The case timeout is the bound, and it names the case.
  */
-async function waitFor(cond: () => boolean): Promise<void> {
-  // Taken on entry: a case that timed out stops here, never polls on into the next one.
-  const signal = caseSignal;
+async function waitFor(cond: () => boolean, signal = caseSignal): Promise<void> {
+  // `signal` is taken on entry: a case that timed out stops here, never polls on into the next one.
   while (!cond()) {
     signal?.throwIfAborted();
     await new Promise((r) => setTimeout(r, 20));
   }
 }
 
+/** The push records this home has, with their files; not the ones a case planted. */
+function pushRecords(): Array<{ file: string; sig: string; ok: boolean; at: number }> {
+  if (!fs.existsSync(stateDir())) return [];
+  return fs.readdirSync(stateDir())
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => ({ file: path.join(stateDir(), f), ...JSON.parse(fs.readFileSync(path.join(stateDir(), f), 'utf8')) as { sig: string; ok: boolean; at: number } }))
+    .filter((r) => r.sig.startsWith('{'));
+}
+
+/** Let 11 minutes pass for every push record: the next render sends again. */
+function agePushRecords(): void {
+  for (const { file, ...rec } of pushRecords()) fs.writeFileSync(file, JSON.stringify({ ...rec, at: rec.at - 11 * 60_000 }));
+}
+
 /**
- * The push child is done writing: after the request it records the outcome and
- * then writes the prune marker, the last file it creates. The fake main has
- * the request before either, so clearing the state dir on the request alone
- * races those writes (rmdir then fails with ENOTEMPTY). The dir is taken when
- * the wait starts, so the poll stays on this case's home.
+ * Render until a push did what the case is about (`done`). One push may miss:
+ * its child gives up 300 ms after it dialled, and on a busy machine it can be
+ * kept waiting longer than that, before its request is out or before it reads
+ * the answer. On Windows a file someone else has open may also refuse to be
+ * replaced or removed, and the script goes on without it. Claude Code renders again and the script then sends again, once
+ * the record is old enough; so does this, after each child has ended. The case
+ * timeout is the bound.
  */
-const pushWritten = (dir: string) => (): boolean => fs.existsSync(path.join(dir, '.pruned'));
+async function push(
+  stdin: Record<string, unknown>,
+  pipe: string,
+  done: () => boolean,
+  opts: { env?: NodeJS.ProcessEnv; onRendered?: () => void; beforeAgain?: () => void } = {},
+): Promise<Run & { pushes: number }> {
+  // This case's own signal: once it has timed out, `home` is the next case's.
+  const signal = caseSignal;
+  for (let pushes = 1; ; pushes++) {
+    const ended = fs.readdirSync(pushEnds()).length;
+    const r = await run(stdin, pipe, opts.env);
+    signal?.throwIfAborted();
+    // Every render, not only the one whose push arrived.
+    expect(r).toMatchObject({ code: 0, stderr: '' });
+    opts.onRendered?.();
+    await waitFor(() => fs.readdirSync(pushEnds()).length > ended, signal);
+    if (done()) return { ...r, pushes };
+    agePushRecords();
+    opts.beforeAgain?.();
+  }
+}
+
+/** The app accepted the sample with this 5h percentage, and the push recorded it. */
+const accepted = (pct: number) => (): boolean => pushRecords().some((r) => r.ok && r.sig.includes(`"pct":${pct},`));
+
+function listen(server: net.Server, pipe: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(pipe, () => { server.off('error', reject); resolve(); });
+  });
+}
 
 /** A fake main pipe answering every request with `result`. */
-async function fakeMain(pipe: string, result: unknown): Promise<{ received: Array<Record<string, unknown>>; close: () => Promise<void> }> {
+async function fakeMain(pipe: string, result: unknown): Promise<{
+  received: Array<Record<string, unknown>>;
+  /** The request that carried this 5h percentage. */
+  sent: (pct: number) => Record<string, unknown> | undefined;
+  close: () => Promise<void>;
+}> {
   const received: Array<Record<string, unknown>> = [];
   const server = net.createServer((sock) => {
     let buf = '';
@@ -168,11 +226,12 @@ async function fakeMain(pipe: string, result: unknown): Promise<{ received: Arra
       sock.end(JSON.stringify({ id: req.id, ok: true, result }) + '\n');
     });
   });
-  await new Promise<void>((r) => server.listen(pipe, r));
-  return { received, close: () => new Promise<void>((r) => server.close(() => r())) };
+  await listen(server, pipe);
+  const sent = (pct: number) => received.find((r) => (r.params as { rateLimits: { five_hour: { pct: number } } }).rateLimits.five_hour.pct === pct);
+  return { received, sent, close: () => new Promise<void>((r) => server.close(() => r())) };
 }
 
-/** Give a detached push child time to finish (it caps itself at 300 ms). */
+/** Time in which a push that must not happen would have shown (its child caps itself at 300 ms). */
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 600));
 
 describe('statusline live-usage push', () => {
@@ -188,23 +247,18 @@ describe('statusline live-usage push', () => {
     const main = await fakeMain(pipe, { ok: true, applied: true });
     try {
       // CLAUDE_CONFIG_DIR is the interop side's own (a Windows folder): ignored for the WSL one.
-      const r = await run(input(42), pipe, { WMUX_STATUSLINE_CONFIG_DIR: `d:${linuxHome}`, CLAUDE_CONFIG_DIR: folder });
+      const r = await push(input(42), pipe, () => !!main.sent(42), { env: { WMUX_STATUSLINE_CONFIG_DIR: `d:${linuxHome}`, CLAUDE_CONFIG_DIR: folder } });
       expect(r).toMatchObject({ code: 0, stderr: '' });
       expect(r.stdout).toContain('Work');
-      await waitFor(() => main.received.length > 0);
-      expect(main.received[0]).toMatchObject({ method: 'usage.rateLimits', token: 'test-token', params: { configDir: linuxHome, ptyId: 'pty-test' } });
-      await waitFor(pushWritten(stateDir()));
+      expect(main.sent(42)).toMatchObject({ method: 'usage.rateLimits', token: 'test-token', params: { configDir: linuxHome, ptyId: 'pty-test' } });
       // Unset in the distro: reported as unset, never as the Windows default.
       clearState();
-      await run(input(43), pipe, { WMUX_STATUSLINE_CONFIG_DIR: 'none', CLAUDE_CONFIG_DIR: folder });
-      await waitFor(() => main.received.length > 1);
-      expect(main.received[1]).toMatchObject({ params: { configDir: null } });
-      await waitFor(pushWritten(stateDir()));
+      await push(input(43), pipe, () => !!main.sent(43), { env: { WMUX_STATUSLINE_CONFIG_DIR: 'none', CLAUDE_CONFIG_DIR: folder } });
+      expect(main.sent(43)).toMatchObject({ params: { configDir: null } });
       // Anything but an absolute dir is no account home, never the Windows folder.
       clearState();
-      await run(input(44), pipe, { WMUX_STATUSLINE_CONFIG_DIR: 'd:.claude-work', CLAUDE_CONFIG_DIR: folder });
-      await waitFor(() => main.received.length > 2);
-      expect(main.received[2]).toMatchObject({ params: { configDir: null } });
+      await push(input(44), pipe, () => !!main.sent(44), { env: { WMUX_STATUSLINE_CONFIG_DIR: 'd:.claude-work', CLAUDE_CONFIG_DIR: folder } });
+      expect(main.sent(44)).toMatchObject({ params: { configDir: null } });
     } finally {
       await main.close();
     }
@@ -228,7 +282,7 @@ describe('statusline live-usage push', () => {
     const down = await run(input(11), socketPathFor('absent'));
     expect(down).toMatchObject({ code: 0, stderr: '', stdout: baseline.stdout });
     await settle();
-    expect(readStates().every((s) => !s.ok)).toBe(true);
+    expect(pushRecords().every((s) => !s.ok)).toBe(true);
   });
 
   it('delivers one request per changed sample; unchanged is not re-sent', async () => {
@@ -237,10 +291,11 @@ describe('statusline live-usage push', () => {
     const pipe = socketPathFor('live');
     const main = await fakeMain(pipe, { ok: true, applied: true });
     try {
-      const first = await run(input(30.5), pipe);
+      const first = await push(input(30.5), pipe, accepted(30.5));
       expect(first).toMatchObject({ code: 0, stderr: '' });
-      await waitFor(() => readStates().some((s) => s.ok));
-      expect(main.received).toHaveLength(1);
+      // At most one request per push; one push unless it had to be repeated.
+      const sent = main.received.length;
+      expect(sent).toBeLessThanOrEqual(first.pushes);
       expect(main.received[0]).toMatchObject({
         method: 'usage.rateLimits',
         token: 'test-token',
@@ -259,9 +314,8 @@ describe('statusline live-usage push', () => {
 
       await run(input(30.5), pipe); // unchanged → nothing sent
       await settle();
-      expect(main.received).toHaveLength(1);
-      await run(input(31), pipe);   // changed → sent
-      await waitFor(() => main.received.length === 2);
+      expect(main.received).toHaveLength(sent);
+      await push(input(31), pipe, () => !!main.sent(31)); // changed → sent
     } finally {
       await main.close();
     }
@@ -284,16 +338,14 @@ describe('statusline live-usage push', () => {
     try {
       const stale = plant('stale.json', 8 * day);
       const recent = plant('recent.json', 6 * day);
-      await run(input(30.5), pipe);
-      await waitFor(() => !fs.existsSync(stale));
+      await push(input(30.5), pipe, () => !fs.existsSync(stale), {
+        // A file it could not remove is tried again an hour later.
+        beforeAgain: () => fs.rmSync(path.join(stateDir(), '.pruned'), { force: true }),
+      });
       expect(fs.existsSync(recent)).toBe(true);
       // Within the hour, nothing more is pruned.
       const later = plant('later.json', 8 * day);
-      await run(input(31), pipe, { WMUX_PTY_ID: 'pty-prune-2' });
-      await waitFor(() => main.received.length === 2);
-      // The second push's own state is written just before its prune would run.
-      await waitFor(() => readStates().some((s) => s.ok && s.sig.includes('"pct":31')));
-      await settle();
+      await push(input(31), pipe, accepted(31), { env: { WMUX_PTY_ID: 'pty-prune-2' } });
       expect(fs.existsSync(later)).toBe(true);
     } finally {
       await main.close();
@@ -306,11 +358,10 @@ describe('statusline live-usage push', () => {
     const pipe = socketPathFor('panes');
     const main = await fakeMain(pipe, { ok: true, applied: true });
     try {
-      await run(input(30.5), pipe);
-      await waitFor(() => readStates().some((s) => s.ok));
-      await run(input(30.5), pipe, { WMUX_PTY_ID: 'pty-other' });
-      await waitFor(() => main.received.length === 2);
-      expect(main.received.map((r) => (r.params as { ptyId?: string }).ptyId)).toEqual(['pty-test', 'pty-other']);
+      const panes = (): unknown[] => [...new Set(main.received.map((r) => (r.params as { ptyId?: string }).ptyId))];
+      await push(input(30.5), pipe, accepted(30.5));
+      await push(input(30.5), pipe, () => panes().length === 2, { env: { WMUX_PTY_ID: 'pty-other' } });
+      expect(panes()).toEqual(['pty-test', 'pty-other']);
     } finally {
       await main.close();
     }
@@ -322,13 +373,10 @@ describe('statusline live-usage push', () => {
     const pipe = socketPathFor('resend');
     const main = await fakeMain(pipe, { ok: true, applied: true });
     try {
-      await run(input(44), pipe);
-      await waitFor(() => readStates().some((s) => s.ok));
-      const [file] = fs.readdirSync(stateDir()).filter((f) => f.endsWith('.json'));
-      const rec = JSON.parse(fs.readFileSync(path.join(stateDir(), file), 'utf8')) as { at: number };
-      fs.writeFileSync(path.join(stateDir(), file), JSON.stringify({ ...rec, at: Date.now() - 11 * 60_000 }));
-      await run(input(44), pipe);
-      await waitFor(() => main.received.length === 2);
+      await push(input(44), pipe, accepted(44));
+      const sent = main.received.length;
+      agePushRecords();
+      await push(input(44), pipe, () => main.received.length > sent);
     } finally {
       await main.close();
     }
@@ -344,10 +392,8 @@ describe('statusline live-usage push', () => {
     const pipe = socketPathFor('reject');
     const main = await fakeMain(pipe, result);
     try {
-      await run(input(50), pipe);
-      await waitFor(() => main.received.length === 1);
-      await settle();
-      const states = readStates();
+      await push(input(50), pipe, () => main.received.length > 0);
+      const states = pushRecords();
       expect(states).toHaveLength(1);
       expect(states[0].ok).toBe(false);
     } finally {
@@ -361,8 +407,7 @@ describe('statusline live-usage push', () => {
     const pipe = socketPathFor('abs');
     const main = await fakeMain(pipe, { ok: false, reason: 'unknown-account' });
     try {
-      await run(input(51), pipe, { CLAUDE_CONFIG_DIR: 'rel-profile' });
-      await waitFor(() => main.received.length === 1);
+      await push(input(51), pipe, () => main.received.length > 0, { env: { CLAUDE_CONFIG_DIR: 'rel-profile' } });
       const params = main.received[0].params as { configDir: string };
       expect(path.isAbsolute(params.configDir)).toBe(true);
       expect(params.configDir.endsWith('rel-profile')).toBe(true);
@@ -386,22 +431,20 @@ describe('statusline live-usage push', () => {
       sock.resume();
       sock.on('close', () => { closed += 1; });
     });
-    await new Promise<void>((r) => server.listen(pipe, r));
+    await listen(server, pipe);
     try {
       removeToken();
       const baseline = await run(input(40), socketPathFor('absent'));
       writeToken();
       clearState();
-      const r = await run(input(40), pipe);
-      expect(r).toMatchObject({ code: 0, stderr: '', stdout: baseline.stdout });
       // The push runs in a detached child that gives up after its 300 ms wait
       // and drops the connection. Had the statusline waited for it, that drop
       // would have landed before the statusline exited. Ordering, not a
       // wall-clock budget: a loaded Windows runner spent 298 ms on the spawn
       // alone, so a timing margin under the 300 ms wait cannot tell the two apart.
-      expect(closed).toBe(0);
-      await waitFor(() => sockets.size === 1);
-      await waitFor(() => closed === 1);
+      const r = await push(input(40), pipe, () => sockets.size > 0, { onRendered: () => expect(closed).toBe(0) });
+      expect(r).toMatchObject({ code: 0, stderr: '', stdout: baseline.stdout });
+      await waitFor(() => closed === sockets.size);
     } finally {
       await settle();
       for (const sk of sockets) sk.destroy();

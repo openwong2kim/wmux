@@ -123,6 +123,8 @@ describe('taskFolderKind: only a bot task\'s own folder', () => {
   it('a task worktree under the worktree root on a wtask/ branch, or a task folder under the bot\'s research root', () => {
     const r = roots();
     expect(taskFolderKind(path.join(r.worktrees, 'h', 'slug'), 'wtask/slug', BOT, r)).toBe('worktree');
+    expect(taskFolderKind(path.join(wmuxDir, 'factory', 'research', BOT, 'batch-1', 'task-1'), undefined, BOT, r)).toBe('research');
+    // Where research tasks worked before.
     expect(taskFolderKind(path.join(wmuxDir, 'factory', 'bots', BOT, 'research', 'batch-1', 'task-1'), undefined, BOT, r)).toBe('research');
   });
 
@@ -133,6 +135,8 @@ describe('taskFolderKind: only a bot task\'s own folder', () => {
     expect(taskFolderKind(path.join(r.worktrees, 'h'), 'wtask/x', BOT, r)).toBeNull();
     expect(taskFolderKind(path.join(wmuxDir, 'factory', 'bots', BOT, 'research', 'batch-1'), undefined, BOT, r)).toBeNull();
     expect(taskFolderKind(path.join(wmuxDir, 'factory', 'bots', 'bot-0000000b', 'research', 'b', 't'), undefined, BOT, r)).toBeNull();
+    expect(taskFolderKind(path.join(wmuxDir, 'factory', 'research', BOT, 'batch-1'), undefined, BOT, r)).toBeNull();
+    expect(taskFolderKind(path.join(wmuxDir, 'factory', 'research', 'bot-0000000b', 'b', 't'), undefined, BOT, r)).toBeNull();
     expect(taskFolderKind(path.join(home, 'phone-worktrees', 'x', 'y'), 'wtask/y', BOT, r)).toBeNull();
     expect(taskFolderKind(path.join(repo, '..', 'my-worktree'), 'wtask/y', BOT, r)).toBeNull();
     expect(taskFolderKind(path.join(r.worktrees, '..', 'worktrees-other', 'h', 's'), 'wtask/s', BOT, r)).toBeNull();
@@ -325,8 +329,8 @@ describe('cleanTaskFolder', () => {
     expect(fs.existsSync(manual)).toBe(true);
   });
 
-  it('removes an ended research task\'s scratch folder, and a resume makes an empty one at the same path', async () => {
-    const scratch = path.join(wmuxDir, 'factory', 'bots', BOT, 'research', 'batch-1', 'task-1');
+  it.each([['research', BOT], ['bots', BOT, 'research']])('removes an ended research task\'s scratch folder (%s/%s), and a resume makes an empty one at the same path', async (...root) => {
+    const scratch = path.join(wmuxDir, 'factory', ...root, 'batch-1', 'task-1');
     fs.mkdirSync(scratch, { recursive: true });
     fs.writeFileSync(path.join(scratch, 'notes.md'), 'found it');
     const p = ports();
@@ -337,6 +341,57 @@ describe('cleanTaskFolder', () => {
     expect(fs.existsSync(path.dirname(scratch))).toBe(false);
     expect(await restoreTaskFolder(p, research.id, scratch)).toBe(true);
     expect(fs.readdirSync(scratch)).toEqual([]);
+  });
+
+  it('copies a kept research folder\'s files to the bot once, and tries again on the timer until it worked', async () => {
+    const scratch = path.join(wmuxDir, 'factory', 'bots', BOT, 'research', 'batch-r', 'task-r');
+    fs.mkdirSync(scratch, { recursive: true });
+    const file = path.join(scratch, 'report.md');
+    fs.writeFileSync(file, 'found');
+    const done = row('completed', {
+      id: 'wtask-results-1414', updatedAt: 49_000, dispatch: { origin: { kind: 'bot', botId: BOT }, preset: 'research' },
+      evidence: { summary: 'Found.', items: [{ kind: 'artifact', status: 'verified', summary: 'report', location: file }] },
+    });
+    const keepResults = vi.fn(async () => true).mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('disk'));
+    const p = ports({ keepResults, log: () => undefined }, new Map([[done.id, { folder: scratch }]]));
+    const installed = installTaskFolderCleanup({ ...p, onTransition: () => () => undefined, allRows: () => [done], retryMs: 20 });
+    await vi.waitFor(() => expect(p.store.get(done.id)).toMatchObject({ state: 'kept_stopped' }), { timeout: 10_000 });
+    await vi.waitFor(() => expect(p.store.get(done.id)?.resultsPending).toBeUndefined(), { timeout: 10_000 });
+    const calls = keepResults.mock.calls.length;
+    expect(calls).toBe(3);
+    installed.kick();
+    await deliberateSleep(60, 'negative: copied results are not copied again');
+    installed.dispose();
+    expect(keepResults).toHaveBeenCalledTimes(calls);
+    expect(fs.existsSync(file)).toBe(true);
+  });
+
+  it('copies a research folder\'s files again after a resumed worker stopped, not while it runs', async () => {
+    const scratch = path.join(wmuxDir, 'factory', 'bots', BOT, 'research', 'batch-s', 'task-s');
+    fs.mkdirSync(scratch, { recursive: true });
+    const file = path.join(scratch, 'report.md');
+    fs.writeFileSync(file, 'found');
+    const done = row('completed', {
+      id: 'wtask-results-1515', updatedAt: 49_000, dispatch: { origin: { kind: 'bot', botId: BOT }, preset: 'research' },
+      evidence: { summary: 'Found.', items: [{ kind: 'artifact', status: 'verified', summary: 'report', location: file }] },
+    });
+    let worker: 'resumed' | 'stopped' | null = null;
+    const keepResults = vi.fn(async () => true);
+    const p = ports({ keepResults, workerState: () => worker, log: () => undefined }, new Map([[done.id, { folder: scratch }]]));
+    const installed = installTaskFolderCleanup({ ...p, onTransition: () => () => undefined, allRows: () => [done], retryMs: 20 });
+    await vi.waitFor(() => expect(keepResults).toHaveBeenCalledTimes(1), { timeout: 10_000 });
+    await vi.waitFor(() => expect(p.store.get(done.id)?.resultsPending).toBeUndefined(), { timeout: 10_000 });
+    worker = 'resumed';
+    await noteKeptFolderStopped(p, done.id, 60_000_000);
+    expect(p.store.get(done.id)).toMatchObject({ resultsPending: true });
+    installed.kick();
+    await deliberateSleep(60, 'negative: a running worker still writes them');
+    expect(keepResults).toHaveBeenCalledTimes(1);
+    worker = 'stopped';
+    installed.kick();
+    await vi.waitFor(() => expect(keepResults).toHaveBeenCalledTimes(2), { timeout: 10_000 });
+    await vi.waitFor(() => expect(p.store.get(done.id)?.resultsPending).toBeUndefined(), { timeout: 10_000 });
+    installed.dispose();
   });
 
   it('★ keeps a research folder while its report names a file inside it, the room takes that file, and the folder goes after the kept TTL', async () => {

@@ -29,6 +29,7 @@ import { mergeBlock, type MergeBlock, type PrCheck, type PrCheckBucket, type PrL
 import type { CiRollup } from '../pipe/handlers/factoryRead.rpc';
 import { WORKTASK_MR_URL_RE } from '../../shared/workTask';
 import { forgeHosts, glabEntryFor, type ForgeHosts } from '../../shared/forgeHosts';
+import { NO_COMMAND_HOOKS } from '../../shared/gitReads';
 import { execWithInput, type ExecWithInputOptions } from './execWithInput';
 
 const LIST_TTL_MS = 30_000;
@@ -44,6 +45,7 @@ const FORCED_REUSE_MS = 3_000;
 
 export const GLAB_ENV: NodeJS.ProcessEnv = {
   ...process.env,
+  ...NO_COMMAND_HOOKS,
   PATH: cliPath(),
   // glab 비대화형 강제 — 프롬프트/페이저가 폴을 블록하면 안 된다(gh와 동일 계약).
   NO_PROMPT: '1',

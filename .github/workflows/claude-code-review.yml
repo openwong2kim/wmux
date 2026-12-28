@@ -88,11 +88,14 @@ jobs:
           persist-credentials: false
 
       - name: Prepare the review files
+        id: files
         if: env.HAS_TOKEN == 'true' && steps.pr.outputs.skip != 'true'
         env:
           BASE_SHA: ${{ steps.pr.outputs.base_sha }}
         run: |
           git fetch --no-tags origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/pr/head"
+          # The commit this review reads. Not steps.pr's head_sha: a push may land between that read and this fetch.
+          echo "head_sha=$(git rev-parse pr/head)" >> "$GITHUB_OUTPUT"
           mkdir -p review/head review/rules
           # Project rules come from the trusted base, not from the PR.
           cp CLAUDE.md DESIGN.md review/rules/
@@ -132,7 +135,7 @@ jobs:
       - name: Review
         id: review
         if: env.HAS_TOKEN == 'true' && steps.pr.outputs.skip != 'true'
-        uses: anthropics/claude-code-action@b316733c35db57a22f891345e735bf74e2ed4ac8 # v1.0.291
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
@@ -193,6 +196,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RESULT: ${{ steps.review.outputs.structured_output }}
+          REVIEWED_SHA: ${{ steps.files.outputs.head_sha }}
         run: |
           severity=$(printf '%s' "$RESULT" | jq -r '.max_severity // empty')
           passes=$(printf '%s' "$RESULT" | jq -r '[.passes // [] | .[] | select(. == "correctness" or . == "security" or . == "rules")] | unique | length')
@@ -205,6 +209,8 @@ jobs:
             if [ "$severity" = "clean" ]; then label=incomplete; fi
             printf '\n_Only %s of 3 review passes finished; comment /claude-review to run it again._\n' "$passes" >> "$RUNNER_TEMP/summary.md"
           fi
+          # Last, so a push during the review shows: the comment's time says nothing about what was read.
+          printf '\nReviewed commit: %s\n' "$REVIEWED_SHA" >> "$RUNNER_TEMP/summary.md"
           gh pr comment "$PR_NUMBER" --body-file "$RUNNER_TEMP/summary.md"
 
           gh label create review:P1 --color B60205 --description "Claude review: merge-blocking finding" --force

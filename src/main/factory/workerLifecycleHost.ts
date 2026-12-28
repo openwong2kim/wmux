@@ -6,6 +6,12 @@
 // module's imports stay free of the event bus and the pane status handler.
 
 import { getConnectorStore, onConnectorLibraryChanged } from './connectorStore';
+import { getSecretUseLog, recordSignInUse } from './vaultLog';
+import { KEYS_LOCKED } from './vaultAccess';
+import { askWorkerWords } from './keyAsk';
+import { heldKeysRefusal } from './secretGrants';
+import { noteFreshShells } from './vaultHolders';
+import { isVaultLocked } from './vaultLock';
 import { gatewayLossNotice, gatewayReadyRefusal, gatewayShapeRefusal, gatewayTasksCutByRestart, getWorkerGateways, createWorkerCallWriter, installWorkerGateway, isTaskEnded, workerGatewayOAuth } from '../connectors/workerGateway';
 import { checkConnector } from '../connectors/checkConnector';
 import { probeBotExecSupport } from './botExecSandbox';
@@ -27,6 +33,7 @@ import { lastUserInputAt } from '../notification/idleSuppression';
 import { botWorkerSessionRecord, guardSessionLaunch, noteGuardedLaunchTyped } from '../agents/botWorkerMergeGuard';
 import { getTaskLedger } from '../deck/taskLedgerHost';
 import { getBotRuntime } from './BotRuntime';
+import { keepResultsForBot } from './botResearchResults';
 import { getBotStore } from './botStore';
 import { getFactorySettings } from './factorySettings';
 import { getRoomWriter } from './roomWriter';
@@ -39,7 +46,7 @@ import { checkWorkers, emptyUsage, recordWorkerStateChange } from './budget';
 import { endRunsOfGoneWorkers, setWorkerStopsConfirmed, type RunEndPorts } from './workerRunEnds';
 import { runningWakeTainted } from './wakeTaint';
 import { installReportNudge, submitToWorkerPane } from './workerReportNudge';
-import { setWorkerLivePane } from './workerMessage';
+import { setWorkerLivePane, wordsTask } from './workerMessage';
 import { endedTaskNotice, setEndedTaskReportSink } from './endedTaskReport';
 import { noticeBot, type BotNoticeInput } from './botNotices';
 import { getFactLog } from './factLog';
@@ -288,7 +295,11 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
     entries: () => getWorkspaceMirror().getEntries(),
     // Asked with the daemon's recovery state: a read while it still restores
     // its sessions is no read (taskWorkspaceLiveness.ts).
-    readSessions: async () => parseSessionRead(await rpc('daemon.listSessions', { withRecovery: true })),
+    readSessions: async () => {
+      const read = parseSessionRead(await rpc('daemon.listSessions', { withRecovery: true }));
+      noteFreshShells(read.sessions);
+      return read;
+    },
     workspaceRow: (ws) => ledger.findByTaskWorkspace(ws),
     row: (taskId) => ledger.get(taskId),
     // The window runs from the task's last recorded launch (#2411), as the
@@ -584,6 +595,7 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
       },
       gateRunning: (taskId: string) => getSharedTaskGateRunner()?.isRunning(taskId) === true,
       changed,
+      keepResults: (entry: LedgerEntry, folder: string): Promise<boolean> => keepResultsForBot(getBotStore(), entry, folder),
       // A kept folder removed after its TTL: one card in the task's thread
       // (recorded when it was kept), else the bot's 1:1 in its room.
       keptFolderCleaned: (c: KeptFolderCleaned) => {
@@ -682,7 +694,8 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
                 connectors: gateway,
                 oauth: workerGatewayOAuth(),
                 sandbox: () => probeBotExecSupport(resolveClaudeExecutable()),
-                listTools: (c, headers) => checkConnector(c, headers),
+                listTools: (c, headers, signal) => checkConnector(c, headers, signal),
+                recordUse: (c) => recordSignInUse({ actor: 'bot', purpose: 'tool_list', botId: input.botId, taskId: input.taskId, signIns: [c.name] }),
               });
             if (refusal) return { ok: false as const, message: refusal };
           }
@@ -694,6 +707,7 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
             cwd: input.cwd,
             command: input.line,
             workerPermissionMode: respawnWorkerMode(input.permissionMode),
+            resumedBy: input.resumedBy,
             // Unknown taint counts as tainted.
             tainted: ledger.get(input.taskId)?.dispatch?.origin.tainted !== false,
             ...(connectors.length > 0 ? { connectors } : {}),
@@ -720,9 +734,18 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
       taskTainted: (taskId) => ledger.get(taskId)?.dispatch?.origin.tainted !== false,
       // A task with signed-in connections starts again only in a new pane.
       gatewayTask: (taskId) => gatewayNames(taskId).length > 0,
+      keysLocked: (taskId, pane, by) => {
+        noteFreshShells([pane]);
+        const held = getSecretUseLog()?.keysGiven().get(taskId);
+        if (!held) return null;
+        if (isVaultLocked()) return `the worker's terminal still holds a key, and ${KEYS_LOCKED}`;
+        return heldKeysRefusal({ taskId, botId: ledger.get(taskId)?.dispatch?.origin.botId, held, by });
+      },
       senderConversationTainted: (botId) => conversationMarks(botId)?.tainted !== false,
       senderSignedIn: conversationSignedIn,
       senderTainted: runningWakeTainted,
+      noteFolders: (taskId, folders) => ledger.recordReadFolders(taskId, folders),
+      askWords: (botId, taskId, text) => askWorkerWords(botId, { tool: 'worker_resume', taskId, text }, wordsTask(ledger.get(taskId))),
       stoppedByOwner: (taskId) => {
         const row = ledger.get(taskId);
         return !!row && row.status === 'cancelled' && row.summary === STOPPED_BY_OWNER && row.updatedBy.kind === 'system';

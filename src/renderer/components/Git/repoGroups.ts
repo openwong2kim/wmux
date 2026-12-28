@@ -212,7 +212,7 @@ export function useRepoGroups(refreshKey: number, enabled = true): RepoGroup[] |
         // global starting directory) are not the workspace's folder.
         // A repo found below both folders is one group either way
         // (groupWorkspacesByRepo), credited to the first folder.
-        let tops: { path: string; foundUnder?: FoundUnder }[] = top !== null ? [{ path: top }] : [];
+        let tops: { path: string; foundUnder?: FoundUnder }[] = top ? [{ path: top }] : [];
         if (top === null && candidates.length > 0) {
           for (const [i, root] of repoScanRoots(candidates, ws.metadata?.cwd, plat).entries()) {
             const inRoot = await scanReposCached(api?.diff?.scanRepos, root, force);

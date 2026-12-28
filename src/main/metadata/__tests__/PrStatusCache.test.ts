@@ -44,6 +44,28 @@ describe('mapGhPrView', () => {
     })?.checks).toBe('failing');
   });
 
+  it('tells a cancelled check from a failed one, and whether others still run', () => {
+    const read = (...conclusions: string[]) => {
+      const { checks, cancelled } = mapGhPrView({
+        number: 2, state: 'OPEN', url: 'u',
+        statusCheckRollup: conclusions.map((c) => (c ? { status: 'COMPLETED', conclusion: c } : { status: 'QUEUED' })),
+      })!;
+      return [checks, cancelled];
+    };
+    expect(read('SUCCESS', 'CANCELLED')).toEqual(['failing', 'settled']);
+    expect(read('CANCELLED', '')).toEqual(['failing', 'running']);
+    expect(read('CANCELLED', 'FAILURE')).toEqual(['failing', undefined]);
+    for (const c of ['STARTUP_FAILURE', 'ACTION_REQUIRED', 'STALE']) {
+      expect(read('SUCCESS', c), c).toEqual(['failing', undefined]);
+      expect(read('CANCELLED', c), c).toEqual(['failing', undefined]);
+    }
+    expect(read('SUCCESS')).toEqual(['passing', undefined]);
+    // A deploy that waits for a person's approval does not run.
+    expect(mapGhPrView({
+      number: 2, state: 'OPEN', url: 'u', statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'CANCELLED' }, { status: 'WAITING' }],
+    })?.cancelled).toBe('settled');
+  });
+
   it('in-progress checks map to pending', () => {
     expect(mapGhPrView({
       number: 3, state: 'OPEN', url: 'u',

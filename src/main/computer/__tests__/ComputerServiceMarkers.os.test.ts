@@ -21,6 +21,9 @@ const agent = (n: number): ComputerAgent => ({
 });
 const A = agent(1);
 const B = agent(2);
+/** B's own window: two agents never share one (windowOwners.ts). */
+const SECOND = 'w-second';
+const at = (id: unknown) => (id ? { ...notepadWindow, id: String(id) } : notepadWindow);
 
 /** `actions`: what the hello lists (`supports`); omit `supports` entirely with `noSupports`. */
 function setup(opts: { actions?: string[]; noSupports?: boolean; defer?: boolean } = {}) {
@@ -32,9 +35,9 @@ function setup(opts: { actions?: string[]; noSupports?: boolean; defer?: boolean
       calls.push({ method, params });
       switch (method) {
         case 'resolveTarget':
-          return { app: notepad, window: notepadWindow };
+          return { app: notepad, window: at(params.window) };
         case 'getAppState': {
-          const state: AppState = { snapshotId: `s${++seq}`, app: notepad, window: notepadWindow, tree: '0 window', screenshotStatus: { status: 'skipped' } };
+          const state: AppState = { snapshotId: `s${++seq}`, app: notepad, window: at(params.window), tree: '0 window', screenshotStatus: { status: 'skipped' } };
           return state;
         }
         case 'openApp':
@@ -64,7 +67,7 @@ function setup(opts: { actions?: string[]; noSupports?: boolean; defer?: boolean
     platform: 'win32',
     markers,
   });
-  const snapshot = async (who: ComputerAgent) => (await service.getAppState(who, { app: 'Notepad', mode: 'ax' })).snapshotId;
+  const snapshot = async (who: ComputerAgent) => (await service.getAppState(who, { app: 'Notepad', mode: 'ax', ...(who === B && { window: SECOND }) })).snapshotId;
   const click = async (who: ComputerAgent, snapshotId: string) => service.control(who, { action: 'click', snapshotId, index: 1 });
   const sentTo = (method: HelperMethod) => calls.filter((c) => c.method === method).map((c) => c.params);
   return { service, calls, snapshot, click, sentTo };
@@ -111,7 +114,7 @@ describe('ComputerService agent markers', () => {
     expect(sentTo('markerWait')).toEqual([{
       marker: { id: expect.any(String), label: 'api · Claude Code', color: AGENT_MARKER_COLORS[1] },
       pid: notepadWindow.pid,
-      windowId: notepadWindow.id,
+      windowId: SECOND,
       waitingFor: '#api-1 · Claude Code',
     }]);
     expect(sentTo('click')).toHaveLength(1);

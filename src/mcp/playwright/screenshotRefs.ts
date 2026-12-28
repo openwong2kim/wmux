@@ -158,8 +158,8 @@ export function refBoxCandidates(page: Page): RefBoxCandidate[] {
     // A Locator waits for its element by default; bound it by what is left of
     // the budget so an absent element cannot outlive the screenshot call.
     measure: async (timeoutMs) => {
-      const locator = await resolveSmartRefLocator(page, element.ref);
-      const handle = await locator.elementHandle({ timeout: timeoutMs });
+      const found = await resolveSmartRefLocator(page, element.ref, { timeout: timeoutMs });
+      const handle = 'elementHandle' in found ? await found.elementHandle({ timeout: timeoutMs }) : found;
       if (!handle) return null;
       try {
         return await visibleBox(handle, clips);

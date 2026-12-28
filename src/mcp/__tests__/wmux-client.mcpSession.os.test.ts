@@ -68,6 +68,17 @@ describe.skipIf(process.platform === 'win32')('mcpSession on the envelope', () =
     expect(envelopes.map((e) => e.mcpSession)).toEqual([id, id]);
   });
 
+  it('says it is a browser worker\'s only when it was launched so', async () => {
+    await sendRpc('pane.list' as RpcMethod, {});
+    process.env.WMUX_BROWSER_WORKER = '1';
+    try {
+      await sendRpc('browser.open' as RpcMethod, {});
+    } finally {
+      delete process.env.WMUX_BROWSER_WORKER;
+    }
+    expect(envelopes.map((e) => e.browserWorker)).toEqual([undefined, true]);
+  });
+
   it('stamps nothing once the process is the broker, in a connection or not', async () => {
     setBrokerEnvelopeMode();
     expect(getMcpSessionId()).toBeUndefined();

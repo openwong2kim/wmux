@@ -15,6 +15,8 @@
 // when the test file's vi.mock calls run, and its load cache would carry over.
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { afterAll, expect } from 'vitest';
+import { loadsTheCore } from './coreTests';
 
 // WMUX_RUST_SNAPSHOT_MODULE is the older name nativeCorePath still reads.
 const modulePath = process.env.WMUX_TERMINAL_CORE_MODULE || process.env.WMUX_RUST_SNAPSHOT_MODULE;
@@ -33,6 +35,18 @@ if (modulePath) {
   for (const name of ['NativeTransport', 'NativeRing'] as const) {
     if (typeof core[name] !== 'function') throw new Error(`The terminal core at ${modulePath} does not export ${name}: rebuild it with npm run build:terminal-core`);
   }
+  // Whoever loads the core asks for its ABI version first (nativeTerminalCore.ts,
+  // RustSnapshot.ts). A test file that does must also run on ubuntu-22.04, which
+  // leaves out only unit files of the desktop app (scripts/lib/baseline-tests.mjs).
+  const version = core.nativeCoreAbiVersion;
+  let loaded = false;
+  core.nativeCoreAbiVersion = () => { loaded = true; return version!(); };
+  afterAll(() => {
+    core.nativeCoreAbiVersion = version;
+    const file = path.relative(process.cwd(), expect.getState().testPath ?? '').split(path.sep).join('/');
+    const leftOut = /^src\/(?:main|renderer|preload)\//.test(file) && !/\.(?:os|runtime)\.test\./.test(file) && !loadsTheCore(file);
+    if (loaded && leftOut) throw new Error(`${file} loads the terminal core, so it must run on ubuntu-22.04 too: add it to src/test-utils/coreTests.ts`);
+  });
 } else if (promised) {
   throw new Error('These tests need the Rust terminal core: set WMUX_TERMINAL_CORE_MODULE=<absolute path of core/wmux-term/dist/native-core/index.cjs> after `npm run build:terminal-core` (or WMUX_TERMINAL_CORE_NOT_NEEDED=1 on a CI job that starts no terminal)');
 }

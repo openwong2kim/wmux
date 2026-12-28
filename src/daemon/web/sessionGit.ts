@@ -1,7 +1,7 @@
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { createGitRunner, gitArgv, parseFilterNames, parsePorcelainZ, type GitRunner } from './sessionDiff';
+import { createGitRunner, gitArgv, hasVirtualFiles, parseFilterNames, parsePorcelainZ, type GitRunner } from './sessionDiff';
 
 export class SessionGitError extends Error {
   constructor(public readonly status: number, public readonly tag: string) { super(tag); }
@@ -49,9 +49,10 @@ export class SessionGitController {
 
   private async checkRepository(root: string) {
     // Do not silently stage unfiltered LFS/custom-filter bytes. These repos
-    // require desktop Git, where the operator controls filter execution.
-    const config = await this.command(root, 'config', '--list', '--name-only', '-z');
-    if (parseFilterNames(config).length) throw new SessionGitError(409, 'git-filters-require-desktop');
+    // require desktop Git, where the operator controls filter execution. So
+    // does one whose files a virtual file system gives.
+    const config = await this.command(root, 'config', '--list', '-z');
+    if (parseFilterNames(config).length || hasVirtualFiles(config)) throw new SessionGitError(409, 'git-filters-require-desktop');
     for (const name of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer']) {
       const location = await this.command(root, 'rev-parse', '--git-path', name);
       try {

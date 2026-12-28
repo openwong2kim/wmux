@@ -72,7 +72,8 @@ import { createFirstResizeGate, primaryFontLoaded, FIRST_RESIZE_GATE_BOUND_MS, t
 import { createGlyphRepaintScheduler, type GlyphRepaintScheduler } from '../terminal/glyphRepaint';
 import { atlasGuard } from '../terminal/atlasGuard';
 import { decideViewerVisibility } from '../terminal/viewerVisibility';
-import { useWindowDisplayed } from './useWindowDisplayed';
+import { useWindowDisplayed, windowDisplayedStore } from './useWindowDisplayed';
+import { deliverCounted, forgetOutput, outputParsed, outputWritten, settleAllOutput, settleOutput, startOutputFlow, trackOutput } from '../terminal/outputFlow';
 import { createDeadInputWatchdog, describeDeclinedKey, readXtermCompositionState } from '../terminal/deadInputWatchdog';
 import { formatModifiers, modifiersOf, sharedModifierPressTracker } from '../terminal/modifierPressTracker';
 import { createStaleMetaNotice, resolveStaleMetaText } from '../terminal/staleMetaKey';
@@ -106,6 +107,7 @@ import {
 } from '../terminal/terminalOutputScheduler';
 import { reconnectPtyWithRetry as reconnectPtyWithRetryImpl, type ReconnectSettleInfo } from './reconnectPtyWithRetry';
 import { resumesOnStart, type ResumeHint } from '../stores/selectors/surfaceShown';
+import { resumeOnStartFor } from '../stores/selectors/resumeOnStart';
 import { awaitsReconcile, requestReconcile } from './reconcileRequest';
 import { adoptTerminal, parkTerminal, restoreParkedViewport, type ParkedTerminal } from '../terminal/terminalPark';
 import { toPlatformClipboardText } from '../../shared/clipboardText';
@@ -264,17 +266,42 @@ interface PtyDataPayload {
   replay: boolean;
 }
 
-const ptyDataDispatcher = createPtyDispatcher<PtyDataPayload>((cb) =>
-  window.electronAPI.pty.onData((ptyId, data, replay) => cb(ptyId, {
+const ptyDataDispatcher = createPtyDispatcher<PtyDataPayload>((dispatch) => {
+  // Live output is counted, so a program that outruns its pane is held back.
+  const cb = (ptyId: string, payload: PtyDataPayload): void => {
+    if (payload.replay) dispatch(ptyId, payload);
+    else deliverCounted(ptyId, payload.data.length, () => dispatch(ptyId, payload));
+  };
+  startOutputFlow(window.electronAPI.pty.ackOutput);
+  const offShown = onWindowHidden(settleAllOutput);
+  const offData = window.electronAPI.pty.onData((ptyId, data, replay) => cb(ptyId, {
     data,
     replay: replay === true,
-  })));
+  }));
+  return () => { offData(); offShown(); };
+});
+
+/** Nobody can see the window: Chromium slows its timers to one a second, so a
+ *  pane "on screen" there parses at a trickle. */
+function windowShown(): boolean {
+  return windowDisplayedStore.get() && (typeof document === 'undefined' || document.visibilityState !== 'hidden');
+}
+function onWindowHidden(fn: () => void): () => void {
+  const check = (): void => { if (!windowShown()) fn(); };
+  const offDisplayed = windowDisplayedStore.subscribe(check);
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', check);
+  return () => {
+    offDisplayed();
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', check);
+  };
+}
 const ptyExitDispatcher = createPtyDispatcher<number>((cb) =>
   window.electronAPI.pty.onExit((ptyId, exitCode) => {
     // An exited PTY is never reattached, so its cold frame (if its pane was
     // unmounted) would only ever paint a dead screen. Dropped here because a
     // parked pane has no per-mount exit listener left to do it.
     lastShownAt.delete(ptyId);
+    forgetOutput(ptyId);
     dropColdFrame(ptyId);
     cb(ptyId, exitCode);
   }));
@@ -1348,6 +1375,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     st.bufferedChars = 0;
     st.viaRawFallback = false;
     st.mode = 'snapshot';
+    settleOutput(id);
     setPaneSyncUi(id, 'syncing');
     console.log(`[useTerminal] ${byMain ? 'resync' : 'hidden-pane resync'} ptyId=${id} (${reason}${byMain ? ', started by main' : ''})`);
   }, []);
@@ -3961,10 +3989,13 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       // "terminal.write was CALLED"), not at IPC receipt.
       const retain = hiddenRetentionActive();
       if (!isVisibleRef.current) logRetentionGateOnce(retain);
+      // Only output this pane parses now holds its program back (outputFlow.ts).
+      if (isVisibleRef.current && windowShown()) trackOutput(ptyId);
       writeTerminalOutput(terminal, data, {
         foreground: isVisibleRef.current,
         retainWhenHidden: retain,
-        onWritten: (chars) => glyphRepaint.onData(chars),
+        onWritten: (chars) => { glyphRepaint.onData(chars); outputWritten(ptyId); },
+        onParsed: (chars) => outputParsed(ptyId, chars, getQueuedCharCount(terminal) === 0),
         write: payload.replay ? writeReplayOutput : undefined,
         ptyId,
         // Recent input is the scheduler's own check (noteTerminalInput).
@@ -4782,6 +4813,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       if (routeLiveRef.current === routePtyData) routeLiveRef.current = null;
       takeUnfinishedRef.current = null;
       removeDataListener?.();
+      settleOutput(ptyId);
       removeExitListener?.();
       removeDaemonConnectedForRestore?.();
       removeFlushListener?.();
@@ -4948,7 +4980,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       deferredAttachRef.current = deferred;
       // No session pipe either: refuses the park, like a pending reattach.
       if (deferred) reconnectPendingRef.current = true;
-      resumeAtBoot = armResume && deferred && resumesOnStart(resume, useStore.getState().claudeResumeOnStart === true);
+      resumeAtBoot = armResume && deferred && resumesOnStart(resume, resumeOnStartFor(useStore.getState(), { ptyId: id }).enabled);
     };
     const reattach = (reason: string): Promise<void> | undefined => {
       // #2398 — a raw write must not settle on an attempt that leaves the
@@ -5243,6 +5275,12 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     const blink = CURSOR_BLINK && isVisible;
     if (term.options.cursorBlink !== blink) term.options.cursorBlink = blink;
   }, [terminalInstance, isVisible]);
+
+  // A pane that went off screen keeps its queued output unparsed, so that
+  // output no longer holds its program back (outputFlow.ts).
+  useEffect(() => {
+    if (!isVisible && ptyId) settleOutput(ptyId);
+  }, [isVisible, ptyId]);
 
   // Manage WebGL lifecycle based on visibility.
   // Request a WebGL context when visible (GPU-accelerated rendering); a hidden

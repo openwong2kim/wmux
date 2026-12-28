@@ -82,7 +82,7 @@ async function readRequiredFailing(cwd: string | undefined, url: string, number:
 // A cwd or branch change drops the proof at once and bumps the pane's
 // generation, so a poll lookup that started before the change cannot put the
 // old PR back when it lands.
-const prByPty = new Map<string, { number: number; url: string }>();
+const prByPty = new Map<string, PrStatus>();
 const prGeneration = new Map<string, number>();
 
 function invalidatePrProof(ptyId: string): void {
@@ -92,7 +92,8 @@ function invalidatePrProof(ptyId: string): void {
 
 /** The PR the pane's checkout showed on the last poll tick, or null. */
 export function currentPrOfPty(ptyId: string): { number: number; url: string } | null {
-  return prByPty.get(ptyId) ?? null;
+  const pr = prByPty.get(ptyId);
+  return pr ? { number: pr.number, url: pr.url } : null;
 }
 
 /**
@@ -102,9 +103,14 @@ export function currentPrOfPty(ptyId: string): { number: number; url: string } |
  * workspace. The router is edge-triggered per pane, so it never double-emits.
  */
 export function notePrCiObservation(ptyId: string, pr: PrStatus | null): void {
+  // Before the router: a reading that resets the count lands before a red edge counts.
   prFixCycles?.observe(ptyId, pr);
+  if (pr && (pr.state === 'merged' || pr.state === 'closed')) lastCiFailed.delete(pr.url);
   void prCiRouter?.note(ptyId, pr);
 }
+
+// The last red reading per open PR, for "Resume nudges" to nudge once.
+const lastCiFailed = new Map<string, PrCiEmit>();
 
 // Minimal shape findWorkspaceIdForPty reads from the renderer's workspace.list.
 interface WorkspaceListEntry {
@@ -295,6 +301,9 @@ async function buildMetadataPayload(ptyId: string): Promise<MetadataUpdatePayloa
   if (ports !== undefined) payload.listeningPorts = ports;
   if (gitBranch) {
     payload.pr = await prStatusCache.get(cwd, gitBranch);
+    // A failed lookup (network, auth, gh missing) says nothing: the pane keeps
+    // the PR it last showed on this branch, and a notice queued for it stays.
+    if (!payload.pr && prStatusEnabled() && prStatusCache.lookupFailed(cwd, gitBranch)) payload.pr = prByPty.get(ptyId) ?? null;
     // Rides the same 5 s tick behind a 15 s TTL — one git subprocess per
     // repo per TTL window (same cost discipline as the gh cache above).
     payload.gitSync = await gitSyncStatusCache.get(cwd);
@@ -378,7 +387,7 @@ export async function runMetadataPollTick(
     if (!payload) continue;
     if ((prGeneration.get(ptyId) ?? 0) === generation) {
       if (payload.pr && typeof payload.pr.number === 'number' && payload.pr.url) {
-        prByPty.set(ptyId, { number: payload.pr.number, url: payload.pr.url });
+        prByPty.set(ptyId, payload.pr);
       } else {
         prByPty.delete(ptyId);
       }
@@ -388,14 +397,11 @@ export async function runMetadataPollTick(
     // metadata broadcast below.
     // With "Show pull request status" off no PR was looked up: a null here is
     // not "the PR is gone", so the routers keep what they last knew.
-    if (prStatusEnabled()) {
-      // Before the router: a reading that resets the count lands before a red edge counts.
-      prFixCycles?.observe(ptyId, payload.pr ?? null);
-      void prCiRouter?.note(ptyId, payload.pr ?? null);
-      // A null from a failed lookup is not "no PR": the to-do stays as it was.
-      if (prCiTodos && (payload.pr || !(payload.cwd && payload.gitBranch && prStatusCache.lookupFailed(payload.cwd, payload.gitBranch)))) {
-        prCiTodos.note(ptyId, payload.pr ?? null);
-      }
+    // Nor is a null from a failed lookup, where no PR was known before.
+    const lookupFailed = !payload.pr && !!payload.cwd && !!payload.gitBranch && prStatusCache.lookupFailed(payload.cwd, payload.gitBranch);
+    if (prStatusEnabled() && !lookupFailed) {
+      notePrCiObservation(ptyId, payload.pr ?? null);
+      prCiTodos?.note(ptyId, payload.pr ?? null);
       if (payload.cwd) void prReviewRouter?.note(ptyId, payload.cwd, payload.pr ?? null);
     }
     const serialized = JSON.stringify(payload);
@@ -443,8 +449,7 @@ export async function runHiddenPrTick(now: number = Date.now()): Promise<void> {
     const known = prByPty.get(ptyId);
     if (!pr || !known || pr.number !== known.number || pr.url !== known.url) continue;
     if (pr.state === 'merged' || pr.state === 'closed') hiddenPrSettled.add(ptyId);
-    prFixCycles?.observe(ptyId, pr);
-    void prCiRouter?.note(ptyId, pr);
+    notePrCiObservation(ptyId, pr);
     prCiTodos?.note(ptyId, pr);
     if (feedReview) void prReviewRouter?.note(ptyId, cwd, pr);
   }
@@ -489,7 +494,7 @@ export function registerMetadataHandlers(
     });
   // A red reading's nudge: the bus event a brain workspace reads, and the
   // owner pane's line. Past the fix-cycle cap neither happens (PrFixCycles).
-  const nudgeCiFailed = (e: PrCiEmit): void => {
+  const nudgeCi = (e: PrCiEmit, cancelled = false): void => {
     eventBus.emit({
       type: 'pr.ci',
       workspaceId: e.workspaceId,
@@ -497,11 +502,11 @@ export function registerMetadataHandlers(
       prNumber: e.prNumber,
       url: e.url,
       checks: 'failing',
+      ...(cancelled ? { cancelled: true as const } : {}),
     });
-    toOwner('pr.ci_failed', e);
+    toOwner(cancelled ? 'pr.checks_cancelled' : 'pr.ci_failed', e);
   };
-  // The last red reading per PR, for "Resume nudges" to nudge once.
-  const lastCiFailed = new Map<string, PrCiEmit>();
+  lastCiFailed.clear();
   notifyPrCiTodos = () => {
     const win = getWindow();
     if (win && !win.isDestroyed()) win.webContents.send(IPC.PR_CI_TODOS_CHANGED);
@@ -523,7 +528,7 @@ export function registerMetadataHandlers(
       lastCiFailed.set(e.url, e);
       if (lastCiFailed.size > 200) lastCiFailed.delete(lastCiFailed.keys().next().value as string);
       routeCiFailing(fixCycles, e, {
-        nudge: nudgeCiFailed,
+        nudge: (x) => nudgeCi(x),
         // No pane line: the owner is asked, once per head.
         escalate: (x) => {
           const cycles = fixCycles.state(x.url)?.cycles ?? prFixCycleCap();
@@ -538,6 +543,15 @@ export function registerMetadataHandlers(
       });
     },
     (e) => toOwner('pr.checks_passed', e),
+    // Not a failed push: no fix cycle is counted. A PR whose nudges are paused stays quiet.
+    (e) => {
+      if (prFixCycles !== fixCycles) return false;
+      // The last reading is no failure any more: "Resume nudges" must not say so.
+      lastCiFailed.delete(e.url);
+      if (fixCycles.state(e.url)?.paused) return false;
+      nudgeCi(e, true);
+      return true;
+    },
   );
   prCiTodos = new PrCiTodos(
     ({ ptyId, url, number, headSha }) => readRequiredFailing(cwdMap.get(ptyId), url, number, headSha),
@@ -589,7 +603,7 @@ export function registerMetadataHandlers(
     if (!paused) return false;
     // Only for the head that paused it, while this session saw it red.
     const last = lastCiFailed.get(url);
-    if (last && last.headSha === paused.headSha) nudgeCiFailed(last);
+    if (last && last.headSha === paused.headSha) nudgeCi(last);
     return true;
   }));
   ipcMain.removeHandler(IPC.PR_CI_TODO_DISMISS);
@@ -800,6 +814,11 @@ export function markBranchAbsent(ptyId: string): void {
 
 export function getCwd(ptyId: string): string | undefined {
   return cwdMap.get(ptyId);
+}
+
+/** The folders of all panes, known here also while the daemon does not answer. */
+export function paneFolders(): string[] {
+  return [...cwdMap.values()];
 }
 
 export function getBranch(ptyId: string): string | undefined {

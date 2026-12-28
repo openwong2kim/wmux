@@ -21,7 +21,8 @@
 // Anything that goes wrong here costs the box closing, never the dialog's answer.
 
 import type { BrowserWindow, WebContents } from 'electron';
-import { createObjcSheetPort, hostWindowOf, loadObjc } from './dialogSheets.darwin';
+import { createObjcSheetPort, loadObjc } from './dialogSheets.darwin';
+import { hostWindowOf } from './guestPage';
 import { createWin32BoxPort, loadWin32 } from './dialogSheets.win32';
 
 /** What GuestDialogs needs. Every call is safe to make on any platform. */

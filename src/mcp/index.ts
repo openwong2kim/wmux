@@ -6,6 +6,7 @@ import {
   runWithCallerPtyIdSource,
   runWithWorkspaceTokenSource,
   runWithStaleIdentityHandler,
+  isBrowserWorkerServer,
   sendRpc,
   setCallerPtyId,
   setClientIdentity,
@@ -1542,6 +1543,11 @@ async function requireBrowserWorkspaceId(opts: { claim?: boolean } = {}): Promis
           'the daemon follows there), so browser tools are not available here. Restart the agent in ' +
           'that pane, or run it from a native (non-WSL) wmux pane.',
       );
+    }
+    // A bot's browser worker always runs in a pane: with none found it gets no
+    // other workspace to act in.
+    if (isBrowserWorkerServer()) {
+      throw new Error('Workspace identity unknown: wmux could not verify this browser worker\'s pane, so browser tools are not available. Report it in your task.');
     }
     // Outside every pane (a scheduled run, or an agent started outside wmux):
     // claim a dedicated workspace, as the terminal tools already do — main

@@ -21,7 +21,7 @@ import {
   terminalPromptAnswerability, titleSaysUnsandboxed, toolOfDialog, type ParsedTerminalPrompt,
 } from '../../../daemon/approvals/terminalPromptParse';
 import {
-  decideApprovalPress, encodeAnswerKey, keystrokesForAgent, looksLikeApprovalPrompt,
+  encodeAnswerKey, keystrokesForAgent, looksLikeApprovalPrompt,
   looksLikeChoiceOnScreen, questionOnScreen, readFolderTrustScreen,
 } from '../../../daemon/approvals/approvalKeystrokes';
 import { approvalOnScreen } from '../../../daemon/approvals/approvalOnScreen';
@@ -191,10 +191,6 @@ function readings(screen: Screen) {
     approvalOnScreen: onScreen,
     looksLikeApproval: looksLikeApprovalPrompt(rows),
     folderTrust: readFolderTrustScreen(rows),
-    press: {
-      automated: decideApprovalPress({ resolver: 'automated', decision: 'approve', scopeAvailable: true, approvalPress: true, stillOnScreen: onScreen }),
-      automatedDeny: decideApprovalPress({ resolver: 'automated', decision: 'deny', stillOnScreen: onScreen }),
-    },
     screenApproval: {
       claude: claudeScreenApproval(rows), agy: agyScreenApproval(rows), pi: piScreenApproval(rows),
       qwen: qwenScreenApproval(rows), codex: codexScreenApproval(rows),

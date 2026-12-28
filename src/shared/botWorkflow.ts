@@ -38,6 +38,8 @@ export interface BotWorkflow {
   /** The creating wake's guest provenance (wakeTaint.ts); absent reads as
    *  unknown unless the workflow is clean. */
   guest?: boolean;
+  /** The connected folders the creating conversation had read. */
+  readFolders?: string[];
   title: string;
   steps: WorkflowStep[];
   state: 'active' | 'completed' | 'blocked';
@@ -74,7 +76,16 @@ export function workflowView(workflow: BotWorkflow): WorkflowView {
     lastVerifiedResult: [...workflow.steps].reverse().find((s) => s.result)?.result ?? null,
   };
 }
-export interface OwnerWorkflowRequest { botId: string; workspaceId: string; workflowId?: string; }
+/** The blocked workflows that wait on the owner: not stopped by them, and
+ *  not superseded — the bot has saved no newer one in the same thread (as an
+ *  older plan left open is). Nothing but the owner's Cancel ends a blocked
+ *  workflow, so without this every old one would wait for good. Pure. */
+export function workflowsWaitingOnOwner<W extends BotWorkflow>(workflows: readonly W[]): W[] {
+  return workflows.filter((w) => w.state === 'blocked' && !w.stoppedByOwner
+    && !workflows.some((n) => n.botId === w.botId && n.workspaceId === w.workspaceId && n.threadId === w.threadId && n.createdAt > w.createdAt));
+}
+/** `waiting`: only the workflows waiting on the owner (workflowsWaitingOnOwner). */
+export interface OwnerWorkflowRequest { botId: string; workspaceId: string; workflowId?: string; waiting?: true; }
 export interface OwnerWorkflowCancelRequest extends OwnerWorkflowRequest { workflowId: string; expectedRevision: number; }
 export type OwnerWorkflowFailure = { ok: false; code: 'operator_only' | 'invalid_request' | 'unavailable' | 'not_found' | 'revision_conflict' };
 export type OwnerWorkflowReadResult = { ok: true; workflows: WorkflowView[] } | OwnerWorkflowFailure;

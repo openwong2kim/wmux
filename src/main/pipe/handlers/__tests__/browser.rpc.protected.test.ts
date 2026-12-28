@@ -76,6 +76,7 @@ const webviewSurfaces = new Set<string>();
 function register(profiles: ChromeProfileStore, policy: BrowserPolicyStore): RpcRouter {
   const router = dispatchAsClaimedCaller(new RpcRouter());
   const cdp = {
+    botOfTab: () => undefined,
     getTarget: vi.fn((surfaceId?: string) =>
       surfaceId && webviewSurfaces.has(surfaceId) ? { surfaceId, webContentsId: 1 } : null),
     listTargets: vi.fn(() => []),

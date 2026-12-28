@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { CONNECTOR_SERVICES, serviceConnectorDraft } from '../connectorServices';
+import { CONNECTOR_SERVICES, connectorServiceAt, serviceConnectorDraft } from '../connectorServices';
 import { parseConnectorOAuthClient } from '../connectorOAuth';
 
 it('ships distinct reviewed HTTPS recipes without automatic access', () => {
@@ -31,4 +31,14 @@ it('validates manual clients before any authentication side effect', () => {
     { scope: 'read\nwrite' }, { clientSecret: 'secret\r\nheader' }, { tokenAuthMethod: 'unknown' },
   ]) expect(parseConnectorOAuthClient({ ...client, ...invalid })).toBeUndefined();
   expect(parseConnectorOAuthClient({ ...client, clientSecret: '', tokenAuthMethod: 'none', scope: '' })).not.toHaveProperty('clientSecret');
+});
+it('knows where each one-press service signs in, and asks for no right to change things where it has the choice', () => {
+  for (const s of CONNECTOR_SERVICES.filter((x) => x.setup === 'oauth')) {
+    expect(new URL(s.signIn!.issuer).protocol, s.id).toBe('https:');
+    for (const o of [s.signIn!.authorizationOrigin, s.signIn!.tokenOrigin]) expect(new URL(o).origin, s.id).toBe(o);
+    expect((s.readScopes ?? []).filter((x) => /write|delete|manage|secret/.test(x)), s.id).toEqual([]);
+  }
+  expect(connectorServiceAt('https://mcp.linear.app/mcp')?.readScopes).toEqual(['read']);
+  // It registers no client by itself: the owner's own is needed.
+  expect(connectorServiceAt('https://mcp.asana.com/v2/command/mcp')?.setup).toBe('client');
 });

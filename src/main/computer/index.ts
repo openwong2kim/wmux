@@ -8,8 +8,11 @@ import { app, BrowserWindow, globalShortcut, ipcMain, shell } from 'electron';
 import { platformChoice } from '../../shared/platform';
 import { IPC, getWmuxHomeDir } from '../../shared/constants';
 import {
+  BRING_TO_FRONT_VALUES,
+  isBringToFront,
   readComputerUseAllowOtherWmux,
   readComputerUseAskPerApp,
+  readComputerUseBringToFront,
   readComputerUseEnabled,
   readComputerUseOverlay,
   type ComputerUseSettingsPayload,
@@ -141,10 +144,10 @@ function lazyHelper(command: string, ready: () => boolean): HelperLike & { reset
     }
   };
   return {
-    async request(method, params) {
+    async request(method, params, beforeSend) {
       checkReady();
       try {
-        return await helperProcess().request(method, params);
+        return await helperProcess().request(method, params, beforeSend);
       } catch (err) {
         throw agentError(err);
       }
@@ -322,6 +325,7 @@ export function createComputerService(deps: { requestConsent: ConsentRequester }
   const service: ComputerService = new ComputerService({
     isEnabled: () => readComputerUseEnabled(),
     askPerApp: () => readComputerUseAskPerApp(),
+    bringToFront: () => readComputerUseBringToFront(),
     readBundleId: (appPath) => readAppBundleId(appPath),
     createHelper: helper && (() => helper),
     requestConsent: deps.requestConsent,
@@ -407,6 +411,11 @@ function patchFrom(value: unknown): ComputerUseSettingsPatch {
     if (typeof v !== 'boolean') throw new Error(`${key} must be a boolean`);
     patch[key] = v;
   }
+  const front = (value as Record<string, unknown>).bringToFront;
+  if (front !== undefined) {
+    if (!isBringToFront(front)) throw new Error(`bringToFront must be one of ${BRING_TO_FRONT_VALUES.join(', ')}`);
+    patch.bringToFront = front;
+  }
   return patch;
 }
 
@@ -454,6 +463,7 @@ export function registerComputerUseIpc(
       askPerApp: readComputerUseAskPerApp(),
       overlay: readComputerUseOverlay(),
       allowOtherWmux: readComputerUseAllowOtherWmux(),
+      bringToFront: readComputerUseBringToFront(),
       ...(permissions && { permissions }),
       ...(appPath && { helperAppPath: appPath }),
       ...(error && { error }),

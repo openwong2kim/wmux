@@ -105,6 +105,7 @@ function makeRegistry(store: ChromeProfileStore) {
 function register(registry: ReturnType<typeof makeRegistry>): RpcRouter {
   const router = dispatchAsClaimedCaller(new RpcRouter());
   const cdp = {
+    botOfTab: () => undefined,
     getTarget: vi.fn(() => null),
     listTargets: vi.fn(() => []),
     isDiscarded: vi.fn(() => false),

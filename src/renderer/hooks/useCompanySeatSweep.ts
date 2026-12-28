@@ -44,10 +44,12 @@ const idsOf = (items: readonly { id: string }[]): Set<string> => new Set(items.m
 const lostOne = (before: Set<string>, now: Set<string>): boolean => [...before].some((id) => !now.has(id));
 
 /** Mounted once; `sessionLoaded`: the saved session is in the store (never
- *  on a failed load, whose keep set would miss every saved folder). */
-export function useCompanySeatSweep(sessionLoaded: boolean): void {
+ *  on a failed load, whose keep set would miss every saved folder).
+ *  `layoutUnknown`: a clean recovery from corrupt session slots (or its fresh
+ *  dated marker) says the keep set misses the lost layout, so sweep nothing. */
+export function useCompanySeatSweep(sessionLoaded: boolean, layoutUnknown = false): void {
   useEffect(() => {
-    if (!sessionLoaded) return;
+    if (!sessionLoaded || layoutUnknown) return;
     const api = window.electronAPI?.workTask;
     if (!api?.sweepCompanySeats) return;
     let disposed = false;
@@ -84,5 +86,5 @@ export function useCompanySeatSweep(sessionLoaded: boolean): void {
       unsubscribe();
       if (timer) clearTimeout(timer);
     };
-  }, [sessionLoaded]);
+  }, [sessionLoaded, layoutUnknown]);
 }

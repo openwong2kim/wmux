@@ -355,15 +355,15 @@ describe('plain secret grants', () => {
       secrets.set('PLAIN_TOKEN', 'plain_value_1234567');
       const cwd = path.join(dir, 'wt');
       const grant = mintSecretGrant({ botId: A, taskId: 't-1', ownerWorkspaceId: 'ws-1', cwd, names: ['PLAIN_TOKEN'] });
-      expect(grant).not.toBeNull();
+      if (!grant.ok) throw new Error(grant.reason);
       // The key is deleted and its name is taken by a connection meanwhile.
       secrets.delete('PLAIN_TOKEN');
       await saveConnector({ connector: draft({ secrets: [{ secret: 'PLAIN_TOKEN', as: 'header', header: 'Authorization', scheme: 'bearer' }] }), keyValues: { PLAIN_TOKEN: 'connection_value_1' } }, deps);
       const release = beginBotWorkerSpawn('ws-1', cwd, { botId: A, taskId: 't-1' });
-      const r = resolveSecretGrant(grant, { strictBotWorker: true, fanoutTaskOf: 'ws-1', cwd, spawns: [{ botId: A, taskId: 't-1' }] });
+      const r = resolveSecretGrant(grant.id, { strictBotWorker: true, fanoutTaskOf: 'ws-1', cwd, spawns: [{ botId: A, taskId: 't-1' }] });
       release();
       expect(r.ok).toBe(false);
-      expect(mintSecretGrant({ botId: A, taskId: 't-2', ownerWorkspaceId: 'ws-1', cwd, names: ['PLAIN_TOKEN'] })).toBeNull();
+      expect(mintSecretGrant({ botId: A, taskId: 't-2', ownerWorkspaceId: 'ws-1', cwd, names: ['PLAIN_TOKEN'] })).toMatchObject({ ok: false });
     } finally {
       setSecretGrantSource(null);
       setConnectorStore(null);

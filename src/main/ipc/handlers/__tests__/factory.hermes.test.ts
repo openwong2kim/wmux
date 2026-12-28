@@ -115,10 +115,11 @@ describe('My Hermes: the engine verb, Add bot and the status', () => {
 });
 
 describe('factoryHermesSetupHandler', () => {
-  it('opens a tab with the host\'s setup line; no line or no tab is an error', async () => {
+  it('opens a tab with the host\'s setup line; no line, no tab or a Hermes that is not ready is an error', async () => {
     const openTab = vi.fn(async () => ({ ptyId: 'pty-1' }));
     let line: string | null = "env -i HERMES_HOME='/d/factory/hermes' '/bin/hermes' model";
-    const handler = factoryHermesSetupHandler(() => win as never, { openTab, windowsShell: () => 'cmd.exe', platform: 'darwin', host: () => ({ setupLine: () => line }) });
+    let blocked: string | null = null;
+    const handler = factoryHermesSetupHandler(() => win as never, { openTab, windowsShell: () => 'cmd.exe', platform: 'darwin', host: () => ({ setupLine: () => line, setupBlocked: () => blocked }) });
     await expect(handler(other)).rejects.toThrow(/main window/);
     await handler(main);
     expect(openTab).toHaveBeenCalledWith(undefined, line);
@@ -127,6 +128,10 @@ describe('factoryHermesSetupHandler', () => {
     line = 'x';
     openTab.mockResolvedValueOnce(null as never);
     await expect(handler(main)).rejects.toThrow(/could not open a terminal/);
+    blocked = 'wmux is preparing its own copy';
+    openTab.mockClear();
+    await expect(handler(main)).rejects.toThrow(/preparing/);
+    expect(openTab).not.toHaveBeenCalled();
   });
 });
 

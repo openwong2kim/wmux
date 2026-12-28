@@ -29,8 +29,12 @@ function rig(over: Partial<HandSendPorts> = {}, level: 'watch' | 'drive' = 'driv
     wake: () => ({ ok: true }),
     wakeId: () => 'w-1',
     conversationTainted: () => false,
+    holdsBoth: () => false,
     approvalPress: () => false,
     bypass: async () => false,
+    apps: () => [],
+    askingKeys: async () => [],
+    mayUseKeys: () => true,
     paneWorkspace: async () => 'ws-dev',
     submit,
     ...over,
@@ -173,13 +177,55 @@ describe('deliverHandSend', () => {
     });
   });
 
+  it('sends nothing from a conversation that holds outside text and a connected folder, also when it comes to that while the send waits', async () => {
+    const r = rig({ holdsBoth: () => true });
+    expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'tainted', message: expect.stringContaining('connected folders') });
+    expect(r.submit).not.toHaveBeenCalled();
+    let both = false;
+    const late = rig({ holdsBoth: () => both });
+    late.submit.mockImplementation(async (_p: string, _t: string, opts: { guardKey: string }) => {
+      both = true;
+      const why = (await getDeliveryCheck(opts.guardKey)?.beforePaste?.()) ?? null;
+      return (why ? { ok: false, reason: 'guard_refused', detail: why } : { ok: true }) as GatedSubmitResult;
+    });
+    expect(await deliverHandSend(late.ports, A, { pane: '#api', text: 'hi' })).toMatchObject({ ok: false, code: 'gate' });
+  });
+
+  it('types nothing to an agent that can use an app the bot does not have', async () => {
+    const had = rig({ apps: (id, botId) => (id === 'pty-api' && botId === A ? ['Gmail'] : []) });
+    expect(await deliverHandSend(had.ports, A, { pane: '#api', text: 'read my mail' })).toMatchObject({ ok: false, code: 'drive_refused', message: expect.stringContaining('ask the owner to give you Gmail') });
+    expect(had.submit).not.toHaveBeenCalled();
+  });
+
+  it('types nothing to an agent that holds a key the owner is asked about, or whose keys cannot be read', async () => {
+    const asks = rig({ askingKeys: async () => ['NPM_TOKEN'] });
+    expect(await deliverHandSend(asks.ports, A, { pane: '#api', text: 'publish it' })).toMatchObject({ ok: false, code: 'drive_refused', message: expect.stringMatching(/holds NPM_TOKEN.*start a worker with the key/) });
+    // One this bot may not use is not named to it.
+    const other = rig({ askingKeys: async () => ['NPM_TOKEN'], mayUseKeys: () => false });
+    const said = await deliverHandSend(other.ports, A, { pane: '#api', text: 'publish it' });
+    expect(said).toMatchObject({ ok: false, code: 'drive_refused', message: expect.stringContaining('a key that asks the owner first') });
+    expect(JSON.stringify(said)).not.toMatch(/NPM_TOKEN|start a worker/);
+    expect(other.submit).not.toHaveBeenCalled();
+    for (const askingKeys of [async () => null, async () => { throw new Error('x'); }]) {
+      const r = rig({ askingKeys });
+      expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'publish it' })).toMatchObject({ ok: false, code: 'gate', message: expect.stringContaining('it can be read only for now; tell the owner') });
+      expect(r.submit).not.toHaveBeenCalled();
+    }
+    expect(asks.submit).not.toHaveBeenCalled();
+  });
+
   it('stops before the paste when the turn changed or the agent switched to bypassed prompts during the wait', async () => {
-    for (const change of ['turn', 'bypass'] as const) {
+    for (const change of ['turn', 'bypass', 'app', 'key', 'unread'] as const) {
       let wake = 'w-1';
       let bypass = false;
-      const r = rig({ wakeId: () => wake, bypass: async () => bypass });
+      let app = false;
+      let keys: string[] | null = [];
+      const r = rig({ wakeId: () => wake, bypass: async () => bypass, apps: () => (app ? ['Gmail'] : []), askingKeys: async () => keys });
       r.submit.mockImplementation(async (_p: string, _t: string, opts: { guardKey: string }) => {
         if (change === 'turn') wake = 'w-2';
+        else if (change === 'app') app = true;
+        else if (change === 'key') keys = ['NPM_TOKEN'];
+        else if (change === 'unread') keys = null;
         else bypass = true;
         const why = (await getDeliveryCheck(opts.guardKey)?.beforePaste?.()) ?? null;
         return (why ? { ok: false, reason: 'guard_refused', detail: why } : { ok: true }) as GatedSubmitResult;

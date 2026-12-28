@@ -221,8 +221,7 @@ export function imagePathForPane(
  * Characters that are safe unquoted in a POSIX shell word. Anything outside
  * this set — `$`, a backtick, a quote, a space — is quoted, because a pasted
  * path is a string the user never typed and must not be re-interpreted as
- * command substitution when it lands at a shell prompt. (The same rule the
- * macOS Finder-path paste uses; see clipboard.handler.ts.)
+ * command substitution when it lands at a shell prompt.
  */
 const SAFE_POSIX_PATH_RE = /^[A-Za-z0-9_\-./~+@%,:=]+$/;
 

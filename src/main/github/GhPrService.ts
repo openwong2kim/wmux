@@ -9,6 +9,8 @@
 // NO_COLOR — TaskPrService.GH_ENV와 동일), 버전≠인증 2단 게이트
 // (TaskPrService G3), ENOENT → 프로세스 수명 동안 조용히 미가용
 // (PrStatusCache.ghAvailable 패턴), never-throw.
+import { FAILED_CONCLUSIONS } from '../metadata/PrStatusCache';
+import { NO_COMMAND_HOOKS } from '../../shared/gitReads';
 import { hasReviewGuideMarker } from '../../shared/prReviewGuide';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -53,6 +55,7 @@ function cacheKey(repoPath: string): string {
 
 const GH_ENV: NodeJS.ProcessEnv = {
   ...process.env,
+  ...NO_COMMAND_HOOKS,
   PATH: cliPath(),
   GH_PROMPT_DISABLED: '1',
   GH_PAGER: 'cat',
@@ -91,10 +94,8 @@ function mapChecks(rollup: GhListItem['statusCheckRollup']): PrSummary['checks']
     const conclusion = (c.conclusion ?? c.state ?? '').toUpperCase();
     const status = (c.status ?? '').toUpperCase();
     if (
-      conclusion === 'FAILURE' ||
-      conclusion === 'TIMED_OUT' ||
-      conclusion === 'CANCELLED' ||
-      conclusion === 'ERROR'
+      FAILED_CONCLUSIONS.has(conclusion) ||
+      conclusion === 'CANCELLED'
     ) {
       failing = true;
     } else if (conclusion === 'PENDING' || (status && status !== 'COMPLETED')) {

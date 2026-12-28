@@ -14,7 +14,8 @@
 // routine fires at its time and is then done; an interval routine skips the
 // slots inside its quiet hours; stopping the bot
 // (stop_my_work, Stop all, Stop bot), parking it or switching it off pauses
-// its routines. Creating one posts a `routine` card (shared/room.ts) in the
+// its routines; a bot resumed from the owner's Stop gets back those that
+// stop paused, at their next slot. Creating one posts a `routine` card (shared/room.ts) in the
 // room; the Schedules rail page and the bot profile show a read-only
 // projection. A bot reads and changes only its own; the operator reads any.
 
@@ -27,9 +28,10 @@ export const ROUTINE_RPC = {
   list: 'routine.list',
   /** `routine_pause`: pause or resume one of the caller's routines. */
   pause: 'routine.pause',
-  /** The owner's routine for a bot on My Hermes (operator only): create
-   *  one, or change one the owner wrote (routineId). It runs in the bot's
-   *  1:1 chat. */
+  /** The owner's routine (operator only) for a bot on My Hermes, or one that
+   *  new files start (schedule `files`) for a bot with that folder connected:
+   *  create one, or change one the owner wrote (routineId). It runs in the
+   *  bot's 1:1 chat. */
   ownerSet: 'routine.ownerSet',
   /** The owner pauses or resumes one of a bot's routines (operator only); the bot cannot resume what the owner paused. */
   ownerPause: 'routine.ownerPause',
@@ -37,10 +39,16 @@ export const ROUTINE_RPC = {
   ownerRemove: 'routine.ownerRemove',
   /** The owner runs one of a bot's routines now, as its slot would (operator only); on My Hermes, only one the owner wrote. */
   ownerRun: 'routine.ownerRun',
+  /** The owner takes one app from a routine that reads apps (operator only). */
+  ownerDropApp: 'routine.ownerDropApp',
 } as const;
 
 export const ROUTINE_LIMITS = {
   MIN_INTERVAL_MS: 15 * 60_000,
+  /** Of a routine that reads apps: nobody is there when it runs. */
+  MIN_APPS_INTERVAL_MS: 3_600_000,
+  /** Apps one routine reads, all of one vendor. */
+  APPS_MAX: 3,
   MAX_PER_BOT: 10,
   TITLE_MAX: 120,
   PROMPT_MAX: 2000,
@@ -53,12 +61,17 @@ export const ROUTINE_LIMITS = {
  *  inbox tells these cards by them (main/factory/inboxSources.ts). */
 export const ROUTINE_NOT_STARTED_TITLE = { first: "Couldn't start: ", again: "Couldn't run again: " } as const;
 
-/** A routine's "Couldn't start" card (main's RoutineStore.couldNotStart). Pure. */
-export function isNotStartedCard(c: Pick<RoomCard, 'kind' | 'actor' | 'refs' | 'title'>): boolean {
+/** The notice of a routine that reads apps and brought no report
+ *  (main/factory/appRoutines.ts). */
+export const APP_ROUTINE_FAILED = 'app.routineFailed';
+
+/** A routine's "Couldn't start" card (main's RoutineStore.couldNotStart), or
+ *  the one of a report that did not come. Pure. */
+export function isNotStartedCard(c: Pick<RoomCard, 'kind' | 'actor' | 'refs' | 'title' | 'notice'>): boolean {
   return c.kind === 'routine'
     && c.actor.kind === 'system'
     && typeof c.refs?.routineId === 'string'
-    && (c.title.startsWith(ROUTINE_NOT_STARTED_TITLE.first) || c.title.startsWith(ROUTINE_NOT_STARTED_TITLE.again));
+    && (c.notice?.code === APP_ROUTINE_FAILED || c.title.startsWith(ROUTINE_NOT_STARTED_TITLE.first) || c.title.startsWith(ROUTINE_NOT_STARTED_TITLE.again));
 }
 
 /** `r-` + 8..32 url-safe characters, minted by main. */
@@ -71,17 +84,31 @@ export const ROUTINE_ID_RE = /^r-[A-Za-z0-9_-]{8,32}$/;
 export type RoutineSchedule =
   | { kind: 'interval'; everyMs: number }
   | { kind: 'daily'; hour: number; minute: number; weekdays?: number[] }
-  | { kind: 'once'; at: number };
+  | { kind: 'once'; at: number }
+  /** When new files come into `folder`, a connected folder of the bot
+   *  (main/factory/fileWatch.ts); `endings`: only of these, as 'pdf'. */
+  | { kind: 'files'; folder: string; endings?: string[] };
 
 /** A local-time window ('HH:MM', start inclusive, end exclusive; start after
- *  end wraps past midnight) in which an interval routine's slots are skipped.
+ *  end wraps past midnight) in which an interval routine's slots are skipped,
+ *  and new files wait.
  *  A daily or one-time routine runs at the time chosen for it regardless. */
 export interface RoutineQuietHours { start: string; end: string; }
 
 /** `refused`: a bot on My Hermes was not sent its wake for a reason that
  *  stays until the owner acts (main/factory/myHermesTurn.ts), so it is
- *  paused rather than refused at every slot. */
-export type RoutinePauseReason = 'bot' | 'owner' | 'stop' | 'park' | 'off' | 'refused';
+ *  paused rather than refused at every slot. `files`: its folder cannot be
+ *  watched (RoutineFilesStop); the owner resumes it. */
+export type RoutinePauseReason = 'bot' | 'owner' | 'stop' | 'park' | 'off' | 'refused' | 'files';
+
+/** Why a folder is not watched any more: it is not connected to the bot, the
+ *  bot's file tools are off, it holds more names than are looked at, or a
+ *  newer wmux wrote what is known of it. */
+export type RoutineFilesStop = 'disconnected' | 'switched_off' | 'many' | 'newer';
+
+/** Why a watched folder cannot be looked at now: the system does not let wmux
+ *  read it, it does not answer (a drive asleep), or it is not there. */
+export type RoutineFilesTrouble = 'refused' | 'silent' | 'gone';
 
 /** How a one-time routine ended: it fired, or its time passed unfired (the
  *  app was off for longer than the grace window, or the bot could not run). */
@@ -100,12 +127,19 @@ export interface BotRoutine {
   /** Interval routines only: slots inside this window are skipped. */
   quietHours?: RoutineQuietHours;
   state: 'active' | 'paused' | 'done';
-  paused?: { reason: RoutinePauseReason; at: number };
+  /** `stays` (with `stop`): paused by the bot's own stop_my_work or by turning
+   *  the bots off, so a bot resumed from the owner's Stop leaves it paused. */
+  paused?: { reason: RoutinePauseReason; at: number; stays?: true; files?: RoutineFilesStop };
   /** A one-time routine that has ended (state `done`). */
   done?: { reason: RoutineDoneReason; at: number };
   createdAt: number;
   updatedAt: number;
   lastFiredAt?: number;
+  /** Of a `files` one: how many files wait to be handed to the bot, and how
+   *  many came while it was not watched (wmux closed, the routine paused, the
+   *  folder away), which start nothing by themselves until the owner runs it.
+   *  `trouble`: why its folder cannot be looked at now; it is tried again. */
+  files?: { waiting: number; missed: number; trouble?: RoutineFilesTrouble };
   /** Main's next due time while active. */
   nextDueAt?: number;
   /** `owner`: the owner wrote it (routine.ownerSet, main's operator-only
@@ -115,6 +149,16 @@ export interface BotRoutine {
    *  drops it when it rewrites routines.json, so after a downgrade and a
    *  re-upgrade those routines read as the bot's and are refused. */
   author?: 'owner';
+  /** Main-written: the sites and addresses the owner had named when it was
+   *  set; its runs may open them (main/factory/webAddresses.ts). */
+  web?: { hosts: string[]; urls: string[] };
+  /** The apps it reads (ConnectorService ids, one vendor). Main then answers
+   *  the prompt from them by itself (main/factory/appRoutines.ts): the bot is
+   *  not woken, and the report is the owner's, in the 1:1. An older build
+   *  drops it when it rewrites routines.json, and wakes the bot instead. */
+  apps?: string[];
+  /** How the latest run of a routine with apps ended. */
+  lastRun?: { at: number; ended: 'report' | 'nothing' | 'failed' };
 }
 
 /** `routine.set` params (the bot and workspace come from the binding). */
@@ -127,6 +171,8 @@ export interface RoutineSetParams {
   /** Absent = none (a change without it clears it). */
   quietHours?: RoutineQuietHours;
   threadId?: ThreadId;
+  /** See BotRoutine.apps. Left out in a change: they stay; [] takes them away. */
+  apps?: string[];
   /** Idempotency key; default `wake:<wakeId>:r<n>` from the running wake. */
   clientRoutineId?: string;
 }

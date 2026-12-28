@@ -7,9 +7,8 @@
 // the table it holds: a request that appears is pushed, one that leaves (it
 // was decided, refused, withdrawn or expired) is retracted.
 //
-// FULL REPLACEMENT, not create/settle events, for the reason
-// `daemon.workspaceFacts.set` gives: the two processes restart independently,
-// and a table main can always rebuild from its own store needs no resync
+// FULL REPLACEMENT, not create/settle events: the two processes restart
+// independently, and a table main can always rebuild from its own store needs no resync
 // protocol. A daemon that restarts holds an empty table, so main's next push
 // sends the requests still waiting once more, under the same collapse id —
 // the phone replaces its banner rather than stacking a second one.

@@ -23,6 +23,8 @@ import { matchPhoneGitWriteRoute, PhoneGitWriteRoutes } from './phoneGitWriteRou
 import { PHONE_WORKTREE_REQUEST_ID } from '../../shared/phoneGitV1';
 import { sessionFiles, searchSessionFiles, SessionFileError } from './sessionFiles';
 import { openResolvedFile } from './openResolvedFile';
+import { WorkerStepReader } from '../transcript/workerSteps';
+import type { WorkerStep } from '../../shared/workerNow';
 import { SENT_FILE_CLOCK_SKEW_MS, SentFileIndex, sentFileParts, type GrantTool } from '../transcript/sentFiles';
 import { isLocalClientPath } from './clientPath';
 import { listFolders, FolderBrowseError, homeIsBrowsable } from './phoneFolders';
@@ -125,7 +127,7 @@ import { agentDisplayToSlug } from '../../shared/agentIdentity';
 import { isWslShell } from '../../shared/imagePaste';
 import { normalizeResumeCwd, type ResumeBinding } from '../../shared/agentResume';
 import { assistantPreview } from '../../shared/assistantPreview';
-import { capSnapshot, DEFAULT_SNAPSHOT_WINDOW_BYTES } from './snapshotWindow';
+import { capSnapshot, DEFAULT_SNAPSHOT_WINDOW_BYTES, STREAM_SNAPSHOT_MAX_BYTES } from './snapshotWindow';
 import { renderStreamScreen, type StreamScreen } from './streamScreen';
 import { revokeDeviceAndDisconnect } from './deviceRevoke';
 import type { DeviceActor } from './deviceAudit';
@@ -142,6 +144,7 @@ import {
 } from './protocolVersion';
 import { onSseClose, startSseHeartbeat } from './sseHeartbeat';
 import { StreamResponseLimits } from './StreamResponseLimits';
+import { PaneStreamSender, encodeStreamFrame } from './paneStreamSender';
 import { BROWSER_STREAM_QUEUE_BYTES, BrowserStreamRegistry, parseBrowserStreamQuery, type BrowserStreamWho } from './browserStream';
 import {
   CHAT_LAUNCH_RETENTION_MS,
@@ -1026,6 +1029,8 @@ interface WebTerminalServerDeps {
      *  `pty.list` carries. Only the snapshot meta reads it. */
     resumeAgent?: string;
   } | undefined;
+  /** Awaited before a list of the panes reads `resumeState`: asks what those answers go by. */
+  beforeResumeStates?: () => Promise<unknown> | null;
   /**
    * A pane's ring as plain-text rows — the `daemon.readSessionText` parse, on
    * the daemon's shared concurrency-1 snapshot queue — for the scrollback
@@ -1562,6 +1567,7 @@ export class WebTerminalServer {
   private readonly transcriptWatchers = new Map<string, Set<string>>();
   /** Files each pane's agent sent with `SendUserFile`, read from its transcript. */
   private readonly sentFiles = new SentFileIndex();
+  private readonly workerSteps = new WorkerStepReader();
   /** Per-pane coalescing timers for the non-recording transcript nudge. */
   private readonly transcriptNudgeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Cancels of chat-v2 turns, with their receipts and outcome (the bridge's store covers terminal bindings only). */
@@ -3855,7 +3861,7 @@ export class WebTerminalServer {
    * fields (see `desktopSidebar`), merged onto rows this list already holds.
    */
   private async handleWorkspacesList(res: http.ServerResponse): Promise<void> {
-    const sidebar = await this.desktopSidebar();
+    const [sidebar] = await Promise.all([this.desktopSidebar(), this.deps.beforeResumeStates?.()]);
     const byId = new Map<string, { id: string; name: string; panes: (RemotePaneSummary & { lastActivity?: string })[] }>();
     // Workspaces holding a brain pane, so the empty rows below never list one.
     const brainWorkspaces = new Set<string>();
@@ -4027,12 +4033,16 @@ export class WebTerminalServer {
     if (!sidebar) return this.json(res, 200, { sessions });
     const labels = new Map(sidebar.panes.map((p) => [p.ptyId, p]));
     const botWorkers = botWorkerIndex(sidebar);
+    const stepsShown = new Set<unknown>((sidebar.botWorkers ?? []).filter((w) => w.showSteps).map((w) => w.workspaceId));
+    const stepsUntil = performance.now() + WORKER_STEPS_BUDGET_MS;
     return this.json(res, 200, {
       sessions: sessions.map((s) => {
         const pane = labels.get(s.id);
         // By the daemon's own record of the session's workspace, label or not
         // (a bot worker's panes are never labeled: the desktop leaves them out).
-        const role = { ...hqRole(sidebar, s.workspaceId), ...botWorkerField(botWorkers, s.workspaceId) };
+        const worker = botWorkerField(botWorkers, s.workspaceId).botWorker;
+        const steps = worker && stepsShown.has(s.workspaceId) ? this.workerStepsOf(s.id, stepsUntil) : null;
+        const role = { ...hqRole(sidebar, s.workspaceId), ...(worker ? { botWorker: { ...worker, ...(steps ? { steps } : {}) } } : {}) };
         if (!pane) return { ...s, ...role };
         return {
           ...s,
@@ -4047,6 +4057,22 @@ export class WebTerminalServer {
         };
       }),
     });
+  }
+
+  /**
+   * A bot worker's steps for its pane's row (shared/workerNow.ts). They say
+   * what its conversation holds, so they need the grant that conversation
+   * needs (`--allow-transcript`), and main's word that they may be shown
+   * (PhoneSidebarBotWorker.showSteps).
+   */
+  private workerStepsOf(sessionId: string, until: number): PhoneWorkerSteps | null {
+    const left = until - performance.now();
+    if (this.opts?.allowTranscript !== true || left <= 0) return null;
+    const file = this.deps.projector?.()?.sentFileBinding(sessionId);
+    const steps = file ? this.workerSteps.read(file.transcriptPath, file.agent, left) : null;
+    if (!steps || steps === 'reading' || steps.count === 0 || steps.startedAt === undefined || steps.lastAt === undefined) return null;
+    const last = steps.recent[steps.recent.length - 1];
+    return { count: steps.count, seconds: Math.max(0, Math.floor((steps.lastAt - steps.startedAt) / 1000)), ...(last ? { last } : {}) };
   }
 
   /** GET /api/agent-env: this PC's agent environment summary, from the desktop, in the reader's bounds. */
@@ -7833,8 +7859,10 @@ export class WebTerminalServer {
     // it paints the true screen. A longer one opens with the screen rendered
     // from the whole ring instead (#2125), which takes a parse: the stream
     // attaches once it lands, from the ring offset it was rendered at.
+    // A viewer that inflates raw deflate asks for it (paneStreamSender.ts).
+    const compress = url.searchParams.get('z') === '1';
     if (managed.ringBuffer.totalBytesWritten <= DEFAULT_SNAPSHOT_WINDOW_BYTES) {
-      this.openStream(req, res, sessionId, managed, principal, null);
+      this.openStream(res, sessionId, managed, principal, null, compress);
       return;
     }
     const bridge = managed.bridge;
@@ -7856,7 +7884,7 @@ export class WebTerminalServer {
       if (!screen.ok && screen.reason !== 'gone') {
         this.deps.log('info', `[web] stream ${sessionId} opens from the raw window: screen render failed (${screen.reason})`);
       }
-      if (this.openStream(req, res, sessionId, managed, principal, screen.ok ? screen : null) && exited) {
+      if (this.openStream(res, sessionId, managed, principal, screen.ok ? screen : null, compress) && exited) {
         try {
           writeSse(res, 'exit', '1');
         } catch {
@@ -7873,12 +7901,12 @@ export class WebTerminalServer {
    * False when the frame could not be built and the stream was ended.
    */
   private openStream(
-    req: http.IncomingMessage,
     res: http.ServerResponse,
     sessionId: string,
     managed: ManagedSession,
     principal: WebPrincipal,
     screen: Extract<StreamScreen, { ok: true }> | null,
+    compress: boolean,
   ): boolean {
     // The headers are already out, so there is no status code left to send on
     // failure — but `readAll()` + `Buffer.concat` on a ring of up to 64 MB can
@@ -7886,7 +7914,7 @@ export class WebTerminalServer {
     // `uncaughtException` and takes the whole daemon with it. One client's
     // initial paint is not worth the fleet.
     try {
-      this.writeSnapshotFrame(res, managed, screen);
+      this.writeSnapshotFrame(res, managed, screen, compress);
     } catch (err) {
       this.deps.log('warn', `[web] initial snapshot failed for ${sessionId}: ${errMsg(err)}`);
       try {
@@ -7907,6 +7935,10 @@ export class WebTerminalServer {
     // the ring), and the next drain repaints the viewer with a fresh meta +
     // snapshot pair, which every stream client takes as a start-over. An exit
     // seen meanwhile goes out after that frame.
+    const sender = new PaneStreamSender(res, (event, data) => writeSse(res, event, data), compress, (err) => {
+      this.deps.log('warn', `[web] stream ${sessionId} ended: a frame could not be made: ${errMsg(err)}`);
+      res.destroy(); // the viewer opens it again
+    });
     let behind = false;
     let exitPending = false;
     let detached = false;
@@ -7932,7 +7964,7 @@ export class WebTerminalServer {
       void repaintScreen().then((screen) => {
         if (gone()) return;
         try {
-          this.writeSnapshotFrame(res, managed, screen);
+          this.writeSnapshotFrame(res, managed, screen, compress);
           if (exitPending) writeSse(res, 'exit', '1');
         } catch (err) {
           this.deps.log('warn', `[web] stream ${sessionId} resync failed: ${errMsg(err)}`);
@@ -7951,14 +7983,12 @@ export class WebTerminalServer {
     };
     const onData = (data: Buffer): void => {
       if (behind) return;
-      try {
-        writeSse(res, 'data', data.toString('base64'));
-      } catch {
-        /* client stream broken — the 'close' handler cleans up */
-      }
-      if (res.writableLength > PANE_STREAM_RESYNC_BYTES + repaintQueued && !gone()) {
+      sender.push(data);
+      if (sender.queuedBytes > PANE_STREAM_RESYNC_BYTES + repaintQueued && !gone()) {
         behind = true;
-        this.deps.log('info', `[web] stream ${sessionId} fell behind (${res.writableLength} bytes queued): live output paused until it drains`);
+        this.deps.log('info', `[web] stream ${sessionId} fell behind (${sender.queuedBytes} bytes queued): live output paused until it drains`);
+        // The repaint is cut from the ring, which holds what was gathered.
+        sender.drop();
         res.once('drain', resync);
       }
     };
@@ -7967,6 +7997,7 @@ export class WebTerminalServer {
         exitPending = true;
         return;
       }
+      sender.flush();
       try {
         writeSse(res, 'exit', '1');
       } catch {
@@ -7991,6 +8022,7 @@ export class WebTerminalServer {
         resizeTimer = null;
         const current = this.deps.sessionManager.getSession(sessionId);
         if (!current) return;
+        sender.flush();
         try {
           writeSse(res, 'meta', JSON.stringify(this.streamMeta(current, { resize: true })));
         } catch {
@@ -8014,6 +8046,7 @@ export class WebTerminalServer {
 
     const detach = (): void => {
       detached = true;
+      sender.drop();
       res.removeListener('drain', resync);
       stopHeartbeat();
       if (resizeTimer) {
@@ -8090,16 +8123,19 @@ export class WebTerminalServer {
     res: http.ServerResponse,
     managed: ManagedSession,
     screen: Extract<StreamScreen, { ok: true }> | null,
+    compress: boolean,
   ): void {
     const raw = managed.ringBuffer.readAll();
     // The bytes since the render are the ring's newest, located by its
     // lifetime counter. The screen is dropped for the raw window when more
     // arrived than the ring still holds, or when the pane was resized since
-    // (the screen describes a grid the pane no longer has).
+    // (the screen describes a grid the pane no longer has), or when it is more
+    // than a client has to take in one frame.
     const since = screen ? managed.ringBuffer.totalBytesWritten - screen.writtenAt : 0;
     const rendered =
       screen && since >= 0 && since <= raw.length
         && screen.cols === managed.meta.cols && screen.rows === managed.meta.rows
+        && screen.payload.length + since <= STREAM_SNAPSHOT_MAX_BYTES
         ? Buffer.concat([screen.payload, raw.subarray(raw.length - since)])
         : null;
     // Capped to a window — the ring is 8 MB by default and up to 64 MB, and
@@ -8147,7 +8183,8 @@ export class WebTerminalServer {
         : snapshot.bytes;
     }
     writeSse(res, 'meta', JSON.stringify(meta));
-    writeSse(res, 'snapshot', payload.toString('base64'));
+    const frame = encodeStreamFrame('snapshot', payload, compress);
+    writeSse(res, frame.event, frame.data);
   }
 
   // --- input (opt-in) -----------------------------------------------------
@@ -11244,6 +11281,13 @@ function hqRole(sidebar: PhoneSidebarSnapshot | null, workspaceId: unknown): { r
 function botWorkerIndex(sidebar: PhoneSidebarSnapshot): Map<string, { botId: string; taskId?: string }> {
   return new Map((sidebar.botWorkers ?? []).map((w) => [w.workspaceId, { botId: w.botId, ...(w.taskId !== undefined ? { taskId: w.taskId } : {}) }]));
 }
+
+/** Longest one list poll spends reading workers' transcripts; the rest of the
+ *  rows get theirs on a later one. */
+const WORKER_STEPS_BUDGET_MS = 50;
+
+/** What a bot's worker did, on its pane's row (`botWorker.steps`). */
+interface PhoneWorkerSteps { count: number; seconds: number; last?: WorkerStep }
 
 /**
  * `botWorker: {botId, taskId?}` on a row of a factory bot's worker workspace,

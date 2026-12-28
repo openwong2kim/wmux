@@ -43,8 +43,10 @@ function collectTools(): Map<string, ToolHandler> {
   return tools;
 }
 
-const fill = collectTools().get('browser_fill');
-if (!fill) throw new Error('browser_fill failed to register');
+const tools = collectTools();
+const fill = tools.get('browser_fill');
+const type = tools.get('browser_type');
+if (!fill || !type) throw new Error('the tools failed to register');
 
 beforeEach(() => {
   browserToolDeps.resolveWorkspaceId.mockClear();
@@ -80,7 +82,10 @@ describe('browser_fill RPC fallback workspace scope', () => {
     expect(calls[0][0]).toBe('browser.evaluate');
     expect(String(calls[0][1].expression)).toContain('isPasswordField');
     expect(calls[0][1]).toMatchObject({ workspaceId: 'ws-test', surfaceId: 'surface-1' });
-    expect(calls[1]).toEqual([
+    // A native <select> takes a choice, no text: asked before anything is clicked.
+    expect(calls[1][0]).toBe('browser.evaluate');
+    expect(String(calls[1][1].expression)).toContain('SELECT');
+    expect(calls[2]).toEqual([
       'browser.click.cdp', {
         selector: '[data-wmux-ref="field-1"]',
         workspaceId: 'ws-test',
@@ -91,10 +96,10 @@ describe('browser_fill RPC fallback workspace scope', () => {
     // `selectAll` and `Input.insertText` both act on the DOCUMENT's focused
     // node, so a selector naming something unfocusable would have overwritten
     // whichever field the page had focused instead.
-    expect(calls[2][0]).toBe('browser.evaluate');
-    expect(String(calls[2][1].expression)).toContain('activeElement');
-    expect(calls[2][1]).toMatchObject({ workspaceId: 'ws-test', surfaceId: 'surface-1' });
-    expect(calls.slice(3)).toEqual([
+    expect(calls[3][0]).toBe('browser.evaluate');
+    expect(String(calls[3][1].expression)).toContain('activeElement');
+    expect(calls[3][1]).toMatchObject({ workspaceId: 'ws-test', surfaceId: 'surface-1' });
+    expect(calls.slice(4)).toEqual([
       ['browser.evaluate', {
         expression: "document.execCommand('selectAll')",
         workspaceId: 'ws-test',
@@ -108,6 +113,17 @@ describe('browser_fill RPC fallback workspace scope', () => {
     ]);
     expect(result.isError).toBeUndefined();
     expect(result.content[0].text).toBe('Filled 1/1 field(s).' + COMMITTED);
+  });
+
+  it('says to choose instead when the field is a drop-down list, and touches nothing', async () => {
+    mockSendRpc.mockImplementation(async (method: string, params: Record<string, unknown>) =>
+      (method === 'browser.evaluate' && String(params.expression).includes('SELECT') ? { value: 'true' } : { value: 'no' }));
+    for (const result of [await fill({ fields: [{ ref: 'field-1', value: 'Green' }] }), await type({ ref: 'field-1', text: 'Green' })]) {
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('choose its option with browser_select');
+      expect(result.content[0].text).toContain('effect_state: none');
+    }
+    expect(mockSendRpc.mock.calls.filter(([method]) => /click|type/.test(String(method)))).toEqual([]);
   });
 
   it('types nothing when the click did not take focus, instead of overwriting another field', async () => {

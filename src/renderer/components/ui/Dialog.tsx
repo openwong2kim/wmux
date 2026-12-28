@@ -26,8 +26,9 @@ export { focusableWithin } from './modalLayer';
  *   anything underneath. Pass `onEscape` to override, or
  *   `closeOnEscape={false}` to ignore it.
  * - Tab / Shift+Tab wrap inside the panel while focus is inside it.
- * - Focus moves in on mount (`initialFocusRef`, else the first focusable
- *   control, else the panel), comes back if a re-render drops it on <body>,
+ * - Focus moves in on mount (`initialFocusRef`, else where an `autoFocus`
+ *   inside already put it, else the first focusable control, else the panel),
+ *   comes back if a re-render drops it on <body>,
  *   and returns to the opener on close.
  * - `focusOnOpen="none"` is for a dialog that opens by itself (an approval, a
  *   launch prompt): it leaves focus where the user is, so their next Enter or
@@ -112,6 +113,8 @@ export default function Dialog({
   useEffect(() => {
     if (passive) return;
     const panel = panelRef.current;
+    // An autoFocus inside has run by now: that control keeps the focus.
+    if (!initialFocusRef?.current && panel?.contains(document.activeElement)) return;
     const target = initialFocusRef?.current ?? (panel ? focusableWithin(panel)[0] : null) ?? panel;
     target?.focus();
     // Mount only: initialFocusRef is read once, like autoFocus.

@@ -55,9 +55,6 @@
           "pr": 12,
           "headSha": "1111111111111111111111111111111111111111"
         },
-        "actor": {
-          "kind": "github"
-        },
         "payload": {
           "author": "octo",
           "labels": []

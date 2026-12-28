@@ -10,6 +10,7 @@
 import { TERMINAL_CURSOR_STYLES } from './terminalCursor';
 import { IMAGE_PASTE_MODES } from './imagePaste';
 import { SLEEP_PREVENTION_MODES } from './sleepPrevention';
+import { FINISHED_PANE_MODES } from './finishedPane';
 
 export type AppSettingSpec =
   | { kind: 'enum'; values: readonly string[] }
@@ -50,6 +51,7 @@ export const APP_SETTINGS = {
   'notifications.osRing': BOOL,
   'notifications.paneRing': BOOL,
   'notifications.paneFlash': BOOL,
+  'notifications.finishedPane': { kind: 'enum', values: FINISHED_PANE_MODES },
   'notifications.taskbarFlash': BOOL,
   'notifications.taskbarBadge': BOOL,
   'notifications.glowOpacity': { kind: 'number', min: 0.6, max: 1, step: 0.05 },

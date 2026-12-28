@@ -38,6 +38,7 @@ import { claudeTurnEnv, botDisallowedTools, ensureBotApiKeyConfigDir } from '../
 import type { BackgroundLaunch } from '../account/backgroundLaunchAccount';
 import type { BotClaudeAuth } from './claudeApiKey';
 import { commitTidy, entriesUsage, prepareEntry, readTidyInput, serializeEntries } from './botMemory';
+import { getSavedFrom } from './savedFrom';
 import { approvedKeys, localNight, notesHash, recordTidyOutcome, setTidyRunner, tidyEnabledFor, tidyScheduleState } from './botMemoryTidy';
 import { isProtectedEntry } from '../../shared/botMemoryTidy';
 
@@ -330,7 +331,7 @@ export class TidyRunner {
       if (!botTakesTurns(still) || !this.deps.factoryOn()) return record('skipped');
       if (!manual && !tidyEnabledFor(dir, botId, this.deps.authMode())) return record('skipped');
       const row: TidyRow = { at: this.deps.now(), ops: plan.ops };
-      const res = commitTidy(dir, botId, input.snapshot, next, row, input.ownerGen);
+      const res = commitTidy(dir, botId, input.snapshot, next, row, input.ownerGen, (text, made) => getSavedFrom(dir).saving(botId, text, null, made));
       if (!res.ok) return record(res.code === 'changed' ? 'refused' : 'failed');
       const out = record('applied', notesHash(serializeEntries(next)));
       try {

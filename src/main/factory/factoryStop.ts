@@ -11,9 +11,11 @@
 // stopped workflows remain blocked even when their next step had not started.
 // Nothing is deleted by a stop: worktrees, branches, scratch folders, logs
 // and the workers' conversations all stay.
-// Stop all (and Stop for one bot) is the same stop while bots keep running
-// (they answer chat again at once), and a bot can stop its own work
-// (`stop_my_work`, which leaves its own turn running):
+// Stop all (and Stop for one bot) is the same stop while bots stay on, and
+// puts each stopped bot to rest (owner-approved plan 2026-12-23): it takes no
+// new turn until the owner resumes it, which also brings back the routines
+// the stop paused, at their next slot. A bot can stop its own work
+// (`stop_my_work`, which leaves its own turn running and rests nobody):
 //   1. every running bot turn is interrupted (BotRuntime.interrupt: the wake
 //      ends `interrupted`, is not replayed, and launches nothing more);
 //   2. every open task a bot started is moved to `cancelled` ("stopped by
@@ -26,7 +28,8 @@
 //      worktree, checked gone). A terminal the owner started elsewhere is
 //      never touched. The worktree, its branch and the task's workspace stay,
 //      so the owner can look;
-//   5. the bots' routines are paused (routines.ts), until resumed;
+//   5. the bots' routines are paused (routines.ts), until the bot is resumed
+//      from its rest, or (stop_my_work, bots off) until each is resumed;
 //   6. a worker resumed after its task ended (workerReclaim.ts) has its agent
 //      stopped again.
 // The wake is marked stopped before it is interrupted, so the fan-out launch
@@ -43,6 +46,7 @@
 // processes were confirmed gone are counted, and a turn that could not be
 // interrupted or a gate that could not be cancelled makes the stop partial.
 
+import { botHalted } from './botHalts';
 import { getHandGrants } from './handGrants';
 import type { LedgerEntry } from '../../shared/ledger';
 import type { LedgerListFilter, LedgerUpdateInput, LedgerUpdateResult } from '../../daemon/ledger/TaskLedger';
@@ -76,6 +80,8 @@ export interface FactoryStopResult {
   gatesCancelled: number;
   /** Routines paused by this stop (absent: no routines are kept). */
   routinesPaused?: number;
+  /** Bots this stop left resting until the owner resumes them. */
+  botsRested?: number;
   /** Active workflows permanently blocked by this stop. */
   workflowsBlocked?: number;
   code?: string;
@@ -84,7 +90,7 @@ export interface FactoryStopResult {
 
 export interface FactoryStopPorts {
   /** The bot runtime's running turns (BotRuntime.currentTurn / interrupt). */
-  runtime: () => { currentTurn(botId: string): { wakeId?: string } | null; interrupt(botId: string): { ok: boolean; code?: string } } | null;
+  runtime: () => { currentTurn(botId: string): { wakeId?: string } | null; interrupt(botId: string): { ok: boolean; code?: string }; rest?(botId: string, by: 'bot' | 'all'): boolean } | null;
   /** Every bot id the store holds. */
   botIds: () => string[];
   ledger: {
@@ -104,8 +110,9 @@ export interface FactoryStopPorts {
    *  registers is stopped (installLateStopSweep). Absent: never. */
   isOff?: () => boolean;
   /** Pause the routines of one bot, or of every bot (routines.ts); how many
-   *  it paused. Absent: no routines are kept. */
-  pauseRoutines?: (botId?: string) => number;
+   *  it paused. `resting`: the owner's Stop, and the bots it put to rest,
+   *  whose Resume brings them back. Absent: no routines are kept. */
+  pauseRoutines?: (botId: string | undefined, resting: ReadonlySet<string> | undefined) => number;
   /** Durably block active workflows, including pending steps without tasks. */
   blockWorkflows?: (botId?: string) => Promise<number>;
   /** Stop the resumed workers of one bot, or of every bot (workerReclaim.ts):
@@ -335,8 +342,8 @@ async function stopTask(
 }
 
 /**
- * Stop the running work of every bot, or of `scope.botId` only, and pause
- * their routines. Never throws; the counts say what this call changed (0 for
+ * Stop the running work of every bot, or of `scope.botId` only, put them to
+ * rest (BotRuntime.rest) and pause their routines. Never throws; the counts say what this call changed (0 for
  * work that had already ended). `ok:false` (`code: 'partial'`) when a task
  * could not be cancelled or its worker not stopped; a later stop tries those
  * again.
@@ -345,11 +352,21 @@ async function stopTask(
  * is not interrupted — it is the caller's, and it ends by itself with the
  * bot's one line — but its wake is marked stopped all the same, so it
  * launches no further worker.
+ *
+ * `keepRoutines` (Delete bot, which switched the bot off first): its routines
+ * are left as that switch left them.
  */
-export async function stopFactoryWork(ports: FactoryStopPorts, scope: { botId?: string; keepTurn?: boolean; off?: boolean } = {}): Promise<FactoryStopResult> {
+export async function stopFactoryWork(ports: FactoryStopPorts, scope: { botId?: string; keepTurn?: boolean; off?: boolean; keepRoutines?: boolean } = {}): Promise<FactoryStopResult> {
   const log = ports.log ?? ((m: string) => console.warn(m));
   const now = (ports.now ?? Date.now)();
   const off = scope.off === true;
+  // The owner's Stop puts the bots to rest; stop_my_work, turning the bots off
+  // and a stop retried while they are off do not.
+  let rest = scope.keepTurn !== true && !off;
+  try {
+    if (rest && ports.isOff?.() === true) rest = false;
+  } catch { /* told as on */ }
+  const resting = new Set<string>();
   let botsInterrupted = 0;
   // Each worker counts once, by its task: a resumed worker of an open task
   // is reached both by its row and by the resumed-worker stop.
@@ -401,7 +418,18 @@ export async function stopFactoryWork(ports: FactoryStopPorts, scope: { botId?: 
       }
       lateStops.set(botId, { until: now + LATE_STOP_WINDOW_MS, taskIds: taskIds ? new Set(taskIds) : null });
     }
+    // What the bot had looked up beside its turn, also when no turn runs.
+    botHalted(botId);
     if (!runtime) continue;
+    // Before the interrupt, so nothing queued starts once the turn ends.
+    if (rest) {
+      try {
+        if (runtime.rest?.(botId, scope.botId !== undefined ? 'bot' : 'all')) resting.add(botId);
+      } catch (err) {
+        failures++;
+        log(`[factory] stop: ${botId} was not put to rest: ${String(err)}`);
+      }
+    }
     try {
       const turn = runtime.currentTurn(botId);
       if (!turn) continue;
@@ -438,9 +466,9 @@ export async function stopFactoryWork(ports: FactoryStopPorts, scope: { botId?: 
   // is read at the moment of the stop, so work started after it (bots
   // switched on again while it runs) is left alone.
   let routinesPaused: number | undefined;
-  if (ports.pauseRoutines) {
+  if (ports.pauseRoutines && scope.keepRoutines !== true) {
     try {
-      routinesPaused = ports.pauseRoutines(scope.botId);
+      routinesPaused = ports.pauseRoutines(scope.botId, rest ? resting : undefined);
     } catch (err) {
       failures++;
       log(`[factory] stop: routines were not paused: ${String(err)}`);
@@ -529,7 +557,7 @@ export async function stopFactoryWork(ports: FactoryStopPorts, scope: { botId?: 
   }
   await workflows;
   workersStopped += stoppedTasks.size;
-  const counts = { botsInterrupted, workersStopped, tasksCancelled, gatesCancelled, ...(routinesPaused !== undefined ? { routinesPaused } : {}), ...(workflowsBlocked !== undefined ? { workflowsBlocked } : {}) };
+  const counts = { botsInterrupted, workersStopped, tasksCancelled, gatesCancelled, ...(resting.size > 0 ? { botsRested: resting.size } : {}), ...(routinesPaused !== undefined ? { routinesPaused } : {}), ...(workflowsBlocked !== undefined ? { workflowsBlocked } : {}) };
   return failures > 0
     ? { ok: false, ...counts, code: 'partial', message: partialMessage(failures, loadingFailures, 'Some work could not be stopped; stop again to retry.', leftRunning) }
     : { ok: true, ...counts };

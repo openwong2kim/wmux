@@ -80,12 +80,10 @@ import { commandOfToolInput, type PendingToolUse } from '../transcript/pendingTo
 import { screenShowsActiveDialog, screenShowsPermissionDialog } from '../transcript/chatScreenGate';
 import { terminalPromptTextRisk } from '../push/approvalRisk';
 import {
-  decideApprovalPress,
   encodeAnswerKey,
   keystrokesForAgent,
   looksLikeApprovalPrompt,
   questionOnScreen,
-  type ApprovalPressFacts,
 } from './approvalKeystrokes';
 import {
   formatScreenTail,
@@ -559,25 +557,6 @@ export interface ApprovalRegistryDeps {
    * as they are.
    */
   win32Input?: (sessionId: string) => boolean;
-  /**
-   * The workspace-shaped half of the press scope (see `decideApprovalPress`):
-   * is this workspace a WorkTask task workspace, and what is its deck autonomy
-   * mode. Both facts live in the MAIN process, so the daemon can only be told
-   * them (see approvals/workspaceFacts.ts).
-   *
-   * Three answers, and they are NOT the same refusal. `undefined` (the dep is
-   * absent) and `null` (wired, but main has never published) both mean the
-   * source of truth is unreachable — reported as `scope-unavailable`, which is
-   * the one that says "the integration is missing", not "policy said no". An
-   * OBJECT is an answer from main, and `{}` inside it is main declining to
-   * classify this workspace, which refuses as `workspace-unknown`. Every branch
-   * refuses; what differs is what an operator is told to go and fix.
-   */
-  pressScope?: (
-    workspaceId: string,
-  ) => Pick<ApprovalPressFacts, 'isTaskWorkspace' | 'autonomyMode' | 'approvalPress' | 'ownerMode'> | null;
-  /** Main's published HQ lane policy (workspaceFacts.ts), or null. */
-  hqLane?: () => { open: boolean; generation: number } | null;
   log?: (level: 'info' | 'warn' | 'error', message: string) => void;
   /** Injected for test determinism. */
   now?: () => number;
@@ -2302,11 +2281,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         // await added above cannot silently reopen the window.
         const refusedGate = await this.reauthorize(params, record);
         if (refusedGate) return { result: refusedGate };
-        // A pending gate is held by the hook, not displayed on a terminal.
-        // Read current autonomy AFTER the last awaited authority check so a
-        // policy change during that check cannot release the blocked tool.
-        const pressRefusal = this.refuseOutOfScopePress(params, record, true);
-        if (pressRefusal) return { result: pressRefusal };
+        const automated = this.refuseAutomatedApprove(params, record);
+        if (automated) return { result: automated };
         record.state = 'resolved';
         record.decision = params.decision;
         record.resolvedBy = sanitizeResolvedBy(params.resolvedBy);
@@ -2402,9 +2378,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         }
         rows = read?.rows ?? [];
 
-        const pressRefusal = this.refuseOutOfScopePress(params, record,
-          rows.length > 0 && looksLikeApprovalPrompt(rows));
-        if (pressRefusal) return { result: pressRefusal };
+        const automated = this.refuseAutomatedApprove(params, record);
+        if (automated) return { result: automated };
 
         // Claude Code's screen-reader layout draws the question its own way, and
         // there a digit only fills the key row: the person answers it.
@@ -2435,11 +2410,6 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         // Last check before the bytes: the screen read above can take seconds.
         const refusedWrite = await this.reauthorize(params, record);
         if (refusedWrite) return { result: refusedWrite };
-        // Policy again, after the last await: the operator may have turned
-        // autonomy or approval pressing off while reauthorize ran, and the scope
-        // read above predates that. Same rule the gate branch follows.
-        const lateRefusal = this.refuseOutOfScopePress(params, record, true);
-        if (lateRefusal) return { result: lateRefusal };
 
         // The fence — synchronous from here to the write, nothing can interleave.
         const now = markNow(record.sessionId);
@@ -4134,103 +4104,16 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     return events;
   }
 
-  /** Shared policy for both screen presses and permission-hook verdicts. */
-  private refuseOutOfScopePress(
-    params: ApprovalResolveParams,
-    record: ApprovalRequest,
-    stillOnScreen: boolean,
-  ): ApprovalResolveResult | null {
-    // ── Press scope ───────────────────────────────────────────────────────
-    // "Can these bytes be pressed" and "may this pane be pressed at all" are
-    // different questions. `decideApprovalPress` answers the second — for an
-    // AUTOMATED approve only.
-    //
-    // A human answering from the phone or the web is looking at the prompt;
-    // gating them behind a workspace classification would just be a broken
-    // button, and a refused DENY (from anyone) would keep a pane blocked in
-    // the name of safety. Both bypass, inside the decision, so the reasoning
-    // lives in one place. `resolver` therefore defaults to 'human': every
-    // caller that exists today is a person tapping, and an automated presser
-    // has to say so — at which point it faces the full check.
-    //
-    // For that automated caller the check FAILS CLOSED: a pane whose
-    // workspace we cannot classify, or whose autonomy setting we cannot read,
-    // is refused rather than assumed delegated. Those facts live in main;
-    // `pressScope` is the seam that supplies them, and its ABSENCE reports
-    // `scope-unavailable` — distinct from a workspace that answered "no", so
-    // the missing integration wiring is visible instead of looking like
-    // policy.
-    // Three distinct ways to have no scope, and an operator fixes each one
-    // differently: no feed wired at all, a feed that has never published, and
-    // a RECORD with no workspace to ask about (a hook envelope that carried
-    // none). Collapsing them sent people to look at the integration wiring
-    // for a problem in the hook payload.
-    type NoScopeCause = 'unwired' | 'unpublished' | 'record-has-no-workspace';
-    const noScopeCause: NoScopeCause | null = !this.deps.pressScope
-      ? 'unwired'
-      : !record.workspaceId
-        ? 'record-has-no-workspace'
-        : null;
-    const published =
-      noScopeCause === null && this.deps.pressScope
-        ? this.deps.pressScope(record.workspaceId as string)
-        : null;
-    // Wired AND answering. A wired feed that has never been published is as
-    // unavailable as no feed at all — see the ApprovalRegistryDeps note.
-    const scopeAvailable = published !== null;
-    const scope = published ?? {};
-    const pressDecision = decideApprovalPress({
-      resolver: params.resolver ?? 'human',
-      decision: params.decision,
-      scopeAvailable,
-      ...scope,
-      // Only hook-sourced requests are ever created (see the header), so the
-      // record's own existence is the origin evidence.
-      origin: 'hook',
-      stillOnScreen,
-      ...(record.risk === 'critical' ? { risk: 'critical' as const } : {}),
-      ...(record.attribution ? { attribution: record.attribution } : {}),
-      ...(params.lane === 'hq'
-        ? (() => {
-            // Read HERE, at release: a lane closed while this resolve waited
-            // in the chain is closed for it.
-            const policy = this.deps.hqLane?.() ?? null;
-            return { lane: 'hq' as const, laneOpen: policy?.open === true && policy.generation === params.laneGeneration };
-          })()
-        : {}),
-    });
-    if (!pressDecision.press && pressDecision.reason !== 'prompt-gone') {
-      // NOT an expiry: the request is live and a human at the desktop can
-      // still answer it. We simply may not press on their behalf.
-      const SCOPE_CAUSE_DETAIL: Record<NoScopeCause, string> = {
-        unwired: 'ApprovalRegistryDeps.pressScope is not wired',
-        unpublished: 'the main process has not published its workspace fact table yet',
-        'record-has-no-workspace': 'this request carries no workspaceId, so there is nothing to classify',
-      };
-      const cause = noScopeCause ?? (scopeAvailable ? null : 'unpublished');
-      this.deps.log?.(
-        pressDecision.reason === 'scope-unavailable' ? 'warn' : 'info',
-        pressDecision.reason === 'scope-unavailable'
-          ? `[approvals] refused ${record.id} on ${record.sessionId}: automated press has no ` +
-            `workspace scope source (${SCOPE_CAUSE_DETAIL[cause ?? 'unwired']}) — ` +
-            'a human can still answer this request'
-          : `[approvals] refused ${record.id} on ${record.sessionId}: out of press scope (${pressDecision.reason})`,
-      );
-      return {
-        ok: false,
-        reason: 'out-of-scope',
-        // The condition that actually refused. 'out-of-scope' is one
-        // bucket in the closed wire vocabulary the web layer maps to
-        // status codes; a relay that has to turn the refusal into a hint —
-        // or decide whether the operator's policy said no, as opposed to
-        // the daemon not knowing — cannot act on a bucket. See
-        // ApprovalResolveResult.pressRefusal.
-        pressRefusal: pressDecision.reason,
-        request: copyRequest(record),
-      } as ApprovalResolveResult;
-    }
-
-    return null;
+  /**
+   * Only a person approves. wmux has no automated approver; one that declares
+   * itself is refused, on a screen press and a permission gate alike, and the
+   * request stays pending for a person. A deny passes from anyone: it cancels
+   * the tool call and gives the turn back.
+   */
+  private refuseAutomatedApprove(params: ApprovalResolveParams, record: ApprovalRequest): ApprovalResolveResult | null {
+    if ((params.resolver ?? 'human') === 'human' || params.decision === 'deny') return null;
+    this.deps.log?.('info', `[approvals] refused ${record.id} on ${record.sessionId}: only a person approves`);
+    return { ok: false, reason: 'out-of-scope', request: copyRequest(record) };
   }
 
   /**
@@ -4255,7 +4138,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       || params.terminalPromptAnswer === TERMINAL_PROMPT_WEB_ANSWER
       || params.terminalPromptDecline === TERMINAL_PROMPT_WEB_DECLINE
       || params.decisionV2Answer === DECISION_V2_WEB_ANSWER
-      || params.resolver === 'automated' || params.lane !== undefined) {
+      || params.resolver === 'automated') {
       return refuse('mixed markers');
     }
     if (answer && (params.decision !== 'approve' || params.choiceKey === undefined || params.decisionAnswer !== undefined)) return refuse('not a plain approve');

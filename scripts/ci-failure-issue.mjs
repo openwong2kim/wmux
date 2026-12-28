@@ -3,7 +3,7 @@
 //
 //   node scripts/ci-failure-issue.mjs [--state failure|success|auto] [--dry-run]
 //
-// Runs in the `report` job of runtime.yml, windows.yml and
+// Runs in the `report` job of ci.yml, runtime.yml, windows.yml and
 // rust-engine-nightly.yml, on main, after the test jobs, with GH_TOKEN set and
 // the GITHUB_* variables Actions provides.
 // By default (auto) the run's finished jobs decide:

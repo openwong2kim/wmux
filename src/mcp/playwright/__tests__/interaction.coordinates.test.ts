@@ -15,6 +15,12 @@ vi.mock('../touch-input', () => ({
   touchDragFor: () => (touch.active ? touch.drag : undefined),
 }));
 
+const recorded = vi.hoisted(() => [] as string[]);
+vi.mock('../../browser-replay/actionRing', async (original) => ({
+  ...await original<typeof import('../../browser-replay/actionRing')>(),
+  recordAction: (_deps: unknown, step: { tool: string }) => { recorded.push(step.tool); },
+}));
+
 vi.mock('../../wmux-client', () => ({
   sendRpc: (method: string, ...args: unknown[]) =>
     method.startsWith('browser.lease.') || method === 'browser.lifecycle.get'
@@ -35,6 +41,7 @@ vi.mock('../snapshot', () => ({
   generateScopedSnapshot: vi.fn(),
   markDomRefsActive: vi.fn(),
   noteFrameRefsForScope: vi.fn(),
+  isOutstandingFrameRef: () => false,
   browserScopeKey: (scope: { workspaceId?: string; surfaceId?: string }) =>
     `${scope.workspaceId ?? ''}:${scope.surfaceId ?? 'last'}`,
 }));
@@ -609,17 +616,29 @@ describe('modifier keys', () => {
     expect(input[input.length - 1]).toBe('keyup Shift');
   });
 
-  it('are refused on the RPC lane with the coordinate-click wording', async () => {
+  it('go with the mouse gesture itself where there is no page, and are not recorded', async () => {
     getPage.mockResolvedValue(null);
+    mockSendRpc.mockImplementation(async (_method: string, params: { modifiers?: string[] }) => ({ ok: true, dispatch: 'mouse', modifiers: params.modifiers && 1 }));
+    recorded.length = 0;
 
-    const onClick = await click({ ref: '3', modifiers: ['Shift'] });
-    expect(onClick.isError).toBe(true);
-    expect(onClick.content[0].text).toContain('Modifier keys need a live browser page');
-    expect(onClick.content[0].text).toContain('chrome backend');
+    const onClick = await click({ ref: '3', modifiers: ['Shift', 'Shift'] });
+    expect(onClick.content[0].text).toBe('Clicked element ref=3 with Shift held' + COMMITTED);
+    expect(mockSendRpc.mock.calls.find(([method]) => method === 'browser.click.cdp')?.[1]).toMatchObject({ modifiers: ['Shift'] });
     const onDrag = await drag({ sourceRef: '1', targetRef: '2', modifiers: ['Alt'] });
-    expect(onDrag.content[0].text).toContain('Modifier keys need a live browser page');
-    expect(mockSendRpc).not.toHaveBeenCalledWith('browser.click.cdp', expect.anything(), expect.anything());
-    expect(mockSendRpc).not.toHaveBeenCalledWith('browser.drag.cdp', expect.anything(), expect.anything());
+    expect(onDrag.content[0].text).toBe('Dragged element ref=1 to ref=2 with Alt held' + COMMITTED);
+    expect(mockSendRpc.mock.calls.find(([method]) => method === 'browser.drag.cdp')?.[1]).toMatchObject({ modifiers: ['Alt'] });
+
+    expect(recorded).toEqual([]);
+    await click({ ref: '3' });
+    await drag({ sourceRef: '1', targetRef: '2' });
+    expect(recorded).toEqual(['browser_click', 'browser_drag']);
+
+    // An app from before this one takes no notice of them.
+    mockSendRpc.mockResolvedValue({ ok: true, dispatch: 'mouse' });
+    for (const old of [await click({ ref: '3', modifiers: ['Shift'] }), await drag({ sourceRef: '1', targetRef: '2', modifiers: ['Shift'] })]) {
+      expect(old.isError).toBe(true);
+      expect(old.content[0].text).toContain('without the keys');
+    }
   });
 
   it('are refused under a touchscreen preset', async () => {

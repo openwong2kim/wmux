@@ -14,6 +14,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { setDaemonModeActive } from '../../daemon/daemonMode';
 import { deliberateSleep } from '../../../test-utils/waitFor';
 import { useStore } from '../../stores';
+import { createLeafPane, createWorkspace } from '../../../shared/types';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -526,6 +527,21 @@ describe('resume on start for a hidden suspended session (#2398 §6-4 option B)'
     await render('p-agent-on', false);
     expect(promoteFlags()).toEqual([false, true]);
     expect(useStore.getState().ptyDeferredById['p-agent-on']).toBeUndefined();
+  });
+
+  it.each([[true, false, [false, true]], [false, true, [false]]])("the workspace's own choice %s counts over the app setting %s", async (choice, app, flags) => {
+    const before = useStore.getState().workspaces;
+    const ws = createWorkspace('hidden');
+    const leaf = createLeafPane();
+    leaf.surfaces = [{ id: 's-choice', ptyId: `p-choice-${choice}`, title: '', shell: 'zsh', cwd: '/home/me/p' }];
+    ws.rootPane = leaf;
+    ws.resumeAgentsOnStart = choice;
+    useStore.setState({ claudeResumeOnStart: app, workspaces: [...before, ws] });
+    reconnect.mockImplementation(suspendedWith({ resumeBinding: exact }));
+    setDaemonModeActive(true);
+    await render(`p-choice-${choice}`, false);
+    expect(promoteFlags()).toEqual(flags);
+    useStore.setState({ workspaces: before });
   });
 
   it('setting off: stays deferred until first show', async () => {

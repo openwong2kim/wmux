@@ -19,7 +19,7 @@ const PR_VERDICT_TIMEOUT_MS = 30_000;
 const TRUST_TIMEOUT_MS = 30_000;
 
 const PR_NUMBER = z.number().int().positive();
-const WORKSPACE = z.string().min(1).max(80).optional().describe('HQ bot: the workspace whose repository to read (default your own).');
+const WORKSPACE = z.string().min(1).max(80).optional().describe('HQ bot: another workspace.');
 
 function compact(o: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));

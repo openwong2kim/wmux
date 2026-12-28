@@ -1,6 +1,6 @@
 import net from 'node:net';
 import fs from 'node:fs';
-import type { AuthAccount, ContinueAfterSignIn } from '../shared/agentAuthLost';
+import { parseSignedOutAccounts, type AuthAccount, type ContinueAfterSignIn, type SignedOutAccount } from '../shared/agentAuthLost';
 import type { PaneUsageLimit, PaneUsageLimitPatch } from '../shared/usageLimit';
 import type { PaneProviderWait } from '../shared/providerWait';
 import { PANE_TREE_RPC, type PaneTreeAction, type PaneTreePausedEntry, type PaneTreePausedEvent, type PaneTreeUsageSnapshot } from '../shared/paneTreeUsage';
@@ -60,6 +60,8 @@ import { A2A_SPAWN_RPC, type A2aSpawnAskInput, type A2aSpawnAskResult, type A2aS
 import { A2A_ANSWER_RPC, A2A_APPROVAL_OUTCOME_WAIT_MS, A2A_APPROVAL_RPC, A2A_APPROVALS_RPC, type A2aApprovalExposure, type A2aApprovalSendResult } from '../shared/a2aRemote';
 import { createSessionPipeMarkers } from '../daemon/sessionPipeMarkers';
 import { PANE_LOCK_DAEMON_WAIT_MS } from '../daemon/paneDeliveryLock';
+import { BOX_ERASE_BUDGET_MS, BOX_QUIET_WAIT_MS } from '../daemon/unsentPasteHold';
+import type { UnsentPaste } from '../shared/deliveryPresence';
 import type { FolderTrustState } from '../daemon/folderTrustState';
 import { SessionPipeStreamScanner } from './daemon/sessionPipeStreamScanner';
 import { DAEMON_RPC_TIMEOUT_MS } from '../shared/timeouts';
@@ -128,7 +130,7 @@ const PANE_LOCK_RPC_MARGIN_MS = 2_000;
 /** How long a held write refused for the adapter's backpressure is tried again. */
 const HELD_WRITE_BACKPRESSURE_MAX_MS = 5_000;
 /** The daemon's writer funnel may wait this long for the pane before it writes. */
-const FUNNEL_RPC_TIMEOUT_MS = DAEMON_RPC_TIMEOUT_MS + PANE_LOCK_DAEMON_WAIT_MS;
+const FUNNEL_RPC_TIMEOUT_MS = DAEMON_RPC_TIMEOUT_MS + PANE_LOCK_DAEMON_WAIT_MS + 2 * BOX_ERASE_BUDGET_MS + BOX_QUIET_WAIT_MS;
 const PASTE_START = '\x1b[200~';
 const PASTE_END = '\x1b[201~';
 
@@ -680,6 +682,33 @@ export class DaemonClient extends EventEmitter {
       this.sessionPipes.delete(sessionId);
     }
     this.sessionScanners.delete(sessionId);
+  }
+
+  /**
+   * Stop or restart reading a session's data pipe. While it is not read, the
+   * daemon's queue to main fills and the daemon holds the PTY. Input still goes
+   * out. A replaced pipe starts out read.
+   */
+  setSessionReadPaused(sessionId: string, paused: boolean): void {
+    const socket = this.sessionPipes.get(sessionId);
+    if (!socket || socket.destroyed) return;
+    if (paused) socket.pause();
+    else socket.resume();
+  }
+
+  /**
+   * Read what the daemon still sends of an ended session, until it closes the
+   * pipe or `timeoutMs` passes, then drop the pipe.
+   */
+  async drainSessionPipe(sessionId: string, timeoutMs: number): Promise<void> {
+    const socket = this.sessionPipes.get(sessionId);
+    if (!socket || socket.destroyed) return;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, timeoutMs);
+      socket.once('close', () => { clearTimeout(timer); resolve(); });
+      socket.resume();
+    });
+    if (this.sessionPipes.get(sessionId) === socket) await this.disconnectSessionPipe(sessionId);
   }
 
   /**
@@ -1237,6 +1266,11 @@ export class DaemonClient extends EventEmitter {
     settledAgoMs?: number;
     /** #3393 — the input box holds a delivery's paste left unsubmitted. Absent on an older daemon. */
     unsentPasteHeld?: boolean;
+    /**
+     * This client's pastes by id: the one the box still holds, and those the daemon erased. `watched`: one seen in the
+     * box whose end is not known yet; `handled`: those the person submitted or cleared. Absent on an older daemon.
+     */
+    unsentPasteIds?: { held?: string; erased: string[]; watched?: string; handled?: string[] };
   } | null> {
     try {
       const result = await (opts.timeoutMs !== undefined || opts.transcriptOffset
@@ -1260,6 +1294,7 @@ export class DaemonClient extends EventEmitter {
         agentMidTurn?: unknown;
         settledAgoMs?: unknown;
         unsentPasteHeld?: unknown;
+        unsentPasteIds?: { held?: unknown; erased?: unknown; watched?: unknown; handled?: unknown } | null;
       };
       const validStatuses: AgentStatus[] = [
         'running',
@@ -1310,6 +1345,14 @@ export class DaemonClient extends EventEmitter {
           ? { settledAgoMs: result.settledAgoMs }
           : {}),
         ...(typeof result.unsentPasteHeld === 'boolean' ? { unsentPasteHeld: result.unsentPasteHeld } : {}),
+        ...(result.unsentPasteIds && Array.isArray(result.unsentPasteIds.erased)
+          ? { unsentPasteIds: {
+            ...(typeof result.unsentPasteIds.held === 'string' ? { held: result.unsentPasteIds.held } : {}),
+            erased: result.unsentPasteIds.erased.filter((e): e is string => typeof e === 'string'),
+            ...(typeof result.unsentPasteIds.watched === 'string' ? { watched: result.unsentPasteIds.watched } : {}),
+            ...(Array.isArray(result.unsentPasteIds.handled) ? { handled: result.unsentPasteIds.handled.filter((e): e is string => typeof e === 'string') } : {}),
+          } }
+          : {}),
       };
     } catch {
       return null;
@@ -1360,7 +1403,7 @@ export class DaemonClient extends EventEmitter {
       const state = r?.state;
       if (state !== 'trust' && state !== 'clear' && state !== 'unknown') return { unavailable: 'malformed answer' };
       // Only a short tag goes into a log line.
-      const reason = state === 'unknown' && typeof r?.reason === 'string' && /^[a-z-]{1,32}$/.test(r.reason) ? r.reason : undefined;
+      const reason = state !== 'clear' && typeof r?.reason === 'string' && /^[a-z-]{1,32}$/.test(r.reason) ? r.reason : undefined;
       // Another dialog showing in the cells the daemon did read.
       const dialog = state !== 'trust' && r?.dialog === true ? { dialog: true as const } : {};
       return reason ? { state, reason, ...dialog } : { state, ...dialog };
@@ -1502,6 +1545,23 @@ export class DaemonClient extends EventEmitter {
     return this.agentAuthTaken('daemon.agentAuth.setContinue', { ...state });
   }
 
+  /** The accounts the daemon still knows as signed out, with their panes. Empty
+   *  from a daemon that predates the list, or when it could not be read (not
+   *  connected, or three failed tries): nothing is restored then. */
+  async listSignedOutAccounts(): Promise<SignedOutAccount[]> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!this.isConnected) return [];
+      try {
+        const response = await this.rpc('daemon.agentAuth.list', {}) as { accounts?: unknown };
+        return parseSignedOutAccounts(response.accounts);
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('Unknown method')) return [];
+      }
+      await new Promise<void>((resolve) => { setTimeout(resolve, 250 * (attempt + 1)).unref?.(); });
+    }
+    return [];
+  }
+
   /** Edit one pane's usage-limit hold (auto-resume, dismiss, resume now, reset fill). */
   async updateUsageLimit(id: string, patch: PaneUsageLimitPatch): Promise<boolean> {
     if (!this.isConnected) return false;
@@ -1585,15 +1645,32 @@ export class DaemonClient extends EventEmitter {
    * #3393 — this delivery left its paste in the pane's input box: the daemon
    * holds the pane for every writer until it is clear again. Sent while
    * `token` still holds the pane, after the delivery's last held write. False:
-   * not recorded (an older daemon, a hold that ended, no reply).
+   * not recorded (an older daemon, a hold that ended, no reply). `paste`:
+   * what was pasted, so the daemon can take it back later.
    */
-  async reportUnsentPaste(id: string, token: string): Promise<boolean> {
+  async reportUnsentPaste(id: string, token: string, paste?: UnsentPaste): Promise<boolean> {
     if (!this.isConnected) return false;
     try {
-      const r = await this.rpc('daemon.session.unsentPasteV1', { id, token }) as { ok?: unknown } | null;
+      const r = await this.rpc('daemon.session.unsentPasteV1', { id, token, ...paste }) as { ok?: unknown } | null;
       return r?.ok === true;
     } catch {
       return false;
+    }
+  }
+
+  /**
+   * Take a paste back out of the pane's input box, while `token` holds the pane: `paste`, just left there by this
+   * delivery, or without it the one the pane is held for. `gone`: the box is clear. `left`: the daemon holds the pane.
+   * `no-box`: the text is on no input box, nothing typed. `unknown`: no answer, and it may still be typing. Null: an
+   * older daemon without it.
+   */
+  async takeBackPaste(id: string, token: string, paste?: UnsentPaste): Promise<'gone' | 'left' | 'no-box' | 'unknown' | null> {
+    if (!this.isConnected) return 'unknown';
+    try {
+      const r = await this.rpc('daemon.session.takeBackPasteV1', { id, token, ...paste }) as { ok?: unknown; result?: unknown } | null;
+      return r?.ok === true && (r.result === 'gone' || r.result === 'left' || r.result === 'no-box') ? r.result : 'unknown';
+    } catch (err) {
+      return err instanceof Error && err.message.includes('Unknown method') ? null : 'unknown';
     }
   }
 
@@ -1850,6 +1927,10 @@ export class DaemonClient extends EventEmitter {
           this.emit('treePaused:changed', { sessionId: event.sessionId, data: event.data as PaneTreePausedEvent });
           break;
         }
+        case 'session.unsentPaste':
+          // The pane's input box shows wmux's unsent text, or no longer does (daemon/unsentBoxWatch.ts).
+          this.emit('unsentPaste:changed', { sessionId: event.sessionId, inBox: (event.data as { inBox?: unknown } | null)?.inBox === true });
+          break;
         case 'lease.changed': {
           // A named resource lease changed (shared/leases); row null = the name is free.
           this.emit('lease:changed', event.data);

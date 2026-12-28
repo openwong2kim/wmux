@@ -533,6 +533,10 @@ impl<F: FnOnce()> StopOps for WinStop<F> {
             _ => false,
         }
     }
+
+    fn console_gone(&self) -> bool {
+        self.crashed
+    }
 }
 
 /// Clear every limit flag on a job, KILL_ON_JOB_CLOSE included.

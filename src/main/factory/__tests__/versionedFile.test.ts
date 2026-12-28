@@ -91,4 +91,18 @@ describe('BotFanoutReceipts', () => {
     expect(again.has('k1')).toBe(false);
     await again.flush();
   });
+
+  it('keeps what a key asked for and which tasks came of it', async () => {
+    const f = path.join(dir, 'keys.json');
+    const r = new BotFanoutReceipts(f);
+    r.add('ws1::bot::bot-0a1b2c3d::wake:w-1:1', 'aa');
+    r.add('ws1::bot::bot-0a1b2c3d::wake:w-1:2', 'bb');
+    r.settled('ws1::bot::bot-0a1b2c3d::wake:w-1:1', ['t-1']);
+    await r.flush();
+    const again = new BotFanoutReceipts(f);
+    again.load();
+    expect(again.startsOf('bot-0a1b2c3d', new Set(['w-1']))).toEqual([{ key: 'wake:w-1:1', request: 'aa', tasks: ['t-1'] }, { key: 'wake:w-1:2', request: 'bb' }]);
+    expect(again.startsOf('bot-0a1b2c3d', new Set(['w-2']))).toEqual([]);
+    expect(again.startsOf('bot-ffffffff', new Set(['w-1']))).toEqual([]);
+  });
 });

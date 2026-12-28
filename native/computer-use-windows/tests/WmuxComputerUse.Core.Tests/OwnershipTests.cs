@@ -89,4 +89,25 @@ public class OwnershipTests
         var (owner, pid) = Windows((Target, 0, Pid));
         Assert.False(Ownership.InTargetWindow(0, Target, Pid, owner, pid));
     }
+
+    [Fact]
+    public void TheTopOwnerIsTheTopmostListedWindow()
+    {
+        // 3 (a box) -> 2 (a dialog) -> 1 (the main window); 5 and 6 -> 9, a hidden window.
+        var owners = new Dictionary<nint, nint> { [3] = 2, [2] = 1, [5] = 9, [6] = 9, [1] = 9 };
+        nint OwnerOf(nint h) => owners.GetValueOrDefault(h);
+        bool Listed(nint h) => h != 9;
+        Assert.Equal(1, Ownership.TopOwner(3, OwnerOf, Listed));
+        Assert.Equal(1, Ownership.TopOwner(2, OwnerOf, Listed));
+        Assert.Equal(0, Ownership.TopOwner(1, OwnerOf, Listed));
+        Assert.Equal(0, Ownership.TopOwner(5, OwnerOf, Listed));
+        Assert.Equal(0, Ownership.TopOwner(7, OwnerOf, Listed));
+    }
+
+    [Fact]
+    public void TheTopOwnerOfALoopEnds()
+    {
+        var owners = new Dictionary<nint, nint> { [1] = 2, [2] = 1 };
+        Assert.Equal(2, Ownership.TopOwner(1, h => owners.GetValueOrDefault(h), _ => true));
+    }
 }

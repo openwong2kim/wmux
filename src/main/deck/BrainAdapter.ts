@@ -108,6 +108,10 @@ export type BrainEvent =
        *  them by names they do not have. Its conversation is not resumed. */
       botTools?: 'missing' | 'unreached';
     }
+  // A turn sent `addable` takes messages from now on (BrainAdapter.add), and
+  // took one in. Never seen by a turn that did not ask for it.
+  | { type: 'input-open' }
+  | { type: 'input-taken'; id: string }
   // Main changed this workspace's decision slot outside a brain turn (Moa's
   // issue proposals). Carries nothing: the decision card refetches.
   | { type: 'decision-changed' }
@@ -165,6 +169,8 @@ export interface BrainStartOptions {
    *  transcript lives in that account's config dir, so the resume must run
    *  there even if the workspace was rebound since (#2029). */
   resumeAccountId?: string | null;
+  /** With it: resume up to this message (BrainAdapter.resumeAt). */
+  resumeAt?: string;
 }
 
 /** Per-turn metadata the session manager passes into `send()`. Adapters that
@@ -185,6 +191,9 @@ export interface BrainSendOptions {
    *  room's normalised copy). An adapter that cannot show images ignores
    *  them; the text says how many there are. */
   images?: ReadonlyArray<BrainImage>;
+  /** Bots only: the turn may take a message while it runs (BrainAdapter.add).
+   *  An adapter that cannot ignores it and never says `input-open`. */
+  addable?: boolean;
 }
 
 /** One image of a turn's user message. */
@@ -209,6 +218,14 @@ export interface BrainAdapter {
   /** Run one turn. Yields normalized events in order and completes when the turn
    *  ends. Implementations must be safe to iterate exactly once per call. */
   send(text: string, opts?: BrainSendOptions): AsyncIterable<BrainEvent>;
+
+  /** Write a message into the running turn, under a UUID of the caller's
+   *  (BrainSendOptions.addable). False: it takes none now. */
+  add?(id: string, text: string): boolean;
+
+  /** Where the conversation resumes, when a message written into its last
+   *  turn came too late and may be saved in it; persisted with the session id. */
+  readonly resumeAt?: string | null;
 
   /** Abort the in-flight turn (best-effort). Safe to call when idle. */
   interrupt(): void;

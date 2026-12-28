@@ -161,9 +161,10 @@ describe('AppLayout — axis A session-save invariants', () => {
       paneFlashEnabled: false,
       taskbarFlashEnabled: false,
       paneGlowOpacity: 0.85,
+      finishedPaneMode: 'pane',
     }) }, selectPcRailPersisted, multiviewGroupsForSave)));
-    expect([snapshot.paneRingEnabled, snapshot.paneFlashEnabled, snapshot.taskbarFlashEnabled, snapshot.paneGlowOpacity])
-      .toEqual([false, false, false, 0.85]);
+    expect([snapshot.paneRingEnabled, snapshot.paneFlashEnabled, snapshot.taskbarFlashEnabled, snapshot.paneGlowOpacity, snapshot.finishedPaneMode])
+      .toEqual([false, false, false, 0.85, 'pane']);
   });
 
   it('persists the usage-limit auto-resume setting explicitly, including false', () => {

@@ -17,7 +17,9 @@ import { join, dirname, basename, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { git } from './git';
+import { addWorktree } from './worktreeCheckout';
 import { getExecEnv } from '../../shared/execEnv';
+import { GIT_READ_ENV, GIT_READ_SETTINGS, NO_COMMAND_HOOKS } from '../../shared/gitReads';
 import { branchToDirName } from '../../shared/worktreeParse';
 
 const execFileAsync = promisify(execFile);
@@ -68,17 +70,22 @@ export function isIntegrationPath(p: string): boolean {
 }
 
 /**
- * List of unmerged paths. Conflict detection is based solely on whether this
- * result is empty (not the exit code or stderr — a Codex correctness finding).
+ * List of unmerged paths, from the index alone (the Git page asks for it by
+ * itself). Conflict detection is based solely on whether this result is empty
+ * (not the exit code or stderr — a Codex correctness finding).
  */
 export async function detectConflicts(cwd: string): Promise<string[]> {
-  const r = await git(['diff', '--name-only', '--diff-filter=U', '-z'], cwd);
-  return parseNulList(r.stdout);
+  const r = await git(['ls-files', '--unmerged', '-z'], cwd);
+  // `<mode> <object> <stage>\t<path>`, once per stage.
+  return [...new Set(parseNulList(r.stdout).map((entry) => entry.slice(entry.indexOf('\t') + 1)))];
 }
 
-/** Number of staged changed files (index vs HEAD after the merge). */
-export async function countStaged(cwd: string): Promise<number> {
-  const r = await git(['diff', '--cached', '--name-only', '-z'], cwd);
+/** Number of staged changed files (index vs HEAD after the merge). `own`: nobody pressed for it, so it is a read of wmux's own. */
+export async function countStaged(cwd: string, own = false): Promise<number> {
+  const list = (...more: string[]) => git([...(own ? GIT_READ_SETTINGS : []), 'diff', '--cached', '--name-only', '-z', ...more], cwd, own ? GIT_READ_ENV : undefined);
+  let r = await list();
+  // A renamed file counts once, but git tells it by its contents, which a partial clone may lack.
+  if (r.code !== 0) r = await list('--no-renames');
   return parseNulList(r.stdout).length;
 }
 
@@ -134,7 +141,7 @@ export async function resolveBaseFromGit(cwd: string): Promise<string | null> {
 
 /** Env that blocks gh interactivity (login prompt, pager). Includes the mac GUI PATH fix. */
 function ghEnv(): NodeJS.ProcessEnv {
-  return { ...getExecEnv(), GH_PROMPT_DISABLED: '1', GH_PAGER: 'cat', NO_COLOR: '1' };
+  return { ...getExecEnv(), ...NO_COMMAND_HOOKS, GH_PROMPT_DISABLED: '1', GH_PAGER: 'cat', NO_COLOR: '1' };
 }
 
 /** Default branch via `gh repo view` (same pattern as TaskPrService). null on failure/absence. */
@@ -281,7 +288,7 @@ export async function createIntegrationWorktree(
   const path = resolve(parent, leaf);
   if (existsSync(path)) return { ok: false, error: `integration 경로가 이미 존재합니다: ${path}` };
   if (!existsSync(parent)) mkdirSync(parent, { recursive: true });
-  const r = await git(['worktree', 'add', '--detach', path, baseOid], mainWt);
+  const r = await addWorktree(['--detach', path, baseOid], mainWt);
   if (r.code !== 0) return { ok: false, error: r.stderr.slice(0, 300) };
   return { ok: true, path };
 }

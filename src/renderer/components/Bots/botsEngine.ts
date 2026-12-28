@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isValidWslDistroName } from '../../../shared/wslDistro';
 
-export type EngineNotReadyReason = 'claude-not-installed' | 'claude-not-logged-in' | 'claude-unusable' | 'unknown';
+export type EngineNotReadyReason = 'claude-not-installed' | 'claude-not-logged-in' | 'claude-key-missing' | 'claude-unusable' | 'unknown';
 
 export interface EngineReadiness {
   ready: boolean;
@@ -17,6 +17,9 @@ export interface EngineReadiness {
   message?: string;
   /** Not installed here, but found in this WSL distro (Windows). */
   wslClaudeDistro?: string;
+  /** Ready on an API key, while this computer's Claude sign-in, which bots'
+   *  workers use, is missing. */
+  claudeSignedOut?: boolean;
 }
 
 export interface EnginePort {
@@ -32,13 +35,13 @@ interface EngineBridge {
   factoryEngineLogin?: (req?: { botId: string }) => Promise<void>;
 }
 
-const REASONS: ReadonlySet<string> = new Set<EngineNotReadyReason>(['claude-not-installed', 'claude-not-logged-in', 'claude-unusable', 'unknown']);
+const REASONS: ReadonlySet<string> = new Set<EngineNotReadyReason>(['claude-not-installed', 'claude-not-logged-in', 'claude-key-missing', 'claude-unusable', 'unknown']);
 
 /** main's answer, checked (anything unreadable is "unknown"). Pure. */
 export function readReadiness(raw: unknown): EngineReadiness {
   if (!raw || typeof raw !== 'object') return { ready: false, reason: 'unknown' };
   const r = raw as Record<string, unknown>;
-  if (r.ready === true) return { ready: true };
+  if (r.ready === true) return { ready: true, ...(r.claudeSignedOut === true ? { claudeSignedOut: true } : {}) };
   const reason = typeof r.reason === 'string' && REASONS.has(r.reason) ? (r.reason as EngineNotReadyReason) : 'unknown';
   const message = typeof r.message === 'string' && r.message.trim() ? r.message.trim().slice(0, 300) : undefined;
   const wsl = reason === 'claude-not-installed' && typeof r.wslClaudeDistro === 'string' && isValidWslDistroName(r.wslClaudeDistro) ? r.wslClaudeDistro : undefined;
@@ -61,7 +64,7 @@ export function bridgeEnginePort(): EnginePort {
 /** Whether the answer holds Start back: only a known reason does (an
  *  unknown answer lets the bot's first turn say what is wrong). Pure. */
 export function blocksStart(r: EngineReadiness | null): boolean {
-  return !!r && !r.ready && (r.reason === 'claude-not-installed' || r.reason === 'claude-not-logged-in' || r.reason === 'claude-unusable');
+  return !!r && !r.ready && (r.reason === 'claude-not-installed' || r.reason === 'claude-not-logged-in' || r.reason === 'claude-key-missing' || r.reason === 'claude-unusable');
 }
 
 /** After a login opens, how often and how long the page asks again (the

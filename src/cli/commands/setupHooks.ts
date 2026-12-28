@@ -84,7 +84,9 @@ HOOK COMMAND (install only)
   copy without a shell, which needs Claude Code 2.1.139 or later; with an
   older one installed they stay on node.
   --runtime node|native
-               Keep the hooks on node (or go back to the copy) from now on.
+               Keep the hooks on node (or go back to the copy) from now on,
+               and the Codex entries with them. Codex hooks that already work
+               stay as they are: Codex would ask you to approve changed ones.
                Recorded in ~/.wmux/hooks/claude-runtime; only an installed
                wmux's CLI changes it. To turn native runs off at once without
                an install: touch ~/.wmux/hooks/native-disabled.
@@ -2838,6 +2840,7 @@ export async function handleSetupHooks(args: string[], jsonMode: boolean): Promi
       console.log(`codex notify: already registered in ${integrations.codexNotify.configPath}`);
     }
     if (integrations.codexNative.selfTestTimedOut) console.warn(`codex native copy: ${integrations.codexNative.reason}`);
+    else if (integrations.codexNative.runtimeNode) console.log(`codex entries: ${integrations.codexNative.reason}`);
     printAssetInstall('opencode plugin', integrations.opencodePlugin);
     console.log(`opencode terminal chat: ${opencodeTerminalChat.state}`);
     if (opencodeTerminalChat.state === 'manual-config') console.log(`Add ${opencodeTerminalChat.pluginUrl} to the plugin array in ${opencodeTerminalChat.configPath} (or tui.jsonc).`);

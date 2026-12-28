@@ -1,3 +1,4 @@
+import { DEFAULT_FINISHED_PANE, type FinishedPaneMode } from '../../../shared/finishedPane';
 import type { StateCreator } from 'zustand';
 import { PR_FIX_CYCLE_CAP_DEFAULT, clampPrFixCycleCap } from '../../../shared/prFixCycleCap';
 import { REVIEW_NUDGE_HOLD_MINUTES_DEFAULT, clampReviewNudgeHoldMinutes } from '../../../shared/reviewNudgeHold';
@@ -873,6 +874,10 @@ export interface UISlice {
 
   paneFlashEnabled: boolean;
   setPaneFlashEnabled: (enabled: boolean) => void;
+
+  // What blinks on a pane whose agent finished (shared/finishedPane.ts).
+  finishedPaneMode: FinishedPaneMode;
+  setFinishedPaneMode: (mode: FinishedPaneMode) => void;
 
   // paneGlowOpacity (#949): opacity applied to a pane while it holds the
   //   steady unread glow (.pane-ring-glow). The glow used to hard-code 0.6,
@@ -2326,6 +2331,10 @@ export const createUISlice: StateCreator<StoreState, [['zustand/immer', never]],
   setPaneFlashEnabled: (enabled) => set((state) => {
     state.paneFlashEnabled = enabled;
   }),
+
+  finishedPaneMode: DEFAULT_FINISHED_PANE,
+
+  setFinishedPaneMode: (mode) => set((state) => { state.finishedPaneMode = mode; }),
 
   paneGlowOpacity: 0.6,
 

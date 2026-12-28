@@ -11,11 +11,13 @@ const world = vi.hoisted(() => ({
 }));
 
 vi.mock('electron', () => ({ BrowserWindow: { fromWebContents: vi.fn() } }));
-vi.mock('../dialogSheets.darwin', () => {
+vi.mock('../guestPage', () => {
   const host = { once: (_event: string, listener: () => void) => { world.closedListeners.push(listener); } };
+  return { hostWindowOf: () => host };
+});
+vi.mock('../dialogSheets.darwin', () => {
   return {
     loadObjc: () => ({}),
-    hostWindowOf: () => host,
     createObjcSheetPort: () => ({
       list: () => [...world.sheets],
       // A raw error, not one the tracker's own guard raised.

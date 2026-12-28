@@ -325,6 +325,14 @@ export interface Workspace {
    */
   groupId?: string;
   /**
+   * The workspace's own choice whether its Claude Code and Codex panes go on by
+   * themselves after a restart. Undefined follows the app setting
+   * `claudeResumeOnStart`; read it through `resumeOnStartFor`. Never copied to
+   * another workspace: `true` also lets Claude Code come back in
+   * `bypassPermissions`, which the person chose for this workspace only.
+   */
+  resumeAgentsOnStart?: boolean;
+  /**
    * P2 — stable workspace number for the `w<wsOrdinal>` prefix of pane auto
    * names. Allocated from the global high-water `nextWorkspaceOrdinal` at
    * creation and never changed by reorder/rename, so the coordinate is stable
@@ -478,6 +486,10 @@ export interface PrStatus {
   state: 'open' | 'draft' | 'merged' | 'closed';
   checks: 'pending' | 'passing' | 'failing' | null;
   url: string;
+  /** Set only when `checks` is 'failing' because of cancelled checks alone:
+   *  'running' while another check still runs, 'settled' once none does. A job
+   *  that never got a machine ends cancelled, so this is no failure to fix. */
+  cancelled?: 'running' | 'settled';
   /** Set (true) only when GitHub reports the PR as conflicting with its base;
    *  absent otherwise (additive, read in the same `gh pr view` call). */
   conflicting?: true;
@@ -901,6 +913,7 @@ export interface ArchivedWorkspace {
   name: string;
   color?: string;            // WorkspaceColorId — string-typed like the persisted tag
   profile?: WorkspaceProfile;
+  resumeAgentsOnStart?: boolean; // the workspace's own choice (see Workspace)
   tree: LayoutNode;
   /** Each leaf's working directory when it was archived, in `tree`'s leaf
    *  order ('' for a leaf without a terminal cwd). Restore opens each
@@ -1186,6 +1199,8 @@ export interface SessionData {
    *  Absent in older sessions; each then keeps its default (on, on, on, 0.6). */
   paneRingEnabled?: boolean;
   paneFlashEnabled?: boolean;
+  /** What blinks on a finished pane (shared/finishedPane.ts); whitelisted on load. */
+  finishedPaneMode?: string;
   taskbarFlashEnabled?: boolean;
   /** Windows taskbar overlay count + running progress. Absent keeps it on. */
   taskbarBadgeEnabled?: boolean;

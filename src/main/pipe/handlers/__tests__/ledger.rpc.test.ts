@@ -5,6 +5,7 @@ import path from 'node:path';
 import { TaskLedger } from '../../../../daemon/ledger/TaskLedger';
 import { registerLedgerRpc } from '../ledger.rpc';
 import type { RpcContext } from '../../../../shared/rpc';
+import { conversationFolders, noteConversationSaved, setConversationMarkSaver, __resetConversationMarksForTesting, conversationMarks, setSignedInStaysOut, startConversation } from '../../../factory/conversationMarks';
 
 type Handler = (params: Record<string, unknown>, ctx?: RpcContext) => Promise<unknown>;
 
@@ -98,6 +99,58 @@ describe('ledger.update', () => {
     const res = (await call('ledger.update', { senderPtyId: 'pty-task', taskId: 'wtask-1', status: 'input_required', expectedRev: 1, summary: 'x'.repeat(10_000) })) as { ok: boolean; entry: { summary: string } };
     expect(res.ok).toBe(true);
     expect(Buffer.byteLength(res.entry.summary)).toBe(2048);
+  });
+
+  it('a bot that gets a signed-in task\'s row back is marked, on success, a stale rev and an illegal move; another task\'s row marks nothing', async () => {
+    const own = new Map<string, Handler>();
+    registerLedgerRpc({ register: (m: string, h: Handler) => own.set(m, h) } as never, () => null, { getLedger: () => ledger, resolveCallerWorkspace: async () => null, guestWake: () => false });
+    const ctx = { commanderWorkspace: 'ws-brain', bot: { workspaceId: 'ws-brain', botId: 'bot-0000000a', role: 'lead' } } as RpcContext;
+    const add = (id: string, gateway: boolean) => ledger.register({ id, taskWorkspaceId: `ws-${id}`, ownerWorkspaceId: 'ws-brain', title: id, dispatch: { origin: { kind: 'bot', botId: 'bot-0000000a' }, ...(gateway ? { connectors: ['mail'], gatewayConnectors: ['mail'] } : {}) } });
+    await add('wtask-plain', false);
+    await add('wtask-mail', true);
+    await add('wtask-unread', true);
+    await add('wtask-unwanted', true);
+    for (const id of ['wtask-plain', 'wtask-mail']) await ledger.update({ id, status: 'input_required', actor: { kind: 'worker', workspaceId: `ws-${id}` }, expectedRev: 1, summary: 'Which invoice?' });
+    const marksAfter = async (params: Record<string, unknown>) => {
+      startConversation('bot-0000000a', { tainted: false, signedIn: false }, { fresh: true });
+      const res = (await (own.get('ledger.update') as Handler)(params, ctx)) as { ok: boolean; entry?: unknown };
+      expect(res.entry).toBeDefined();
+      return [res.ok, conversationMarks('bot-0000000a')?.signedIn];
+    };
+    try {
+      expect(await marksAfter({ taskId: 'wtask-plain', status: 'cancelled', expectedRev: 2 })).toEqual([true, false]);
+      // Started from a conversation that read connected folders: noted.
+      setConversationMarkSaver(async () => undefined);
+      await ledger.register({ id: 'wtask-docs', taskWorkspaceId: 'ws-wtask-docs', ownerWorkspaceId: 'ws-brain', title: 'd', dispatch: { origin: { kind: 'bot', botId: 'bot-0000000a' }, readFolders: ['/docs'] } });
+      await marksAfter({ taskId: 'wtask-docs', status: 'cancelled', expectedRev: 1 });
+      expect(conversationFolders('bot-0000000a')).toEqual(['/docs']);
+      // Its own words from a folder: the row says so, and no caller is told where the folders are.
+      startConversation('bot-0000000a', { tainted: false, signedIn: false }, { fresh: true });
+      await noteConversationSaved('bot-0000000a', ['connectedRead'], ['/taxes']);
+      await ledger.register({ id: 'wtask-own', taskWorkspaceId: 'ws-wtask-own', ownerWorkspaceId: 'ws-brain', title: 'o', dispatch: { origin: { kind: 'bot', botId: 'bot-0000000a' } } });
+      const said = await (own.get('ledger.update') as Handler)({ taskId: 'wtask-own', status: 'cancelled', expectedRev: 1, summary: 'It owes 82,000' }, ctx);
+      expect(said).toMatchObject({ ok: true, entry: { status: 'cancelled', summary: 'It owes 82,000' } });
+      expect(JSON.stringify(said)).not.toContain('/taxes');
+      expect(ledger.get('wtask-own')?.dispatch?.readFolders).toEqual(['/taxes']);
+      setConversationMarkSaver(null);
+      // Nothing reported yet: nothing to read.
+      expect(await marksAfter({ taskId: 'wtask-unread', status: 'cancelled', expectedRev: 1 })).toEqual([true, false]);
+      // Nor when the only words are the bot's own; refused, the row still has the worker's.
+      expect(await marksAfter({ taskId: 'wtask-unwanted', status: 'cancelled', expectedRev: 1, summary: 'No longer needed' })).toEqual([true, false]);
+      expect(await marksAfter({ taskId: 'wtask-mail', status: 'cancelled', expectedRev: 7, summary: 'No longer needed' })).toEqual([false, true]);
+      expect(await marksAfter({ taskId: 'wtask-mail', status: 'cancelled', expectedRev: 7 })).toEqual([false, true]);
+      expect(await marksAfter({ taskId: 'wtask-mail', status: 'cancelled', expectedRev: 2 })).toEqual([true, true]);
+      expect(await marksAfter({ taskId: 'wtask-mail', status: 'working', expectedRev: 3 })).toEqual([false, true]);
+      // A bot that goes to the web by itself gets the row without the worker's words, and no mark.
+      setSignedInStaysOut(() => true);
+      const mail = { taskId: 'wtask-mail', status: 'working', expectedRev: 3 };
+      expect(await marksAfter(mail)).toEqual([false, false]);
+      const res = (await (own.get('ledger.update') as Handler)(mail, ctx)) as { entry: Record<string, unknown> };
+      expect(res.entry).toMatchObject({ id: 'wtask-mail', status: 'cancelled' });
+      expect(JSON.stringify(res)).not.toContain('Which invoice?');
+    } finally {
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('validates the wire shape', async () => {

@@ -55,6 +55,24 @@ describe('diff:status', () => {
     expect(await status(repo)).toEqual({ ok: true, files: 0 });
   });
 
+  it('says where submodules are checked out: changes inside them are not counted', async () => {
+    const lib = join(base, 'lib');
+    mkdirSync(lib);
+    g(lib, ['init', '-q', '-b', 'main']);
+    g(lib, ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'lib']);
+    g(repo, ['-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', lib, 'lib']);
+    g(repo, ['commit', '-q', '-m', 'with lib']);
+    const other = join(base, 'other');
+    g(repo, ['worktree', 'add', '-q', other]);
+    expect(await status(other)).toEqual({ ok: true, files: 0 });
+    g(other, ['-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'update', '--init']);
+    writeFileSync(join(other, 'lib', 'new.txt'), 'x\n');
+    expect(await status(other)).toEqual({ ok: true, files: 0, submodules: true });
+    expect(await status(repo)).toEqual({ ok: true, files: 0, submodules: true });
+    writeFileSync(join(other, 'a.txt'), 'changed\n');
+    expect(await status(other)).toEqual({ ok: true, files: 1 });
+  });
+
   it('counts staged, unstaged and untracked paths without reading them', async () => {
     writeFileSync(join(repo, 'a.txt'), 'changed\n');
     writeFileSync(join(repo, 'staged.txt'), 's\n');

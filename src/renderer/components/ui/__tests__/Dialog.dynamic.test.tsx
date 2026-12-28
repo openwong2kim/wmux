@@ -219,6 +219,19 @@ describe('Dialog', () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it('leaves the focus on an autoFocus inside; without one the first control gets it', () => {
+    const open = (autoFocus: boolean) => act(() => root.render(createElement(
+      Dialog,
+      { key: String(autoFocus), onClose: () => undefined },
+      createElement(DialogHeader, { title: 'Title', closeLabel: 'Close' }),
+      createElement(DialogBody, null, createElement('input', { autoFocus, 'data-id': 'field' })),
+    )));
+    open(true);
+    expect(document.activeElement?.getAttribute('data-id')).toBe('field');
+    open(false);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Close');
+  });
+
   it('honours initialFocusRef', () => {
     function WithRef() {
       const ref = { current: null as HTMLButtonElement | null };

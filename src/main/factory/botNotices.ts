@@ -27,6 +27,10 @@ export interface BotNoticeInput {
   /** Record it without waking the bot (it reads it with its next wake's
    *  facts or fact_poll). */
   quiet?: boolean;
+  /** It answers a question of the bot's, which waits for it: it may go past a
+   *  full queue (wakeQueue.ts OVER_CAP_RESERVE), in a wake of its own:
+   *  another notice's outside text would taint the turn it starts. */
+  overCap?: true;
   botId: string;
   workspaceId: string;
   /** One notice per key and bot. */
@@ -44,6 +48,8 @@ export interface BotNoticeInput {
   repoKey?: string;
   pr?: number;
   taskId?: string;
+  /** BotNoticePayload.readFolders. */
+  readFolders?: string[];
   /** The card's stable code, so the reader's language words it (RoomCard.notice). */
   notice?: CardNotice;
 }
@@ -79,6 +85,7 @@ export function botNoticeDraft(n: BotNoticeInput, at: number): FactDraft<'bot.no
     ...(n.notice ? { notice: n.notice } : {}),
     // Text main did not write is outside text, whatever else says so.
     ...(n.tainted || detail ? { tainted: true } : {}),
+    ...(n.readFolders ? { readFolders: n.readFolders } : {}),
     // Always said, so a reader never has to guess (wakeTaint.ts factGuest).
     guest: n.guest === true,
   };
@@ -120,8 +127,9 @@ export function noticeBot(ports: BotNoticePorts, n: BotNoticeInput): Fact | null
     ports.wakes()?.enqueue({
       botId: n.botId,
       workspaceId: n.workspaceId,
-      reason: { kind: 'facts', factIds: [fact.id], trigger: { kind: 'bot.notice' } },
+      reason: { kind: 'facts', factIds: [fact.id], trigger: { kind: 'bot.notice', ...(n.overCap ? { batch: { windowMs: 0, max: 1 } } : {}) } },
       priority: 1,
+      ...(n.overCap ? { overCap: true as const } : {}),
       ...(threadId ? { threadId } : {}),
     });
   } catch (err) {

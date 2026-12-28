@@ -3,10 +3,12 @@
 import { BOT_ROLES, botTemplate, type BotRole, type BotTemplate } from '../../../shared/bot';
 import type { Party } from '../../../shared/handoff';
 import type { CardKind, RoomCard, ThreadId, ThreadSummary } from '../../../shared/room';
+import { SKILL_CARD_LINES } from '../../../shared/botSkill';
 import type { FactoryBotRow } from './factoryPorts';
 import { getLocale } from '../../i18n';
 import { closesFence, fenceOpenLength } from '../../../shared/markdownFence';
-import { RESUMABLE_NOTICE_CODES } from '../../../shared/phoneRoomNotices';
+import { APP_NOT_ANSWERED, RESUMABLE_NOTICE_CODES } from '../../../shared/phoneRoomNotices';
+import { describeDays, formatWhen } from '../Schedules/format';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -77,6 +79,67 @@ export function isRefThread(threadId: string): boolean {
  *  tools and ids). Pure. */
 export function routineCardBody(body: string | undefined): string {
   return (body ?? '').trim().split(/\n\s*\n/)[0]?.trim() ?? '';
+}
+
+/** What main's routine cards say (main/factory/routines.ts), in its own words:
+ *  the keys `room.routine.card.<key>`. */
+const ROUTINE_CARD_TITLES: Readonly<Record<string, string>> = {
+  'Routine created': 'created', 'Routine changed': 'changed', 'Routine paused': 'paused', 'Routine paused (stopped)': 'stopped',
+  'Routine resumed': 'resumed', 'Routine deleted': 'deleted', 'Routine missed': 'missed', "Couldn't start": 'notStarted', "Couldn't run again": 'notRunAgain',
+  // Its card has a notice of its own (app.routineFailed); its row in the inbox only this.
+  'No report': 'noReport',
+};
+const ROUTINE_NOT_STARTED: ReadonlyArray<[RegExp, string]> = [
+  [/^The bot's queue was full, so this run was not queued\.$/, 'full'],
+  [/^An earlier try failed, and the retry waited more than (\d+) h, so it was dropped\.$/, 'retryDropped'],
+  [/^It waited more than (\d+) h while the bot was busy, parked or out of turns, so it was dropped\.$/, 'dropped'],
+];
+/** Why main paused a routine that new files start (its FILES_STOPS). */
+const ROUTINE_FILES_STOPS: ReadonlyArray<[string, string]> = [
+  ['Its folder is not connected', 'disconnected'], ["The bot's file tools", 'switched_off'], ['Its folder holds more names', 'many'], ['A newer version of wmux keeps', 'newer'],
+];
+const ROUTINE_FILES_MAY = 'In a run it reads only that folder, ';
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/** main's schedule line (scheduleLabel, and the quiet hours) in the reader's
+ *  language, or null when it is no such line. */
+function routineScheduleLine(line: string, t: T): string | null {
+  const m = /^(.+?)(?:, quiet (\d\d:\d\d)–(\d\d:\d\d))?$/.exec(line);
+  if (!m) return null;
+  const every = /^every (\d+) (min|h)$/.exec(m[1]);
+  const daily = /^(daily|(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat)(?:, (?:Sun|Mon|Tue|Wed|Thu|Fri|Sat))*) at (\d\d:\d\d)$/.exec(m[1]);
+  const once = /^once on (\d{4})-(\d\d)-(\d\d) at (\d\d):(\d\d)$/.exec(m[1]);
+  const files = /^when new (?:([a-z0-9]{1,12}(?:, [a-z0-9]{1,12})*) )?files come into (.+)$/.exec(m[1]);
+  const said = files ? t(files[1] ? 'schedules.routines.filesOf' : 'schedules.routines.files', { folder: files[2], endings: files[1] ?? '' })
+    : every ? t(every[2] === 'h' ? 'schedules.routines.everyHours' : 'schedules.routines.everyMinutes', { count: Number(every[1]) })
+    : daily ? `${daily[1] === 'daily' ? t('schedules.daily') : describeDays(daily[1].split(', ').map((d) => DAY_NAMES.indexOf(d)))} ${daily[2]}`
+      : once ? t('schedules.routines.once', { when: formatWhen(new Date(+once[1], +once[2] - 1, +once[3], +once[4], +once[5]).getTime()) }) : null;
+  return said && m[2] ? `${said} · ${t('room.routine.card.quiet', { from: m[2], to: m[3] })}` : said;
+}
+
+/** A routine's card in the reader's language: main's words of it, and its
+ *  schedule and apps. The routine's title stays as written, and a line this
+ *  build does not know too. What is stored, and what a bot reads, is English. */
+export function routineCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: T): { title: string; body: string } | null {
+  const at = card.kind === 'routine' ? card.title.indexOf(': ') : -1;
+  const key = at > 0 ? ROUTINE_CARD_TITLES[card.title.slice(0, at)] : undefined;
+  if (!key) return null;
+  const lines = routineCardBody(card.body).split('\n').map((line, i) => {
+    if (key === 'notStarted' || key === 'notRunAgain') {
+      for (const [re, why] of ROUTINE_NOT_STARTED) {
+        const m = re.exec(line);
+        if (m) return t(`room.routine.card.why.${why}`, { hours: Number(m[1] ?? 0) });
+      }
+      return line;
+    }
+    const stop = key === 'paused' && i === 0 ? ROUTINE_FILES_STOPS.find(([start]) => line.startsWith(start)) : undefined;
+    if (stop) return t(`schedules.routines.paused.files.${stop[1]}`);
+    if (i > 0 && line.startsWith(ROUTINE_FILES_MAY)) return t('schedules.newFiles.may');
+    const apps = i > 0 ? /^Reads: (.+)$/.exec(line) : null;
+    if (apps) return t('room.routine.card.reads', { apps: apps[1] });
+    return (i === 0 ? routineScheduleLine(line, t) : null) ?? line;
+  });
+  return { title: t(`room.routine.card.${key}`, { routine: card.title.slice(at + 2) }), body: lines.join('\n') };
 }
 
 /** The machine reasons main appends to a line: a trailing run of inline
@@ -177,8 +240,9 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['gate.skipped', false], ['gate.busy', true], ['gate.noBase', true], ['gate.refused', false],
   ['gate.notRunNoBot', true], ['gate.notRunNoWorktree', true], ['gate.notRunNoBaseRef', true],
   ['research.completed', true], ['research.unverified', true], ['research.notCompleted', false], ['task.merged', true],
-  ['budget.exhausted', true], ['budget.held', true], ['bot.usageLimit', false], ['workers.full', true], ['workers.off', true],
+  ['budget.exhausted', true], ['budget.held', true], ['bot.usageLimit', false], ['workers.full', true], ['workers.off', true], ['key.ask', true], ['start.ask', true], ['message.ask', true], ['resume.ask', true],
   ['task.done', false], ['task.reported', false], ['task.failed', false], ['task.cancelled', false],
+  ['task.apart', false], ['task.apartEmpty', false], ['task.apartWaiting', false], ['task.apartUnknown', false], ['wake.apart', false], ['routine.workersDropped', false],
   ['task.stoppedByOwner', false], ['task.inputRequired', false], ['task.keptFolderCleaned', true],
   ['verify.passed', false], ['verify.killed', false], ['verify.failed', false], ['verify.skipped', false],
   ['verify.busy', true], ['verify.refused', false],
@@ -186,12 +250,24 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['pr.merged', false], ['pr.closed', false], ['verdict.recorded', false],
   ['handoff.sent', false], ['thread.finished', false], ['thread.stopped', false],
   ['bot.error', false], ['bot.signedOut', false], ['worker.startFailed', false],
-  ['skill.archived', true],
+  ['skill.archived', true], ['skill.toRead', true],
   ['memory.tidied', false], ['memory.tidyOff', false],
-  ['secret.deleted', true],
+  ['secret.deleted', true], ['secret.declined', true],
+  ['secret.allowed', false], ['secret.refused', false],
+  ['command.long', true], ['command.hidden', true], ['command.key', true], ['edit.long', true], ['edit.key', true],
+  ['app.connected', false], ['app.declined', false], ['app.declinedKept', false],
+  // An app looked up for the owner (main/factory/appAsks.ts).
+  ['app.first', false], ['app.looking', false], ['app.answer', false], ['app.cut', false], ['app.notAnswered', false],
+  // A routine that reads apps (main/factory/appRoutines.ts).
+  ['app.report', false], ['app.reportLate', false], ['app.routineFailed', false],
   ['worker.reportAfterEnd', true],
   // A bot on My Hermes (main/factory/myHermesTurn.ts, myHermesHost.ts).
   ['wake.refused', false], ['turn.unsettled', false],
+  // freshRun.ts.
+  ['conversation.refused', true],
+  // folderChangeModule.ts.
+  ['folder.change', true],
+  ['folder.changeTrash', true],
 ]);
 
 /** The notice codes whose title names their subject by a `title` arg, with
@@ -300,8 +376,9 @@ function budgetNoticeKeys(code: string, args: Readonly<Record<string, string | n
 /** A system card's words in the reader's language, from its stable code
  *  (RoomCard.notice); null for a card with none or a code this build does
  *  not know (its English title and body are shown). Pure over `t`. */
-export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'>, t: T, now: number = Date.now()): { title: string; body: string } | null {
-  const notice = card.actor.kind === 'system' ? card.notice : undefined;
+export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & Partial<Pick<RoomCard, 'kind'>>, t: T, now: number = Date.now()): { title: string; body: string } | null {
+  // Main writes the notice: on its own cards, and on an approval card.
+  const notice = card.actor.kind === 'system' || card.kind === 'approval' ? card.notice : undefined;
   const wordedBody = notice ? NOTICE_CODES.get(notice.code) : undefined;
   if (!notice || wordedBody === undefined) return null;
   const args = notice.args ?? {};
@@ -337,6 +414,8 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'>, t:
   if (args.cause !== undefined) vars.cause = t(`room.notice.worker.startFailed.cause.${args.cause}`);
   const budget = budgetNoticeKeys(notice.code, args);
   if (budget) return { title: t(budget.title, vars), body: t(budget.body, vars) };
+  // Its body sends the phone's reader to the computer, where this is.
+  if (/^(key|start|message|resume)\.ask$/.test(notice.code)) return { title: t(`room.notice.${notice.code}`, vars), body: t('room.approval.keyUse.once') };
   // One title per whose slots are full.
   if (notice.code === 'workers.full') {
     if (args.scope === undefined) return null;
@@ -347,6 +426,15 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'>, t:
   if (notice.code === 'wake.refused') {
     if (args.refusal === undefined) return null;
     return { title: t(`room.notice.wake.refused.${args.refusal}`), body: card.body ?? '' };
+  }
+  // One title per reason; one this build does not know keeps the card's English.
+  if (notice.code === 'app.notAnswered') {
+    return APP_NOT_ANSWERED.includes(String(args.why)) ? { title: t(`room.notice.app.notAnswered.${args.why}`, vars), body: '' } : null;
+  }
+  if (notice.code === 'app.routineFailed') {
+    // Its card has the sign-in: "over" is all there is to say.
+    const why = args.why === 'sign_in' ? 'room.notice.app.routineFailed.signIn' : `room.notice.app.notAnswered.${args.why}`;
+    return { title: t('room.notice.app.routineFailed', vars), body: APP_NOT_ANSWERED.includes(String(args.why)) ? t(why, vars) : (card.body ?? '') };
   }
   // A hop says what it carried: one template per kind, forwarded by wmux
   // for a coordinator's relay.
@@ -361,7 +449,11 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'>, t:
   const titleKey = UNTITLED_NOTICE_CODES.has(notice.code) && args.title === undefined ? `${key}.untitled`
     // A no-changes skip names its task (a card written before it did does not).
     : notice.code === 'gate.skipped' && typeof args.title === 'string' ? `${key}.titled`
-      : key;
+      // Only what there is: no "0 new".
+      : notice.code === 'folder.change' && args.puts === 0 ? `${key}.moves`
+        : notice.code === 'folder.change' && args.moves === 0 ? `${key}.puts`
+          : notice.code === 'folder.changeTrash' && args.others === 0 ? `${key}.only`
+            : key;
   const bodyKey = args.kind === 'research' && (RESUMABLE_NOTICE_CODES.has(notice.code) || notice.code === 'task.keptFolderCleaned') ? `${key}.body.research`
     // A research report with its graded evidence says how much was verified
     // (a card written before the grade has no counts).
@@ -370,13 +462,51 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'>, t:
   return { title: t(titleKey, vars), body: wordedBody ? t(bodyKey, vars) : (card.body ?? '') };
 }
 
+const SKILL_CARD_LINE_KEYS: ReadonlyMap<string, string> = new Map(Object.entries(SKILL_CARD_LINES).map(([key, line]) => [line, `room.approval.skill.${key}`]));
+
+/** A skill's approval card with wmux's own words (its title and the lines
+ *  outside the blocks) in the app's language; the skill's text, the owner's
+ *  message and the bot's line stay as written. Null for any other card, and
+ *  a sentence this build does not know stays too. Pure over `t`. */
+export function skillCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: T): { title: string; body: string } | null {
+  const m = card.kind === 'approval' ? /^(Add|Update) the skill (\S+) (\S+)\?$/.exec(card.title) : null;
+  if (!m) return null;
+  let fence = 0;
+  const lines = (card.body ?? '').split('\n').map((line, i) => {
+    if (fence > 0) {
+      if (closesFence(line, fence)) fence = 0;
+      return line;
+    }
+    fence = fenceOpenLength(line);
+    if (fence > 0) return line;
+    const key = SKILL_CARD_LINE_KEYS.get(line);
+    if (key) return t(key);
+    if (i > 0) return line;
+    const file = /^This skill came with the file "([^"]*)" you added\. Nothing loads until you approve it\.$/.exec(line);
+    if (file) return t('room.approval.skill.file', { file: file[1] });
+    const app = /^This skill came from your (.+) bot on this computer\. Nothing loads until you approve it\.$/.exec(line);
+    if (app) return t('room.approval.skill.app', { app: app[1] });
+    const at = line.indexOf(' asks: ');
+    return at > 0 ? t('room.approval.skill.asks', { name: line.slice(0, at), reason: line.slice(at + ' asks: '.length) }) : line;
+  });
+  return { title: t(m[1] === 'Add' ? 'room.approval.skill.addTitle' : 'room.approval.skill.updateTitle', { skill: m[2], version: m[3] }), body: lines.join('\n') };
+}
+
+/** The card of a bot that asks for an app: main's title (botSecret.rpc.ts
+ *  requestApp) in the reader's language, the bot's reason as it wrote it. */
+export function appCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: T): { title: string; body: string } | null {
+  const m = card.kind === 'login_request' ? /^Connect (.+)$/.exec(card.title) : null;
+  return m ? { title: t('appRequest.card', { app: m[1] }), body: card.body ?? '' } : null;
+}
+
 /** A card's title and body as the owner reads them: a factory system card
- *  in the reader's language (`t`, noticeText), a routine's schedule (not the
+ *  in the reader's language (`t`, noticeText; a skill's approval card's own
+ *  words too), a routine's schedule (not the
  *  bot's own instructions), a refusal's plain sentences (not their codes), no
  *  role tag after a bot's name in what main wrote, and in a bot's own words
  *  the ids it cites shown as what they stand for (`labels`). Pure. */
 export function ownerCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body' | 'actor' | 'notice'>, botNames: readonly string[], labels?: IdLabels, t?: T): { title: string; body: string } {
-  const worded = t ? noticeText(card, t) : null;
+  const worded = t ? noticeText(card, t) ?? skillCardText(card, t) ?? appCardText(card, t) ?? routineCardText(card, t) : null;
   let title = worded?.title ?? card.title;
   let body = (worded?.body ?? card.body ?? '').trim();
   if (card.kind === 'routine') body = routineCardBody(body);

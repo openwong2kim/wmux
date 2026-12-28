@@ -60,8 +60,8 @@ import { getBotDirectory } from '../../factory/botStore';
 import { getTaskLedger } from '../../deck/taskLedgerHost';
 import { closeVerifyTask, isBotVerifyTask } from '../../factory/verdictedTasks';
 import { bodyOf, resolvePaneCaller, type PaneCallerDeps } from '../paneCaller';
-import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
-import { conversationSignedIn, signedInRefusal } from '../../factory/conversationMarks';
+import { conversationHoldsBoth, GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
+import { foldersOfWords, conversationSignedIn, signedInRefusal } from '../../factory/conversationMarks';
 
 export interface VerifyRpcDeps extends PaneCallerDeps {
   /** The remote key of the repo a cwd belongs to, or null. */
@@ -155,6 +155,12 @@ export async function recordBotVerdict(
   if ((ports.signedIn ?? conversationSignedIn)(bot.botId) !== false) {
     return { ok: false, code: 'surface', message: signedInRefusal('record a verdict', bot.botId) };
   }
+  // Nor from one that holds outside text and what it read in the owner's
+  // folders, for the same reason. Judged again in the tick that writes.
+  const refusal = (): PrVerdictResult | null => guestRefusal() ?? (conversationHoldsBoth(bot.botId)
+    ? { ok: false, code: 'surface', message: 'this conversation has read both outside text and one of the owner\'s connected folders, and a verdict\'s summary can reach the forge, so it records none; the owner can start a new conversation with you for the verdict' } : null);
+  const both = refusal();
+  if (both) return both;
   let profile: BotProfile | null;
   try {
     profile = ports.profile(bot.botId);
@@ -241,7 +247,7 @@ export async function recordBotVerdict(
     if (readingWhy !== null) {
       return { ok: false, code: readingWhy === 'verdict-no-evidence' ? 'evidence-missing' : readingWhy, message: 'the merge lane would not count this reading-only verdict' };
     }
-    return saveBotVerdict(reading, guestRefusal, deps);
+    return saveBotVerdict(reading, refusal, deps);
   }
   if (!row) return { ok: false, code: 'evidence-missing', message: `no task ${evidence.taskId} in the task ledger` };
   const record: PrVerdictRecord = {
@@ -268,20 +274,22 @@ export async function recordBotVerdict(
         : 'the task is not this bot\'s verify task on a detached checkout of headSha with a system gate run at headSha';
     return { ok: false, code: why === 'verdict-no-evidence' ? 'evidence-missing' : why, message };
   }
-  return saveBotVerdict(record, guestRefusal, deps);
+  return saveBotVerdict(record, refusal, deps);
 }
 
-/** The bot path's write: the guest check judged again after the reads, in
+/** The bot path's write: the checks of its conversation judged again after the reads, in
  *  the tick that writes, then the record. */
-async function saveBotVerdict(record: PrVerdictRecord, guestRefusal: () => PrVerdictResult | null, deps: VerifyRpcDeps): Promise<PrVerdictResult> {
-  const refusedLate = guestRefusal();
+async function saveBotVerdict(verdict: PrVerdictRecord, refusal: () => PrVerdictResult | null, deps: VerifyRpcDeps): Promise<PrVerdictResult> {
+  const refusedLate = refusal();
   if (refusedLate) return refusedLate;
+  const from = verdict.principal.botId ? foldersOfWords(verdict.principal.botId) : null;
+  const record: PrVerdictRecord = { ...verdict, ...(from ? { readFolders: from } : {}) };
   try {
     await deps.record(record);
   } catch {
     return { ok: false, code: 'store-error', message: 'the verdict could not be saved' };
   }
-  return { ok: true, record };
+  return { ok: true, record: verdict };
 }
 
 export function registerVerifyRpc(router: RpcRouter, deps: VerifyRpcDeps): void {

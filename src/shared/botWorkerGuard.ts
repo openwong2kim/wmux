@@ -19,6 +19,7 @@
 // script, an interpreter or another program can still reach the same effects.
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { tokenize, launcherStem, isPlausibleResumeSessionId, PERMISSION_FLAG, type PermissionMode } from './agentResume';
 import { splitModelEnvMarker } from './workerLaunch';
@@ -617,6 +618,27 @@ export function settingsDefaultMode(cwd: string | undefined, configDirs: readonl
     if (known) named.push(known);
   }
   return named.find(isFencedMode) ?? named[0];
+}
+
+/** The settings key that says the owner accepted, once and for all, that claude
+ *  works without asking (its first question in bypassPermissions). */
+export const UNATTENDED_ACCEPTED = 'skipDangerousModePermissionPrompt';
+
+/** Whether the owner's own claude settings hold that acceptance: `configDir`'s
+ *  settings.json, or the place an older claude kept it. Only a plain `true`
+ *  counts; what is missing or cannot be read is none. claude looks in neither
+ *  when it is started with `--setting-sources`, but it takes the key from a
+ *  `--settings` file (measured with 2.1.330 to 2.1.358). */
+export function unattendedAccepted(configDir: string, home: string): boolean {
+  if (readJsonObject(path.join(configDir, 'settings.json'))?.[UNATTENDED_ACCEPTED] === true) return true;
+  const older = path.resolve(configDir) === path.join(path.resolve(home), '.claude') ? home : configDir;
+  return readJsonObject(path.join(older, '.claude.json'))?.bypassPermissionsModeAccepted === true;
+}
+
+/** The same for this computer's owner, as main or the daemon runs. */
+export function ownerAcceptedUnattended(home = os.homedir(), env: NodeJS.ProcessEnv = process.env): boolean {
+  const dir = env.CLAUDE_CONFIG_DIR && path.isAbsolute(env.CLAUDE_CONFIG_DIR) ? env.CLAUDE_CONFIG_DIR : path.join(home, '.claude');
+  return unattendedAccepted(dir, home);
 }
 
 /** The modes an unattended worker runs in: the fence is for them. */

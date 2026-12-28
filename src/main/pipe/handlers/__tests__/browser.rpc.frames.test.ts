@@ -200,6 +200,46 @@ describe('in-process frames on the builtin lane (frameId)', () => {
   });
 });
 
+describe('browser.evaluate with a time limit', () => {
+  function register(enforcementMode: 'shadow' | 'enforce' = 'shadow'): RpcRouter {
+    const router = dispatchAsClaimedCaller(new RpcRouter());
+    const webviewCdpManager = {
+      getTarget: vi.fn(() => ({ surfaceId: 'surface-1', webContentsId: 42, targetId: 'target-1' })),
+      listTargets: vi.fn(() => []),
+      getCdpPort: vi.fn(() => 18800),
+      waitForTarget: vi.fn(),
+      ensureAwake: vi.fn(async () => null),
+      setCaptureCleanup: vi.fn(),
+      setCaptureAttach: vi.fn(),
+      withAutomationLease: vi.fn(async (_surfaceId: string, fn: () => Promise<unknown>) => fn()),
+      acquireRpcLease: vi.fn(() => 'lease-1'),
+      renewRpcLease: vi.fn(() => true),
+      releaseRpcLease: vi.fn(() => true),
+    };
+    registerBrowserRpc(router, () => null, webviewCdpManager as never, undefined, vi.fn(), () => enforcementMode);
+    return router;
+  }
+
+  it('passes the limit on, and never runs a stopped script again', async () => {
+    const executeJavaScript = vi.fn(async () => 'AGAIN');
+    (mockWebContents as Record<string, unknown>)['executeJavaScript'] = executeJavaScript;
+    mockWebContents.debugger.sendCommand.mockImplementation((async (_m: string, p: Record<string, unknown> = {}) => {
+      if (p.timeout) throw new Error('Execution was terminated');
+      throw new Error('detached');
+    }) as never);
+    const router = register();
+    const run = (params: Record<string, unknown>) => router.dispatch({ id: 'e', method: 'browser.evaluate', params: { expression: '1', ...params } });
+    const stopped = await run({ timeoutMs: 5000 });
+    expect(stopped.ok).toBe(false);
+    if (!stopped.ok) expect(stopped.error).toContain('Execution was terminated');
+    expect(mockWebContents.debugger.sendCommand.mock.calls.at(-1)?.[1]).toMatchObject({ timeout: 5000 });
+    expect(executeJavaScript).not.toHaveBeenCalled();
+    // Without one, as before.
+    expect(await run({})).toMatchObject({ ok: true, result: { value: 'AGAIN' } });
+    expect(mockWebContents.debugger.sendCommand.mock.calls.at(-1)?.[1]).not.toHaveProperty('timeout');
+  });
+});
+
 describe('browser.frames.read — every frame listing in one call', () => {
   function register(enforcementMode: 'shadow' | 'enforce' = 'shadow'): RpcRouter {
     const router = dispatchAsClaimedCaller(new RpcRouter());
@@ -307,6 +347,8 @@ describe('browser.frames.read — every frame listing in one call', () => {
       { frames: [{ frameId: 'R1', loaderId: '' }], seed: 1 },
       { frames, seed: -1 },
       { frames, seed: 1, filter: 'all' },
+      { frames, seed: 1, q: 5 },
+      { frames, seed: 1, q: 'x'.repeat(1001) },
       { frames: [], seed: 1 },
     ]) {
       const res = await router.dispatch({ id: 'b', method: 'browser.frames.read', params });

@@ -141,6 +141,21 @@ describe('AwaitingScreenVerifier', () => {
     expect(cleared).toEqual([]);
   });
 
+  it('keeps the pane awaiting at claude\'s first question in a narrow pane, whatever is drawn later, and releases it once answered', async () => {
+    const question = ['  \u276f No, exit', '    Yes, I', '    accept', '', '  enter to confirm · esc to', '  cancel'];
+    const pane: FakePane = { awaiting: true, eligible: true, mark: 0, rows: question };
+    const { verifier, renders, cleared } = makeVerifier(pane);
+    for (let i = 0; i < 20; i++) {
+      output(verifier, pane);
+      await vi.advanceTimersByTimeAsync(300);
+    }
+    expect(renders.length).toBeGreaterThan(1);
+    expect(cleared).toEqual([]);
+    output(verifier, pane, CLEAR_ROWS);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(cleared).toEqual(['p1']);
+  });
+
   it.each([
     ['unreadable', null],
     ['blank', ['', '   ', '']],

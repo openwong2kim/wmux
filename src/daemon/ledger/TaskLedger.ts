@@ -11,7 +11,8 @@
 // compare-and-swap against the same snapshot, and memory only changes after
 // the line is on disk: a failed append returns `persist_failed`, commits
 // nothing and fires no listener. Boot replays the file in order; a truncated
-// last line (crash mid-append) is ignored, never fatal. Past LEDGER_ROTATE_BYTES
+// last line (crash mid-append) is ignored, never fatal, and a `gap` line after
+// it says when it was found (`lostUpTo`). Past LEDGER_ROTATE_BYTES
 // the file is rotated: the old log is hard-linked to `.1` and a snapshot line
 // (every live entry + parked orphan) is renamed over the live path, so at no
 // instant is there no ledger; a replay that finds no live file but a `.1`
@@ -76,6 +77,8 @@ import {
   type LedgerRemoteWaiting,
   type LedgerStatus,
 } from '../../shared/ledger';
+import { sanitizeConversationFolders } from '../../shared/room';
+import { sanitizeRoutineRun } from '../../shared/wake';
 import { sanitizeTaskCriteria, gradeNonCodeEvidence } from '../../shared/nonCodeTaskEvidence';
 import { A2A_REMOTE_MESSAGE_ID_RE, parseA2aRemoteProgress } from '../../shared/a2aRemote';
 import { SPAWN_BASE_NOTE_MAX } from '../../shared/a2aSpawn';
@@ -202,9 +205,16 @@ export function isOpenLedgerStatus(status: LedgerStatus): boolean {
 
 type LedgerLine =
   | { op: 'entry'; entry: LedgerEntry }
-  | { op: 'snapshot'; entries: LedgerEntry[]; orphans: OrphanedEvent[] }
+  | { op: 'snapshot'; entries: LedgerEntry[]; orphans: OrphanedEvent[]; lostUpTo?: number }
+  /** The lines before it that cannot be read were found `at`. */
+  | { op: 'gap'; at: number }
   | { op: 'orphaned_event'; event: OrphanedEvent }
   | { op: 'orphans_drained'; ownerWorkspaceId: string; upToSeq: number };
+
+function isGap(v: unknown): v is { op: 'gap'; at: number } {
+  const g = v as { op?: unknown; at?: unknown } | null;
+  return typeof g === 'object' && g?.op === 'gap' && typeof g.at === 'number' && Number.isFinite(g.at);
+}
 
 export interface TaskLedgerOptions {
   /** The wmux data dir (already WMUX_DATA_SUFFIX-scoped by the caller). */
@@ -301,6 +311,8 @@ function copyDispatch(d: LedgerDispatch): LedgerDispatch {
     ...(d.checkout ? { checkout: { sha: d.checkout.sha, detached: true as const } } : {}),
     ...(typeof d.baseOid === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(d.baseOid) ? { baseOid: d.baseOid } : {}),
     ...(d.threadId ? { threadId: d.threadId } : {}),
+    ...(sanitizeConversationFolders(d.readFolders) ? { readFolders: sanitizeConversationFolders(d.readFolders) } : {}),
+    ...(sanitizeRoutineRun(d.routineRun) ? { routineRun: sanitizeRoutineRun(d.routineRun) } : {}),
     ...(typeof d.handoffId === 'string' && /^[A-Za-z0-9_.:-]{1,100}$/.test(d.handoffId) ? { handoffId: d.handoffId } : {}),
     ...(Array.isArray(d.connectors) && d.connectors.length > 0 && d.connectors.length <= 8 && d.connectors.every((n) => typeof n === 'string' && /^[a-z][a-z0-9-]{0,30}[a-z0-9]$/.test(n))
       ? { connectors: [...d.connectors] }
@@ -311,6 +323,9 @@ function copyDispatch(d: LedgerDispatch): LedgerDispatch {
     ...(Array.isArray(d.gatewayConnectors) && d.gatewayConnectors.length > 0 && Array.isArray(d.connectors)
       && d.gatewayConnectors.every((n) => typeof n === 'string' && /^[a-z][a-z0-9-]{0,30}[a-z0-9]$/.test(n) && d.connectors!.includes(n))
       ? { gatewayConnectors: [...d.gatewayConnectors] }
+      : {}),
+    ...(d.browser?.source === 'bot' || d.browser?.source === 'owner_chrome'
+      ? { browser: { source: d.browser.source, ...(d.browser.signedIn === true ? { signedIn: true as const } : {}) } }
       : {}),
     ...((() => { const c = sanitizeTaskCriteria(d.criteria); return c ? { criteria: c } : {}; })()),
     ...(d.reconciled === true ? { reconciled: true as const } : {}),
@@ -533,8 +548,17 @@ export class TaskLedger {
   private queue: Promise<unknown> = Promise.resolve();
   /** Includes queued writes, so recovery never waits behind an older mutation. */
   private pendingMutations = 0;
-  /** Lines the last load skipped (torn tail / malformed) — observability. */
+  /** Files the load found and could not read; each counts as a skipped line. */
+  private unreadFiles = 0;
+  /** Lines the last load skipped (torn tail / malformed): what they held is
+   *  not in `list`. */
   readonly skippedLines: number;
+  /** A log that is there could not be read at all: what `list` misses is not
+   *  known. */
+  readonly unreadable: boolean;
+  /** Entries of up to then may be missing (lines that could not be read);
+   *  0: none. */
+  private gapAt = 0;
   /** True when the last load recovered from the rotated `.1` file. */
   readonly recoveredFromRotated: boolean;
 
@@ -552,6 +576,7 @@ export class TaskLedger {
     this.redact = opts.redact ?? (<T>(value: T) => value);
     const loaded = this.replay();
     this.skippedLines = loaded.skipped;
+    this.unreadable = this.unreadFiles > 0;
     this.recoveredFromRotated = loaded.recovered;
     this.pruneTerminal();
   }
@@ -561,6 +586,10 @@ export class TaskLedger {
   }
 
   // ── reads ────────────────────────────────────────────────────────────────
+
+  get lostUpTo(): number {
+    return this.gapAt;
+  }
 
   get(id: string): LedgerEntry | null {
     return this.entries.get(id) ?? null;
@@ -1024,6 +1053,23 @@ export class TaskLedger {
     });
   }
 
+  /** Connected folders whose words main hands a task's worker after its start
+   *  (LedgerDispatch.readFolders), added to those it has. No status change, no
+   *  rev bump, no transition event. Resolves true once the row holds them;
+   *  false for a row with no dispatch. */
+  recordReadFolders(id: string, folders: readonly string[]): Promise<boolean> {
+    return this.serialize(async () => {
+      const entry = this.entries.get(id);
+      if (!entry?.dispatch) return false;
+      const had = entry.dispatch.readFolders;
+      if (had && folders.every((f) => had.includes(f))) return true;
+      const updated: LedgerEntry = { ...entry, dispatch: copyDispatch({ ...entry.dispatch, readFolders: [...(had ?? []), ...folders] }) };
+      await this.append({ op: 'entry', entry: updated });
+      this.entries.set(id, updated);
+      return true;
+    });
+  }
+
   /** A capped connection's call count for a bot task, counted by main's
    *  signed-in gateway (main/connectors/workerGateway.ts), merged in place
    *  (mergeConnectorCalls: never lowered). No status change, no rev bump, no
@@ -1219,7 +1265,7 @@ export class TaskLedger {
         (o) => !(o.ownerWorkspaceId === justAppended.ownerWorkspaceId && o.seq <= justAppended.upToSeq),
       );
     }
-    const snapshot: LedgerLine = { op: 'snapshot', entries: [...entries.values()], orphans };
+    const snapshot: LedgerLine = { op: 'snapshot', entries: [...entries.values()], orphans, ...(this.gapAt > 0 ? { lostUpTo: this.gapAt } : {}) };
     const text = `${JSON.stringify(snapshot)}\n`;
     if (Buffer.byteLength(text, 'utf8') > this.rotateBytes) {
       this.log('[ledger] snapshot would exceed the rotation cap — not rotating');
@@ -1240,12 +1286,13 @@ export class TaskLedger {
     let recovered = false;
     if (raw === null) {
       raw = this.readLog(`${this.filePath}.1`);
-      if (raw === null) return { skipped: 0, recovered: false };
+      if (raw === null) return { skipped: this.unreadFiles, recovered: false };
       recovered = true;
       this.log('[ledger] live log missing — recovering from the rotated .1 file');
     }
     const lines = raw.split('\n');
-    let skipped = 0;
+    let skipped = this.unreadFiles;
+    let found = false;
     for (const line of lines) {
       if (line.length === 0) continue;
       let parsed: unknown;
@@ -1255,12 +1302,29 @@ export class TaskLedger {
         // A torn last line is the crash-mid-append case; anything else
         // malformed is skipped the same way rather than poisoning the boot.
         skipped += 1;
+        found = true;
         continue;
       }
+      // One whose time was noted is not found again at each start.
+      if (isGap(parsed)) found = false;
       this.apply(parsed);
     }
+    if (found) this.noteGap(recovered);
     if (skipped > 0) this.log(`[ledger] replay skipped ${skipped} unreadable line(s)`);
     return { skipped, recovered };
+  }
+
+  /** Note, once, that lines could not be read. On a line of its own: the next
+   *  entry would else go on in the torn one and be lost with it. */
+  private noteGap(recovered: boolean): void {
+    this.gapAt = this.now();
+    // No live file yet: one with this line alone would hide the rotated one.
+    if (recovered) return;
+    try {
+      fs.appendFileSync(this.filePath, `\n${JSON.stringify({ op: 'gap', at: this.gapAt } satisfies LedgerLine)}\n`, 'utf8');
+    } catch (err) {
+      this.log(`[ledger] could not note the unreadable line(s): ${String(err)}`);
+    }
   }
 
   private readLog(p: string): string | null {
@@ -1269,6 +1333,7 @@ export class TaskLedger {
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
         this.log(`[ledger] read of ${p} failed: ${String(err)}`);
+        this.unreadFiles += 1;
       }
       return null;
     }
@@ -1290,8 +1355,13 @@ export class TaskLedger {
           for (const e of s.entries) if (isEntryShape(e)) this.entries.set(e.id, withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e))));
         }
         this.orphans = Array.isArray(s.orphans) ? s.orphans.filter(isOrphanShape) : [];
+        const lost = (line as { lostUpTo?: unknown }).lostUpTo;
+        if (typeof lost === 'number' && Number.isFinite(lost)) this.gapAt = Math.max(this.gapAt, lost);
         return;
       }
+      case 'gap':
+        if (isGap(parsed)) this.gapAt = Math.max(this.gapAt, parsed.at);
+        return;
       case 'orphaned_event': {
         const ev = (line as { event?: unknown }).event;
         if (isOrphanShape(ev)) this.orphans.push(ev);

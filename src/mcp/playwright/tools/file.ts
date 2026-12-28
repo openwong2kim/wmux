@@ -987,7 +987,7 @@ export function registerFileTools(server: McpServer, deps: BrowserToolDeps): voi
           effect.failure(error),
         );
       }
-    }),
+    }, { download: true }),
   );
 
   // -----------------------------------------------------------------------
@@ -1101,7 +1101,7 @@ export function registerFileTools(server: McpServer, deps: BrowserToolDeps): voi
           isError: true,
         };
       }
-    }),
+    }, { download: true }),
   );
 
   // -----------------------------------------------------------------------

@@ -18,7 +18,7 @@ export interface BotHandPort {
   grant(req: HandGrantRequest): Promise<HandResult<{ grant: HandGrant }>>;
   extend(req: { grantId: string; until: number }): Promise<HandResult<{ grant: HandGrant }>>;
   takeBack(req: { grantId: string } | { botId: string } | { ptyId: string }): Promise<HandResult<{ ended: number }>>;
-  check(req: { workspaceId: string; ptyIds: string[] }): Promise<{ ok: true; panes: HandPaneCheck[] } | { ok: false; code: string; message: string }>;
+  check(req: { workspaceId: string; ptyIds: string[]; botId?: string }): Promise<{ ok: true; panes: HandPaneCheck[] } | { ok: false; code: string; message: string }>;
 }
 
 type Bridge = Partial<Omit<BotHandPort, 'available'>> & { available?: unknown };

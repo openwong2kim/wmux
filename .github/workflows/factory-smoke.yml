@@ -1,0 +1,114 @@
+# Bots at work in a real, isolated wmux: the main process, the daemon, worker
+# panes and the MCP server, with scripted stand-ins for the agents and for
+# GitHub (scripts/factory-smoke.mjs). No account, no model and no remote is
+# used. Not a required check. A scenario that ends without a verdict is red,
+# as one that fails.
+name: Factory smoke
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'src/main/factory/**'
+      - 'src/main/worktask/**'
+      - 'src/main/deck/**'
+      - 'src/main/pipe/handlers/fanout.rpc.ts'
+      - 'src/main/pipe/handlers/room.rpc.ts'
+      - 'src/main/pipe/handlers/bot*.ts'
+      - 'src/main/ipc/rpcInvoke.ts'
+      - 'src/mcp/**'
+      - 'src/shared/bot*.ts'
+      - 'scripts/factory-smoke.mjs'
+      - 'scripts/factory-e2e/**'
+      - 'scripts/factory-graders/**'
+      - 'scripts/factory-scenarios/**'
+      - 'scripts/acp-stub.mjs'
+      - 'scripts/control-wmux.mjs'
+      - 'scripts/lib/control-wmux-lib.mjs'
+      - '.github/workflows/factory-smoke.yml'
+  workflow_dispatch:
+    inputs:
+      scenarios:
+        description: Scenario names, joined by commas
+        default: cross-thread-isolation,reply-in-wake-thread,taint-lane-refused
+
+permissions:
+  contents: read
+
+# A new push ends the run before it. A draft's (skipped) run has a group of its
+# own, as in ci.yml.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.pull_request.draft && '-draft' || '' }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: bots (linux)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      WMUX_TERMINAL_CORE_MODULE: ${{ github.workspace }}/core/wmux-term/dist/native-core/index.cjs
+      SCENARIOS: ${{ inputs.scenarios || 'cross-thread-isolation,reply-in-wake-thread,taint-lane-refused' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        with:
+          node-version: '>=24.21.0 <25'
+          cache: npm
+
+      - name: Use npm 11
+        run: npm install -g npm@11
+
+      # Worker panes run zsh; xvfb is the display.
+      - name: Install zsh and xvfb
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y -o Acquire::Retries=3 zsh xvfb libxss1
+
+      # See the checks job of ci.yml for the key. Restore only.
+      - name: Restore node_modules
+        id: node-modules
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-${{ hashFiles('package-lock.json', 'patches/**', 'scripts/fix-node-pty.js', 'scripts/apply-patches.mjs') }}
+
+      - name: Install dependencies
+        if: steps.node-modules.outputs.cache-hit != 'true'
+        run: npm ci
+
+      - name: Install the Electron binary
+        run: node node_modules/electron/install.js
+
+      # Ubuntu's runner lets no unprivileged program make a user namespace,
+      # which Chromium's sandbox needs unless its helper belongs to root.
+      - name: Give Electron its sandbox
+        run: |
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+
+      - name: Build the terminal core
+        uses: ./.github/actions/terminal-core
+
+      - name: Build the app
+        run: |
+          node scripts/dev-build.mjs --only daemon,web,mcp
+          node e2e/build.mjs
+
+      - name: Run the scenarios
+        run: |
+          mkdir -p "$RUNNER_TEMP/home"
+          HOME="$RUNNER_TEMP/home" SHELL=/usr/bin/zsh xvfb-run -a -s '-screen 0 1440x900x24' node scripts/factory-smoke.mjs --runs 1 --scenario "$SCENARIOS"
+
+      - name: Upload the evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: factory-smoke
+          path: .claude/skills/verify-wmux/evidence/
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: ignore

@@ -162,6 +162,23 @@ describe('DaemonPipeServer', () => {
     expect(res.error).toContain('Unknown method');
   });
 
+  // An app from before their removal still pushes the table on connect, and the
+  // press call was open to any token holder. The daemon registers neither.
+  it.each(['daemon.workspaceFacts.set', 'daemon.approvals.resolve'])('answers an older app\'s %s plainly and keeps serving', async (method) => {
+    const daemon = fs.readFileSync(path.join(__dirname, '..', 'index.ts'), 'utf8');
+    expect(daemon).not.toContain(`onRpc('${method}'`);
+    server.onRpc('daemon.ping', async () => ({ pong: true }));
+    await server.start();
+
+    const old = await sendRpc(pipeName, {
+      id: '6', method, params: { facts: [], seq: 1, lane: { open: false, generation: 1 } }, token: 'test-token-123',
+    });
+    expect(old).toMatchObject({ ok: false, error: `Unknown method: ${method}` });
+
+    const next = await sendRpc(pipeName, { id: '7', method: 'daemon.ping', params: {}, token: 'test-token-123' });
+    expect(next.ok).toBe(true);
+  });
+
   it('should return error for invalid JSON', async () => {
     await server.start();
 
