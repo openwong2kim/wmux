@@ -7,26 +7,31 @@
     <title>wmux</title>
     <authors>openwong2kim</authors>
     <owners>openwong2kim</owners>
-    <projectUrl>https://github.com/openwong2kim/wmux</projectUrl>
+    <projectUrl>https://www.wmux.app</projectUrl>
     <iconUrl>https://raw.githubusercontent.com/openwong2kim/wmux/main/assets/icon.ico</iconUrl>
     <licenseUrl>https://github.com/openwong2kim/wmux/blob/main/LICENSE</licenseUrl>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
     <projectSourceUrl>https://github.com/openwong2kim/wmux</projectSourceUrl>
     <bugTrackerUrl>https://github.com/openwong2kim/wmux/issues</bugTrackerUrl>
-    <tags>terminal multiplexer ai-agent mcp windows electron developer-tools cli</tags>
-    <summary>Windows terminal multiplexer built for AI agents</summary>
+    <tags>ade ai-agent claude-code codex gemini-cli mcp git-worktree terminal multiplexer windows developer-tools cli</tags>
+    <summary>The ADE (agent development environment) for AI agents, native on Windows and macOS. Run Claude Code, Codex, Gemini or any CLI side by side.</summary>
     <description><![CDATA[
-## wmux — Windows Terminal Multiplexer for AI Agents
+## wmux: the ADE for AI agents
 
-Split panes, manage sessions, and run Claude Code / Codex / Gemini CLI side by side.
-Built-in MCP server lets AI agents control terminals programmatically.
+wmux is an agent development environment: a desktop app where AI coding agents work side by side, each in its own pane. Run Claude Code, Codex, Gemini or any other CLI agent in real terminals, native on Windows 10 and 11 with no WSL. It also runs natively on Apple Silicon Macs. MIT licensed.
 
 ### Features
-- Tmux-style keyboard shortcuts (Ctrl+B prefix)
-- Spatial pane navigation
-- Daemon mode with session persistence
-- MCP server for AI agent integration
-- System tray support
+- **One prompt, up to 8 tasks.** Each task gets its own git worktree, branch and agent.
+- **Keep only the hunks you want.** Tick hunks across the diffs and apply them to your working tree in one step.
+- **Fleet.** One list of every agent, with the ones that need you on top.
+- **Bots.** Hand a job to a bot in plain words. It starts Claude Code workers on their own branches, runs the tests and reports back.
+- **Browser for agents.** Agents navigate, click, type and take screenshots through wmux's MCP tools while you watch.
+- **Sessions keep running.** A background daemon owns every terminal, so quitting the app does not stop your agents. After a reboot, a recovered pane offers Resume.
+- **Split panes and tmux-style prefix keys** (Ctrl+B).
+
+wmux sends no telemetry. You install and sign in to the agent CLIs yourself.
+
+Website: https://www.wmux.app
     ]]></description>
     <releaseNotes>https://github.com/openwong2kim/wmux/releases</releaseNotes>
   </metadata>
