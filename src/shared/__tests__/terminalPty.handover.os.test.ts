@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadNativeTerminalCore, nativeCorePath, type HandedPane, type NativePaneHolder, type PanesHeld } from '../nativeTerminalCore';
+import { bindViewerHold } from '../../daemon/viewerHold';
 import { deliberateSleep } from '../../test-utils/waitFor';
 import { adoptTerminalPty, bundledConptyPath, spawnTerminalPty, type TerminalPty } from '../terminalPty';
 
@@ -176,6 +177,27 @@ describe.runIf(native)('a pane whose move is called off', () => {
     expect(text).toBe(left);
     pty.resume();
     await until(() => numbers(text).length > numbers(left).length + 20);
+  }, 60_000);
+
+  it('goes on when only a viewer asked to hold it while its output was left', async () => {
+    const pty = spawnTerminalPty(process.execPath, [counter], { cols: 100, rows: 30, useConptyDll: true }) as TerminalPty;
+    open.push(pty);
+    let text = '';
+    pty.onData((d) => { text += d; });
+    await until(() => numbers(text).length > 20);
+    const pipe: { onHoldChange?: (held: boolean) => boolean } = {};
+    bindViewerHold(pipe, () => pty, () => true);
+    const leaving = pty.handover!.leaveOutput();
+    expect(pipe.onHoldChange?.(true)).toBe(false);
+    await leaving;
+    pty.handover!.resumeOutput();
+    expect(pty.outputHeld).toBe(false);
+    const left = numbers(text).length;
+    await until(() => numbers(text).length > left + 20);
+    // From here on the viewer's hold counts again, and its release lets the pane go on.
+    expect(pipe.onHoldChange?.(true)).toBe(true);
+    pipe.onHoldChange?.(false);
+    expect(pty.outputHeld).toBe(false);
   }, 60_000);
 });
 

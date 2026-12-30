@@ -28,8 +28,10 @@ export function bindViewerHold(
     if (!target?.hold || !target.release) return false;
     if (held && isCurrent()) {
       target.hold(reason);
-      // An ended PTY takes no hold.
-      return target.outputHeld === true;
+      if (target.outputHeld === true) return true;
+      // An ended PTY takes no hold. One whose output is being left for a move keeps the
+      // reason for when the move is called off, but the pipe, told false, would never
+      // drop it: so it goes here, and the pipe asks again with the next output.
     }
     target.release(reason);
     return false;
