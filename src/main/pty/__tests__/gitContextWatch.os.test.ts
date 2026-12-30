@@ -1516,6 +1516,41 @@ describe('GitContextWatcher offLoop (the daemon)', () => {
     expect(reads.length).toBe(after);
   }, 20_000);
 
+  it('a watch that fails while its pane is moving to another folder is not polled', async () => {
+    const [old, next] = [tmp(), tmp()];
+    initFakeRepo(old, 'old');
+    let fail: (() => void) | undefined;
+    const factory: GitWatchFactory = () => ({
+      close() { /* nothing to close */ },
+      on(_event: 'error', listener: () => void) { fail = listener; return this; },
+    });
+    let answerOpen: (() => void) | undefined;
+    let readsOfOld = 0;
+    const io: ProbeIo = (probe) => {
+      if (probe.path.startsWith(next)) return new Promise(() => undefined); // the new folder does not answer
+      readsOfOld++;
+      // The second open is the question whether the folder is still there.
+      if (probe.op === 'open' && fail) return new Promise((resolve) => { answerOpen = () => resolve('opened'); });
+      return asyncIo(probe);
+    };
+    // A reader for each question, so that none waits behind the one held here.
+    const w = new GitContextWatcher(factory, {
+      readers: () => ({ read: (probe) => io(probe), outstanding: 0, close() { /* nothing to close */ } }),
+      offLoop: true,
+    });
+    watchers.push(w);
+    w.on('git', (e) => events.push(e));
+    w.update('s1', old);
+    await waitFor(() => events.length > 0);
+    fail?.();
+    await waitFor(() => answerOpen !== undefined);
+    w.update('s1', next);
+    const before = readsOfOld;
+    answerOpen?.();
+    await new Promise((resolve) => setTimeout(resolve, REMOTE_POLL_MS + 500));
+    expect(readsOfOld).toBe(before);
+  }, 15_000);
+
   it('an existing repo still gets its branch, and a HEAD switch is read through the reader', async () => {
     const root = tmp();
     initFakeRepo(root, 'main');

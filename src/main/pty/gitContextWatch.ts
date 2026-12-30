@@ -895,8 +895,9 @@ export class GitContextWatcher extends EventEmitter {
     try {
       if ((await this.probe({ op: 'open', path: target })) !== 'opened') return;
     } catch { /* no answer in time: the poll backs off until there is one */ }
-    // Removed, or replaced by a newer watch, meanwhile.
+    // Removed, replaced by a newer watch, or on the way to another folder, meanwhile.
     if (this.sessions.get(sessionId) !== watch || watch.watcher) return;
+    if ((this.pending.get(sessionId)?.cwd ?? watch.cwd) !== watch.cwd) return;
     watch.watcher = this.poll(sessionId, watch);
     // Outside a repo, "no branch" is known again: the poll sees a `.git` appear.
     if (!watch.repo) this.readAndEmit(sessionId, watch);
