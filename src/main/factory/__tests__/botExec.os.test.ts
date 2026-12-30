@@ -418,7 +418,7 @@ describe('the attended rule and the decision on each tool', () => {
     // A wake that cannot be told clean holds the signed-in mark: the refusal says so.
     startConversation('bot-1', { tainted: false, signedIn: false });
     holdSignedInForWake('bot-1');
-    expect(evaluateBotExecTool('Bash', { command: 'ls' }, ctx())).toMatchObject({ ok: false, layer: 'attended', reason: expect.stringContaining('holds data from a signed-in task') });
+    expect(evaluateBotExecTool('Bash', { command: 'ls' }, ctx())).toMatchObject({ ok: false, layer: 'attended', reason: expect.stringContaining('may hold data from a signed-in task') });
     releaseWakeHold('bot-1');
     __resetConversationMarksForTesting();
     expect(runningWakeAttended('bot-1')).toBe(false);

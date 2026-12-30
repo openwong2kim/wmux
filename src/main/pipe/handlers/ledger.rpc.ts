@@ -167,7 +167,7 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
     // the row and its fact would not say so.
     const mayHold = (row: LedgerEntry | null | undefined): boolean => !!ctx?.bot && (!!text(params.summary) || !!text(params.reason) || params.evidence !== undefined)
       && !(row && taskSignedIn(row)) && maybeSignedInNoted(ctx.bot.botId);
-    const notWritten = (botId: string) => deny('NOT_AUTHORIZED', `ledger.update: ${signedInRefusal('write a summary, a reason or evidence on a task that used no signed-in connection (the status alone is taken)', botId)}`);
+    const notWritten = (botId: string, words: string) => deny('NOT_AUTHORIZED', `ledger.update: ${signedInRefusal(`write ${words} on a task that used no signed-in connection`, botId)}. Nothing of this update was written, the status included; to set the status, send it alone`);
     if (ctx?.bot) {
       const row = ledgerOf().get(taskId);
       const origin = row?.dispatch?.origin;
@@ -185,9 +185,9 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
       // that 1:1, stay allowed.
       if ((text(params.summary) || params.evidence !== undefined) && !taskSignedIn(row)
         && (deps.signedIn ?? conversationSignedIn)(ctx.bot.botId) !== false) {
-        return deny('NOT_AUTHORIZED', `ledger.update: ${signedInRefusal('write a summary on a task that used no signed-in connection', ctx.bot.botId)}`);
+        return notWritten(ctx.bot.botId, 'a summary');
       }
-      if (mayHold(row)) return notWritten(ctx.bot.botId);
+      if (mayHold(row)) return notWritten(ctx.bot.botId, 'a summary, a reason or evidence');
     }
     // Its worker gets the row back on its next report, the bot's words with it:
     // from a conversation that read both outside text and a connected folder
@@ -221,7 +221,7 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
     // Judged again after the awaits, in the tick that writes.
     if (ctx?.bot && guestWake(ctx.bot.botId) !== false) return deny('NOT_AUTHORIZED', `ledger.update: ${GUEST_TURN_STARTS_NO_WORKERS}`);
     if (!gone && wordsFromBoth()) return deny('NOT_AUTHORIZED', BOTH_WRITES_NO_WORDS);
-    if (ctx?.bot && mayHold(ledgerOf().get(taskId))) return notWritten(ctx.bot.botId);
+    if (ctx?.bot && mayHold(ledgerOf().get(taskId))) return notWritten(ctx.bot.botId, 'a summary, a reason or evidence');
     const res = await ledgerOf().update({
       id: taskId,
       status,

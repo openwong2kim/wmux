@@ -138,7 +138,7 @@ describe('ledger.update', () => {
       startConversation('bot-0000000a', { tainted: false, signedIn: false }, { fresh: true, maybeSignedIn: true });
       const may = async (params: Record<string, unknown>) => (await (own.get('ledger.update') as Handler)({ status: 'cancelled', expectedRev: 1, ...params }, ctx)) as { ok: boolean };
       for (const words of [{ summary: 'Acme owes 82,000' }, { reason: 'Acme owes 82,000' }, { evidence: { items: [{ kind: 'inspection', summary: 'Acme', status: 'verified' }] } }]) {
-        expect(await may({ taskId: 'wtask-may', ...words })).toMatchObject({ ok: false, error: { message: expect.stringContaining('the status alone is taken') } });
+        expect(await may({ taskId: 'wtask-may', ...words })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/this conversation may hold data from a signed-in task, .*Nothing of this update was written, the status included; to set the status, send it alone$/) } });
       }
       expect(ledger.get('wtask-may')?.rev).toBe(1);
       expect(await may({ taskId: 'wtask-may' })).toMatchObject({ ok: true });
