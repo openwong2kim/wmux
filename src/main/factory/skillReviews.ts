@@ -46,7 +46,9 @@ export interface SkillReview {
   cardId?: string;
   /** Where the text came from, when not from the bot itself. */
   origin?: SkillWindowView['origin'];
-  /** Asked for in a conversation that had read outside text: the owner's
+  /** Asked for in a conversation that may hold something from a signed-in app. */
+  maybeSignedIn?: true;
+  /** Asked for in a conversation that saves nothing by itself: the owner's
    *  message (one proposal per message) and its start, as the window quotes it. */
   ownerCardId?: string;
   asked?: string;

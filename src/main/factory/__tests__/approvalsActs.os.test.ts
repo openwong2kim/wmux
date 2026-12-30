@@ -21,6 +21,7 @@ import { ActExecutor, readIssue, readLogin, readPull, readRepo, RECONCILE_AFTER_
 import { actMarker } from '../actPayload';
 import { readReleaseAsk } from '../releaseAct';
 import { FakeGithub, type FakeIssue } from './fakeGithubActs';
+import { __resetConversationMarksForTesting, startConversation } from '../conversationMarks';
 import { handlePhoneBotApprovalCommand } from '../../phone/PhoneBotApprovals';
 import { PHONE_APPROVAL_ACTIONS, PHONE_BOT_APPROVAL_COMMAND, PHONE_BOT_APPROVAL_DECIDE_COMMAND, parsePhoneBotApproval } from '../../../shared/phoneBotApprovals';
 
@@ -425,6 +426,14 @@ describe('asking for an act', () => {
     const r = rig({ wake: { signedIn: true } });
     const req = await r.ask(COMMENT);
     expect(r.cardBody(req.cardId)).toContain('holds data from a task you signed in to');
+    // One that only may hold such data says that.
+    startConversation(DEV.id, { tainted: false, signedIn: false }, { fresh: true, maybeSignedIn: true });
+    try {
+      const maybe = rig({ wake: { signedIn: false } });
+      expect(maybe.cardBody((await maybe.ask(COMMENT)).cardId)).toContain('may hold something from an app you are signed in to');
+    } finally {
+      __resetConversationMarksForTesting();
+    }
   });
 });
 

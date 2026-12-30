@@ -38,7 +38,7 @@ import { BOT_EVENT } from '../../../../shared/bot';
 import { DISMISSED_ANSWER } from '../../../factory/handoffRouter';
 import { WakeTaint } from '../../../factory/wakeTaint';
 import { createFactLog, getFactLog, setFactLog } from '../../../factory/factLog';
-import { TAINTED_CONVERSATION_SAVES_NOTHING, __resetConversationMarksForTesting, conversationFolders, conversationRemembers, foldersOfOrigins, noteConversationSaved, setConversationMarkSaver, setSavedTextFolders, startConversation } from '../../../factory/conversationMarks';
+import { TAINTED_CONVERSATION_SAVES_NOTHING, __resetConversationMarksForTesting, conversationFolders, conversationRemembers, foldersOfOrigins, noteConversationSaved, noteWordsShown, setConversationMarkSaver, setSavedTextFolders, startConversation, takeMarkRefusals } from '../../../factory/conversationMarks';
 import { persisterWritesSettled } from '../../../factory/versionedFile';
 import type { Handoff } from '../../../../shared/handoff';
 import type { ThreadId } from '../../../../shared/room';
@@ -418,6 +418,19 @@ describe('bot.setJob', () => {
       expect(r.posted).toEqual([]);
       await r.store.flush();
     }
+  });
+
+  it.each([false, true])('nor from a conversation that may hold something from a signed-in app (a wake\'s own: %s)', async (ofWake) => {
+    const r = rigJob({ state: 'running', reason: { kind: 'human' } });
+    startConversation(r.botId, { tainted: false, signedIn: false }, { ofWake });
+    expect(await r.call({ job: 'Sort the issues.' })).toMatchObject({ ok: true });
+    noteWordsShown(r.botId, { botId: r.botId, conversation: 'mail-turn', tainted: true, signedIn: true, ofWake: true });
+    takeMarkRefusals(r.botId);
+    expect(await r.call({ job: 'Other.' })).toEqual({ ok: false, code: 'not_authorized', message: TAINTED_CONVERSATION_SAVES_NOTHING });
+    expect([...takeMarkRefusals(r.botId)]).toEqual(['maybeSignedIn']);
+    expect(r.store.get(r.botId)?.job).toBe('Sort the issues.');
+    __resetConversationMarksForTesting();
+    await r.store.flush();
   });
 
   it('a bot sets its job while it reads the owner\'s answer to its question (the greeting asks for it); any other handoff is refused', async () => {

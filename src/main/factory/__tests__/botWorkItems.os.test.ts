@@ -13,7 +13,7 @@ import type { LedgerEntry } from '../../../shared/ledger';
 import type { RpcContext } from '../../../shared/rpc';
 import type { FactoryRouter } from '../factoryHost';
 import type { GuestProvenance } from '../wakeTaint';
-import { __resetConversationMarksForTesting, conversationFolders, conversationNoted, conversationRemembers, foldersOfOrigins, noteConversationSaved, setConversationMarkSaver, setSavedTextFolders, startConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, conversationFolders, conversationNoted, conversationRemembers, foldersOfOrigins, noteConversationSaved, noteWordsShown, setConversationMarkSaver, setSavedTextFolders, startConversation, takeMarkRefusals } from '../conversationMarks';
 import { getSavedFrom } from '../savedFrom';
 
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp', isPackaged: false, on: vi.fn() }, ipcMain: { handle: vi.fn(), on: vi.fn() } }));
@@ -97,6 +97,19 @@ describe('work_item text from wakes that took in outside text', () => {
     convTainted = false;
     guest = 'unknown' as GuestProvenance;
     expect(await call({ action: 'add', title: 'a' })).toMatchObject({ ok: false, code: 'FAILED_PRECONDITION' });
+  });
+
+  it.each([false, true])('refuses text from a conversation that may hold something from a signed-in app, and keeps status moves (a wake\'s own: %s)', async (ofWake) => {
+    const { call, store } = harness();
+    startConversation(BOT, { tainted: false, signedIn: false }, { ofWake });
+    expect(await call({ action: 'add', title: 'Ship the parser' })).toMatchObject({ ok: true });
+    noteWordsShown(BOT, { botId: BOT, conversation: 'mail-turn', tainted: true, signedIn: true, ofWake: true });
+    takeMarkRefusals(BOT);
+    expect(await call({ action: 'update', n: 1, note: 'x' })).toMatchObject({ ok: false, code: 'FAILED_PRECONDITION', message: expect.stringContaining('may hold something from a signed-in app') });
+    expect([...takeMarkRefusals(BOT)]).toEqual(['maybeSignedIn']);
+    expect(await call({ action: 'update', n: 1, status: 'working' })).toMatchObject({ ok: true });
+    expect(store.read(BOT)!.items[0].note).toBeUndefined();
+    __resetConversationMarksForTesting();
   });
 
   it('fails closed when the gate throws, and judges the gate again inside the write', async () => {

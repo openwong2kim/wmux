@@ -67,7 +67,7 @@ import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerA
 import { guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
 import { getBotRuntime, onBotRemoved } from '../../factory/BotRuntime';
 import { expireRemovedNotes, readRemovedNotes, removedTexts } from '../../factory/botMemoryRemoved';
-import { noteFoldersShown, saveConversationNotes, conversationMarks, conversationSignedIn, noteMarkRefusal, type ConversationMarks } from '../../factory/conversationMarks';
+import { noteFoldersShown, saveConversationNotes, conversationMarks, conversationSignedIn, noteMarkRefusal, savesHeldBy, type ConversationMarks } from '../../factory/conversationMarks';
 import { getSavedFrom, savingFromConversation, setKeptTexts } from '../../factory/savedFrom';
 import { savedElsewhere, savedTextsOf } from '../../factory/rememberedTexts';
 import { sameRequestBefore } from '../../factory/earlierRuns';
@@ -90,9 +90,9 @@ function isTarget(v: unknown): v is MemoryTarget {
 
 export const MEMORY_GUEST_REFUSAL = 'this turn comes from an external guest\'s message (or wmux cannot tell where it came from), and such a turn saves no memory; tell the owner what you would remember';
 export const MEMORY_TAINT_REFUSAL = 'this turn started from outside text (a pull request, an issue, CI, or work that read them), or wmux cannot tell where it started, and such a turn saves no memory; save it in a turn the owner starts';
-export const MEMORY_CONVERSATION_REFUSAL = 'this conversation has run a turn started from outside text or by a guest (or wmux cannot tell), and such a conversation saves no memory until a fresh one starts; tell the owner what you would remember';
+export const MEMORY_CONVERSATION_REFUSAL = 'this conversation has run a turn started from outside text or by a guest, or may hold something from a signed-in app (or wmux cannot tell), and such a conversation saves no memory until a fresh one starts; tell the owner what you would remember, or ask the owner to write it as a message here: then it goes on a card';
 export const MEMORY_USER_REFUSAL = 'a change to the owner\'s profile is proposed in a turn on the owner\'s words (their message, their button, or their answer to your question); propose it then, or keep it in your own notes (target memory)';
-export const BOT_MEMORY_PENDING = 'Waiting for the owner: this conversation has read outside text, so the change is on an approval card that shows it, and only their Approve writes it to your notes. The entries below are your notes as they stand now.';
+export const BOT_MEMORY_PENDING = 'Waiting for the owner: this conversation has read outside text or may hold something from a signed-in app, so the change is on an approval card that shows it, and only their Approve writes it to your notes. The entries below are your notes as they stand now.';
 export const OWNER_PROFILE_PENDING = 'Waiting for the owner: their approval card shows this change, and their Approve applies it (every bot\'s next session starts with it). The entries below are the profile as it stands now.';
 
 /** The reason of the wake `botId` is running now, when the queue and the
@@ -156,14 +156,14 @@ function proposeToOwner(bot: BotBinding, change: MemoryChange): ReturnType<NonNu
   return service ? service.proposeOwnerProfile(bot, change) : { ok: false, code: 'not_started', message: 'approvals are not running yet' };
 }
 
-function refuseConversation(botId: string): Refusal {
-  noteMarkRefusal(botId, 'tainted');
+function refuseConversation(botId: string, by: 'tainted' | 'maybeSignedIn'): Refusal {
+  noteMarkRefusal(botId, by);
   return refuse('not_authorized', MEMORY_CONVERSATION_REFUSAL);
 }
 
 /** Why the bot's running wake may not write `target`, or how it may: at
  *  once (`card` null), or on the owner's card the wake runs on, for a
- *  conversation that took in outside text. Fails closed: anything the gate
+ *  conversation that saves nothing by itself (savesHeldBy). Fails closed: anything the gate
  *  cannot tell refuses. */
 export function memoryWriteGate(botId: string, target: MemoryTarget, deps: Pick<MemoryHandlerDeps, 'guestWake' | 'tainted' | 'wakeReason' | 'ownerAnswer' | 'conversation' | 'signedIn' | 'ownerCard'>): Refusal | { card: OwnerCardProof | null; ownerWords?: boolean } {
   try {
@@ -171,12 +171,13 @@ export function memoryWriteGate(botId: string, target: MemoryTarget, deps: Pick<
     if ((deps.tainted ?? runningWakeTainted)(botId) !== false) return refuse('not_authorized', MEMORY_TAINT_REFUSAL);
     const marks = (deps.conversation ?? conversationMarks)(botId);
     if (!marks) return refuse('not_authorized', MEMORY_CONVERSATION_REFUSAL);
-    if (marks.tainted) {
+    const held = savesHeldBy(botId, () => marks.tainted);
+    if (held) {
       // Only the owner's own message, and never from a conversation holding
       // what a signed-in task read (a note could carry it out).
-      if ((deps.signedIn ?? conversationSignedIn)(botId) !== false) return refuseConversation(botId);
+      if ((deps.signedIn ?? conversationSignedIn)(botId) !== false) return refuseConversation(botId, held);
       const card = (deps.ownerCard ?? runningOwnerCardProof)(botId);
-      return card ? { card } : refuseConversation(botId);
+      return card ? { card } : refuseConversation(botId, held);
     }
     const reason = (deps.wakeReason ?? runningWakeReason)(botId);
     const owners = reason?.kind === 'human' || reason?.kind === 'manual'

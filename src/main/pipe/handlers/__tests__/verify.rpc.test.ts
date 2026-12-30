@@ -176,6 +176,20 @@ describe('verify.recordVerdict — bot path', () => {
     expect(record).not.toHaveBeenCalled();
   });
 
+  it('nor does one that may hold something from a signed-in app; the refusal says what the merge lane waits for', async () => {
+    const ports = { signedIn: undefined, guestWake: () => false as const, profile: () => verifierProfile(), ledgerRow: () => row() };
+    try {
+      startConversation(BOT.botId, { tainted: false, signedIn: false }, { fresh: true, maybeSignedIn: true });
+      const held = botSetup(row(), verifierProfile(), { bot: ports });
+      expect(await held.call(BOT_INPUT, BOT_CTX)).toMatchObject({ ok: false, code: 'surface', message: expect.stringContaining('until the owner starts a new conversation') });
+      expect(held.record).not.toHaveBeenCalled();
+      startConversation(BOT.botId, { tainted: false, signedIn: false }, { fresh: true });
+      expect(await botSetup(row(), verifierProfile(), { bot: ports }).call(BOT_INPUT, BOT_CTX)).toMatchObject({ ok: true });
+    } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
   it('a conversation that read outside text and a connected folder records no verdict; one that read only the folder keeps it with the verdict', async () => {
     setConversationMarkSaver(async () => undefined);
     try {

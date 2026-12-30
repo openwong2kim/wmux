@@ -12,7 +12,7 @@ import { stopFactoryWork, __resetFactoryStopForTesting } from '../factoryStop';
 import { workflowWorkerPrompt } from '../workflowPrompt';
 import { setRedactedSecrets, __resetRedactedSecretsForTesting } from '../secretRedaction';
 import { WakeTaint } from '../wakeTaint';
-import { __resetConversationMarksForTesting, conversationFolders, noteConversationSaved, setConversationMarkSaver, startConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, conversationFolders, noteConversationSaved, noteWordsShown, setConversationMarkSaver, startConversation, takeMarkRefusals } from '../conversationMarks';
 import { composeBotWorkerPrompt } from '../../worktask/botFanoutPresets';
 import { FANOUT_PROMPT_MAX_BYTES } from '../../../shared/workTask';
 import { WORKFLOW_RPC, WORKFLOW_LIMITS, workflowReadyFactId, type BotWorkflow } from '../../../shared/botWorkflow';
@@ -619,4 +619,17 @@ describe('strict ledger completion provenance', () => {
     expect(workflowTaskResult({ ...row, gate: { ...row.gate!, headSha: 'b'.repeat(40) } })).toBeNull();
     expect(workflowTaskResult({ ...row, reportedAtRev: 99 })).toBeNull();
   });
+});
+
+it.each([false, true])('workflow.create saves none from a conversation that may hold something from a signed-in app (a wake\'s own: %s)', async (ofWake) => {
+  const store = open();
+  const h = harness(store);
+  startConversation(owner.botId, { tainted: false, signedIn: false }, { ofWake });
+  expect(await h.call(WORKFLOW_RPC.create, input)).toMatchObject({ ok: true });
+  noteWordsShown(owner.botId, { botId: owner.botId, conversation: 'mail-turn', tainted: true, signedIn: true, ofWake: true });
+  takeMarkRefusals(owner.botId);
+  expect(await h.call(WORKFLOW_RPC.create, { ...input, clientWorkflowId: 'plan-b' })).toMatchObject({ ok: false, message: expect.stringContaining('may hold something from a signed-in app') });
+  expect([...takeMarkRefusals(owner.botId)]).toEqual(['maybeSignedIn']);
+  expect(store.list(owner.botId, owner.workspaceId)).toHaveLength(1);
+  __resetConversationMarksForTesting();
 });

@@ -75,7 +75,7 @@ describe('ledger.update — bot scope', () => {
     await ledger.register({ id: 't-signed', taskWorkspaceId: 'ws-t5', ownerWorkspaceId: 'ws-bot', title: 'read the page', dispatch: { origin: { kind: 'bot', botId: 'bot-0000000a' }, preset: 'research', connectors: ['notion'], gatewayConnectors: ['notion'] } });
     for (const words of [{ summary: 'Q3 revenue 4.2M' }, { evidence: { items: [] } }]) {
       expect(await guarded({ taskId: 't-mine', status: 'failed', expectedRev: 1, ...words }, bot('bot-0000000a')))
-        .toMatchObject({ ok: false, error: { code: 'NOT_AUTHORIZED', message: expect.stringContaining('holds data from a signed-in task, so it can\'t write a summary on a task that used no signed-in connection') } });
+        .toMatchObject({ ok: false, error: { code: 'NOT_AUTHORIZED', message: expect.stringMatching(/holds data from a signed-in task, so it can't write a summary on a task that used no signed-in connection; .*Nothing of this update was written, the status included/) } });
     }
     expect(ledger.get('t-mine')?.summary).toBeUndefined();
     expect(await guarded({ taskId: 't-signed', status: 'failed', expectedRev: 1, summary: 'Q3 revenue 4.2M' }, bot('bot-0000000a'))).toMatchObject({ ok: true });

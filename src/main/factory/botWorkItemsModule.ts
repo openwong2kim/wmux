@@ -26,7 +26,7 @@ import { liveTaskPrs } from './botTasks';
 import { getBotDirectory } from './botStore';
 import { getBotRuntime } from './BotRuntime';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeTainted, type GuestProvenance } from './wakeTaint';
-import { noteFoldersShown, saveConversationNotes, TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, markConversation, noteMarkRefusal } from './conversationMarks';
+import { noteFoldersShown, saveConversationNotes, TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, markConversation, noteMarkRefusal, savesHeldBy } from './conversationMarks';
 import { itemTexts } from './rememberedTexts';
 import { getSavedFrom, savingFromConversation } from './savedFrom';
 import { getTaskLedger } from '../deck/taskLedgerHost';
@@ -99,8 +99,9 @@ export function workItemTextRefusal(botId: string, p: Pick<WorkItemPorts, 'guest
   try {
     if (p.guestSourced(botId) !== false) return GUEST_TURN_STARTS_NO_WORKERS;
     if (p.wakeTainted(botId) !== false) return WORK_ITEM_TEXT_REFUSAL;
-    if (p.conversationTainted(botId) !== false) {
-      noteMarkRefusal(botId, 'tainted');
+    const held = savesHeldBy(botId, (id) => p.conversationTainted(id));
+    if (held) {
+      noteMarkRefusal(botId, held);
       return `${WORK_ITEM_TEXT_REFUSAL} (${TAINTED_CONVERSATION_SAVES_NOTHING})`;
     }
     return null;

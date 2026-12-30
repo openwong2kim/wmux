@@ -107,7 +107,7 @@ import {
   type KeyUseClosed,
 } from '../../shared/botApproval';
 import type { FactoryRefusal } from '../../shared/botSurface';
-import { SKILL_CARD_LINES } from '../../shared/botSkill';
+import { MEMORY_CARD_WORDS, SKILL_CARD_LINES } from '../../shared/botSkill';
 import type { Fact, FactDraft } from '../../shared/facts';
 import type { MergeEffect } from '../../shared/moaDecision';
 import type { PrLaneFacts } from '../../shared/prReview';
@@ -124,7 +124,7 @@ import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
 import { botRepo } from '../../shared/repoKey';
 import { laneRefusalCodes, laneRefusalLine } from './laneRefusalText';
-import { cardMarksAfter, cardMarksOf, noteWordsShown, saveConversationNotes, wordsHeldBack } from './conversationMarks';
+import { cardMarksAfter, cardMarksOf, conversationTainted, maybeSignedInNoted, noteWordsShown, saveConversationNotes, wordsHeldBack } from './conversationMarks';
 import { wakeReplyTo, type RoomWriter } from './roomWriter';
 import { skillFilesDiff, skillHash } from './botSkills';
 import { parseSkillFrontmatter } from './skillFrontmatter';
@@ -630,15 +630,15 @@ export function skillCardLines(update: boolean, diff: string, room: number): str
 }
 
 const OWNER_PROFILE_TITLE: Readonly<Record<MemoryChange['action'], string>> = {
-  add: 'Add this to your profile?',
-  replace: 'Change this in your profile?',
-  remove: 'Remove this from your profile?',
+  add: MEMORY_CARD_WORDS.profileAdd,
+  replace: MEMORY_CARD_WORDS.profileReplace,
+  remove: MEMORY_CARD_WORDS.profileRemove,
 };
 
 const BOT_MEMORY_TITLE: Readonly<Record<MemoryChange['action'], string>> = {
-  add: 'Add this to the bot\'s notes?',
-  replace: 'Change this in the bot\'s notes?',
-  remove: 'Remove this from the bot\'s notes?',
+  add: MEMORY_CARD_WORDS.notesAdd,
+  replace: MEMORY_CARD_WORDS.notesReplace,
+  remove: MEMORY_CARD_WORDS.notesRemove,
 };
 
 function textBlock(text: string): string[] {
@@ -650,23 +650,26 @@ function textBlock(text: string): string[] {
  *  the exact entry (replace: as it reads, then as it would), each in a
  *  fence no backtick run in it can close. `shared` says who reads it (the
  *  bot's own notes: that bot). Pure. */
-export function ownerProfileCardLines(change: MemoryChange, shared = 'Every bot of yours reads your profile when its session starts.'): string[] {
+export function ownerProfileCardLines(change: MemoryChange, shared: string = MEMORY_CARD_WORDS.profile): string[] {
   const block = textBlock;
   if (change.action === 'add') {
-    return ['', `Approve to add this entry; Deny drops it. ${shared}`, '', ...block(change.text ?? '')];
+    return ['', `${MEMORY_CARD_WORDS.add} ${shared}`, '', ...block(change.text ?? '')];
   }
   if (change.action === 'remove') {
-    return ['', `Approve to remove this entry; Deny keeps it. ${shared}`, '', ...block(change.old ?? '')];
+    return ['', `${MEMORY_CARD_WORDS.remove} ${shared}`, '', ...block(change.old ?? '')];
   }
-  return ['', `Approve to replace this entry; Deny keeps it as it is. ${shared}`, '', 'Now:', ...block(change.old ?? ''), '', 'Becomes:', ...block(change.text ?? '')];
+  return ['', `${MEMORY_CARD_WORDS.replace} ${shared}`, '', MEMORY_CARD_WORDS.now, ...block(change.old ?? ''), '', MEMORY_CARD_WORDS.becomes, ...block(change.text ?? '')];
 }
 
 /** The lines an owner-asked card starts with (proposeOwnerAsked): why it is
- *  asked, and the owner's own message it was asked on. Pure. */
-export function ownerAskedLines(excerpt: string): string[] {
+ *  asked, and the owner's own message it was asked on. `signedIn`: the
+ *  conversation may hold something from a signed-in app, and with `only` it
+ *  read no outside text. Pure. */
+export function ownerAskedLines(excerpt: string, signedIn: 'only' | 'too' | null = null): string[] {
   return [
     '',
-    SKILL_CARD_LINES.ownerAsked,
+    ...(signedIn ? [SKILL_CARD_LINES.signedIn, ''] : []),
+    signedIn === 'only' ? SKILL_CARD_LINES.yourAsk : SKILL_CARD_LINES.ownerAsked,
     ...textBlock(excerpt),
   ];
 }
@@ -766,7 +769,7 @@ export const ACT_TITLE_MAX = 256;
 /** An act card's lines after the bot's: what Approve does, then the target's
  *  GitHub title as context (fence `text`), then each payload field in its
  *  own `wmux-payload` fence, in order (actPayload.ts). Pure. */
-export function actCardLines(act: Exclude<ApprovalAct, ApprovalReleaseAct>, fields: readonly string[], o: { login: string; repoKey: string; signedIn: boolean }): string[] {
+export function actCardLines(act: Exclude<ApprovalAct, ApprovalReleaseAct>, fields: readonly string[], o: { login: string; repoKey: string; signedIn: boolean | 'maybe' }): string[] {
   const secs = Math.round(APPROVAL_UNDO_MS / 1000);
   const when = `${secs} s after you approve (Undo until then)`;
   const target = act.kind === 'issue_create' ? '' : act.kind === 'pr_close' || (act.kind === 'comment' && act.target === 'pr') ? prName(o.repoKey, act.number) : `issue #${act.number}`;
@@ -778,7 +781,7 @@ export function actCardLines(act: Exclude<ApprovalAct, ApprovalReleaseAct>, fiel
         ? `Approve to close ${target} as ${act.stateReason === 'not_planned' ? 'not planned' : 'completed'} as @${o.login}, ${when}.`
         : `Approve to close ${target} without merging as @${o.login}, ${when}. It can be reopened; its branch stays.`;
   const lines = ['', what];
-  if (o.signedIn) lines.push('This bot\'s conversation holds data from a task you signed in to: check that the text shares none of it.');
+  if (o.signedIn) lines.push(`This bot's conversation ${o.signedIn === 'maybe' ? 'may hold something from an app you are signed in to' : 'holds data from a task you signed in to'}: check that the text shares none of it.`);
   if (act.kind !== 'issue_create') lines.push('', `${target} on GitHub:`, ...fencedLines(withoutHiddenText(act.title), CONTEXT_FENCE_INFO));
   for (const f of fields) lines.push('', ...fencedLines(f, PAYLOAD_FENCE_INFO));
   return lines;
@@ -851,7 +854,7 @@ function joinWords(words: readonly string[]): string {
  *  is marked Latest, the workflows the tag push also starts, what main read when the bot asked (the default branch,
  *  the checks, package.json's version), then each payload field in its own
  *  `wmux-payload` fence, in order. Pure. */
-export function releaseCardLines(act: ApprovalReleaseAct, fields: readonly string[], o: { login: string; facts: Pick<ReleaseAsk, 'behindBy' | 'checks' | 'version' | 'alsoRuns'>; signedIn: boolean }): string[] {
+export function releaseCardLines(act: ApprovalReleaseAct, fields: readonly string[], o: { login: string; facts: Pick<ReleaseAsk, 'behindBy' | 'checks' | 'version' | 'alsoRuns'>; signedIn: boolean | 'maybe' }): string[] {
   const secs = Math.round(APPROVAL_UNDO_MS / 1000);
   const when = `${secs} s after you approve (Undo until then)`;
   const at = act.targetSha.slice(0, 7);
@@ -878,7 +881,7 @@ export function releaseCardLines(act: ApprovalReleaseAct, fields: readonly strin
     : CHECK_WORDS[o.facts.checks];
   lines.push('', `Default branch ${act.defaultBranch}: ${behind}.`, `Checks on ${at}: ${checks}.`);
   if (o.facts.version) lines.push(`package.json version: ${o.facts.version}.`);
-  if (o.signedIn) lines.push('This bot\'s conversation holds data from a task you signed in to: check that the title and notes share none of it.');
+  if (o.signedIn) lines.push(`This bot's conversation ${o.signedIn === 'maybe' ? 'may hold something from an app you are signed in to' : 'holds data from a task you signed in to'}: check that the title and notes share none of it.`);
   lines.push('', act.mode === 'release'
     ? 'The blocks are the tag, the commit, the release\'s title, its notes, and release or prerelease.'
     : `The blocks are the tag, the commit, and the ${act.workflows.length === 1 ? 'workflow' : 'workflows'} it starts.`);
@@ -1314,7 +1317,7 @@ export class ApprovalService {
         : actPin.kind === 'release' ? releaseFields(actPin)
           : [];
     const reason = withoutOwnerQuotes(given, this.ownerTexts(bot.workspaceId)) || `${ACTION_TITLE[act]} ${subject({ action: act, repoKey, prNumber, issueNumber, act: actPin })}.`;
-    const signedIn = signedInWake(wake) || signedInWake(still);
+    const signedIn = signedInWake(wake) || signedInWake(still) || (maybeSignedInNoted(bot.botId) && 'maybe');
     const lines = actPin.kind === 'release' && ask
       ? releaseCardLines(actPin, fields, { login, facts: ask, signedIn: actPin.mode === 'release' && signedIn })
       : actPin.kind !== 'release' ? actCardLines(actPin, fields, { login, repoKey, signedIn: TEXT_ACT_ACTIONS.has(act) && signedIn }) : [];
@@ -1808,8 +1811,8 @@ export class ApprovalService {
     return { ok: true, threadId: this.conversationThread(bot.botId, holds.wake), wakeId: holds.wake.wakeId };
   }
 
-  /** What the owner asked the bot for in a conversation that took in
-   *  outside text (routine_set, memory_update, skill_propose): one card-only request, asked
+  /** What the owner asked the bot for in a conversation that saves nothing
+   *  by itself (conversationMarks.ts savesHeldBy; routine_set, memory_update, skill_propose): one card-only request, asked
    *  in the wake that runs on the owner's card (`proof`), whose card shows
    *  that message and the whole change. One per action and owner message:
    *  the same change again while it waits is that request, another one, or
@@ -1838,12 +1841,13 @@ export class ApprovalService {
       : ask.action === 'skill' ? 'Learn this skill, as you asked.'
       : ask.action === 'bot_memory' ? 'Keep this in my notes, as you asked.'
         : 'Remember this about you, for every bot.';
+    const signedIn = !maybeSignedInNoted(bot.botId) ? null : conversationTainted(bot.botId) ? 'too' : 'only';
     const lines = [
-      ...ownerAskedLines(proof.excerpt),
+      ...ownerAskedLines(proof.excerpt, signedIn),
       ...(ask.action === 'routine'
         ? routineCardLines(ask.routine, { botId: bot.botId, botName: profile.name || 'the bot', now: this.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
         : ask.action === 'skill' ? [...(ask.partly ? ['', SKILL_CARD_LINES.partly] : []), ...ownerAskedSkillLines(ask.files)]
-          : ownerProfileCardLines(ask.change, ask.action === 'bot_memory' ? 'This bot reads its notes when its session starts.' : undefined)),
+          : ownerProfileCardLines(ask.change, ask.action === 'bot_memory' ? MEMORY_CARD_WORDS.notes : undefined)),
     ];
     // Measured as posted, and never cut: the owner reads all of what they
     // approve.

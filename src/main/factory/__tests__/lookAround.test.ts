@@ -10,7 +10,7 @@ import { LOOK_LIMITS } from '../../../shared/botLookAround';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
 import { cleanSuggestion, dueSlot, LookAroundStore, lookJitter, nextLookAt, repoLink, slotsOfDay } from '../lookAround';
 import { WakeTaint, lookGate, runningWakeAttended, setWakeTaint } from '../wakeTaint';
-import { startConversation, __resetConversationMarksForTesting } from '../conversationMarks';
+import { noteWordsShown, startConversation, __resetConversationMarksForTesting } from '../conversationMarks';
 import { handleLookSuggest, lookUnavailable, tickLooks } from '../../pipe/handlers/look.rpc';
 import { persisterWritesSettled } from '../versionedFile';
 
@@ -267,12 +267,27 @@ describe('the module', () => {
   });
   const bot = (over: Record<string, unknown> = {}) => ({ id: BOT, workspaceId: 'ws-1', enabled: true, engine: { kind: 'claude-sdk' }, repo: { repoKey: REPO, repoPath: '/r' }, ...over }) as never;
 
+  it('look_suggest keeps nothing once the look has read what may come from a signed-in app', () => {
+    const store = new LookAroundStore({ file: path.join(dir, 'l.json') });
+    const deps = { store: () => store, bot: () => bot(), wakeId: () => 'w-1', isLook: () => true };
+    const suggest = () => handleLookSuggest({ title: 'T', why: 'W', ask: 'A' }, { bot: { botId: BOT, workspaceId: 'ws-1', role: 'lead' } } as never, deps);
+    startConversation(BOT, { tainted: true, signedIn: false }, { ofWake: true });
+    expect(suggest()).toMatchObject({ ok: true });
+    noteWordsShown(BOT, { botId: BOT, conversation: 'mail-turn', tainted: true, signedIn: true, ofWake: true });
+    expect(suggest()).toMatchObject({ ok: false, code: 'invalid' });
+    startConversation(BOT, { tainted: true, signedIn: true }, { ofWake: true });
+    expect(suggest()).toMatchObject({ ok: false, code: 'invalid' });
+    __resetConversationMarksForTesting();
+  });
+
   it('look_suggest is refused outside a look, and for a caller that is not a bot', () => {
     const store = new LookAroundStore({ file: path.join(dir, 'l.json') });
     const deps = { store: () => store, bot: () => bot(), wakeId: () => 'w-1', isLook: () => false };
     expect(handleLookSuggest({ title: 'T', why: 'W', ask: 'A' }, { bot: { botId: BOT, workspaceId: 'ws-1', role: 'lead' } } as never, deps)).toMatchObject({ ok: false, code: 'not_a_look' });
     expect(handleLookSuggest({ title: 'T', why: 'W', ask: 'A' }, undefined, deps)).toMatchObject({ ok: false, code: 'not_bot' });
+    startConversation(BOT, { tainted: false, signedIn: false }, { ofWake: true });
     expect(handleLookSuggest({ title: 'T', why: 'W', ask: 'A' }, { bot: { botId: BOT, workspaceId: 'ws-1', role: 'lead' } } as never, { ...deps, isLook: () => true })).toMatchObject({ ok: true, kept: 1 });
+    __resetConversationMarksForTesting();
   });
 
   it('only a Claude bot with a repository, outside a guest workspace, can look', () => {

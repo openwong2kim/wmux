@@ -32,6 +32,7 @@ import {
   registerSecretIpc,
 } from '../botSecret.rpc';
 import { dmThreadId } from '../../../../shared/room';
+import { __resetConversationMarksForTesting, startConversation } from '../../../factory/conversationMarks';
 import type { BotProfile } from '../../../../shared/bot';
 import { wakeDeletedKeys } from '../../../factory/wakeContext';
 import { buildWakePrompt } from '../../../factory/wakePrompt';
@@ -125,6 +126,15 @@ describe('secret_request', () => {
     expect(handleLoginRequest({ service: 'website', url: 'https://login.example.com/', why: 'w' }, botCtx, signedIn)).toMatchObject({ ok: true, threadId: dmThreadId(BOT.botId) });
     expect(handleLoginRequest({ service: 'website', url: 'https://login.example.com/?next=/home', why: 'w' }, botCtx, deps)).toMatchObject({ ok: true });
     expect(writer.read('ws-1', {}).cards).toHaveLength(2);
+    // The same for one that only may hold such data, as main wires it.
+    startConversation(BOT.botId, { tainted: false, signedIn: false }, { fresh: true, maybeSignedIn: true });
+    try {
+      const maybe = { ...deps, connectionHosts: () => ['login.example.com'] };
+      expect(handleLoginRequest({ service: 'website', url: 'https://login.example.com/?q=Q3-revenue', why: 'w' }, botCtx, maybe)).toMatchObject({ ok: false, code: 'not_now' });
+      expect(handleLoginRequest({ service: 'website', url: 'https://login.example.com/', why: 'w' }, botCtx, maybe)).toMatchObject({ ok: true });
+    } finally {
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('the hosts a signed-in login page may be on are read from the bot\'s own connections in the library', () => {

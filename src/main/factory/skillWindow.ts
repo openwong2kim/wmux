@@ -86,13 +86,13 @@ function linesWorthALook(files: SkillFiles): { lines: SkillWindowLine[]; moreLin
 export function openSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: number): SkillWindowOpenResult {
   try {
     const p = obj(raw);
-    let src: { kind: HeldSkillWindow['kind']; botId: string; name: string; files: SkillFiles; hash: string; version: string; description: string; reviewId?: string; reason?: string; asked?: string; partly?: string[]; source?: string; origin?: SkillWindowView['origin'] } | null = null;
+    let src: { kind: HeldSkillWindow['kind']; botId: string; name: string; files: SkillFiles; hash: string; version: string; description: string; reviewId?: string; reason?: string; asked?: string; maybeSignedIn?: true; partly?: string[]; source?: string; origin?: SkillWindowView['origin'] } | null = null;
     if (p.kind === 'review') {
       const r = deps.reviews.open(p.id);
       if (r) {
         // Its own mark first; a change of a text from outside is one too.
         const has = deps.store.lastApproved(r.botId, r.name);
-        src = { kind: 'proposal', botId: r.botId, name: r.name, files: r.files, hash: r.hash, version: r.version, description: r.description, reviewId: r.id, ...(r.asked !== undefined ? { asked: r.asked } : { reason: r.reason }), ...(r.partly ? { partly: r.partly } : {}), origin: r.origin ?? (has ? deps.originOf(r.botId, r.name, has) : undefined) };
+        src = { kind: 'proposal', botId: r.botId, name: r.name, files: r.files, hash: r.hash, version: r.version, description: r.description, reviewId: r.id, ...(r.asked !== undefined ? { asked: r.asked } : { reason: r.reason }), ...(r.partly ? { partly: r.partly } : {}), ...(r.maybeSignedIn ? { maybeSignedIn: true as const } : {}), origin: r.origin ?? (has ? deps.originOf(r.botId, r.name, has) : undefined) };
       }
     } else if (p.kind === 'library') {
       const s = deps.library()?.get(p.id);
@@ -134,7 +134,7 @@ export function openSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: num
     }
     if (bases.size === 0) return no(src.kind === 'library' ? 'Every bot has this skill already, or there is no bot to give it to.' : src.kind === 'give' ? 'Every other bot has this skill already, or there is no other bot.' : 'The bot has this version already.');
     const before = src.kind === 'give' || src.kind === 'library' ? null : deps.store.approvedText(src.botId, src.name);
-    const { reason, asked, partly, source, ...held } = src;
+    const { reason, asked, partly, source, maybeSignedIn, ...held } = src;
     const leaves = src.kind === 'back' ? deps.store.held(src.botId, src.name).hash : null;
     const stillHave = leaves ? deps.bots.listEnabled().filter((b) => b.id !== src?.botId && deps.store.held(b.id, held.name).hash === leaves).map((b) => b.name) : [];
     const token = deps.tokens.hold({ ...held, bases, waits: waiting }, sender);
@@ -145,6 +145,7 @@ export function openSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: num
         ...(source ? { source } : {}),
         ...(isReadyMade(src.name, src.hash) ? { ready: true as const } : {}),
         ...(src.origin ? { origin: src.origin } : {}),
+        ...(maybeSignedIn ? { maybeSignedIn } : {}),
         ...(stillHave.length > 0 ? { stillHave } : {}),
         ...(reason ? { reason: redactStoredSecrets(reason) } : {}),
         ...(asked !== undefined ? { asked: redactStoredSecrets(asked) } : {}),

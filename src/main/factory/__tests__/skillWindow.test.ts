@@ -19,6 +19,7 @@ import { EarlierSkillStore, SkillOriginStore, SkillReviewStore, noteSkillOrigin,
 import { SkillLibrary, readSkillSource } from '../skillLibrary';
 import { decideSkillWindow, openSkillWindow, type SkillWindowDeps } from '../skillWindow';
 import { __resetRedactedSecretsForTesting, setRedactedSecrets } from '../secretRedaction';
+import { __resetConversationMarksForTesting, conversationTainted, noteWordsShown, startConversation } from '../conversationMarks';
 import { registerSkillHandlers } from '../../pipe/handlers/skill.rpc';
 
 const WS = 'ws-1';
@@ -295,6 +296,15 @@ describe('a long skill asked for in a conversation that has read outside text', 
     expect(next).toMatchObject({ origin: 'outside', reason: 'Learned it.' });
     r.press(next, [A]);
     expect(r.open({ kind: 'back', botId: A, name: 'guide' })).toMatchObject({ version: '1.0.0', origin: 'outside' });
+  });
+
+  it('from one that may hold something from a signed-in app it waits there too, and the window says so', async () => {
+    const r = asked({ conversationTainted });
+    startConversation(A, { tainted: false, signedIn: false });
+    noteWordsShown(A, { botId: A, conversation: 'mail-turn', tainted: true, signedIn: true, ofWake: true });
+    expect(await r.propose()).toMatchObject({ ok: true, pending: true });
+    expect(r.open({ kind: 'review', id: r.reviews.list(A)[0].id })).toMatchObject({ origin: 'outside', maybeSignedIn: true, asked: 'Learn this page.' });
+    __resetConversationMarksForTesting();
   });
 
   it('says when a page was read only in part, in the window and on a card', async () => {
