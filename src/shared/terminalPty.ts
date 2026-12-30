@@ -45,6 +45,9 @@ export interface PtyHandover {
   /** After leaveOutput, in place of letGo: go on here. Throws when the pane cannot be read on
    *  now; it then tries again by itself. */
   resumeOutput(): void;
+  /** From leaveOutput until the pane is read on. Its shell may have exited meanwhile: the pane
+   *  tells that itself, after the output that is still unread. */
+  isLeft(): boolean;
 }
 const backends = new WeakMap<IPty, 'node' | 'rust'>();
 export const ptyBackend = (pty: IPty): 'node' | 'rust' => backends.get(pty) ?? 'node';
@@ -164,6 +167,8 @@ class RustPty implements TerminalPty {
   readonly handover?: PtyHandover;
   /** Resolves handover.leaveOutput, or reads on when the move was called off before the reading stopped. */
   private outputLeft: (() => void) | undefined;
+  /** From leaveOutput until the output is read on. */
+  private left = false;
   /** When reading on first failed; undefined once it goes on. */
   private readOnFailedSince: number | undefined;
   private readOnRetry: ReturnType<typeof setTimeout> | undefined;
@@ -233,8 +238,9 @@ class RustPty implements TerminalPty {
     };
     if (this.transport.handOver) this.handover = {
       leaveOutput: () => new Promise((resolve) => {
-        this.clearReadOnRetry();
-        this.outputLeft = resolve; this.transport.leaveOutput!(); this.wake();
+        this.clearReadOnRetry(); this.readOnFailedSince = undefined;
+        this.transport.leaveOutput!();
+        this.left = true; this.outputLeft = resolve; this.wake();
       }),
       handOver: (holder) => (this.ended || this.queuedBytes ? null : this.transport.handOver!(holder)),
       takeBack: (holder, pane) => this.transport.takeBack!(holder, pane),
@@ -245,6 +251,7 @@ class RustPty implements TerminalPty {
         const failed = this.readOn();
         if (failed) throw failed;
       },
+      isLeft: () => this.left && !this.ended,
     };
   }
   get pendingInputBytes(): number { return this.transport.pendingInputBytes + this.queuedBytes; }
@@ -345,28 +352,33 @@ class RustPty implements TerminalPty {
   }
   /** Reads on after leaveOutput. A reader that cannot start (no thread or descriptor left) is
    *  tried again for as long as a refused read is, then the session ends: a live pane must not
-   *  stay frozen. Returns why it could not. */
+   *  stay frozen. Until then the exit of a shell that ended waits too, behind its last output.
+   *  Returns why it could not. */
   private readOn(): Error | undefined {
-    if (this.ended) return undefined;
+    this.clearReadOnRetry();
+    if (this.ended || !this.left) return undefined;
     try { this.transport.resumeOutput!(); }
     catch (error) {
       const failed = error instanceof Error ? error : new Error(String(error));
       const now = Date.now();
       if (this.readOnFailedSince === undefined) console.error(`[terminal-core] PTY output session=${this.name}: not read on: ${failed.message}; trying again`);
       this.readOnFailedSince ??= now;
-      if (now - this.readOnFailedSince >= READ_REFUSED_GIVE_UP_MS) { this.fail(); return failed; }
-      this.readOnRetry = setTimeout(() => { this.readOnRetry = undefined; this.readOn(); }, READ_REFUSED_RETRY_MS);
-      // The shell may have exited meanwhile: its exit waits for this no longer.
-      this.wake();
+      if (now - this.readOnFailedSince < READ_REFUSED_GIVE_UP_MS) {
+        this.readOnRetry = setTimeout(() => { this.readOn(); }, READ_REFUSED_RETRY_MS);
+        return failed;
+      }
+      // With the shell's own exit code, if it has one.
+      this.transport.giveUpOutput!();
+      this.pump();
+      this.fail();
       return failed;
     }
-    this.readOnFailedSince = undefined;
+    this.left = false; this.readOnFailedSince = undefined;
     this.wake();
     return undefined;
   }
   private clearReadOnRetry(): void {
     if (this.readOnRetry) { clearTimeout(this.readOnRetry); this.readOnRetry = undefined; }
-    this.readOnFailedSince = undefined;
   }
   private backlogged(): boolean { return (this.transport.queuedOutputBytes ?? 0) >= COALESCE_BYTES; }
   private pumpNow(): void {

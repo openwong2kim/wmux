@@ -12080,6 +12080,8 @@ async function main(): Promise<void> {
     (config.daemon.livenessIntervalSec ?? 15) * 1000,
     (config.daemon.nativeLivenessIntervalSec ?? 3) * 1000,
   );
+  // An agent's watch has a key of its own, which is no session's.
+  processMonitor.holdBack((id) => (sessionManager.getSession(id)?.ptyProcess as TerminalPty | undefined)?.handover?.isLeft() ?? false);
   // Resume-chip edge trigger: watches the agent process (claude/codex) inside
   // interactive panes so the chip can gate on process truth instead of the
   // decaying activity heuristic. Rides processMonitor's existing batch.

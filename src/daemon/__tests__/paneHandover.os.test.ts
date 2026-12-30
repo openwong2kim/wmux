@@ -24,6 +24,7 @@ function pane(id: string, pid: number, over: Partial<PtyHandover> = {}): Leaving
       takeBack: (holder, handed) => { calls.push(`back ${id} ${holder} ${handed.handles[0]}`); },
       resumeOutput: () => { calls.push(`resume ${id}`); },
       letGo: () => { calls.push(`let go ${id}`); },
+      isLeft: () => false,
       ...over,
     },
   };

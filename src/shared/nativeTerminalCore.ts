@@ -145,6 +145,7 @@ export interface NativeTransport {
   /** `pane-handover-v1`, see terminalPty's PtyHandover. */
   leaveOutput?(): void;
   resumeOutput?(): void;
+  giveUpOutput?(): void;
   handOver?(holder: number): HandedPane | null;
   takeBack?(holder: number, pane: HandedPane): void;
   letGo?(): void;

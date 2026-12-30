@@ -334,6 +334,13 @@ impl State {
         }
         !holds.is_empty()
     }
+    #[cfg(unix)]
+    fn child_exited(&self) -> bool {
+        self.exited
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_some()
+    }
     /// After the child's exit: gives the reader `grace` to reach the end of the
     /// output, then stops it once nothing is pending.
     #[cfg(unix)]
@@ -506,8 +513,8 @@ pub struct NativeTransport {
     /// The last take stopped at the batch cap with the channel still open:
     /// reads (or the reader's end) may wait behind it, unseen by `queued`.
     capped: bool,
-    /// The last `resume_output` failed: the exit waits no longer (`exit_waits`).
-    read_on_failed: bool,
+    /// `give_up_output`: the exit waits no longer (`exit_waits`).
+    given_up: bool,
 }
 
 /// The reader's buffer: one read copies at most this many bytes.
@@ -619,7 +626,7 @@ impl NativeTransport {
             decoder: NativeOutputDecoder::default(),
             carry: VecDeque::with_capacity(2),
             capped: false,
-            read_on_failed: false,
+            given_up: false,
         };
         let reader_start = result.start_reader(tx);
         if let Err(e) = reader_start {
@@ -678,9 +685,10 @@ impl NativeTransport {
                     }
                 }
                 // Dropping it types an end of input, which a pane that goes on
-                // in the next daemon must not get.
+                // in the next daemon must not get. One whose shell exited does
+                // not move, and its terminal must close with it.
                 #[cfg(unix)]
-                if writer_state.leave.load(Ordering::Acquire) {
+                if writer_state.leave.load(Ordering::Acquire) && !writer_state.child_exited() {
                     std::mem::forget(writer);
                 }
             });
@@ -1164,30 +1172,41 @@ pub struct HandedPane {
 impl NativeTransport {
     /// Stop reading: what the pane prints from here on waits in its pipe. The
     /// reads go on until `eof` returns the last of what was taken out of it.
+    /// Fails, with nothing changed, when what stops the reader cannot start.
     #[napi(catch_unwind)]
-    pub fn leave_output(&self) {
-        use std::os::windows::io::AsRawHandle;
+    pub fn leave_output(&self) -> Result<()> {
+        use std::os::windows::io::{AsHandle, AsRawHandle};
         #[link(name = "kernel32")]
         extern "system" {
             fn CancelSynchronousIo(thread: *mut std::ffi::c_void) -> i32;
         }
-        let Some(reader) = &self.reader else { return };
-        // Once `exit` closes the console, the output ends by itself.
-        if self.master.is_none() || !self.leave() {
-            return;
-        }
-        let Ok(thread) = std::os::windows::io::AsHandle::as_handle(reader).try_clone_to_owned()
-        else {
-            return;
+        let Some(reader) = &self.reader else {
+            return Ok(());
         };
-        std::thread::spawn(move || {
-            let _worker = Worker::enter();
-            // Nothing is cancelled while the reader is between two reads, so
-            // it is asked until it has stopped.
-            while !ends_within(thread.as_raw_handle(), 5) {
-                unsafe { CancelSynchronousIo(thread.as_raw_handle()) };
-            }
-        });
+        // Once `exit` closes the console, the output ends by itself.
+        if self.master.is_none() || self.state.leave.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let thread = reader.as_handle().try_clone_to_owned().map_err(error)?;
+        // It waits for `leave`: a read cancelled before that is a read error.
+        let (left, wait) = sync_channel::<()>(1);
+        std::thread::Builder::new()
+            .name("wmux-pty-leave".into())
+            .spawn(move || {
+                let _worker = Worker::enter();
+                if wait.recv().is_err() {
+                    return;
+                }
+                // Nothing is cancelled while the reader is between two reads, so
+                // it is asked until it has stopped.
+                while !ends_within(thread.as_raw_handle(), 5) {
+                    unsafe { CancelSynchronousIo(thread.as_raw_handle()) };
+                }
+            })
+            .map_err(error)?;
+        self.leave();
+        let _ = left.send(());
+        Ok(())
     }
 
     /// Read on after `leave_output` and `eof`.
@@ -1286,18 +1305,10 @@ impl NativeTransport {
         self.state.leave.load(Ordering::Acquire) && self.ended()
     }
     /// While the output is left, the child's exit is not told: what it printed
-    /// last is still in the PTY, for `resume_output` to read. A pane that could
-    /// not be read on still tells it.
+    /// last is still in the PTY, for `resume_output` to read, also at a later
+    /// try than the first.
     fn exit_waits(&self) -> bool {
-        self.state.leave.load(Ordering::Acquire) && !self.read_on_failed
-    }
-    #[cfg(unix)]
-    fn child_exited(&self) -> bool {
-        self.state
-            .exited
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .is_some()
+        self.state.leave.load(Ordering::Acquire) && !self.given_up
     }
     /// Nothing reads from here on but what was read already. Also lifts what
     /// holds the output (`output_held`): a viewer must not keep it from ending.
@@ -1317,16 +1328,24 @@ impl NativeTransport {
         }
         self.state.leave.store(false, Ordering::Release);
         let (tx, rx) = sync_channel::<Vec<u8>>(CHANNEL_READS);
-        let going = self.start_reader(tx);
-        self.read_on_failed = going.is_err();
-        if going.is_err() {
+        if let Err(e) = self.start_reader(tx) {
             // Still left, so that it can be tried again.
             self.state.leave.store(true, Ordering::Release);
-            return going;
+            return Err(e);
         }
         self.receiver = Some(rx);
         self.eof = false;
         Ok(())
+    }
+}
+
+#[napi]
+impl NativeTransport {
+    /// No `resume_output` worked and none will be tried: the next read tells
+    /// the child's exit when there is one, without the output left behind.
+    #[napi(catch_unwind)]
+    pub fn give_up_output(&mut self) {
+        self.given_up = true;
     }
 }
 
@@ -1364,7 +1383,7 @@ impl NativeTransport {
             self.state.reader_done.store(true, Ordering::Release);
             self.wake_left_reader();
         }
-        if going.is_ok() && self.child_exited() {
+        if going.is_ok() && self.state.child_exited() {
             // The waiter saw the left reader's end and is gone, and a background
             // job can hold the terminal open: end this reader as it would have.
             let state = self.state.clone();
@@ -1771,6 +1790,10 @@ fn run_reader(
             true
         }
     };
+    // Before the channel's end, which lets `resume_output` start the next
+    // reader: that one is not done.
+    #[cfg(unix)]
+    state.reader_done.store(true, Ordering::Release);
     drop(tx);
     #[cfg(windows)]
     if stopped {
@@ -1779,10 +1802,7 @@ fn run_reader(
         discard(reader, &mut buffer);
     }
     #[cfg(unix)]
-    {
-        let _ = stopped;
-        state.reader_done.store(true, Ordering::Release);
-    }
+    let _ = stopped;
     notify();
 }
 
@@ -2236,7 +2256,7 @@ mod tests {
             decoder: NativeOutputDecoder::default(),
             carry: VecDeque::with_capacity(2),
             capped: false,
-            read_on_failed: false,
+            given_up: false,
         }
     }
 
@@ -2346,7 +2366,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pane_that_cannot_be_read_on_still_tells_its_exit() {
+    fn a_pane_whose_output_is_given_up_still_tells_its_exit() {
         let (tx, rx) = sync_channel(CHANNEL_READS);
         let state = Arc::new(State::new());
         let mut t = transport(rx, state.clone());
@@ -2357,8 +2377,7 @@ mod tests {
             signal: None,
         });
         assert_eq!(t.drain(None).exit_code, None);
-        // What `read_on` sets when the reader cannot start.
-        t.read_on_failed = true;
+        t.give_up_output();
         assert_eq!(t.drain(None).exit_code, Some(7));
     }
 

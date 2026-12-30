@@ -45,6 +45,20 @@ export class ProcessMonitor {
    *  @param nativeIntervalMs the same for the native process-table path. */
   constructor(private readonly intervalMs?: number, private readonly nativeIntervalMs?: number) {}
 
+  /** Whose death is not told for now. See holdBack. */
+  private heldBack: (sessionId: string) => boolean = () => false;
+
+  /** Tells no death of a session while `held` says so, and goes on watching it: a pane whose
+   *  output was left for the next daemon tells its shell's exit itself, with the exit code and
+   *  behind the output that is still unread. */
+  holdBack(held: (sessionId: string) => boolean): void { this.heldBack = held; }
+
+  /** Whether a batch may still act on its entry: the watch was not replaced or dropped since the
+   *  batch took its snapshot, and nothing holds it back. */
+  private actsOn(sessionId: string, info: { pid: number }): boolean {
+    return this.watchedPids.get(sessionId) === info && !this.heldBack(sessionId);
+  }
+
   /** Check whether a process with the given PID is still alive (individual check). */
   static async isAlive(pid: number): Promise<boolean> {
     if (process.platform === 'win32') {
@@ -352,7 +366,7 @@ export class ProcessMonitor {
           // stale by the time we act on it — if a re-probe replaced this
           // session's watch while the batch ran, this cycle holds the OLD
           // entry object and must not touch (or unwatch) the NEW one.
-          if (this.watchedPids.get(sessionId) !== info) continue;
+          if (!this.actsOn(sessionId, info)) continue;
           if (!aliveSet.has(info.pid)) {
             apparentlyDead.push(entry);
             continue;
@@ -374,7 +388,7 @@ export class ProcessMonitor {
         // Re-verify reuse suspects with an independent per-PID probe before
         // declaring death — same unknown-is-never-dead discipline as below.
         for (const [sessionId, info] of reuseSuspects) {
-          if (this.watchedPids.get(sessionId) !== info) continue;
+          if (!this.actsOn(sessionId, info)) continue;
           try {
             const probe = await ProcessMonitor.probeWindowsPid(info.pid);
             if (!probe.present) {
@@ -388,7 +402,7 @@ export class ProcessMonitor {
             ) {
               // Confirmed: same PID, different process. The watched process
               // is gone — fire onDead exactly as a confirmed death.
-              if (this.watchedPids.get(sessionId) !== info) continue;
+              if (!this.actsOn(sessionId, info)) continue;
               this.unwatch(sessionId);
               info.onDead();
             }
@@ -404,7 +418,7 @@ export class ProcessMonitor {
           const { pid, onDead } = info;
           // Skip if this cycle's entry went stale during async
           // re-verification — superseded by a newer watch (see above)
-          if (this.watchedPids.get(sessionId) !== info) continue;
+          if (!this.actsOn(sessionId, info)) continue;
 
           let confirmedDead = false;
           try {
@@ -425,7 +439,7 @@ export class ProcessMonitor {
           }
 
           if (!confirmedDead) continue;
-          if (this.watchedPids.get(sessionId) !== info) continue;
+          if (!this.actsOn(sessionId, info)) continue;
           this.unwatch(sessionId);
           onDead();
         }

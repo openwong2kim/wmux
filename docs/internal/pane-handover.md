@@ -127,8 +127,9 @@ panes together with the daemon.
 A step that fails before the old daemon exits leaves it running as it was: it
 resumes reading. A pane whose reader cannot start again tries for 30 s, then
 ends. The exit of a shell that ended while its pane was left is told only after
-that, behind the output it printed last. A pane the new daemon cannot adopt is recovered as after a
-restart, with its old shell stopped first.
+that, behind the output it printed last. Until then the liveness sweep tells no
+death of such a pane either (`ProcessMonitor.holdBack`). A pane the new daemon
+cannot adopt is recovered as after a restart, with its old shell stopped first.
 
 ### When the app quits meanwhile
 

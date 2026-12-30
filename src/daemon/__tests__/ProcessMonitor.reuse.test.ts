@@ -167,4 +167,34 @@ describe('ProcessMonitor — PID reuse detection (watch loop)', () => {
     expect(watched?.pid).toBe(200);
     monitor.unwatchAll();
   });
+
+  it('tells no death of a session that is held back, and tells it once that ended', async () => {
+    const onDead = vi.fn();
+    const other = vi.fn();
+    const monitor = new ProcessMonitor(60_000);
+    let left = true;
+    monitor.holdBack((id) => left && id === 'moving');
+    vi.spyOn(ProcessMonitor, 'batchCheckAliveDetailed').mockResolvedValue({ alive: new Set(), images: new Map() });
+    // Held back only once the batch is already asking a second time.
+    let release: () => void = () => undefined;
+    const asked = new Promise<void>((r) => { release = r; });
+    vi.spyOn(ProcessMonitor, 'isDefinitelyDead').mockImplementation(async () => { await asked; return true; });
+
+    left = false;
+    monitor.watch('moving', 100, onDead);
+    await settle();
+    left = true;
+    release();
+    await settle();
+    monitor.watch('other', 200, other);
+    await settle(); await settle();
+    expect(other).toHaveBeenCalledOnce();
+    expect(onDead).not.toHaveBeenCalled();
+
+    left = false;
+    await tick(monitor);
+    await settle();
+    expect(onDead).toHaveBeenCalledOnce();
+    monitor.unwatchAll();
+  });
 });

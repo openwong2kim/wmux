@@ -27,3 +27,8 @@ describe('the shell of a pane taken from the last daemon', () => {
     expect(between(from, to)).toContain(guard);
   });
 });
+
+// The daemon's start has no such seam either (ProcessMonitor.reuse.test.ts has the rest).
+it('no liveness sweep tells the death of a shell whose pane is left', () => {
+  expect(daemon).toContain('processMonitor.holdBack((id) => (sessionManager.getSession(id)?.ptyProcess as TerminalPty | undefined)?.handover?.isLeft() ?? false);');
+});
