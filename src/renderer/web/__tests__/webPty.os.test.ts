@@ -385,6 +385,25 @@ describe('a viewer terminal (real parser)', () => {
     term.dispose();
   });
 
+  it('preserves a live agent’s mouse and focus modes through both replay paths', async () => {
+    const { hub } = make();
+    const replays: string[] = [];
+    hub.pty.onData((_id, data, replay) => { if (replay) replays.push(data); });
+    await showLive(hub, 'a');
+    const es = FakeEventSource.all[0];
+    es.emit('meta', JSON.stringify({ cols: 80, rows: 24, commandRunning: false, agentProcessAlive: true }));
+    es.emit('snapshot', b64(armed));
+    const term = newTerm();
+    try {
+      await write(term, replays[0]);
+      expect(term.modes.mouseTrackingMode).toBe('any');
+      expect(term.modes.sendFocusMode).toBe(true);
+      expect(snapshotTail((await hub.pty.list())[0])).toBe('');
+    } finally {
+      term.dispose();
+    }
+  });
+
   it('disarms a dead TUI\'s mouse mode on a prompt shell and leaves bracketed paste alone', async () => {
     const { hub } = make();
     const replays: string[] = [];

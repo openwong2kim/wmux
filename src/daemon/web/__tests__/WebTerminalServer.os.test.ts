@@ -11338,6 +11338,12 @@ describe('WebTerminalServer', () => {
       expect((await firstSnapshotMeta()).commandRunning).toBe(false);
     });
 
+    it('reports a live agent alongside conflicting prompt state in the snapshot', async () => {
+      primeRing('\x1b[?1002h\x1b[?1006h');
+      resumeStates = { s1: { commandRunning: false, agentProcessAlive: true } };
+      expect(await firstSnapshotMeta()).toMatchObject({ commandRunning: false, agentProcessAlive: true });
+    });
+
     it('stamps the snapshot meta with the inline images switch (#1641)', async () => {
       expect((await firstSnapshotMeta()).inlineImages).toBe(true);
       await server.stop();

@@ -8146,9 +8146,8 @@ export class WebTerminalServer {
     // The shared staleReplayResetLevel gate's inputs (src/shared/terminal),
     // read at the same instant as the ring so they describe THIS snapshot, and
     // from the same sources `pty.list` gives the desktop:
-    //  - commandRunning: OSC 133. `false` = the shell sits at its prompt, so
-    //    mouse/focus reporting the snapshot re-arms is a dead TUI's leftover.
-    //    Absent when the shell emits no prompt markers.
+    //  - agentProcessAlive: a live agent can emit its own OSC 133 markers.
+    //  - commandRunning: last OSC 133 command state, absent without markers.
     //  - resumeAgent: recovered this daemon boot, agent not re-detected — the
     //    arming process is known dead (its prompt log is empty after the
     //    restart, so commandRunning alone would say nothing). Grounds for the
@@ -8162,6 +8161,7 @@ export class WebTerminalServer {
       // image addon BEFORE it replays this snapshot, which an /api/config
       // round trip started on open cannot guarantee (#1641).
       inlineImages: this.opts?.inlineImages !== false,
+      ...(typeof resume?.agentProcessAlive === 'boolean' ? { agentProcessAlive: resume.agentProcessAlive } : {}),
       ...(typeof resume?.commandRunning === 'boolean' ? { commandRunning: resume.commandRunning } : {}),
       ...(resume?.resumeAgent ? { resumeAgent: resume.resumeAgent } : {}),
     });

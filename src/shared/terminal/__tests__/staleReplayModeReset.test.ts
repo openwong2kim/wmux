@@ -215,6 +215,16 @@ describe('staleReplayResetLevel — the gate (#807)', () => {
     expect(staleReplayResetLevel({ commandRunning: true })).toBe('none');
   });
 
+  it('preserves a live agent despite a prompt marker or a stale recovery hint', () => {
+    expect(staleReplayResetLevel({ commandRunning: false, agentProcessAlive: true })).toBe('none');
+    expect(staleReplayResetLevel({ resumeAgent: 'omp', agentProcessAlive: true })).toBe('none');
+  });
+
+  it('still cleans up after agent exit when the shell returns to its prompt', () => {
+    expect(staleReplayResetLevel({ commandRunning: false, agentProcessAlive: false })).toBe('mouse');
+    expect(staleReplayResetLevel({ resumeAgent: 'omp', agentProcessAlive: false })).toBe('full');
+  });
+
   it('declines without evidence (no shell integration → commandRunning undefined)', () => {
     expect(staleReplayResetLevel({})).toBe('none');
     expect(staleReplayResetLevel(undefined)).toBe('none');

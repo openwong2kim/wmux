@@ -43,6 +43,7 @@ import {
   STALE_REPLAY_ALIVE_SHELL_RESETS,
   STALE_REPLAY_DISPLAY_RESETS,
   staleReplayResetLevel,
+  type StaleReplayModeGateInput as SnapshotGate,
 } from '../../shared/terminal/staleReplayModeReset';
 import { PANE_STREAM_COMPRESS_QUERY, PANE_STREAM_UNREADABLE_LIMIT, canInflateFrames, createFrameOrder } from '../../shared/terminal/paneStreamFrames';
 import { isFocusReport } from './viewerParser';
@@ -139,11 +140,6 @@ export interface WebPtyDeps {
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
-}
-
-interface SnapshotGate {
-  commandRunning?: boolean;
-  resumeAgent?: string;
 }
 
 interface Stream {
@@ -363,6 +359,7 @@ export function createWebPty(deps: WebPtyDeps) {
         // that precedes a snapshot describes it.
         if (meta.resize !== true) {
           snapshotGate = {
+            ...(typeof meta.agentProcessAlive === 'boolean' ? { agentProcessAlive: meta.agentProcessAlive } : {}),
             ...(typeof meta.commandRunning === 'boolean' ? { commandRunning: meta.commandRunning } : {}),
             ...(typeof meta.resumeAgent === 'string' ? { resumeAgent: meta.resumeAgent } : {}),
           };

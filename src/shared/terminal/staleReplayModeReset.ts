@@ -102,9 +102,9 @@ export interface StaleReplayModeGateInput {
   /** Daemon-boot recovery hint — set only for sessions recovered this boot
    *  whose agent has not been re-detected. */
   resumeAgent?: string;
-  /** OSC 133 shell-integration state, surfaced only when the pane's shell
-   *  actually emits prompt markers. `false` = the shell is sitting at its
-   *  prompt with no foreground command. */
+  /** Process observation, independent of the prompt markers in the PTY stream. */
+  agentProcessAlive?: boolean;
+  /** OSC 133 command state. A TUI can emit its own prompt markers. */
   commandRunning?: boolean;
 }
 
@@ -125,13 +125,8 @@ export interface StaleReplayModeGateInput {
  * APP while the daemon survives left the gate false — the replay re-armed the
  * dead TUI's mouse tracking and the next pointer move wrote an SGR report into
  * the fresh shell's stdin, the literal `35;9;12M` junk on the prompt. Widening
- * to OSC 133's "shell is at its prompt" fixes that, but that signal proves only
- * that no FOREGROUND COMMAND is running — it says nothing about the shell,
- * which is very much alive and owns bracketed paste. Hence the split.
- *
- * `commandRunning === true` declines outright and outranks `resumeAgent`: a
- * recovered pane whose user has since started a fresh TUI has a live mode owner
- * regardless of what the daemon recorded at boot.
+ * to OSC 133 covers that case, but a prompt marker alone does not prove the
+ * agent exited. A live agent or foreground command outranks both stale hints.
  */
 export type StaleReplayResetLevel = 'full' | 'mouse' | 'none';
 
@@ -139,9 +134,7 @@ export function staleReplayResetLevel(
   session: StaleReplayModeGateInput | undefined,
 ): StaleReplayResetLevel {
   if (!session) return 'none';
-  // A live foreground command owns the modes — never clobber it, even on a
-  // pane the daemon flagged for resume.
-  if (session.commandRunning === true) return 'none';
+  if (session.agentProcessAlive === true || session.commandRunning === true) return 'none';
   if (session.resumeAgent) return 'full';
   if (session.commandRunning === false) return 'mouse';
   return 'none';
