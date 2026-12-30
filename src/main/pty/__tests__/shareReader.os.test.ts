@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ChildProbeReader, InProcessProbeReader, SHARE_READER_SOURCE } from '../shareReader';
-import { defaultReaders } from '../gitContextWatch';
+import { defaultReaders, HOST_READER_IDLE_MS, offLoopReaders } from '../gitContextWatch';
 
 /** Answers like the real reader, except that a path named `hang` never answers. */
 const HANGING_SOURCE = SHARE_READER_SOURCE.replace(
@@ -59,6 +59,17 @@ describe('the git watcher\'s default readers', () => {
       share.close();
       host.close();
     }
+  });
+
+  it('off the loop, a distro\'s reader stays up with its panes and any other goes when idle', () => {
+    const idleMs = (share: string) => {
+      const r = offLoopReaders(share);
+      r.close();
+      expect(r).toBeInstanceOf(ChildProbeReader);
+      return (r as unknown as { idleMs?: number }).idleMs;
+    };
+    expect(idleMs('ubuntu-24.04')).toBeUndefined();
+    for (const share of ['', 'z:', '\\\\nas\\team']) expect(idleMs(share)).toBe(HOST_READER_IDLE_MS);
   });
 });
 

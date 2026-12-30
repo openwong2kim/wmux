@@ -317,12 +317,19 @@ export const HOST_READER_IDLE_MS = 30_000;
  * libuv's four fs threads for good; a reader process is killed at its
  * deadline instead.
  */
-const offLoopReaders: ProbeReaderFactory = (share) =>
-  share ? new ChildProbeReader() : new ChildProbeReader(undefined, undefined, HOST_READER_IDLE_MS);
+export const offLoopReaders: ProbeReaderFactory = (share) =>
+  // A distro's name; a drive or network share (driveOf) has a `:` or a backslash.
+  /^[^:\\]+$/.test(share) ? new ChildProbeReader() : new ChildProbeReader(undefined, undefined, HOST_READER_IDLE_MS);
 
 /** The distro whose share `p` is on, lower-cased; '' for any other path. */
 function shareOf(p: string): string {
   return /^[\\/]{2}(?:wsl\.localhost|wsl\$)[\\/]([^\\/]+)/i.exec(p)?.[1].toLowerCase() ?? '';
+}
+
+/** The Windows drive (`z:`) or network share (`\\server\share`) `p` is on, lower-cased; '' on other systems. */
+function driveOf(p: string): string {
+  if (process.platform !== 'win32') return '';
+  return /^(?:[a-z]:|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i.exec(p)?.[0].replace(/\//g, '\\').toLowerCase() ?? '';
 }
 
 /** Settles with `work`'s value, or `undefined` once `ms` pass first or `work` fails. */
@@ -456,7 +463,9 @@ interface RemoteTarget {
  * share's way, and fs.watch is armed only on a target the reader just opened
  * (an open() can block with no deadline, see offLoopReaders; fs.watch opens
  * its target synchronously). A target the reader could not open in time is
- * polled like a share, and reads as unknown until a round answers.
+ * polled like a share, and reads as unknown until a round answers. On Windows
+ * each drive and network share has a reader of its own, so a mapped drive whose
+ * server hangs holds up only the panes on it.
  */
 export class GitContextWatcher extends EventEmitter {
   private sessions = new Map<string, SessionWatch>();
@@ -465,7 +474,7 @@ export class GitContextWatcher extends EventEmitter {
   /** Never read or watch a pane's path on this thread (see the class doc). */
   private readonly offLoop: boolean;
   private readonly makeReader: ProbeReaderFactory;
-  /** One reader per share in use ('' for host paths); closed once unused. */
+  /** One reader per readerKey in use; closed once unused. */
   private readonly readers = new Map<string, ProbeReader>();
   /** The WSL-share cwd each session waits on; a superseded one is dropped. */
   private pending = new Map<string, RemoteTarget>();
@@ -622,9 +631,14 @@ export class GitContextWatcher extends EventEmitter {
     return generation !== undefined && this.generations.get(sessionId) === generation;
   }
 
+  /** What `p` is read through: its distro's reader, off the loop its drive's, else the one for host paths (''). */
+  private readerKey(p: string): string {
+    return shareOf(p) || (this.offLoop ? driveOf(p) : '');
+  }
+
   /** Through the share's own reader, so one wedged distro holds up only its panes. */
   private probe(probe: Probe, signal?: AbortSignal): Promise<ProbeAnswer> {
-    const share = shareOf(probe.path);
+    const share = this.readerKey(probe.path);
     let reader = this.readers.get(share);
     if (!reader) this.readers.set(share, reader = this.makeReader(share));
     return reader.read(probe, signal);
@@ -648,10 +662,10 @@ export class GitContextWatcher extends EventEmitter {
     const used = new Set<string>();
     for (const watch of this.sessions.values()) {
       if (!watch.remote) continue;
-      used.add(shareOf(watch.cwd));
-      if (watch.repo) used.add(shareOf(watch.repo.gitDir));
+      used.add(this.readerKey(watch.cwd));
+      if (watch.repo) used.add(this.readerKey(watch.repo.gitDir));
     }
-    for (const target of this.pending.values()) used.add(shareOf(target.cwd));
+    for (const target of this.pending.values()) used.add(this.readerKey(target.cwd));
     for (const [share, reader] of this.readers) {
       if (used.has(share) || reader.outstanding > 0) continue;
       reader.close();
@@ -780,8 +794,8 @@ export class GitContextWatcher extends EventEmitter {
     return out;
   }
 
-  /** One read through this process's reader for host paths (see the class
-   *  doc): never on this thread, and given up past the reader's deadline. */
+  /** One read through the reader its path belongs to (see the class doc):
+   *  never on this thread, and given up past the reader's deadline. */
   readThroughReader(probe: Probe): Promise<ProbeAnswer> {
     const p = this.probe(probe);
     // A reader made only for this read is closed once no session needs it.
@@ -806,7 +820,7 @@ export class GitContextWatcher extends EventEmitter {
     return this.resolving.size;
   }
 
-  /** Readers open, by share ('' for host paths) — observability/testing only. */
+  /** Readers open, by readerKey — observability/testing only. */
   get readerShares(): string[] {
     return [...this.readers.keys()];
   }
