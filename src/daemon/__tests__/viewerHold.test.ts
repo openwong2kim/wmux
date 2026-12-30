@@ -76,4 +76,13 @@ describe('bindViewerHold', () => {
     bindViewerHold(pipe, () => fakePty(true), () => true);
     expect(pipe.onHoldChange?.(true)).toBe(false);
   });
+
+  it('leaves no reason behind on a PTY that records the hold but is not held by it', () => {
+    const pty = fakePty();
+    const leaving = { ...pty, outputHeld: false };
+    const pipe: Pipe = {};
+    bindViewerHold(pipe, () => leaving, () => true);
+    expect(pipe.onHoldChange?.(true)).toBe(false);
+    expect(pty.reasons.size).toBe(0);
+  });
 });

@@ -98,6 +98,13 @@ describe('leavePanes', () => {
     expect(calls).toEqual(['leave a', 'resume a']);
   });
 
+  it('says which pane is not read on when the move is off', async () => {
+    const panes = [pane('a', 10, { resumeOutput: () => { throw new Error('no thread'); } }), pane('b', 20)];
+    expect(await leavePanes({ panes: () => panes, native: native(), file, blocker: () => 'a chat works' }))
+      .toEqual({ ok: false, reason: 'a chat works; pane a is not read on: no thread' });
+    expect(calls).toEqual(['leave a', 'leave b', 'resume b']);
+  });
+
   it('calls the reaper off too when it cannot be written down', async () => {
     const panes = [pane('a', 10)];
     const left = await leavePanes({ panes: () => panes, native: native(), file: path.join(dir, 'gone', 'x.json') });
