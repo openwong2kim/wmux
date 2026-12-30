@@ -1473,6 +1473,84 @@ describe('GitContextWatcher offLoop (the daemon)', () => {
     expect(events.at(-1)).toEqual({ sessionId: 's2', branch: null, isWorktree: false, absent: true });
   });
 
+  it('polls a folder whose watch fails while it is still there, and not one that is gone', async () => {
+    const [share, plain, gone] = [tmp(), tmp(), tmp()];
+    initFakeRepo(share, 'main');
+    initFakeRepo(gone, 'main');
+    // fs.watch arms, and says a moment later that it cannot watch.
+    const failures: Array<{ target: string; fail: () => void }> = [];
+    const factory: GitWatchFactory = (target) => ({
+      close() { /* nothing to close */ },
+      on(_event: 'error', fail: () => void) { failures.push({ target, fail }); return this; },
+    });
+    const reads: string[] = [];
+    const w = new GitContextWatcher(factory, {
+      readers: () => new InProcessProbeReader((probe) => { reads.push(probe.path); return asyncIo(probe); }),
+      offLoop: true,
+    });
+    watchers.push(w);
+    const last: Record<string, unknown> = {};
+    w.on('git', ({ sessionId, ...answer }) => { last[sessionId] = answer; });
+    w.update('share', share);
+    w.update('plain', plain);
+    w.update('gone', gone);
+    await waitFor(() => Object.keys(last).length === 3);
+    fs.rmSync(path.join(gone, '.git'), { recursive: true });
+    for (const { fail } of failures.splice(0)) fail();
+    await waitFor(() => w.probesOutstanding === 0);
+    await waitFor(() => (last.plain as { absent?: true }).absent === true);
+    const before = reads.length;
+
+    fs.writeFileSync(path.join(share, '.git', 'HEAD'), 'ref: refs/heads/feature\n');
+    initFakeRepo(plain, 'fresh');
+    await waitFor(() => failures.length === 1 && (last.share as { branch: string }).branch === 'feature', REMOTE_POLL_MS + 3_000);
+    expect(last.share).toEqual({ branch: 'feature', isWorktree: false });
+    expect(last.plain).toEqual({ branch: 'fresh', isWorktree: false });
+    expect(failures.map((f) => f.target)).toEqual([watchTarget(path.join(plain, '.git'))]); // a poll arms nothing
+    expect(reads.slice(before).filter((p) => p.startsWith(gone))).toEqual([]);
+
+    // The poll goes with its pane.
+    for (const id of ['share', 'plain', 'gone']) w.remove(id);
+    const after = reads.length;
+    await new Promise((resolve) => setTimeout(resolve, REMOTE_POLL_MS + 500));
+    expect(reads.length).toBe(after);
+  }, 20_000);
+
+  it('a watch that fails while its pane is moving to another folder is not polled', async () => {
+    const [old, next] = [tmp(), tmp()];
+    initFakeRepo(old, 'old');
+    let fail: (() => void) | undefined;
+    const factory: GitWatchFactory = () => ({
+      close() { /* nothing to close */ },
+      on(_event: 'error', listener: () => void) { fail = listener; return this; },
+    });
+    let answerOpen: (() => void) | undefined;
+    let readsOfOld = 0;
+    const io: ProbeIo = (probe) => {
+      if (probe.path.startsWith(next)) return new Promise(() => undefined); // the new folder does not answer
+      readsOfOld++;
+      // The second open is the question whether the folder is still there.
+      if (probe.op === 'open' && fail) return new Promise((resolve) => { answerOpen = () => resolve('opened'); });
+      return asyncIo(probe);
+    };
+    // A reader for each question, so that none waits behind the one held here.
+    const w = new GitContextWatcher(factory, {
+      readers: () => ({ read: (probe) => io(probe), outstanding: 0, close() { /* nothing to close */ } }),
+      offLoop: true,
+    });
+    watchers.push(w);
+    w.on('git', (e) => events.push(e));
+    w.update('s1', old);
+    await waitFor(() => events.length > 0);
+    fail?.();
+    await waitFor(() => answerOpen !== undefined);
+    w.update('s1', next);
+    const before = readsOfOld;
+    answerOpen?.();
+    await new Promise((resolve) => setTimeout(resolve, REMOTE_POLL_MS + 500));
+    expect(readsOfOld).toBe(before);
+  }, 15_000);
+
   it('an existing repo still gets its branch, and a HEAD switch is read through the reader', async () => {
     const root = tmp();
     initFakeRepo(root, 'main');
