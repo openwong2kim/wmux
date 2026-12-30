@@ -463,7 +463,8 @@ interface RemoteTarget {
  * share's way, and fs.watch is armed only on a target the reader just opened
  * (an open() can block with no deadline, see offLoopReaders; fs.watch opens
  * its target synchronously). A target the reader could not open in time is
- * polled like a share, and reads as unknown until a round answers. On Windows
+ * polled like a share, and reads as unknown until a round answers; so is one
+ * whose fs.watch fails while it is still there (pollUnwatchable). On Windows
  * each drive and network share has a reader of its own, so a mapped drive whose
  * server hangs holds up only the panes on it.
  */
@@ -871,6 +872,7 @@ export class GitContextWatcher extends EventEmitter {
         // Directory vanished (worktree pruned, repo deleted) — drop the
         // watcher; the next cwd update re-arms.
         this.teardown(watch);
+        if (this.offLoop) void this.pollUnwatchable(sessionId, watch);
         // Outside a repo, "no branch" was known only while the watch could
         // see a `.git` appear; without it the answer is unknown again.
         if (!watch.repo && this.sessions.get(sessionId) === watch) this.readAndEmit(sessionId, watch);
@@ -879,6 +881,25 @@ export class GitContextWatcher extends EventEmitter {
       // Watch target unreadable — degrade to "value at update time" only.
       watch.watcher = null;
     }
+  }
+
+  /**
+   * The fs.watch of a 'watched' target failed. A target that is gone waits for
+   * the next cwd update; one that is still there is polled from now on. With
+   * libuv 1.52 and 1.53 that is any folder on a Windows network share whose
+   * volume has a label of more than three characters: its watch fails right
+   * after it was armed (libuv/libuv#5338).
+   */
+  private async pollUnwatchable(sessionId: string, watch: SessionWatch): Promise<void> {
+    const target = watch.repo ? watch.repo.gitDir : watch.cwd;
+    try {
+      if ((await this.probe({ op: 'open', path: target })) !== 'opened') return;
+    } catch { /* no answer in time: the poll backs off until there is one */ }
+    // Removed, or replaced by a newer watch, meanwhile.
+    if (this.sessions.get(sessionId) !== watch || watch.watcher) return;
+    watch.watcher = this.poll(sessionId, watch);
+    // Outside a repo, "no branch" is known again: the poll sees a `.git` appear.
+    if (!watch.repo) this.readAndEmit(sessionId, watch);
   }
 
   /** A HEAD event on a 'watched' repo: read HEAD through the reader, then emit. */
