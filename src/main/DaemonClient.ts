@@ -255,7 +255,11 @@ export class DaemonClient extends EventEmitter {
    * A key with a call in flight is in `listSessionsInFlight`; reads asked for
    * meanwhile wait here for the next one.
    */
-  private listSessionsQueue = new Map<string, { params: Record<string, unknown>; waiters: Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }> }>();
+  private listSessionsQueue = new Map<string, {
+    params: Record<string, unknown>;
+    replayIds?: Set<string>;
+    waiters: Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }>;
+  }>();
   /** The connection each key's in-flight call went out on (see listSessionsBusy). */
   private listSessionsInFlight = new Map<string, number>();
   /** Bumped on every successful connect. */
@@ -533,7 +537,10 @@ export class DaemonClient extends EventEmitter {
    * it: callers such as the renderer's reconcile watchdog rely on that bound.
    */
   private listSessionsCoalesced(params: Record<string, unknown>): Promise<unknown> {
-    const key = JSON.stringify(Object.entries(params).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+    // One reload can replay every pane. Batch their checks separately from ordinary list reads.
+    const replayId = typeof params['replayPtyId'] === 'string' ? params['replayPtyId'] : undefined;
+    const keyParams = replayId === undefined ? params : { ...params, replayPtyId: '' };
+    const key = JSON.stringify(Object.entries(keyParams).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
     return new Promise((resolve, reject) => {
       let entry = this.listSessionsQueue.get(key);
       if (!entry) {
@@ -541,6 +548,7 @@ export class DaemonClient extends EventEmitter {
         this.listSessionsQueue.set(key, entry);
         if (!this.listSessionsBusy(key)) setTimeout(() => this.flushListSessions(key), LIST_SESSIONS_COALESCE_MS).unref?.();
       }
+      if (replayId !== undefined) (entry.replayIds ??= new Set()).add(replayId);
       let done = false;
       const timer = setTimeout(() => {
         if (done) return;
@@ -567,7 +575,8 @@ export class DaemonClient extends EventEmitter {
     this.listSessionsInFlight.set(key, epoch);
     let call: Promise<unknown>;
     try {
-      call = this.controlPipe && this.connected ? this.send('daemon.listSessions', entry.params) : Promise.reject(new Error('DaemonClient not connected'));
+      const params = entry.replayIds ? { ...entry.params, replayPtyId: undefined, replayPtyIds: [...entry.replayIds] } : entry.params;
+      call = this.controlPipe && this.connected ? this.send('daemon.listSessions', params) : Promise.reject(new Error('DaemonClient not connected'));
     } catch (err) {
       call = Promise.reject(err);
     }

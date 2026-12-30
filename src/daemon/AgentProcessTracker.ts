@@ -1678,6 +1678,20 @@ export class AgentProcessTracker {
     return this.states.get(sessionId)?.alive;
   }
 
+  // Recheck the launch at paint time: another pane's probe can outlast an agent restart.
+  replayExitCheck(
+    sessionId: string,
+    commandRunning: boolean | undefined,
+    recovered: boolean,
+    exited: (pid: number) => Promise<boolean>,
+    wslExited: (agent: WslWatchedAgent) => Promise<boolean>,
+  ): Promise<(() => boolean) | undefined> | undefined {
+    const tracked = this.states.get(sessionId);
+    if (!tracked?.alive || commandRunning === true || (commandRunning === undefined && !recovered)) return;
+    const check = tracked.wsl ? wslExited(tracked.wsl) : exited(tracked.pid);
+    return check.then((gone) => gone ? () => this.states.get(sessionId) === tracked : undefined);
+  }
+
   /** #919 tier-2 input: the attributed process's identity and liveness.
    *  Synchronous map read — NEVER enumerates. `slug` undefined = slugless
    *  pick (wrapper/direct child): answers liveness, claims no name. */

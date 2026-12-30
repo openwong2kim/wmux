@@ -2171,10 +2171,13 @@ export function registerPTYHandlers(
   // pty:list
   ipcMain.removeHandler(IPC.PTY_LIST);
   if (useDaemon && daemonClient) {
-    ipcMain.handle(IPC.PTY_LIST, wrapHandler(IPC.PTY_LIST, async (_event: Electron.IpcMainInvokeEvent, opts?: { includeSuspended?: boolean; includeDead?: boolean }) => {
+    ipcMain.handle(IPC.PTY_LIST, wrapHandler(IPC.PTY_LIST, async (_event: Electron.IpcMainInvokeEvent, opts?: { includeSuspended?: boolean; includeDead?: boolean; replayPtyId?: string }) => {
       const includeSuspended = opts?.includeSuspended === true;
       const includeDead = opts?.includeDead === true;
-      const sessions = await daemonClient.rpc('daemon.listSessions', { includeSuspended }) as Array<{
+      const sessions = await daemonClient.rpc('daemon.listSessions', {
+        includeSuspended,
+        ...(typeof opts?.replayPtyId === 'string' ? { replayPtyId: opts.replayPtyId } : {}),
+      }) as Array<{
         id: string;
         cmd: string;
         state: string;

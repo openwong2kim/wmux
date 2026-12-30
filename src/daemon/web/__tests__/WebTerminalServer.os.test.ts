@@ -554,6 +554,7 @@ describe('WebTerminalServer', () => {
   let agentStates: Record<string, { agentName: string | null; agentStatus: 'idle' | 'running' | 'awaiting_input'; agentVerified?: boolean }>;
   /** #1342 — the daemon's resume state per session, as the server reads it. */
   let beforeResumeStates: () => Promise<unknown> | null;
+  let replayExitCheck: (id: string) => Promise<(() => boolean) | undefined> | undefined;
   let resumeStates: Record<string, { binding?: ResumeBinding; commandRunning?: boolean; agentProcessAlive?: boolean; resumeAgent?: string }>;
 
   beforeEach(() => {
@@ -568,6 +569,7 @@ describe('WebTerminalServer', () => {
     liveActivityPushEnabled = true;
     agentStates = {};
     resumeStates = {};
+    replayExitCheck = () => undefined;
     beforeResumeStates = () => null;
     const deps = makeDeps();
     bridge = deps.bridge;
@@ -630,6 +632,7 @@ describe('WebTerminalServer', () => {
       setGateEnabled: (enabled) => { gateArmed = enabled; },
       agentState: (id) => agentStates[id],
       resumeState: (id) => resumeStates[id],
+      replayExitCheck: (id) => replayExitCheck(id),
       beforeResumeStates: () => beforeResumeStates(),
       turnFailure: (id) => turnFailures[id],
       // The first-paint wait, short so a "desktop does not answer" case costs little.
@@ -11342,6 +11345,13 @@ describe('WebTerminalServer', () => {
       primeRing('\x1b[?1002h\x1b[?1006h');
       resumeStates = { s1: { commandRunning: false, agentProcessAlive: true } };
       expect(await firstSnapshotMeta()).toMatchObject({ commandRunning: false, agentProcessAlive: true });
+    });
+
+    it('corrects stale liveness in snapshot meta before the next process poll', async () => {
+      primeRing('\x1b[?1002h\x1b[?1006h');
+      resumeStates = { s1: { commandRunning: false, agentProcessAlive: true } };
+      replayExitCheck = async (id) => () => id === 's1';
+      expect(await firstSnapshotMeta()).toMatchObject({ commandRunning: false, agentProcessAlive: false });
     });
 
     it('stamps the snapshot meta with the inline images switch (#1641)', async () => {

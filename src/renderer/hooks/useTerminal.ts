@@ -3757,7 +3757,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     // so its resets must queue behind it instead.
     const resetStaleReplayModes = (recoveredBytes: number, write: (data: string) => void = (data) => terminal.write(data)) => {
       if (recoveredBytes <= 0) return;
-      void window.electronAPI.pty.list().then((sessions) => {
+      void window.electronAPI.pty.list({ replayPtyId: ptyId }).then((sessions) => {
         if (terminalRef.current !== terminal) return;
         const level = staleReplayResetLevel(sessions.find((s) => s.id === ptyId));
         if (level === 'none') return;

@@ -1029,6 +1029,7 @@ interface WebTerminalServerDeps {
      *  `pty.list` carries. Only the snapshot meta reads it. */
     resumeAgent?: string;
   } | undefined;
+  replayExitCheck?: (sessionId: string) => Promise<(() => boolean) | undefined> | undefined;
   /** Awaited before a list of the panes reads `resumeState`: asks what those answers go by. */
   beforeResumeStates?: () => Promise<unknown> | null;
   /**
@@ -7861,7 +7862,9 @@ export class WebTerminalServer {
     // attaches once it lands, from the ring offset it was rendered at.
     // A viewer that inflates raw deflate asks for it (paneStreamSender.ts).
     const compress = url.searchParams.get('z') === '1';
-    if (managed.ringBuffer.totalBytesWritten <= DEFAULT_SNAPSHOT_WINDOW_BYTES) {
+    const fits = managed.ringBuffer.totalBytesWritten <= DEFAULT_SNAPSHOT_WINDOW_BYTES;
+    const exitCheck = fits ? this.deps.replayExitCheck?.(sessionId) : undefined;
+    if (fits && !exitCheck) {
       this.openStream(res, sessionId, managed, principal, null, compress);
       return;
     }
@@ -7877,14 +7880,19 @@ export class WebTerminalServer {
     const pending: SseClient = { res, sessionId, detach: () => bridge.removeListener('exit', noteExit), principal };
     this.pendingStreams.add(pending);
     const gone = (): boolean => res.destroyed || res.writableEnded;
-    void this.renderPaneScreen(managed, gone).then((screen) => {
+    const prepare = async () => {
+      const screen = fits ? null : await this.renderPaneScreen(managed, gone);
+      const agentExited = gone() ? undefined : await (fits ? exitCheck : this.deps.replayExitCheck?.(sessionId));
+      return { screen, agentExited };
+    };
+    void prepare().then(({ screen, agentExited }) => {
       pending.detach();
       // Revoked or closed while the parse ran.
       if (!this.pendingStreams.delete(pending) || gone()) return;
-      if (!screen.ok && screen.reason !== 'gone') {
+      if (screen && !screen.ok && screen.reason !== 'gone') {
         this.deps.log('info', `[web] stream ${sessionId} opens from the raw window: screen render failed (${screen.reason})`);
       }
-      if (this.openStream(res, sessionId, managed, principal, screen.ok ? screen : null, compress) && exited) {
+      if (this.openStream(res, sessionId, managed, principal, screen?.ok ? screen : null, compress, agentExited?.()) && exited) {
         try {
           writeSse(res, 'exit', '1');
         } catch {
@@ -7907,6 +7915,7 @@ export class WebTerminalServer {
     principal: WebPrincipal,
     screen: Extract<StreamScreen, { ok: true }> | null,
     compress: boolean,
+    agentExited = false,
   ): boolean {
     // The headers are already out, so there is no status code left to send on
     // failure — but `readAll()` + `Buffer.concat` on a ring of up to 64 MB can
@@ -7914,7 +7923,7 @@ export class WebTerminalServer {
     // `uncaughtException` and takes the whole daemon with it. One client's
     // initial paint is not worth the fleet.
     try {
-      this.writeSnapshotFrame(res, managed, screen, compress);
+      this.writeSnapshotFrame(res, managed, screen, compress, agentExited);
     } catch (err) {
       this.deps.log('warn', `[web] initial snapshot failed for ${sessionId}: ${errMsg(err)}`);
       try {
@@ -7961,10 +7970,12 @@ export class WebTerminalServer {
       return screen.ok ? screen : null;
     };
     const resync = (): void => {
-      void repaintScreen().then((screen) => {
+      void repaintScreen().then(async (screen) => {
+        if (gone()) return;
+        const exitedBeforeRepaint = await this.deps.replayExitCheck?.(sessionId);
         if (gone()) return;
         try {
-          this.writeSnapshotFrame(res, managed, screen, compress);
+          this.writeSnapshotFrame(res, managed, screen, compress, exitedBeforeRepaint?.());
           if (exitPending) writeSse(res, 'exit', '1');
         } catch (err) {
           this.deps.log('warn', `[web] stream ${sessionId} resync failed: ${errMsg(err)}`);
@@ -8124,6 +8135,7 @@ export class WebTerminalServer {
     managed: ManagedSession,
     screen: Extract<StreamScreen, { ok: true }> | null,
     compress: boolean,
+    agentExited = false,
   ): void {
     const raw = managed.ringBuffer.readAll();
     // The bytes since the render are the ring's newest, located by its
@@ -8153,6 +8165,7 @@ export class WebTerminalServer {
     //    restart, so commandRunning alone would say nothing). Grounds for the
     //    mouse/focus reset only: the recovered shell is alive and owns ?2004.
     const resume = this.deps.resumeState?.(managed.meta.id);
+    const agentProcessAlive = agentExited ? false : resume?.agentProcessAlive;
     const meta = this.streamMeta(managed, {
       truncated: rendered ? false : snapshot.truncated,
       omittedBytes: rendered ? 0 : snapshot.omittedBytes,
@@ -8161,7 +8174,7 @@ export class WebTerminalServer {
       // image addon BEFORE it replays this snapshot, which an /api/config
       // round trip started on open cannot guarantee (#1641).
       inlineImages: this.opts?.inlineImages !== false,
-      ...(typeof resume?.agentProcessAlive === 'boolean' ? { agentProcessAlive: resume.agentProcessAlive } : {}),
+      ...(agentProcessAlive !== undefined ? { agentProcessAlive } : {}),
       ...(typeof resume?.commandRunning === 'boolean' ? { commandRunning: resume.commandRunning } : {}),
       ...(resume?.resumeAgent ? { resumeAgent: resume.resumeAgent } : {}),
     });

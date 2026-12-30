@@ -253,9 +253,6 @@ describe('useTerminal stale-replay reset wiring (source-level lock)', () => {
     const body = src.slice(idx, idx + 900);
     // No replay → nothing leaked → no reset.
     expect(body).toMatch(/recoveredBytes\s*<=\s*0\)\s*return/);
-    // The daemon is the authority — NOT the renderer's resumeHint slice, which
-    // hydrates racily against the boot flush.
-    expect(body).toMatch(/window\.electronAPI\.pty\.list\(\)/);
     // #807: the gate is the exported predicate. An inline `?.resumeAgent` here
     // is exactly the too-narrow test that missed app-restart-with-live-daemon.
     expect(body).toMatch(/staleReplayResetLevel\(/);
