@@ -68,6 +68,16 @@ async function openerHands(...holder: string[]): Promise<Handed> {
 }
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
+/** The terminals this process holds a master of, by index (Linux): read from its own descriptors,
+ *  not from what the `tty` of the machine prints. */
+const terminals = (): string[] => fs.readdirSync('/proc/self/fdinfo').flatMap((fd) => {
+  try { return /^tty-index:\s*(\d+)$/m.exec(fs.readFileSync(`/proc/self/fdinfo/${fd}`, 'utf8'))?.[1] ?? []; } catch { return []; }
+});
+/** The program ended, with output nobody read. macOS keeps it in its exit until that is read. */
+async function exitedUnread(pid: number): Promise<void> {
+  if (process.platform !== 'darwin') await until(() => !alive(pid));
+  await deliberateSleep(300, 'the exit must have reached the pane, which tells nobody yet');
+}
 const numbers = (text: string): number[] => [...text.matchAll(/줄 (\d+) 끝/g)].map((m) => Number(m[1]));
 async function until(met: () => boolean, ms = 20_000): Promise<void> {
   const by = Date.now() + ms;
@@ -199,6 +209,27 @@ describe.runIf(native)('a pane whose move is called off', () => {
     pipe.onHoldChange?.(false);
     expect(pty.outputHeld).toBe(false);
   }, 60_000);
+
+  it('gives what its program printed last when that exited while its output was left', async () => {
+    const script = path.join(dir, 'last.cjs');
+    fs.writeFileSync(script, `console.log('up');
+process.stdin.on('data', (d) => { if (String(d).includes('q')) { console.log('the last line'); process.exit(7); } });`);
+    const pty = spawnTerminalPty(process.execPath, [script], { cols: 100, rows: 30, useConptyDll: true }) as TerminalPty;
+    open.push(pty);
+    let text = '';
+    let exitCode: number | undefined;
+    pty.onData((d) => { text += d; });
+    pty.onExit((e) => { exitCode = e.exitCode; });
+    await until(() => text.includes('up'));
+    await pty.handover!.leaveOutput();
+    pty.write('q\r');
+    await exitedUnread(pty.pid);
+    expect(exitCode).toBeUndefined();
+    pty.handover!.resumeOutput();
+    await until(() => exitCode !== undefined);
+    expect(text).toContain('the last line');
+    expect(exitCode).toBe(7);
+  }, 60_000);
 });
 
 describe.runIf(native && process.platform !== 'win32')('a pane kept across an exec', () => {
@@ -276,6 +307,70 @@ setTimeout(() => pane.leaveOutput(), 300);
     } finally { child.kill('SIGKILL'); }
   }, 40_000);
 
+  it('ends after a called-off move although a background job keeps its terminal open', async () => {
+    const before = process.platform === 'linux' ? terminals() : [];
+    const pty = spawnTerminalPty('/bin/sh', ['-c', "trap '' HUP; sleep 30 & echo job $! up; read x; echo the last line"], { cols: 100, rows: 30 }) as TerminalPty;
+    open.push(pty);
+    let text = '';
+    let exited = false;
+    pty.onData((d) => { text += d; });
+    pty.onExit(() => { exited = true; });
+    await until(() => text.includes('up'));
+    const job = Number(/job (\d+)/.exec(text)![1]);
+    try {
+      await pty.handover!.leaveOutput();
+      pty.write('\n');
+      await exitedUnread(pty.pid);
+      pty.handover!.resumeOutput();
+      await until(() => exited, 5_000);
+      expect(text).toContain('the last line');
+      expect(alive(job)).toBe(true);
+      // And this process lets go of it, so that it hangs up.
+      if (process.platform === 'linux') await until(() => terminals().every((i) => before.includes(i)), 5_000);
+    } finally { try { process.kill(job, 'SIGKILL'); } catch { /* it ended */ } }
+  }, 60_000);
+
+  it('keeps the exit behind the last output while its reader cannot start', async () => {
+    const script = path.join(dir, 'late.cjs');
+    fs.writeFileSync(script, `
+const fs = require('fs');
+const { NativeTransport } = require(process.argv[2]);
+let text = '', step = 'runs';
+const pane = new NativeTransport('/bin/sh', ['-c', 'echo up; read x; echo the last line; exit 7'], process.cwd(), { ...process.env }, 80, 24, () => pump());
+function pump() {
+  const read = pane.readChunk(false);
+  text += read.chunk.text;
+  read.chunk.dispose();
+  if (read.more) setImmediate(pump);
+  if (read.exitCode != null) {
+    console.log(step + ' ' + read.exitCode + ' ' + text.includes('the last line'));
+    process.exit(0);
+  }
+  if (step === 'runs' && text.includes('up')) { step = 'leaves'; pane.leaveOutput(); }
+  if (step === 'leaves' && read.eof) { step = 'left'; pane.write(Buffer.from('\\n')); setTimeout(fails, 1000); }
+}
+function fails() {
+  const taken = [];
+  try { for (;;) taken.push(fs.openSync('/dev/null')); } catch { /* none left */ }
+  let failed = false;
+  try { pane.resumeOutput(); } catch { failed = true; }
+  for (const fd of taken) fs.closeSync(fd);
+  if (failed) console.log('failed once');
+  pump();
+  step = 'read on';
+  pane.resumeOutput();
+  pump();
+}
+`);
+    const child = spawn('/bin/sh', ['-c', 'ulimit -n 256; exec "$@"', 'sh', process.execPath, script, nativeCorePath()], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    child.stdout.on('data', (d: Buffer) => { out += d.toString(); });
+    try {
+      await until(() => child.exitCode !== null, 20_000);
+      expect(out).toBe('failed once\nread on 7 true\n');
+    } finally { child.kill('SIGKILL'); }
+  }, 40_000);
+
   it('gives up a pane nobody goes on with: its terminal closes', async () => {
     const pty = spawnTerminalPty('/bin/sh', ['-c', 'echo up; sleep 60'], { cols: 100, rows: 30 }) as TerminalPty;
     let text = '';
@@ -315,11 +410,6 @@ setInterval(() => { if (!alive(child)) process.exit(0); if (Date.now() > by) pro
   // Else the terminal never hangs up, and on macOS its programs cannot finish
   // their exit (paneHangup.engines.os.test.ts sees that there).
   it.runIf(process.platform === 'linux')('a closed pane keeps no descriptor of its terminal', async () => {
-    // The terminals this process holds a master of, by index: read from its own
-    // descriptors, not from what the `tty` of the machine prints.
-    const terminals = (): string[] => fs.readdirSync('/proc/self/fdinfo').flatMap((fd) => {
-      try { return /^tty-index:\s*(\d+)$/m.exec(fs.readFileSync(`/proc/self/fdinfo/${fd}`, 'utf8'))?.[1] ?? []; } catch { return []; }
-    });
     const before = terminals();
     const pty = spawnTerminalPty('/bin/sh', ['-c', 'sleep 60'], { cols: 100, rows: 30 }) as TerminalPty;
     const index = terminals().find((i) => !before.includes(i));

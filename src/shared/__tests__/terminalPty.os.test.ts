@@ -471,6 +471,97 @@ describe('native output chunks', () => {
       expect(readChunk.mock.calls.length).toBe(calls);
     } finally { vi.useRealTimers(); log.mockRestore(); }
   });
+  // The move was called off while the pane was still stopping, so nobody waits for the answer.
+  it.each([
+    ['with the exit code its shell had', { ...idle, eof: true, childExited: true, exitCode: 7 }, 7],
+    ['with 1 when its shell runs', { ...idle, eof: true }, 1],
+  ])('a pane that cannot be read on for 30 s ends %s', async (_what, givenUp, exitCode) => {
+    const resumeOutput = vi.fn(() => { throw new Error('no thread'); });
+    const giveUpOutput = vi.fn(() => { transport.read.mockReturnValue(givenUp); });
+    vi.mocked(loadNativeTerminalCore).mockReturnValue({ NativeTransport: class {
+      constructor(_c: string, _a: string[], _cwd: string, _env: object, _cols: number, _rows: number, callback: () => void) {
+        wake = callback; return { ...transport, handOver: vi.fn(), leaveOutput: vi.fn(), resumeOutput, giveUpOutput };
+      }
+    } } as unknown as NativeTerminalCore);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.useFakeTimers();
+    try {
+      const pty = spawnTerminalPty('sh', [], {}) as TerminalPty;
+      const exit = vi.fn(); pty.onExit(exit); pty.onData(() => undefined);
+      transport.read.mockReturnValue({ ...idle, eof: true, childExited: givenUp.childExited });
+      void pty.handover!.leaveOutput();
+      pty.handover!.resumeOutput();
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(resumeOutput.mock.calls.length).toBeGreaterThan(200);
+      expect(log.mock.calls.flat().join('\n').match(/not read on: no thread; trying again/g)).toHaveLength(1);
+      expect(pty.handover!.isLeft()).toBe(true);
+      expect(exit).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(exit).toHaveBeenCalledExactlyOnceWith({ exitCode });
+      expect(pty.handover!.isLeft()).toBe(false);
+      const calls = resumeOutput.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(resumeOutput.mock.calls.length).toBe(calls);
+    } finally { vi.useRealTimers(); log.mockRestore(); }
+  });
+  it('a pane that could not be read on says so to who asked, who may ask again', async () => {
+    const resumeOutput = vi.fn().mockImplementationOnce(() => { throw new Error('no thread'); });
+    vi.mocked(loadNativeTerminalCore).mockReturnValue({ NativeTransport: class {
+      constructor(_c: string, _a: string[], _cwd: string, _env: object, _cols: number, _rows: number, callback: () => void) {
+        wake = callback; return { ...transport, handOver: vi.fn(), leaveOutput: vi.fn(), resumeOutput };
+      }
+    } } as unknown as NativeTerminalCore);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.useFakeTimers();
+    try {
+      const pty = spawnTerminalPty('sh', [], {}) as TerminalPty;
+      transport.read.mockReturnValueOnce({ ...idle, eof: true });
+      const left = pty.handover!.leaveOutput();
+      await vi.advanceTimersByTimeAsync(0);
+      await left;
+      expect(() => pty.handover!.resumeOutput()).toThrow('no thread');
+      expect(pty.handover!.isLeft()).toBe(true);
+      // Asked again before its own try: one try does it, and none is left over.
+      pty.handover!.resumeOutput();
+      expect(pty.handover!.isLeft()).toBe(false);
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(resumeOutput).toHaveBeenCalledTimes(2);
+      expect(transport.close).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); log.mockRestore(); }
+  });
+  it('a pane whose output cannot be left says so, and nothing reads it on', async () => {
+    const resumeOutput = vi.fn();
+    vi.mocked(loadNativeTerminalCore).mockReturnValue({ NativeTransport: class {
+      constructor(_c: string, _a: string[], _cwd: string, _env: object, _cols: number, _rows: number, callback: () => void) {
+        wake = callback; return { ...transport, handOver: vi.fn(), leaveOutput: () => { throw new Error('no thread'); }, resumeOutput };
+      }
+    } } as unknown as NativeTerminalCore);
+    const pty = spawnTerminalPty('sh', [], {}) as TerminalPty;
+    await expect(pty.handover!.leaveOutput()).rejects.toThrow('no thread');
+    expect(pty.handover!.isLeft()).toBe(false);
+    pty.handover!.resumeOutput();
+    expect(resumeOutput).not.toHaveBeenCalled();
+  });
+  it('a pane that could not be read on at first is read on by itself', async () => {
+    const resumeOutput = vi.fn().mockImplementationOnce(() => { throw new Error('no thread'); });
+    vi.mocked(loadNativeTerminalCore).mockReturnValue({ NativeTransport: class {
+      constructor(_c: string, _a: string[], _cwd: string, _env: object, _cols: number, _rows: number, callback: () => void) {
+        wake = callback; return { ...transport, handOver: vi.fn(), leaveOutput: vi.fn(), resumeOutput };
+      }
+    } } as unknown as NativeTerminalCore);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.useFakeTimers();
+    try {
+      const pty = spawnTerminalPty('sh', [], {}) as TerminalPty;
+      transport.read.mockReturnValueOnce({ ...idle, eof: true });
+      void pty.handover!.leaveOutput();
+      pty.handover!.resumeOutput();
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(resumeOutput).toHaveBeenCalledTimes(2);
+      expect(pty.handover!.isLeft()).toBe(false);
+      expect(transport.close).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); log.mockRestore(); }
+  });
 });
 
 describe('RustPty console window owner (Windows sign-in pickers)', () => {

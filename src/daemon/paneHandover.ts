@@ -92,7 +92,7 @@ export async function leavePanes(opts: {
       try { pane.handover!.takeBack(reaper, handed); } catch { /* the reaper ended: so did its copies */ }
     }
     for (const pane of panes) {
-      // One that exited meanwhile does not throw: this pane shows no output from here on.
+      // One that exited meanwhile does not throw. This one shows no output until its own next try.
       try { pane.handover!.resumeOutput(); } catch (err) { reason += `; pane ${pane.id} is not read on: ${err instanceof Error ? err.message : String(err)}`; }
     }
     return { ok: false, reason, ...(again ? { again } : {}) };
