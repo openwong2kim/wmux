@@ -69,15 +69,6 @@ describe('DaemonClient session-list reads in a burst (#2372)', () => {
     for (const list of lists) expect((list as unknown[]).length).toBe(PANES);
   });
 
-  it('batches a reload into one exit check per distinct replay pane and isolates ordinary readers', async () => {
-    await Promise.all([
-      ...rows.map(({ id }) => client.rpc('daemon.listSessions', { replayPtyId: id })),
-      client.rpc('daemon.listSessions', { replayPtyId: rows[0].id }),
-      client.rpc('daemon.listSessions', {}),
-    ]);
-    expect(handled).toEqual([{ replayPtyIds: rows.map(({ id }) => id) }, {}]);
-  });
-
   it('a read asked while a call is in flight gets the next call, not the older answer', async () => {
     let open: () => void = () => undefined;
     gate = new Promise((resolve) => { open = resolve; });

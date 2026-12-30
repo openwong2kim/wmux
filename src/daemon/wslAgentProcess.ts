@@ -191,24 +191,6 @@ function sameProcess(agent: WslWatchedAgent, result: WslProbeResult): { exists: 
   return { exists: true, state: proc.state };
 }
 
-async function readWslAgent(
-  agent: WslWatchedAgent,
-  probe: WslProbe = (shell, target, pids) => probeWslProcesses(shell, target, pids, DELIVERY_PROBE_TIMEOUT_MS),
-  hostAlive: (pid: number) => boolean = windowsPidAlive,
-): Promise<{ exists: boolean; state?: string } | undefined> {
-  if (!hostAlive(agent.hostPid)) return { exists: false };
-  try {
-    return sameProcess(agent, await probe(agent.shell, agent.target, [agent.pid]));
-  } catch {
-    return undefined;
-  }
-}
-
-// Replay keeps a stopped agent's modes and cannot infer exit from a failed probe.
-export async function wslAgentExited(agent: WslWatchedAgent, probe?: WslProbe, hostAlive?: (pid: number) => boolean): Promise<boolean> {
-  return (await readWslAgent(agent, probe, hostAlive))?.exists === false;
-}
-
 /**
  * A fresh delivery-time check: the agent is the same process and running
  * (not stopped by Ctrl+Z, not a zombie). False on any doubt — a failed probe
@@ -216,11 +198,16 @@ export async function wslAgentExited(agent: WslWatchedAgent, probe?: WslProbe, h
  */
 export async function checkWslAgentRunning(
   agent: WslWatchedAgent,
-  probe?: WslProbe,
-  hostAlive?: (pid: number) => boolean,
+  probe: WslProbe = (shell, target, pids) => probeWslProcesses(shell, target, pids, DELIVERY_PROBE_TIMEOUT_MS),
+  hostAlive: (pid: number) => boolean = windowsPidAlive,
 ): Promise<boolean> {
-  const seen = await readWslAgent(agent, probe, hostAlive);
-  return seen?.exists === true && seen.state !== 'T' && seen.state !== 't';
+  if (!hostAlive(agent.hostPid)) return false;
+  try {
+    const seen = sameProcess(agent, await probe(agent.shell, agent.target, [agent.pid]));
+    return seen.exists && seen.state !== 'T' && seen.state !== 't';
+  } catch {
+    return false;
+  }
 }
 
 // #2261 — signal one WSL agent by its identity. The boot id and the start

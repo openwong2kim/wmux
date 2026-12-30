@@ -401,8 +401,10 @@
    * TUI (claude) that armed any-motion mouse tracking and exited without
    * disabling it leaves ?1003h in there, and this xterm then types an SGR
    * report (`35;55;12M`) into the shell for every pointer move. `meta` is the
-   * snapshot's own `meta` frame: it carries the same process, command and
-   * recovery signals as the desktop's `pty.list`.
+   * snapshot's own `meta` frame: the daemon stamps it, at the same instant it
+   * reads the ring, with the SAME two gate inputs `pty.list` gives the desktop —
+   * `commandRunning` (OSC 133) and `resumeAgent` (recovered this daemon boot,
+   * agent not re-detected) — and the shared gate decides WHETHER to reset.
    *
    * What it resets is capped at the alive-shell set: every pane this page
    * streams has a live shell, and that shell owns ?2004. The gate's 'full'
@@ -415,7 +417,10 @@
   function staleReplayTail(meta) {
     var shared = window.wmuxTerminalShared;
     if (!shared || !meta) return '';
-    var level = shared.staleReplayResetLevel(meta);
+    var level = shared.staleReplayResetLevel({
+      resumeAgent: meta.resumeAgent,
+      commandRunning: meta.commandRunning
+    });
     if (level === 'none') return '';
     return shared.STALE_REPLAY_ALIVE_SHELL_RESETS + shared.STALE_REPLAY_DISPLAY_RESETS;
   }

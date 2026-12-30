@@ -240,7 +240,7 @@ import { AgentProcessTracker, agentProcessExitEvent, type LiveCheck } from './Ag
 import { CustomAgentNames } from './customAgentNames';
 import { conversationFolder, liveRecoveryHint, markCwdMissing, namedAgentAlive, recordedTurnStillOpen, recordWasMidTurn, screenShowsLiveAgent, sightedRecoveredAgent } from './recoveryHint';
 import { GoneFolders } from './goneFolders';
-import { checkWslAgentRunning, reportedAgentForPane, stopWslAgent, windowsPidAlive, wslAgentExited, WslPidWatcher } from './wslAgentProcess';
+import { checkWslAgentRunning, reportedAgentForPane, stopWslAgent, windowsPidAlive, WslPidWatcher } from './wslAgentProcess';
 import { GateFlagFile } from './gateFlagFile';
 import { shouldArmGate } from './approvals/gateArming';
 import { ensureWslAccountScript, WSL_GATE_FLAG_FILE } from '../shared/wslIntegration';
@@ -687,7 +687,6 @@ let readAgentStateForWeb: ((id: string) => { agentName: string | null; agentStat
 let readResumeStateForWeb:
   | ((id: string) => { binding?: ResumeBinding; commandRunning?: boolean; agentProcessAlive?: boolean; resumeAgent?: string } | undefined)
   | undefined;
-let replayExitCheck: ((id: string) => ReturnType<AgentProcessTracker['replayExitCheck']>) | undefined;
 
 // M3 — per-device credentials for `wmux web`. Module-scoped for the same reason
 // as the servers above: both WebTerminalServer construction paths inject it, and
@@ -1282,7 +1281,6 @@ async function restoreWebServer(sessionManager: DaemonSessionManager): Promise<v
         agentState: (id) => readAgentStateForWeb?.(id),
         // #1342 — resume state for the same route, same lazy indirection.
         resumeState: (id) => readResumeStateForWeb?.(id),
-        replayExitCheck: (id) => replayExitCheck?.(id),
         beforeResumeStates: () => askConversationFolders(sessionManager.listSessions()),
         // The scrollback scope of GET /api/search.
         sessionText: sessionTextReader(sessionManager),
@@ -4112,31 +4110,6 @@ function registerRpcHandlers(
   // Before the pipe opens, so that the first list finds the answers.
   void askConversationFolders(sessionManager.listSessions());
 
-  const exited = async (pid: number) => (await processLiveness(pid)) === 'dead';
-  replayExitCheck = (id) => {
-    const pane = sessionManager.getSession(id);
-    if (!pane || pane.meta.exec) return;
-    return agentProcessTracker.replayExitCheck(
-      id, pane.promptLog.commandRunningIfKnown(), recoveredAgentShellIds.has(id), exited, wslAgentExited,
-    );
-  };
-
-  const replayExits = async (replayIds: unknown) => {
-    let exits: Map<string, () => boolean> | undefined;
-    if (Array.isArray(replayIds)) {
-      const checks: Promise<void>[] = [];
-      for (const id of replayIds) {
-        if (typeof id !== 'string') continue;
-        const check = replayExitCheck?.(id);
-        if (check) checks.push(check.then((gone) => {
-          if (gone) (exits ??= new Map()).set(id, gone);
-        }));
-      }
-      if (checks.length) await Promise.all(checks);
-    }
-    return exits;
-  };
-
   // daemon.listSessions
   pipeServer.onRpc('daemon.listSessions', async (rawParams) => {
     const params = (rawParams ?? {}) as Record<string, unknown>;
@@ -4166,7 +4139,6 @@ function registerRpcHandlers(
     }
     const folderAnswers = askConversationFolders(sessionManager.listSessions());
     if (folderAnswers) await folderAnswers;
-    const exits = params['replayPtyIds'] ? await replayExits(params['replayPtyIds']) : undefined;
     // X8: join the supervisor's volatile runtime (restart counts, pending
     // backoff) onto supervised sessions — additive field consumed by
     // `wmux list --json` and the sidebar badge.
@@ -4265,8 +4237,7 @@ function registerRpcHandlers(
       // tier with a death edge, so the renderer can name a pane whose hook and
       // banner both stayed silent (a resumed Codex) and a dead agent is never
       // reported. agentProcessAlive below carries only liveness, slugless picks too.
-      const exitedBeforeReplay = exits?.get(s.id)?.();
-      const tracked = exitedBeforeReplay ? undefined : agentProcessTracker.identityFor(s.id);
+      const tracked = agentProcessTracker.identityFor(s.id);
       const withPrompt0 = tracked?.alive && tracked.slug
         ? { ...withCommand, liveAgent: tracked.slug }
         : withCommand;
@@ -4289,7 +4260,7 @@ function registerRpcHandlers(
       // hold no live PTY and stay undecided.
       const agentProcessAlive = s.exec
         ? (s.state === 'attached' || s.state === 'detached' ? true : undefined)
-        : exitedBeforeReplay ? false : agentProcessTracker.statusFor(s.id);
+        : agentProcessTracker.statusFor(s.id);
       const withAlive0 = agentProcessAlive !== undefined ? { ...withPrompt, agentProcessAlive } : withPrompt;
       // A pane this daemon respawned at recovery runs a fresh shell until
       // something shows an agent there again (its banner, a hook, the process
@@ -4614,7 +4585,6 @@ function registerRpcHandlers(
       agentState: (id) => readAgentStateForWeb?.(id),
       // #1342 — see the restore path.
       resumeState: (id) => readResumeStateForWeb?.(id),
-      replayExitCheck: (id) => replayExitCheck?.(id),
       beforeResumeStates: () => askConversationFolders(sessionManager.listSessions()),
       // See the restore path.
       sessionText: sessionTextReader(sessionManager),

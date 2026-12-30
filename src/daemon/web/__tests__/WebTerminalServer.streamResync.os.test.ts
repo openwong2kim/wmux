@@ -39,7 +39,6 @@ let ring: RingBuffer;
 let bridge: EventEmitter;
 let logs: string[];
 let assetsDir: string;
-let agentExited: boolean;
 /** Runs when the server looks the session up. */
 let onLookup: (() => void) | null;
 
@@ -65,12 +64,7 @@ beforeEach(() => {
     listLiveSessions: () => [],
     activateDeferred: () => undefined,
   }) as unknown as DaemonSessionManager;
-  agentExited = false;
-  server = new WebTerminalServer({
-    sessionManager, log: (_level: string, line: string) => { logs.push(line); }, assetsDir,
-    resumeState: () => ({ commandRunning: false, agentProcessAlive: true }),
-    replayExitCheck: async () => agentExited ? () => true : undefined,
-  });
+  server = new WebTerminalServer({ sessionManager, log: (_level: string, line: string) => { logs.push(line); }, assetsDir });
 });
 
 afterEach(async () => {
@@ -133,7 +127,6 @@ describe('pane stream with a viewer that stops reading', () => {
       await tick();
     }
     const lastBehind = 'behind-49';
-    agentExited = true;
     expect(logs.filter((l) => l.includes('fell behind'))).toHaveLength(1);
 
     socket.resume();
@@ -149,8 +142,6 @@ describe('pane stream with a viewer that stops reading', () => {
     const repaintMeta = events[snapshots[1].i - 1];
     expect(repaintMeta.event).toBe('meta');
     expect(JSON.parse(repaintMeta.data).resize).toBeUndefined();
-    expect(JSON.parse(events[snapshots[0].i - 1].data).agentProcessAlive).toBe(true);
-    expect(JSON.parse(repaintMeta.data).agentProcessAlive).toBe(false);
     // It carries what the viewer missed, up to the last line printed while it was behind.
     expect(decode(snapshots[1].data)).toContain(lastBehind);
     // Live output resumes after it, and only after it.

@@ -110,16 +110,6 @@ async function paintSnapshot(meta: Record<string, unknown> | null) {
 }
 
 describe('shared terminal bundle (wmuxTerminalShared)', () => {
-  it('keeps reporting to a live agent that emitted a prompt marker', async () => {
-    const { t } = await paintSnapshot({ commandRunning: false, agentProcessAlive: true });
-    try {
-      expect(t.modes.mouseTrackingMode).toBe('any');
-      expect(t.modes.sendFocusMode).toBe(true);
-    } finally {
-      t.dispose();
-    }
-  });
-
   it('publishes the desktop gate and constants', () => {
     expect(shared.staleReplayResetLevel({ commandRunning: false })).toBe('mouse');
     expect(shared.staleReplayResetLevel({ commandRunning: true })).toBe('none');

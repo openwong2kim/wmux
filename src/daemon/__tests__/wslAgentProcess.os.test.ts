@@ -3,7 +3,7 @@ import fs from 'fs';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentProcessTracker } from '../AgentProcessTracker';
 import {
-  checkWslAgentRunning, wslAgentExited, parseWslAgentReport, parseWslProbeOutput, pickReportedAgent, PROBE_SCRIPT,
+  checkWslAgentRunning, parseWslAgentReport, parseWslProbeOutput, pickReportedAgent, PROBE_SCRIPT,
   reportedAgentForPane, SIGNAL_SCRIPT, stopWslAgent, WslPidWatcher, type WslProbe, type WslProbeResult, type WslWatchedAgent,
 } from '../wslAgentProcess';
 
@@ -116,14 +116,6 @@ describe('parseWslProbeOutput', () => {
 describe('checkWslAgentRunning', () => {
   const probeWith = (r: WslProbeResult | Error): WslProbe => vi.fn(async () => { if (r instanceof Error) throw r; return r; });
 
-  it('replay distinguishes an exited WSL process from a stopped one or a failed probe', async () => {
-    const check = (r: WslProbeResult | Error) => wslAgentExited(agent(), probeWith(r), () => true);
-    expect(await check(result([]))).toBe(true);
-    expect(await check(result([[4321, 'S', '991740']]))).toBe(true);
-    expect(await check(result([[4321, 'T', '991739']]))).toBe(false);
-    expect(await check(new Error('interop down'))).toBe(false);
-  });
-
   it('is true only for the same, running process', async () => {
     expect(await checkWslAgentRunning(agent(), probeWith(result([[4321, 'S', '991739']])), () => true)).toBe(true);
     expect(await checkWslAgentRunning(agent(), probeWith(result([[4321, 'R', '991739']])), () => true)).toBe(true);
@@ -229,16 +221,6 @@ describe('AgentProcessTracker in a WSL pane', () => {
     return { tracker, windowsWalk, watches, isRunning, states };
   }
   const reported = { pid: 4321, start: '991739', bootId: BOOT, slug: 'claude' as const, ancestors: [300] };
-
-  it('checks the distro rather than a Windows process with the same pid on replay', async () => {
-    const { tracker } = setup();
-    tracker.armWsl('wsl-1', LOCATION, reported);
-    const host = vi.fn(async () => false);
-    const gone = await tracker.replayExitCheck('wsl-1', false, false, host, (a) =>
-      wslAgentExited(a, async () => result([]), () => true));
-    expect(gone?.()).toBe(true);
-    expect(host).not.toHaveBeenCalled();
-  });
 
   it('never takes the Windows tree walk', async () => {
     const { tracker, windowsWalk } = setup();

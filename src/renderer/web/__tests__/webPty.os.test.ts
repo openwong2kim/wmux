@@ -10,7 +10,6 @@ import { createWebPty, newTerminalTarget, snapshotTail, STREAM_FAIL_LIMIT, WEB_L
 import { installViewerParser } from '../viewerParser';
 import { encodeStreamFrame } from '../../../daemon/web/paneStreamSender';
 import type { WebCredential } from '../webCredential';
-import { staleReplayResetLevel } from '../../../shared/terminal/staleReplayModeReset';
 import { deliberateSleep } from '../../../test-utils/waitFor';
 
 type Listener = (ev: MessageEvent) => void;
@@ -386,53 +385,21 @@ describe('a viewer terminal (real parser)', () => {
     term.dispose();
   });
 
-  it.each([
-    { owner: 'a live agent', gate: { commandRunning: false, agentProcessAlive: true } },
-    { owner: 'an unrecognized agent with a running command', gate: { commandRunning: true } },
-  ])('preserves mouse and focus modes for $owner through both replay paths', async ({ gate }) => {
+  it('disarms a dead TUI\'s mouse mode on a prompt shell and leaves bracketed paste alone', async () => {
     const { hub } = make();
     const replays: string[] = [];
     hub.pty.onData((_id, data, replay) => { if (replay) replays.push(data); });
     await showLive(hub, 'a');
     const es = FakeEventSource.all[0];
-    es.emit('meta', JSON.stringify({ cols: 80, rows: 24, ...gate }));
+    es.emit('meta', JSON.stringify({ cols: 80, rows: 24, commandRunning: false }));
     es.emit('snapshot', b64(armed));
     const term = newTerm();
-    try {
-      await write(term, replays[0]);
-      expect(term.modes.mouseTrackingMode).toBe('any');
-      expect(term.modes.sendFocusMode).toBe(true);
-      expect(term.modes.bracketedPasteMode).toBe(true);
-      const session = (await hub.pty.list()).find((entry) => entry.id === 'a');
-      expect(session).toBeDefined();
-      expect(staleReplayResetLevel(session)).toBe('none');
-    } finally {
-      term.dispose();
-    }
-  });
-
-  it.each([
-    { owner: 'a dead agent', agentProcessAlive: false },
-    { owner: 'an unrecognized agent', agentProcessAlive: undefined },
-  ])('disarms mouse and focus modes for $owner at a prompt and leaves bracketed paste alone', async ({ agentProcessAlive }) => {
-    const { hub } = make();
-    const replays: string[] = [];
-    hub.pty.onData((_id, data, replay) => { if (replay) replays.push(data); });
-    await showLive(hub, 'a');
-    const es = FakeEventSource.all[0];
-    es.emit('meta', JSON.stringify({ cols: 80, rows: 24, commandRunning: false, agentProcessAlive }));
-    es.emit('snapshot', b64(armed));
-    const term = newTerm();
-    try {
-      await write(term, replays[0]);
-      expect(term.modes.mouseTrackingMode).toBe('none');
-      expect(term.modes.sendFocusMode).toBe(false);
-      expect(term.modes.bracketedPasteMode).toBe(true);
-      expect(replays[0]).not.toContain('\x1b[?2004l');
-      expect(staleReplayResetLevel((await hub.pty.list()).find((session) => session.id === 'a'))).toBe('mouse');
-    } finally {
-      term.dispose();
-    }
+    await write(term, replays[0]);
+    expect(term.modes.mouseTrackingMode).toBe('none');
+    expect(term.modes.sendFocusMode).toBe(false);
+    expect(term.modes.bracketedPasteMode).toBe(true);
+    expect(replays[0]).not.toContain('\x1b[?2004l');
+    term.dispose();
   });
 
   it('a read-only viewer never arms mouse reporting (a live TUI\'s included)', async () => {

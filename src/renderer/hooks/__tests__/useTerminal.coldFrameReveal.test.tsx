@@ -32,7 +32,6 @@ const unsub = () => () => undefined;
 let emitData: ((ptyId: string, data: string, replay?: boolean) => void) | null = null;
 let emitFlush: ((ptyId: string, recoveredBytes: number) => void) | null = null;
 const resync = vi.fn(async () => ({ success: true, mode: 'snapshot' }));
-const list = vi.fn<() => Promise<{ id: string; commandRunning?: boolean; agentProcessAlive?: boolean }[]>>(async () => []);
 // Laid-out size of every element; 0 models a display:none workspace.
 let layoutSize = 0;
 
@@ -52,7 +51,7 @@ beforeAll(() => {
         resync,
         setViewerVisibility: vi.fn(),
         write: vi.fn(async () => undefined),
-        list,
+        list: vi.fn(async () => []),
       },
       daemon: { onConnected: unsub },
       shell: { openPath: vi.fn(async () => ({ ok: true })) },
@@ -84,7 +83,6 @@ let propose: ReturnType<typeof vi.spyOn> | null = null;
 
 beforeEach(() => {
   __resetColdFrames();
-  list.mockReset().mockResolvedValue([]);
   // The width a revealed pane fits to; a hidden one never gets that far.
   propose = vi.spyOn(FitAddon.prototype, 'proposeDimensions').mockReturnValue({ cols: 40, rows: 6 });
   setDaemonModeActive(true);
@@ -129,9 +127,6 @@ function row(n: number): string {
 }
 
 const cold = { frame: 'cold screen', cols: 40, rows: 6 };
-const retainedModesReplay = '\x1b]133;A\x07\x1b[?1049h'
-  + 'top\r\nsecond\r\nthird\r\nfourth\r\nfifth\r\nbottom'
-  + '\x1b[2;4r\x1b[4;1H\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h';
 
 // The first case pays for importing the whole hook under jsdom.
 describe('useTerminal cold frame of a pane mounted hidden', { timeout: 60_000 }, () => {
@@ -195,42 +190,22 @@ describe('useTerminal cold frame of a pane mounted hidden', { timeout: 60_000 },
     expect(row(1)).toBe('PS C:\\> ');
   });
 
-  it.each([
-    { label: 'live agent at a reported prompt', agentProcessAlive: true, commandRunning: false, keep: true },
-    { label: 'unattributed running command', agentProcessAlive: undefined, commandRunning: true, keep: true },
-    { label: 'unattributed prompt', agentProcessAlive: undefined, commandRunning: false, keep: false },
-    { label: 'exited agent at a prompt', agentProcessAlive: false, commandRunning: false, keep: false },
-  ])('a retained first replay restores the right modes for $label (#2585)', async ({ label, keep, ...session }) => {
-    const id = `p-retained-${label}`;
-    list.mockResolvedValue([{ id, ...session }]);
+  it('the stale-mode resets of a kept replay land after it, not before', async () => {
+    // A shell at its prompt: the mouse modes a replay re-arms are reset.
+    const list = window.electronAPI.pty.list as unknown as ReturnType<typeof vi.fn>;
+    list.mockResolvedValueOnce([{ id: 'p-modes', commandRunning: false }]);
     layoutSize = 0;
-    const setVisible = await mount(id, false);
-    const term = termRef?.current;
-    if (!term || !emitData || !emitFlush) throw new Error('pane not mounted');
-    // A resize resets xterm's margins independently of the replay gate.
-    propose?.mockReturnValue({ cols: term.cols, rows: term.rows });
-    const replay = emitData;
-    const flush = emitFlush;
+    const setVisible = await mount('p-modes', false);
     act(() => {
-      replay(id, retainedModesReplay, true);
-      flush(id, retainedModesReplay.length);
+      emitData!('p-modes', '\x1b[?1003hagent screen', true);
+      emitFlush!('p-modes', 20);
     });
     await settle();
-    expect(row(0)).toBe('');
-    expect(isTerminalDirty(term)).toBe(false);
+    expect(list).toHaveBeenCalled();
 
     await setVisible(true);
-    expect(resync).not.toHaveBeenCalled();
-    expect(term.buffer.active.type).toBe('alternate');
-    expect(term.modes.mouseTrackingMode).toBe(keep ? 'drag' : 'none');
-    expect(term.modes.sendFocusMode).toBe(keep);
-    expect(term.modes.bracketedPasteMode).toBe(true);
-    expect(row(1)).toBe('second');
-    await act(async () => { await new Promise<void>((resolve) => term.write('\n', resolve)); });
-    expect(Array.from({ length: 6 }, (_, i) => row(i))).toEqual(keep
-      ? ['top', 'third', 'fourth', '', 'fifth', 'bottom']
-      : ['top', 'second', 'third', 'fourth', 'fifth', 'bottom']);
-    expect(term.buffer.active.cursorY).toBe(keep ? 3 : 4);
+    expect(row(0)).toBe('agent screen');
+    expect(termRef!.current!.modes.mouseTrackingMode).toBe('none');
   });
 
   it('a replay onto a hidden pane that already settled an attach still goes dirty', async () => {

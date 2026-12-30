@@ -3755,12 +3755,19 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     // `write` defaults to xterm itself. A replay still retained in the output
     // scheduler (a hidden pane's first flush, below) has not reached xterm,
     // so its resets must queue behind it instead.
+    // A stale PowerShell prompt can turn wheel events into history keys while a child still owns the mouse.
     const resetStaleReplayModes = (recoveredBytes: number, write: (data: string) => void = (data) => terminal.write(data)) => {
       if (recoveredBytes <= 0) return;
-      void window.electronAPI.pty.list({ replayPtyId: ptyId }).then((sessions) => {
-        if (terminalRef.current !== terminal) return;
-        const level = staleReplayResetLevel(sessions.find((s) => s.id === ptyId));
+      void window.electronAPI.pty.list().then(async (sessions) => {
+        const session = sessions.find((s) => s.id === ptyId);
+        const level = staleReplayResetLevel(session);
         if (level === 'none') return;
+        if (level === 'mouse' && session?.agentProcessAlive && hasProcessTruth
+          && window.electronAPI.platform === 'win32' && !isWslShell(session.shell)) {
+          const tree = await window.electronAPI.pty.resources([ptyId]).catch(() => undefined);
+          if (tree?.[ptyId]?.image) return;
+        }
+        if (terminalRef.current !== terminal) return;
         write(level === 'full' ? STALE_REPLAY_INPUT_MODE_RESETS : STALE_REPLAY_ALIVE_SHELL_RESETS);
         write(STALE_REPLAY_DISPLAY_RESETS);
       }).catch(() => { /* best-effort — a transient list failure just skips the reset */ });

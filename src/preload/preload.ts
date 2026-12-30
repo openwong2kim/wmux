@@ -442,7 +442,7 @@ const electronAPI = {
     // `includeSuspended` (Fix B) additionally returns cap-skipped suspended
     // sessions from the persisted state so reconcile can promote one on demand
     // instead of destructively clearing its ptyId.
-    list: (opts?: { includeSuspended?: boolean; includeDead?: boolean; replayPtyId?: string }) =>
+    list: (opts?: { includeSuspended?: boolean; includeDead?: boolean }) =>
       // `surfaceId` (axis B, reboot-reattach): present only on sessions created
       // WITH a WMUX_SURFACE_ID (Terminal self-create path); reconcile uses it to
       // rebind a stale ptyId to the surviving session after a reboot.

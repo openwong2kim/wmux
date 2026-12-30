@@ -33,7 +33,6 @@ let emitFailed: ((ptyId: string, code: string) => void) | null = null;
 const resync = vi.fn(async () => ({ success: true, mode: 'snapshot' }));
 const write = vi.fn<(id: string, data: string) => Promise<undefined>>(async () => undefined);
 const reconnect = vi.fn(async (): Promise<{ success: boolean; code?: string }> => ({ success: true }));
-const list = vi.fn<() => Promise<{ id: string; agentProcessAlive: boolean; commandRunning: boolean }[]>>(async () => []);
 // Laid-out size of every element; 0 models a display:none workspace.
 let layoutSize = 800;
 
@@ -56,7 +55,7 @@ beforeAll(() => {
         resync,
         setViewerVisibility: vi.fn(),
         write,
-        list,
+        list: vi.fn(async () => []),
       },
       daemon: { onConnected: unsub },
       scrollback: {
@@ -111,7 +110,7 @@ afterEach(() => {
   resync.mockClear();
   reconnect.mockClear();
   write.mockClear();
-  list.mockReset();
+  vi.unstubAllGlobals();
   setDaemonModeActive(false);
 });
 
@@ -175,32 +174,27 @@ const marker = (id: string, recoveredBytes: number) => {
 };
 
 describe('useTerminal: a re-flush main started', { timeout: 60_000 }, () => {
-  it('keeps a live agent scrolling after a hidden pane replays over a stale prompt marker', async () => {
-    const id = 'live-agent';
-    list.mockResolvedValue([{ id, commandRunning: false, agentProcessAlive: true }]);
-    await mount(id, { visible: false });
-    const snapshot = '\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h';
+  it.each([
+    { image: 'bun.exe', expected: 'drag' },
+    { image: undefined, expected: 'none' },
+  ])('sets wheel tracking to $expected on PowerShell replay with child $image', async ({ image, expected }) => {
+    const id = 'wheel';
+    vi.stubGlobal('electronAPI', {
+      ...window.electronAPI, platform: 'win32',
+      pty: {
+        ...window.electronAPI.pty,
+        list: async () => [{ id, shell: 'pwsh.exe', commandRunning: false, agentProcessAlive: true }],
+        resources: async () => ({ [id]: { rss: 1, image } }),
+      },
+    });
+    await mount(id);
+    const snapshot = '\x1b[?1049h\x1b[?1002h\x1b[?1006h';
     act(() => {
-      replay(id, 'PS> ');
-      marker(id, 4);
       replay(id, snapshot);
       marker(id, snapshot.length);
     });
     await settle();
-    if (!setShown) throw new Error('pane not mounted');
-    await setShown(true);
-    expect(resync).toHaveBeenCalledTimes(1);
-    act(() => {
-      replay(id, snapshot);
-      marker(id, snapshot.length);
-    });
-    await settle();
-    const term = termRef?.current;
-    if (!term) throw new Error('terminal not mounted');
-    expect(term.buffer.active.type).toBe('alternate');
-    expect(term.modes.mouseTrackingMode).toBe('drag');
-    expect(term.modes.sendFocusMode).toBe(true);
-    expect(term.modes.bracketedPasteMode).toBe(true);
+    expect(termRef?.current?.modes.mouseTrackingMode).toBe(expected);
   });
 
   it('holds output until the re-flush lands, then repaints once, without asking for one', async () => {

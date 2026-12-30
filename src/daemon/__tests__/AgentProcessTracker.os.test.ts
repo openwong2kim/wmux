@@ -22,7 +22,6 @@ import {
 import { AGENT_SLUG_SET } from '../../shared/agentIdentity';
 import { stopAgentTree } from '../agentStop';
 import { recordPaneIdentity, reportedAgentName, resolveCanonicalAgentIdentity } from '../canonicalAgent';
-import { staleReplayResetLevel } from '../../shared/terminal/staleReplayModeReset';
 
 const entry = (pid: number, ppid: number, name: string, cmdline?: string): ProcessTreeEntry => ({
   pid,
@@ -346,42 +345,6 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 describe('AgentProcessTracker', () => {
   const SHELL = 100;
   const TABLE = [entry(200, SHELL, 'claude.exe')];
-
-  it('clears stale reporting before the next monitor tick without publishing a death edge', async () => {
-    const tracker = new AgentProcessTracker(makeWatcher(), async () => TABLE);
-    tracker.arm('pane', SHELL);
-    await flush();
-    const exited = async (pid: number) => pid === 200;
-    const gone = await tracker.replayExitCheck('pane', false, false, exited, async () => false);
-    expect(gone?.()).toBe(true);
-    expect(tracker.statusFor('pane')).toBe(true);
-    expect(staleReplayResetLevel({ commandRunning: false, agentProcessAlive: !gone?.() })).toBe('mouse');
-    expect((await tracker.replayExitCheck('pane', undefined, true, exited, async () => false))?.()).toBe(true);
-  });
-
-  it('only probes a tracked process when its cached liveness would prevent cleanup', async () => {
-    const tracker = new AgentProcessTracker(makeWatcher(), async () => TABLE);
-    const exited = vi.fn(async () => false);
-    tracker.arm('pane', SHELL);
-    await flush();
-    expect(tracker.replayExitCheck('unknown', false, false, exited, exited)).toBeUndefined();
-    expect(tracker.replayExitCheck('pane', true, true, exited, exited)).toBeUndefined();
-    expect(tracker.replayExitCheck('pane', undefined, false, exited, exited)).toBeUndefined();
-    expect(exited).not.toHaveBeenCalled();
-    expect(await tracker.replayExitCheck('pane', false, false, exited, exited)).toBeUndefined();
-  });
-
-  it('does not apply a late exit to a replacement, even on a reused pid', async () => {
-    const tracker = new AgentProcessTracker(makeWatcher(), async () => TABLE);
-    tracker.arm('pane', SHELL);
-    await flush();
-    const gone = await tracker.replayExitCheck('pane', false, false, async () => true, async () => false);
-    tracker.disarm('pane');
-    tracker.arm('pane', SHELL);
-    await flush();
-    expect(gone?.()).toBe(false);
-    expect(tracker.statusFor('pane')).toBe(true);
-  });
 
   it('arm → alive with identity; onDead flips to the dead edge; re-arm re-probes', async () => {
     const watcher = makeWatcher();
