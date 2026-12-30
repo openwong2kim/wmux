@@ -6,9 +6,9 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { spawn } from 'child_process';
+import { execFileSync, spawn } from 'child_process';
 import { createHash } from 'crypto';
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   CODEX_HOOKS_MANAGED_MARKER,
   checkCodexNativePins,
@@ -43,30 +43,42 @@ function lfSha(file: string): string {
 // Far above the 300 ms the tests allow, far below a test's own limit: a slow Windows runner waited a hang out after the kill.
 const HANG_MS = 5_000;
 
-// On Windows a stand-in binary must be a real executable: a copy of node.exe
-// with a trailer naming what it does, read by a preload this suite puts in
-// NODE_OPTIONS (a node with no trailer, the test runner's included, is left
-// alone). On POSIX it is a shell script. Windows copies are made once per spec.
+// On Windows a stand-in binary must be a real executable: a few KB of C#,
+// compiled once per run of this file with the compiler Windows carries, plus a
+// trailer naming what it does. Not a copy of node.exe: that is about 90 MB,
+// every install under test writes it again, and the gigabytes this file wrote
+// stalled one write for 30 s and more on a runner whose disk is throttled. On
+// POSIX it is a shell script. Windows copies are made once per spec.
 const FAKES = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'wmux-codex-fakes-'));
-const PRELOAD = path.join(FAKES, 'fake-native-preload.cjs');
-fs.writeFileSync(PRELOAD, `const fs = require('fs');
-try {
-  const fd = fs.openSync(process.execPath, 'r');
-  const size = fs.fstatSync(fd).size;
-  const tail = Buffer.alloc(Math.min(4096, size));
-  fs.readSync(fd, tail, 0, tail.length, size - tail.length);
-  fs.closeSync(fd);
-  const text = tail.toString('latin1');
-  const at = text.lastIndexOf('\\nWMUXFAKE ');
-  if (at >= 0) {
-    const spec = JSON.parse(text.slice(at + 10, text.indexOf('\\n', at + 1)));
-    if (spec.touch) fs.writeFileSync(spec.touch, '');
-    if (spec.hangsWhile && fs.existsSync(spec.hangsWhile)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${HANG_MS});
-    if (spec.line) fs.writeSync(1, spec.line + '\\n');
-    process.exit(0);
+const FAKE_PROGRAM = path.join(FAKES, 'fake.exe');
+/** The argument that keeps a Windows stand-in up until it is killed. */
+const STAY = 'stay';
+const FAKE_SOURCE = String.raw`using System; using System.IO; using System.Text; using System.Threading;
+static class Fake {
+  static string Field(string s) { return Encoding.UTF8.GetString(Convert.FromBase64String(s)); }
+  static void Main(string[] args) {
+    if (args.Length > 0 && args[0] == "${STAY}") Thread.Sleep(Timeout.Infinite);
+    string self = Encoding.GetEncoding(28591).GetString(File.ReadAllBytes(System.Reflection.Assembly.GetExecutingAssembly().Location));
+    string[] spec = self.Substring(self.LastIndexOf("\nWMUXFAKE ") + 10).Split('\n')[0].Split('|');
+    string line = Field(spec[0]), touch = Field(spec[1]), hangsWhile = Field(spec[2]);
+    if (touch != "") File.WriteAllText(touch, "");
+    if (hangsWhile != "" && File.Exists(hangsWhile)) Thread.Sleep(${HANG_MS});
+    if (line != "") Console.Out.Write(line + "\n");
   }
-} catch {}
-`);
+}
+`;
+// The compiler's first start comes from disk: 1.3 s on an idle runner, 5 s on a
+// busy disk. A one-time cost with a budget of its own, which only ends a hang.
+const COMPILE_TIMEOUT_MS = 60_000;
+beforeAll(() => {
+  if (!isWin) return;
+  const dotnet = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET');
+  const csc = ['Framework64', 'FrameworkArm64', 'Framework'].map((dir) => path.join(dotnet, dir, 'v4.0.30319', 'csc.exe')).find((file) => fs.existsSync(file));
+  if (!csc) throw new Error(`no C# compiler under ${dotnet}`);
+  const source = path.join(FAKES, 'fake.cs');
+  fs.writeFileSync(source, FAKE_SOURCE);
+  execFileSync(csc, ['/nologo', `/out:${FAKE_PROGRAM}`, source], { windowsHide: true, stdio: 'pipe', timeout: COMPILE_TIMEOUT_MS });
+}, COMPILE_TIMEOUT_MS + 5_000);
 const fakeCache = new Map<string, string>();
 afterAll(() => fs.rmSync(FAKES, { recursive: true, force: true }));
 
@@ -90,8 +102,9 @@ function fakeExecutable(dir: string, spec: { line?: string; touch?: string; hang
   let file = fakeCache.get(key);
   if (!file) {
     file = path.join(FAKES, `fake-${fakeCache.size}.exe`);
-    fs.copyFileSync(process.execPath, file);
-    fs.appendFileSync(file, `\n${spec.owned ? '# wmux-managed: native-hooks\n' : ''}WMUXFAKE ${JSON.stringify({ line: spec.line, touch: spec.touch, hangsWhile: spec.hangsWhile })}\n`);
+    const fields = [spec.line, spec.touch, spec.hangsWhile].map((field) => Buffer.from(field ?? '').toString('base64'));
+    fs.copyFileSync(FAKE_PROGRAM, file);
+    fs.appendFileSync(file, `\n${spec.owned ? '# wmux-managed: native-hooks\n' : ''}WMUXFAKE ${fields.join('|')}\n`);
     fakeCache.set(key, file);
   }
   return file;
@@ -168,13 +181,10 @@ beforeEach(() => {
   home = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'wmux-codex-native-'));
   saved = {
     USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME, WMUX_DATA_SUFFIX: process.env.WMUX_DATA_SUFFIX,
-    NODE_OPTIONS: process.env.NODE_OPTIONS,
   };
   process.env.USERPROFILE = home;
   process.env.HOME = home;
   delete process.env.WMUX_DATA_SUFFIX;
-  // Forward slashes: NODE_OPTIONS reads a backslash inside quotes as an escape.
-  if (isWin) process.env.NODE_OPTIONS = `${saved.NODE_OPTIONS ?? ''} --require "${PRELOAD.replace(/\\/g, '/')}"`.trim();
 });
 
 afterEach(async () => {
@@ -467,7 +477,6 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     expect(codexNativeCopyInUse(home, copy)).toBe(true);
     const out = await refreshCodexNativeAtBoot(pathsWith(shipped));
     expect(out).toMatchObject({ state: 'checked', reason: null, notify: { wrote: false } });
-    // Buffer.equals: a deep toEqual over a stand-in the size of node.exe runs out of heap.
     expect(fs.readFileSync(copy).equals(fs.readFileSync(shipped))).toBe(true);
     expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe(copy);
   });
@@ -479,8 +488,7 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     const copy = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK }).codexNative.notify!;
     fs.appendFileSync(paths.codex.destinationPath, '\n// the next release\n');
     const shipped = fakeNative(home, { notify: lfSha(paths.codex.destinationPath) });
-    // The stand-in is node.exe: without the preload it stays up.
-    const running = spawn(copy, ['-e', 'setInterval(() => {}, 1000)'], { env: { ...process.env, NODE_OPTIONS: '' }, stdio: 'ignore', windowsHide: true });
+    const running = spawn(copy, [STAY], { stdio: 'ignore', windowsHide: true });
     const ended = new Promise((resolve) => { running.once('exit', resolve); });
     try {
       await new Promise((resolve, reject) => { running.once('spawn', resolve); running.once('error', reject); });

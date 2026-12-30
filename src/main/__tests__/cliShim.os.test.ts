@@ -566,9 +566,15 @@ describe.skipIf(process.platform !== 'win32')('PATH edit (live registry, sandbox
   // Pay the cold start here, where it has its own budget and its own name. If
   // PowerShell is genuinely unusable this reports that once, up front, instead
   // of disguising it as the first case's failure.
+  //
+  // `exit 0` warms the interpreter only. The first add under FullLanguage is
+  // also the first to compile the broadcast's Add-Type class, which starts the
+  // C# compiler from disk: 1.0 s against 0.2 s from then on when idle, and the
+  // one case that ran past SPAWN_TIMEOUT_MS on slow runners. So that runs here too.
   beforeAll(() => {
     psOk('warm up powershell', 'exit 0', WARMUP_TIMEOUT_MS);
-  }, WARMUP_TIMEOUT_MS + 5_000);
+    psOk('warm up Add-Type', buildSettingChangeScript(), WARMUP_TIMEOUT_MS);
+  }, 2 * WARMUP_TIMEOUT_MS + 5_000);
 
   afterEach(() => {
     // Also checked: teardown that could not run leaves keys behind, and the

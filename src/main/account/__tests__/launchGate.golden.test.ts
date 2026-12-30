@@ -20,15 +20,18 @@ import { AgyVault, AGY_ACTIVE_TARGET, agyBlobEmail, copyTarget, type AgyVaultBac
 import { withAccountQuota, withAgyAccountQuota, type QuotaLaunchOptions } from '../accountQuotaGate';
 import type { RotationDecision } from '../AccountRotationService';
 
-// Pass-through spy: the gate may write only agy's own accounts file (§ persisted state: zero change).
+// Spy: the gate may write only agy's own accounts file (§ persisted state: zero change).
+// The write itself is the module's synchronous one, with the same files left behind:
+// the asynchronous one waits for the thread pool several times per write, and over the
+// matrix that ran past the test's limit on a runner with every core taken.
 const written = vi.hoisted(() => [] as string[]);
 vi.mock('../../../daemon/util/atomicWrite', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../../daemon/util/atomicWrite')>();
   return {
     ...real,
-    atomicWriteJSON: (async (file: string, ...rest: unknown[]) => {
+    atomicWriteJSON: (async (file, data, opts) => {
       written.push(file);
-      return (real.atomicWriteJSON as (...a: unknown[]) => Promise<unknown>)(file, ...rest);
+      real.atomicWriteJSONSync(file, data, opts);
     }) as typeof real.atomicWriteJSON,
   };
 });

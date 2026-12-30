@@ -669,6 +669,16 @@ export function parseProcessStart(stdout, pid, platform = process.platform) {
   return parseLstart(text.split('\n')[0]);
 }
 
+/** Why a processStartQuery run (a spawnSync result) gave no creation time, for the failure message. */
+export function processStartProblem(run, timeoutMs) {
+  if (run.error?.code === 'ETIMEDOUT') return `the process query gave no answer in ${timeoutMs / 1000} s`;
+  if (run.error) return `the process query did not run: ${run.error.message}`;
+  const said = String(run.stderr || run.stdout || '').trim().slice(0, 200) || 'nothing';
+  return run.status === 0
+    ? `the process query named no such process; it said: ${said}`
+    : `the process query exited ${run.status ?? run.signal}; it said: ${said}`;
+}
+
 /**
  * The command that lists every process with its parent and creation time, for
  * the e2e-first-run-lib normalizeProcessRows shape: CIM through

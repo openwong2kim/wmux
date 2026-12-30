@@ -103,8 +103,10 @@ describe('a merge found on the disk', () => {
     expect(await statusOf(repo)).toEqual(one);
     expect(npmRuns()).toEqual([]);
 
-    // Pressed twice.
+    // Pressed twice. The checks run on until both have their answer.
+    fs.writeFileSync(hold, '');
     const pressed = await Promise.all([statusOf(repo, IPC.WORKTREE_MERGE_VERIFY), statusOf(repo, IPC.WORKTREE_MERGE_VERIFY)]);
+    fs.rmSync(hold);
     expect(pressed.map((s) => s.phase)).toEqual(['verifying', 'verifying']);
     expect(await settled(repo)).toMatchObject({ phase: 'verified', changedFiles: 3 });
     expect(npmRuns()).toEqual([['test', folder], ['run lint', folder]]);
@@ -215,8 +217,10 @@ describe('a merge started in this run', () => {
     const folder = (await statusOf(repo)).integrationPath;
     fs.writeFileSync(path.join(folder, 'f.txt'), 'both\n');
     git(folder, 'add', 'f.txt');
-    // Two lists on the page ask at the same time.
+    // Two lists on the page ask at the same time. The checks run on until both have their answer.
+    fs.writeFileSync(hold, '');
     const [one, two] = await Promise.all([statusOf(repo), statusOf(repo)]);
+    fs.rmSync(hold);
     expect([one.phase, two.phase]).toEqual(['verifying', 'verifying']);
     expect(await settled(repo)).toMatchObject({ phase: 'verified', changedFiles: 3 });
     expect(npmRuns()).toEqual([['test', folder], ['run lint', folder]]);

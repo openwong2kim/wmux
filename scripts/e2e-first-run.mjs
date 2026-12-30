@@ -230,12 +230,12 @@ async function step(name, fn) {
 }
 
 // ---------------------------------------------------------------- processes
-function listProcesses() {
+function listProcesses(windowsTimeoutMs = 60_000) {
   return new Promise((resolve) => {
     if (WIN) {
       const ps = 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CreationDate,CommandLine | ConvertTo-Json -Compress';
       execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps],
-        { maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout: 60_000 }, (err, stdout) => {
+        { maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout: windowsTimeoutMs }, (err, stdout) => {
           if (err) return resolve(null);
           try { resolve(normalizeProcessRows(JSON.parse(stdout), 'win32')); } catch { resolve(null); }
         });
@@ -529,6 +529,20 @@ async function scenario() {
     }
     return { fakeBin, sandbox };
   });
+
+  // The first PowerShell process query on a Windows machine loads .NET and the
+  // WMI modules from disk: 2 to 3 s on a fresh hosted runner, 0.35 s from then
+  // on. On a runner with a slow disk it took over 30 s while the app was
+  // starting too, and 30 s is what the driver allows for reading the app's
+  // creation time, so a healthy app was stopped. The cost is paid here, before
+  // the app starts. The limit only ends a hang.
+  if (WIN) {
+    await step('process query', async () => {
+      const rows = await listProcesses(120_000);
+      if (!rows) throw new StepError('could not list processes with PowerShell in 120 s; no app was started');
+      return { processes: rows.length };
+    });
+  }
 
   await step('launch', async () => {
     const r = await must(['launch', '--app', app, '--suffix', suffix, '--env-file', envFile, '--user-data-dir', userDataDirArg, '--timeout', '120000'], { timeoutMs: 150_000 });
