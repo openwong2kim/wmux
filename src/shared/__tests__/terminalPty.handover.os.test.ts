@@ -68,6 +68,11 @@ async function openerHands(...holder: string[]): Promise<Handed> {
 }
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
+/** The program ended, with output nobody read. macOS keeps it in its exit until that is read. */
+async function exitedUnread(pid: number): Promise<void> {
+  if (process.platform !== 'darwin') await until(() => !alive(pid));
+  await deliberateSleep(300, 'the exit must have reached the pane, which tells nobody yet');
+}
 const numbers = (text: string): number[] => [...text.matchAll(/줄 (\d+) 끝/g)].map((m) => Number(m[1]));
 async function until(met: () => boolean, ms = 20_000): Promise<void> {
   const by = Date.now() + ms;
@@ -199,6 +204,27 @@ describe.runIf(native)('a pane whose move is called off', () => {
     pipe.onHoldChange?.(false);
     expect(pty.outputHeld).toBe(false);
   }, 60_000);
+
+  it('gives what its program printed last when that exited while its output was left', async () => {
+    const script = path.join(dir, 'last.cjs');
+    fs.writeFileSync(script, `console.log('up');
+process.stdin.on('data', (d) => { if (String(d).includes('q')) { console.log('the last line'); process.exit(7); } });`);
+    const pty = spawnTerminalPty(process.execPath, [script], { cols: 100, rows: 30, useConptyDll: true }) as TerminalPty;
+    open.push(pty);
+    let text = '';
+    let exitCode: number | undefined;
+    pty.onData((d) => { text += d; });
+    pty.onExit((e) => { exitCode = e.exitCode; });
+    await until(() => text.includes('up'));
+    await pty.handover!.leaveOutput();
+    pty.write('q\r');
+    await exitedUnread(pty.pid);
+    expect(exitCode).toBeUndefined();
+    pty.handover!.resumeOutput();
+    await until(() => exitCode !== undefined);
+    expect(text).toContain('the last line');
+    expect(exitCode).toBe(7);
+  }, 60_000);
 });
 
 describe.runIf(native && process.platform !== 'win32')('a pane kept across an exec', () => {
@@ -275,6 +301,26 @@ setTimeout(() => pane.leaveOutput(), 300);
       expect(out).toBe('failed once\nreads on\n');
     } finally { child.kill('SIGKILL'); }
   }, 40_000);
+
+  it('ends after a called-off move although a background job keeps its terminal open', async () => {
+    const pty = spawnTerminalPty('/bin/sh', ['-c', "trap '' HUP; sleep 30 & echo job $! up; read x; echo the last line"], { cols: 100, rows: 30 }) as TerminalPty;
+    open.push(pty);
+    let text = '';
+    let exited = false;
+    pty.onData((d) => { text += d; });
+    pty.onExit(() => { exited = true; });
+    await until(() => text.includes('up'));
+    const job = Number(/job (\d+)/.exec(text)![1]);
+    try {
+      await pty.handover!.leaveOutput();
+      pty.write('\n');
+      await exitedUnread(pty.pid);
+      pty.handover!.resumeOutput();
+      await until(() => exited, 5_000);
+      expect(text).toContain('the last line');
+      expect(alive(job)).toBe(true);
+    } finally { try { process.kill(job, 'SIGKILL'); } catch { /* it ended */ } }
+  }, 60_000);
 
   it('gives up a pane nobody goes on with: its terminal closes', async () => {
     const pty = spawnTerminalPty('/bin/sh', ['-c', 'echo up; sleep 60'], { cols: 100, rows: 30 }) as TerminalPty;

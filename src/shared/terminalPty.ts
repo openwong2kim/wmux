@@ -42,7 +42,8 @@ export interface PtyHandover {
   takeBack(holder: number, pane: HandedPane): void;
   /** After handOver: this process is done with the pane, which runs on. No exit is reported. */
   letGo(): void;
-  /** After leaveOutput, in place of letGo: go on here. */
+  /** After leaveOutput, in place of letGo: go on here. Throws when the pane cannot be read on
+   *  now; it then tries again by itself. */
   resumeOutput(): void;
 }
 const backends = new WeakMap<IPty, 'node' | 'rust'>();
@@ -161,8 +162,11 @@ class RustPty implements TerminalPty {
   private readonly exit = new Set<(event: { exitCode: number; signal?: number }) => void>();
   private readonly drain = new Set<() => void>();
   readonly handover?: PtyHandover;
-  /** Resolves handover.leaveOutput. */
+  /** Resolves handover.leaveOutput, or reads on when the move was called off before the reading stopped. */
   private outputLeft: (() => void) | undefined;
+  /** When reading on first failed; undefined once it goes on. */
+  private readOnFailedSince: number | undefined;
+  private readOnRetry: ReturnType<typeof setTimeout> | undefined;
   private scheduled = false;
   /** The pending delayed pump (see COALESCE_MS). */
   private pumpTimer: ReturnType<typeof setTimeout> | undefined;
@@ -228,14 +232,18 @@ class RustPty implements TerminalPty {
       return { dispose: () => { this.nativeData.delete(listener); } };
     };
     if (this.transport.handOver) this.handover = {
-      leaveOutput: () => new Promise((resolve) => { this.outputLeft = resolve; this.transport.leaveOutput!(); this.wake(); }),
+      leaveOutput: () => new Promise((resolve) => {
+        this.clearReadOnRetry();
+        this.outputLeft = resolve; this.transport.leaveOutput!(); this.wake();
+      }),
       handOver: (holder) => (this.ended || this.queuedBytes ? null : this.transport.handOver!(holder)),
       takeBack: (holder, pane) => this.transport.takeBack!(holder, pane),
       letGo: () => { if (!this.ended) this.transport.letGo!(); this.dispose(); },
       resumeOutput: () => {
-        const resume = () => { if (!this.ended) { this.transport.resumeOutput!(); this.wake(); } };
         // Still stopping: read on as soon as it has.
-        if (this.outputLeft) this.outputLeft = resume; else resume();
+        if (this.outputLeft) { this.outputLeft = () => { this.readOn(); }; return; }
+        const failed = this.readOn();
+        if (failed) throw failed;
       },
     };
   }
@@ -335,6 +343,31 @@ class RustPty implements TerminalPty {
     // A delayed pump runs now: the tail and the exit are not held back.
     this.pumpNow();
   }
+  /** Reads on after leaveOutput. A reader that cannot start (no thread or descriptor left) is
+   *  tried again for as long as a refused read is, then the session ends: a live pane must not
+   *  stay frozen. Returns why it could not. */
+  private readOn(): Error | undefined {
+    if (this.ended) return undefined;
+    try { this.transport.resumeOutput!(); }
+    catch (error) {
+      const failed = error instanceof Error ? error : new Error(String(error));
+      const now = Date.now();
+      if (this.readOnFailedSince === undefined) console.error(`[terminal-core] PTY output session=${this.name}: not read on: ${failed.message}; trying again`);
+      this.readOnFailedSince ??= now;
+      if (now - this.readOnFailedSince >= READ_REFUSED_GIVE_UP_MS) { this.fail(); return failed; }
+      this.readOnRetry = setTimeout(() => { this.readOnRetry = undefined; this.readOn(); }, READ_REFUSED_RETRY_MS);
+      // The shell may have exited meanwhile: its exit waits for this no longer.
+      this.wake();
+      return failed;
+    }
+    this.readOnFailedSince = undefined;
+    this.wake();
+    return undefined;
+  }
+  private clearReadOnRetry(): void {
+    if (this.readOnRetry) { clearTimeout(this.readOnRetry); this.readOnRetry = undefined; }
+    this.readOnFailedSince = undefined;
+  }
   private backlogged(): boolean { return (this.transport.queuedOutputBytes ?? 0) >= COALESCE_BYTES; }
   private pumpNow(): void {
     if (this.pumpTimer) { this.clearPumpTimer(); this.lastSmallReadAt = undefined; this.wake(); }
@@ -406,8 +439,6 @@ class RustPty implements TerminalPty {
       try { this.transport.kill(globalThis.process.platform === 'win32' ? undefined : os.constants.signals.SIGKILL); }
       catch { this.fail(); return; }
     }
-    // The end of the output, the shell's exit aside: everything read was delivered above.
-    if (result.eof && this.outputLeft) { const left = this.outputLeft; this.outputLeft = undefined; left(); }
     // The child is gone: no reason may keep its last output (and the exit behind it) unread.
     if (result.childExited && !this.childExited) {
       this.childExited = true;
@@ -424,6 +455,8 @@ class RustPty implements TerminalPty {
       for (const listener of this.exit) listener({ exitCode: result.exitCode, ...(result.signal != null ? { signal: result.signal } : {}) });
       this.data.clear(); this.nativeData.clear(); this.exit.clear(); this.drain.clear();
     }
+    // The end of the output: everything read was delivered above. Last, after an exit too.
+    if (result.eof && this.outputLeft) { const left = this.outputLeft; this.outputLeft = undefined; left(); }
   }
   private clearPumpTimer(): void {
     if (this.pumpTimer) { clearTimeout(this.pumpTimer); this.pumpTimer = undefined; this.scheduled = false; }
@@ -432,6 +465,7 @@ class RustPty implements TerminalPty {
     this.clearPumpTimer();
     if (this.readRetry) { clearTimeout(this.readRetry); this.readRetry = undefined; }
     if (this.inputRetry) { clearTimeout(this.inputRetry); this.inputRetry = undefined; }
+    this.clearReadOnRetry();
   }
   private get name(): string { return this.label ?? `pid-${this.pid}`; }
   private fail(): void {

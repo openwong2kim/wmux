@@ -334,6 +334,23 @@ impl State {
         }
         !holds.is_empty()
     }
+    /// After the child's exit: gives the reader `grace` to reach the end of the
+    /// output, then stops it once nothing is pending.
+    #[cfg(unix)]
+    fn end_output(&self, grace: Duration) {
+        let until = Instant::now() + grace;
+        while !self.reader_done.load(Ordering::Acquire) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if !self.reader_done.load(Ordering::Acquire) {
+            self.stop_reading.store(true, Ordering::Release);
+            // Wakes a reader waiting on the terminal.
+            self.cancel
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take();
+        }
+    }
     /// Sends a read, counting the time a full channel (or QUEUE_BYTES unread)
     /// keeps the reader waiting. A read always goes once nothing is unread.
     fn send(&self, tx: &SyncSender<Vec<u8>>, chunk: Vec<u8>) -> bool {
@@ -489,6 +506,8 @@ pub struct NativeTransport {
     /// The last take stopped at the batch cap with the channel still open:
     /// reads (or the reader's end) may wait behind it, unseen by `queued`.
     capped: bool,
+    /// The last `resume_output` failed: the exit waits no longer (`exit_waits`).
+    read_on_failed: bool,
 }
 
 /// The reader's buffer: one read copies at most this many bytes.
@@ -600,6 +619,7 @@ impl NativeTransport {
             decoder: NativeOutputDecoder::default(),
             carry: VecDeque::with_capacity(2),
             capped: false,
+            read_on_failed: false,
         };
         let reader_start = result.start_reader(tx);
         if let Err(e) = reader_start {
@@ -774,23 +794,7 @@ impl NativeTransport {
                 // like node-pty, end the output once nothing is pending, or at
                 // the reader's deadline when the job never stops writing.
                 #[cfg(unix)]
-                {
-                    let until = Instant::now() + EXIT_OUTPUT_GRACE;
-                    while !waiter_state.reader_done.load(Ordering::Acquire)
-                        && Instant::now() < until
-                    {
-                        std::thread::sleep(Duration::from_millis(10));
-                    }
-                    if !waiter_state.reader_done.load(Ordering::Acquire) {
-                        waiter_state.stop_reading.store(true, Ordering::Release);
-                        // Wakes a reader waiting on the terminal.
-                        waiter_state
-                            .cancel
-                            .lock()
-                            .unwrap_or_else(|p| p.into_inner())
-                            .take();
-                    }
-                }
+                waiter_state.end_output(EXIT_OUTPUT_GRACE);
             });
         if let Err(e) = wait_start {
             result.close();
@@ -920,11 +924,11 @@ impl NativeTransport {
     /// full channel and the program waits in its own write() once the PTY's
     /// buffer fills too. Holding a reason twice holds it once. False, and
     /// nothing held, once the transport closed, the output ended or the
-    /// child exited.
+    /// child exited. While the output is being left (`leave_output`) it is
+    /// true, also after the last of it was read, but the reason holds only
+    /// once the move is called off.
     #[napi(catch_unwind)]
     pub fn hold(&self, reason: String) -> bool {
-        // Output that is being left ends only here: `hold` counts again when the
-        // move is called off (`output_held`).
         if self.state.closed.load(Ordering::Acquire)
             || (self.ended() && !self.state.leave.load(Ordering::Acquire))
             || self
@@ -1168,7 +1172,8 @@ impl NativeTransport {
             fn CancelSynchronousIo(thread: *mut std::ffi::c_void) -> i32;
         }
         let Some(reader) = &self.reader else { return };
-        if !self.leave() {
+        // Once `exit` closes the console, the output ends by itself.
+        if self.master.is_none() || !self.leave() {
             return;
         }
         let Ok(thread) = std::os::windows::io::AsHandle::as_handle(reader).try_clone_to_owned()
@@ -1280,6 +1285,20 @@ impl NativeTransport {
     fn output_left(&self) -> bool {
         self.state.leave.load(Ordering::Acquire) && self.ended()
     }
+    /// While the output is left, the child's exit is not told: what it printed
+    /// last is still in the PTY, for `resume_output` to read. A pane that could
+    /// not be read on still tells it.
+    fn exit_waits(&self) -> bool {
+        self.state.leave.load(Ordering::Acquire) && !self.read_on_failed
+    }
+    #[cfg(unix)]
+    fn child_exited(&self) -> bool {
+        self.state
+            .exited
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_some()
+    }
     /// Nothing reads from here on but what was read already. Also lifts what
     /// holds the output (`output_held`): a viewer must not keep it from ending.
     /// False when it was asked to already.
@@ -1298,10 +1317,12 @@ impl NativeTransport {
         }
         self.state.leave.store(false, Ordering::Release);
         let (tx, rx) = sync_channel::<Vec<u8>>(CHANNEL_READS);
-        if let Err(e) = self.start_reader(tx) {
+        let going = self.start_reader(tx);
+        self.read_on_failed = going.is_err();
+        if going.is_err() {
             // Still left, so that it can be tried again.
             self.state.leave.store(true, Ordering::Release);
-            return Err(e);
+            return going;
         }
         self.receiver = Some(rx);
         self.eof = false;
@@ -1342,6 +1363,20 @@ impl NativeTransport {
             // wait for it on the thread every pane needs.
             self.state.reader_done.store(true, Ordering::Release);
             self.wake_left_reader();
+        }
+        if going.is_ok() && self.child_exited() {
+            // The waiter saw the left reader's end and is gone, and a background
+            // job can hold the terminal open: end this reader as it would have.
+            let state = self.state.clone();
+            let ending = std::thread::Builder::new()
+                .name("wmux-pty-end".into())
+                .spawn(move || {
+                    let _worker = Worker::enter();
+                    state.end_output(EXIT_OUTPUT_GRACE);
+                });
+            if ending.is_err() {
+                self.state.end_output(Duration::ZERO);
+            }
         }
         going
     }
@@ -1446,7 +1481,7 @@ impl NativeTransport {
         let exit = self.exit();
         let bytes_read = data.len() as u32;
         // The exit is final only once the output ended (`report`).
-        let finish = self.ended() && exit.is_some();
+        let finish = self.ended() && exit.is_some() && !self.exit_waits();
         let chunk = match self.decoder.try_decode(data, finish) {
             Ok(chunk) => chunk,
             Err((failed, data)) => {
@@ -1549,8 +1584,9 @@ impl NativeTransport {
             .clone();
         // Inbox ConPTY may keep stdout open until ClosePseudoConsole. Its
         // blocking final drain belongs off Node while the reader keeps draining.
+        // Not while the output is left: reading on needs the console.
         #[cfg(windows)]
-        if exit.is_some() {
+        if exit.is_some() && !self.exit_waits() {
             if let Some(master) = self.master.take() {
                 let killer = self.killer.clone();
                 let job = self.job.clone();
@@ -1569,19 +1605,21 @@ impl NativeTransport {
     /// What a read reports besides its bytes; takes the recorded error. The
     /// end of the output (and so the exit) is reported once nothing is
     /// carried, or a read that takes no bytes (paused) would end the output
-    /// before the carried bytes.
+    /// before the carried bytes. Output that was left ends without the exit
+    /// (`exit_waits`).
     fn report(&self, data: Vec<u8>, exit: Option<Exit>) -> RawTransportRead {
         let ended = self.ended();
+        let told = ended && !self.exit_waits();
         RawTransportRead {
             data,
             eof: ended,
             child_exited: exit.is_some(),
-            exit_code: if ended {
+            exit_code: if told {
                 exit.as_ref().map(|e| e.code)
             } else {
                 None
             },
-            signal: if ended {
+            signal: if told {
                 exit.and_then(|e| e.signal)
             } else {
                 None
@@ -2152,12 +2190,12 @@ fn write_cancellable(
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             // A bounded wait also observes child exit before JS calls close.
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                let left = || state.leave.load(Ordering::Acquire);
-                if left() {
+                if state.leave.load(Ordering::Acquire) {
                     io.wait_writable(100);
                 } else if let Err(e) = io.wait(libc::POLLOUT, 100) {
-                    // `leave_output` woke it, not a close (checked above).
-                    if !left() {
+                    // Woken by a close or by `leave_output`, whose move may be
+                    // called off by now: the loop's top knows a close.
+                    if e.kind() != std::io::ErrorKind::BrokenPipe {
                         return Err(e);
                     }
                 }
@@ -2198,6 +2236,7 @@ mod tests {
             decoder: NativeOutputDecoder::default(),
             carry: VecDeque::with_capacity(2),
             capped: false,
+            read_on_failed: false,
         }
     }
 
@@ -2275,6 +2314,97 @@ mod tests {
         assert!(t.release("viewer:a".into()));
         assert!(!t.held());
         assert_eq!(t.drain(None).data, b"out");
+    }
+
+    #[test]
+    fn the_exit_waits_while_the_output_is_left() {
+        let (tx, rx) = sync_channel(CHANNEL_READS);
+        let state = Arc::new(State::new());
+        let mut t = transport(rx, state.clone());
+        assert!(t.leave());
+        // What was read before the reader stopped, and the start of a character.
+        tx.send(b"read\xed".to_vec()).unwrap();
+        drop(tx);
+        *state.exited.lock().unwrap() = Some(Exit {
+            code: 7,
+            signal: None,
+        });
+        let left = t.read_chunk_raw(None).unwrap();
+        assert_eq!(left.chunk.text(), "read");
+        assert!(left.eof && left.child_exited);
+        assert_eq!(left.exit_code, None);
+        // Read on: the rest of it, then the exit.
+        let (tx, rx) = sync_channel(CHANNEL_READS);
+        t.receiver = Some(rx);
+        t.eof = false;
+        state.leave.store(false, Ordering::Release);
+        tx.send(b"\x95\x9c".to_vec()).unwrap();
+        drop(tx);
+        let last = t.read_chunk_raw(None).unwrap();
+        assert_eq!(last.chunk.text(), "\u{d55c}");
+        assert_eq!(last.exit_code, Some(7));
+    }
+
+    #[test]
+    fn a_pane_that_cannot_be_read_on_still_tells_its_exit() {
+        let (tx, rx) = sync_channel(CHANNEL_READS);
+        let state = Arc::new(State::new());
+        let mut t = transport(rx, state.clone());
+        assert!(t.leave());
+        drop(tx);
+        *state.exited.lock().unwrap() = Some(Exit {
+            code: 7,
+            signal: None,
+        });
+        assert_eq!(t.drain(None).exit_code, None);
+        // What `read_on` sets when the reader cannot start.
+        t.read_on_failed = true;
+        assert_eq!(t.drain(None).exit_code, Some(7));
+    }
+
+    /// The terminal is full at the first write, and takes the second.
+    #[cfg(unix)]
+    struct FullOnce {
+        writes: usize,
+        closes: Option<Arc<State>>,
+    }
+    #[cfg(unix)]
+    impl Write for FullOnce {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.writes += 1;
+            if self.writes > 1 {
+                return Ok(buf.len());
+            }
+            if let Some(state) = &self.closes {
+                state.closed.store(true, Ordering::Release);
+            }
+            Err(std::io::ErrorKind::WouldBlock.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_waiting_write_outlives_a_move_called_off_but_not_a_close() {
+        let (terminal, _other) = UnixStream::pair().unwrap();
+        let (io, wake) = UnixIo::new(terminal.as_raw_fd()).unwrap();
+        // `leave_output`'s wake, with `leave` false again by the time it is looked at.
+        (&wake).write_all(&[0]).unwrap();
+        let state = Arc::new(State::new());
+        let mut full = FullOnce {
+            writes: 0,
+            closes: None,
+        };
+        write_cancellable(&mut full, b"input", &state, &io).unwrap();
+        assert_eq!(full.writes, 2);
+        let mut closing = FullOnce {
+            writes: 0,
+            closes: Some(state.clone()),
+        };
+        assert!(write_cancellable(&mut closing, b"input", &state, &io).is_err());
+        assert_eq!(closing.writes, 1);
     }
 
     #[test]

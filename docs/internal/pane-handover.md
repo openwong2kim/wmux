@@ -125,7 +125,9 @@ No answer is not a no: the app waits longer than the old daemon may take
 panes together with the daemon.
 
 A step that fails before the old daemon exits leaves it running as it was: it
-resumes reading. A pane the new daemon cannot adopt is recovered as after a
+resumes reading. A pane whose reader cannot start again tries for 30 s, then
+ends. The exit of a shell that ended while its pane was left is told only after
+that, behind the output it printed last. A pane the new daemon cannot adopt is recovered as after a
 restart, with its old shell stopped first.
 
 ### When the app quits meanwhile
