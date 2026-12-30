@@ -29,6 +29,7 @@ import {
   parseLstart,
   parseProcessStart,
   parseUserDataLog,
+  processStartProblem,
   processStartQuery,
   purgeSuffixedData,
   releaseRecordedClaim,
@@ -183,6 +184,14 @@ describe('process identity (pid + creation time)', () => {
     expect(processStartQuery(42, 'darwin')).toEqual({ file: 'ps', args: ['-o', 'lstart=', '-p', '42'] });
     expect(parseProcessStart('Thu Oct 22 10:00:05 2026\n', 42, 'linux')).toBe(parseLstart('Thu  Oct 22 10:00:05 2026'));
     expect(parseProcessStart('', 42, 'linux')).toBeNull();
+  });
+
+  it('says why a query gave no creation time', () => {
+    const timedOut = Object.assign(new Error('spawnSync powershell.exe ETIMEDOUT'), { code: 'ETIMEDOUT' });
+    expect(processStartProblem({ status: null, signal: 'SIGTERM', error: timedOut, stdout: '' }, 30_000)).toBe('the process query gave no answer in 30 s');
+    expect(processStartProblem({ status: null, error: new Error('spawnSync ps ENOENT') }, 30_000)).toBe('the process query did not run: spawnSync ps ENOENT');
+    expect(processStartProblem({ status: 1, stdout: '', stderr: 'Get-CimInstance : Access denied\n' }, 30_000)).toBe('the process query exited 1; it said: Get-CimInstance : Access denied');
+    expect(processStartProblem({ status: 0, stdout: '', stderr: '' }, 30_000)).toBe('the process query named no such process; it said: nothing');
   });
 
   it('never builds a query for a non-pid', () => {

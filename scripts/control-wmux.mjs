@@ -49,6 +49,7 @@ import {
   parseUserDataLog,
   pathPresent,
   processListQuery,
+  processStartProblem,
   processStartQuery,
   purgeSuffixedData,
   releaseRecordedClaim,
@@ -122,18 +123,23 @@ function pidAlive(pid) {
   }
 }
 
-/** A live process's creation time (epoch ms), or null when it is gone or unreadable. */
-function processStartedAt(pid) {
+const PROCESS_START_TIMEOUT_MS = 30_000;
+
+/** A live process's creation time (epoch ms) as `at`; null when it is gone or unreadable, with why. */
+function readProcessStart(pid) {
   const q = processStartQuery(pid);
-  if (!q) return null;
+  if (!q) return { at: null, why: `${pid} is not a pid` };
   const r = spawnSync(q.file, q.args, {
     encoding: 'utf8',
     windowsHide: true,
-    timeout: 30_000,
+    timeout: PROCESS_START_TIMEOUT_MS,
     env: { ...process.env, LC_ALL: 'C' },
   });
-  return r.status === 0 ? parseProcessStart(r.stdout, pid) : null;
+  const at = r.status === 0 ? parseProcessStart(r.stdout, pid) : null;
+  return at == null ? { at: null, why: processStartProblem(r, PROCESS_START_TIMEOUT_MS) } : { at };
 }
+
+const processStartedAt = (pid) => readProcessStart(pid).at;
 
 /** Every process as identity rows ({ ProcessId, ParentProcessId, CreationDate, … }), or null. */
 function listProcessRows() {
@@ -407,11 +413,12 @@ async function cmdLaunch(opts, reconnectState = null) {
   // The app's identity is its pid AND its creation time, read while we still
   // hold the spawn handle: `stop` and `restart` signal state.pid only while
   // both still match. Without it a reused pid would be indistinguishable.
-  state.pidCreatedAt = processStartedAt(child.pid);
-  if (state.pidCreatedAt == null) {
+  const created = readProcessStart(child.pid);
+  state.pidCreatedAt = created.at;
+  if (created.at == null) {
     // Through our own handle, which cannot point at a reused pid.
     child.kill();
-    fail(`could not read the launched app's creation time (pid ${child.pid}); stopped it through its spawn handle. See ${logPath}`);
+    fail(`could not read the launched app's creation time (pid ${child.pid}): ${created.why}; stopped it through its spawn handle. See ${logPath}`);
   }
   child.unref();
   state.logPath = logPath;
