@@ -532,6 +532,10 @@ describe.skipIf(!CHROME)('a protected profile on the pipe (real Chrome)', () => 
     // As a tab the user had on chrome://version before moving on to a site.
     const { targetId } = (await own.send('Target.createTarget', { url: 'chrome://version/' })) as { targetId: string };
     const { sessionId } = (await own.send('Target.attachToTarget', { targetId, flatten: true })) as { sessionId: string };
+    const hrefOf = async () => ((await own.send('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, sessionId).catch(() => null)) as { result?: { value?: string } } | null)?.result?.value;
+    // createTarget answers before the page is there. Moving on before it is
+    // would leave no chrome:// entry in the history this test is about.
+    await vi.waitFor(async () => expect(await hrefOf()).toMatch(/^chrome:\/\/version/), { timeout: 10_000 });
     await mainNavigates(own, sessionId, `http://a.test:${port}/after-chrome`);
     const c = await relayClient(rig);
     await vi.waitFor(async () => {
@@ -540,9 +544,9 @@ describe.skipIf(!CHROME)('a protected profile on the pipe (real Chrome)', () => 
       expect((listed.result?.targetInfos as Array<{ targetId: string }>).map((t) => t.targetId)).not.toContain(targetId);
     }, { timeout: 10_000 });
     expect((await c.send('Target.attachToTarget', { targetId, flatten: true })).error).toBeDefined();
-    const hrefOf = async () => ((await own.send('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, sessionId).catch(() => null)) as { result?: { value?: string } } | null)?.result?.value;
-    // The page's own history.back(): what Chrome does with it is recorded.
-    await own.send('Runtime.evaluate', { expression: 'history.back()' }, sessionId);
+    // The page's own history.back(): what Chrome does with it is recorded. From
+    // a timer, so the call is answered before the page it runs in can go away.
+    await own.send('Runtime.evaluate', { expression: 'setTimeout(() => history.back(), 0)' }, sessionId);
     await deliberateSleep(1_500, 'a history move the page asked for would have committed by now');
     report(`[pipe-boundary history-back] script history.back() from an https page with a chrome:// back entry -> ${await hrefOf()}`);
     // What Chrome kept of the tab's history; where it kept the chrome:// entry,
