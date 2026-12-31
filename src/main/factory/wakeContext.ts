@@ -34,6 +34,7 @@ import { isOpenWorkItemStatus } from '../../shared/botWorkItem';
 import { getBotWorkItemStore, type BotWorkItemStore } from './botWorkItems';
 import type { BotGroup } from '../../shared/botGroup';
 import { plainTitle } from './wakePrompt';
+import { isReadBack } from './roomWriter';
 import type { WakeApprovalSummary, WakeClock, WakeConnectorSummary, WakeGroup, WakeLanguage, WakePromptInput, WakeRunReply } from './wakePrompt';
 
 export const WAKE_CONTEXT_LIMITS = {
@@ -72,6 +73,8 @@ export interface WakeContextPorts {
     botId: string; createdAt: number; updatedAt: number; refusal?: string;
     /** An act main carries out (approvals.ts `act`). */
     act?: unknown;
+    /** It waits on its card (approvals.ts listForWake). */
+    onCard?: boolean;
   }>;
   botName: (botId: string) => string | null;
   /** The app's UI locale (e.g. "ko", "en", "zh-TW"). */
@@ -216,11 +219,18 @@ const ACTION_WORDS: Readonly<Record<string, string>> = {
   release: 'Publish a release of',
   pr_close: 'Close without merging',
   skill: 'Load the skill',
+  owner_profile: 'Change the owner\'s profile',
+  bot_memory: 'Change the bot\'s notes',
+  routine: 'Set up a routine',
+  native_tool: 'Run a command or make an edit',
+  key_use: 'Use a key',
 };
 
 /** The approval requests a wake shows: pending and approved ones, and the
- *  ones settled within the window, newest change first. Not the questions
- *  about keys: their bot is woken with each answer (keyAsk.ts). Pure. */
+ *  ones settled within the window: those that wait on their card, then the
+ *  newest change first. Not the questions
+ *  about keys: their bot is woken with each answer (keyAsk.ts); one that
+ *  waits on its card is named, as it may hold the owner's typed words. Pure. */
 export function wakeApprovals(ports: WakeContextPorts, profile: BotProfile, now: number): WakeApprovalSummary[] {
   let rows: ReturnType<NonNullable<WakeContextPorts['approvals']>> = [];
   try {
@@ -229,15 +239,16 @@ export function wakeApprovals(ports: WakeContextPorts, profile: BotProfile, now:
     rows = [];
   }
   return rows
-    .filter((r) => r.action !== 'key_use')
+    .filter((r) => r.action !== 'key_use' || r.onCard)
     .filter((r) => r.state === 'pending' || r.state === 'approved' || now - r.updatedAt <= WAKE_CONTEXT_LIMITS.APPROVAL_WINDOW_MS)
-    .sort((a, b) => b.updatedAt - a.updatedAt)
+    // One that waits on its card first, so the limit never drops it for a newer one.
+    .sort((a, b) => Number(b.onCard === true) - Number(a.onCard === true) || b.updatedAt - a.updatedAt)
     .slice(0, WAKE_CONTEXT_LIMITS.APPROVALS)
     .map((r) => {
       const subject = r.skill ? `${r.skill.name} ${r.skill.version}` : r.prNumber !== undefined ? `PR #${r.prNumber}` : r.issueNumber !== undefined ? `issue #${r.issueNumber}` : r.repoKey;
       const skill = r.action === 'skill' && r.state === 'approved' && r.skill ? approvedSkillStatus(ports, r.botId, r.skill) : undefined;
       return {
-        what: `${ACTION_WORDS[r.action] ?? r.action} ${subject}`,
+        what: `${ACTION_WORDS[r.action] ?? r.action} ${subject}`.trim(),
         state: r.state,
         action: r.action,
         // A template skill came with the recipe the owner picked: nobody asked.
@@ -248,6 +259,7 @@ export function wakeApprovals(ports: WakeContextPorts, profile: BotProfile, now:
         ...(r.refusal ? { refusal: r.refusal } : {}),
         ...(skill ? { skill } : {}),
         ...(r.act ? { carried: true as const } : {}),
+        ...(r.onCard ? { onCard: true as const } : {}),
       };
     });
 }
@@ -278,7 +290,8 @@ function answersCard(ports: WakeContextPorts, profile: BotProfile, item: WakeIte
 }
 
 /** On an owner message to the whole room: the other bots' cards posted
- *  after it in its thread, oldest first (bounded). `renewedAt`: when the bot
+ *  after it in its thread, oldest first (bounded); an instruction said back
+ *  is no answer. `renewedAt`: when the bot
  *  last started a new conversation; words from before it that would only keep
  *  it off the web are left out. */
 export function wakeRunReplies(ports: WakeContextPorts, profile: BotProfile, item: WakeItem, renewedAt = 0): WakeRunReply[] {
@@ -289,7 +302,7 @@ export function wakeRunReplies(ports: WakeContextPorts, profile: BotProfile, ite
     const message = ports.findCard(item.workspaceId, (c) => isOwnerCard(c) && (c.clientPostId === id || c.id === id));
     if (!message) return [];
     return ports.cards(item.workspaceId, message.threadId, WAKE_CONTEXT_LIMITS.SCAN, message.seq)
-      .filter((c) => c.seq > message.seq && c.actor.kind === 'bot' && c.actor.botId !== profile.id && cardMarkNews(profile.id, c.marks) === null
+      .filter((c) => c.seq > message.seq && c.actor.kind === 'bot' && c.actor.botId !== profile.id && !isReadBack(c) && cardMarkNews(profile.id, c.marks) === null
         && !(c.at < renewedAt && wordsHeldBack(profile.id, c.marks)))
       .slice(0, WAKE_CONTEXT_LIMITS.REPLIES)
       .map((c) => {

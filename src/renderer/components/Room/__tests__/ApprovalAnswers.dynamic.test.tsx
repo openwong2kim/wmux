@@ -97,6 +97,8 @@ describe('approvalPhase', () => {
     expect(pendingForChip(list, shown, { workspaceId: WS, threadId: 'general', botId: 'bot-2' }).map((r) => r.requestId)).toEqual(['apr-b']);
     // An act that publishes text is approved on its card only.
     expect(pendingForChip([req({ action: 'comment' }), req({ requestId: 'apr-close', cardId: 'c2', action: 'pr_close' })], shown, { workspaceId: WS }).map((r) => r.requestId)).toEqual(['apr-close']);
+    // So is a request that started from outside text.
+    expect(pendingForChip([req({ tainted: true }), req({ requestId: 'apr-own', cardId: 'c2' })], shown, { workspaceId: WS }).map((r) => r.requestId)).toEqual(['apr-own']);
     // So is a routine or a note the owner asked for in a tainted conversation.
     expect(pendingForChip([req({ action: 'routine' }), req({ requestId: 'apr-note', cardId: 'c2', action: 'bot_memory' })], shown, { workspaceId: WS })).toEqual([]);
   });
@@ -164,6 +166,15 @@ describe('ApprovalAnswers', () => {
     expect(container.querySelector('[data-testid="approval-always"]')).not.toBeNull();
     await act(async () => approve.click());
     expect(api.decide).toHaveBeenCalledWith({ requestId: 'apr-aaaaaaaa1', decision: 'approve', source: 'card' });
+  });
+
+  it('an ordinary request has a neutral Deny; one that cannot be taken back has a solid Deny and a red go-ahead', async () => {
+    const looks = () => ['approval-deny', 'approval-approve'].map((id) => /ui-btn-(primary|secondary|danger-tinted)/.exec(container.querySelector(`[data-testid="${id}"]`)!.className)?.[1]);
+    for (const [action, want] of [['merge', ['secondary', 'primary']], ['release', ['primary', 'danger-tinted']], ['native_tool', ['primary', 'danger-tinted']]] as const) {
+      setApprovalsApiForTests(fakeApi([req({ action })]));
+      await render(createElement(ApprovalAnswers, { card: card(), t }));
+      expect([action, looks()]).toEqual([action, want]);
+    }
   });
 
   it('a release offers no Always allow; paused shows no answers', async () => {

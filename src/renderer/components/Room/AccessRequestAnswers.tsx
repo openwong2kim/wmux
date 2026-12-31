@@ -81,7 +81,7 @@ function Row({ r, t, canAnswer, allow, noAllow, onAllow, api }: {
       </span>
       {r.state === 'open' && canAnswer && (
         <div className="flex flex-wrap items-center gap-1.5">
-          <Button size="sm" variant="dangerTinted" data-testid="access-deny" disabled={busy} onClick={() => void decide('deny')}>{t('room.access.deny')}</Button>
+          <Button size="sm" variant="secondary" data-testid="access-deny" disabled={busy} onClick={() => void decide('deny')}>{t('room.access.deny')}</Button>
           <Button size="sm" variant="secondary" data-testid="access-dismiss" disabled={busy} onClick={() => void decide('dismiss')}>{t('room.access.notNow')}</Button>
           {allow && <Button size="sm" variant="secondary" data-testid="access-allow" disabled={busy} onClick={() => onAllow(r)}>{t('room.access.allow')}</Button>}
         </div>

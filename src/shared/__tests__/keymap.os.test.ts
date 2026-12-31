@@ -244,6 +244,31 @@ describe('openPrivateBrowser (Ctrl+Shift+N)', () => {
   });
 });
 
+describe('toggleBotsTerminal (Ctrl+Shift+T)', () => {
+  it('is the only binding on its combo on every platform, and leaves Ctrl+T to New tab', () => {
+    for (const platform of ['win32', 'darwin', 'linux'] as const) {
+      const bindings = defaultBindings(platform);
+      const combo = bindings.find((b) => b.action === 'toggleBotsTerminal')?.combo;
+      expect(bindings.filter((b) => b.combo === combo)).toHaveLength(1);
+    }
+    const key = { key: 'T', code: 'KeyT', shiftKey: true };
+    expect(resolveShortcut(ev(key), win)).toBe('toggleBotsTerminal');
+    expect(resolveShortcut(ev({ ...key, ctrlKey: false, metaKey: true }), mac)).toBe('toggleBotsTerminal');
+    expect(resolveShortcut(ev({ key: 't', code: 'KeyT' }), win)).toBe('newSurface');
+  });
+
+  it('yields to an action the user had put on that key', () => {
+    const b = effectiveBindings('win32', { newSurface: 'Ctrl+Shift+T' });
+    expect(resolveShortcut(ev({ key: 'T', code: 'KeyT', shiftKey: true }), b)).toBe('newSurface');
+    expect(b.some((x) => x.action === 'toggleBotsTerminal')).toBe(false);
+  });
+
+  it('is no conflict for a custom keybinding, which runs on Workspaces only', () => {
+    expect(builtinCombosFor('win32').has('Ctrl+Shift+T')).toBe(false);
+    expect(builtinCombosFor('win32', { newSurface: 'Ctrl+Shift+T' }).has('Ctrl+Shift+T')).toBe(true);
+  });
+});
+
 describe('effectiveBindings — the user\'s overrides', () => {
   const upAlt = ev({ key: 'ArrowUp', code: 'ArrowUp', ctrlKey: false, altKey: true });
 

@@ -39,6 +39,7 @@ import {
 import { moveActiveSurfaceToNewPane } from '../utils/moveSurface';
 import { dictateIntoActivePane } from '../utils/paneDictation';
 import { addAt as addScrollbackBookmark, claimsBookmarkKey } from '../components/Terminal/scrollbackBookmarks';
+import { botsTerminalToggle } from '../components/Bots/botsTerminalKey';
 
 // Lightweight bookmark toast — reuses the same DOM element pattern as showCopyToast
 let bookmarkToastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -624,6 +625,7 @@ export function useKeyboard() {
       // S-C1 cockpit — every agent, one screen.
       toggleFleetView: () => { store.getState().toggleFleetView(); },
       toggleBotsView: () => { store.getState().toggleBotsView(); },
+      toggleBotsTerminal: () => { botsTerminalToggle()?.(); },
       togglePluginsView: () => { store.getState().togglePluginsView(); },
       // Back to single view.
       clearMultiview: () => { store.getState().clearMultiview(); },
@@ -932,14 +934,15 @@ export function useKeyboard() {
       // terminal is judged on the active pane's.
       const bookmarkUnclaimed = action === 'addBookmark'
         && !claimsBookmarkKey(terminalOwning(e.target) ?? activeTerminal()?.term);
-      if (action && run && mentionClaim !== null && !pcUnclaimed && !bookmarkUnclaimed) {
+      const botsUnclaimed = action === 'toggleBotsTerminal' && botsTerminalToggle() === null;
+      if (action && run && mentionClaim !== null && !pcUnclaimed && !bookmarkUnclaimed && !botsUnclaimed) {
         e.preventDefault();
         if (STOP_PROPAGATION_ACTIONS.has(action)) e.stopImmediatePropagation();
         shortcutPressGuard.noteActed(e);
         if (mentionClaim === 'noSource') {
           // Once per press: a held chord auto-repeats, and one toast is enough.
           if (!e.repeat) store.getState().pushToast({ message: t('mention.noSource'), level: 'info' });
-        } else if (!((action === 'closeSurface' || action === 'dictatePane' || isPluginPageShortcut(action)) && e.repeat)) {
+        } else if (!((action === 'closeSurface' || action === 'dictatePane' || action === 'toggleBotsTerminal' || isPluginPageShortcut(action)) && e.repeat)) {
           // A held close-tab chord auto-repeats; only the first press asks.
           // A held dictation chord would start and stop on every repeat, and a
           // held plugin page key would flip the page back and forth.

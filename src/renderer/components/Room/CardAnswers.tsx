@@ -81,7 +81,7 @@ export function PlanAnswers({ card, workspaceId, t, api, onEditingChange }: {
     <>
       {open && !editing && (
         <div data-plan-actions data-card-answers="plan" className="shrink-0 mt-1.5 flex flex-wrap items-center gap-1.5">
-          <Button size="sm" variant="dangerTinted" data-testid="hq-plan-decline" disabled={busy} onClick={() => void answer(PLAN_RESOLUTION.decline)}>{t('room.hq.decline')}</Button>
+          <Button size="sm" variant="secondary" data-testid="hq-plan-decline" disabled={busy} onClick={() => void answer(PLAN_RESOLUTION.decline)}>{t('room.hq.decline')}</Button>
           <Button size="sm" variant="secondary" data-testid="hq-plan-edit" disabled={busy} onClick={() => setEditing(true)}>{t('room.hq.edit')}</Button>
           <Button size="sm" variant="primary" data-testid="hq-plan-approve" disabled={busy} onClick={() => void answer(PLAN_RESOLUTION.approve)}>{t('room.hq.approve')}</Button>
         </div>
@@ -116,7 +116,7 @@ export function ProposalAnswers({ card, workspaceId, t, api }: { card: RoomCardD
   if (!api) return null;
   return (
     <div data-card-answers="proposal" className="mt-1.5 flex flex-wrap items-center gap-1.5">
-      <Button size="sm" variant="dangerTinted" data-testid="room-proposal-decline" disabled={busy} onClick={() => void answer(PROPOSAL_RESOLUTION.decline)}>{t('room.hq.decline')}</Button>
+      <Button size="sm" variant="secondary" data-testid="room-proposal-decline" disabled={busy} onClick={() => void answer(PROPOSAL_RESOLUTION.decline)}>{t('room.hq.decline')}</Button>
       <Button size="sm" variant="primary" data-testid="room-proposal-approve" disabled={busy} onClick={() => void answer(PROPOSAL_RESOLUTION.approve)}>{t('room.hq.approve')}</Button>
       {error && <p role="alert" className="basis-full text-[11px] text-[var(--accent-red)]">{error}</p>}
     </div>

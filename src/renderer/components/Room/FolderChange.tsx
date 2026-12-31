@@ -150,7 +150,7 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
     }
   };
   const said = 'text-[12px] text-[var(--text-sub)]';
-  const button = (key: string, variant: 'primary' | 'secondary' | 'dangerTinted', ask: () => Promise<FolderChangeAnswer>): React.ReactElement => (
+  const button = (key: string, variant: 'primary' | 'secondary', ask: () => Promise<FolderChangeAnswer>): React.ReactElement => (
     <Button size="sm" variant={variant} disabled={busy} data-testid={`folder-change-${key}`} onClick={() => void run(ask)}>{t(`room.folderChange.${key}`)}</Button>
   );
   // Said above the list: a step far down in it is not on the screen.
@@ -193,7 +193,7 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
       {v.reason && <p data-folder-change-reason className="break-words text-[12px] text-[var(--text-muted)]">{t('room.folderChange.reason', { reason: v.reason })}</p>}
       {v.state === 'pending' && port && !readOnly && (
         <div className="flex flex-wrap items-center gap-1.5">
-          {button('deny', 'dangerTinted', () => port.deny(v.id))}
+          {button('deny', 'secondary', () => port.deny(v.id))}
           {button('approve', 'primary', () => port.approve({ id: v.id, hash: v.hash }))}
         </div>
       )}

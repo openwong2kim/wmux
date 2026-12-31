@@ -27,12 +27,13 @@
 // position instead of the thread's cards, inside the delegating bot's run
 // (BotsWorkCard). A card in it that waits on the owner still shows.
 //
-// What is happening now sits in the working rail right above the composer:
-// "<bot> working · 0:14" with its queue and a neutral Stop (the turn only;
-// the profile's Stop ends the bot's workers too), then the bot's workers
-// and tasks as compact rows with Open (the worker panel beside the chat,
-// BotsWorkerPanel; never switching the active workspace) or Resume. While
-// the bots are off the rail keeps only the worker rows and their Open.
+// What is happening now is the header's live line; its press shows the turn's
+// line with a neutral Stop (the turn only; the profile's Stop ends the bot's
+// workers too) above the composer, where one also stands by itself while a
+// message of the owner's waits behind it (TurnBar). The workers' terminals,
+// what they do, and the tasks that wait or can resume are in the one panel
+// beside the chat (BotsWorkerPanel; never switching the active workspace),
+// opened by the header's Terminal.
 //
 // The owner never reads an internal id: a thread chip names a task by its
 // title (a request, plan or report by its kind word), a routine card shows
@@ -55,7 +56,7 @@
 // or an `@Name` of a group bot anywhere in the text (resolved here at send;
 // main reads only the field). The picks reset after each send. Typing `@`
 // in a group suggests its bots.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { TidyReviewFromChat } from './BotMemoryTidy';
 import { skillToReadBot } from '../../../shared/botsWork';
 import { SkillWindow, skillWindowPort } from './SkillWindow';
@@ -63,7 +64,7 @@ import { dmThreadBot, dmThreadId, groupThreadGroup, isOwnerOnlyCard, isRerunCard
 import { FOCUS_RING } from '../focusRing';
 import Button from '../ui/Button';
 import Popover from '../ui/Popover';
-import { IconFanOut, IconPlus, IconX } from '../icons';
+import { IconFanOut, IconPlus, IconX, IconSplitRight } from '../icons';
 import { IconBack, IconSliders, RoundButton } from './BotsParts';
 import { liveLine } from './botsLive';
 import { ChatAttachmentChips } from '../Chat/ChatAttachmentViews';
@@ -118,6 +119,7 @@ import { displayWorkspaceName } from '../../utils/fanoutProvenance';
 import { BOTS_SESSION_START, selectWorkerPanelHost } from '../../stores/slices/roomSlice';
 import { HandCard } from '../Pane/HandChip';
 import { handGrantsOfBot, useHandState } from './botHands';
+import { onToggleBotsTerminal } from './botsTerminalKey';
 import { buildTimeline, clockTime, elapsed, fullTime, hasKindWord, isLongMessage, liveNewAfter, mainEvent, separatorLabel, splitThreads, threadCards, type ThreadView, type TimelineItem } from './botsTimeline';
 import { conversationStartedThreads, workView } from './botsWork';
 import BotsWorkCard from './BotsWorkCard';
@@ -128,11 +130,14 @@ import { BotParkedLine } from './BotToday';
 import { countNewWorkflows, withWorkflows, type WorkflowTimelineItem } from './botsWorkflow';
 import { useTranscriptWindow } from '../shared/useTranscriptWindow';
 import { useConversationWorkflows } from './useBotWorkflows';
-import { BotSuggestions, draftStillSuggested, useLookAround } from './BotLookAround';
+import type { LookSuggestion } from '../../../shared/botLookAround';
+import { BotSuggestionChips, BotSuggestionsPanel, draftStillSuggested, useLookAround } from './BotLookAround';
 import { dropDraft, keepDraft, keptDraft, keptFailedPost, keptPhotos, movingPhotos, openDraftBox, photosArrived, photosSetOut, returnMessage, takeDraftFocus, takeReturned, type FailedPost } from './botsDrafts';
 import '../Chat/chatMono.css';
 
 const EMPTY_TREE: readonly BotTreeRow[] = [];
+const NO_WORKERS: readonly BotWorker[] = [];
+const NO_TURNS: ReturnType<typeof conversationTurns> = [];
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -917,7 +922,7 @@ const NEXT_TURN_HOLD_MS = 1_000;
  *  one is over. Not in the line's state: the line goes between two turns. */
 const stoppedTurns = new Map<string, string>();
 
-/** One bot's running turn in the rail: "<bot> working · 0:14", its queue,
+/** One bot's running turn above the composer: "<bot> working · 0:14", its queue,
  *  and Stop — the turn only, neutral (the profile's Stop also ends its
  *  workers). While the owner's message waits behind it (`ahead`: how many
  *  wakes run before that one), also Stop and send now, and Add now while the
@@ -1010,7 +1015,7 @@ function TurnLine({ row, ahead, addable, t, now, readOnly }: { row: FactoryBotRo
   );
 }
 
-/** A rail task's state in words: waiting for a slot, being started, open
+/** Such a task's state in words: waiting for a slot, being started, open
  *  with its worker's pane gone, or how it ended
  *  (cancelled, failed, in review, done), and whether its worker can resume. */
 function taskRailState(task: BotTaskView, t: T): string {
@@ -1033,7 +1038,7 @@ function resumeRefusalText(r: { message?: string; code?: string; cap?: number },
   return r.message ?? null;
 }
 
-/** A bot's task that is not a live worker, in the rail: waiting for an agent
+/** A bot's task that is not a live worker, in the side panel: waiting for an agent
  *  slot, or done with a stopped worker that can resume the same
  *  conversation. Open shows only while the worker's pane is still open; a
  *  cleared task offers Resume, which opens a new pane (and the panel). */
@@ -1054,11 +1059,10 @@ function TaskRow({ task, t, resumePort, readOnly, shownId, onOpen }: { task: Bot
   const paneWorkspaceId = task.workerWorkspaceId ?? task.taskWorkspaceId;
   const paneOpen = useStore((s) => !!paneWorkspaceId && s.workspaces.some((w) => w.id === paneWorkspaceId));
   return (
-    <div className="wmux-bots-rail-row" data-bots-task={task.taskId} data-task-state={waiting ? task.stage : resumable ? 'resumable' : 'done'}>
-      <span aria-hidden="true" className="inline-block h-[6px] w-[6px] shrink-0 rounded-full border-[1.5px] border-[var(--text-muted)]" />
-      <span className="min-w-0 flex-1 truncate text-[12px]" title={[task.title, error ?? taskRailState(task, t), connectorCallsLabel(task.connectorCalls, t)].filter(Boolean).join(' · ')}>
-        <span className="text-[var(--text-main)]">{task.title}</span>
-        <span className="text-[var(--text-muted)]">{` · ${error ?? taskRailState(task, t)}`}</span>
+    <div className="wmux-bots-task" data-bots-task={task.taskId} data-task-state={waiting ? task.stage : resumable ? 'resumable' : 'done'}>
+      <span className="min-w-0 flex-1 text-[12px]" title={[task.title, error ?? taskRailState(task, t), connectorCallsLabel(task.connectorCalls, t)].filter(Boolean).join(' · ')}>
+        <span className="block truncate text-[13px] font-semibold text-[var(--text-main)]">{task.title}</span>
+        <span className="text-[var(--text-muted)]">{error ?? taskRailState(task, t)}</span>
         {!waiting && <TaskVerification verification={task.verification} t={t} className="text-[var(--accent-yellow)]" prefix=" · " />}
         {!waiting && task.folder === 'kept_dirty' && <span data-bots-task-folder-kept className="text-[var(--text-muted)]">{` · ${t('botsPage.worker.folderKept')}`}</span>}
         {!waiting && <TaskConnectorCalls calls={task.connectorCalls} t={t} className="text-[var(--text-muted)]" prefix=" · " />}
@@ -1087,14 +1091,21 @@ function TaskRow({ task, t, resumePort, readOnly, shownId, onOpen }: { task: Bot
             setError(null);
             void resumeWorker(task.taskId)
               .then((r) => {
-                if (!live.current.mounted) return;
+                if (!live.current.mounted) {
+                  // The panel closed meanwhile: a refusal is still said.
+                  if (!r.ok) useStore.getState().pushToast({ message: resumeRefusalText(r, t) || t('botsPage.worker.resume'), level: 'error' });
+                  return;
+                }
                 if (!r.ok) setError(resumeRefusalText(r, t));
                 else {
                   const opened = r.workspaceId ?? paneWorkspaceId;
                   if (opened) live.current.onOpen(opened);
                 }
               })
-              .catch((err: unknown) => { if (live.current.mounted) setError(String(err)); })
+              .catch((err: unknown) => {
+                if (live.current.mounted) setError(String(err));
+                else useStore.getState().pushToast({ message: String(err), level: 'error' });
+              })
               .finally(() => { if (live.current.mounted) setBusy(false); });
           }}
         >
@@ -1105,49 +1116,42 @@ function TaskRow({ task, t, resumePort, readOnly, shownId, onOpen }: { task: Bot
   );
 }
 
-/** Rows the rail shows before "+N more". */
-const RAIL_ROWS_MAX = 3;
+/** One line right above the composer, not there at rest: each turn a message of
+ *  the owner's waits behind ("<bot> working · 0:02", Add now, Stop and send now,
+ *  Stop), and, once the owner opened it from the header's live line, every turn
+ *  of this conversation with its Stop. With the bots off, nothing. */
+function TurnBar({ turns, t, now }: { turns: ReturnType<typeof conversationTurns>; t: T; now?: number }) {
+  if (turns.length === 0) return null;
+  return (
+    <div className="wmux-bots-rail" data-bots-rail role="group" aria-label={t('botsPage.chat.rail')}>
+      {turns.map(({ row, ahead, addable }) => <TurnLine key={row.bot.id} row={row} ahead={ahead} addable={addable} t={t} now={now} readOnly={false} />)}
+    </div>
+  );
+}
 
-/** The working rail right above the composer: each running bot's turn on
- *  one line ("<bot> working · 0:02 · Stop"), then the tasks the list's
- *  worker tree cannot show — waiting for an agent slot, or resumable with
- *  their pane cleared (owner decision 2026-10-14: the workers themselves are
- *  rows under their bot in the list; narrowed by the owner decision
- *  2026-10-16 to tasks still open: resuming an ended task's worker is the
- *  bot's call, and the owner's Resume for it stays in its panel and on its
- *  card). Nothing at all while nothing works; with the bots off, no turns
- *  and no Stop or Resume. */
-function WorkingRail({ turns, tasks, t, now, readOnly, resumePort, shownId, onOpen }: {
-  turns: ReturnType<typeof conversationTurns>;
+/** What of this conversation's work the terminal shown does not say: in a group
+ *  chat (whose list row has no tree) its other workers, with no terminal shown
+ *  every worker, and the tasks with no terminal: waiting for an agent slot, being started, or open with a stopped
+ *  worker that can resume (owner decision 2026-10-16: never an ended one). */
+function OtherWork({ workers, tasks, t, resumePort, readOnly, shownId, onOpen }: {
+  workers: readonly { workspaceId: string; name: string }[];
   tasks: readonly BotTaskView[];
   t: T;
-  now?: number;
-  readOnly: boolean;
   resumePort?: Pick<FactoryBotPort, 'resumeWorker'>;
+  readOnly: boolean;
   shownId: string | null;
   onOpen: (workspaceId: string) => void;
 }) {
-  const [all, setAll] = useState(false);
-  const rows = tasks.map((task) => <TaskRow key={`t:${task.taskId}`} task={task} t={t} resumePort={resumePort} readOnly={readOnly} shownId={shownId} onOpen={onOpen} />);
-  const live = readOnly ? [] : turns;
-  if (live.length === 0 && rows.length === 0) return null;
-  const shownRows = all ? rows : rows.slice(0, RAIL_ROWS_MAX);
-  const more = rows.length - shownRows.length;
+  if (workers.length === 0 && tasks.length === 0) return null;
   return (
-    <div className="wmux-bots-rail" data-bots-rail role="group" aria-label={t('botsPage.chat.rail')}>
-      {live.map(({ row, ahead, addable }) => <TurnLine key={row.bot.id} row={row} ahead={ahead} addable={addable} t={t} now={now} readOnly={readOnly} />)}
-      {shownRows}
-      {(more > 0 || all) && rows.length > RAIL_ROWS_MAX && (
-        <button
-          type="button"
-          data-bots-rail-more
-          aria-expanded={all}
-          onClick={() => setAll((v) => !v)}
-          className={`self-start px-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] ${FOCUS_RING}`}
-        >
-          {all ? t('room.showLess') : t('botsPage.chat.moreRows', { count: more })}
-        </button>
-      )}
+    <div className="wmux-bots-tasks" data-bots-tasks role="group" aria-label={t('botsPage.worker.others')}>
+      {workers.map((w) => (
+        <div key={w.workspaceId} className="wmux-bots-task">
+          <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[var(--text-main)]">{w.name}</span>
+          <Button size="sm" variant="secondary" data-bots-worker-open={w.workspaceId} aria-label={t('botsPage.worker.openName', { name: w.name })} onClick={() => onOpen(w.workspaceId)}>{t('botsPage.worker.open')}</Button>
+        </div>
+      ))}
+      {tasks.map((task) => <TaskRow key={task.taskId} task={task} t={t} resumePort={resumePort} readOnly={readOnly} shownId={shownId} onOpen={onOpen} />)}
     </div>
   );
 }
@@ -1188,8 +1192,10 @@ function ChatIntro({ row, t, onPick, readOnly }: { row: FactoryBotRow; t: T; onP
  *  2026-10-14: chat ~45%, panel ~55%), the bounds a drag keeps it in, and
  *  where the owner's choice is kept (this window's browser storage: a
  *  per-viewer convenience). */
-export const SIDE_SPLIT_DEFAULT = 0.55;
-const SIDE_SPLIT_MIN = 0.3;
+/** The share for a body whose width is not known; else SIDE_PANEL_PX. */
+export const SIDE_SPLIT_DEFAULT = 0.4;
+/** SIDE_PANEL_MIN_PX is the real floor; 400px of a very wide window is a small share. */
+const SIDE_SPLIT_MIN = 0.1;
 const SIDE_SPLIT_MAX = 0.75;
 const SIDE_SPLIT_KEY = 'wmux.bots.sideSplit';
 
@@ -1208,14 +1214,20 @@ export function fitSideSplit(v: number, width: number): number {
   return Math.min((width - SIDE_CHAT_MIN_PX - 6) / width, Math.max(SIDE_PANEL_MIN_PX / width, share));
 }
 
-function readSideSplit(): number {
+/** The panel's width until the owner drags it (bots.css). */
+export const SIDE_PANEL_PX = 400;
+
+/** The share the owner dragged it to, or null. */
+function readSideSplit(): number | null {
   try {
     const raw = window.localStorage.getItem(SIDE_SPLIT_KEY);
-    return raw === null ? SIDE_SPLIT_DEFAULT : clampSideSplit(Number(raw));
+    return raw === null ? null : clampSideSplit(Number(raw));
   } catch {
-    return SIDE_SPLIT_DEFAULT;
+    return null;
   }
 }
+
+const sideWidth = (split: number | null): React.CSSProperties => (split === null ? {} : { width: `${(split * 100).toFixed(2)}%` });
 
 function writeSideSplit(v: number): void {
   try { window.localStorage.setItem(SIDE_SPLIT_KEY, String(v)); } catch { /* not kept: the default next time */ }
@@ -1228,17 +1240,19 @@ function writeSideSplit(v: number): void {
  *  makes the agent redraw). */
 function SideSplitter({ areaRef, split, t, onChange }: {
   areaRef: React.RefObject<HTMLDivElement | null>;
-  split: number;
+  /** Null: not dragged yet. */
+  split: number | null;
   t: T;
   onChange: (next: number, done: boolean) => void;
 }) {
   const [drag, setDrag] = useState<number | null>(null);
+  const width = () => areaRef.current?.getBoundingClientRect().width ?? 0;
+  const share = () => split ?? (width() > 0 ? fitSideSplit(SIDE_PANEL_PX / width(), width()) : SIDE_SPLIT_DEFAULT);
   const at = (clientX: number) => {
     const box = areaRef.current?.getBoundingClientRect();
-    if (!box || box.width <= 0) return split;
+    if (!box || box.width <= 0) return share();
     return fitSideSplit((box.right - clientX) / box.width, box.width);
   };
-  const width = () => areaRef.current?.getBoundingClientRect().width ?? 0;
   return (
     <>
     {drag !== null && <div aria-hidden="true" data-bots-split-guide className="wmux-bots-split-guide" style={{ right: `${(drag * 100).toFixed(2)}%` }} />}
@@ -1248,14 +1262,14 @@ function SideSplitter({ areaRef, split, t, onChange }: {
       aria-label={t('botsPage.chat.resizePanel')}
       aria-valuemin={Math.round(SIDE_SPLIT_MIN * 100)}
       aria-valuemax={Math.round(SIDE_SPLIT_MAX * 100)}
-      aria-valuenow={Math.round(split * 100)}
+      aria-valuenow={Math.round(share() * 100)}
       tabIndex={0}
       data-bots-splitter
       className={`wmux-bots-splitter ${FOCUS_RING}`}
       onPointerDown={(e) => {
         e.preventDefault();
         e.currentTarget.setPointerCapture?.(e.pointerId);
-        setDrag(fitSideSplit(split, width()));
+        setDrag(fitSideSplit(share(), width()));
       }}
       onPointerMove={(e) => {
         if (e.currentTarget.hasPointerCapture?.(e.pointerId)) setDrag(at(e.clientX));
@@ -1272,7 +1286,7 @@ function SideSplitter({ areaRef, split, t, onChange }: {
         const step = e.key === 'ArrowLeft' ? 0.02 : e.key === 'ArrowRight' ? -0.02 : 0;
         if (!step) return;
         e.preventDefault();
-        onChange(fitSideSplit(split + step, width()), true);
+        onChange(fitSideSplit(share() + step, width()), true);
       }}
     />
     </>
@@ -2473,23 +2487,43 @@ export function useProfilePresenceKey(row: FactoryBotRow): string {
   return key;
 }
 
+/** The header's way to the turns of this conversation: "Working · 0:14" (the
+ *  bot named where the header does not name it), a press showing their line
+ *  with Stop above the composer. */
+function TurnsButton({ turns, ownId, open, t, now, onToggle }: { turns: ReturnType<typeof conversationTurns>; ownId?: string; open: boolean; t: T; now?: number; onToggle: () => void }) {
+  const first = turns.find((turn) => turn.row.bot.id === ownId) ?? turns[0];
+  const since = turns.length === 1 || first?.row.bot.id === ownId ? first?.row.status?.currentTurn?.startedAt : undefined;
+  const tick = useSecondTick(now === undefined && since !== undefined);
+  if (!first) return null;
+  const text = first.row.bot.id === ownId ? t('botsPage.live.working')
+    : turns.length > 1 ? t('botsPage.live.several', { count: turns.length })
+      : t('botsPage.chat.botWorking', { name: first.row.bot.name });
+  return (
+    <button type="button" data-bots-live-turn aria-expanded={open} onClick={onToggle} className={`tabular-nums ${FOCUS_RING}`}>
+      {text}{since !== undefined && ` · ${elapsed((now ?? tick) - since)}`}
+    </button>
+  );
+}
+
 /** Under the bot's name: what it is doing, in a few words (botsLive.ts). What
- *  waits on the owner in this chat is a way to the next one; a pane the bot may
- *  type in opens the pane's own card (Take back, 30 min more). */
-function LiveLine({ conversation, off, t, now, onOpenCard }: { conversation: BotConversation; off: boolean; t: T; now?: number; onOpenCard: (cardId: string) => void }) {
+ *  waits on the owner in this chat is a way to the next one, a turn that runs
+ *  here to its Stop (`turn`), and a pane the bot may type in opens the pane's
+ *  own card (Take back, 30 min more). */
+function LiveLine({ conversation, off, t, now, turn, ownTurn, onOpenCard }: { conversation: BotConversation; off: boolean; t: T; now?: number; turn: React.ReactNode; /** One of the turns is this bot's, so `turn` says "Working". */ ownTurn: boolean; onOpenCard: (cardId: string) => void }) {
   const { row, workers, needsYou } = conversation;
   const resuming = useProfilePresenceKey(row) === 'botsPage.profile.resuming';
   // Oldest first, as the chat reads.
   const waiting = (conversation.waiting ?? []).filter((w) => w.conversationId === conversation.id).map((w) => w.card).reverse();
   const live = liveLine(row, { workers, waiting, needsYou: needsYou > 0, off, resuming }, t);
-  const tick = useSecondTick(now === undefined && live.since !== undefined);
+  // A turn that answers elsewhere has its time here and its Stop there.
+  const clock = live.since !== undefined && !ownTurn;
+  const tick = useSecondTick(now === undefined && clock);
   const lastId = useRef<string | null>(null);
   const next = () => {
     const card = waiting[(waiting.findIndex((c) => c.id === lastId.current) + 1) % waiting.length];
     lastId.current = card.id;
     onOpenCard(card.id);
   };
-  const text = <>{live.text}{live.since !== undefined && <span className="tabular-nums">{` · ${elapsed((now ?? tick) - live.since)}`}</span>}</>;
   const hands = useHandState();
   const held = handGrantsOfBot(hands, row.bot.id).flatMap((grant) => grant.panes.filter((p) => p.level === 'drive').map((pane) => ({ grant, pane })))[0];
   const handRef = useRef<HTMLButtonElement>(null);
@@ -2499,31 +2533,38 @@ function LiveLine({ conversation, off, t, now, onOpenCard }: { conversation: Bot
   const heldKey = held ? `${held.pane.ptyId}|${held.grant.grantId}` : null;
   const [shownKey, setShownKey] = useState(heldKey);
   if (shownKey !== heldKey) { setShownKey(heldKey); setHandAt(null); }
-  // Nothing to say but the pane: it takes the line.
-  const quiet = live.state === 'resting' && !!held;
+  // The turn's button says "Working", so the state need not; resting says
+  // nothing the others do not.
+  const quiet = (live.state === 'working' && ownTurn) || (live.state === 'resting' && (!!held || !!turn));
+  const parts: React.ReactNode[] = [];
+  if (!quiet) {
+    parts.push(waiting.length > 0 && live.state === 'waits'
+      ? <button key="next" type="button" data-bots-live-next onClick={next} className={FOCUS_RING}>{live.text}</button>
+      : <span key="state" className="min-w-0 truncate">{live.text}{clock && <span className="tabular-nums">{` · ${elapsed((now ?? tick) - live.since!)}`}</span>}</span>);
+  }
+  if (turn) parts.push(<Fragment key="turn">{turn}</Fragment>);
+  if (held) {
+    parts.push(
+      <Fragment key="hand">
+        <button
+          ref={handRef}
+          type="button"
+          data-bots-live-hand
+          aria-haspopup="dialog"
+          aria-expanded={handAt !== null}
+          onClick={() => setHandAt((v) => (v ? null : handRef.current?.getBoundingClientRect() ?? null))}
+          className={FOCUS_RING}
+        >
+          {t('botsPage.live.drives')}
+        </button>
+        {handAt && <HandCard grant={held.grant} pane={held.pane} bot={hands.bots.get(row.bot.id) ?? row.bot} anchor={handAt} triggerRef={handRef} onClose={closeHand} />}
+      </Fragment>,
+    );
+  }
   return (
-    <span className="wmux-bots-who-live" data-bots-live={live.state}>
+    <span className="wmux-bots-who-live" data-bots-live={live.state === 'resting' && turn ? 'working' : live.state}>
       <span aria-hidden="true" className="wmux-bots-who-dot" />
-      {!quiet && (waiting.length > 0 && live.state === 'waits'
-        ? <button type="button" data-bots-live-next onClick={next} className={FOCUS_RING}>{text}</button>
-        : <span className="min-w-0 truncate">{text}</span>)}
-      {held && (
-        <>
-          {!quiet && <span aria-hidden="true">·</span>}
-          <button
-            ref={handRef}
-            type="button"
-            data-bots-live-hand
-            aria-haspopup="dialog"
-            aria-expanded={handAt !== null}
-            onClick={() => setHandAt((v) => (v ? null : handRef.current?.getBoundingClientRect() ?? null))}
-            className={FOCUS_RING}
-          >
-            {t('botsPage.live.drives')}
-          </button>
-          {handAt && <HandCard grant={held.grant} pane={held.pane} bot={hands.bots.get(row.bot.id) ?? row.bot} anchor={handAt} triggerRef={handRef} onClose={closeHand} />}
-        </>
-      )}
+      {parts.flatMap((part, i) => (i === 0 ? [part] : [<span key={`dot${i}`} aria-hidden="true">·</span>, part]))}
     </span>
   );
 }
@@ -2698,7 +2739,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   // The file a bot attached that the side panel shows.
   const [openFile, setOpenFile] = useState<OpenRoomFile | null>(null);
   // A bot's work items in the side panel (a 1:1 only).
-  const [side, setSide] = useState<SideView | null>(null);
+  const [side, setSide] = useState<SideView | 'suggestions' | null>(null);
   const workOpen = side === 'items';
   /** The Files list's filter: kept while a file of it is shown. */
   const [filesFilter, setFilesFilter] = useState('');
@@ -2893,7 +2934,8 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   // thread, the file and the work items are this chat's own state: BotsChat
   // is keyed by its conversation).
   const panel = useStore((s) => s.botsWorkerPanel);
-  const shownId = panel && panel.conversationId === conversationId ? panel.workspaceId : null;
+  // A worker whose workspace was cleared is no longer shown.
+  const shownId = useStore((s) => (panel && panel.conversationId === conversationId && s.workspaces.some((w) => w.id === panel.workspaceId) ? panel.workspaceId : null));
   const hostedId = useStore(selectWorkerPanelHost);
   useEffect(() => {
     const st = useStore.getState();
@@ -2918,7 +2960,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     setSide(null);
     setOpenFile(open);
   }, []);
-  const toggleSide = useCallback((want: SideView) => {
+  const toggleSide = useCallback((want: SideView | 'suggestions') => {
     setItemAsk(null);
     useStore.getState().setBotsWorkerPanel(null);
     setOpenThread(null);
@@ -2934,7 +2976,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     setSplit(next);
     if (done) writeSideSplit(next);
   }, []);
-  const sideStyle = useMemo((): React.CSSProperties => ({ width: `${(split * 100).toFixed(2)}%` }), [split]);
+  const sideStyle = useMemo(() => sideWidth(split), [split]);
   // Resume from the panel's menu: the resumed worker's pane (a new one when
   // the old was cleared) takes the panel; a failure is a toast.
   // An answer that comes after the owner moved on (another worker, Close,
@@ -2994,9 +3036,9 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   // offered once its task is cancelled, so the owner can stop again.
   const stopUnfinished = useWorkerStopUnfinished(shown?.taskId);
   const shownStopTaskId = shown?.stopTaskId ?? (stopUnfinished ? shown?.taskId : undefined);
-  // The rail lists only the tasks with no row in the list's tree.
+  // The panel lists only the tasks with no row in the list's tree.
   const openWorkspaceIds = useStore(useShallow((s) => s.workspaces.map((w) => w.id)));
-  // An ended task is never a rail row (owner decision 2026-10-16), only one
+  // An ended task is never listed (owner decision 2026-10-16), only one
   // waiting for a slot or still open.
   const railTasks = useMemo(() => {
     const open = new Set(openWorkspaceIds);
@@ -3012,7 +3054,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const markdown = useChatMarkdown(bots, cards, roomThreads, onThread);
   // The Resume on a system card saying a stopped worker can resume: the
   // same resume as the panel's menu.
-  // Every task the bots list, not only the few the rail shows.
+  // Every task the bots list, not only the few the panel shows.
   const cardResume = useMemo((): RowCtx['resume'] => (readOnly || !resumePort?.resumeWorker ? undefined : {
     resumable: (taskId) => taskRows.some((row) => (row.tasks ?? []).some((task) => task.taskId === taskId && task.worker === 'resumable')),
     run: resumeShown,
@@ -3071,7 +3113,89 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const workPanel = workOpen && conversation.kind === 'bot' && !removedBot;
   const filesPanel = side === 'files' && conversation.kind === 'bot';
   const activityPanel = side === 'activity' && conversation.kind === 'bot' && !removedBot;
-  const sideTabs = removedBot || !side ? undefined : <SideTabs value={side} focus={byTabs.current} t={t} onChange={(v) => { setItemAsk(null); byTabs.current = true; filesReturn.current = null; setSide(v); }} />;
+  // Look around's suggestions, while its looks are on.
+  const suggested = !readOnly && look.view && look.view.settings.on && look.view.unavailable === null ? look.view : null;
+  const suggestionsPanel = side === 'suggestions' && suggested !== null;
+  // Drafted into the message box, unsent, marked as from a suggestion.
+  const startSuggestion = (s: LookSuggestion) => {
+    void look.start(s).then((ask) => {
+      if (ask === null) return;
+      setSide((v) => (v === 'suggestions' ? null : v));
+      setPrefill({ text: ask, nonce: Date.now(), suggested: true });
+    });
+  };
+  // The one way to the terminal of this conversation's workers: the one shown
+  // last here, else one that waits on the owner, else a running one. With no
+  // terminal, the tasks that wait or can resume.
+  const paneWorkers: readonly { workspaceId: string; name: string; at: number }[] = tree.length > 0
+    ? tree.map((r) => ({ workspaceId: r.workspaceId, name: r.title, at: r.state === 'needsYou' || r.state === 'error' ? 0 : r.state === 'running' ? 1 : 2 }))
+    : workers.map((w) => ({ workspaceId: w.workspaceId, name: w.name, at: w.waiting ? 0 : 1 }));
+  // One shown stays reachable when it ends in a group chat, which lists live ones only.
+  const hasTerminal = paneWorkers.length > 0 || !!shown;
+  const workerLabel = removedBot || (!hasTerminal && railTasks.length === 0) ? null : t(hasTerminal ? 'botsPage.worker.terminal' : 'botsPage.worker.workers');
+  const lastWorker = useRef<string | null>(null);
+  if (shownId) lastWorker.current = shownId;
+  const openTerminal = () => {
+    const pick = paneWorkers.find((w) => w.workspaceId === lastWorker.current) ?? [...paneWorkers].sort((a, b) => a.at - b.at)[0];
+    if (pick) { openWorker(pick.workspaceId); return; }
+    useStore.getState().setBotsWorkerPanel(null);
+    setOpenThread(null);
+    setOpenFile(null);
+    setSide('worker');
+  };
+  const tasksPanel = side === 'worker' && !shown && !!workerLabel;
+  // The last task went: a later one does not bring the panel back by itself.
+  useEffect(() => { if (!workerLabel) setSide((v) => (v === 'worker' ? null : v)); }, [workerLabel]);
+  const toggleTerminal = () => {
+    if (shown) useStore.getState().setBotsWorkerPanel(null);
+    else openTerminal();
+  };
+  // The header's one button for the panel: it closes what is open, and opens
+  // the tab last used here. Tasks with no terminal come first, once.
+  const lastTab = useRef<SideView | null>(null);
+  if (side && side !== 'suggestions') lastTab.current = side;
+  const panelOpen = !!shown || (side !== null && side !== 'suggestions');
+  const togglePanel = () => {
+    if (panelOpen) {
+      setItemAsk(null);
+      useStore.getState().setBotsWorkerPanel(null);
+      setSide(null);
+      return;
+    }
+    const tasksOnly = !!workerLabel && !hasTerminal;
+    const want = lastTab.current === 'worker' && !tasksOnly ? null : lastTab.current;
+    toggleSide(want ?? (tasksOnly ? 'worker' : removedBot ? 'files' : 'items'));
+  };
+  const toggleRef = useRef<(() => void) | null>(null);
+  toggleRef.current = hasTerminal && !removedBot ? toggleTerminal : null;
+  // Not while the narrow layout shows the list in the chat's place.
+  useEffect(() => onToggleBotsTerminal(() => (areaRef.current?.checkVisibility?.() === false ? null : toggleRef.current)), []);
+  // The tabs take the focus only in the panel a tab opened.
+  useEffect(() => { byTabs.current = false; });
+  const tabFor: SideView | null = shown ? 'worker' : side === 'suggestions' ? null : side;
+  const sideTabs = conversation.kind !== 'bot' || removedBot || !tabFor ? undefined : (
+    <SideTabs
+      value={tabFor}
+      focus={byTabs.current}
+      {...(workerLabel ? { worker: workerLabel } : {})}
+      t={t}
+      onChange={(v) => {
+        setItemAsk(null);
+        byTabs.current = true;
+        filesReturn.current = null;
+        if (v === 'worker') { openTerminal(); return; }
+        useStore.getState().setBotsWorkerPanel(null);
+        setSide(v);
+      }}
+    />
+  );
+  const otherWork = <OtherWork workers={!shown ? paneWorkers : group ? workers.filter((w) => w.workspaceId !== shownId) : NO_WORKERS} tasks={railTasks} t={t} resumePort={resumePort} readOnly={readOnly} shownId={shownId} onOpen={openWorker} />;
+  // The turns of this conversation, opened from the header's live line.
+  const hereTurns = readOnly ? NO_TURNS : turns;
+  const [turnsOpen, setTurnsOpen] = useState(false);
+  if (turnsOpen && hereTurns.length === 0) setTurnsOpen(false);
+  const barTurns = turnsOpen ? hereTurns : hereTurns.filter((turn) => turn.ahead !== undefined);
+  const turnsButton = <TurnsButton turns={hereTurns} {...(conversation.kind === 'bot' ? { ownId: conversation.row.bot.id } : {})} open={turnsOpen} t={t} now={now} onToggle={() => setTurnsOpen((v) => !v)} />;
   // An item's question: its thread opens in the side panel; a question asked
   // in the 1:1 itself is scrolled to in the chat, the Work panel staying.
   // One older than the mounted rows is revealed first, then scrolled to
@@ -3109,7 +3233,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const hue = conversation.kind === 'bot' && !removedBot ? { '--bot-hue': botHue(conversation.row.bot.id) } as React.CSSProperties : undefined;
 
   return (
-    <div ref={areaRef} className="wmux-bots-chat-area" style={hue} data-worker-open={shownId || openThread || openFile || workPanel || filesPanel || activityPanel ? 'true' : undefined}>
+    <div ref={areaRef} className="wmux-bots-chat-area" style={hue} data-worker-open={shownId || openThread || openFile || workPanel || filesPanel || activityPanel || suggestionsPanel || tasksPanel ? 'true' : undefined}>
     <section className="wmux-bots-chat wmux-bots-look" data-bots-chat={conversation.id} aria-label={title}>
       <div className="wmux-bots-hero">
         <RoundButton label={t('botsPage.back')} data-bots-back className="wmux-bots-hero-back" onClick={onBack}><IconBack /></RoundButton>
@@ -3126,16 +3250,18 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
             {conversation.kind === 'bot' ? <BotAvatar bot={conversation.row.bot} size={38} working={botPresence(conversation.row) === 'running'} /> : <RoomAvatar bots={conversation.bots} size={38} />}
             <span className="wmux-bots-who-name">{title}</span>
           </button>
-          {conversation.kind === 'bot' && !removedBot && <LiveLine conversation={conversation} off={pausedView} t={t} now={now} onOpenCard={openWaiting} />}
-          {group && <span className="wmux-bots-who-live">{conversation.bots.length === 1 ? t('botsPage.botCountOne') : t('botsPage.botCount', { count: conversation.bots.length })}</span>}
+          {conversation.kind === 'bot' && !removedBot && <LiveLine conversation={conversation} off={pausedView} t={t} now={now} turn={hereTurns.length > 0 ? turnsButton : null} ownTurn={hereTurns.some((turn) => turn.row.bot.id === conversation.row.bot.id)} onOpenCard={openWaiting} />}
+          {group && (
+            <span className="wmux-bots-who-live" {...(hereTurns.length > 0 && { 'data-bots-live': 'working' })}>
+              {hereTurns.length > 0 ? <><span aria-hidden="true" className="wmux-bots-who-dot" />{turnsButton}</> : conversation.bots.length === 1 ? t('botsPage.botCountOne') : t('botsPage.botCount', { count: conversation.bots.length })}
+            </span>
+          )}
         </div>
         <span className="wmux-bots-hero-end">
           {tree.length > 0 && <HeadWorkers rows={tree} name={title} shownId={shownId} t={t} onOpen={openWorker} />}
-          {conversation.kind === 'bot' && !removedBot && (
-            <RoundButton pill label={t('botsPage.items.open')} title={t('botsPage.items.openDesc', { name: title })} open={workOpen} aria-pressed={workOpen} data-bots-work-open onClick={() => toggleSide('items')} />
-          )}
-          {conversation.kind === 'bot' && (
-            <RoundButton pill label={t('botsPage.files.open')} title={t('botsPage.files.openDesc', { name: title })} open={side === 'files'} aria-pressed={side === 'files'} data-bots-files-open data-alone={removedBot ? 'true' : undefined} onClick={() => toggleSide('files')} />
+          {hasTerminal && !removedBot && <RoundButton pill label={t('botsPage.worker.terminal')} title={t('botsPage.worker.terminalDesc')} open={!!shown} aria-pressed={!!shown} data-bots-terminal-open onClick={toggleTerminal} />}
+          {(conversation.kind === 'bot' || (workerLabel && !hasTerminal)) && (
+            <RoundButton label={t('botsPage.side.panel')} open={panelOpen} aria-pressed={panelOpen} data-bots-panel-open onClick={togglePanel}><IconSplitRight size={16} /></RoundButton>
           )}
           {conversation.kind === 'bot' && !removedBot && onOpenSettings && (
             <RoundButton label={settingsLabel} data-bots-settings onClick={onOpenSettings}><IconSliders /></RoundButton>
@@ -3187,15 +3313,9 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
       </div>
 
       <div className="wmux-bots-column wmux-bots-foot">
-        {!readOnly && look.view && look.view.settings.on && look.view.unavailable === null && (
-          <BotSuggestions
-            view={look.view}
-            t={t}
-            onStart={(s) => void look.start(s).then((ask) => { if (ask !== null) setPrefill({ text: ask, nonce: Date.now(), suggested: true }); })}
-            onDismiss={(s) => void look.dismiss(s)}
-          />
-        )}
-        <WorkingRail turns={turns} tasks={railTasks} t={t} now={now} readOnly={readOnly} resumePort={resumePort} shownId={shownId} onOpen={openWorker} />
+        {/* At most one line above the box: the turn's goes first. */}
+        {suggested && barTurns.length === 0 && <BotSuggestionChips view={suggested} open={side === 'suggestions'} t={t} onStart={startSuggestion} onAll={() => toggleSide('suggestions')} />}
+        <TurnBar turns={barTurns} t={t} now={now} />
         {!readOnly && !removedBot && conversation.kind === 'bot' && (
           <BotParkedLine key={conversation.id} row={conversation.row} act={jobPort?.act} t={t} className="wmux-bots-parked" />
         )}
@@ -3224,7 +3344,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         )}
       </div>
     </section>
-    {((openThread && threadShown) || (shownId && shown) || openFile || workPanel || filesPanel || activityPanel) && <SideSplitter areaRef={areaRef} split={split} t={t} onChange={onSplit} />}
+    {((openThread && threadShown) || (shownId && shown) || openFile || workPanel || filesPanel || activityPanel || suggestionsPanel || tasksPanel) && <SideSplitter areaRef={areaRef} split={split} t={t} onChange={onSplit} />}
     {openThread && threadShown && (
       <BotsThreadPanel
         key={`${openThread.workspaceId}:${openThread.threadId}`}
@@ -3266,6 +3386,29 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         onOpenAsk={openAsk}
         {...(itemAsk ? { itemAsk } : {})}
         tabs={sideTabs}
+        style={sideStyle}
+      />
+    )}
+    {tasksPanel && (
+      <aside className="wmux-bots-side wmux-bots-look" data-bots-tasks-panel aria-label={t('botsPage.worker.others')} style={sideStyle}>
+        <div className="wmux-bots-worker-head">
+          {sideTabs ?? <span className="min-w-0 flex-1 truncate font-semibold text-[var(--text-main)]">{t('botsPage.worker.workers')}</span>}
+          <RoundButton quiet label={t('botsPage.chat.closeWorker')} data-bots-tasks-close onClick={() => setSide(null)}><IconX size={16} /></RoundButton>
+        </div>
+        <div className="wmux-bots-side-scroll px-4">{otherWork}</div>
+      </aside>
+    )}
+    {suggestionsPanel && (
+      <BotSuggestionsPanel
+        view={suggested}
+        t={t}
+        onStart={startSuggestion}
+        onDismiss={(s) => void look.dismiss(s)}
+        onClose={() => {
+          setSide(null);
+          // See all goes with the last suggestion.
+          (areaRef.current?.querySelector<HTMLElement>('[data-bots-suggestions-all]') ?? areaRef.current?.querySelector<HTMLElement>('[data-testid="bots-composer-input"]'))?.focus();
+        }}
         style={sideStyle}
       />
     )}
@@ -3314,6 +3457,8 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         targets={shownTargets}
         {...(shown.taskId && { taskId: shown.taskId })}
         t={t}
+        tabs={sideTabs}
+        others={otherWork}
         onClose={() => useStore.getState().setBotsWorkerPanel(null)}
         onResume={shown.resumeTaskId && !readOnly && resumePort?.resumeWorker ? () => resumeShown(shown.resumeTaskId!) : undefined}
         stop={shownStopTaskId && stopPort.stopTask ? { taskId: shownStopTaskId, stopTask: stopPort.stopTask } : undefined}
@@ -3480,7 +3625,7 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
         api={api}
         t={t}
         onClose={() => setOpenFile(null)}
-        style={{ width: `${(split * 100).toFixed(2)}%` }}
+        style={sideWidth(split)}
       />
     )}
     </div>

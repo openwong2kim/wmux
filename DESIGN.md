@@ -573,9 +573,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
 - **Shared parts**, in `bots.css`; every surface of the page is built from
   them. `.wmux-bots-look` on a surface sets the type and turns the `Button`s
   in it into pills: 34px (`sm`) or 44px (`md`) high, a neutral fill, the
-  primary in `--primary-fill`, Deny and what destroys on `--bots-no`, a light
+  primary in `--primary-fill`, what destroys on `--bots-no`, a light
   red fill (4.5:1, bubbleTint.test.ts); no outline and no bevel. The working
-  rail and the Suggestions strip keep the app's sizes until their own parts.
+  rail keeps the app's sizes until its own part.
   `RoundButton` (BotsParts.tsx) is a 36px round icon button on the raised fill
   with a faint shadow; `pill` shows its label in words on a neutral fill.
   `GroupCard` is a filled card with an optional head and action over raised
@@ -585,31 +585,13 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   (12%, a button on a card), `--bots-raise` (white 10% on the page: a row on a
   card, a round button). Not `--selection`, which looks redefine and which
   means selected. Muted text on a fill is `--text-subtle`.
-- **Contract for the next parts (not built yet; the bullets below that they
-  replace say what is there today).**
-  - *Above the composer: one line at rest, at most.* **Suggestions** become one
-    row of scrolling chips (36px, `--bots-fill`, no outline), a press putting
-    the draft in the box exactly as Start does (marked as from outside text),
-    with **See all** at its end for the reasons, links, warnings and Dismiss.
-    None and no look running: nothing. The **working rail** goes: the header
-    says the time. A one-line bar shows only while a message of the owner's
-    waits behind the turn, with Stop and send now, Add now and Stop, whose
-    meanings, toasts and "Added" / "Will run next" do not change, or when the
-    owner opened it. Workers that can resume move to the side panel.
-  - *Three columns.* The list (256px), the chat, and one side panel of 360 to
-    420px, closed until the owner opens it: the one place for a worker's
-    terminal, workers that can resume, a file and all suggestions. A
-    **Terminal** pill in the header opens it, only while there is a terminal to
-    show (a bot has no pane of its own: it is its worker's). With nothing open
-    there is no panel and no empty one. Any shortcut for it is checked against
-    the keys in use first.
-  - *Work panel.* On top what it does now, in one line with its time, on a
-    20px fill; then the steps in plain words with their times, the running one
-    at 600 with a steady dot; then what it was asked.
 - **Layout:** the conversation list is a 256px column on `--bg-mantle` that
   meets the body at one `--stroke` seam. The body is the chat on `--bg-base`,
   then, when one is open, a 6px drag handle whose centre line is the one seam,
-  then the side panel (45% / 55% by default). Under an 800px-wide page (an
+  then the **side panel**, 400px until it is dragged. It is the one place for
+  what is not the conversation: a worker's terminal, tasks that wait or can
+  resume, work items, files, activity, a thread, all suggestions. Closed until
+  the owner opens it; with nothing open there is none. Under an 800px-wide page (an
   ~860px window) it is one column: the list first; a conversation opens over
   it, with a round back button at the left of its header and, for a bot with
   workers, a round workers button (an icon and the count) at the right that
@@ -765,12 +747,22 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   `--attention`, a press going to the next card that waits in this chat, oldest
   first; "Waiting for your answer" when it waits elsewhere; "Working · 0:14" in
   tabular figures, the dot in the bot's colour, or "Working on <task>" for a
-  live worker; Resting. While the owner lets the bot type in a pane, "Controls
-  a pane" stands after it (in place of Resting) and opens that pane's own card
-  (Take back, 30 min more). Its presses are their own buttons, beside the
-  settings one, not in it. A group's line is "N bots". At the right end: the
-  narrow layout's workers, **Work** and **Files** as pills, and the settings.
-  The messages, the rail and the composer sit in one column capped at 660px
+  live worker; Resting. A turn that runs in this conversation is a button: its
+  press shows the turn's line with **Stop** above the composer, and beside what
+  waits on the owner it stands too, so Stop is always one press away. While the
+  owner lets the bot type in a pane, "Controls a pane" stands after it (in place
+  of Resting) and opens that pane's own card (Take back, 30 min more). Its
+  presses are their own buttons, beside the settings one, not in it. A group's
+  line is "N bots", or its turns: "<bot> working · 0:14", "2 bots working". At
+  the right end: the narrow layout's workers, the **Terminal**
+  pill only while a worker of this conversation has one, one round button for the
+  side panel (it closes what is open, and opens the tab last used; a group chat
+  has it only for tasks with no terminal), and the settings. To-dos, files and
+  activity are the panel's tabs, never pills of the header; a card or a link that
+  leads to one opens it there. The owner's word for a bot's work items is
+  **to-dos** on the card, the tab and the panel; "work" is what a worker or a
+  turn does.
+  The messages, the turn's line and the composer sit in one column capped at 660px
   (never past 720px), centred; beside a side panel the column fills the chat.
 - **Bot settings page (owner decision 2026-10-29):** a bot's settings
   live only here; Settings › Bots keeps what applies to every bot, and its
@@ -1164,8 +1156,11 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   right; what must be known before pressing as a note on `--bots-fill-2`, 12px
   round; then the buttons, 44px high and 14px round. One or two share the
   width; three keep one line while they fit and wrap when not, none hidden.
-  Refusing (Deny, Decline, Don't allow) is on the light red fill, the
-  recommended answer in the primary; "Not now" stays neutral. What the owner must know
+  Refusing (Deny, Decline, Don't allow, Not now) is neutral, the recommended
+  answer in the primary. Red is for a dangerous act only, one that cannot be
+  taken back (a release, a command the agent flags as dangerous), with the chat
+  view's grammar: Deny is the solid button, the go-ahead red on the light red
+  fill (owner decision 2027-01-01). What the owner must know
   is never behind Details, and the delay before a press and the read-to-the-end
   rule (`Room/steadyPress.ts`) read the cards' own hooks: restyle them, do not
   nest them anew. "Open in Terminal" is a small link, only where the card
@@ -1268,22 +1263,20 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   conversation**. It sends the owner's message, photos with it; the notice then
   reads "Sent again" and takes no second press. None when a new conversation
   would be held back the same way.
-- **Working rail (owner decision 2026-10-14):** what runs now sits right above
-  the composer, never at the end of the history. Each bot whose turn runs, on
-  one line: a steady muted dot, "<bot> working", the elapsed
-  time in tabular figures, its queue ("2 queued") and **Stop**, which interrupts
-  the turn only (the settings page's Stop also ends its workers); the outcome is
-  a toast. While a message of the owner's waits behind the turn,
-  the line also shows where it was written, with **Stop and send now** before
+- **Above the composer (owner decision 2026-12-31, replacing the working rail of
+  2026-10-14):** at most one line. At rest the suggestion chips; the turn's line takes their
+  place while it shows. While a message of the
+  owner's waits behind a running turn, that turn has one filled line: a steady
+  muted dot, "<bot> working", the elapsed time in tabular figures, its queue ("2
+  queued"), then its buttons; the owner can open the same line for any turn of
+  the conversation from the header. **Stop** interrupts the turn only (the
+  settings page's Stop also ends its workers); the outcome is a toast. With a
+  waiting message, wherever it was written, **Stop and send now** stands before
   Stop: the turn ends and the queue goes on, oldest first ("earlier ones go
   first" when something waits before the message). In the 1:1 with a Claude bot,
   while a turn the owner started can take a message, **Add now** stands before
   it: the waiting message goes into the running turn, and the line under it says
-  "Added", or "Will run next" when it came too late. Not on My Hermes. Workers are rows
-  under their bot in the list, not here; the rail keeps only the tasks the list
-  cannot show (waiting for an agent slot, being started with no workspace yet,
-  or resumable with their pane cleared), one row each with Resume; three rows,
-  then "+N more". With nothing working it is not drawn.
+  "Added", or "Will run next" when it came too late. Not on My Hermes.
 - **Stopped line (owner-approved plan 2026-12-23):** while a bot is parked, its
   1:1 says why in one 13px line above the composer, with one button. Stopped by
   an error it does not leave by itself: a steady danger dot, the reason and the
@@ -1329,32 +1322,46 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   TextArea, saved on blur), and Last looked (one sub-text line: time,
   how long, how many, "· next <time>" muted) with a secondary Look now,
   which reads "Looking…" and is disabled while a look runs. In the bot's
-  chat, a Suggestions strip right above the working rail: a collapsible 13px head ("Suggestions" and
-  "Looked <time>" or "Looking around…" muted), then one filled card per suggestion: title,
-  why in 13px (two lines), the link in muted mono, a scan warning as a line of its own, and
-  Start and Dismiss. Text only, no colour. Start puts
-  the ask in the message box unsent, and while its words are there one
-  muted line under the composer says it came from a suggestion. With
-  no suggestions and no look running the strip is not drawn.
+  chat, one row of **suggestion chips** above the composer: 36px,
+  `--bots-fill`, no outline, the newest first, the row scrolling sideways, a fade at its end. A
+  chip puts the ask in the message box unsent, and while its words are there
+  one muted line under the composer says it came from a suggestion. One with a
+  scan warning wears the caution mark, which says it. **See all** at the row's
+  end opens every suggestion in the panel beside the chat, a filled card each:
+  title, why, the link in muted mono, the warning, Start (as the chip) and
+  Dismiss. A running look with no suggestion yet is one muted line; none and no
+  look running, nothing.
 - **Worker panel:** a worker row in the list (and a Resume that started,
   or a notification about a bot's worker opened while the page is up)
   shows the worker's terminal in a panel beside the chat, on the Bots page,
-  and never switches the active workspace (owner decision 2026-10-14): a
-  44px header on one line — the worker's name in 13px/500, "· its state" in
-  11px (the needs-you text while it waits), a `⋯` menu (Open in Workspaces,
-  and Resume for an ended task that can resume) and Close as 28px icon
-  buttons — then one line saying what the worker does now (12px, plain
-  words) with "7 steps, 1:58" as a muted toggle at its end that lists the
-  newest steps under it (12px muted, the same kind in a row on one line),
-  and the terminal right under that, live and typed into in place. A running
-  worker's row in the list carries the same two as one 11px muted line. A
-  command shows its program ("npm test", "git commit" for a known few) and
-  never its arguments; a task with a signed-in connection shows
-  no names at all.
+  and never switches the active workspace (owner decision 2026-10-14). In the
+  44px header the panel's tabs, Terminal (Workers with only
+  tasks), To-dos, Files, Activity: 14px at 600 in `--text-sub`, no track, the
+  chosen one a filled pill in `--text-main` (a group chat's: the word Terminal),
+  and Close. Under it, the rest scrolling by itself in 42%
+  of the height, so nothing it says resizes the terminal,
+  its end faded over 24px, then a hairline and 8px before the terminal: the worker's name at 600 over its state (the
+  needs-you text while it waits) with a `⋯` menu (Open in Workspaces, Resume for
+  an ended task that can resume, Stop worker); what it does now on a filled
+  card, "Now · 7 steps, 1:58" over the words at 600; its newest four steps with
+  checks, the running one at 600 with a steady dot, the same kind in a row on
+  one line, Show more for the rest (a transcript holds no time per step, so only
+  the whole has one); what it was asked, open, on a fill of its own; then the
+  chat's work with no terminal on the screen, a filled row each: a task waiting
+  for a slot, being started, or open with a stopped worker, with **Resume**, and
+  in a group chat its other workers with Open. Then the terminal, live and typed
+  into in place. A running worker's row in the list carries what it does now and
+  the count as one 11px muted line. A command shows its program ("npm test",
+  "git commit" for a known few) and never its arguments; a task with a signed-in
+  connection shows no names at all. The header's Terminal opens the worker shown
+  last in the chat, else one that waits, else a running one; Ctrl+Shift+T (⌘⇧T)
+  does the same, and is the page's key only while the open chat has the button:
+  anywhere else it is no shortcut. With only tasks and no terminal the
+  panel holds those rows alone.
   The panel only views the worker: the pane's tab strip and its split,
   browser and zoom controls stay on Workspaces. A side panel and the chat
   share the area right of the list across the 6px drag handle on their seam
-  (also arrow keys when focused): the panel takes 55% by default, 30–75%,
+  (also arrow keys when focused): the panel is 400px until it is dragged, then up to 75%,
   never under 320px, the chat never under 360px; the share is kept per
   window. A drag moves a guide and applies the width on release, so the
   terminal is resized once. A bot worker's launch line clears the screen
@@ -1372,8 +1379,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   the move): the panel says so in one muted line, with Open in Workspaces
   (secondary).
 - **Work (2026-12-09):** what a bot took on — its work items — shows in
-  its 1:1's side panel, opened by the **Work** round button at the chat header's right end (pressed while open; a
-  second press closes it). Header: "Work" and Close. The items are a grouped
+  its 1:1's side panel, the **To-dos** tab, the one the header's panel
+  button opens first. The items are a grouped
   list, never columns: **Needs you**, **In progress**, **Waiting**,
   **Planned**, then the folded **Snoozed**, **Stale** and **Closed** (done
   and cancelled). A group header is 12px/500 `--text-sub` with its count
@@ -1418,12 +1425,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   at most 200px high with a scroll of its own; a muted last line says when
   they were cut. Nothing kept, no line. Not on the phone.
 - **Files (2026-12-25):** what a bot made, in one list in the same side
-  panel, opened by the **Files** round button beside Work. The panel's head
-  holds a segmented control, **Items | Files | Activity**, in the title's place (an
-  item's detail and a file keep their Back and title). In a chat
-  column under 560px (a side panel open, or a narrow window) one of the two
-  buttons stays: Work, or Files while the files show; the control leads to
-  the other. A removed bot has Files alone. Under the head a 28px filter (name or
+  panel, its **Files** tab (an item's detail and a file keep their Back and
+  title in the tabs' place). A removed bot has Files alone. Under the head a 28px filter (name or
   folder), then groups: Today, Yesterday, Last 7 days, then by month (12px/500
   `--text-sub`, no counts). A row: the file glyph, the name in 13px, the size
   muted at the right; under it in 11px muted where it is ("In the chat", "In a
@@ -1487,7 +1490,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   the arrows move, Enter, Tab or a click puts `@Name ` in, Escape closes. A bot
   that is off says so under the box and sends nothing. While approval requests
   wait in the conversation, an "Approve N pending" chip sits above the box; like
-  the owner's typed "ok" it approves only a merge or a close.
+  the owner's typed "ok" it approves only a merge or a close; a comment, a new
+  issue or a request that started from outside text is approved on its own card.
 - **Handed panes (2026-12-09, PR-17b):** a "Handed panes" row on the bot's
   settings page, under What it can do while the bot holds one (its line says so
   when it can type there), else under Advanced. It opens to
@@ -3519,7 +3523,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-23 | Owner-approved plan (one meaning for Stop): Stop for one bot becomes Stop and rest, and Stop all does the same for every bot, with Resume all in the page menu. This reverses the 2026-10-15 rule that routines a stop paused stay paused: resuming the bot from that rest brings them back at their next slot. A bot's own stop_my_work and turning the bots off keep that rule. |
 | 2026-12-25 | Owner decision: a finished pane can blink as a whole. Settings → Notifications → Finished pane: Border (default, as before), Whole pane three times, or Whole pane until I look; `--accent-green` at 18% on the shared status clock, off whenever the clock stands still | The owner likes the blinking border and wants the pane itself to blink; 18% keeps the terminal's default text at 6:1 or better in every look |
 | 2026-12-25 | Owner decision: a workspace can resume its agents by itself after a restart, chosen in its row menu (Resume agents after a restart); without a choice it follows the app setting. Through this choice Claude Code comes back in the permission mode it ran in, bypass included; through the app setting alone never in bypass | All or nothing did not fit: some workspaces should go on unattended after a reboot, others not |
-| 2026-12-31 | Owner decision (picked from mockups): the Bots page gets a bigger, calmer look of its own. The bot's name and one live line head the chat; its answers are neutral bubbles, the owner's wear the bot's colour as a tint; cards and bubbles are flat fills without an outline; a notice is one sentence with one button and Details; work items are a grouped list; the composer is filled, with photos in its "+". Replaces the 2026-12-22 text on the page, the name pill, the avatar beside each run and the needs-you hairline on the page's cards. The owner's written spec of the same day, which wins over the mockup: approvals stay in the conversation as cards of one grammar, the header is two compact lines, at most one line stands above the composer at rest, and one side panel holds the rest. The suggestion chips and the rail's end with the side panel follow (Bots › Contract for the next parts) | Two tidy rounds in November did not make the page pleasant: small type, outlines around everything and explanations of four lines in the chat |
+| 2026-12-31 | Owner decision (picked from mockups): the Bots page gets a bigger, calmer look of its own. The bot's name and one live line head the chat; its answers are neutral bubbles, the owner's wear the bot's colour as a tint; cards and bubbles are flat fills without an outline; a notice is one sentence with one button and Details; work items are a grouped list; the composer is filled, with photos in its "+". Replaces the 2026-12-22 text on the page, the name pill, the avatar beside each run and the needs-you hairline on the page's cards. The owner's written spec of the same day, which wins over the mockup: approvals stay in the conversation as cards of one grammar, the header is two compact lines, at most one line stands above the composer at rest, and one side panel holds the rest. Suggestions are a row of chips; the working rail is gone (the header says the time and opens the turn's Stop; a line stands above the composer only while the owner's message waits); one side panel holds the terminal, the tasks, files and suggestions. | Two tidy rounds in November did not make the page pleasant: small type, outlines around everything and explanations of four lines in the chat |
 | 2026-12-31 | Owner decision (same mockups): a bot's settings are one page of grouped rows, not eight sections behind a nav with a hint beside every field. A row has a name, one line and a value or a switch, and opens in place; what is rarely used is under Advanced; costs, surprising limits, what leaves the computer, what cannot be undone and who else may give the bot work stay in view. The footer Save shows only while something changed. Behaviour and saved data are as before | The page read like a manual |
 
 ### Desktop conversation view
