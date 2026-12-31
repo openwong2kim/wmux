@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { BotWorkItemStore, botAdd, fileBytes, ownerStatus, workItemsFile } from '../botWorkItems';
+import { BotWorkItemStore, botAdd, fileBytes, linkStartedTask, ownerStatus, parseWorkItems, workItemsFile } from '../botWorkItems';
 import { registerWorkItemRpc, WORK_ITEM_TEXT_REFUSAL, type WorkItemPorts } from '../botWorkItemsModule';
 import { __resetFactoryStopForTesting } from '../factoryStop';
 import { WORK_ITEM_LIMITS, WORK_ITEM_RPC, type WorkItemsFile } from '../../../shared/botWorkItem';
@@ -418,6 +418,61 @@ describe('a bot closing an item as done over open work', () => {
     const r = await store.mutate(BOT, 'owner', (file, at) => ownerStatus(file, [{ n: 1, expectedRevision: rev }], 'done', at));
     expect(r).toMatchObject({ ok: true });
     expect(store.read(BOT)!.items[0].status).toBe('done');
+  });
+});
+
+describe('an open question on an item', () => {
+  async function asked() {
+    handoffs.set('h-1', ask('h-1', BOT));
+    const h = harness();
+    await h.call({ action: 'add', title: 'ship it', status: 'working' });
+    expect(await h.call({ action: 'link', n: 1, link: { kind: 'ask', id: 'h-1' } })).toMatchObject({ ok: true });
+    return h;
+  }
+
+  it('blocks done, forced or not, and says what to do; cancelling is not blocked', async () => {
+    const { call, store } = await asked();
+    for (const p of [{ action: 'close', n: 1 }, { action: 'update', n: 1, status: 'done' }, { action: 'close', n: 1, force: true, reason: 'enough' }]) {
+      expect(await call(p)).toEqual({ ok: false, code: 'open_question', message: '#1 still has an open question to the owner: h-1. Wait for the answer, or close the question with question_close when it needs none.' });
+    }
+    // One queued behind another question of its thread is open too.
+    handoffs.set('h-1', ask('h-1', BOT, 'queued'));
+    expect(await call({ action: 'close', n: 1 })).toMatchObject({ ok: false, code: 'open_question' });
+    expect(store.read(BOT)!.items[0].status).toBe('working');
+    expect(await call({ action: 'close', n: 1, status: 'cancelled' })).toMatchObject({ ok: true });
+  });
+
+  it.each(['answered', 'expired'] as const)('no longer blocks once it is %s', async (status) => {
+    const { call } = await asked();
+    handoffs.set('h-1', ask('h-1', BOT, status));
+    expect(await call({ action: 'close', n: 1 })).toMatchObject({ ok: true, item: { status: 'done' } });
+  });
+
+  it('one main cannot judge does not block, and the owner may still move the item to done', async () => {
+    const { call, store, ports } = await asked();
+    const rev = store.read(BOT)!.items[0].revision;
+    expect(await store.mutate(BOT, 'owner', (file, at) => ownerStatus(file, [{ n: 1, expectedRevision: rev }], 'done', at))).toMatchObject({ ok: true });
+    expect(await call({ action: 'update', n: 1, status: 'working' })).toMatchObject({ ok: true });
+    ports.handoff = () => undefined;
+    expect(await call({ action: 'close', n: 1 })).toMatchObject({ ok: true });
+  });
+});
+
+describe('a task main starts for an item', () => {
+  it('is linked within the format an older main reads, past the bot\'s byte cap', async () => {
+    const store = new BotWorkItemStore(dir);
+    const full: WorkItemsFile = { version: 1, nextN: 1, items: [] };
+    for (let i = 0; i < 90; i++) {
+      botAdd(full, { title: `t${i}`, note: '한'.repeat(WORK_ITEM_LIMITS.noteChars) }, 'planned', Date.now());
+      if (i > 0) Object.assign(full.items[i], { status: 'done', closedAt: Date.now() });
+    }
+    expect(fileBytes(full)).toBeGreaterThan(WORK_ITEM_LIMITS.fileBytes);
+    fs.mkdirSync(path.dirname(workItemsFile(dir, BOT)!), { recursive: true });
+    fs.writeFileSync(workItemsFile(dir, BOT)!, JSON.stringify(full));
+    for (let i = 0; i < WORK_ITEM_LIMITS.links; i++) expect(await linkStartedTask(store, BOT, 1, `t-${i}`)).toBeNull();
+    expect(await linkStartedTask(store, BOT, 1, 't-over')).toBe('work item #1 has 0 of its 8 links free and this needs 1');
+    const raw = JSON.parse(fs.readFileSync(workItemsFile(dir, BOT)!, 'utf8'));
+    expect(parseWorkItems(raw)!.items[0].links).toEqual(Array.from({ length: 8 }, (_, i) => ({ kind: 'task', id: `t-${i}` })));
   });
 });
 

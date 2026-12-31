@@ -97,9 +97,11 @@ export type HoldInput = Omit<HeldFanout, 'id' | 'heldAt' | 'titles' | 'count' | 
 /** Where a request came from: its thread and the handoff its wake delivered. */
 export type HeldContext = Pick<HeldFanout, 'threadId' | 'handoffId'>;
 
-/** The fingerprint of a request's arguments, as `hold` and `started` see them. */
+/** The fingerprint of a request's arguments, as `hold` and `started` see them.
+ *  Without its work item: the same tasks for another item, or for none, are
+ *  the same work (earlierRuns.ts starts it once). */
 export function heldFanoutFingerprint(args: HeldFanoutArgs): string {
-  return createHash('sha256').update(JSON.stringify(redactStoredSecretsDeep(args))).digest('hex');
+  return createHash('sha256').update(JSON.stringify({ ...redactStoredSecretsDeep(args), work_item: undefined })).digest('hex');
 }
 
 export interface HeldFanoutPorts {
@@ -184,6 +186,10 @@ export function sanitizeHeldFanoutArgs(raw: unknown): HeldFanoutArgs | null {
   if (r.thread_id !== undefined) {
     if (typeof r.thread_id !== 'string' || r.thread_id.length === 0 || r.thread_id.length > 240) return null;
     out.thread_id = r.thread_id;
+  }
+  if (r.work_item !== undefined) {
+    if (!Number.isSafeInteger(r.work_item) || (r.work_item as number) < 1) return null;
+    out.work_item = r.work_item as number;
   }
   return Buffer.byteLength(JSON.stringify(out), 'utf8') <= HELD_ARGS_MAX_BYTES ? out : null;
 }

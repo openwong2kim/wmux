@@ -150,6 +150,8 @@ export interface BotWorkerStartOutcome {
   key: string;
   /** The asking wake carried outside text. */
   tainted: boolean;
+  /** The bot has the refusal as its call's answer: the owner's card only. */
+  told?: true;
   tasks: ReadonlyArray<{
     index: number;
     title: string;
@@ -159,6 +161,9 @@ export interface BotWorkerStartOutcome {
     reason?: string;
     /** The raw error, for the bot only (data). */
     detail?: string;
+    /** It runs, but could not be linked to the work item it was started for:
+     *  why, in main's words. */
+    unlinked?: { item: number; why: string };
   }>;
 }
 
@@ -187,6 +192,10 @@ export function plainStartFailure(error: string): string {
   // whose prompt path cmd cannot carry: the owner sees what refused it.
   const own = /(?:Command Prompt cannot pass|No shell can pass the wmux data folder|worker fence:|A batch-file agent cannot be passed) [^\n]*/.exec(error);
   if (own) return own[0];
+  // A launch its work item stopped (botWorkItems.ts taskItemRefusal): what
+  // happened, without the next step, which is the bot's.
+  const item = /^not launched: (work item #\d+ [^.\n]*)/.exec(error);
+  if (item) return item[1];
   const e = error.toLowerCase();
   return (START_FAILURES.find((f) => f.test.test(e)) ?? START_FAILURES[START_FAILURES.length - 1]).text;
 }
@@ -204,15 +213,17 @@ export function noticeWorkerStarts(ports: BotNoticePorts, botId: string, outcome
     const title = t.title.replace(/\s+/g, ' ').trim().slice(0, 120) || 'a task';
     if (t.started) {
       // Recorded, not woken for: a started worker costs its bot no turn; the
-      // task's own wakes (done, failed, needs input) follow.
+      // task's own wakes (done, failed, needs input) follow. One that is not
+      // linked to its work item wakes it: only the bot can mend that.
       noticeBot(ports, {
-        quiet: true,
+        ...(t.unlinked ? {} : { quiet: true }),
         botId,
         workspaceId: outcome.workspaceId,
         key: `worker.started:${t.taskId ?? `${outcome.key}#${t.index}`}`,
         topic: 'worker.started',
         title: `Your worker for "${title}" started${t.taskId ? ` (task ${t.taskId})` : ''}.`,
-        body: 'It reports in its ledger row; you are woken when it finishes or needs input.',
+        body: 'It reports in its ledger row; you are woken when it finishes or needs input.'
+          + (t.unlinked ? ` It is not linked to work item #${t.unlinked.item}: ${t.unlinked.why}. It keeps running; follow it by its task id, and link it with work_item when that is possible.` : ''),
         threadId: outcome.threadId,
         tainted: outcome.tainted,
         ...(t.taskId ? { taskId: t.taskId } : {}),
@@ -225,12 +236,15 @@ export function noticeWorkerStarts(ports: BotNoticePorts, botId: string, outcome
     const room = BOT_NOTICE_LIMITS.TITLE_MAX - 'Worker for "" could not start: '.length - reason.length;
     const named = title.length <= room ? title : room >= 2 ? `${title.slice(0, room - 1)}…` : null;
     noticeBot(ports, {
+      ...(outcome.told ? { quiet: true } : {}),
       botId,
       workspaceId: outcome.workspaceId,
       key: `worker.start_failed:${outcome.key}#${t.index}`,
       topic: 'worker.start_failed',
       title: named === null ? `Worker could not start: ${reason}` : `Worker for "${named}" could not start: ${reason}`,
-      body: 'Nothing is running for it. Tell the owner plainly, then fix the cause or start it again.',
+      body: /^work item #\d+ was cancelled/.test(reason)
+        ? 'Nothing is running for it, and it is not to be started again unless the owner asks for it.'
+        : 'Nothing is running for it. Tell the owner plainly, then fix the cause or start it again.',
       ...(t.detail ? { detail: t.detail } : {}),
       ...(cause ? { notice: { code: 'worker.startFailed', args: { title, cause } } } : {}),
       threadId: outcome.threadId,

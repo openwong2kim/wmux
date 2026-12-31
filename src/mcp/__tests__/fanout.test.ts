@@ -151,6 +151,20 @@ describe('fanout_start: checkout (verifier bots)', () => {
   });
 });
 
+describe('fanout_start: work_item (bots only)', () => {
+  it('is listed on a bot surface alone, and goes on the wire as workItem', async () => {
+    expect(shapes.get('fanout_start')).not.toHaveProperty('work_item');
+    const bot = new Map<string, { shape: Record<string, unknown>; handler: ToolHandler }>();
+    registerFanOutTools({ tool: (name: string, _d: string, shape: Record<string, unknown>, handler: ToolHandler) => { bot.set(name, { shape, handler }); } } as never, { bot: true });
+    expect(bot.get('fanout_start')!.shape).toHaveProperty('work_item');
+    mockSendRpc.mockResolvedValue({ ok: true, status: 'accepted' });
+    await bot.get('fanout_start')!.handler({ idempotency_key: 'k', titles: ['a'], work_item: 3 });
+    expect(mockSendRpc).toHaveBeenLastCalledWith('task.fanout.start', { idempotencyKey: 'k', titles: ['a'], workItem: 3 });
+    await bot.get('fanout_start')!.handler({ idempotency_key: 'k', titles: ['a'] });
+    expect(mockSendRpc).toHaveBeenLastCalledWith('task.fanout.start', { idempotencyKey: 'k', titles: ['a'] });
+  });
+});
+
 describe('fanout_start: request mapping', () => {
   it('maps snake_case args onto the wire params and attaches the verified ptyId', async () => {
     mockSendRpc.mockResolvedValue({ ok: true, status: 'accepted', taskCount: 2 });

@@ -87,6 +87,29 @@ describe('bot notices', () => {
     expect(systemCardForFact(p.facts[1])?.notice).toEqual({ code: 'worker.startFailed', args: { title: 'Verify PR #1', cause: 'fetch' } });
   });
 
+  it('a started worker that is not linked to its work item wakes the bot with why', () => {
+    const p = ports();
+    noticeWorkerStarts(p, 'bot-0000000a', {
+      workspaceId: 'ws-1', threadId: 'general', key: 'wake:w-1:1', tainted: false,
+      tasks: [{ index: 0, title: 'Fix it', taskId: 'wtask-a1', started: true, unlinked: { item: 3, why: 'the work items file could not be written' } }],
+    });
+    expect(p.facts[0].payload.body).toContain('It is not linked to work item #3: the work items file could not be written. It keeps running');
+    expect(p.queued).toHaveLength(1);
+    expect(systemCardForFact(p.facts[0])).toBeNull();
+  });
+
+  it('a start its work item stopped: the owner reads why on the card; a bot that was told already is not woken', () => {
+    const reason = plainStartFailure('not launched: work item #3 was cancelled by the owner. Do not start its work; ask the owner first if it is still needed.');
+    expect(reason).toBe('work item #3 was cancelled by the owner');
+    for (const told of [undefined, true] as const) {
+      const p = ports();
+      noticeWorkerStarts(p, 'bot-0000000a', { workspaceId: 'ws-1', threadId: 'general', key: 'k', tainted: false, ...(told ? { told } : {}), tasks: [{ index: 0, title: 'Fix it', started: false, reason }] });
+      expect(systemCardForFact(p.facts[0])).toMatchObject({ kind: 'refusal', title: 'Worker for "Fix it" could not start: work item #3 was cancelled by the owner' });
+      expect(p.facts[0].payload.body).not.toContain('start it again.');
+      expect(p.queued).toHaveLength(told ? 0 : 1);
+    }
+  });
+
   it('start failures read as plain words', () => {
     expect(plainStartFailure('fanout preflight failed: could not fetch pull/3/head')).toBe('the code it was to check could not be fetched from the repository');
     expect(plainStartFailure('fanout preflight failed (task 1): not a git repository')).toBe('the repository was not ready for a new worker');

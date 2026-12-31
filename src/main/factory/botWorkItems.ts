@@ -161,6 +161,12 @@ export function openWorkRefusal(n: number, work: OpenWork): Refusal | null {
  *  after the write. */
 function botStatusRefusal(item: WorkItem, status: WorkItemStatus, askOpen: AskOpen, guard?: DoneGuard): Refusal | null {
   if (item.cancelledByOwner && isOpenWorkItemStatus(status)) return refuse('not_authorized', 'the owner cancelled this item; you may not reopen it');
+  // Not for force: the bot can close a question of its own that needs no
+  // answer. One main cannot judge (null) never blocks.
+  if (status === 'done') {
+    const asks = item.links.filter((l) => l.kind === 'ask' && askOpen(l.id) === true).map((l) => l.id);
+    if (asks.length > 0) return refuse('open_question', `#${item.n} still has an open question to the owner: ${asks.join(', ')}. Wait for the answer, or close the question with question_close when it needs none.`);
+  }
   if (status === 'done' && guard && !guard.forceReason) {
     const why = openWorkRefusal(item.n, guard.openWork(item));
     if (why) return why;
@@ -241,6 +247,35 @@ export function botLink(file: WorkItemsFile, n: number, link: WorkItemLink, now:
   pushEvent(item, { at: now, by: 'bot', kind: 'linked' });
   touch(item, now);
   return { ok: true, item };
+}
+
+/** Why `count` new tasks may not start for item `n` of this bot's file (null:
+ *  the file cannot be read), or null. Main asks at the fan-out's call and
+ *  again right before each launch. The first sentence is also shown to the
+ *  owner (botNotices.ts plainStartFailure); the rest says what to do next.
+ *  Pure. */
+export function taskItemRefusal(file: WorkItemsFile | null, n: number, count: number): string | null {
+  const instead = 'start without work_item';
+  if (!file) return `work item #${n} cannot be read now. Try again, or ${instead}.`;
+  const item = file.items.find((i) => i.n === n);
+  if (!item) return `work item #${n} is not one of this bot's. Take a number from work_item list, or ${instead}.`;
+  if (item.cancelledByOwner) return `work item #${n} was cancelled by the owner. Do not start its work; ask the owner first if it is still needed.`;
+  if (!isOpenWorkItemStatus(item.status)) return `work item #${n} is ${item.status}. Reopen it with work_item update (status working), or ${instead}.`;
+  const free = WORK_ITEM_LIMITS.links - item.links.length;
+  if (count > free) return `work item #${n} has ${free} of its ${WORK_ITEM_LIMITS.links} links free and this needs ${count}. Start fewer tasks, or ${instead}.`;
+  return null;
+}
+
+/** Link a task main just started to the item it was started for; why it was
+ *  not, or null. Main's own write: the bot's byte cap cannot refuse it once
+ *  the worker runs. */
+export async function linkStartedTask(store: BotWorkItemStore, botId: string, n: number, taskId: string): Promise<string | null> {
+  const r = await store.mutate(botId, 'system', (file, now): { ok: true } | Refusal => {
+    const why = taskItemRefusal(file, n, 1);
+    // What is wrong, without the step for a start: the task runs already.
+    return why ? refuse('invalid', why.split('. ')[0]) : botLink(file, n, { kind: 'task', id: taskId }, now);
+  });
+  return r.ok ? null : (r as Refusal).message;
 }
 
 /** The owner moves items: all or none, each at the revision the owner saw.

@@ -109,6 +109,8 @@ export interface HeldFanoutArgs {
   secret_names?: string[];
   connectors?: string[];
   thread_id?: string;
+  /** The bot's work item its tasks are linked to; no part of what they do. */
+  work_item?: number;
 }
 
 /** A reason's dedupe key: enqueueing a reason whose key matches a kept,

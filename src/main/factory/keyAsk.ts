@@ -106,7 +106,8 @@ export function keyAskFingerprint(a: Fingerprinted): string {
   // The white space around a text is no part of the task (fanout.rpc trims it).
   // The same words to the same worker are one question, with a message or a
   // resume: a resume whose words did not get in goes on as a message.
-  const args = JSON.stringify(a.words ? { taskId: a.words.taskId, text: a.words.text } : a.args, (_k, v: unknown) => (typeof v === 'string' ? v.trim() : v));
+  // The work item is no part of the task either (heldFanoutFingerprint).
+  const args = JSON.stringify(a.words ? { taskId: a.words.taskId, text: a.words.text } : { ...a.args, work_item: undefined }, (_k, v: unknown) => (typeof v === 'string' ? v.trim() : v));
   return createHash('sha256').update(JSON.stringify([a.botId, args, a.items.map((i) => `${i.kind}:${i.id}`).sort(), connectors])).digest('hex');
 }
 
