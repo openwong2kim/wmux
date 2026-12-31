@@ -145,7 +145,9 @@ export function prepareFields(p: Record<string, unknown>): { ok: true; fields: B
 export interface OpenWork { workers: string[]; prs: number[] }
 /** How a bot's close as done is judged: its item's open work, and the
  *  bot's prepared reason when it passed force. */
-export interface DoneGuard { openWork: (item: WorkItem) => OpenWork; forceReason?: string }
+export interface DoneGuard { openWork: (item: WorkItem) => OpenWork; forceReason?: string;
+  /** The card of a question, once it is raised: what question_close takes. */
+  questionCard?: (handoffId: string) => string | null }
 
 /** The refusal for closing as done over open work, naming each link. */
 export function openWorkRefusal(n: number, work: OpenWork): Refusal | null {
@@ -161,6 +163,18 @@ export function openWorkRefusal(n: number, work: OpenWork): Refusal | null {
  *  after the write. */
 function botStatusRefusal(item: WorkItem, status: WorkItemStatus, askOpen: AskOpen, guard?: DoneGuard): Refusal | null {
   if (item.cancelledByOwner && isOpenWorkItemStatus(status)) return refuse('not_authorized', 'the owner cancelled this item; you may not reopen it');
+  // Not for force: the bot can close a question of its own that needs no
+  // answer. One main cannot judge (null) never blocks.
+  if (status === 'done') {
+    const asks = item.links.filter((l) => l.kind === 'ask' && askOpen(l.id) === true).map((l) => l.id);
+    if (asks.length > 0) {
+      const each = asks.map((id) => {
+        const card = guard?.questionCard?.(id);
+        return card ? `card ${card}` : `${id}, which waits behind another question and has no card yet`;
+      });
+      return refuse('open_question', `#${item.n} still has an open question to the owner: ${each.join('; ')}. Wait for the answer, or close it by its card with question_close when it needs none.`);
+    }
+  }
   if (status === 'done' && guard && !guard.forceReason) {
     const why = openWorkRefusal(item.n, guard.openWork(item));
     if (why) return why;
@@ -241,6 +255,42 @@ export function botLink(file: WorkItemsFile, n: number, link: WorkItemLink, now:
   pushEvent(item, { at: now, by: 'bot', kind: 'linked' });
   touch(item, now);
   return { ok: true, item };
+}
+
+/** How a refusal says that the owner cancelled the item (botNotices.ts). */
+export const OWNER_CANCELLED_ITEM = 'was cancelled by the owner';
+
+/** Why `count` new tasks may not start for item `n` of this bot's file (null:
+ *  the file cannot be read), or null. Main asks at the fan-out's call and
+ *  again right before each launch, there with 0: links that filled up since
+ *  stop no start (the task then runs unlinked). The first sentence is also shown to the
+ *  owner (botNotices.ts plainStartFailure); the rest says what to do next.
+ *  Pure. */
+export function taskItemRefusal(file: WorkItemsFile | null, n: number, count: number): string | null {
+  const instead = 'start without work_item';
+  if (!file) return `work item #${n} cannot be read now. Try again, or ${instead}.`;
+  const item = file.items.find((i) => i.n === n);
+  if (!item) return `work item #${n} is not one of this bot's. Take a number from work_item list, or ${instead}.`;
+  if (item.cancelledByOwner) return `work item #${n} ${OWNER_CANCELLED_ITEM}. Do not start its work; ask the owner first if it is still needed.`;
+  if (!isOpenWorkItemStatus(item.status)) return `work item #${n} is ${item.status}. Reopen it with work_item update (status working), or ${instead}.`;
+  // The last link is kept for a question: without one the bot could never
+  // move the item to needs_you.
+  const kept = item.links.some((l) => l.kind === 'ask') ? 0 : 1;
+  const room = Math.max(0, WORK_ITEM_LIMITS.links - kept - item.links.length);
+  if (count > room) return `work item #${n} has room for ${room} more task${room === 1 ? '' : 's'}${kept ? ' (its last link is kept for a question)' : ''} and this needs ${count}. Start fewer tasks, or ${instead}.`;
+  return null;
+}
+
+/** Link a task main just started to the item it was started for; why it was
+ *  not, or null. Main's own write: the bot's byte cap cannot refuse it once
+ *  the worker runs. */
+export async function linkStartedTask(store: BotWorkItemStore, botId: string, n: number, taskId: string): Promise<string | null> {
+  const r = await store.mutate(botId, 'system', (file, now): { ok: true } | Refusal => {
+    const why = taskItemRefusal(file, n, 1);
+    // What is wrong, without the step for a start: the task runs already.
+    return why ? refuse('invalid', why.split('. ')[0]) : botLink(file, n, { kind: 'task', id: taskId }, now);
+  });
+  return r.ok ? null : (r as Refusal).message;
 }
 
 /** The owner moves items: all or none, each at the revision the owner saw.

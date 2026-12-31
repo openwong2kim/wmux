@@ -39,6 +39,8 @@ import type { HeldWakeKind, WakeReason } from '../../../../shared/wake';
 import { WakeTaint } from '../../../factory/wakeTaint';
 import type { BotGroup } from '../../../../shared/botGroup';
 import { setFactoryRoomPorts } from '../../../factory/roomWriter';
+import { BotWorkItemStore, botAdd, linkStartedTask, ownerStatus, taskItemRefusal } from '../../../factory/botWorkItems';
+import { WORK_ITEM_LIMITS, type WorkItemStatus } from '../../../../shared/botWorkItem';
 import { HeldFanouts, heldFanoutFingerprint, setHeldFanouts } from '../../../factory/heldFanouts';
 import { WakeQueue, setWakeQueue, wakeQueuePath } from '../../../factory/wakeQueue';
 import type { BotWorkerStartOutcome } from '../../../factory/botNotices';
@@ -332,12 +334,14 @@ describe('task.fanout.start — bot origin', () => {
       secrets.setRule('NPM_TOKEN', { ask: true });
       setSecretStore(secrets);
       setSecretGrantSource(() => secrets);
-      const cards: Array<{ tasks: Array<{ title: string; text: string; files?: string[] }>; above: Array<{ code: string }>; keys: unknown[]; payloadHash: string }> = [];
+      const cards: Array<{ tasks: Array<{ title: string; text: string; files?: string[] }>; above: Array<{ code: string }>; keys: unknown[]; payloadHash: string; allowed?: boolean }> = [];
       const held: unknown[] = [];
       const asks = new KeyAsks({
         file: nodePath.join(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'wp2-fanout-asks-')), 'key-asks.json'),
         approvals: () => ({
           askKeyUse: (_b: unknown, i: { keyUse: Pick<(typeof cards)[number], 'tasks' | 'above' | 'keys'>; payloadHash: string }) => {
+            const open = cards.findIndex((c) => c.payloadHash === i.payloadHash && !c.allowed);
+            if (open >= 0) return { ok: true, duplicate: true, request: { requestId: `apr-${open + 1}`, cardId: 'c', threadId: 'general', tainted: false } };
             cards.push({ tasks: i.keyUse.tasks, above: i.keyUse.above, keys: i.keyUse.keys, payloadHash: i.payloadHash });
             return { ok: true, request: { requestId: `apr-${cards.length}`, cardId: 'c', threadId: 'general', tainted: false } };
           },
@@ -346,7 +350,7 @@ describe('task.fanout.start — bot origin', () => {
         store: () => secrets, uses: () => null, connectors: () => [], hold: (i) => { held.push(i); return true; }, notice: () => undefined,
       });
       setKeyAsks(asks);
-      return { cards, held, allow: () => asks.approve({ requestId: `apr-${cards.length}` }) };
+      return { cards, held, allow: () => { if (cards.length > 0) cards[cards.length - 1].allowed = true; return asks.approve({ requestId: `apr-${cards.length}` }); } };
     }
     const ask = (over: Record<string, unknown> = {}) => ({ idempotencyKey: 'wake:w-1:1', titles: ['publish'], prompt: 'npm publish', preset: 'repro', secretNames: ['NPM_TOKEN'], ...over });
     afterEach(() => {
@@ -475,6 +479,20 @@ describe('task.fanout.start — bot origin', () => {
       expect(r.start).not.toHaveBeenCalled();
     });
 
+    it('takes a work item, which is not on the card: it changes nothing the worker gets, and the yes holds with or without it', async () => {
+      const q = asking();
+      const r = rig('lead');
+      r.port.workItemRefusal = () => null;
+      r.port.linkWorkItem = async () => null;
+      expect(errorOf(await r.call(ask({ workItem: 1 }), botCtx('lead'))).message).toContain('End the turn');
+      // Asked again for another item: the same card, and the latest item comes back.
+      expect(errorOf(await r.call(ask({ workItem: 4 }), botCtx('lead'))).message).toContain('already');
+      expect(q.allow()).toMatchObject({ ok: true });
+      expect(q.held).toMatchObject([{ args: { work_item: 4 } }]);
+      expect(await r.call(ask(), botCtx('lead'))).toMatchObject({ ok: true });
+      expect(q.cards).toHaveLength(1);
+    });
+
     it('what the card does not show is not taken, and without the questions running the key stays here', async () => {
       const q = asking();
       const r = rig('lead');
@@ -483,6 +501,184 @@ describe('task.fanout.start — bot origin', () => {
       expect(errorOf(await r.call(ask(), botCtx('lead'))).message).toContain('not possible here');
       expect(q.cards).toEqual([]);
       expect(r.start).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a work item the tasks are for', () => {
+    const OTHER = 'bot-0000000b';
+    /** The real items store: #1 is the bot's, #1 and #2 another bot's. */
+    async function items(r: Rig) {
+      const store = new BotWorkItemStore(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'wp2-fanout-items-')));
+      const add = (id: string, title: string) => store.mutate(id, 'bot', (f, at) => botAdd(f, { title }, 'working', at));
+      await add(BOT_ID, 'mine');
+      await add(OTHER, 'theirs');
+      await add(OTHER, 'theirs too');
+      r.port.workItemRefusal = (id, n, count) => taskItemRefusal(store.read(id), n, count);
+      r.port.linkWorkItem = (id, n, taskId) => linkStartedTask(store, id, n, taskId);
+      const byOwner = (status: WorkItemStatus) => store.mutate(BOT_ID, 'owner', (f, at) => ownerStatus(f, [{ n: 1, expectedRevision: f.items[0].revision }], status, at));
+      const links = (id = BOT_ID) => store.read(id)!.items.map((i) => i.links.map((l) => l.id));
+      // As the service does: each task asks right before its launch, and is told of once its row is there.
+      r.start.mockImplementation(async (req: FanOutRequest): Promise<FanOutResult> => {
+        const tasks: FanOutResult['tasks'] = [];
+        for (const [index, title] of req.titles.entries()) {
+          const taskId = `task-${req.idempotencyKey.slice(-5)}-${index}`;
+          const why = req.mayLaunch?.({ index, taskId });
+          if (!why) await req.onTaskRegistered?.(taskId);
+          tasks.push(why ? { index, title, ok: false, taskId, error: `not launched: ${why}` } : { index, title, ok: true, taskId, workspaceId: `ws-${index}` });
+        }
+        return { ok: true, tasks };
+      });
+      return { store, byOwner, links };
+    }
+    const go = (over: Record<string, unknown> = {}) => ({ idempotencyKey: 'wake:w-1:1', titles: ['fix it'], prompt: 'fix', preset: 'repro', ...over });
+
+    it('links each task that started; a request without one links nothing', async () => {
+      const r = rig('lead', {}, { presets: [{ name: 'repro', items: [{ agent: 'claude' }, { agent: 'claude' }], worktree: true }] });
+      const i = await items(r);
+      expect(await r.call(go({ titles: ['a', 'b'], workItem: 1 }), botCtx('lead'))).toMatchObject({ ok: true });
+      // The links are real file writes.
+      await vi.waitFor(() => expect(i.links()).toEqual([['task-w-1:1-0', 'task-w-1:1-1']]), { timeout: 10_000 });
+      expect(i.links(OTHER)).toEqual([[], []]);
+      expect(await r.call(go({ idempotencyKey: 'wake:w-1:2', prompt: 'other' }), botCtx('lead'))).toMatchObject({ ok: true });
+      await r.flush();
+      expect(r.start.mock.calls[1][0]).not.toHaveProperty('onTaskRegistered');
+      expect(i.links()[0]).toHaveLength(2);
+      await vi.waitFor(() => expect(r.port.outcomes).toHaveLength(2), { timeout: 10_000 });
+      expect(r.port.outcomes.flatMap((o) => o.tasks).every((t) => t.started && !t.unlinked)).toBe(true);
+    });
+
+    it('a turn from outside text starts work with an item it has, and with none', async () => {
+      const r = rig('lead');
+      const i = await items(r);
+      r.setTainted(true);
+      expect(await r.call(go(), botCtx('lead'))).toMatchObject({ ok: true });
+      expect(await r.call(go({ idempotencyKey: 'wake:w-1:2', prompt: 'other', workItem: 1 }), botCtx('lead'))).toMatchObject({ ok: true });
+      await vi.waitFor(() => expect(i.links()[0]).toHaveLength(1), { timeout: 10_000 });
+      expect(r.start).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses an item of another bot, a cancelled, closed or full one, and says what to do next; nothing is booked', async () => {
+      const r = rig('lead', {}, { presets: [{ name: 'repro', items: [{ agent: 'claude' }, { agent: 'claude' }], worktree: true }] });
+      const i = await items(r);
+      const refused = async (over: Record<string, unknown>) => errorOf(await r.call(go(over), botCtx('lead')));
+      expect((await refused({ workItem: 2 })).message).toBe('task.fanout.start: work item #2 is not one of this bot\'s. Take a number from work_item list, or start without work_item.');
+      await i.byOwner('cancelled');
+      const cancelled = (await refused({ workItem: 1 })).message;
+      expect(cancelled).toBe('task.fanout.start: work item #1 was cancelled by the owner. Do not start its work; ask the owner first if it is still needed.');
+      await i.byOwner('done');
+      expect((await refused({ workItem: 1 })).message).toContain('cancelled by the owner');
+      await i.byOwner('working');
+      await i.byOwner('done');
+      expect((await refused({ workItem: 1 })).message).toContain('#1 is done. Reopen it with work_item update (status working), or start without work_item.');
+      await i.byOwner('working');
+      for (let k = 0; k < WORK_ITEM_LIMITS.links - 2; k++) await linkStartedTask(i.store, BOT_ID, 1, `t-${k}`);
+      expect((await refused({ workItem: 1, titles: ['a', 'b'] })).message).toContain('has room for 1 more task (its last link is kept for a question) and this needs 2. Start fewer tasks, or start without work_item.');
+      for (const bad of [0, 1.5, '1', null]) expect((await refused({ workItem: bad })).code).toBe('INVALID_ARGUMENT');
+      expect(r.port.seen.size).toBe(0);
+      expect(r.port.outcomes).toEqual([]);
+      // The same key is still good without the item.
+      expect(await r.call(go(), botCtx('lead'))).toMatchObject({ ok: true });
+      await r.flush();
+      expect(r.start).toHaveBeenCalledTimes(1);
+    });
+
+    it('is a bot\'s alone', async () => {
+      const r = rig('lead');
+      expect(errorOf(await r.call(go({ workItem: 1 }), { origin: 'local', commanderWorkspace: 'ws-bot' })).message).toContain('only from a factory bot');
+    });
+
+    it('the same key with another item answers with the first start and links nothing again', async () => {
+      const r = rig('lead');
+      const i = await items(r);
+      await i.store.mutate(BOT_ID, 'bot', (f, at) => botAdd(f, { title: 'second' }, 'working', at));
+      expect(await r.call(go({ workItem: 1 }), botCtx('lead'))).toMatchObject({ status: 'accepted' });
+      await vi.waitFor(() => expect(i.links()[0]).toHaveLength(1), { timeout: 10_000 });
+      // Nor is work asked for again refused for the links it took itself.
+      for (let k = 1; k < WORK_ITEM_LIMITS.links; k++) await linkStartedTask(i.store, BOT_ID, 1, `t-${k}`);
+      r.port.fanoutBefore = () => 'you started exactly this';
+      expect(errorOf(await r.call(go({ idempotencyKey: 'wake:w-1:2', workItem: 1 }), botCtx('lead'))).message).toContain('you started exactly this');
+      const again = await r.call(go({ workItem: 2 }), botCtx('lead'));
+      expect(again.status).not.toBe('accepted');
+      await r.flush();
+      expect(r.start).toHaveBeenCalledTimes(1);
+      expect(i.links()[0][0]).toBe('task-w-1:1-0');
+      expect(i.links()[1]).toEqual([]);
+    });
+
+    it.each([['cancelled', 'work item #1 was cancelled by the owner'], ['done', 'work item #1 is done']] as const)('an item %s while the start waited launches nothing, and both are told why', async (status, why) => {
+      const r = rig('lead');
+      const i = await items(r);
+      r.approve(); // hold the approval
+      expect(await r.call(go({ workItem: 1 }), botCtx('lead'))).toMatchObject({ status: 'accepted' });
+      await i.byOwner(status);
+      await r.flush();
+      r.approve(); // answer it
+      await r.flush();
+      expect(r.port.outcomes).toMatchObject([{ tasks: [{ started: false, reason: why, detail: expect.stringContaining(why) }] }]);
+      expect(r.port.outcomes[0].told).toBeUndefined();
+      expect(r.port.started).toEqual([]);
+      expect(i.links()).toEqual([[]]);
+    });
+
+    it.each([['cancelled', 'work item #1 was cancelled by the owner'], ['done', 'work item #1 is done']] as const)('a held request keeps its item; one %s meanwhile is refused to the bot, with a card for the owner only when they cancelled it', async (status, why) => {
+      const r = rig('lead');
+      const i = await items(r);
+      r.setOpen({ bot: 99, factory: 99 });
+      expect(errorOf(await r.call(go({ workItem: 1 }), botCtx('lead'))).code).toBe('RESOURCE_EXHAUSTED');
+      const args = r.port.full[0].request!.args;
+      expect(args.work_item).toBe(1);
+      r.setOpen({ bot: 0, factory: 0 });
+      await i.byOwner(status);
+      const queue = new WakeQueue(wakeQueuePath(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'wp2-held-item-'))));
+      queue.load();
+      setWakeQueue(queue);
+      try {
+        const wake = queue.enqueue({ botId: BOT_ID, workspaceId: 'ws-bot', priority: 1, threadId: 'general', reason: { kind: 'held_fanout', heldId: 'held-i', heldAt: 1, titles: args.titles, args, fingerprint: heldFanoutFingerprint(args), tainted: false } });
+        expect(wake!.reason).toMatchObject({ args: { work_item: 1 } });
+        queue.start(wake!.id);
+        r.setWake(wake!.id);
+        expect(errorOf(await r.call(go({ idempotencyKey: `wake:${wake!.id}:1`, workItem: 1 }), botCtx('lead'))).message).toContain(why);
+        expect(r.port.outcomes).toMatchObject(status === 'cancelled' ? [{ told: true, threadId: 'general', tasks: [{ title: 'fix it', started: false, reason: why }] }] : []);
+        expect(r.start).not.toHaveBeenCalled();
+      } finally {
+        setWakeQueue(null);
+        await queue.flush();
+      }
+    });
+
+    it('links that filled up while the start waited stop no worker: it runs, and the bot is told it is not linked', async () => {
+      const r = rig('lead');
+      const i = await items(r);
+      r.approve(); // hold the approval
+      expect(await r.call(go({ workItem: 1 }), botCtx('lead'))).toMatchObject({ status: 'accepted' });
+      for (let k = 0; k < WORK_ITEM_LIMITS.links; k++) await linkStartedTask(i.store, BOT_ID, 1, `t-${k}`);
+      await r.flush();
+      r.approve(); // answer it
+      await vi.waitFor(() => expect(r.port.outcomes).toHaveLength(1), { timeout: 10_000 });
+      expect(r.port.outcomes[0].tasks[0]).toMatchObject({ started: true, unlinked: { item: 1, why: expect.stringContaining('has room for 0 more tasks') } });
+    });
+
+    it('a link that cannot be written leaves the worker running and tells the bot', async () => {
+      const r = rig('lead');
+      await items(r);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      r.port.linkWorkItem = async () => { throw new Error('EACCES'); };
+      expect(await r.call(go({ workItem: 1 }), botCtx('lead'))).toMatchObject({ ok: true });
+      await r.flush();
+      r.port.linkWorkItem = async () => 'work item #1 has room for 0 more tasks and this needs 1';
+      expect(await r.call(go({ idempotencyKey: 'wake:w-1:2', prompt: 'other', workItem: 1 }), botCtx('lead'))).toMatchObject({ ok: true });
+      await r.flush();
+      expect(r.port.outcomes.map((o) => o.tasks[0])).toMatchObject([
+        { started: true, unlinked: { item: 1, why: 'the work items file could not be written' } },
+        { started: true, unlinked: { item: 1, why: 'work item #1 has room for 0 more tasks and this needs 1' } },
+      ]);
+      expect(r.port.started).toHaveLength(2);
+      // No ledger row, so main never came to the link.
+      r.start.mockImplementationOnce(async () => ({ ok: true, tasks: [{ index: 0, title: 'x', ok: true, taskId: 'task-x', workspaceId: 'ws-x' }] }));
+      expect(await r.call(go({ idempotencyKey: 'wake:w-1:3', prompt: 'third', workItem: 1 }), botCtx('lead'))).toMatchObject({ ok: true });
+      await r.flush();
+      expect(r.port.outcomes[2].tasks[0]).toMatchObject({ started: true, unlinked: { item: 1, why: 'its ledger row could not be written' } });
+      warn.mockRestore();
     });
   });
 
