@@ -293,7 +293,13 @@ export class KeyAsks {
     };
     const r = approvals.askKeyUse(a.bot, { keyUse, payloadHash: fingerprint, title: reason.title, notice: reason.notice });
     if (!r.ok) return r.message;
-    if (r.duplicate) return `the owner has the card for exactly this already (${reason.subject}). Nothing started. End the turn: you are woken once they answer`;
+    if (r.duplicate) {
+      // The same tasks, asked for another work item since: the wake after the
+      // yes carries the latest.
+      const open = this.open.get(r.request.requestId);
+      if (open && !a.words) open.request = { ...open.request, args };
+      return `the owner has the card for exactly this already (${reason.subject}). Nothing started. End the turn: you are woken once they answer`;
+    }
     // Told of the answer where it asked.
     this.open.set(r.request.requestId, { ...a, fingerprint, ...(a.words ? { request: { ...a.request, threadId: r.request.threadId } } : {}) });
     this.records = [...this.records, {

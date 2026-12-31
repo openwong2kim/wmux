@@ -141,7 +141,7 @@ import { botTemplate, type BotBinding, type BotProfile } from '../../../shared/b
 import { LOOK_TURN_SURFACE_REFUSAL, SHARED_SURFACE } from '../../../shared/botSurface';
 import { WAKE_LIMITS, botFanoutIdempotencyKey, type HeldFanoutArgs, type HeldWakeKind, type WakeItem } from '../../../shared/wake';
 import { getBotStore } from '../../factory/botStore';
-import { getBotWorkItemStore, linkStartedTask, taskItemRefusal } from '../../factory/botWorkItems';
+import { OWNER_CANCELLED_ITEM, getBotWorkItemStore, linkStartedTask, taskItemRefusal } from '../../factory/botWorkItems';
 import { withBotWorkerAgent } from '../../../shared/botWorkerAgent';
 import { keysAskedAbout, parseSecretNames, secretNamesRefusal } from '../../factory/secretGrants';
 import { getSecretStore } from '../../factory/secretStore';
@@ -1859,21 +1859,6 @@ export function registerFanOutRpc(
       if (!bot) return deny('INVALID_ARGUMENT', 'task.fanout.start accepts workItem only from a factory bot');
       const n = params['workItem'];
       if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 1) return deny('INVALID_ARGUMENT', 'workItem is the number of one of your work items');
-      const count = Array.isArray(params['titles']) ? params['titles'].length : 1;
-      const refusal = botPort?.workItemRefusal ? botPort.workItemRefusal(bot.botId, n, count) : taskItemRefusal(null, n, count);
-      if (refusal) {
-        // A held request ends here: its hold is gone, so the owner gets a
-        // card of it as well. The bot has the answer to this call.
-        const wake = currentWakeItem(bot.botId);
-        if (wake?.id === botWakeId && wake.reason.kind === 'held_fanout') {
-          const reason = plainStartFailure(`not launched: ${refusal}`);
-          botPort?.workerStartOutcome?.(bot.botId, {
-            workspaceId: callerWorkspaceId, threadId: botNoticeThread, key: `item:${key}`, tainted: botWakeTainted, told: true,
-            tasks: heldFanoutArgs(params).titles.map((title, index) => ({ index, title, started: false, reason })),
-          });
-        }
-        return deny('FAILED_PRECONDITION', `task.fanout.start: ${refusal}`);
-      }
       workItem = n;
     }
     // A bot's named secrets for its workers (factory/secretGrants.ts): names
@@ -2154,6 +2139,26 @@ export function registerFanOutRpc(
     const requested = bot ? heldFanoutFingerprint(heldFanoutArgs(params)) : undefined;
     const before = bot && requested ? botPort?.fanoutBefore?.(bot.botId, requested) ?? null : null;
     if (before) return deny('FAILED_PRECONDITION', `task.fanout.start: ${before}`);
+    // After the check above: work that runs already is not refused for the
+    // links it took itself. Before the slots, so nothing refused is held.
+    if (bot && workItem !== undefined) {
+      const n = parsed.titles.length;
+      const refusal = botPort?.workItemRefusal ? botPort.workItemRefusal(bot.botId, workItem, n) : taskItemRefusal(null, workItem, n);
+      if (refusal) {
+        // A held request the owner cancelled the item of ends here, its hold
+        // gone: the owner gets a card of it too. The bot has this answer.
+        const wake = currentWakeItem(bot.botId);
+        const held = wake?.id === botWakeId && wake.reason.kind === 'held_fanout' ? wake.reason : null;
+        const reason = plainStartFailure(`not launched: ${refusal}`);
+        if (held && (held.args?.work_item ?? held.workItem) === workItem && reason.endsWith(OWNER_CANCELLED_ITEM)) {
+          botPort?.workerStartOutcome?.(bot.botId, {
+            workspaceId: callerWorkspaceId, threadId: botNoticeThread, key: `item:${key}`, tainted: botWakeTainted, told: true,
+            tasks: parsed.titles.map((title, index) => ({ index, title, started: false, reason })),
+          });
+        }
+        return deny('FAILED_PRECONDITION', `task.fanout.start: ${refusal}`);
+      }
+    }
     const runRefusal = bot && botRoutineRun && !workflow ? botPort?.routineRunRefusal?.(bot.botId, botRoutineRun, botWakeId, parsed.titles.length) ?? null : null;
     if (runRefusal) return deny('FAILED_PRECONDITION', `task.fanout.start: ${runRefusal}`);
 
@@ -2829,8 +2834,14 @@ export function registerFanOutRpc(
           }
         };
         let holdsDependents = false;
-        /** Started tasks that could not be linked to their work item, and why. */
-        const unlinked = new Map<string, { item: number; why: string }>();
+        /** Per started task main tried to link to its work item: why it could
+         *  not, or null. One missing here has no ledger row to link. */
+        const linkTried = new Map<string, string | null>();
+        const unlinkedOf = (taskId: string | undefined): { unlinked?: { item: number; why: string } } => {
+          if (workItem === undefined || !taskId) return {};
+          const why = linkTried.has(taskId) ? linkTried.get(taskId) : 'its ledger row could not be written';
+          return why ? { unlinked: { item: workItem, why } } : {};
+        };
         const agentSlots = getAgentSlots();
         try {
           const result = await service.start({
@@ -2849,7 +2860,7 @@ export function registerFanOutRpc(
               // Its work item is read again: the owner may have cancelled it
               // while the task waited for an approval or a slot.
               const refusal = (bot && botPort ? botPort.launchRefusal(bot.botId, botWakeId) : null)
-                ?? (bot && workItem !== undefined ? botPort?.workItemRefusal?.(bot.botId, workItem, 1) : null)
+                ?? (bot && workItem !== undefined ? botPort?.workItemRefusal?.(bot.botId, workItem, 0) : null)
                 ?? reserveAtTaskLaunch(task?.index, task?.accountId, task?.wslPlace);
               if (!refusal) launchPassed = true;
               // The bot's own words, for the owner's window (factory/taskAsks.ts).
@@ -2881,7 +2892,7 @@ export function registerFanOutRpc(
                       why = 'the work items file could not be written';
                     }
                     // It keeps running; the bot is told with its start (tellBot).
-                    if (why) unlinked.set(taskId, { item: workItem, why });
+                    linkTried.set(taskId, why);
                   },
                 }
               : {}),
@@ -2916,7 +2927,7 @@ export function registerFanOutRpc(
                   title: t.title,
                   ...(t.taskId ? { taskId: t.taskId } : {}),
                   started,
-                  ...(t.taskId && unlinked.has(t.taskId) ? { unlinked: unlinked.get(t.taskId) } : {}),
+                  ...(started ? unlinkedOf(t.taskId) : {}),
                   ...(started ? {} : { reason: plainStartFailure(t.error ?? ''), ...(t.error ? { detail: t.error } : {}) }),
                 };
               }));

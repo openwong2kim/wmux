@@ -145,7 +145,9 @@ export function prepareFields(p: Record<string, unknown>): { ok: true; fields: B
 export interface OpenWork { workers: string[]; prs: number[] }
 /** How a bot's close as done is judged: its item's open work, and the
  *  bot's prepared reason when it passed force. */
-export interface DoneGuard { openWork: (item: WorkItem) => OpenWork; forceReason?: string }
+export interface DoneGuard { openWork: (item: WorkItem) => OpenWork; forceReason?: string;
+  /** The card of a question, once it is raised: what question_close takes. */
+  questionCard?: (handoffId: string) => string | null }
 
 /** The refusal for closing as done over open work, naming each link. */
 export function openWorkRefusal(n: number, work: OpenWork): Refusal | null {
@@ -165,7 +167,13 @@ function botStatusRefusal(item: WorkItem, status: WorkItemStatus, askOpen: AskOp
   // answer. One main cannot judge (null) never blocks.
   if (status === 'done') {
     const asks = item.links.filter((l) => l.kind === 'ask' && askOpen(l.id) === true).map((l) => l.id);
-    if (asks.length > 0) return refuse('open_question', `#${item.n} still has an open question to the owner: ${asks.join(', ')}. Wait for the answer, or close the question with question_close when it needs none.`);
+    if (asks.length > 0) {
+      const each = asks.map((id) => {
+        const card = guard?.questionCard?.(id);
+        return card ? `card ${card}` : `${id}, which waits behind another question and has no card yet`;
+      });
+      return refuse('open_question', `#${item.n} still has an open question to the owner: ${each.join('; ')}. Wait for the answer, or close it by its card with question_close when it needs none.`);
+    }
   }
   if (status === 'done' && guard && !guard.forceReason) {
     const why = openWorkRefusal(item.n, guard.openWork(item));
@@ -249,9 +257,13 @@ export function botLink(file: WorkItemsFile, n: number, link: WorkItemLink, now:
   return { ok: true, item };
 }
 
+/** How a refusal says that the owner cancelled the item (botNotices.ts). */
+export const OWNER_CANCELLED_ITEM = 'was cancelled by the owner';
+
 /** Why `count` new tasks may not start for item `n` of this bot's file (null:
  *  the file cannot be read), or null. Main asks at the fan-out's call and
- *  again right before each launch. The first sentence is also shown to the
+ *  again right before each launch, there with 0: links that filled up since
+ *  stop no start (the task then runs unlinked). The first sentence is also shown to the
  *  owner (botNotices.ts plainStartFailure); the rest says what to do next.
  *  Pure. */
 export function taskItemRefusal(file: WorkItemsFile | null, n: number, count: number): string | null {
@@ -259,7 +271,7 @@ export function taskItemRefusal(file: WorkItemsFile | null, n: number, count: nu
   if (!file) return `work item #${n} cannot be read now. Try again, or ${instead}.`;
   const item = file.items.find((i) => i.n === n);
   if (!item) return `work item #${n} is not one of this bot's. Take a number from work_item list, or ${instead}.`;
-  if (item.cancelledByOwner) return `work item #${n} was cancelled by the owner. Do not start its work; ask the owner first if it is still needed.`;
+  if (item.cancelledByOwner) return `work item #${n} ${OWNER_CANCELLED_ITEM}. Do not start its work; ask the owner first if it is still needed.`;
   if (!isOpenWorkItemStatus(item.status)) return `work item #${n} is ${item.status}. Reopen it with work_item update (status working), or ${instead}.`;
   const free = WORK_ITEM_LIMITS.links - item.links.length;
   if (count > free) return `work item #${n} has ${free} of its ${WORK_ITEM_LIMITS.links} links free and this needs ${count}. Start fewer tasks, or ${instead}.`;

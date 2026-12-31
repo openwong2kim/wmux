@@ -96,6 +96,11 @@ describe('bot notices', () => {
     expect(p.facts[0].payload.body).toContain('It is not linked to work item #3: the work items file could not be written. It keeps running');
     expect(p.queued).toHaveLength(1);
     expect(systemCardForFact(p.facts[0])).toBeNull();
+    noticeWorkerStarts(p, 'bot-0000000a', {
+      workspaceId: 'ws-1', threadId: 'general', key: 'wake:w-1:2', tainted: false,
+      tasks: [{ index: 0, title: 'Fix it', taskId: 'wtask-a2', started: true, unlinked: { item: 3, why: 'work item #3 was cancelled by the owner' } }],
+    });
+    expect(p.facts[1].payload.body).toContain('It keeps running; ask the owner whether to stop it.');
   });
 
   it('a start its work item stopped: the owner reads why on the card; a bot that was told already is not woken', () => {

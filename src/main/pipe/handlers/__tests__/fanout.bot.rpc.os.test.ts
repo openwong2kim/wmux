@@ -334,12 +334,14 @@ describe('task.fanout.start — bot origin', () => {
       secrets.setRule('NPM_TOKEN', { ask: true });
       setSecretStore(secrets);
       setSecretGrantSource(() => secrets);
-      const cards: Array<{ tasks: Array<{ title: string; text: string; files?: string[] }>; above: Array<{ code: string }>; keys: unknown[]; payloadHash: string }> = [];
+      const cards: Array<{ tasks: Array<{ title: string; text: string; files?: string[] }>; above: Array<{ code: string }>; keys: unknown[]; payloadHash: string; allowed?: boolean }> = [];
       const held: unknown[] = [];
       const asks = new KeyAsks({
         file: nodePath.join(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'wp2-fanout-asks-')), 'key-asks.json'),
         approvals: () => ({
           askKeyUse: (_b: unknown, i: { keyUse: Pick<(typeof cards)[number], 'tasks' | 'above' | 'keys'>; payloadHash: string }) => {
+            const open = cards.findIndex((c) => c.payloadHash === i.payloadHash && !c.allowed);
+            if (open >= 0) return { ok: true, duplicate: true, request: { requestId: `apr-${open + 1}`, cardId: 'c', threadId: 'general', tainted: false } };
             cards.push({ tasks: i.keyUse.tasks, above: i.keyUse.above, keys: i.keyUse.keys, payloadHash: i.payloadHash });
             return { ok: true, request: { requestId: `apr-${cards.length}`, cardId: 'c', threadId: 'general', tainted: false } };
           },
@@ -348,7 +350,7 @@ describe('task.fanout.start — bot origin', () => {
         store: () => secrets, uses: () => null, connectors: () => [], hold: (i) => { held.push(i); return true; }, notice: () => undefined,
       });
       setKeyAsks(asks);
-      return { cards, held, allow: () => asks.approve({ requestId: `apr-${cards.length}` }) };
+      return { cards, held, allow: () => { if (cards.length > 0) cards[cards.length - 1].allowed = true; return asks.approve({ requestId: `apr-${cards.length}` }); } };
     }
     const ask = (over: Record<string, unknown> = {}) => ({ idempotencyKey: 'wake:w-1:1', titles: ['publish'], prompt: 'npm publish', preset: 'repro', secretNames: ['NPM_TOKEN'], ...over });
     afterEach(() => {
@@ -483,8 +485,10 @@ describe('task.fanout.start — bot origin', () => {
       r.port.workItemRefusal = () => null;
       r.port.linkWorkItem = async () => null;
       expect(errorOf(await r.call(ask({ workItem: 1 }), botCtx('lead'))).message).toContain('End the turn');
+      // Asked again for another item: the same card, and the latest item comes back.
+      expect(errorOf(await r.call(ask({ workItem: 4 }), botCtx('lead'))).message).toContain('already');
       expect(q.allow()).toMatchObject({ ok: true });
-      expect(q.held).toMatchObject([{ args: { work_item: 1 } }]);
+      expect(q.held).toMatchObject([{ args: { work_item: 4 } }]);
       expect(await r.call(ask(), botCtx('lead'))).toMatchObject({ ok: true });
       expect(q.cards).toHaveLength(1);
     });
@@ -554,7 +558,7 @@ describe('task.fanout.start — bot origin', () => {
     });
 
     it('refuses an item of another bot, a cancelled, closed or full one, and says what to do next; nothing is booked', async () => {
-      const r = rig('lead');
+      const r = rig('lead', {}, { presets: [{ name: 'repro', items: [{ agent: 'claude' }, { agent: 'claude' }], worktree: true }] });
       const i = await items(r);
       const refused = async (over: Record<string, unknown>) => errorOf(await r.call(go(over), botCtx('lead')));
       expect((await refused({ workItem: 2 })).message).toBe('task.fanout.start: work item #2 is not one of this bot\'s. Take a number from work_item list, or start without work_item.');
@@ -589,11 +593,16 @@ describe('task.fanout.start — bot origin', () => {
       await i.store.mutate(BOT_ID, 'bot', (f, at) => botAdd(f, { title: 'second' }, 'working', at));
       expect(await r.call(go({ workItem: 1 }), botCtx('lead'))).toMatchObject({ status: 'accepted' });
       await vi.waitFor(() => expect(i.links()[0]).toHaveLength(1), { timeout: 10_000 });
+      // Nor is work asked for again refused for the links it took itself.
+      for (let k = 1; k < WORK_ITEM_LIMITS.links; k++) await linkStartedTask(i.store, BOT_ID, 1, `t-${k}`);
+      r.port.fanoutBefore = () => 'you started exactly this';
+      expect(errorOf(await r.call(go({ idempotencyKey: 'wake:w-1:2', workItem: 1 }), botCtx('lead'))).message).toContain('you started exactly this');
       const again = await r.call(go({ workItem: 2 }), botCtx('lead'));
       expect(again.status).not.toBe('accepted');
       await r.flush();
       expect(r.start).toHaveBeenCalledTimes(1);
-      expect(i.links()).toEqual([['task-w-1:1-0'], []]);
+      expect(i.links()[0][0]).toBe('task-w-1:1-0');
+      expect(i.links()[1]).toEqual([]);
     });
 
     it.each([['cancelled', 'work item #1 was cancelled by the owner'], ['done', 'work item #1 is done']] as const)('an item %s while the start waited launches nothing, and both are told why', async (status, why) => {
@@ -611,7 +620,7 @@ describe('task.fanout.start — bot origin', () => {
       expect(i.links()).toEqual([[]]);
     });
 
-    it.each([['cancelled', 'work item #1 was cancelled by the owner'], ['done', 'work item #1 is done']] as const)('a held request keeps its item; one %s meanwhile is refused to the bot, with a card for the owner', async (status, why) => {
+    it.each([['cancelled', 'work item #1 was cancelled by the owner'], ['done', 'work item #1 is done']] as const)('a held request keeps its item; one %s meanwhile is refused to the bot, with a card for the owner only when they cancelled it', async (status, why) => {
       const r = rig('lead');
       const i = await items(r);
       r.setOpen({ bot: 99, factory: 99 });
@@ -629,12 +638,24 @@ describe('task.fanout.start — bot origin', () => {
         queue.start(wake!.id);
         r.setWake(wake!.id);
         expect(errorOf(await r.call(go({ idempotencyKey: `wake:${wake!.id}:1`, workItem: 1 }), botCtx('lead'))).message).toContain(why);
-        expect(r.port.outcomes).toMatchObject([{ told: true, threadId: 'general', tasks: [{ title: 'fix it', started: false, reason: why }] }]);
+        expect(r.port.outcomes).toMatchObject(status === 'cancelled' ? [{ told: true, threadId: 'general', tasks: [{ title: 'fix it', started: false, reason: why }] }] : []);
         expect(r.start).not.toHaveBeenCalled();
       } finally {
         setWakeQueue(null);
         await queue.flush();
       }
+    });
+
+    it('links that filled up while the start waited stop no worker: it runs, and the bot is told it is not linked', async () => {
+      const r = rig('lead');
+      const i = await items(r);
+      r.approve(); // hold the approval
+      expect(await r.call(go({ workItem: 1 }), botCtx('lead'))).toMatchObject({ status: 'accepted' });
+      for (let k = 0; k < WORK_ITEM_LIMITS.links; k++) await linkStartedTask(i.store, BOT_ID, 1, `t-${k}`);
+      await r.flush();
+      r.approve(); // answer it
+      await vi.waitFor(() => expect(r.port.outcomes).toHaveLength(1), { timeout: 10_000 });
+      expect(r.port.outcomes[0].tasks[0]).toMatchObject({ started: true, unlinked: { item: 1, why: expect.stringContaining('0 of its 8 links free') } });
     });
 
     it('a link that cannot be written leaves the worker running and tells the bot', async () => {
@@ -652,6 +673,11 @@ describe('task.fanout.start — bot origin', () => {
         { started: true, unlinked: { item: 1, why: 'work item #1 has 0 of its 8 links free and this needs 1' } },
       ]);
       expect(r.port.started).toHaveLength(2);
+      // No ledger row, so main never came to the link.
+      r.start.mockImplementationOnce(async () => ({ ok: true, tasks: [{ index: 0, title: 'x', ok: true, taskId: 'task-x', workspaceId: 'ws-x' }] }));
+      expect(await r.call(go({ idempotencyKey: 'wake:w-1:3', prompt: 'third', workItem: 1 }), botCtx('lead'))).toMatchObject({ ok: true });
+      await r.flush();
+      expect(r.port.outcomes[2].tasks[0]).toMatchObject({ started: true, unlinked: { item: 1, why: 'its ledger row could not be written' } });
       warn.mockRestore();
     });
   });

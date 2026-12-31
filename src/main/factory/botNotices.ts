@@ -18,6 +18,7 @@
 
 import type { BotNoticePayload, Fact, FactDraft } from '../../shared/facts';
 import { parseThreadId, type CardNotice, type ThreadId } from '../../shared/room';
+import { OWNER_CANCELLED_ITEM } from './botWorkItems';
 import type { FactLogApi } from './triggerEngine';
 import type { WakeSinkApi } from './wakeQueue';
 
@@ -223,7 +224,7 @@ export function noticeWorkerStarts(ports: BotNoticePorts, botId: string, outcome
         topic: 'worker.started',
         title: `Your worker for "${title}" started${t.taskId ? ` (task ${t.taskId})` : ''}.`,
         body: 'It reports in its ledger row; you are woken when it finishes or needs input.'
-          + (t.unlinked ? ` It is not linked to work item #${t.unlinked.item}: ${t.unlinked.why}. It keeps running; follow it by its task id, and link it with work_item when that is possible.` : ''),
+          + (t.unlinked ? ` It is not linked to work item #${t.unlinked.item}: ${t.unlinked.why}. It keeps running; ${t.unlinked.why.includes(OWNER_CANCELLED_ITEM) ? 'ask the owner whether to stop it' : 'follow it by its task id, and link it with work_item when that is possible'}.` : ''),
         threadId: outcome.threadId,
         tainted: outcome.tainted,
         ...(t.taskId ? { taskId: t.taskId } : {}),
@@ -242,7 +243,7 @@ export function noticeWorkerStarts(ports: BotNoticePorts, botId: string, outcome
       key: `worker.start_failed:${outcome.key}#${t.index}`,
       topic: 'worker.start_failed',
       title: named === null ? `Worker could not start: ${reason}` : `Worker for "${named}" could not start: ${reason}`,
-      body: /^work item #\d+ was cancelled/.test(reason)
+      body: reason.startsWith('work item #') && reason.endsWith(OWNER_CANCELLED_ITEM)
         ? 'Nothing is running for it, and it is not to be started again unless the owner asks for it.'
         : 'Nothing is running for it. Tell the owner plainly, then fix the cause or start it again.',
       ...(t.detail ? { detail: t.detail } : {}),

@@ -432,12 +432,14 @@ describe('an open question on an item', () => {
 
   it('blocks done, forced or not, and says what to do; cancelling is not blocked', async () => {
     const { call, store } = await asked();
+    cards.set('h-1', 'card-9');
     for (const p of [{ action: 'close', n: 1 }, { action: 'update', n: 1, status: 'done' }, { action: 'close', n: 1, force: true, reason: 'enough' }]) {
-      expect(await call(p)).toEqual({ ok: false, code: 'open_question', message: '#1 still has an open question to the owner: h-1. Wait for the answer, or close the question with question_close when it needs none.' });
+      expect(await call(p)).toEqual({ ok: false, code: 'open_question', message: '#1 still has an open question to the owner: card card-9. Wait for the answer, or close it by its card with question_close when it needs none.' });
     }
     // One queued behind another question of its thread is open too.
     handoffs.set('h-1', ask('h-1', BOT, 'queued'));
-    expect(await call({ action: 'close', n: 1 })).toMatchObject({ ok: false, code: 'open_question' });
+    cards.clear();
+    expect(await call({ action: 'close', n: 1 })).toMatchObject({ ok: false, code: 'open_question', message: expect.stringContaining('has no card yet') });
     expect(store.read(BOT)!.items[0].status).toBe('working');
     expect(await call({ action: 'close', n: 1, status: 'cancelled' })).toMatchObject({ ok: true });
   });
