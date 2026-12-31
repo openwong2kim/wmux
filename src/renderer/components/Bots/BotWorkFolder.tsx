@@ -11,6 +11,7 @@ import Button from '../ui/Button';
 import { FOCUS_RING } from '../focusRing';
 import { getFactoryBotPort } from '../Room/factoryPorts';
 import { timeAgo } from '../../utils/timeAgo';
+import { SettingRow } from './BotSettingsRow';
 import type { BotWorkPreview, BotWorkFolderPhotosRequest, BotWorkFolderPutRequest, BotWorkFolderPutResult, BotWorkFolderSimpleResult, BotWorkFolderView } from '../../../shared/botWorkFolder';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -94,10 +95,7 @@ export async function putDrop(botId: string, name: string, registerDrop: () => P
   return putSaid(token ? await p.put({ botId, token }).catch(() => null) : null, name, t);
 }
 
-export function BotWorkFolder({ botId, name, t, Row, port: p = getBotWorkFolderPort() }: {
-  botId: string; name: string; t: T; port?: BotWorkFolderPort;
-  Row: (props: { label: string; testId?: string; hint?: React.ReactNode; children: React.ReactNode }) => React.ReactElement;
-}): React.ReactElement | null {
+export function BotWorkFolder({ botId, name, t, port: p = getBotWorkFolderPort() }: { botId: string; name: string; t: T; port?: BotWorkFolderPort }): React.ReactElement | null {
   const [view, setView] = useState<Extract<BotWorkFolderView, { ok: true }> | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const [shown, setShown] = useState(KEPT_PAGE);
@@ -121,12 +119,12 @@ export function BotWorkFolder({ botId, name, t, Row, port: p = getBotWorkFolderP
   }, [reload]);
   if (p.available && !view && unread) {
     return (
-      <Row label={t('bots.folder.label')} testId="work-folder">
-        <div className="flex items-center gap-2" data-bot-work-folder-unread>
-          <p role="alert" className="min-w-0 flex-1 text-[12px] text-[var(--accent-red)]">{t('bots.folder.unread')}</p>
-          <Button size="sm" variant="secondary" data-testid="bot-work-folder-retry" onClick={reload}>{t('bots.folder.retry')}</Button>
-        </div>
-      </Row>
+      <SettingRow
+        id="work-folder"
+        name={t('bots.folder.label')}
+        line={<span role="alert" data-bot-work-folder-unread className="text-[var(--accent-red)]">{t('bots.folder.unread')}</span>}
+        control={<Button size="sm" variant="secondary" data-testid="bot-work-folder-retry" onClick={reload}>{t('bots.folder.retry')}</Button>}
+      />
     );
   }
   if (!p.available || !view?.available) return null;
@@ -143,13 +141,16 @@ export function BotWorkFolder({ botId, name, t, Row, port: p = getBotWorkFolderP
       });
   };
   return (
-    <Row label={t('bots.folder.label')} testId="work-folder" hint={t('bots.folder.hint')}>
-      <div className="flex items-center gap-2" data-bot-work-folder>
-        <span className={`min-w-0 flex-1 truncate text-[12px] ${view.path || next ? 'font-mono text-[var(--text-main)]' : 'text-[var(--text-muted)]'}`} title={view.path ?? t('bots.folder.none')}>{view.shown ?? view.path ?? next ?? t('bots.folder.none')}</span>
-        <Button size="sm" variant="secondary" disabled={busy} data-testid="bot-work-folder-open" onClick={() => act(() => p.open(botId), t('bots.folder.openFailed'))}>{t('bots.folder.open')}</Button>
-      </div>
+    <SettingRow
+      id="work-folder"
+      name={t('bots.folder.label')}
+      line={<span data-bot-work-folder className={`block truncate ${view.path || next ? 'font-mono' : ''}`} title={view.path ?? t('bots.folder.none')}>{view.shown ?? view.path ?? next ?? t('bots.folder.none')}</span>}
+      control={<Button size="sm" variant="secondary" disabled={busy} data-testid="bot-work-folder-open" onClick={() => act(() => p.open(botId), t('bots.folder.openFailed'))}>{t('bots.folder.open')}</Button>}
+      under={note && <p role={note.failed ? 'alert' : 'status'} className={note.failed ? 'text-[var(--accent-red)]' : undefined}>{note.text}</p>}
+    >
+      <p>{t('bots.folder.hint')}</p>
       {view.kept.length > 0 && (
-        <div className="mt-2 text-[12px]" data-bot-kept-files>
+        <div className="text-[12px]" data-bot-kept-files>
           <span className="text-[var(--text-muted)]">{t('bots.folder.kept')}</span>
           <ul className="space-y-0.5">
             {view.kept.slice(0, shown).map((k) => (
@@ -174,7 +175,6 @@ export function BotWorkFolder({ botId, name, t, Row, port: p = getBotWorkFolderP
           )}
         </div>
       )}
-      {note && <p role={note.failed ? 'alert' : 'status'} className={`mt-1 text-[11px] ${note.failed ? 'text-[var(--accent-red)]' : 'text-[var(--text-muted)]'}`}>{note.text}</p>}
-    </Row>
+    </SettingRow>
   );
 }

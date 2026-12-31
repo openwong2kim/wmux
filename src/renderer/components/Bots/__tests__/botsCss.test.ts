@@ -13,15 +13,15 @@ function rule(selector: string): string {
 }
 
 describe('bots.css', () => {
-  it('a bot\'s settings page is laid out in the chat\'s place: its back button always shows, its section nav folds away when narrow', () => {
+  it('a bot\'s settings page is laid out in the chat\'s place, and what is closed or has nothing to save is not there', () => {
     expect(rule('.wmux-bots-chat')).toMatch(/position:\s*relative/);
-    expect(css).toMatch(/\.wmux-bot-settings-head > \.wmux-bot-settings-back \{ display: inline-flex; \}/);
+    expect(rule('.wmux-bots-round.wmux-bot-settings-back')).toMatch(/position:\s*absolute/);
     expect(rule('.wmux-bot-settings-scroll')).toMatch(/overflow-y:\s*auto/);
-    const narrow = css.indexOf('@container botsettings (max-width: 639px) {');
-    expect(narrow).toBeGreaterThan(-1);
-    expect(css.indexOf('.wmux-bot-settings-nav { display: none; }', narrow)).toBeGreaterThan(narrow);
-    // The old profile popover is gone.
-    expect(css).not.toContain('.wmux-bots-profile');
+    // Their own display would win over the hidden attribute.
+    expect(css).toMatch(/\.wmux-bot-settings-advanced\[hidden\],\s*\.wmux-bot-settings \[data-row-body\]\[hidden\],[^{}]*\{ display: none; \}/);
+    expect(css).toMatch(/\.wmux-bot-settings-foot\[hidden\] \{ display: none; \}/);
+    // The old section nav and profile popover are gone.
+    expect(css).not.toMatch(/\.wmux-bot-settings-nav|\.wmux-bots-profile/);
   });
 
   it('the chat header\'s workers button shows only in the one-column layout, mirroring the back button', () => {

@@ -47,7 +47,8 @@ export function myHermesOptionLabel(profile: string, t: T): string {
   return t('botsPage.engine.myHermes', { dir: myHermesProfileLabel(profile) });
 }
 
-function engineName(engine: BotEngine, t: T): string {
+/** The engine in words. Pure but for `t`. */
+export function engineName(engine: BotEngine, t: T): string {
   if (engine.kind === 'claude-sdk') return t('botsPage.engine.claudeSdk');
   const own = ownHermesProfile(engine);
   if (own !== null) return myHermesOptionLabel(own, t);
@@ -297,9 +298,7 @@ export function BotEngineLine({ row, t, port: given }: { row: FactoryBotRow; t: 
   };
 
   return (
-    <div className="flex items-baseline gap-3 py-1 text-[12px]" data-bots-profile-engine>
-      <span className="w-[112px] shrink-0 text-[var(--text-muted)]">{label}</span>
-      <div className="min-w-0 flex-1">
+    <div data-bots-profile-engine>
         {!editable || shown === null ? (
           <span data-testid="bots-profile-engine-value" className="text-[var(--text-main)]">{engineName(row.bot.engine, t)}</span>
         ) : (
@@ -334,7 +333,6 @@ export function BotEngineLine({ row, t, port: given }: { row: FactoryBotRow; t: 
             />
           </div>
         )}
-      </div>
     </div>
   );
 }

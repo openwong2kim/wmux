@@ -13,6 +13,7 @@ import { useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
 import Button from '../ui/Button';
+import { SettingRow } from './BotSettingsRow';
 import type { BotEngine, BotTemplate, BotTrigger } from '../../../shared/bot';
 import { wakesOnUntrustedAuthors } from '../../../shared/botPackage';
 import type { BotExportPreview, BotExportPreviewResult, BotExportResult, BotImportPickResult, BotImportPreview, BotImportRequest, BotImportResult } from '../../../shared/botPackage';
@@ -95,12 +96,15 @@ export function BotExportRow({ botId, t, port: p = getBotPackagePort() }: { botI
     }, () => setSaveError(t('bots.package.failed'))).finally(() => setBusy(false));
   };
   return (
-    <div className="flex flex-col gap-1" data-bot-export>
-      <div>
-        <Button size="sm" variant="secondary" data-testid="bot-export-open" onClick={open}>{t('bots.package.export')}</Button>
-      </div>
-      <p className="m-0 text-[11px] text-[var(--text-muted)]">{t('bots.package.exportHint')}</p>
-      {note && <p role="status" className="m-0 text-[12px] text-[var(--text-sub)]">{note}</p>}
+    <>
+      <SettingRow
+        id="export"
+        unlocked
+        name={t('bots.package.export')}
+        line={t('bots.package.exportHint')}
+        control={<Button size="sm" variant="secondary" data-testid="bot-export-open" onClick={open}>{t('bots.package.exportSave')}</Button>}
+        under={note && <p role="status">{note}</p>}
+      />
       {preview && (
         <Dialog width={520} onClose={() => setPreview(null)} data-testid="bot-export-dialog">
           <DialogHeader title={t('bots.package.exportTitle', { name: preview.name })} description={t('bots.package.exportSubtitle')} />
@@ -128,7 +132,7 @@ export function BotExportRow({ botId, t, port: p = getBotPackagePort() }: { botI
           </DialogFooter>
         </Dialog>
       )}
-    </div>
+    </>
   );
 }
 

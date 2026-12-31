@@ -27,6 +27,7 @@ import { getFactoryBotPort } from '../Room/factoryPorts';
 import { SkillLibraryDialog, skillLibraryPort, type SkillLibraryPort } from './SkillLibrary';
 import { SkillWindow, skillWindowPort, type SkillWindowPort } from './SkillWindow';
 import { timeAgo } from '../../utils/timeAgo';
+import { SettingRow } from './BotSettingsRow';
 import { BOT_EVERYDAY_SKILL_NAMES, type BotEverydaySkillName } from '../../../shared/botEverydaySkills';
 import type { BotSkillView, SkillArchiveRequest, SkillArchiveResult, SkillListResult, SkillOfferRequest, SkillOfferResult, SkillReviewView, SkillText, SkillWindowOpenRequest, SkillViewRequest, SkillViewResult } from '../../../shared/botSkill';
 
@@ -257,10 +258,16 @@ export function BotSkills({ row, t, port: p = getBotSkillPort() }: { row: Factor
       setBusy(null);
     });
   };
+  const waiting = reviews.length + skills.filter((s) => s.proposed).length;
+  const kept = skills.filter((s) => s.state === 'approved').length;
   return (
-    <div className="flex items-baseline gap-3 py-1 text-[12px]" data-bots-profile-skills>
-      <span className="w-[112px] shrink-0 text-[var(--text-muted)]">{t('botsPage.profile.skills')}</span>
-      <div className="min-w-0 flex-1">
+    <SettingRow
+      id="skills"
+      name={t('botsPage.profile.skills')}
+      value={kept > 0 ? t('botsPage.settings.count', { count: kept }) : t('botsPage.settings.none')}
+      line={waiting > 0 ? t('botsPage.settings.skillsWait', { count: waiting }) : undefined}
+    >
+      <div className="text-[12px]" data-bots-profile-skills>
         {p.window && reviews.length > 0 && (
           <ul className="space-y-0.5">
             {reviews.map((r) => (
@@ -338,6 +345,6 @@ export function BotSkills({ row, t, port: p = getBotSkillPort() }: { row: Factor
         {open && <BotSkillDialog key={open} botId={botId} name={open} back={skills.find((s) => s.name === open)?.earlier} port={p} t={t} onClose={() => setOpen(null)} {...(p.window ? { onWindow: (kind: 'give' | 'back') => { setOpen(null); setWin({ kind, botId, name: open }); } } : {})} />}
         {win && p.window && <SkillWindow req={win} port={p.window} t={t} onClose={() => setWin(null)} />}
       </div>
-    </div>
+    </SettingRow>
   );
 }

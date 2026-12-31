@@ -1,15 +1,22 @@
-// A bot's "Handed panes" row (Bot settings › Work): every pane the owner
-// handed it, with its level and end time, each with Take back, and Take back
-// all. Empty: one muted line saying where a pane is handed from.
+// A bot's "Handed panes" row: every pane the owner handed it, with its level
+// and end time, each with Take back, and Take back all. While it holds one the
+// row stands under What it can do; with none it is under Advanced and says
+// where a pane is handed from.
 import { useState } from 'react';
 import { useStore } from '../../stores';
 import Button from '../ui/Button';
 import { HAND_DRIVE_COLOR, handClock } from '../Pane/HandChip';
+import { SettingRow } from './BotSettingsRow';
 import { getBotHandPort, handGrantsOfBot, reloadHandGrants, useHandState } from './botHands';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
-export default function BotHandedPanes({ botId, t }: { botId: string; t: T }): React.ReactElement {
+export default function BotHandedPanes({ botId, held, t }: {
+  botId: string;
+  /** Shown only while it holds a pane, or only while it holds none. */
+  held: boolean;
+  t: T;
+}): React.ReactElement | null {
   const grants = handGrantsOfBot(useHandState(), botId);
   const workspaces = useStore((s) => s.workspaces);
   const [busy, setBusy] = useState(false);
@@ -23,8 +30,16 @@ export default function BotHandedPanes({ botId, t }: { botId: string; t: T }): R
       reloadHandGrants();
     }
   };
-  if (grants.length === 0) return <p data-bot-handed-none className="wmux-bot-settings-value text-[var(--text-muted)]">{t('hand.settings.none')}</p>;
+  const panes = grants.flatMap((g) => g.panes);
+  if ((panes.length > 0) !== held) return null;
+  if (!held) return <SettingRow id="handed" name={t('hand.settings.label')} line={<span data-bot-handed-none>{t('hand.settings.none')}</span>} />;
   return (
+    <SettingRow
+      id="handed"
+      name={t('hand.settings.label')}
+      value={t('botsPage.settings.count', { count: panes.length })}
+      line={panes.some((p) => p.level === 'drive') ? t('hand.settings.types') : undefined}
+    >
     <div data-bot-handed-panes>
       <ul className="space-y-0.5 text-[12px]">
         {grants.flatMap((g) => g.panes.map((p) => (
@@ -46,5 +61,6 @@ export default function BotHandedPanes({ botId, t }: { botId: string; t: T }): R
         {t('hand.settings.takeBackAll')}
       </Button>
     </div>
+    </SettingRow>
   );
 }

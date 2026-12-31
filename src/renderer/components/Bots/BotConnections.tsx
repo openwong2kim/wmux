@@ -17,6 +17,7 @@ import type { ConnectorView } from '../../../shared/botConnector';
 import { ConnectionDialog } from '../Settings/ConnectionDialog';
 import { BotReachConfirm, tickNeedsConfirm } from './BotReachConfirm';
 import { InlineConfirm } from './InlineConfirm';
+import { SettingRow } from './BotSettingsRow';
 import { botEngineGatesTools } from '../../../shared/bot';
 import type { BotAppReads } from '../../../shared/botActivity';
 import type { BotRoutine } from '../../../shared/botRoutine';
@@ -80,7 +81,7 @@ function ReadsLine({ routines, last, t }: { routines: readonly BotRoutine[]; las
 }
 
 export function BotConnections({ row, t, port = getBotConnectorPort() }: { row: FactoryBotRow; t: T; port?: BotConnectorPort }): React.ReactElement | null {
-  const { connectors } = useBotConnectors(port);
+  const { connectors, loaded } = useBotConnectors(port);
   const bots = useFactoryBots(null);
   const [adding, setAdding] = useState(false);
   // The tick waiting on the reach confirm, by connection id: the confirm
@@ -169,7 +170,8 @@ export function BotConnections({ row, t, port = getBotConnectorPort() }: { row: 
     else setRefused(res.message ?? t('botReach.refused'));
   };
   return (
-    <div className="flex flex-col gap-2 text-[12px]" data-bots-profile-connections>
+    <SettingRow id="apps" name={t('botsPage.settings.apps')} value={loaded ? list.filter((x) => x.on).map((x) => x.c.name).join(', ') || t('botsPage.settings.none') : undefined}>
+    <div className="flex flex-col gap-3 text-[12px]" data-bots-profile-connections>
       <p className="text-[var(--text-muted)]">{t('botsPage.profile.connectionsEmpty')}</p>
       <ul className="flex flex-col gap-1.5">
         {list.map(({ c, source, on }) => (
@@ -221,5 +223,6 @@ export function BotConnections({ row, t, port = getBotConnectorPort() }: { row: 
       )}
       {edited && <ConnectionDialog t={t} bots={bots} editing={edited} onClose={() => setEditingId(null)} port={port} />}
     </div>
+    </SettingRow>
   );
 }

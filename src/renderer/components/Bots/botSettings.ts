@@ -92,9 +92,13 @@ function count(v: string): number | undefined {
   return s !== '' && /^\d+$/.test(s) ? Number(s) : undefined;
 }
 
+/** The rows a link or a refused Save can open. */
+export type SettingsRowId = 'memory' | 'engine' | 'name' | 'limits' | 'workers';
+
 export type SettingsSave =
   | { ok: true; patch: BotProfilePatch; picture?: string | null; commands?: boolean }
-  | { ok: false; error: string };
+  /** `row`: where the refused field stands. */
+  | { ok: false; error: string; row: SettingsRowId };
 
 /** What Save sends for the owner's changes: the bot.update patch (only the
  *  changed fields), the picture and the commands switch. A field main would
@@ -104,7 +108,7 @@ export function settingsSave(bot: BotProfile, base: BotSettingsForm, form: BotSe
   const patch: BotProfilePatch = {};
   if (changed.has('name')) {
     const name = normalizeBotName(form.name);
-    if (!name) return { ok: false, error: t('botsPage.settings.nameInvalid') };
+    if (!name) return { ok: false, error: t('botsPage.settings.nameInvalid'), row: 'name' };
     if (name !== bot.name) patch.name = name;
   }
   if (changed.has('job')) {
@@ -117,7 +121,7 @@ export function settingsSave(bot: BotProfile, base: BotSettingsForm, form: BotSe
   if (changed.has('repoFolder') && form.repoFolder) patch.repoFolder = form.repoFolder;
   const budget: NonNullable<BotProfilePatch['budget']> = {};
   if (changed.has('perHour')) {
-    if (form.perHour.trim() !== '' && count(form.perHour) === undefined) return { ok: false, error: t('botsPage.settings.limitInvalid') };
+    if (form.perHour.trim() !== '' && count(form.perHour) === undefined) return { ok: false, error: t('botsPage.settings.limitInvalid'), row: 'limits' };
     // Empty (or 0) removes the hourly cap.
     const hour = count(form.perHour);
     const next = hour === undefined || hour === 0 ? null : hour;
@@ -125,12 +129,12 @@ export function settingsSave(bot: BotProfile, base: BotSettingsForm, form: BotSe
   }
   if (changed.has('perDay')) {
     const day = count(form.perDay);
-    if (day === undefined) return { ok: false, error: t('botsPage.settings.limitInvalid') };
+    if (day === undefined) return { ok: false, error: t('botsPage.settings.limitInvalid'), row: 'limits' };
     budget.maxTurnsPerDay = day;
   }
   if (changed.has('workers')) {
     const workers = count(form.workers);
-    if (workers === undefined) return { ok: false, error: t('botsPage.settings.limitInvalid') };
+    if (workers === undefined) return { ok: false, error: t('botsPage.settings.limitInvalid'), row: 'limits' };
     budget.maxConcurrentWorkers = workers;
   }
   if (Object.keys(budget).length > 0) patch.budget = budget;
@@ -138,12 +142,12 @@ export function settingsSave(bot: BotProfile, base: BotSettingsForm, form: BotSe
   // Save never undoes an engine switch made on this page.
   if (bot.engine.kind === 'claude-sdk' && (changed.has('brainModel') || changed.has('brainEffort'))) {
     const next = brainEngine(form.brainModel, form.brainEffort);
-    if (!next.ok) return { ok: false, error: t('botsPage.models.invalidBrain', { model: next.model }) };
+    if (!next.ok) return { ok: false, error: t('botsPage.models.invalidBrain', { model: next.model }), row: 'engine' };
     patch.engine = next.engine;
   }
   if (changed.has('workerAgent') || changed.has('workerModel') || changed.has('workerEffort')) {
     const next = workerAgentPick(form.workerAgent, form.workerModel, form.workerEffort);
-    if (!next.ok) return { ok: false, error: next.model !== undefined ? t('botsPage.models.invalid', { model: next.model }) : next.error };
+    if (!next.ok) return { ok: false, error: next.model !== undefined ? t('botsPage.models.invalid', { model: next.model }) : next.error, row: 'workers' };
     patch.workerAgent = next.workerAgent;
   }
   if (changed.has('web') && form.web !== null) patch.web = form.web;
