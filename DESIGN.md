@@ -803,7 +803,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
     on), Daily limit (turns a day, turns an hour, empty for none, workers at once;
     then Today, below).
   - *More:* New conversation and Stop and rest, then **Advanced**, a row
-    that opens one more card: Workers run on (and their model), Wakes up on,
+    that opens one more card: Workers (what they run on and their model), Wakes up on,
     Command history and rules, Handed panes while there is none, Workspace
     (read-only), Export to a file, Delete bot.
 
@@ -1319,7 +1319,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   and what a look costs (a
   bot that cannot look shows why there, and its switch is disabled
   while off — one that is on can still be turned off); when
-  on, a How often row, which opens to the interval (a native Select) with "Weekdays only", Look for (a 2-row
+  on, the line starts with the interval, and Details has How often (a native Select) with "Weekdays only", Look for (a 2-row
   TextArea, saved on blur), and Last looked (one sub-text line: time,
   how long, how many, "· next <time>" muted) with a secondary Look now,
   which reads "Looking…" and is disabled while a look runs. In the bot's

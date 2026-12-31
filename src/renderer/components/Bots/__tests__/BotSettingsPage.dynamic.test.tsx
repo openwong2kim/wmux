@@ -345,7 +345,7 @@ describe('its rows', () => {
       return line?.textContent;
     };
     // What leaves this computer, on whose cost, and the limit.
-    expect(shows('web')).toBe('What it searches for leaves this computer. Up to 100 searches a day, on your Claude plan or API key.');
+    expect(shows('web')).toBe('Searches leave this computer. Up to 100 a day, on your Claude plan or API key.');
     expect(shows('commands')).toBe('Only in its work folder, with no network, in turns you start.');
     // This bot's triggers ask for no trusted author: anyone wakes it.
     expect(shows('askers')).toMatch(/^Anyone who opens an issue or pull request/);
@@ -366,7 +366,7 @@ describe('its rows', () => {
     await mount(row({ askers: { mode: 'only-me' } }), { update });
     expect(line()).toBe('On its repository, only you. Your other bots can hand it work.');
     await mount(row({ repo: undefined }), { update });
-    expect(line()).toContain('Others can ask once you connect a repository.');
+    expect(line()).toBe('You, and your other bots can hand it work.');
   });
 
   it('a link to a row under Advanced opens both and focuses it, once', async () => {

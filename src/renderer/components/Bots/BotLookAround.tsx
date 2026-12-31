@@ -2,8 +2,8 @@
 //
 // ─── Look around (shared/botLookAround.ts): its settings and suggestions ───
 //
-//   BotLookAroundRows  Bot settings › What it can do: the switch, and once
-//                      it is on, a row with how often, weekdays only, what
+//   BotLookAroundRow   Bot settings › What it can do: the switch, and behind
+//                      Details, once it is on, how often, weekdays only, what
 //                      to look for, the last look and Look now.
 //   BotSuggestions     above the bot's composer: what its looks suggested,
 //                      each with Start (drafts it into the message box,
@@ -129,8 +129,8 @@ export function useLookAround(botId: string | null, port: LookAroundPort = getLo
  *  messages by the same rule, lookPending.ts). Pure. */
 export const draftStillSuggested = sharesDraftWords;
 
-/** Bot settings' Look around rows. `error`: the last refusal. */
-export function BotLookAroundRows({ botId, view, error, t, onChange, onLookNow }: {
+/** Bot settings' Look around row. `error`: the last refusal. */
+export function BotLookAroundRow({ botId, view, error, t, onChange, onLookNow }: {
   botId: string;
   view: LookView;
   error: string | null;
@@ -143,19 +143,17 @@ export function BotLookAroundRows({ botId, view, error, t, onChange, onLookNow }
   const every = `bot-look-every-${botId}`;
   const focus = `bot-look-focus-${botId}`;
   return (
-    <>
-      <SettingRow
-        id="look"
-        name={t('bots.look.switch')}
-        line={off ? t(`bots.look.unavailable.${view.unavailable}`) : t('bots.look.line')}
-        // A bot that can no longer look can still be switched off.
-        control={<Switch checked={s.on} disabled={off && !s.on} aria-label={t('bots.look.switch')} data-testid="bot-look-switch" onCheckedChange={(on) => onChange({ ...s, on })} />}
-        under={error && <p role="alert" data-bot-look-error className="text-[var(--accent-red)]">{error}</p>}
-      >
-        {!off && <p>{t('bots.look.hint')}</p>}
-      </SettingRow>
+    <SettingRow
+      id="look"
+      name={t('bots.look.switch')}
+      line={off ? t(`bots.look.unavailable.${view.unavailable}`) : s.on ? `${t(`bots.look.everyOption.${s.every}`)} · ${t('bots.look.line')}` : t('bots.look.line')}
+      // A bot that can no longer look can still be switched off.
+      control={<Switch checked={s.on} disabled={off && !s.on} aria-label={t('bots.look.switch')} data-testid="bot-look-switch" onCheckedChange={(on) => onChange({ ...s, on })} />}
+      under={error && <p role="alert" data-bot-look-error className="text-[var(--accent-red)]">{error}</p>}
+    >
+      {!off && <p>{t('bots.look.hint')}</p>}
       {s.on && !off && (
-        <SettingRow id="look-every" name={t('bots.look.every')} value={t(`bots.look.everyOption.${s.every}`)}>
+        <>
           <SettingField label={t('bots.look.every')} htmlFor={every} hint={t('bots.look.everyHint')}>
             <Select id={every} data-testid="bot-look-every" value={s.every} onChange={(e) => onChange({ ...s, every: e.target.value as LookEvery })}>
               {LOOK_EVERY.map((k) => <option key={k} value={k}>{t(`bots.look.everyOption.${k}`)}</option>)}
@@ -189,9 +187,9 @@ export function BotLookAroundRows({ botId, view, error, t, onChange, onLookNow }
               <Button size="sm" variant="secondary" data-testid="bot-look-now" disabled={view.running} onClick={onLookNow}>{t(view.running ? 'bots.look.lookingButton' : 'bots.look.now')}</Button>
             </div>
           </SettingField>
-        </SettingRow>
+        </>
       )}
-    </>
+    </SettingRow>
   );
 }
 

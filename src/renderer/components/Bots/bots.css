@@ -1159,6 +1159,8 @@ button.wmux-bot-settings-head:hover { background: color-mix(in srgb, var(--text-
 .wmux-bot-settings-details { min-height: 24px; border-radius: 4px; font-size: 13px; line-height: 18px; color: var(--text-sub); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
 .wmux-bot-settings-details:hover { color: var(--text-main); }
 .wmux-bot-settings-value { flex: 0 1 auto; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-size: 15px; line-height: 22px; color: var(--text-muted); }
+/* A direct child of the card carries its hairline: square where it meets it. */
+.wmux-bot-settings .wmux-bots-group-rows > .wmux-bot-settings-head:not(:first-child) { border-radius: 0 0 15px 15px; }
 .wmux-bot-settings-chevron { display: inline-flex; flex-shrink: 0; margin-left: -6px; color: var(--text-muted); transition: transform 140ms ease-out; }
 .wmux-bot-settings-chevron[data-open] { transform: rotate(90deg); }
 .wmux-bot-settings-control { flex-shrink: 0; margin: 0; padding: 0; border: 0; }
@@ -1170,6 +1172,11 @@ button.wmux-bot-settings-head:hover { background: color-mix(in srgb, var(--text-
 .wmux-bot-settings-field > :is(textarea, [data-testid]) { width: 100%; }
 .wmux-bot-settings-field > .ui-select { width: auto; }
 .wmux-bot-settings-field > input[type='number'] { width: 140px; }
+/* The native arrows stay light on a dark look; the arrow keys still step. */
+.wmux-bot-settings input[type='number']::-webkit-inner-spin-button { display: none; }
+/* A button on the raised fill, one step off it in every look. */
+.wmux-bot-settings .wmux-bots-group-rows .ui-btn-secondary { background: color-mix(in srgb, var(--text-main) 12%, var(--bots-raise)); }
+.wmux-bot-settings .wmux-bots-group-rows .ui-btn-secondary:hover:not(:disabled) { background: color-mix(in srgb, var(--text-main) 17%, var(--bots-raise)); }
 .wmux-bot-settings .ui-input,
 .wmux-bot-settings .ui-select > select { min-height: 36px; border-radius: 10px; background: var(--bots-fill); border-color: transparent; box-shadow: none; font-size: 15px; }
 .wmux-bot-settings .ui-input:focus { border-color: var(--accent-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-blue) 22%, transparent); }

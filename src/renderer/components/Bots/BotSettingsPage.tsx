@@ -18,7 +18,7 @@
 
 import { SavedFromLine } from './SavedFromLine';
 import BotHandedPanes from './BotHandedPanes';
-import { BotLookAroundRows, useLookAround } from './BotLookAround';
+import { BotLookAroundRow, useLookAround } from './BotLookAround';
 import { BotExportRow, BotFirstOnConfirm } from './BotPackageDialogs';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import Button from '../ui/Button';
@@ -71,11 +71,11 @@ export type BotSettingsPort = Partial<Pick<FactoryBotPort, 'update' | 'act' | 'r
 /** The rows under Advanced a link or a refused Save may lead to. */
 const ADVANCED_ROWS: readonly SettingsRowId[] = ['workers'];
 
-/** Look around's rows (BotLookAround.tsx); nothing until main answers. */
-function LookRows({ botId, t }: { botId: string; t: T }) {
+/** Look around's row (BotLookAround.tsx); nothing until main answers. */
+function LookRow({ botId, t }: { botId: string; t: T }) {
   const look = useLookAround(botId);
   if (!look.view) return null;
-  return <BotLookAroundRows botId={botId} view={look.view} error={look.error} t={t} onChange={(next) => void look.set(next)} onLookNow={() => void look.lookNow()} />;
+  return <BotLookAroundRow botId={botId} view={look.view} error={look.error} t={t} onChange={(next) => void look.set(next)} onLookNow={() => void look.lookNow()} />;
 }
 
 /** A 14px name over one card of rows. */
@@ -134,7 +134,7 @@ function PageTop({ row, port, t, readOnly }: { row: FactoryBotRow; port: BotSett
         <p className="wmux-bot-settings-live">
           <PresenceDot presence={botPresence(row)} />
           <span data-bots-profile-state {...(pausedByOwner ? { 'data-bots-profile-parked': 'human' } : {})}>{state}</span>
-          {turns?.id === 'turnsDay' && <span className="tabular-nums">{` · ${t('botsPage.settings.stripTurns', { used: turns.used, max: turns.used + turns.left })}`}</span>}
+          {turns?.id === 'turnsDay' && <span className="tabular-nums">{`· ${t('botsPage.settings.stripTurns', { used: turns.used, max: turns.used + turns.left })}`}</span>}
         </p>
         {view.blocker && !pausedByOwner && (
           <p data-bots-profile-blocker={view.blocker.kind} {...(row.bot.parked ? { 'data-bots-profile-parked': row.bot.parked.reason } : {})}>
@@ -355,7 +355,7 @@ export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, 
             {!ownHermes && commandsView && form.commands !== null && <BotCommandsSwitch view={commandsView} checked={form.commands} onChange={(v) => edit({ commands: v })} t={t} />}
             {form.web !== null && <BotWeb checked={form.web} onChange={(v) => edit({ web: v })} t={t} />}
             {isHermesEngine(bot.engine) && !ownHermes && <HermesWeb botId={id} apart={botWebApart(bot)} update={update} t={t} />}
-            {!ownHermes && <LookRows botId={id} t={t} />}
+            {!ownHermes && <LookRow botId={id} t={t} />}
             {!ownHermes && (
               <SettingRow id="askers" name={t('botsPage.askers.title')} value={t(`botsPage.askers.mode.${form.askers.mode}`)} line={askersLine(bot, form.askers, trusted, t)}>
                 <BotAskers bot={bot} value={form.askers} onChange={(next) => edit({ askers: next })} trusted={trusted} t={t} handle={botHandles(allBots.map((r) => r.bot)).get(id)} />
@@ -487,7 +487,7 @@ export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, 
           <div id={advancedId} hidden={!advanced} className="wmux-bot-settings-advanced">
             <GroupCard data-bot-settings-section="advanced" aria-label={t('botsPage.settings.section.advanced')}>
               {!ownHermes && (
-                <SettingRow id="workers" name={t('botsPage.profile.workersRunOn')} value={botWorkerAgentLabel(form.workerAgent || DEFAULT_BOT_WORKER_AGENT)}>
+                <SettingRow id="workers" name={t('botsPage.settings.workers')} value={botWorkerAgentLabel(form.workerAgent || DEFAULT_BOT_WORKER_AGENT)}>
                   <SettingField label={t('botsPage.profile.workersRunOn')} htmlFor="bot-settings-workers-engine">
                     <Select
                       id="bot-settings-workers-engine"
