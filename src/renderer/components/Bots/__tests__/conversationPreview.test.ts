@@ -28,7 +28,8 @@ describe('conversationPreview', () => {
   });
 
   it('a note card\'s title is in the reader\'s language, as on the card', () => {
-    const note = { version: 1, id: 'c9', seq: 9, workspaceId: 'w1', threadId: 'dm:bot-0000000a', kind: 'approval', state: 'open', at: 1, actor: { kind: 'bot', workspaceId: 'w1', botId: 'bot-0000000a' }, title: MEMORY_CARD_WORDS.notesAdd, body: `Dev asks: Keep this in my notes, as you asked.\n\n${MEMORY_CARD_WORDS.add} ${MEMORY_CARD_WORDS.notes}` } as unknown as Parameters<typeof chat>[0];
-    expect(conversationPreview(chat(note), t, [])).toMatch(/^room\.approval\.memory\.notesAdd/);
+    const note = { ...card, notice: undefined, title: MEMORY_CARD_WORDS.notesAdd, body: `Dev asks: Keep this in my notes, as you asked.\n\n${MEMORY_CARD_WORDS.add} ${MEMORY_CARD_WORDS.notes}` } as RoomCard;
+    const chat = (last: RoomCard): Conversation => ({ kind: 'bot', last } as unknown as Conversation);
+    expect(conversationPreview(chat(note), t, [])).toBe('room.approval.memory.notesAdd');
   });
 });

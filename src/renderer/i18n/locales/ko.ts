@@ -7299,7 +7299,7 @@ export const ko = {
   'botsPage.items.loading': "불러오는 중…",
   'botsPage.items.loadFailed': "작업 항목을 불러오지 못했습니다.",
   'botsPage.items.refreshFailed': "작업 항목을 새로 불러오지 못했습니다. 보이는 내용이 최신이 아닐 수 있습니다.",
-  'botsPage.items.empty': "아직 작업 항목이 없습니다. 봇이 맡은 일이 여기에 추가됩니다.",
+  'botsPage.items.empty': "{name}의 작업 항목이 아직 없습니다. 맡은 일은 여기에 추가됩니다.",
   'botsPage.items.status.planned': "계획됨",
   'botsPage.items.status.working': "진행 중",
   'botsPage.items.status.waiting': "대기 중",
