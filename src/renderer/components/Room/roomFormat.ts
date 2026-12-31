@@ -585,6 +585,57 @@ export function savingCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, 
   return { title: savingLine(card.title, t) ?? card.title, body: lines.join('\n') };
 }
 
+/** What main asks the owner to approve (main/factory/approvals.ts
+ *  ACTION_TITLE and `subject`): each whole title, what it is about left as main
+ *  wrote it. PR and MR numbers, repositories, tags and commits have no space. */
+const ACT_TITLES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^Merge ((?:PR #|MR !)\d+)$/, 'merge'],
+  [/^Close ((?:PR #|MR !)\d+)$/, 'closePr'],
+  [/^Close issue #(\d+)$/, 'closeIssue'],
+  [/^Comment on ((?:PR #|MR !)\d+)$/, 'commentPr'],
+  [/^Comment on issue #(\d+)$/, 'commentIssue'],
+  [/^Open an issue on (\S+)$/, 'openIssue'],
+  [/^Push to the default branch of (\S+)$/, 'pushDefault'],
+  [/^Publish a release of (\S+)$/, 'release'],
+];
+const RELEASE_TITLES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^Publish release (\S+) of (\S+) at ([0-9a-f]{7}) — publishes a release, cannot be undone$/, 'releaseNow'],
+  [/^Push tag (\S+) to (\S+) at ([0-9a-f]{7}) — starts its release workflow, cannot be undone$/, 'releaseTag'],
+];
+const HERMES_TITLES: ReadonlyMap<string, string> = new Map([
+  ['Let Hermes make this edit?', 'edit'],
+  ['Let Hermes run this command?', 'command'],
+]);
+
+function actTitle(title: string, t: T): string | null {
+  const own = HERMES_TITLES.get(title);
+  if (own) return t(`room.approval.title.${own}`);
+  for (const [re, key] of RELEASE_TITLES) {
+    const m = re.exec(title);
+    if (m) return t(`room.approval.title.${key}`, { tag: m[1], repo: m[2], sha: m[3] });
+  }
+  const asked = /^(.+?)(?: at ([0-9a-f]{7}))?\?$/.exec(title);
+  if (!asked) return null;
+  for (const [re, key] of ACT_TITLES) {
+    const m = re.exec(asked[1]);
+    if (!m) continue;
+    const what = key.endsWith('Issue') && key !== 'openIssue' ? t('room.approval.title.issue', { number: m[1] }) : m[1];
+    return t(`room.approval.title.${key}`, { what: asked[2] ? t('room.approval.title.at', { what, sha: asked[2] }) : what });
+  }
+  return null;
+}
+
+/** An approval card of an act (a merge, a release, a comment…) with main's
+ *  title and "<bot> asks:" in the app's language. A title that is not exactly
+ *  one main writes (a long one it cut, too) leaves the card as it is: null.
+ *  Pure over `t`. */
+export function actCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: T): { title: string; body: string } | null {
+  const title = card.kind === 'approval' ? actTitle(card.title, t) : null;
+  if (title === null) return null;
+  const [first, ...rest] = (card.body ?? '').split('\n');
+  return { title, body: [askedLine(first, t), ...rest].join('\n') };
+}
+
 /** The card of a bot that asks for an app: main's title (botSecret.rpc.ts
  *  requestApp) in the reader's language, the bot's reason as it wrote it. */
 export function appCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: T): { title: string; body: string } | null {
@@ -594,7 +645,7 @@ export function appCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: 
 
 /** A card main words itself, in the reader's language; null for any other. */
 export function wordedCard(card: Pick<RoomCard, 'kind' | 'title' | 'body' | 'actor' | 'notice'>, t: T): { title: string; body: string } | null {
-  return noticeText(card, t) ?? skillCardText(card, t) ?? savingCardText(card, t) ?? appCardText(card, t) ?? routineCardText(card, t);
+  return noticeText(card, t) ?? skillCardText(card, t) ?? savingCardText(card, t) ?? actCardText(card, t) ?? appCardText(card, t) ?? routineCardText(card, t);
 }
 
 /** A card's title and body as the owner reads them: a factory system card
