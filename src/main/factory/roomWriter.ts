@@ -143,6 +143,10 @@ export interface RunningWake {
   ownerCardId?: string;
   /** The owner's message sent again (freshRun.ts): when. */
   sentAgainAt?: number;
+  /** The owner's message to this bot alone that the turn works on now (its
+   *  own, or one added to it), and when the run began: its instruction may be
+   *  said back (RoomPostParams.readBack). */
+  readBack?: { wakeId: string; threadId: ThreadId; since: number };
 }
 
 type RoomPortsResolver = () => Partial<FactoryRoomPorts> | null;
@@ -253,6 +257,14 @@ export class WakeOrdinals {
 }
 
 export const wakeOrdinals = new WakeOrdinals();
+
+/** The key of the card that says the owner's instruction back: one per wake,
+ *  outside the ordinals, so a rerun finds the same card and the turn's other
+ *  posts keep their keys. */
+export const readBackKey = (wakeId: string): string => `wake:${wakeId}:back`;
+
+/** Whether a card is a read-back: a promise, never the turn's answer. */
+export const isReadBack = (c: Pick<RoomCard, 'clientPostId'>): boolean => /^wake:.+:back$/.test(c.clientPostId ?? '');
 
 /** The running wake of a bot through the ports, or null. Never throws. */
 /** Whether the wake bot `botId` is running now is not known clean of a

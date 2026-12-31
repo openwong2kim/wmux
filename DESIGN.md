@@ -1538,8 +1538,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   request waits and its card is in the conversation — a group's view, or
   the asking bot's 1:1 — an "Approve N pending" chip sits above the box,
   whatever thread the card is in. The chip, like the owner's typed "ok",
-  approves only a merge or a close; a comment or a new issue is approved on
-  its own card.
+  approves only a merge or a close; a comment, a new issue or a request that
+  started from outside text is approved on its own card.
 - **Handed panes (2026-12-09, PR-17b):** a row in the bot settings page's
   Work section, above Wakes up on, on the 140px label row "Handed panes":
   one 12px line per pane handed to the bot (`#tag · workspace`, the hand
