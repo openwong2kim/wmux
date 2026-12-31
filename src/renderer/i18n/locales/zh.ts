@@ -7586,6 +7586,7 @@ export const zh = {
   'chat2.requestMissing': "此请求缺少应有的部分。",
   'chat2.requestUnknownField': "包含此版本 wmux 不认识的内容。",
   'chat2.requestMayCarry': "代理未说明这是否会获得额外权限或离开沙盒。",
+  'chat2.requestTooLong': "要删除的文件过长，此处不显示其内容。",
   'chat2.requestFailed': "无法加载完整请求。",
   'chat2.requestChanged': "请求已更改，请重新查看。",
   'chat2.showRequest': "显示完整请求 ({size})",

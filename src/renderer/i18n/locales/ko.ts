@@ -527,6 +527,7 @@ export const ko = {
   'chat2.requestMissing': "이 요청에 있어야 할 내용이 빠져 있어요.",
   'chat2.requestUnknownField': "이 버전의 wmux가 모르는 내용이 들어 있어요.",
   'chat2.requestMayCarry': "추가 권한을 받거나 샌드박스를 벗어나는지는 에이전트가 알려 주지 않아요.",
+  'chat2.requestTooLong': "지워지는 파일이 너무 길어서 내용은 보여 주지 않아요.",
   'chat2.requestFailed': "요청 전체를 불러오지 못했어요.",
   'chat2.requestChanged': "요청이 바뀌었어요. 다시 확인해 주세요.",
   'chat2.showRequest': "요청 전체 보기 ({size})",

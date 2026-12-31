@@ -872,6 +872,7 @@ export const ja = {
   'chat2.requestMissing': "このリクエストに必要な部分がありません。",
   'chat2.requestUnknownField': "このバージョンの wmux が知らない項目があります。",
   'chat2.requestMayCarry': "追加の権限を得るか、サンドボックスの外で動くかは、エージェントが示していません。",
+  'chat2.requestTooLong': "削除されるファイルが長すぎるため、内容は表示されません。",
   'chat2.requestFailed': "リクエスト全体を読み込めませんでした。",
   'chat2.requestChanged': "リクエストが変わりました。もう一度確認してください。",
   'chat2.showRequest': "リクエスト全体を表示 ({size})",

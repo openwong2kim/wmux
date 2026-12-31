@@ -68,7 +68,7 @@ const KNOWN: ReadonlySet<string> = new Set<keyof ApprovalRequest>(['tool', 'text
 /** Why the text may not be all of it, a sentence each. A reason or a field this window does not know counts as one. */
 export function requestNotes(request: ApprovalRequest): string[] {
   const said = new Map<string, string>([
-    ['loading', S.requestLoading], ['missing', S.requestMissing], ['unknown-field', S.requestUnknownField], ['may-carry-permissions', S.requestMayCarry],
+    ['loading', S.requestLoading], ['missing', S.requestMissing], ['unknown-field', S.requestUnknownField], ['may-carry-permissions', S.requestMayCarry], ['too-long', S.requestTooLong],
   ]);
   const notes = (request.complete ? [] : request.incomplete ?? ['']).map((why) => said.get(why) ?? S.partOfRequest);
   if (Object.keys(request).some((key) => !KNOWN.has(key))) notes.push(S.partOfRequest);

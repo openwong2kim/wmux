@@ -287,6 +287,9 @@ describe('what the card shows', () => {
     await show(asks('ls', { tool: 'Shell', complete: false, incomplete: ['may-carry-permissions'] }));
     expect(notes()).toEqual(['The agent does not say whether this also gets extra permissions or leaves the sandbox.']);
     expect(allow().disabled).toBe(false);
+    await show(asks('Delete big.log\n(content not shown: 9 lines, 3000000 bytes)', { tool: 'Edit', complete: false, incomplete: ['too-long'] }));
+    expect(notes()).toEqual(['The deleted file is too long to show here.']);
+    expect(allow().disabled).toBe(false);
     const unsure = ['This may not be the whole request.'];
     await show(asks('ls', { complete: false, incomplete: ['new-reason' as 'missing'] }));
     expect(notes()).toEqual(unsure);
