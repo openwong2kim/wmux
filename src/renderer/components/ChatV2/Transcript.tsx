@@ -5,7 +5,7 @@ import { claudeModelLabel } from '../../../shared/claudeModels';
 import { displayPath } from '../../../shared/chatv2/paths';
 import { taskListProgressLabel } from '../../../shared/chatv2/taskList';
 import type { FormAnswers } from '../../../shared/chatv2/questions';
-import { ApprovalCard, ErrorCard, QuestionCard } from './Cards';
+import { ApprovalCard, DiffLines, ErrorCard, QuestionCard } from './Cards';
 import { absolutePath, formatClockTime, formatElapsed, formatWorkingDuration, relativeToCwd, toolLabelParts } from './format';
 import { diffStats, rowHolds, toolFamily, type ToolGroupRow, type ToolState, type TranscriptRow, type TurnFoldRow } from './rows';
 import { IconCheck, IconChevron, IconCopy, IconExternalLink, IconFile, IconX } from '../icons';
@@ -13,6 +13,7 @@ import { attachmentThumbnail } from './thumbnails';
 import type { Attachment } from '../../../shared/chatv2/session';
 import type { BodyRead } from './controller';
 import { S } from './strings';
+import { useT } from '../../hooks/useT';
 import { toPlatformClipboardText } from '../../../shared/clipboardText';
 
 export interface TranscriptActions {
@@ -123,13 +124,7 @@ function PreviewBody({ preview, cwd }: { preview: ToolPreview; cwd: string }) {
             {S.openFile}<IconExternalLink size={11} />
           </button>
         )}
-        <pre>
-          {preview.lines.map((line, index) => (
-            <span key={index} className="wmux-chatv2-line" data-kind={line.kind}>
-              {line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '} {line.text}
-            </span>
-          ))}
-        </pre>
+        <DiffLines lines={preview.lines} />
       </div>
     );
   }
@@ -520,8 +515,13 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
-/** What a settled turn's line says: "Worked for 2m 14s", "Failed after 3s"… */
-export function turnFoldLabel(row: Pick<TurnFoldRow, 'durationMs' | 'outcome'>): string {
+/** What a settled turn's line says: "Worked for 2m 14s · edited 2 files", "Failed after 3s"… */
+export function turnFoldLabel(row: Pick<TurnFoldRow, 'durationMs' | 'outcome' | 'did'>): string {
+  const time = turnTime(row);
+  return row.did ? `${time} \u00b7 ${S.did(row.did.family, row.did.count)}` : time;
+}
+
+function turnTime(row: Pick<TurnFoldRow, 'durationMs' | 'outcome'>): string {
   const elapsed = formatElapsed(row.durationMs);
   switch (row.outcome) {
     case 'failed': return elapsed ? S.failedAfter(elapsed) : S.failed;
@@ -532,20 +532,18 @@ export function turnFoldLabel(row: Pick<TurnFoldRow, 'durationMs' | 'outcome'>):
 }
 
 /**
- * A settled turn's work behind one quiet line under its prompt. The line is
- * the turn's receipt: a muted check (a red cross when it failed), how long it
- * worked, and, on hover or focus, the model, the clock time and Copy for the
- * answer. Its rows mount only while it is open.
+ * A settled turn's work behind one quiet sentence under its prompt: how long it
+ * worked and what it did, failures in red, and, on hover or focus, the model,
+ * the clock time and Copy for the answer. No mark: the sentence says how the
+ * turn ended. Its rows mount only while it is open.
  */
 function TurnFoldView({ row, cwd, actions, findId, findActive, enter }: { row: TurnFoldRow; cwd: string; actions: TranscriptActions; findId?: string | null; findActive: boolean; enter?: boolean }) {
   const [open, setOpen] = useFindOpen(row.key, findActive ? findId ?? row.key : null);
   const expandable = row.rows.length > 0;
   const endedAt = row.startedAt != null && row.durationMs != null ? row.startedAt + row.durationMs : null;
-  const glyph = row.outcome === 'failed' ? 'failed' : row.outcome === 'interrupted' || row.outcome === 'usage-limited' ? 'quiet' : 'done';
   const label = (
     <>
-      <StatusGlyph state={glyph} />
-      <span>{turnFoldLabel(row)}</span>
+      <span className="wmux-chatv2-turn-label">{turnFoldLabel(row)}</span>
       {row.failed > 0 && <span className="wmux-chatv2-run-failed">{S.failedCount(row.failed)}</span>}
       {expandable && <Chevron />}
     </>
@@ -613,15 +611,14 @@ function TurnFooter({ row, enter }: { row: Extract<TranscriptRow, { kind: 'foote
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [row.live]);
+  // A turn held on the owner is not working, and the card that waits already says so.
+  if (row.live && row.waiting) return null;
   const elapsed = row.live ? (row.startedAt != null ? Math.max(0, now - row.startedAt) : null) : row.durationMs ?? null;
-  // A turn held on the owner says so, instead of reading as work going on.
-  const label = row.live && row.waiting
-    ? `${row.model} ${row.waiting === 'approval' ? S.turnWaitingApproval : S.turnWaitingAnswer}`
-    : formatWorkingDuration(elapsed, row.model, !row.live);
+  const label = formatWorkingDuration(elapsed, row.model, !row.live);
   const endedAt = !row.live && row.startedAt != null && row.durationMs != null ? row.startedAt + row.durationMs : null;
   const outcome = row.outcome === 'interrupted' ? S.interrupted : row.outcome === 'failed' ? S.failed : row.outcome === 'usage-limited' ? S.usageLimited : null;
   return (
-    <div className="wmux-chatv2-footer" data-live={row.live || undefined} data-waiting={(row.live && row.waiting) || undefined} data-enter={enter || undefined} aria-live={row.live ? 'off' : undefined}>
+    <div className="wmux-chatv2-footer" data-live={row.live || undefined} data-enter={enter || undefined} aria-live={row.live ? 'off' : undefined}>
       {row.live && <span className="wmux-chatv2-live-dot" aria-hidden />}
       <span>{label}</span>
       {endedAt != null && <><span aria-hidden>·</span><span>{formatClockTime(endedAt)}</span></>}
@@ -642,6 +639,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, cwd, act
   /** A member of a tool run: its done check is the run's. */
   inRun?: boolean;
 }) {
+  useT(); // The strings read the language as they render: a memoised row follows a switch too.
   const active = { 'data-find-active': findActive || undefined, 'data-enter': enter || undefined };
   const entering = { 'data-enter': enter || undefined };
   switch (row.kind) {
@@ -703,7 +701,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, cwd, act
     case 'meta':
       return <div className="wmux-chatv2-meta" {...entering}>{row.block.text}</div>;
     case 'question':
-      return <QuestionCard prompt={row.prompt} onAnswer={actions.answer} enter={enter} />;
+      return <QuestionCard prompt={row.prompt} blockId={row.blockId} findActive={findActive} onAnswer={actions.answer} enter={enter} />;
     case 'footer':
       return <TurnFooter row={row} enter={enter} />;
   }

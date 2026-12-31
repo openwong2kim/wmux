@@ -56,6 +56,8 @@ export interface FanOutToolDeps {
   /** List `pc` and `root` (tasks on another PC). Only a pane caller may use
    *  them, so a bot or commander surface does not list them. */
   remotePc?: boolean;
+  /** A bot's surface: lists `work_item`, which main takes from a bot alone. */
+  bot?: boolean;
 }
 
 const FANOUT_START_SHAPE = {
@@ -63,20 +65,20 @@ const FANOUT_START_SHAPE = {
     .string()
     .min(1)
     .describe(
-      'Required. Makes a retried start safe AND is the poll handle: re-send the same key for { status: "awaiting_approval" | "running" }, then { status: "completed", result }. Use a fresh key for a new fan-out.',
+      'Makes a retried start safe AND is the poll handle: re-send the same key for { status: "awaiting_approval" | "running" }, then { status: "completed", result }. Use a fresh key for a new fan-out.',
     ),
   titles: z
     .array(z.string().min(1).max(256))
     .min(1)
     .max(FANOUT_MAX_TASKS)
     .describe(
-      `One title per task; the array length IS the task count (max ${FANOUT_MAX_TASKS}). Each title seeds the branch name (wtask/<slug>) and the mission channel topic.`,
+      'One title per task; the array length IS the task count. Each title seeds the branch name (wtask/<slug>) and the mission channel topic.',
     ),
   prompt: z
     .string()
     .optional()
     .describe(
-      `Shared prompt sent to every task. Optional — with none, each task still gets its worktree, branch and agent pane to be typed into. Max ${FANOUT_PROMPT_MAX_BYTES} bytes.`,
+      `Shared prompt sent to every task. Optional: with none, each task still gets its worktree, branch and agent pane. Max ${FANOUT_PROMPT_MAX_BYTES} bytes.`,
     ),
   task_prompts: z
     .array(z.string())
@@ -159,6 +161,11 @@ const FANOUT_REMOTE_SHAPE = {
   root: z.string().max(64).optional().describe('With pc: a folder id it allows (same list).'),
 };
 
+/** fanout_start's work item (bots only). No description: the bots' tool list
+ *  has a byte budget, and their role prompt says what it is (roles/common.ts);
+ *  main checks the number. */
+const FANOUT_BOT_SHAPE = { work_item: z.number().optional() };
+
 /** Register the fan-out tool on the given MCP server. */
 /** The accept's `warnings`, defensively: an unknown shape yields none. */
 function readWarnings(result: unknown): string[] {
@@ -184,7 +191,7 @@ export function registerFanOutTools(server: McpServer, deps: FanOutToolDeps): vo
       'No approval prompt unless the user turned it on, or the caller is itself a task and no live cap is set (unanswered: denied/timeout). A task fans out again only while the user\'s fan-out depth allows its level: its tasks branch from its checkout, and it takes their work with task_adopt instead of them pushing. A live or hourly cap the user set refuses it. ' +
       'Repository and owner come from your verified identity: fan-out runs in YOUR repository and is refused without it. A preset may skip the worktree (each task gets its own folder). ' +
       'An accept or completed poll may carry `warnings` (also as WARNING lines): it ran, but its reports may not reach you or the tasks did not start from a fresh origin commit — act on it.',
-    deps.remotePc ? { ...FANOUT_START_SHAPE, ...FANOUT_REMOTE_SHAPE } : FANOUT_START_SHAPE,
+    { ...FANOUT_START_SHAPE, ...(deps.remotePc ? FANOUT_REMOTE_SHAPE : {}), ...(deps.bot ? FANOUT_BOT_SHAPE : {}) },
     async ({ idempotency_key, titles, prompt, task_prompts, roles, preset, agents, files, depends_on, cancel_pending, checkout, secret_names, connectors, thread_id, ...rest }) => {
       const params: Record<string, unknown> = {
         idempotencyKey: idempotency_key,
@@ -204,7 +211,8 @@ export function registerFanOutTools(server: McpServer, deps: FanOutToolDeps): vo
       if (secret_names !== undefined) params['secretNames'] = secret_names;
       if (connectors !== undefined) params['connectors'] = connectors;
       if (thread_id !== undefined) params['threadId'] = thread_id;
-      const { pc, root } = rest as { pc?: string; root?: string };
+      const { pc, root, work_item } = rest as { pc?: string; root?: string; work_item?: number };
+      if (work_item !== undefined) params['workItem'] = work_item;
       if (pc !== undefined) params['pc'] = pc;
       if (root !== undefined) params['root'] = root;
       // The verified ptyId is the whole identity basis for this call — the

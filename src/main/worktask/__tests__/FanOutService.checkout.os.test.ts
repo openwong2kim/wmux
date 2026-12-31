@@ -295,6 +295,21 @@ describe('FanOutService — detached checkout + dispatch record', () => {
     expect(row!.summary).toContain('its worktree was removed');
   });
 
+  it('onTaskRegistered is told of each started task once its row is there, before the next one waits; a throw fails nothing', async () => {
+    const r = rig();
+    const order: string[] = [];
+    const res = await r.svc.start({
+      ...base,
+      titles: ['first', 'second', 'third'],
+      checkout: { sha: SHA, detached: true },
+      awaitLaunchSlot: async (t) => { order.push(`slot:${t.title}`); return { ok: true, release: () => undefined }; },
+      mayLaunch: (t) => (t?.index === 1 ? 'work item #3 was cancelled by the owner.' : null),
+      onTaskRegistered: async (id) => { order.push(`told:${ledger.get(id)?.title}`); throw new Error('disk full'); },
+    });
+    expect(order).toEqual(['slot:first', 'told:first', 'slot:second', 'slot:third', 'told:third']);
+    expect(res.tasks.map((t) => t.ok)).toEqual([true, false, true]);
+  });
+
   it('a launch refused for a secret it cannot grant rolls its worktree back and writes the row', async () => {
     const r = rig();
     const res = await r.svc.start({

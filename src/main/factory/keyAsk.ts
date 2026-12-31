@@ -106,7 +106,8 @@ export function keyAskFingerprint(a: Fingerprinted): string {
   // The white space around a text is no part of the task (fanout.rpc trims it).
   // The same words to the same worker are one question, with a message or a
   // resume: a resume whose words did not get in goes on as a message.
-  const args = JSON.stringify(a.words ? { taskId: a.words.taskId, text: a.words.text } : a.args, (_k, v: unknown) => (typeof v === 'string' ? v.trim() : v));
+  // The work item is no part of the task either (heldFanoutFingerprint).
+  const args = JSON.stringify(a.words ? { taskId: a.words.taskId, text: a.words.text } : { ...a.args, work_item: undefined }, (_k, v: unknown) => (typeof v === 'string' ? v.trim() : v));
   return createHash('sha256').update(JSON.stringify([a.botId, args, a.items.map((i) => `${i.kind}:${i.id}`).sort(), connectors])).digest('hex');
 }
 
@@ -292,7 +293,13 @@ export class KeyAsks {
     };
     const r = approvals.askKeyUse(a.bot, { keyUse, payloadHash: fingerprint, title: reason.title, notice: reason.notice });
     if (!r.ok) return r.message;
-    if (r.duplicate) return `the owner has the card for exactly this already (${reason.subject}). Nothing started. End the turn: you are woken once they answer`;
+    if (r.duplicate) {
+      // The same tasks, asked for another work item since: the wake after the
+      // yes carries the latest.
+      const open = this.open.get(r.request.requestId);
+      if (open && !a.words) open.request = { ...open.request, args };
+      return `the owner has the card for exactly this already (${reason.subject}). Nothing started. End the turn: you are woken once they answer`;
+    }
     // Told of the answer where it asked.
     this.open.set(r.request.requestId, { ...a, fingerprint, ...(a.words ? { request: { ...a.request, threadId: r.request.threadId } } : {}) });
     this.records = [...this.records, {

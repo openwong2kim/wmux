@@ -228,7 +228,7 @@ describe('sending while the agent works', () => {
 });
 
 describe('approval hint', () => {
-  it('says the agent waits for approval and Answer in Terminal switches to the terminal', async () => {
+  it('says the agent waits for approval, and its link opens the terminal', async () => {
     fixture.extra = { agentAlive: true, agentStatus: 'awaiting_input', terminal: claude() };
     const onTerminal = vi.fn();
     await act(async () => root.render(<ChatView ptyId="pty-1" active onTerminal={onTerminal} />));
@@ -239,10 +239,12 @@ describe('approval hint', () => {
     expect(onTerminal).toHaveBeenCalledTimes(1);
   });
 
-  it('labels itself as the terminal-linked chat', async () => {
+  it('says it is the terminal-linked chat in an info mark\u2019s tooltip and name, not in a label', async () => {
     await render();
-    const badge = host.querySelector('.wmux-chat-kind')!;
-    expect(badge.textContent).toBe('chat.kind.terminal');
-    expect(badge.getAttribute('title')).toBe('chat.kind.terminalHint');
+    const mark = host.querySelector('.wmux-chat-kind') as HTMLElement;
+    expect(mark.textContent).toBe('');
+    expect(mark.title).toBe('chat.kind.terminal. chat.kind.terminalHint');
+    expect(mark.getAttribute('aria-label')).toBe(mark.title);
+    expect(mark.tabIndex).toBe(0);
   });
 });
