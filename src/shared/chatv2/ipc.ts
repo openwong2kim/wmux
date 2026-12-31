@@ -130,8 +130,8 @@
  * - Fail-closed: when there is no registry or `noteNativeDecision` returns
  *   null, the host at once calls `driver.answer(deny)` and emits
  *   `approval.resolved` / `question.resolved` with `cancelled`. A record on
- *   the `none` channel (native phone decisions switched off) stays a
- *   view-only card for the phone; the desktop still answers it through
+ *   the `none` channel (native phone decisions switched off, or a request a
+ *   phone may only deny: `phoneRequest.ts`) is allowed on the desktop, through
  *   `answer`, with the same arming delay.
  * - The event carries the whole request (`ApprovalRequest`), and `answer` names
  *   the text it was given for by its `digest`. A request raised again under the

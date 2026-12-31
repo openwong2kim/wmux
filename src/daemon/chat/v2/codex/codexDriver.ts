@@ -51,6 +51,7 @@ import {
   commandJudged,
   commandRequest,
   commandSummary,
+  commandPhonePartial,
   denyDecision,
   fileChangeCard,
   fileChangeParams,
@@ -58,6 +59,7 @@ import {
   fileChangeRequest,
   fileChangesOf,
   permissionsCard,
+  phoneFileEdits,
   permissionsRequest,
   str,
   type CodexFileChange,
@@ -115,6 +117,8 @@ export class CodexDriver implements ChatV2Driver {
   private readonly backend: ChildBackend;
   private sink: ChatV2DriverSink | null = null;
   private cwd = '';
+  /** The same folder as Codex names it (a link in the path resolved). */
+  private threadCwd = '';
   private threadId = '';
   private nextRpcId = 0;
   private revisions = 0;
@@ -199,7 +203,9 @@ export class CodexDriver implements ChatV2Driver {
         ...(spec.model ? { model: spec.model } : {}),
         ...(resume ? { threadId: spec.providerSession.id } : {}),
       };
-      const thread = asRecord(asRecord(await this.call(resume ? 'thread/resume' : 'thread/start', params))?.thread);
+      const opened = asRecord(await this.call(resume ? 'thread/resume' : 'thread/start', params));
+      this.threadCwd = str(opened?.cwd);
+      const thread = asRecord(opened?.thread);
       const threadId = str(thread?.id);
       if (!CHATV2_PROVIDER_SESSION_ID.test(threadId) || (resume && threadId !== spec.providerSession.id)) {
         throw new Error('Codex answered with a different conversation.');
@@ -812,7 +818,7 @@ export class CodexDriver implements ChatV2Driver {
         const { request } = written;
         this.pending.set(requestId, { kind: 'command', rpcId: id, deny, revision });
         const command = str(params.command);
-        sink.decision({ kind: 'permission', requestId, revision, question: 'Run this command?', toolName: 'Shell', summary: commandSummary(params), request, critical: gateInputIsCritical({ tool_input: commandJudged(params) }), ...(deny === 'cancel' ? { denyLabel: CODEX_CANCEL_LABEL } : {}) });
+        sink.decision({ kind: 'permission', requestId, revision, question: 'Run this command?', toolName: 'Shell', summary: commandSummary(params), request, critical: gateInputIsCritical({ tool_input: commandJudged(params) }), phonePartial: commandPhonePartial(params, [this.cwd, this.threadCwd]), ...(deny === 'cancel' ? { denyLabel: CODEX_CANCEL_LABEL } : {}) });
         this.emit({ type: 'approval.requested', requestId, title: command || 'Run a command', kind: 'execute', ...(itemId ? { callId: itemId } : {}), ...(command ? { preview: { kind: 'shell', command } } : {}), request });
         return;
       }
@@ -893,7 +899,10 @@ export class CodexDriver implements ChatV2Driver {
       toolName: 'Edit',
       summary: card.summary,
       request,
-      critical: gateInputIsCritical({ tool_input: { changes, asked: pending.params.lines } }),
+      // The files' content is the work, not a command.
+      critical: gateInputIsCritical({ tool_input: [(changes ?? []).map((c) => [c.path, c.movePath, c.unknown]), pending.params.lines] }),
+      ...(changes?.length ? { files: phoneFileEdits(changes, pending.params) } : {}),
+      phonePartial: pending.params.grantsRoot,
       ...(pending.deny === 'cancel' ? { denyLabel: CODEX_CANCEL_LABEL } : {}),
     });
     this.emit({

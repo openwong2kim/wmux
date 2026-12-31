@@ -14,6 +14,7 @@ import { MAX_LINE_CHARS, MAX_PREVIEW_LINES } from '../../../../shared/chatv2/pre
 import type { UserQuestion } from '../../../../shared/chatv2/userQuestion';
 import { TERMINAL_PROMPT_SUMMARY_MAX } from '../../../approvals/terminalPrompt';
 import { fieldLine, type ApprovalText } from '../approvalRequest';
+import type { PhoneFileEdit } from '../phoneRequest';
 import { asRecord } from '../claude/claudeProtocol';
 
 /** The release whose approval semantics were measured. Anything older (or unreadable) is refused. */
@@ -230,6 +231,23 @@ export function commandSummary(params: Record<string, unknown>): string {
   return str(params.command) || 'Run a command';
 }
 
+/** `path` is `folder` or inside it, as both are written. */
+function inside(path: string, folder: string): boolean {
+  return !!folder && (path === folder || path.startsWith(`${folder}/`) || path.startsWith(`${folder}\\`)) && !/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(path);
+}
+
+/**
+ * A command a phone may only deny: it runs in none of the chat's `folders`,
+ * asks for more permissions, or names neither its command nor the network
+ * host it is about.
+ */
+export function commandPhonePartial(params: Record<string, unknown>, folders: readonly string[]): boolean {
+  const network = asRecord(params.networkApprovalContext);
+  return !(str(params.command).trim() || (network && str(network.host) && str(network.protocol)))
+    || (params.cwd != null && !folders.some((folder) => inside(str(params.cwd), folder)))
+    || params.additionalPermissions != null;
+}
+
 // --- the whole request ----------------------------------------------------
 
 /** What every approval request names besides what it asks (`reason`: the agent's words). */
@@ -238,7 +256,7 @@ const REQUEST_PARAMS = ['threadId', 'turnId', 'itemId', 'startedAtMs', 'reason']
 const COMMAND_PARAMS = [...REQUEST_PARAMS, 'approvalId', 'commandActions', 'proposedExecpolicyAmendment', 'proposedNetworkPolicyAmendments', 'availableDecisions'];
 
 /** A path on one line, as it is unless it would break the line. */
-function pathText(path: string): string {
+export function pathText(path: string): string {
   // eslint-disable-next-line no-control-regex -- finding them is the point
   return /[\x00-\x1f\x7f\u2028\u2029]/.test(path) ? JSON.stringify(path) : path;
 }
@@ -283,6 +301,22 @@ export function commandRequest(params: Record<string, unknown>, cwd: string): Ap
   return { tool: input ? 'Shell input' : 'Shell', text: [...lines, ...unknown].join('\n') || 'No command was given', incomplete };
 }
 
+/** The changes as a phone is told them: files and sizes, and what else the request asks. */
+export function phoneFileEdits(changes: CodexFileChange[], params: { lines: string[] }): { edits: PhoneFileEdit[]; rest: string[] } {
+  return {
+    edits: changes.map((change) => {
+      const { additions, deletions } = changeLines(change);
+      return {
+        kind: change.kind === 'add' ? 'write' : change.kind === 'delete' ? 'delete' : 'edit',
+        path: change.path,
+        ...(change.movePath ? { movePath: change.movePath } : {}),
+        ...(change.diff || change.kind !== 'update' ? { added: additions, removed: deletions } : {}),
+      };
+    }),
+    rest: [...params.lines, ...changes.flatMap((change) => change.unknown ?? [])],
+  };
+}
+
 /** What a command approval is judged by: its params, and a command that came in parts as one line. */
 export function commandJudged(params: Record<string, unknown>): unknown {
   return Array.isArray(params.command) ? [params, `${params.command.filter((part) => typeof part === 'string').join(' ')} `] : params;
@@ -296,11 +330,11 @@ function markedLines(text: string, mark: '+' | '-'): string {
 }
 
 /** What a file-change approval's own params ask besides its item's changes. */
-export function fileChangeParams(params: Record<string, unknown>): { lines: string[]; unknown: boolean } {
+export function fileChangeParams(params: Record<string, unknown>): { lines: string[]; unknown: boolean; grantsRoot: boolean } {
   const unwritten: ApprovalText['incomplete'] = [];
   const unknown = unknownParams(params, [...REQUEST_PARAMS, 'grantRoot', 'availableDecisions']);
   const root = params.grantRoot != null ? [fieldLine('grantRoot', params.grantRoot, unwritten)] : [];
-  return { lines: [...root, ...unknown], unknown: unknown.length > 0 || unwritten.length > 0 };
+  return { lines: [...root, ...unknown], unknown: unknown.length > 0 || unwritten.length > 0, grantsRoot: params.grantRoot != null };
 }
 
 /**

@@ -23,12 +23,14 @@ import {
 import {
   extractToolPreview,
   isAgentToolName,
+  lineCounts,
   titleFromToolInput,
 } from '../../../../shared/chatv2/preview';
 import { streamTextDelta } from '../../../../shared/chatv2/streamText';
 import type { ApprovalDecision } from '../../../../shared/chatv2/harnessEvents';
 import type { ChatV2RunMode } from '../../../../shared/chatv2/ipc';
 import { fieldLine, readableJson, type ApprovalText } from '../approvalRequest';
+import type { PhoneFileEdit } from '../phoneRequest';
 
 /** Production setting sources: the user's own hooks, rules and MCP servers apply. */
 export const CLAUDE_SETTING_SOURCES = 'user,project,local';
@@ -999,7 +1001,64 @@ export function claudeApprovalText(
   };
 }
 
-/** The approval card's line for a phone: the input itself, and a cut is marked. */
+/** The agent's own file tools: the field that names the file, and the ones that hold its content or are told in the line. */
+const FILE_TOOLS = new Map([
+  ['Edit', { path: 'file_path', told: ['old_string', 'new_string', 'replace_all'] }],
+  ['MultiEdit', { path: 'file_path', told: ['edits'] }],
+  ['Write', { path: 'file_path', told: ['content'] }],
+  ['NotebookEdit', { path: 'notebook_path', told: ['new_source', 'cell_id', 'cell_number', 'cell_type', 'edit_mode'] }],
+]);
+
+/**
+ * A call of the agent's own file tools as a phone is told it, and what it is
+ * judged by: its path and its other fields, not the content. Undefined for
+ * any other tool, and for an input that is not in the tool's shape.
+ */
+export function claudeFileEdit(toolName: string, input: Record<string, unknown>): { files: { edits: PhoneFileEdit[]; rest: string[] }; judged: unknown } | undefined {
+  const tool = FILE_TOOLS.get(toolName);
+  const path = tool && input[tool.path];
+  if (!tool || typeof path !== 'string' || !path) return undefined;
+  const edit = toolName === 'Write' ? writeOf(input) : toolName === 'NotebookEdit' ? cellOf(input)
+    : editsOf(toolName === 'Edit' ? [input] : input.edits);
+  if (!edit) return undefined;
+  const rest = Object.entries(input).filter(([name]) => name !== tool.path && !tool.told.includes(name)).map(([name, value]) => fieldLine(name, value));
+  return { files: { edits: [{ path, ...edit }], rest }, judged: [path, rest] };
+}
+
+function writeOf(input: Record<string, unknown>): Omit<PhoneFileEdit, 'path'> | undefined {
+  return typeof input.content === 'string' ? { kind: 'write', added: lineCounts('', input.content).additions } : undefined;
+}
+
+function editsOf(edits: unknown): Omit<PhoneFileEdit, 'path'> | undefined {
+  if (!Array.isArray(edits) || !edits.length) return undefined;
+  let added = 0;
+  let removed = 0;
+  let everywhere = false;
+  for (const edit of edits) {
+    const from = (edit as Record<string, unknown> | null)?.old_string;
+    const to = (edit as Record<string, unknown> | null)?.new_string;
+    if (typeof from !== 'string' || typeof to !== 'string') return undefined;
+    const counts = lineCounts(from, to);
+    added += counts.additions;
+    removed += counts.deletions;
+    // Anything but a plain "no" may be read as a yes.
+    everywhere ||= ![undefined, null, false, 'false'].includes((edit as { replace_all?: never }).replace_all);
+  }
+  return { kind: 'edit', added, removed, ...(everywhere ? { everywhere } : {}) };
+}
+
+function cellOf(input: Record<string, unknown>): Omit<PhoneFileEdit, 'path'> | undefined {
+  const { new_source: source = '', edit_mode: mode = 'replace' } = input;
+  const type = input.cell_type ?? 'code';
+  if (typeof source !== 'string' || !['replace', 'insert', 'delete'].includes(mode as string) || !['code', 'markdown'].includes(type as string)) return undefined;
+  const id = input.cell_id ?? input.cell_number;
+  const cell = id == null ? 'a cell' : `cell ${JSON.stringify(id)}`;
+  if (mode === 'delete') return { kind: 'edit', part: `deletes ${cell}` };
+  const count = lineCounts('', source).additions;
+  return { kind: 'edit', part: `${mode === 'insert' ? `a new ${type} cell` : `replaces ${cell}`}, ${count} ${count === 1 ? 'line' : 'lines'}` };
+}
+
+/** The approval card's line where it is cut short: the input itself, and a cut is marked. */
 export function summarizeApproval(
   toolName: string,
   input: Record<string, unknown>,

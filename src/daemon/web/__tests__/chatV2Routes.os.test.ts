@@ -103,6 +103,7 @@ describe('phone chat routes for a chat-v2 record', () => {
     const registry: ApprovalRegistryApi = {
       list: () => ({ pending: approvals.filter((r) => r.state === 'pending'), recentlyResolved: [] }),
       pendingCount: () => approvals.length,
+      nativeRequestText: (id) => (id === 'apr_long' ? 'make build\nmake test' : undefined),
       resolve: async () => ({ ok: false, reason: 'not-found' }),
       onEvent: () => () => undefined,
     };
@@ -299,6 +300,25 @@ describe('phone chat routes for a chat-v2 record', () => {
     pushListeners[0]({ paneId: 's1', chatSessionId: 'c1', epoch: EPOCH, events: [], blockCount: 2, lastBlockId: '2.1', touchedFrom: 1 });
     expect(await events.until('event: chat.unblocked')).toContain('event: chat.unblocked');
     events.close();
+  });
+
+  it('gives a pending request\'s whole text and what a view-only card takes to a client that draws it, and the short line to any other', async () => {
+    const row = { id: 'apr_long', sessionId: 's1', agent: 'claude', kind: 'terminal_prompt', state: 'pending', createdAt: 1, toolName: 'Bash', summary: 'make build ↵ make test',
+      channel: 'none', viewOnly: true, native: { adapter: 'claude', via: 'chat-v2', requestId: 'r1', threadId: 'c1', relayId: EPOCH } };
+    approvals.push(row as unknown as ApprovalRequest);
+    const list = async (token: string, caps?: string) => ((await (await fetch(`${base()}/api/approvals`, {
+      headers: auth(token, caps ? { 'x-wmux-client-caps': caps } : {}),
+    })).json()) as { pending: Array<Record<string, unknown>> }).pending[0];
+    let token = await start({ allowInput: true });
+    const all = 'terminal-prompt-answer, terminal-prompt-decline';
+    expect(await list(token, all)).toMatchObject({ summary: 'make build\nmake test', reason: 'Answer this at the computer, or deny it here.' });
+    expect(await list(token, 'terminal-prompt-answer')).toMatchObject({ summary: 'make build\nmake test', reason: 'Answer this at the computer.' });
+    const plain = await list(token);
+    expect(plain).toMatchObject({ summary: 'make build ↵ make test' });
+    for (const field of ['reason', 'viewOnly', 'native', 'choices']) expect(plain).not.toHaveProperty(field);
+    await server.stop();
+    token = await start({ allowInput: false });
+    expect(await list(token, all)).toMatchObject({ reason: 'Answer this at the computer.' });
   });
 
   it('ignores a claude approval of another conversation or an earlier load', async () => {

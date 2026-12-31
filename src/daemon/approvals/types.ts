@@ -250,6 +250,11 @@ export interface ApprovalRequest {
    */
   native?: NativeDecisionRef;
   /**
+   * `channel: 'none'` by the maker's choice: a device sees the card and can
+   * only deny it, though native decisions are switched on. Daemon-internal.
+   */
+  viewOnly?: true;
+  /**
    * The structured decision a `decision-v2` client renders and answers through
    * `POST /api/approvals/:id/answer`. Agent-authored text inside: render it as
    * text, never as markup.
@@ -963,4 +968,6 @@ export interface ApprovalRegistryApi {
    * a registry that predates it still type-checks.
    */
   terminalPromptDetail?(id: string): TerminalPromptDetail | null;
+  /** The whole text of a pending native request; its record has a short `summary`. */
+  nativeRequestText?(id: string): string | undefined;
 }

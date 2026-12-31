@@ -70,6 +70,7 @@ import {
   statusTextFromSystem,
   streamDeltaFromEvent,
   stringField,
+  claudeFileEdit,
   summarizeApproval,
   summarizeToolRequest,
   taskListFromTodos,
@@ -874,8 +875,9 @@ export class ClaudeDriver implements ChatV2Driver {
     // Built whole before anything waits on it: what throws here is refused (`refuseUnshown`).
     const request = approvalRequest(claudeApprovalText(control.toolName, control.input), { requestId: control.requestId });
     const summary = summarizeApproval(toolName, input);
-    // The input's values as they are, and the text, which has its field names too.
-    const critical = gateInputIsCritical({ tool_name: toolName, tool_input: [input, request.text] });
+    const file = claudeFileEdit(toolName, input);
+    // The input's values as they are, and the text, which has its field names too. A file's content is the work, not a command.
+    const critical = gateInputIsCritical({ tool_name: toolName, tool_input: file ? file.judged : [input, request.text] });
     const title = toolTitle(toolName, input);
     const preview = previewFromTool(toolName, input);
     this.applyKnownToolInput(toolName, input, control.toolUseId);
@@ -888,6 +890,7 @@ export class ClaudeDriver implements ChatV2Driver {
       summary,
       request,
       critical,
+      ...(file ? { files: file.files } : {}),
     });
     this.emit({
       type: 'approval.requested',

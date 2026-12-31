@@ -179,7 +179,7 @@ describe('chat v2 host: a Codex chat', () => {
     expect(first.native?.requestId).toMatch(/^[0-9a-f]{16}\.3$/);
     // The diff arrives: the card is raised again, a new record with a new revision.
     r.fake().note('item/started', { item: { type: 'fileChange', id: 'fc_1', status: 'inProgress', changes: [{ path: `${dir}/a.txt`, kind: { type: 'update' }, diff: DIFF }] } });
-    await until(() => r.pending()[0]?.summary === 'a.txt +1 −1');
+    await until(() => r.pending()[0]?.summary === 'Edit a.txt, +1 −1');
     const second = r.pending()[0];
     expect(r.pending()).toHaveLength(1);
     expect(second.native?.requestId).toBe(first.native?.requestId);

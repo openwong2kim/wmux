@@ -47,3 +47,40 @@ export function boundRecordText(raw: unknown, max: number): string | undefined {
   if (!clean) return undefined;
   return clean.length > max ? clean.slice(0, max) + '…' : clean;
 }
+
+/**
+ * Longest text of a native request a device is sent, in characters and in
+ * lines: about as tall as each other on a phone.
+ */
+export const NATIVE_TEXT_MAX = 4_000;
+export const NATIVE_TEXT_MAX_LINES = 100;
+
+/**
+ * What plain text cannot show as it is: control characters other than a line
+ * break and a tab, the other line separators, and characters that reorder the
+ * text or have no width.
+ */
+// eslint-disable-next-line no-control-regex, no-misleading-character-class -- matching them is the point
+const UNSHOWN = /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Zl}\p{Zp}\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\uffa0]/gu;
+/** A joiner where text needs one: inside an emoji, or between letters of a script that joins them. */
+const NEEDED_JOINER = new RegExp([
+  String.raw`(?<=[\p{Extended_Pictographic}\ufe0f\u{1f3fb}-\u{1f3ff}])\u200d(?=\p{Extended_Pictographic})`,
+  ...['Arabic', 'Syriac', 'Devanagari', 'Bengali', 'Gurmukhi', 'Gujarati', 'Oriya', 'Tamil', 'Telugu', 'Kannada', 'Malayalam', 'Sinhala', 'Khmer', 'Myanmar']
+    .map((script) => String.raw`(?<=\p{Script=${script}})[\u200c\u200d](?=\p{Script=${script}})`),
+].join('|'), 'gu');
+
+/**
+ * A native request's text as a device is sent it: line breaks and tabs kept,
+ * every character it could not show written as `[U+202E]`, and a cut marked.
+ * `whole`: nothing was cut or written differently.
+ */
+export function nativeText(raw: string): { text: string; whole: boolean } {
+  const needed = new Set([...raw.matchAll(NEEDED_JOINER)].map((match) => match.index));
+  const shown = raw.replace(UNSHOWN, (char, at: number) => (needed.has(at) ? char
+    : `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`));
+  let text = shown.split('\n', NATIVE_TEXT_MAX_LINES).join('\n');
+  // Never half of a character.
+  if (text.length > NATIVE_TEXT_MAX) text = text.slice(0, NATIVE_TEXT_MAX).replace(/[\ud800-\udbff]$/, '');
+  if (text !== shown) text += '…';
+  return { text, whole: text === raw && raw.trim() !== '' };
+}

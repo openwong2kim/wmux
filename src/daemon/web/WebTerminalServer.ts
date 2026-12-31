@@ -8877,7 +8877,7 @@ export class WebTerminalServer {
     // A native decision is answered through the agent's server, with no
     // `pressedAt`: resolved is the answer.
     const answeredHere = (r: ApprovalRequest): boolean => r.kind !== 'terminal_prompt' || r.pressedAt !== undefined
-      || (r.channel === 'native-rpc' && r.state === 'resolved')
+      || ((r.channel === 'native-rpc' || r.viewOnly) && r.state === 'resolved')
       // A plan answered with feedback (stepwise keys, no `pressedAt`).
       || (r.step?.status === 'done' && r.state === 'resolved')
       // Answered by a key typed into the pane: only for a client that reads it.
@@ -8895,7 +8895,10 @@ export class WebTerminalServer {
       if (this.isBrainApproval(r.sessionId) && this.moaSession(r.sessionId)) this.rememberMoaCard(r.id);
     }
     return this.json(res, 200, {
-      pending: listed.pending.filter(visible).map((r) => approvalWire(this.deviceView(principal, r), caps, otherMaxCells(r))),
+      pending: listed.pending.filter(visible).map((r) => approvalWire(this.deviceView(principal, r), caps, otherMaxCells(r), {
+        text: approvals.nativeRequestText?.(r.id),
+        mayDeny: this.mayInput(principal),
+      })),
       recentlyResolved: listed.recentlyResolved.filter(visible).filter(answeredHere).map((r) => approvalWire(this.deviceView(principal, r), caps)),
     });
   }
@@ -11518,7 +11521,17 @@ function decisionV2Wire(r: ApprovalRequest, caps: ClientCaps, otherMaxCells?: nu
   };
 }
 
-function approvalWire(r: ApprovalRequest, caps: ClientCaps = { terminalPromptAnswer: false }, otherMaxCells?: number): Record<string, unknown> {
+/** The line a card shows that a device can only look at, or only deny. */
+const VIEW_ONLY = 'Answer this at the computer.';
+const VIEW_ONLY_MAY_DENY = 'Answer this at the computer, or deny it here.';
+
+/** `card`: what a pending card alone shows — a chat request's whole text, and whether this caller may decline it. */
+function approvalWire(
+  r: ApprovalRequest,
+  caps: ClientCaps = { terminalPromptAnswer: false },
+  otherMaxCells?: number,
+  card?: { text: string | undefined; mayDeny: boolean },
+): Record<string, unknown> {
   // The agent's own terminal dialog, projected per caller. An older client (no
   // capability) gets the informational card only — kind, tool, summary — so it
   // can never render controls for a dialog it cannot answer. A capable client
@@ -11528,6 +11541,9 @@ function approvalWire(r: ApprovalRequest, caps: ClientCaps = { terminalPromptAns
     // Once the one answer is in (`pressedAt`), or the record is settled, the
     // dialog stays readable but there is nothing left to press.
     const answerable = parsed && r.pressedAt === undefined && r.state === 'pending';
+    // Only a client that draws the card's controls gets the long text; the rest keep the short line.
+    const summary = (caps.terminalPromptAnswer ? card?.text : undefined) ?? r.summary;
+    const viewOnly = caps.terminalPromptAnswer && r.viewOnly && r.state === 'pending';
     return {
       id: r.id,
       sessionId: r.sessionId,
@@ -11537,7 +11553,8 @@ function approvalWire(r: ApprovalRequest, caps: ClientCaps = { terminalPromptAns
       createdAt: r.createdAt,
       ...(r.workspaceId ? { workspaceId: r.workspaceId } : {}),
       ...(r.toolName ? { toolName: r.toolName } : {}),
-      ...(r.summary ? { summary: r.summary } : {}),
+      ...(summary ? { summary } : {}),
+      ...(viewOnly ? { reason: card?.mayDeny && caps.terminalPromptDecline ? VIEW_ONLY_MAY_DENY : VIEW_ONLY } : {}),
       // Packages the command installs that the project lacks: one quiet line,
       // informational only (see ApprovalRequest.newPackages).
       ...(r.newPackages ? { newPackages: r.newPackages } : {}),

@@ -314,6 +314,17 @@ input. A long one is cut to 8 KiB on the block and read in full through `bodies`
 answer can name the text it was given for by its `digest`: an allow for a text
 that has been replaced is refused.
 
+A phone is shown the same text, up to 4,000 characters or 100 lines, and can
+allow or deny it there. For the agent's own file tools it is shown each file
+and its size instead: `Edit src/a.ts, +3 −1`, `Write src/a.ts, 40 lines,
+replaces the file`. Some requests can only be denied on the phone and are
+allowed at the computer: longer ones, text with control characters or with
+characters that are invisible or reorder it, a request to run outside the
+agent's sandbox, a file outside the chat's folder, and a Codex request that
+names no command, runs outside the chat's folder, or asks for more permissions
+or a whole folder. The destructive mark looks at commands, connector calls and
+paths, not at the content the agent writes into a file.
+
 The driver loads your user, project and local Claude Code settings, as `claude`
 in a terminal does. A tool call your `permissions.allow` rules (or the session's
 permission mode) already allow runs without a card, exactly as it would run

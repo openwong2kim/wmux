@@ -783,6 +783,12 @@ function parseGitPatch(text: string): {
   };
 }
 
+/** How many lines a change from one text to another adds and removes. */
+export function lineCounts(oldText: string, newText: string): { additions: number; deletions: number } {
+  const { additions, deletions } = compactDiff(oldText, newText);
+  return { additions, deletions };
+}
+
 function compactDiff(
   oldText: string | undefined,
   newText: string,

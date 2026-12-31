@@ -13,6 +13,7 @@
  *     HarnessEvents and back. It never touches the registry, the store or a
  *     socket.
  */
+import type { PhoneFileEdit } from './phoneRequest';
 import type { DaemonEvent } from '../../../shared/rpc';
 import type { HarnessEvent } from '../../../shared/chatv2/harnessEvents';
 import {
@@ -122,6 +123,14 @@ export type ChatV2DriverDecision =
       revision?: string;
       /** The same `request` the event carries: an allow must name its digest when it names one. */
       request: ApprovalRequest;
+      /**
+       * The agent's own file tools: a phone is shown each file's name and size
+       * (`phoneRequest.ts`), then the `rest` of the request line by line,
+       * instead of `request.text`.
+       */
+      files?: { edits: PhoneFileEdit[]; rest: string[] };
+      /** More is asked than a phone should decide on (a folder outside the chat's, a missing command, a whole folder): it can only deny. */
+      phonePartial?: boolean;
       /** The whole request names a destructive action (`summary` is a cut line of it). */
       critical: boolean;
     }
