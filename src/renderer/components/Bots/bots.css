@@ -1134,8 +1134,14 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
      step holds in every look and a custom theme (settingsGround.test.ts). */
   background: var(--bots-fill);
   --bots-raise: color-mix(in srgb, white 12%, var(--bg-base));
-  --text-muted: var(--text-subtle);
+  /* A row's line may be a warning: muted text is lifted to 4.5:1 on both. */
+  --bots-lift: 22%;
+  --bots-sub: color-mix(in srgb, var(--text-main) var(--bots-lift), var(--text-sub));
 }
+:root:is([data-theme="nightowl"], [data-theme="gruvbox-dark-hard"]) .wmux-bot-settings { --bots-lift: 45%; }
+.wmux-bot-settings > * { --text-sub: var(--bots-sub); }
+.wmux-bot-settings,
+.wmux-bot-settings .wmux-bots-group { --text-muted: color-mix(in srgb, var(--text-main) var(--bots-lift), var(--text-subtle)); }
 .wmux-bot-settings .wmux-bots-group { padding: 0; background: transparent; }
 .wmux-bots-round.wmux-bot-settings-back { position: absolute; left: 16px; top: 14px; z-index: 2; }
 .wmux-bot-settings-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scroll-padding-top: 64px; outline: none; }

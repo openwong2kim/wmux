@@ -792,7 +792,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   it with its Fix, its details, and Change engine where only that helps. The
   page's ground is `--bots-fill`; the groups are plain raised cards on it (white
   12% on `--bg-base` here, 20px), with no ring, fill or hairline around them,
-  and a field in a card is `--bots-fill` again. The
+  and a field in a card is `--bots-fill` again. Muted text is lifted towards
+  `--text-main` so that a row's line reads at 4.5:1 on both
+  (settingsGround.test.ts). The
   `GroupCard`s stand under 14px / 500 muted names:
   - *What it can do:* Run commands and keep files (Keep files where no
     commands run), Search the web, Look around, Who can ask, the panes handed to
