@@ -52,6 +52,55 @@ describe('buildWakePrompt — a message that asks for a skill', () => {
   });
 });
 
+describe('buildWakePrompt — an instruction is said back before the work', () => {
+  const SAID = 'say it back before any other tool call';
+  const AGAIN = 'post it first all the same, and wmux keeps one card';
+  const item = (reason: WakeItem['reason'], attempts = 1): WakeItem => ({ id: 'w-1', botId: profile.id, workspaceId: 'ws1', reason, priority: 0, enqueuedAt: 1, attempts, state: 'running' });
+  const human = { kind: 'human', text: 'Write the reply by Friday', source: 'desktop' } as const;
+  const group = { name: 'Ship it', memberIds: [profile.id], spoke: true };
+  const coordinator: BotProfile = { ...profile, template: 'coordinator', role: 'moa' };
+
+  it('the owner\'s message has it: by room_post, the result by room_post too, a question when unclear', () => {
+    const line = buildWakePrompt({ item: item(human), profile }).split('\n').find((l) => l.includes(SAID)) ?? '';
+    expect(line).toContain('one room_post (kind status, title only)');
+    expect(line).toContain('No key or password in it, and nothing as already done.');
+    // A turn that posted a card has its closing text dropped (room.rpc.ts postTurnText).
+    expect(line).toContain('wmux drops the text you end the turn with: post the result with room_post as well, without repeating the sentence.');
+    expect(line).toContain('unclear in a way that changes the result, ask with ask_person instead');
+    expect(line).toContain('A question, small talk, thanks, an answer to your question or a request to stop gets no such card.');
+    expect(line).not.toContain(AGAIN);
+    // It rides on every message of the owner's: keep it short.
+    expect(line.length).toBeLessThan(1_000);
+    // The first post of a later attempt returns the first attempt's card (roomWriter.ts WakeOrdinals).
+    expect(buildWakePrompt({ item: item(human, 2), profile })).toContain(AGAIN);
+  });
+
+  it('no other kind of wake has it', () => {
+    const others: WakeItem['reason'][] = [
+      { kind: 'routine', routineId: 'r-1', dueAt: 1 },
+      { kind: 'facts', factIds: ['task.done:t-1@1'], trigger: { kind: 'task.done' } } as WakeItem['reason'],
+      { kind: 'handoff', handoffId: 'h-1' },
+      { kind: 'mention', cardId: 'c-1', fromBotId: 'bot-00000002' } as WakeItem['reason'],
+      { kind: 'guest', cardId: 'c-1', guestName: 'G', text: 'Do this' } as WakeItem['reason'],
+      { kind: 'schedule', scheduleId: 's-1' },
+      { kind: 'manual', by: 'human' },
+      { kind: 'intro' },
+      { kind: 'look', slot: 1 } as WakeItem['reason'],
+      { kind: 'checkback', items: [1] } as WakeItem['reason'],
+      { kind: 'held_fanout', titles: ['T'], heldAt: 1 } as WakeItem['reason'],
+    ];
+    for (const reason of others) expect(buildWakePrompt({ item: item(reason, 2), profile }), reason.kind).not.toContain(SAID);
+  });
+
+  it('not where a round holds two cards of a bot, nor from every bot of a room at once', () => {
+    expect(buildWakePrompt({ item: item(human), profile, group })).not.toContain(SAID);
+    expect(buildWakePrompt({ item: item({ ...human, room: true, roomWide: true }), profile })).not.toContain(SAID);
+    // A coordinator's posts are no lines of the round (room.rpc.ts inGroupRound).
+    expect(buildWakePrompt({ item: item({ ...human, lead: true }), profile: coordinator, group: { ...group } })).toContain(SAID);
+    expect(buildWakePrompt({ item: item({ ...human, room: true }), profile })).toContain(SAID);
+  });
+});
+
 describe('buildWakePrompt — a look around', () => {
   it('names what this bot reads: its repository, its connected folders, or both', () => {
     const item = { id: 'w-1', botId: profile.id, workspaceId: 'ws1', reason: { kind: 'look', slot: 1 }, priority: 2, enqueuedAt: 1, attempts: 1, state: 'running' } as WakeItem;

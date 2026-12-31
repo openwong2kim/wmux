@@ -242,6 +242,21 @@ function groupTurnMoves(coordinator: boolean): string {
     + (coordinator ? '' : ` A round, from the owner's message to the next one, holds at most ${GROUP_ROUND_LIMITS.LINES} bot cards and ${GROUP_ROUND_LIMITS.LINES_PER_BOT} of yours: past that your post is refused, so end the turn. Bots mention each other at most ${GROUP_ROUND_LIMITS.MENTION_WAVES} deep: a deeper mention is refused and wakes nobody, but your card is still posted.`);
 }
 
+/** The owner's instruction said back before the work. Only a room_post is
+ *  shown while a turn runs (BotRuntime.ts drive drops text before a tool
+ *  call), and a turn that posted a card has its closing text dropped
+ *  (room.rpc.ts postTurnText), so the result is a room_post too. `again`: a
+ *  later attempt, whose first post returns the first attempt's first card
+ *  (roomWriter.ts WakeOrdinals), so that post must be this one again. */
+function readBackLine(again: boolean): string {
+  return 'When this message tells you to do something, say it back before any other tool call: one room_post (kind status, title only), one short sentence with what you will do, by when if they said so, and what you will not do when that matters '
+    + '("I\'ll write the draft and show you before Friday; I won\'t send it"). No key or password in it, and nothing as already done. Then start without waiting for a yes; what needs approval still does. '
+    + 'After that card wmux drops the text you end the turn with: post the result with room_post as well, without repeating the sentence. '
+    + 'When it is unclear in a way that changes the result, ask with ask_person instead. '
+    + 'A question, small talk, thanks, an answer to your question or a request to stop gets no such card.'
+    + (again ? ' An earlier attempt at this turn may have posted it: post it first all the same, and wmux keeps one card.' : '');
+}
+
 /** The group chat a wake runs in, as its prompt names it. */
 export interface WakeGroup {
   /** The owner's name for it (a group made from the room: the room's). */
@@ -580,6 +595,9 @@ export function buildWakePrompt(input: WakePromptInput): string {
       if (group && !group.spoke) {
         lines.push('', 'You have not spoken in this group chat yet: when you answer, begin with one short line that introduces you (your name and what you do), then answer the message.');
       }
+      // Not where it would use up a group round's two cards, nor from every
+      // bot of a room at once.
+      if (!r.roomWide && (!group || isCoordinatorBot(profile))) lines.push('', readBackLine(item.attempts > 1));
       break;
     case 'mention': {
       const h = input.handoff;

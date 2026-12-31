@@ -667,6 +667,18 @@ describe('a turn that ended with plain text: its words become the bot\'s card (r
     expect(r.cards().map((c) => c.title)).toEqual(['Done']);
   });
 
+  it('an instruction said back, then its result: two cards, also when the turn runs again (wakePrompt.ts readBackLine)', async () => {
+    const dev = bot('ws1', 'maintainer');
+    const r = rig([dev], `dm:${dev.id}` as ThreadId);
+    r.wake.id = { wakeId: 'w-back', attempt: 1 };
+    await handleRoomPost({ kind: 'status', title: 'I\'ll write the draft.' }, asBot(dev), r.deps);
+    // The turn failed there. The next attempt says it again first, in other words.
+    r.wake.id = { wakeId: 'w-back', attempt: 2 };
+    expect(await handleRoomPost({ kind: 'status', title: 'I will write the draft' }, asBot(dev), r.deps)).toMatchObject({ ok: true, duplicate: true });
+    await handleRoomPost({ kind: 'status', title: 'The draft is ready.' }, asBot(dev), r.deps);
+    expect(r.cards().map((c) => c.title)).toEqual(['I\'ll write the draft.', 'The draft is ready.']);
+  });
+
   it('a card from an earlier attempt of the wake answered it; a card from an earlier wake did not; a busy thread hides nothing', async () => {
     const dev = bot('ws1', 'maintainer');
     const r = rig([dev], `dm:${dev.id}` as ThreadId);
