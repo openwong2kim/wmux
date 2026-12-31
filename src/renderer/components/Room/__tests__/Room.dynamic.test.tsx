@@ -234,8 +234,8 @@ describe('RoomCard', () => {
     expect(api.decision).toHaveBeenCalledWith(WS, 'c3');
     const options = container.querySelectorAll<HTMLButtonElement>('[data-decision-option]');
     expect(options).toHaveLength(2);
-    expect(container.querySelector('[data-testid="room-card"]')?.className).toContain('attention-hairline');
-    // One boundary: the row draws it, the decision card adds no box.
+    expect(container.querySelector('[data-testid="room-card"]')?.className).toContain('wmux-bots-waiting');
+    // One card: the row is it, the decision card adds no box.
     expect(container.querySelector('[data-deck-decision]')?.className).not.toMatch(/border/);
     await act(async () => options[0].click());
     expect(api.resolve).toHaveBeenCalledWith({ workspaceId: WS, cardId: 'c3', resolution: 'Yes' });

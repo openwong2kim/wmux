@@ -26,7 +26,8 @@ describe('bots.css', () => {
 
   it('the chat header\'s workers button shows only in the one-column layout, mirroring the back button', () => {
     expect(rule('.wmux-bots-head-workers')).toMatch(/display:\s*none/);
-    expect(rule('.wmux-bots-head-end')).toMatch(/right:\s*16px/);
+    expect(rule('.wmux-bots-hero-end')).toMatch(/right:\s*16px/);
+    expect(rule('.wmux-bots-hero-back')).toMatch(/display:\s*none/);
     const narrow = css.indexOf('@container bots (max-width: 799px) {');
     expect(narrow).toBeGreaterThan(-1);
     expect(css.indexOf('.wmux-bots-head-workers { display: inline-flex; }', narrow)).toBeGreaterThan(narrow);

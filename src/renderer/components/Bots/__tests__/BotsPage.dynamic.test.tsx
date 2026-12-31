@@ -855,7 +855,7 @@ describe('Bots page', () => {
     expect(q(`[data-room-card-id="${plan.id}"] [data-card-body]`)?.textContent).toContain('Fix login');
   });
 
-  it('system cards show their body (folded) in a group, and the ones about a bot\'s work in its 1:1', async () => {
+  it('system cards are one sentence with their body behind Details in a group, and the ones about a bot\'s work in its 1:1', async () => {
     const reasons = 'The lane refused the merge:\n- no required checks\n- the file list was empty\n- the author is not trusted';
     cards.push(card({ workspaceId: 'w1', actor: { kind: 'system' }, kind: 'refusal', threadId: 'pr:github.com/acme/api#1', title: 'Merge refused for #1 at abc1234', body: reasons, at: 420 }));
     const refusalId = cards[cards.length - 1].id;
@@ -869,15 +869,17 @@ describe('Bots page', () => {
     const line = q(`[data-bots-thread-panel] [data-room-card-id="${refusalId}"]`)!;
     expect(line.getAttribute('data-bots-bubble')).toBe('system');
     expect(line.textContent).toContain('Merge refused for #1');
-    const body = line.querySelector('[data-card-body]')!;
-    expect(body.textContent).toContain('no required checks');
-    expect(body.getAttribute('data-clamped')).toBe('true');
-    act(() => line.querySelector<HTMLButtonElement>('[data-card-more]')!.click());
-    expect(line.querySelector('[data-card-body]')?.getAttribute('data-clamped')).toBeNull();
+    expect(line.querySelector('[data-card-body]')).toBeNull();
+    const more = line.querySelector<HTMLButtonElement>('[data-card-more]')!;
+    expect([more.textContent, more.getAttribute('aria-expanded')]).toEqual(['Details', 'false']);
+    act(() => more.click());
+    expect(line.querySelector('[data-card-body]')?.textContent).toContain('no required checks');
+    expect(more.getAttribute('aria-expanded')).toBe('true');
     // Lead asked in that PR's thread: the refusal is in Lead's 1:1 too; the
     // room-wide CI fact is not.
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
     act(() => q('[data-bots-thread-summary="pr:github.com/acme/api#1"]')!.click());
+    act(() => q(`[data-bots-thread-panel] [data-room-card-id="${refusalId}"] [data-card-more]`)!.click());
     expect(q(`[data-bots-thread-panel] [data-room-card-id="${refusalId}"] [data-card-body]`)?.textContent).toContain('the author is not trusted');
     expect(q('[data-bots-messages] [data-room-card-id="c6"]')).toBeNull();
   });
@@ -1342,6 +1344,8 @@ describe('Bots page', () => {
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
     const send = () => q<HTMLButtonElement>('[data-testid="bots-composer-send"]')!;
     expect(send().disabled).toBe(true);
+    // Attach photos is the "+" menu's first entry.
+    act(() => q('[data-bots-chat] [data-bots-composer-plus]')!.click());
     await act(async () => { q('[data-bots-composer-attach]')!.click(); });
     await act(async () => { await Promise.resolve(); });
     // The PNG is staged; the text file is refused with one line.
@@ -1354,6 +1358,8 @@ describe('Bots page', () => {
     expect(posted.at(-1)?.body).toBeUndefined();
     expect(container.querySelector('[data-bots-composer-photos]')).toBeNull();
     // Backspace at the start of the box takes the last chip off.
+    // Attach photos is the "+" menu's first entry.
+    act(() => q('[data-bots-chat] [data-bots-composer-plus]')!.click());
     await act(async () => { q('[data-bots-composer-attach]')!.click(); });
     await act(async () => { await Promise.resolve(); });
     const input = q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')!;
@@ -2801,7 +2807,10 @@ describe('Bots page', () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), value);
       input().dispatchEvent(new Event('input', { bubbles: true }));
     });
-    const photo = () => act(async () => { q('[data-bots-composer-attach]')!.click(); await Promise.resolve(); });
+    const photo = async () => {
+      act(() => q('[data-bots-chat] [data-bots-composer-plus]')!.click());
+      await act(async () => { q('[data-bots-composer-attach]')!.click(); await Promise.resolve(); });
+    };
     const staged = () => [...container.querySelectorAll('[data-bots-composer-photos] .wmux-chat-attachment-name')].map((el) => el.textContent);
     const send = () => act(async () => q('[data-testid="bots-composer-send"]')!.click());
     if (words) await typeText(words);
@@ -3118,7 +3127,7 @@ describe('Bots page', () => {
     expect(q('[data-room-card-id="c2"] [data-bots-fold-toggle]')).toBeNull();
   });
 
-  it('messages in runs: in a room the name tops the run, the avatar sits beside its first message', async () => {
+  it('messages in runs: in a room the avatar and the name top the run, none beside a message', async () => {
     // Right after c2 (seq 2), before the owner's reply.
     cards.splice(2, 0, { ...card({ workspaceId: 'w1', actor: by('w1', LEAD), title: 'And the second part, @Verifier please check', at: 205 }), seq: 2.5 });
     seedRooms();
@@ -3128,14 +3137,13 @@ describe('Bots page', () => {
     const next = q(`[data-room-card-id="${cards[2].id}"]`)!;
     expect(first.querySelector('[data-bots-msg-head]')?.textContent).toBe('Lead');
     // The name is in the bot's identity colour; a mention is the bot's mark and name.
-    expect((first.querySelector('[data-bots-msg-head] span') as HTMLElement).style.color).toContain('color-mix');
+    expect((first.querySelector('[data-bots-msg-head] > span:last-child') as HTMLElement).style.color).toContain('color-mix');
     expect(first.querySelector('.wmux-bots-bubble-bot')).not.toBeNull();
     expect(first.getAttribute('data-run-end')).toBeNull();
-    expect(first.querySelector('.wmux-bots-msg-gutter [data-bot-avatar]')).not.toBeNull();
+    expect(first.querySelector('[data-bots-msg-head] [data-bot-avatar]')).not.toBeNull();
     expect(next.getAttribute('data-continuation')).toBe('true');
     expect(next.querySelector('[data-bots-msg-head]')).toBeNull();
     expect(next.getAttribute('data-run-end')).toBe('true');
-    expect(next.querySelector('.wmux-bots-msg-gutter [data-bot-avatar]')).toBeNull();
     const mention = next.querySelector(`[data-bots-mention="${VERIFIER}"]`)!;
     expect(mention.textContent).toBe('Verifier');
     expect(mention.querySelector('[data-bot-avatar]')).not.toBeNull();
@@ -3163,7 +3171,9 @@ describe('Bots page', () => {
     const form = q('[data-bots-chat] [data-testid="bots-composer"]')!;
     expect(form.className).toContain('wmux-bots-composer-pill');
     act(() => q('[data-bots-chat] [data-bots-composer-plus]')!.click());
-    // The menu takes focus on its first item; arrows move through it.
+    // The menu takes focus on its first item, Attach photos; arrows move through it.
+    expect(document.activeElement?.hasAttribute('data-bots-composer-attach')).toBe(true);
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });
     expect(document.activeElement?.getAttribute('data-bots-composer-suggestion')).toBe('botsPage.chat.suggestDo');
     act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });
     expect(document.activeElement?.getAttribute('data-bots-composer-suggestion')).toBe('botsPage.chat.suggestStart');
