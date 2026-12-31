@@ -868,7 +868,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
   const contextPorts = (dmReader: string): WakeContextPorts => ({
     cards: (workspaceId, threadId, limit, sinceSeq) => wakeRoomCards(getRoomWriter(), workspaceId, threadId, limit, sinceSeq, dmReader),
     findCard: (workspaceId, match) => getRoomWriter()?.find(workspaceId, (c) => !inAnotherBotsDm(c.threadId, dmReader) && match(c)) ?? null,
-    approvals: (workspaceId) => getApprovalService()?.listForOperator(workspaceId) ?? [],
+    approvals: (workspaceId) => getApprovalService()?.listForWake(workspaceId) ?? [],
     botName: (botId) => getBotDirectory()?.get(botId)?.name || null,
     uiLocale: uiLocaleNow,
     group: (workspaceId, threadId) => getGroupStore()?.byThread(workspaceId, threadId) ?? null,

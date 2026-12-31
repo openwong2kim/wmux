@@ -150,17 +150,20 @@ describe('wakeContext', () => {
     expect(wakeApprovals(ports([], { approvals: () => { throw new Error('x'); } }), me, now)).toEqual([]);
   });
 
-  it('a waiting request that started from outside text is marked as approved on its card; a settled one is not', () => {
-    const row = { action: 'merge', repoKey: 'k', botId: me.id, createdAt: 1, updatedAt: 5 };
+  it('names each request that waits on its card, before the newer ones the limit would keep in its place', () => {
+    const row = { action: 'merge', repoKey: 'k', state: 'pending', botId: me.id, createdAt: 1, updatedAt: 5 };
+    const newer = Array.from({ length: 9 }, (_, i) => ({ ...row, prNumber: 10 + i, updatedAt: 100 + i, onCard: false }));
     const got = wakeApprovals(ports([], { approvals: () => [
-      { ...row, prNumber: 1, state: 'pending', tainted: true },
-      { ...row, prNumber: 2, state: 'pending', tainted: false },
-      { ...row, prNumber: 3, state: 'approved', tainted: true },
-      { ...row, action: 'routine', repoKey: '', state: 'pending', tainted: true },
-      { ...row, action: 'key_use', repoKey: '', state: 'pending', tainted: true },
-      { ...row, action: 'key_use', repoKey: '', state: 'pending', tainted: false },
-    ] }), me, 10);
-    expect(got.map((a) => [a.what, a.onCard])).toEqual([['Merge PR #1', true], ['Merge PR #2', undefined], ['Merge PR #3', undefined], ['Set up a routine', true], ['Use a key', true]]);
+      ...newer,
+      { ...row, prNumber: 1, onCard: true },
+      { ...row, action: 'routine', repoKey: '', updatedAt: 4, onCard: true },
+      { ...row, action: 'key_use', repoKey: '', updatedAt: 3, onCard: true },
+      { ...row, action: 'key_use', repoKey: '', updatedAt: 200, onCard: false },
+    ] }), me, 300);
+    expect(got.map((a) => [a.what, a.onCard])).toEqual([
+      ['Merge PR #1', true], ['Set up a routine', true], ['Use a key', true],
+      ...[18, 17, 16, 15, 14].map((n) => [`Merge PR #${n}`, undefined]),
+    ]);
   });
 
   it('on a room message: the other bots\' cards after it in its thread; none for a message to one bot', () => {

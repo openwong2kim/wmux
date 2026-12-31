@@ -232,6 +232,13 @@ function storedMarks(botId: string, asked?: CardMarks): Pick<StoredApproval, 'ma
   return marks ? { marks } : {};
 }
 
+/** Whether a request may have started from outside text. One the owner asked
+ *  for themselves (proposeOwnerAsked, always `tainted`) did not when the marks
+ *  it was stored with say its conversation had taken in none. */
+function startedOutside(r: Pick<StoredApproval, 'tainted' | 'ownerCardId' | 'marks'>): boolean {
+  return r.tainted !== false && !(r.ownerCardId !== undefined && r.marks !== undefined && r.marks.tainted !== true);
+}
+
 /** What a bot reads back of a request: a request not known clean of a
  *  guest's words keeps its state but not its words, unless the reading
  *  wake is itself guest-sourced. */
@@ -2063,6 +2070,15 @@ export class ApprovalService {
       });
   }
 
+  /** The workspace's requests as its bots' wakes list them. `onCard`: it waits
+   *  on its card and holds the owner's typed words (onOwnerCard). */
+  listForWake(workspaceId: string): Array<ApprovalView & { onCard: boolean }> {
+    return this.listForOperator(workspaceId).map((v) => {
+      const r = this.requests.get(v.requestId);
+      return { ...v, onCard: r?.state === 'pending' && startedOutside(r) };
+    });
+  }
+
   /** What main did on GitHub for a bot, and what may have reached it
    *  (`unconfirmed`), whatever its request says now. Requests of up to
    *  `lostUpTo` may be missing; `unread`: an act's outbox could not be read,
@@ -2382,7 +2398,7 @@ export class ApprovalService {
     // A text act is approved on its card only, where its text is shown.
     // One that started from outside text is on its card only too, but stays
     // in the list: the words may have meant it, so they pass to no other.
-    const pending = [...this.requests.values()].filter((r) => r.state === 'pending' && (approvableOffCard(r) || r.tainted !== false));
+    const pending = [...this.requests.values()].filter((r) => r.state === 'pending' && (approvableOffCard(r) || startedOutside(r)));
     // The thread's latest cards: what sits between the requests and the words.
     const threadCards = writer.read(stored.workspaceId, { threadId: stored.threadId }).cards;
     let message: RoomCard = stored;
@@ -2895,11 +2911,16 @@ export class ApprovalService {
     // As guest-sourced as the request (an older one without the field: as
     // its taint says).
     const guest = guestOfRecord(r.guest, r.tainted) !== false;
+    // And as tainted: what a bot asks for on hearing it (the merge again, for
+    // a new head) is marked as the request was. Not a skill that came with a
+    // bot: no conversation asked for it, and the notice has only its name.
+    const tainted = guest || (startedOutside(r) && !r.skill?.imported);
     for (const botId of [...bots].slice(0, APPROVAL_LIMITS.NOTIFY_MAX)) {
       this.notice({
         botId, workspaceId: r.workspaceId, key: `approval:${r.requestId}:${r.state}${again ? `:${again}` : ''}`, topic: 'approval.decided',
         title, ...(body ? { body } : {}), threadId: r.threadId, repoKey: r.repoKey,
-        ...(guest ? { guest: true, tainted: true } : {}),
+        ...(guest ? { guest: true } : {}),
+        ...(tainted ? { tainted: true } : {}),
         ...(r.prNumber !== undefined ? { pr: r.prNumber } : {}),
       });
     }

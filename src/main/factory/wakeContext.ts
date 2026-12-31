@@ -72,8 +72,8 @@ export interface WakeContextPorts {
     botId: string; createdAt: number; updatedAt: number; refusal?: string;
     /** An act main carries out (approvals.ts `act`). */
     act?: unknown;
-    /** It started from outside text. */
-    tainted?: boolean;
+    /** It waits on its card (approvals.ts listForWake). */
+    onCard?: boolean;
   }>;
   botName: (botId: string) => string | null;
   /** The app's UI locale (e.g. "ko", "en", "zh-TW"). */
@@ -226,7 +226,8 @@ const ACTION_WORDS: Readonly<Record<string, string>> = {
 };
 
 /** The approval requests a wake shows: pending and approved ones, and the
- *  ones settled within the window, newest change first. Not the questions
+ *  ones settled within the window: those that wait on their card, then the
+ *  newest change first. Not the questions
  *  about keys: their bot is woken with each answer (keyAsk.ts); one that
  *  waits on its card is named, as it may hold the owner's typed words. Pure. */
 export function wakeApprovals(ports: WakeContextPorts, profile: BotProfile, now: number): WakeApprovalSummary[] {
@@ -237,9 +238,10 @@ export function wakeApprovals(ports: WakeContextPorts, profile: BotProfile, now:
     rows = [];
   }
   return rows
-    .filter((r) => r.action !== 'key_use' || (r.state === 'pending' && r.tainted))
+    .filter((r) => r.action !== 'key_use' || r.onCard)
     .filter((r) => r.state === 'pending' || r.state === 'approved' || now - r.updatedAt <= WAKE_CONTEXT_LIMITS.APPROVAL_WINDOW_MS)
-    .sort((a, b) => b.updatedAt - a.updatedAt)
+    // One that waits on its card first, so the limit never drops it for a newer one.
+    .sort((a, b) => Number(b.onCard === true) - Number(a.onCard === true) || b.updatedAt - a.updatedAt)
     .slice(0, WAKE_CONTEXT_LIMITS.APPROVALS)
     .map((r) => {
       const subject = r.skill ? `${r.skill.name} ${r.skill.version}` : r.prNumber !== undefined ? `PR #${r.prNumber}` : r.issueNumber !== undefined ? `issue #${r.issueNumber}` : r.repoKey;
@@ -256,7 +258,7 @@ export function wakeApprovals(ports: WakeContextPorts, profile: BotProfile, now:
         ...(r.refusal ? { refusal: r.refusal } : {}),
         ...(skill ? { skill } : {}),
         ...(r.act ? { carried: true as const } : {}),
-        ...(r.state === 'pending' && r.tainted ? { onCard: true as const } : {}),
+        ...(r.onCard ? { onCard: true as const } : {}),
       };
     });
 }
