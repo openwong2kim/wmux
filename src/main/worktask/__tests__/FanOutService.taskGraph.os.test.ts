@@ -136,6 +136,18 @@ describe('FanOutService task graph', () => {
     expect(fs.readFileSync(path.join(plan(own.tasks[0].taskId!.slice(-8)).metaDir, 'prompt.md'), 'utf8')).not.toContain(AGREED_FILES_PUSH_NOTE.trim());
   });
 
+  it('a bot task with a list that branched from the local HEAD records that commit; one with no list records none, as before', async () => {
+    const { service, worktrees } = makeService();
+    const localHead = 'e'.repeat(40);
+    worktrees.resolveBase.mockResolvedValue({ warning: 'no origin default' } as never);
+    worktrees.createWorktree.mockImplementation(async (p: TaskWorktreePlan) => ({ ok: true as const, worktreePath: p.worktreePath, branch: p.branch, branchOid: localHead }));
+    const caller = { kind: 'bot' as const, botId: 'bot-0000aaaa', tainted: false };
+    const listed = await service.start({ ...req, caller, files: [['src'], ['docs']] });
+    expect(ledger.get(listed.tasks[0].taskId!)?.dispatch).toMatchObject({ files: ['src'], baseOid: localHead });
+    const plain = await service.start({ ...req, idempotencyKey: 'graph-plain', caller });
+    expect(ledger.get(plain.tasks[0].taskId!)?.dispatch).not.toHaveProperty('baseOid');
+  });
+
   it('spawns a dependent task only after its dependency requests review, from a fresh base', async () => {
     const { service, worktrees, spawned } = makeService();
     const launched: string[] = [];
