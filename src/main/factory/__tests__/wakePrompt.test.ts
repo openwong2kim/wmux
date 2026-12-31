@@ -53,7 +53,7 @@ describe('buildWakePrompt — a message that asks for a skill', () => {
 });
 
 describe('buildWakePrompt — an instruction is said back before the work', () => {
-  const SAID = 'say it back before any other tool call';
+  const SAID = 'say it back before you start';
   const AGAIN = 'post it first all the same, and wmux keeps one card';
   const item = (reason: WakeItem['reason'], attempts = 1): WakeItem => ({ id: 'w-1', botId: profile.id, workspaceId: 'ws1', reason, priority: 0, enqueuedAt: 1, attempts, state: 'running' });
   const human = { kind: 'human', text: 'Write the reply by Friday', source: 'desktop' } as const;
@@ -68,9 +68,10 @@ describe('buildWakePrompt — an instruction is said back before the work', () =
     expect(line).toContain('wmux drops the text you end the turn with: post the result with room_post as well, without repeating the sentence.');
     expect(line).toContain('unclear in a way that changes the result, ask with ask_person instead');
     expect(line).toContain('A question, small talk, thanks, an answer to your question or a request to stop gets no such card.');
+    expect(line).toContain('Skip it when the thread above shows you posted it for this message.');
     expect(line).not.toContain(AGAIN);
     // It rides on every message of the owner's: keep it short.
-    expect(line.length).toBeLessThan(1_000);
+    expect(line.length).toBeLessThan(1_100);
     // The first post of a later attempt returns the first attempt's card (roomWriter.ts WakeOrdinals).
     expect(buildWakePrompt({ item: item(human, 2), profile })).toContain(AGAIN);
   });
@@ -92,12 +93,13 @@ describe('buildWakePrompt — an instruction is said back before the work', () =
     for (const reason of others) expect(buildWakePrompt({ item: item(reason, 2), profile }), reason.kind).not.toContain(SAID);
   });
 
-  it('not where a round holds two cards of a bot, nor from every bot of a room at once', () => {
+  it('not where a round holds two cards of a bot, nor from several bots at once', () => {
     expect(buildWakePrompt({ item: item(human), profile, group })).not.toContain(SAID);
     expect(buildWakePrompt({ item: item({ ...human, room: true, roomWide: true }), profile })).not.toContain(SAID);
     // A coordinator's posts are no lines of the round (room.rpc.ts inGroupRound).
     expect(buildWakePrompt({ item: item({ ...human, lead: true }), profile: coordinator, group: { ...group } })).toContain(SAID);
-    expect(buildWakePrompt({ item: item({ ...human, room: true }), profile })).toContain(SAID);
+    // Another bot's wake would show it as an answer already given (wakeContext.ts wakeRunReplies).
+    expect(buildWakePrompt({ item: item({ ...human, room: true }), profile })).not.toContain(SAID);
   });
 });
 
