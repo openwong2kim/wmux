@@ -333,12 +333,15 @@ it('the fetch gets its own limit, less than the push has, and a slow one is told
   expect(AGREED_FILES_FETCH_MS).toBeLessThan(TASK_PUSH_TIMEOUT_MS);
 });
 
-it('on an old git a file taken from main that main changed again may count; on this one it does not', async () => {
-  const first = onMain({ 'lib/c.ts': 'one\n' });
-  git(work, 'fetch', '-q', 'origin', 'main');
-  git(work, 'cherry-pick', first);
+it('an old git refuses a little more, never less: a file taken from main that main changed again elsewhere', async () => {
+  const text = (top: string, end: string): string => [top, ...'abcdefgh', end, ''].join('\n');
+  onMain({ 'lib/long.ts': text('0', '0') });
+  mergeMain();
   put(work, { 'src/a.ts': 'A\n' });
-  onMain({ 'lib/c.ts': 'two\n' });
-  expect(await push(['src'], { git: oldGit })).toMatchObject(refusedFor('lib/c.ts'));
-  expect(await push(['src'], { git: defaultGit })).toMatchObject(refusedFor('lib/c.ts'));
+  const taken = onMain({ 'lib/long.ts': text('1', '0') });
+  git(work, 'fetch', '-q', 'origin', 'main');
+  git(work, 'cherry-pick', taken);
+  onMain({ 'lib/long.ts': text('1', '1') });
+  expect(await push(['src'], { git: oldGit })).toMatchObject(refusedFor('lib/long.ts'));
+  expect(await push(['src'], { git: defaultGit })).toMatchObject({ ok: true });
 });
