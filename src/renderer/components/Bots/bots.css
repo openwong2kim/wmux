@@ -1,10 +1,17 @@
 /* ─── The Bots page (BotsPage.tsx) ─────────────────────────────────────
- * A conversation list beside a chat. Neutral surfaces from the fill ladder;
- * the one colour is needs you (the badge). The owner's bubble is the user
- * bubble's content-10% fill, a bot's the subtle fill one step below it. Under
- * an 800px page the page is one column: the list, or the chat with a back
- * button (data-view). */
+ * A conversation list beside a chat, bigger and calmer than the rest of the
+ * app (DESIGN.md › Bots › The look, Shared parts). Cards and bubbles are flat
+ * neutral fills with no outline; orange is the needs-you words, a warning's
+ * mark and the counts. Under an 800px page the page is one column: the list,
+ * or the chat with a back button (data-view). */
 .wmux-bots {
+  /* Opaque mixes of the theme's own colours, so a card reads the same over
+     the page and under the header's fade. */
+  --bots-fill: color-mix(in srgb, var(--text-main) 7%, var(--bg-base));
+  --bots-fill-2: color-mix(in srgb, var(--text-main) 12%, var(--bg-base));
+  --bots-raise: color-mix(in srgb, white 10%, var(--bg-base));
+  /* How much of a bot's hue the owner's bubble takes (bubbleTint.test.ts). */
+  --bots-tint: 32%;
   container-type: inline-size;
   container-name: bots;
   display: flex;
@@ -13,6 +20,90 @@
   min-width: 0;
   min-height: 0;
   background: var(--bg-base);
+}
+:root:is([data-theme="mono-light"], [data-theme="paper"], [data-theme="hinomaru"], [data-theme="taegeuk"]) .wmux-bots { --bots-tint: 18%; }
+
+/* ── Shared parts (BotsParts.tsx) ── */
+
+/* A surface in the look: its type, and its Buttons as pills. */
+.wmux-bots-look { font-size: 15px; line-height: 24px; }
+/* The shared card pieces are written in the app's 11 to 13px chrome sizes:
+   here they read at the look's two. */
+.wmux-bots-look :is(.text-\[11px\], .text-\[12px\]) { font-size: 13px; line-height: 18px; }
+.wmux-bots-look .text-\[13px\] { font-size: 15px; line-height: 22px; }
+.wmux-bots-look .ui-btn {
+  min-height: 34px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--bots-fill-2);
+  box-shadow: none;
+  color: var(--text-main);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.wmux-bots-look .ui-btn-md { min-height: 44px; padding: 0 24px; font-size: 15px; }
+.wmux-bots-look .ui-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--text-main) 17%, var(--bg-base)); box-shadow: none; }
+.wmux-bots-look .ui-btn-primary { background: var(--primary-fill); color: var(--primary-ink); }
+.wmux-bots-look .ui-btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--primary-fill) 88%, var(--bg-base)); }
+.wmux-bots-look .ui-btn-ghost { background: transparent; color: var(--text-sub); }
+.wmux-bots-look .ui-btn-danger-tinted { color: color-mix(in srgb, var(--accent-red) 80%, var(--text-main)); }
+.wmux-bots-look .ui-btn-danger { background: var(--accent-red); color: var(--bg-base); }
+.wmux-bots-look .ui-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--accent-red) 88%, var(--text-main)); }
+
+.wmux-bots-round {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: var(--bots-raise);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 3px 10px rgba(0, 0, 0, 0.08);
+  color: var(--text-main);
+}
+.wmux-bots-round:hover { background: color-mix(in srgb, var(--text-main) 6%, var(--bots-raise)); }
+.wmux-bots-round.is-quiet { background: transparent; box-shadow: none; color: var(--text-sub); }
+.wmux-bots-round.is-quiet:hover { background: var(--hover-fill); color: var(--text-main); }
+.wmux-bots-round.is-open { background: color-mix(in srgb, var(--text-main) 16%, var(--bg-base)); color: var(--text-main); }
+
+/* Muted text on a fill draws one step stronger. */
+.wmux-bots-group,
+.wmux-bots-work,
+.wmux-bots-waiting,
+.wmux-bots-bubble,
+.wmux-bots-composer-pill,
+.wmux-bots-suggestion-row,
+.wmux-bots-needs-worker { --text-muted: var(--text-subtle); }
+
+.wmux-bots-group { width: 100%; padding: 5px; border-radius: 20px; background: var(--bots-fill); }
+.wmux-bots-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 12px 8px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+.wmux-bots-group-action { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; min-height: 24px; border-radius: 6px; font-weight: 400; color: var(--text-muted); }
+.wmux-bots-group-action:hover { color: var(--text-main); }
+.wmux-bots-group-rows { overflow: hidden; border-radius: 15px; background: var(--bots-raise); }
+.wmux-bots-group-rows > * + * { border-top: 1px solid var(--stroke); }
+.wmux-bots-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 11px;
+  background: var(--bots-fill);
+  color: var(--text-sub);
 }
 .wmux-bots-body {
   display: flex;
@@ -41,13 +132,11 @@
   border-radius: 10px;
 }
 
-/* The list is the Workspaces sidebar's column (owner decision 2026-10-14,
-   layout A): 264px on --bg-mantle, meeting the body at one --stroke seam;
-   its rows inset 8px with the sidebar's padding and 10px radius. */
+/* The list: 272px on --bg-mantle, meeting the body at one --stroke seam. */
 .wmux-bots-list {
   display: flex;
   flex-direction: column;
-  width: 264px;
+  width: 272px;
   flex-shrink: 0;
   min-height: 0;
   background: var(--bg-mantle);
@@ -56,11 +145,13 @@
 .wmux-bots-list-head {
   display: flex;
   align-items: center;
-  gap: 4px;
-  height: 44px;
+  gap: 8px;
   flex-shrink: 0;
-  padding: 0 10px 0 16px;
+  padding: 14px 16px 10px;
 }
+.wmux-bots-list-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 20px; line-height: 36px; font-weight: 700; color: var(--text-main); }
+.wmux-bots-search { width: 100%; height: 36px; padding: 0 14px; border-radius: 9999px; background: var(--bots-raise); color: var(--text-main); }
+.wmux-bots-search::placeholder { color: var(--text-muted); }
 .wmux-bots-icon-button {
   display: inline-flex;
   align-items: center;
@@ -79,17 +170,22 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 0 8px 8px;
+  padding: 0 10px 10px;
 }
 .wmux-bots-row-button {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
-  padding: 8px 10px;
-  border-radius: 10px;
+  padding: 11px 12px;
+  border-radius: 14px;
   text-align: left;
 }
+.wmux-bots-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 21px; font-weight: 600; color: var(--text-main); }
+.wmux-bots-row-time { margin-left: auto; flex-shrink: 0; font-size: 12px; line-height: 21px; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.wmux-bots-row-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 18px; color: var(--text-muted); }
+/* Muted text on the selected fill draws one step stronger. */
+.wmux-bots-row-button.is-selected, .wmux-bots-entry.is-open { --text-muted: var(--text-subtle); }
 .wmux-bots-row-button:hover { background: var(--hover-fill); }
 .wmux-bots-row-button.is-selected { background: var(--selection); box-shadow: var(--select-ring, none); }
 
@@ -101,7 +197,7 @@
    conversation is one group — its row and its workers in one rounded
    --selection fill, nothing boxed inside it (the Sidebar's selected
    workspace); the worker shown in the panel reads in the title weight. */
-.wmux-bots-entry { border-radius: 10px; }
+.wmux-bots-entry { border-radius: 14px; }
 .wmux-bots-entry + .wmux-bots-entry { margin-top: 2px; }
 .wmux-bots-entry.is-open { background: var(--selection); box-shadow: var(--select-ring, none); }
 .wmux-bots-entry.is-open .wmux-bots-row-button,
@@ -110,15 +206,15 @@
 .wmux-bots-row-wrap { position: relative; min-width: 0; }
 .wmux-bots-tree-toggle {
   position: absolute;
-  right: 6px;
-  bottom: 7px;
+  right: 8px;
+  bottom: 9px;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   height: 20px;
   padding: 0 4px;
   border-radius: 6px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 .wmux-bots-tree-toggle:hover { background: var(--hover-fill); color: var(--text-main); }
@@ -131,11 +227,11 @@
   align-items: center;
   gap: 6px;
   width: 100%;
-  height: 28px;
+  height: 32px;
   margin-top: 8px;
-  padding: 0 10px;
-  border-radius: 6px;
-  font-size: 11px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 13px;
   color: var(--text-muted);
 }
 .wmux-bots-archive-toggle:hover { background: var(--hover-fill); color: var(--text-main); }
@@ -150,11 +246,11 @@
   align-items: center;
   gap: 6px;
   width: 100%;
-  min-height: 24px;
-  padding: 2px 4px;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 500;
+  min-height: 30px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
   color: color-mix(in srgb, var(--text-main) 70%, transparent);
 }
 button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(--text-main); }
@@ -179,7 +275,7 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 .wmux-bots-folder-rows > .wmux-bots-entry { margin-left: 4px; }
 /* The unfiled rows: a drop here takes a dragged bot out of its folder. The
    tint is the same --hover-fill a folder header takes. */
-.wmux-bots-unfiled { min-height: 24px; border-radius: 10px; }
+.wmux-bots-unfiled { min-height: 24px; border-radius: 14px; }
 .wmux-bots-unfiled.is-drop { background: var(--hover-fill); }
 /* The bar while two or more bots are selected: text only, no fill and no rule. */
 .wmux-bots-selbar {
@@ -187,8 +283,8 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   align-items: center;
   gap: 4px;
   min-height: 28px;
-  padding: 0 12px 4px;
-  font-size: 12px;
+  padding: 0 16px 6px;
+  font-size: 13px;
   color: var(--text-sub);
 }
 .wmux-bots-selbar-count { flex: 1; min-width: 0; }
@@ -202,12 +298,12 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 .wmux-bots-folder-input {
   flex: 1;
   min-width: 0;
-  height: 22px;
-  padding: 0 6px;
+  height: 26px;
+  padding: 0 8px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-main);
 }
 .wmux-bots-folder-input:focus { border-color: var(--line-strong); }
@@ -220,8 +316,8 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   display: flex;
   flex-direction: column;
   gap: 1px;
-  margin: 0 0 0 26px;
-  padding: 0 0 6px 8px;
+  margin: 0 0 0 31px;
+  padding: 0 6px 8px 8px;
   border-left: 1px solid var(--stroke);
 }
 .wmux-bots-tree-row {
@@ -241,13 +337,13 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
   border-radius: 9999px;
   background: var(--attention);
   color: var(--attention-ink);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -260,13 +356,13 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
   border-radius: 9999px;
   background: var(--selection-emphasis); --text-muted: var(--text-sub);
   color: var(--text-main);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -282,25 +378,41 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   min-width: 0;
   min-height: 0;
 }
-/* The chat's 44px header row, level with the list's and the panel's (no
-   rule under it): the name pill centred, the narrow layout's back button
-   on the left. */
-.wmux-bots-chat-head {
-  position: relative;
+/* The chat's header: the bot at the top centre (its avatar, its name, one live
+   line), one button; the messages scroll under it into the page's colour. The
+   round buttons stand at its two ends. */
+.wmux-bots-hero {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 3;
   display: flex;
-  align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 44px;
-  flex-shrink: 0;
-  padding: 0 16px;
+  height: 112px;
+  padding: 10px 16px 0;
+  background: linear-gradient(var(--bg-base) 74%, transparent);
+  pointer-events: none;
 }
-.wmux-bots-chat-head > .wmux-bots-back { position: absolute; left: 16px; }
-/* The header's right end: the narrow layout's workers button (mirroring the
-   back button) and the bot's ⚙ Settings. */
-.wmux-bots-head-end { position: absolute; right: 16px; display: flex; align-items: center; gap: 6px; }
+.wmux-bots-hero > * { pointer-events: auto; }
+.wmux-bots-who {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  align-self: flex-start;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 12px 4px;
+  border-radius: 14px;
+}
+.wmux-bots-who:is(button):not(:disabled):hover .wmux-bots-who-name { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.wmux-bots-who:disabled { cursor: default; }
+.wmux-bots-who-name,
+.wmux-bots-who-live { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wmux-bots-who-name { margin-top: 2px; font-size: 15px; line-height: 20px; font-weight: 600; color: var(--text-main); }
+.wmux-bots-who-live { font-size: 13px; line-height: 18px; color: var(--text-muted); }
+.wmux-bots-hero-back { position: absolute; left: 16px; top: 14px; display: none; }
+.wmux-bots-hero-end { position: absolute; right: 16px; top: 14px; display: flex; gap: 10px; }
 .wmux-bots-head-workers { position: relative; display: none; }
-.wmux-bots-back.wmux-bots-head-workers-button { width: auto; gap: 5px; padding: 0 10px; font-size: 12px; }
+.wmux-bots-round.wmux-bots-head-workers-button { width: auto; min-width: 36px; gap: 5px; padding: 0 12px; font-size: 13px; }
 .wmux-bots-head-workers-pop {
   position: absolute;
   right: 0;
@@ -312,19 +424,18 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   padding: 6px;
 }
 .wmux-bots-head-workers-pop .wmux-bots-tree { margin: 0; padding: 0; border-left: 0; }
-.wmux-bots-pill {
-  display: inline-flex;
+/* The settings page's 44px header band and its round back button. */
+.wmux-bots-chat-head {
+  position: relative;
+  display: flex;
   align-items: center;
-  gap: 8px;
-  max-width: min(420px, 100%);
-  height: 30px;
-  padding: 0 12px 0 6px;
-  border: 1px solid var(--line);
-  border-radius: 9999px;
-  background: var(--bg-base);
+  justify-content: center;
+  gap: 6px;
+  height: 44px;
+  flex-shrink: 0;
+  padding: 0 16px;
 }
-.wmux-bots-pill:not(:disabled):hover { background: var(--hover-fill); }
-.wmux-bots-pill:disabled { cursor: default; }
+.wmux-bots-chat-head > .wmux-bots-back { position: absolute; left: 16px; }
 .wmux-bots-back {
   display: none;
   align-items: center;
@@ -406,62 +517,64 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 8px 20px 12px;
+  /* Under the header. */
+  padding: 104px 28px 18px;
+  scroll-padding-top: 104px;
 }
-/* The conversation's column: capped at 44rem and centred, so a wide window
+/* The conversation's column: capped at 660px and centred, so a wide window
    does not spread the messages edge to edge. */
-.wmux-bots-column { width: 100%; max-width: 44rem; margin: 0 auto; }
+.wmux-bots-column { width: 100%; max-width: 660px; margin: 0 auto; }
 /* With a side panel open the chat is narrow already: the column fills it. */
 .wmux-bots-chat-area[data-worker-open] .wmux-bots-column { max-width: none; }
-/* A question or greeting card reads in the messages' type. */
-.wmux-bots-msg [data-card-body] { font-size: 15px; line-height: 1.6; }
+.wmux-bots-foot { flex-shrink: 0; width: calc(100% - 56px); }
 .wmux-bots-scroll-wrap { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.wmux-bots-foot { flex-shrink: 0; }
 
-/* Messages in runs (owner decision 2026-12-22, replacing the 2026-10-14
-   bubbles on the bot's side): a bot's text sits on the page with no fill,
-   across the column, its avatar once at the run's start and, in a room, its
-   name above; the owner's are bubbles on the right. Runs sit 18px apart, a
-   run's messages 4px. */
-.wmux-bots-msg {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  min-width: 0;
-  padding-top: 18px;
-}
+/* Messages in runs (owner decision 2026-12-31): a bot's on the left in a
+   neutral bubble, the owner's on the right in the bot's colour as a tint, no
+   avatar beside them. Runs sit 18px apart, a run's messages 4px. */
+.wmux-bots-msg { display: flex; min-width: 0; padding-top: 18px; }
 .wmux-bots-msg.is-continuation { padding-top: 4px; }
 .wmux-bots-msg.is-owner { justify-content: flex-end; }
-.wmux-bots-msg-gutter { width: 28px; flex-shrink: 0; }
-.wmux-bots-msg-gutter:empty { height: 1px; }
 .wmux-bots-msg-main {
   display: flex;
-  flex: 1;
   flex-direction: column;
   align-items: flex-start;
   min-width: 0;
+  max-width: 78%;
 }
-.wmux-bots-msg.is-owner .wmux-bots-msg-main { flex: 0 1 auto; align-items: flex-end; max-width: 75%; }
+/* Code and tables are read across. */
+.wmux-bots-msg-main:has([data-brain-md-code], [data-brain-md-table]) { max-width: 100%; }
+/* A card fills the message's width; a bubble hugs its words. */
+.wmux-bots-msg-main:has(> .wmux-bots-group, > .wmux-bots-work, > .wmux-bots-waiting) { width: 100%; }
+.wmux-bots-msg-main:has(> .wmux-bots-group, > .wmux-bots-work, > .wmux-bots-waiting):not(:has([data-brain-md-code], [data-brain-md-table])) { width: 78%; }
+.wmux-bots-msg.is-owner .wmux-bots-msg-main { align-items: flex-end; max-width: 74%; }
+/* Who a run is by, where that is not plain. */
 .wmux-bots-msg-head {
   display: flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
   max-width: 100%;
-  padding: 4px 0 2px;
-  font-size: 12px;
-  font-weight: var(--title-weight, 500);
+  padding: 0 0 4px 2px;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
 }
 .wmux-bots-bubble {
   max-width: 100%;
   min-width: 0;
-  padding: 10px 14px;
+  padding: 11px 16px;
   border-radius: 20px;
+  background: var(--bots-fill);
 }
-/* A bot's text needs no bubble: it reads like a page, beside its avatar. */
-.wmux-bots-bubble-bot { padding: 2px 0 0; border-radius: 0; }
-.wmux-bots-bubble-owner { background: color-mix(in srgb, var(--text-main) 10%, transparent); }
+.wmux-bots-bubble-owner { background: var(--bots-fill-2); }
+[style*="--bot-hue"] .wmux-bots-bubble-owner { background: color-mix(in srgb, var(--bot-hue) var(--bots-tint), var(--bg-base)); }
+/* The accent is not made for a tint. */
+.wmux-bots-bubble-owner a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.wmux-bots-kind { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text-muted); }
 .wmux-bots-prose {
   font-size: 15px;
-  line-height: 1.6;
+  line-height: 24px;
   color: var(--text-main);
   overflow-wrap: anywhere;
 }
@@ -469,6 +582,10 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 .wmux-bots-prose [data-brain-md-p],
 .wmux-bots-prose > .leading-relaxed { line-height: inherit; }
 .wmux-bots-prose > .h-1\.5 { height: 10px; }
+/* A question or greeting card reads in the messages' type. */
+.wmux-bots-msg [data-card-body] { font-size: 15px; line-height: 24px; }
+.wmux-bots-more { min-height: 24px; border-radius: 6px; font-size: 13px; line-height: 18px; color: var(--text-muted); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.wmux-bots-more:hover { color: var(--text-main); }
 /* A long message folds to its first 12 lines at most (the height is
    measured, messageFold.ts); Show more opens it in place. `clip`: a focus
    inside never scrolls it. */
@@ -476,50 +593,27 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 .wmux-bots-fold-toggle {
   align-self: flex-start;
   margin-top: 4px;
-  font-size: 12px;
-  color: var(--accent);
+  min-height: 24px;
+  font-size: 13px;
+  color: var(--text-muted);
 }
 .wmux-bots-fold-toggle:hover { text-decoration: underline; }
 .wmux-bots-prose > :first-child { margin-top: 0; }
 .wmux-bots-prose > :last-child { margin-bottom: 0; }
-/* A card that waits on the owner stays a distinct card inside the run: the
-   needs-you hairline, no fill (one boundary). */
-.wmux-bots-waiting {
-  width: min(28rem, 100%);
-  padding: 8px 12px;
-  border: 1px solid var(--attention-hairline);
-  border-radius: 14px;
-}
-/* Work the conversation handed off (owner decision 2026-10-16): one card
-   inside the delegating bot's run, a --line hairline and no fill (one
-   boundary); expanded in place, its steps under a --stroke hairline. */
-.wmux-bots-work {
-  width: min(28rem, 100%);
-  padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-}
-.wmux-bots-work-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  font-size: 11px;
-  color: var(--text-muted);
-}
+/* A card that waits on the owner: a filled card, its kind word in the needs-you
+   text, what it asks at 17px. */
+.wmux-bots-waiting { width: 100%; padding: 18px 20px; border-radius: 24px; background: var(--bots-fill); }
+.wmux-bots-waiting .wmux-bots-prose-title { font-size: 17px; line-height: 25px; font-weight: 600; }
+/* Work the conversation handed off (owner decision 2026-10-16) and a saved
+   workflow: one filled card; expanded in place, its steps under a hairline. */
+.wmux-bots-work { width: 100%; padding: 14px 18px; border-radius: 20px; background: var(--bots-fill); }
+.wmux-bots-work-meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; line-height: 18px; color: var(--text-muted); }
 .wmux-bots-work-dot { display: inline-block; width: 6px; height: 6px; flex-shrink: 0; border-radius: 9999px; }
-.wmux-bots-work-title {
-  margin-top: 4px;
-  font-size: 14px;
-  line-height: 1.45;
-  font-weight: var(--title-weight, 500);
-  color: var(--text-main);
-  overflow-wrap: anywhere;
-}
+.wmux-bots-work-title { margin-top: 4px; font-size: 15px; line-height: 22px; font-weight: 600; color: var(--text-main); overflow-wrap: anywhere; }
 .wmux-bots-work-latest {
   margin-top: 2px;
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 19px;
   color: var(--text-sub);
   overflow-wrap: anywhere;
   display: -webkit-box;
@@ -527,85 +621,29 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
-.wmux-bots-work-foot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  margin-top: 6px;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-.wmux-bots-work-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  height: 24px;
-  margin-left: auto;
-  padding: 0 6px;
-  border-radius: 6px;
-  font-size: 11px;
-  color: var(--text-muted);
-}
+.wmux-bots-work-foot { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 8px; font-size: 13px; line-height: 18px; color: var(--text-muted); }
+.wmux-bots-work-toggle { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; height: 26px; margin-left: auto; padding: 0 8px; border-radius: 9999px; font-size: 13px; color: var(--text-muted); }
 .wmux-bots-work-toggle:hover { background: var(--hover-fill); color: var(--text-main); }
 .wmux-bots-work-chevron { display: inline-flex; transform: rotate(90deg); }
 .wmux-bots-work-chevron.is-open { transform: rotate(-90deg); }
-.wmux-bots-work-steps {
-  margin-top: 8px;
-  padding-top: 6px;
-  border-top: 1px solid var(--stroke);
-}
-.wmux-bots-work-step {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  min-height: 24px;
-  font-size: 12px;
-  color: var(--text-sub);
-}
+.wmux-bots-work-steps { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--stroke); }
+.wmux-bots-work-step { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; font-size: 13px; color: var(--text-sub); }
 .wmux-bots-work-step-face { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex-shrink: 0; }
 .wmux-bots-work-steps-foot { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
-.wmux-bots-work-link {
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  padding: 0 2px;
-  border-radius: 6px;
-  font-size: 12px;
-  color: var(--accent);
-}
-.wmux-bots-work-link:hover { text-decoration: underline; }
-/* A bot's work item in its 1:1 (botsItems.ts) wears the work card; its
-   links (See the question, Open in Work) sit at the foot's right end. */
-.wmux-bots-item-foot { flex-wrap: wrap; row-gap: 2px; }
-.wmux-bots-item-links { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
-/* A bot's saved workflow (botsWorkflow.ts) wears the work card: why it
-   stopped and its last verified result in 12px, the summary two lines at
-   most, Cancel workflow at its foot. */
-.wmux-bots-workflow-reason {
-  margin-top: 2px;
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--text-sub);
-  overflow-wrap: anywhere;
-}
-.wmux-bots-workflow-last {
-  margin-top: 6px;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--text-sub);
-  overflow-wrap: anywhere;
-}
-.wmux-bots-workflow-summary {
-  color: var(--text-muted);
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
-.wmux-bots-workflow-foot { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; margin-top: 8px; }
+.wmux-bots-work-link { display: inline-flex; align-items: center; min-height: 24px; padding: 0 2px; border-radius: 6px; font-size: 13px; font-weight: 600; color: var(--text-sub); }
+.wmux-bots-work-link:hover { color: var(--text-main); text-decoration: underline; text-underline-offset: 3px; }
+/* A bot's work items in its 1:1 (BotsItemCard.tsx): rows of a GroupCard. */
+.wmux-bots-item-main { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; text-align: left; color: var(--text-sub); }
+.wmux-bots-item-main:hover { background: var(--hover-fill); }
+.wmux-bots-item-title { display: block; font-size: 15px; line-height: 21px; font-weight: 600; color: var(--text-main); overflow-wrap: anywhere; }
+.wmux-bots-item-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13px; line-height: 19px; color: var(--text-muted); overflow-wrap: anywhere; }
+.wmux-bots-item-line > span:not(.sr-only) ~ span::before { content: '· '; }
+.wmux-bots-item-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 0 12px 10px 60px; font-size: 13px; color: var(--text-muted); }
+/* A bot's saved workflow (botsWorkflow.ts) wears the work card. */
+.wmux-bots-workflow-reason { margin-top: 2px; font-size: 13px; line-height: 19px; color: var(--text-sub); overflow-wrap: anywhere; }
+.wmux-bots-workflow-last { margin-top: 8px; font-size: 13px; line-height: 19px; color: var(--text-sub); overflow-wrap: anywhere; }
+.wmux-bots-workflow-summary { color: var(--text-muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.wmux-bots-workflow-foot { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; margin-top: 10px; }
 .wmux-bots-workflow-foot > [role='group'] { align-self: stretch; }
 
 /* A PR or issue link in a message: its mark, #N and its title. */
@@ -626,42 +664,43 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 .wmux-bots-thread-summary {
   display: inline-flex;
   align-items: center;
-  height: 22px;
+  min-height: 24px;
   margin-top: 4px;
   padding: 0 8px;
-  border-radius: var(--chip-radius);
-  font-size: 12px;
+  border-radius: 9999px;
+  font-size: 13px;
   color: var(--text-sub);
 }
 .wmux-bots-thread-summary:hover { background: var(--hover-fill); color: var(--text-main); }
 
 .wmux-bots-row { display: flex; min-width: 0; }
-.wmux-bots-row-system {
-  justify-content: center;
-  padding: 6px 24px 2px;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-.wmux-bots-system { min-width: 0; max-width: min(640px, 100%); text-align: center; }
-/* A line with evidence under it reads left, header, body and chip alike. */
-.wmux-bots-system.is-detailed { width: min(640px, 100%); text-align: left; }
+/* What wmux itself says (SystemLine): a centred muted line, or, with a button,
+   a bubble of its own where a message stands, the button right under it. */
+.wmux-bots-row-system { justify-content: center; padding: 14px 24px 2px; font-size: 13px; line-height: 20px; color: var(--text-muted); }
+.wmux-bots-system { min-width: 0; max-width: 100%; text-align: center; text-wrap: pretty; overflow-wrap: anywhere; }
+.wmux-bots-row-system [data-bots-notice] { color: var(--text-sub); }
+.wmux-bots-notice { color: var(--text-sub); }
+.wmux-bots-notice [data-bots-notice] { color: var(--text-main); }
+.wmux-bots-notice-act { display: flex; flex-direction: column; align-items: flex-start; }
+.wmux-bots-notice-act > :not(:empty) { margin-top: 8px; }
+/* Outlined, so it does not read as one more bubble. */
+.wmux-bots-notice-act .ui-btn-secondary { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.wmux-bots-notice-act .ui-btn-secondary:hover:not(:disabled) { background: var(--hover-fill); box-shadow: inset 0 0 0 1px var(--line); }
+.wmux-bots-look .wmux-bots-notice-rest { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--stroke); text-align: left; font-size: 13px; line-height: 20px; color: var(--text-sub); overflow-wrap: anywhere; }
+/* An app's own text: a card named for the app, never a bot's bubble. */
+.wmux-bots-app-text { padding: 12px 14px; border-radius: 15px; background: var(--bots-raise); }
 
 /* The date and time between runs: centred and muted, the label alone. */
-.wmux-bots-day {
-  display: flex;
-  justify-content: center;
-  padding: 16px 0 4px;
-  font-size: 11px;
-  color: var(--text-muted);
-}
+.wmux-bots-day { display: flex; justify-content: center; padding: 18px 0 0; font-size: 13px; line-height: 18px; color: var(--text-muted); }
+.wmux-bots-column > .wmux-bots-day:first-child { padding-top: 6px; }
 /* What arrived since this conversation was last read (this session): a
    muted label and one hairline. */
 .wmux-bots-new {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 10px;
-  font-size: 11px;
+  margin-top: 14px;
+  font-size: 13px;
   color: var(--text-muted);
 }
 .wmux-bots-new::after { content: ''; flex: 1; height: 1px; background: var(--stroke); }
@@ -670,42 +709,43 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   bottom: 8px;
   left: 50%;
   transform: translateX(-50%);
-  height: 26px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
+  height: 34px;
+  padding: 0 16px;
   border-radius: 9999px;
-  background: var(--bg-base);
-  font-size: 12px;
-  color: var(--text-sub);
+  background: var(--bots-raise);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 4px 14px rgba(0, 0, 0, 0.12);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-main);
 }
-.wmux-bots-new-pill:hover { color: var(--text-main); }
+.wmux-bots-new-pill:hover { background: color-mix(in srgb, var(--text-main) 6%, var(--bots-raise)); }
 
 /* Look around's suggestions, above the working rail (BotLookAround.tsx). */
 .wmux-bots-suggestions {
   display: flex;
   flex-direction: column;
-  padding: 6px 28px 0;
+  padding: 6px 8px 4px;
 }
 .wmux-bots-suggestion-row {
   display: flex;
-  gap: 8px;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--bots-fill);
 }
 /* The working rail right above the composer: running turns, then workers. */
 .wmux-bots-rail {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 6px 28px 0;
+  padding: 6px 16px 4px;
 }
 .wmux-bots-rail-row {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  min-height: 28px;
+  min-height: 36px;
 }
 
 /* Why a parked bot is not working, above its 1:1's composer. */
@@ -713,64 +753,65 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 28px;
-  padding: 6px 28px 0;
+  min-height: 36px;
+  padding: 6px 16px 6px;
 }
 
 /* An empty 1:1's start. */
-.wmux-bots-intro { padding: 24px 8px 8px; }
+.wmux-bots-intro { padding: 32px 8px 8px; text-align: center; }
+.wmux-bots-intro-title { font-size: 17px; line-height: 25px; font-weight: 600; color: var(--text-main); }
 .wmux-bots-suggestion {
-  height: 28px;
-  padding: 0 12px;
-  border-radius: var(--chip-radius);
-  background: var(--selection);
-  font-size: 13px;
-  color: var(--text-sub);
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: 9999px;
+  background: var(--bots-fill);
+  font-size: 14px;
+  color: var(--text-main);
 }
-.wmux-bots-suggestion:hover { background: var(--selection-hover); --text-muted: var(--text-subtle); color: var(--text-main); }
+.wmux-bots-suggestion:hover { background: var(--bots-fill-2); }
 
-.wmux-bots-composer { flex-shrink: 0; padding: 4px 20px 16px; }
-/* The composer: one rounded pill — "+" on the left, the text, send on the
-   right — with its approve chip above and a room's @ chips under it. */
+.wmux-bots-composer { flex-shrink: 0; padding: 4px 0 18px; }
+.wmux-bots-side .wmux-bots-composer { padding-left: 16px; padding-right: 16px; }
+/* The composer: one filled pill, "+" on the left, the text, send on the right,
+   with its approve chip and a group's recipients above it. */
 .wmux-bots-composer-wrap { position: relative; display: flex; flex-direction: column; gap: 4px; }
 .wmux-bots-composer-pill {
   display: flex;
   align-items: flex-end;
   gap: 4px;
-  min-height: 44px;
-  padding: 6px;
-  border: 1px solid var(--line);
-  border-radius: 22px;
-  background: var(--bg-base);
+  min-height: 52px;
+  padding: 8px;
+  border-radius: 26px;
+  background: var(--bots-fill);
 }
-.wmux-bots-composer-pill:focus-within { border-color: var(--line-strong); }
+.wmux-bots-composer-pill:focus-within { box-shadow: 0 0 0 1px var(--line-strong); }
 .wmux-bots-composer-plus,
 .wmux-bots-composer-send {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 36px;
+  height: 36px;
   flex-shrink: 0;
   border-radius: 9999px;
 }
-.wmux-bots-composer-plus { color: var(--text-sub); }
+.wmux-bots-composer-plus { color: var(--text-main); }
 .wmux-bots-composer-plus:hover:not(:disabled) { background: var(--hover-fill); color: var(--text-main); }
 .wmux-bots-composer-send { background: var(--primary-fill); color: var(--primary-ink); }
 .wmux-bots-composer-send:hover:not(:disabled) { background: color-mix(in srgb, var(--primary-fill) 90%, transparent); }
-.wmux-bots-composer-send:disabled { background: var(--selection); color: var(--text-muted); }
+.wmux-bots-composer-send:disabled { background: var(--bots-fill-2); color: var(--text-muted); }
 .wmux-bots-composer-input {
   flex: 1;
   min-width: 0;
   max-height: 160px;
-  padding: 5px 4px;
+  padding: 6px 4px;
   resize: none;
   border: 0;
   outline: none;
   background: transparent;
   color: var(--text-main);
   font-size: 15px;
-  line-height: 1.5;
+  line-height: 24px;
   field-sizing: content;
 }
 .wmux-bots-composer-input::placeholder { color: var(--text-muted); }
@@ -852,7 +893,7 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 .wmux-bots-worker-body { position: relative; flex: 1; min-height: 0; }
 .wmux-bots-worker-panes { position: absolute; inset: 0; display: flex; flex-direction: column; }
 .wmux-bots-side-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 8px 12px; }
-.wmux-bots-side-count { margin: 6px 0 0 46px; font-size: 11px; color: var(--text-muted); }
+.wmux-bots-side-count { margin: 8px 0 0; font-size: 13px; color: var(--text-muted); }
 /* A bot's Work panel (BotsWorkPanel.tsx): grouped rows, no fills; colour on
    the status word only. Secondary actions are muted text buttons. */
 .wmux-bots-work-scroll { padding: 0 12px 16px; }
@@ -888,8 +929,6 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 .wmux-bots-work-events { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--text-sub); }
 .wmux-bots-work-events li { display: flex; gap: 8px; }
 .wmux-bots-work-comment { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--stroke); }
-/* The chat header's Work opener: a text button in the icon buttons' look. */
-.wmux-bots-icon-button.wmux-bots-head-text { width: auto; padding: 0 8px; font-size: 12px; }
 /* The Files list's filter, over the list. */
 .wmux-bots-files-filter { width: 100%; height: 28px; margin-top: 12px; padding: 0 10px; font-size: 12px; color: var(--text-main); background: transparent; border: 1px solid var(--stroke); border-radius: 6px; }
 /* Activity: its one switch, and a row that leads nowhere. */
@@ -899,8 +938,12 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
    while the files show (a pressed button stays under the keys). The panel's
    own control leads to the other. */
 @container botscolumn (max-width: 559px) {
-  .wmux-bots-icon-button[data-bots-files-open][aria-pressed='false']:not([data-alone]) { display: none; }
-  .wmux-bots-head-end:has([data-bots-files-open][aria-pressed='true']) [data-bots-work-open] { display: none; }
+  .wmux-bots-round[data-bots-files-open][aria-pressed='false']:not([data-alone]) { display: none; }
+  .wmux-bots-hero-end:has([data-bots-files-open][aria-pressed='true']) [data-bots-work-open] { display: none; }
+  .wmux-bots-messages { padding-left: 16px; padding-right: 16px; }
+  .wmux-bots-foot { width: calc(100% - 32px); }
+  .wmux-bots-msg .wmux-bots-msg-main { max-width: 92%; }
+  .wmux-bots-msg .wmux-bots-msg-main:has(> .wmux-bots-group, > .wmux-bots-work, > .wmux-bots-waiting) { width: 100%; max-width: 100%; }
 }
 @container botschat (max-width: 719px) {
   .wmux-bots-worker,
@@ -913,13 +956,9 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   .wmux-bots[data-view='chat'] .wmux-bots-list { display: none; }
   .wmux-bots[data-view='list'] .wmux-bots-chat { display: none; }
   .wmux-bots[data-view='list'] .wmux-bots-chat-area { display: none; }
-  .wmux-bots-back { display: inline-flex; }
+  .wmux-bots-back,
+  .wmux-bots-hero-back { display: inline-flex; }
   .wmux-bots-head-workers { display: inline-flex; }
-  .wmux-bots-messages { padding-left: 12px; padding-right: 12px; }
-  .wmux-bots-composer { padding-left: 12px; padding-right: 12px; }
-  .wmux-bots-rail,
-  .wmux-bots-parked { padding-left: 20px; padding-right: 20px; }
-  .wmux-bots-suggestions { padding-left: 20px; padding-right: 20px; }
 }
 
 /* A bot named in a message: its small mark and its name in its colour. */
@@ -988,7 +1027,7 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   gap: 0 8px;
   max-width: 100%;
   margin-top: 4px;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--text-muted);
 }
 .wmux-bots-sources a { color: var(--text-sub); }
@@ -996,16 +1035,16 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
+  height: 32px;
   max-width: 100%;
   min-width: 0;
-  padding: 0 8px;
-  border-radius: var(--chip-radius);
-  background: var(--selection);
+  padding: 0 12px;
+  border-radius: 9999px;
+  background: var(--bots-fill);
   color: var(--text-main);
-  font-size: 12px;
+  font-size: 13px;
 }
-.wmux-bots-file-chip:hover { background: var(--selection-hover); --text-muted: var(--text-subtle); }
+.wmux-bots-file-chip:hover { background: var(--bots-fill-2); --text-muted: var(--text-subtle); }
 .wmux-bots-file-chip.is-open { background: var(--selection-emphasis); --text-muted: var(--text-sub); }
 .wmux-bots-file-glyph { display: inline-flex; flex-shrink: 0; color: var(--text-muted); }
 .wmux-bots-file-name { min-width: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1049,7 +1088,7 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 .wmux-html-view-toggle .ui-segment { min-height: 20px; padding: 0 8px; font-size: 11px; }
 
 /* The Needs you home (botsNeedsYou.ts): one row pinned above the folders,
-   a 32px muted icon in the avatar's place; in the chat's place, one summary
+   a 40px muted icon in the avatar's place; in the chat's place, one summary
    line, then a section per bot — its name row, its waiting cards as in its
    chat with where each was asked under it, its workers waiting on input. */
 .wmux-bots-needs-row { margin-bottom: 6px; }
@@ -1057,40 +1096,42 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
   flex-shrink: 0;
   border-radius: 9999px;
-  background: var(--selection-subtle);
+  background: var(--bots-fill-2);
   color: var(--text-sub);
 }
-.wmux-bots-needs-summary { margin: 16px 0 4px; font-size: 14px; line-height: 1.45; color: var(--text-main); }
-.wmux-bots-needs-empty { margin: 48px 0 4px; text-align: center; font-size: 14px; color: var(--text-main); }
-.wmux-bots-needs-hint { text-align: center; font-size: 12px; color: var(--text-muted); }
+.wmux-bots-needs-summary { margin: 8px 0 4px; text-align: center; color: var(--text-main); }
+.wmux-bots-needs-empty { margin: 48px 0 4px; text-align: center; color: var(--text-main); }
+.wmux-bots-needs-hint { text-align: center; font-size: 13px; color: var(--text-muted); }
 .wmux-bots-needs-bot { margin-top: 20px; }
 .wmux-bots-needs-head {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  margin-bottom: 8px;
-  font-size: 12px;
-  font-weight: var(--title-weight, 500);
+  font-size: 13px;
+  font-weight: 600;
 }
+.wmux-bots-needs-bot .wmux-bots-msg { padding-top: 8px; }
+.wmux-bots-needs-bot .wmux-bots-msg-main { width: 100%; max-width: 100%; }
 .wmux-bots-needs-where {
   display: block;
-  margin: 2px 0 10px 38px;
-  font-size: 11px;
+  min-height: 24px;
+  margin: 2px 0 6px;
+  font-size: 13px;
   color: var(--text-muted);
 }
 .wmux-bots-needs-where:hover { color: var(--text-main); text-decoration: underline; }
-.wmux-bots-needs-workflow { margin: 4px 0 4px 38px; }
+.wmux-bots-needs-workflow { margin: 8px 0 4px; }
 .wmux-bots-needs-worker {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 4px 0 4px 38px;
-  padding: 8px 12px;
-  border: 1px solid var(--attention-hairline);
-  border-radius: 14px;
+  margin: 8px 0 4px;
+  padding: 12px 16px;
+  border-radius: 16px;
+  background: var(--bots-fill);
 }

@@ -4,9 +4,8 @@
 // of its own (the timeline's hairlines split the rows), an 11px meta line
 // (who · what · when; a bot author with its 16px avatar), the 13px title,
 // the markdown body. Colour carries
-// state only: an open question is the one bordered row (the needs-you
-// hairline over the subtle fill) and holds the decision card that answers
-// it; a failed verdict or a refusal colours its state word red, an exhausted
+// state only: an open question is the one filled card (the Bots page's
+// waiting card, bots.css) and holds the decision card that answers it; a failed verdict or a refusal colours its state word red, an exhausted
 // budget yellow, a merge or a finished task its check green.
 //
 // An open proposal a bot posted takes Approve / Decline in place (both
@@ -158,7 +157,7 @@ export function RoomCard({ card, workspaceId, t, bots, replyToCard, decisionApi,
       data-seq={card.seq}
       aria-label={`${kindLabel(card.kind, t)}: ${title}`}
       className={waitsOnOwner
-        ? 'my-1 px-3 py-2.5 rounded-[10px] border border-[var(--attention-hairline)] bg-[var(--selection-subtle)]'
+        ? 'wmux-bots-waiting'
         : `px-3 py-2${divider ? ' border-b border-[var(--stroke)]' : ''}`}
     >
       <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] min-w-0">

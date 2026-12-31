@@ -462,6 +462,49 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
   return { title: t(titleKey, vars), body: wordedBody ? t(bodyKey, vars) : (card.body ?? '') };
 }
 
+/** The notices whose own title is no plain sentence with what the owner needs
+ *  (what happened, until when, what to do): their line in a chat, by the args
+ *  it names. The title and the body, the phone's words too, stay behind
+ *  Details. */
+const NOTICE_LINES: ReadonlyMap<string, readonly string[]> = new Map([
+  ['conversation.refused', ['bot']],
+  ['worker.stopUnconfirmed', ['title']], ['worker.waiting', ['title']],
+  ['task.apart', ['title']], ['task.apartEmpty', ['title']], ['task.apartWaiting', ['title']], ['task.apartUnknown', []],
+  ['task.asks', ['title']], ['task.notLaunched', ['title']],
+  ['wake.apart', ['bot']], ['routine.workersDropped', ['bot']],
+  ['budget.turns', ['bot', 'time']], ['budget.hours', ['bot', 'time']], ['budget.heldAt', ['bot', 'time']], ['budget.heldManual', ['bot']],
+  ['app.declinedKept', ['app']], ['turn.unsettled', []],
+  ['wake.refused.routineBotWritten', []], ['wake.refused.routineOutsideDm', []], ['wake.refused.routineCleanUnknown', []],
+  ['wake.refused.routineTainted', []], ['wake.refused.roomDirtyPaused', []], ['wake.refused.notOwnerMessage', []],
+  ['wake.refused.outsideDm', []], ['wake.refused.notAttended', []], ['wake.refused.roomUnreadable', []], ['wake.refused.roomDirty', []],
+]);
+
+/** Which line of NOTICE_LINES a notice takes: most are its own code. */
+function noticeLineKey(code: string, args: Readonly<Record<string, string | number>>): string {
+  const timed = typeof args.until === 'number';
+  switch (code) {
+    case 'budget.exhausted':
+      if (!timed) return '';
+      return args.limit === 'turns_hour' || args.limit === 'turns_day' ? 'budget.turns' : args.limit === 'worker_hours_day' ? 'budget.hours' : '';
+    case 'budget.held': return timed ? 'budget.heldAt' : 'budget.heldManual';
+    case 'wake.refused': return `wake.refused.${args.refusal}`;
+    case 'task.inputRequired': return args.why === 'launchFailed' ? 'task.notLaunched' : INPUT_REQUIRED_WHY.has(String(args.why)) ? 'task.asks' : '';
+    default: return code;
+  }
+}
+
+/** A notice as the one plain sentence a chat shows (DESIGN.md › Bots ›
+ *  Notices), or null: its title is that sentence. Pure over `t`. */
+export function noticeLine(card: Pick<RoomCard, 'actor' | 'notice'>, t: T, now: number = Date.now()): string | null {
+  const notice = card.actor.kind === 'system' ? card.notice : undefined;
+  if (!notice) return null;
+  const args = notice.args ?? {};
+  const key = noticeLineKey(notice.code, args);
+  const vars: Record<string, string | number> = { ...args, ...(typeof args.until === 'number' ? { time: formatNoticeTime(args.until, now) } : {}) };
+  // A card written before it named its subject keeps its title.
+  return NOTICE_LINES.get(key)?.every((name) => vars[name] !== undefined) ? t(`botsPage.notice.${key}`, vars) : null;
+}
+
 const SKILL_CARD_LINE_KEYS: ReadonlyMap<string, string> = new Map(Object.entries(SKILL_CARD_LINES).map(([key, line]) => [line, `room.approval.skill.${key}`]));
 
 /** A skill's approval card with wmux's own words (its title and the lines

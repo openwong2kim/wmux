@@ -1,9 +1,9 @@
 // ─── A bot's work items, as cards in its 1:1 (pure) ────────────────────────
 //
 // What a bot took on (shared/botWorkItem.ts) also shows in the conversation
-// itself, not only in the Work side panel: one card per item at the time the
-// bot added it, drawn as it stands now, so a change (In progress → Needs you
-// → Done, a pull request merged) updates the same card in place instead of
+// itself, not only in the Work side panel: each item at the time the bot
+// added it (neighbours as one grouped list), drawn as it stands now, so a change (In progress → Needs you
+// → Done, a pull request merged) updates the same row in place instead of
 // adding lines. A closed item older than the history the chat has read stays
 // in the panel only; an open one always shows, at the top of what is read
 // when it is older. This module derives the card's view and places it;
@@ -16,7 +16,10 @@ import { placeByTime, type WorkflowTimelineItem } from './botsWorkflow';
 
 export type ItemTimelineItem = { kind: 'item'; key: string; item: WorkItemView; botId: string; workspaceId: string; at: number };
 
-export type ChatTimelineItem = WorkflowTimelineItem | ItemTimelineItem;
+/** Items with nothing between them, drawn as one grouped list. */
+export type ItemsTimelineItem = { kind: 'items'; key: string; items: WorkItemView[] };
+
+export type ChatTimelineItem = WorkflowTimelineItem | ItemsTimelineItem;
 
 /** The card's state mark: a muted dot while open, the needs-you dot, a
  *  success check, none when cancelled. */
@@ -86,10 +89,23 @@ export function oldestShown(items: readonly TimelineItem[]): number | null {
 
 /** The timeline with each item's card at the time the bot added it
  *  (botsWorkflow.ts placeByTime: never inside a run of bubbles). Pure. */
-export function withWorkItems(items: readonly WorkflowTimelineItem[], workItems: readonly WorkItemView[], botId: string, workspaceId: string): ChatTimelineItem[] {
+export function withWorkItems(items: readonly WorkflowTimelineItem[], workItems: readonly WorkItemView[], botId: string, workspaceId: string): (WorkflowTimelineItem | ItemTimelineItem)[] {
   if (workItems.length === 0) return [...items];
   const cards: ItemTimelineItem[] = workItems.map((item) => ({ kind: 'item', key: `item:${botId}:${item.n}`, item, botId, workspaceId, at: item.createdAt }));
-  return placeByTime<Exclude<ChatTimelineItem, TimelineItem>>(items, cards);
+  return placeByTime<Exclude<WorkflowTimelineItem | ItemTimelineItem, TimelineItem>>(items, cards);
+}
+
+/** Neighbouring items as one list, keyed by its first item, so one added at
+ *  its end keeps the list's place. Pure. */
+export function groupWorkItems(items: readonly (WorkflowTimelineItem | ItemTimelineItem)[]): ChatTimelineItem[] {
+  const out: ChatTimelineItem[] = [];
+  for (const it of items) {
+    const last = out[out.length - 1];
+    if (it.kind !== 'item') out.push(it);
+    else if (last?.kind === 'items') last.items.push(it.item);
+    else out.push({ kind: 'items', key: it.key, items: [it.item] });
+  }
+  return out;
 }
 
 /** How many of these items were added after the chat opened and are not
