@@ -40,8 +40,12 @@ describe('boundEvent on an approval', () => {
     const both = [tool('echo a', {}), { type: 'approval.requested', requestId: 'r1', callId: 't1', title: command, kind: 'execute', preview: { kind: 'shell', command }, request } satisfies HarnessEvent]
       .flatMap((event) => boundEvent(event));
     const session = both.reduce((s, event, i) => applyHarnessEvent(s, { seq: i + 1, at: 1_000, event }), newChatSession({ id: 'c1', harness: 'claude', cwd: '/repo' }));
+    expect(session.blocks[0]!.tool!.preview).toMatchObject({ commandOmitted: true });
     expect(session.blocks[0]!.tool!.preview!.command).toBeUndefined();
     expect(boundEvent(tool('ls', { output: 'x'.repeat(CHATV2_MAX_EVENT_BYTES) }))[0]).toMatchObject({ preview: { command: 'ls' } });
+    // It goes only when the event does not fit with it: a long output does not cost a call its command.
+    const some = `echo ${'a'.repeat(12 * 1024)}`;
+    expect(boundEvent(tool(some, { output: 'x'.repeat(CHATV2_MAX_EVENT_BYTES) }))[0]).toMatchObject({ preview: { command: some } });
   });
 
   it('gives another digest to another text, flag or revision, and the same one to the same', () => {

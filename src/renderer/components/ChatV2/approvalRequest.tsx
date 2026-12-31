@@ -21,7 +21,7 @@ export function requestTitle(tool: string): string {
   if (SHELLS.has(tool)) return S.approveCommand;
   if (FILE_TOOLS.has(tool)) return S.approveEdit;
   if (tool === 'Permissions') return S.approvePermissions;
-  return S.approveTool(splitHiddenCharacters(tool).map((part, i) => (i % 2 ? mark(part) : part)).join(''));
+  return S.approveTool(piecesOf(tool).map((piece) => piece.text).join(''));
 }
 
 // --- what can destroy ------------------------------------------------------
@@ -67,10 +67,10 @@ const KNOWN: ReadonlySet<string> = new Set<keyof ApprovalRequest>(['tool', 'text
 
 /** Why the text may not be all of it, a sentence each. A reason or a field this window does not know counts as one. */
 export function requestNotes(request: ApprovalRequest): string[] {
-  const said: Partial<Record<string, string>> = {
-    loading: S.requestLoading, missing: S.requestMissing, 'unknown-field': S.requestUnknownField, 'may-carry-permissions': S.requestMayCarry,
-  };
-  const notes = (request.complete ? [] : request.incomplete ?? ['']).map((why) => said[why] ?? S.partOfRequest);
+  const said = new Map<string, string>([
+    ['loading', S.requestLoading], ['missing', S.requestMissing], ['unknown-field', S.requestUnknownField], ['may-carry-permissions', S.requestMayCarry],
+  ]);
+  const notes = (request.complete ? [] : request.incomplete ?? ['']).map((why) => said.get(why) ?? S.partOfRequest);
   if (Object.keys(request).some((key) => !KNOWN.has(key))) notes.push(S.partOfRequest);
   return [...new Set(notes)];
 }
@@ -112,7 +112,7 @@ export function useWholeRequest(blockId: string, request: ApprovalRequest | unde
   return { text: read.text || (request?.text ?? ''), cut, whole: !cut || read.whole, state: read.state, load };
 }
 
-/** Whether the end of the text has been on the screen, past every box that clips it. Undefined until it was looked at. */
+/** Whether the end of something has been on the screen, past every box that clips it. Undefined until it was looked at. */
 export function useSeenEnd(): [(end: HTMLElement | null) => void, boolean | undefined] {
   const [seen, setSeen] = useState<boolean>();
   const observer = useRef<IntersectionObserver | null>(null);
@@ -131,19 +131,48 @@ export function useSeenEnd(): [(end: HTMLElement | null) => void, boolean | unde
 
 // --- drawing it ------------------------------------------------------------
 
-/** Marks drawn as their own element; past them the rest is one string with its marks inline. */
-const MARKS_STYLED_MAX = 2000;
+/** Pieces drawn as their own element; past them the rest is one string with its marks inline. */
+const PIECES_STYLED_MAX = 2000;
 
 const mark = (c: string): string => `\u27e8U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}\u27e9`;
 
-/** Text as it is, with each character a reader would not see (or that reorders what they see) shown as its code point. */
+/** Blanks that are no space to a shell, and a carriage return wherever it stands (splitHiddenCharacters takes CRLF for a line end). */
+const OTHER_BLANKS = /([\r\u2800]|(?! )\p{Zs})/u;
+/** A word of a right-to-left script, or the blanks a line ends in. */
+const WORD_OR_TAIL = /([\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]+|(?<![ \t])[ \t]+(?=\n|$))/u;
+
+type Piece = { kind: 'text' | 'mark' | 'rtl' | 'tail'; text: string };
+
+function piecesOf(text: string): Piece[] {
+  const pieces: Piece[] = [];
+  const add = (kind: Piece['kind'], part: string) => { if (part) pieces.push({ kind, text: part }); };
+  text.split(OTHER_BLANKS).forEach((outer, i) => {
+    if (i % 2) { add('mark', mark(outer)); return; }
+    splitHiddenCharacters(outer).forEach((inner, j) => {
+      if (j % 2) { add('mark', mark(inner)); return; }
+      inner.split(WORD_OR_TAIL).forEach((part, k) => add(k % 2 === 0 ? 'text' : /^[ \t]/.test(part) ? 'tail' : 'rtl', part));
+    });
+  });
+  return pieces;
+}
+
+/**
+ * Text as it is and in its own order: a character a reader would not see is
+ * shown as its code point, blanks at a line's end are tinted, and each
+ * right-to-left word stands on its own, so two of them do not change places.
+ */
 function Marked({ text }: { text: string }) {
-  const parts = splitHiddenCharacters(text);
-  const styled = parts.slice(0, 2 * MARKS_STYLED_MAX + 1);
+  const pieces = piecesOf(text);
+  const rest = pieces.slice(PIECES_STYLED_MAX);
   return (
     <>
-      {styled.map((part, i) => (i % 2 ? <span key={i} data-hidden-char>{mark(part)}</span> : <Fragment key={i}>{part}</Fragment>))}
-      {parts.slice(styled.length).map((part, i) => (i % 2 ? part : mark(part))).join('')}
+      {pieces.slice(0, PIECES_STYLED_MAX).map((piece, i) => {
+        if (piece.kind === 'mark') return <span key={i} data-hidden-char>{piece.text}</span>;
+        if (piece.kind === 'tail') return <span key={i} data-blank-tail>{piece.text}</span>;
+        if (piece.kind === 'rtl') return <bdi key={i}>{piece.text}</bdi>;
+        return <Fragment key={i}>{piece.text}</Fragment>;
+      })}
+      {rest.length > 0 && <bdo dir="ltr">{rest.map((piece) => piece.text).join('')}</bdo>}
     </>
   );
 }
@@ -160,14 +189,14 @@ export function requestFields(tool: string, text: string): Array<[string, unknow
 
 const SHORT_JSON = 80;
 
-/** A string as it is, unless its quotes say something: that it is empty or ends in a space, or (`string` unknown) that it is no number, list or flag. */
+/** A string as it is, unless its quotes say something: that it is empty, ends in a space or has quotes of its own, or (`string` unknown) that it is no number, list or flag. */
 function fieldText(value: unknown, string: boolean, indent: boolean): string {
   if (typeof value !== 'string') {
     const line = JSON.stringify(value);
     return !indent || line.length <= SHORT_JSON ? line : JSON.stringify(value, null, 2);
   }
   if (value.includes('\n')) return value;
-  return value === '' || /\s$/.test(value) || (!string && /^(?:true|false|null)$|^[-\d["{]/.test(value)) ? JSON.stringify(value) : value;
+  return value === '' || value.startsWith('"') || /\s$/.test(value) || (!string && /^(?:true|false|null)$|^[-\d[{]/.test(value)) ? JSON.stringify(value) : value;
 }
 
 function Field({ name, label, kind, children }: { name: string; label: React.ReactNode; kind?: 'add' | 'del'; children: React.ReactNode }) {
@@ -192,14 +221,19 @@ export const RequestText = memo(function RequestText({ tool, text, commandChars 
     );
   }
   if (!fields) return <Marked text={text} />;
-  const known = FILE_TOOLS.has(tool) ? fileFields() : {};
+  // A map: a field can have any name, `constructor` too.
+  const known = FILE_TOOLS.has(tool) ? fileFields() : new Map<string, FieldName>();
   return (
     <>
       {fields.map(([name, value]) => {
-        const [label, kind] = known[name] ?? [];
+        const [label, kind] = known.get(name) ?? [];
+        const shown = fieldText(value, !!label, text.startsWith('{\n'));
+        // A last line end shows as nothing: it gets a sign of its own.
+        const ended = shown === value && shown.endsWith('\n');
         return (
           <Field key={name} name={name} kind={kind} label={label ?? <Marked text={/^[\w.-]+$/.test(name) ? name : JSON.stringify(name)} />}>
-            <Marked text={fieldText(value, !!label, text.startsWith('{\n'))} />
+            <Marked text={ended ? shown.slice(0, -1) : shown} />
+            {ended && <span data-hidden-char>{'\u21b5'}</span>}
           </Field>
         );
       })}
@@ -207,10 +241,12 @@ export const RequestText = memo(function RequestText({ tool, text, commandChars 
   );
 });
 
+type FieldName = [label: string, kind?: 'add' | 'del'];
+
 /** The fields of the agent's own file tools that have a name in the reader's language. */
-const fileFields = (): Partial<Record<string, [string, ('add' | 'del')?]>> => ({
-  file_path: [S.fieldFile], notebook_path: [S.fieldFile], old_string: [S.fieldBefore, 'del'], new_string: [S.fieldAfter, 'add'], content: [S.fieldContent],
-});
+const fileFields = (): Map<string, FieldName> => new Map<string, FieldName>([
+  ['file_path', [S.fieldFile]], ['notebook_path', [S.fieldFile]], ['old_string', [S.fieldBefore, 'del']], ['new_string', [S.fieldAfter, 'add']], ['content', [S.fieldContent]],
+]);
 
 export function sizeText(bytes: number): string {
   const kb = Math.max(1, Math.round(bytes / 1024));

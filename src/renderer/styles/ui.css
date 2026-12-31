@@ -924,6 +924,7 @@ details[open] > .wmux-chatv2-tool-line .wmux-chatv2-chevron { transform: rotate(
 /* Its last line: a box of its own, so it is on screen only when the text's end is (useSeenEnd). */
 .wmux-chatv2-card-end { height: 1px; }
 .wmux-chatv2-card-subject [data-hidden-char] { color: var(--cv2-danger); }
+.wmux-chatv2-card-subject [data-blank-tail] { background: color-mix(in srgb, var(--accent-red) 16%, transparent); }
 .wmux-chatv2-field + .wmux-chatv2-field { margin-top: 10px; }
 .wmux-chatv2-field-name { display: block; color: var(--text-muted); font-family: var(--font-ui); font-size: 12px; line-height: 18px; }
 .wmux-chatv2-field-value { display: block; }
@@ -943,6 +944,8 @@ details[open] > .wmux-chatv2-tool-line .wmux-chatv2-chevron { transform: rotate(
 /* The approval that waits sits right on the composer, in its fill. The dock is never taller
    than the pane, and of its parts only the card gives way: what it says scrolls, its buttons stay in view. */
 .wmux-chatv2-card[data-pinned] { flex: 0 1 auto; min-height: 88px; margin: 0; }
+/* With text left to read, room for its line and a few lines of the text: the composer gives way first. */
+.wmux-chatv2-card[data-pinned]:has(> .wmux-chatv2-card-read) { min-height: 200px; }
 .wmux-chatv2-card-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 .wmux-chatv2-card[data-pinned] > .wmux-chatv2-card-actions { flex-shrink: 0; }
 .wmux-chatv2-dock > :not(.wmux-chatv2-card) { flex-shrink: 0; }

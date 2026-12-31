@@ -490,6 +490,7 @@ export function mergeToolPreview(
 ): ToolPreview | undefined {
   if (!next) return prev;
   if (!prev) return next;
+  const command = next.command || (next.commandOmitted ? undefined : prev.command);
   return {
     kind: next.kind || prev.kind,
     title: pickStrong(next.title, prev.title),
@@ -500,7 +501,8 @@ export function mergeToolPreview(
     deletions: next.deletions ?? prev.deletions,
     contentOnly: next.lines ? next.contentOnly : prev.contentOnly,
     query: next.query || prev.query,
-    command: next.command || (next.commandOmitted ? undefined : prev.command),
+    command,
+    ...(!command && (next.commandOmitted || prev.commandOmitted) ? { commandOmitted: true as const } : {}),
     lines:
       next.kind === "read" || next.kind === "search"
         ? undefined

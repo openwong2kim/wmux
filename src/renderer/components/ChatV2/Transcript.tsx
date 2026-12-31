@@ -386,10 +386,13 @@ const READABLE_TITLE = /^(Read|List|Find|Search|Edit|Write|Delete|Move|Fetch|Ski
  * What a command printed: the preview's output, else the result detail. The
  * detail starts as the request ("Bash: git add .") and keeps it when the
  * command printed nothing, so a detail that is just the request is no output.
+ * `omitted`: the command was too long to be sent along, so there is none to
+ * compare with and the tool's name tells.
  */
-export function shellOutput(output: string | undefined, detail: string | undefined, command: string | null): string {
+export function shellOutput(output: string | undefined, detail: string | undefined, command: string | null, omitted = false): string {
   if (output) return output;
   if (!detail) return '';
+  if (omitted && /^(?:Bash|PowerShell|Shell): /.test(detail)) return '';
   const request = /^[\w.-]+: ([\s\S]*)$/.exec(detail);
   return request && command && command.startsWith(request[1]) ? '' : detail;
 }
@@ -403,7 +406,7 @@ function ToolRow({ block, state, cwd, actions, findActive, enter, inRun }: { blo
   const family = toolFamily(block);
   const shell = family === 'command';
   const command = shell ? preview?.command ?? (!preview && !READABLE_TITLE.test(title) ? title : null) : null;
-  const output = shell ? shellOutput(preview?.output, tool?.detail, command) : '';
+  const output = shell ? shellOutput(preview?.output, tool?.detail, command, preview?.commandOmitted) : '';
   const stats = family === 'edit' ? diffStats(block) : null;
   const hasBody = shell ? !!(output || block.overflow?.output || block.overflow?.detail) : !!(preview?.lines?.length || preview?.output || tool?.detail);
   // A call held for the owner's answer is not running yet: it waits (its card is pinned over the composer).

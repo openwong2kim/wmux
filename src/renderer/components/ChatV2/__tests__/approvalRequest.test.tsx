@@ -61,7 +61,7 @@ describe('allowing what an approval asks', () => {
     q('[data-log]')!.focus();
     expect(allow().disabled).toBe(true);
     expect(allow().getAttribute('aria-describedby')).toBe(q('[data-chatv2-read]')!.id);
-    expect(q('[data-chatv2-read]')!.textContent).toBe('Read to the end to allow it.');
+    expect(q('[data-chatv2-read]')!.textContent).toBe('Scroll to the end to allow it.');
     await press(allow());
     // The attribute is not the lock: the answer itself is refused.
     allow().disabled = false;
@@ -83,6 +83,17 @@ describe('allowing what an approval asks', () => {
     await show(asks('five\nsix'));
     await press(deny());
     expect(onAnswer).toHaveBeenCalledTimes(3);
+  });
+
+  it('counts the notes and warnings under the text as something to see', async () => {
+    await act(async () => endOnScreen(false));
+    await show(asks('ls', { tool: 'Shell', complete: false, incomplete: ['may-carry-permissions'] }));
+    // The text's own end came into view, the note's did not.
+    await act(async () => endOnScreen(true, '.wmux-chatv2-card-subject'));
+    expect(allow().disabled).toBe(true);
+    expect(q('[data-chatv2-read]')!.textContent).toBe('Scroll to the end to allow it.');
+    await act(async () => endOnScreen(true));
+    expect(allow().disabled).toBe(false);
   });
 
   it('starts over when the request is raised again with another text: unread, and the press delay again', async () => {
@@ -209,6 +220,35 @@ describe('what the card shows', () => {
     await show(asks('\u200b'.repeat(2_500)));
     expect(host.querySelectorAll('[data-hidden-char]')).toHaveLength(2_000);
     expect(text()).toBe('\u27e8U+200B\u27e9'.repeat(2_500));
+  });
+
+  it('shows what a shell reads otherwise than the eye: a CRLF, a blank that is no space, right-to-left names, blanks at a line end', async () => {
+    await show(asks('cd build\r\nrm -rf ./a\u00a0./b\u3000c\u2800'));
+    expect(text()).toBe('cd build\u27e8U+000D\u27e9\nrm -rf ./a\u27e8U+00A0\u27e9./b\u27e8U+3000\u27e9c\u27e8U+2800\u27e9');
+    await show(asks('mv \u05d0\u05d1 \u05d2\u05d3 && echo a  \nls \\ \n-a'));
+    expect([...host.querySelectorAll('bdi')].map((word) => word.textContent)).toEqual(['\u05d0\u05d1', '\u05d2\u05d3']);
+    expect([...host.querySelectorAll('[data-blank-tail]')].map((blank) => blank.textContent)).toEqual(['  ', ' ']);
+    expect(text()).toBe('mv \u05d0\u05d1 \u05d2\u05d3 && echo a  \nls \\ \n-a');
+  });
+
+  it('draws a text of a megabyte in one pass over it', async () => {
+    for (const long of [`${' '.repeat(500_000)}x`, 'a '.repeat(300_000), '\u05d0 '.repeat(300_000), ' \n'.repeat(300_000)]) {
+      const started = Date.now();
+      await show(asks(long));
+      expect(text()!.length).toBe(long.length);
+      expect(Date.now() - started).toBeLessThan(10_000);
+    }
+  });
+
+  it('takes a field of any name, and tells values apart that look alike', async () => {
+    const values = async (input: object, tool = 'Write') => {
+      await show(asks(JSON.stringify(input, null, 2), { tool }));
+      return [...host.querySelectorAll('[data-field] > :last-child')].map((f) => f.textContent);
+    };
+    expect(await values(JSON.parse('{"constructor":"x","toString":"y","__proto__":"z","valueOf":1}'))).toEqual(['x', 'y', 'z', '1']);
+    expect(await values({ content: 'a\nb' })).toEqual(['a\nb']);
+    expect(await values({ content: 'a\nb\n' })).toEqual(['a\nb\u21b5']);
+    expect(await values({ old_string: '""', new_string: '' }, 'Edit')).toEqual(['"\\"\\""', '""']);
   });
 
   it('writes an input out by its fields, every one of them, and leaves other text as it is', async () => {

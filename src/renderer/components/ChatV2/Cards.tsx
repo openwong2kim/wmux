@@ -170,7 +170,10 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
   const allowRef = useRef<HTMLButtonElement>(null);
   const denyRef = useRef<HTMLButtonElement>(null);
   const read = useWholeRequest(block.id, request, onReadBody);
-  const [endRef, seen] = useSeenEnd();
+  const [endRef, textSeen] = useSeenEnd();
+  // The notes and warnings under the text too: in a short pane they scroll away with the card's body.
+  const [notesEndRef, notesSeen] = useSeenEnd();
+  const seen = textSeen && notesSeen;
   const asked = useMemo(() => {
     if (!request) return approvalAsk(block, cwd);
     return { title: requestTitle(request.tool), subject: read.text, destructive: isDestructive(request.tool, read.text), partial: false };
@@ -183,7 +186,7 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
   const noAllowKey = ask.destructive || read.cut;
   // It did not fit at first: say when it was read, in the place that asked for it.
   const [scrolled, setScrolled] = useState(false);
-  useEffect(() => { if (seen === false) setScrolled(true); }, [seen]);
+  useEffect(() => { if (textSeen === false || notesSeen === false) setScrolled(true); }, [textSeen, notesSeen]);
   const readId = useId();
   const cardRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
@@ -282,6 +285,7 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
         {(request ? requestNotes(request) : ask.partial ? [S.partOfRequest] : []).map((note) => <p key={note} className="wmux-chatv2-card-note" data-chatv2-partial>{note}</p>)}
         {request?.unsandboxed && <p className="wmux-chatv2-card-warning" data-chatv2-unsandboxed><IconWarning size={16} />{S.approveUnsandboxed}</p>}
         {destroys && <p className="wmux-chatv2-card-warning"><IconWarning size={16} />{request && !isShell(request.tool) ? S.approveDestructiveText : S.approveDestructive}</p>}
+        <div ref={notesEndRef} className="wmux-chatv2-card-end" />
         {details && (
           <div className="wmux-chatv2-card-details" data-chatv2-approval-details>
             {/* With the whole request above, the preview has nothing to add. */}
