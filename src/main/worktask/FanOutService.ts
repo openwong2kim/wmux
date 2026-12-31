@@ -423,6 +423,9 @@ export interface FanOutRequest {
    *  task as mayLaunch does; `release` is called once the task's ledger row is
    *  registered or its launch is given up. Absent = no budget. */
   awaitLaunchSlot?: (task: { taskId: string; title: string }) => Promise<LaunchSlot>;
+  /** Awaited once a started task's ledger row is written, whoever still
+   *  waits for a slot. A failure here never fails the task. */
+  onTaskRegistered?: (taskId: string) => Promise<void>;
   /** Asked right before a dependent task spawns — the caller's cap check for
    *  a start that happens long after the fan-out was accepted. A refusal
    *  drops the task with the given message. */
@@ -1035,6 +1038,7 @@ export class FanOutService {
       ...(req.mayLaunch ? { mayLaunch: req.mayLaunch } : {}),
       ...(req.accountPick ? { accountPick: req.accountPick } : {}),
       ...(req.awaitLaunchSlot ? { awaitLaunchSlot: req.awaitLaunchSlot } : {}),
+      ...(req.onTaskRegistered ? { onTaskRegistered: req.onTaskRegistered } : {}),
       ...(req.secretNames && req.secretNames.length > 0 ? { secretNames: req.secretNames } : {}),
       ...(req.keyPermit ? { keyPermit: req.keyPermit } : {}),
       ...(req.connectors && req.connectors.length > 0 ? { connectors: req.connectors } : {}),
@@ -1367,6 +1371,7 @@ export class FanOutService {
         ...(req.mayLaunch ? { mayLaunch: req.mayLaunch } : {}),
         ...(req.accountPick ? { accountPick: req.accountPick } : {}),
         ...(req.awaitLaunchSlot ? { awaitLaunchSlot: req.awaitLaunchSlot } : {}),
+        ...(req.onTaskRegistered ? { onTaskRegistered: req.onTaskRegistered } : {}),
         ...(req.secretNames && req.secretNames.length > 0 ? { secretNames: req.secretNames } : {}),
         ...(req.keyPermit ? { keyPermit: req.keyPermit } : {}),
         ...(req.connectors && req.connectors.length > 0 ? { connectors: req.connectors } : {}),
@@ -1558,6 +1563,8 @@ export class FanOutService {
     accountPick?: AccountPick;
     /** See FanOutRequest.awaitLaunchSlot. */
     awaitLaunchSlot?: (task: { taskId: string; title: string }) => Promise<LaunchSlot>;
+    /** See FanOutRequest.onTaskRegistered. */
+    onTaskRegistered?: (taskId: string) => Promise<void>;
     /** See FanOutRequest.secretNames. */
     secretNames?: string[];
     keyPermit?: string;
@@ -2251,6 +2258,13 @@ export class FanOutService {
     // worker's workspace lives.
     if (registered) releaseSlot();
     else holdSlot(workspaceId);
+    if (registered && ctx.onTaskRegistered) {
+      try {
+        await ctx.onTaskRegistered(taskId);
+      } catch (err) {
+        console.warn(`[fanout] ${taskId}: its caller could not record it: ${String(err)}`);
+      }
+    }
 
     // ⑤ 채널 invite — 태스크 워크스페이스를 미션 채널 멤버로(실패 비치명 §2 C3).
     // #1920: retried, and DUPLICATE_MEMBER counts as seated — a first attempt

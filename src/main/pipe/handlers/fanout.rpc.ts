@@ -142,6 +142,7 @@ import { botTemplate, type BotBinding, type BotProfile } from '../../../shared/b
 import { LOOK_TURN_SURFACE_REFUSAL, SHARED_SURFACE } from '../../../shared/botSurface';
 import { WAKE_LIMITS, botFanoutIdempotencyKey, type HeldFanoutArgs, type HeldWakeKind, type WakeItem } from '../../../shared/wake';
 import { getBotStore } from '../../factory/botStore';
+import { OWNER_CANCELLED_ITEM, getBotWorkItemStore, linkStartedTask, taskItemRefusal } from '../../factory/botWorkItems';
 import { withBotWorkerAgent } from '../../../shared/botWorkerAgent';
 import { keysAskedAbout, parseSecretNames, secretNamesRefusal } from '../../factory/secretGrants';
 import { getSecretStore } from '../../factory/secretStore';
@@ -876,11 +877,18 @@ export interface FanOutBotPort {
    *  a card in the bot's thread for a task that could not start
    *  (factory/botNotices.ts noticeWorkerStarts). Absent: nobody is told. */
   workerStartOutcome?(botId: string, outcome: BotWorkerStartOutcome): void;
+  /** Why `count` new tasks may not start for the bot's work item `n`, or
+   *  null. Synchronous: asked in the tick that books the fan-out, and right
+   *  before each launch. */
+  workItemRefusal?(botId: string, n: number, count: number): string | null;
+  /** Link a started task to that item; why it was not linked, or null. */
+  linkWorkItem?(botId: string, n: number, taskId: string): Promise<string | null>;
 }
 
 /** What a fan-out the owner is asked about may carry: its key and caller,
- *  and what its card shows (heldFanoutArgs). */
-const KEY_ASK_PARAMS: ReadonlySet<string> = new Set(['idempotencyKey', 'senderPtyId', 'titles', 'prompt', 'taskPrompts', 'preset', 'files', 'checkout', 'secretNames', 'connectors', 'threadId']);
+ *  what its card shows (heldFanoutArgs), and the bot's own work item, which
+ *  changes nothing its workers read or do. */
+const KEY_ASK_PARAMS: ReadonlySet<string> = new Set(['idempotencyKey', 'senderPtyId', 'titles', 'prompt', 'taskPrompts', 'preset', 'files', 'checkout', 'secretNames', 'connectors', 'threadId', 'workItem']);
 
 /** A fan-out held for a worker slot: the bot's arguments, and where its
  *  wake runs. */
@@ -914,6 +922,7 @@ export function heldFanoutArgs(params: Record<string, unknown>): HeldFanoutArgs 
     ...(Array.isArray(params['secretNames']) ? { secret_names: params['secretNames'] as string[] } : {}),
     ...(Array.isArray(params['connectors']) ? { connectors: params['connectors'] as string[] } : {}),
     ...(typeof params['threadId'] === 'string' ? { thread_id: params['threadId'] } : {}),
+    ...(typeof params['workItem'] === 'number' ? { work_item: params['workItem'] } : {}),
   };
 }
 
@@ -1062,6 +1071,11 @@ function defaultBotPort(): FanOutBotPort | null {
     },
     workerStartOutcome: (botId, outcome) => {
       noticeWorkerStarts({ factLog: getFactLog, wakes: getWakeQueue }, botId, outcome);
+    },
+    workItemRefusal: (botId, n, count) => taskItemRefusal(getBotWorkItemStore()?.read(botId) ?? null, n, count),
+    linkWorkItem: async (botId, n, taskId) => {
+      const items = getBotWorkItemStore();
+      return items ? linkStartedTask(items, botId, n, taskId) : 'work items are not running';
     },
   };
 }
@@ -1838,6 +1852,16 @@ export function registerFanOutRpc(
       // from a wake in General.
       botWakeThread = taskOriginThread(botNamedThread ?? prThread ?? botWakeThread);
     }
+    // The bot's work item these tasks are for. Optional: a turn from outside
+    // text cannot add an item, and still starts work. Items are per bot, so
+    // the number is looked up among the calling bot's own.
+    let workItem: number | undefined;
+    if (params['workItem'] !== undefined) {
+      if (!bot) return deny('INVALID_ARGUMENT', 'task.fanout.start accepts workItem only from a factory bot');
+      const n = params['workItem'];
+      if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 1) return deny('INVALID_ARGUMENT', 'workItem is the number of one of your work items');
+      workItem = n;
+    }
     // A bot's named secrets for its workers (factory/secretGrants.ts): names
     // only, each stored now; the values reach each worker's process alone.
     let secretNames: string[] | undefined;
@@ -2120,6 +2144,26 @@ export function registerFanOutRpc(
     const requested = bot ? heldFanoutFingerprint(heldFanoutArgs(params)) : undefined;
     const before = bot && requested ? botPort?.fanoutBefore?.(bot.botId, requested) ?? null : null;
     if (before) return deny('FAILED_PRECONDITION', `task.fanout.start: ${before}`);
+    // After the check above: work that runs already is not refused for the
+    // links it took itself. Before the slots, so nothing refused is held.
+    if (bot && workItem !== undefined) {
+      const n = parsed.titles.length;
+      const refusal = botPort?.workItemRefusal ? botPort.workItemRefusal(bot.botId, workItem, n) : taskItemRefusal(null, workItem, n);
+      if (refusal) {
+        // A held request the owner cancelled the item of ends here, its hold
+        // gone: the owner gets a card of it too. The bot has this answer.
+        const wake = currentWakeItem(bot.botId);
+        const held = wake?.id === botWakeId && wake.reason.kind === 'held_fanout' ? wake.reason : null;
+        const reason = plainStartFailure(`not launched: ${refusal}`);
+        if (held && (held.args?.work_item ?? held.workItem) === workItem && reason.endsWith(OWNER_CANCELLED_ITEM)) {
+          botPort?.workerStartOutcome?.(bot.botId, {
+            workspaceId: callerWorkspaceId, threadId: botNoticeThread, key: `item:${key}`, tainted: botWakeTainted, told: true,
+            tasks: parsed.titles.map((title, index) => ({ index, title, started: false, reason })),
+          });
+        }
+        return deny('FAILED_PRECONDITION', `task.fanout.start: ${refusal}`);
+      }
+    }
     const runRefusal = bot && botRoutineRun && !workflow ? botPort?.routineRunRefusal?.(bot.botId, botRoutineRun, botWakeId, parsed.titles.length) ?? null : null;
     if (runRefusal) return deny('FAILED_PRECONDITION', `task.fanout.start: ${runRefusal}`);
 
@@ -2795,6 +2839,14 @@ export function registerFanOutRpc(
           }
         };
         let holdsDependents = false;
+        /** Per started task main tried to link to its work item: why it could
+         *  not, or null. One missing here has no ledger row to link. */
+        const linkTried = new Map<string, string | null>();
+        const unlinkedOf = (taskId: string | undefined): { unlinked?: { item: number; why: string } } => {
+          if (workItem === undefined || !taskId) return {};
+          const why = linkTried.has(taskId) ? linkTried.get(taskId) : 'its ledger row could not be written';
+          return why ? { unlinked: { item: workItem, why } } : {};
+        };
         const agentSlots = getAgentSlots();
         try {
           const result = await service.start({
@@ -2810,7 +2862,11 @@ export function registerFanOutRpc(
             accountPick,
             mayLaunch: (task) => {
               const firstPass = !launchPassed;
-              const refusal = (bot && botPort ? botPort.launchRefusal(bot.botId, botWakeId) : null) ?? reserveAtTaskLaunch(task?.index, task?.accountId, task?.wslPlace);
+              // Its work item is read again: the owner may have cancelled it
+              // while the task waited for an approval or a slot.
+              const refusal = (bot && botPort ? botPort.launchRefusal(bot.botId, botWakeId) : null)
+                ?? (bot && workItem !== undefined ? botPort?.workItemRefusal?.(bot.botId, workItem, 0) : null)
+                ?? reserveAtTaskLaunch(task?.index, task?.accountId, task?.wslPlace);
               if (!refusal) launchPassed = true;
               // The bot's own words, for the owner's window (factory/taskAsks.ts).
               if (!refusal && bot && task?.taskId) getTaskAsks()?.keep(task.taskId, [sharedPrompt, parsed.taskPrompts[task.index] ?? ''].filter((p) => p.length > 0).join('\n\n'));
@@ -2828,6 +2884,21 @@ export function registerFanOutRpc(
                     { taskId: t.taskId, title: t.title, botId: bot.botId, ownerWorkspaceId: callerWorkspaceId, ...(botWakeThread ? { threadId: botWakeThread } : {}) },
                     () => botPort.launchRefusal(bot.botId, botWakeId),
                   ),
+                }
+              : {}),
+            ...(bot && workItem !== undefined
+              ? {
+                  onTaskRegistered: async (taskId: string) => {
+                    let why: string | null;
+                    try {
+                      why = botPort?.linkWorkItem ? await botPort.linkWorkItem(bot.botId, workItem, taskId) : 'work items are not running';
+                    } catch (err) {
+                      console.warn(`[fanout.rpc] task ${taskId}: work item #${workItem} of ${bot.botId} not written: ${String(err)}`);
+                      why = 'the work items file could not be written';
+                    }
+                    // It keeps running; the bot is told with its start (tellBot).
+                    linkTried.set(taskId, why);
+                  },
                 }
               : {}),
             beforeDeferredLaunch: (index) => {
@@ -2861,6 +2932,7 @@ export function registerFanOutRpc(
                   title: t.title,
                   ...(t.taskId ? { taskId: t.taskId } : {}),
                   started,
+                  ...(started ? unlinkedOf(t.taskId) : {}),
                   ...(started ? {} : { reason: plainStartFailure(t.error ?? ''), ...(t.error ? { detail: t.error } : {}) }),
                 };
               }));
