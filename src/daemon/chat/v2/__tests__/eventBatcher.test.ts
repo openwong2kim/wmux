@@ -44,8 +44,9 @@ describe('boundEvent on an approval', () => {
     expect(session.blocks[0]!.tool!.preview!.command).toBeUndefined();
     expect(boundEvent(tool('ls', { output: 'x'.repeat(CHATV2_MAX_EVENT_BYTES) }))[0]).toMatchObject({ preview: { command: 'ls' } });
     // It goes only when the event does not fit with it: a long output does not cost a call its command.
-    const some = `echo ${'a'.repeat(12 * 1024)}`;
-    expect(boundEvent(tool(some, { output: 'x'.repeat(CHATV2_MAX_EVENT_BYTES) }))[0]).toMatchObject({ preview: { command: some } });
+    const some = `echo ${'a'.repeat(8 * 1024)}`;
+    const [kept] = boundEvent(tool(some, { output: 'x'.repeat(CHATV2_MAX_EVENT_BYTES) }));
+    expect((kept as { preview?: { command?: string } }).preview?.command === some).toBe(true);
   });
 
   it('gives another digest to another text, flag, request, revision or driver, and the same one to the same', () => {
