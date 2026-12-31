@@ -469,6 +469,10 @@ export interface RoomPostParams {
    *  in the poster's run (wake reason `mention`), so the hop / per-run caps
    *  and dedupe apply. At most ROOM_LIMITS.MENTIONS_MAX. */
   mentions?: string[];
+  /** A bot only: this card says the owner's instruction back before the work.
+   *  Main takes it once a turn, in the thread of a turn on the owner's message
+   *  to that bot alone, and refuses it anywhere else. */
+  readBack?: boolean;
 }
 
 /** `room.read` — cards in arrival (seq) order. threadId omitted: every card

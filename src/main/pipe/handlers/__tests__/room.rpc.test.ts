@@ -21,11 +21,12 @@ const ROOM_TITLE_MAX = ROOM_LIMITS.TITLE_MAX;
 const ROOM_BODY_MAX = ROOM_LIMITS.CARD_BODY_MAX;
 import { loadThreadDecision } from '../../../deck/deckDecisionStore';
 import { HANDOFFS_FILENAME, HandoffRouter, deckDecisionPort, invitesFreeText, setHandoffRouter } from '../../../factory/handoffRouter';
-import { RoomWriter, type FactoryRoomPorts } from '../../../factory/roomWriter';
+import { RoomWriter, type FactoryRoomPorts, type RunningWake } from '../../../factory/roomWriter';
 import { humanAddressees, humanCardIdOfRun, humanRunId, postHumanMessage } from '../../../factory/humanMessage';
-import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationFolders, conversationMarks, endConversation, noteConversationSaved, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, setSignedInStaysOut, startConversation } from '../../../factory/conversationMarks';
+import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationFolders, conversationMarks, endConversation, noteConversationSaved, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, setSignedInStaysOut, startConversation, takeMarkRefusals } from '../../../factory/conversationMarks';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../../../factory/guestWorkspaces';
 import { islandRooms, writeFactCards } from '../../../factory/roomWriter';
+import { clearSources, noteWebPage, placeSources } from '../../../factory/botWeb';
 import { routePlanAnswer } from '../../../factory/morningReport';
 import { __resetRedactedSecretsForTesting, setRedactedSecrets } from '../../../factory/secretRedaction';
 import { botSeesFact } from '../../../factory/triggerEngine';
@@ -84,7 +85,7 @@ function setup(bots: BotProfile[]) {
   const writer = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), log: () => undefined });
   const facts: Fact[] = [];
   const wakes: Array<Parameters<FactoryRoomPorts['wakes']['enqueue']>[0]> = [];
-  const wake: { thread: string | null; id: { wakeId: string; attempt: number; handoffId?: string } | null } = { thread: null, id: null };
+  const wake: { thread: string | null; id: RunningWake | null } = { thread: null, id: null };
   const ports: Partial<FactoryRoomPorts> = {
     factLog: {
       append: (d: FactDraft) => {
@@ -691,6 +692,163 @@ describe('a turn that ended with plain text: its words become the bot\'s card (r
     r2.writer.post({ workspaceId: 'ws1', threadId: `dm:${dev.id}` as ThreadId, kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: other.id }, title: 'hello' });
     await r2.text(dev, 'Here is my answer.');
     expect(r2.cards().map((c) => c.title)).toEqual(['hello', 'Here is my answer.']);
+  });
+});
+
+describe('an instruction said back (RoomPostParams.readBack)', () => {
+  type Answer = { ok: boolean; duplicate?: true; code?: string; message?: string; card: RoomCard };
+  function rig(extra: Partial<BotProfile> = {}) {
+    const dev = bot('ws1', 'maintainer', extra);
+    const s = setup([dev]);
+    const dm = `dm:${dev.id}` as ThreadId;
+    /** A run of the turn on wake `wakeId`; the clock moves on between runs. */
+    const begin = (wakeId: string, attempt = 1, over: Partial<RunningWake> = {}) => {
+      vi.advanceTimersByTime(1_000);
+      s.wake.thread = dm;
+      s.wake.id = { wakeId, attempt, reasonKind: 'human', readBack: { wakeId, threadId: dm, since: Date.now() }, ...over };
+    };
+    const post = (title: string, over: Record<string, unknown> = {}) => handleRoomPost({ kind: 'status', title, ...over }, asBot(dev), s.deps) as Promise<Answer>;
+    const back = (title: string, over: Record<string, unknown> = {}) => post(title, { readBack: true, ...over });
+    /** The run ends with these words. */
+    const end = (words: string) => postTurnText(dev, { id: s.wake.id!.wakeId }, words, s.wake.id!.readBack!.since, s.deps);
+    const titles = (threadId: ThreadId = dm) => s.writer.read('ws1', { threadId }).cards.map((c) => c.title);
+    return { ...s, dev, dm, begin, post, back, end, titles };
+  }
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('is not taken for the answer: the words the turn ends with are posted; no words, no card', async () => {
+    const r = rig();
+    r.begin('rb-1');
+    expect(await r.back('I will write the draft.')).toMatchObject({ ok: true, card: { threadId: r.dm, kind: 'status' } });
+    await r.end('The draft is ready.');
+    expect(r.titles()).toEqual(['I will write the draft.', 'The draft is ready.']);
+    r.begin('rb-2');
+    await r.back('I will look.');
+    expect(await r.end(' ')).toBeNull();
+    // Any other card of the turn is its answer, as before.
+    await r.post('Looked: all fine.');
+    expect(await r.end('Posted it.')).toBeNull();
+    expect(r.titles().slice(2)).toEqual(['I will look.', 'Looked: all fine.']);
+  });
+
+  it('a rerun gets the same card, and the turn\'s other posts keep their keys: after a network error (the same attempt) and after a failed attempt', async () => {
+    for (const next of [1, 2]) {
+      const r = rig();
+      r.begin(`rb-${next}`);
+      await r.back('I will write the draft.');
+      r.begin(`rb-${next}`, next);
+      expect(await r.back('I\'ll write that draft.')).toMatchObject({ ok: true, duplicate: true, card: { title: 'I will write the draft.' }, message: expect.stringContaining('Post the result without read_back') });
+      // A result marked by mistake is refused on a rerun too, never swallowed as that card.
+      expect(await r.back('The draft is ready.')).toMatchObject({ ok: false, code: 'not_now' });
+      expect(await r.post('The draft is ready.')).toMatchObject({ ok: true, card: { title: 'The draft is ready.' } });
+      expect(r.titles()).toEqual(['I will write the draft.', 'The draft is ready.']);
+    }
+    // A rerun that does not say it again loses nothing, by a post or by its last words.
+    const r = rig();
+    r.begin('rb-9');
+    await r.back('I will check.');
+    r.begin('rb-9', 2);
+    expect(await r.post('Checked.')).not.toHaveProperty('duplicate');
+    const q = rig();
+    q.begin('rb-10');
+    await q.back('I will check.');
+    q.begin('rb-10', 2);
+    await q.end('Checked.');
+    expect([r.titles(), q.titles()]).toEqual([['I will check.', 'Checked.'], ['I will check.', 'Checked.']]);
+    // A post before it on the first attempt stays one card too.
+    const f = rig();
+    f.begin('rb-11');
+    await f.post('First');
+    f.begin('rb-11', 2);
+    await f.back('I will do it.');
+    expect(await f.post('First')).toMatchObject({ duplicate: true });
+  });
+
+  it('once a turn; the same words from the owner again are a new instruction with a card of its own', async () => {
+    const r = rig();
+    r.begin('rb-1');
+    await r.back('I will check the build.');
+    expect(await r.back('The build is fine.')).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('without read_back') });
+    r.begin('rb-2');
+    expect(await r.back('I will check the build.')).not.toHaveProperty('duplicate');
+    expect(r.titles()).toEqual(['I will check the build.', 'I will check the build.']);
+  });
+
+  it('a message added to the running turn is said back on a card of its own, and the words the turn ends with are posted', async () => {
+    const r = rig();
+    r.begin('rb-20');
+    await r.back('I will write the draft.');
+    // Add now: the turn works on the added message from here on (BotRuntime.ts currentMessage).
+    const { since } = r.wake.id!.readBack!;
+    r.wake.id!.readBack = { wakeId: 'rb-21', threadId: r.dm, since };
+    vi.advanceTimersByTime(1_000);
+    const taken = Date.now() - 1;
+    expect(await r.back('I will translate it too.')).toMatchObject({ ok: true });
+    expect(await r.back('Again')).toMatchObject({ ok: false, code: 'not_now' });
+    await postTurnText(r.dev, { id: 'rb-21' }, 'Both are ready.', taken, r.deps, r.dm);
+    expect(r.titles()).toEqual(['I will write the draft.', 'I will translate it too.', 'Both are ready.']);
+  });
+
+  it('takes no web sources, even when it names a page: they go to the answer', async () => {
+    const r = rig();
+    const page = { url: 'https://example.com/spec', title: 'Spec' };
+    clearSources(r.dev.id);
+    r.begin('rb-30');
+    noteWebPage(r.dev.id, page);
+    const { card } = await r.back(`I will sum up ${page.url} for you.`);
+    const answer = await r.end('It has three parts.') as Answer;
+    placeSources(r.dev.id, r.writer);
+    expect(r.writer.get('ws1', card.id)?.sources).toBeUndefined();
+    expect(r.writer.get('ws1', answer.card.id)?.sources).toEqual([page]);
+    // A turn with no answer leaves them nowhere.
+    r.begin('rb-31');
+    noteWebPage(r.dev.id, page);
+    const alone = await r.back('I will look.');
+    placeSources(r.dev.id, r.writer);
+    expect(r.writer.get('ws1', alone.card.id)?.sources).toBeUndefined();
+  });
+
+  it('is refused, with why, in any other turn and thread; an operator\'s post takes no notice of it', async () => {
+    const r = rig();
+    for (const reasonKind of ['routine', 'handoff', 'facts', 'mention', 'manual', 'human'] as const) {
+      // Main gives readBack to a turn on the owner's message to this bot alone (runningWakeOf).
+      r.begin(`rb-${reasonKind}`, 1, { reasonKind, readBack: undefined });
+      expect(await r.back('I will'), reasonKind).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('Nothing was posted') });
+    }
+    r.begin('rb-1');
+    expect(await r.back('I will', { threadId: 'general' })).toMatchObject({ ok: false, code: 'not_now' });
+    expect(await r.back('I will', { readBack: 'yes' })).toMatchObject({ ok: false, code: 'invalid' });
+    r.wake.id = null;
+    expect(await r.back('I will')).toMatchObject({ ok: false, code: 'not_now' });
+    expect(r.writer.read('ws1').cards).toEqual([]);
+    expect(await handleRoomPost({ workspaceId: 'ws1', threadId: r.dm, title: 'Hi', readBack: true }, OPERATOR, r.deps)).toMatchObject({ ok: true, card: { kind: 'human' } });
+  });
+
+  it('passes every check of a post: marks, masking, the signed-in rule', async () => {
+    const value = 'zQ9vT2mW8rL4nX6pB1cY3hJ5kD7fG0sE9uA2wR4t';
+    setRedactedSecrets([{ name: 'K', value }]);
+    const r = rig();
+    try {
+      startConversation(r.dev.id, { tainted: false, signedIn: false }, { fresh: true });
+      markConversation(r.dev.id, 'tainted');
+      r.begin('rb-1');
+      const { card } = await r.back(`I will use ${value}.`);
+      const stored = r.writer.get('ws1', card.id);
+      expect(stored).toMatchObject({ title: 'I will use [secret:K].', marks: { botId: r.dev.id, tainted: true } });
+      r.begin('rb-2');
+      r.wake.thread = 'general';
+      r.wake.id!.readBack!.threadId = 'general';
+      expect(await handleRoomPost({ kind: 'status', title: 'I will', readBack: true }, asBot(r.dev), { ...r.deps, signedIn: () => true })).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('Nothing was posted') });
+      // That refusal is none of the conversation's marks: the message is not offered again for it.
+      takeMarkRefusals(r.dev.id);
+      markConversation(r.dev.id, 'signedIn');
+      expect(await handleRoomPost({ kind: 'status', title: 'I will', readBack: true }, asBot(r.dev), { ...r.deps, signedIn: undefined })).toMatchObject({ ok: false });
+      expect([...takeMarkRefusals(r.dev.id)]).toEqual([]);
+    } finally {
+      endConversation(r.dev.id);
+      __resetRedactedSecretsForTesting();
+    }
   });
 });
 

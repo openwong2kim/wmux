@@ -39,6 +39,7 @@ import {
   WorkerStopPendingError,
   wakeImagesOf,
 } from '../factoryWiring';
+import { setBotRuntime, type BotRuntime } from '../BotRuntime';
 import { RoomAttachmentStore } from '../roomAttachments';
 import { setWorkerResumePorts } from '../workerReclaim';
 import { createFactLog, type FactLog } from '../factLog';
@@ -48,7 +49,7 @@ import { humanRunId, postHumanMessage } from '../humanMessage';
 import { __resetRedactedSecretsForTesting, setRedactedSecrets } from '../secretRedaction';
 import { typedApprovalSourceAllowed } from '../approvals';
 import { defaultTriggers } from '../roleDefaults';
-import { RoomWriter, setGuestTurnProbe, writeFactCards } from '../roomWriter';
+import { RoomWriter, setGuestTurnProbe, setRoomWriter, writeFactCards } from '../roomWriter';
 import { WakeTaint, setWakeTaint } from '../wakeTaint';
 import { buildWakePrompt } from '../wakePrompt';
 import { startFactIngest } from '../factIngest';
@@ -515,6 +516,44 @@ describe('lookups the runtime and rooms read', () => {
     } finally {
       setGuestTurnProbe(null);
       setWakeTaint(null);
+    }
+  });
+
+  it('the running wake says which instruction may be said back: the owner\'s message to this bot alone that the turn works on', () => {
+    const queue = newQueue();
+    setWakeQueue(queue);
+    const writer = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms-back') });
+    setRoomWriter(writer);
+    const dm = 'dm:bot-0000000a';
+    const card = writer.append({ workspaceId: 'ws-1', threadId: dm, kind: 'human', actor: { kind: 'human' }, title: 'Do it' })!;
+    const human = { kind: 'human', text: 'Do it', source: 'desktop', clientMessageId: card.id, runId: humanRunId(card.id) } as const;
+    // What the turn works on: its own wake, or a message added to it.
+    let working: WakeItem | null = null;
+    setBotRuntime({ currentTurn: () => ({ startedAt: 7 }), currentMessage: () => working } as unknown as BotRuntime);
+    try {
+      const since = ([
+        human,
+        { ...human, room: true },
+        { ...human, room: true, roomWide: true },
+        // Main's own words to the bot name no card of the owner's.
+        { kind: 'human', text: 'I approved your plan', source: 'desktop' },
+        { kind: 'human', text: 'The key is set', source: 'desktop', clientMessageId: 'settle:c-9' },
+        { kind: 'routine', routineId: 'r-1', dueAt: 1 },
+        { kind: 'handoff', handoffId: 'h-1' },
+        { kind: 'manual', by: 'human' },
+      ] as WakeItem['reason'][]).map((reason, i) => {
+        const item = queue.enqueue({ botId: `bot-rb${i}`, workspaceId: 'ws-1', reason, priority: 0, threadId: dm });
+        working = queue.start(item?.id ?? '');
+        return runningWakeOf(`bot-rb${i}`)?.readBack?.since;
+      });
+      expect(since).toEqual([7, ...Array.from({ length: 7 }, () => undefined)]);
+      // The manual turn took in the owner's message in the 1:1.
+      const added = queue.enqueue({ botId: 'bot-rb7', workspaceId: 'ws-1', reason: human, priority: 0, threadId: dm });
+      working = added;
+      expect(runningWakeOf('bot-rb7')?.readBack).toEqual({ wakeId: added?.id, threadId: dm, since: 7 });
+    } finally {
+      setBotRuntime(null);
+      setRoomWriter(null);
     }
   });
 

@@ -14,7 +14,8 @@
 // message also approves, main deciding: a human-authored card in the same
 // thread, posted after the pending request cards, short, matching
 // isOwnerApprovalText, approves that thread's pending requests shown above
-// it. An approved merge waits APPROVAL_UNDO_MS with Undo on the card, then
+// it, unless one of them started from outside text: that one is approved on
+// its card. An approved merge waits APPROVAL_UNDO_MS with Undo on the card, then
 // becomes a MergeEffect `{approvedBy:'owner', decisionId: requestId,
 // expectHead}` for the one merge executor, which re-checks at run time
 // (approval still standing, head unchanged, CI not failing or pending,
@@ -90,6 +91,13 @@ export const TEXT_ACT_ACTIONS: ReadonlySet<ApprovalAction> = new Set<ApprovalAct
 /** Acts typed words and the "Approve N pending" chip may approve: a merge,
  *  and a close that carries no text. */
 export const TYPED_APPROVABLE_ACTIONS: ReadonlySet<ApprovalAction> = new Set<ApprovalAction>(['merge', 'issue_close', 'pr_close']);
+
+/** Whether typed words or the "Approve N pending" chip may approve this
+ *  request: one that started from outside text (`tainted`, a guest's
+ *  included) is approved on its card, desktop or phone. Pure. */
+export function approvableOffCard(r: Pick<ApprovalRequest, 'action' | 'tainted'>): boolean {
+  return TYPED_APPROVABLE_ACTIONS.has(r.action) && r.tainted === false;
+}
 
 /** Acts the owner decides on their own desktop card only, where the change
  *  is shown: never by a typed "ok", the "Approve N pending" chip, the phone
