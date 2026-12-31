@@ -242,21 +242,12 @@ function groupTurnMoves(coordinator: boolean): string {
     + (coordinator ? '' : ` A round, from the owner's message to the next one, holds at most ${GROUP_ROUND_LIMITS.LINES} bot cards and ${GROUP_ROUND_LIMITS.LINES_PER_BOT} of yours: past that your post is refused, so end the turn. Bots mention each other at most ${GROUP_ROUND_LIMITS.MENTION_WAVES} deep: a deeper mention is refused and wakes nobody, but your card is still posted.`);
 }
 
-/** The owner's instruction said back before the work. Only a room_post is
- *  shown while a turn runs (BotRuntime.ts drive drops text before a tool
- *  call), and a turn that posted a card has its closing text dropped
- *  (room.rpc.ts postTurnText), so the result is a room_post too. `again`: a
- *  later attempt, whose first post returns the first attempt's first card
- *  (roomWriter.ts WakeOrdinals), so that post must be this one again. A run
- *  after a network failure is no later attempt: its posts are counted on. */
-function readBackLine(again: boolean): string {
-  return 'When this message tells you to do something, say it back before you start, after at most the reads you need to understand it: one room_post (kind status, title only), one short sentence with what you will do, by when if they said so, and what you will not do when that matters '
-    + '("I\'ll write the draft and show you before Friday; I won\'t send it"). No key or password in it, and nothing as already done. Then start without waiting for a yes; what needs approval still does. '
-    + 'After that card wmux drops the text you end the turn with: post the result with room_post as well, without repeating the sentence. '
-    + 'When it is unclear in a way that changes the result, ask with ask_person instead. '
-    + 'A question, small talk, thanks, an answer to your question or a request to stop gets no such card.'
-    + (again ? ' An earlier attempt at this turn may have posted it: post it first all the same, and wmux keeps one card.' : ' Skip it when the thread above shows you posted it for this message.');
-}
+/** The owner's instruction said back before the work: a room_post, since
+ *  text before a tool call reaches nobody (BotRuntime.ts drive), marked so
+ *  that it is not taken for the answer (room.rpc.ts postTurnText). */
+const READ_BACK_LINE = 'When this message tells you to do something, say it back before you start, after at most the reads you need to understand it: room_post with read_back true (kind status, title only), one short sentence with what you will do, by when if they said so, and what you will not do when that matters '
+  + '("I\'ll write the draft and show you before Friday; I won\'t send it"). No key or password in it, and nothing as already done. Then start without waiting for a yes; what needs approval still does. The result does not repeat it. '
+  + 'When it is unclear in a way that changes the result, ask with ask_person instead. A question, small talk, thanks, an answer to your question or a request to stop gets no read-back.';
 
 /** The group chat a wake runs in, as its prompt names it. */
 export interface WakeGroup {
@@ -598,7 +589,7 @@ export function buildWakePrompt(input: WakePromptInput): string {
       }
       // Not where it would use up a group round's two cards, nor from several
       // bots at once: the next one's wake would show it as an answer given.
-      if (!r.room && (!group || isCoordinatorBot(profile))) lines.push('', readBackLine(item.attempts > 1));
+      if (!r.room && (!group || isCoordinatorBot(profile))) lines.push('', READ_BACK_LINE);
       break;
     case 'mention': {
       const h = input.handoff;

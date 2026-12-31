@@ -71,9 +71,10 @@ registerToolModule({
           .describe('Bot ids this card speaks to (any workspace, never yourself); each is woken once.'),
         files: z.array(z.string().min(1).max(4096)).max(ROOM_FILE_LIMITS.PER_CARD).optional()
           .describe(`Up to ${ROOM_FILE_LIMITS.PER_CARD} files you made, each at most ${ROOM_FILE_LIMITS.MAX_BYTES / (1024 * 1024)} MiB: absolute paths inside your repository, one of your task folders or your bot folder, or paths relative to your repository. One file that cannot be taken refuses the whole post, saying why.`),
+        read_back: z.boolean().optional().describe('True only on the one card that says the owner\'s instruction back before you start.'),
       },
-      async ({ kind, title, body, thread_id, reply_to, refs, mentions, files }) =>
-        call(ROOM_RPC.post, { kind, title, body, threadId: thread_id, replyTo: reply_to, refs, mentions, files }),
+      async ({ kind, title, body, thread_id, reply_to, refs, mentions, files, read_back }) =>
+        call(ROOM_RPC.post, { kind, title, body, threadId: thread_id, replyTo: reply_to, refs, mentions, files, readBack: read_back }),
     );
 
     host.tool(

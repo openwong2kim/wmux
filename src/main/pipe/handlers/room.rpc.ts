@@ -94,12 +94,15 @@ import {
   searchTerms,
   setRoomWriter,
   wakeReplyTo,
+  isReadBack,
+  readBackKey,
   writeFactCards,
   writeBotHookCard,
   wakeOrdinals,
   emitHumanCorrection,
   type FactoryRoomPorts,
   type HumanCorrection,
+  type RunningWake,
   type RoomEventPayload,
 } from '../../factory/roomWriter';
 import { humanAddressee, parseMentions, postHumanMessage } from '../../factory/humanMessage';
@@ -369,6 +372,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
   if ((p.kind === 'proposal' || p.kind === 'plan') && hasHiddenText(`${p.title}\n${p.body ?? ''}`)) return refusal('invalid', `a ${p.kind} holds no characters that do not show: write it again without them`);
   if (p.clientPostId !== undefined && !isClientId(p.clientPostId)) return refusal('invalid', 'clientPostId is not a valid key');
   if (p.replyTo !== undefined && (typeof p.replyTo !== 'string' || !p.replyTo)) return refusal('invalid', 'replyTo is not a card id');
+  if (p.readBack !== undefined && typeof p.readBack !== 'boolean') return refusal('invalid', 'readBack is not a boolean');
   const ports = deps.ports();
   const refs = sanitizeRefs(p.refs);
   // Whom a card is for is main's to settle (mentions below), never a ref;
@@ -429,7 +433,11 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     const asked = cardMarksOf(bot.botId);
     const routineRun = routineRunNow(bot.botId) ?? null;
     const turn = sourcesTurn(bot.botId);
-    const clientPostId = p.clientPostId ?? wakeOrdinals.next(wake, 'post');
+    if (p.readBack === true) {
+      const no = readBackRefusal(writer, ports, bot, wake, threadId, wakeThread ?? GENERAL_THREAD);
+      if (no) return refusal('not_now', no);
+    }
+    const clientPostId = p.readBack === true && wake ? readBackKey(wake.wakeId) : p.clientPostId ?? wakeOrdinals.next(wake, 'post');
     // A card the bot names no parent for answers the owner message its wake
     // is about, when it lands in that message's thread. A post moved to the
     // opened thread drops the parent it named in the conversation.
@@ -567,10 +575,11 @@ export async function postTurnText(
   // A card the bot wrote in this thread during the turn (a room_post, a
   // question, a handoff), or in an earlier attempt of the same wake (a
   // retried room_post returns that card), already answered: nothing more.
+  // The instruction said back is no answer.
   const attemptKey = `wake:${item.id}:`;
   const own = writer.find(profile.workspaceId, (c) => c.threadId === threadId
     && c.actor.kind === 'bot' && c.actor.botId === profile.id
-    && (c.at > since || c.clientPostId?.startsWith(attemptKey) === true), { guests: true });
+    && !isReadBack(c) && (c.at > since || c.clientPostId?.startsWith(attemptKey) === true), { guests: true });
   if (own) return null;
   const nl = trimmed.indexOf('\n');
   const first = nl < 0 ? trimmed : trimmed.slice(0, nl);
@@ -584,6 +593,19 @@ export async function postTurnText(
     { origin: 'local', bot: { workspaceId: profile.workspaceId, botId: profile.id, role: profile.role } },
     deps,
   );
+}
+
+/** Why a post may not be the turn's read-back (RoomPostParams.readBack), or
+ *  null: only the first of a turn on the owner's message to this bot alone,
+ *  in that turn's thread, and no line of a group's round. A rerun of the turn
+ *  may post it again and gets the first card. */
+function readBackRefusal(writer: RoomWriter, ports: Partial<FactoryRoomPorts>, bot: BotBinding, wake: RunningWake | null, threadId: ThreadId, wakeThread: ThreadId): string | null {
+  const since = wake?.readBackSince;
+  if (!wake || since === undefined || threadId !== wakeThread || inGroupRound(ports, bot, threadId)) {
+    return 'read_back is only for a turn on the owner\'s message to you alone, in that message\'s thread. Nothing was posted: go on with the work without saying it back.';
+  }
+  const said = writer.find(bot.workspaceId, (c) => c.clientPostId === readBackKey(wake.wakeId) && c.at >= since, { guests: true });
+  return said ? 'you said it back already in this turn. Nothing was posted: post anything else, the result too, without read_back.' : null;
 }
 
 /** Whether a bot's post in a thread is a line of a group chat's round
@@ -677,7 +699,7 @@ export async function endGroupTurn(
   const attemptKey = `wake:${item.id}:`;
   const spoke = writer.find(profile.workspaceId, (c) => c.threadId === card.threadId
     && c.actor.kind === 'bot' && c.actor.botId === profile.id
-    && (c.at > since || c.clientPostId?.startsWith(attemptKey) === true), { guests: true });
+    && !isReadBack(c) && (c.at > since || c.clientPostId?.startsWith(attemptKey) === true), { guests: true });
   if (!spoke) writer.react(profile.workspaceId, card.id, { botId: profile.id, emoji: silentAckEmoji(profile.id, card.id), ack: true });
   return true;
 }

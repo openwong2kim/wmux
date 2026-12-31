@@ -39,6 +39,7 @@ import {
   WorkerStopPendingError,
   wakeImagesOf,
 } from '../factoryWiring';
+import { setBotRuntime, type BotRuntime } from '../BotRuntime';
 import { RoomAttachmentStore } from '../roomAttachments';
 import { setWorkerResumePorts } from '../workerReclaim';
 import { createFactLog, type FactLog } from '../factLog';
@@ -515,6 +516,30 @@ describe('lookups the runtime and rooms read', () => {
     } finally {
       setGuestTurnProbe(null);
       setWakeTaint(null);
+    }
+  });
+
+  it('the running wake says since when it may say an instruction back: a turn on the owner\'s message to this bot alone', () => {
+    const queue = newQueue();
+    setWakeQueue(queue);
+    setBotRuntime({ currentTurn: () => ({ startedAt: 7 }) } as unknown as BotRuntime);
+    try {
+      const human = { kind: 'human', text: 'Do it', source: 'desktop' } as const;
+      const since = ([
+        human,
+        { ...human, room: true },
+        { ...human, room: true, roomWide: true },
+        { kind: 'routine', routineId: 'r-1', dueAt: 1 },
+        { kind: 'handoff', handoffId: 'h-1' },
+        { kind: 'manual', by: 'human' },
+      ] as WakeItem['reason'][]).map((reason, i) => {
+        const item = queue.enqueue({ botId: `bot-rb${i}`, workspaceId: 'ws-1', reason, priority: 0 });
+        queue.start(item?.id ?? '');
+        return runningWakeOf(`bot-rb${i}`)?.readBackSince;
+      });
+      expect(since).toEqual([7, undefined, undefined, undefined, undefined, undefined]);
+    } finally {
+      setBotRuntime(null);
     }
   });
 

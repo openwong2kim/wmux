@@ -54,26 +54,21 @@ describe('buildWakePrompt — a message that asks for a skill', () => {
 
 describe('buildWakePrompt — an instruction is said back before the work', () => {
   const SAID = 'say it back before you start';
-  const AGAIN = 'post it first all the same, and wmux keeps one card';
   const item = (reason: WakeItem['reason'], attempts = 1): WakeItem => ({ id: 'w-1', botId: profile.id, workspaceId: 'ws1', reason, priority: 0, enqueuedAt: 1, attempts, state: 'running' });
   const human = { kind: 'human', text: 'Write the reply by Friday', source: 'desktop' } as const;
   const group = { name: 'Ship it', memberIds: [profile.id], spoke: true };
   const coordinator: BotProfile = { ...profile, template: 'coordinator', role: 'moa' };
 
-  it('the owner\'s message has it: by room_post, the result by room_post too, a question when unclear', () => {
+  it('the owner\'s message has it: marked, a question when unclear, on a rerun as well', () => {
     const line = buildWakePrompt({ item: item(human), profile }).split('\n').find((l) => l.includes(SAID)) ?? '';
-    expect(line).toContain('one room_post (kind status, title only)');
+    expect(line).toContain('room_post with read_back true (kind status, title only)');
     expect(line).toContain('No key or password in it, and nothing as already done.');
-    // A turn that posted a card has its closing text dropped (room.rpc.ts postTurnText).
-    expect(line).toContain('wmux drops the text you end the turn with: post the result with room_post as well, without repeating the sentence.');
+    expect(line).toContain('The result does not repeat it.');
     expect(line).toContain('unclear in a way that changes the result, ask with ask_person instead');
-    expect(line).toContain('A question, small talk, thanks, an answer to your question or a request to stop gets no such card.');
-    expect(line).toContain('Skip it when the thread above shows you posted it for this message.');
-    expect(line).not.toContain(AGAIN);
+    expect(line).toContain('A question, small talk, thanks, an answer to your question or a request to stop gets no read-back.');
     // It rides on every message of the owner's: keep it short.
-    expect(line.length).toBeLessThan(1_100);
-    // The first post of a later attempt returns the first attempt's card (roomWriter.ts WakeOrdinals).
-    expect(buildWakePrompt({ item: item(human, 2), profile })).toContain(AGAIN);
+    expect(line.length).toBeLessThan(900);
+    expect(buildWakePrompt({ item: item(human, 2), profile })).toContain(line);
   });
 
   it('no other kind of wake has it', () => {
