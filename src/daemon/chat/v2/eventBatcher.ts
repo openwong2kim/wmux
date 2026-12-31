@@ -125,7 +125,7 @@ export function boundEvent(event: HarnessEvent): HarnessEvent[] {
     case 'agent.step':
     case 'approval.requested': {
       const bounded = { ...event } as Record<string, unknown>;
-      if (typeof bounded.title === 'string') bounded.title = cut(bounded.title, 1024);
+      if (typeof bounded.title === 'string' && utf8Bytes(bounded.title) > 1024) bounded.title = `${cut(bounded.title, 1024)}…`;
       if (typeof bounded.text === 'string') bounded.text = cut(bounded.text, 8 * 1024);
       if (typeof bounded.detail === 'string') bounded.detail = cut(bounded.detail, 12 * 1024);
       const preview = bounded.preview as Record<string, unknown> | undefined;
@@ -133,7 +133,7 @@ export function boundEvent(event: HarnessEvent): HarnessEvent[] {
         const { command, ...rest } = preview;
         bounded.preview = {
           ...rest,
-          ...(typeof command === 'string' && utf8Bytes(command) <= PREVIEW_COMMAND_BYTES ? { command } : {}),
+          ...(typeof command !== 'string' ? {} : utf8Bytes(command) <= PREVIEW_COMMAND_BYTES ? { command } : { commandOmitted: true }),
           ...(typeof preview.title === 'string' ? { title: cut(preview.title, 1024) } : {}),
           ...(typeof preview.query === 'string' ? { query: cut(preview.query, 1024) } : {}),
           ...(typeof preview.output === 'string' ? { output: cut(preview.output, 8 * 1024) } : {}),

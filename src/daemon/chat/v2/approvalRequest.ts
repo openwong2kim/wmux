@@ -12,6 +12,8 @@ export interface ApprovalText {
   text: string;
   incomplete: ApprovalIncomplete[];
   unsandboxed?: boolean;
+  /** The command `text` starts with, when other lines follow it. */
+  command?: string;
 }
 
 /** `revision`: the card's own (`ChatV2DriverDecision.revision`), so the same text raised again has another digest. */
@@ -22,6 +24,7 @@ export function approvalRequest(written: ApprovalText, revision?: string): Appro
     complete: incomplete.length === 0,
     ...(incomplete.length ? { incomplete } : {}),
     ...(written.unsandboxed ? { unsandboxed: true as const } : {}),
+    ...(written.command && written.command !== text ? { commandChars: written.command.length } : {}),
   };
   const digest = createHash('sha256').update(JSON.stringify([tool, text, flags, revision ?? null])).digest('hex');
   return { tool, text, ...flags, bytes: utf8Bytes(text), digest };

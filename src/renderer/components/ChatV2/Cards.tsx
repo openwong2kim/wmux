@@ -272,7 +272,7 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
         </div>
         <p className="wmux-chatv2-card-title">{ask.title}</p>
         <div ref={textRef} className="wmux-chatv2-card-subject" data-mono dir="ltr" {...(scrolled || read.cut ? { role: 'region', 'aria-label': S.requestText, tabIndex: 0 } : {})}>
-          {request ? <RequestText tool={request.tool} text={read.text} /> : ask.subject}
+          {request ? <RequestText tool={request.tool} text={read.text} commandChars={request.commandChars} /> : ask.subject}
           {read.whole && <div ref={endRef} className="wmux-chatv2-card-end" />}
         </div>
         {(request ? requestNotes(request) : ask.partial ? [S.partOfRequest] : []).map((note) => <p key={note} className="wmux-chatv2-card-note" data-chatv2-partial>{note}</p>)}

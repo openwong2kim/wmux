@@ -210,6 +210,17 @@ describe('what the card shows', () => {
     expect(requestFields('Bash', '{\n  "a": 1\n}')).toBeNull();
   });
 
+  it('keeps a command apart from the fields after it, so a line of it cannot pass for one', async () => {
+    const command = 'npm test\ntimeout: 5000';
+    await show(asks(`${command}\nrun_in_background: true`, { commandChars: command.length }));
+    expect([...host.querySelectorAll('[data-field] > :last-child')].map((f) => f.textContent)).toEqual([command, 'run_in_background: true']);
+    // Without other fields there is nothing to tell apart, and the part of a long command is all command.
+    await show(asks(command));
+    expect(q('[data-field]')).toBeNull();
+    await show(cutOf(`${'x'.repeat(40)}\ntimeout: 1`, { commandChars: 40 }));
+    expect([...host.querySelectorAll('[data-field] > :last-child')].map((f) => f.textContent)).toEqual(['x'.repeat(20)]);
+  });
+
   it('gives the reasons the text may not be all of it, and says so for what it does not know', async () => {
     await show(asks('ls', { tool: 'Shell', complete: false, incomplete: ['may-carry-permissions'] }));
     expect(notes()).toEqual(['The agent does not say whether this also gets extra permissions or leaves the sandbox.']);
@@ -256,12 +267,14 @@ describe('isDestructive', () => {
     expect(isDestructive('PowerShell', 'rm -r .\\src')).toBe(true);
   });
 
-  it('reads the values of an input, and marks a file edit by the shared list only', () => {
+  it('reads the values of an input, and not what an edit writes into a file', () => {
     const json = (input: object) => JSON.stringify(input, null, 2);
     expect(isDestructive('mcp__ssh__run', json({ host: 'a', args: ['cd /srv', 'rm\t-rf .'] }))).toBe(true);
     expect(isDestructive('mcp__ssh__run', json({ command: 'sudo ls' }))).toBe(true);
     expect(isDestructive('Write', json({ file_path: 'a.md', content: 'Run sudo ls' }))).toBe(false);
-    expect(isDestructive('Write', json({ file_path: 'a.sh', content: 'rm -rf /srv' }))).toBe(true);
+    // Only what runs is judged: a file that mentions a command is a file.
+    expect(isDestructive('Write', json({ file_path: 'a.sh', content: 'rm -rf /srv' }))).toBe(false);
+    expect(isDestructive('Edit', 'Edit a.md\n+rm -rf /srv')).toBe(false);
   });
 
   it('takes time in step with the length of the text', () => {

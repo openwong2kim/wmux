@@ -527,6 +527,8 @@ export const en = {
   'chat2.tryAgain': "Try again",
   'chat2.readToAllow': "Read to the end to allow it.",
   'chat2.readToEnd': "Read to the end.",
+  'chat2.field.command': "Command",
+  'chat2.field.options': "Runs with",
   'chat2.field.file': "File",
   'chat2.field.before': "Before",
   'chat2.field.after': "After",

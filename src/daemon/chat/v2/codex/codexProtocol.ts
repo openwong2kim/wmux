@@ -275,7 +275,7 @@ export function commandRequest(params: Record<string, unknown>, cwd: string): Ap
   if (params.additionalPermissions != null) lines.push(fieldLine('additionalPermissions', params.additionalPermissions));
   const unknown = unknownParams(params, known);
   if (unknown.length) incomplete.push('unknown-field');
-  return { tool: input ? 'Shell input' : 'Shell', text: [...lines, ...unknown].join('\n') || 'No command was given', incomplete };
+  return { tool: input ? 'Shell input' : 'Shell', text: [...lines, ...unknown].join('\n') || 'No command was given', incomplete, ...(command.trim() ? { command } : {}) };
 }
 
 /** The lines of a file, each behind its mark, as a diff writes a whole file. */

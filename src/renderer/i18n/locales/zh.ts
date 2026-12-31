@@ -7592,6 +7592,8 @@ export const zh = {
   'chat2.tryAgain': "重试",
   'chat2.readToAllow': "读到末尾后才能允许。",
   'chat2.readToEnd': "已读到末尾。",
+  'chat2.field.command': "命令",
+  'chat2.field.options': "一并生效的设置",
   'chat2.field.file': "文件",
   'chat2.field.before': "更改前",
   'chat2.field.after': "更改后",

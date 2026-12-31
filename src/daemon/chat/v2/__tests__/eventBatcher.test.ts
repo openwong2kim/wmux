@@ -36,6 +36,11 @@ describe('boundEvent on an approval', () => {
       expect(utf8Bytes(JSON.stringify(bounded))).toBeLessThan(CHATV2_MAX_EVENT_BYTES);
       expect((bounded as { preview?: object }).preview).not.toHaveProperty('command');
     }
+    // The fold does not take the shorter command an earlier event of the call carried.
+    const both = [tool('echo a', {}), { type: 'approval.requested', requestId: 'r1', callId: 't1', title: command, kind: 'execute', preview: { kind: 'shell', command }, request } satisfies HarnessEvent]
+      .flatMap((event) => boundEvent(event));
+    const session = both.reduce((s, event, i) => applyHarnessEvent(s, { seq: i + 1, at: 1_000, event }), newChatSession({ id: 'c1', harness: 'claude', cwd: '/repo' }));
+    expect(session.blocks[0]!.tool!.preview!.command).toBeUndefined();
     expect(boundEvent(tool('ls', { output: 'x'.repeat(CHATV2_MAX_EVENT_BYTES) }))[0]).toMatchObject({ preview: { command: 'ls' } });
   });
 
@@ -44,6 +49,7 @@ describe('boundEvent on an approval', () => {
     const digests = [
       approvalRequest(base), approvalRequest(base, '1'), approvalRequest(base, '2'), approvalRequest({ ...base, text: 'ls ' }),
       approvalRequest({ ...base, tool: 'Shell' }), approvalRequest({ ...base, unsandboxed: true }), approvalRequest({ ...base, incomplete: ['missing'] }),
+      approvalRequest({ ...base, text: 'ls\ntimeout: 1' }), approvalRequest({ ...base, text: 'ls\ntimeout: 1', command: 'ls' }),
     ].map((request) => request.digest);
     expect(new Set(digests).size).toBe(digests.length);
     expect(approvalRequest(base, '1').digest).toBe(digests[1]);

@@ -533,6 +533,8 @@ export const ko = {
   'chat2.tryAgain': "다시 시도",
   'chat2.readToAllow': "끝까지 봐야 허용할 수 있어요.",
   'chat2.readToEnd': "끝까지 봤어요.",
+  'chat2.field.command': "명령",
+  'chat2.field.options': "함께 적용되는 설정",
   'chat2.field.file': "파일",
   'chat2.field.before': "바꾸기 전",
   'chat2.field.after': "바꾼 뒤",

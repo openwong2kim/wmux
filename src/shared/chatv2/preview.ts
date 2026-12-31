@@ -500,7 +500,7 @@ export function mergeToolPreview(
     deletions: next.deletions ?? prev.deletions,
     contentOnly: next.lines ? next.contentOnly : prev.contentOnly,
     query: next.query || prev.query,
-    command: next.command || prev.command,
+    command: next.command || (next.commandOmitted ? undefined : prev.command),
     lines:
       next.kind === "read" || next.kind === "search"
         ? undefined

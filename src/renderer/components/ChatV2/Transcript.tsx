@@ -360,6 +360,9 @@ export function callLabel(block: Block, state: ToolState, cwd: string): CallLabe
   // A command reads exactly as it ran; only paths in other titles are shortened to the chat's directory.
   const raw = (tool?.title || block.text || tool?.kind || 'Tool').trim();
   const title = family === 'command' ? raw : relativeToCwd(raw, cwd);
+  // A connector's call is named by its tool: a command in its input is not one the agent's shell runs.
+  const connector = block.approval?.request?.tool.startsWith('mcp__') ? block.approval.request.tool : undefined;
+  if (connector) return { verb: S.waitingForApproval, object: connector, mono: true };
   if (block.approval && !block.approval.decided) return { verb: S.waitingForApproval, object: preview?.command ?? title, mono: family !== 'other' };
   // A call the owner denied never ran: it says so, instead of reading as run.
   if (block.approval?.decided === 'deny') return { verb: S.denied, object: preview?.command ?? title, mono: family !== 'other' };

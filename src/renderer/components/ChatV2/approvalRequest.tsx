@@ -1,11 +1,12 @@
 // What an approval asks, as its card shows it: the text the daemon wrote out
 // (`ApprovalRequest`), read whole when the block holds a part of it, drawn so
 // that every character of it can be seen, and followed to its end.
+import type React from 'react';
 import { Fragment, memo, useCallback, useMemo, useRef, useState } from 'react';
 import type { ApprovalRequest } from '../../../shared/chatv2/session';
 import { utf8Bytes } from '../../../shared/chatv2/limits';
 import { splitHiddenCharacters } from '../../../shared/companyFile';
-import { hasCriticalRiskIn } from '../../../shared/criticalPatterns';
+import { hasCriticalRisk, hasCriticalRiskIn } from '../../../shared/criticalPatterns';
 import type { BodyRead } from './controller';
 import { S } from './strings';
 
@@ -36,12 +37,17 @@ function pushesWithForce(text: string): boolean {
   });
 }
 
-/** Whether the request names something that can destroy data or history: Deny becomes the default. It never blocks. */
+/**
+ * Whether the request names something that can destroy data or history: Deny
+ * becomes the default. It never blocks. Of the agent's own file tools only the
+ * path is read: a document that mentions `rm -rf` runs nothing.
+ */
 export function isDestructive(tool: string, text: string): boolean {
+  const fields = requestFields(tool, text);
+  if (FILE_TOOLS.has(tool)) return hasCriticalRisk(...strings(fields?.filter(([name]) => name.endsWith('_path')).map(([, value]) => value)));
   // The values as they are too: JSON writes a line break or a quote inside one as two characters.
-  const texts = [text, ...strings(requestFields(tool, text)?.map(([, value]) => value))];
-  return hasCriticalRiskIn(tool === 'PowerShell' ? 'powershell' : 'any', ...texts)
-    || (!FILE_TOOLS.has(tool) && texts.some((each) => CARD_ONLY.test(each) || pushesWithForce(each)));
+  const texts = [text, ...strings(fields?.map(([, value]) => value))];
+  return hasCriticalRiskIn(tool === 'PowerShell' ? 'powershell' : 'any', ...texts) || texts.some((each) => CARD_ONLY.test(each) || pushesWithForce(each));
 }
 
 function strings(value: unknown): string[] {
@@ -57,7 +63,7 @@ function strings(value: unknown): string[] {
 
 // --- what is said about it -------------------------------------------------
 
-const KNOWN: ReadonlySet<string> = new Set<keyof ApprovalRequest>(['tool', 'text', 'complete', 'incomplete', 'unsandboxed', 'bytes', 'digest']);
+const KNOWN: ReadonlySet<string> = new Set<keyof ApprovalRequest>(['tool', 'text', 'complete', 'incomplete', 'unsandboxed', 'commandChars', 'bytes', 'digest']);
 
 /** Why the text may not be all of it, a sentence each. A reason or a field this window does not know counts as one. */
 export function requestNotes(request: ApprovalRequest): string[] {
@@ -158,19 +164,40 @@ function fieldText(value: unknown): string {
   return value.includes('\n') || !/^$|^\s|\s$|^(?:true|false|null)$|^[-\d["{]/.test(value) ? value : JSON.stringify(value);
 }
 
+function Field({ name, label, children }: { name: string; label: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="wmux-chatv2-field" data-field={name}>
+      <span className="wmux-chatv2-field-name">{label}</span>
+      <span className="wmux-chatv2-field-value">{children}</span>
+    </div>
+  );
+}
+
 /** Memoized: the card draws again for its timer and its buttons, a long text does not. */
-export const RequestText = memo(function RequestText({ tool, text }: { tool: string; text: string }) {
+export const RequestText = memo(function RequestText({ tool, text, commandChars }: { tool: string; text: string; commandChars?: number }) {
   const fields = useMemo(() => requestFields(tool, text), [tool, text]);
+  // The command, then what goes with it, apart: a line of a command can read like a field.
+  if (commandChars !== undefined) {
+    return (
+      <>
+        <Field name="command" label={S.fieldCommand}><Marked text={text.slice(0, commandChars)} /></Field>
+        {text.length > commandChars && <Field name="options" label={S.fieldOptions}><Marked text={text.slice(commandChars + 1)} /></Field>}
+      </>
+    );
+  }
   if (!fields) return <Marked text={text} />;
   const names: Partial<Record<string, string>> = FILE_TOOLS.has(tool)
     ? { file_path: S.fieldFile, notebook_path: S.fieldFile, old_string: S.fieldBefore, new_string: S.fieldAfter, content: S.fieldContent }
     : {};
-  return <>{fields.map(([name, value]) => (
-    <div key={name} className="wmux-chatv2-field" data-field={name}>
-      <span className="wmux-chatv2-field-name">{names[name] ?? <Marked text={/^[\w.-]+$/.test(name) ? name : JSON.stringify(name)} />}</span>
-      <span className="wmux-chatv2-field-value"><Marked text={fieldText(value)} /></span>
-    </div>
-  ))}</>;
+  return (
+    <>
+      {fields.map(([name, value]) => (
+        <Field key={name} name={name} label={names[name] ?? <Marked text={/^[\w.-]+$/.test(name) ? name : JSON.stringify(name)} />}>
+          <Marked text={fieldText(value)} />
+        </Field>
+      ))}
+    </>
+  );
 });
 
 export function sizeText(bytes: number): string {

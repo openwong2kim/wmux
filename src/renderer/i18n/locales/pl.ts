@@ -534,6 +534,8 @@ export const pl = {
   'chat2.tryAgain': "Spróbuj ponownie",
   'chat2.readToAllow': "Przeczytaj do końca, aby zezwolić.",
   'chat2.readToEnd': "Przeczytano do końca.",
+  'chat2.field.command': "Polecenie",
+  'chat2.field.options': "Uruchamiane z",
   'chat2.field.file': "Plik",
   'chat2.field.before': "Przed",
   'chat2.field.after': "Po",

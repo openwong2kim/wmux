@@ -93,6 +93,8 @@ export const S = {
   get tryAgain() { return t('chat2.tryAgain'); },
   get readToAllow() { return t('chat2.readToAllow'); },
   get readToEnd() { return t('chat2.readToEnd'); },
+  get fieldCommand() { return t('chat2.field.command'); },
+  get fieldOptions() { return t('chat2.field.options'); },
   get fieldFile() { return t('chat2.field.file'); },
   get fieldBefore() { return t('chat2.field.before'); },
   get fieldAfter() { return t('chat2.field.after'); },

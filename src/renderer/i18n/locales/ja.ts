@@ -878,6 +878,8 @@ export const ja = {
   'chat2.tryAgain': "もう一度試す",
   'chat2.readToAllow': "最後まで読むと許可できます。",
   'chat2.readToEnd': "最後まで読みました。",
+  'chat2.field.command': "コマンド",
+  'chat2.field.options': "一緒に適用される設定",
   'chat2.field.file': "ファイル",
   'chat2.field.before': "変更前",
   'chat2.field.after': "変更後",
