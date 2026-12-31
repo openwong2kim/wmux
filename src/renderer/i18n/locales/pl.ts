@@ -7527,7 +7527,7 @@ export const pl = {
   'botsPage.itemCard.count': "Zadania: {count}",
   'botsPage.itemCard.countOne': "1 zadanie",
   'botsPage.itemCard.all': "Pokaż wszystkie",
-  'botsPage.notice.conversation.refused': "{bot} nie może zrobić tu wszystkiego; nowa rozmowa dostanie twoją wiadomość ponownie, bez tego, co tu przeczytał.",
+  'botsPage.notice.conversation.refused': "{bot} nie zrobi tu wszystkiego; nowa rozmowa dostanie twoją wiadomość bez tego, co tu przeczytał.",
   'botsPage.notice.worker.stopUnconfirmed': "Nie udało się potwierdzić, że worker zadania „{title}” się zatrzymał: sprawdź jego terminal.",
   'botsPage.notice.worker.waiting': "„{title}” ruszy, gdy zwolni się miejsce dla agenta.",
   'botsPage.notice.task.apart': "Jest raport z „{title}”; bot go nie dostał.",
