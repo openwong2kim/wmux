@@ -185,7 +185,7 @@ describe('approval arm', () => {
     // Stamped long before "now" by a daemon whose clock runs behind: still armed from local receipt.
     const block: Block = { id: '3.1', role: 'tool', text: 'Write', tool: { callId: 't', title: 'Write' }, approval: { requestId: 'r-arm-1', requestedAt: 10_000 } };
     await act(async () => root.render(<PinnedApproval block={block} cwd="/repo" active onAnswer={onAnswer} />));
-    const buttons = () => [...host.querySelectorAll('button')];
+    const buttons = () => [...host.querySelectorAll<HTMLButtonElement>('.wmux-chatv2-card-actions button')];
     expect(buttons().map((b) => b.disabled)).toEqual([true, true]);
     act(() => buttons()[0].click());
     expect(onAnswer).not.toHaveBeenCalled();
