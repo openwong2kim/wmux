@@ -24,6 +24,13 @@ export function unshownReason(error: unknown): string {
   return error instanceof ApprovalUnshown ? error.message : 'it could not be written out';
 }
 
+/** The same for the agent, where its protocol takes a message with the refusal. */
+export function unshownMessage(error: unknown): string {
+  return error instanceof ApprovalUnshown
+    ? 'The request was too long to show to the user; split it into smaller calls.'
+    : 'The request could not be shown to the user; send a simpler input.';
+}
+
 /**
  * `card`: what makes this card its own, beside its text: the request id, the
  * card's revision, and the driver process where ids and revisions start again
@@ -62,21 +69,22 @@ export function fieldLine(name: string, value: unknown, incomplete?: ApprovalInc
 
 /** Indented up to this many times the compact form, and always up to the second bound. */
 const INDENT_GROWTH = 4;
-const INDENT_FREE_CHARS = 4 * 1024;
+const INDENT_FREE_BYTES = 4 * 1024;
 
-/** `value` as JSON to read: indented, or compact where depth would make the indented form many times as long. */
+/** `value` as JSON to read: indented, or compact where the indented form would be many times as long or too long to be shown. */
 export function readableJson(value: unknown): string {
   const compact = JSON.stringify(value);
-  const most = Math.max(compact.length * INDENT_GROWTH, INDENT_FREE_CHARS);
+  let bytes = utf8Bytes(compact);
+  const most = Math.min(Math.max(bytes * INDENT_GROWTH, INDENT_FREE_BYTES), CHATV2_APPROVAL_REQUEST_MAX_BYTES);
+  if (bytes > most) return compact;
   // Counted before it is built: each entry starts a line as deep as it sits, and each container ends on one.
-  let length = compact.length;
   const stack: Array<[unknown, number]> = [[value, 0]];
   for (let next = stack.pop(); next; next = stack.pop()) {
     const [at, depth] = next;
     if (typeof at !== 'object' || at === null) continue;
     const entries = Array.isArray(at) ? at : Object.values(at);
-    if (entries.length) length += entries.length * (2 * depth + 4) + 2 * depth + 1;
-    if (length > most) return compact;
+    if (entries.length) bytes += entries.length * (2 * depth + (Array.isArray(at) ? 3 : 4)) + 2 * depth + 1;
+    if (bytes > most) return compact;
     for (const entry of entries) stack.push([entry, depth + 1]);
   }
   return JSON.stringify(value, null, 2);

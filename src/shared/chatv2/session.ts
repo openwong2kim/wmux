@@ -181,8 +181,10 @@ export type TurnMetrics = {
  * `unknown-field`: it has a field this version does not know (written into the
  * text where it can be). `may-carry-permissions`: the agent does not say
  * whether the call also gets extra permissions or runs outside its sandbox.
+ * `too-long`: the content of a deleted file is left out, and the text gives
+ * its size instead.
  */
-export type ApprovalIncomplete = "loading" | "missing" | "unknown-field" | "may-carry-permissions";
+export type ApprovalIncomplete = "loading" | "missing" | "unknown-field" | "may-carry-permissions" | "too-long";
 
 /** What an approval asks, written out by the daemon from the agent's input. */
 export type ApprovalRequest = {

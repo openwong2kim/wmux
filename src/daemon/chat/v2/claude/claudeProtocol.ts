@@ -234,13 +234,14 @@ export function parseControlResponse(
 export function toClaudePermissionResult(
   decision: ApprovalDecision,
   input: Record<string, unknown>,
+  denyMessage = 'User declined tool execution.',
 ): Record<string, unknown> {
   if (decision === 'allow') {
     return { behavior: 'allow', updatedInput: input };
   }
   return {
     behavior: 'deny',
-    message: 'User declined tool execution.',
+    message: denyMessage,
   };
 }
 

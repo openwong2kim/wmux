@@ -24,7 +24,7 @@ import {
 import type { NativeDecisionOutcome, NativeDecisionReply } from '../../../approvals/types';
 import { whichOnPath } from '../../../web/agentLaunch';
 import { gateInputIsCritical } from '../../../hooks/HookIngest';
-import { approvalRequest, unshownReason } from '../approvalRequest';
+import { approvalRequest, unshownMessage, unshownReason } from '../approvalRequest';
 import { ChildBackend } from '../childBackend';
 import { McpGate } from '../mcpGate';
 import type {
@@ -495,7 +495,7 @@ export class ClaudeDriver implements ChatV2Driver {
 
     const control = parseControlRequest(rec);
     if (control) {
-      void this.handleControlRequest(control).catch(() => undefined);
+      void this.handleControlRequest(control).catch((error: unknown) => this.refuseUnshown(control, error));
       return;
     }
 
@@ -871,25 +871,13 @@ export class ClaudeDriver implements ChatV2Driver {
       return;
     }
 
-    // Built whole before anything waits on it: a request that cannot be shown is denied.
-    let card;
-    try {
-      const request = approvalRequest(claudeApprovalText(control.toolName, control.input), { requestId: control.requestId });
-      card = {
-        request,
-        summary: summarizeApproval(toolName, input),
-        // The input's values as they are, and the text, which has its field names too.
-        critical: gateInputIsCritical({ tool_name: toolName, tool_input: [input, request.text] }),
-        title: toolTitle(toolName, input),
-        preview: previewFromTool(toolName, input),
-      };
-    } catch (error) {
-      this.settled.add(control.requestId);
-      this.emit({ type: 'status', text: `Claude asked to use ${toolName.slice(0, 64)} and was refused: ${unshownReason(error)}.` });
-      await this.write(buildControlResponse(control.requestId, toClaudePermissionResult('deny', input))).catch(() => undefined);
-      return;
-    }
-    const { request, summary, critical, title, preview } = card;
+    // Built whole before anything waits on it: what throws here is refused (`refuseUnshown`).
+    const request = approvalRequest(claudeApprovalText(control.toolName, control.input), { requestId: control.requestId });
+    const summary = summarizeApproval(toolName, input);
+    // The input's values as they are, and the text, which has its field names too.
+    const critical = gateInputIsCritical({ tool_name: toolName, tool_input: [input, request.text] });
+    const title = toolTitle(toolName, input);
+    const preview = previewFromTool(toolName, input);
     this.applyKnownToolInput(toolName, input, control.toolUseId);
     this.pending.set(control.requestId, { kind: 'permission', input });
     this.sink.decision({
@@ -910,6 +898,15 @@ export class ClaudeDriver implements ChatV2Driver {
       ...(preview ? { preview } : {}),
       request,
     });
+  }
+
+  /** A request whose handling threw gets its one reply here: a deny that says why. */
+  private async refuseUnshown(control: ClaudeControlRequest, error: unknown): Promise<void> {
+    if ((control.subtype !== 'can_use_tool' && control.subtype !== 'permission') || this.settled.has(control.requestId)) return;
+    this.settled.add(control.requestId);
+    if (this.pending.delete(control.requestId)) this.sink?.decisionGone(control.requestId);
+    this.emit({ type: 'status', text: `Claude asked to use ${(control.toolName ?? 'tool').slice(0, 64)} and was refused: ${unshownReason(error)}.` });
+    await this.write(buildControlResponse(control.requestId, toClaudePermissionResult('deny', {}, unshownMessage(error)))).catch(() => undefined);
   }
 
   private applyKnownToolInput(toolName: string, input: Record<string, unknown>, callId?: string): void {

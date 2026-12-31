@@ -465,7 +465,11 @@ export class CodexDriver implements ChatV2Driver {
     }
     const params = asRecord(msg.params) ?? {};
     if (method && id !== undefined) {
-      this.handleRequest(method, params, id);
+      try {
+        this.handleRequest(method, params, id);
+      } catch (error) {
+        this.refuseFailed(method, id, error);
+      }
       return;
     }
     this.noteWork(method, params);
@@ -696,14 +700,18 @@ export class CodexDriver implements ChatV2Driver {
   private noteChanges(itemId: string, changes: CodexFileChange[] | null, status: string, started = false): void {
     const known = this.changes.has(itemId);
     this.changes.set(itemId, changes);
-    if (changes?.length) {
-      const preview = fileChangePreview(changes);
-      const paths = changes.map((c) => c.movePath ?? c.path);
-      if (started && !known) this.emit({ type: 'tool.started', callId: itemId, title: changeTitle(changes), kind: 'edit', status, ...(preview ? { preview } : {}), paths });
-      else this.emit({ type: 'tool.updated', callId: itemId, title: changeTitle(changes), kind: 'edit', status, ...(preview ? { preview } : {}), paths });
-    }
-    for (const [requestId, pending] of [...this.pending]) {
-      if (pending.kind === 'fileChange' && pending.itemId === itemId) this.recheckFileChange(requestId, pending);
+    try {
+      if (changes?.length) {
+        const preview = fileChangePreview(changes);
+        const paths = changes.map((c) => c.movePath ?? c.path);
+        if (started && !known) this.emit({ type: 'tool.started', callId: itemId, title: changeTitle(changes), kind: 'edit', status, ...(preview ? { preview } : {}), paths });
+        else this.emit({ type: 'tool.updated', callId: itemId, title: changeTitle(changes), kind: 'edit', status, ...(preview ? { preview } : {}), paths });
+      }
+    } finally {
+      // Whatever became of the row, a waiting card is held to the new diff.
+      for (const [requestId, pending] of [...this.pending]) {
+        if (pending.kind === 'fileChange' && pending.itemId === itemId) this.recheckFileChange(requestId, pending);
+      }
     }
   }
 
@@ -714,7 +722,11 @@ export class CodexDriver implements ChatV2Driver {
     const key = changes ? changesKey(changes) : '';
     if (changes && pending.shown === key) return;
     pending.shown = key;
-    this.raiseFileChange(requestId, pending, changes);
+    try {
+      this.raiseFileChange(requestId, pending, changes);
+    } catch (error) {
+      this.refuseFailed('item/fileChange/requestApproval', pending.rpcId, error);
+    }
   }
 
   /** Withdraw a waiting request with the reply that grants nothing, and say why. */
@@ -723,6 +735,21 @@ export class CodexDriver implements ChatV2Driver {
     this.settled.add(requestId);
     this.reply(pending.rpcId, refusalOf(pending));
     this.sink?.decisionGone(requestId);
+    this.emit({ type: 'status', text: why });
+  }
+
+  /** A request whose handling threw still gets its one reply. */
+  private refuseFailed(method: string, id: RpcId, error: unknown): void {
+    const requestId = requestKey(id);
+    if (this.settled.has(requestId)) return;
+    const why = `Codex asked for something and was refused: ${unshownReason(error)}.`;
+    const pending = this.pending.get(requestId);
+    if (pending) {
+      this.withdraw(requestId, pending, why);
+      return;
+    }
+    this.settled.add(requestId);
+    this.refuse(method, id);
     this.emit({ type: 'status', text: why });
   }
 

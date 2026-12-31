@@ -235,4 +235,18 @@ describe("shell previews keep the command", () => {
     expect(shell("cat package.json")).toMatchObject({ kind: "shell", path: "package.json", command: "cat package.json" });
     expect(mergeToolPreview({ kind: "shell", output: "x" }, { kind: "shell", command: "ls" })?.command).toBe("ls");
   });
+
+  it("reads an input of any depth without failing, and nested bags of a few levels as before", () => {
+    const nest = (depth: number, wrap: (value: unknown) => unknown, inner: unknown): unknown => {
+      let value = inner;
+      for (let i = 0; i < depth; i++) value = wrap(value);
+      return value;
+    };
+    for (const wrap of [(v: unknown) => [v], (v: unknown) => ({ args: v }), (v: unknown) => ({ path: v })]) {
+      const rawInput = { args: nest(20_000, wrap, "x"), path: nest(20_000, wrap, "x") };
+      expect(() => extractToolPreview({ kind: "read", title: "Read", rawInput }, {})).not.toThrow();
+      expect(() => titleFromToolInput("Read", "read", rawInput)).not.toThrow();
+    }
+    expect(extractShellCommand({ args: [{ input: { command: "ls" } }] })).toBe("ls");
+  });
 });
