@@ -78,7 +78,7 @@ import { botResearchRoot } from './botFolderPath';
 import { capBody, getRoomWriter, oneLine, setFactoryRoomPorts, type FactoryRoomPorts, type RoomBotHookEvent, type RoomWriter, type RunningWake } from './roomWriter';
 import { getBotRuntime, setBotRuntimePorts } from './BotRuntime';
 import { placeSources } from './botWeb';
-import { addNowOf, ownerWordsOf } from './ownerAsked';
+import { addNowOf, ownerCardProof, ownerWordsOf } from './ownerAsked';
 import { startedBefore } from './earlierRuns';
 import { offerFreshRun } from './freshRun';
 import { getHandoffRouter, summarizeHandoff } from './handoffRouter';
@@ -440,6 +440,10 @@ export function runningWakeOf(botId: string): RunningWake | null {
   const taskIds = new Set(r.kind === 'facts' ? r.factIds.map(taskIdOfFactId).filter((t): t is string => t !== null) : []);
   const ownerCardId = r.kind === 'human' ? humanCardIdOfRun(r.runId) : null;
   const taskHandoff = taskWakeHandoff(r, (id) => getTaskLedger().get(id));
+  const since = getBotRuntime()?.currentTurn(botId)?.startedAt;
+  // Only words the owner wrote on a card of theirs: main queues `human` wakes of
+  // its own too (a settled key request, a plan's answer).
+  const message = ownerCardProof(getBotRuntime()?.currentMessage(botId) ?? null, getRoomWriter());
   return {
     wakeId: item.id,
     attempt: Math.max(1, item.attempts),
@@ -450,6 +454,7 @@ export function runningWakeOf(botId: string): RunningWake | null {
     ...(taskIds.size === 1 ? { taskId: [...taskIds][0] } : {}),
     ...(ownerCardId ? { ownerCardId } : {}),
     ...(r.kind === 'human' && r.fresh ? { sentAgainAt: item.enqueuedAt } : {}),
+    ...(since !== undefined && message ? { readBack: { wakeId: message.wakeId, threadId: message.threadId, since } } : {}),
   };
 }
 
@@ -868,7 +873,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
   const contextPorts = (dmReader: string): WakeContextPorts => ({
     cards: (workspaceId, threadId, limit, sinceSeq) => wakeRoomCards(getRoomWriter(), workspaceId, threadId, limit, sinceSeq, dmReader),
     findCard: (workspaceId, match) => getRoomWriter()?.find(workspaceId, (c) => !inAnotherBotsDm(c.threadId, dmReader) && match(c)) ?? null,
-    approvals: (workspaceId) => getApprovalService()?.listForOperator(workspaceId) ?? [],
+    approvals: (workspaceId) => getApprovalService()?.listForWake(workspaceId) ?? [],
     botName: (botId) => getBotDirectory()?.get(botId)?.name || null,
     uiLocale: uiLocaleNow,
     group: (workspaceId, threadId) => getGroupStore()?.byThread(workspaceId, threadId) ?? null,

@@ -39,11 +39,13 @@ describe('factory room tools', () => {
   it('maps tool args onto the RPC params and sends no identity', async () => {
     const { tools, callRpc } = install('lead');
     await tools.get('room_post')!.handler({ kind: 'status', title: 'T', thread_id: 'task:t1', reply_to: 'c-1' });
+    await tools.get('room_post')!.handler({ kind: 'status', title: 'I will', read_back: true });
     await tools.get('room_read')!.handler({ since_seq: 4, limit: 10 });
     await tools.get('handoff_send')!.handler({ kind: 'result', title: 'done', body: 'b', reply_to: 'h-1' });
     await tools.get('ask_person')!.handler({ title: 'Q?', options: ['a', 'b'] });
     expect(callRpc.mock.calls).toEqual([
       ['room.post', { kind: 'status', title: 'T', threadId: 'task:t1', replyTo: 'c-1' }],
+      ['room.post', { kind: 'status', title: 'I will', readBack: true }],
       ['room.read', { sinceSeq: 4, limit: 10 }],
       ['handoff.send', { kind: 'result', title: 'done', body: 'b', replyTo: 'h-1' }],
       ['ask.person', { title: 'Q?', options: ['a', 'b'] }],
