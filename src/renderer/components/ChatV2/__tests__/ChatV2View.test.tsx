@@ -209,7 +209,8 @@ describe('approval arm', () => {
     await act(async () => root.render(<div />));
     await act(async () => root.render(<PinnedApproval block={block} cwd="/repo" active onAnswer={onAnswer} />));
     expect([...host.querySelectorAll('button')].every((b) => !b.disabled)).toBe(true);
-    await act(async () => { host.querySelector('button')!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.wmux-chatv2-card-actions button')!.click(); });
+    expect(onAnswer).toHaveBeenCalledWith('r-arm-2', 'allow');
     expect([...host.querySelectorAll('button')].every((b) => !b.disabled)).toBe(true);
   });
 });

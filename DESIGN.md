@@ -3207,7 +3207,8 @@ flat fill, one control (owner decision 2026-12-31). Sizes and gaps are the
   asks and runs its own default model.
 - **An approval** is a filled card (20px radius) pinned on the composer, one at a
   time ("1 of 3"): "Needs you" in `--attention-text`, the question (15px, 600),
-  the exact command, path or request, one line of warning when there is one, then
+  the exact command, path or request raised to the page's colour, one line of
+  warning when there is one, then
   Allow and Deny, 44px high, sharing the width. Details holds the rest (the
   change, the folder, the keys). Orange is never a border. A destructive command
   warns in red, its Allow is red on a light red fill, and Deny is the solid

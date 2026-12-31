@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { useT } from '../../hooks/useT';
+import { getLocale } from '../../i18n';
 import { CHATV2_AGENT_CAPS, type ChatV2Agent, type ChatV2RunMode } from '../../../shared/chatv2/ipc';
 import { Composer, dequeueMessage, enqueueMessage, moveDraft, QueuedMessages, requeueToDraft, restoreToDraft, setDelivering, useDeliveringId, useDraft, useQueuedMessages } from './Composer';
 import { clientMessageId } from './controller';
@@ -143,7 +144,8 @@ export default function ChatV2View({ paneId, active, onTerminal, cwd }: {
   const shownKeys = useRef(new Set<string>());
 
   const rowCache = useRef<RowCache>(new WeakMap());
-  const rows = useMemo(() => (view ? transcriptRows(view.session, rowCache.current) : []), [view]);
+  const locale = getLocale();
+  const rows = useMemo(() => (view ? transcriptRows(view.session, rowCache.current) : []), [view, locale]);
   const knownKeys = useRef<Set<string> | null>(null);
   const entered = useRef(new Set<string>());
   const knownFor = useRef<string | undefined>(undefined);

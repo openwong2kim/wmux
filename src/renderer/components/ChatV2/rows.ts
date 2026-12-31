@@ -6,7 +6,9 @@
  */
 import type { Block, Session } from '../../../shared/chatv2/session';
 import type { UserQuestionPrompt } from '../../../shared/chatv2/userQuestion';
+import { getLocale } from '../../i18n';
 import { turnModelLabel } from './format';
+import { S } from './strings';
 
 /**
  * `stopped`: the turn ended (interrupted, failed, at the usage limit) before
@@ -279,6 +281,8 @@ function countCalls(blocks: readonly Block[]): Map<ToolFamily, number> {
 
 /** "Read 3 files, edited 2, ran 1 command" for the finished calls of a run ('' when none finished). */
 export function runSentence(blocks: readonly Block[]): string {
+  // Only English says a noun once for several kinds; elsewhere each kind has its own phrase.
+  if (getLocale() !== 'en') return [...countCalls(blocks)].map(([family, n]) => S.did(family, n)).join(', ');
   let lastNoun = '';
   const parts = [...countCalls(blocks)].map(([family, n]) => {
     const noun = runNoun(family, n);

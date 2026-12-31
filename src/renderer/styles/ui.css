@@ -794,7 +794,10 @@
 button.wmux-chatv2-turn-toggle { cursor: pointer; transition: color var(--motion-feedback) var(--motion-ease-out); }
 button.wmux-chatv2-turn-toggle:hover, .wmux-chatv2-turn[data-open] button.wmux-chatv2-turn-toggle { color: var(--text-main); }
 .wmux-chatv2-turn[data-open] .wmux-chatv2-turn-toggle .wmux-chatv2-chevron { transform: rotate(90deg); }
-.wmux-chatv2-turn-meta, .wmux-chatv2-turn-bar [data-chatv2-copy] { flex-shrink: 0; font-size: 12px; opacity: 0; transition: opacity var(--motion-feedback) var(--motion-ease-out); }
+/* The hidden meta gives way before the sentence does. */
+.wmux-chatv2-turn-meta { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wmux-chatv2-turn-bar > [data-chatv2-copy] { flex-shrink: 0; }
+.wmux-chatv2-turn-meta, .wmux-chatv2-turn-bar [data-chatv2-copy] { font-size: 12px; opacity: 0; transition: opacity var(--motion-feedback) var(--motion-ease-out); }
 .wmux-chatv2-turn-bar:is(:hover, :focus-within) :is(.wmux-chatv2-turn-meta, [data-chatv2-copy]) { opacity: 1; }
 .wmux-chatv2-turn-rows { display: flex; flex-direction: column; gap: 8px; padding-bottom: 4px; }
 .wmux-chatv2-run-failed { flex-shrink: 0; color: var(--cv2-danger); }
@@ -822,6 +825,8 @@ button.wmux-chatv2-turn-toggle:hover, .wmux-chatv2-turn[data-open] button.wmux-c
 .wmux-chatv2 [data-brain-md-code-chat] > :first-child { min-height: var(--cv2-code-head); padding: 4px 10px 0 var(--cv2-code-pad-x); }
 .wmux-chatv2 [data-brain-md-code-chat] :is([data-brain-md-code-lang], [data-brain-md-code-file], [data-brain-md-code-copy]) { font-family: var(--font-ui); font-size: 13px; }
 .wmux-chatv2 [data-brain-md-code-chat] [data-brain-md-code-file] { font-weight: 500; }
+/* A named file says its language itself: the label after the name takes no room. */
+.wmux-chatv2 [data-brain-md-code-chat] [data-brain-md-code-lang]:has(> [data-brain-md-code-file]) { font-size: 0; }
 .wmux-chatv2 [data-brain-md-code-chat] > pre { padding: 2px var(--cv2-code-pad-x) var(--cv2-code-pad-y); font-size: var(--cv2-code); line-height: var(--cv2-code-leading); }
 .wmux-chatv2 [data-brain-md-table] { margin: var(--cv2-block-gap) 0; }
 .wmux-chatv2 [data-brain-md-table] table { font-size: var(--cv2-table-text); line-height: var(--cv2-table-leading); }
@@ -906,19 +911,19 @@ details[open] > .wmux-chatv2-tool-line .wmux-chatv2-chevron { transform: rotate(
 .wmux-chatv2-live-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--accent); }
 .wmux-chatv2-footer[data-live] { color: var(--text-sub); }
 .wmux-chatv2-footer [data-outcome] { color: var(--text-sub); }
-/* A card that waits on the owner: a question, the exact content, one line of warning when there is one,
-   two pill buttons. Orange is only the words "Needs you" (red for a destructive command's warning). */
+/* A card that waits on the owner: a question, the exact content raised to the page's own colour, one line
+   of warning when there is one, two buttons. Orange is only the words "Needs you" (red for a destructive command's warning). */
 .wmux-chatv2-card { display: flex; flex-direction: column; margin: 4px 0; padding: 14px 16px 16px; border-radius: var(--cv2-radius); background: var(--cv2-fill); }
 .wmux-chatv2-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; color: var(--text-muted); font-size: 13px; line-height: 18px; }
 .wmux-chatv2-card-head > span { display: inline-flex; align-items: center; gap: 12px; }
 .wmux-chatv2-card-head [data-needs-you] { color: var(--attention-text); font-weight: 600; }
 .wmux-chatv2-card-title { display: block; margin: 0; color: var(--text-main); font-size: var(--cv2-ui); font-weight: 600; line-height: 22px; }
 .wmux-chatv2-card-label { display: block; color: var(--text-muted); font-size: 13px; font-weight: 400; line-height: 20px; }
-.wmux-chatv2-card-subject { max-height: min(218px, 30vh); overflow: auto; margin: 10px 0 0; padding: 12px 16px; border-radius: 14px; background: var(--cv2-fill); color: var(--text-main); font-size: 14px; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wmux-chatv2-card-subject { max-height: min(218px, 30vh); overflow: auto; margin: 10px 0 0; padding: 12px 16px; border-radius: 14px; background: var(--bg-base); color: var(--text-main); font-size: 14px; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .wmux-chatv2-card-warning { display: flex; align-items: flex-start; gap: 7px; margin-top: 10px; color: var(--cv2-danger); font-size: var(--cv2-small); line-height: 20px; }
 .wmux-chatv2-card-warning > svg { flex-shrink: 0; margin-top: 2px; }
 .wmux-chatv2-card-details { display: flex; flex-direction: column; gap: 6px; max-height: 30vh; overflow-y: auto; margin-top: 12px; color: var(--text-sub); font-size: var(--cv2-small); line-height: 21px; overflow-wrap: anywhere; }
-.wmux-chatv2-card-details > .wmux-chatv2-pre { flex-shrink: 0; margin: 0; }
+.wmux-chatv2-card-details > .wmux-chatv2-pre { flex-shrink: 0; margin: 0; background: var(--bg-base); }
 .wmux-chatv2-card-hint { color: var(--text-muted); }
 .wmux-chatv2-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
 .wmux-chatv2-card > .wmux-chatv2-card-actions > .wmux-chatv2-btn { flex: 1 1 120px; min-height: 44px; border-radius: 22px; font-size: var(--cv2-ui); }
@@ -932,12 +937,14 @@ details[open] > .wmux-chatv2-tool-line .wmux-chatv2-chevron { transform: rotate(
 .wmux-chatv2-question { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .wmux-chatv2-question + .wmux-chatv2-question { margin-top: 16px; }
 .wmux-chatv2-question legend { margin-bottom: 10px; padding: 0; }
-.wmux-chatv2-option { display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; border-radius: 14px; background: var(--cv2-fill); font-size: var(--cv2-ui); line-height: 22px; cursor: pointer; }
-.wmux-chatv2-option:hover, .wmux-chatv2-option:has(input:checked) { background: var(--cv2-fill-strong); }
+.wmux-chatv2-option { display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; border-radius: 14px; background: var(--bg-base); font-size: var(--cv2-ui); line-height: 22px; cursor: pointer; }
+.wmux-chatv2-option:hover { background: color-mix(in srgb, var(--text-main) 4%, var(--bg-base)); }
+.wmux-chatv2-option:has(input:checked) { background: color-mix(in srgb, var(--text-main) 12%, var(--bg-base)); }
 .wmux-chatv2-option:has(input:focus-visible) { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
 .wmux-chatv2-option input { flex-shrink: 0; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--text-main); outline: none; }
 .wmux-chatv2-option small { display: block; color: var(--text-sub); font-size: 13px; line-height: 19px; }
-.wmux-chatv2-question > .wmux-chatv2-input-line { flex: none; min-height: 42px; padding: 0 14px; border-radius: 14px; font-size: var(--cv2-ui); }
+.wmux-chatv2-question > .wmux-chatv2-input-line { flex: none; min-height: 42px; padding: 0 14px; border-radius: 14px; background: var(--bg-base); font-size: var(--cv2-ui); }
+.wmux-chatv2-input-line::placeholder { color: var(--text-muted); }
 .wmux-chatv2-btn { min-height: 32px; padding: 0 14px; border-radius: 16px; background: var(--cv2-fill-strong); color: var(--text-main); font-size: var(--cv2-small); font-weight: 600; transition: opacity 150ms; }
 .wmux-chatv2-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--text-main) 15%, transparent); }
 .wmux-chatv2-btn[data-variant="destructive"] { background: color-mix(in srgb, var(--accent-red) 12%, transparent); color: var(--cv2-danger); }
