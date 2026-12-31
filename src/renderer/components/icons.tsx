@@ -47,6 +47,17 @@ export function IconCheck({ size = 14 }: { size?: number }) {
   return <Icon size={size}><polyline points="2.5,7.4 5.8,10.5 11.5,3.5" /></Icon>;
 }
 
+/** A circled i: a fact about what it sits beside, in its tooltip. */
+export function IconInfo({ size = 14 }: { size?: number }) {
+  return (
+    <Icon size={size}>
+      <circle cx="7" cy="7" r="5.2" />
+      <line x1="7" y1="6.6" x2="7" y2="9.6" />
+      <line x1="7" y1="4.4" x2="7" y2="4.5" />
+    </Icon>
+  );
+}
+
 /** Triangle with an exclamation mark — a warning that needs a decision. */
 export function IconWarning({ size = 14 }: { size?: number }) {
   return (

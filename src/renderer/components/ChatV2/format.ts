@@ -3,14 +3,12 @@
 // Turn footer wording: `<model> worked for 2m 5s · 3:41 PM`.
 import { claudeModelLabel } from '../../../shared/claudeModels';
 import { HARNESS_TITLE, type HarnessId } from '../../../shared/chatv2/session';
+import { S } from './strings';
 
 export function formatElapsed(elapsedMs: number | null | undefined): string | null {
   if (elapsedMs == null) return null;
   const totalSec = Math.max(1, Math.round(elapsedMs / 1000));
-  if (totalSec < 60) return `${totalSec}s`;
-  const minutes = Math.floor(totalSec / 60);
-  const seconds = totalSec % 60;
-  return seconds ? `${minutes}m ${seconds}s` : `${minutes}m`;
+  return S.elapsed(Math.floor(totalSec / 60), totalSec % 60);
 }
 
 /** Wall-clock stamp for a finished turn, in the reader's own locale. */
@@ -26,6 +24,7 @@ export function turnModelLabel(harness: HarnessId, modelId: string | undefined):
 
 export function formatWorkingDuration(elapsedMs: number | null, modelName: string, done: boolean): string {
   const elapsed = formatElapsed(elapsedMs);
+  if (!done && elapsed != null) return S.workingFor(modelName, elapsed);
   const verb = done ? 'worked' : 'working';
   if (elapsed == null) return done ? `${modelName} ${verb}` : `${modelName} ${verb}…`;
   return `${modelName} ${verb} for ${elapsed}`;

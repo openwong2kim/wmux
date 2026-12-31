@@ -2885,7 +2885,8 @@ page, which takes files anywhere.
   file tree seams instead of beside them; the pane tab strip and the file
   tree header end on the same line.
 - A fill **or** a hairline, never both: user bubbles are fills without a
-  border; composers are a hairline without a fill; Fleet cards and selected
+  border; composers are a hairline without a fill (the
+  chat view's is a fill without a hairline); Fleet cards and selected
   rows are fills; the sheet is an edge plus a faint shadow.
 - No boxes inside boxes: no inner card around a selected workspace's agents,
   no doubled container in a column, no dividers between toolbar buttons, no
@@ -3036,22 +3037,10 @@ always neutral (the fill ladder).
   uppercase or tracked labels in chrome except a look's group labels
   (Graphite's sidebar group heads, via `--group-case` / `--group-track`).
 - **Scale:** 11px metadata, chips and footers · 12px Fleet detail and
-  secondary controls · 13px rows, tabs, menus, body · 14px chat prose and
-  composer input · 16px page and dialog titles (`--text-display-size`);
+  secondary controls · 13px rows, tabs, menus, body · 14px
+  composer input (the chat view has its own scale) · 16px page and dialog titles (`--text-display-size`);
   Settings has its own calmer scale (see Settings under Component rules).
   Tabular figures for counts, durations and diff stats.
-- **Chat view reading type** (owner decision 2026-12-04; tokens `--cv2-*` on
-  `.wmux-chatv2` in `ui.css`, the one place these are set): prose 14px on a
-  whole-pixel 22px line, paragraphs 12px apart, list items 4px apart;
-  headings 18 / 16 / 15px on a 1.35 line with 8px above; a 46rem measure
-  shared by the transcript and the composer dock; 8px between the rows of a
-  turn, 32px above each new prompt, 16px above the composer. The prompt
-  bubble is the prose line on `--bg-surface`, 8px 14px padding, 12px
-  radius, at most 80% wide, no border. Code blocks are 12.5px mono on a 20px
-  line, 14px side and 12px bottom padding, a 30px header row, 10px radius,
-  4px more than the blank line around it, no border; inline code 12.5px with 1px 5px
-  padding and a 6px radius; tables 13px on a 1.5 line with 6px 10px cells. Work lines (13px)
-  and the turn line keep their sizes. The composer's own type is unchanged.
 - **Icons** cap at 16px in chrome (19px on the rail); wmux's own icon set
   (`icons.tsx`), never emoji.
 - **Density:** the chrome module is **40px** (titlebar, pane header, file
@@ -3088,19 +3077,7 @@ always neutral (the fill ladder).
 
 - **Tool calls render as flat mono log lines,** never boxed chips: status
   glyph + tool name + one-line arg summary + right-aligned jump link (muted
-  at rest, accent on hover). The chat view is the exception (owner decision
-  2026-11-25): every unbroken run of calls is **one sans line**, a sentence in the order
-  the kinds were first used ("Read 3 files, edited 2, ran 1 command"; a noun
-  the item before already said is dropped), the call still running named
-  after it ("· Running npm test"), failures counted in red ("1 failed"); a
-  single call shows its own line ("Ran npm test"). Paths are shown relative
-  to the chat's working directory. Mono is kept for the command, path or
-  pattern itself, never for the verb or the sentence.
-- **Done is quiet in the chat view** (owner decision 2026-11-25): no green
-  check per finished call. A run, and a settled turn's line, carry at most
-  one muted check (`--text-muted`, like the sidebar's complete mark); calls
-  inside a run carry none. Red stays for failures. Green still means added
-  lines in a diff stat or diff.
+  at rest, accent on hover). The chat view is the exception (Chat view).
 - **Every claim is one click from its evidence:** anything referencing a
   pane gets a jump affordance.
 - **Buttons:** primary = solid `--primary-fill` / `--primary-ink`, one per
@@ -3114,36 +3091,15 @@ always neutral (the fill ladder).
   actions (fan-out) stay neutral at rest.
 - **Composer:** one box with a `--line` hairline (`--line-strong` focused)
   and no fill; input on top, a toolbar row under it with chips and a solid
-  26px send. The chat, channel and orchestrator composers share it.
-  Chat 2's composer (2026-11-25): a `+` attach button starts the chip row
-  (any file; an image shows a thumbnail chip, another file a file-glyph
-  chip); the chip row never scrolls, so a chip that can change wears the
-  chip fill and a chevron while a fixed one is plain muted text, and a
-  narrow pane drops the fixed agent chip first. Model and effort stay
-  changeable between turns of a started chat. Send and Stop are one round
-  button: Stop (neutral, a square) while a reply runs and nothing is typed,
-  Send otherwise; with a draft, Stop stays in the ⋯ menu and as `/stop`.
-  Actions that are not chips (Continue in Terminal) and the working
-  directory sit in a ⋯ menu beside it. An image chip's thumbnail is the
-  staged copy, drawn in the renderer. `/` opens a menu above the
-  box: in-chat commands, then the agent's skills. Moa's
-  composer sits directly on the panel fill with no footer frame (one field,
-  one border, send inside); its key hint shows only while the field is
-  focused and empty, or when the field is disabled and the hint says why.
+  26px send. The channel and orchestrator composers share it.
+  The chat view has its own (Chat view). Moa's composer sits directly on the
+  panel fill with no footer frame (one field, one border, send inside); its key
+  hint shows only while the field is focused and empty, or when the field is
+  disabled and the hint says why.
 - **User bubble:** a content-10% fill, no border, full round on one line and
-  12px when it wraps. Queued messages are not bubbles: they wait as compact
-  rows in the bubble fill in the dock above the composer, with Edit and ×,
-  and enter the transcript only once sent. Assistant prose
-  has no bubble. Each recorded turn ends in a muted receipt: check, duration
-  (when the transcript carried both times), clock time, copy. In the chat
-  view (owner decision 2026-11-25) a **settled turn folds its work** into that
-  receipt, placed as one quiet line directly under the prompt ("Worked for
-  2m 14s ›", "Failed after 3s", "Interrupted after 4s"): tool runs, reasoning
-  and the prose written along the way go behind it, and only the answer (the
-  prose after the last piece of work) and the turn's own notices, plans and
-  images stay open. Click opens it. The clock time, model and Copy (of the
-  answer) show on hover or focus. The running turn stays open, with its live
-  footer at the bottom.
+  12px when it wraps. Assistant prose has no bubble. Each recorded turn ends in
+  a muted receipt: check, duration (when the transcript carried both times),
+  clock time, copy. The chat view has its own (Chat view).
 - **Popovers** 12px, `--line` hairline, `--shadow-popover`; menu rows 6px.
 - No emoji glyphs in chrome; status marks are icons, not text glyphs.
 - **Agent verbs** stay one workspace-spanning bar overlaid on the grid's
@@ -3190,16 +3146,12 @@ always neutral (the fill ladder).
     round, 11px — dot, "Dictating 0:05", muted "Esc to cancel"; a spinner
     and "Transcribing…" after. It takes no layout row (the PTY is never
     resized) and lets the pointer through.
-- **Chat kind badge and "Show as chat"** (owner decision 2026-10-24):
-  - **Kind badge.** The top of each chat view names which chat it is with a
-    neutral `Badge` (11px, full round, no colour: the kind is not a state).
-    Chat 1, which follows the agent in the terminal, reads "Terminal-linked
-    chat" at the right of its progress row (under the status when the pane
-    is too narrow, never clipped); chat 2 reads "Chat only" in the pane
-    header, just before the Terminal / Chat switch (owner decision
-    2026-11-25; it no longer takes a row of its own). Each has a one-line hover explanation. Chat 1's approval
-    note is plain: "Waiting for your approval." and an Answer in Terminal
-    link that switches the pane to its terminal.
+- **"Show as chat"** (owner decision 2026-10-24):
+  - **Which chat it is** has no label (owner spec 2026-12-31). Chat 1, which
+    follows the agent in the terminal, carries an info mark at the right of its
+    progress row, "Terminal-linked chat" and what that means in its tooltip and
+    accessible name. It cannot answer an approval, so its note reads "Waiting
+    for your approval." with an Open in Terminal link.
   - **First-start question.** The pane header's Terminal / Chat switch is
     labelled "Show as chat". The first time Claude or Codex runs in a pane,
     a card floats in the terminal's top-right corner (`--bg-surface`, the
@@ -3209,19 +3161,66 @@ always neutral (the fill ladder).
     on and switches that pane. A user who already had the chat view setting,
     on or off, is never asked and keeps the value; changing it in Settings
     ends the question for every agent.
-- **Agent chip** (chat 2): the new-chat composer's chips start with an
-  Agent chip — Claude Code or Codex — in the composer's chip style, before
-  the model chip. Once the chat starts it is a fixed chip naming its agent.
-  An agent without the Claude model list (Codex) shows its model as a fixed
-  "Codex default" chip, and its permissions chip stays at Ask, disabled,
-  with the hover line "A Codex chat always asks before it runs a command or
-  edits a file." The empty state's line and the composer's placeholder name
-  the chosen agent. No colour: the agent is not a state.
 - **Continue in chat** (macOS and Linux): a "Continue in chat" link beside
   Open Terminal in chat 1's progress row (a terminal Claude at rest) and on
   chat 2's handed-off notice (its Claude exited). It opens a confirmation
   `Dialog` that names the processes the stop ends ("node (MCP server)") and
   says that one that already left Claude's tree keeps running. No colour.
+
+### Chat view
+
+A pane shown as a chat (chat 2, `components/ChatV2`). Prose on the page, one
+flat fill, one control (owner decision 2026-12-31). Sizes and gaps are the
+`--cv2-*` tokens on `.wmux-chatv2` in `ui.css`, and set nowhere else.
+
+- **Type.** Answers 16px on a 27px line, paragraphs 14px apart, headings
+  21 / 19 / 17px. The prompt, the composer and buttons 15px; work lines, notes
+  and tables 14px. A 664px column shared by text and composer; 12px between the
+  rows of a turn, 32px above each prompt.
+- **Fill.** The prompt bubble (20px radius, at most 74% wide), code (13px mono
+  on 21px, 18px radius, file name and Copy above it), cards and the composer
+  share `--cv2-fill`, with no border. Answers have no bubble. Quiet words are the
+  view's own `--text-muted`, 4.5:1 or better in the five looks.
+- **A settled turn is one sentence** under its prompt: how long it worked and
+  the most telling thing it did ("Worked for 1m 12s · edited 2 files ›"), then
+  failures in red. No mark. Click opens the work; the model, the time and Copy
+  show on hover or focus. Only the answer and the turn's own notices, plans and
+  images stay open. The running turn stays open with its live line below; while
+  the turn waits on the owner the card says so and that line goes.
+- **Work lines.** An unbroken run of calls is one sans sentence ("Read 3 files,
+  edited 2, ran 1 command"), the running call named after it; a single call
+  shows its own line. Mono only for the command, path or pattern; paths are
+  relative to the chat's folder. At most one muted check per run, red for
+  failures; stopped and denied calls are counted apart, never as done.
+- **Composer.** A pill on the fill, 52px high, a ring only on focus: attach,
+  text, the settings control, mic, and one round button that is Stop (neutral)
+  while a reply runs and nothing is typed, else Send. The text takes a row of its
+  own when it does not fit (a 20px-radius box then), and always under 520px. `/`
+  opens commands and the agent's skills. Queued messages wait as rows above it,
+  with Edit and ×.
+- **The settings control** reads "model · permission" (a new chat's agent and a
+  chosen effort too). Its popover holds agent, model, effort, permissions, the
+  folder, Continue in Terminal, and Stop while a draft is typed. **The
+  permission words are always on screen:** the model's name is cut, then
+  dropped, before they are. "Runs without asking" is red with the warning mark.
+  What cannot change now is shown there as text or disabled; a Codex chat always
+  asks and runs its own default model.
+- **An approval** is a filled card (20px radius) pinned on the composer, one at a
+  time ("1 of 3"): "Needs you" in `--attention-text`, the question (15px, 600),
+  the exact command, path or request, one line of warning when there is one, then
+  Allow and Deny, 44px high, sharing the width. Details holds the rest (the
+  change, the folder, the keys). Orange is never a border. A destructive command
+  warns in red, its Allow is red on a light red fill, and Deny is the solid
+  default. The composer stays under it: from the card, the transcript or an empty
+  composer Esc denies and Cmd/Ctrl+Enter allows, except that a destructive call
+  has no allow key. Buttons wait a moment before they take a press; an answer
+  leaves a muted receipt on its row. A question from the agent has the same
+  grammar in the transcript, its options as filled rows.
+- **An error** is one readable line with a red cross, the raw text behind
+  Details, and Retry on the last one.
+- **Header.** On a chat pane the Terminal / Chat switch sits on a track and the
+  pane's actions fold into its ⋮. That the chat is a "Chat only" one is in the
+  switch's tooltip and accessible name. Terminal panes keep their header.
 
 ### Dialogs & forms
 
@@ -3570,32 +3569,25 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-23 | Owner-approved plan (one meaning for Stop): Stop for one bot becomes Stop and rest, and Stop all does the same for every bot, with Resume all in the page menu. This reverses the 2026-10-15 rule that routines a stop paused stay paused: resuming the bot from that rest brings them back at their next slot. A bot's own stop_my_work and turning the bots off keep that rule. |
 | 2026-12-25 | Owner decision: a finished pane can blink as a whole. Settings → Notifications → Finished pane: Border (default, as before), Whole pane three times, or Whole pane until I look; `--accent-green` at 18% on the shared status clock, off whenever the clock stands still | The owner likes the blinking border and wants the pane itself to blink; 18% keeps the terminal's default text at 6:1 or better in every look |
 | 2026-12-25 | Owner decision: a workspace can resume its agents by itself after a restart, chosen in its row menu (Resume agents after a restart); without a choice it follows the app setting. Through this choice Claude Code comes back in the permission mode it ran in, bypass included; through the app setting alone never in bypass | All or nothing did not fit: some workspaces should go on unattended after a reboot, others not |
+| 2026-12-31 | Owner decision (chat view, chosen from mockups): answers 16px on a 27px line, a settled turn as one sentence that says what it did, one flat fill, one composer control for agent, model, effort and permission with the permission always visible, approvals as a short filled card on the composer with two 44px buttons and no orange border, the kind of chat in a tooltip instead of a badge, and one ⋮ in a chat pane's header (Component Rules › Chat view). Replaces the 2026-11-25 and 2026-12-04 chat view rows where they differ and the 2026-10-24 badge for chat 2 | The view was small, busy and outlined: up to eight composer controls at 11px, an approval announced three times, and a bypass word that vanished in a narrow pane |
 
 ### Desktop conversation view
 
 Each local terminal surface can switch between Terminal and Chat without replacing
-its PTY. Terminal remains the default and the fallback for approvals and unsupported
-agents. The chat presentation adapts assistant-ui's official MIT-licensed Thread
-registry component: a 44rem conversation column, plain assistant replies, muted
-rounded user messages, a rounded composer with an arrow send button, and a sticky
-viewport footer with a scroll-to-latest control. Theme colors come from wmux.
-Avoid repeating speaker labels and timestamps on every message. Keep the same
-Chat / Terminal switch accessible in Minimal mode.
-
-The desktop adapter currently reads Claude Code transcript events and sends to the
-verified live Claude session. Updates follow recorded events, not a separate model
-connection. Tool bodies and code blocks load on expansion; approvals stay in
-Terminal. Drafts survive view switches within the same conversation. Regeneration,
-message editing and voice controls are hidden until supported.
+its PTY. Terminal remains the default and the fallback for unsupported agents.
+Chat 1 follows the live agent's transcript and adapts assistant-ui's MIT-licensed
+Thread component (a 44rem column, a scroll-to-latest control); its approvals stay in
+Terminal. Chat 2's look is Component Rules › Chat view. Drafts survive view switches
+within the same conversation. Keep the same Chat / Terminal switch in Minimal mode.
 
 Chat feedback (2026-09-25, owner-approved): a file dropped or pasted into Chat
 view becomes a composer chip (thumbnail, name, × or Backspace removes it) and the
 sent message shows the picture; a refused file says why in one line. While a turn
 runs, a neutral Stop button (never amber; Esc in an empty composer, never during
-IME composition, except while an approval is pinned, when Esc denies it) reads Stopping…, then Stopped or "kept running". A message sent
-mid-turn to Claude shows as Queued until it runs (chat 2: in the dock above the
-composer, not in the transcript; its Send and Stop are one button). The thread anchors to the bottom:
-no empty reply row or reserved gap under the latest prompt.
+IME composition, except while an approval is pinned, when Esc denies it) reads
+Stopping…, then Stopped or "kept running". A message sent mid-turn shows as Queued
+until it runs. The thread anchors to the bottom: no empty reply row or reserved gap
+under the latest prompt.
 
 ### Sidebar rows (2026-09-24)
 

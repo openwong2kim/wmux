@@ -11,7 +11,7 @@ import Popover from '../ui/Popover';
 import { shortDir } from '../../utils/shortDir';
 import { getChatV2Bridge } from './bridge';
 import { S } from './strings';
-import { Icon, IconFile, IconMoreHorizontal, IconPlus, IconX } from '../icons';
+import { Icon, IconChevron, IconFile, IconPlus, IconWarning, IconX } from '../icons';
 import { ArrowIcon } from './ArrowIcon';
 import { usePreviewSource } from '../Preview/usePreviewSource';
 import { attachmentThumbnail, rememberAttachmentThumbnail } from './thumbnails';
@@ -139,7 +139,7 @@ export interface ComposerChips {
   /** Effort as the head reports it; '' = the agent's default. */
   effort: string;
   mode: ChatV2RunMode;
-  /** The directory the chat runs in, once it started (shown in the overflow menu). */
+  /** The directory the chat runs in, once it started (shown in the settings). */
   cwd?: string;
   /** Before the chat starts: agent, model, effort and permissions can all change. */
   editable: boolean;
@@ -152,7 +152,7 @@ export interface ComposerChips {
   onAgent?: (agent: ChatV2Agent) => void;
 }
 
-/** A row of the composer's overflow menu (Continue in Terminal, …). */
+/** An action row in the composer's settings (Continue in Terminal, …). */
 export interface ComposerMenuItem {
   id: string;
   label: string;
@@ -161,7 +161,8 @@ export interface ComposerMenuItem {
   onSelect: () => void;
 }
 
-const EFFORT_LABEL: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
+/** Taller than one line of text and its padding: the box goes to two rows. */
+const ONE_LINE_PX = 40;
 
 /** A square on the 14px icon grid: Stop. */
 function StopIcon() {
@@ -231,7 +232,7 @@ export function Composer({ paneId, draftKey, chips, placeholder, disabled, runni
   /** Resolves true once the message went (or was queued); the composer then clears what was sent. */
   onSend: (text: string, staged: readonly StagedAttachment[]) => Promise<boolean>;
   onStop: () => void;
-  /** Rows of the ⋯ menu beside send. */
+  /** Actions under the settings. */
   menu?: readonly ComposerMenuItem[];
   /** The agent's skills for the `/` menu; absent before the chat exists. */
   skills?: () => Promise<ChatSkillCatalog>;
@@ -324,7 +325,7 @@ export function Composer({ paneId, draftKey, chips, placeholder, disabled, runni
   // Mid-turn, Send queues the message (the view delivers it when the turn ends).
   const canSend = !disabled && !sending && (!!text.trim() || staged.length > 0) && !tooLong;
   // One button: Stop while a turn runs and nothing is typed, else Send (which queues mid-turn).
-  // Esc stops on the same condition; with a draft, Stop stays in the ⋯ menu and as `/stop`.
+  // Esc stops on the same condition; with a draft, Stop stays in the settings and as `/stop`.
   const stoppable = running && canStop;
   const showStop = stoppable && !text.trim() && staged.length === 0;
   const menu: readonly ComposerMenuItem[] = stoppable ? [{ id: 'stop', label: S.stop, onSelect: onStop }, ...extraMenu] : extraMenu;
@@ -393,8 +394,8 @@ export function Composer({ paneId, draftKey, chips, placeholder, disabled, runni
     if (entry.action) {
       setText(tail.replace(/^ /, ''));
       if (entry.action === 'menu') { menu.find((item) => item.id === entry.menuId)?.onSelect(); return; }
-      if (folded) { pickerAfterOpen.current = entry.action; setMenuOpen(true); return; }
-      openPicker(entry.action);
+      pickerAfterOpen.current = entry.action;
+      setMenuOpen(true);
       return;
     }
     const prefix = entry.invocation + (tail.startsWith(' ') ? '' : ' ');
@@ -428,7 +429,7 @@ export function Composer({ paneId, draftKey, chips, placeholder, disabled, runni
     }
   };
 
-  // The ⋯ menu: where the chat runs, and actions that are not chips.
+  // The settings: agent, model, effort and permissions, where the chat runs, and its actions.
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRoot = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -450,32 +451,6 @@ export function Composer({ paneId, draftKey, chips, placeholder, disabled, runni
       document.removeEventListener('keydown', escape, true);
     };
   }, [menuOpen]);
-  // Chips that do not fit the row move into the ⋯ menu, all together, before
-  // anything else gives way (Send/Stop never does). `fullWidth` is what the row
-  // needed when they moved, so they come back only once that much is free.
-  const chipsRow = useRef<HTMLDivElement>(null);
-  const [folded, setFolded] = useState(false);
-  const fullWidth = useRef(0);
-  const fit = () => {
-    const row = chipsRow.current;
-    if (!row) return;
-    if (!folded) {
-      if (row.scrollWidth > row.clientWidth + 1) { fullWidth.current = row.scrollWidth; setFolded(true); }
-    } else if (row.clientWidth >= fullWidth.current) {
-      setFolded(false);
-    }
-  };
-  const fitRef = useRef(fit);
-  fitRef.current = fit;
-  // Every render (a chip's text can change), and on every resize of the row.
-  useLayoutEffect(() => { fit(); });
-  useEffect(() => {
-    const row = chipsRow.current;
-    if (!row || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => fitRef.current());
-    observer.observe(row);
-    return () => observer.disconnect();
-  }, []);
   const pickerAfterOpen = useRef<'model' | 'effort' | null>(null);
   useEffect(() => {
     if (!menuOpen || !pickerAfterOpen.current) return;
@@ -483,59 +458,77 @@ export function Composer({ paneId, draftKey, chips, placeholder, disabled, runni
     pickerAfterOpen.current = null;
     openPicker(action);
   });
-  const showMenu = menu.length > 0 || !!chips.cwd || folded;
-  // A ⋯ button that goes away (the chips unfolded) takes its menu and Esc listener with it.
-  useEffect(() => { if (!showMenu) setMenuOpen(false); }, [showMenu]);
+  // One row while the text fits beside the control, two once it does not, until the box is
+  // empty again. Only the layout changes: the same field stays, with its focus and IME.
+  const [tall, setTall] = useState(false);
+  useLayoutEffect(() => {
+    if (!text) setTall(false);
+    else if (text.includes('\n') || (input.current?.scrollHeight ?? 0) > ONE_LINE_PX) setTall(true);
+  }, [text]);
 
   const modelKnown = CLAUDE_MODEL_OPTIONS.some((option) => option.value === chips.model);
   const effortKnown = !chips.effort || caps.efforts.includes(chips.effort);
-  const chipEls = (
-    <>
-    {chips.onAgent ? (
-      <label className="wmux-chatv2-chip" title={S.agent} data-chatv2-agent={agent}>
-        <span className="sr-only">{S.agent}</span>
-        <select value={agent} disabled={!chips.editable} onChange={(event) => chips.onAgent?.(event.target.value as ChatV2Agent)}>
-          {CHATV2_AGENTS.map((id) => <option key={id} value={id}>{S.agentName[id]}</option>)}
+  const bypass = chips.mode === 'bypass';
+  const permission = bypass ? S.modeBypass : S.modeDefault;
+  const modelName = caps.claudeModels ? (chips.model ? claudeModelLabel(chips.model) : S.modelDefault) : chips.model || S.agentModelDefault(S.agentName[agent]);
+  // A new chat names its agent too: it can still change.
+  const summary = [chips.onAgent && caps.claudeModels ? S.agentName[agent] : '', modelName, chips.effort ? S.effortLevel(S.effortName(chips.effort)) : ''].filter(Boolean).join(' \u00b7 ');
+  const settings = (
+    <Popover className="wmux-chatv2-settings" aria-label={S.chatSettings} data-chatv2-settings>
+      {chips.onAgent ? (
+        <label className="wmux-chatv2-setting" data-chatv2-agent={agent}>
+          <span>{S.agent}</span>
+          <select value={agent} disabled={!chips.editable} onChange={(event) => chips.onAgent?.(event.target.value as ChatV2Agent)}>
+            {CHATV2_AGENTS.map((id) => <option key={id} value={id}>{S.agentName[id]}</option>)}
+          </select>
+        </label>
+      ) : (
+        <div className="wmux-chatv2-setting" title={S.agentFixed} data-chatv2-agent={agent}><span>{S.agent}</span><span>{S.agentName[agent]}</span></div>
+      )}
+      {!caps.claudeModels ? (
+        <div className="wmux-chatv2-setting"><span>{S.model}</span><span>{modelName}</span></div>
+      ) : (
+        <label className="wmux-chatv2-setting" title={adjustable ? undefined : S.modelBusy} data-chatv2-model>
+          <span>{S.model}</span>
+          <select ref={modelSelect} value={chips.model} disabled={!adjustable} onChange={(event) => chips.onModel?.(event.target.value)}>
+            {!modelKnown && <option value={chips.model}>{claudeModelLabel(chips.model)}</option>}
+            {CLAUDE_MODEL_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.value ? option.label : S.modelDefault}</option>)}
+          </select>
+        </label>
+      )}
+      <label className="wmux-chatv2-setting" title={adjustable ? undefined : S.modelBusy} data-chatv2-effort>
+        <span>{S.effort}</span>
+        <select ref={effortSelect} value={chips.effort} disabled={!adjustable} onChange={(event) => chips.onEffort?.(event.target.value)}>
+          <option value="">{S.effortDefault}</option>
+          {!effortKnown && <option value={chips.effort}>{chips.effort}</option>}
+          {caps.efforts.map((level) => <option key={level} value={level}>{S.effortName(level)}</option>)}
         </select>
       </label>
-    ) : (
-      <span className="wmux-chatv2-chip" aria-disabled="true" title={S.agentFixed} data-chatv2-agent={agent} data-fixed>
-        <span className="sr-only">{S.agent}: </span>{S.agentName[agent]}
-      </span>
-    )}
-    {!caps.claudeModels ? (
-      <span className="wmux-chatv2-chip" aria-disabled="true" title={S.agentModelHint(S.agentName[agent])}>
-        <span className="sr-only">{S.model}: </span>{chips.model || S.agentModelDefault(S.agentName[agent])}
-      </span>
-    ) : (
-      <label className="wmux-chatv2-chip" title={adjustable ? S.model : S.modelBusy} aria-disabled={!adjustable || undefined} data-chatv2-model>
-        <span className="sr-only">{S.model}</span>
-        <select ref={modelSelect} value={chips.model} disabled={!adjustable} onChange={(event) => chips.onModel?.(event.target.value)}>
-          {!modelKnown && <option value={chips.model}>{claudeModelLabel(chips.model)}</option>}
-          {CLAUDE_MODEL_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
-      </label>
-    )}
-    <label className="wmux-chatv2-chip" title={adjustable ? S.effort : S.modelBusy} aria-disabled={!adjustable || undefined} data-chatv2-effort>
-      <span className="sr-only">{S.effort}</span>
-      <select ref={effortSelect} value={chips.effort} disabled={!adjustable} onChange={(event) => chips.onEffort?.(event.target.value)}>
-        <option value="">{S.effortDefault}</option>
-        {!effortKnown && <option value={chips.effort}>{chips.effort}</option>}
-        {caps.efforts.map((level) => <option key={level} value={level}>{S.effortLevel(EFFORT_LABEL[level] ?? level)}</option>)}
-      </select>
-    </label>
-    {/* Permissions say whether the agent asks first: always shown, after the agent chip (DESIGN.md, Agent chip). */}
-    <label className="wmux-chatv2-chip" data-chatv2-permission data-mode={chips.mode} aria-disabled={!chips.editable || !caps.bypass || undefined} title={!caps.bypass ? S.alwaysAsks(S.agentName[agent]) : chips.mode === 'bypass' ? S.modeBypassHint : S.modeDefaultHint}>
-      <span className="sr-only">{S.permission}</span>
-      <select value={chips.mode} disabled={!chips.editable || !caps.bypass} onChange={(event) => chips.onMode?.(event.target.value as ChatV2RunMode)}>
-        <option value="default">{S.modeDefault}</option>
-        <option value="bypass">{S.modeBypass}</option>
-      </select>
-    </label>
-    </>
+      {chips.editable && caps.bypass ? (
+        <label className="wmux-chatv2-setting" data-chatv2-mode={chips.mode}>
+          <span>{S.permission}</span>
+          <select value={chips.mode} onChange={(event) => chips.onMode?.(event.target.value as ChatV2RunMode)}>
+            <option value="default">{S.modeDefault}</option>
+            <option value="bypass">{S.modeBypass}</option>
+          </select>
+        </label>
+      ) : (
+        <div className="wmux-chatv2-setting" title={caps.bypass ? S.agentFixed : undefined} data-chatv2-mode={chips.mode}><span>{S.permission}</span><span>{permission}</span></div>
+      )}
+      <p className="wmux-chatv2-setting-note" data-mode={chips.mode}>{!caps.bypass ? S.alwaysAsks(S.agentName[agent]) : bypass ? S.modeBypassHint : S.modeDefaultHint}</p>
+      {(chips.cwd || menu.length > 0) && (
+        <div className="wmux-chatv2-setting-actions">
+          {chips.cwd && <p className="wmux-chatv2-setting-note" title={chips.cwd} data-chatv2-cwd>{S.runsIn(shortDir(chips.cwd))}</p>}
+          {menu.map((item) => (
+            <button key={item.id} type="button" className="ui-section-row wmux-chatv2-setting-action" title={item.title} disabled={item.disabled}
+              data-chatv2-menu={item.id} onClick={() => { setMenuOpen(false); item.onSelect(); }}>{item.label}</button>
+          ))}
+        </div>
+      )}
+    </Popover>
   );
   return (
-    <div className="wmux-chatv2-composer" data-chatv2-composer>
+    <div className="wmux-chatv2-composer" data-chatv2-composer data-tall={tall || staged.length > 0 || undefined}>
       {slashOpen && (
         <Popover role="presentation" className="wmux-chatv2-slash" aria-label={S.commandsAndSkills}>
           {catalog === null && skills && <p className="wmux-chatv2-slash-note" role="status">{S.loadingSkills}</p>}
@@ -565,53 +558,46 @@ export function Composer({ paneId, draftKey, chips, placeholder, disabled, runni
           {notice && <span className="wmux-chatv2-status" role="status">{notice}</span>}
         </div>
       )}
-      <textarea
-        ref={input}
-        className="wmux-chatv2-textarea"
-        aria-label={placeholder}
-        placeholder={placeholder}
-        value={text}
-        rows={2}
-        disabled={disabled}
-        role="combobox"
-        aria-autocomplete="list"
-        aria-expanded={slashOpen}
-        aria-controls={slashOpen ? listId : undefined}
-        aria-activedescendant={slashOpen && entries[index] ? `${listId}-${index}` : undefined}
-        onChange={(event) => { setText(event.target.value); setCaret(event.target.selectionStart); setDismissed(false); }}
-        onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
-        onBlur={() => setDismissed(true)}
-        onCompositionStart={() => { composing.current = true; }}
-        onCompositionEnd={() => { composing.current = false; }}
-        onKeyDown={onKeyDown}
-        onPaste={paste}
-      />
-      <div className="wmux-chatv2-composer-bar">
-        <div className="wmux-chatv2-chips" ref={chipsRow} data-folded={folded || undefined}>
-          {canAttach && (
-            <button type="button" className="wmux-chatv2-icon" aria-label={S.attach} title={S.attach} disabled={disabled} onClick={pick} data-chatv2-attach><IconPlus size={14} /></button>
-          )}
-          {!folded && chipEls}
-        </div>
+      <div className="wmux-chatv2-composer-grid">
+        {canAttach && (
+          <button type="button" className="wmux-chatv2-icon" aria-label={S.attach} title={S.attach} disabled={disabled} onClick={pick} data-chatv2-attach><IconPlus size={16} /></button>
+        )}
+        <textarea
+          ref={input}
+          className="wmux-chatv2-textarea"
+          aria-label={placeholder}
+          placeholder={placeholder}
+          value={text}
+          rows={1}
+          disabled={disabled}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={slashOpen}
+          aria-controls={slashOpen ? listId : undefined}
+          aria-activedescendant={slashOpen && entries[index] ? `${listId}-${index}` : undefined}
+          onChange={(event) => { setText(event.target.value); setCaret(event.target.selectionStart); setDismissed(false); }}
+          onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
+          onBlur={() => setDismissed(true)}
+          onCompositionStart={() => { composing.current = true; }}
+          onCompositionEnd={() => { composing.current = false; }}
+          onKeyDown={onKeyDown}
+          onPaste={paste}
+        />
         <div className="wmux-chatv2-composer-actions">
+          <div className="wmux-chatv2-control-slot" ref={menuRoot}>
+            {/* One control for all of it. The permission word is always on it: it says whether the agent asks first. */}
+            <button type="button" className="wmux-chatv2-control" title={bypass ? S.modeBypassHint : S.modeDefaultHint} aria-haspopup="dialog" aria-expanded={menuOpen}
+              data-chatv2-more data-mode={chips.mode} onClick={() => setMenuOpen((open) => !open)}>
+              <span className="sr-only">{S.chatSettings}: </span>
+              <span className="wmux-chatv2-control-model">{summary}</span>
+              <span className="wmux-chatv2-control-dot">{'\u00b7'}</span>
+              <span className="wmux-chatv2-control-mode" data-chatv2-permission>{bypass && <IconWarning size={14} />}{permission}</span>
+              <span className="wmux-chatv2-chevron" aria-hidden><IconChevron size={12} /></span>
+            </button>
+            {menuOpen && settings}
+          </div>
           {dictationAvailable() && (
             <DictationButton target={`chat:${paneId}`} onText={insertDictation} disabled={disabled} className="wmux-chatv2-icon" />
-          )}
-          {showMenu && (
-            <div className="wmux-chatv2-more" ref={menuRoot}>
-              <button type="button" className="wmux-chatv2-icon" aria-label={S.moreActions} title={S.moreActions} aria-haspopup="menu" aria-expanded={menuOpen}
-                data-chatv2-more onClick={() => setMenuOpen((open) => !open)}><IconMoreHorizontal size={14} /></button>
-              {menuOpen && (
-                <Popover role="menu" className="wmux-chatv2-more-menu">
-                  {folded && <div className="wmux-chatv2-more-chips" role="group" aria-label={S.chatSettings} data-chatv2-folded-chips>{chipEls}</div>}
-                  {chips.cwd && <p className="wmux-chatv2-more-cwd" title={chips.cwd} data-chatv2-cwd>{S.runsIn(shortDir(chips.cwd))}</p>}
-                  {menu.map((item) => (
-                    <button key={item.id} type="button" role="menuitem" className="ui-section-row wmux-chatv2-more-row" title={item.title} disabled={item.disabled}
-                      data-chatv2-menu={item.id} onClick={() => { setMenuOpen(false); item.onSelect(); }}>{item.label}</button>
-                  ))}
-                </Popover>
-              )}
-            </div>
           )}
           {showStop ? (
             <button type="button" className="wmux-chatv2-send" data-stop aria-label={S.stop} title={S.stopHint} onClick={onStop}><StopIcon /></button>

@@ -1,13 +1,11 @@
 // @vitest-environment jsdom
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CHATV2_ANSWER_ARM_MS } from '../../../../shared/chatv2/limits';
 import type { Block } from '../../../../shared/chatv2/session';
 import { setChatV2BridgeForTests } from '../bridge';
-import { ApprovalCard, PinnedApproval, QuestionCard, readableError } from '../Cards';
+import { ApprovalCard, approvalAsk, PinnedApproval, QuestionCard, readableError } from '../Cards';
 import { deliverChatDrop, dropOnChat } from '../../Chat/chatAttachments';
 import { chatV2Error } from '../../../../shared/chatv2/ipc';
 import { enqueueMessage, setStaged } from '../Composer';
@@ -46,6 +44,9 @@ afterEach(() => {
 });
 
 const flush = async () => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); };
+/** The composer's one control, and its popover (agent, model, effort, permissions). */
+const control = () => host.querySelector('[data-chatv2-more]') as HTMLButtonElement;
+const openSettings = async () => { await act(async () => { control().click(); }); };
 
 describe('tool rows', () => {
   const actions: TranscriptActions = { answer: async () => true, body: async () => ({ text: 'line 1\nline 2\nline 3\n', nextOffset: 21 }) };
@@ -277,7 +278,7 @@ describe('ChatV2View', () => {
     await act(async () => root.render(<ChatV2View paneId="daemon-free" active cwd="/reported/elsewhere" onTerminal={() => undefined} />));
     await flush();
     expect(host.querySelector('[data-chatv2="empty"]')?.textContent).toContain('New chat');
-    // The "Chat only" kind badge lives in the pane header now, not in a row of the view.
+    // Which kind of chat this is takes no row of the view: the pane header's switch says it.
     expect(host.querySelector('.wmux-chat-kind')).toBeNull();
     expect(host.querySelector('[data-chatv2-runs-in]')?.textContent).toBe('Runs in …/verified/repo');
     expect(host.querySelector('[data-chatv2-runs-in]')?.getAttribute('title')).toBe('/home/me/verified/repo');
@@ -285,7 +286,7 @@ describe('ChatV2View', () => {
     expect(ptyCalls).toEqual([]);
   });
 
-  it('starts a Codex chat from the agent chip, on its own default model and always asking', async () => {
+  it('starts a Codex chat from the settings control, on its own default model and always asking', async () => {
     await act(async () => root.render(<ChatV2View paneId="daemon-codex" active onTerminal={() => undefined} />));
     await flush();
     const set = (el: HTMLSelectElement | HTMLTextAreaElement, value: string) => {
@@ -294,20 +295,24 @@ describe('ChatV2View', () => {
       el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
     };
     const agent = () => host.querySelector('[data-chatv2-agent]') as HTMLElement;
-    const mode = () => host.querySelector('[data-mode] select') as HTMLSelectElement;
+    const mode = () => host.querySelector<HTMLSelectElement>('[data-chatv2-mode] select');
+    // The control names what will run and, always, whether it asks first.
+    expect(control().textContent).toContain('Claude Code \u00b7 Default model');
+    expect(control().querySelector('[data-chatv2-permission]')?.textContent).toBe('Asks first');
+    await openSettings();
     expect(agent().querySelector('select')?.value).toBe('claude');
     // Bypass picked for Claude does not carry over to Codex.
-    await act(async () => { set(mode(), 'bypass'); });
+    await act(async () => { set(mode() as HTMLSelectElement, 'bypass'); });
+    expect(control().dataset.mode).toBe('bypass');
+    expect(control().querySelector('[data-chatv2-permission]')?.textContent).toBe('Runs without asking');
+    expect(control().querySelector('[data-chatv2-permission] svg')).not.toBeNull();
     await act(async () => { set(agent().querySelector('select') as HTMLSelectElement, 'codex'); });
-    expect(mode().value).toBe('default');
-    expect(mode().disabled).toBe(true);
-    // The always-asks chip wears the fixed-chip style: muted, no hover highlight.
-    const chip = mode().closest('.wmux-chatv2-chip') as HTMLElement;
-    const hoverable = fs.readFileSync(path.resolve('src/renderer/components/ChatV2/composer.css'), 'utf8').match(/^(\.wmux-chatv2-chip:hover[^{]*)\{/m)?.[1].replace(':hover', '').trim();
-    expect(hoverable).toBeTruthy();
-    expect(chip.getAttribute('aria-disabled')).toBe('true');
-    expect(chip.matches(hoverable as string)).toBe(false);
-    expect(host.querySelector('.wmux-chatv2-chips')?.textContent).toContain('Codex default');
+    // Nothing to choose: the words, not a picker.
+    expect(mode()).toBeNull();
+    expect(host.querySelector('[data-chatv2-mode]')?.textContent).toContain('Asks first');
+    expect(control().querySelector('[data-chatv2-permission]')?.textContent).toBe('Asks first');
+    expect(control().textContent).toContain('Codex default');
+    expect(host.querySelector('[data-chatv2-settings]')?.textContent).toContain('A Codex chat always asks');
     const box = host.querySelector('textarea') as HTMLTextAreaElement;
     expect(box.placeholder).toBe('What should Codex do?');
     expect(host.querySelector('.wmux-chatv2-empty')?.textContent).toContain('Starts Codex in this pane');
@@ -316,9 +321,10 @@ describe('ChatV2View', () => {
     await flush();
     expect(mock.calls.find((call) => call.method === 'create')?.params).toEqual({ paneId: 'daemon-codex', agent: 'codex', mode: 'default' });
     // The started chat names its agent, fixed.
-    expect(agent().tagName).toBe('SPAN');
+    await openSettings();
+    expect(agent().querySelector('select')).toBeNull();
     expect(agent().textContent).toContain('Codex');
-    expect((host.querySelector('textarea') as HTMLTextAreaElement).placeholder).toBe('Message Codex…');
+    expect((host.querySelector('textarea') as HTMLTextAreaElement).placeholder).toBe('Message Codex');
   });
 
   it('offers a jump to the latest row while scrolled up, and follows again on send', async () => {
@@ -339,9 +345,8 @@ describe('ChatV2View', () => {
     const jump = host.querySelector('[data-chatv2-jump]') as HTMLButtonElement;
     expect(jump?.getAttribute('title')).toBe('chat.scrollToBottom');
     expect(jump.textContent).toBe('New messages below');
-    // The permissions chip is never scrolled away with the other chips.
-    expect(host.querySelector('.wmux-chatv2-chips > [data-chatv2-permission]')).not.toBeNull();
-    expect(host.querySelector('.wmux-chatv2-chip-strip [data-chatv2-permission]')).toBeNull();
+    // The permission words are on the composer itself, with nothing opened.
+    expect(host.querySelector('.wmux-chatv2-composer [data-chatv2-permission]')?.textContent).toBe('Asks first');
     // Sending goes back to the end, and the jump is no longer needed.
     const box = host.querySelector('textarea') as HTMLTextAreaElement;
     await act(async () => {
@@ -407,6 +412,8 @@ describe('ChatV2View', () => {
     await mock.call('create', { paneId: 'daemon-old-model', agent: 'claude', mode: 'default', model: 'claude-opus-5-5' });
     await act(async () => root.render(<ChatV2View paneId="daemon-old-model" active onTerminal={() => undefined} />));
     await flush();
+    expect(control().textContent).toContain('Opus 5.5');
+    await openSettings();
     const select = host.querySelector<HTMLSelectElement>('[data-chatv2-model] select');
     expect(select?.value).toBe('claude-opus-5-5');
     expect(select?.selectedOptions[0]?.textContent).toBe('Opus 5.5');
@@ -441,87 +448,67 @@ describe('ChatV2View', () => {
     expect(host.querySelector('[data-turn-fold] .wmux-chatv2-turn-toggle')?.textContent).toMatch(/^Worked for \d+s/);
     expect(host.querySelector('[data-turn-fold] .wmux-chatv2-turn-meta')?.textContent).toMatch(/^Opus 5\.5/);
     expect(host.querySelector('[data-chatv2-approval]')).toBeNull();
-    // The ⋯ menu shows the directory the chat runs in, and Continue in Terminal (out of the chip row).
-    expect(host.querySelector('.wmux-chatv2-chips')?.textContent).not.toContain('Continue in Terminal');
-    await act(async () => { (host.querySelector('[data-chatv2-more]') as HTMLButtonElement).click(); });
+    // The settings show the directory the chat runs in, and Continue in Terminal.
+    await openSettings();
     expect(host.querySelector('[data-chatv2-cwd]')?.getAttribute('title')).toBe('/tmp/demo');
     expect(host.querySelector('[data-chatv2-menu="terminal"]')?.textContent).toBe('Continue in Terminal');
     expect(ptyCalls).toEqual([]);
   });
 
-  it('moves the chips into the ⋯ menu together when the row cannot hold them, and back once it can', async () => {
-    // jsdom lays nothing out: the chip row reports the widths a pane would.
-    const row = { client: 400, scroll: 300 };
-    const isRow = (el: Element) => el.classList.contains('wmux-chatv2-chips');
-    const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return isRow(this) ? row.client : 0; });
-    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) { return isRow(this) ? Math.max(row.scroll, row.client) : 0; });
-    // Every observer (the chip row's and the transcript's) hears the resize.
-    const observers: Array<() => void> = [];
-    const resized = () => { for (const cb of observers) cb(); };
-    vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { observers.push(cb); } observe() { /* the test calls resized() itself */ } disconnect() { /* nothing to release */ } });
-    try {
-      await mock.call('subscribe', { paneId: 'daemon-fold' });
-      await mock.call('create', { paneId: 'daemon-fold', agent: 'claude', mode: 'default', model: 'claude-opus-5-5' });
-      await act(async () => root.render(<ChatV2View paneId="daemon-fold" active onTerminal={() => undefined} />));
-      await flush();
-      const chipsInRow = () => host.querySelectorAll('.wmux-chatv2-chips .wmux-chatv2-chip').length;
-      expect(chipsInRow()).toBeGreaterThan(0);
-      row.client = 150;
-      await act(async () => { resized(); });
-      expect(chipsInRow()).toBe(0);
-      expect(host.querySelector('.wmux-chatv2-send')).not.toBeNull();
-      await act(async () => { (host.querySelector('[data-chatv2-more]') as HTMLButtonElement).click(); });
-      const folded = host.querySelector('[data-chatv2-folded-chips]');
-      expect(folded?.querySelector('[data-chatv2-model] select')).not.toBeNull();
-      expect(folded?.querySelector('[data-chatv2-effort] select')).not.toBeNull();
-      expect(folded?.querySelector('[data-chatv2-permission] select')).not.toBeNull();
-      // Wide enough for what the row needed when they moved: all back in the row.
-      row.client = 320;
-      await act(async () => { resized(); });
-      expect(chipsInRow()).toBeGreaterThan(0);
-      expect(host.querySelector('[data-chatv2-folded-chips]')).toBeNull();
-    } finally {
-      client.mockRestore();
-      scroll.mockRestore();
-    }
+  it('names what the settled turn did on its line, and leaves the waiting line to the card', async () => {
+    await mock.call('subscribe', { paneId: 'daemon-did' });
+    await mock.call('create', { paneId: 'daemon-did', agent: 'claude', mode: 'default' });
+    await act(async () => root.render(<ChatV2View paneId="daemon-did" active onTerminal={() => undefined} />));
+    await flush();
+    await act(async () => { mock.emit('daemon-did', [
+      { type: 'user.message', text: 'fix it', clientMessageId: 'c-00000001' },
+      { type: 'tool.started', callId: 't1', title: 'ls', kind: 'execute', status: 'pending', preview: { kind: 'shell', command: 'ls' } },
+      { type: 'tool.updated', callId: 't1', status: 'completed' },
+      { type: 'tool.started', callId: 't2', title: 'Edit a.ts', kind: 'edit', status: 'pending', preview: { kind: 'write', path: '/tmp/demo/a.ts' } },
+      { type: 'approval.requested', requestId: 'did-1', title: 'Edit a.ts', callId: 't2' },
+      { type: 'tool.started', callId: 't3', title: 'Edit b.ts', kind: 'edit', status: 'pending', preview: { kind: 'write', path: '/tmp/demo/b.ts' } },
+      { type: 'approval.requested', requestId: 'did-2', title: 'Edit b.ts', callId: 't3' },
+    ]); });
+    expect(host.querySelector('.wmux-chatv2-footer')).toBeNull();
+    // One card at a time, the oldest first, with how many wait.
+    expect(host.querySelectorAll('[data-chatv2-approval]')).toHaveLength(1);
+    expect(host.querySelector('[data-chatv2-approval="did-1"] [data-chatv2-waiting]')?.textContent).toBe('1 of 2');
+    await act(async () => { mock.emit('daemon-did', [
+      { type: 'approval.resolved', requestId: 'did-1', decision: 'allow' }, { type: 'tool.updated', callId: 't2', status: 'completed' },
+      { type: 'approval.resolved', requestId: 'did-2', decision: 'allow' }, { type: 'tool.updated', callId: 't3', status: 'completed' },
+      { type: 'message.delta', text: 'Done.' }, { type: 'turn.ended', outcome: 'completed' },
+    ]); });
+    const line = host.querySelector('[data-turn-fold] .wmux-chatv2-turn-toggle') as HTMLElement;
+    expect(line.textContent).toMatch(/^Worked for \d+s \u00b7 edited 2 files$/);
+    expect(line.querySelector('.wmux-chatv2-glyph')).toBeNull();
   });
 
-  it('closes the ⋯ menu when its button goes away with the folded chips, so Esc is the composer\'s again', async () => {
-    const row = { client: 400, scroll: 300 };
-    const isRow = (el: Element) => el.classList.contains('wmux-chatv2-chips');
-    const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return isRow(this) ? row.client : 0; });
-    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) { return isRow(this) ? Math.max(row.scroll, row.client) : 0; });
-    const observers: Array<() => void> = [];
-    const resized = () => { for (const cb of observers) cb(); };
-    vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { observers.push(cb); } observe() { /* the test calls resized() itself */ } disconnect() { /* nothing to release */ } });
-    const behind = vi.fn();
-    window.addEventListener('keydown', behind);
+  it('gives the text a row of its own once it wraps, on the same field, until the box is empty again', async () => {
+    const tall = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) { return this instanceof HTMLTextAreaElement && this.value.length > 20 ? 60 : 36; });
     try {
-      // A new chat: no menu rows and no directory, so ⋯ shows only for the folded chips.
-      await mock.call('subscribe', { paneId: 'daemon-fold-esc' });
-      await act(async () => root.render(<ChatV2View paneId="daemon-fold-esc" active onTerminal={() => undefined} />));
+      await mock.call('subscribe', { paneId: 'daemon-tall' });
+      await mock.call('create', { paneId: 'daemon-tall', agent: 'claude', mode: 'default' });
+      await act(async () => root.render(<ChatV2View paneId="daemon-tall" active onTerminal={() => undefined} />));
       await flush();
-      expect(host.querySelector('[data-chatv2-more]')).toBeNull();
-      row.client = 150;
-      await act(async () => { resized(); });
-      await act(async () => { (host.querySelector('[data-chatv2-more]') as HTMLButtonElement).click(); });
-      expect(host.querySelector('.wmux-chatv2-more-menu')).not.toBeNull();
-      row.client = 320;
-      await act(async () => { resized(); });
-      expect(host.querySelector('[data-chatv2-more]')).toBeNull();
-      const textarea = host.querySelector('textarea') as HTMLTextAreaElement;
-      await act(async () => { textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
-      expect(behind).toHaveBeenCalledTimes(1);
-      // Folding again shows the button, not the menu it had open.
-      row.client = 150;
-      await act(async () => { resized(); });
-      expect(host.querySelector('[data-chatv2-more]')).not.toBeNull();
-      expect(host.querySelector('.wmux-chatv2-more-menu')).toBeNull();
-    } finally {
-      window.removeEventListener('keydown', behind);
-      client.mockRestore();
-      scroll.mockRestore();
-    }
+      const box = host.querySelector('textarea') as HTMLTextAreaElement;
+      const isTall = () => (host.querySelector('.wmux-chatv2-composer') as HTMLElement).hasAttribute('data-tall');
+      const write = async (value: string) => { await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, value);
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+      }); };
+      box.focus();
+      await write('short');
+      expect(isTall()).toBe(false);
+      await write('a message that is longer than its one row');
+      expect(isTall()).toBe(true);
+      // Shorter again: it stays, so the box does not jump while the text is edited.
+      await write('short');
+      expect(isTall()).toBe(true);
+      await write('');
+      expect(isTall()).toBe(false);
+      expect(host.querySelector('textarea')).toBe(box);
+      expect(document.activeElement).toBe(box);
+    } finally { tall.mockRestore(); }
   });
 
   it('keeps an unterminated code fence as code while it streams', async () => {
@@ -711,7 +698,7 @@ describe('ChatV2View', () => {
     expect(new Set(sent().map((p) => p.clientMessageId)).size).toBe(3);
   });
 
-  it('keeps Stop reachable with a draft typed: the ⋯ menu offers it, and Esc then leaves the draft alone', async () => {
+  it('keeps Stop reachable with a draft typed: the settings offer it, and Esc then leaves the draft alone', async () => {
     await mock.call('subscribe', { paneId: 'daemon-stopdraft' });
     await mock.call('create', { paneId: 'daemon-stopdraft', agent: 'claude', mode: 'default' });
     await act(async () => root.render(<ChatV2View paneId="daemon-stopdraft" active onTerminal={() => undefined} />));
@@ -730,7 +717,7 @@ describe('ChatV2View', () => {
     expect(textarea.value).toBe('a draft');
   });
 
-  it('closes the ⋯ menu on Esc from its button or the composer, puts focus back in the composer and keeps Esc from going further', async () => {
+  it('closes the settings on Esc from their button or the composer, puts focus back in the composer and keeps Esc from going further', async () => {
     await mock.call('subscribe', { paneId: 'daemon-menu-esc' });
     await mock.call('create', { paneId: 'daemon-menu-esc', agent: 'claude', mode: 'default' });
     await act(async () => root.render(<ChatV2View paneId="daemon-menu-esc" active onTerminal={() => undefined} />));
@@ -748,14 +735,14 @@ describe('ChatV2View', () => {
     try {
       // The button keeps focus after the click that opened the menu.
       await act(async () => { more.focus(); more.click(); });
-      expect(host.querySelector('.wmux-chatv2-more-menu')).not.toBeNull();
+      expect(host.querySelector('[data-chatv2-settings]')).not.toBeNull();
       await esc(more);
-      expect(host.querySelector('.wmux-chatv2-more-menu')).toBeNull();
+      expect(host.querySelector('[data-chatv2-settings]')).toBeNull();
       expect(document.activeElement).toBe(textarea);
       // In the empty composer mid-turn, Esc would stop the turn: with the menu open it only closes the menu.
       await act(async () => { more.click(); });
       await esc(textarea);
-      expect(host.querySelector('.wmux-chatv2-more-menu')).toBeNull();
+      expect(host.querySelector('[data-chatv2-settings]')).toBeNull();
       expect(interrupted()).toBe(false);
       expect(behind).not.toHaveBeenCalled();
       // With the menu closed, Esc is the composer's again.
@@ -921,6 +908,7 @@ describe('ChatV2View', () => {
     mock.skillCatalog = { skills: [{ name: 'review', description: 'Review the diff', invocation: '/review', source: 'project' }], state: 'ready' };
     await act(async () => root.render(<ChatV2View paneId="daemon-tune" active onTerminal={() => undefined} />));
     await flush();
+    await openSettings();
     const effort = host.querySelector('[data-chatv2-effort] select') as HTMLSelectElement;
     expect(effort.disabled).toBe(false);
     await act(async () => {
@@ -930,6 +918,7 @@ describe('ChatV2View', () => {
     await flush();
     expect(mock.calls.find((call) => call.method === 'configure')?.params).toMatchObject({ paneId: 'daemon-tune', effort: 'high' });
     expect((host.querySelector('[data-chatv2-effort] select') as HTMLSelectElement).value).toBe('high');
+    expect(control().textContent).toContain('High effort');
     // The / menu: in-chat commands, then the agent's skills; Enter inserts the skill.
     await type('/');
     await flush();
@@ -979,6 +968,7 @@ describe('ChatV2View', () => {
     intercept('configure', () => new Promise<void>((resolve) => { release = resolve; }).then(() => chatV2Error('invalid-params', 'The agent does not take that model or effort.')));
     await act(async () => root.render(<ChatV2View paneId="daemon-hold" active onTerminal={() => undefined} />));
     await flush();
+    await openSettings();
     const effort = host.querySelector('[data-chatv2-effort] select') as HTMLSelectElement;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(effort, 'high');
@@ -1002,6 +992,7 @@ describe('ChatV2View', () => {
     intercept('configure', () => new Promise<void>((resolve) => { release = resolve; }).then(() => chatV2Error('invalid-params', 'The agent does not take that model or effort.')));
     await act(async () => root.render(<ChatV2View paneId="daemon-holdmove" active onTerminal={() => undefined} />));
     await flush();
+    await openSettings();
     const effort = host.querySelector('[data-chatv2-effort] select') as HTMLSelectElement;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(effort, 'high');
@@ -1225,7 +1216,7 @@ describe('ChatV2View', () => {
     expect(document.activeElement).toBe(composer);
   });
 
-  it('leaves Esc to an open composer menu or the chip row: the approval stays pending', async () => {
+  it('leaves Esc to an open composer popover: the approval stays pending', async () => {
     vi.useFakeTimers({ now: 800_000, shouldAdvanceTime: true });
     await mock.call('subscribe', { paneId: 'daemon-esc-menu' });
     await mock.call('create', { paneId: 'daemon-esc-menu', agent: 'claude', mode: 'default', model: 'claude-opus-5-5' });
@@ -1239,17 +1230,13 @@ describe('ChatV2View', () => {
     await act(async () => { vi.advanceTimersByTime(CHATV2_ANSWER_ARM_MS); });
     const esc = async (el: Element) => { await act(async () => { el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); }); await flush(); };
     const answers = () => mock.calls.filter((call) => call.method === 'answer');
-    // The ⋯ menu: Esc from inside it, or from its button, closes it.
+    // The settings: Esc from inside them, or from their button, closes them.
     await act(async () => { (host.querySelector('[data-chatv2-more]') as HTMLButtonElement).click(); });
-    await esc(host.querySelector('.wmux-chatv2-more-menu [role="menuitem"], .wmux-chatv2-more-menu button') as Element);
-    expect(host.querySelector('.wmux-chatv2-more-menu')).toBeNull();
+    await esc(host.querySelector('[data-chatv2-settings] select, [data-chatv2-settings] button') as Element);
+    expect(host.querySelector('[data-chatv2-settings]')).toBeNull();
     await act(async () => { (host.querySelector('[data-chatv2-more]') as HTMLButtonElement).click(); });
     await esc(host.querySelector('[data-chatv2-more]') as Element);
-    expect(host.querySelector('.wmux-chatv2-more-menu')).toBeNull();
-    // A chip in the row keeps its Esc too.
-    const chip = host.querySelector('.wmux-chatv2-chips select');
-    expect(chip).not.toBeNull();
-    await esc(chip as Element);
+    expect(host.querySelector('[data-chatv2-settings]')).toBeNull();
     // The / menu: open on a typed slash, Esc closes it.
     const textarea = host.querySelector('.wmux-chatv2-textarea') as HTMLTextAreaElement;
     await act(async () => {
@@ -1307,8 +1294,22 @@ describe('pinned approval and turn errors', () => {
     expect(card.hasAttribute('data-destructive')).toBe(true);
     await act(async () => { vi.advanceTimersByTime(CHATV2_ANSWER_ARM_MS); });
     expect(document.activeElement?.textContent).toBe('Deny');
+    expect((document.activeElement as HTMLElement).dataset.variant).toBe('primary');
+    expect(card.querySelector('.wmux-chatv2-card-warning')?.textContent).toBe('This command can delete files or history.');
     await act(async () => { card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
     expect(onAnswer).toHaveBeenCalledWith('r-pin-1', 'deny');
+  });
+
+  it('shows a connector call with what it is asked to do, and says when an edit\u2019s preview leaves lines out', async () => {
+    const tool = (over: Block['tool']): Block => ({ id: 'x.1', role: 'tool', text: 'x', tool: { callId: 't', ...over }, approval: { requestId: 'r-detail', requestedAt: 0 } });
+    expect(approvalAsk(tool({ title: 'mcp__mail__send', kind: 'other', detail: 'mcp__mail__send: {"to":"a@example.com"}' }), '/repo').subject).toBe('mcp__mail__send: {"to":"a@example.com"}');
+    expect(approvalAsk(tool({ title: 'mcp__mail__send', kind: 'other', detail: 'Send a mail' }), '/repo').subject).toBe('mcp__mail__send\nSend a mail');
+    const block = tool({ title: 'Edit a.ts', kind: 'edit', preview: { kind: 'write', path: '/repo/a.ts', additions: 9, deletions: 1, lines: [{ kind: 'del', text: 'old' }, { kind: 'add', text: 'new' }] } });
+    await act(async () => root.render(<div className="wmux-chatv2"><PinnedApproval block={block} cwd="/repo" active onAnswer={vi.fn(async () => true)} /></div>));
+    expect(host.querySelector('.wmux-chatv2-card-subject')?.textContent).toBe('a.ts');
+    await act(async () => { (host.querySelector('[data-chatv2-details]') as HTMLButtonElement).click(); });
+    expect(host.querySelector('[data-chatv2-approval-details]')?.textContent).toContain('+ new');
+    expect(host.querySelector('[data-chatv2-approval-details]')?.textContent).toContain('8 more changed lines are not shown here.');
   });
 
   it('says an API error in words and keeps the raw text behind Details', () => {
@@ -1423,6 +1424,10 @@ describe('pinned approval focus and sent attachments', () => {
     ));
     await act(async () => { vi.advanceTimersByTime(CHATV2_ANSWER_ARM_MS); });
     const card = host.querySelector('[data-chatv2-approval]') as HTMLElement;
+    // What the card asks, and its warning, show without a click; the folder and the keys are in Details.
+    expect(card.textContent).not.toContain('/repo');
+    await act(async () => { (card.querySelector('[data-chatv2-details]') as HTMLButtonElement).click(); });
+    expect(card.textContent).toContain('Runs in /repo');
     expect(card.querySelector('.wmux-chatv2-card-hint')?.textContent).toBe('Esc to deny');
     for (const from of [host.querySelector('[data-composer]'), host.querySelector('[data-log]'), card]) {
       await act(async () => { (from as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })); });
