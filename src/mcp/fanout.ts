@@ -212,7 +212,9 @@ export function registerFanOutTools(server: McpServer, deps: FanOutToolDeps): vo
     if (agents !== undefined) params['agents'] = agents;
     if (files !== undefined) params['files'] = files;
     if (depends_on !== undefined) params['dependsOn'] = depends_on;
-    if (cancel_pending === true) params['cancelPending'] = true;
+    // Unlisted for a bot, so not checked by the schema: anything but a plain
+    // no is a cancel, never dropped into a start.
+    if (cancel_pending !== undefined && cancel_pending !== false) params['cancelPending'] = true;
     if (checkout !== undefined) {
       params['checkout'] = { sha: checkout.sha, ...(checkout.fetch_ref !== undefined ? { fetchRef: checkout.fetch_ref } : {}) };
     }

@@ -561,6 +561,14 @@ describe('task.fanout.start — bot origin', () => {
       expect(reqOf(m).criteria).toEqual([BOT_FANOUT_PRESETS.default.criteria]);
     });
 
+    it('a bot\'s cancel starts nothing', async () => {
+      const r = rig('lead');
+      const res = errorOf(await r.call(go({ doneMeans: ['It saves'], cancelPending: true }), botCtx('lead')));
+      expect(res).toEqual({ code: 'NOT_FOUND', message: 'no task of this fan-out is waiting on its dependencies' });
+      await r.flush();
+      expect(r.start).not.toHaveBeenCalled();
+    });
+
     it('verify and research are not asked for one, record none, and refuse one', async () => {
       const r = rig('lead', {}, { builtinPresets: true });
       for (const [n, over] of [{ preset: 'research' }, { preset: 'verify', checkout: { sha: SHA } }].entries()) {

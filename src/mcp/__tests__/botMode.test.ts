@@ -82,9 +82,15 @@ describe('--bot fanout_start arguments it does not list', () => {
         idempotencyKey: 'wake:w:1', titles: ['a', 'b'], preset: 'default', doneMeans: null,
         roles: ['Builder'], agents: [{ agent: 'codex' }], dependsOn: [[], [0]], pc: 'any', root: 'r',
       });
+      // A cancel stays a cancel, however it is written: it never becomes a start.
+      for (const cancel_pending of [true, 'true']) {
+        await client.callTool({ name: 'fanout_start', arguments: { idempotency_key: 'wake:w:1', titles: ['a'], cancel_pending } });
+        expect(mockSendRpc.mock.lastCall![1]).toMatchObject({ cancelPending: true });
+      }
+      mockSendRpc.mockClear();
       // What it lists is still checked before it is sent.
       expect((await client.callTool({ name: 'fanout_start', arguments: { idempotency_key: 'wake:w:1', titles: ['a'], done_means: 'x' } })).isError).toBe(true);
-      expect(mockSendRpc.mock.calls.filter((c) => c[0] === 'task.fanout.start')).toHaveLength(1);
+      expect(mockSendRpc.mock.calls.filter((c) => c[0] === 'task.fanout.start')).toHaveLength(0);
     } finally {
       await client.close();
     }
