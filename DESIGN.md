@@ -1185,7 +1185,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   card's own title (`room.notice.<code>`, the phone's words too) is no such
   sentence. With nothing to press it is a centred 13px muted line with its
   time; with a button it takes a message's place on the left as a bubble in
-  `--text-sub`, the button under it: it is wmux speaking, so its accessible name
+  `--text-sub`, the button under it, outlined so that it is no second bubble: it is
+  wmux speaking, so its accessible name
   says wmux. A refusal's kind word is red, a budget's yellow, and a refusal's
   short reason stays beside it. Consecutive ones of one thread merge into one
   line naming the first three and "N events", which opens into the lines. A 1:1
