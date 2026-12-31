@@ -158,17 +158,23 @@ export function requestFields(tool: string, text: string): Array<[string, unknow
   } catch { return null; }
 }
 
-/** A string as it is, unless it would read as something else without its quotes. */
-function fieldText(value: unknown): string {
-  if (typeof value !== 'string') return JSON.stringify(value, null, 2);
-  return value.includes('\n') || !/^$|^\s|\s$|^(?:true|false|null)$|^[-\d["{]/.test(value) ? value : JSON.stringify(value);
+const SHORT_JSON = 80;
+
+/** A string as it is, unless its quotes say something: that it is empty or ends in a space, or (`string` unknown) that it is no number, list or flag. */
+function fieldText(value: unknown, string: boolean): string {
+  if (typeof value !== 'string') {
+    const line = JSON.stringify(value);
+    return line.length <= SHORT_JSON ? line : JSON.stringify(value, null, 2);
+  }
+  if (value.includes('\n')) return value;
+  return value === '' || /\s$/.test(value) || (!string && /^(?:true|false|null)$|^[-\d["{]/.test(value)) ? JSON.stringify(value) : value;
 }
 
-function Field({ name, label, children }: { name: string; label: React.ReactNode; children: React.ReactNode }) {
+function Field({ name, label, kind, children }: { name: string; label: React.ReactNode; kind?: 'add' | 'del'; children: React.ReactNode }) {
   return (
     <div className="wmux-chatv2-field" data-field={name}>
       <span className="wmux-chatv2-field-name">{label}</span>
-      <span className="wmux-chatv2-field-value">{children}</span>
+      <span className="wmux-chatv2-field-value" data-kind={kind}>{children}</span>
     </div>
   );
 }
@@ -186,18 +192,24 @@ export const RequestText = memo(function RequestText({ tool, text, commandChars 
     );
   }
   if (!fields) return <Marked text={text} />;
-  const names: Partial<Record<string, string>> = FILE_TOOLS.has(tool)
-    ? { file_path: S.fieldFile, notebook_path: S.fieldFile, old_string: S.fieldBefore, new_string: S.fieldAfter, content: S.fieldContent }
-    : {};
+  const known = FILE_TOOLS.has(tool) ? fileFields() : {};
   return (
     <>
-      {fields.map(([name, value]) => (
-        <Field key={name} name={name} label={names[name] ?? <Marked text={/^[\w.-]+$/.test(name) ? name : JSON.stringify(name)} />}>
-          <Marked text={fieldText(value)} />
-        </Field>
-      ))}
+      {fields.map(([name, value]) => {
+        const [label, kind] = known[name] ?? [];
+        return (
+          <Field key={name} name={name} kind={kind} label={label ?? <Marked text={/^[\w.-]+$/.test(name) ? name : JSON.stringify(name)} />}>
+            <Marked text={fieldText(value, !!label)} />
+          </Field>
+        );
+      })}
     </>
   );
+});
+
+/** The fields of the agent's own file tools that have a name in the reader's language. */
+const fileFields = (): Partial<Record<string, [string, ('add' | 'del')?]>> => ({
+  file_path: [S.fieldFile], notebook_path: [S.fieldFile], old_string: [S.fieldBefore, 'del'], new_string: [S.fieldAfter, 'add'], content: [S.fieldContent],
 });
 
 export function sizeText(bytes: number): string {

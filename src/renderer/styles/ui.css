@@ -927,6 +927,11 @@ details[open] > .wmux-chatv2-tool-line .wmux-chatv2-chevron { transform: rotate(
 .wmux-chatv2-field + .wmux-chatv2-field { margin-top: 10px; }
 .wmux-chatv2-field-name { display: block; color: var(--text-muted); font-family: var(--font-ui); font-size: 12px; line-height: 18px; }
 .wmux-chatv2-field-value { display: block; }
+/* An edit's two texts wear the diff's marks, the text itself stays in the main colour. */
+.wmux-chatv2-field-value[data-kind] { margin-left: -8px; padding-left: 8px; }
+.wmux-chatv2-field-value[data-kind="add"] { background: color-mix(in srgb, var(--accent-green) 8%, transparent); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent-green) 50%, transparent); }
+.wmux-chatv2-field-value[data-kind="del"] { background: color-mix(in srgb, var(--accent-red) 8%, transparent); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent-red) 50%, transparent); }
+.wmux-chatv2-card-subject:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent-blue); }
 .wmux-chatv2-card-read { display: flex; flex-shrink: 0; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 12px; color: var(--text-sub); font-size: var(--cv2-small); line-height: 20px; }
 .wmux-chatv2-card-warning { display: flex; align-items: flex-start; gap: 7px; margin-top: 10px; color: var(--cv2-danger); font-size: var(--cv2-small); line-height: 20px; }
 .wmux-chatv2-card-warning > svg { flex-shrink: 0; margin-top: 2px; }

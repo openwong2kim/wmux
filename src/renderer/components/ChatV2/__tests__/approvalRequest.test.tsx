@@ -196,14 +196,16 @@ describe('what the card shows', () => {
   });
 
   it('writes an input out by its fields, every one of them, and leaves other text as it is', async () => {
-    const input = { file_path: '/repo/a.ts', old_string: 'a', new_string: 'a\nb', replace_all: true };
+    const input = { file_path: '/repo/a.ts', old_string: '  - 1', new_string: 'a\nb', replace_all: true };
     await show(asks(JSON.stringify(input, null, 2), { tool: 'Edit' }));
     expect([...host.querySelectorAll<HTMLElement>('[data-field]')].map((f) => [f.dataset.field, f.children[0].textContent, f.children[1].textContent])).toEqual([
-      ['file_path', 'File', '/repo/a.ts'], ['old_string', 'Before', 'a'], ['new_string', 'After', 'a\nb'], ['replace_all', 'replace_all', 'true']]);
+      ['file_path', 'File', '/repo/a.ts'], ['old_string', 'Before', '  - 1'], ['new_string', 'After', 'a\nb'], ['replace_all', 'replace_all', 'true']]);
     expect(q('.wmux-chatv2-card-title')!.textContent).toBe('Make this edit?');
+    await show(asks(JSON.stringify({ file_path: 'a', old_string: 'x ', new_string: '' }, null, 2), { tool: 'Edit' }));
+    expect([...host.querySelectorAll('[data-field] > :last-child')].map((f) => f.textContent)).toEqual(['a', '"x "', '""']);
     const odd = { 'to\u202e': 'true', n: 1, list: ['x'] };
     await show(asks(JSON.stringify(odd, null, 2), { tool: 'mcp__mail__send' }));
-    expect([...host.querySelectorAll('[data-field]')].map((f) => f.textContent)).toEqual(['"to\u27e8U+202E\u27e9""true"', 'n1', 'list[\n  "x"\n]']);
+    expect([...host.querySelectorAll('[data-field]')].map((f) => f.textContent)).toEqual(['"to\u27e8U+202E\u27e9""true"', 'n1', 'list["x"]']);
     expect(q('.wmux-chatv2-card-title')!.textContent).toBe('Allow mcp__mail__send?');
     // Not what the daemon writes for an input, or a command that only looks like one.
     expect(requestFields('mcp__x', '{"a":1,"a":2}')).toBeNull();
