@@ -39,7 +39,7 @@ function setup(spec: Partial<ChatV2DriverStart> = {}) {
     return d?.kind === 'permission' ? d.revision : undefined;
   };
   const approve = (requestId: string, rev = revision(requestId)) => driver.answer(requestId, { decision: 'approve', formKind: 'permission', revision: rev });
-  return { fake, driver, events, decisions, gone, start, running, revision, approve };
+  return { fake, driver, sink, events, decisions, gone, start, running, revision, approve };
 }
 
 const DIFF = '@@ -1,2 +1,2 @@\n keep\n-old\n+new\n';
@@ -510,5 +510,45 @@ describe('CodexDriver', () => {
       await t.driver.stop();
     }
     expect(digests[0]).not.toBe(digests[1]);
+  });
+
+  it('shows a deleted file too long to be read by its size, and still takes an answer', async () => {
+    const t = setup();
+    await t.running();
+    const removed = 'line\n'.repeat(500_000);
+    t.fake.note('item/started', { item: { type: 'fileChange', id: 'fc_1', status: 'inProgress', changes: [{ path: '/tmp/x/a.txt', kind: { type: 'delete' }, diff: removed }] } });
+    t.fake.request(1, 'item/fileChange/requestApproval', { itemId: 'fc_1' });
+    await until(() => t.decisions.length === 1);
+    const { request } = askedOf(t, '1');
+    expect(request).toMatchObject({ text: 'Delete /tmp/x/a.txt\n(content not shown: 500000 lines, 2500000 bytes)', complete: false, incomplete: ['too-long'] });
+    expect(await t.approve('1')).toBe('ok');
+    const removal = { path: '/w/a', kind: 'delete' as const, diff: removed };
+    const none = { lines: [], unknown: false };
+    expect(fileChangeRequest([{ ...removal, diff: 'a\n' }], none)).toEqual({ tool: 'Edit', text: 'Delete /w/a\n-a', incomplete: [] });
+    const both = fileChangeRequest([removal, { path: '/w/b', kind: 'add', diff: 'b\n' }], none);
+    expect(both.text).toBe('Delete /w/a\n(content not shown: 500000 lines, 2500000 bytes)\nCreate or replace /w/b\n+b');
+    // What is written stays whole, so it can still be too long.
+    expect(fileChangeRequest([removal, { path: '/w/b', kind: 'add', diff: removed }], none).text.length).toBeGreaterThan(CHATV2_APPROVAL_REQUEST_MAX_BYTES);
+    await t.driver.stop();
+  });
+
+  it('gives a request its refusal when showing it throws, at once or when its diff arrives', async () => {
+    const t = setup();
+    await t.running();
+    const decision = t.sink.decision;
+    const broken = (): never => { throw new TypeError('made up'); };
+    t.sink.decision = broken;
+    t.fake.request(1, 'item/commandExecution/requestApproval', { itemId: 'i1', command: 'ls' });
+    await until(() => t.fake.replies(1).length === 1);
+    expect(t.fake.replies(1)[0].result).toEqual({ decision: 'decline' });
+    t.sink.decision = decision;
+    t.fake.request(2, 'item/fileChange/requestApproval', { itemId: 'fc_1' });
+    await until(() => t.decisions.length === 1);
+    t.sink.decision = broken;
+    t.fake.note('item/started', { item: { type: 'fileChange', id: 'fc_1', status: 'inProgress', changes: [{ path: '/tmp/x/a.txt', kind: { type: 'add' }, diff: 'a\n' }] } });
+    await until(() => t.fake.replies(2).length === 1);
+    expect(t.fake.replies(2)[0].result).toEqual({ decision: 'decline' });
+    expect(t.gone).toEqual(['1', '2']);
+    await t.driver.stop();
   });
 });

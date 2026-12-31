@@ -28,7 +28,7 @@ function setup(spec: Partial<ChatV2DriverStart> = {}) {
     providerSession: { id: SESSION_ID, mode: 'new' },
     ...spec,
   }, sink);
-  return { fake, driver, events, decisions, gone, exits, start };
+  return { fake, driver, sink, events, decisions, gone, exits, start };
 }
 
 describe('ClaudeDriver', () => {
@@ -330,7 +330,8 @@ describe('ClaudeDriver', () => {
     await t.start();
     await t.driver.send({ text: 'hi', attachments: [] });
     const depth = 50_000;
-    const input = `{"a":${'['.repeat(depth)}${']'.repeat(depth)}}`;
+    // `args` is a key the row's path search follows.
+    const input = `{"args":${'['.repeat(depth)}${']'.repeat(depth)}}`;
     const line = `{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"mcp__ops__run","tool_use_id":"toolu_1","input":${input}}}`;
     // The call itself comes first, streamed and then whole.
     t.fake.out({ type: 'stream_event', session_id: 's', event: { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_1', name: 'mcp__ops__run', input: {} } } });
@@ -341,7 +342,7 @@ describe('ClaudeDriver', () => {
     await tick(20);
     expect(t.decisions.length + t.fake.responses('req-1').length).toBe(1);
     if (!t.decisions.length) {
-      expect(t.fake.responses('req-1')[0]).toMatchObject({ behavior: 'deny' });
+      expect(t.fake.responses('req-1')[0]).toMatchObject({ behavior: 'deny', message: 'The request could not be shown to the user; send a simpler input.' });
       expect(t.events.at(-1)).toEqual({ type: 'status', text: 'Claude asked to use mcp__ops__run and was refused: it could not be written out.' });
     }
     await t.driver.stop();
@@ -353,7 +354,7 @@ describe('ClaudeDriver', () => {
     await t.driver.send({ text: 'hi', attachments: [] });
     t.fake.canUseTool('req-1', 'Write', { file_path: '/tmp/x/a.txt', content: 'a'.repeat(CHATV2_APPROVAL_REQUEST_MAX_BYTES) }, 'toolu_1');
     await until(() => t.fake.responses('req-1').length === 1);
-    expect(t.fake.responses('req-1')[0]).toMatchObject({ behavior: 'deny' });
+    expect(t.fake.responses('req-1')[0]).toMatchObject({ behavior: 'deny', message: 'The request was too long to show to the user; split it into smaller calls.' });
     expect(t.events.at(-1)).toEqual({ type: 'status', text: 'Claude asked to use Write and was refused: it is too long to show.' });
     expect(t.events.some((e) => e.type === 'approval.requested')).toBe(false);
     expect(await t.driver.answer('req-1', { decision: 'approve', formKind: 'permission' })).toBe('not-found');
@@ -362,6 +363,22 @@ describe('ClaudeDriver', () => {
     await until(() => t.decisions.length === 2);
     const digests = t.decisions.map((d) => (d.kind === 'permission' ? d.request.digest : ''));
     expect(new Set(digests).size).toBe(2);
+    await t.driver.stop();
+  });
+
+  it('gives a request its deny when showing it throws after it began to wait', async () => {
+    const t = setup();
+    await t.start();
+    await t.driver.send({ text: 'hi', attachments: [] });
+    const decision = t.sink.decision;
+    t.sink.decision = () => { throw new TypeError('made up'); };
+    t.fake.canUseTool('req-1', 'Bash', { command: 'ls' });
+    await until(() => t.fake.responses('req-1').length === 1);
+    expect(t.fake.responses('req-1')[0]).toMatchObject({ behavior: 'deny' });
+    expect(t.gone).toEqual(['req-1']);
+    t.sink.decision = decision;
+    t.fake.canUseTool('req-2', 'Bash', { command: 'ls' });
+    await until(() => t.decisions.length === 1);
     await t.driver.stop();
   });
 });

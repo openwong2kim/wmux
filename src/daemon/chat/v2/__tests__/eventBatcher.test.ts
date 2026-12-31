@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyHarnessEvent } from '../../../../shared/chatv2/apply';
 import type { HarnessEvent } from '../../../../shared/chatv2/harnessEvents';
-import { CHATV2_APPROVAL_REQUEST_BYTES, CHATV2_MAX_EVENT_BYTES, utf8Bytes } from '../../../../shared/chatv2/limits';
+import { CHATV2_APPROVAL_REQUEST_BYTES, CHATV2_APPROVAL_REQUEST_MAX_BYTES, CHATV2_MAX_EVENT_BYTES, utf8Bytes } from '../../../../shared/chatv2/limits';
 import { newChatSession } from '../../../../shared/chatv2/session';
 import { approvalRequest, readableJson } from '../approvalRequest';
 import { boundEvent } from '../eventBatcher';
@@ -56,5 +56,13 @@ describe('readableJson', () => {
       for (let i = 0; i < depth; i++) value = { a: value };
       expect(readableJson(value).length).toBeLessThanOrEqual(Math.max(4_096, 4 * JSON.stringify(value).length));
     }
+  });
+
+  it('is compact where only the compact form is short enough to be shown', () => {
+    const rows = { rows: Array.from({ length: 100_000 }, (_, i) => [i, 1]) };
+    expect(JSON.stringify(rows, null, 2).length).toBeGreaterThan(CHATV2_APPROVAL_REQUEST_MAX_BYTES);
+    expect(readableJson(rows)).toBe(JSON.stringify(rows));
+    const long = { a: 'a'.repeat(CHATV2_APPROVAL_REQUEST_MAX_BYTES) };
+    expect(readableJson(long)).toBe(JSON.stringify(long));
   });
 });

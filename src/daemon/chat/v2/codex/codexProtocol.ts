@@ -8,6 +8,7 @@
 //   - the fileChange item carries the diff; its approval request does not;
 //   - `decline` skips the tool and the turn goes on; `cancel` skips it and
 //     interrupts the turn; a reply the server cannot parse skips the tool too.
+import { CHATV2_APPROVAL_REQUEST_MAX_BYTES, utf8Bytes } from '../../../../shared/chatv2/limits';
 import type { ToolPreview, ToolPreviewLine } from '../../../../shared/chatv2/session';
 import { MAX_LINE_CHARS, MAX_PREVIEW_LINES } from '../../../../shared/chatv2/preview';
 import type { UserQuestion } from '../../../../shared/chatv2/userQuestion';
@@ -305,9 +306,16 @@ export function fileChangeParams(params: Record<string, unknown>): { lines: stri
 /**
  * A file-change approval written out: every path, whole, each with its whole
  * diff. Codex writes a new file, and a move's destination, over a file that is
- * there. Empty `changes`: not arrived yet.
+ * there. Empty `changes`: not arrived yet. A text over the limit is written
+ * again with the size of each deleted file in place of its content.
  */
 export function fileChangeRequest(changes: CodexFileChange[], params: { lines: string[]; unknown: boolean }): ApprovalText {
+  const whole = fileChangeText(changes, params, false);
+  if (utf8Bytes(whole.text) <= CHATV2_APPROVAL_REQUEST_MAX_BYTES || !changes.some((change) => change.kind === 'delete' && change.diff)) return whole;
+  return fileChangeText(changes, params, true);
+}
+
+function fileChangeText(changes: CodexFileChange[], params: { lines: string[]; unknown: boolean }, sizesOfDeleted: boolean): ApprovalText {
   const incomplete: ApprovalText['incomplete'] = [];
   if (!changes.length) incomplete.push('loading');
   if (params.unknown || changes.some((change) => change.unknown)) incomplete.push('unknown-field');
@@ -318,7 +326,11 @@ export function fileChangeRequest(changes: CodexFileChange[], params: { lines: s
     if (change.kind === 'update' && !change.diff && !change.movePath) incomplete.push('missing');
     if (change.unknown) lines.push(...change.unknown);
     if (!change.diff) continue;
-    if (change.kind === 'update') lines.push(change.diff.replace(/\n$/, ''));
+    if (sizesOfDeleted && change.kind === 'delete') {
+      const count = change.diff.split('\n').length - (change.diff.endsWith('\n') ? 1 : 0);
+      incomplete.push('too-long');
+      lines.push(`(content not shown: ${count} lines, ${utf8Bytes(change.diff)} bytes)`);
+    } else if (change.kind === 'update') lines.push(change.diff.replace(/\n$/, ''));
     else lines.push(markedLines(change.diff, change.kind === 'add' ? '+' : '-'));
   }
   return { tool: 'Edit', text: lines.join('\n') || 'The changes have not arrived yet', incomplete };

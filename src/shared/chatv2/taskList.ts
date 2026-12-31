@@ -38,7 +38,7 @@ export function taskListFromToolInput(
 }
 
 export function normalizeTaskListStatus(value: unknown): TaskListItemStatus {
-  const status = String(value ?? "pending")
+  const status = (typeof value === "string" ? value : "pending")
     .trim()
     .toLowerCase()
     .replace(/[\s_-]+/g, "");

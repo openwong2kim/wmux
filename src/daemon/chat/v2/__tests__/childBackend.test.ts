@@ -37,4 +37,24 @@ describe('ChildBackend', () => {
     await outcome;
     expect(stopped).toEqual([child]);
   });
+
+  it('goes on with the next line when one cannot be handled, and does not log the line', async () => {
+    const fake = new FakeClaude();
+    const backend = fake.backend();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const lines: string[] = [];
+    await backend.start('claude', [], '/tmp', {}, {
+      line: (line) => {
+        if (line === 'bad words') throw new RangeError('bad words');
+        lines.push(line);
+      },
+      exit: () => undefined,
+    });
+    fake.raw('one\nbad words\ntwo');
+    await until(() => lines.length === 2);
+    expect(lines).toEqual(['one', 'two']);
+    expect(log.mock.calls).toEqual([['[chat] an agent line was not handled: RangeError']]);
+    log.mockRestore();
+    fake.exit(0, null);
+  });
 });
