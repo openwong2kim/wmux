@@ -16,6 +16,7 @@ import type { BotCommandReadResult } from '../../../../shared/botCommand';
 import type { FactoryBotRow } from '../../Room/factoryPorts';
 import { setBotCommandPort, type BotCommandPort } from '../BotCommands';
 import { BotSettingsPage, type BotSettingsPort } from '../BotSettingsPage';
+import { SettingRow } from '../BotSettingsRow';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -352,6 +353,13 @@ describe('its rows', () => {
     expect(shows('limits')).toBe('Used today: 10 · ≈ $0.50 at API prices');
     // What cannot be undone stands beside its button.
     expect(q('[data-bots-delete-bot]')?.parentElement?.textContent).toContain('This cannot be undone.');
+  });
+
+  it('a row with nothing to open has no button for it', async () => {
+    const none: boolean = Date.now() < 0;
+    await act(async () => root.render(<SettingRow id="x" name="Look around" line="Only a bot on Claude can.">{none && <p>a</p>}{none && <p>b</p>}</SettingRow>));
+    expect(q('[data-row-toggle]')).toBeNull();
+    expect(q('[data-row-body]')).toBeNull();
   });
 
   it('says who may ask it, by its mode', async () => {

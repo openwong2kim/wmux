@@ -10,7 +10,7 @@
 // The fields are locked while the bots are off and while a save runs; opening
 // a row changes nothing, so that always works.
 
-import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
+import { Children, createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { FOCUS_RING } from '../focusRing';
 import { Icon } from '../icons';
@@ -49,7 +49,8 @@ export function SettingRow({ id, name, line, value, control, under, unlocked = f
   const toggle = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const taken = useRef<number | null>(null);
-  const opens = !!children;
+  // Conditions that all came out false are nothing to open.
+  const opens = Children.toArray(children).length > 0;
   const asked = page.ask?.row === id ? page.ask.nonce : null;
   useEffect(() => {
     if (asked === null || taken.current === asked) return;
