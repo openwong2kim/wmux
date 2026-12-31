@@ -66,10 +66,10 @@ describe('buildWakePrompt — an instruction is said back before the work', () =
     expect(line).toContain('the result does not repeat it.');
     expect(line).toContain('If unclear in a way that changes the result, ask with ask_person instead.');
     // Three levels: reading gets none, a change here one line, and an outside act its approval card.
-    expect(line).toContain('has you change something on this computer, yourself or by a worker');
+    expect(line).toContain('has you change something on this computer, yourself, by a worker or another bot');
     expect(line).toContain('what you work on, what you change, when it is done');
     expect(line).toContain('Then start without waiting for a yes;');
-    expect(line).toContain('None for reading (look up, search, review, summarise), what gets an approval card (merge, push, release, delete, send), a question, small talk, thanks, an answer or a stop.');
+    expect(line).toContain('None for reading (look up, search, review, summarise), an act with an approval card of its own (merge, release, public comment), a question, small talk, thanks, an answer or a stop.');
     // It rides on every message of the owner's: keep it short.
     expect(line.length).toBeLessThan(750);
     expect(buildWakePrompt({ item: item(human, 2), profile })).toContain(line);

@@ -246,9 +246,9 @@ function groupTurnMoves(coordinator: boolean): string {
  *  (reading needs none, and an approval card is its own): a room_post, since
  *  text before a tool call reaches nobody (BotRuntime.ts drive), marked so
  *  that it is not taken for the answer (room.rpc.ts postTurnText). */
-const READ_BACK_LINE = 'When this message has you change something on this computer, yourself or by a worker, say it back before you start, after the reads you need: room_post with read_back true (kind status, title only), one short sentence: what you work on, what you change, when it is done, what you will not do if it matters '
+const READ_BACK_LINE = 'When this message has you change something on this computer, yourself, by a worker or another bot, say it back before you start, after the reads you need: room_post with read_back true (kind status, title only), one short sentence: what you work on, what you change, when it is done, what you will not do if it matters '
   + '("I\'ll draft the reply by Friday; I won\'t send it"). No key or password, nothing as done. Then start without waiting for a yes; the result does not repeat it. '
-  + 'None for reading (look up, search, review, summarise), what gets an approval card (merge, push, release, delete, send), a question, small talk, thanks, an answer or a stop. '
+  + 'None for reading (look up, search, review, summarise), an act with an approval card of its own (merge, release, public comment), a question, small talk, thanks, an answer or a stop. '
   + 'If unclear in a way that changes the result, ask with ask_person instead.';
 
 /** The group chat a wake runs in, as its prompt names it. */
