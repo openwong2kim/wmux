@@ -1165,7 +1165,7 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
   background: var(--bots-fill-2);
   color: var(--text-sub);
 }
-.wmux-bots-needs-summary { margin: 8px 0 4px; text-align: center; color: var(--text-main); }
+.wmux-bots-needs-summary { margin: 8px 0 4px; color: var(--text-main); }
 .wmux-bots-needs-empty { margin: 48px 0 4px; text-align: center; color: var(--text-main); }
 .wmux-bots-needs-hint { text-align: center; font-size: 13px; color: var(--text-muted); }
 .wmux-bots-needs-bot { margin-top: 20px; }
