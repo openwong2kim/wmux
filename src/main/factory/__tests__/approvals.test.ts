@@ -20,6 +20,7 @@ import { __resetConversationMarksForTesting, conversationFolders, conversationMa
 import { APPROVAL_LIMITS, EARLIER_REASON_HIDDEN, ApprovalService, GUEST_REASON_HIDDEN, nativeToolLines, registerApprovalRpc, ruleCovers, typedApprovalSourceAllowed, typedApprovalTargets, withoutOwnerQuotes, type ApprovalActHost, type ApprovalMergeHost, type ApprovalPorts, type ApprovalWake, type StoredApproval } from '../approvals';
 import type { BotNoticeInput } from '../botNotices';
 import { RoomWriter } from '../roomWriter';
+import { skillHash } from '../botSkills';
 import { registeredFactoryModules } from '../factoryHost';
 
 const KEY = 'github.com/o/r';
@@ -1056,6 +1057,15 @@ describe('the bots learn what became of a request (A4)', () => {
     expect(await refused(true)).toEqual([[DEV.id, true, undefined], [OTHER.id, true, undefined]]);
     fs.rmSync(path.join(dir, 'factory'), { recursive: true });
     expect(await refused(false)).toEqual([[DEV.id, undefined, undefined], [OTHER.id, undefined, undefined]]);
+  });
+
+  it('the answer to a skill that came with a bot is told with its name only and marks no conversation', () => {
+    const r = noticeRig();
+    const files = { content: '---\nname: paper-notes\ndescription: Notes\nversion: 1.0.0\n---\nWrite notes.\n', references: [] };
+    const asked = r.svc.proposeImportedSkill(binding(DEV), { name: 'paper-notes', hash: skillHash(files), version: '1.0.0', files, from: { file: 'desk.wmuxbot' } });
+    if (!asked.ok) throw new Error(asked.message);
+    r.svc.decide({ requestId: asked.request.requestId, decision: 'deny' }, 'desktop');
+    expect(r.notices.map((n) => [n.title, n.tainted])).toEqual([['The owner turned down the skill paper-notes 1.0.0 that came with the file you were added from.', undefined]]);
   });
 
   it('a refused merge is told in plain words; the view carries the plain text', async () => {
