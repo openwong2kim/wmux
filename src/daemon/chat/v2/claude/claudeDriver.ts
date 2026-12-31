@@ -872,7 +872,8 @@ export class ClaudeDriver implements ChatV2Driver {
       toolName,
       summary: summarizeApproval(toolName, input),
       request,
-      critical: gateInputIsCritical({ tool_name: toolName, tool_input: input }),
+      // The input's values as they are, and the text, which has its field names too.
+      critical: gateInputIsCritical({ tool_name: toolName, tool_input: [input, request.text] }),
     });
     const preview = previewFromTool(toolName, input);
     this.emit({

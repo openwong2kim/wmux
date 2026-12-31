@@ -320,6 +320,7 @@ describe('ClaudeDriver', () => {
   it('judges the whole input: a destructive tail, and a command behind a line break in a field', async () => {
     expect((await asked('Bash', { command: `echo ${'a'.repeat(300)}; rm -rf build` })).decision.critical).toBe(true);
     expect((await asked('mcp__ops__run', { script: 'cd app\nrm -rf build' })).decision.critical).toBe(true);
+    expect((await asked('mcp__ops__run', { note: 'a'.repeat(500), 'DROP TABLE users': 1 })).decision.critical).toBe(true);
     expect((await asked('Bash', { command: `echo ${'a'.repeat(300)}` })).decision.critical).toBe(false);
   });
 });

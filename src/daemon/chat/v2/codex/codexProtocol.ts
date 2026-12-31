@@ -343,8 +343,9 @@ function onlyKeys(rec: Record<string, unknown>, allowed: readonly string[]): boo
 /**
  * One sandbox entry, as its card line and the entry granted: rebuilt from
  * the fields the line shows, so the grant holds nothing the card did not.
+ * `whole`: the line in the whole request, where it says more.
  */
-function sandboxEntry(entry: unknown): { line: string; grant: Record<string, unknown> } | null {
+function sandboxEntry(entry: unknown): { line: string; whole?: string; grant: Record<string, unknown> } | null {
   const rec = asRecord(entry);
   const path = asRecord(rec?.path);
   const access = str(rec?.access);
@@ -354,7 +355,7 @@ function sandboxEntry(entry: unknown): { line: string; grant: Record<string, unk
     return { line: `${access} ${str(path.path)}`, grant: { access, path: { type, path: str(path.path) } } };
   }
   if (type === 'glob_pattern' && str(path.pattern) && onlyKeys(path, ['type', 'pattern'])) {
-    return { line: `${access} ${str(path.pattern)}`, grant: { access, path: { type, pattern: str(path.pattern) } } };
+    return { line: `${access} ${str(path.pattern)}`, whole: `${access} paths matching ${pathText(str(path.pattern))}`, grant: { access, path: { type, pattern: str(path.pattern) } } };
   }
   const value = asRecord(path.value);
   const kind = str(value?.kind);
@@ -404,12 +405,12 @@ export function permissionsCard(permissions: unknown): PermissionsCard {
     if (depth != null && !(typeof depth === 'number' && Number.isSafeInteger(depth) && depth >= 1)) return { ok: false, reason: 'unreadable glob scan depth' };
     const entries = rawEntries.map(sandboxEntry);
     if (entries.some((e) => e === null)) return { ok: false, reason: 'unreadable file system entry' };
-    const shown = entries as Array<{ line: string; grant: Record<string, unknown> }>;
+    const shown = entries as Array<{ line: string; whole?: string; grant: Record<string, unknown> }>;
     if (write.length) parts.push(`write ${write.join(', ')}`);
     if (read.length) parts.push(`read ${read.join(', ')}`);
     parts.push(...shown.map((e) => e.line));
     if (typeof depth === 'number') parts.push(`glob scan depth ${depth}`);
-    lines.push(...write.map((p) => `write ${pathText(p)}`), ...read.map((p) => `read ${pathText(p)}`), ...shown.map((e) => pathText(e.line)));
+    lines.push(...write.map((p) => `write ${pathText(p)}`), ...read.map((p) => `read ${pathText(p)}`), ...shown.map((e) => e.whole ?? pathText(e.line)));
     if (typeof depth === 'number') lines.push(`glob scan depth ${depth}`);
     const granted: Record<string, unknown> = {};
     if (write.length) granted.write = write;

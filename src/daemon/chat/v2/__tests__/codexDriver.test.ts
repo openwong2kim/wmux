@@ -421,6 +421,15 @@ describe('CodexDriver', () => {
     await t.driver.stop();
   });
 
+  it('tells a pattern from a path of the same text', () => {
+    const line = (path: Record<string, unknown>) => {
+      const card = permissionsCard({ fileSystem: { entries: [{ access: 'write', path }] } });
+      return card.ok ? card.lines : [];
+    };
+    expect(line({ type: 'path', path: '/srv/*' })).toEqual(['write /srv/*']);
+    expect(line({ type: 'glob_pattern', pattern: '/srv/*' })).toEqual(['write paths matching /srv/*']);
+  });
+
   it('writes out a deleted file of very many lines', () => {
     const { text } = fileChangeRequest([{ path: '/tmp/x/big.csv', kind: 'delete', diff: 'a,b\n'.repeat(300_000) }], { lines: [], unknown: false });
     expect(text).toHaveLength('Delete /tmp/x/big.csv'.length + 300_000 * 5);
