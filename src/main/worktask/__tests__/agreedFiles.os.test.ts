@@ -37,7 +37,7 @@ function put(dir: string, files: Record<string, string | null>, message = 'work'
 /** A commit on the remote's main that the task repository has not seen. */
 function onMain(files: Record<string, string | null>): string {
   const other = path.join(root, 'other');
-  if (!fs.existsSync(other)) execFileSync('git', ['clone', '-q', origin, other]);
+  if (!fs.existsSync(other)) git(root, 'clone', '-q', origin, other);
   git(other, 'pull', '-q', 'origin', 'main');
   const sha = put(other, files, 'on main');
   git(other, 'push', '-q', 'origin', 'HEAD:main');
@@ -158,7 +158,7 @@ describe('the push of a task started with files', () => {
   it('a folder main renamed does not move the branch\'s own new files', async () => {
     put(work, { 'src/n.ts': 'n\n' });
     const other = path.join(root, 'other');
-    execFileSync('git', ['clone', '-q', origin, other]);
+    git(root, 'clone', '-q', origin, other);
     git(other, 'mv', 'src', 'app');
     git(other, 'commit', '-qm', 'rename');
     git(other, 'push', '-q', 'origin', 'HEAD:main');
