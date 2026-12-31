@@ -1307,8 +1307,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   shows the worker's terminal in a panel beside the chat, on the Bots page,
   and never switches the active workspace (owner decision 2026-10-14). In the
   44px header the panel's tabs, Terminal, Items, Files, Activity (a group
-  chat's: the word Terminal), and Close. Under it, scrolling by itself in at
-  most half of the height: the worker's name at 600 over its state (the
+  chat's: the word Terminal), and Close. Under it, the rest scrolling by itself in 42%
+  of the height, so nothing it says resizes the terminal: the worker's name at 600 over its state (the
   needs-you text while it waits) with a `⋯` menu (Open in Workspaces, Resume for
   an ended task that can resume, Stop worker); what it does now on a filled
   card, "Now · 7 steps, 1:58" over the words at 600; its newest four steps with

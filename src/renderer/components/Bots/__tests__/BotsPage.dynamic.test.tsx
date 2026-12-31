@@ -2132,7 +2132,14 @@ describe('Bots page', () => {
     expect([open()?.textContent, q('[data-bots-worker-panel]')]).toEqual(['Terminal', null]);
     act(() => q('[data-bots-tasks-panel] [data-bots-worker-open="t1"]')!.click());
     expect(q('[data-bots-worker-panel="t1"]')).not.toBeNull();
-    act(() => useStore.getState().setBotsWorkerPanel(null));
+    // Its workspace is cleared: nothing is shown, and one press lists the task.
+    const all = useStore.getState().workspaces;
+    act(() => useStore.setState({ workspaces: all.filter((w) => w.id !== 't1') } as never));
+    expect([open()?.getAttribute('aria-pressed'), q('[data-bots-splitter]')]).toEqual(['false', null]);
+    act(() => open()!.click());
+    expect(q('[data-bots-tasks-panel] [data-bots-task="wtask-open-00000001"]')).not.toBeNull();
+    act(() => q('[data-bots-tasks-close]')!.click());
+    act(() => useStore.setState({ workspaces: all, botsWorkerPanel: null } as never));
     // The last task ends: the panel is gone, and stays gone with the next one.
     await tell([task({})]);
     act(() => open()!.click());
@@ -3559,6 +3566,8 @@ describe('Bots page', () => {
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
     openTurns();
     expect(q(`[data-bots-turn="${VERIFIER}"]`)).not.toBeNull();
+    // Named, and beside what this chat's own bot does.
+    expect(q('[data-bots-live-turn]')?.textContent).toMatch(/^Verifier working · /);
     act(() => q('[data-bots-row="group:grp-000000a1"]')!.click());
     openTurns();
     expect(q(`[data-bots-turn="${VERIFIER}"]`)).toBeNull();

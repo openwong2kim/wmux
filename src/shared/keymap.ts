@@ -614,6 +614,10 @@ export function customKeybindingsOn<T extends CustomKeyLike>(
   return customKeybindings.filter((kb) => kb.key === combo);
 }
 
+/** Claimed only on the Bots page, where no custom keybinding runs: the two
+ *  never meet. */
+const YIELDS_TO_CUSTOM: ReadonlySet<ShortcutActionId> = new Set<ShortcutActionId>(['toggleBotsTerminal']);
+
 /**
  * The built-in that owns `key`, so a custom keybinding recorded there would
  * never fire (#1885) — or null when nothing does. `bindings` are the
@@ -628,7 +632,7 @@ export function builtinOwning(
 ): ShortcutActionId | 'prefix' | null {
   const prefixKey = comboKeyFromCode(prefixKeyCode);
   if (prefixKey !== null && key === 'Ctrl+' + prefixKey) return 'prefix';
-  return bindings.find((b) => b.combo === key)?.action ?? null;
+  return bindings.find((b) => b.combo === key && !YIELDS_TO_CUSTOM.has(b.action))?.action ?? null;
 }
 
 /**
@@ -680,7 +684,7 @@ export function builtinCombosFor(
   platform: NodeJS.Platform,
   overrides: ShortcutOverrides = {},
 ): ReadonlySet<string> {
-  return new Set(effectiveBindings(platform, overrides).map((b) => b.combo));
+  return new Set(effectiveBindings(platform, overrides).filter((b) => !YIELDS_TO_CUSTOM.has(b.action)).map((b) => b.combo));
 }
 
 type DisplayModifier = 'Ctrl' | 'Alt' | 'Shift' | 'Meta';

@@ -260,6 +260,12 @@ describe('toggleBotsTerminal (Ctrl+Shift+T)', () => {
   it('yields to an action the user had put on that key', () => {
     const b = effectiveBindings('win32', { newSurface: 'Ctrl+Shift+T' });
     expect(resolveShortcut(ev({ key: 'T', code: 'KeyT', shiftKey: true }), b)).toBe('newSurface');
+    expect(b.some((x) => x.action === 'toggleBotsTerminal')).toBe(false);
+  });
+
+  it('is no conflict for a custom keybinding, which runs on Workspaces only', () => {
+    expect(builtinCombosFor('win32').has('Ctrl+Shift+T')).toBe(false);
+    expect(builtinCombosFor('win32', { newSurface: 'Ctrl+Shift+T' }).has('Ctrl+Shift+T')).toBe(true);
   });
 });
 

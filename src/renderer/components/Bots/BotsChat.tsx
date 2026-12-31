@@ -2493,7 +2493,7 @@ export function useProfilePresenceKey(row: FactoryBotRow): string {
  *  with Stop above the composer. */
 function TurnsButton({ turns, ownId, open, t, now, onToggle }: { turns: ReturnType<typeof conversationTurns>; ownId?: string; open: boolean; t: T; now?: number; onToggle: () => void }) {
   const first = turns.find((turn) => turn.row.bot.id === ownId) ?? turns[0];
-  const since = turns.length === 1 || ownId ? first?.row.status?.currentTurn?.startedAt : undefined;
+  const since = turns.length === 1 || first?.row.bot.id === ownId ? first?.row.status?.currentTurn?.startedAt : undefined;
   const tick = useSecondTick(now === undefined && since !== undefined);
   if (!first) return null;
   const text = first.row.bot.id === ownId ? t('botsPage.live.working')
@@ -2510,14 +2510,14 @@ function TurnsButton({ turns, ownId, open, t, now, onToggle }: { turns: ReturnTy
  *  waits on the owner in this chat is a way to the next one, a turn that runs
  *  here to its Stop (`turn`), and a pane the bot may type in opens the pane's
  *  own card (Take back, 30 min more). */
-function LiveLine({ conversation, off, t, now, turn, onOpenCard }: { conversation: BotConversation; off: boolean; t: T; now?: number; turn: React.ReactNode; onOpenCard: (cardId: string) => void }) {
+function LiveLine({ conversation, off, t, now, turn, ownTurn, onOpenCard }: { conversation: BotConversation; off: boolean; t: T; now?: number; turn: React.ReactNode; /** One of the turns is this bot's, so `turn` says "Working". */ ownTurn: boolean; onOpenCard: (cardId: string) => void }) {
   const { row, workers, needsYou } = conversation;
   const resuming = useProfilePresenceKey(row) === 'botsPage.profile.resuming';
   // Oldest first, as the chat reads.
   const waiting = (conversation.waiting ?? []).filter((w) => w.conversationId === conversation.id).map((w) => w.card).reverse();
   const live = liveLine(row, { workers, waiting, needsYou: needsYou > 0, off, resuming }, t);
   // A turn that answers elsewhere has its time here and its Stop there.
-  const clock = live.since !== undefined && !turn;
+  const clock = live.since !== undefined && !ownTurn;
   const tick = useSecondTick(now === undefined && clock);
   const lastId = useRef<string | null>(null);
   const next = () => {
@@ -2536,7 +2536,7 @@ function LiveLine({ conversation, off, t, now, turn, onOpenCard }: { conversatio
   if (shownKey !== heldKey) { setShownKey(heldKey); setHandAt(null); }
   // The turn's button says "Working", so the state need not; resting says
   // nothing the others do not.
-  const quiet = (live.state === 'working' && !!turn) || (live.state === 'resting' && (!!held || !!turn));
+  const quiet = (live.state === 'working' && ownTurn) || (live.state === 'resting' && (!!held || !!turn));
   const parts: React.ReactNode[] = [];
   if (!quiet) {
     parts.push(waiting.length > 0 && live.state === 'waits'
@@ -2935,7 +2935,8 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   // thread, the file and the work items are this chat's own state: BotsChat
   // is keyed by its conversation).
   const panel = useStore((s) => s.botsWorkerPanel);
-  const shownId = panel && panel.conversationId === conversationId ? panel.workspaceId : null;
+  // A worker whose workspace was cleared is no longer shown.
+  const shownId = useStore((s) => (panel && panel.conversationId === conversationId && s.workspaces.some((w) => w.id === panel.workspaceId) ? panel.workspaceId : null));
   const hostedId = useStore(selectWorkerPanelHost);
   useEffect(() => {
     const st = useStore.getState();
@@ -3130,7 +3131,8 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const paneWorkers: readonly { workspaceId: string; name: string; at: number }[] = tree.length > 0
     ? tree.map((r) => ({ workspaceId: r.workspaceId, name: r.title, at: r.state === 'needsYou' || r.state === 'error' ? 0 : r.state === 'running' ? 1 : 2 }))
     : workers.map((w) => ({ workspaceId: w.workspaceId, name: w.name, at: w.waiting ? 0 : 1 }));
-  const hasTerminal = paneWorkers.length > 0;
+  // One shown stays reachable when it ends in a group chat, which lists live ones only.
+  const hasTerminal = paneWorkers.length > 0 || !!shown;
   const workerLabel = removedBot || (!hasTerminal && railTasks.length === 0) ? null : t(hasTerminal ? 'botsPage.worker.terminal' : 'botsPage.worker.workers');
   const lastWorker = useRef<string | null>(null);
   if (shownId) lastWorker.current = shownId;
@@ -3234,7 +3236,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
             {conversation.kind === 'bot' ? <BotAvatar bot={conversation.row.bot} size={38} working={botPresence(conversation.row) === 'running'} /> : <RoomAvatar bots={conversation.bots} size={38} />}
             <span className="wmux-bots-who-name">{title}</span>
           </button>
-          {conversation.kind === 'bot' && !removedBot && <LiveLine conversation={conversation} off={pausedView} t={t} now={now} turn={hereTurns.length > 0 ? turnsButton : null} onOpenCard={openWaiting} />}
+          {conversation.kind === 'bot' && !removedBot && <LiveLine conversation={conversation} off={pausedView} t={t} now={now} turn={hereTurns.length > 0 ? turnsButton : null} ownTurn={hereTurns.some((turn) => turn.row.bot.id === conversation.row.bot.id)} onOpenCard={openWaiting} />}
           {group && (
             <span className="wmux-bots-who-live" {...(hereTurns.length > 0 && { 'data-bots-live': 'working' })}>
               {hereTurns.length > 0 ? <><span aria-hidden="true" className="wmux-bots-who-dot" />{turnsButton}</> : conversation.bots.length === 1 ? t('botsPage.botCountOne') : t('botsPage.botCount', { count: conversation.bots.length })}
