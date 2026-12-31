@@ -57,6 +57,13 @@
 .wmux-bots-look .ui-btn-danger:not(.wmux-bots-rail *, .wmux-bots-suggestions *) { background: var(--accent-red); color: var(--bg-base); }
 .wmux-bots-look .ui-btn-danger:not(.wmux-bots-rail *, .wmux-bots-suggestions *):hover:not(:disabled) { background: color-mix(in srgb, var(--accent-red) 88%, var(--text-main)); }
 
+/* The look's own shadows take the place of FOCUS_RING's: the keyboard's focus
+   is an outline here, inside the control where its container clips. */
+.wmux-bots-look .ui-btn:not(.wmux-bots-rail *, .wmux-bots-suggestions *):focus-visible,
+button.wmux-bots-round:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
+.wmux-bots-group-rows button:focus-visible,
+.wmux-bots-who-live > button:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: -2px; box-shadow: none; }
+
 .wmux-bots-round {
   display: inline-flex;
   align-items: center;
@@ -639,9 +646,9 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
 /* The buttons: 44px high; one or two share the width, more keep one line
    while they fit. */
 .wmux-bots-waiting div:has(> .ui-btn:not(.ui-btn-ghost)),
-.wmux-bots-waiting div:has(> [data-decision-option]) { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.wmux-bots-waiting div:has(> button[data-decision-option]) { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .wmux-bots-waiting div > .ui-btn:not(.ui-btn-ghost),
-.wmux-bots-waiting [data-decision-option] {
+.wmux-bots-look .wmux-bots-waiting button[data-decision-option] {
   flex: 1 1 auto;
   min-width: 0;
   min-height: 44px;
@@ -655,13 +662,13 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
 }
 .wmux-bots-waiting .ui-btn:first-of-type:nth-last-of-type(-n+2),
 .wmux-bots-waiting .ui-btn:first-of-type:nth-last-of-type(2) ~ .ui-btn,
-.wmux-bots-waiting [data-decision-option] { flex-basis: calc(50% - 4px); }
+.wmux-bots-look .wmux-bots-waiting button[data-decision-option] { flex-basis: calc(50% - 4px); }
 .wmux-bots-waiting div:has(> .ui-btn) > :is(p, span) { flex-basis: 100%; }
 /* A question's own card (DeckDecisionCard, bare). */
 .wmux-bots-waiting [data-deck-decision] > div:first-child { font-size: 15px; line-height: 22px; font-weight: 700; }
-.wmux-bots-waiting [data-decision-option] { background: var(--bots-fill-2); color: var(--text-main); }
-.wmux-bots-waiting [data-decision-option]:hover { background: color-mix(in srgb, var(--text-main) 17%, var(--bg-base)); }
-.wmux-bots-waiting :is([data-decision-answer], [data-decision-resolve]) { height: 44px; padding: 0 14px; border: 0; border-radius: 14px; font-size: 15px; }
+.wmux-bots-look .wmux-bots-waiting button[data-decision-option] { background: var(--bots-fill-2); color: var(--text-main); }
+.wmux-bots-look .wmux-bots-waiting button[data-decision-option]:hover { background: color-mix(in srgb, var(--text-main) 17%, var(--bg-base)); }
+.wmux-bots-look .wmux-bots-waiting :is(input[data-decision-answer], button[data-decision-resolve]) { height: 44px; padding: 0 14px; border: 0; border-radius: 14px; font-size: 15px; }
 .wmux-bots-waiting [data-decision-answer] { background: var(--bots-raise); }
 .wmux-bots-waiting [data-decision-answer]:focus { box-shadow: 0 0 0 2px var(--line-strong); }
 .wmux-bots-waiting [data-card-jump] { margin: 8px 0 0; min-height: 24px; text-decoration: underline; text-underline-offset: 3px; }
@@ -745,8 +752,8 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
 .wmux-bots-notice-act { display: flex; flex-direction: column; align-items: flex-start; }
 .wmux-bots-notice-act > :not(:empty) { margin-top: 8px; }
 /* Outlined, so it does not read as one more bubble. */
-.wmux-bots-notice-act .ui-btn-secondary { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
-.wmux-bots-notice-act .ui-btn-secondary:hover:not(:disabled) { background: var(--hover-fill); box-shadow: inset 0 0 0 1px var(--line); }
+.wmux-bots-look .wmux-bots-notice-act .ui-btn.ui-btn-secondary { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.wmux-bots-look .wmux-bots-notice-act .ui-btn.ui-btn-secondary:hover:not(:disabled) { background: var(--hover-fill); box-shadow: inset 0 0 0 1px var(--line); }
 .wmux-bots-look .wmux-bots-notice-rest { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--stroke); text-align: left; font-size: 13px; line-height: 20px; color: var(--text-sub); overflow-wrap: anywhere; }
 /* An app's own text: a card named for the app, never a bot's bubble. */
 .wmux-bots-app-text { padding: 12px 14px; border-radius: 15px; background: var(--bots-raise); }
@@ -1180,7 +1187,7 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
   font-weight: 600;
 }
 .wmux-bots-needs-bot .wmux-bots-msg { padding-top: 8px; }
-.wmux-bots-needs-bot .wmux-bots-msg-main { width: 100%; max-width: 100%; }
+.wmux-bots-look .wmux-bots-needs-bot .wmux-bots-msg .wmux-bots-msg-main { width: 100%; max-width: 100%; }
 .wmux-bots-needs-where {
   display: block;
   min-height: 24px;

@@ -826,9 +826,17 @@ function SystemGroup({ cards: all, thread, ctx }: { cards: RoomCardData[]; threa
 /** The date and time, centred and muted, at a new day and after an hour's
  *  quiet. No rule: the label alone divides (one boundary). */
 function DayDivider({ at, ctx }: { at: number; ctx: RowCtx }) {
+  // "Today" ends at midnight, in a chat left open too.
+  const [now, setNow] = useState(() => Date.now());
+  const today = new Date(at).toDateString() === new Date(now).toDateString();
+  useEffect(() => {
+    if (!today) return undefined;
+    const id = window.setTimeout(() => setNow(Date.now()), new Date(now).setHours(24, 0, 0, 0) - Date.now() + 50);
+    return () => window.clearTimeout(id);
+  }, [today, now]);
   return (
     <div className="wmux-bots-day" data-bots-day role="separator">
-      <span title={fullTime(at)}>{separatorLabel(at, ctx.now ?? Date.now(), ctx.t, getLocale())}</span>
+      <span title={fullTime(at)}>{separatorLabel(at, ctx.now ?? now, ctx.t, getLocale())}</span>
     </div>
   );
 }
@@ -2484,6 +2492,10 @@ function LiveLine({ conversation, off, t, now, onOpenCard }: { conversation: Bot
   const handRef = useRef<HTMLButtonElement>(null);
   const [handAt, setHandAt] = useState<DOMRect | null>(null);
   const closeHand = useCallback(() => setHandAt(null), []);
+  // The card is one pane's: it closes with its grant, never turns to another.
+  const heldKey = held ? `${held.pane.ptyId}|${held.grant.grantId}` : null;
+  const [shownKey, setShownKey] = useState(heldKey);
+  if (shownKey !== heldKey) { setShownKey(heldKey); setHandAt(null); }
   // Nothing to say but the pane: it takes the line.
   const quiet = live.state === 'resting' && !!held;
   return (
@@ -3068,16 +3080,23 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     return !!el;
   };
   const { reveal: revealRow, visible: visibleRows } = timelineWindow;
-  const openAsk = useCallback((cardId: string) => {
-    const card = roomCards.find((c) => c.id === cardId);
-    if (card && !isConversationThread(card.threadId)) { onThread(card.workspaceId, card.threadId); return; }
-    if (scrollToCard(cardId)) return;
+  /** Brings a card of the chat itself into view; false when it has none. */
+  const showCard = useCallback((cardId: string): boolean => {
+    if (scrollToCard(cardId)) return true;
     const at = shownItems.findIndex((it) => (it.kind === 'message' && it.card.id === cardId) || (it.kind === 'system' && it.cards.some((c) => c.id === cardId)));
-    if (at < 0) return;
+    if (at < 0) return false;
     pendingAsk.current = cardId;
     revealRow(at);
-  }, [roomCards, onThread, shownItems, revealRow]);
+    return true;
+  }, [shownItems, revealRow]);
+  const openAsk = useCallback((cardId: string) => {
+    const card = roomCards.find((c) => c.id === cardId);
+    if (card && !isConversationThread(card.threadId)) onThread(card.workspaceId, card.threadId);
+    else showCard(cardId);
+  }, [roomCards, onThread, showCard]);
   openAskRef.current = openAsk;
+  // A waiting card stands in the chat whatever its thread (the live line).
+  const openWaiting = useCallback((cardId: string) => { if (!showCard(cardId)) openAsk(cardId); }, [showCard, openAsk]);
   useEffect(() => {
     const id = pendingAsk.current;
     if (id && scrollToCard(id)) pendingAsk.current = null;
@@ -3104,7 +3123,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
             {conversation.kind === 'bot' ? <BotAvatar bot={conversation.row.bot} size={38} working={botPresence(conversation.row) === 'running'} /> : <RoomAvatar bots={conversation.bots} size={38} />}
             <span className="wmux-bots-who-name">{title}</span>
           </button>
-          {conversation.kind === 'bot' && !removedBot && <LiveLine conversation={conversation} off={pausedView} t={t} now={now} onOpenCard={openAsk} />}
+          {conversation.kind === 'bot' && !removedBot && <LiveLine conversation={conversation} off={pausedView} t={t} now={now} onOpenCard={openWaiting} />}
           {group && <span className="wmux-bots-who-live">{conversation.bots.length === 1 ? t('botsPage.botCountOne') : t('botsPage.botCount', { count: conversation.bots.length })}</span>}
         </div>
         <span className="wmux-bots-hero-end">
