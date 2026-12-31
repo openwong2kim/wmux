@@ -24,7 +24,7 @@ import {
 import type { NativeDecisionOutcome, NativeDecisionReply } from '../../../approvals/types';
 import { whichOnPath } from '../../../web/agentLaunch';
 import { gateInputIsCritical } from '../../../hooks/HookIngest';
-import { approvalRequest } from '../approvalRequest';
+import { approvalRequest, unshownReason } from '../approvalRequest';
 import { ChildBackend } from '../childBackend';
 import { McpGate } from '../mcpGate';
 import type {
@@ -862,24 +862,40 @@ export class ClaudeDriver implements ChatV2Driver {
       return;
     }
 
+    // Built whole before anything waits on it: a request that cannot be shown is denied.
+    let card;
+    try {
+      const request = approvalRequest(claudeApprovalText(control.toolName, control.input), { requestId: control.requestId });
+      card = {
+        request,
+        summary: summarizeApproval(toolName, input),
+        // The input's values as they are, and the text, which has its field names too.
+        critical: gateInputIsCritical({ tool_name: toolName, tool_input: [input, request.text] }),
+        title: toolTitle(toolName, input),
+        preview: previewFromTool(toolName, input),
+      };
+    } catch (error) {
+      this.settled.add(control.requestId);
+      this.emit({ type: 'status', text: `Claude asked to use ${toolName.slice(0, 64)} and was refused: ${unshownReason(error)}.` });
+      await this.write(buildControlResponse(control.requestId, toClaudePermissionResult('deny', input))).catch(() => undefined);
+      return;
+    }
+    const { request, summary, critical, title, preview } = card;
     this.applyKnownToolInput(toolName, input, control.toolUseId);
     this.pending.set(control.requestId, { kind: 'permission', input });
-    const request = approvalRequest(claudeApprovalText(control.toolName, control.input));
     this.sink.decision({
       kind: 'permission',
       requestId: control.requestId,
       question: `Allow ${toolName}?`,
       toolName,
-      summary: summarizeApproval(toolName, input),
+      summary,
       request,
-      // The input's values as they are, and the text, which has its field names too.
-      critical: gateInputIsCritical({ tool_name: toolName, tool_input: [input, request.text] }),
+      critical,
     });
-    const preview = previewFromTool(toolName, input);
     this.emit({
       type: 'approval.requested',
       requestId: control.requestId,
-      title: toolTitle(toolName, input),
+      title,
       kind: toolKindFromName(toolName),
       ...(control.toolUseId ? { callId: control.toolUseId } : {}),
       ...(preview ? { preview } : {}),

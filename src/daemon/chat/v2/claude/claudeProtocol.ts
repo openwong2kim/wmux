@@ -28,7 +28,7 @@ import {
 import { streamTextDelta } from '../../../../shared/chatv2/streamText';
 import type { ApprovalDecision } from '../../../../shared/chatv2/harnessEvents';
 import type { ChatV2RunMode } from '../../../../shared/chatv2/ipc';
-import { fieldLine, type ApprovalText } from '../approvalRequest';
+import { fieldLine, readableJson, type ApprovalText } from '../approvalRequest';
 
 /** Production setting sources: the user's own hooks, rules and MCP servers apply. */
 export const CLAUDE_SETTING_SOURCES = 'user,project,local';
@@ -972,10 +972,10 @@ export function claudeApprovalText(
   input: Record<string, unknown> | undefined,
 ): ApprovalText {
   if (!toolName || !input) {
-    return { tool: toolName ?? "tool", text: JSON.stringify(input ?? {}, null, 2), incomplete: ["missing"] };
+    return { tool: toolName ?? "tool", text: readableJson(input ?? {}), incomplete: ["missing"] };
   }
   if (!SHELL_TOOLS.has(toolName)) {
-    return { tool: toolName, text: JSON.stringify(input, null, 2), incomplete: [] };
+    return { tool: toolName, text: readableJson(input), incomplete: [] };
   }
   const incomplete: ApprovalText["incomplete"] = [];
   const lines: string[] = [];

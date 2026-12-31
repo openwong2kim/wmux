@@ -517,7 +517,9 @@ export interface ChatV2AnswerParams extends ChatV2SessionParams {
    * Permissions: `Block.approval.request.digest` of the text the answer was
    * given for. An allow whose digest is not the waiting card's is refused
    * (`approval-refused`, message `prompt-changed`), and so is an allow without
-   * one for a request that was cut (`request-not-shown`); a deny is always taken.
+   * one for a request that was cut (`request-not-shown`). A deny is not
+   * compared: it answers whatever waits under the request id, once that can be
+   * answered.
    */
   digest?: string;
 }

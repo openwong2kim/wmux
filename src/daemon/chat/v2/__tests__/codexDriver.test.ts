@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HarnessEvent } from '../../../../shared/chatv2/harnessEvents';
+import { CHATV2_APPROVAL_REQUEST_MAX_BYTES } from '../../../../shared/chatv2/limits';
 import { CodexDriver } from '../codex/codexDriver';
 import { codexVersionFromUserAgent, codexVersionSupported, fileChangeRequest, permissionsCard } from '../codex/codexProtocol';
 import type { ChatV2DriverDecision, ChatV2DriverSink, ChatV2DriverStart } from '../types';
@@ -402,8 +403,8 @@ describe('CodexDriver', () => {
     const first = askedOf(t, '3').request;
     expect(first).toMatchObject({ complete: true });
     expect(first.text).toBe([
-      'Edit /tmp/x/a.txt → /tmp/x/b.txt', update.trimEnd(),
-      'Create /etc/new.conf', '+one', '+two', '\\ No newline at end of file',
+      'Edit /tmp/x/a.txt → /tmp/x/b.txt (created or replaced)', update.trimEnd(),
+      'Create or replace /etc/new.conf', '+one', '+two', '\\ No newline at end of file',
       'Delete /tmp/x/old.txt', '-gone',
     ].join('\n'));
     t.fake.note('item/fileChange/patchUpdated', { itemId: 'fc_1', changes: [{ path: '/tmp/x/a.txt', kind: { type: 'update', mode: '755' }, diff: DIFF }] });
@@ -451,5 +452,63 @@ describe('CodexDriver', () => {
     await until(() => t.decisions.length === 2);
     expect(askedOf(t, '2').request).toMatchObject({ text: 'network on\nscope: "session"', complete: false, incomplete: ['unknown-field'] });
     await t.driver.stop();
+  });
+
+  it('marks a field too deep to write out, and still raises one card', async () => {
+    const t = setup();
+    await t.running();
+    const depth = 50_000;
+    const deep = `${'['.repeat(depth)}${']'.repeat(depth)}`;
+    t.fake.raw(`{"id":1,"method":"item/commandExecution/requestApproval","params":{"threadId":"${THREAD_ID}","turnId":"turn-1","itemId":"i1","command":"ls","extra":${deep}}}`);
+    await until(() => t.decisions.length === 1);
+    const { request } = askedOf(t, '1');
+    expect(request.incomplete).toEqual(['may-carry-permissions', 'unknown-field']);
+    expect(request.text).toMatch(/^ls\nextra: (?:\(cannot be shown\)|\[+\]+)$/);
+    expect(await t.approve('1')).toBe('ok');
+    await t.driver.stop();
+  });
+
+  it('writes out a command that is no string and judges it as one line, and says when an edit has no diff', async () => {
+    const t = setup();
+    await t.running();
+    t.fake.request(1, 'item/commandExecution/requestApproval', { itemId: 'i1', command: ['rm', '-rf', 'build'] });
+    await until(() => t.decisions.length === 1);
+    const { request, decision } = askedOf(t, '1');
+    expect(request).toMatchObject({ text: 'command: ["rm","-rf","build"]', incomplete: ['may-carry-permissions', 'unknown-field'] });
+    expect(decision.critical).toBe(true);
+    const change = (diff: string, move?: string) => fileChangeRequest([{ path: '/w/a', kind: 'update', diff, ...(move ? { movePath: move } : {}) }], { lines: [], unknown: false });
+    expect(change('')).toEqual({ tool: 'Edit', text: 'Edit /w/a', incomplete: ['missing'] });
+    expect(change('', '/w/b')).toEqual({ tool: 'Edit', text: 'Edit /w/a \u2192 /w/b (created or replaced)', incomplete: [] });
+    await t.driver.stop();
+  });
+
+  it('declines a command and a file change too long to be read, and says why', async () => {
+    const t = setup();
+    await t.running();
+    const long = 'a'.repeat(CHATV2_APPROVAL_REQUEST_MAX_BYTES + 1);
+    t.fake.request(1, 'item/commandExecution/requestApproval', { itemId: 'i1', command: long });
+    await until(() => t.fake.replies(1).length === 1);
+    expect(t.fake.replies(1)[0].result).toEqual({ decision: 'decline' });
+    expect(t.events.at(-1)).toEqual({ type: 'status', text: 'Codex asked to run a command and was refused: it is too long to show.' });
+    t.fake.note('item/started', { item: { type: 'fileChange', id: 'fc_1', status: 'inProgress', changes: [{ path: '/tmp/x/a.txt', kind: { type: 'add' }, diff: long }] } });
+    t.fake.request(2, 'item/fileChange/requestApproval', { itemId: 'fc_1' });
+    await until(() => t.fake.replies(2).length === 1);
+    expect(t.fake.replies(2)[0].result).toEqual({ decision: 'decline' });
+    expect(t.events.at(-1)).toEqual({ type: 'status', text: 'Codex asked to change files and was refused: it is too long to show.' });
+    expect(t.decisions).toEqual([]);
+    await t.driver.stop();
+  });
+
+  it('names the same request of another process by another digest', async () => {
+    const digests: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const t = setup();
+      await t.running();
+      t.fake.request(1, 'item/commandExecution/requestApproval', { itemId: 'i1', command: 'ls' });
+      await until(() => t.decisions.length === 1);
+      digests.push(askedOf(t, '1').request.digest);
+      await t.driver.stop();
+    }
+    expect(digests[0]).not.toBe(digests[1]);
   });
 });
