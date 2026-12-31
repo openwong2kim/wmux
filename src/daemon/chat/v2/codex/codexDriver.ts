@@ -28,6 +28,8 @@ import type { TurnOutcome } from '../../../../shared/chatv2/session';
 import { questionPromptTitle } from '../../../../shared/chatv2/userQuestion';
 import type { NativeDecisionOutcome, NativeDecisionReply } from '../../../approvals/types';
 import { whichOnPath } from '../../../web/agentLaunch';
+import { gateInputIsCritical } from '../../../hooks/HookIngest';
+import { approvalRequest } from '../approvalRequest';
 import { ChildBackend } from '../childBackend';
 import { McpGate } from '../mcpGate';
 import { asRecord, attachedFilesNote, parseJsonLine } from '../claude/claudeProtocol';
@@ -45,12 +47,16 @@ import {
   codexQuestions,
   codexVersionFromUserAgent,
   codexVersionSupported,
+  commandRequest,
   commandSummary,
   denyDecision,
   fileChangeCard,
+  fileChangeParams,
   fileChangePreview,
+  fileChangeRequest,
   fileChangesOf,
   permissionsCard,
+  permissionsRequest,
   str,
   type CodexFileChange,
   type CodexQuestionSet,
@@ -83,7 +89,7 @@ class CodexRefusal extends Error {}
 
 type Pending =
   | { kind: 'command'; rpcId: RpcId; deny: 'decline' | 'cancel'; revision: string }
-  | { kind: 'fileChange'; rpcId: RpcId; itemId: string; deny: 'decline' | 'cancel'; shown: string; revision: string }
+  | { kind: 'fileChange'; rpcId: RpcId; itemId: string; deny: 'decline' | 'cancel'; params: ReturnType<typeof fileChangeParams>; shown: string; revision: string }
   | { kind: 'permissions'; rpcId: RpcId; grant: Record<string, unknown>; revision: string }
   | { kind: 'questions'; rpcId: RpcId; set: CodexQuestionSet };
 
@@ -758,14 +764,15 @@ export class CodexDriver implements ChatV2Driver {
         const revision = this.nextRevision();
         this.pending.set(requestId, { kind: 'command', rpcId: id, deny, revision });
         const command = str(params.command);
-        sink.decision({ kind: 'permission', requestId, revision, question: 'Run this command?', toolName: 'Shell', summary: commandSummary(params), ...(deny === 'cancel' ? { denyLabel: CODEX_CANCEL_LABEL } : {}) });
-        this.emit({ type: 'approval.requested', requestId, title: command || 'Run a command', kind: 'execute', ...(itemId ? { callId: itemId } : {}), ...(command ? { preview: { kind: 'shell', command } } : {}) });
+        const request = approvalRequest(commandRequest(params, this.cwd), revision);
+        sink.decision({ kind: 'permission', requestId, revision, question: 'Run this command?', toolName: 'Shell', summary: commandSummary(params), request, critical: gateInputIsCritical({ tool_input: params }), ...(deny === 'cancel' ? { denyLabel: CODEX_CANCEL_LABEL } : {}) });
+        this.emit({ type: 'approval.requested', requestId, title: command || 'Run a command', kind: 'execute', ...(itemId ? { callId: itemId } : {}), ...(command ? { preview: { kind: 'shell', command } } : {}), request });
         return;
       }
       case 'item/fileChange/requestApproval': {
         const changes = this.changes.get(itemId);
         const pending: Extract<Pending, { kind: 'fileChange' }> = {
-          kind: 'fileChange', rpcId: id, itemId, deny: denyDecision(params.availableDecisions), shown: changes?.length ? changesKey(changes) : '', revision: '',
+          kind: 'fileChange', rpcId: id, itemId, deny: denyDecision(params.availableDecisions), params: fileChangeParams(params), shown: changes?.length ? changesKey(changes) : '', revision: '',
         };
         this.pending.set(requestId, pending);
         // Raised at once even before the diff is known; it is raised again when the diff arrives.
@@ -782,8 +789,9 @@ export class CodexDriver implements ChatV2Driver {
         }
         const revision = this.nextRevision();
         this.pending.set(requestId, { kind: 'permissions', rpcId: id, grant: card.grant, revision });
-        sink.decision({ kind: 'permission', requestId, revision, question: 'Allow these permissions for this turn?', toolName: 'Permissions', summary: card.summary });
-        this.emit({ type: 'approval.requested', requestId, title: str(params.reason) || 'Grant permissions for this turn', kind: 'other' });
+        const request = approvalRequest(permissionsRequest(params, card.lines, this.cwd), revision);
+        sink.decision({ kind: 'permission', requestId, revision, question: 'Allow these permissions for this turn?', toolName: 'Permissions', summary: card.summary, request, critical: gateInputIsCritical({ tool_input: params }) });
+        this.emit({ type: 'approval.requested', requestId, title: `Grant permissions for this turn: ${card.summary}`, kind: 'other', request });
         return;
       }
       case 'item/tool/requestUserInput': {
@@ -817,6 +825,7 @@ export class CodexDriver implements ChatV2Driver {
     }
     pending.revision = this.nextRevision();
     const preview = changes?.length ? fileChangePreview(changes) : undefined;
+    const request = approvalRequest(fileChangeRequest(changes ?? [], pending.params), pending.revision);
     this.sink?.decision({
       kind: 'permission',
       requestId,
@@ -824,6 +833,8 @@ export class CodexDriver implements ChatV2Driver {
       question: 'Apply these file changes?',
       toolName: 'Edit',
       summary: card.summary,
+      request,
+      critical: gateInputIsCritical({ tool_input: { changes, asked: pending.params.lines } }),
       ...(pending.deny === 'cancel' ? { denyLabel: CODEX_CANCEL_LABEL } : {}),
     });
     this.emit({
@@ -833,6 +844,7 @@ export class CodexDriver implements ChatV2Driver {
       kind: 'edit',
       ...(pending.itemId ? { callId: pending.itemId } : {}),
       ...(preview ? { preview } : {}),
+      request,
     });
   }
 }

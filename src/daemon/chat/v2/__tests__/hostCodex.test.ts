@@ -345,4 +345,51 @@ describe('chat v2 host: a Codex chat', () => {
     await again.host.dispose();
     await first.host.dispose();
   });
+
+  it.each([true, false])('refuses an allow given for the text a re-raised card replaced (phone decisions on: %s)', async (nativeOn) => {
+    const r = rig({ nativeOn });
+    const b = await r.create();
+    await r.send();
+    const card = () => r.host.sessionForPane(PANE)!.blocks.find((x) => x.approval?.requestId === '3');
+    const answer = (decision: 'allow' | 'deny', digest?: string) =>
+      r.host.call('answer', { paneId: PANE, chatSessionId: b.chatSessionId, requestId: '3', decision, ...(digest ? { digest } : {}) }, 'main');
+    const change = (diff: string) => [{ path: `${dir}/a.txt`, kind: { type: 'update' }, diff }];
+    const first = `@@ -1,1 +1,2 @@\n keep\n+${'x'.repeat(9_000)}\n`;
+    r.fake().note('item/started', { item: { type: 'fileChange', id: 'fc_1', status: 'inProgress', changes: change(first) } });
+    r.fake().request(3, 'item/fileChange/requestApproval', { itemId: 'fc_1' });
+    await until(() => !!card()?.approval?.request);
+    const a = card()!.approval!.request!;
+    expect(card()!.overflow).toMatchObject({ request: true });
+    const read = (digest: string) => r.host.call('bodies', { paneId: PANE, chatSessionId: b.chatSessionId, epoch: b.epoch, blockId: card()!.id, field: 'request', digest }, 'main');
+    expect(await read(a.digest)).toMatchObject({ ok: true, text: expect.stringContaining('x'.repeat(9_000)) });
+    // Raised again, short: a new text and digest, and no cut mark left behind.
+    r.fake().note('item/fileChange/patchUpdated', { itemId: 'fc_1', changes: change(DIFF) });
+    await until(() => card()?.approval?.request?.digest !== a.digest);
+    const second = card()!.approval!.request!;
+    expect(second.text).toContain('+new');
+    expect(card()!.overflow?.request).toBeUndefined();
+    expect(await read(a.digest)).toMatchObject({ ok: false, error: { code: 'body-gone' } });
+    r.clock.now += 2_000;
+    expect(await answer('allow', a.digest)).toEqual({ ok: false, error: { code: 'approval-refused', message: 'prompt-changed' } });
+    expect(r.fake().replies(3)).toEqual([]);
+    expect(await answer('allow', second.digest)).toEqual({ ok: true });
+    await until(() => r.fake().replies(3).length === 1);
+    expect(r.fake().replies(3)[0].result).toEqual({ decision: 'accept' });
+    await until(() => card()?.approval?.decided === 'allow');
+    expect(card()!.approval).not.toHaveProperty('request');
+    await r.host.dispose();
+  });
+
+  it('takes a deny whatever text it names', async () => {
+    const r = rig();
+    const b = await r.create();
+    await r.send();
+    r.fake().request(4, 'item/commandExecution/requestApproval', { itemId: 'call_1', command: 'touch a' });
+    await until(() => r.pending().length === 1);
+    r.clock.now += 2_000;
+    expect(await r.host.call('answer', { paneId: PANE, chatSessionId: b.chatSessionId, requestId: '4', decision: 'deny', digest: '0'.repeat(64) }, 'main')).toEqual({ ok: true });
+    await until(() => r.fake().replies(4).length === 1);
+    expect(r.fake().replies(4)[0].result).toEqual({ decision: 'decline' });
+    await r.host.dispose();
+  });
 });

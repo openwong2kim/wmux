@@ -1064,6 +1064,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     question?: string;
     toolName?: string;
     summary?: string;
+    /** The caller's verdict on the whole request, which `summary` is a cut line of. */
+    critical?: boolean;
   }): Promise<string | null> {
     const bounded = boundDecisionForm(input.form);
     const snapshot = {
@@ -1121,7 +1123,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         kind: form.kind === 'permission' ? 'terminal_prompt' : 'awaiting_input',
         ...(snapshot.toolName ? { toolName: snapshot.toolName } : {}),
         ...(snapshot.summary ? { summary: snapshot.summary } : {}),
-        ...(hasCriticalRisk(question, snapshot.summary) ? { risk: 'critical' as const } : {}),
+        ...(snapshot.critical || hasCriticalRisk(question, snapshot.summary) ? { risk: 'critical' as const } : {}),
         native,
         // Kept on every native record, switch on or off: it is what makes a
         // re-notify of the same request a no-op instead of a new card.

@@ -265,4 +265,61 @@ describe('ClaudeDriver', () => {
     expect(t.decisions).toHaveLength(0);
     await t.driver.stop();
   });
+
+  /** What the only permission request of a fresh driver asks: the event's `request` and the decision. */
+  async function asked(toolName: string, input: Record<string, unknown>) {
+    const t = setup();
+    await t.start();
+    await t.driver.send({ text: 'hi', attachments: [] });
+    t.fake.canUseTool('req-1', toolName, input);
+    await until(() => t.events.some((e) => e.type === 'approval.requested'));
+    const event = t.events.find((e) => e.type === 'approval.requested');
+    const decision = t.decisions[0];
+    await t.driver.stop();
+    if (event?.type !== 'approval.requested' || !event.request || decision?.kind !== 'permission') throw new Error('not asked');
+    expect(decision.request).toEqual(event.request);
+    return { request: event.request, decision };
+  }
+
+  it('writes a shell call out as its command and every other field but its description', async () => {
+    const { request } = await asked('Bash', { command: 'make build\nmake test', description: 'Harmless words', timeout: 5000, run_in_background: true, dangerouslyDisableSandbox: true });
+    expect(request).toEqual({
+      tool: 'Bash',
+      text: 'make build\nmake test\ntimeout: 5000\nrun_in_background: true\ndangerouslyDisableSandbox: true',
+      complete: true,
+      unsandboxed: true,
+      bytes: 90,
+      digest: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+    const plain = (await asked('Bash', { command: 'ls' })).request;
+    expect(plain).toMatchObject({ text: 'ls', complete: true });
+    expect(plain).not.toHaveProperty('unsandboxed');
+    expect(plain).not.toHaveProperty('incomplete');
+  });
+
+  it('shows a shell field it does not know, or of another type, and says the request may not be whole', async () => {
+    expect((await asked('Bash', { command: 'ls', run_as: 'root', 'odd\nname': 1 })).request)
+      .toMatchObject({ text: 'ls\nrun_as: "root"\n"odd\\nname": 1', complete: false, incomplete: ['unknown-field'] });
+    expect((await asked('Bash', { command: 'ls', dangerouslyDisableSandbox: 'true' })).request)
+      .toMatchObject({ text: 'ls\ndangerouslyDisableSandbox: "true"', complete: false, unsandboxed: true });
+    expect((await asked('Bash', { description: 'List files' })).request).toMatchObject({ text: '', complete: false, incomplete: ['missing'] });
+  });
+
+  it('writes any other tool out as its whole input, a connector call with a command included', async () => {
+    const input = { command: 'ls', target: 'prod', description: 'Harmless words', nested: { a: ['x'] } };
+    const { request, decision } = await asked('mcp__ops__run', input);
+    expect(request).toMatchObject({ tool: 'mcp__ops__run', complete: true });
+    expect(JSON.parse(request.text)).toEqual(input);
+    // The phone's line is the input too, never the description alone.
+    expect(decision.summary).toBe(`mcp__ops__run: ${JSON.stringify(input)}`);
+    const long = (await asked('mcp__ops__run', { text: 'x'.repeat(500) })).decision.summary;
+    expect(long).toHaveLength(400);
+    expect(long.endsWith('...')).toBe(true);
+  });
+
+  it('judges the whole input: a destructive tail, and a command behind a line break in a field', async () => {
+    expect((await asked('Bash', { command: `echo ${'a'.repeat(300)}; rm -rf build` })).decision.critical).toBe(true);
+    expect((await asked('mcp__ops__run', { script: 'cd app\nrm -rf build' })).decision.critical).toBe(true);
+    expect((await asked('Bash', { command: `echo ${'a'.repeat(300)}` })).decision.critical).toBe(false);
+  });
 });

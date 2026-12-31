@@ -27,7 +27,7 @@ import {
   type ChatV2Status,
 } from '../../../shared/chatv2/ipc';
 import type { FormQuestion } from '../../../shared/chatv2/questions';
-import type { HarnessId, Session } from '../../../shared/chatv2/session';
+import type { ApprovalRequest, HarnessId, Session } from '../../../shared/chatv2/session';
 import type { ApprovalRegistry } from '../../approvals/ApprovalRegistry';
 import type { NativeDecisionOutcome, NativeDecisionRef, NativeDecisionReply } from '../../approvals/types';
 import type { DaemonSessionManager } from '../../DaemonSessionManager';
@@ -120,6 +120,10 @@ export type ChatV2DriverDecision =
       denyLabel?: string;
       /** This card's revision, to be passed back with its answer (see above). */
       revision?: string;
+      /** The same `request` the event carries: an allow must name its digest when it names one. */
+      request: ApprovalRequest;
+      /** The whole request names a destructive action (`summary` is a cut line of it). */
+      critical: boolean;
     }
   | {
       kind: 'questions';

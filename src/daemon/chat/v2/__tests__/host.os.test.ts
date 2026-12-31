@@ -1214,4 +1214,97 @@ describe('chat v2 host: pane state (#3275)', () => {
     await first.fake().exit(0, null);
     await restored.host.dispose();
   });
+
+  describe('what a waiting approval asks', () => {
+    const TAIL = 'END-OF-THE-REQUEST';
+    const long = { target: 'é'.repeat(20_000), last: TAIL };
+    const card = (r: Rig) => r.host.sessionForPane(PANE)!.blocks.find((b) => b.approval)!;
+    const files = () => fs.readdirSync(path.join(dir, 'chat-sessions', 'v2')).map((name) => fs.readFileSync(path.join(dir, 'chat-sessions', 'v2', name), 'utf8')).join('\n');
+    async function waiting(r: Rig, input: Record<string, unknown> = long) {
+      await r.host.call('subscribe', { paneId: PANE }, 'main');
+      const binding = await created(r);
+      await sent(r);
+      r.fake().canUseTool('req-1', 'mcp__ops__run', input, 'toolu_1');
+      await until(() => r.host.statusForPane(PANE) === 'needs-input');
+      await tick(20);
+      return binding;
+    }
+    const session = (b: { chatSessionId: string }) => ({ paneId: PANE, chatSessionId: b.chatSessionId });
+    const read = (r: Rig, b: { chatSessionId: string }, digest: string, offset?: number) => r.host.call('bodies',
+      { ...session(b), epoch: r.host.bindingForPane(PANE)!.epoch, blockId: card(r).id, field: 'request', digest, ...(offset !== undefined ? { offset } : {}) }, 'main');
+
+    it('is cut on the block, read whole through bodies, and never saved', async () => {
+      const r = rig();
+      const b = await waiting(r, { ...long, target: 'é'.repeat(100_000) });
+      const request = card(r).approval!.request!;
+      expect(Buffer.byteLength(request.text)).toBeLessThanOrEqual(8 * 1024);
+      expect(card(r).overflow).toEqual({ request: true });
+      let text = '';
+      let pages = 0;
+      for (let offset: number | undefined = 0; offset !== undefined; pages++) {
+        const page = await read(r, b, request.digest, offset);
+        if (!page.ok) throw new Error(page.error.code);
+        text += page.text;
+        offset = page.nextOffset;
+      }
+      expect(pages).toBeGreaterThan(1);
+      expect(Buffer.byteLength(text)).toBe(request.bytes);
+      expect(JSON.parse(text)).toEqual({ target: 'é'.repeat(100_000), last: TAIL });
+      expect(await read(r, b, '0'.repeat(64))).toMatchObject({ ok: false, error: { code: 'body-gone' } });
+      // The window folds the pushed event to the same card.
+      const pushed = r.pushes.flatMap((p) => p.push.events).find((e) => e.event.type === 'approval.requested')!;
+      const { requestedAt: _at, ...asked } = card(r).approval!;
+      expect(pushed.event).toMatchObject({ ...asked });
+      expect(files()).not.toContain('ééé');
+      expect(files()).not.toContain(request.digest);
+      await r.host.dispose();
+      expect(files()).not.toContain(TAIL);
+    });
+
+    it.each(['allow', 'deny', 'cancel', 'turn end', 'exit'] as const)('is gone after %s', async (how) => {
+      const r = rig();
+      const b = await waiting(r);
+      const { digest } = card(r).approval!.request!;
+      r.clock.now += 2_000;
+      if (how === 'allow' || how === 'deny') expect(await r.host.call('answer', { ...session(b), requestId: 'req-1', decision: how, digest }, 'main')).toEqual({ ok: true });
+      else if (how === 'cancel') r.fake().out({ type: 'control_cancel_request', request_id: 'req-1' });
+      else if (how === 'turn end') r.fake().result();
+      else r.fake().exit(1, null);
+      await until(() => !!card(r).approval?.decided);
+      expect(card(r).approval).not.toHaveProperty('request');
+      expect(card(r).overflow?.request).toBeUndefined();
+      expect(await read(r, b, digest)).toMatchObject({ ok: false, error: { code: 'body-gone' } });
+      await r.host.dispose();
+      expect(files()).not.toContain(TAIL);
+    });
+
+    it('is gone after a restart', async () => {
+      const first = rig();
+      await waiting(first);
+      await until(() => files().includes('req-1'));
+      const second = rig();
+      await second.host.start();
+      expect(card(second).approval).toEqual({ requestId: 'req-1', requestedAt: expect.any(Number), decided: 'cancelled' });
+    });
+
+    it('takes an allow that names no text, as an earlier window sends it, for a cut request too', async () => {
+      const r = rig();
+      const b = await waiting(r);
+      r.clock.now += 2_000;
+      expect(await r.host.call('answer', { ...session(b), requestId: 'req-1', decision: 'allow' }, 'main')).toEqual({ ok: true });
+      await until(() => r.fake().responses('req-1').length === 1);
+      // What runs is the input the text was written from.
+      expect(r.fake().responses('req-1')[0]).toEqual({ behavior: 'allow', updatedInput: long });
+      await r.host.dispose();
+    });
+
+    it('is judged whole: a destructive tail the phone line leaves out marks the record', async () => {
+      const r = rig();
+      await waiting(r, { note: 'a'.repeat(400), script: 'cd app\nrm -rf build' });
+      const record = r.registry!.list().pending[0];
+      expect(record.summary).not.toContain('rm -rf');
+      expect(record.risk).toBe('critical');
+      await r.host.dispose();
+    });
+  });
 });

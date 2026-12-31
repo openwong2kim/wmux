@@ -28,6 +28,7 @@ import {
 import { streamTextDelta } from '../../../../shared/chatv2/streamText';
 import type { ApprovalDecision } from '../../../../shared/chatv2/harnessEvents';
 import type { ChatV2RunMode } from '../../../../shared/chatv2/ipc';
+import { fieldLine, type ApprovalText } from '../approvalRequest';
 
 /** Production setting sources: the user's own hooks, rules and MCP servers apply. */
 export const CLAUDE_SETTING_SOURCES = 'user,project,local';
@@ -260,12 +261,12 @@ export function parseControlRequest(
     asRecord(nested?.input) ??
     asRecord(nested?.tool_input) ??
     asRecord(rec.input) ??
-    {};
+    undefined;
   return {
     requestId,
     subtype,
     toolName: stringField(nested, "tool_name") ?? stringField(rec, "tool_name"),
-    input,
+    ...(input ? { input } : {}),
     toolUseId:
       stringField(nested, "tool_use_id") ??
       stringField(nested, "toolUseID") ??
@@ -948,6 +949,63 @@ export function summarizeToolRequest(
   } catch {
     return toolName;
   }
+}
+
+/** Claude's own shell tools, and the fields their input is known to have. */
+const SHELL_TOOLS: ReadonlySet<string> = new Set(["Bash", "PowerShell"]);
+const SHELL_FIELDS: ReadonlyMap<string, string> = new Map([
+  ["command", "string"],
+  ["description", "string"],
+  ["timeout", "number"],
+  ["run_in_background", "boolean"],
+  ["dangerouslyDisableSandbox", "boolean"],
+]);
+
+/**
+ * What a permission request asks, from the input an allow sends back
+ * unchanged. A shell call is its command as it will run, then every other
+ * field but the agent's own `description`; any other tool, a connector's
+ * included, is its whole input.
+ */
+export function claudeApprovalText(
+  toolName: string | undefined,
+  input: Record<string, unknown> | undefined,
+): ApprovalText {
+  if (!toolName || !input) {
+    return { tool: toolName ?? "tool", text: JSON.stringify(input ?? {}, null, 2), incomplete: ["missing"] };
+  }
+  if (!SHELL_TOOLS.has(toolName)) {
+    return { tool: toolName, text: JSON.stringify(input, null, 2), incomplete: [] };
+  }
+  const incomplete: ApprovalText["incomplete"] = [];
+  const lines: string[] = [];
+  const command = stringField(input, "command");
+  if (command) lines.push(command);
+  else incomplete.push("missing");
+  for (const [name, value] of Object.entries(input)) {
+    const known = typeof value === SHELL_FIELDS.get(name);
+    if (known && (name === "description" || (name === "command" && command))) continue;
+    if (!known) incomplete.push("unknown-field");
+    lines.push(fieldLine(name, value));
+  }
+  const unsandboxed = input.dangerouslyDisableSandbox;
+  return {
+    tool: toolName,
+    text: lines.join("\n"),
+    incomplete,
+    // A string is not the known shape (`unknown-field`), but it still asks.
+    unsandboxed: unsandboxed === true || unsandboxed === "true",
+  };
+}
+
+/** The approval card's line for a phone: the input itself, and a cut is marked. */
+export function summarizeApproval(
+  toolName: string,
+  input: Record<string, unknown>,
+): string {
+  const command = SHELL_TOOLS.has(toolName) ? stringField(input, "command") : undefined;
+  const asked = `${toolName}: ${command ?? JSON.stringify(input)}`;
+  return asked.length <= 400 ? asked : `${asked.slice(0, 397)}...`;
 }
 
 function numberField(

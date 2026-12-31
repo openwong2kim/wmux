@@ -23,6 +23,8 @@ import {
 } from '../../../../shared/chatv2/userQuestion';
 import type { NativeDecisionOutcome, NativeDecisionReply } from '../../../approvals/types';
 import { whichOnPath } from '../../../web/agentLaunch';
+import { gateInputIsCritical } from '../../../hooks/HookIngest';
+import { approvalRequest } from '../approvalRequest';
 import { ChildBackend } from '../childBackend';
 import { McpGate } from '../mcpGate';
 import type {
@@ -43,6 +45,7 @@ import {
   buildClaudeUserMessage,
   buildControlRequest,
   buildControlResponse,
+  claudeApprovalText,
   contextFromResult,
   contextUsedFromAssistant,
   extractAskUserQuestionTitle,
@@ -67,6 +70,7 @@ import {
   statusTextFromSystem,
   streamDeltaFromEvent,
   stringField,
+  summarizeApproval,
   summarizeToolRequest,
   taskListFromTodos,
   toClaudePermissionResult,
@@ -860,12 +864,15 @@ export class ClaudeDriver implements ChatV2Driver {
 
     this.applyKnownToolInput(toolName, input, control.toolUseId);
     this.pending.set(control.requestId, { kind: 'permission', input });
+    const request = approvalRequest(claudeApprovalText(control.toolName, control.input));
     this.sink.decision({
       kind: 'permission',
       requestId: control.requestId,
       question: `Allow ${toolName}?`,
       toolName,
-      summary: summarizeToolRequest(toolName, input),
+      summary: summarizeApproval(toolName, input),
+      request,
+      critical: gateInputIsCritical({ tool_name: toolName, tool_input: input }),
     });
     const preview = previewFromTool(toolName, input);
     this.emit({
@@ -875,6 +882,7 @@ export class ClaudeDriver implements ChatV2Driver {
       kind: toolKindFromName(toolName),
       ...(control.toolUseId ? { callId: control.toolUseId } : {}),
       ...(preview ? { preview } : {}),
+      request,
     });
   }
 
