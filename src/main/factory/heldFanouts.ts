@@ -181,6 +181,11 @@ export function sanitizeHeldFanoutArgs(raw: unknown): HeldFanoutArgs | null {
     if (c.fetch_ref !== undefined && (typeof c.fetch_ref !== 'string' || !FETCH_REF_RE.test(c.fetch_ref))) return null;
     out.checkout = { sha: c.sha, ...(typeof c.fetch_ref === 'string' ? { fetch_ref: c.fetch_ref } : {}) };
   }
+  if (r.done_means !== undefined) {
+    const d = strings(r.done_means, FANOUT_MAX_TASKS, FANOUT_PROMPT_MAX_BYTES);
+    if (!d) return null;
+    out.done_means = d;
+  }
   for (const key of ['secret_names', 'connectors'] as const) {
     if (r[key] === undefined) continue;
     const list = strings(r[key], 32, 64);

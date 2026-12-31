@@ -295,6 +295,12 @@ describe('FanOutService — detached checkout + dispatch record', () => {
     expect(row!.summary).toContain('its worktree was removed');
   });
 
+  it('records each code task\'s criteria on its row', async () => {
+    const r = rig();
+    const res = await r.svc.start({ ...base, titles: ['a', 'b'], preset: 'default', criteria: [['a holds'], ['b holds', 'the gate passes']] });
+    expect(res.tasks.map((t) => ledger.get(t.taskId!)?.dispatch?.criteria)).toEqual([['a holds'], ['b holds', 'the gate passes']]);
+  });
+
   it('onTaskRegistered is told of each started task once its row is there, before the next one waits; a throw fails nothing', async () => {
     const r = rig();
     const order: string[] = [];

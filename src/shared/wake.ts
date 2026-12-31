@@ -111,6 +111,8 @@ export interface HeldFanoutArgs {
   thread_id?: string;
   /** The bot's work item its tasks are linked to; no part of what they do. */
   work_item?: number;
+  /** When each task counts as done, one text per title (factory/doneMeans.ts). */
+  done_means?: string[];
 }
 
 /** A reason's dedupe key: enqueueing a reason whose key matches a kept,
