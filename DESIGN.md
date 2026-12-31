@@ -563,130 +563,116 @@ else (owner decision 2026-10-14): not the sidebar (the active workspace
 included), not Fleet's board, review queue or counts, not the rail and
 status bar badges, `fleet_triage` or the phone's sidebar.
 
-- **Layout (owner decision 2026-10-14, layout A):** the conversation list
-  is the Workspaces sidebar's column — 264px on `--bg-mantle`, the
-  sidebar's row metrics — and meets the body at one `--stroke` seam (the
-  one-boundary rule). The body is the chat on `--bg-base`, then, when one is
-  open, a 6px drag handle whose centre line is the one seam, then the
-  worker's terminal or a thread (45% / 55% by default). The three column
-  headers — the list's, the chat's name-pill row and the panel's — are one
-  44px band ending on the same line, with no rule under the chat's. Under an 800px-wide page (an
-  ~860px window) it is one column: the list first; choosing a conversation opens the chat over
-  it, with a round back button left of the name pill and, for a bot with workers, a round
-  workers button (an icon and the count) right of it that opens the bot's worker tree as a
-  popover, so a worker is reached without going back to the list.
-- **List:** the 16px title with Search, `⋯` (the page menu: Stop all
-  bots, when main offers it, which rests every bot the same way — its confirm
-  also says when routines of bots that are off pause too, each until the owner
-  resumes it — and Resume all while bots rest because of it) and `+` (a menu: Add bot — the Settings add
-  form in a dialog; the bot it adds is selected — Add team — the same
-  dialog with only the workspace and the repository (Add team, below) — and
-  New group chat) as 28px icon buttons, in every state
-  of the page; Search opens a filter field under the header (Escape closes
-  and clears it). The filter also matches message text; a row matched by its
-  messages shows the match in its preview line while the query stands. One row per conversation (8px 10px padding, inset 8px): a 32px avatar, the 13px/500 name
-  with the newest message's time, and one 12px muted preview line (the
-  owner's own as "You: …", a group's prefixed with who spoke; a bot whose
-  newest post is in a group, "In <group>: …"). Every bot is
-  a 1:1, and the rest are the **group chats the owner made** (owner
-  decision 2026-10-15, the reference messenger's model): no workspace has a
-  room by itself, however many bots it has, and no bot ever makes one. A
-  1:1 and a group are separate conversations, never mirrors: a 1:1 is its
-  own thread of the bot's room — what the owner and the bot say there, and
-  the work it starts there — and a group is its own thread too
-  (`group:<id>`) with the work started from it; neither shows the other. A
-  workspace whose General is no group's shows what its bots say there in
-  their 1:1s. Groups and bots follow by latest activity; nothing is pinned
-  (the workspace an earlier version made the HQ is a workspace like any
-  other). The selected row is the `--selection` pill
-  (10px radius), hover `--hover-fill`. A row with unread bot messages
-  (this session) carries a neutral count — a 16px `--selection-emphasis`
-  pill — and its preview in `--text-sub`; when the row needs the owner the
-  orange needs-you count shows instead.
+- **The look (owner decision 2026-12-31).** Bigger and calmer than the rest
+  of the app, on this page only: text 15px on a 24px line, secondary lines
+  13px / 18px, names and card titles at weight 600, generous rows. Cards and
+  bubbles are flat neutral fills without an outline, 20px round. Orange is only
+  the words "needs you", a dot or mark that says so and the counts, never a
+  border or a card's fill. One plain sentence and at most
+  one button per notice; the rest is behind **Details**.
+- **Shared parts**, in `bots.css`; every surface of the page is built from
+  them. `.wmux-bots-look` on a surface sets the type and turns the `Button`s
+  in it into pills: 34px (`sm`) or 44px (`md`) high, a neutral fill, the
+  primary in `--primary-fill`, what destroys on `--bots-no`, a light
+  red fill (4.5:1, bubbleTint.test.ts); no outline and no bevel. The working
+  rail keeps the app's sizes until its own part.
+  `RoundButton` (BotsParts.tsx) is a 36px round icon button on the raised fill
+  with a faint shadow; `pill` shows its label in words on a neutral fill.
+  `GroupCard` is a filled card with an optional head and action over raised
+  rows parted by hairlines; `.wmux-bots-tile` is a row's 36px icon tile.
+  `.wmux-bots-bubble` is a message.
+  Fills, on `.wmux-bots`: `--bots-fill` (text 7% on the page), `--bots-fill-2`
+  (12%, a button on a card), `--bots-raise` (white 10% on the page: a row on a
+  card, a round button). Not `--selection`, which looks redefine and which
+  means selected. Muted text on a fill is `--text-subtle`.
+- **Contract for the next part (not built yet): settings.** One page of
+  `GroupCard`s under 14px muted group names, no section nav: the character, the
+  name and the live line on top; a row is its name, at most one short line, and
+  its value with a chevron or a Switch; what is rarely used sits under
+  **Advanced**.
+- **Layout:** the conversation list is a 256px column on `--bg-mantle` that
+  meets the body at one `--stroke` seam. The body is the chat on `--bg-base`,
+  then, when one is open, a 6px drag handle whose centre line is the one seam,
+  then the **side panel**, 400px until it is dragged. It is the one place for
+  what is not the conversation: a worker's terminal, tasks that wait or can
+  resume, work items, files, activity, a thread, all suggestions. Closed until
+  the owner opens it; with nothing open there is none. Under an 800px-wide page (an
+  ~860px window) it is one column: the list first; a conversation opens over
+  it, with a round back button at the left of its header and, for a bot with
+  workers, a round workers button (an icon and the count) at the right that
+  opens the bot's worker tree as a popover.
+- **List:** the 20px / 700 title, then three round buttons in every state of
+  the page: Search, `⋯` without a raised fill (the page menu: Guest bots; Stop
+  all bots, when main offers it, whose confirm also says when routines of bots
+  that are off pause too; Resume all while bots rest because of it) and `+`
+  (Add bot, Add team, New group chat, New folder). Search opens a filter field
+  under the header (Escape closes and clears it) that also matches message
+  text; a row matched by its messages previews the match. A row is a 40px
+  avatar, the 15px / 600 name with the newest message's time in 12px, and one
+  13px muted preview line (the owner's own as "You: …", a group's prefixed
+  with who spoke, "In <group>: …" for a bot whose newest post is in a group);
+  11px 12px padding, 14px radius. While a bot works and nothing of it is
+  unread, the line says what it does now instead. The selected row is the
+  `--selection` fill, hover `--hover-fill`. At the end of the line sits the
+  orange needs-you count, else a neutral count of unread bot messages (this
+  session), 22px round.
+  Every bot is a 1:1; the rest are the **group chats the owner made** (owner
+  decision 2026-10-15). A 1:1 and a group are separate conversations, never
+  mirrors: each is its own thread with the work started from it
+  (`dm:<bot>`, `group:<id>`). A workspace whose General is no group's shows
+  what its bots say there in their 1:1s. They follow by latest activity;
+  only Needs you and folders stand above.
 - **Archive (owner decision 2026-10-21):** a deleted bot whose 1:1 holds
-  messages is not a row among the live conversations: under them, at the
-  list's foot, one muted 11px fold — "Archive", its count and a chevron, no
-  fill or rule — holds those 1:1s, folded until toggled (open while
-  searching or while one of them is open), in the list's row look with the
-  name muted and "(removed)". One opens read-only (no composer or profile);
-  under its note sits **Remove from Archive**, a destructive secondary that
-  asks in place (InlineConfirm: the chat leaves the list for good, its
-  messages stay saved and what it wrote in group chats keeps its name).
-  The tombstone stays, marked, so its cards keep its name and face.
-- **Folders (proposed):** the owner files live bots in named
-  folders, which sit above the unfiled conversations (and above Archive). A
-  folder's header is the Sidebar's settled-group header: a 12px/500 button in
-  70% `--text-main`, a disclosure chevron (right, turned 90° down while open),
-  the name and the count of its bots — no fill or rule, no uppercase or
-  tracking, no count drawn at zero, hover `--hover-fill`. Folders are the one
-  exception to the list's "nothing is pinned": they sit above the unfiled
-  rows. The header also carries the strongest mark of its bots, open or
-  collapsed: the orange needs-you count when any of them needs the owner, else
-  the neutral unread count, else nothing (the rows' own badges, summed; the
-  mark is in the header's accessible name). Open or collapsed is
-  the owner's and is kept; a search opens the folders holding a match and hides
-  the others. Inside a folder the rows are the list's rows, newest first,
-  one step in on the `--border-soft` guide the Sidebar's workspace groups
-  use (9px from the list edge, the rows 4px past it); the unfiled rows keep
-  the list's depth, so none reads as a member of the folder above it;
-  folders follow their newest member and an empty folder comes last, by name.
-  A bot is in one folder; a group chat and an Archive row are never filed.
-  Right-click or Shift+F10 / the Menu key on a bot row opens **Move to
-  folder** (each folder, New folder…, Remove from folder); on a header,
-  **Rename** (in place: Enter commits, Escape cancels, leaving the field
-  commits; 60 characters) and **Delete folder** (InlineConfirm; its bots go
-  back to the list, none is deleted). "+" also offers New folder. Folders are
-  the owner's alone: a bot never sees or changes one.
-  **Several at once (proposed):** selecting works like a file picker. The
-  open conversation's live bot is always selected: a plain click on a bot row
-  opens its chat and makes that bot the only one selected (and the anchor).
-  Ctrl-click (⌘-click on macOS) adds or drops another live bot and Shift-click
-  takes the range from the anchor, over the rows on screen (open folders, then
-  the unfiled ones); neither opens or changes the chat, and the open bot cannot
-  be dropped. Every selected row wears the same `--selection` highlight (no
-  check mark); a group chat or the Archive is never part of it, and opening
-  one starts over. Escape, or **Clear**, collapses back to the open bot, and
-  rows that leave the screen leave the selection. With one bot selected
-  nothing else appears; from two on, a slim text bar above the rows reads
-  "N selected", **Move to folder…** and **Clear** (no fill, no rule). The row
-  menu acts on the whole selection when opened on one of its rows, else on that
-  row alone. **Dragging** (native, as the Sidebar's workspace rows): a live
-  bot's row drags, a selected row drags the whole selection (two or more), any other row only itself; the dragged rows
-  dim, a folder (header or body) under the pointer takes `--hover-fill` on its
-  header as the drop mark, and dropping files them; dropping on the unfiled
-  rows (tinted `--hover-fill` likewise) takes them out of their folder. A drop
-  that would change nothing is not offered, and a drag from outside the list is
-  never accepted. The menu stays the keyboard path.
+  messages sits under one muted 13px fold at the list's foot ("Archive", its
+  count, a chevron; open while searching or while one of them is open), its
+  name muted with "(removed)". It opens read-only: no composer, no settings,
+  Files alone in the header; under its note **Remove from Archive**, a
+  destructive secondary that asks in place (the chat leaves the list for good,
+  its messages stay saved).
+- **Folders:** the owner files live bots in named folders above the unfiled
+  conversations. A folder's header is a 13px / 600 button: a chevron, the
+  name, the count of its bots (none at zero) and, open or collapsed, the
+  strongest mark of its rows (needs you, else unread), which is in its
+  accessible name too. No fill or rule; hover `--hover-fill`. Open or collapsed
+  is kept; a search opens the folders holding a match and hides the others.
+  Its rows are the list's rows, one step in on the `--border-soft` guide (9px,
+  the rows 4px past it), newest first; folders follow their newest member, an
+  empty one comes last. A bot is in one folder; a group chat and an Archive
+  row are never filed. Right-click or Shift+F10 / the Menu key on a bot row
+  opens **Move to folder** (each folder, New folder…, Remove from folder); on a
+  header, **Rename** (in place) and **Delete folder** (InlineConfirm; its bots
+  go back to the list). Folders are the owner's alone: a bot never sees one.
+  **Several at once:** the open conversation's live bot is always selected.
+  Ctrl-click (⌘-click on macOS) adds or drops another live bot, Shift-click
+  takes the range from the anchor over the rows on screen; neither changes the
+  chat. Selected rows wear the `--selection` fill. From two on, a slim text bar
+  above the rows reads "N selected", **Move to folder…** and **Clear**; Escape
+  clears too. The row menu acts on the selection when opened on one of its
+  rows. **Dragging** a live bot's row (a selected row takes the whole
+  selection) onto a folder or the unfiled rows files or unfiles it; the target
+  takes `--hover-fill`, a drop that changes nothing is not offered. The menu
+  stays the keyboard path.
 - **Workers in the list (owner decision 2026-10-14):** a bot's workers nest
-  under its row the way the Sidebar nests a workspace's fan-out tasks: an
-  indented row each on a `--stroke` guide under the avatar — the Sidebar's
-  status mark (running a muted dot, waiting on the owner the attention
-  ring, an error a cross, done a check, a task the owner stopped no mark
-  and the neutral word "Cancelled"; one still starting the running dot and
-  "Starting…"; one no task is known of no mark and "Not running", never a
-  check), the fan-out mark and the task's
-  title in 12px, what a worker waiting on input asks in the needs-you text,
-  and under it the branch with its `+N −N` diff counts. Live workers come
-  first, then ended tasks (done, failed or cancelled) while their workspace is still
-  open; a row drops off when its workspace is cleared. A fold toggle — the
-  count and a chevron — sits inside the bot row's right edge, under its
-  time. **The open conversation is one group** (the Sidebar's selected
-  workspace and its tasks): its row and its workers in a single rounded
-  `--selection` fill, no border and nothing boxed inside it; its workers are
-  unfolded, other bots' folded until toggled. A click shows the worker's
-  terminal in the panel beside that bot's chat (selecting the bot); the
-  worker shown there reads in the title weight beside its state mark — no
-  second fill. The panel never opens by itself — a new row with its running
-  dot is the signal. A worker row carries one dot, its state mark: the git
-  line shows the diff counts, not its clean dot. A group row lists none
-  (each worker sits under its bot once).
+  under its row on a `--stroke` guide under the avatar: the Sidebar's status
+  mark (running a muted dot, waiting on the owner the attention ring, an error
+  a cross, done a check; a cancelled or unknown one no mark and the word
+  "Cancelled" or "Not running"; a starting one the running dot and
+  "Starting…"), the fan-out mark and the task's title in 13px, what a waiting
+  one asks in the needs-you text, and the branch with its `+N −N` counts. Live
+  ones first, then ended ones while their workspace is open. A toggle (the
+  count and a chevron) sits at the row's right edge under its time. The open
+  conversation is one group: its row and its workers in a single `--selection`
+  fill, nothing boxed inside; its workers are unfolded, other bots' folded
+  until toggled. A click shows the worker's terminal in the panel beside that
+  bot's chat; the shown one reads in the title weight. The panel never opens by
+  itself. A group row lists none.
 - **Group chats (owner decision 2026-10-15):** the owner makes them — `+` ›
   New group chat opens a dialog: the workspace (those with bots), a name
   and a checkbox per bot of that workspace, with one muted line saying a
   group's bots are that workspace's only (they share it and its
   repository); a workspace with fewer than two bots says so and Create stays off,
   as it does with no name or fewer than two bots ticked. The group made
-  opens. A group's name pill opens the same dialog to rename it, change its
+  opens. A group's header opens the same dialog to rename it, change its
   bots, or Delete group (asked in place: its messages stay saved, the row
   goes). A group with nothing said yet reads "Write the first message:
   every bot here answers and introduces itself.", or, in a group with a
@@ -709,32 +695,21 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   the bots' content, like an emoji in a message, so the no-emoji rule for
   chrome does not apply. No colour, and nothing to click: a reaction is
   read, not answered.
-- **Avatars (owner decision 2026-10-16, the Mochi crew; replaces the
-  2026-10-14 shapes):** a bot's avatar is the picture the owner set for it —
-  the picture always wins — else its **Mochi character**, one of eight
-  (Loaf, Nova, Plume, Wink, Momo, Pip, Koa, Nub; "Mochi Orb Crew v2", drawn
-  by Grok). The character is the bot's **identity colour slot**: slot *i* of
-  `BOT_IDENTITY_HUES` is character *i*, whose body wears that colour, so each
-  character keeps its designed colour. The slot is per room, oldest bot
-  first, in a fixed spread order (teal, violet, magenta, blue, slate, then
-  the rest), so a room's bots never share a character while the eight last
-  and its first five read apart; a bot keeps its character while it exists.
-  The characters' own colours are the same on light and dark looks; the
-  bot's name keeps the identity colour mixed toward `--text-main`. The add
-  form's not-yet-made bot is a still, neutral grey mochi (`--text-muted`),
-  never an identity. One shared `BotAvatar`, the same character everywhere;
-  each instance owns its gradient ids, so repeats and hidden panels never
-  share one. **Motion** (the one perpetual avatar motion, owner-approved
-  with the art): at rest a character breathes, blinks on its own stagger and
-  makes one signature twitch every few seconds; while its bot is running
-  (`working`, passed only where it reads as "busy now": the list row and an
-  empty 1:1's intro) it hops and twitches quicker. Transform only. At 24px
-  and under it only blinks, working or not, so pills and stacks stay still.
-  An avatar off screen or in a hidden panel is paused, and
-  `prefers-reduced-motion` stops all of it. A room stacks two of its
-  bots' avatars and "+N" for the rest (the chat's centred pill shows up to
-  three overlapping in a row) — a group chat's, its bots'. A bot's presence dot (the room's presence
-  grammar; not reported is a hollow ring) sits on its avatar's corner.
+- **Avatars (owner decision 2026-10-16, the Mochi crew):** a bot's avatar is
+  the picture the owner set, else its **Mochi character**, one of eight (Loaf,
+  Nova, Plume, Wink, Momo, Pip, Koa, Nub; "Mochi Orb Crew v2", drawn by Grok).
+  The character is the bot's **identity colour slot**: slot *i* of
+  `BOT_IDENTITY_HUES` is character *i*, whose body wears that colour on every
+  look. The slot is per room, oldest bot first, in a fixed spread order, and a
+  bot keeps it while it exists. The add form's not-yet-made bot is a still grey
+  mochi. One shared `BotAvatar`; each instance owns its gradient ids.
+  **Motion** (the one perpetual avatar motion): at rest a character breathes,
+  blinks and makes one signature twitch every few seconds; while its bot runs
+  (the list row and the chat's header) it hops. Transform only. At 24px and
+  under it only blinks. Paused off screen; `prefers-reduced-motion` stops all
+  of it. Sizes: 40px in the list, 38px in the header, 20px beside a name above
+  a run. A group stacks two of its bots' avatars and "+N". A dot on the avatar's corner in the list only says a bot is
+  parked or stopped; every other state is words.
 - **Needs you:** the one coloured mark is the attention badge on a bot's
   row: its open questions, its open plan (its newest; an older plan left
   open is superseded) and open proposals, plus its workers waiting on the
@@ -752,47 +727,54 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   rail badge is the sum of the bot rows — one count, read from one model.
   While the bots are paused nothing on the page can be answered, so
   nothing is counted (rows and rail alike).
-- **Needs you home (owner decision 2026-12-22):** one row pinned at the
-  top of the list, above the folders (the second exception to "nothing is
-  pinned"; hidden while searching): a 32px round `--selection-subtle` icon in
-  the avatar's place, "Needs you", one muted line ("3 waiting on you" or
-  "Nothing waiting") and the orange needs-you count — the sum of the bot
-  rows' counts, the rail badge's own number. Chosen, it takes the chat's
-  place (the 44px header band with "Needs you"; the narrow layout's back
-  button): one 14px summary line, "3 things wait on you, from Lead, Dev.",
-  then one section per bot that waits, the newest first — a 12px/500 name
-  row (its 20px avatar, its name in its identity colour, the count in the
-  needs-you text, a muted **Open chat** at the end), its waiting cards
-  newest first drawn exactly as in its chat and answered right there, each
-  with its files (a file opens in the side panel beside the home) and
-  one 11px muted "Asked in <conversation> · <clock>" under it that opens
-  that conversation (the card's thread beside it), its blocked workflows as
-  their own cards with Cancel (one saved in a group with a link to it), and, first of all, the bot itself when an
-  error stopped it: the chat's stopped line (Stopped line, below) in one
-  needs-you-hairline row, with its button; then its workers
-  waiting on it, one needs-you-hairline row each (the needs-you dot, the
-  title, what it waits for in the needs-you text, **Open**; one stopped
-  with an error has the danger dot and "Stopped with an error" in red). A
-  section holds exactly what its row counts. With nothing
-  waiting: "Nothing waits on you right now." centred, and one muted hint.
-  While the bots are paused nothing waits (nothing can be answered).
-- **Chat:** a centred name pill (avatar, name, presence; a group's bot
-  count) in the chat's 44px header row, the messages under it with no rule
-  between. A group's pill opens its settings (Group chats, above); a bot's
-  pill, and a 28px ⚙ icon button at the header's right end (named and
-  titled "<name> settings"), open the bot's settings page (Bot settings
-  page, below) in place of the chat. There is no profile popover. The pill floats
-  centred at the top (a room's shows up to three of its bots' avatars
-  overlapping in a row); the narrow layout's back button stays on the left.
-  The messages, the rail and the composer sit in one column capped at
-  **44rem**, centred; while a side panel is open the column fills the
-  chat's width instead.
+- **Needs you home (owner decision 2026-12-22):** one row pinned at the top of
+  the list (hidden while searching): a 40px round neutral icon, "Needs you",
+  one muted line ("3 waiting on you" or "Nothing waiting") and the orange
+  count, the sum of the bot rows' and the rail badge's own number. Chosen, it
+  takes the chat's place under the same header (the icon and "Needs
+  you"): one summary line, "3 things wait on you, from Lead, Dev.", then one
+  section per bot that waits, the newest first: its 20px avatar and name, the
+  count in the needs-you text, a muted **Open chat**; its waiting cards newest
+  first, drawn as in its chat and answered right there, each with its files
+  and one muted "Asked in <conversation> · <clock>" that opens it; its blocked
+  workflows with Cancel; first of all the bot itself when an error stopped it
+  (Stopped line, below); then its workers waiting on it, each a filled row with
+  the needs-you dot, the title, what it waits for in the needs-you text and
+  **Open** (one stopped with an error has the danger dot and words). With
+  nothing waiting: "Nothing waits on you right now." centred, and one muted
+  hint. While the bots are paused nothing waits.
+- **Chat header:** one 64px bar, two lines, nothing floating over the
+  messages. At the left the 38px avatar and the name (16px / 600), one button
+  that opens the bot's settings page (a group's opens its dialog); under the
+  name a 6px dot and one 13px **live line**. It is one state, the first that
+  holds: Off; Stopped by an error, or Paused; Resuming…; "N waiting for your
+  approval" ("… your answer" when not all are approvals), the dot in
+  `--attention`, a press going to the next card that waits in this chat, oldest
+  first; "Waiting for your answer" when it waits elsewhere; "Working · 0:14" in
+  tabular figures, the dot in the bot's colour, or "Working on <task>" for a
+  live worker; Resting. A turn that runs in this conversation is a button: its
+  press shows the turn's line with **Stop** above the composer, and beside what
+  waits on the owner it stands too, so Stop is always one press away. While the
+  owner lets the bot type in a pane, "Controls a pane" stands after it (in place
+  of Resting) and opens that pane's own card (Take back, 30 min more). Its
+  presses are their own buttons, beside the settings one, not in it. A group's
+  line is "N bots", or its turns: "<bot> working · 0:14", "2 bots working". At
+  the right end: the narrow layout's workers, the **Terminal**
+  pill only while a worker of this conversation has one, one round button for the
+  side panel (it closes what is open, and opens the tab last used; a group chat
+  has it only for tasks with no terminal), and the settings. To-dos, files and
+  activity are the panel's tabs, never pills of the header; a card or a link that
+  leads to one opens it there. The owner's word for a bot's work items is
+  **to-dos** on the card, the tab and the panel; "work" is what a worker or a
+  turn does.
+  The messages, the turn's line and the composer sit in one column capped at 660px
+  (never past 720px), centred; beside a side panel the column fills the chat.
 - **Bot settings page (owner decision 2026-10-29):** a bot's settings
   live only here; Settings › Bots keeps what applies to every bot, and its
   bot rows are link rows ("Open settings ›") that open this page on the
   Bots page (while the bots are off the rows are disabled under one muted
   line, "Turn Bots on to change a bot's settings.", since the Bots page is
-  not there). Every way in (the chat's ⚙ and pill, Settings › Bots, any
+  not there). Every way in (the chat's ⚙ and header, Settings › Bots, any
   "Open settings") goes through one store ask (`openBotSettings`), so it
   lands on the page, never at the top of Settings. The page takes the
   chat's place in the body (the list stays; under the 800px layout it opens
@@ -1123,207 +1105,169 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   once another was picked, and a secondary Choose….
   Last, Your rules, one mono line each with a muted Remove that acts at
   once; empty lists are one muted line. No fills, no chips.
-- **Messages in runs (owner decision 2026-12-22, replacing the 2026-10-14
-  bubbles on the bot's side):** a bot's messages read as text on the page —
-  no fill, no border — across the column beside its avatar, the owner's on
-  the right in the user bubble's content-10% fill (20px radius, 10px 14px
-  padding, at most 75% of the column). A **run** — one author's messages,
-  each less than ten minutes after the last, nothing between them — shows,
-  in a room, the bot's name in 12px above its first message, and the bot's
-  28px avatar once, beside its first message (top-left, 10px from the
-  text); messages of a run sit 4px apart, runs 18px. Message text is 15px
-  with a 1.6 line height, paragraphs 10px apart; the composer's text is
-  15px/1.5. A bot's message longer than 900 characters or 14 lines folds to
-  its first 12 lines with a text-only **Show more** under it (no fade: the
-  cut is the fold), **Show less** once open; open is kept for the session.
-  The fold is measured: a message those lines already show, or all but one
-  line of it, is not folded, and the cut falls between lines, before a code
-  block or table it would run through (one that starts in the first third is
-  cut between its own lines), and before a heading it would leave last.
-  What is under the cut takes no focus.
-  A card that waits on the owner never folds. A 1:1
-  shows no name for its own bot (the pill names it); another bot speaking
-  in it (work its 1:1 started) is named as in a room. The full date and time is the
-  bubble's tooltip. A bot's kind word (Verdict, Report; a refusal's red, a
-  budget's yellow, a waiting card's needs-you text) and a verdict's word
-  sit in 11px muted at the top of its message; the title and body read as one
-  15px/1.6 `--text-main` text (folded past the limit above) — a question or
-  greeting card's body too; the owner's text is
-  markdown too. A GitHub pull request or issue link in a message is a
-  compact chip — its line mark, `#N` in mono and the title when a thread of
-  the room knows it — that opens that thread beside the chat, else the page
-  on GitHub. Code blocks have a fill and no border (one boundary), a muted
-  language label, a Copy that shows on hover or focus, and a 320px cap that
-  scrolls inside. An `html` block carries them on a row above it with a
-  compact **Preview / Code** segmented control, Code first (a block is often
-  a snippet); Preview draws the page in a sandboxed frame at the same cap,
-  on white, with one muted line under it: links are off. **A card that waits on the owner stays a distinct card
-  inside its run:** an open question is the room's own question card,
-  answered in place; a plan, a proposal, an approval, a key or a login
-  request waiting on the owner sits in a 14px-radius card whose only
-  boundary is the needs-you hairline, with its answers (one shared
-  component: a plan's Approve — the primary — Edit and Decline, a
-  proposal's Approve / Decline) under the title and the body (owner
-  decision 2026-12-22: what a yes does is read before the answers; an Edit
-  hides the body while it is open). A key request takes Enter key (the
-  primary) and, while no such key is stored, **I don't have this key**
-  (secondary, also in the dialog): it acts at once, closes the bot's open
-  requests for that key, and one notice in the chat says the bot is to
-  go on without it. A connection's key has no Enter key; one muted-sub line says to
-  enter it in Settings › Bots › Connections, and the one button is Close
-  request, stored or not. A key stored for other bots has no Enter key
-  either: one muted line says so, then **Allow this bot** (the primary)
-  and **Don't allow** (secondary); nothing is typed again. A request for an
+- **Messages (owner decision 2026-12-31, replacing the 2026-12-22 text on the
+  page):** a bot's messages are neutral bubbles on the left (`--bots-fill`, at
+  most 78% of the column, wider only for a code block or a table), the owner's
+  are on the right (at most 74%) in the bot's own colour as a tint: its
+  identity hue mixed into the page, 18% on light looks and 32% on dark, with
+  `--text-main` at 4.5:1 or better on it (bubbleTint.test.ts). In a group, and
+  for a removed bot, the owner's bubble is `--bots-fill-2`. 20px radius, 11px
+  16px padding. No avatar beside a message. A **run** is one author's messages,
+  each less than ten minutes after the last with nothing between: 4px apart,
+  runs 18px. Where the author is not plain (a group; another bot or a guest in
+  a 1:1; wmux's own request cards) a 20px avatar and the name stand above the
+  run, a bot's in its identity colour.
+  A bot's message longer than 900 characters or 14 lines folds to its first 12
+  lines with a text-only **Show more**; the cut falls between lines, before a
+  code block, table or heading it would break, what is under it takes no focus,
+  and a card that waits never folds. The full date and time is the bubble's
+  tooltip. A kind word (Verdict, Report; a refusal's red, a budget's yellow, a
+  waiting card's needs-you text) sits in 13px at the top. A GitHub pull request
+  or issue link is a chip that opens its thread beside the chat, else the page.
+  Code blocks have a fill and no border, a muted language label, Copy on hover
+  or focus and a 320px cap; an `html` block has **Preview / Code** above it,
+  Code first, the preview in a sandboxed frame on white with links off.
+- **Card grammar (a card that waits on the owner; owner decision
+  2026-12-31).** It stays in the conversation, where it was asked, and is
+  answered there: never a box at the composer, never sent to a terminal. A
+  filled card, 20px round, 16px padding, no outline, read top down: the title
+  (15px / 700); a 13px muted subtitle (its kind in the needs-you text; a branch
+  or a repository in mono); what is asked; facts as rows, label left and value
+  right; what must be known before pressing as a note on `--bots-fill-2`, 12px
+  round; then the buttons, 44px high and 14px round. One or two share the
+  width; three keep one line while they fit and wrap when not, none hidden.
+  Refusing (Deny, Decline, Don't allow, Not now) is neutral, the recommended
+  answer in the primary. Red is for a dangerous act only, one that cannot be
+  taken back (a release, a command the agent flags as dangerous), with the chat
+  view's grammar: Deny is the solid button, the go-ahead red on the light red
+  fill (owner decision 2027-01-01). What the owner must know
+  is never behind Details, and the delay before a press and the read-to-the-end
+  rule (`Room/steadyPress.ts`) read the cards' own hooks: restyle them, do not
+  nest them anew. "Open in Terminal" is a small link, only where the card
+  cannot be answered in place. An open question is the room's question
+  card, answered in place. A plan has Approve (the primary), Edit and Decline
+  (an Edit hides the body while it is open), a proposal Approve and Decline
+  (owner decision 2026-12-22: what a yes does is read before the answers).
+  A key request takes Enter key (the primary) and, while no such key is
+  stored, **I don't have this key** (secondary, also in the dialog): it acts at
+  once, closes the bot's open requests for that key, and one notice says the
+  bot goes on without it. A connection's key says to enter it in Settings ›
+  Bots › Connections and has only Close request. A key stored for other bots
+  has **Allow this bot** (the primary) and **Don't allow**. A request for an
   app takes **Connect…** (the primary; Go on… while a step runs, Pick tools…
-  once the list is there) and **Not now** (secondary, also in the dialog).
-  Its dialog (460px) says in wmux's words what the bot would get and which
-  account is used, follows the steps (the browser, the addresses wmux does
-  not know, reading the tools), then lists the reading tools with a tick each,
-  all ticked, and one sub line with the number left out; the bot's reason is
-  the last line, labelled as its own. An app that needs a setup first says so
-  there, and its primary is Open Connectors. Settings › Bots ›
-  Keys starts with one switch, **Lock all keys**, which acts at once both
-  ways; while it is on, one 12px sub line says how many workers already hold
-  a key, with **Stop them** (confirmed in place). The dialog says what the key is
-  and what it is for first, the environment variable's name after them. A plan names each
-  workspace by its name, never its id ("a workspace" when it is not one
-  here). The delivery line ("Sent to Lead", "Queued for Lead") sits under a
-  message sent from here; once the bot has taken the message up it stays
-  "Sent", whatever turn the bot runs later.
-- **Date and time, and new:** a centred 11px muted label with the weekday,
-  date and time in the reader's language ("Sun, Oct 11 · 8:37 PM", "10월
-  11일 (일) 오후 8:37"; the year only when it is not this one) at each new
-  day and after an hour's quiet; the label alone divides, no rule. A chat
-  opened again marks what arrived since it was last read to its end with a
-  muted "New" label and one `--stroke` hairline; what arrives while the
-  chat is in view is read as it lands and gets none. Scrolled up when
-  something arrives, a floating "N new" pill (the name pill's look) above
-  the composer goes back to the end. The read position is kept for the
-  session only.
-- **System lines:** a system card — a refusal and its reasons, a gate's
-  result, a task's end, an error — is a centred 11px muted line (a
-  refusal's kind word red, a budget's yellow) with its body folded to two
-  12px lines under Show more; a line with a body reads left as a whole
-  (header, body and chip), one alignment per line. Consecutive system cards of one thread merge
-  into one line naming the first three and "N events", the red and yellow
-  words kept; it opens into the lines themselves. A 1:1 holds the system
-  cards of its own thread; from before 1:1
-  threads (and, for a lone bot, from the room too) those naming the bot or
-  its task, or written in a thread it wrote in. Those of the work a 1:1 or a
-  group started — and main's lines about it there, "Finished: …" — are
-  steps of its work card (Threads), not lines (owner decision 2026-10-16).
-- **An app's answer:** while an app is looked up for the owner, one system
-  line says so ("Looking in Google Calendar") with **Stop** (secondary, sm)
-  under it; it goes once the look-up ends. The answer is a system line too
-  ("From Google Calendar"), never the bot's bubble, since the bot has not
-  seen it: its text shows whole, in the size and ink of a message, and none
-  of these lines is ever one of "3 events". It counts as unread and is the
-  chat's preview, as a bot's message is. Without an answer one line says why.
-  The report of a routine that reads apps is the same line ("Morning report ·
-  from Google Calendar, Gmail"; later than its time: "for 07:00"). One that
-  did not come says why, with **Sign in again** (primary) when that is it,
-  and **Run again** (secondary) beside it.
+  once the list is there) and **Not now**; its dialog (460px) says in wmux's
+  words what the bot would get and which account is used, follows the steps,
+  then lists the reading tools with a tick each and one line with the number
+  left out; the bot's reason is last, labelled as its own. An app that needs a
+  setup first says so there, and its primary is Open Connectors. Settings ›
+  Bots › Keys starts with **Lock all keys**, which acts at once both ways and
+  says how many workers already hold a key, with **Stop them** (confirmed in
+  place). The dialog says what the key is and what it is for before the
+  environment variable's name. A plan names a workspace by its name, never its
+  id. The delivery line ("Sent to Lead", "Queued for Lead") sits under a
+  message sent from here and stays "Sent" once the bot has taken it up.
+- **Date and time, and new:** a centred 13px muted label ("Today · 3:05 PM",
+  "Sun, Oct 11 · 8:37 PM"; the year only when it is not this one) at each new
+  day and after an hour's quiet, no rule. A chat opened again marks what
+  arrived since it was last read to its end with a muted "New" label and one
+  `--stroke` hairline; what arrives while the chat is in view gets none.
+  Scrolled up when something arrives, a floating "N new" pill above the
+  composer goes back to the end. The read position is kept for the session.
+- **Notices (owner decision 2026-12-31):** what wmux itself says in a chat — a
+  refusal, a gate's result, a task's end, an error, a bot held back — is one
+  plain sentence, at most one button, and **Details** for the rest: the full
+  text and its evidence. The sentence keeps the fact the owner needs (what
+  happened, until when, what to do); it is `botsPage.notice.<code>` where the
+  card's own title (`room.notice.<code>`, the phone's words too) is no such
+  sentence. With nothing to press it is a centred 13px muted line with its
+  time; with a button it takes a message's place on the left as a bubble in
+  `--text-sub`, the button under it, outlined so that it is no second bubble: it is
+  wmux speaking, so its accessible name
+  says wmux. A refusal's kind word is red, a budget's yellow, and a refusal's
+  short reason stays beside it. Consecutive ones of one thread merge into one
+  line: the one that matters most, whole (a refusal, what waits on the owner, a
+  spent limit, else the newest), then "and N more"; a press opens them all. A 1:1
+  holds the notices of its own thread; from before 1:1 threads (and, for a lone
+  bot, from the room too) those naming the bot or its task. Those of work the
+  conversation started are steps of its work card (Threads), not lines.
+- **An app's answer:** while an app is looked up for the owner, one notice says
+  so ("Looking in Google Calendar") with **Stop**; it goes once the look-up
+  ends. The answer is a filled card named for the app ("From Google
+  Calendar"), the column's width, its text whole in the messages' type: never
+  the bot's bubble, since the bot has not seen it, and never one of "3
+  events". It counts as unread and is the chat's preview. Without an answer one
+  line says why. The report of a routine that reads apps is the same card
+  ("Morning report · from Google Calendar, Gmail"; later than its time: "for
+  07:00"). One that did not come says why, with **Sign in again** (primary)
+  when that is it, and **Run again** beside it.
 - **Threads (owner decision 2026-10-14):** a thread other than General shows
-  in the timeline as its first card (its root) — a system line (a task's
-  start) as much as a message — carrying the thread's chip when its name
-  says something (a PR's or an issue's reference in mono, `acme/api#12`, or
-  a task's title, or for a coordinator's request thread the first line of
-  the owner's message that opened it; a bare kind such as "Request" is left
-  off a root) and,
-  when it has replies, "N replies · last 14:02" under it. The bot's newest
-  reply in a thread also shows in the timeline, marked "in thread" with the
-  thread's chip, so a finished task's answer is read without opening it. The chip or that line opens the thread in
-  a **side panel** beside the chat, and the timeline stays where it was:
-  one `--stroke` seam, a 40px header (the thread's name, Close), the root,
-  a muted "N replies" line, the replies as runs, and its own composer
-  ("Reply in thread") that posts into the thread; its "Approve N pending"
-  chip counts the thread's own cards. The other cards of the thread live in
+  in the timeline as its first card (its root), with the thread's chip when its
+  name says something (a PR's or an issue's reference in mono, a task's title,
+  the first line of the owner's request) and, when it has replies, "N replies ·
+  last 14:02" under it. The bot's newest reply in it also shows, marked "in
+  thread" with the chip. The chip or that line opens the thread in a **side
+  panel** beside the chat: its name and Close, the root, "N replies", the
+  replies as runs, and its own composer. The other cards of the thread live in
   the panel, except a card that waits on the owner, which also stays in the
-  timeline. A card posted where the bot talks with the owner about another
-  thread's subject (an approval in General about a PR) carries that
-  thread's chip too, and shows in its panel. Inside the panel no row names
-  the panel's own thread.
-  **Work handed off (owner decision 2026-10-16):** a thread the
-  conversation started (a coordinator's request thread, from a 1:1 or a
-  group) shows none of that: it is one **work card** at its root's place —
-  right after the delegating bot's message announcing it, when there is
-  one — inside that bot's run — 14px radius, a `--line` hairline and no
-  fill, a bubble's width at most. First, in 11px muted, the delegate's 16px
-  avatar, "Handed to <bot>" and "· <state>": a steady 6px muted dot and
-  Working (Waiting for review once its task reported), the needs-you dot and
-  text while anything in it waits on the owner, a success check and Done,
-  Failed in red, a neutral Cancelled. Then the work's name in 14px/500 (the
-  title the delegating bot gave it, else the first line of the owner's
-  request), the delegate's newest message in 13px `--text-sub` (two
-  lines at most), and a foot: the PR or issue chip, "N steps · last 15:12"
-  and a ghost Show steps ▾ (24px). It expands in place: a `--stroke`
-  hairline, the cards folded into it as one-line steps (time, the actor's
-  16px avatar or a system line's grey dot, its owner-facing words, a
-  refusal's red word kept), then Open thread and Hide steps ▴ — the one
-  toggle while it is open (the foot above keeps the chip and count). Expanded is
-  per card, for the session; folded by default. Its waiting cards still
-  show in the timeline, and Open thread shows the whole thread.
-  **No internal id in the owner's view:**
-  a task's, a request's or a routine's id is only in a chip's tooltip; a
-  routine card shows its schedule (never the instructions the bot gave
-  itself); a refusal shows its plain sentences (never the reason codes); a
-  line main wrote names a bot without a role tag ("Wmux Dev", not "Wmux Dev
-  (lead)").
-- **A routine that couldn't start:** its "Couldn't start" card takes one
-  secondary **Run again** under the text, the owner's Run now for that
-  routine. Once the run is queued the button gives way to a muted "Ran
-  again" line, so the card reads as done and takes no second use; a refusal
-  shows main's reason in red under the button. A Bots conversation shown
-  read-only (the bots are off) does not draw the button.
-- **Web sources:** a card a bot wrote after searching the web or reading a page carries up to 8
-  of the pages its searches returned, those it links first: one 11px muted
-  line under the bubble, "Sources" and the first three site names as links in
-  `--text-sub` (the page's title and address on hover), then "5 more", which
-  shows the rest in place. A card that links none of them ("Still looking")
-  has none; when no card does, the turn's last card gets them. The first run,
-  Add bot and Add team say in one 11px muted line that new bots can search
-  the web and that queries leave this computer.
+  timeline. A card about another thread's subject carries that thread's chip
+  and shows in its panel. Inside the panel no row names its own thread.
+  **Work handed off (owner decision 2026-10-16):** a thread the conversation
+  started is one **work card** right after the message announcing it: a filled
+  card, 78% of the column. First, in 13px, the delegate's 16px avatar, "Handed
+  to <bot>" and the state (Working with a steady muted dot, Waiting for review,
+  the needs-you dot and text, a success check and Done, Failed in red,
+  Cancelled); then the work's name at 600; the delegate's newest message in two
+  lines at most; and a foot: the PR or issue chip, "N steps · last 15:12" and
+  Show steps ▾. It expands in place into one-line steps, then Open thread and
+  Hide steps ▴; folded by default, kept for the session. Its waiting cards still
+  show in the timeline. A saved workflow is the same card.
+  **No internal id in the owner's view:** a task's, a request's or a routine's
+  id is only in a chip's tooltip; a routine card shows its schedule (never the
+  instructions the bot gave itself); a refusal its plain sentences (never the
+  codes); a line main wrote names a bot without a role tag.
+- **A routine that couldn't start:** its notice takes one **Run again**, the
+  owner's Run now for that routine. Once the run is queued a muted "Ran again"
+  stands in its place; a refusal shows main's reason in red under it. Not drawn
+  while the conversation is read-only (the bots are off).
+- **Web sources:** a card a bot wrote after searching the web or reading a page
+  carries up to 8 of the pages, those it links first: one 13px muted line under
+  the bubble, "Sources" and the first three site names as links (the page's
+  title and address on hover), then "5 more", which shows the rest in place. A
+  card that links none has none; when no card does, the turn's last card gets
+  them. The first run, Add bot and Add team say in one muted line that new
+  bots can search the web and that queries leave this computer.
 - **A bot held back in its conversation:** after a turn in which a bot was
-  refused something because its conversation has read outside text or
-  signed-in data, one system card says so and takes one secondary **Run it in
-  a new conversation** under the text. It sends the owner's message again,
-  photos with it, to a new conversation; the card then reads "Sent again" and
-  takes no second press. No card when a new conversation would be held back
-  the same way. Refusals and read-only as for Run again above.
-- **Working rail (owner decision 2026-10-14):** what is happening now sits
-  in one rail right above the composer, never at the end of the history.
-  Each bot whose turn runs, on one line: a steady 6px muted dot, "<name>
-  working · 0:14" (the elapsed time in tabular figures, ticking each
-  second), its queue ("2 queued") when it has one, and **Stop** — a neutral
-  secondary that interrupts the turn only (the settings page's Stop also ends the
-  bot's workers); the outcome is a toast. While a message of the owner's
-  waits behind the turn, the line also shows in the conversation it was
-  written in, with **Stop and send now** before Stop, a neutral secondary:
-  the turn ends and the queue goes on, oldest first ("earlier ones go first"
-  when something waits before the message). In the 1:1 with a Claude bot,
-  while a turn the owner started can take a message, **Add now** stands
-  before it, a neutral secondary: the waiting message goes into the running
-  turn, and the muted line under it says "Added", or "Will run next" when it
-  came too late. Waiting stays the default. Not on My Hermes. The workers themselves are rows
-  under their bot in the list (above), not here; the rail keeps only the
-  tasks the list cannot show — waiting for an agent slot, being started with
-  no workspace open yet ("Starting…"), or done and
-  resumable with their pane cleared — one 28px row each with Resume; three
-  rows, then "+N more". No spinner or shimmer. With nothing working it is
-  not drawn.
-- **Stopped line (owner-approved plan 2026-12-23):** while a bot is parked,
-  its 1:1 says why in one 12px line right above the composer, under the
-  working rail, with one button. Stopped by an error it does not leave by
-  itself: a steady 6px danger dot, the reason in `--text-sub` and the fix as
-  the primary — the engine error's own (Log in to Claude, Install Claude
-  Code, Open settings, Fix), else Resume. A fix that only opens something
-  gives way to Resume once opened, until the bot stops again; after a Log in
-  opened here, wmux resumes the bot by itself once it sees the sign-in land
-  (the default Claude sign-in only). Resting (paused
-  by the owner, at the usage limit until a time, out of turns): muted, no
-  dot, Resume as a neutral secondary. The words are one source with the
-  Needs you home and the settings page's strip. Not drawn while the bots, or
-  this bot, are off.
+  refused something because its conversation has read outside text or signed-in
+  data, one notice says a new conversation can do it, and that the bot gets the
+  message again without what it read here, with one **Run it in a new
+  conversation**. It sends the owner's message, photos with it; the notice then
+  reads "Sent again" and takes no second press. None when a new conversation
+  would be held back the same way.
+- **Above the composer (owner decision 2026-12-31, replacing the working rail of
+  2026-10-14):** at most one line. At rest the suggestion chips; the turn's line takes their
+  place while it shows. While a message of the
+  owner's waits behind a running turn, that turn has one filled line: a steady
+  muted dot, "<bot> working", the elapsed time in tabular figures, its queue ("2
+  queued"), then its buttons; the owner can open the same line for any turn of
+  the conversation from the header. **Stop** interrupts the turn only (the
+  settings page's Stop also ends its workers); the outcome is a toast. With a
+  waiting message, wherever it was written, **Stop and send now** stands before
+  Stop: the turn ends and the queue goes on, oldest first ("earlier ones go
+  first" when something waits before the message). In the 1:1 with a Claude bot,
+  while a turn the owner started can take a message, **Add now** stands before
+  it: the waiting message goes into the running turn, and the line under it says
+  "Added", or "Will run next" when it came too late. Not on My Hermes.
+- **Stopped line (owner-approved plan 2026-12-23):** while a bot is parked, its
+  1:1 says why in one 13px line above the composer, with one button. Stopped by
+  an error it does not leave by itself: a steady danger dot, the reason and the
+  fix as the primary (the engine error's own: Log in to Claude, Install Claude
+  Code, Open settings, Fix), else Resume. A fix that only opens something gives
+  way to Resume once opened; after a Log in opened here, wmux resumes the bot by
+  itself once it sees the sign-in land (the default Claude sign-in only).
+  Resting (paused by the owner, at the usage limit until a time, out of turns):
+  muted, no dot, Resume as a plain pill. The words are one source with the
+  Needs you home and the settings page. Not drawn while the bots, or this bot,
+  are off.
 - **Max calls per task (2026-12-11):** in the connection dialog, a remote
   HTTP connection that sends no key (no key, no Authorization or Cookie header: one
   that runs on a sign-in, whose calls go through wmux) has one stacked field
@@ -1357,34 +1301,46 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   TextArea, saved on blur), and Last looked (one 12px sub-text line: time,
   how long, how many, "· next <time>" muted) with a secondary Look now,
   which reads "Looking…" and is disabled while a look runs. In the bot's
-  chat, a Suggestions strip right above the working rail, with the rail's
-  padding: a collapsible 12px head ("Suggestions" and "Looked <time>" or
-  "Looking around…" muted), then one row per suggestion bordered in
-  `--line` (8px radius): title 13px, why 12px sub-text (two lines), the
-  link in 11px muted mono, a scan warning as an 11px sub-text line, and
-  Start (secondary) and Dismiss (ghost). Text only, no colour. Start puts
-  the ask in the message box unsent, and while its words are there one
-  11px muted line under the composer says it came from a suggestion. With
-  no suggestions and no look running the strip is not drawn.
+  chat, one row of **suggestion chips** above the composer: 36px,
+  `--bots-fill`, no outline, the newest first, the row scrolling sideways, a fade at its end. A
+  chip puts the ask in the message box unsent, and while its words are there
+  one muted line under the composer says it came from a suggestion. One with a
+  scan warning wears the caution mark, which says it. **See all** at the row's
+  end opens every suggestion in the panel beside the chat, a filled card each:
+  title, why, the link in muted mono, the warning, Start (as the chip) and
+  Dismiss. A running look with no suggestion yet is one muted line; none and no
+  look running, nothing.
 - **Worker panel:** a worker row in the list (and a Resume that started,
   or a notification about a bot's worker opened while the page is up)
   shows the worker's terminal in a panel beside the chat, on the Bots page,
-  and never switches the active workspace (owner decision 2026-10-14): a
-  44px header on one line — the worker's name in 13px/500, "· its state" in
-  11px (the needs-you text while it waits), a `⋯` menu (Open in Workspaces,
-  and Resume for an ended task that can resume) and Close as 28px icon
-  buttons — then one line saying what the worker does now (12px, plain
-  words) with "7 steps, 1:58" as a muted toggle at its end that lists the
-  newest steps under it (12px muted, the same kind in a row on one line),
-  and the terminal right under that, live and typed into in place. A running
-  worker's row in the list carries the same two as one 11px muted line. A
-  command shows its program ("npm test", "git commit" for a known few) and
-  never its arguments; a task with a signed-in connection shows
-  no names at all.
+  and never switches the active workspace (owner decision 2026-10-14). In the
+  44px header the panel's tabs, Terminal (Workers with only
+  tasks), To-dos, Files, Activity: 14px at 600 in `--text-sub`, no track, the
+  chosen one a filled pill in `--text-main` (a group chat's: the word Terminal),
+  and Close. Under it, the rest scrolling by itself in 42%
+  of the height, so nothing it says resizes the terminal,
+  its end faded over 24px, then a hairline and 8px before the terminal: the worker's name at 600 over its state (the
+  needs-you text while it waits) with a `⋯` menu (Open in Workspaces, Resume for
+  an ended task that can resume, Stop worker); what it does now on a filled
+  card, "Now · 7 steps, 1:58" over the words at 600; its newest four steps with
+  checks, the running one at 600 with a steady dot, the same kind in a row on
+  one line, Show more for the rest (a transcript holds no time per step, so only
+  the whole has one); what it was asked, open, on a fill of its own; then the
+  chat's work with no terminal on the screen, a filled row each: a task waiting
+  for a slot, being started, or open with a stopped worker, with **Resume**, and
+  in a group chat its other workers with Open. Then the terminal, live and typed
+  into in place. A running worker's row in the list carries what it does now and
+  the count as one 11px muted line. A command shows its program ("npm test",
+  "git commit" for a known few) and never its arguments; a task with a signed-in
+  connection shows no names at all. The header's Terminal opens the worker shown
+  last in the chat, else one that waits, else a running one; Ctrl+Shift+T (⌘⇧T)
+  does the same, and is the page's key only while the open chat has the button:
+  anywhere else it is no shortcut. With only tasks and no terminal the
+  panel holds those rows alone.
   The panel only views the worker: the pane's tab strip and its split,
   browser and zoom controls stay on Workspaces. A side panel and the chat
   share the area right of the list across the 6px drag handle on their seam
-  (also arrow keys when focused): the panel takes 55% by default, 30–75%,
+  (also arrow keys when focused): the panel is 400px until it is dragged, then up to 75%,
   never under 320px, the chat never under 360px; the share is kept per
   window. A drag moves a guide and applies the width on release, so the
   terminal is resized once. A bot worker's launch line clears the screen
@@ -1402,9 +1358,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   the move): the panel says so in one muted line, with Open in Workspaces
   (secondary).
 - **Work (2026-12-09):** what a bot took on — its work items — shows in
-  its 1:1's side panel, opened by a **Work** text button in the chat
-  header's right end (the 28px icon buttons' look, filled while open; a
-  second press closes it). Header: "Work" and Close. The items are a grouped
+  its 1:1's side panel, the **To-dos** tab, the one the header's panel
+  button opens first. The items are a grouped
   list, never columns: **Needs you**, **In progress**, **Waiting**,
   **Planned**, then the folded **Snoozed**, **Stale** and **Closed** (done
   and cancelled). A group header is 12px/500 `--text-sub` with its count
@@ -1449,12 +1404,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   at most 200px high with a scroll of its own; a muted last line says when
   they were cut. Nothing kept, no line. Not on the phone.
 - **Files (2026-12-25):** what a bot made, in one list in the same side
-  panel, opened by a **Files** text button beside Work. The panel's head
-  holds a segmented control, **Items | Files | Activity**, in the title's place (an
-  item's detail and a file keep their Back and title). In a chat
-  column under 560px (a side panel open, or a narrow window) one of the two
-  buttons stays: Work, or Files while the files show; the control leads to
-  the other. A removed bot has Files alone. Under the head a 28px filter (name or
+  panel, its **Files** tab (an item's detail and a file keep their Back and
+  title in the tabs' place). A removed bot has Files alone. Under the head a 28px filter (name or
   folder), then groups: Today, Yesterday, Last 7 days, then by month (12px/500
   `--text-sub`, no counts). A row: the file glyph, the name in 13px, the size
   muted at the right; under it in 11px muted where it is ("In the chat", "In a
@@ -1477,69 +1428,49 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   when there is no row, and at most one reason, the strongest, why wmux
   cannot tell more; with a gap in its records only the gap. Never a warning
   per row. Not for a removed bot, not on the phone.
-- **Work items in the chat (owner decision 2026-12-22):** each item also
-  shows in the bot's 1:1 as one card at the time the bot added it, drawn as
-  the item stands now, so a change updates the same card in place and adds
-  no line. It wears the work card's look (14px radius, a `--line` hairline,
-  no fill, the bot's 28px avatar beside it, never inside a run): first, in
-  11px muted, "Work item · <state>" with the state's mark (a steady muted
-  dot for Planned, In progress and Waiting, the needs-you dot and text, a
-  success check and Done, no mark for Cancelled) and, for a held worker,
-  "· usage limit until <clock>" or "· provider"; then the title in
-  14px/500; one 13px `--text-sub` line, two lines at most — what a
-  Waiting item waits on, else the bot's note; and a foot: its tasks' pull
-  requests (the PR chip with its state in words beside it, "· merged",
-  where the repository is known, else "PR #12 · merged"), "Updated
-  <clock>", and at the right end the links (the foot wraps, so they stay
-  in view) **See the question** (while it needs the owner and its question
-  is raised: the card in the chat, or its thread in the side panel; a card
-  not read yet opens the item's detail instead) and
-  **Open in Work** (its detail in the Work panel). Every open item shows;
-  a closed one only when it was added within the history the chat has
-  read (older ones stay in Closed). An item added while the chat is open
-  counts in the "N new" pill. A group chat shows none.
-- **Empty 1:1:** the bot's 48px face, "Start your chat with <name>", its
-  job in one muted line, and three first messages as chips (the composer's
-  chip style; without a repository they and the placeholder speak of its
-  files, not of issues) that fill the composer (they never send by themselves).
-- **Composer:** one rounded pill at the foot (22px radius, a `--line`
-  hairline, `--line-strong` while focused): "+" on the left — a menu of
-  first messages to put in the box (in a 1:1 also one that asks the bot to save
-  how it did something as a skill) and, in a group, the bots to address —
-  a muted picture button beside it (Attach photos: a PNG/JPEG picker), the
-  text ("Message <name>"; "Reply in thread" in a thread), the muted
-  dictation mic (see Dictation under Component Rules), and the
-  round primary send on the right. Photos (owner decision
-  2026-10-18) use Chat view's grammar: each staged photo is a chip above
-  the pill (thumbnail, name, × or Backspace at the start of the box removes
-  it), from the button, a paste or a drop on the page, at most four; a
-  refused one says why in the status line; a photo alone may be sent. The
-  owner's sent card shows them as thumbnails above its words (none for a
-  photo-only message) and a click opens one fitted in a dialog. A 1:1
-  message is addressed to that bot alone. A group's message goes to every
-  bot of the group (they may answer each other) — or, in a group with a
-  coordinator that is on and not paused, to that coordinator (and to any
-  bot waiting on the owner's answer in that thread), which hands the work
-  on (owner decision 2026-10-21) — unless bots are picked: the **recipients control**
-  right above the pill, a 24px chip "To: everyone ▾" ("받는 봇: 모두 ▾";
-  "To: <lead> ▾" in a group with a coordinator, without a fill since it is
-  the default; "To: <names>" in the `--selection-emphasis` fill once some
-  are picked) that opens a checkbox per bot of the group (the "+" menu's
-  popover place) with one muted line: none ticked goes to everyone (to the
-  lead, in a group with one), and the picks reset after each send. An `@`
-  and a group bot's name anywhere in the message ticks that bot too, and an
-  `@` naming no bot of the group is plain text (owner decision
-  2026-10-15). A reply in a thread the group started goes to the picked
-  bots or the whole group. Typing `@` and the start
-  of a name lists the group's bots that match in a popover over the box
-  (the "+" menu's place and rows, the caret staying in the box): the
-  arrows move, Enter, Tab or a click puts `@Name ` in, Escape closes. A bot that
-  is off says so under the box and sends nothing. While a bot's approval
-  request waits and its card is in the conversation — a group's view, or
-  the asking bot's 1:1 — an "Approve N pending" chip sits above the box,
-  whatever thread the card is in. The chip, like the owner's typed "ok",
-  approves only a merge or a close; a comment, a new issue or a request that
-  started from outside text is approved on its own card.
+- **Work items in the chat (owner decision 2026-12-22):** the bot's 1:1 also
+  shows what it took on, each item at the time the bot added it, drawn as the
+  item stands now, so a change updates it in place. Items with nothing between
+  them are one `GroupCard`: "2 to-dos" with **See all** (the Work panel), then a
+  row each: an icon tile (a success check once done), the title at 600, and one
+  13px line — the state (Needs you in the needs-you text; Planned goes unsaid
+  when there is a note, and is in the accessible name), then what a Waiting
+  item waits on ("usage limit until <clock>", "provider") or the bot's note. A
+  row opens the item's detail in the Work panel; its tooltip says when it
+  changed. Under it, only when there are any: its pull requests (the PR chip
+  with its state in words) and **See the question** (the card in the chat, or
+  its thread in the side panel; a card not read yet opens the detail). Every
+  open item shows; a closed one only when it was added within the history the
+  chat has read. New ones count in the "N new" pill. A group chat shows none.
+- **Empty 1:1:** "Start your chat with <name>", the bot's job in one muted line,
+  and three first messages as pills (without a repository they speak of its
+  files, not of issues) that fill the composer; they never send by themselves.
+- **Composer:** one filled pill at the foot, 52px high, 26px round, no outline
+  (`--line-strong` ring, 2px, while focused; 20px round once it grows past a line): "+" on the left, the text, the muted
+  dictation mic (see Dictation under Component Rules) and the round 36px primary
+  send, which stays Send while a turn runs. "+" is a menu: Attach photos (a
+  PNG/JPEG picker), first messages to put in the box (in a 1:1 also one that
+  asks the bot to save how it did something as a skill) and, in a group, the
+  bots to address. The box shows "Send a message" ("Reply in thread" in a
+  thread); its accessible name says to whom. Photos (owner decision 2026-10-18)
+  are chips above the pill (thumbnail, name, × or Backspace at the start of the
+  box removes it), from the menu, a paste or a drop on the page, at most four;
+  a refused one says why in the status line; a photo alone may be sent. The
+  sent message shows them as thumbnails above its words; a click opens one.
+  A 1:1 message is addressed to that bot alone. A group's goes to every bot of
+  the group, or, in a group with a coordinator that is on and not paused, to
+  that coordinator (and any bot waiting on the owner's answer in that thread),
+  unless bots are picked: the **recipients control** above the pill, a chip "To:
+  everyone ▾" ("To: <lead> ▾", "To: <names>" in the `--selection-emphasis` fill
+  once picked) that opens a checkbox per bot; the picks reset after each send.
+  An `@` and a group bot's name anywhere in the message ticks that bot; an `@`
+  naming no bot is plain text (owner decision 2026-10-15). Typing `@` and the
+  start of a name lists the matching bots over the box, the caret staying in it:
+  the arrows move, Enter, Tab or a click puts `@Name ` in, Escape closes. A bot
+  that is off says so under the box and sends nothing. While approval requests
+  wait in the conversation, an "Approve N pending" chip sits above the box; like
+  the owner's typed "ok" it approves only a merge or a close; a comment, a new
+  issue or a request that started from outside text is approved on its own card.
 - **Handed panes (2026-12-09, PR-17b):** a row in the bot settings page's
   Work section, above Wakes up on, on the 140px label row "Handed panes":
   one 12px line per pane handed to the bot (`#tag · workspace`, the hand
@@ -2885,8 +2816,8 @@ page, which takes files anywhere.
   file tree seams instead of beside them; the pane tab strip and the file
   tree header end on the same line.
 - A fill **or** a hairline, never both: user bubbles are fills without a
-  border; composers are a hairline without a fill (the
-  chat view's is a fill without a hairline); Fleet cards and selected
+  border; composers are a hairline without a fill (the chat view's and the
+  Bots composer are a fill without a hairline); Fleet cards and selected
   rows are fills; the sheet is an edge plus a faint shadow.
 - No boxes inside boxes: no inner card around a selected workspace's agents,
   no doubled container in a column, no dividers between toolbar buttons, no
@@ -2909,7 +2840,8 @@ always neutral (the fill ladder).
   needs you, caution and done — and each hue is mixed 72% with the look's
   `--text-main`, so it darkens on light looks and lightens on dark ones
   and reads as text on the page; a Mochi character's body wears its slot's
-  hue unmixed (2026-10-16). Identity colour never fills a surface, a row or a control, and never
+  hue unmixed (2026-10-16). The one surface it tints is the owner's bubble in
+  that bot's 1:1 (owner decision 2026-12-31); it fills no row or control and never
   marks a state. A removed bot keeps its colour, picture and name on the
   messages it wrote, its name followed by "(removed)".
 - **Agent identity colours** (owner approval 2026-11-03, agent marker
@@ -3033,7 +2965,8 @@ always neutral (the fill ladder).
   Figtree; the platform UI font for the earlier themes). **Monospace only
   for code, paths, activity lines and terminals** — a mono line means
   machine evidence, a sans line means someone talking.
-- **Chrome base: 13px / 400**, emphasis **500** (`--title-weight`); no
+- **Chrome base: 13px / 400**, emphasis **500** (`--title-weight`; the Bots
+  page has its own larger type, see Bots › The look); no
   uppercase or tracked labels in chrome except a look's group labels
   (Graphite's sidebar group heads, via `--group-case` / `--group-track`).
 - **Scale:** 11px metadata, chips and footers · 12px Fleet detail and
@@ -3572,6 +3505,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-23 | Owner-approved plan (one meaning for Stop): Stop for one bot becomes Stop and rest, and Stop all does the same for every bot, with Resume all in the page menu. This reverses the 2026-10-15 rule that routines a stop paused stay paused: resuming the bot from that rest brings them back at their next slot. A bot's own stop_my_work and turning the bots off keep that rule. |
 | 2026-12-25 | Owner decision: a finished pane can blink as a whole. Settings → Notifications → Finished pane: Border (default, as before), Whole pane three times, or Whole pane until I look; `--accent-green` at 18% on the shared status clock, off whenever the clock stands still | The owner likes the blinking border and wants the pane itself to blink; 18% keeps the terminal's default text at 6:1 or better in every look |
 | 2026-12-25 | Owner decision: a workspace can resume its agents by itself after a restart, chosen in its row menu (Resume agents after a restart); without a choice it follows the app setting. Through this choice Claude Code comes back in the permission mode it ran in, bypass included; through the app setting alone never in bypass | All or nothing did not fit: some workspaces should go on unattended after a reboot, others not |
+| 2026-12-31 | Owner decision (picked from mockups): the Bots page gets a bigger, calmer look of its own. The bot's name and one live line head the chat; its answers are neutral bubbles, the owner's wear the bot's colour as a tint; cards and bubbles are flat fills without an outline; a notice is one sentence with one button and Details; work items are a grouped list; the composer is filled, with photos in its "+". Replaces the 2026-12-22 text on the page, the name pill, the avatar beside each run and the needs-you hairline on the page's cards. The owner's written spec of the same day, which wins over the mockup: approvals stay in the conversation as cards of one grammar, the header is two compact lines, at most one line stands above the composer at rest, and one side panel holds the rest. Suggestions are a row of chips; the working rail is gone (the header says the time and opens the turn's Stop; a line stands above the composer only while the owner's message waits); one side panel holds the terminal, the tasks, files and suggestions. Settings as one page of grouped cards follows (Bots › Contract for the next part) | Two tidy rounds in November did not make the page pleasant: small type, outlines around everything and explanations of four lines in the chat |
 | 2026-12-31 | Owner decision (chat view, chosen from mockups): answers 16px on a 27px line, a settled turn as one sentence that says what it did, one flat fill, one composer control for agent, model, effort and permission with the permission always visible, approvals as a short filled card on the composer with two 44px buttons and no orange border, the kind of chat in a tooltip instead of a badge, and one ⋮ in a chat pane's header (Component Rules › Chat view). Replaces the 2026-11-25 and 2026-12-04 chat view rows where they differ and the 2026-10-24 badge for chat 2 | The view was small, busy and outlined: up to eight composer controls at 11px, an approval announced three times, and a bypass word that vanished in a narrow pane |
 
 ### Desktop conversation view

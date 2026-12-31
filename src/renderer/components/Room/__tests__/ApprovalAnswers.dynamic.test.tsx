@@ -168,6 +168,15 @@ describe('ApprovalAnswers', () => {
     expect(api.decide).toHaveBeenCalledWith({ requestId: 'apr-aaaaaaaa1', decision: 'approve', source: 'card' });
   });
 
+  it('an ordinary request has a neutral Deny; one that cannot be taken back has a solid Deny and a red go-ahead', async () => {
+    const looks = () => ['approval-deny', 'approval-approve'].map((id) => /ui-btn-(primary|secondary|danger-tinted)/.exec(container.querySelector(`[data-testid="${id}"]`)!.className)?.[1]);
+    for (const [action, want] of [['merge', ['secondary', 'primary']], ['release', ['primary', 'danger-tinted']], ['native_tool', ['primary', 'danger-tinted']]] as const) {
+      setApprovalsApiForTests(fakeApi([req({ action })]));
+      await render(createElement(ApprovalAnswers, { card: card(), t }));
+      expect([action, looks()]).toEqual([action, want]);
+    }
+  });
+
   it('a release offers no Always allow; paused shows no answers', async () => {
     setApprovalsApiForTests(fakeApi([req({ action: 'release', prNumber: undefined })]));
     await render(createElement(ApprovalAnswers, { card: card(), t }));

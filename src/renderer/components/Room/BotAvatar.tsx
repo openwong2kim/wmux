@@ -106,6 +106,12 @@ export function botIdentityColor(botId: string): string {
   return `color-mix(in oklab, ${hue} 72%, var(--text-main))`;
 }
 
+/** A bot's identity hue as it is (its character's body), for the owner's
+ *  bubble in its 1:1: bots.css mixes it into the page as a tint. */
+export function botHue(botId: string): string {
+  return BOT_IDENTITY_HUES[hueIndex(botId)];
+}
+
 /** A bot's character: the one of its identity colour slot (the same bot,
  *  the same character and colour). */
 export function botCharacter(botId: string): MochiCharacter {

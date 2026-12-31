@@ -99,18 +99,18 @@ export function KeyUseDetails({ use, pending, t }: { use: ApprovalKeyUse; pendin
           </li>
         )}
         {use.connections.map((c) => (
-          <li key={c.name} data-key-use-connection className="break-all">
+          <li key={c.name} data-key-use-connection className="wmux-bots-fact break-all">
             {t('room.approval.keyUse.connection', { name: c.name })} <span className="font-mono">{c.address}</span>
           </li>
         ))}
         {use.preset && (
-          <li data-key-use-preset className="break-words">
+          <li data-key-use-preset className="wmux-bots-fact break-words">
             {t('room.approval.keyUse.preset')} {WORKER_KINDS.has(use.preset) ? t(`room.approval.keyUse.kind.${use.preset}`) : <span className="font-mono">{use.preset}</span>}
           </li>
         )}
-        {use.repo && <li data-key-use-repo className="break-all">{t('room.approval.keyUse.repo')} <span className="font-mono">{use.repo}</span></li>}
-        {use.thread && <li className="break-all">{t('room.approval.keyUse.thread')} <span className="font-mono">{use.thread}</span></li>}
-        {use.checkout && <li className="break-all">{t('room.approval.keyUse.checkout')} <span className="font-mono">{use.checkout}</span></li>}
+        {use.repo && <li data-key-use-repo className="wmux-bots-fact break-all">{t('room.approval.keyUse.repo')} <span className="font-mono">{use.repo}</span></li>}
+        {use.thread && <li className="wmux-bots-fact break-all">{t('room.approval.keyUse.thread')} <span className="font-mono">{use.thread}</span></li>}
+        {use.checkout && <li className="wmux-bots-fact break-all">{t('room.approval.keyUse.checkout')} <span className="font-mono">{use.checkout}</span></li>}
       </ul>
       <span data-key-use-words className="text-[11px] text-[var(--text-muted)]">{t('room.approval.keyUse.botWords')}</span>
       <ul className="m-0 flex list-none flex-col gap-1.5 p-0">

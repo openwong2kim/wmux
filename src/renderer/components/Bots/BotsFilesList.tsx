@@ -24,23 +24,25 @@ type T = (key: string, vars?: Record<string, string | number>) => string;
 type Bridge = { workFolder?: Partial<Pick<ElectronAPI['factory']['workFolder'], 'files'>>; onBotEvent?: ElectronAPI['factory']['onBotEvent'] };
 const bridge = (): Bridge | undefined => (globalThis as { electronAPI?: { factory?: Bridge } }).electronAPI?.factory;
 
-export type SideView = 'items' | 'files' | 'activity';
+/** `worker`: its terminal and what it does, or the tasks with none. */
+export type SideView = 'worker' | 'items' | 'files' | 'activity';
 
-/** Items, Files or Activity, at the head of the panel. `focus`: it was used to get
+/** The worker (named by `worker`, while there is one to show), Items, Files or
+ *  Activity, at the head of the panel. `focus`: it was used to get
  *  here, so the keys go on in it. */
-export function SideTabs({ value, focus, t, onChange }: { value: SideView; focus: boolean; t: T; onChange: (v: SideView) => void }) {
+export function SideTabs({ value, focus, worker, t, onChange }: { value: SideView; focus: boolean; worker?: string; t: T; onChange: (v: SideView) => void }) {
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (focus) ref.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
   }, []);
   return (
-    <span ref={ref} className="flex min-w-0 flex-1">
+    <span ref={ref} className="wmux-bots-side-tabs flex min-w-0 flex-1">
       <SegmentedControl<SideView>
         value={value}
         onValueChange={onChange}
         ariaLabel={t('botsPage.side.view')}
         data-testid="bots-side-view"
-        options={[{ value: 'items', label: t('botsPage.side.items') }, { value: 'files', label: t('botsPage.files.open') }, { value: 'activity', label: t('botsPage.activity.open') }]}
+        options={[...(worker ? [{ value: 'worker' as const, label: worker }] : []), { value: 'items', label: t('botsPage.items.title') }, { value: 'files', label: t('botsPage.files.open') }, { value: 'activity', label: t('botsPage.activity.open') }]}
       />
     </span>
   );

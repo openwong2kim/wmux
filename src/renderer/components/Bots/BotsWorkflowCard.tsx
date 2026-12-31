@@ -1,8 +1,7 @@
 // ─── A bot's saved workflow, as one card (botsWorkflow.ts) ───────────────
 //
-// The work card's look (DESIGN.md › Bots › Threads): a 14px-radius card
-// whose only boundary is a `--line` hairline, no fill, colour on the state
-// only. First, in 11px muted, "Workflow · <state> · Step N of M": a steady
+// The work card's look (DESIGN.md › Bots › Threads): a filled card without
+// an outline, colour on the state only. First, in 13px muted, "Workflow · <state> · Step N of M": a steady
 // muted dot and Running, the needs-you dot and text while it is blocked
 // (it waits for the owner's review), a success check and Done, a neutral
 // "Cancelled by you". Then its title, why it stopped in plain words, and the

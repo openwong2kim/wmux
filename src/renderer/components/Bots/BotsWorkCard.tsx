@@ -2,8 +2,7 @@
 //
 // Owner decision 2026-10-16 (DESIGN.md › Bots › Threads): a thread the
 // conversation started shows as one work card inside the delegating bot's
-// run — a 14px-radius card whose only boundary is a `--line` hairline, no
-// fill. Folded: who it was handed to and the state (colour on the state
+// run — a filled card without an outline. Folded: who it was handed to and the state (colour on the state
 // only), the request's words, the delegate's newest message (two lines at
 // most), and the PR or issue chip, "N steps · last 15:12" and Show steps.
 // Expanded in place: the folded cards as one-line steps, then Open thread

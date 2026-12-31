@@ -58,7 +58,7 @@ export const SHORTCUT_ACTION_IDS = [
   'nextSurface', 'prevSurface', 'nextPane', 'prevPane',
   'focusUp', 'focusDown', 'focusLeft', 'focusRight',
   'focusUpAlt', 'focusDownAlt', 'focusLeftAlt', 'focusRightAlt',
-  'toggleSidebar', 'toggleFileTree', 'openSettings', 'toggleFleetView', 'toggleBotsView',
+  'toggleSidebar', 'toggleFileTree', 'openSettings', 'toggleFleetView', 'toggleBotsView', 'toggleBotsTerminal',
   'clearMultiview', 'openBrowser', 'openPrivateBrowser', 'addBookmark',
   'zoomIn', 'zoomOut', 'zoomReset',
   'mentionAgent', 'dictatePane',
@@ -207,6 +207,9 @@ export const WMUX_KEYMAP: readonly KeymapEntry[] = [
   { action: 'openSettings', combo: 'Ctrl+,', descriptionKey: 'settings.sc.openSettings' },
   { action: 'toggleFleetView', combo: 'Ctrl+Shift+A', descriptionKey: 'settings.sc.toggleFleetView' },
   { action: 'toggleBotsView', combo: 'Ctrl+Shift+J', descriptionKey: 'settings.sc.toggleBotsView' },
+  // The worker's terminal beside a bot's chat. Claimed only on the Bots page
+  // with one to show; anywhere else the key does what it did without this row.
+  { action: 'toggleBotsTerminal', combo: 'Ctrl+Shift+T', descriptionKey: 'settings.sc.toggleBotsTerminal' },
   { action: 'clearMultiview', combo: 'Ctrl+Shift+G', descriptionKey: 'settings.sc.clearMultiview' },
   { action: 'openBrowser', combo: 'Ctrl+Shift+L', descriptionKey: 'settings.sc.openBrowser' },
   // Chrome's incognito key (⌘⇧N on macOS).
@@ -351,7 +354,10 @@ export function defaultBindings(platform: NodeJS.Platform): ShortcutBinding[] {
 
 /** The bindings in force: the defaults with the user's overrides applied. */
 export function effectiveBindings(platform: NodeJS.Platform, overrides: ShortcutOverrides): ShortcutBinding[] {
-  const out = defaultBindings(platform).filter((b) => !(b.action in overrides));
+  // The Bots page's terminal key came after users could choose keys: one put
+  // on its combo before keeps it.
+  const chosen = new Set(Object.values(overrides));
+  const out = defaultBindings(platform).filter((b) => !(b.action in overrides) && !(b.action === 'toggleBotsTerminal' && chosen.has(b.combo)));
   for (const [action, combo] of Object.entries(overrides)) {
     if (isShortcutActionId(action) && typeof combo === 'string') out.push({ action, combo });
   }
@@ -608,6 +614,10 @@ export function customKeybindingsOn<T extends CustomKeyLike>(
   return customKeybindings.filter((kb) => kb.key === combo);
 }
 
+/** Claimed only on the Bots page, where no custom keybinding runs: the two
+ *  never meet. */
+const YIELDS_TO_CUSTOM: ReadonlySet<ShortcutActionId> = new Set<ShortcutActionId>(['toggleBotsTerminal']);
+
 /**
  * The built-in that owns `key`, so a custom keybinding recorded there would
  * never fire (#1885) — or null when nothing does. `bindings` are the
@@ -622,7 +632,7 @@ export function builtinOwning(
 ): ShortcutActionId | 'prefix' | null {
   const prefixKey = comboKeyFromCode(prefixKeyCode);
   if (prefixKey !== null && key === 'Ctrl+' + prefixKey) return 'prefix';
-  return bindings.find((b) => b.combo === key)?.action ?? null;
+  return bindings.find((b) => b.combo === key && !YIELDS_TO_CUSTOM.has(b.action))?.action ?? null;
 }
 
 /**
@@ -674,7 +684,7 @@ export function builtinCombosFor(
   platform: NodeJS.Platform,
   overrides: ShortcutOverrides = {},
 ): ReadonlySet<string> {
-  return new Set(effectiveBindings(platform, overrides).map((b) => b.combo));
+  return new Set(effectiveBindings(platform, overrides).filter((b) => !YIELDS_TO_CUSTOM.has(b.action)).map((b) => b.combo));
 }
 
 type DisplayModifier = 'Ctrl' | 'Alt' | 'Shift' | 'Meta';

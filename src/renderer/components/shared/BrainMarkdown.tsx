@@ -133,7 +133,8 @@ function RichCodeBlock({ code, lang, file, htmlPreview, chat }: { code: string; 
         {file ? <><span data-brain-md-code-file className="font-mono text-[var(--text-sub)]">{file}</span>{lang && <> · {lang}</>}</> : lang}
       </span>
     )
-    : lang && <span data-brain-md-code-lang className="text-[11px] text-[var(--text-muted)]">{lang}</span>;
+    // "text" says nothing about what is plain to see.
+    : lang && !/^(te?xt|plain(text)?)$/i.test(lang) && <span data-brain-md-code-lang className="text-[11px] text-[var(--text-muted)]">{lang}</span>;
   const pre = (
     <pre className="max-h-[320px] overflow-auto rounded-lg px-3 py-2 pr-20 font-mono text-[12px] leading-relaxed whitespace-pre bg-[color-mix(in_srgb,var(--text-main)_5%,transparent)] text-[var(--text-sub)]">
       {code}

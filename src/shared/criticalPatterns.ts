@@ -13,7 +13,7 @@
 export interface CriticalPattern {
   /** A plain text rule. Each row has either this or `test`. */
   regex?: RegExp;
-  /** A rule that needs more than one regex: it reads the text as commands. */
+  /** A rule that needs more than one regex: it reads the text as commands or lines. */
   test?: (text: string, shell: CommandShell) => boolean;
   riskLevel: 'review' | 'critical';
   /** Human-readable name of the action. Shown in UI, used as a dedup key. */
@@ -175,11 +175,81 @@ function psTreeDelete(words: string[], shell: CommandShell): boolean {
 const RD_VERBS: ReadonlySet<string> = new Set(['rmdir', 'rd']);
 const DEL_VERBS: ReadonlySet<string> = new Set(['del', 'erase']);
 
+// ─── Flags anywhere later on the command's line ──────────────────────────────
+// `git push\s+.*--force` as one regex reads the rest of the line again for
+// every `git push` on it, and `rm\s+.*-r.*-f` again for every `-r` too. Here a
+// line is read once, for where its flags are; each command on it then only
+// compares positions. The matches are the same.
+
+/** What `.` stops at. */
+const LINE_END = /[\n\r\u2028\u2029]/g;
+
+/** Where `flag` (a global regex) last starts in `line`, or -1. */
+function lastIndexOf(line: string, flag: RegExp): number {
+  let last = -1;
+  for (const match of line.matchAll(flag)) last = match.index ?? last;
+  return last;
+}
+
+/** Whether `flag` (a sticky regex) matches at `at`. */
+function startsAt(line: string, at: number, flag: RegExp): boolean {
+  flag.lastIndex = at;
+  return flag.test(line);
+}
+
+/**
+ * A rule for `command` (a global regex ending in `\s+`) followed by flags on
+ * its line. `readLine` gets the line from its first command on, line end
+ * included, and answers for any command on it by where that command's
+ * arguments start.
+ */
+function flagsOnLine(command: RegExp, readLine: (line: string) => (from: number) => boolean): (text: string) => boolean {
+  return (text) => {
+    let start = 0;
+    let end = -1;
+    let flagged: (from: number) => boolean = () => false;
+    for (const match of text.matchAll(command)) {
+      const from = (match.index ?? 0) + match[0].length;
+      if (from > end) {
+        LINE_END.lastIndex = from;
+        start = from;
+        end = LINE_END.exec(text)?.index ?? text.length;
+        flagged = readLine(text.slice(start, end + 1));
+      }
+      if (flagged(from - start)) return true;
+    }
+    return false;
+  };
+}
+
+/** `git\s+push\s+(?:.*--force|-f)\b` */
+const gitForcePush = flagsOnLine(/git\s+push\s+/gi, (line) => {
+  const force = lastIndexOf(line, /--force\b/gi);
+  return (from) => force >= from || startsAt(line, from, /-f\b/iy);
+});
+
+/** `git\s+clean\s+.*-f\b` */
+const gitCleanForce = flagsOnLine(/git\s+clean\s+/gi, (line) => {
+  const force = lastIndexOf(line, /-f\b/gi);
+  return (from) => force >= from;
+});
+
+/** `\brm\s+(?:.*-r.*-f|-f.*-r|-rf|-fr)\s+` */
+const rmRecursiveForce = flagsOnLine(/\brm\s+/gi, (line) => {
+  const force = lastIndexOf(line, /-f(?=\s)/gi);
+  const recursive = lastIndexOf(line, /-r(?=\s)/gi);
+  // The last `-r` that ends before the last `-f `.
+  const pair = force < 0 ? -1 : lastIndexOf(line.slice(0, force), /-r/gi);
+  return (from) => pair >= from
+    || startsAt(line, from, /-(?:rf|fr)\s/iy)
+    || (recursive >= from + 2 && startsAt(line, from, /-f/iy));
+});
+
 export const CRITICAL_PATTERNS: CriticalPattern[] = [
-  { regex: /git\s+push\s+(?:.*--force|-f)\b/i,          riskLevel: 'critical', label: 'git push --force' },
+  { test: gitForcePush,                                 riskLevel: 'critical', label: 'git push --force' },
   { regex: /git\s+reset\s+--hard\b/i,                   riskLevel: 'critical', label: 'git reset --hard' },
-  { regex: /git\s+clean\s+.*-f\b/i,                     riskLevel: 'critical', label: 'git clean -f' },
-  { regex: /\brm\s+(?:.*-r.*-f|-f.*-r|-rf|-fr)\s+/i,   riskLevel: 'critical', label: 'rm -rf' },
+  { test: gitCleanForce,                                riskLevel: 'critical', label: 'git clean -f' },
+  { test: rmRecursiveForce,                             riskLevel: 'critical', label: 'rm -rf' },
   { test: (t, sh) => someCommand(t, sh, cmdRecursiveDelete(RD_VERBS)),  riskLevel: 'critical', label: 'rmdir /S' },
   { test: (t, sh) => someCommand(t, sh, cmdRecursiveDelete(DEL_VERBS)), riskLevel: 'critical', label: 'del /S' },
   { test: (t, sh) => someCommand(t, sh, psTreeDelete),                  riskLevel: 'critical', label: 'Remove-Item -Recurse' },
