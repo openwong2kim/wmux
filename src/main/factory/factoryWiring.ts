@@ -56,7 +56,7 @@ import type { BotGroup } from '../../shared/botGroup';
 import type { RoomCard, ThreadId } from '../../shared/room';
 import type { WakeItem } from '../../shared/wake';
 import type { FactorySettings } from '../../shared/factorySettings';
-import { GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, dmThreadId, inAnotherBotsDm, isGuestSourcedCard, parseThreadId, taskThreadOf } from '../../shared/room';
+import { ROOM_LIMITS, dmThreadBot, dmThreadId, inAnotherBotsDm, isGuestSourcedCard, parseThreadId, taskThreadOf } from '../../shared/room';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle } from './factoryHost';
 import { getFactLog, type FactLog } from './factLog';
 import { noticeBot } from './botNotices';
@@ -78,7 +78,7 @@ import { botResearchRoot } from './botFolderPath';
 import { capBody, getRoomWriter, oneLine, setFactoryRoomPorts, type FactoryRoomPorts, type RoomBotHookEvent, type RoomWriter, type RunningWake } from './roomWriter';
 import { getBotRuntime, setBotRuntimePorts } from './BotRuntime';
 import { placeSources } from './botWeb';
-import { addNowOf, ownerWordsOf } from './ownerAsked';
+import { addNowOf, ownerCardProof, ownerWordsOf } from './ownerAsked';
 import { startedBefore } from './earlierRuns';
 import { offerFreshRun } from './freshRun';
 import { getHandoffRouter, summarizeHandoff } from './handoffRouter';
@@ -441,7 +441,9 @@ export function runningWakeOf(botId: string): RunningWake | null {
   const ownerCardId = r.kind === 'human' ? humanCardIdOfRun(r.runId) : null;
   const taskHandoff = taskWakeHandoff(r, (id) => getTaskLedger().get(id));
   const since = getBotRuntime()?.currentTurn(botId)?.startedAt;
-  const message = getBotRuntime()?.currentMessage(botId);
+  // Only words the owner wrote on a card of theirs: main queues `human` wakes of
+  // its own too (a settled key request, a plan's answer).
+  const message = ownerCardProof(getBotRuntime()?.currentMessage(botId) ?? null, getRoomWriter());
   return {
     wakeId: item.id,
     attempt: Math.max(1, item.attempts),
@@ -452,8 +454,7 @@ export function runningWakeOf(botId: string): RunningWake | null {
     ...(taskIds.size === 1 ? { taskId: [...taskIds][0] } : {}),
     ...(ownerCardId ? { ownerCardId } : {}),
     ...(r.kind === 'human' && r.fresh ? { sentAgainAt: item.enqueuedAt } : {}),
-    ...(since !== undefined && message?.reason.kind === 'human' && !message.reason.room
-      ? { readBack: { wakeId: message.id, threadId: message.threadId ?? GENERAL_THREAD, since } } : {}),
+    ...(since !== undefined && message ? { readBack: { wakeId: message.wakeId, threadId: message.threadId, since } } : {}),
   };
 }
 

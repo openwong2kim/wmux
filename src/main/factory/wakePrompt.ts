@@ -588,8 +588,8 @@ export function buildWakePrompt(input: WakePromptInput): string {
         lines.push('', 'You have not spoken in this group chat yet: when you answer, begin with one short line that introduces you (your name and what you do), then answer the message.');
       }
       // Not where it would use up a group round's two cards, nor from several
-      // bots at once: the next one's wake would show it as an answer given.
-      if (!r.room && (!group || isCoordinatorBot(profile))) lines.push('', READ_BACK_LINE);
+      // bots at once, nor for words main queued itself (no owner card: no run).
+      if (r.runId && !r.room && (!group || isCoordinatorBot(profile))) lines.push('', READ_BACK_LINE);
       break;
     case 'mention': {
       const h = input.handoff;

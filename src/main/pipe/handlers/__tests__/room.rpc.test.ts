@@ -738,7 +738,7 @@ describe('an instruction said back (RoomPostParams.readBack)', () => {
       r.begin(`rb-${next}`);
       await r.back('I will write the draft.');
       r.begin(`rb-${next}`, next);
-      expect(await r.back('I\'ll write that draft.')).toMatchObject({ ok: true, duplicate: true, card: { title: 'I will write the draft.' } });
+      expect(await r.back('I\'ll write that draft.')).toMatchObject({ ok: true, duplicate: true, card: { title: 'I will write the draft.' }, message: expect.stringContaining('Post the result without read_back') });
       // A result marked by mistake is refused on a rerun too, never swallowed as that card.
       expect(await r.back('The draft is ready.')).toMatchObject({ ok: false, code: 'not_now' });
       expect(await r.post('The draft is ready.')).toMatchObject({ ok: true, card: { title: 'The draft is ready.' } });
@@ -801,6 +801,12 @@ describe('an instruction said back (RoomPostParams.readBack)', () => {
     placeSources(r.dev.id, r.writer);
     expect(r.writer.get('ws1', card.id)?.sources).toBeUndefined();
     expect(r.writer.get('ws1', answer.card.id)?.sources).toEqual([page]);
+    // A turn with no answer leaves them nowhere.
+    r.begin('rb-31');
+    noteWebPage(r.dev.id, page);
+    const alone = await r.back('I will look.');
+    placeSources(r.dev.id, r.writer);
+    expect(r.writer.get('ws1', alone.card.id)?.sources).toBeUndefined();
   });
 
   it('is refused, with why, in any other turn and thread; an operator\'s post takes no notice of it', async () => {

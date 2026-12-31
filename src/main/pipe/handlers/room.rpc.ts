@@ -492,7 +492,10 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     if (!r.duplicate && !readBack && sourcesTurn(bot.botId) === turn) noteCardAfterSearch(bot.botId, { workspaceId: r.card.workspaceId, id: r.card.id }, sources !== undefined);
     // A repeat brings back the words of an earlier attempt.
     if (r.duplicate) markReader(bot.botId, [r.card]);
-    const answer = { ...r, card: cardForBot(r.card) };
+    const answer = {
+      ...r, card: cardForBot(r.card),
+      ...(readBack && r.duplicate ? { message: 'An earlier run of this turn said it back on this card, so nothing new was posted. Post the result without read_back.' } : {}),
+    };
     // The card's own addressees wake (a repeat of the post routes the same
     // ones again, which the router answers from its records: no bot wakes
     // twice for one card).
@@ -608,10 +611,10 @@ const runKey = (m: NonNullable<RunningWake['readBack']>): string => `${m.wakeId}
  *  round. A rerun of the turn may post it again and gets the first card. */
 function readBackRefusal(ports: Partial<FactoryRoomPorts>, bot: BotBinding, said: RunningWake['readBack'], threadId: ThreadId, signedIn: boolean): string | null {
   if (!said || threadId !== said.threadId || inGroupRound(ports, bot, threadId) || (signedIn && threadId !== dmThreadId(bot.botId))) {
-    return 'read_back is not for this turn or thread. Nothing was posted: go on with the work without saying it back.';
+    return 'read_back is not for this turn or thread. Nothing was posted: go on with the work, and post its result without read_back.';
   }
   return saidBack.get(bot.botId) === runKey(said)
-    ? 'you said it back already. Nothing was posted: go on with the work, and give its result without read_back.' : null;
+    ? 'you said it back already. Nothing was posted: go on with the work, and post its result without read_back.' : null;
 }
 
 /** Whether a bot's post in a thread is a line of a group chat's round

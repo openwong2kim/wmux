@@ -55,7 +55,7 @@ describe('buildWakePrompt — a message that asks for a skill', () => {
 describe('buildWakePrompt — an instruction is said back before the work', () => {
   const SAID = 'say it back before you start';
   const item = (reason: WakeItem['reason'], attempts = 1): WakeItem => ({ id: 'w-1', botId: profile.id, workspaceId: 'ws1', reason, priority: 0, enqueuedAt: 1, attempts, state: 'running' });
-  const human = { kind: 'human', text: 'Write the reply by Friday', source: 'desktop' } as const;
+  const human = { kind: 'human', text: 'Write the reply by Friday', source: 'desktop', runId: 'run-c-1' } as const;
   const group = { name: 'Ship it', memberIds: [profile.id], spoke: true };
   const coordinator: BotProfile = { ...profile, template: 'coordinator', role: 'moa' };
 
@@ -85,6 +85,8 @@ describe('buildWakePrompt — an instruction is said back before the work', () =
       { kind: 'checkback', items: [1] } as WakeItem['reason'],
       { kind: 'held_fanout', titles: ['T'], heldAt: 1 } as WakeItem['reason'],
     ];
+    // Main's own words to the bot (a settled key request, a plan's answer) name no owner card.
+    others.push({ kind: 'human', text: 'I approved your plan', source: 'desktop' });
     for (const reason of others) expect(buildWakePrompt({ item: item(reason, 2), profile }), reason.kind).not.toContain(SAID);
   });
 
