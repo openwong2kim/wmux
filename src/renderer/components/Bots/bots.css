@@ -542,6 +542,8 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
   overflow-y: auto;
   overflow-x: hidden;
   padding: 8px 28px 18px;
+  /* The column stays over the composer with a scrollbar beside it. */
+  scrollbar-gutter: stable both-edges;
 }
 /* The conversation's column: capped at 660px and centred, so a wide window
    does not spread the messages edge to edge. */
@@ -556,6 +558,7 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
    avatar beside them. Runs sit 18px apart, a run's messages 4px. */
 .wmux-bots-msg { display: flex; min-width: 0; padding-top: 18px; }
 .wmux-bots-msg.is-continuation { padding-top: 4px; }
+.wmux-bots-msg.is-continuation:has(.wmux-bots-waiting, .wmux-bots-work) { padding-top: 8px; }
 .wmux-bots-msg.is-owner { justify-content: flex-end; }
 .wmux-bots-msg-main {
   display: flex;
@@ -630,6 +633,7 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
 .wmux-bots-waiting .wmux-bots-kind { margin: 0; line-height: 19px; font-weight: 400; }
 .wmux-bots-waiting .wmux-bots-prose.mt-1 { margin-top: 10px; }
 .wmux-bots-waiting blockquote { margin: 10px 0; padding: 12px 14px; border: 0; border-radius: 12px; background: var(--bots-raise); color: var(--text-main); }
+.wmux-bots-waiting [data-brain-md-code] pre { border-radius: 12px; background: var(--bots-raise); color: var(--text-main); }
 .wmux-bots-waiting .wmux-bots-fact { display: flex; justify-content: space-between; gap: 16px; font-size: 14px; line-height: 21px; }
 .wmux-bots-waiting .wmux-bots-fact > span { min-width: 0; text-align: right; color: var(--text-main); }
 .wmux-bots-waiting [data-key-use-text] { border: 0; border-radius: 12px; background: var(--bots-raise); padding: 10px 12px; }
