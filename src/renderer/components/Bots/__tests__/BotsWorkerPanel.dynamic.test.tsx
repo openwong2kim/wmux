@@ -54,7 +54,7 @@ describe('BotsWorkerPanel', () => {
     const before = w.electronAPI;
     cleanups.push(() => { w.electronAPI = before; });
     let kept: unknown = { ok: true, text: '**Fix** <b>it</b>\nnow', cut: true };
-    const taskAsked = vi.fn(async () => kept);
+    const taskAsked = vi.fn(async (_taskId: string) => kept);
     w.electronAPI = { factory: { taskAsked } };
     const panel = (taskId?: string) => <BotsWorkerPanel workspaceId="t1" hosted name="fix login" state={null} attention={false} {...(taskId && { taskId })} t={t} onClose={() => undefined} />;
     const el = mount(panel('wtask-1'));
