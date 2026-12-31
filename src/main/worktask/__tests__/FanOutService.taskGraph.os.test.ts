@@ -111,7 +111,7 @@ describe('FanOutService task graph', () => {
   it('a bot task\'s row holds the list its prompt names, the prompt and the push read it alike, and a list the owner read is marked', async () => {
     const { service } = makeService();
     const files = [['src/api/**', 'docs/*.md'], ['src/ui']];
-    const bot = { kind: 'bot' as const, botId: 'bot-1', tainted: false };
+    const bot = { kind: 'bot' as const, botId: 'bot-0000aaaa', tainted: false };
     const r = await service.start({ ...req, caller: bot, files });
     expect(r.ok).toBe(true);
     const prompts = r.tasks.map((t) => fs.readFileSync(path.join(plan(t.taskId!.slice(-8)).metaDir, 'prompt.md'), 'utf8'));

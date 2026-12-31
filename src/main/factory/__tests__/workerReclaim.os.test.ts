@@ -955,6 +955,7 @@ describe('a research task (scratch folder, no worktree)', () => {
   });
 
   it('a resume\'s `add files:` line counts once its words got in, judged by the wake that asked', async () => {
+    const TASK = 'wtask-abc-12345678';
     const store = ReclaimedWorkers.at(dir);
     await reclaimWorker(reclaimPorts(store, [session()]).ports, row('completed'), 'completed');
     let tainted = false;

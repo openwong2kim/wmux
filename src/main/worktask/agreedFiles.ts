@@ -83,7 +83,8 @@ async function outsidePaths(run: Run, url: string, input: AgreedFilesInput & { d
   const outside = pathsOutsideAgreed(input.files, changed, ignoreCase);
   if (!outside.some((c) => fragmentFolderOf(c))) return { outside, base: bases[0] };
   const kept = new Set((await need(['ls-tree', '-d', '-z', '--name-only', tip, '--', ...FRAGMENT_FOLDERS], 'the changelog folder could not be read')).split('\0'));
-  return { outside: outside.filter((c) => !kept.has(fragmentFolderOf(c) ?? '')), base: bases[0] };
+  const goesAlong = (folder: string | null): boolean => folder !== null && kept.has(folder);
+  return { outside: outside.filter((c) => !goesAlong(fragmentFolderOf(c))), base: bases[0] };
 }
 
 /** Why main does not push `input.sha`, or null when all it changes is in the
