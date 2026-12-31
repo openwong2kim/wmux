@@ -8021,6 +8021,7 @@ export const en = {
   'botsPage.settings.workers': "Workers",
   'botsPage.settings.advancedLine': "Workers, what wakes it, command history, export, delete",
   'botsPage.settings.advancedLineOwn': "Handed panes, workspace, export, delete",
+  'botsPage.settings.stopLine': "Ends its turn and its workers now. Pause lets them finish.",
   'botsPage.settings.deleteLine': "This cannot be undone. Its messages and its work folder stay.",
   'botsPage.settings.stripTurns': "Today: {used} of {max} turns",
   'botsPage.settings.jobHint': "The bot also rewrites its job when you give it a new one in chat.",

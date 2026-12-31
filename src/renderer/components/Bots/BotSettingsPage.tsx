@@ -474,7 +474,13 @@ export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, 
           </Group>
 
           <Group id="more" name={t('botsPage.settings.section.more')}>
-            {!readOnly && <div className="wmux-bot-settings-act"><StopBot row={row} port={stopPort} t={t} /></div>}
+            {!readOnly && (
+              <div className="wmux-bot-settings-act">
+                <StopBot row={row} port={stopPort} t={t} />
+                {/* Beside the Pause on top: what this one does more. */}
+                {stopPort.stopBot && bot.enabled && <p data-stop-line className="wmux-bot-settings-line">{t('botsPage.settings.stopLine')}</p>}
+              </div>
+            )}
             <button type="button" data-bot-settings-advanced aria-expanded={advanced} aria-controls={advancedId} onClick={() => setAdvanced((v) => !v)} className={`wmux-bot-settings-head ${FOCUS_RING}`}>
               <span className="wmux-bot-settings-text">
                 <span className="wmux-bot-settings-name">{t('botsPage.settings.section.advanced')}</span>

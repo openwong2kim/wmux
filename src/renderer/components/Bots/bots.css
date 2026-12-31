@@ -1127,7 +1127,16 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
    top left, the one Pause or Resume at its top right, Save under it once
    something changed. A row: its name and one line, then its value and a
    chevron or its control; what it opens stands under it. */
-.wmux-bot-settings { container-type: inline-size; container-name: botsettings; }
+.wmux-bot-settings {
+  container-type: inline-size;
+  container-name: botsettings;
+  /* The ground is the fill and the cards are raised on it, with no ring. The
+     step holds in every look and a custom theme (settingsGround.test.ts). */
+  background: var(--bots-fill);
+  --bots-raise: color-mix(in srgb, white 12%, var(--bg-base));
+  --text-muted: var(--text-subtle);
+}
+.wmux-bot-settings .wmux-bots-group { padding: 0; background: transparent; }
 .wmux-bots-round.wmux-bot-settings-back { position: absolute; left: 16px; top: 14px; z-index: 2; }
 .wmux-bot-settings-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scroll-padding-top: 64px; outline: none; }
 .wmux-bot-settings-page { position: relative; max-width: 660px; margin: 0 auto; padding: 22px 20px 48px; }
@@ -1137,18 +1146,19 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
 .wmux-bot-settings-who [data-bots-profile-blocker] { color: var(--text-main); }
 .wmux-bot-settings-live { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 6px; }
 .wmux-bots-look .ui-btn.wmux-bot-settings-pause { position: absolute; right: 20px; top: 14px; }
-.wmux-bot-settings [data-bots-engine-error] { margin-top: 16px; padding: 14px 18px; border-radius: 20px; background: var(--bots-fill); --text-muted: var(--text-subtle); }
+.wmux-bots-look.wmux-bot-settings .ui-btn-secondary.wmux-bot-settings-pause { background: var(--bots-raise); }
+.wmux-bot-settings [data-bots-engine-error] { margin-top: 16px; padding: 14px 18px; border-radius: 20px; background: var(--bots-raise); }
 
-.wmux-bot-settings-group { margin: 22px 14px 8px; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--text-muted); }
+.wmux-bot-settings-group { margin: 22px 16px 8px; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--text-muted); }
 /* A model list opens over the card's edge. */
-.wmux-bot-settings .wmux-bots-group-rows { overflow: visible; }
+.wmux-bot-settings .wmux-bots-group-rows { overflow: visible; border-radius: 20px; }
 .wmux-bot-settings-advanced { margin-top: 10px; }
 .wmux-bot-settings-advanced[hidden],
 .wmux-bot-settings [data-row-body][hidden],
 .wmux-bot-settings-act:empty,
 .wmux-bot-settings [data-bot-settings-section]:has(.wmux-bots-group-rows:empty) { display: none; }
 
-.wmux-bot-settings-head { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 58px; padding: 11px 16px; border-radius: 15px; text-align: left; }
+.wmux-bot-settings-head { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 58px; padding: 11px 16px; border-radius: 20px; text-align: left; }
 button.wmux-bot-settings-head:hover { background: color-mix(in srgb, var(--text-main) 4%, transparent); }
 /* A whole row's focus ring stays inside the card (shared parts, above); a
    small control's stands around it. */
@@ -1160,7 +1170,7 @@ button.wmux-bot-settings-head:hover { background: color-mix(in srgb, var(--text-
 .wmux-bot-settings-details:hover { color: var(--text-main); }
 .wmux-bot-settings-value { flex: 0 1 auto; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-size: 15px; line-height: 22px; color: var(--text-muted); }
 /* A direct child of the card carries its hairline: square where it meets it. */
-.wmux-bot-settings .wmux-bots-group-rows > .wmux-bot-settings-head:not(:first-child) { border-radius: 0 0 15px 15px; }
+.wmux-bot-settings .wmux-bots-group-rows > .wmux-bot-settings-head:not(:first-child) { border-radius: 0 0 20px 20px; }
 .wmux-bot-settings-chevron { display: inline-flex; flex-shrink: 0; margin-left: -6px; color: var(--text-muted); transition: transform 140ms ease-out; }
 .wmux-bot-settings-chevron[data-open] { transform: rotate(90deg); }
 .wmux-bot-settings-control { flex-shrink: 0; margin: 0; padding: 0; border: 0; }
@@ -1187,6 +1197,7 @@ button.wmux-bot-settings-head:hover { background: color-mix(in srgb, var(--text-
 /* A row of buttons that ask in place. */
 .wmux-bot-settings-act { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; min-height: 58px; padding: 11px 16px; }
 .wmux-bot-settings-act > :has([data-testid$="-confirm-row"]) { flex-basis: 100%; }
+.wmux-bot-settings-act > [data-stop-line] { flex-basis: 100%; }
 
 .wmux-bot-settings-foot { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 10px 24px; border-top: 1px solid var(--stroke); }
 .wmux-bot-settings-foot[hidden] { display: none; }

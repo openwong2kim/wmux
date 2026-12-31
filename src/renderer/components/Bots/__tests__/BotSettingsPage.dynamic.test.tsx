@@ -351,6 +351,8 @@ describe('its rows', () => {
     // This bot's triggers ask for no trusted author: anyone wakes it.
     expect(shows('askers')).toMatch(/^Anyone who opens an issue or pull request/);
     expect(shows('limits')).toBe('Used today: 10 · ≈ $0.50 at API prices');
+    // What Stop does more than the Pause on top.
+    expect(q('[data-stop-line]')?.textContent).toBe('Ends its turn and its workers now. Pause lets them finish.');
     // What cannot be undone stands beside its button.
     expect(q('[data-bots-delete-bot]')?.parentElement?.textContent).toContain('This cannot be undone.');
   });

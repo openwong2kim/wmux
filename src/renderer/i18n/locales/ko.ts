@@ -7603,6 +7603,7 @@ export const ko = {
   'botsPage.settings.workers': "워커",
   'botsPage.settings.advancedLine': "워커, 깨어나는 때, 명령 기록, 내보내기, 삭제",
   'botsPage.settings.advancedLineOwn': "맡긴 페인, 워크스페이스, 내보내기, 삭제",
+  'botsPage.settings.stopLine': "진행 중인 턴과 워커를 바로 멈춰요. 일시 정지는 하던 일을 마치게 둬요.",
   'botsPage.settings.deleteLine': "되돌릴 수 없어요. 메시지와 작업 폴더는 남아요.",
   'botsPage.settings.stripTurns': "오늘 턴 {used}/{max}",
   'botsPage.settings.jobHint': "채팅에서 새 직무를 주면 봇이 직접 고쳐 쓰기도 해요.",

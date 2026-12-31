@@ -789,8 +789,11 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   the first thing that keeps the bot from new work (below). The round back
   button stands at the top left, the page's one Pause, Resume or Turn on at the
   top right (the last two primary). An engine error is a filled card right under
-  it with its Fix, its details, and Change engine where only that helps. Then
-  `GroupCard`s under 14px / 500 muted names:
+  it with its Fix, its details, and Change engine where only that helps. The
+  page's ground is `--bots-fill`; the groups are plain raised cards on it (white
+  12% on `--bg-base` here, 20px), with no ring, fill or hairline around them,
+  and a field in a card is `--bots-fill` again. The
+  `GroupCard`s stand under 14px / 500 muted names:
   - *What it can do:* Run commands and keep files (Keep files where no
     commands run), Search the web, Look around, Who can ask, the panes handed to
     it (only while there is one), Everything it can do (by engine).
@@ -802,7 +805,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
     job with a hint naming the template), Engine (with its readiness and Thinks
     on), Daily limit (turns a day, turns an hour, empty for none, workers at once;
     then Today, below).
-  - *More:* New conversation and Stop and rest, then **Advanced**, a row
+  - *More:* New conversation and Stop and rest, with one line on what it does
+    more than Pause, then **Advanced**, a row
     that opens one more card: Workers (what they run on and their model), Wakes up on,
     Command history and rules, Handed panes while there is none, Workspace
     (read-only), Export to a file, Delete bot.

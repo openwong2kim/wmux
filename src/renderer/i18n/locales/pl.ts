@@ -7949,6 +7949,7 @@ export const pl = {
   'botsPage.settings.workers': "Workery",
   'botsPage.settings.advancedLine': "Workery, co go budzi, historia poleceń, eksport, usuwanie",
   'botsPage.settings.advancedLineOwn': "Przekazane panele, obszar roboczy, eksport, usuwanie",
+  'botsPage.settings.stopLine': "Od razu kończy jego turę i workery. Wstrzymanie pozwala im dokończyć.",
   'botsPage.settings.deleteLine': "Tego nie można cofnąć. Jego wiadomości i folder roboczy zostają.",
   'botsPage.settings.stripTurns': "Dziś: {used} z {max} tur",
   'botsPage.settings.jobHint': "Bot sam przepisuje swoje zadanie, gdy dasz mu nowe na czacie.",

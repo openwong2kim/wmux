@@ -7134,6 +7134,7 @@ export const zh = {
   'botsPage.settings.workers': "工作者",
   'botsPage.settings.advancedLine': "工作者、唤醒条件、命令记录、导出、删除",
   'botsPage.settings.advancedLineOwn': "已交出的窗格、工作区、导出、删除",
+  'botsPage.settings.stopLine': "立即结束它的回合和工作者。暂停则让它们先完成。",
   'botsPage.settings.deleteLine': "此操作无法撤销。它的消息和工作文件夹会保留。",
   'botsPage.settings.stripTurns': "今日：{used}/{max} 回合",
   'botsPage.settings.jobHint': "你在对话中给它新工作时，机器人也会自己改写它的工作。",
