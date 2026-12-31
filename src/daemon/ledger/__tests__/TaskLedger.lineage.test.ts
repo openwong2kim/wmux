@@ -55,6 +55,36 @@ describe('TaskLedger — nested lineage on dispatch', () => {
     expect(a.get('wtask-n3')?.dispatch).toEqual({ origin: { kind: 'pane' } });
   });
 
+  it('keeps what was added to the list apart from it, each time with its time, through a status write and a replay', async () => {
+    const a = new TaskLedger({ dir });
+    const dispatch: LedgerDispatch = { origin: { kind: 'bot', botId: 'bot-1' }, files: ['src'], filesShown: true };
+    await a.register({ id: 'wtask-f1', taskWorkspaceId: 'ws-c', ownerWorkspaceId: 'ws-o', title: 'f', dispatch });
+    const rev = a.get('wtask-f1')?.rev;
+    expect(await a.addFiles('wtask-f1', ['docs', 'src'], 10)).toBeNull();
+    expect(await a.addFiles('wtask-f1', ['docs'], 15)).toBeNull();
+    expect(await a.addFiles('wtask-f1', ['lib/*.ts'], 20)).toBeNull();
+    const want = { ...dispatch, filesAdded: [{ files: ['docs'], at: 10 }, { files: ['lib/*.ts'], at: 20 }] };
+    expect(a.get('wtask-f1')).toMatchObject({ rev, dispatch: want });
+    // More than a list holds: refused whole, nothing lost.
+    expect(await a.addFiles('wtask-f1', Array.from({ length: 30 }, (_, i) => `f${i}`), 30)).toMatch(/at most 32/);
+    await a.update({ id: 'wtask-f1', status: 'review_requested', actor: { kind: 'worker', workspaceId: 'ws-c' }, expectedRev: 1, summary: 'done' });
+    await a.flush();
+    expect(new TaskLedger({ dir }).get('wtask-f1')?.dispatch).toEqual(want);
+    // No list: nothing to add to, and none is made.
+    await a.register({ id: 'wtask-f2', taskWorkspaceId: 'ws-d', ownerWorkspaceId: 'ws-o', title: 'g', dispatch: { origin: { kind: 'bot', botId: 'bot-1' } } });
+    expect(await a.addFiles('wtask-f2', ['docs'], 1)).toMatch(/no list/);
+    expect(a.get('wtask-f2')?.dispatch).toEqual({ origin: { kind: 'bot', botId: 'bot-1' } });
+  });
+
+  it('a row with dispatch fields this version does not know still loads: how an older main reads the added files', async () => {
+    const entry = {
+      schemaVersion: 1, id: 'wtask-new', taskWorkspaceId: 'ws-t', ownerWorkspaceId: 'ws-o', title: 'new', status: 'working', rev: 1, updatedAt: 1, updatedBy: { kind: 'system' },
+      dispatch: { origin: { kind: 'bot', botId: 'bot-1' }, files: ['src'], someLaterField: [{ files: ['docs'], at: 10 }] },
+    };
+    fs.writeFileSync(path.join(dir, 'task-ledger.jsonl'), JSON.stringify({ op: 'entry', entry }) + '\n');
+    expect(new TaskLedger({ dir }).get('wtask-new')?.dispatch).toMatchObject({ origin: { kind: 'bot', botId: 'bot-1' }, files: ['src'] });
+  });
+
   it('reads a row written before the fields existed as it always did', async () => {
     const old = {
       op: 'entry',

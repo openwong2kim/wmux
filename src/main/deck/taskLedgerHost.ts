@@ -97,6 +97,8 @@ export interface WorkTaskReconcilerPorts {
    *  null. A mirrored row carries it as its dispatch origin, so a recovered
    *  bot worker counts on its bot's slots. */
   originOf?: (taskWorkspaceId: string) => { kind: string; botId?: string; tainted?: boolean; guest?: boolean; gatewayConnectors?: string[] } | null;
+  /** The list of files the task's stamp holds; throws when it cannot be read. */
+  filesOf?: (taskWorkspaceId: string) => readonly string[] | undefined;
   /** Minimum spacing between two full passes (default 10s). */
   minIntervalMs?: number;
   now?: () => number;
@@ -177,8 +179,10 @@ export function createWorkTaskReconciler(ports: WorkTaskReconcilerPorts): () => 
           if (typeof t.missionChannelId === 'string') missionChannels.set(t.id, t.missionChannelId);
           if (!t.paneGroupId || l.get(t.id)) continue;
           let origin: { kind: string; botId?: string; tainted?: boolean; guest?: boolean; gatewayConnectors?: string[] } | null = null;
+          let files: readonly string[] = [];
           try {
             origin = ports.originOf?.(t.paneGroupId) ?? null;
+            files = ports.filesOf?.(t.paneGroupId) ?? [];
           } catch {
             origin = null;
           }
@@ -203,6 +207,8 @@ export function createWorkTaskReconciler(ports: WorkTaskReconcilerPorts): () => 
                       ...(origin.kind === 'bot' && origin.gatewayConnectors?.length
                         ? { connectors: [...origin.gatewayConnectors], gatewayConnectors: [...origin.gatewayConnectors] }
                         : {}),
+                      // The files it agreed to touch: its push is held to them.
+                      ...(files.length > 0 ? { files: [...files] } : {}),
                       reconciled: true as const,
                     },
                   }

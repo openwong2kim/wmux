@@ -35,6 +35,8 @@
 //     (main/master, every default branch main recorded, and the repository's
 //     own), never for a task on a detached checkout (the verify preset grades
 //     a commit; it has no branch to publish).
+//   - WHAT: a bot's task that was started with a list of files is refused
+//     when its branch changed any other (agreedFiles.ts).
 //   - main's git runs with no fsmonitor and the worktree's own hooks do not
 //     run (`core.hooksPath` pointed at an empty folder, `--no-verify`).
 //   - IN WHICH git: on Windows, a task whose recorded repository lives inside
@@ -72,6 +74,7 @@ import { originUrlRepoKey, urlNamedRemoteRefusal, workerGitEnv, workerGitPreflig
 import { scanCommits, secretRefusal, spawnLines, type GitLines } from '../git/secretScan';
 import { secretGuardEnabled } from '../git/secretGuardSetting';
 import type { SecretFinding } from '../../shared/secretGuard';
+import { agreedFilesRefusal, type AgreedFilesRefusal } from './agreedFiles';
 
 const execFileP = promisify(execFile);
 
@@ -143,11 +146,15 @@ export interface TaskPushInput extends TaskGitRepoInput, TaskOriginPinInput {
   /** The repository's own default branch, read by its key (never from the
    *  worktree). */
   repoDefaultBranch?: (repoKey: string) => Promise<string | null>;
+  /** The files a bot's task may change (agreedFiles.ts), and the commit its
+   *  branch was created from. Absent: it was given no list. */
+  agreedFiles?: { files: readonly string[]; baseOid?: string };
 }
 
 export type TaskPushResult =
   | { ok: true; branch: string; remote: 'origin'; head: string; output: string }
   | { ok: false; reason: 'branch-refused' | 'no-origin' | 'remote-refused' | 'config-refused' | 'rejected' | 'git-failed'; error: string }
+  | AgreedFilesRefusal
   /** The same check, and the same words, as the Git page's push (`secretRefusal`). */
   | { ok: false; reason: 'secrets'; error: string; secrets?: SecretFinding[]; secretScanFailed?: true };
 
@@ -817,6 +824,10 @@ export async function pushTaskBranch(input: TaskPushInput, git: TaskPushGit = de
     // Git page's push check.
     const refused = secretRefusal(await scanCommits(repo.scanLines, [sha, '--not', '--remotes=origin']), 'pushed');
     if (refused) return { ok: false, reason: 'secrets', ...refused };
+  }
+  if (input.agreedFiles) {
+    const refused = await agreedFilesRefusal(repo, url, { ...input.agreedFiles, sha, defaultBranch: remoteHead ?? own[0] ?? null });
+    if (refused) return refused;
   }
   const pushed = await repo.inRelay(url, (run) => run(taskPushArgs(input.branch, url, sha)));
   if (!pushed.ok) return { ok: false, reason: 'git-failed', error: pushed.error };

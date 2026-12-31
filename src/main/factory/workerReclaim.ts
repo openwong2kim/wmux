@@ -60,6 +60,7 @@
 // stopped again the same way (createResumedIdleSweep), resumable once more.
 
 import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from './keyPermits';
+import { planAddFiles, runAddFiles } from './taskFiles';
 import { holderInputsChanged } from './holderInputs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1597,6 +1598,8 @@ export type WorkerResumeResult =
        *  was cleared). */
       workspaceId: string;
       messageDelivered?: boolean;
+      /** What the message's `add files:` line did (taskFiles.ts). */
+      note?: string;
     }
   | { ok: false; code: WorkerResumeCode; message: string; /** no_slot: the agent cap in force. */ cap?: number };
 
@@ -1709,6 +1712,11 @@ export interface WorkerResumePorts {
    *  bot's message from such a wake goes only to a task recorded as started
    *  from outside text. */
   senderTainted?: (botId: string) => boolean;
+  /** The task's ledger row, for the files it may change. */
+  row?: (taskId: string) => LedgerEntry | null;
+  /** Let the task change these files too (TaskLedger.addFiles); why not, or
+   *  null. */
+  addFiles?: (taskId: string, files: readonly string[]) => Promise<string | null>;
   /** The owner's yes a bot's words need (keyAsk.ts askWorkerWords). Absent: none. */
   noteFolders?: (taskId: string, folders: readonly string[]) => Promise<boolean>;
   askWords?: (botId: string, taskId: string, text: string) => { permit: string } | { why: string } | null;
@@ -1775,6 +1783,10 @@ export async function resumeWorker(
   if (resuming.has(taskId)) return refuse('busy', 'this worker is being resumed already');
   if (clearing.has(taskId)) return refuse('busy', 'this worker\'s pane is being closed; try again in a moment');
   resuming.add(taskId);
+  // Judged with the wake that asks: another may run once the worker is up.
+  const plan = by.kind === 'bot' && message
+    ? planAddFiles(ports.row?.(taskId) ?? null, message, ports.senderTainted?.(by.botId) === false && ports.senderConversationTainted?.(by.botId) === false)
+    : null;
   // The task's folder is held for the resume: a cleanup cannot remove it
   // between the checks below and the worker's pane opening in it.
   let release: (() => void) | null = null;
@@ -1807,7 +1819,8 @@ export async function resumeWorker(
     // Spent by the words, not by the start: those that did not get in may go as
     // a message under the same yes.
     if (r.ok && r.messageDelivered === true) spendKeyPermit(yes.permit);
-    return r;
+    if (!plan || !r.ok || r.messageDelivered !== true) return r;
+    return { ...r, note: await runAddFiles(plan, yes.permit !== null, ports.addFiles && ((files) => ports.addFiles!(taskId, files))) };
   } finally {
     giveBackKeyPermit(yes.permit);
     unbook();

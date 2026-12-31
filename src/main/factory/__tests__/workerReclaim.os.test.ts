@@ -954,6 +954,37 @@ describe('a research task (scratch folder, no worktree)', () => {
     await settled(store);
   });
 
+  it('a resume\'s `add files:` line counts once its words got in, judged by the wake that asked', async () => {
+    const store = ReclaimedWorkers.at(dir);
+    await reclaimWorker(reclaimPorts(store, [session()]).ports, row('completed'), 'completed');
+    let tainted = false;
+    let deliver = true;
+    const addFiles = vi.fn(async (): Promise<string | null> => null);
+    const listed = { ...row('completed'), dispatch: { origin: { kind: 'bot' as const, botId: BOT, tainted: true }, files: ['src'] } };
+    const ports = {
+      store, listSessions: async () => [] as never[], typeLine: vi.fn(() => true), respawn: vi.fn(async () => {
+        // Another wake runs by the time the worker is up.
+        tainted = !tainted;
+        return { ok: true as const, workspaceId: 'ws-new', sessionId: 'daemon-9' };
+      }),
+      gatewayTask: () => false, taskTainted: () => true, senderTainted: () => tainted, senderConversationTainted: () => false, senderSignedIn: () => false,
+      row: () => listed, addFiles, submit: async () => deliver, agentAlive: async () => true, now: () => 9_000,
+    };
+    const resume = async () => {
+      const r = await resumeWorker(ports, TASK, { kind: 'bot', botId: BOT }, 'go on\nadd files: docs');
+      store.setState(TASK, 'stopped', 9_000);
+      return r;
+    };
+    expect(await resume()).toMatchObject({ ok: true, messageDelivered: true, note: expect.stringContaining('Added') });
+    expect(addFiles).toHaveBeenCalledWith(TASK, ['docs']);
+    // Asked from a wake with outside text.
+    expect(await resume()).toMatchObject({ ok: true, messageDelivered: true, note: expect.stringContaining('added nothing') });
+    deliver = false;
+    expect(await resume()).not.toHaveProperty('note');
+    expect(addFiles).toHaveBeenCalledTimes(1);
+    await settled(store);
+  });
+
   it('without words a resume asks nobody', async () => {
     const store = ReclaimedWorkers.at(dir);
     await reclaimWorker(reclaimPorts(store, [session()]).ports, row('completed'), 'completed');

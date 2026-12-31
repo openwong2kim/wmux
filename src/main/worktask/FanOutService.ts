@@ -55,6 +55,7 @@ import type { ProjectConfigState } from '../../shared/wmuxProjectConfig';
 import { getTaskLedger, rememberMissionChannel, noteWorkTaskClosed } from '../deck/taskLedgerHost';
 import type { TaskLedger } from '../../daemon/ledger/TaskLedger';
 import { validateFanoutTaskGraph, type FanoutTaskGraph } from '../../shared/fanoutTaskGraph';
+import { AGREED_FILES_PUSH_NOTE, AGREED_FILES_READING } from '../../shared/agreedFiles';
 import {
   FANOUT_TASK_PORT_ENV,
   assignFanoutPorts,
@@ -1057,7 +1058,7 @@ export class FanOutService {
         ...(env.copy ? { copy: env.copy } : {}),
         baseOid: base.oid,
         baseWarning: base.warning,
-        taskNote: taskGraphNote(k, graph, tasks),
+        taskNote: taskGraphNote(k, graph, tasks, requester?.kind === 'bot' && !req.baseAtCallerHead),
         files: graph.files[k],
       });
       tasks.push(r);
@@ -1115,7 +1116,7 @@ export class FanOutService {
           ...(lateEnv.copy ? { copy: lateEnv.copy } : {}),
           baseOid: lateBase.oid,
           baseWarning: lateBase.warning,
-          taskNote: taskGraphNote(k, graph, result.tasks),
+          taskNote: taskGraphNote(k, graph, result.tasks, requester?.kind === 'bot' && !req.baseAtCallerHead),
           files: graph.files[k],
         });
         const gap = r.configFiles ? configFilesGapWarning(k, r.configFiles) : undefined;
@@ -1531,7 +1532,7 @@ export class FanOutService {
     /** Write scope / dependency notes (taskGraphNote); '' = none. */
     taskNote?: string;
     /** The task's write scope as given ([] = none): stored on its stamp,
-     *  and on its ledger row when it sits two or more levels down (#3021). */
+     *  and on its ledger row (#3021). */
     files?: string[];
     /** #1919 — called when the launch check concludes the agent never started. */
     onLaunchFailed?: (task: FanOutTaskResult) => void;
@@ -2228,7 +2229,11 @@ export class FanOutService {
                 ...(nestedTree?.root ? { root: nestedTree.root } : {}),
                 ...(nestedTree?.ancestors?.length ? { ancestors: nestedTree.ancestors } : {}),
                 ...(rowDepth ? { depth: rowDepth } : {}),
-                ...(nestedTree?.files?.length ? { files: nestedTree.files } : {}),
+                // The files it agreed to touch: main's push holds a bot's
+                // task to them (agreedFiles.ts).
+                ...(nestedTree?.files?.length ? { files: nestedTree.files } : ctx.files?.length ? { files: ctx.files } : {}),
+                // Asked first, the owner read the list on that card (keyAsk.ts).
+                ...(ctx.keyPermit && ctx.files?.length ? { filesShown: true as const } : {}),
               },
             }
           : {}),
@@ -2827,9 +2832,10 @@ function addWarning(result: FanOutResult, warning: string): void {
 /**
  * The prompt section for a task's write scope and dependencies ('' when it has
  * neither). `done` holds the results so far, so a dependency's branch is named
- * when it has one.
+ * when it has one. `pushChecked`: main holds the task's push to its scope
+ * (agreedFiles.ts).
  */
-export function taskGraphNote(k: number, graph: FanoutTaskGraph, done: FanOutTaskResult[]): string {
+export function taskGraphNote(k: number, graph: FanoutTaskGraph, done: FanOutTaskResult[], pushChecked = false): string {
   let note = '';
   const scope = graph.files[k] ?? [];
   if (scope.length > 0) {
@@ -2837,7 +2843,9 @@ export function taskGraphNote(k: number, graph: FanoutTaskGraph, done: FanOutTas
       '\n\n---\n\n## Your write scope\n\n' +
       `Edit only paths matching: ${scope.map((g) => `\`${g}\``).join(', ')} (relative to the repository root). ` +
       'Other tasks of this fan-out own the rest of the repository and are working at the same time. ' +
-      'If the job needs a change outside your scope, do not make it: set your ledger row to input_required and name the path.';
+      'If the job needs a change outside your scope, do not make it: set your ledger row to input_required and name the path. ' +
+      AGREED_FILES_READING +
+      (pushChecked ? AGREED_FILES_PUSH_NOTE : '');
   }
   const deps = graph.dependsOn[k] ?? [];
   if (deps.length > 0) {

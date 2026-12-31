@@ -10,6 +10,7 @@ import type { TaskWorktreePlan } from '../TaskWorktreeManager';
 import { TaskLedger } from '../../../daemon/ledger/TaskLedger';
 import { setTaskLedgerForTests } from '../../deck/taskLedgerHost';
 import { FanOutGuards, setFanOutGuardsForTests } from '../fanoutGuards';
+import { AGREED_FILES_PUSH_NOTE, AGREED_FILES_READING, allowedFilesOf, pathsOutsideAgreed } from '../../../shared/agreedFiles';
 
 let root: string;
 let ledger: TaskLedger;
@@ -105,6 +106,34 @@ describe('FanOutService task graph', () => {
     expect(prompt).toContain('## Your write scope');
     expect(prompt).toContain('`src/api/**`');
     expect(prompt).not.toContain('src/ui/**');
+  });
+
+  it('a bot task\'s row holds the list its prompt names, the prompt and the push read it alike, and a list the owner read is marked', async () => {
+    const { service } = makeService();
+    const files = [['src/api/**', 'docs/*.md'], ['src/ui']];
+    const bot = { kind: 'bot' as const, botId: 'bot-1', tainted: false };
+    const r = await service.start({ ...req, caller: bot, files });
+    expect(r.ok).toBe(true);
+    const prompts = r.tasks.map((t) => fs.readFileSync(path.join(plan(t.taskId!.slice(-8)).metaDir, 'prompt.md'), 'utf8'));
+    for (const [k, t] of r.tasks.entries()) {
+      const d = ledger.get(t.taskId!)?.dispatch;
+      expect(d).toMatchObject({ files: files[k] });
+      expect(d).not.toHaveProperty('filesShown');
+      expect(d).not.toHaveProperty('depth');
+      // The entries the worker reads are the ones the push compares with ...
+      const told = /matching: (.*?) \(relative/.exec(prompts[k])![1].split(', ').map((s) => s.slice(1, -1));
+      expect(told).toEqual(allowedFilesOf(d));
+      // ... read the way the prompt says.
+      expect(prompts[k]).toContain(AGREED_FILES_READING);
+      expect(prompts[k]).toContain(AGREED_FILES_PUSH_NOTE.trim());
+    }
+    const told = allowedFilesOf(ledger.get(r.tasks[0].taskId!)?.dispatch);
+    expect(pathsOutsideAgreed(told, ['src/api/x/a.ts', 'docs/a.md', 'docs/img/a.md', 'src/ui/a.ts'].map((p) => ({ path: p, added: false })), false).map((c) => c.path)).toEqual(['docs/img/a.md', 'src/ui/a.ts']);
+    const shown = await service.start({ ...req, idempotencyKey: 'graph-shown', caller: bot, files, keyPermit: 'kp-1' });
+    expect(ledger.get(shown.tasks[0].taskId!)?.dispatch).toMatchObject({ files: files[0], filesShown: true });
+    // Another caller's worker is told the list, not that its push is held to it.
+    const own = await service.start({ ...req, idempotencyKey: 'graph-own', files });
+    expect(fs.readFileSync(path.join(plan(own.tasks[0].taskId!.slice(-8)).metaDir, 'prompt.md'), 'utf8')).not.toContain(AGREED_FILES_PUSH_NOTE.trim());
   });
 
   it('spawns a dependent task only after its dependency requests review, from a fresh base', async () => {
