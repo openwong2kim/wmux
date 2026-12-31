@@ -48,7 +48,7 @@ describe('BotsWorkerPanel', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('shows what was asked, folded, as plain text; nothing for a task nothing is kept of', async () => {
+  it('shows what was asked, as plain text, read again as it unfolds; nothing for a task nothing is kept of', async () => {
     act(() => useStore.setState({ workspaces: [ws] } as never));
     const w = window as unknown as { electronAPI: unknown };
     const before = w.electronAPI;
@@ -60,10 +60,12 @@ describe('BotsWorkerPanel', () => {
     const el = mount(panel('wtask-1'));
     await act(async () => undefined);
     const toggle = el.querySelector<HTMLButtonElement>('[data-bots-worker-asked-toggle]')!;
-    expect([toggle.textContent, toggle.getAttribute('aria-expanded')]).toEqual(['botsPage.asked.title', 'false']);
+    expect([toggle.textContent, toggle.getAttribute('aria-expanded')]).toEqual(['botsPage.asked.title', 'true']);
     kept = { ok: true, text: '**Fix** <b>it</b>\nnow', cut: true, later: true };
     await act(async () => toggle.click());
-    expect(taskAsked.mock.calls).toEqual([['wtask-1'], ['wtask-1']]);
+    expect(el.querySelector('[data-bots-worker-asked-text]')).toBeNull();
+    await act(async () => toggle.click());
+    expect(taskAsked.mock.calls.every(([id]) => id === 'wtask-1')).toBe(true);
     expect(toggle.textContent).toBe('botsPage.asked.start');
     const text = el.querySelector('[data-bots-worker-asked-text]')!;
     expect(text.firstChild?.textContent).toBe('**Fix** <b>it</b>\nnow');

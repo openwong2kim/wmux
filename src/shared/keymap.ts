@@ -58,7 +58,7 @@ export const SHORTCUT_ACTION_IDS = [
   'nextSurface', 'prevSurface', 'nextPane', 'prevPane',
   'focusUp', 'focusDown', 'focusLeft', 'focusRight',
   'focusUpAlt', 'focusDownAlt', 'focusLeftAlt', 'focusRightAlt',
-  'toggleSidebar', 'toggleFileTree', 'openSettings', 'toggleFleetView', 'toggleBotsView',
+  'toggleSidebar', 'toggleFileTree', 'openSettings', 'toggleFleetView', 'toggleBotsView', 'toggleBotsTerminal',
   'clearMultiview', 'openBrowser', 'openPrivateBrowser', 'addBookmark',
   'zoomIn', 'zoomOut', 'zoomReset',
   'mentionAgent', 'dictatePane',
@@ -207,6 +207,9 @@ export const WMUX_KEYMAP: readonly KeymapEntry[] = [
   { action: 'openSettings', combo: 'Ctrl+,', descriptionKey: 'settings.sc.openSettings' },
   { action: 'toggleFleetView', combo: 'Ctrl+Shift+A', descriptionKey: 'settings.sc.toggleFleetView' },
   { action: 'toggleBotsView', combo: 'Ctrl+Shift+J', descriptionKey: 'settings.sc.toggleBotsView' },
+  // The worker's terminal beside a bot's chat. Claimed only on the Bots page
+  // with one to show; anywhere else the key goes on to the pane.
+  { action: 'toggleBotsTerminal', combo: 'Ctrl+Shift+T', descriptionKey: 'settings.sc.toggleBotsTerminal' },
   { action: 'clearMultiview', combo: 'Ctrl+Shift+G', descriptionKey: 'settings.sc.clearMultiview' },
   { action: 'openBrowser', combo: 'Ctrl+Shift+L', descriptionKey: 'settings.sc.openBrowser' },
   // Chrome's incognito key (⌘⇧N on macOS).

@@ -21,6 +21,7 @@ import Button from '../ui/Button';
 import Popover from '../ui/Popover';
 import { FOCUS_RING } from '../focusRing';
 import { IconMoreHorizontal, IconX } from '../icons';
+import { RoundButton } from './BotsParts';
 import { InlineConfirm } from './InlineConfirm';
 import { markWorkerStopUnfinished, stopTaskSummary, type BotsStopPort } from './botsStop';
 
@@ -57,7 +58,7 @@ function StopWorkerConfirm({ task, taskId, stopTask, t, onClose }: {
     }
   };
   return (
-    <div className="px-3 py-2" data-bots-worker-panel-stop-confirm>
+    <div className="py-2" data-bots-worker-panel-stop-confirm>
       <InlineConfirm
         text={t('botsPage.stop.workerConfirm', { task })}
         confirmLabel={t('botsPage.stop.bot')}
@@ -105,19 +106,9 @@ function PanelMenu({ workspaceId, t, onResume, onStop }: { workspaceId: string; 
   };
   return (
     <span ref={wrapRef} className="relative inline-flex">
-      <button
-        ref={buttonRef}
-        type="button"
-        data-bots-worker-panel-menu
-        aria-label={t('botsPage.worker.menu')}
-        title={t('botsPage.worker.menu')}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className={`wmux-bots-icon-button ${open ? 'is-open' : ''} ${FOCUS_RING}`}
-      >
-        <IconMoreHorizontal size={14} />
-      </button>
+      <RoundButton ref={buttonRef} quiet label={t('botsPage.worker.menu')} open={open} data-bots-worker-panel-menu aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <IconMoreHorizontal size={16} />
+      </RoundButton>
       {open && (
         <Popover
           ref={menuRef}
@@ -163,7 +154,7 @@ function PanelMenu({ workspaceId, t, onResume, onStop }: { workspaceId: string; 
   );
 }
 
-export default function BotsWorkerPanel({ workspaceId, hosted, name, state, attention, running = false, targets = false, taskId, t, onClose, onResume, stop, style }: {
+export default function BotsWorkerPanel({ workspaceId, hosted, name, state, attention, running = false, targets = false, taskId, t, tabs, others, onClose, onResume, stop, style }: {
   workspaceId: string;
   /** The panel hosts the workspace's panes (selectWorkerPanelHost); false:
    *  it stays on Workspaces and the panel offers the way there. */
@@ -181,6 +172,10 @@ export default function BotsWorkerPanel({ workspaceId, hosted, name, state, atte
   /** Its task, for what it was asked. */
   taskId?: string;
   t: T;
+  /** The panel's tabs (SideTabs); absent in a group chat. */
+  tabs?: React.ReactNode;
+  /** The chat's other workers and its tasks without a terminal. */
+  others?: React.ReactNode;
   onClose: () => void;
   /** Resumes an ended task's stopped worker (absent: not resumable). */
   onResume?: () => void;
@@ -208,32 +203,30 @@ export default function BotsWorkerPanel({ workspaceId, hosted, name, state, atte
   if (!workspace) return null;
   return (
     <aside ref={asideRef} className="wmux-bots-worker" data-bots-worker-panel={workspaceId} aria-label={t('botsPage.chat.workerPanel', { name })} style={style}>
-      {/* One line: the name, its state, the menu, Close. */}
       <div className="wmux-bots-worker-head">
-        <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span className="min-w-0 truncate text-[13px] font-[var(--title-weight,500)] text-[var(--text-main)]">{name}</span>
-          {state && (
-            <span data-bots-worker-panel-state className={`shrink-0 truncate text-[11px] ${attention ? 'text-[var(--attention-text)]' : 'text-[var(--text-muted)]'}`}>{`· ${state}`}</span>
-          )}
-        </span>
-        <PanelMenu workspaceId={workspaceId} t={t} onResume={onResume} onStop={stop ? () => setConfirmStop(stop.taskId) : undefined} />
-        <button
-          type="button"
-          data-bots-worker-panel-close
-          onClick={onClose}
-          aria-label={t('botsPage.chat.closeWorker')}
-          title={t('botsPage.chat.closeWorker')}
-          className={`wmux-bots-icon-button ${FOCUS_RING}`}
-        >
-          <IconX size={14} />
-        </button>
+        {tabs ?? <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-[var(--text-main)]">{t('botsPage.worker.terminal')}</span>}
+        <RoundButton quiet label={t('botsPage.chat.closeWorker')} data-bots-worker-panel-close onClick={onClose}><IconX size={16} /></RoundButton>
       </div>
-      {stop && confirmStop === stop.taskId && (
-        <StopWorkerConfirm task={name} taskId={stop.taskId} stopTask={stop.stopTask} t={t} onClose={() => closeStop(stop.taskId, workspaceId)} />
-      )}
-      {taskId && <WorkerAsked key={taskId} taskId={taskId} t={t} />}
-      <WorkerPanelNow key={workspaceId} workspaceId={workspaceId} running={running} targets={targets} t={t} />
-      {/* The terminal right under the header: the pane's tab strip and its
+      {/* What it does now, its steps, what it was asked, then the others: it
+          scrolls by itself, so the terminal keeps its place under it. */}
+      <div className="wmux-bots-worker-top wmux-bots-look">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-semibold text-[var(--text-main)]" title={name}>{name}</span>
+            {state && (
+              <span data-bots-worker-panel-state className={`block truncate text-[12px] ${attention ? 'text-[var(--attention-text)]' : 'text-[var(--text-muted)]'}`}>{state}</span>
+            )}
+          </span>
+          <PanelMenu workspaceId={workspaceId} t={t} onResume={onResume} onStop={stop ? () => setConfirmStop(stop.taskId) : undefined} />
+        </div>
+        {stop && confirmStop === stop.taskId && (
+          <StopWorkerConfirm task={name} taskId={stop.taskId} stopTask={stop.stopTask} t={t} onClose={() => closeStop(stop.taskId, workspaceId)} />
+        )}
+        <WorkerPanelNow key={workspaceId} workspaceId={workspaceId} running={running} targets={targets} t={t} />
+        {taskId && <WorkerAsked key={taskId} taskId={taskId} t={t} />}
+        {others}
+      </div>
+      {/* The terminal: the pane's tab strip and its
           split, browser and zoom controls are Workspaces' (bots.css hides
           them here — this panel only views the worker). */}
       <div className="wmux-bots-worker-body">

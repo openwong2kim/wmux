@@ -112,6 +112,7 @@ import { awaitsReconcile, requestReconcile } from './reconcileRequest';
 import { adoptTerminal, parkTerminal, restoreParkedViewport, type ParkedTerminal } from '../terminal/terminalPark';
 import { toPlatformClipboardText } from '../../shared/clipboardText';
 import { captureColdFrame, clearPersistedColdFrames, coldFrameFits, dropColdFrame, persistColdFrames, splitTrailingEscape, takeColdFrame, WarmFrameSwap, COLD_FRAME_MAX_ENTRIES, FULL_RESET, REPAINT_BEGIN, REPAINT_END, type ColdFrame } from '../terminal/coldFrame';
+import { botsTerminalToggle } from '../components/Bots/botsTerminalKey';
 
 // One detector for every pane in this renderer: the ESC-pair state is keyed by
 // ptyId, and a per-mount instance would lose a double-tap split across a remount.
@@ -3267,6 +3268,8 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       // On the alternate screen Ctrl+M is the full-screen app's Enter, not a
       // scrollback bookmark (useKeyboard asks the same predicate).
       if (shortcut === 'addBookmark' && !claimsBookmarkKey(terminal)) return true;
+      // The Bots page's own, and only while its chat has a terminal to show.
+      if (shortcut === 'toggleBotsTerminal' && botsTerminalToggle() === null) return true;
       // #1280 — the Rich Input chord bubbles from HERE, instead of merely
       // being preventDefault'd downstream: xterm's own encode path calls
       // stopPropagation (its `cancel()`), so otherwise the chord never reaches

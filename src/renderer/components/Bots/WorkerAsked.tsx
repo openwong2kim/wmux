@@ -1,4 +1,4 @@
-// What the bot asked this worker, folded, on top of its panel
+// What the bot asked this worker, on top of its panel
 // (shared/taskAsked.ts). Plain text: the words may come from outside.
 import { useEffect, useId, useState } from 'react';
 import type { TaskAsked } from '../../../shared/taskAsked';
@@ -9,7 +9,7 @@ type T = (key: string, vars?: Record<string, string | number>) => string;
 
 export function WorkerAsked({ taskId, t }: { taskId: string; t: T }) {
   const [asked, setAsked] = useState<TaskAsked | null>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const textId = useId();
   // Read again as it unfolds: the bot may have written to the worker since.
   useEffect(() => {
@@ -19,7 +19,7 @@ export function WorkerAsked({ taskId, t }: { taskId: string; t: T }) {
   }, [taskId, open]);
   if (!asked?.ok) return null;
   return (
-    <div className="wmux-bots-worker-now" data-bots-worker-asked>
+    <div className="mt-3" data-bots-worker-asked>
       <button
         type="button"
         data-bots-worker-asked-toggle
