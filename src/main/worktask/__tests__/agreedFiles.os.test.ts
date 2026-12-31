@@ -206,7 +206,7 @@ describe('the push of a task started with files', () => {
     expect(await push(['src'])).toMatchObject(refusedFor('lib/c.ts'));
     commitOn(() => { fs.writeFileSync(path.join(work, 'lib', 'i.bin'), 'c\0c'); git(work, 'add', 'lib/i.bin'); });
     expect(await push(['src'])).toMatchObject(refusedFor('lib/i.bin'));
-    commitOn(() => { git(work, 'update-index', '--cacheinfo', `160000,${start},vendor/x`); });
+    commitOn(() => { git(work, 'update-index', '--cacheinfo', `160000,${'1'.repeat(40)},vendor/x`); });
     expect(await push(['src'])).toMatchObject(refusedFor('vendor/x'));
   });
 
