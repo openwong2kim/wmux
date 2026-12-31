@@ -16,6 +16,7 @@ import { useState } from 'react';
 import type { BotProfile } from '../../../shared/bot';
 import { botEngineGatesTools, isOwnHermesEngine } from '../../../shared/bot';
 import type { BotAskerMode, BotAskers as BotAskersValue } from '../../../shared/botAskers';
+import { wakesOnUntrustedAuthors } from '../../../shared/botPackage';
 import { normalizeRepoKey } from '../../../shared/repoKey';
 import type { HandleState } from '../../../shared/githubMention';
 import Button from '../ui/Button';
