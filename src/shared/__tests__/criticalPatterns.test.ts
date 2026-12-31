@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CRITICAL_PATTERNS, hasCriticalRisk, hasCriticalRiskIn, hasElevatedRisk } from '../criticalPatterns';
+import { CRITICAL_PATTERNS, hasCriticalRisk, hasCriticalRiskIn, hasElevatedRisk, matchesCriticalPattern } from '../criticalPatterns';
 
 describe('hasCriticalRisk', () => {
   it('matches the destructive actions the PTY scanner already knows', () => {
@@ -187,4 +187,87 @@ describe('Windows tree deletes (#1939)', () => {
     expect(hasCriticalRiskIn('any', 'rm -r .\\src')).toBe(false);
     expect(hasCriticalRisk('rm -r .\\src')).toBe(false);
   });
+});
+
+describe('the rows that look for flags later on the line', () => {
+  // Each row as the one regex it used to be: the same matches are the contract.
+  const AS_REGEX: Record<string, RegExp> = {
+    'git push --force': /git\s+push\s+(?:.*--force|-f)\b/i,
+    'git clean -f': /git\s+clean\s+.*-f\b/i,
+    'rm -rf': /\brm\s+(?:.*-r.*-f|-f.*-r|-rf|-fr)\s+/i,
+  };
+  const rows = Object.entries(AS_REGEX).map(([label, regex]) => {
+    const row = CRITICAL_PATTERNS.find((p) => p.label === label);
+    if (!row) throw new Error(`no row ${label}`);
+    return { label, regex, row };
+  });
+  /** Texts one row and its regex judge differently, and how many texts matched at all. */
+  const compare = (texts: Iterable<string>) => {
+    const different: string[] = [];
+    const matched: Record<string, number> = {};
+    for (const text of texts) {
+      for (const { label, regex, row } of rows) {
+        const want = regex.test(text);
+        if (want) matched[label] = (matched[label] ?? 0) + 1;
+        if (matchesCriticalPattern(row, text) !== want) different.push(`${label}: ${JSON.stringify(text)}`);
+      }
+    }
+    return { different: different.slice(0, 10), matched };
+  };
+  /** Every sequence of up to `length` parts, after `prefix`. */
+  function* sequences(prefix: string, parts: string[], length: number): Generator<string> {
+    yield prefix;
+    if (length > 0) for (const part of parts) yield* sequences(prefix + part, parts, length - 1);
+  }
+
+  it('match what the regex matched, for every short text of the parts that matter', () => {
+    const rm = compare(sequences('rm', [' ', '\n', '-r', '-f', '-rf', '-fr', 'rm', 'x'], 6));
+    expect(rm.different).toEqual([]);
+    expect(rm.matched['rm -rf']).toBeGreaterThan(1_000);
+    for (const [verb, label] of [['push', 'git push --force'], ['clean', 'git clean -f']]) {
+      const git = compare(sequences(`git ${verb}`, [' ', '\n', '-f', '--force', `git ${verb}`, 'x'], 6));
+      expect(git.different).toEqual([]);
+      expect(git.matched[label]).toBeGreaterThan(1_000);
+    }
+  }, 60_000);
+
+  it('match what the regex matched, for long mixed texts', () => {
+    const parts = ['rm ', 'RM\t', 'arm ', 'git push ', 'Git  clean ', 'rm', 'git', 'push', 'clean', '-r', '-R', '-f', '-F', '-rf', '-fr', '--force', '--forced', '--force-with-lease',
+      '-', 'r', 'f', 'x', '_', 'é', ' ', ' ', ' ', ' ', '\t', '\u00a0', '\n', '\r', '\r\n', '\u2028', '\u2029', ';', '"', '/'];
+    // A fixed sequence, so a failure repeats.
+    let seed = 20_270_101;
+    const next = (below: number) => { seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0; return (seed >>> 8) % below; };
+    const texts = Array.from({ length: 100_000 }, () => Array.from({ length: 4 + next(24) }, () => parts[next(parts.length)]).join(''));
+    const { different, matched } = compare(texts);
+    expect(different).toEqual([]);
+    for (const { label } of rows) expect(matched[label], label).toBeGreaterThan(100);
+  }, 60_000);
+
+  it('match what the regex matched, for ordinary commands', () => {
+    expect(compare([
+      '', 'rm', 'rm ', 'rm -rf', 'rm -rf ', 'rm -rf x', 'rm -fr x', 'rm -r -f x', 'rm -f -r x', 'rm -r x', 'rm x -r -f\n', 'rm\n-rf x', 'rm -r\n-f x',
+      'sudo rm -rf /var/tmp/build', 'rm -rf node_modules/', 'docker run --rm -it image -r -format json', 'rm a; ls -r | grep -f y', 'rm a\nls -r -f y',
+      'git push -f', 'git push --force', 'git push origin main --force', 'git push --force-with-lease', 'git push -forced', 'git push x -f', 'git push\n--force',
+      'git clean -f', 'git clean -fd', 'git clean -d -f', 'git clean -n', 'git clean x\n-f', 'git push a; git push b --force', 'git push a\ngit push b --force',
+    ]).different).toEqual([]);
+  });
+
+  it('take time in step with the length of the line', () => {
+    // A regex that starts over for each command or flag needs from ten seconds
+    // to hours for each of these; one pass needs milliseconds, so the bound
+    // holds on a slow machine too.
+    const long = [
+      'rm -r '.repeat(4_000), 'rm -f'.repeat(4_000), `rm ${'-r'.repeat(10_000)}`, `rm${' '.repeat(3_000)}${'-r'.repeat(3_000)}`,
+      'git push '.repeat(100_000), 'git clean '.repeat(100_000), `git push ${'--forced '.repeat(100_000)}`, `git clean ${'-fx '.repeat(200_000)}`,
+      'git '.repeat(100_000), `git${' '.repeat(400_000)}`, 'DROP '.repeat(100_000), 'DELETE '.repeat(50_000), 'TRUNCATE '.repeat(50_000),
+      'npm '.repeat(100_000), 'terraform '.repeat(40_000), 'kubectl '.repeat(50_000), 'remove-item '.repeat(30_000), `ri ${'-'.repeat(400_000)}`, 'cmd /c '.repeat(1_000),
+    ];
+    for (const text of long) {
+      for (const row of CRITICAL_PATTERNS) {
+        const started = Date.now();
+        matchesCriticalPattern(row, text);
+        expect(Date.now() - started, `${row.label} on ${JSON.stringify(text.slice(0, 24))}`).toBeLessThan(5_000);
+      }
+    }
+  }, 120_000);
 });
