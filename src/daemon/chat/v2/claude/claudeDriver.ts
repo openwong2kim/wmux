@@ -157,6 +157,15 @@ export function rekeyClaudeQuestions(questions: UserQuestion[]): UserQuestion[] 
   }));
 }
 
+/** Inputs too deep to compare count as different. */
+function sameInput(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}
+
 export class ClaudeDriver implements ChatV2Driver {
   readonly agent = 'claude' as const;
   private readonly backend: ChildBackend;
@@ -685,7 +694,7 @@ export class ClaudeDriver implements ChatV2Driver {
         // content_block_start often has an empty input, and the input JSON
         // delta may never form a parseable object before the complete
         // assistant snapshot: reconcile from the snapshot.
-        if (JSON.stringify(streamed.input) !== JSON.stringify(use.input)) {
+        if (!sameInput(streamed.input, use.input)) {
           streamed.input = use.input;
           streamed.title = toolTitle(use.name, use.input);
           this.emit({
