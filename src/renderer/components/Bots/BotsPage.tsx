@@ -175,11 +175,11 @@ function ConversationRow({ c, title, preview, selected, t, onSelect, now, unread
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-1.5">
-          <span className={`wmux-bots-row-name ${removed ? 'text-[var(--text-muted)]' : ''}`}>{title}</span>
+          <span className={`wmux-bots-row-name ${removed ? 'is-removed' : ''}`}>{title}</span>
           {shownAt !== null && <span className="wmux-bots-row-time">{formatCardTime(shownAt, now)}</span>}
         </span>
         <span className={`flex items-center gap-1.5 ${toggleRoom ? 'pr-[34px]' : ''}`}>
-          <span className={`wmux-bots-row-line ${unread > 0 ? 'text-[var(--text-sub)]' : ''}`}>{preview}</span>
+          <span className={`wmux-bots-row-line ${unread > 0 ? 'is-unread' : ''}`}>{preview}</span>
           <NeedsBadge count={c.needsYou} />
           {c.needsYou <= 0 && <UnreadBadge count={unread} />}
         </span>

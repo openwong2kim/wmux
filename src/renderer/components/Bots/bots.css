@@ -191,6 +191,8 @@
 .wmux-bots-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 21px; font-weight: 600; color: var(--text-main); }
 .wmux-bots-row-time { margin-left: auto; flex-shrink: 0; font-size: 12px; line-height: 21px; font-variant-numeric: tabular-nums; color: var(--text-muted); }
 .wmux-bots-row-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 18px; color: var(--text-muted); }
+.wmux-bots-row-name.is-removed { color: var(--text-muted); }
+.wmux-bots-row-line.is-unread { color: var(--text-sub); }
 /* Muted text on the selected fill draws one step stronger. */
 .wmux-bots-row-button.is-selected, .wmux-bots-entry.is-open { --text-muted: var(--text-subtle); }
 .wmux-bots-row-button:hover { background: var(--hover-fill); }
