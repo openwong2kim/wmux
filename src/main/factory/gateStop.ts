@@ -1,0 +1,142 @@
+// ─── A task whose gate failed the same way twice waits for the owner ───────
+//
+// After a red gate main wakes the bot, and the bot sends the worker on
+// (worker_message, worker_resume). The ledger counts on how many commits in a
+// row the failure was the same (daemon/ledger/sameFailure.ts); at the second,
+// main asks the owner once for the bot and refuses to send the worker on until
+// they answer. Asked first, stopped second: a question that cannot be asked
+// stops nothing. The owner's answer, or their own Resume, drops the count.
+
+import type { BotBinding, BotProfile } from '../../shared/bot';
+import { withoutHiddenText } from '../../shared/botTextScan';
+import type { HandoffStatus } from '../../shared/handoff';
+import { taskSignedIn, type LedgerEntry, type LedgerSameFailure } from '../../shared/ledger';
+import { redactSecrets } from '../../shared/redactSecrets';
+import { taskThreadOf, type CardMarks } from '../../shared/room';
+import { getTaskLedger } from '../deck/taskLedgerHost';
+import { getBotDirectory } from './botStore';
+import { getBotWorkItemStore, itemOfTask, waitOnStopQuestion, type BotWorkItemStore } from './botWorkItems';
+import { getHandoffRouter, type HandoffRouter } from './handoffRouter';
+import { redactStoredSecrets } from './secretRedaction';
+import { taskGuest, taskTainted } from './wakeTaint';
+
+const STOP_AFTER = 2;
+const SHOWN_LINES = 20;
+const SHOWN_CHARS = 1_500;
+
+export interface GateStopPorts {
+  ledger: () => {
+    get(id: string): LedgerEntry | null;
+    changeSameFailure(id: string, change: (kept: LedgerSameFailure) => LedgerSameFailure | null | undefined): Promise<boolean>;
+  };
+  questions: () => Pick<HandoffRouter, 'askAboutStop' | 'closeStopQuestion' | 'get'> | null;
+  bot: (botId: string) => Pick<BotProfile, 'id' | 'workspaceId' | 'role'> | null;
+  items: () => BotWorkItemStore | null;
+  log: (msg: string) => void;
+}
+
+const LIVE: GateStopPorts = {
+  ledger: () => getTaskLedger(),
+  questions: () => getHandoffRouter(),
+  bot: (botId) => getBotDirectory()?.get(botId) ?? null,
+  items: () => getBotWorkItemStore(),
+  log: (msg) => console.warn(msg),
+};
+
+/** The end of the gate's output for the owner's card: masked, then cut, in a
+ *  fence its own text cannot close. */
+function shownTail(tail: string): string {
+  // eslint-disable-next-line no-control-regex
+  const plain = withoutHiddenText(redactSecrets(redactStoredSecrets(tail.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/\r\n?/g, '\n'))));
+  const text = plain.trimEnd().split('\n').slice(-SHOWN_LINES).join('\n').slice(-SHOWN_CHARS).trim();
+  if (!text) return '';
+  const fence = '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+  return `${fence}\n${text}\n${fence}`;
+}
+
+/** The owner's question about a stopped task. Pure. */
+export function gateStopQuestion(row: LedgerEntry, item: { n: number; title: string } | null): { title: string; body: string } {
+  const name = row.title.replace(/\s+/g, ' ').trim().slice(0, 120) || row.id;
+  const g = row.gate;
+  const tail = taskSignedIn(row) ? '' : shownTail(g?.tail ?? '');
+  return {
+    title: `Same failure twice, stopped: ${name}`,
+    body: [
+      `\`${g?.command ?? 'The gate'}\` failed the same way on ${row.sameFailure?.times ?? STOP_AFTER} commits in a row (exit ${g?.exitCode ?? '?'}), so the worker of the task "${name}"${item ? ` (work item #${item.n} "${item.title}")` : ''} is not sent on by itself.`,
+      'Answer, and the bot may try again. It passes on what you write here.',
+      ...(tail ? [`The end of the output:\n${tail}`] : taskSignedIn(row) ? ['The output is not shown: this task has a signed-in connection.'] : []),
+    ].join('\n\n'),
+  };
+}
+
+function marksOf(row: LedgerEntry, botId: string): CardMarks | undefined {
+  const read = row.dispatch?.readFolders;
+  const tainted = taskTainted(row);
+  return tainted || read ? { botId, conversation: `task:${row.id}`, ...(tainted ? { tainted: true as const } : {}), ...(read ? { connectedRead: read } : {}) } : undefined;
+}
+
+/** A gated report failed: ask the owner and stop the task when the failure is
+ *  the same again, and close a question that is about another failure. Never
+ *  throws. */
+export async function stopOnSameFailure(taskId: string, ports: GateStopPorts = LIVE): Promise<void> {
+  try {
+    const row = ports.ledger().get(taskId);
+    const f = row?.sameFailure;
+    const questions = ports.questions();
+    if (!row) return;
+    if (f?.stopped) {
+      // Answered, but a quit kept the row from saying so: this is the first
+      // failure since.
+      if (questions?.get(f.askId ?? '')?.status === 'answered') await ports.ledger().changeSameFailure(taskId, ({ key, headSha, at }) => ({ key, headSha, times: 1, at }));
+      return;
+    }
+    if (!f || f.times < STOP_AFTER) {
+      await questions?.closeStopQuestion(taskId);
+      return;
+    }
+    const profile = ports.bot(row.dispatch?.origin.botId ?? '');
+    const bot: BotBinding | null = profile ? { workspaceId: profile.workspaceId, botId: profile.id, role: profile.role } : null;
+    const store = ports.items();
+    const askId = bot && questions ? await questions.askAboutStop(bot, {
+      key: `gate-stop:${taskId}:${f.at}`, taskId, threadId: taskThreadOf(row), guest: taskGuest(row) !== false, marks: marksOf(row, bot.botId),
+      ...gateStopQuestion(row, itemOfTask(store?.read(bot.botId) ?? null, taskId)),
+    }) : null;
+    if (!bot || !questions || !askId) {
+      ports.log(`[factory] task ${taskId} failed the same way ${f.times} times and is not stopped: the owner could not be asked`);
+      return;
+    }
+    const stopped = await ports.ledger().changeSameFailure(taskId, (kept) => (kept.at === f.at ? { ...kept, stopped: true, askId } : undefined)).catch(() => false);
+    if (!stopped) {
+      ports.log(`[factory] task ${taskId} is not stopped: its row could not be written`);
+      await questions.closeStopQuestion(taskId);
+      return;
+    }
+    // Answered while the row was written.
+    if (questions.get(askId)?.status === 'answered') await liftGateStop(taskId, askId, ports);
+    else if (store) await waitOnStopQuestion(store, bot.botId, taskId, askId);
+  } catch (err) {
+    ports.log(`[factory] same failure of task ${taskId} not settled: ${String(err)}`);
+  }
+}
+
+/** The owner answered `askId`, or (without one) sent the worker on or saw the
+ *  task end: the count starts again. Never throws. */
+export async function liftGateStop(taskId: string, askId?: string, ports: GateStopPorts = LIVE): Promise<void> {
+  try {
+    await ports.ledger().changeSameFailure(taskId, (kept) => (askId === undefined || kept.askId === askId ? null : undefined));
+    if (askId === undefined) await ports.questions()?.closeStopQuestion(taskId);
+  } catch (err) {
+    ports.log(`[factory] stop of task ${taskId} not lifted: ${String(err)}`);
+  }
+}
+
+/** Why a bot may not send this task's worker on now, or null. An answered
+ *  question stops nothing, even while its row is still to be written. */
+export function gateStopRefusal(
+  row: Pick<LedgerEntry, 'sameFailure'> | null | undefined,
+  askStatus: (askId: string) => HandoffStatus | undefined = (id) => getHandoffRouter()?.get(id)?.status,
+): string | null {
+  const f = row?.sameFailure;
+  if (!f?.stopped || (f.askId && askStatus(f.askId) === 'answered')) return null;
+  return `this task's gate failed the same way on ${f.times} commits in a row, so its worker is not sent on until the owner answers the question wmux asked in the task's thread (or resumes the worker). You are woken with the answer. Do not ask again, and do not start a new task for the same work: that is not the way round it`;
+}

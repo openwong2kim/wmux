@@ -52,6 +52,10 @@ export interface Handoff {
   /** ask_person: asked in the bot's first (`intro`) wake — its greeting
    *  question, which closes once the bot has a job. Main-written. */
   intro?: true;
+  /** ask_person: main asks it for the bot, because the task's gate failed the
+   *  same way twice (main/factory/gateStop.ts). Only the owner's answer or
+   *  the task's end closes it, never the bot. Main-written. */
+  taskStop?: true;
   /** ask_person: the owner card the asking turn was answering
    *  (RunningWake.ownerCardId); the question card replies to it when it is
    *  raised in that card's thread. Main-written. */

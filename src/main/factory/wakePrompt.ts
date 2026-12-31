@@ -32,6 +32,8 @@ export interface WakeTaskSummary {
   status: string;
   summary?: string;
   gate?: { exitCode: number | null; headSha?: string; skipped?: string };
+  /** Why its worker may not be sent on now (gateStop.ts). */
+  stopped?: string;
   /** A done task of the woken bot that it has not settled yet: the files
    *  its report hands the owner, found in the task's own folder
    *  (bot.rpc.ts wakeTaskFiles); how many more files the report named than

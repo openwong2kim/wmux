@@ -31,6 +31,7 @@ import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, runningWakeTainted, type Gue
 import { askWorkerWords, type WordsTask } from './keyAsk';
 import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from './keyPermits';
 import { currentWakeId } from './wakeQueue';
+import { gateStopRefusal } from './gateStop';
 import { FOLDERS_NOT_WRITTEN, conversationMarks, conversationSignedIn, foldersOfWords, noteMarkRefusal, signedInRefusal, wroteFolders } from './conversationMarks';
 
 export const WORKER_MESSAGE_TASK_RE = /^wtask-[A-Za-z0-9_-]{1,80}$/;
@@ -136,6 +137,8 @@ export async function deliverWorkerMessage(
   if (row.status !== 'working' && row.status !== 'input_required') {
     return refuse('not_running', `the task is ${row.status}: its worker is not taking messages (worker_resume restarts the stopped worker of an ended or reported task)`);
   }
+  const stopped = gateStopRefusal(row);
+  if (stopped) return refuse('not_now', stopped);
   // Read in the same tick as the task: the wake that sends is the one
   // asking. A guest-sourced wake (or one of unknown provenance) writes to no
   // worker, whatever the task.
@@ -213,7 +216,7 @@ export async function deliverWorkerMessage(
       }
       const o = now?.dispatch?.origin;
       if (!now || o?.kind !== 'bot' || o.botId !== botId || (now.status !== 'working' && now.status !== 'input_required')) return 'the task is no longer open';
-      return guestRefusal() ?? ports.refusal?.(botId) ?? null;
+      return gateStopRefusal(now) ?? guestRefusal() ?? ports.refusal?.(botId) ?? null;
     };
     const typed = await ports.submit(pane, workerMessageText(ports.botName(botId), taskId, text), stillOk).catch(() => false);
     if (asked && typed) spendKeyPermit(asked.permit);

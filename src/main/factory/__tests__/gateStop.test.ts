@@ -1,0 +1,311 @@
+// A task whose gate failed the same way twice waits for the owner: the real
+// ledger, gate step, question router, room and work items; the gate's runs
+// and the bot's calls are scripted.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TaskLedger } from '../../../daemon/ledger/TaskLedger';
+import type { BotBinding, BotProfile } from '../../../shared/bot';
+import type { LedgerDispatch, LedgerEntry, LedgerGateResult } from '../../../shared/ledger';
+import type { WakeItem } from '../../../shared/wake';
+import { BotWorkItemStore, botAdd, botLink, itemOfTask, reconcileAsks } from '../botWorkItems';
+import { gateStopQuestion, gateStopRefusal, liftGateStop, stopOnSameFailure, type GateStopPorts } from '../gateStop';
+import { HANDOFF_STORE_LIMITS, HandoffRouter, deckDecisionPort, setHandoffRouter } from '../handoffRouter';
+import { RoomWriter } from '../roomWriter';
+import { installTaskGate } from '../taskGate';
+import { WakeTaint } from '../wakeTaint';
+import { WorkerMessageLimiter, deliverWorkerMessage } from '../workerMessage';
+
+const BOT = 'bot-0000000a';
+const TASK = 'wtask-a1';
+const profile = { id: BOT, workspaceId: 'ws-1', role: 'lead', name: 'Dev', enabled: true, repo: { repoKey: 'github.com/a/b', repoPath: '/repo' } } as unknown as BotProfile;
+const binding: BotBinding = { workspaceId: 'ws-1', botId: BOT, role: 'lead' };
+const system = { kind: 'system' as const, workspaceId: 'ws-daemon' };
+
+let dir = '';
+let ledger: TaskLedger;
+let rooms: RoomWriter;
+let router: HandoffRouter;
+let items: BotWorkItemStore;
+let ports: GateStopPorts;
+let wakes: Array<Pick<WakeItem, 'reason'>>;
+let logs: string[];
+let off: () => void;
+let now = 0;
+let next: LedgerGateResult;
+
+const newRouter = (): HandoffRouter => new HandoffRouter({
+  file: path.join(dir, 'handoffs.jsonl'), decisions: deckDecisionPort(dir), rooms: () => rooms, now: () => ++now, log: () => undefined,
+  ports: () => ({
+    bots: { listEnabled: () => [profile], get: (id: string) => (id === BOT ? profile : null) },
+    wakes: { enqueue: (w) => { wakes.push(w as WakeItem); return { id: `w-${wakes.length}`, ...w, enqueuedAt: now, attempts: 0, state: 'queued' } as WakeItem; } },
+  }),
+  stopAnswered: (taskId, askId) => void liftGateStop(taskId, askId, ports),
+});
+
+async function start(dispatch: Partial<LedgerDispatch> = {}): Promise<void> {
+  await ledger.register({ id: TASK, taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-1', title: 'Fix the README', dispatch: { origin: { kind: 'bot', botId: BOT, tainted: false, guest: false }, preset: 'default', ...dispatch } });
+}
+const row = (): LedgerEntry => ledger.get(TASK) as LedgerEntry;
+async function move(status: string): Promise<void> {
+  const r = await ledger.update({ id: TASK, status, actor: system, expectedRev: row().rev });
+  if (!r.ok) throw new Error(r.message);
+}
+const settled = async (): Promise<void> => {
+  for (let i = 0; i < 30; i += 1) {
+    await ledger.flush();
+    await new Promise((r) => setImmediate(r));
+  }
+};
+let commit = 0;
+/** The worker reports a new commit, and its gate fails with `tail`. */
+async function fails(tail: string, over: Partial<LedgerGateResult> = {}): Promise<void> {
+  commit += 1;
+  next = { exitCode: 1, tail, at: 1_000 + commit, command: 'npm test', headSha: commit.toString(16).padStart(40, '0'), ...over };
+  if (row().status !== 'working') await move('working');
+  await move('review_requested');
+  await settled();
+}
+const questions = () => rooms.read('ws-1', { threadId: `task:${TASK}`, limit: 50 }).cards.filter((c) => c.kind === 'question');
+const open = () => questions().filter((c) => c.state === 'open');
+const answers = () => wakes.filter((w) => w.reason.kind === 'handoff');
+/** The bot tries to send its worker on, the way it does after a red gate. */
+async function sendOn(guestOfWake: () => boolean = () => false) {
+  if (row().status === 'review_requested') await move('working');
+  const submit = vi.fn(async () => true);
+  return deliverWorkerMessage({
+    row: (id) => ledger.get(id), livePane: async () => 'pty-1', submit, botName: () => 'Dev', senderTainted: () => false,
+    senderConversationTainted: () => false, senderSignedIn: () => false, senderWakeId: () => 'w-1', guestOfWake, askWords: () => null,
+  }, new WorkerMessageLimiter(), BOT, { taskId: TASK, text: 'try again' });
+}
+
+beforeEach(async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-gate-stop-'));
+  now = 1_000_000_000_000;
+  commit = 0;
+  wakes = [];
+  logs = [];
+  ledger = new TaskLedger({ dir: path.join(dir, 'ledger') });
+  rooms = new RoomWriter({ dir: path.join(dir, 'rooms'), now: () => ++now, log: () => undefined });
+  items = new BotWorkItemStore(dir);
+  router = newRouter();
+  setHandoffRouter(router);
+  ports = { ledger: () => ledger, questions: () => router, bot: (id) => (id === BOT ? profile : null), items: () => items, log: (m) => logs.push(m) };
+  await router.start();
+  off = installTaskGate({
+    onTransition: (fn) => ledger.onTransition(fn), ledgerRow: (id) => ledger.get(id), bot: () => profile,
+    worktreeOf: async () => '/wt', baseRef: async () => 'origin/main', complete: async () => ({ entry: null, why: 'not here' }),
+    runGate: async ({ taskId }) => {
+      const recorded = (await ledger.recordGate(taskId, next, system)).ok;
+      return { ok: true, status: 'completed', taskId, result: next, recorded };
+    },
+    wake: (w) => wakes.push(w as unknown as WakeItem), stopRepeated: (id) => stopOnSameFailure(id, ports),
+  });
+});
+afterEach(async () => {
+  off();
+  router.dispose();
+  setHandoffRouter(null);
+  await settled();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe('the same gate failure twice', () => {
+  it('asks the owner once, refuses the bot, moves the work item, and starts again with the answer', async () => {
+    await start();
+    await items.mutate(BOT, 'bot', (f, at) => botAdd(f, { title: 'README work' }, 'working', at));
+    await items.mutate(BOT, 'bot', (f, at) => botLink(f, 1, { kind: 'task', id: TASK }, at));
+    await fails('expected 3 to be 4 in 12ms');
+    expect(questions()).toHaveLength(0);
+    expect(await sendOn()).toMatchObject({ ok: true });
+
+    await fails('expected 3 to be 4 in 90ms');
+    expect(open()).toHaveLength(1);
+    const card = open()[0];
+    expect(card).toMatchObject({ actor: { kind: 'bot', botId: BOT }, refs: { taskId: TASK } });
+    expect(card.title).toContain('Fix the README');
+    expect(card.body).toContain('`npm test`');
+    expect(card.body).toContain('expected 3 to be 4');
+    expect(card.body).toContain('work item #1 "README work"');
+    expect(card.body).toContain('Answer, and the bot may try again.');
+    const askId = row().sameFailure?.askId as string;
+    expect(row().sameFailure).toMatchObject({ times: 2, stopped: true, askId });
+    const item = itemOfTask(items.read(BOT), TASK);
+    expect(item).toMatchObject({ status: 'needs_you', links: [{ kind: 'task', id: TASK }, { kind: 'ask', id: askId }] });
+
+    // A second try gets the refusal, not a second card.
+    const no = await sendOn();
+    expect(no).toMatchObject({ ok: false, code: 'not_now' });
+    expect(!no.ok && no.message).toContain('do not start a new task for the same work');
+    expect(await sendOn()).toMatchObject({ ok: false });
+    // The worker reported again without the bot: still one card.
+    await fails('expected 3 to be 4 in 5ms');
+    expect(questions()).toHaveLength(1);
+    expect(row().sameFailure).toMatchObject({ times: 3, stopped: true, askId });
+
+    expect(await router.answer(askId, 'use the other parser')).toMatchObject({ ok: true });
+    await settled();
+    expect(row().sameFailure).toBeUndefined();
+    expect(open()).toHaveLength(0);
+    // The answer is an ordinary wake with the owner's words, of a kind that
+    // may write to the worker.
+    expect(answers()).toHaveLength(1);
+    const answer = router.get((answers()[0].reason as { handoffId: string }).handoffId);
+    expect(answer).toMatchObject({ kind: 'answer', payload: { body: 'use the other parser', refs: { taskId: TASK } } });
+    const taint = new WakeTaint({ handoff: (id) => router.get(id), fact: () => null, taskRow: (id) => ledger.get(id), runningWake: () => null } as unknown as ConstructorParameters<typeof WakeTaint>[0]);
+    expect(taint.handoffGuest(answer?.id ?? '')).toBe(false);
+    expect(taint.handoffTainted(answer?.id ?? '')).toBe(false);
+    expect(await sendOn(() => taint.handoffGuest(answer?.id ?? '') !== false)).toMatchObject({ ok: true });
+    const file = items.read(BOT);
+    expect(file && reconcileAsks(file, (id) => ['queued', 'delivered'].includes(router.get(id)?.status ?? ''), 1)).toBe(true);
+
+    // The count starts again: one more is not a stop, the second is.
+    await fails('expected 3 to be 4 in 7ms');
+    expect(open()).toHaveLength(0);
+    await fails('expected 3 to be 4 in 8ms');
+    expect(open()).toHaveLength(1);
+  });
+
+  it('a dismissed question counts as an answer', async () => {
+    await start();
+    await fails('x');
+    await fails('x');
+    const d = deckDecisionPort(dir).inThread('ws-1', `task:${TASK}`);
+    const { resolveThreadDecision } = await import('../../deck/deckDecisionStore');
+    await resolveThreadDecision('ws-1', d?.id ?? '', '', { resolvedBy: 'human', dismissed: true } as never, dir);
+    await router.reconcile();
+    await settled();
+    expect(row().sameFailure).toBeUndefined();
+    expect(await sendOn()).toMatchObject({ ok: true });
+  });
+
+  it('the owner\'s words in the task\'s thread answer it and wake the bot; words elsewhere do not', async () => {
+    await start();
+    await fails('x');
+    await fails('x');
+    const said = (threadId: string) => ({ reason: { kind: 'human', messageId: 'm', text: 'use the other parser' }, threadId, workspaceId: 'ws-1', enqueuedAt: now + 10 }) as unknown as WakeItem;
+    await router.closeAnsweredInChat(BOT, said(`dm:${BOT}`));
+    await settled();
+    expect(row().sameFailure?.stopped).toBe(true);
+    await router.closeAnsweredInChat(BOT, said(`task:${TASK}`));
+    await settled();
+    expect(row().sameFailure).toBeUndefined();
+    expect(answers()).toHaveLength(1);
+  });
+
+  it('the bot cannot close, replace or outlast the question, also after a restart', async () => {
+    await start();
+    await fails('x');
+    await fails('x');
+    const askId = row().sameFailure?.askId as string;
+    expect(await router.closeOwnQuestion(binding, open()[0].id)).toMatchObject({ ok: false, code: 'invalid' });
+    router.dispose();
+    router = newRouter();
+    setHandoffRouter(router);
+    await router.start();
+    expect(await router.closeOwnQuestion(binding, open()[0].id)).toMatchObject({ ok: false, code: 'invalid' });
+    expect(await router.askPerson(binding, { title: 'May I skip it?', body: '', threadId: `task:${TASK}` })).toMatchObject({ ok: true, status: 'queued' });
+    await router.closeTaskQuestions(TASK);
+    await router.closeThreadQuestions('ws-1', `task:${TASK}`);
+    expect(router.get(askId)?.status).toBe('delivered');
+    expect(await sendOn()).toMatchObject({ ok: false, code: 'not_now' });
+  });
+
+  it('a question that ran out of time leaves the task stopped until the owner acts', async () => {
+    await start();
+    await fails('x');
+    await fails('x');
+    now += 8 * 24 * 3600_000;
+    await router.reconcile();
+    expect(router.get(row().sameFailure?.askId ?? '')?.status).toBe('expired');
+    expect(await sendOn()).toMatchObject({ ok: false, code: 'not_now' });
+    await liftGateStop(TASK, undefined, ports);
+    expect(await sendOn()).toMatchObject({ ok: true });
+  });
+
+  it('another failure drops the stop and closes the question', async () => {
+    await start();
+    await fails('x');
+    await fails('x');
+    await fails('y');
+    expect(open()).toHaveLength(0);
+    expect(row().sameFailure).toMatchObject({ times: 1 });
+    expect(row().sameFailure?.stopped).toBeUndefined();
+    expect(answers()).toHaveLength(0);
+  });
+
+  it('what cannot be asked is not stopped, and is tried again', async () => {
+    await start();
+    for (let i = 0; i < HANDOFF_STORE_LIMITS.OPEN_ASKS_PER_WORKSPACE; i += 1) await router.askPerson(binding, { title: `q${i}`, body: '', threadId: `task:other-${i}` });
+    await fails('x');
+    await fails('x');
+    expect(row().sameFailure).toMatchObject({ times: 2 });
+    expect(row().sameFailure?.stopped).toBeUndefined();
+    expect(logs.join('\n')).toContain('could not be asked');
+    expect(await sendOn()).toMatchObject({ ok: true });
+    await router.closeTaskQuestions('none');
+    await router.closeThreadQuestions('ws-1', 'task:other-0');
+    await fails('x');
+    expect(row().sameFailure).toMatchObject({ times: 3, stopped: true });
+  });
+
+  it('a row that cannot be written leaves no question behind', async () => {
+    await start();
+    await fails('x');
+    vi.spyOn(ledger, 'changeSameFailure').mockRejectedValue(new Error('disk'));
+    await fails('x');
+    expect(open()).toHaveLength(0);
+    expect(await sendOn()).toMatchObject({ ok: true });
+  });
+
+  it('an answer whose write was lost still stops nothing, and the count starts again', async () => {
+    await start();
+    await fails('x');
+    await fails('x');
+    const lost = vi.spyOn(ledger, 'changeSameFailure').mockRejectedValue(new Error('disk'));
+    await router.answer(row().sameFailure?.askId ?? '', 'go on');
+    await settled();
+    lost.mockRestore();
+    expect(row().sameFailure?.stopped).toBe(true);
+    expect(await sendOn()).toMatchObject({ ok: true });
+    await fails('x');
+    expect(row().sameFailure).toMatchObject({ times: 1 });
+    expect(await sendOn()).toMatchObject({ ok: true });
+    await fails('x');
+    expect(open()).toHaveLength(1);
+  });
+
+  it('a signed-in task\'s card holds the command and none of the output', async () => {
+    await start({ gatewayConnectors: ['mail'] } as Partial<LedgerDispatch>);
+    await fails('the secret figure is 42');
+    await fails('the secret figure is 42');
+    const card = rooms.find('ws-1', (c) => c.kind === 'question', { guests: true });
+    expect(card?.body).toContain('`npm test`');
+    expect(`${card?.title}${card?.body}`).not.toContain('secret figure');
+  });
+});
+
+describe('the card', () => {
+  const at = (tail: string, over: Partial<LedgerEntry> = {}): string => gateStopQuestion({ id: TASK, title: 'T', gate: { exitCode: 2, tail, at: 1, command: 'npm test' }, sameFailure: { key: 'k', headSha: 'a', times: 2, at: 1 }, dispatch: { origin: { kind: 'bot', botId: BOT } }, ...over } as LedgerEntry, null).body;
+
+  it('masks secrets, keeps the end, and its fence holds what the output prints', () => {
+    const token = `ghp_${'a1B2'.repeat(9)}`;
+    const body = at(`first\n${'line\n'.repeat(60)}\x1b[31mtoken ${token}\x1b[0m\n\`\`\`\nlast`);
+    expect(body).not.toContain(token);
+    expect(body).not.toContain('first');
+    expect(body).not.toContain('\x1b');
+    expect(body).toContain('````\n');
+    expect(body.trimEnd().endsWith('last\n````')).toBe(true);
+    expect(at('x'.repeat(8_000)).length).toBeLessThan(2_200);
+  });
+
+  it('says why to the bot only while the question waits', () => {
+    const stopped = { sameFailure: { key: 'k', headSha: 'a', times: 2, at: 1, stopped: true as const, askId: 'h' } };
+    expect(gateStopRefusal(stopped, () => 'delivered')).toContain('2 commits');
+    expect(gateStopRefusal(stopped, () => 'expired')).not.toBeNull();
+    expect(gateStopRefusal(stopped, () => 'answered')).toBeNull();
+    expect(gateStopRefusal({ sameFailure: { key: 'k', headSha: 'a', times: 2, at: 1 } }, () => undefined)).toBeNull();
+    expect(gateStopRefusal(null)).toBeNull();
+  });
+});

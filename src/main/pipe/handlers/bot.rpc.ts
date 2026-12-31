@@ -69,6 +69,7 @@ import { conversationBotIds } from '../../factory/guestMessage';
 import type { Handoff } from '../../../shared/handoff';
 import type { WakeItem } from '../../../shared/wake';
 import { ROOMS_DIRNAME, getRoomWriter, resolveRoomPorts, runningWake, runningWakeThread, wakeReplyTo } from '../../factory/roomWriter';
+import { gateStopRefusal } from '../../factory/gateStop';
 import { getFactoryStopPorts, stopFactoryWork, type FactoryStopPorts, type FactoryStopResult } from '../../factory/factoryStop';
 import { UNKNOWN_ROOT_REFUSAL } from '../../../shared/rpc';
 import { noteBotSetChanged } from '../../phone/BotPromptPushFeed';
@@ -623,6 +624,7 @@ export function taskSummaries(taskIds: readonly string[]): WakeTaskSummary[] {
   for (const id of taskIds) {
     const e = ledger.get(id);
     if (!e) continue;
+    const stopped = gateStopRefusal(e);
     out.push({
       taskId: e.id,
       title: e.title,
@@ -637,6 +639,7 @@ export function taskSummaries(taskIds: readonly string[]): WakeTaskSummary[] {
             },
           }
         : {}),
+      ...(stopped ? { stopped } : {}),
     });
   }
   return out;

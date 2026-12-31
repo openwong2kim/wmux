@@ -1720,6 +1720,11 @@ export interface WorkerResumePorts {
   /** Whether the owner stopped this task (Stop, or bots switched off): a
    *  bot does not start its worker again. Absent: never. */
   stoppedByOwner?: (taskId: string) => boolean;
+  /** Why the task waits for the owner's answer (gateStop.ts gateStopRefusal),
+   *  or null: a bot does not start its worker again. Absent: never. */
+  gateStopped?: (taskId: string) => string | null;
+  /** The owner resumed the worker: that answers such a stop. */
+  ownerResumed?: (taskId: string) => void;
 }
 
 /** Tasks whose resume is being typed now, or whose workspace is being
@@ -1870,6 +1875,8 @@ async function resumeOnce(
   if (by.kind === 'bot' && ports.stoppedByOwner?.(taskId) === true) {
     return refuse('not_now', 'the owner stopped this task; its worker is not started again by a bot');
   }
+  const waits = by.kind === 'bot' ? ports.gateStopped?.(taskId) ?? null : null;
+  if (waits) return refuse('not_now', waits);
   if (rec.state === 'resumed') return refuse('already_running', 'this worker was resumed already');
   if (rec.state === 'stopping') return refuse('busy', 'this worker is still being stopped; try again in a moment');
   // Read in the same tick as the request: a stop of resumed workers from
@@ -2122,6 +2129,7 @@ async function launched(
     /* best effort: the folder stays kept */
   }
   onLaunched?.();
+  if (by.kind === 'owner') ports.ownerResumed?.(rec.taskId);
   try {
     const task = lifecycleCardTask(rec.title, rec.taskId);
     ports.note?.(rec.ownerWorkspaceId, recLifecycleThread(rec), `Worker resumed: ${task}`, `${by.kind === 'owner' ? 'The owner' : 'The bot'} resumed the same conversation ${where === 'folder' ? 'in the task folder' : 'in a new pane in the task worktree'}.`, { code: 'worker.resumed', args: { by: by.kind, where, title: task } }, rec.taskId, recLifecycleLink(rec));

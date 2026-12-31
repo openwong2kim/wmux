@@ -82,6 +82,7 @@ import { addNowOf, ownerCardProof, ownerWordsOf } from './ownerAsked';
 import { startedBefore } from './earlierRuns';
 import { offerFreshRun } from './freshRun';
 import { getHandoffRouter, summarizeHandoff } from './handoffRouter';
+import { liftGateStop, stopOnSameFailure } from './gateStop';
 import { taskIdOfFactId } from './wakePrompt';
 import { getApprovalService } from './approvals';
 import { wakeContext, type WakeContextPorts } from './wakeContext';
@@ -1035,6 +1036,11 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
       // it close (handoffRouter.ts closeTaskQuestions).
       offTasks.push(ledger.onTransition((t) => {
         if (botTaskStoppedWaiting(t)) void getHandoffRouter()?.closeTaskQuestions(t.entry.id).catch(() => undefined);
+        // A task that is over waits for no answer. A cancelled one stays
+        // stopped, so that its bot does not go on with it.
+        if (t.entry.dispatch?.origin.kind !== 'bot') return;
+        if (t.to === 'completed') void liftGateStop(t.entry.id);
+        else if (t.to === 'cancelled') void getHandoffRouter()?.closeStopQuestion(t.entry.id).catch(() => undefined);
       }));
       // A task's branch (the Bots page, and the gate's merged PRs).
       const branches = new TaskBranchCache(async (owner) => {
@@ -1047,6 +1053,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
       const gateTimer = setImmediate(() => {
         if (disposed) return;
         offTasks.push(installTaskGate({
+          stopRepeated: (taskId) => stopOnSameFailure(taskId),
           onTransition: (fn) => ledger.onTransition(fn),
           ledgerRow: (id) => ledger.get(id),
           openRows: () => ledger.list({ openOnly: true }),

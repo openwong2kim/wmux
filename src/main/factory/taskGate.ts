@@ -356,6 +356,9 @@ export interface TaskGatePorts {
    *  MERGE_SWEEP_MS). */
   mergeSweepMs?: number;
   wake: (input: { botId: string; workspaceId: string; reason: WakeReason; priority: 1; threadId: ThreadId }) => unknown;
+  /** Before the bot is woken about a report that did not pass: stop the task
+   *  when it failed the same way again (gateStop.ts; never throws). */
+  stopRepeated?: (taskId: string) => Promise<void>;
   /** A system card in the task's thread (best effort), keyed by the row it
    *  is about (`verifyGateFactId(taskId, rev)`): a key already carded writes
    *  nothing. */
@@ -514,6 +517,7 @@ export function installTaskGate(ports: TaskGatePorts): () => void {
       return;
     }
     note(row, failure.title, failure.body, failure.notice);
+    await ports.stopRepeated?.(row.id);
     wake(row);
   };
 
@@ -903,6 +907,8 @@ export function installTaskGate(ports: TaskGatePorts): () => void {
     // Woken only as it stood: a row that moved meanwhile was handled by what moved it.
     const now = stillReported(entry.id);
     if (disposed || !now || now.rev !== entry.rev || running.has(entry.id)) return;
+    // A quit may have come between the failure and its question.
+    await ports.stopRepeated?.(entry.id);
     wake(now);
   };
   sweepOpen(0);
