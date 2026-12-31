@@ -252,7 +252,9 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer }: { 
         {details && (
           <div className="wmux-chatv2-card-details" data-chatv2-approval-details>
             {lines.length > 0 && <div className="wmux-chatv2-pre" data-diff><DiffLines lines={lines} /></div>}
-            {more > 0 ? <p>{S.moreLines(more)}</p> : cut || elsewhere ? <p>{S.partOfChange}</p> : unsure && <p>{S.partOfRequest}</p>}
+            {more > 0 && <p>{S.moreLines(more)}</p>}
+            {/* The count is of the one place shown, so what may lie beyond it is said as well. */}
+            {(cut && more <= 0) || elsewhere ? <p>{S.partOfChange}</p> : unsure && <p>{S.partOfRequest}</p>}
             {cwd && <p>{S.runsIn(cwd)}</p>}
             <p className="wmux-chatv2-card-hint">{ask.destructive ? S.approveDenyKeyHint : S.approveKeysHint(MOD_KEY)}</p>
           </div>

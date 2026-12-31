@@ -1363,8 +1363,8 @@ describe('pinned approval and turn errors', () => {
     await act(async () => { (host.querySelector('[data-chatv2-details]') as HTMLButtonElement).click(); });
     expect(host.querySelector('[data-chatv2-approval-details]')?.textContent).toContain('Only part of the change is shown here.');
     // What an edit does beyond the lines shown is said too.
-    const details = async (key: string, detail: string, lines?: ToolPreviewLine[]) => {
-      const edit = tool({ title: 'Edit a.ts', kind: 'edit', detail, preview: { kind: 'write', path: '/repo/a.ts', ...(lines ? { additions: 1, deletions: 1, lines } : {}) } });
+    const details = async (key: string, detail: string, lines?: ToolPreviewLine[], additions = 1) => {
+      const edit = tool({ title: 'Edit a.ts', kind: 'edit', detail, preview: { kind: 'write', path: '/repo/a.ts', ...(lines ? { additions, deletions: 1, lines } : {}) } });
       await act(async () => root.render(<div className="wmux-chatv2"><PinnedApproval key={key} block={edit} cwd="/repo" active onAnswer={vi.fn(async () => true)} /></div>));
       await act(async () => { (host.querySelector('[data-chatv2-details]') as HTMLButtonElement).click(); });
       return host.querySelector('[data-chatv2-approval-details]')?.textContent ?? '';
@@ -1374,6 +1374,10 @@ describe('pinned approval and turn errors', () => {
     expect(await details('once', 'Edit: {"old_string":"a","new_string":"b"}', swap)).not.toMatch(part);
     expect(await details('quoted', 'Edit: {"old_string":"a","new_string":"\\"replace_all\\":true"}', swap)).not.toMatch(part);
     expect(await details('all', 'Edit: {"old_string":"a","new_string":"b","replace_all":true}', swap)).toContain('Only part of the change is shown here.');
+    // The count of lines left out is of one place only, so it does not stand alone.
+    const long = await details('all-long', 'Edit: {"old_string":"a","new_string":"b","replace_all":true}', swap, 9);
+    expect(long).toContain('8 more changed lines are not shown here.');
+    expect(long).toContain('Only part of the change is shown here.');
     expect(await details('multi', 'MultiEdit: {"edits":[]}')).toContain('Only part of the change is shown here.');
     expect(await details('cut', 'Edit: {"old_string":"a...', swap)).toContain('This may not be the whole request.');
   });
