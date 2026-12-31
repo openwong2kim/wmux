@@ -943,7 +943,6 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
   .wmux-bots[data-view='chat'] .wmux-bots-list { display: none; }
   .wmux-bots[data-view='list'] .wmux-bots-chat { display: none; }
   .wmux-bots[data-view='list'] .wmux-bots-chat-area { display: none; }
-  .wmux-bots-back,
   .wmux-bots-round.wmux-bots-hero-back { display: inline-flex; }
   .wmux-bots-head-workers { display: inline-flex; }
 }
