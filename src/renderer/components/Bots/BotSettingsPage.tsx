@@ -305,9 +305,12 @@ export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, 
 
   // The footer goes with its last change: the focus it held stays on the page.
   const footer = dirty || saving || error !== null || leaveAsk !== null;
+  const footRef = useRef<HTMLDivElement>(null);
   const footHeld = useRef(false);
   useEffect(() => {
-    if (!footer && footHeld.current) scrollRef.current?.focus({ preventScroll: true });
+    const now = document.activeElement;
+    // A button that turned off as it was pressed has already lost it.
+    if (!footer && footHeld.current && (now === document.body || footRef.current?.contains(now))) scrollRef.current?.focus({ preventScroll: true });
     footHeld.current = false;
   }, [footer]);
   const shownAvatar = form.picture === undefined ? bot.avatar : form.picture ?? undefined;
@@ -523,6 +526,7 @@ export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, 
       </div>
       {!readOnly && (
         <div
+          ref={footRef}
           hidden={!footer}
           className="wmux-bot-settings-foot"
           data-bot-settings-foot
