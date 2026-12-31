@@ -49,7 +49,7 @@ export interface VerifyGatePorts {
   wake: (input: { botId: string; workspaceId: string; reason: WakeReason; priority: 1; threadId: ThreadId }) => unknown;
   /** A system card in the task's thread (best effort), with its stable
    *  code (RoomCard.notice). */
-  note?: (workspaceId: string, threadId: ThreadId, title: string, body: string, notice?: CardNotice) => void;
+  note?: (workspaceId: string, threadId: ThreadId, title: string, body: string, notice?: CardNotice, taskId?: string) => void;
   log?: (msg: string) => void;
 }
 
@@ -97,7 +97,7 @@ export function installVerifyGate(ports: VerifyGatePorts): () => void {
     const thread = taskThreadOf(entry);
     const note = (title: string, body: string, notice: CardNotice): void => {
       try {
-        ports.note?.(entry.ownerWorkspaceId, thread, title, body, notice);
+        ports.note?.(entry.ownerWorkspaceId, thread, title, body, notice, entry.id);
       } catch {
         /* the card is best effort */
       }

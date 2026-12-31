@@ -29,6 +29,7 @@
 import { isOwnerOnlyCard, type RoomCard, type ThreadId } from '../../../shared/room';
 import { isAppReply } from '../../../shared/connectApp';
 import type { RoomEntry } from './botsModel';
+import type { TaskReport } from './botsReport';
 import { RUN_WINDOW_MS, placeWork, threadKey, workDelegate, type ThreadView, type WorkThread } from '../../../shared/botsWork';
 import { getLocale } from '../../i18n';
 
@@ -49,7 +50,9 @@ export type TimelineItem =
   | { kind: 'message'; key: string; card: RoomCard; continuation: boolean; runEnd: boolean; waiting: boolean; thread?: ThreadView; inThread?: boolean }
   /** A thread the conversation started, folded into one card in the run of
    *  the bot that handed it off (`delegatorId`; null: not known). */
-  | { kind: 'work'; key: string; work: WorkThread; at: number; delegatorId: string | null; continuation: boolean; runEnd: boolean };
+  | { kind: 'work'; key: string; work: WorkThread; at: number; delegatorId: string | null; continuation: boolean; runEnd: boolean }
+  /** A task's lines as one card (botsReport.ts). */
+  | { kind: 'report'; key: string; report: TaskReport; at: number };
 
 /** A thread's own cards, and the cards elsewhere that link it (an approval
  *  posted in General about a PR), in order. */
@@ -108,6 +111,8 @@ export function buildTimeline(entries: readonly RoomEntry[], opts: {
   work?: ReadonlyMap<string, WorkThread>;
   workAuthor?: string;
   workCandidates?: ReadonlySet<string>;
+  /** The tasks' reports, by the card each stands at (placeReports). */
+  reports?: ReadonlyMap<string, TaskReport>;
 }): TimelineItem[] {
   const out: TimelineItem[] = [];
   let day = '';
@@ -131,6 +136,11 @@ export function buildTimeline(entries: readonly RoomEntry[], opts: {
       out.push({ kind: 'new', key: 'new' });
     }
     const card = entry.card;
+    const report = opts.reports?.get(card.id);
+    if (report) {
+      out.push({ kind: 'report', key: `report:${threadKey(report.workspaceId, `task:${report.taskId}`)}`, report, at });
+      continue;
+    }
     const work = folded;
     if (work) {
       const delegatorId = opts.workAuthor ?? nearestBot(out, workDelegate(work.all, null), opts.workCandidates);

@@ -54,11 +54,40 @@ export interface BotTaskView {
   preset?: string;
   /** The last system-recorded gate. `skipped` = nothing ran (no gate
    *  declared, or the task made no commits beyond its base). */
-  gate?: { exitCode: number | null; at: number; skipped?: 'no_gate_command' | 'no_changes'; headSha?: string };
+  gate?: {
+    exitCode: number | null; at: number; skipped?: 'no_gate_command' | 'no_changes'; headSha?: string;
+    /** The command that ran (absent on a skip). */
+    command?: string;
+    /** It graded an earlier report, not the one the task stands on now. */
+    earlier?: true;
+    /** The end of what a failed one printed: untrusted text. */
+    tail?: string;
+  };
+  /** The rev of its current report: a gate card keyed with an older one is
+   *  about an earlier report. */
+  reportRev?: number;
+  /** The words of its latest summary, whole, and whose they are. Shown as
+   *  plain text. */
+  says?: BotTaskWords;
+  /** When it counts as done, as its bot or its preset said at the start. */
+  criteria?: string[];
+  /** The files it agreed to change at the start. */
+  files?: string[];
+  /** What its bot added to them later, each time with when (epoch ms). */
+  filesAdded?: { files: string[]; at: number }[];
+  /** What its branch changed, as main compared it for its current report:
+   *  the count, the first paths, and which lie outside its agreed files.
+   *  Absent: not compared. */
+  changed?: { count: number; paths: string[]; outside: string[] };
+  /** The same check failed twice the same way, so its worker is not sent back
+   *  until the owner answers; `askId`: the handoff of that question. */
+  sameFailure?: { askId?: string };
   pr?: BotTaskPr;
   /** The ledger row's latest summary, one line (≤ BOT_TASK_SUMMARY_MAX): for
    *  `needs_input`, what the worker is waiting for. Written by the worker or
-   *  by main; shown as plain text. */
+   *  by main; shown as plain text. Absent on a signed-in task: its view
+   *  carries counts and status only, as do `says`, `criteria` and the gate's
+   *  `tail`. */
   summary?: string;
   /** Non-code task evidence grade (research / no_changes), once the worker
    *  reported. Absent on code tasks graded by the system gate, and before a
@@ -87,6 +116,9 @@ export interface BotTaskView {
   signedIn?: true;
   updatedAt: number;
 }
+
+/** A task's summary and who wrote it (BotTaskView.says). */
+export interface BotTaskWords { text: string; by: 'worker' | 'bot' | 'wmux' }
 
 /** One reported PR's checks (BotTaskView.prGrades). */
 export interface BotTaskPrGrade {
@@ -148,6 +180,8 @@ export type FactoryTaskApplyResult =
 
 /** Longest BotTaskView.summary. */
 export const BOT_TASK_SUMMARY_MAX = 300;
+/** Longest gate output a view carries, from its end. */
+export const BOT_TASK_TAIL_MAX = 3_000;
 
 /** Whether a gate is a system-recorded run that passed (a recorded skip is not). */
 export function isSystemGatePass(gate: LedgerGateResult | undefined): boolean {

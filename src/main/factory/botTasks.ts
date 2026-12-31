@@ -16,7 +16,7 @@
 import type { BotProfile } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
 import type { LedgerEntry } from '../../shared/ledger';
-import { BOT_TASK_SUMMARY_MAX, botTaskStage, type BotTaskPr, type BotTaskView } from '../../shared/botTask';
+import { BOT_TASK_SUMMARY_MAX, BOT_TASK_TAIL_MAX, botTaskStage, type BotTaskPr, type BotTaskView, type BotTaskWords } from '../../shared/botTask';
 import { taskSignedIn, isRemoteTask, isResearchDispatch } from '../../shared/ledger';
 import { nonCodeVerificationState } from '../../shared/nonCodeTaskEvidence';
 import { normalizeRepoKey } from '../../shared/repoKey';
@@ -62,6 +62,26 @@ export function prOfBranch(index: PrIndex, repoKey: string | null | undefined, b
   return { number: n, state: index.ended.get(`${repo}#${n}`) ?? 'open' };
 }
 
+/** A row's summary and whose words it is. A task main moved on by itself
+ *  (stuck at the start, stopped, its launch failed) carries main's own line;
+ *  the mark main puts before a merged task's summary is not the worker's. */
+function wordsOf(row: LedgerEntry): BotTaskWords | undefined {
+  let text = typeof row.summary === 'string' ? row.summary.trim() : '';
+  // taskGate.ts mergedMark (not imported: it brings the gate runner along).
+  const mark = row.completion?.source === 'merge' ? `[merged: PR #${row.completion.pr}]` : '';
+  if (mark && text.startsWith(mark)) text = text.slice(mark.length).trim();
+  if (!text) return undefined;
+  const moved = row.status === 'input_required' || row.status === 'failed' || row.status === 'cancelled';
+  return { text, by: moved && row.updatedBy.kind === 'system' ? 'wmux' : moved && row.updatedBy.kind === 'brain' ? 'bot' : 'worker' };
+}
+
+/** Whether the row's gate graded an earlier report than the one it stands on
+ *  (or than the work a sent-back worker does now). */
+function gateIsEarlier(row: LedgerEntry): boolean {
+  if (row.reportedAtRev === undefined) return false;
+  return row.gate?.reportRev !== row.reportedAtRev || row.status === 'working' || row.status === 'input_required';
+}
+
 /** One task as the Bots page shows it. Pure. */
 export function botTaskView(row: LedgerEntry, pr: BotTaskPr | null): BotTaskView | null {
   // Bot tasks only.
@@ -69,7 +89,12 @@ export function botTaskView(row: LedgerEntry, pr: BotTaskPr | null): BotTaskView
   const botId = row.dispatch?.origin.kind === 'bot' ? row.dispatch.origin.botId : undefined;
   if (!botId) return null;
   const g = row.gate?.recordedBy === 'system' ? row.gate : undefined;
-  const summary = typeof row.summary === 'string' ? row.summary.replace(/\s+/g, ' ').trim().slice(0, BOT_TASK_SUMMARY_MAX) : '';
+  // What a signed-in task read is its bot's alone: counts and status here.
+  const signedIn = taskSignedIn(row);
+  const summary = typeof row.summary === 'string' && !signedIn ? row.summary.replace(/\s+/g, ' ').trim().slice(0, BOT_TASK_SUMMARY_MAX) : '';
+  const says = signedIn ? undefined : wordsOf(row);
+  const criteria = signedIn ? undefined : row.dispatch?.criteria;
+  const tail = g && !signedIn && g.exitCode !== 0 ? g.tail.trim().slice(-BOT_TASK_TAIL_MAX) : '';
   // Graded only once the worker reported (the report carries the evidence)
   // and the row still stands on that report: before it, missing evidence is
   // pending, not Not verified.
@@ -97,13 +122,20 @@ export function botTaskView(row: LedgerEntry, pr: BotTaskPr | null): BotTaskView
     status: row.status,
     stage: botTaskStage(row, pr),
     ...(row.dispatch?.preset ? { preset: row.dispatch.preset } : {}),
-    ...(g ? { gate: { exitCode: g.exitCode, at: g.at, ...(g.skipped ? { skipped: g.skipped } : {}), ...(g.headSha ? { headSha: g.headSha } : {}) } } : {}),
+    ...(g ? { gate: {
+      exitCode: g.exitCode, at: g.at, ...(g.skipped ? { skipped: g.skipped } : { command: g.command }), ...(g.headSha ? { headSha: g.headSha } : {}),
+      ...(gateIsEarlier(row) ? { earlier: true as const } : {}), ...(tail ? { tail } : {}),
+    } } : {}),
+    ...(row.reportedAtRev !== undefined ? { reportRev: row.reportedAtRev } : {}),
     ...(pr ? { pr } : {}),
     ...(summary ? { summary } : {}),
+    ...(says ? { says } : {}),
+    ...(criteria?.length ? { criteria: [...criteria] } : {}),
+    ...(row.dispatch?.files?.length ? { files: [...row.dispatch.files] } : {}),
     ...(verification ? { verification } : {}),
     ...(connectorCalls.length > 0 ? { connectorCalls } : {}),
     ...(prGrades.length > 0 ? { prGrades } : {}),
-    ...(taskSignedIn(row) ? { signedIn: true as const } : {}),
+    ...(signedIn ? { signedIn: true as const } : {}),
     updatedAt: row.updatedAt,
   };
 }

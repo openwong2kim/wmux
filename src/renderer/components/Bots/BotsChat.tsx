@@ -123,6 +123,8 @@ import { onToggleBotsTerminal } from './botsTerminalKey';
 import { buildTimeline, clockTime, elapsed, fullTime, hasKindWord, isLongMessage, liveNewAfter, mainEvent, separatorLabel, splitThreads, threadCards, type ThreadView, type TimelineItem } from './botsTimeline';
 import { conversationStartedThreads, workView } from './botsWork';
 import BotsWorkCard from './BotsWorkCard';
+import BotsReportCard from './BotsReportCard';
+import { placeReports } from './botsReport';
 import { useBotRoutines } from '../Schedules/BotRoutines';
 import BotsWorkflowCard from './BotsWorkflowCard';
 import type { WorkflowView } from '../../../shared/botWorkflow';
@@ -428,6 +430,10 @@ interface RowCtx {
   /** What a work card reads (absent: no work cards): which cards wait on
    *  the owner, the bots' tasks, and the pull request a task opened. */
   work?: { waits: (card: RoomCardData) => boolean; tasks: readonly BotTaskView[]; prUrl: (taskId: string) => string | null };
+  /** What a task's report reads and opens: the bots' tasks by id, the open
+   *  question about a task (or the one its hand-off names), a card of the
+   *  chat, a worker's terminal. */
+  report?: { tasks: ReadonlyMap<string, BotTaskView>; question: (taskId: string, handoffId?: string) => string | null; openCard: (cardId: string) => void; openTerminal: (workspaceId: string) => void };
   /** What a work item's card reads and opens (absent: no item cards):
    *  the items its worker's pane holds, its pull request's chip, its
    *  detail in the Work panel and the question it waits on. */
@@ -750,6 +756,35 @@ function WorkRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 'wo
   );
 }
 
+/** A task's lines as its report: Apply, Resume, the question and the
+ *  terminal are main's own facts about the task, never its worker's words. */
+function ReportRow({ item, ctx }: { item: Extract<TimelineItem, { kind: 'report' }>; ctx: RowCtx }) {
+  const { report } = item;
+  const { t, apply, resume } = ctx;
+  const task = ctx.report?.tasks.get(report.taskId);
+  const url = task?.pr ? ctx.work?.prUrl(report.taskId) : null;
+  const question = ctx.report?.question(report.taskId, task?.sameFailure?.askId) ?? null;
+  const thread = report.thread && report.thread.threadId !== ctx.hideThread ? report.thread : null;
+  const canApply = !!apply && apply.applicable(report.taskId);
+  const canResume = !!resume && resume.resumable(report.taskId);
+  return (
+    <BotsReportCard
+      report={report}
+      {...(task ? { task } : {})}
+      t={t}
+      {...(ctx.now !== undefined ? { now: ctx.now } : {})}
+      prChip={url ? ctx.markdown.linkChip?.(url, null) ?? null : null}
+      {...(question ? { onQuestion: () => ctx.report?.openCard(question) } : {})}
+      {...(ctx.report ? { onTerminal: ctx.report.openTerminal } : {})}
+      {...(thread ? { onThread: () => ctx.onThread(thread.workspaceId, thread.threadId) } : {})}
+      {...(ctx.onFold ? { onFold: ctx.onFold } : {})}
+      {...(canApply || canResume ? {
+        action: <WorkActions t={t} {...(canApply && apply ? { apply: () => apply.run(report.taskId) } : {})} {...(canResume && resume ? { resume: () => resume.run(report.taskId) } : {})} />,
+      } : {})}
+    />
+  );
+}
+
 /** Consecutive system cards of one thread: one line naming each (a
  *  refusal's or a budget's word kept in its colour) and how many, which
  *  opens into the cards themselves. A lone card is its own line. */
@@ -897,6 +932,7 @@ function TimelineView({ items, ctx, group = false, onCancelWorkflow }: { items: 
           case 'work': return <WorkRow key={item.key} item={item} ctx={ctx} group={group} />;
           case 'workflow': return <WorkflowRow key={item.key} item={item} ctx={ctx} group={group} onCancel={onCancelWorkflow} />;
           case 'items': return <ItemsRow key={item.key} item={item} ctx={ctx} />;
+          case 'report': return <ReportRow key={item.key} item={item} ctx={ctx} />;
         }
       })}
     </>
@@ -1316,9 +1352,10 @@ function BotsThreadPanel({ conversation, cards, workspaceId, threadId, ctx: pare
   const ctx = { ...parentCtx, hideThread: threadId };
   const { t } = ctx;
   const label = threadLabel(threadId, t, ctx.taskTitle, ctx.requestTitle);
-  const [root, ...replies] = cards;
-  const rootItems = root ? buildTimeline([{ kind: 'card', card: root }], { waits }) : [];
-  const replyItems = buildTimeline(replies.map((card): RoomEntry => ({ kind: 'card', card })), { waits });
+  const placed = placeReports(cards, { cards });
+  const [root, ...replies] = placed.main;
+  const rootItems = root ? buildTimeline([{ kind: 'card', card: root }], { waits, reports: placed.reports }) : [];
+  const replyItems = buildTimeline(replies.map((card): RoomEntry => ({ kind: 'card', card })), { waits, reports: placed.reports });
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastId = cards[cards.length - 1]?.id ?? '';
   // Not while the window is hidden (see BotsChat's own pin): the pin missed
@@ -2794,7 +2831,23 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const [newAfter, setNewAfter] = useState(() => useStore.getState().botsSeenAt[conversationId] ?? BOTS_SESSION_START);
   // The threads this conversation started fold into work cards.
   const startedThreads = useMemo(() => conversationStartedThreads(conversation, roomCards, roomThreads), [conversation, roomCards, roomThreads]);
-  const { main, threads, surfaced, work } = useMemo(() => splitThreads(cards, waits, startedThreads), [cards, waits, startedThreads]);
+  const parts = useMemo(() => splitThreads(cards, waits, startedThreads), [cards, waits, startedThreads]);
+  const { threads, surfaced } = parts;
+  // A task's lines are one card where the newest of them stands. While the
+  // owner reads further up it stays where it was; at the end of the chat
+  // (`settled`) it moves on.
+  const reportAnchors = useRef<ReadonlyMap<string, string>>(new Map());
+  const [settled, setSettled] = useState(0);
+  const { main, work, reports, anchors, late } = useMemo(
+    () => placeReports(parts.main, { cards, threads: parts.threads, work: parts.work, held: atBottom.current ? null : reportAnchors.current }),
+    [parts, cards, settled],
+  );
+  const reportsLate = useRef(false);
+  useEffect(() => {
+    reportAnchors.current = anchors;
+    reportsLate.current = late;
+  }, [anchors, late]);
+  const settleReports = () => { if (reportsLate.current) setSettled((n) => n + 1); };
   // Who handed it off: a 1:1's bot; in a group, its coordinator or lead bot
   // (only their dispatch opens a thread), the nearest above when several.
   const coordinators = useMemo(
@@ -2804,8 +2857,8 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const workAuthor = conversation.kind === 'bot' ? conversation.row.bot.id : coordinators?.size === 1 ? [...coordinators][0] : undefined;
   const items = useMemo(() => {
     const entries: RoomEntry[] = main.map((card) => ({ kind: 'card' as const, card }));
-    return buildTimeline(entries, { waits, threads, surfaced, newAfter, work, ...(workAuthor ? { workAuthor } : coordinators ? { workCandidates: coordinators } : {}) });
-  }, [main, threads, surfaced, waits, newAfter, work, workAuthor, coordinators]);
+    return buildTimeline(entries, { waits, threads, surfaced, newAfter, work, reports, ...(workAuthor ? { workAuthor } : coordinators ? { workCandidates: coordinators } : {}) });
+  }, [main, threads, surfaced, waits, newAfter, work, reports, workAuthor, coordinators]);
   const flows = useConversationWorkflows(conversation, cards);
   // A 1:1 also shows what its bot took on, each item as one card.
   const itemBot = conversation.kind === 'bot' && !removedBot ? conversation.row.bot : null;
@@ -2918,6 +2971,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     const el = scrollRef.current;
     if (el) pinToBottom(el);
     atBottom.current = true;
+    settleReports();
     setNewCount(0);
     markSeen();
   };
@@ -3102,7 +3156,19 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
       else openItem(n);
     },
   } : undefined), [itemBot, heldItems, workCtx, markdown, roomCards]);
-  const ctx: RowCtx = { t, bots, actors, api, now, readOnly, jobPort: readOnly ? undefined : jobPort, nameOf, botNames, taskTitle, requestTitle, idLabels, sent, started, onThread, onOpenBot, onFold, markdown, ...(itemsCtx ? { items: itemsCtx } : {}), ...(conversation.kind === 'bot' ? { selfBot: conversation.row.bot.id } : {}), ...(cardResume ? { resume: cardResume } : {}), ...(cardApply ? { apply: cardApply } : {}), work: workCtx, onOpenFile, shownFileId: openFile?.file.id ?? null };
+  const taskById = useMemo(() => new Map(workCtx.tasks.map((task) => [task.taskId, task])), [workCtx]);
+  // A report that moved on or grew under a reader at the end keeps them there.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el && atBottom.current && document.visibilityState !== 'hidden') pinToBottom(el);
+  }, [settled, taskById]);
+  const reportCtx = useMemo((): NonNullable<RowCtx['report']> => ({
+    tasks: taskById,
+    question: (taskId, handoffId) => roomCards.find((c) => c.kind === 'question' && c.state === 'open' && (handoffId ? c.refs?.handoffId === handoffId : c.refs?.taskId === taskId))?.id ?? null,
+    openCard: (cardId) => openAskRef.current(cardId),
+    openTerminal: openWorker,
+  }), [taskById, roomCards, openWorker]);
+  const ctx: RowCtx = { report: reportCtx, t, bots, actors, api, now, readOnly, jobPort: readOnly ? undefined : jobPort, nameOf, botNames, taskTitle, requestTitle, idLabels, sent, started, onThread, onOpenBot, onFold, markdown, ...(itemsCtx ? { items: itemsCtx } : {}), ...(conversation.kind === 'bot' ? { selfBot: conversation.row.bot.id } : {}), ...(cardResume ? { resume: cardResume } : {}), ...(cardApply ? { apply: cardApply } : {}), work: workCtx, onOpenFile, shownFileId: openFile?.file.id ?? null };
   // The open thread is read whole, from its first card (the cached room
   // timeline holds only its newest page), and shown from every card read
   // for the room — not only this conversation's.
@@ -3210,7 +3276,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   /** Brings a card of the chat itself into view; false when it has none. */
   const showCard = useCallback((cardId: string): boolean => {
     if (scrollToCard(cardId)) return true;
-    const at = shownItems.findIndex((it) => (it.kind === 'message' && it.card.id === cardId) || (it.kind === 'system' && it.cards.some((c) => c.id === cardId)));
+    const at = shownItems.findIndex((it) => (it.kind === 'message' && it.card.id === cardId) || (it.kind === 'system' && it.cards.some((c) => c.id === cardId)) || (it.kind === 'report' && it.report.anchor.id === cardId));
     if (at < 0) return false;
     pendingAsk.current = cardId;
     revealRow(at);
@@ -3290,6 +3356,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
             atBottom.current = bottom;
             timelineWindow.onScroll(bottom);
             if (bottom) {
+              settleReports();
               setNewCount(0);
               markSeen();
             }

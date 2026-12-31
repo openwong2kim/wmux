@@ -38,7 +38,7 @@ export interface ReportNudgePorts {
   isRunning: (ptyId: string) => boolean;
   /** Paste the line + Enter into the pane (gated); true when it was sent. */
   submit: (ptyId: string, text: string) => Promise<boolean>;
-  note?: (workspaceId: string, threadId: ThreadId, title: string, body: string, notice?: CardNotice) => void;
+  note?: (workspaceId: string, threadId: ThreadId, title: string, body: string, notice?: CardNotice, taskId?: string) => void;
   graceMs?: number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   log?: (msg: string) => void;
@@ -71,7 +71,7 @@ export function installReportNudge(ports: ReportNudgePorts): ReportNudger {
 
   const note = (row: LedgerEntry, title: string, body: string, notice: CardNotice): void => {
     try {
-      ports.note?.(row.ownerWorkspaceId, taskThreadOf(row), title, body, notice);
+      ports.note?.(row.ownerWorkspaceId, taskThreadOf(row), title, body, notice, row.id);
     } catch {
       /* best effort */
     }
