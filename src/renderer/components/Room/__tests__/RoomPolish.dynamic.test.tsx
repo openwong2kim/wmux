@@ -105,8 +105,8 @@ describe('proposal cards', () => {
     const proposal = card(4, { kind: 'proposal', state: 'open', title: 'Add a lint rule', actor: { kind: 'bot', workspaceId: HQ, botId: 'bot-1' } });
     await render(createElement(RoomCard, { card: proposal, workspaceId: HQ, t, bots: [], roomsBridge: api as unknown as RoomsApi }));
     const decline = container.querySelector<HTMLButtonElement>('[data-testid="room-proposal-decline"]')!;
-    // One card grammar: refusing on the light red, the recommended answer primary.
-    expect(decline.className).toContain('ui-btn-danger-tinted');
+    // One card grammar: refusing is neutral, the recommended answer primary.
+    expect(decline.className).toContain('ui-btn-secondary');
     expect(container.querySelector('[data-testid="room-proposal-approve"]')?.className).toContain('ui-btn-primary');
     await act(async () => decline.click());
     expect(api.resolve).toHaveBeenCalledWith({ workspaceId: HQ, cardId: 'c4', resolution: PROPOSAL_RESOLUTION.decline });

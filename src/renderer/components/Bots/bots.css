@@ -10,7 +10,8 @@
   --bots-fill: color-mix(in srgb, var(--text-main) 7%, var(--bg-base));
   --bots-fill-2: color-mix(in srgb, var(--text-main) 12%, var(--bg-base));
   --bots-raise: color-mix(in srgb, white 10%, var(--bg-base));
-  /* Deny, Decline: a light red fill (bubbleTint.test.ts holds its contrast). */
+  /* The go-ahead of a dangerous act: a light red fill (bubbleTint.test.ts
+     holds its contrast). An ordinary Deny is neutral. */
   --bots-no: color-mix(in srgb, var(--accent-red) 14%, var(--bg-base));
   --bots-no-text: color-mix(in srgb, var(--accent-red) 55%, var(--text-main));
   /* How much of a bot's hue the owner's bubble takes (bubbleTint.test.ts). */

@@ -1220,7 +1220,7 @@ export const en = {
   'inbox.bot': "Bot",
   'inbox.kind.routine': "Couldn't start",
   'inbox.kind.look': "Suggestion",
-  'inbox.kind.item': "Work item",
+  'inbox.kind.item': "To-do",
   'inbox.kind.task': "Task",
   'inbox.kind.supervisor': "Task supervisor",
   'inbox.kind.ci': 'CI failing',

@@ -573,7 +573,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
 - **Shared parts**, in `bots.css`; every surface of the page is built from
   them. `.wmux-bots-look` on a surface sets the type and turns the `Button`s
   in it into pills: 34px (`sm`) or 44px (`md`) high, a neutral fill, the
-  primary in `--primary-fill`, Deny and what destroys on `--bots-no`, a light
+  primary in `--primary-fill`, what destroys on `--bots-no`, a light
   red fill (4.5:1, bubbleTint.test.ts); no outline and no bevel. The working
   rail keeps the app's sizes until its own part.
   `RoundButton` (BotsParts.tsx) is a 36px round icon button on the raised fill
@@ -1136,8 +1136,11 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   right; what must be known before pressing as a note on `--bots-fill-2`, 12px
   round; then the buttons, 44px high and 14px round. One or two share the
   width; three keep one line while they fit and wrap when not, none hidden.
-  Refusing (Deny, Decline, Don't allow) is on the light red fill, the
-  recommended answer in the primary; "Not now" stays neutral. What the owner must know
+  Refusing (Deny, Decline, Don't allow, Not now) is neutral, the recommended
+  answer in the primary. Red is for a dangerous act only, one that cannot be
+  taken back (a release, a command the agent flags as dangerous), with the chat
+  view's grammar: Deny is the solid button, the go-ahead red on the light red
+  fill (owner decision 2027-01-01). What the owner must know
   is never behind Details, and the delay before a press and the read-to-the-end
   rule (`Room/steadyPress.ts`) read the cards' own hooks: restyle them, do not
   nest them anew. "Open in Terminal" is a small link, only where the card

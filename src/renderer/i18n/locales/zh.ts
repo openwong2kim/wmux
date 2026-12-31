@@ -781,7 +781,7 @@ export const zh = {
   'inbox.bot': "机器人",
   'inbox.kind.routine': "未能启动",
   'inbox.kind.look': "建议",
-  'inbox.kind.item': "工作项",
+  'inbox.kind.item': "待办",
   'inbox.kind.task': "任务",
   'inbox.kind.supervisor': "任务监督者",
   'inbox.kind.ci': 'CI 失败',
