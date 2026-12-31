@@ -128,7 +128,8 @@ import { BotParkedLine } from './BotToday';
 import { countNewWorkflows, withWorkflows, type WorkflowTimelineItem } from './botsWorkflow';
 import { useTranscriptWindow } from '../shared/useTranscriptWindow';
 import { useConversationWorkflows } from './useBotWorkflows';
-import { BotSuggestions, draftStillSuggested, useLookAround } from './BotLookAround';
+import type { LookSuggestion } from '../../../shared/botLookAround';
+import { BotSuggestionChips, BotSuggestionsPanel, draftStillSuggested, useLookAround } from './BotLookAround';
 import { dropDraft, keepDraft, keptDraft, keptFailedPost, keptPhotos, movingPhotos, openDraftBox, photosArrived, photosSetOut, returnMessage, takeDraftFocus, takeReturned, type FailedPost } from './botsDrafts';
 import '../Chat/chatMono.css';
 
@@ -2698,7 +2699,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   // The file a bot attached that the side panel shows.
   const [openFile, setOpenFile] = useState<OpenRoomFile | null>(null);
   // A bot's work items in the side panel (a 1:1 only).
-  const [side, setSide] = useState<SideView | null>(null);
+  const [side, setSide] = useState<SideView | 'suggestions' | null>(null);
   const workOpen = side === 'items';
   /** The Files list's filter: kept while a file of it is shown. */
   const [filesFilter, setFilesFilter] = useState('');
@@ -2918,7 +2919,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     setSide(null);
     setOpenFile(open);
   }, []);
-  const toggleSide = useCallback((want: SideView) => {
+  const toggleSide = useCallback((want: SideView | 'suggestions') => {
     setItemAsk(null);
     useStore.getState().setBotsWorkerPanel(null);
     setOpenThread(null);
@@ -3071,7 +3072,18 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const workPanel = workOpen && conversation.kind === 'bot' && !removedBot;
   const filesPanel = side === 'files' && conversation.kind === 'bot';
   const activityPanel = side === 'activity' && conversation.kind === 'bot' && !removedBot;
-  const sideTabs = removedBot || !side ? undefined : <SideTabs value={side} focus={byTabs.current} t={t} onChange={(v) => { setItemAsk(null); byTabs.current = true; filesReturn.current = null; setSide(v); }} />;
+  // Look around's suggestions, while its looks are on.
+  const suggested = !readOnly && look.view && look.view.settings.on && look.view.unavailable === null ? look.view : null;
+  const suggestionsPanel = side === 'suggestions' && suggested !== null;
+  // Drafted into the message box, unsent, marked as from a suggestion.
+  const startSuggestion = (s: LookSuggestion) => {
+    void look.start(s).then((ask) => {
+      if (ask === null) return;
+      setSide((v) => (v === 'suggestions' ? null : v));
+      setPrefill({ text: ask, nonce: Date.now(), suggested: true });
+    });
+  };
+  const sideTabs = removedBot || !side || side === 'suggestions' ? undefined : <SideTabs value={side} focus={byTabs.current} t={t} onChange={(v) => { setItemAsk(null); byTabs.current = true; filesReturn.current = null; setSide(v); }} />;
   // An item's question: its thread opens in the side panel; a question asked
   // in the 1:1 itself is scrolled to in the chat, the Work panel staying.
   // One older than the mounted rows is revealed first, then scrolled to
@@ -3109,7 +3121,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const hue = conversation.kind === 'bot' && !removedBot ? { '--bot-hue': botHue(conversation.row.bot.id) } as React.CSSProperties : undefined;
 
   return (
-    <div ref={areaRef} className="wmux-bots-chat-area" style={hue} data-worker-open={shownId || openThread || openFile || workPanel || filesPanel || activityPanel ? 'true' : undefined}>
+    <div ref={areaRef} className="wmux-bots-chat-area" style={hue} data-worker-open={shownId || openThread || openFile || workPanel || filesPanel || activityPanel || suggestionsPanel ? 'true' : undefined}>
     <section className="wmux-bots-chat wmux-bots-look" data-bots-chat={conversation.id} aria-label={title}>
       <div className="wmux-bots-hero">
         <RoundButton label={t('botsPage.back')} data-bots-back className="wmux-bots-hero-back" onClick={onBack}><IconBack /></RoundButton>
@@ -3187,14 +3199,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
       </div>
 
       <div className="wmux-bots-column wmux-bots-foot">
-        {!readOnly && look.view && look.view.settings.on && look.view.unavailable === null && (
-          <BotSuggestions
-            view={look.view}
-            t={t}
-            onStart={(s) => void look.start(s).then((ask) => { if (ask !== null) setPrefill({ text: ask, nonce: Date.now(), suggested: true }); })}
-            onDismiss={(s) => void look.dismiss(s)}
-          />
-        )}
+        {suggested && <BotSuggestionChips view={suggested} open={side === 'suggestions'} t={t} onStart={startSuggestion} onAll={() => toggleSide('suggestions')} />}
         <WorkingRail turns={turns} tasks={railTasks} t={t} now={now} readOnly={readOnly} resumePort={resumePort} shownId={shownId} onOpen={openWorker} />
         {!readOnly && !removedBot && conversation.kind === 'bot' && (
           <BotParkedLine key={conversation.id} row={conversation.row} act={jobPort?.act} t={t} className="wmux-bots-parked" />
@@ -3224,7 +3229,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         )}
       </div>
     </section>
-    {((openThread && threadShown) || (shownId && shown) || openFile || workPanel || filesPanel || activityPanel) && <SideSplitter areaRef={areaRef} split={split} t={t} onChange={onSplit} />}
+    {((openThread && threadShown) || (shownId && shown) || openFile || workPanel || filesPanel || activityPanel || suggestionsPanel) && <SideSplitter areaRef={areaRef} split={split} t={t} onChange={onSplit} />}
     {openThread && threadShown && (
       <BotsThreadPanel
         key={`${openThread.workspaceId}:${openThread.threadId}`}
@@ -3266,6 +3271,19 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         onOpenAsk={openAsk}
         {...(itemAsk ? { itemAsk } : {})}
         tabs={sideTabs}
+        style={sideStyle}
+      />
+    )}
+    {suggestionsPanel && (
+      <BotSuggestionsPanel
+        view={suggested}
+        t={t}
+        onStart={startSuggestion}
+        onDismiss={(s) => void look.dismiss(s)}
+        onClose={() => {
+          setSide(null);
+          areaRef.current?.querySelector<HTMLElement>('[data-bots-suggestions-all]')?.focus();
+        }}
         style={sideStyle}
       />
     )}

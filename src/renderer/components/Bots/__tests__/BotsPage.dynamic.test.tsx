@@ -2782,6 +2782,88 @@ describe('Bots page', () => {
     expect(input().value).toBe('deploy that now, please');
   });
 
+  describe('suggestion chips', () => {
+    const one = { id: 's-1', botId: LEAD, title: 'Update deps', why: 'They are old', ask: 'Update the dependencies.', link: 'https://github.com/acme/api/pull/4', warnings: ['sudo'], createdAt: 1 };
+    const two = { id: 's-2', botId: LEAD, title: 'Sum up the open PRs', why: 'Three wait', ask: 'Sum up the open pull requests.', createdAt: 2 };
+    const input = () => q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')!;
+    const marked = () => q('[data-testid="bots-composer-suggested"]') !== null;
+    const type = (text: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), text);
+      input().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    async function withLook(run: (port: { start: ReturnType<typeof vi.fn>; dismiss: ReturnType<typeof vi.fn>; clearDraft: ReturnType<typeof vi.fn> }) => Promise<void>, view: object = {}) {
+      const look = getLookAroundPort();
+      const before = { ...look };
+      const port = {
+        start: vi.fn(async (_bot: string, id: string) => ({ ok: true as const, ask: id === one.id ? one.ask : two.ask })),
+        dismiss: vi.fn(async () => ({ ok: true as const })),
+        clearDraft: vi.fn(async () => ({ ok: true as const })),
+      };
+      Object.assign(look, { available: true, view: async () => ({ ok: true, view: { settings: { on: true, every: 'every4h', weekdaysOnly: true }, unavailable: null, running: false, suggestions: [one, two], ...view } }), ...port });
+      try {
+        seedRooms();
+        await render(<BotsPage />);
+        await act(async () => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+        await run(port);
+      } finally {
+        Object.assign(look, before);
+      }
+    }
+
+    it('a chip drafts its suggestion, marked and unsent; the message that goes says it went with it', () => withLook(async (port) => {
+      const chips = [...container.querySelectorAll<HTMLElement>('[data-bots-suggestion-chip]')];
+      expect(chips.map((c) => c.textContent)).toEqual([one.title, two.title]);
+      // What to be careful of is said on the chip, before a press.
+      expect(chips[0].querySelector('[data-bots-suggestion-warn]')?.getAttribute('aria-label')).toBe('Careful: sudo');
+      expect(chips[1].querySelector('[data-bots-suggestion-warn]')).toBeNull();
+      await act(async () => chips[1].click());
+      expect(port.start).toHaveBeenCalledWith(LEAD, 's-2');
+      expect([input().value, marked(), posted.length]).toEqual([two.ask, true, 0]);
+      await act(async () => q('[data-testid="bots-composer-send"]')!.click());
+      expect(posted.at(-1)?.title).toContain('Sum up the open pull requests.');
+      expect(port.clearDraft.mock.calls).toEqual([[LEAD, true]]);
+      expect(marked()).toBe(false);
+    }));
+
+    it('a drafted chip cleared or retyped is told as gone, not sent', () => withLook(async (port) => {
+      await act(async () => q('[data-bots-suggestion-chip="s-1"]')!.click());
+      await type(`${one.ask} And the lock file.`);
+      expect([marked(), port.clearDraft.mock.calls.length]).toEqual([true, 0]);
+      await type('');
+      expect(marked()).toBe(false);
+      expect(port.clearDraft.mock.calls).toEqual([[LEAD, false]]);
+      expect(posted).toEqual([]);
+    }));
+
+    it('See all shows why, the link, the warning and Dismiss beside the chat; Start there drafts and closes it', () => withLook(async (port) => {
+      const all = q('[data-bots-suggestions-all]')!;
+      expect(q('[data-bots-suggestions-panel]')).toBeNull();
+      act(() => all.click());
+      const panel = q('[data-bots-suggestions-panel]')!;
+      const first = panel.querySelector('[data-bots-suggestion-row="s-1"]')!;
+      for (const said of [one.why, 'github.com/acme/api/pull/4', 'Careful: sudo']) expect(first.textContent).toContain(said);
+      await act(async () => first.querySelector<HTMLElement>('[data-testid="bot-suggestion-dismiss"]')!.click());
+      expect(port.dismiss).toHaveBeenCalledWith(LEAD, 's-1');
+      act(() => q('[data-bots-suggestions-close]')!.click());
+      expect(q('[data-bots-suggestions-panel]')).toBeNull();
+      expect(document.activeElement).toBe(all);
+      act(() => all.click());
+      await act(async () => q('[data-bots-suggestions-panel] [data-bots-suggestion-row="s-2"] [data-testid="bot-suggestion-start"]')!.click());
+      expect(q('[data-bots-suggestions-panel]')).toBeNull();
+      expect([input().value, marked()]).toEqual([two.ask, true]);
+      expect(document.activeElement).toBe(input());
+    }));
+
+    it('no suggestion: a running look is one line, else nothing', async () => {
+      await withLook(async () => {
+        expect(q('[data-bots-suggestions]')?.textContent).toBe('Looking around…');
+        expect(q('[data-bots-suggestions-all]')).toBeNull();
+      }, { suggestions: [], running: true });
+      act(() => root.render(null));
+      await withLook(async () => expect(q('[data-bots-suggestions]')).toBeNull(), { suggestions: [] });
+    });
+  });
+
   it.each([
     // Not posted: the suggestion is still offered, so only the owner's own words come back.
     ['x', 'Before Friday:'],

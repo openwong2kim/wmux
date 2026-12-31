@@ -575,7 +575,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   in it into pills: 34px (`sm`) or 44px (`md`) high, a neutral fill, the
   primary in `--primary-fill`, Deny and what destroys on `--bots-no`, a light
   red fill (4.5:1, bubbleTint.test.ts); no outline and no bevel. The working
-  rail and the Suggestions strip keep the app's sizes until their own parts.
+  rail keeps the app's sizes until its own part.
   `RoundButton` (BotsParts.tsx) is a 36px round icon button on the raised fill
   with a faint shadow; `pill` shows its label in words on a neutral fill.
   `GroupCard` is a filled card with an optional head and action over raised
@@ -587,15 +587,11 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   means selected. Muted text on a fill is `--text-subtle`.
 - **Contract for the next parts (not built yet; the bullets below that they
   replace say what is there today).**
-  - *Above the composer: one line at rest, at most.* **Suggestions** become one
-    row of scrolling chips (36px, `--bots-fill`, no outline), a press putting
-    the draft in the box exactly as Start does (marked as from outside text),
-    with **See all** at its end for the reasons, links, warnings and Dismiss.
-    None and no look running: nothing. The **working rail** goes: the header
-    says the time. A one-line bar shows only while a message of the owner's
-    waits behind the turn, with Stop and send now, Add now and Stop, whose
-    meanings, toasts and "Added" / "Will run next" do not change, or when the
-    owner opened it. Workers that can resume move to the side panel.
+  - *Above the composer: one line at rest, at most.* The **working rail**
+    goes: the header says the time. A one-line bar shows only while a message
+    of the owner's waits behind the turn, with Stop and send now, Add now and
+    Stop, whose meanings, toasts and "Added" / "Will run next" do not change,
+    or when the owner opened it. Workers that can resume move to the side panel.
   - *Three columns.* The list (256px), the chat, and one side panel of 360 to
     420px, closed until the owner opens it: the one place for a worker's
     terminal, workers that can resume, a file and all suggestions. A
@@ -1307,13 +1303,15 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   TextArea, saved on blur), and Last looked (one 12px sub-text line: time,
   how long, how many, "· next <time>" muted) with a secondary Look now,
   which reads "Looking…" and is disabled while a look runs. In the bot's
-  chat, a Suggestions strip right above the working rail: a collapsible 13px head ("Suggestions" and
-  "Looked <time>" or "Looking around…" muted), then one filled card per suggestion: title,
-  why in 13px (two lines), the link in muted mono, a scan warning as a line of its own, and
-  Start and Dismiss. Text only, no colour. Start puts
-  the ask in the message box unsent, and while its words are there one
-  muted line under the composer says it came from a suggestion. With
-  no suggestions and no look running the strip is not drawn.
+  chat, one row of **suggestion chips** above the working rail: 36px,
+  `--bots-fill`, no outline, the row scrolling sideways, a fade at its end. A
+  chip puts the ask in the message box unsent, and while its words are there
+  one muted line under the composer says it came from a suggestion. One with a
+  scan warning wears the caution mark, which says it. **See all** at the row's
+  end opens every suggestion in the panel beside the chat, a filled card each:
+  title, why, the link in muted mono, the warning, Start (as the chip) and
+  Dismiss. A running look with no suggestion yet is one muted line; none and no
+  look running, nothing.
 - **Worker panel:** a worker row in the list (and a Resume that started,
   or a notification about a bot's worker opened while the page is up)
   shows the worker's terminal in a panel beside the chat, on the Bots page,

@@ -29,13 +29,13 @@
 /* ── Shared parts (BotsParts.tsx) ── */
 
 /* A surface in the look: its type, and its Buttons as pills. The working rail
-   and the suggestions keep the app's own sizes. */
+   keeps the app's own sizes. */
 .wmux-bots-look { font-size: 15px; line-height: 24px; }
 /* The shared card pieces are written in the app's 11 to 13px chrome sizes:
    here they read at the look's two. */
-.wmux-bots-look :is(.text-\[11px\], .text-\[12px\]):not(.wmux-bots-rail *, .wmux-bots-suggestions *) { font-size: 13px; line-height: 18px; }
-.wmux-bots-look .text-\[13px\]:not(.wmux-bots-rail *, .wmux-bots-suggestions *) { font-size: 15px; line-height: 22px; }
-.wmux-bots-look .ui-btn:not(.wmux-bots-rail *, .wmux-bots-suggestions *) {
+.wmux-bots-look :is(.text-\[11px\], .text-\[12px\]):not(.wmux-bots-rail *) { font-size: 13px; line-height: 18px; }
+.wmux-bots-look .text-\[13px\]:not(.wmux-bots-rail *) { font-size: 15px; line-height: 22px; }
+.wmux-bots-look .ui-btn:not(.wmux-bots-rail *) {
   min-height: 34px;
   padding: 0 16px;
   border: 0;
@@ -47,19 +47,19 @@
   font-weight: 600;
   line-height: 20px;
 }
-.wmux-bots-look .ui-btn-md:not(.wmux-bots-rail *, .wmux-bots-suggestions *) { min-height: 44px; padding: 0 24px; font-size: 15px; }
-.wmux-bots-look .ui-btn:not(.wmux-bots-rail *, .wmux-bots-suggestions *):hover:not(:disabled) { background: color-mix(in srgb, var(--text-main) 17%, var(--bg-base)); box-shadow: none; }
-.wmux-bots-look .ui-btn-primary:not(.wmux-bots-rail *, .wmux-bots-suggestions *) { background: var(--primary-fill); color: var(--primary-ink); }
-.wmux-bots-look .ui-btn-primary:not(.wmux-bots-rail *, .wmux-bots-suggestions *):hover:not(:disabled) { background: color-mix(in srgb, var(--primary-fill) 88%, var(--bg-base)); }
-.wmux-bots-look .ui-btn-ghost:not(.wmux-bots-rail *, .wmux-bots-suggestions *) { background: transparent; color: var(--text-sub); }
-.wmux-bots-look .ui-btn-danger-tinted:not(.wmux-bots-rail *, .wmux-bots-suggestions *) { background: var(--bots-no); color: var(--bots-no-text); }
-.wmux-bots-look .ui-btn-danger-tinted:not(.wmux-bots-rail *, .wmux-bots-suggestions *):hover:not(:disabled) { background: color-mix(in srgb, var(--accent-red) 20%, var(--bg-base)); }
-.wmux-bots-look .ui-btn-danger:not(.wmux-bots-rail *, .wmux-bots-suggestions *) { background: var(--accent-red); color: var(--bg-base); }
-.wmux-bots-look .ui-btn-danger:not(.wmux-bots-rail *, .wmux-bots-suggestions *):hover:not(:disabled) { background: color-mix(in srgb, var(--accent-red) 88%, var(--text-main)); }
+.wmux-bots-look .ui-btn-md:not(.wmux-bots-rail *) { min-height: 44px; padding: 0 24px; font-size: 15px; }
+.wmux-bots-look .ui-btn:not(.wmux-bots-rail *):hover:not(:disabled) { background: color-mix(in srgb, var(--text-main) 17%, var(--bg-base)); box-shadow: none; }
+.wmux-bots-look .ui-btn-primary:not(.wmux-bots-rail *) { background: var(--primary-fill); color: var(--primary-ink); }
+.wmux-bots-look .ui-btn-primary:not(.wmux-bots-rail *):hover:not(:disabled) { background: color-mix(in srgb, var(--primary-fill) 88%, var(--bg-base)); }
+.wmux-bots-look .ui-btn-ghost:not(.wmux-bots-rail *) { background: transparent; color: var(--text-sub); }
+.wmux-bots-look .ui-btn-danger-tinted:not(.wmux-bots-rail *) { background: var(--bots-no); color: var(--bots-no-text); }
+.wmux-bots-look .ui-btn-danger-tinted:not(.wmux-bots-rail *):hover:not(:disabled) { background: color-mix(in srgb, var(--accent-red) 20%, var(--bg-base)); }
+.wmux-bots-look .ui-btn-danger:not(.wmux-bots-rail *) { background: var(--accent-red); color: var(--bg-base); }
+.wmux-bots-look .ui-btn-danger:not(.wmux-bots-rail *):hover:not(:disabled) { background: color-mix(in srgb, var(--accent-red) 88%, var(--text-main)); }
 
 /* The look's own shadows take the place of FOCUS_RING's: the keyboard's focus
    is an outline here, inside the control where its container clips. */
-.wmux-bots-look .ui-btn:not(.wmux-bots-rail *, .wmux-bots-suggestions *):focus-visible,
+.wmux-bots-look .ui-btn:not(.wmux-bots-rail *):focus-visible,
 button.wmux-bots-round:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
 .wmux-bots-group-rows button:focus-visible,
 .wmux-bots-who-live > button:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: -2px; box-shadow: none; }
@@ -792,19 +792,25 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
 }
 .wmux-bots-new-pill:hover { background: color-mix(in srgb, var(--text-main) 6%, var(--bots-raise)); }
 
-/* Look around's suggestions, above the working rail (BotLookAround.tsx). */
-.wmux-bots-suggestions {
+/* Look around's suggestions (BotLookAround.tsx): one row of chips that
+   scrolls sideways above the composer, See all at its end; and the panel. */
+.wmux-bots-chips { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; margin: 6px 0; padding: 0 4px; font-size: 14px; }
+.wmux-bots-chips-row {
   display: flex;
-  flex-direction: column;
-  padding: 6px 8px 0;
-}
-.wmux-bots-suggestion-row {
-  display: flex;
+  flex: 1;
   gap: 8px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  background: var(--bots-fill);
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  /* Says that the row goes on; the last chip can clear it. */
+  padding-right: 24px;
+  mask-image: linear-gradient(to left, transparent, black 24px);
 }
+.wmux-bots-chips .wmux-bots-suggestion { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; max-width: 260px; font-weight: 500; }
+.wmux-bots-chips .wmux-bots-suggestion:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: -2px; box-shadow: none; }
+.wmux-bots-chips-all { flex-shrink: 0; min-height: 36px; padding: 0 8px; border-radius: 10px; color: var(--text-muted); }
+.wmux-bots-chips-all:hover { color: var(--text-main); }
+.wmux-bots-suggestion-row { padding: 14px 16px; border-radius: 20px; background: var(--bots-fill); }
 /* The working rail right above the composer: running turns, then workers. */
 .wmux-bots-rail {
   display: flex;
@@ -819,7 +825,7 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
   min-width: 0;
   min-height: 28px;
 }
-:is(.wmux-bots-rail, .wmux-bots-suggestions) .ui-btn-secondary { border-color: transparent; background: var(--bots-fill-2); box-shadow: none; }
+.wmux-bots-rail .ui-btn-secondary { border-color: transparent; background: var(--bots-fill-2); box-shadow: none; }
 
 /* Why a parked bot is not working, above its 1:1's composer. */
 .wmux-bots-parked {
