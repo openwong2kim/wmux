@@ -118,7 +118,7 @@ import { displayWorkspaceName } from '../../utils/fanoutProvenance';
 import { BOTS_SESSION_START, selectWorkerPanelHost } from '../../stores/slices/roomSlice';
 import { HandCard } from '../Pane/HandChip';
 import { handGrantsOfBot, useHandState } from './botHands';
-import { buildTimeline, clockTime, elapsed, fullTime, hasKindWord, isLongMessage, liveNewAfter, separatorLabel, splitThreads, threadCards, type ThreadView, type TimelineItem } from './botsTimeline';
+import { buildTimeline, clockTime, elapsed, fullTime, hasKindWord, isLongMessage, liveNewAfter, mainEvent, separatorLabel, splitThreads, threadCards, type ThreadView, type TimelineItem } from './botsTimeline';
 import { conversationStartedThreads, workView } from './botsWork';
 import BotsWorkCard from './BotsWorkCard';
 import { useBotRoutines } from '../Schedules/BotRoutines';
@@ -797,6 +797,8 @@ function SystemGroup({ cards: all, thread, ctx }: { cards: RoomCardData[]; threa
     );
   }
   const last = cards[cards.length - 1];
+  const main = mainEvent(cards);
+  const word = main.kind === 'refusal' || main.kind === 'budget' ? kindLabel(main.kind, t) : null;
   return (
     <div className="wmux-bots-row wmux-bots-row-system" data-bots-system-group={cards.length} data-room-card-id={cards[0].id}>
       <button
@@ -804,19 +806,11 @@ function SystemGroup({ cards: all, thread, ctx }: { cards: RoomCardData[]; threa
         aria-expanded={false}
         onClick={() => setOpen(true)}
         title={fullTime(last.at)}
-        className={`wmux-bots-system flex min-w-0 items-baseline justify-center gap-1 hover:text-[var(--text-main)] ${FOCUS_RING}`}
+        className={`wmux-bots-system hover:text-[var(--text-main)] ${FOCUS_RING}`}
       >
-        {cards.map((c, i) => {
-          const word = c.kind === 'refusal' || c.kind === 'budget' ? kindLabel(c.kind, t) : null;
-          return (
-            <span key={c.id} className="min-w-0 truncate">
-              {i > 0 && <span aria-hidden="true">{' · '}</span>}
-              {word && <span className={c.kind === 'refusal' ? 'text-[var(--accent-red)]' : 'text-[var(--accent-yellow)]'}>{`${word} `}</span>}
-              <span className="text-[var(--text-sub)]">{noticeLine(c, t) ?? ownerCardText(c, ctx.botNames, undefined, t).title}</span>
-            </span>
-          );
-        }).slice(0, 3)}
-        <span className="shrink-0 tabular-nums">{` · ${t('botsPage.chat.events', { count: cards.length })} · ${clockTime(last.at)}`}</span>
+        {word && <span className={main.kind === 'refusal' ? 'text-[var(--accent-red)]' : 'text-[var(--accent-yellow)]'}>{`${word} `}</span>}
+        <span data-bots-notice>{noticeLine(main, t) ?? ownerCardText(main, ctx.botNames, undefined, t).title}</span>
+        <span className="tabular-nums">{` · ${t('botsPage.chat.eventsMore', { count: cards.length - 1 })} · ${clockTime(last.at)}`}</span>
       </button>
       {summary}
     </div>

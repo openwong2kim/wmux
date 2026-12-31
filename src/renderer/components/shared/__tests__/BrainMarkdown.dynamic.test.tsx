@@ -342,6 +342,12 @@ describe('renderBrainMarkdown', () => {
       expect(container.querySelector('[data-brain-md-code-lang]')?.textContent).toBe('ts');
     });
 
+    it('a plain text block wears no label', () => {
+      act(() => { root.render(createElement('div', null, renderBrainMarkdown('```text\nThe report goes out on Friday.\n```', { richCode: true }))); });
+      expect(container.querySelector('[data-brain-md-code] pre')).not.toBeNull();
+      expect(container.querySelector('[data-brain-md-code-lang]')).toBeNull();
+    });
+
     it('takes the info string a line-start fence takes', () => {
       render('Here: ```ts title=example.ts\nconst a = 1;\n```\nafter');
       expect(codes()).toEqual(['const a = 1;']);

@@ -48,7 +48,7 @@ import Input from '../ui/Input';
 import { AddBotForm, AddBotRepoRow, addBotBlockedReason, attachFolders, pickFolderDialog, teamNames, teamPlan, useAddBotRepo } from '../Settings/FactoryTab';
 import { TEAM_TEMPLATES } from '../../../shared/botCreate';
 import { PresenceDot, botPresence } from '../Room/BotChips';
-import { actorLabel, appCardText, routineCardText, formatCardTime, noticeText } from '../Room/roomFormat';
+import { actorLabel, formatCardTime, wordedCard } from '../Room/roomFormat';
 import BotAvatar from '../Room/BotAvatar';
 import { RoomAvatar } from './BotsAvatar';
 import BotsWorkerTree, { TreeToggle } from './BotsWorkerTree';
@@ -116,14 +116,14 @@ export function conversationPreview(
 ): string {
   if (c.kind === 'bot' && c.elsewhere) {
     const group = titleOf(c.elsewhere.conversationId);
-    const text = (noticeText(c.elsewhere.card, t) ?? appCardText(c.elsewhere.card, t) ?? routineCardText(c.elsewhere.card, t))?.title ?? c.elsewhere.card.title;
+    const text = wordedCard(c.elsewhere.card, t)?.title ?? c.elsewhere.card.title;
     return group ? t('botsPage.inGroup', { group, text }) : text;
   }
   const last: RoomCard | null = c.last;
   if (!last) return t('botsPage.noMessages');
   if (last.actor.kind === 'human') return t('botsPage.you', { text: last.title });
   // A card main words by its code (a question about a key) is in the reader's language here too.
-  const text = (noticeText(last, t) ?? appCardText(last, t) ?? routineCardText(last, t))?.title ?? last.title;
+  const text = wordedCard(last, t)?.title ?? last.title;
   if (c.kind === 'room' && last.actor.kind === 'bot') return `${actorLabel(last.actor, t, bots, actors)}: ${text}`;
   return text;
 }

@@ -1189,7 +1189,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   wmux speaking, so its accessible name
   says wmux. A refusal's kind word is red, a budget's yellow, and a refusal's
   short reason stays beside it. Consecutive ones of one thread merge into one
-  line naming the first three and "N events", which opens into the lines. A 1:1
+  line: the one that matters most, whole (a refusal, what waits on the owner, a
+  spent limit, else the newest), then "and N more"; a press opens them all. A 1:1
   holds the notices of its own thread; from before 1:1 threads (and, for a lone
   bot, from the room too) those naming the bot or its task. Those of work the
   conversation started are steps of its work card (Threads), not lines.
