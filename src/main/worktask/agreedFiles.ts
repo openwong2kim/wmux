@@ -20,6 +20,7 @@
 //     owner's own Create PR does not pass here, so work is never locked in.
 
 import { ADD_FILES_PREFIX, FRAGMENT_FOLDERS, fragmentFolderOf, parseNameStatusZ, pathsOutsideAgreed, shownPath, type ChangedPath } from '../../shared/agreedFiles';
+import { parseMergeTreeOutput, supportsMergeTreeWriteTree } from '../git/siblingCollision';
 import type { TaskGitRepo } from './taskPush';
 
 export interface AgreedFilesInput {
@@ -47,38 +48,56 @@ const SHOWN = 10;
 /** Main's own ref in the relay for the default branch it compares with. */
 const DEFAULT_REF = 'refs/wmux/default';
 
+/** How long the fetch of the default branch may take: what it takes is
+ *  missing from the time the worker's tool leaves for the push
+ *  (mcp/taskPush.ts adds as much). */
+export const AGREED_FILES_FETCH_MS = 45_000;
+
 const lines = (s: string): string[] => s.split('\n').map((l) => l.trim()).filter(Boolean);
 
-type Run = (args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
+type Run = (args: string[], timeoutMs?: number) => Promise<{ code: number; stdout: string; stderr: string }>;
 
 /** The paths `sha` changes outside the list, and the commit to put them back
  *  from. Throws an Error saying what could not be read. */
 async function outsidePaths(run: Run, url: string, input: AgreedFilesInput & { defaultBranch: string }, inWslDistro: boolean): Promise<{ outside: ChangedPath[]; restore: string }> {
-  const need = async (args: string[], what: string): Promise<string> => {
-    const r = await run(args);
+  const need = async (args: string[], what: string, timeoutMs?: number): Promise<string> => {
+    const r = await run(args, timeoutMs);
     if (r.code !== 0) throw new Error(`${what}: ${r.stderr.trim().slice(0, 300) || `git exited ${r.code}`}`);
     return r.stdout;
   };
   await need([
     'fetch', '--no-tags', '--recurse-submodules=no', '--no-write-fetch-head', '--no-auto-maintenance', '--no-write-commit-graph',
     '--', url, `+refs/heads/${input.defaultBranch}:${DEFAULT_REF}`,
-  ], `origin's ${shownPath(input.defaultBranch)} could not be fetched`);
+  ], `origin's ${shownPath(input.defaultBranch)} could not be fetched within ${AGREED_FILES_FETCH_MS / 1000} s; task_fetch takes longer over it, and task_push then finds it there`, AGREED_FILES_FETCH_MS);
   const tip = (await need(['rev-parse', '--verify', '--quiet', `${DEFAULT_REF}^{commit}`], 'the default branch could not be read')).trim();
   const diff = async (from: string, to: string): Promise<ChangedPath[]> => parseNameStatusZ(
     await need(['diff-tree', '-r', '-z', '--name-status', '--no-renames', '--ignore-submodules=none', from, to], 'the changed files could not be listed'));
-  // The merge into the default branch, in the relay's objects only. Exit 1: it
-  // has conflicts, named after the tree. Without renames: a folder main
-  // renamed would otherwise move the branch's files.
-  const merged = await run(['-c', 'merge.renames=false', '-c', 'merge.directoryRenames=false', 'merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', tip, input.sha]);
-  const [tree, ...conflicts] = merged.stdout.split('\0');
-  if ((merged.code !== 0 && merged.code !== 1) || !/^[0-9a-f]{40,64}$/.test(tree)) {
-    throw new Error(`the branch could not be compared with the default branch: ${merged.stderr.trim().slice(0, 300) || `git exited ${merged.code}`}`);
+  const bases = lines((await run(['merge-base', '--all', tip, input.sha])).stdout);
+  let changed: ChangedPath[];
+  if (supportsMergeTreeWriteTree(await need(['--version'], 'git\'s version could not be read'))) {
+    // The merge into the default branch, in the relay's objects only. Exit 1:
+    // it has conflicts, named after the tree. Without renames: a folder main
+    // renamed would otherwise move the branch's files.
+    const r = await run(['-c', 'merge.renames=false', '-c', 'merge.directoryRenames=false', 'merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', tip, input.sha]);
+    const merged = parseMergeTreeOutput(r.stdout);
+    if ((r.code !== 0 && r.code !== 1) || !merged.ok) {
+      throw new Error(`the branch could not be compared with the default branch: ${r.stderr.trim().slice(0, 300) || `git exited ${r.code}`}`);
+    }
+    // Both sides changed a conflicted file. The tree may hold main's side alone
+    // (a file one side deleted, a binary), which reads as no change.
+    const both = new Set(merged.conflicts);
+    changed = [...(await diff(tip, merged.tree)).filter((c) => !both.has(c.path)), ...merged.conflicts.map((path) => ({ path, added: false }))];
+  } else {
+    // A git before 2.38 (Ubuntu 22.04's) cannot merge without a checkout. A
+    // file the merge would change differs from the tip and from a merge base,
+    // so nothing is missed; a file taken over from main that main changed
+    // again since may count too.
+    if (bases.length === 0) throw new Error('the branch and the default branch have no commit in common');
+    // Path → how many of the bases do not have it: all of them, for a new file.
+    const since = new Map<string, number>();
+    for (const b of bases) for (const c of await diff(b, input.sha)) since.set(c.path, (since.get(c.path) ?? 0) + (c.added ? 1 : 0));
+    changed = (await diff(tip, input.sha)).filter((c) => since.has(c.path)).map((c) => ({ path: c.path, added: c.added && since.get(c.path) === bases.length }));
   }
-  let changed = await diff(tip, tree);
-  // Both sides changed these. The tree may hold main's side alone (a file one
-  // side deleted, a binary), which reads as no change.
-  const seen = new Set(changed.map((c) => c.path));
-  for (const path of new Set(conflicts)) if (path && !seen.has(path)) changed.push({ path, added: false });
   // Exit 1: the commit it started at is not on the default branch.
   const elsewhere = changed.length > 0 && input.baseOid !== undefined && (await run(['merge-base', '--is-ancestor', input.baseOid, tip])).code === 1 ? input.baseOid : null;
   if (elsewhere) {
@@ -98,7 +117,6 @@ async function outsidePaths(run: Run, url: string, input: AgreedFilesInput & { d
   }
   // Where the worker finds the files as they were: with more than one merge
   // base only the default branch's tip is right for every file.
-  const bases = lines((await run(['merge-base', '--all', tip, input.sha])).stdout);
   return { outside, restore: elsewhere ?? (bases.length === 1 ? bases[0] : tip) };
 }
 

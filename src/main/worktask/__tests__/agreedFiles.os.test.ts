@@ -6,7 +6,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { defaultGit, pushTaskBranch, type TaskPushGit } from '../taskPush';
+import { TASK_PUSH_TIMEOUT_MS, defaultGit, pushTaskBranch, type TaskPushGit } from '../taskPush';
+import { AGREED_FILES_FETCH_MS } from '../agreedFiles';
 import { trackedTempDir } from '../../../test-utils/trackedTempDir';
 
 vi.mock('electron', () => ({ app: { getPath: () => os.tmpdir() } }));
@@ -49,12 +50,19 @@ function mergeMain(): void {
   git(work, 'merge', '-q', '--no-edit', 'FETCH_HEAD');
 }
 
+/** Ubuntu 22.04's git, as far as main can tell: no `merge-tree --write-tree`. */
+const oldGit: TaskPushGit = (args, ...rest) => {
+  if (args.includes('merge-tree')) return Promise.resolve({ code: 129, stdout: '', stderr: 'usage: git merge-tree <base-tree> <branch1> <branch2>' });
+  return args[args.length - 1] === '--version' ? Promise.resolve({ code: 0, stdout: 'git version 2.34.1\n', stderr: '' }) : defaultGit(args, ...rest);
+};
+let gitHere: TaskPushGit = defaultGit;
+
 const push = (files: string[] | null, over: { baseOid?: string; ended?: boolean; ownerRead?: boolean; git?: TaskPushGit } = {}) => pushTaskBranch({
   worktreePath: work, branch: 'wtask/one', defaultBranches: [], noHooksDir: path.join(root, 'no-hooks'),
   gitCommonDir: fs.realpathSync.native(path.join(repo, '.git')), gitWorktreeDir: fs.realpathSync.native(git(work, 'rev-parse', '--path-format=absolute', '--git-dir')),
   relayRoot: path.join(root, 'relay'), taskId: 'wtask-1',
   ...(files ? { agreedFiles: { files, baseOid: over.baseOid ?? base, ...(over.ended ? { ended: true } : {}), ...(over.ownerRead ? { ownerRead: true } : {}) } } : {}),
-}, over.git ?? defaultGit, { protocols: ['https', 'ssh', 'file'] });
+}, over.git ?? gitHere, { protocols: ['https', 'ssh', 'file'] });
 
 const pushed = (): string => git(origin, 'for-each-ref', '--format=%(objectname)', 'refs/heads/wtask/one');
 
@@ -73,7 +81,11 @@ beforeEach(() => {
   git(repo, 'worktree', 'add', '-q', '-b', 'wtask/one', work);
 });
 
-describe('the push of a task started with files', () => {
+describe.each([['this git', defaultGit], ['a git with no merge-tree --write-tree', oldGit]])('the push of a task started with files, %s', (_name, which) => {
+  beforeEach(() => {
+    gitHere = which;
+  });
+
   it('goes when everything is inside, and is refused with the paths and the way on when something is not', async () => {
     put(work, { 'src/a.ts': 'A\n', 'src/new/n.ts': 'n\n' });
     expect(await push(['src'])).toMatchObject({ ok: true });
@@ -104,7 +116,7 @@ describe('the push of a task started with files', () => {
     const calls: string[][] = [];
     const spy: TaskPushGit = (args, ...rest) => {
       calls.push(args);
-      return defaultGit(args, ...rest);
+      return gitHere(args, ...rest);
     };
     expect(await push(null, { git: spy })).toMatchObject({ ok: true });
     expect(await push(['.'], { git: spy })).toMatchObject({ ok: true });
@@ -289,8 +301,9 @@ describe('the push of a task started with files', () => {
 
   it('a comparison that fails refuses under its own reason, says to try again, and the next push goes', async () => {
     put(work, { 'src/a.ts': 'A\n' });
-    for (const [verb, why] of [['fetch', 'could not be fetched'], ['diff-tree', 'could not be listed'], ['merge-tree', 'could not be compared with the default branch']]) {
-      const failing: TaskPushGit = (args, ...rest) => (args.includes(verb) ? Promise.resolve({ code: 128, stdout: '', stderr: 'boom' }) : defaultGit(args, ...rest));
+    const compare = which === oldGit ? ['merge-base', 'no commit in common'] : ['merge-tree', 'could not be compared with the default branch'];
+    for (const [verb, why] of [['fetch', 'could not be fetched'], ['diff-tree', 'could not be listed'], compare]) {
+      const failing: TaskPushGit = (args, ...rest) => (args.includes(verb) ? Promise.resolve({ code: 128, stdout: '', stderr: 'boom' }) : gitHere(args, ...rest));
       const r = await push(['src'], { git: failing });
       expect(r, verb).toMatchObject({ ok: false, reason: 'files-unchecked', error: expect.stringContaining(why) });
       expect((r as { error: string }).error).toMatch(/Run task_push again.*Create PR/);
@@ -303,6 +316,29 @@ describe('the push of a task started with files', () => {
     git(work, 'checkout', '-q', '--orphan', 'lone');
     git(work, 'commit', '-qm', 'lone');
     git(work, 'branch', '-qM', 'lone', 'wtask/one');
-    expect(await push(['src'], { baseOid: '0'.repeat(40) })).toMatchObject({ ok: false, reason: 'files-unchecked', error: expect.stringContaining('unrelated histories') });
+    expect(await push(['src'], { baseOid: '0'.repeat(40) })).toMatchObject({ ok: false, reason: 'files-unchecked', error: expect.stringMatching(/unrelated histories|no commit in common/) });
   });
+});
+
+it('the fetch gets its own limit, less than the push has, and a slow one is told to run task_fetch', async () => {
+  put(work, { 'src/a.ts': 'A\n' });
+  const limits: (number | undefined)[] = [];
+  const slow: TaskPushGit = (args, cwd, env, opts) => {
+    if (!args.includes('fetch')) return defaultGit(args, cwd, env, opts);
+    limits.push(opts?.timeoutMs);
+    return Promise.resolve({ code: 1, stdout: '', stderr: '' });
+  };
+  expect(await push(['src'], { git: slow })).toMatchObject({ ok: false, reason: 'files-unchecked', error: expect.stringContaining('within 45 s; task_fetch') });
+  expect(limits).toEqual([AGREED_FILES_FETCH_MS]);
+  expect(AGREED_FILES_FETCH_MS).toBeLessThan(TASK_PUSH_TIMEOUT_MS);
+});
+
+it('on an old git a file taken from main that main changed again may count; on this one it does not', async () => {
+  const first = onMain({ 'lib/c.ts': 'one\n' });
+  git(work, 'fetch', '-q', 'origin', 'main');
+  git(work, 'cherry-pick', first);
+  put(work, { 'src/a.ts': 'A\n' });
+  onMain({ 'lib/c.ts': 'two\n' });
+  expect(await push(['src'], { git: oldGit })).toMatchObject(refusedFor('lib/c.ts'));
+  expect(await push(['src'], { git: defaultGit })).toMatchObject(refusedFor('lib/c.ts'));
 });
