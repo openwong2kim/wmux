@@ -1303,14 +1303,27 @@ describe('pinned approval and turn errors', () => {
 
   it('shows a connector call with what it is asked to do, and says when an edit\u2019s preview leaves lines out', async () => {
     const tool = (over: Block['tool']): Block => ({ id: 'x.1', role: 'tool', text: 'x', tool: { callId: 't', ...over }, approval: { requestId: 'r-detail', requestedAt: 0 } });
-    expect(approvalAsk(tool({ title: 'mcp__mail__send', kind: 'other', detail: 'mcp__mail__send: {"to":"a@example.com"}' }), '/repo').subject).toBe('mcp__mail__send: {"to":"a@example.com"}');
+    const whole = 'mcp__mail__send: {"to":"a@example.com"}';
+    expect(approvalAsk(tool({ title: 'mcp__mail__send', kind: 'other', detail: whole }), '/repo')).toMatchObject({ title: 'Allow mcp__mail__send?', subject: whole, partial: false });
+    // The kind is guessed from words in the name; the request shows all the same.
+    expect(approvalAsk(tool({ title: 'mcp__sheets__write_range', kind: 'edit', detail: 'mcp__sheets__write_range: {"range":"A1"}' }), '/repo')).toMatchObject({ title: 'Allow mcp__sheets__write_range?', subject: 'mcp__sheets__write_range: {"range":"A1"}' });
+    // A summary, a cut request or none at all is never passed off as the whole.
+    for (const detail of ['Send a mail', 'mcp__mail__send: {"to":"a@exa...', undefined]) expect(approvalAsk(tool({ title: 'mcp__mail__send', kind: 'other', detail }), '/repo').partial).toBe(true);
     expect(approvalAsk(tool({ title: 'mcp__mail__send', kind: 'other', detail: 'Send a mail' }), '/repo').subject).toBe('mcp__mail__send\nSend a mail');
+    // What the title says beyond the path stays: a deletion, several files.
+    expect(approvalAsk(tool({ title: 'Delete a.ts', kind: 'edit', preview: { kind: 'write', path: '/repo/a.ts' } }), '/repo').subject).toBe('Delete a.ts');
+    expect(approvalAsk(tool({ title: 'Edit 3 files', kind: 'edit', preview: { kind: 'write', path: '/repo/a.ts' } }), '/repo')).toMatchObject({ subject: 'Edit 3 files\na.ts', partial: true });
     const block = tool({ title: 'Edit a.ts', kind: 'edit', preview: { kind: 'write', path: '/repo/a.ts', additions: 9, deletions: 1, lines: [{ kind: 'del', text: 'old' }, { kind: 'add', text: 'new' }] } });
     await act(async () => root.render(<div className="wmux-chatv2"><PinnedApproval block={block} cwd="/repo" active onAnswer={vi.fn(async () => true)} /></div>));
     expect(host.querySelector('.wmux-chatv2-card-subject')?.textContent).toBe('a.ts');
     await act(async () => { (host.querySelector('[data-chatv2-details]') as HTMLButtonElement).click(); });
     expect(host.querySelector('[data-chatv2-approval-details]')?.textContent).toContain('+ new');
     expect(host.querySelector('[data-chatv2-approval-details]')?.textContent).toContain('8 more changed lines are not shown here.');
+    // A new file's preview is its first lines, with no counts: the card says that too.
+    const written = tool({ title: 'Write b.sh', kind: 'edit', preview: { kind: 'write', path: '/repo/b.sh', contentOnly: true, lines: Array.from({ length: 6 }, (_, n) => ({ kind: 'context' as const, text: `line ${n}` })) } });
+    await act(async () => root.render(<div className="wmux-chatv2"><PinnedApproval key="written" block={written} cwd="/repo" active onAnswer={vi.fn(async () => true)} /></div>));
+    await act(async () => { (host.querySelector('[data-chatv2-details]') as HTMLButtonElement).click(); });
+    expect(host.querySelector('[data-chatv2-approval-details]')?.textContent).toContain('Only part of the change is shown here.');
   });
 
   it('says an API error in words and keeps the raw text behind Details', () => {
@@ -1438,6 +1451,15 @@ describe('pinned approval focus and sent attachments', () => {
     const allow = [...card.querySelectorAll('button')].find((button) => button.textContent === 'Allow') as HTMLButtonElement;
     await act(async () => { allow.click(); });
     expect(onAnswer).toHaveBeenCalledWith('r-destructive', 'allow');
+  });
+
+  it('leaves focus on Details when the buttons arm, so its next Enter allows nothing', async () => {
+    vi.useFakeTimers({ now: 555_000 });
+    await act(async () => root.render(pinned('r-details-focus', true)));
+    const details = host.querySelector('[data-chatv2-details]') as HTMLButtonElement;
+    details.focus();
+    await act(async () => { details.click(); vi.advanceTimersByTime(CHATV2_ANSWER_ARM_MS); });
+    expect(document.activeElement).toBe(details);
   });
 
   it('hands focus to the composer after an answer, so the next card is answered from the keyboard too', async () => {

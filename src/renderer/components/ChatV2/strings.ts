@@ -82,6 +82,8 @@ export const S = {
   get needsYou() { return t('inbox.group.needsYou'); },
   approvalOf: (index: number, total: number) => t('chat2.approvalOf', { index, total }),
   moreLines: (n: number) => t(`chat2.moreLines.${n === 1 ? 'one' : 'many'}`, { count: n }),
+  get partOfChange() { return t('chat2.partOfChange'); },
+  get partOfRequest() { return t('chat2.partOfRequest'); },
   get details() { return t('chat2.details'); },
   get detailsHide() { return t('chat2.detailsHide'); },
   approveToolFallback: 'this tool',

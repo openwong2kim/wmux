@@ -3210,7 +3210,8 @@ flat fill, one control (owner decision 2026-12-31). Sizes and gaps are the
   the exact command, path or request raised to the page's colour, one line of
   warning when there is one, then
   Allow and Deny, 44px high, sharing the width. Details holds the rest (the
-  change, the folder, the keys). Orange is never a border. A destructive command
+  change, the folder, the keys). A request or a change held only in part says so.
+  Orange is never a border. A destructive command
   warns in red, its Allow is red on a light red fill, and Deny is the solid
   default. The composer stays under it: from the card, the transcript or an empty
   composer Esc denies and Cmd/Ctrl+Enter allows, except that a destructive call

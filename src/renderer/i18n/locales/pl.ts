@@ -517,6 +517,8 @@ export const pl = {
   'chat2.newBelow': "Nowe wiadomości poniżej",
   'chat2.errorOverloaded': "Claude jest teraz przeciążony (529). Spróbuj za chwilę.",
   'chat2.retry': "Ponów",
+  'chat2.partOfChange': "Pokazano tylko część zmiany.",
+  'chat2.partOfRequest': "To nie jest cała prośba: reszty tu nie pokazano.",
   'chat2.v.ran': "Uruchomiono",
   'chat2.v.running': "Uruchamia",
   'chat2.v.edited': "Zmieniono",

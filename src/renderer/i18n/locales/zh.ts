@@ -7528,6 +7528,8 @@ export const zh = {
   'chat2.newBelow': "下方有新消息",
   'chat2.errorOverloaded': "Claude 当前负载过高 (529)。请稍后重试。",
   'chat2.retry': "重试",
+  'chat2.partOfChange': "此处仅显示部分更改。",
+  'chat2.partOfRequest': "这不是完整的请求，其余部分未在此显示。",
   'chat2.v.ran': "已运行",
   'chat2.v.running': "正在运行",
   'chat2.v.edited': "已修改",

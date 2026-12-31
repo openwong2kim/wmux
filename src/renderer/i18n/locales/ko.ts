@@ -516,6 +516,8 @@ export const ko = {
   'chat2.newBelow': "아래에 새 메시지",
   'chat2.errorOverloaded': "지금 Claude 사용량이 많아요(529). 잠시 후 다시 해 보세요.",
   'chat2.retry': "다시 시도",
+  'chat2.partOfChange': "바뀌는 내용의 일부만 보여요.",
+  'chat2.partOfRequest': "요청 전체가 아니에요. 나머지는 여기에 나오지 않아요.",
   'chat2.v.ran': "실행함",
   'chat2.v.running': "실행 중",
   'chat2.v.edited': "고침",
