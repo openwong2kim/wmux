@@ -1,7 +1,7 @@
 // ─── A bot as a file: export, "Add from a file…", the first turn-on ────────
 //
 // (shared/botPackage.ts.) Three views, words only:
-//   BotExportRow       Stop or remove's "Export to a file…": a dialog of what
+//   BotExportRow       Bot settings' Advanced row: a dialog of what
 //                      goes and what does not, then main's save dialog.
 //   BotImportDialog    after main's open dialog: what comes, what asks first
 //                      (each skill on its card), what stays off, what to set
