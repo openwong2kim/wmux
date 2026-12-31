@@ -5946,7 +5946,9 @@ the phone approves exactly what the card shows:
   stored by an older build) is approved without one. Deny and undo take no
   hash.
 - Typed words ("ok") and the desktop's "Approve N pending" chip never approve
-  a `comment`, an `issue_create` or a `release`; a close or a merge they may.
+  a `comment`, an `issue_create` or a `release`; a close or a merge they may,
+  unless it is `tainted`: that one is approved on its card, on the desktop or
+  with this route.
   No rule ever approves a `release`.
 
 Once approved and past its Undo window, the desktop carries the act out with

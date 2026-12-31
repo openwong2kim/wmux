@@ -1465,7 +1465,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   the arrows move, Enter, Tab or a click puts `@Name ` in, Escape closes. A bot
   that is off says so under the box and sends nothing. While approval requests
   wait in the conversation, an "Approve N pending" chip sits above the box; like
-  the owner's typed "ok" it approves only a merge or a close.
+  the owner's typed "ok" it approves only a merge or a close; a comment, a new
+  issue or a request that started from outside text is approved on its own card.
 - **Handed panes (2026-12-09, PR-17b):** a row in the bot settings page's
   Work section, above Wakes up on, on the 140px label row "Handed panes":
   one 12px line per pane handed to the bot (`#tag · workspace`, the hand

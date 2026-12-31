@@ -242,6 +242,15 @@ function groupTurnMoves(coordinator: boolean): string {
     + (coordinator ? '' : ` A round, from the owner's message to the next one, holds at most ${GROUP_ROUND_LIMITS.LINES} bot cards and ${GROUP_ROUND_LIMITS.LINES_PER_BOT} of yours: past that your post is refused, so end the turn. Bots mention each other at most ${GROUP_ROUND_LIMITS.MENTION_WAVES} deep: a deeper mention is refused and wakes nobody, but your card is still posted.`);
 }
 
+/** The owner's instruction said back before work that changes something here
+ *  (reading needs none, and an approval card is its own): a room_post, since
+ *  text before a tool call reaches nobody (BotRuntime.ts drive), marked so
+ *  that it is not taken for the answer (room.rpc.ts postTurnText). */
+const READ_BACK_LINE = 'When this message has you change something on this computer, yourself, by a worker or another bot, say it back before you start, after the reads you need: room_post with read_back true (kind status, title only), one short sentence: what you work on, what you change, when it is done, what you will not do if it matters '
+  + '("I\'ll draft the reply by Friday; I won\'t send it"). No key or password, nothing as done. Then start without waiting for a yes; the result does not repeat it. '
+  + 'None for reading (look up, search, review, summarise), an act with an approval card of its own (merge, release, public comment), a question, small talk, thanks, an answer or a stop. '
+  + 'If unclear in a way that changes the result, ask with ask_person instead.';
+
 /** The group chat a wake runs in, as its prompt names it. */
 export interface WakeGroup {
   /** The owner's name for it (a group made from the room: the room's). */
@@ -275,6 +284,8 @@ export interface WakeApprovalSummary {
   skill?: 'loaded' | 'archived' | 'changed' | 'replaced';
   /** An act wmux carries out once approved (a comment, an issue, a close). */
   carried?: true;
+  /** Pending, and approved on its card only: it started from outside text. */
+  onCard?: true;
 }
 
 /** Another bot's reply to the same owner message. */
@@ -580,6 +591,9 @@ export function buildWakePrompt(input: WakePromptInput): string {
       if (group && !group.spoke) {
         lines.push('', 'You have not spoken in this group chat yet: when you answer, begin with one short line that introduces you (your name and what you do), then answer the message.');
       }
+      // Not where it would use up a group round's two cards, nor from several
+      // bots at once, nor for words main queued itself (no owner card: no run).
+      if (r.runId && !r.room && (!group || isCoordinatorBot(profile))) lines.push('', READ_BACK_LINE);
       break;
     case 'mention': {
       const h = input.handoff;
@@ -905,13 +919,13 @@ const SKILL_APPROVED_TEXT: Readonly<Record<NonNullable<WakeApprovalSummary['skil
   replaced: 'approved, since replaced by another approved version',
 };
 
-function approvalStateText(a: Pick<WakeApprovalSummary, 'state' | 'action' | 'skill' | 'carried'>): string {
+function approvalStateText(a: Pick<WakeApprovalSummary, 'state' | 'action' | 'skill' | 'carried' | 'onCard'>): string {
   const state = a.state;
   if (state === 'approved' && a.action === 'skill') return a.skill ? SKILL_APPROVED_TEXT[a.skill] : 'approved by the owner';
   if (state === 'approved' && a.carried) return 'approved by the owner; wmux does it after the Undo window and tells you how it went';
   if (state === 'approved' && a.action !== undefined && a.action !== 'merge') return 'approved by the owner (recorded; wmux does not carry this act out yet)';
   switch (state) {
-    case 'pending': return 'waiting for the owner';
+    case 'pending': return a.onCard ? 'waiting for the owner, who approves it with Approve on its card; typed words that reach it approve no request' : 'waiting for the owner';
     case 'approved': return 'approved by the owner, merging after the Undo window';
     case 'executed': return 'done (approved and carried out)';
     case 'denied': return 'denied by the owner';

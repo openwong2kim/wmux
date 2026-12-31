@@ -101,6 +101,7 @@ async function rig(bots: BotProfile[], members: BotProfile[], opts: { signedIn?:
     running.wake = {
       wakeId: item.id, attempt: 1, reasonKind: r.kind,
       ...(r.kind === 'mention' ? { handoffId: r.handoffId } : {}),
+      ...(r.kind === 'human' && !r.room ? { readBack: { wakeId: item.id, threadId: GROUP, since: Date.now() } } : {}),
       ...(r.kind === 'human' ? { runId: r.runId, ...(r.clientMessageId ? { ownerCardId: r.clientMessageId } : {}), ...(r.fresh ? { sentAgainAt: item.enqueuedAt } : {}) } : {}),
     };
     try {
@@ -211,6 +212,25 @@ describe('a group turn that ends silent or with a reaction', () => {
     const wakeG = r.wakes.find((w) => w.reason.kind === 'human' && w.reason.clientMessageId === general.card.id)!;
     expect(await r.turn(wakeG, () => endGroupTurn(a, wakeG, '[[react:👍]]', Date.now() - 1, r.deps))).toBe(false);
     expect(r.card(general.card.id)?.reactions).toBeUndefined();
+  });
+
+  it('an instruction said back: refused to a bot whose posts are lines of the round; a coordinator\'s is no answer', async () => {
+    const dev = bot('lead');
+    const lead = bot('lead', { template: 'coordinator' });
+    const r = await rig([dev, lead], [dev, lead]);
+    const back = (b: BotProfile) => handleRoomPost({ kind: 'status', title: 'I will hand it out', readBack: true }, asBot(b), r.deps);
+    await handleRoomPost({ workspaceId: 'ws1', threadId: GROUP, title: 'Fix it', mentions: [dev.id] }, OPERATOR, r.deps);
+    const wakeDev = r.wakes.find((w) => w.botId === dev.id)!;
+    expect(await r.turn(wakeDev, () => back(dev))).toMatchObject({ ok: false, code: 'not_now' });
+    const msg = await r.owner('Get it done');
+    const wakeLead = r.wakes.find((w) => w.botId === lead.id && w.reason.kind === 'human' && w.reason.clientMessageId === msg.id)!;
+    const since = Date.now() - 1;
+    expect(await r.turn(wakeLead, () => back(lead))).toMatchObject({ ok: true });
+    // Its last words are posted; without any, the message is acknowledged as in a silent turn.
+    await r.turn(wakeLead, () => endGroupTurn(lead, wakeLead, '', since, r.deps));
+    expect(r.card(msg.id)?.reactions).toEqual([{ botId: lead.id, emoji: silentAckEmoji(lead.id, msg.id), ack: true }]);
+    await r.turn(wakeLead, () => endGroupTurn(lead, wakeLead, 'Dev has it.', since, r.deps));
+    expect(r.groupCards().filter((c) => c.actor.kind === 'bot').map((c) => c.title)).toEqual(['I will hand it out', 'Dev has it.']);
   });
 
   it('turn words posted outside a group chat carry no reaction marker', async () => {
