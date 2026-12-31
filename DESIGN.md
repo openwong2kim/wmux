@@ -3205,24 +3205,25 @@ flat fill, one control (owner decision 2026-12-31). Sizes and gaps are the
   dropped, before they are. "Runs without asking" is red with the warning mark.
   What cannot change now is shown there as text or disabled; a Codex chat always
   asks and runs its own default model.
-- **An approval** is a filled card (20px radius) pinned on the composer, one at a
-  time ("1 of 3"): "Needs you" in `--attention-text`, the question (15px, 600),
-  the exact command, path or request raised to the page's colour, one line of
-  warning when there is one, then
-  Allow and Deny, 44px high, sharing the width. Details holds the rest (the
-  change, the folder, the keys). A request or a change held only in part says so.
-  Orange is never a border. A destructive command
-  warns in red, its Allow is red on a light red fill, and Deny is the solid
-  default. The composer stays under it: from the card, the transcript or an empty
-  composer Esc denies and Cmd/Ctrl+Enter allows, except that a destructive call
-  has no allow key. Buttons wait a moment before they take a press; an answer
-  leaves a muted receipt on its row. A question from the agent has the same
-  grammar in the transcript, its options as filled rows.
+- **An approval** is a filled card (20px radius) pinned on the composer, one at
+  a time ("1 of 3"): "Needs you" in `--attention-text`, the question (15px,
+  600), the exact command, path or request raised to the page's colour, one line
+  of warning when there is one, then Deny on the left and Allow on the right,
+  44px high, sharing the width. Details holds the rest (the change, the folder,
+  the keys). A request or a change held only in part says so. Orange is never a
+  border. A destructive command warns in red, its Allow is red on a light red
+  fill, and Deny is the solid default. The composer stays under it: from the
+  card, the transcript or an empty composer Esc denies and Cmd/Ctrl+Enter
+  allows, except that a destructive call has no allow key. Buttons wait a moment
+  before they take a press; an answer leaves a muted receipt on its row. A
+  question from the agent has the same grammar in the transcript, its options as
+  filled rows.
 - **An error** is one readable line with a red cross, the raw text behind
   Details, and Retry on the last one.
 - **Header.** On a chat pane the Terminal / Chat switch sits on a track and the
-  pane's actions fold into its ⋮. That the chat is a "Chat only" one is in the
-  switch's tooltip and accessible name. Terminal panes keep their header.
+  pane's actions fold into its ⋮, which keeps their room so the switch stays in
+  place. That the chat is a "Chat only" one is in the switch's tooltip and
+  accessible name. Terminal panes keep their header.
 
 ### Dialogs & forms
 

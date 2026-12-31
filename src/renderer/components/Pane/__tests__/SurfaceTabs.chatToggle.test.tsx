@@ -11,7 +11,7 @@ import { createRoot, type Root } from 'react-dom/client';
 const chat = vi.hoisted(() => ({ shown: false }));
 vi.mock('../../ChatV2/ChatSurface', async (original) => ({ ...(await original<object>()), useShowsChatV2: () => chat.shown }));
 
-import SurfaceTabs from '../SurfaceTabs';
+import SurfaceTabs, { PANE_ACTIONS_CLUSTER_WIDTH } from '../SurfaceTabs';
 import { useStore } from '../../../stores';
 import type { Surface, Workspace } from '../../../../shared/types';
 
@@ -82,6 +82,8 @@ describe('SurfaceTabs — Chat view is opt-in', () => {
     chat.shown = true;
     mount([terminal('chat')]);
     expect(header().actions.getAttribute('data-pane-actions')).toBe('overflow');
+    // It keeps the room of the actions it folds, so the switch does not move between the two views.
+    expect(header().actions.style.width).toBe(`${PANE_ACTIONS_CLUSTER_WIDTH}px`);
     // The kind of chat is said by the switch, not by a label.
     expect(container.textContent).not.toContain('Chat only');
     expect(header().toggle.getAttribute('aria-label')).toBe('Show as chat \u00b7 Chat only');

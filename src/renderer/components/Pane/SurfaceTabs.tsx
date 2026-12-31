@@ -504,7 +504,9 @@ export default function SurfaceTabs({
     paneRoleName ? s.orchestratorRoleBindings[paneRoleName] : undefined,
   );
   const baseMode: PaneActionsMode = actionsMode ?? (paneActionsSetting ? 'full' : 'none');
-  const mode: PaneActionsMode = showsChatV2 && baseMode === 'full' ? 'overflow' : baseMode;
+  // The ⋮ keeps the whole cluster's room there, so the switch stays under the pointer when it is pressed.
+  const foldedForChat = showsChatV2 && baseMode === 'full';
+  const mode: PaneActionsMode = foldedForChat ? 'overflow' : baseMode;
   // Browser mirror (wmux web /app): tabs switch, nothing else — no close,
   // rename, drag, pane move or action menu.
   const readOnly = useStore((s) => s.readOnly);
@@ -1659,7 +1661,8 @@ export default function SurfaceTabs({
           cluster, so it stays pinned to the right edge. */}
       {mode === 'overflow' && (
         <div
-          className="flex items-center shrink-0 h-full pl-1 pr-0.5 border-l border-transparent"
+          className="flex items-center justify-end shrink-0 h-full pl-1 pr-0.5 border-l border-transparent"
+          style={foldedForChat ? { width: PANE_ACTIONS_CLUSTER_WIDTH } : undefined}
           data-pane-actions="overflow"
         >
           <button

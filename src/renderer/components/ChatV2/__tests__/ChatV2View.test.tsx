@@ -186,14 +186,16 @@ describe('approval arm', () => {
     const block: Block = { id: '3.1', role: 'tool', text: 'Write', tool: { callId: 't', title: 'Write' }, approval: { requestId: 'r-arm-1', requestedAt: 10_000 } };
     await act(async () => root.render(<PinnedApproval block={block} cwd="/repo" active onAnswer={onAnswer} />));
     const buttons = () => [...host.querySelectorAll<HTMLButtonElement>('.wmux-chatv2-card-actions button')];
+    // The refusal on the left, the go-ahead on the right.
+    expect(buttons().map((b) => b.textContent)).toEqual(['Deny', 'Allow']);
     expect(buttons().map((b) => b.disabled)).toEqual([true, true]);
-    act(() => buttons()[0].click());
+    act(() => buttons()[1].click());
     expect(onAnswer).not.toHaveBeenCalled();
     await act(async () => { vi.advanceTimersByTime(CHATV2_ANSWER_ARM_MS - 1); });
-    expect(buttons()[0].disabled).toBe(true);
+    expect(buttons()[1].disabled).toBe(true);
     await act(async () => { vi.advanceTimersByTime(1); });
     expect(buttons().map((b) => b.disabled)).toEqual([false, false]);
-    await act(async () => { buttons()[0].click(); });
+    await act(async () => { buttons()[1].click(); });
     expect(onAnswer).toHaveBeenCalledWith('r-arm-1', 'allow');
     // Accepted: the pinned card goes at once, so it cannot be answered twice (the row keeps the receipt).
     expect(host.querySelector('[data-chatv2-approval]')).toBeNull();
@@ -209,7 +211,7 @@ describe('approval arm', () => {
     await act(async () => root.render(<div />));
     await act(async () => root.render(<PinnedApproval block={block} cwd="/repo" active onAnswer={onAnswer} />));
     expect([...host.querySelectorAll('button')].every((b) => !b.disabled)).toBe(true);
-    await act(async () => { host.querySelector<HTMLButtonElement>('.wmux-chatv2-card-actions button')!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.wmux-chatv2-card-actions button:last-child')!.click(); });
     expect(onAnswer).toHaveBeenCalledWith('r-arm-2', 'allow');
     expect([...host.querySelectorAll('button')].every((b) => !b.disabled)).toBe(true);
   });
@@ -1296,6 +1298,8 @@ describe('pinned approval and turn errors', () => {
     await act(async () => { vi.advanceTimersByTime(CHATV2_ANSWER_ARM_MS); });
     expect(document.activeElement?.textContent).toBe('Deny');
     expect((document.activeElement as HTMLElement).dataset.variant).toBe('primary');
+    // The same order as on any card.
+    expect([...card.querySelectorAll('.wmux-chatv2-card-actions button')].map((b) => b.textContent)).toEqual(['Deny', 'Allow']);
     expect(card.querySelector('.wmux-chatv2-card-warning')?.textContent).toBe('This command can delete files or history.');
     await act(async () => { card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
     expect(onAnswer).toHaveBeenCalledWith('r-pin-1', 'deny');

@@ -251,11 +251,12 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer }: { 
           </div>
         )}
       </div>
+      {/* The refusal on the left, the go-ahead on the right, as on the Bots page: destructive commands too. */}
       <div className="wmux-chatv2-card-actions">
-        <button ref={allowRef} type="button" className="wmux-chatv2-btn" data-variant={ask.destructive ? 'destructive' : 'primary'} disabled={disabled}
-          title={ask.destructive ? undefined : S.approveKeysHint(MOD_KEY)} aria-keyshortcuts={ask.destructive ? undefined : 'Meta+Enter Control+Enter'} onClick={() => void answer('allow')}>{S.allow}</button>
         <button ref={denyRef} type="button" className="wmux-chatv2-btn" data-variant={ask.destructive ? 'primary' : undefined} disabled={disabled}
           title={S.approveDenyKeyHint} aria-keyshortcuts="Escape" onClick={() => void answer('deny')}>{S.deny}</button>
+        <button ref={allowRef} type="button" className="wmux-chatv2-btn" data-variant={ask.destructive ? 'destructive' : 'primary'} disabled={disabled}
+          title={ask.destructive ? undefined : S.approveKeysHint(MOD_KEY)} aria-keyshortcuts={ask.destructive ? undefined : 'Meta+Enter Control+Enter'} onClick={() => void answer('allow')}>{S.allow}</button>
       </div>
     </div>
   );
@@ -321,8 +322,8 @@ export function QuestionCard({ prompt, onAnswer, enter }: { prompt: UserQuestion
         </fieldset>
       ))}
       <div className="wmux-chatv2-card-actions">
-        <button type="button" className="wmux-chatv2-btn" data-variant="primary" disabled={disabled || !complete} onClick={() => void send('allow')}>{S.submit}</button>
         <button type="button" className="wmux-chatv2-btn" disabled={disabled} onClick={() => void send('deny')}>{S.skip}</button>
+        <button type="button" className="wmux-chatv2-btn" data-variant="primary" disabled={disabled || !complete} onClick={() => void send('allow')}>{S.submit}</button>
       </div>
     </div>
   );
