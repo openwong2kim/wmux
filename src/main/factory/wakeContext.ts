@@ -34,6 +34,7 @@ import { isOpenWorkItemStatus } from '../../shared/botWorkItem';
 import { getBotWorkItemStore, type BotWorkItemStore } from './botWorkItems';
 import type { BotGroup } from '../../shared/botGroup';
 import { plainTitle } from './wakePrompt';
+import { isReadBack } from './roomWriter';
 import type { WakeApprovalSummary, WakeClock, WakeConnectorSummary, WakeGroup, WakeLanguage, WakePromptInput, WakeRunReply } from './wakePrompt';
 
 export const WAKE_CONTEXT_LIMITS = {
@@ -278,7 +279,8 @@ function answersCard(ports: WakeContextPorts, profile: BotProfile, item: WakeIte
 }
 
 /** On an owner message to the whole room: the other bots' cards posted
- *  after it in its thread, oldest first (bounded). `renewedAt`: when the bot
+ *  after it in its thread, oldest first (bounded); an instruction said back
+ *  is no answer. `renewedAt`: when the bot
  *  last started a new conversation; words from before it that would only keep
  *  it off the web are left out. */
 export function wakeRunReplies(ports: WakeContextPorts, profile: BotProfile, item: WakeItem, renewedAt = 0): WakeRunReply[] {
@@ -289,7 +291,7 @@ export function wakeRunReplies(ports: WakeContextPorts, profile: BotProfile, ite
     const message = ports.findCard(item.workspaceId, (c) => isOwnerCard(c) && (c.clientPostId === id || c.id === id));
     if (!message) return [];
     return ports.cards(item.workspaceId, message.threadId, WAKE_CONTEXT_LIMITS.SCAN, message.seq)
-      .filter((c) => c.seq > message.seq && c.actor.kind === 'bot' && c.actor.botId !== profile.id && cardMarkNews(profile.id, c.marks) === null
+      .filter((c) => c.seq > message.seq && c.actor.kind === 'bot' && c.actor.botId !== profile.id && !isReadBack(c) && cardMarkNews(profile.id, c.marks) === null
         && !(c.at < renewedAt && wordsHeldBack(profile.id, c.marks)))
       .slice(0, WAKE_CONTEXT_LIMITS.REPLIES)
       .map((c) => {

@@ -52,6 +52,58 @@ describe('buildWakePrompt — a message that asks for a skill', () => {
   });
 });
 
+describe('buildWakePrompt — an instruction is said back before the work', () => {
+  const SAID = 'say it back before you start';
+  const item = (reason: WakeItem['reason'], attempts = 1): WakeItem => ({ id: 'w-1', botId: profile.id, workspaceId: 'ws1', reason, priority: 0, enqueuedAt: 1, attempts, state: 'running' });
+  const human = { kind: 'human', text: 'Write the reply by Friday', source: 'desktop', runId: 'run-c-1' } as const;
+  const group = { name: 'Ship it', memberIds: [profile.id], spoke: true };
+  const coordinator: BotProfile = { ...profile, template: 'coordinator', role: 'moa' };
+
+  it('the owner\'s message has it: marked, a question when unclear, on a rerun as well', () => {
+    const line = buildWakePrompt({ item: item(human), profile }).split('\n').find((l) => l.includes(SAID)) ?? '';
+    expect(line).toContain('room_post with read_back true (kind status, title only)');
+    expect(line).toContain('No key or password, nothing as done.');
+    expect(line).toContain('the result does not repeat it.');
+    expect(line).toContain('If unclear in a way that changes the result, ask with ask_person instead.');
+    // Three levels: reading gets none, a change here one line, and an outside act its approval card.
+    expect(line).toContain('has you change something on this computer, yourself, by a worker or another bot');
+    expect(line).toContain('what you work on, what you change, when it is done');
+    expect(line).toContain('Then start without waiting for a yes;');
+    expect(line).toContain('None for reading (look up, search, review, summarise), an act with an approval card of its own (merge, release, public comment), a question, small talk, thanks, an answer or a stop.');
+    // It rides on every message of the owner's: keep it short.
+    expect(line.length).toBeLessThan(750);
+    expect(buildWakePrompt({ item: item(human, 2), profile })).toContain(line);
+  });
+
+  it('no other kind of wake has it', () => {
+    const others: WakeItem['reason'][] = [
+      { kind: 'routine', routineId: 'r-1', dueAt: 1 },
+      { kind: 'facts', factIds: ['task.done:t-1@1'], trigger: { kind: 'task.done' } } as WakeItem['reason'],
+      { kind: 'handoff', handoffId: 'h-1' },
+      { kind: 'mention', cardId: 'c-1', fromBotId: 'bot-00000002' } as WakeItem['reason'],
+      { kind: 'guest', cardId: 'c-1', guestName: 'G', text: 'Do this' } as WakeItem['reason'],
+      { kind: 'schedule', scheduleId: 's-1' },
+      { kind: 'manual', by: 'human' },
+      { kind: 'intro' },
+      { kind: 'look', slot: 1 } as WakeItem['reason'],
+      { kind: 'checkback', items: [1] } as WakeItem['reason'],
+      { kind: 'held_fanout', titles: ['T'], heldAt: 1 } as WakeItem['reason'],
+    ];
+    // Main's own words to the bot (a settled key request, a plan's answer) name no owner card.
+    others.push({ kind: 'human', text: 'I approved your plan', source: 'desktop' });
+    for (const reason of others) expect(buildWakePrompt({ item: item(reason, 2), profile }), reason.kind).not.toContain(SAID);
+  });
+
+  it('not where a round holds two cards of a bot, nor from several bots at once', () => {
+    expect(buildWakePrompt({ item: item(human), profile, group })).not.toContain(SAID);
+    expect(buildWakePrompt({ item: item({ ...human, room: true, roomWide: true }), profile })).not.toContain(SAID);
+    // A coordinator's posts are no lines of the round (room.rpc.ts inGroupRound).
+    expect(buildWakePrompt({ item: item({ ...human, lead: true }), profile: coordinator, group: { ...group } })).toContain(SAID);
+    // Another bot's wake would show it as an answer already given (wakeContext.ts wakeRunReplies).
+    expect(buildWakePrompt({ item: item({ ...human, room: true }), profile })).not.toContain(SAID);
+  });
+});
+
 describe('buildWakePrompt — a look around', () => {
   it('names what this bot reads: its repository, its connected folders, or both', () => {
     const item = { id: 'w-1', botId: profile.id, workspaceId: 'ws1', reason: { kind: 'look', slot: 1 }, priority: 2, enqueuedAt: 1, attempts: 1, state: 'running' } as WakeItem;
