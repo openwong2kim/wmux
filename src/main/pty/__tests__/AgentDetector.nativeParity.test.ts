@@ -281,7 +281,8 @@ describe.skipIf(!native)('the native row scan against the TS split', () => {
     const words = ['git', 'push', 'reset', 'clean', '--hard', '--force', '-f', '-r', '-rf', '-fr', 'rm', 'rd', 'rmdir', 'del', 'erase', 'ri',
       'Remove-Item', '-Recurse', '-R:$true', '\u2013recurse', '-Force', '-fo', '/s', '/S', '/q', '/s/q', 'rd/s', 'cmd', '/c', '/k', 'powershell',
       '-Command', '-c', 'pwsh', 'DROP', 'TABLE', 'DATABASE', 'delete', 'from', 'TRUNCATE', 'npm', 'publish', 'terraform', 'destroy',
-      'kubectl', 'x', 'é', 'C:\\bin\\rd', '"', "'", '`', ';', '|', '&', '(', ')', '{', '}', '\t', '\u00a0', '\ufeff', '_', 'grep', 'echo'];
+      'kubectl', 'x', 'é', 'C:\\bin\\rd', '"', "'", '`', ';', '|', '&', '(', ')', '{', '}', '\t', '\u00a0', '\ufeff', '_', 'grep', 'echo',
+      'branch', '-D', '-d', 'mkfs', 'mkfs.ext4', 'dd', 'of=/dev/sdb', 'of=/dev/null', '>', '/dev/sda', '2>&1'];
     const next = rng(0xc417);
     let critical = 0;
     for (let i = 0; i < 30000; i++) {

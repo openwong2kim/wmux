@@ -680,12 +680,18 @@ fn is_line_terminator(c: char) -> bool {
 /// Each row's regex, as JS reads it: `\s` with U+FEFF (Rust's lacks it),
 /// `\b` on ASCII words (JS without `u`). Rust's `(?i)` folds more than JS's
 /// ASCII-only folding and its `.` stops at fewer characters: both match more,
-/// never less.
+/// never less. The rows that stop where their command does (`argumentOf`)
+/// read on to the line's end here, for the same reason.
 const CRITICAL_REGEXES: &[&str] = &[
     r"(?i)git[\s\x{FEFF}]+push[\s\x{FEFF}]+(?:.*--force|-f)(?-u:\b)",
+    r"(?i)git[\s\x{FEFF}]+push[\s\x{FEFF}](?:.*[\s\x{FEFF}])?-f(?-u:\b)",
+    r"(?-u:\b)git[\s\x{FEFF}]+branch[\s\x{FEFF}]+-D(?-u:\b)",
     r"(?i)git[\s\x{FEFF}]+reset[\s\x{FEFF}]+--hard(?-u:\b)",
     r"(?i)git[\s\x{FEFF}]+clean[\s\x{FEFF}]+.*-f(?-u:\b)",
     r"(?i)(?-u:\b)rm[\s\x{FEFF}]+(?:.*-r.*-f|-f.*-r|-rf|-fr)[\s\x{FEFF}]+",
+    r"(?i)(?-u:\b)mkfs(?:\.[\w-]+)?[\s\x{FEFF}]+[\x22']?[-/$]",
+    r"(?i)(?-u:\b)dd[\s\x{FEFF}](?:.*[\s\x{FEFF}])?of=[\x22']?/dev/",
+    r"(?i)>\|?[\s\x{FEFF}]*[\x22']?/dev/(?:sd|hd|vd|xvd|nvme|mmcblk|r?disk)",
     r"(?i)(?-u:\b)DROP[\s\x{FEFF}]+(?:TABLE|DATABASE|SCHEMA)(?-u:\b)",
     r"(?i)(?-u:\b)DELETE[\s\x{FEFF}]+FROM(?-u:\b)",
     r"(?i)(?-u:\b)TRUNCATE[\s\x{FEFF}]+TABLE(?-u:\b)",
@@ -698,12 +704,17 @@ const CRITICAL_REGEXES: &[&str] = &[
 /// detector's tests hold its list to this one.
 pub(crate) const CRITICAL_LABELS: &[&str] = &[
     "git push --force",
+    "git push -f",
+    "git branch -D",
     "git reset --hard",
     "git clean -f",
     "rm -rf",
     "rmdir /S",
     "del /S",
     "Remove-Item -Recurse",
+    "mkfs",
+    "dd to a device",
+    "write to a raw disk",
     "DROP TABLE/DATABASE",
     "DELETE FROM",
     "TRUNCATE TABLE",
@@ -1446,6 +1457,11 @@ mod tests {
         for yes in [
             "git push --force origin main",
             "GIT PUSH -f",
+            "git push origin main -f",
+            "git branch -D old",
+            "mkfs.ext4 /dev/sdb1",
+            "dd if=x.iso of=/dev/sdb bs=4M",
+            "cat x.img > /dev/nvme0n1",
             "git reset --hard HEAD~1",
             "git clean -d -f",
             "git clean -f",
@@ -1486,6 +1502,9 @@ mod tests {
             "C:\\Windows\\System32\\rmdir /s x",
             "deleted from the list",
             "git push -force-with-lease",
+            "git branch -d old",
+            "dd if=a.img of=b.img",
+            "echo x > /dev/null",
             "",
         ] {
             assert!(!critical_matches(no), "{no}");

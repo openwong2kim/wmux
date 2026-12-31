@@ -189,10 +189,40 @@ describe('Windows tree deletes (#1939)', () => {
   });
 });
 
+describe('git push -f, git branch -D and writes to a disk', () => {
+  it('count as destructive', () => {
+    for (const cmd of [
+      'git push -f', 'git push origin main -f', 'git push -u origin HEAD -f && echo ok', 'cd app && git push origin main -f', 'git push origin main 2>&1 -f',
+      'git branch -D old', 'git  branch -D a b',
+      'mkfs /dev/sdb1', 'sudo mkfs.ext4 -F /dev/sdb1', 'mkfs.btrfs "$DISK"', "mkfs.vfat '/dev/sdc'",
+      'dd if=image.iso of=/dev/sdb bs=4M', 'dd of=/dev/rdisk2 if=image.iso', 'sudo dd if=/dev/zero of="/dev/nvme0n1"',
+      'cat image.img > /dev/sda', 'echo x >/dev/disk2', 'zcat a.gz >| /dev/mmcblk0', "printf x >> '/dev/vda'",
+    ]) {
+      expect(hasCriticalRisk(cmd), cmd).toBe(true);
+    }
+  });
+
+  it('leave the harmless neighbours alone', () => {
+    for (const cmd of [
+      // The flag belongs to another command.
+      'git push origin main; tail -f log', 'git push origin main && tail -f log', 'git push origin main | grep -f words', 'git push origin main\ntail -f log', 'git push origin main & tail -f log',
+      'git push origin feature-f', 'git push origin main',
+      'git branch -d old', 'git branch --list', 'git branch -Dx',
+      'man mkfs', 'mkfs - build a Linux filesystem', 'mkfs.ext4 disk.img', 'which mkfs.ext4',
+      'dd if=a.img of=b.img', 'dd if=/dev/sda of=backup.img', 'dd if=/dev/zero of=/dev/null count=1', 'dd if=x of=/dev/shm/x', 'dd if=a of=b; ls of=/dev/sda',
+      'echo x > /dev/null', 'make 2>/dev/null', 'lrwxrwxrwx 1 root root 4 root -> /dev/sda1', 'cat /dev/sda', 'ls > dev/sda',
+    ]) {
+      expect(hasCriticalRisk(cmd), cmd).toBe(false);
+    }
+  });
+});
+
 describe('the rows that look for flags later on the line', () => {
   // Each row as the one regex it used to be: the same matches are the contract.
   const AS_REGEX: Record<string, RegExp> = {
     'git push --force': /git\s+push\s+(?:.*--force|-f)\b/i,
+    // Up to where the command ends: a separator or a line end, not the `&` of `2>&1`.
+    'git push -f': new RegExp('git(?:(?!END)\\s)+push(?=\\s)(?:(?!END)[^])*(?!END)\\s-f\\b'.replaceAll('END', '(?:[;|\\n\\r\\u2028\\u2029]|(?<!>)&(?!>))'), 'i'),
     'git clean -f': /git\s+clean\s+.*-f\b/i,
     'rm -rf': /\brm\s+(?:.*-r.*-f|-f.*-r|-rf|-fr)\s+/i,
   };
@@ -225,7 +255,7 @@ describe('the rows that look for flags later on the line', () => {
     expect(rm.different).toEqual([]);
     expect(rm.matched['rm -rf']).toBeGreaterThan(1_000);
     for (const [verb, label] of [['push', 'git push --force'], ['clean', 'git clean -f']]) {
-      const git = compare(sequences(`git ${verb}`, [' ', '\n', '-f', '--force', `git ${verb}`, 'x'], 6));
+      const git = compare(sequences(`git ${verb}`, [' ', '\n', '-f', '--force', `git ${verb}`, ';'], 6));
       expect(git.different).toEqual([]);
       expect(git.matched[label]).toBeGreaterThan(1_000);
     }
@@ -233,7 +263,7 @@ describe('the rows that look for flags later on the line', () => {
 
   it('match what the regex matched, for long mixed texts', () => {
     const parts = ['rm ', 'RM\t', 'arm ', 'git push ', 'Git  clean ', 'rm', 'git', 'push', 'clean', '-r', '-R', '-f', '-F', '-rf', '-fr', '--force', '--forced', '--force-with-lease',
-      '-', 'r', 'f', 'x', '_', 'é', ' ', ' ', ' ', ' ', '\t', '\u00a0', '\n', '\r', '\r\n', '\u2028', '\u2029', ';', '"', '/'];
+      '-', 'r', 'f', 'x', '_', 'é', ' ', ' ', ' ', ' ', '\t', '\u00a0', '\n', '\r', '\r\n', '\u2028', '\u2029', ';', '&', '|', '>&1', '"', '/'];
     // A fixed sequence, so a failure repeats.
     let seed = 20_270_101;
     const next = (below: number) => { seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0; return (seed >>> 8) % below; };
@@ -261,6 +291,8 @@ describe('the rows that look for flags later on the line', () => {
       'git push '.repeat(100_000), 'git clean '.repeat(100_000), `git push ${'--forced '.repeat(100_000)}`, `git clean ${'-fx '.repeat(200_000)}`,
       'git '.repeat(100_000), `git${' '.repeat(400_000)}`, 'DROP '.repeat(100_000), 'DELETE '.repeat(50_000), 'TRUNCATE '.repeat(50_000),
       'npm '.repeat(100_000), 'terraform '.repeat(40_000), 'kubectl '.repeat(50_000), 'remove-item '.repeat(30_000), `ri ${'-'.repeat(400_000)}`, 'cmd /c '.repeat(1_000),
+      `git push ${'x '.repeat(300_000)}`, 'git push x;'.repeat(50_000), 'git branch '.repeat(50_000), 'mkfs '.repeat(100_000), `mkfs${' '.repeat(400_000)}`, `mkfs.${'mkfs-'.repeat(100_000)}`,
+      'dd '.repeat(200_000), `dd ${'of=/dev/null '.repeat(50_000)}`, '> '.repeat(300_000), `>${' '.repeat(400_000)}`, '&'.repeat(400_000),
     ];
     for (const text of long) {
       for (const row of CRITICAL_PATTERNS) {
