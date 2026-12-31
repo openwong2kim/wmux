@@ -2120,7 +2120,8 @@ describe('Bots page', () => {
     setFactoryBotPort({ ...port, resumeWorker, list: async () => [...bots], subscribe: (fn: () => void) => { notify.push(fn); return () => undefined; } } as never);
     await render(<BotsPage />);
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
-    const open = () => q('[data-bots-terminal-open]');
+    const open = () => q('[data-bots-panel-open]');
+    const tab = () => q('[data-testid="bots-side-view"] [aria-checked="true"]')?.textContent;
     act(() => open()!.click());
     act(() => q('[data-bots-task-resume]')!.click());
     act(() => q('[data-bots-tasks-close]')!.click());
@@ -2129,7 +2130,8 @@ describe('Bots page', () => {
     // Its worker starts while the panel is open: a row, never a terminal by itself.
     act(() => open()!.click());
     await tell([task({ taskWorkspaceId: 't1', status: 'working', stage: 'working', worker: undefined })]);
-    expect([open()?.textContent, q('[data-bots-worker-panel]')]).toEqual(['Terminal', null]);
+    expect([tab(), q('[data-bots-worker-panel]')]).toEqual(['Terminal', null]);
+    expect(q('[data-bots-terminal-open]')?.getAttribute('aria-pressed')).toBe('false');
     act(() => q('[data-bots-tasks-panel] [data-bots-worker-open="t1"]')!.click());
     expect(q('[data-bots-worker-panel="t1"]')).not.toBeNull();
     // It pauses and its workspace is cleared: nothing is shown, and one press
@@ -2147,9 +2149,9 @@ describe('Bots page', () => {
     await tell([task({})]);
     act(() => open()!.click());
     await tell([]);
-    expect([open(), q('[data-bots-tasks-panel]')]).toEqual([null, null]);
+    expect([open()?.getAttribute('aria-pressed'), q('[data-bots-tasks-panel]')]).toEqual(['false', null]);
     await tell([task({})]);
-    expect([!!open(), q('[data-bots-tasks-panel]')]).toEqual([true, null]);
+    expect([open()?.getAttribute('aria-pressed'), q('[data-bots-tasks-panel]')]).toEqual(['false', null]);
   });
 
   it('a skill to read keeps its button beside other system lines, and opens there', async () => {
@@ -2338,10 +2340,11 @@ describe('Bots page', () => {
     setFactoryBotPort({ ...port, resumeWorker: vi.fn(async () => ({ ok: true })) });
     await render(<BotsPage />);
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
-    // No terminal in this chat: the header's button is the workers', and the
-    // panel holds the tasks alone.
-    expect(q('[data-bots-terminal-open]')?.textContent).toBe('Workers');
-    act(() => q('[data-bots-terminal-open]')!.click());
+    // No terminal in this chat: no Terminal in the header, and the panel opens
+    // on the tasks alone.
+    expect(q('[data-bots-terminal-open]')).toBeNull();
+    act(() => q('[data-bots-panel-open]')!.click());
+    expect(q('[data-testid="bots-side-view"] [aria-checked="true"]')?.textContent).toBe('Workers');
     expect([!!q('[data-bots-tasks-panel]'), q('[data-bots-worker-panel]')]).toEqual([true, null]);
     const rail = q('[data-bots-task="wtask-kept-00000001"]')!;
     expect(rail.querySelector('[data-bots-task-folder-kept]')?.textContent).toContain('Folder kept: uncommitted changes');
@@ -2948,6 +2951,18 @@ describe('Bots page', () => {
       expect([input().value, marked()]).toEqual([two.ask, true]);
       expect(document.activeElement).toBe(input());
     }));
+
+    it('gives its place to the turn\'s line: at most one line stands above the box', async () => {
+      bots[1] = { ...bots[1], status: { ...bots[1].status!, presence: 'running', currentTurn: { wakeId: 'w-1', startedAt: Date.now(), threadId: `dm:${LEAD}` }, queueDepth: 0 } };
+      const above = () => [!!q('[data-bots-suggestions]'), !!q('[data-bots-rail]')];
+      await withLook(async () => {
+        expect(above()).toEqual([true, false]);
+        act(() => q('[data-bots-live-turn]')!.click());
+        expect(above()).toEqual([false, true]);
+        act(() => q('[data-bots-live-turn]')!.click());
+        expect(above()).toEqual([true, false]);
+      });
+    });
 
     it('no suggestion: a running look is one line, else nothing', async () => {
       await withLook(async () => {

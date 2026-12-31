@@ -759,10 +759,14 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   of Resting) and opens that pane's own card (Take back, 30 min more). Its
   presses are their own buttons, beside the settings one, not in it. A group's
   line is "N bots", or its turns: "<bot> working · 0:14", "2 bots working". At
-  the right end: the narrow layout's workers, **Terminal** while a worker of this
-  conversation has one (**Workers** while there is only a task that waits or can
-  resume), **Work** and **Files** as pills, and the settings; a narrow chat keeps
-  the first of the pills, the panel's tabs lead to the rest.
+  the right end: the narrow layout's workers, the **Terminal**
+  pill only while a worker of this conversation has one, one round button for the
+  side panel (it closes what is open, and opens the tab last used; a group chat
+  has it only for tasks with no terminal), and the settings. To-dos, files and
+  activity are the panel's tabs, never pills of the header; a card or a link that
+  leads to one opens it there. The owner's word for a bot's work items is
+  **to-dos** on the card, the tab and the panel; "work" is what a worker or a
+  turn does.
   The messages, the turn's line and the composer sit in one column capped at 660px
   (never past 720px), centred; beside a side panel the column fills the chat.
 - **Bot settings page (owner decision 2026-10-29):** a bot's settings
@@ -1237,7 +1241,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   reads "Sent again" and takes no second press. None when a new conversation
   would be held back the same way.
 - **Above the composer (owner decision 2026-12-31, replacing the working rail of
-  2026-10-14):** nothing at rest but the suggestion chips. While a message of the
+  2026-10-14):** at most one line. At rest the suggestion chips; the turn's line takes their
+  place while it shows. While a message of the
   owner's waits behind a running turn, that turn has one filled line: a steady
   muted dot, "<bot> working", the elapsed time in tabular figures, its queue ("2
   queued"), then its buttons; the owner can open the same line for any turn of
@@ -1306,9 +1311,12 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   or a notification about a bot's worker opened while the page is up)
   shows the worker's terminal in a panel beside the chat, on the Bots page,
   and never switches the active workspace (owner decision 2026-10-14). In the
-  44px header the panel's tabs, Terminal, Items, Files, Activity (a group
-  chat's: the word Terminal), and Close. Under it, the rest scrolling by itself in 42%
-  of the height, so nothing it says resizes the terminal: the worker's name at 600 over its state (the
+  44px header the panel's tabs, Terminal (Workers with only
+  tasks), To-dos, Files, Activity: 14px at 600 in `--text-sub`, no track, the
+  chosen one a filled pill in `--text-main` (a group chat's: the word Terminal),
+  and Close. Under it, the rest scrolling by itself in 42%
+  of the height, so nothing it says resizes the terminal,
+  its end faded over 24px, then a hairline and 8px before the terminal: the worker's name at 600 over its state (the
   needs-you text while it waits) with a `⋯` menu (Open in Workspaces, Resume for
   an ended task that can resume, Stop worker); what it does now on a filled
   card, "Now · 7 steps, 1:58" over the words at 600; its newest four steps with
@@ -1347,8 +1355,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   the move): the panel says so in one muted line, with Open in Workspaces
   (secondary).
 - **Work (2026-12-09):** what a bot took on — its work items — shows in
-  its 1:1's side panel, opened by the **Work** round button at the chat header's right end (pressed while open; a
-  second press closes it). Header: "Work" and Close. The items are a grouped
+  its 1:1's side panel, the **To-dos** tab, the one the header's panel
+  button opens first. The items are a grouped
   list, never columns: **Needs you**, **In progress**, **Waiting**,
   **Planned**, then the folded **Snoozed**, **Stale** and **Closed** (done
   and cancelled). A group header is 12px/500 `--text-sub` with its count
@@ -1393,12 +1401,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   at most 200px high with a scroll of its own; a muted last line says when
   they were cut. Nothing kept, no line. Not on the phone.
 - **Files (2026-12-25):** what a bot made, in one list in the same side
-  panel, opened by the **Files** round button beside Work. The panel's head
-  holds a segmented control, **Items | Files | Activity**, in the title's place (an
-  item's detail and a file keep their Back and title). In a chat
-  column under 560px (a side panel open, or a narrow window) one of the two
-  buttons stays: Work, or Files while the files show; the control leads to
-  the other. A removed bot has Files alone. Under the head a 28px filter (name or
+  panel, its **Files** tab (an item's detail and a file keep their Back and
+  title in the tabs' place). A removed bot has Files alone. Under the head a 28px filter (name or
   folder), then groups: Today, Yesterday, Last 7 days, then by month (12px/500
   `--text-sub`, no counts). A row: the file glyph, the name in 13px, the size
   muted at the right; under it in 11px muted where it is ("In the chat", "In a

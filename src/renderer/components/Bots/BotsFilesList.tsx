@@ -36,13 +36,13 @@ export function SideTabs({ value, focus, worker, t, onChange }: { value: SideVie
     if (focus) ref.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
   }, []);
   return (
-    <span ref={ref} className="flex min-w-0 flex-1">
+    <span ref={ref} className="wmux-bots-side-tabs flex min-w-0 flex-1">
       <SegmentedControl<SideView>
         value={value}
         onValueChange={onChange}
         ariaLabel={t('botsPage.side.view')}
         data-testid="bots-side-view"
-        options={[...(worker ? [{ value: 'worker' as const, label: worker }] : []), { value: 'items', label: t('botsPage.side.items') }, { value: 'files', label: t('botsPage.files.open') }, { value: 'activity', label: t('botsPage.activity.open') }]}
+        options={[...(worker ? [{ value: 'worker' as const, label: worker }] : []), { value: 'items', label: t('botsPage.items.title') }, { value: 'files', label: t('botsPage.files.open') }, { value: 'activity', label: t('botsPage.activity.open') }]}
       />
     </span>
   );

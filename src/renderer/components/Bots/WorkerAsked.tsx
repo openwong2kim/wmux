@@ -33,7 +33,7 @@ export function WorkerAsked({ taskId, t }: { taskId: string; t: T }) {
         aria-expanded={open}
         aria-controls={open ? textId : undefined}
         onClick={() => setOpen((v) => !v)}
-        className={`wmux-bots-work-toggle -ml-1.5 ${FOCUS_RING}`}
+        className={`wmux-bots-work-toggle ${FOCUS_RING}`}
       >
         {t(asked.later ? 'botsPage.asked.start' : 'botsPage.asked.title')}
         <span aria-hidden="true" className={`wmux-bots-work-chevron ${open ? 'is-open' : ''}`}><IconChevron size={10} /></span>

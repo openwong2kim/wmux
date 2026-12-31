@@ -969,20 +969,28 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
   flex-shrink: 0;
   padding: 0 8px 0 12px;
 }
+/* The panel's tabs: the header's pills without a track, the chosen one filled. */
+.wmux-bots-side-tabs .ui-segmented { min-width: 0; padding: 0; border: 0; border-radius: 9999px; background: none; overflow-x: auto; scrollbar-width: none; }
+.wmux-bots-side-tabs .ui-segment { flex-shrink: 0; min-height: 32px; padding: 0 12px; border-radius: 9999px; color: var(--text-sub); font-size: 14px; line-height: 20px; font-weight: 600; white-space: nowrap; }
+.wmux-bots-side-tabs .ui-segment:hover { background: var(--hover-fill); }
+.wmux-bots-side-tabs .ui-segment[aria-checked="true"] { background: var(--bots-fill-2); color: var(--text-main); }
+.wmux-bots-side-tabs .ui-segment:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: -2px; box-shadow: none; }
 /* What the worker does now, its steps and what it was asked, over its
    terminal, which keeps more than half of the height. */
 .wmux-bots-worker-who { flex-shrink: 0; padding: 0 16px; }
 /* A height of its own, whatever it says: the terminal under it is resized
    with it, and an agent redraws on each. */
-.wmux-bots-worker-top { flex-shrink: 0; height: 42%; overflow-y: auto; padding: 0 16px 12px; }
+.wmux-bots-worker-top { flex-shrink: 0; height: 42%; overflow-y: auto; padding: 0 16px 24px; mask-image: linear-gradient(to top, transparent, black 24px); }
+.wmux-bots-worker-top .wmux-bots-work-toggle { margin-left: -8px; }
 .wmux-bots-worker-top:empty { display: none; }
 .wmux-bots-worker-now { margin-top: 10px; padding: 12px 16px; border-radius: 18px; background: var(--bots-fill); --text-muted: var(--text-subtle); }
 .wmux-bots-worker-steps { margin: 6px 0 0; padding: 0; list-style: none; color: var(--text-sub); }
 .wmux-bots-worker-steps > li { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 4px 0; font-size: 14px; line-height: 20px; }
 .wmux-bots-worker-steps > li[aria-current] { font-weight: 600; color: var(--text-main); }
 .wmux-bots-worker-asked { margin: 6px 0 0; padding: 12px 16px; max-height: 132px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 21px; color: var(--text-sub); border-radius: 16px; background: var(--bots-fill); }
-.wmux-bots-worker-body { position: relative; flex: 1; min-height: 0; }
-.wmux-bots-worker-panes { position: absolute; inset: 0; display: flex; flex-direction: column; }
+/* Where the text ends and the terminal begins. */
+.wmux-bots-worker-body { position: relative; flex: 1; min-height: 0; border-top: 1px solid var(--line-strong); }
+.wmux-bots-worker-panes { position: absolute; inset: 8px 0 0; display: flex; flex-direction: column; }
 .wmux-bots-side-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 8px 12px; }
 .wmux-bots-side-count { margin: 8px 0 0; font-size: 13px; color: var(--text-muted); }
 /* A bot's Work panel (BotsWorkPanel.tsx): grouped rows, no fills; colour on
@@ -1025,14 +1033,7 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
 /* Activity: its one switch, and a row that leads nowhere. */
 .wmux-bots-activity-out { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; margin-top: 12px; padding: 0 4px; font-size: 12px; color: var(--text-sub); }
 .wmux-bots-work-row.is-plain:hover { background: none; }
-/* Where the name has no room beside both openers one is left: Work, or Files
-   while the files show (a pressed button stays under the keys). The panel's
-   own control leads to the other. */
 @container botscolumn (max-width: 559px) {
-  .wmux-bots-round[data-bots-files-open][aria-pressed='false']:not([data-alone]) { display: none; }
-  /* The panel's tabs lead from one to the other. */
-  .wmux-bots-hero-end:has([data-bots-terminal-open]) :is([data-bots-work-open], [data-bots-files-open])[aria-pressed='false'] { display: none; }
-  .wmux-bots-hero-end:has([data-bots-files-open][aria-pressed='true']) [data-bots-work-open] { display: none; }
   .wmux-bots-messages { padding-left: 16px; padding-right: 16px; }
   .wmux-bots-foot { width: calc(100% - 32px); }
   .wmux-bots-msg .wmux-bots-msg-main { max-width: 92%; }

@@ -64,7 +64,7 @@ import { dmThreadBot, dmThreadId, groupThreadGroup, isOwnerOnlyCard, isRerunCard
 import { FOCUS_RING } from '../focusRing';
 import Button from '../ui/Button';
 import Popover from '../ui/Popover';
-import { IconFanOut, IconPlus, IconX } from '../icons';
+import { IconFanOut, IconPlus, IconX, IconSplitRight } from '../icons';
 import { IconBack, IconSliders, RoundButton } from './BotsParts';
 import { liveLine } from './botsLive';
 import { ChatAttachmentChips } from '../Chat/ChatAttachmentViews';
@@ -1120,12 +1120,11 @@ function TaskRow({ task, t, resumePort, readOnly, shownId, onOpen }: { task: Bot
  *  the owner's waits behind ("<bot> working · 0:02", Add now, Stop and send now,
  *  Stop), and, once the owner opened it from the header's live line, every turn
  *  of this conversation with its Stop. With the bots off, nothing. */
-function TurnBar({ turns, open, t, now }: { turns: ReturnType<typeof conversationTurns>; open: boolean; t: T; now?: number }) {
-  const shown = open ? turns : turns.filter((turn) => turn.ahead !== undefined);
-  if (shown.length === 0) return null;
+function TurnBar({ turns, t, now }: { turns: ReturnType<typeof conversationTurns>; t: T; now?: number }) {
+  if (turns.length === 0) return null;
   return (
     <div className="wmux-bots-rail" data-bots-rail role="group" aria-label={t('botsPage.chat.rail')}>
-      {shown.map(({ row, ahead, addable }) => <TurnLine key={row.bot.id} row={row} ahead={ahead} addable={addable} t={t} now={now} readOnly={false} />)}
+      {turns.map(({ row, ahead, addable }) => <TurnLine key={row.bot.id} row={row} ahead={ahead} addable={addable} t={t} now={now} readOnly={false} />)}
     </div>
   );
 }
@@ -3145,16 +3144,30 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     setSide('worker');
   };
   const tasksPanel = side === 'worker' && !shown && !!workerLabel;
-  const terminalOpen = tasksPanel || !!shown;
   // The last task went: a later one does not bring the panel back by itself.
   useEffect(() => { if (!workerLabel) setSide((v) => (v === 'worker' ? null : v)); }, [workerLabel]);
   const toggleTerminal = () => {
-    if (!terminalOpen) { openTerminal(); return; }
-    useStore.getState().setBotsWorkerPanel(null);
-    setSide(null);
+    if (shown) useStore.getState().setBotsWorkerPanel(null);
+    else openTerminal();
+  };
+  // The header's one button for the panel: it closes what is open, and opens
+  // the tab last used here. Tasks with no terminal come first, once.
+  const lastTab = useRef<SideView | null>(null);
+  if (side && side !== 'suggestions') lastTab.current = side;
+  const panelOpen = !!shown || (side !== null && side !== 'suggestions');
+  const togglePanel = () => {
+    if (panelOpen) {
+      setItemAsk(null);
+      useStore.getState().setBotsWorkerPanel(null);
+      setSide(null);
+      return;
+    }
+    const tasksOnly = !!workerLabel && !hasTerminal;
+    const want = lastTab.current === 'worker' && !tasksOnly ? null : lastTab.current;
+    toggleSide(want ?? (tasksOnly ? 'worker' : removedBot ? 'files' : 'items'));
   };
   const toggleRef = useRef<(() => void) | null>(null);
-  toggleRef.current = workerLabel ? toggleTerminal : null;
+  toggleRef.current = hasTerminal && !removedBot ? toggleTerminal : null;
   // Not while the narrow layout shows the list in the chat's place.
   useEffect(() => onToggleBotsTerminal(() => (areaRef.current?.checkVisibility?.() === false ? null : toggleRef.current)), []);
   // The tabs take the focus only in the panel a tab opened.
@@ -3181,6 +3194,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const hereTurns = readOnly ? NO_TURNS : turns;
   const [turnsOpen, setTurnsOpen] = useState(false);
   if (turnsOpen && hereTurns.length === 0) setTurnsOpen(false);
+  const barTurns = turnsOpen ? hereTurns : hereTurns.filter((turn) => turn.ahead !== undefined);
   const turnsButton = <TurnsButton turns={hereTurns} {...(conversation.kind === 'bot' ? { ownId: conversation.row.bot.id } : {})} open={turnsOpen} t={t} now={now} onToggle={() => setTurnsOpen((v) => !v)} />;
   // An item's question: its thread opens in the side panel; a question asked
   // in the 1:1 itself is scrolled to in the chat, the Work panel staying.
@@ -3245,12 +3259,9 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         </div>
         <span className="wmux-bots-hero-end">
           {tree.length > 0 && <HeadWorkers rows={tree} name={title} shownId={shownId} t={t} onOpen={openWorker} />}
-          {workerLabel && <RoundButton pill label={workerLabel} title={t(hasTerminal ? 'botsPage.worker.terminalDesc' : 'botsPage.worker.others')} open={terminalOpen} aria-pressed={terminalOpen} data-bots-terminal-open onClick={toggleTerminal} />}
-          {conversation.kind === 'bot' && !removedBot && (
-            <RoundButton pill label={t('botsPage.items.open')} title={t('botsPage.items.openDesc', { name: title })} open={workOpen} aria-pressed={workOpen} data-bots-work-open onClick={() => toggleSide('items')} />
-          )}
-          {conversation.kind === 'bot' && (
-            <RoundButton pill label={t('botsPage.files.open')} title={t('botsPage.files.openDesc', { name: title })} open={side === 'files'} aria-pressed={side === 'files'} data-bots-files-open data-alone={removedBot ? 'true' : undefined} onClick={() => toggleSide('files')} />
+          {hasTerminal && !removedBot && <RoundButton pill label={t('botsPage.worker.terminal')} title={t('botsPage.worker.terminalDesc')} open={!!shown} aria-pressed={!!shown} data-bots-terminal-open onClick={toggleTerminal} />}
+          {(conversation.kind === 'bot' || (workerLabel && !hasTerminal)) && (
+            <RoundButton label={t('botsPage.side.panel')} open={panelOpen} aria-pressed={panelOpen} data-bots-panel-open onClick={togglePanel}><IconSplitRight size={16} /></RoundButton>
           )}
           {conversation.kind === 'bot' && !removedBot && onOpenSettings && (
             <RoundButton label={settingsLabel} data-bots-settings onClick={onOpenSettings}><IconSliders /></RoundButton>
@@ -3302,8 +3313,9 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
       </div>
 
       <div className="wmux-bots-column wmux-bots-foot">
-        {suggested && <BotSuggestionChips view={suggested} open={side === 'suggestions'} t={t} onStart={startSuggestion} onAll={() => toggleSide('suggestions')} />}
-        <TurnBar turns={hereTurns} open={turnsOpen} t={t} now={now} />
+        {/* At most one line above the box: the turn's goes first. */}
+        {suggested && barTurns.length === 0 && <BotSuggestionChips view={suggested} open={side === 'suggestions'} t={t} onStart={startSuggestion} onAll={() => toggleSide('suggestions')} />}
+        <TurnBar turns={barTurns} t={t} now={now} />
         {!readOnly && !removedBot && conversation.kind === 'bot' && (
           <BotParkedLine key={conversation.id} row={conversation.row} act={jobPort?.act} t={t} className="wmux-bots-parked" />
         )}
