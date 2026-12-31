@@ -810,7 +810,7 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
 .wmux-bots-chips .wmux-bots-suggestion:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: -2px; box-shadow: none; }
 .wmux-bots-chips-all { flex-shrink: 0; min-height: 36px; padding: 0 8px; border-radius: 10px; color: var(--text-muted); }
 .wmux-bots-chips-all:hover { color: var(--text-main); }
-.wmux-bots-suggestion-row { padding: 14px 16px; border-radius: 20px; background: var(--bots-fill); }
+.wmux-bots-suggestion-row { overflow-wrap: anywhere; padding: 14px 16px; border-radius: 20px; background: var(--bots-fill); }
 /* The working rail right above the composer: running turns, then workers. */
 .wmux-bots-rail {
   display: flex;

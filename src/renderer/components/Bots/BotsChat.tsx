@@ -3282,7 +3282,8 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         onDismiss={(s) => void look.dismiss(s)}
         onClose={() => {
           setSide(null);
-          areaRef.current?.querySelector<HTMLElement>('[data-bots-suggestions-all]')?.focus();
+          // See all goes with the last suggestion.
+          (areaRef.current?.querySelector<HTMLElement>('[data-bots-suggestions-all]') ?? areaRef.current?.querySelector<HTMLElement>('[data-testid="bots-composer-input"]'))?.focus();
         }}
         style={sideStyle}
       />

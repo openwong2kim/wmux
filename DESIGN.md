@@ -1304,7 +1304,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   how long, how many, "· next <time>" muted) with a secondary Look now,
   which reads "Looking…" and is disabled while a look runs. In the bot's
   chat, one row of **suggestion chips** above the working rail: 36px,
-  `--bots-fill`, no outline, the row scrolling sideways, a fade at its end. A
+  `--bots-fill`, no outline, the newest first, the row scrolling sideways, a fade at its end. A
   chip puts the ask in the message box unsent, and while its words are there
   one muted line under the composer says it came from a suggestion. One with a
   scan warning wears the caution mark, which says it. **See all** at the row's

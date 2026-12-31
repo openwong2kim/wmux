@@ -2812,11 +2812,12 @@ describe('Bots page', () => {
 
     it('a chip drafts its suggestion, marked and unsent; the message that goes says it went with it', () => withLook(async (port) => {
       const chips = [...container.querySelectorAll<HTMLElement>('[data-bots-suggestion-chip]')];
-      expect(chips.map((c) => c.textContent)).toEqual([one.title, two.title]);
+      // The newest first: a new one is never past the row's end.
+      expect(chips.map((c) => c.textContent)).toEqual([two.title, one.title]);
       // What to be careful of is said on the chip, before a press.
-      expect(chips[0].querySelector('[data-bots-suggestion-warn]')?.getAttribute('aria-label')).toBe('Careful: sudo');
-      expect(chips[1].querySelector('[data-bots-suggestion-warn]')).toBeNull();
-      await act(async () => chips[1].click());
+      expect(chips[1].querySelector('[data-bots-suggestion-warn]')?.getAttribute('aria-label')).toBe('Careful: sudo');
+      expect(chips[0].querySelector('[data-bots-suggestion-warn]')).toBeNull();
+      await act(async () => chips[0].click());
       expect(port.start).toHaveBeenCalledWith(LEAD, 's-2');
       expect([input().value, marked(), posted.length]).toEqual([two.ask, true, 0]);
       await act(async () => q('[data-testid="bots-composer-send"]')!.click());

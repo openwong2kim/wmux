@@ -191,6 +191,9 @@ export function BotLookAroundRows({ botId, view, t, onChange, onLookNow, Row }: 
   );
 }
 
+/** Main keeps them oldest first; a new one is not to be past the row's end. */
+const newestFirst = (view: LookView): LookSuggestion[] => [...view.suggestions].reverse();
+
 const warnText = (s: LookSuggestion, t: T): string | null =>
   s.warnings && s.warnings.length > 0 ? t('bots.look.warn', { list: s.warnings.map((w) => t(`bots.look.warnKind.${w}`)).join(', ') }) : null;
 
@@ -205,7 +208,7 @@ export function BotSuggestionChips({ view, open, t, onStart, onAll }: { view: Lo
       {view.suggestions.length === 0 ? <span className="text-[var(--text-muted)]">{t('bots.look.looking')}</span> : (
         <>
           <span className="wmux-bots-chips-row">
-            {view.suggestions.map((s) => {
+            {newestFirst(view).map((s) => {
               const warn = warnText(s, t);
               return (
                 <button key={s.id} type="button" data-testid="bot-suggestion-start" data-bots-suggestion-chip={s.id} title={[s.title, s.why, warn].filter(Boolean).join('\n')} onClick={() => onStart(s)} className={`wmux-bots-suggestion ${FOCUS_RING}`}>
@@ -245,7 +248,7 @@ export function BotSuggestionsPanel({ view, t, onStart, onDismiss, onClose, styl
       </div>
       <ul className="wmux-bots-side-scroll m-0 flex list-none flex-col gap-2">
         {view.suggestions.length === 0 && <li className="p-2 text-[var(--text-muted)]">{t('bots.look.none')}</li>}
-        {view.suggestions.map((s) => {
+        {newestFirst(view).map((s) => {
           const warn = warnText(s, t);
           return (
             <li key={s.id} data-bots-suggestion-row={s.id} className="wmux-bots-suggestion-row">
