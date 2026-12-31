@@ -26,6 +26,7 @@ import { humanAddressees, humanCardIdOfRun, humanRunId, postHumanMessage } from 
 import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationFolders, conversationMarks, endConversation, noteConversationSaved, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, setSignedInStaysOut, startConversation, takeMarkRefusals } from '../../../factory/conversationMarks';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../../../factory/guestWorkspaces';
 import { islandRooms, writeFactCards } from '../../../factory/roomWriter';
+import { clearSources, noteWebPage, placeSources } from '../../../factory/botWeb';
 import { routePlanAnswer } from '../../../factory/morningReport';
 import { __resetRedactedSecretsForTesting, setRedactedSecrets } from '../../../factory/secretRedaction';
 import { botSeesFact } from '../../../factory/triggerEngine';
@@ -704,12 +705,12 @@ describe('an instruction said back (RoomPostParams.readBack)', () => {
     const begin = (wakeId: string, attempt = 1, over: Partial<RunningWake> = {}) => {
       vi.advanceTimersByTime(1_000);
       s.wake.thread = dm;
-      s.wake.id = { wakeId, attempt, reasonKind: 'human', readBackSince: Date.now(), ...over };
+      s.wake.id = { wakeId, attempt, reasonKind: 'human', readBack: { wakeId, threadId: dm, since: Date.now() }, ...over };
     };
     const post = (title: string, over: Record<string, unknown> = {}) => handleRoomPost({ kind: 'status', title, ...over }, asBot(dev), s.deps) as Promise<Answer>;
     const back = (title: string, over: Record<string, unknown> = {}) => post(title, { readBack: true, ...over });
     /** The run ends with these words. */
-    const end = (words: string) => postTurnText(dev, { id: s.wake.id!.wakeId }, words, s.wake.id!.readBackSince!, s.deps);
+    const end = (words: string) => postTurnText(dev, { id: s.wake.id!.wakeId }, words, s.wake.id!.readBack!.since, s.deps);
     const titles = (threadId: ThreadId = dm) => s.writer.read('ws1', { threadId }).cards.map((c) => c.title);
     return { ...s, dev, dm, begin, post, back, end, titles };
   }
@@ -774,11 +775,39 @@ describe('an instruction said back (RoomPostParams.readBack)', () => {
     expect(r.titles()).toEqual(['I will check the build.', 'I will check the build.']);
   });
 
+  it('a message added to the running turn is said back on a card of its own, and the words the turn ends with are posted', async () => {
+    const r = rig();
+    r.begin('rb-20');
+    await r.back('I will write the draft.');
+    // Add now: the turn works on the added message from here on (BotRuntime.ts currentMessage).
+    const { since } = r.wake.id!.readBack!;
+    r.wake.id!.readBack = { wakeId: 'rb-21', threadId: r.dm, since };
+    vi.advanceTimersByTime(1_000);
+    const taken = Date.now() - 1;
+    expect(await r.back('I will translate it too.')).toMatchObject({ ok: true });
+    expect(await r.back('Again')).toMatchObject({ ok: false, code: 'not_now' });
+    await postTurnText(r.dev, { id: 'rb-21' }, 'Both are ready.', taken, r.deps, r.dm);
+    expect(r.titles()).toEqual(['I will write the draft.', 'I will translate it too.', 'Both are ready.']);
+  });
+
+  it('takes no web sources, even when it names a page: they go to the answer', async () => {
+    const r = rig();
+    const page = { url: 'https://example.com/spec', title: 'Spec' };
+    clearSources(r.dev.id);
+    r.begin('rb-30');
+    noteWebPage(r.dev.id, page);
+    const { card } = await r.back(`I will sum up ${page.url} for you.`);
+    const answer = await r.end('It has three parts.') as Answer;
+    placeSources(r.dev.id, r.writer);
+    expect(r.writer.get('ws1', card.id)?.sources).toBeUndefined();
+    expect(r.writer.get('ws1', answer.card.id)?.sources).toEqual([page]);
+  });
+
   it('is refused, with why, in any other turn and thread; an operator\'s post takes no notice of it', async () => {
     const r = rig();
     for (const reasonKind of ['routine', 'handoff', 'facts', 'mention', 'manual', 'human'] as const) {
-      // Main gives readBackSince to a turn on the owner's message to this bot alone (runningWakeOf).
-      r.begin(`rb-${reasonKind}`, 1, { reasonKind, readBackSince: undefined });
+      // Main gives readBack to a turn on the owner's message to this bot alone (runningWakeOf).
+      r.begin(`rb-${reasonKind}`, 1, { reasonKind, readBack: undefined });
       expect(await r.back('I will'), reasonKind).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('Nothing was posted') });
     }
     r.begin('rb-1');
@@ -803,6 +832,7 @@ describe('an instruction said back (RoomPostParams.readBack)', () => {
       expect(stored).toMatchObject({ title: 'I will use [secret:K].', marks: { botId: r.dev.id, tainted: true } });
       r.begin('rb-2');
       r.wake.thread = 'general';
+      r.wake.id!.readBack!.threadId = 'general';
       expect(await handleRoomPost({ kind: 'status', title: 'I will', readBack: true }, asBot(r.dev), { ...r.deps, signedIn: () => true })).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('Nothing was posted') });
       // That refusal is none of the conversation's marks: the message is not offered again for it.
       takeMarkRefusals(r.dev.id);

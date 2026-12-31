@@ -143,9 +143,10 @@ export interface RunningWake {
   ownerCardId?: string;
   /** The owner's message sent again (freshRun.ts): when. */
   sentAgainAt?: number;
-  /** A turn on the owner's message to this bot alone: when this run of it
-   *  began. Such a turn may say the instruction back (RoomPostParams.readBack). */
-  readBackSince?: number;
+  /** The owner's message to this bot alone that the turn works on now (its
+   *  own, or one added to it), and when the run began: its instruction may be
+   *  said back (RoomPostParams.readBack). */
+  readBack?: { wakeId: string; threadId: ThreadId; since: number };
 }
 
 type RoomPortsResolver = () => Partial<FactoryRoomPorts> | null;

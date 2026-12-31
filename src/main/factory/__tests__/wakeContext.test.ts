@@ -158,6 +158,8 @@ describe('wakeContext', () => {
     const replies = wakeRunReplies(ports(cards), me, room);
     expect(replies.map((r) => [r.name, r.title])).toEqual([['Wmux Reviewer', 'Hello, I review PRs'], ['Wmux 대장', 'I coordinate']]);
     expect(replies[0].body).toHaveLength(600);
+    // An instruction said back is a promise, not an answer already given.
+    expect(wakeRunReplies(ports([msg, said('bot-0000000b', 'I will check', { clientPostId: 'wake:w-1:back' }), said('bot-0000000b', 'Checked')]), me, room).map((r) => r.title)).toEqual(['Checked']);
     // One written after reading outside text stays; one with a signed-in task's data does not.
     const marked = (signedIn: boolean) => [msg, said('bot-0000000b', 'Read a PR', { marks: { botId: 'bot-0000000b', conversation: 'c', tainted: true, ...(signedIn ? { signedIn: true } : {}) } })];
     expect([false, true].map((x) => wakeRunReplies(ports(marked(x)), me, room).length)).toEqual([1, 0]);

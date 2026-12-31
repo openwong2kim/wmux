@@ -101,7 +101,7 @@ async function rig(bots: BotProfile[], members: BotProfile[], opts: { signedIn?:
     running.wake = {
       wakeId: item.id, attempt: 1, reasonKind: r.kind,
       ...(r.kind === 'mention' ? { handoffId: r.handoffId } : {}),
-      ...(r.kind === 'human' && !r.room ? { readBackSince: Date.now() } : {}),
+      ...(r.kind === 'human' && !r.room ? { readBack: { wakeId: item.id, threadId: GROUP, since: Date.now() } } : {}),
       ...(r.kind === 'human' ? { runId: r.runId, ...(r.clientMessageId ? { ownerCardId: r.clientMessageId } : {}), ...(r.fresh ? { sentAgainAt: item.enqueuedAt } : {}) } : {}),
     };
     try {

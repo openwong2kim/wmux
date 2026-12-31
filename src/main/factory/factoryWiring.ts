@@ -56,7 +56,7 @@ import type { BotGroup } from '../../shared/botGroup';
 import type { RoomCard, ThreadId } from '../../shared/room';
 import type { WakeItem } from '../../shared/wake';
 import type { FactorySettings } from '../../shared/factorySettings';
-import { ROOM_LIMITS, dmThreadBot, dmThreadId, inAnotherBotsDm, isGuestSourcedCard, parseThreadId, taskThreadOf } from '../../shared/room';
+import { GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, dmThreadId, inAnotherBotsDm, isGuestSourcedCard, parseThreadId, taskThreadOf } from '../../shared/room';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle } from './factoryHost';
 import { getFactLog, type FactLog } from './factLog';
 import { noticeBot } from './botNotices';
@@ -440,7 +440,8 @@ export function runningWakeOf(botId: string): RunningWake | null {
   const taskIds = new Set(r.kind === 'facts' ? r.factIds.map(taskIdOfFactId).filter((t): t is string => t !== null) : []);
   const ownerCardId = r.kind === 'human' ? humanCardIdOfRun(r.runId) : null;
   const taskHandoff = taskWakeHandoff(r, (id) => getTaskLedger().get(id));
-  const startedAt = getBotRuntime()?.currentTurn(botId)?.startedAt;
+  const since = getBotRuntime()?.currentTurn(botId)?.startedAt;
+  const message = getBotRuntime()?.currentMessage(botId);
   return {
     wakeId: item.id,
     attempt: Math.max(1, item.attempts),
@@ -451,7 +452,8 @@ export function runningWakeOf(botId: string): RunningWake | null {
     ...(taskIds.size === 1 ? { taskId: [...taskIds][0] } : {}),
     ...(ownerCardId ? { ownerCardId } : {}),
     ...(r.kind === 'human' && r.fresh ? { sentAgainAt: item.enqueuedAt } : {}),
-    ...(r.kind === 'human' && !r.room && startedAt !== undefined ? { readBackSince: startedAt } : {}),
+    ...(since !== undefined && message?.reason.kind === 'human' && !message.reason.room
+      ? { readBack: { wakeId: message.id, threadId: message.threadId ?? GENERAL_THREAD, since } } : {}),
   };
 }
 

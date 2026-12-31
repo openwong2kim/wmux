@@ -519,10 +519,12 @@ describe('lookups the runtime and rooms read', () => {
     }
   });
 
-  it('the running wake says since when it may say an instruction back: a turn on the owner\'s message to this bot alone', () => {
+  it('the running wake says which instruction may be said back: the owner\'s message to this bot alone that the turn works on', () => {
     const queue = newQueue();
     setWakeQueue(queue);
-    setBotRuntime({ currentTurn: () => ({ startedAt: 7 }) } as unknown as BotRuntime);
+    // What the turn works on: its own wake, or a message added to it.
+    let working: WakeItem | null = null;
+    setBotRuntime({ currentTurn: () => ({ startedAt: 7 }), currentMessage: () => working } as unknown as BotRuntime);
     try {
       const human = { kind: 'human', text: 'Do it', source: 'desktop' } as const;
       const since = ([
@@ -534,10 +536,14 @@ describe('lookups the runtime and rooms read', () => {
         { kind: 'manual', by: 'human' },
       ] as WakeItem['reason'][]).map((reason, i) => {
         const item = queue.enqueue({ botId: `bot-rb${i}`, workspaceId: 'ws-1', reason, priority: 0 });
-        queue.start(item?.id ?? '');
-        return runningWakeOf(`bot-rb${i}`)?.readBackSince;
+        working = queue.start(item?.id ?? '');
+        return runningWakeOf(`bot-rb${i}`)?.readBack?.since;
       });
       expect(since).toEqual([7, undefined, undefined, undefined, undefined, undefined]);
+      // The manual turn took in the owner's message in the 1:1.
+      const added = queue.enqueue({ botId: 'bot-rb5', workspaceId: 'ws-1', reason: human, priority: 0, threadId: 'dm:bot-rb5' });
+      working = added;
+      expect(runningWakeOf('bot-rb5')?.readBack).toEqual({ wakeId: added?.id, threadId: 'dm:bot-rb5', since: 7 });
     } finally {
       setBotRuntime(null);
     }
