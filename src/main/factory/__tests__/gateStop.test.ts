@@ -53,20 +53,19 @@ async function move(status: string): Promise<void> {
   const r = await ledger.update({ id: TASK, status, actor: system, expectedRev: row().rev });
   if (!r.ok) throw new Error(r.message);
 }
-const settled = async (): Promise<void> => {
-  for (let i = 0; i < 30; i += 1) {
-    await ledger.flush();
-    await new Promise((r) => setImmediate(r));
-  }
-};
+const eventually = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: 10_000 });
+const lifted = (): Promise<void> => eventually(() => expect(row().sameFailure).toBeUndefined());
+const gated = (): number => wakes.filter((w) => w.reason.kind === 'facts').length;
 let commit = 0;
 /** The worker reports a new commit, and its gate fails with `tail`. */
 async function fails(tail: string, over: Partial<LedgerGateResult> = {}): Promise<void> {
   commit += 1;
   next = { exitCode: 1, tail, at: 1_000 + commit, command: 'npm test', headSha: commit.toString(16).padStart(40, '0'), ...over };
   if (row().status !== 'working') await move('working');
+  const before = gated();
   await move('review_requested');
-  await settled();
+  // The bot is woken last, once the task is stopped or not.
+  await eventually(() => expect(gated()).toBe(before + 1));
 }
 const questions = () => rooms.read('ws-1', { threadId: `task:${TASK}`, limit: 50 }).cards.filter((c) => c.kind === 'question');
 const open = () => questions().filter((c) => c.state === 'open');
@@ -108,7 +107,8 @@ afterEach(async () => {
   off();
   router.dispose();
   setHandoffRouter(null);
-  await settled();
+  await router.reconcile();
+  await ledger.flush();
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -146,8 +146,7 @@ describe('the same gate failure twice', () => {
     expect(row().sameFailure).toMatchObject({ times: 3, stopped: true, askId });
 
     expect(await router.answer(askId, 'use the other parser')).toMatchObject({ ok: true });
-    await settled();
-    expect(row().sameFailure).toBeUndefined();
+    await lifted();
     expect(open()).toHaveLength(0);
     // The answer is an ordinary wake with the owner's words, of a kind that
     // may write to the worker.
@@ -175,8 +174,7 @@ describe('the same gate failure twice', () => {
     const d = deckDecisionPort(dir).inThread('ws-1', `task:${TASK}`);
     await resolveThreadDecision('ws-1', d?.id ?? '', '', { resolvedBy: 'human', dismissed: true }, dir);
     await router.reconcile();
-    await settled();
-    expect(row().sameFailure).toBeUndefined();
+    await lifted();
     expect(await sendOn()).toMatchObject({ ok: true });
   });
 
@@ -186,11 +184,9 @@ describe('the same gate failure twice', () => {
     await fails('x');
     const said = (threadId: string) => ({ reason: { kind: 'human', messageId: 'm', text: 'use the other parser' }, threadId, workspaceId: 'ws-1', enqueuedAt: now + 10 }) as unknown as WakeItem;
     await router.closeAnsweredInChat(BOT, said(`dm:${BOT}`));
-    await settled();
     expect(row().sameFailure?.stopped).toBe(true);
     await router.closeAnsweredInChat(BOT, said(`task:${TASK}`));
-    await settled();
-    expect(row().sameFailure).toBeUndefined();
+    await lifted();
     expect(answers()).toHaveLength(1);
   });
 
@@ -265,7 +261,7 @@ describe('the same gate failure twice', () => {
     await fails('x');
     const lost = vi.spyOn(ledger, 'changeSameFailure').mockRejectedValue(new Error('disk'));
     await router.answer(row().sameFailure?.askId ?? '', 'go on');
-    await settled();
+    await eventually(() => expect(logs.join('\n')).toContain('not lifted'));
     lost.mockRestore();
     expect(row().sameFailure?.stopped).toBe(true);
     expect(await sendOn()).toMatchObject({ ok: true });
