@@ -862,7 +862,7 @@ export const ja = {
   'chat2.errorOverloaded': "Claude が混み合っています (529)。少し待ってからもう一度お試しください。",
   'chat2.retry': "再試行",
   'chat2.partOfChange': "変更の一部だけを表示しています。",
-  'chat2.partOfRequest': "依頼の全文ではありません。残りはここに表示されません。",
+  'chat2.partOfRequest': "依頼の全文ではない可能性があります。",
   'chat2.v.ran': "実行済み",
   'chat2.v.running': "実行中",
   'chat2.v.edited': "編集済み",

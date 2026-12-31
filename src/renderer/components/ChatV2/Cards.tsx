@@ -72,44 +72,48 @@ export function DiffLines({ lines }: { lines: readonly ToolPreviewLine[] }) {
 
 /** A request the daemon wrote out whole: the tool's name and its input as JSON, not cut ("..."). */
 const WHOLE_REQUEST = /^[\w.-]+: \{[\s\S]*\}$/;
+/** The agents' own file tools; an edit by any other tool is shown as its request. */
+const EDIT_REQUEST = /^(?:Edit|MultiEdit|Write|NotebookEdit): /;
 
 /**
  * What an approval asks, in words, and the exact command, path or request it
- * is about. `partial`: the view holds only a part or a summary of the request,
- * so the card says so instead of passing it off as the whole.
+ * is about. Only the agent's own shell and file tools are shown as a command
+ * or a path: any other call shows its request, since a path or kind found in it
+ * is a guess. `partial`: the view may not hold the whole request (it was cut,
+ * or it is the tool's own description, which the agent writes, as a
+ * connector's can be), and the card says so.
  */
 export function approvalAsk(block: Block, cwd: string): { title: string; subject: string; destructive: boolean; partial: boolean } {
   const tool = block.tool;
   const family = toolFamily(block);
   const name = (tool?.title ?? block.text ?? '').trim();
   const request = tool?.detail?.trim() ?? '';
+  const asked = /^([\w.-]+): /.exec(request)?.[1];
+  const connector = [name, asked].find((candidate) => candidate?.startsWith('mcp__'));
   // A command is shown exactly as it will run; only a file path is shortened to the chat's directory.
-  const command = tool?.preview?.command ?? (family === 'command' && !connectorCall(name, request) ? tool?.title : undefined);
-  if (command) {
-    const subject = command.trim();
-    const destructive = family === 'command' && isDestructiveCommand(subject);
-    return { title: family === 'command' ? S.approveCommand : S.approveTool(name.split(/\s/)[0] || S.approveToolFallback), subject, destructive, partial: false };
+  const command = tool?.preview?.command?.trim();
+  if (family === 'command' && !connector) {
+    const subject = command || name;
+    return { title: S.approveCommand, subject, destructive: isDestructiveCommand(subject), partial: !command };
   }
-  const path = tool?.preview?.path?.trim();
-  // A tool with no command or path of its own, and any connector's (whatever its name suggests), shows what it is asked to do.
-  if (connectorCall(name, request) || (!path && family === 'other')) {
-    const whole = WHOLE_REQUEST.test(request);
-    const subject = whole || request.includes(name) ? request || name : [name, request].filter(Boolean).join('\n');
-    return { title: S.approveTool((/^mcp__[\w.-]+/.exec(name) ?? /^mcp__[\w.-]+/.exec(request))?.[0] ?? (name.split(/\s/)[0] || S.approveToolFallback)), subject, destructive: false, partial: !whole };
+  if (family === 'edit' && !connector && (!request || EDIT_REQUEST.test(request))) {
+    const shown = relativeToCwd(name, cwd);
+    const path = tool?.preview?.path?.trim();
+    const file = path ? relativeToCwd(path, cwd) : '';
+    // A title that says more than the path (a deletion, a move, several files) is shown with it.
+    const saysMore = /^(?:Delete|Move)\b/.test(shown) || (/\s/.test(shown) && !!file && !shown.includes(file.split(/[\\/]/).pop() ?? file));
+    const subject = !file ? shown : !saysMore ? file : shown.includes(file) ? shown : `${shown}\n${file}`;
+    // Of several files the preview names the first only.
+    return { title: S.approveEdit, subject, destructive: false, partial: !file || /^Edit \d+ files$/.test(name) };
   }
-  const shown = relativeToCwd(name, cwd);
-  const file = path ? relativeToCwd(path, cwd) : '';
-  // A title that says more than the path (a deletion, a move, several files) is shown with it.
-  const saysMore = /^(?:Delete|Move)\b/.test(shown) || (/\s/.test(shown) && !!file && !shown.includes(file.split(/[\\/]/).pop()!));
-  const subject = !file ? shown : !saysMore ? file : shown.includes(file) ? shown : `${shown}\n${file}`;
-  const title = family === 'edit' ? S.approveEdit : S.approveTool(name.split(/\s/)[0] || S.approveToolFallback);
-  // Several files under one path: the preview names the first only.
-  return { title, subject, destructive: false, partial: /^Edit \d+ files$/.test(name) };
-}
-
-/** A connector's (MCP) tool: its kind is only guessed from words in its name. */
-function connectorCall(name: string, request: string): boolean {
-  return /^mcp__/.test(name) || /^mcp__[\w.-]+: /.test(request);
+  const whole = !connector && !block.agentRun && WHOLE_REQUEST.test(request);
+  const subject = connector && command ? `${connector.split(/\s/)[0]}: ${command}` : !request ? name : whole || request.includes(name) ? request : `${name}\n${request}`;
+  return {
+    title: S.approveTool((connector ?? asked ?? name).split(/\s/)[0] || S.approveToolFallback),
+    subject,
+    destructive: !!command && isDestructiveCommand(command),
+    partial: !whole,
+  };
 }
 
 /** The answer a decided approval leaves in the transcript, under its tool row: muted, like every receipt. */
@@ -226,25 +230,27 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer }: { 
   const cut = (!!preview?.contentOnly && lines.length >= MAX_PREVIEW_LINES) || lines.some((line) => line.text.length >= MAX_LINE_CHARS && line.text.endsWith('\u2026'));
   return (
     <div ref={cardRef} className="wmux-chatv2-card" data-pinned role="group" aria-label={ask.title} data-chatv2-approval={approval.requestId} data-destructive={ask.destructive || undefined}>
-      <div className="wmux-chatv2-card-head">
-        <span data-needs-you>{S.needsYou}</span>
-        <span>
-          {waiting > 1 && <span data-chatv2-waiting>{S.approvalOf(1, waiting)}</span>}
-          <button type="button" className="wmux-chatv2-quiet" data-chatv2-details aria-expanded={details} onClick={() => setDetails(!details)}>{details ? S.detailsHide : S.details}</button>
-        </span>
-      </div>
-      <p className="wmux-chatv2-card-title">{ask.title}</p>
-      {ask.subject && <pre className="wmux-chatv2-card-subject">{ask.subject}</pre>}
-      {ask.partial && <p className="wmux-chatv2-card-note" data-chatv2-partial>{S.partOfRequest}</p>}
-      {ask.destructive && <p className="wmux-chatv2-card-warning"><IconWarning size={16} />{S.approveDestructive}</p>}
-      {details && (
-        <div className="wmux-chatv2-card-details" data-chatv2-approval-details>
-          {lines.length > 0 && <div className="wmux-chatv2-pre" data-diff><DiffLines lines={lines} /></div>}
-          {more > 0 ? <p>{S.moreLines(more)}</p> : cut && <p>{S.partOfChange}</p>}
-          {cwd && <p>{S.runsIn(cwd)}</p>}
-          <p className="wmux-chatv2-card-hint">{ask.destructive ? S.approveDenyKeyHint : S.approveKeysHint(MOD_KEY)}</p>
+      <div className="wmux-chatv2-card-body">
+        <div className="wmux-chatv2-card-head">
+          <span data-needs-you>{S.needsYou}</span>
+          <span>
+            {waiting > 1 && <span data-chatv2-waiting>{S.approvalOf(1, waiting)}</span>}
+            <button type="button" className="wmux-chatv2-quiet" data-chatv2-details aria-expanded={details} onClick={() => setDetails(!details)}>{details ? S.detailsHide : S.details}</button>
+          </span>
         </div>
-      )}
+        <p className="wmux-chatv2-card-title">{ask.title}</p>
+        {ask.subject && <pre className="wmux-chatv2-card-subject">{ask.subject}</pre>}
+        {ask.partial && <p className="wmux-chatv2-card-note" data-chatv2-partial>{S.partOfRequest}</p>}
+        {ask.destructive && <p className="wmux-chatv2-card-warning"><IconWarning size={16} />{S.approveDestructive}</p>}
+        {details && (
+          <div className="wmux-chatv2-card-details" data-chatv2-approval-details>
+            {lines.length > 0 && <div className="wmux-chatv2-pre" data-diff><DiffLines lines={lines} /></div>}
+            {more > 0 ? <p>{S.moreLines(more)}</p> : cut && <p>{S.partOfChange}</p>}
+            {cwd && <p>{S.runsIn(cwd)}</p>}
+            <p className="wmux-chatv2-card-hint">{ask.destructive ? S.approveDenyKeyHint : S.approveKeysHint(MOD_KEY)}</p>
+          </div>
+        )}
+      </div>
       <div className="wmux-chatv2-card-actions">
         <button ref={allowRef} type="button" className="wmux-chatv2-btn" data-variant={ask.destructive ? 'destructive' : 'primary'} disabled={disabled}
           title={ask.destructive ? undefined : S.approveKeysHint(MOD_KEY)} aria-keyshortcuts={ask.destructive ? undefined : 'Meta+Enter Control+Enter'} onClick={() => void answer('allow')}>{S.allow}</button>

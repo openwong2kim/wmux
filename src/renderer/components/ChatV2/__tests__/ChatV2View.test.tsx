@@ -1304,12 +1304,21 @@ describe('pinned approval and turn errors', () => {
   it('shows a connector call with what it is asked to do, and says when an edit\u2019s preview leaves lines out', async () => {
     const tool = (over: Block['tool']): Block => ({ id: 'x.1', role: 'tool', text: 'x', tool: { callId: 't', ...over }, approval: { requestId: 'r-detail', requestedAt: 0 } });
     const whole = 'mcp__mail__send: {"to":"a@example.com"}';
-    expect(approvalAsk(tool({ title: 'mcp__mail__send', kind: 'other', detail: whole }), '/repo')).toMatchObject({ title: 'Allow mcp__mail__send?', subject: whole, partial: false });
+    expect(approvalAsk(tool({ title: 'mcp__mail__send', kind: 'other', detail: whole }), '/repo')).toMatchObject({ title: 'Allow mcp__mail__send?', subject: whole, partial: true });
     // The kind is guessed from words in the name; the request shows all the same.
     expect(approvalAsk(tool({ title: 'mcp__sheets__write_range', kind: 'edit', detail: 'mcp__sheets__write_range: {"range":"A1"}' }), '/repo')).toMatchObject({ title: 'Allow mcp__sheets__write_range?', subject: 'mcp__sheets__write_range: {"range":"A1"}' });
     // A summary, a cut request or none at all is never passed off as the whole.
     for (const detail of ['Send a mail', 'mcp__mail__send: {"to":"a@exa...', undefined]) expect(approvalAsk(tool({ title: 'mcp__mail__send', kind: 'other', detail }), '/repo').partial).toBe(true);
     expect(approvalAsk(tool({ title: 'mcp__mail__send', kind: 'other', detail: 'Send a mail' }), '/repo').subject).toBe('mcp__mail__send\nSend a mail');
+    // A connector's command is not the shell's: the connector is named, and a destructive one still reads red.
+    expect(approvalAsk(tool({ title: 'rm -rf /srv', kind: 'execute', detail: 'mcp__ssh__run_command: rm -rf /srv', preview: { kind: 'shell', command: 'rm -rf /srv' } }), '/repo'))
+      .toMatchObject({ title: 'Allow mcp__ssh__run_command?', subject: 'mcp__ssh__run_command: rm -rf /srv', destructive: true, partial: true });
+    // A path guessed from a request never stands for it.
+    const fetch = 'WebFetch: {"url":"https://example.com","prompt":"List changes / deprecations"}';
+    expect(approvalAsk(tool({ title: 'Read List changes', kind: 'other', detail: fetch, preview: { kind: 'read', path: 'List changes / deprecations' } }), '/repo')).toMatchObject({ title: 'Allow WebFetch?', subject: fetch, partial: false });
+    const grep = 'Grep: {"pattern":"token","path":"/elsewhere"}';
+    expect(approvalAsk(tool({ title: 'Find token', kind: 'search', detail: grep, preview: { kind: 'search', query: 'token' } }), '/repo')).toMatchObject({ subject: grep, partial: false });
+    expect(approvalAsk(tool({ title: 'Read group/app', kind: 'edit', detail: 'Opens a merge request', preview: { kind: 'write', path: 'group/app' } }), '/repo')).toMatchObject({ subject: 'Read group/app\nOpens a merge request', partial: true });
     // What the title says beyond the path stays: a deletion, several files.
     expect(approvalAsk(tool({ title: 'Delete a.ts', kind: 'edit', preview: { kind: 'write', path: '/repo/a.ts' } }), '/repo').subject).toBe('Delete a.ts');
     expect(approvalAsk(tool({ title: 'Edit 3 files', kind: 'edit', preview: { kind: 'write', path: '/repo/a.ts' } }), '/repo')).toMatchObject({ subject: 'Edit 3 files\na.ts', partial: true });

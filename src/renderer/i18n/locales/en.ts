@@ -511,7 +511,7 @@ export const en = {
   'chat2.errorOverloaded': "Claude is overloaded right now (529). Try again in a moment.",
   'chat2.retry': "Retry",
   'chat2.partOfChange': "Only part of the change is shown here.",
-  'chat2.partOfRequest': "Not the whole request: the rest is not shown here.",
+  'chat2.partOfRequest': "This may not be the whole request.",
   'chat2.v.ran': "Ran",
   'chat2.v.running': "Running",
   'chat2.v.edited': "Edited",
