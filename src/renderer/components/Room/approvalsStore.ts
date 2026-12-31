@@ -8,7 +8,7 @@
 import { useSyncExternalStore } from 'react';
 import type { ElectronAPI } from '../../../preload/preload';
 import type { ApprovalAction, ApprovalRequest } from '../../../shared/botApproval';
-import { APPROVAL_NEVER_BY_RULE, CARD_ONLY_ACTIONS, TYPED_APPROVABLE_ACTIONS } from '../../../shared/botApproval';
+import { APPROVAL_NEVER_BY_RULE, CARD_ONLY_ACTIONS, approvableOffCard } from '../../../shared/botApproval';
 import type { RoomCard } from '../../../shared/room';
 
 export type ApprovalsApi = ElectronAPI['approvals'];
@@ -161,9 +161,9 @@ export function pendingForChip(
   scope: { workspaceId?: string; threadId?: string | null; botId?: string },
 ): ApprovalView[] {
   const shown = new Set(cards.map((c) => c.id));
-  // A skill, a profile change or an act that publishes text is approved on
-  // its own card, where the change or the text is shown.
-  return list.filter((r) => r.state === 'pending' && !CARD_ONLY_ACTIONS.has(r.action) && TYPED_APPROVABLE_ACTIONS.has(r.action)
+  // A skill, a profile change, an act that publishes text or a request that
+  // started from outside text is approved on its own card.
+  return list.filter((r) => r.state === 'pending' && approvableOffCard(r)
     && (!scope.workspaceId || r.workspaceId === scope.workspaceId)
     && (!scope.threadId || r.threadId === scope.threadId)
     && (!scope.botId || r.botId === scope.botId) && !!r.cardId && shown.has(r.cardId));
