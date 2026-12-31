@@ -228,12 +228,6 @@ const gitForcePush = flagsOnLine(/git\s+push\s+/gi, (line) => {
   return (from) => force >= from || startsAt(line, from, /-f\b/iy);
 });
 
-/** `git\s+clean\s+.*-f\b` */
-const gitCleanForce = flagsOnLine(/git\s+clean\s+/gi, (line) => {
-  const force = lastIndexOf(line, /-f\b/gi);
-  return (from) => force >= from;
-});
-
 /** `\brm\s+(?:.*-r.*-f|-f.*-r|-rf|-fr)\s+` */
 const rmRecursiveForce = flagsOnLine(/\brm\s+/gi, (line) => {
   const force = lastIndexOf(line, /-f(?=\s)/gi);
@@ -252,14 +246,18 @@ const rmRecursiveForce = flagsOnLine(/\brm\s+/gi, (line) => {
 /** Where a simple command ends. The `&` of `2>&1` and `&>file` ends none. */
 const COMMAND_END = /[;|\n\r\u2028\u2029]|(?<!>)&(?!>)/;
 
-/** A rule for `command` with `argument` anywhere after it in the same command. One look at each part, from its first `command` on. */
-function argumentOf(command: RegExp, argument: RegExp): (text: string) => boolean {
+/** A rule for `command` with `argument` anywhere after it in the same command, and no `unless` there. One look at each part, from its first `command` on. */
+function argumentOf(command: RegExp, argument: RegExp, unless?: RegExp): (text: string) => boolean {
   return (text) => command.test(text) && text.split(COMMAND_END).some((part) => {
     const at = command.exec(part);
-    return at !== null && argument.test(part.slice(at.index + at[0].length));
+    if (at === null) return false;
+    const args = part.slice(at.index + at[0].length);
+    return argument.test(args) && !unless?.test(args);
   });
 }
 
+/** `-f` in any group of short flags (`-fdx`, `-xfd`) or `--force`; a dry run deletes nothing. What follows an `e` in a group is its value. */
+const gitCleanForce = argumentOf(/git\s+clean(?=\s)/i, /\s(?:-[a-dg-z]*f|--force\b)/i, /\s(?:-[a-df-mo-z]*n|--dry-run\b)/i);
 const gitPushShortForce = argumentOf(/git\s+push(?=\s)/i, /\s-f\b/i);
 /** Any device but those that keep nothing or are not one (`/dev/null`, `/dev/shm/…`). */
 const ddToDevice = argumentOf(/\bdd(?=\s)/i, /\sof=["']?\/dev\/(?!(?:null|zero|full|stdout|stderr|tty|fd|shm)\b)/i);

@@ -189,11 +189,12 @@ describe('Windows tree deletes (#1939)', () => {
   });
 });
 
-describe('git push -f, git branch -D and writes to a disk', () => {
+describe('git push -f, git branch -D, git clean and writes to a disk', () => {
   it('count as destructive', () => {
     for (const cmd of [
       'git push -f', 'git push origin main -f', 'git push -u origin HEAD -f && echo ok', 'cd app && git push origin main -f', 'git push origin main 2>&1 -f',
       'git branch -D old', 'git  branch -D a b',
+      'git clean -f', 'git clean -fd', 'git clean -fdx', 'git clean -xfd', 'git clean -d -x -f', 'git clean --force', 'git clean -d --force src/', 'git clean -fde "*.log"',
       'mkfs /dev/sdb1', 'sudo mkfs.ext4 -F /dev/sdb1', 'mkfs.btrfs "$DISK"', "mkfs.vfat '/dev/sdc'",
       'dd if=image.iso of=/dev/sdb bs=4M', 'dd of=/dev/rdisk2 if=image.iso', 'sudo dd if=/dev/zero of="/dev/nvme0n1"',
       'cat image.img > /dev/sda', 'echo x >/dev/disk2', 'zcat a.gz >| /dev/mmcblk0', "printf x >> '/dev/vda'",
@@ -208,6 +209,7 @@ describe('git push -f, git branch -D and writes to a disk', () => {
       'git push origin main; tail -f log', 'git push origin main && tail -f log', 'git push origin main | grep -f words', 'git push origin main\ntail -f log', 'git push origin main & tail -f log',
       'git push origin feature-f', 'git push origin main',
       'git branch -d old', 'git branch --list', 'git branch -Dx',
+      'git clean -d', 'git clean -n', 'git clean -nfd', 'git clean -fdn', 'git clean -xfd --dry-run', 'git clean -n -f', 'git clean -d; tail -f log', 'git clean -e foo', 'git clean -xd src/a-f',
       'man mkfs', 'mkfs - build a Linux filesystem', 'mkfs.ext4 disk.img', 'which mkfs.ext4',
       'dd if=a.img of=b.img', 'dd if=/dev/sda of=backup.img', 'dd if=/dev/zero of=/dev/null count=1', 'dd if=x of=/dev/shm/x', 'dd if=a of=b; ls of=/dev/sda',
       'echo x > /dev/null', 'make 2>/dev/null', 'lrwxrwxrwx 1 root root 4 root -> /dev/sda1', 'cat /dev/sda', 'ls > dev/sda',
@@ -218,12 +220,13 @@ describe('git push -f, git branch -D and writes to a disk', () => {
 });
 
 describe('the rows that look for flags later on the line', () => {
-  // Each row as the one regex it used to be: the same matches are the contract.
+  const COMMAND_END = '(?:[;|\\n\\r\\u2028\\u2029]|(?<!>)&(?!>))';
+  // Each row as one regex: the same matches are the contract.
   const AS_REGEX: Record<string, RegExp> = {
     'git push --force': /git\s+push\s+(?:.*--force|-f)\b/i,
     // Up to where the command ends: a separator or a line end, not the `&` of `2>&1`.
-    'git push -f': new RegExp('git(?:(?!END)\\s)+push(?=\\s)(?:(?!END)[^])*(?!END)\\s-f\\b'.replaceAll('END', '(?:[;|\\n\\r\\u2028\\u2029]|(?<!>)&(?!>))'), 'i'),
-    'git clean -f': /git\s+clean\s+.*-f\b/i,
+    'git push -f': new RegExp('git(?:(?!END)\\s)+push(?=\\s)(?:(?!END)[^])*(?!END)\\s-f\\b'.replaceAll('END', COMMAND_END), 'i'),
+    'git clean -f': new RegExp('git(?:(?!END)\\s)+clean(?=\\s)(?:(?!END)[^])*(?!END)\\s(?:-[a-dg-z]*f|--force\\b)'.replaceAll('END', COMMAND_END), 'i'),
     'rm -rf': /\brm\s+(?:.*-r.*-f|-f.*-r|-rf|-fr)\s+/i,
   };
   const rows = Object.entries(AS_REGEX).map(([label, regex]) => {
@@ -288,7 +291,7 @@ describe('the rows that look for flags later on the line', () => {
     // holds on a slow machine too.
     const long = [
       'rm -r '.repeat(4_000), 'rm -f'.repeat(4_000), `rm ${'-r'.repeat(10_000)}`, `rm${' '.repeat(3_000)}${'-r'.repeat(3_000)}`,
-      'git push '.repeat(100_000), 'git clean '.repeat(100_000), `git push ${'--forced '.repeat(100_000)}`, `git clean ${'-fx '.repeat(200_000)}`,
+      'git push '.repeat(100_000), 'git clean '.repeat(100_000), `git push ${'--forced '.repeat(100_000)}`, `git clean ${'-dx '.repeat(200_000)}`, `git clean -${'d'.repeat(400_000)}`, `git clean ${'-nf '.repeat(200_000)}`, 'git clean x;'.repeat(50_000),
       'git '.repeat(100_000), `git${' '.repeat(400_000)}`, 'DROP '.repeat(100_000), 'DELETE '.repeat(50_000), 'TRUNCATE '.repeat(50_000),
       'npm '.repeat(100_000), 'terraform '.repeat(40_000), 'kubectl '.repeat(50_000), 'remove-item '.repeat(30_000), `ri ${'-'.repeat(400_000)}`, 'cmd /c '.repeat(1_000),
       `git push ${'x '.repeat(300_000)}`, 'git push x;'.repeat(50_000), 'git branch '.repeat(50_000), 'mkfs '.repeat(100_000), `mkfs${' '.repeat(400_000)}`, `mkfs.${'mkfs-'.repeat(100_000)}`,
