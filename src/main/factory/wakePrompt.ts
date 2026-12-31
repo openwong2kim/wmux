@@ -242,12 +242,14 @@ function groupTurnMoves(coordinator: boolean): string {
     + (coordinator ? '' : ` A round, from the owner's message to the next one, holds at most ${GROUP_ROUND_LIMITS.LINES} bot cards and ${GROUP_ROUND_LIMITS.LINES_PER_BOT} of yours: past that your post is refused, so end the turn. Bots mention each other at most ${GROUP_ROUND_LIMITS.MENTION_WAVES} deep: a deeper mention is refused and wakes nobody, but your card is still posted.`);
 }
 
-/** The owner's instruction said back before the work: a room_post, since
+/** The owner's instruction said back before work that changes something here
+ *  (reading needs none, and an approval card is its own): a room_post, since
  *  text before a tool call reaches nobody (BotRuntime.ts drive), marked so
  *  that it is not taken for the answer (room.rpc.ts postTurnText). */
-const READ_BACK_LINE = 'When this message tells you to do something, say it back before you start, after at most the reads you need to understand it: room_post with read_back true (kind status, title only), one short sentence with what you will do, by when if they said so, and what you will not do when that matters '
-  + '("I\'ll write the draft and show you before Friday; I won\'t send it"). No key or password in it, and nothing as already done. Then start without waiting for a yes; what needs approval still does. The result does not repeat it. '
-  + 'When it is unclear in a way that changes the result, ask with ask_person instead. A question, small talk, thanks, an answer to your question or a request to stop gets no read-back.';
+const READ_BACK_LINE = 'When this message has you change something on this computer, yourself or by a worker, say it back before you start, after the reads you need: room_post with read_back true (kind status, title only), one short sentence: what you work on, what you change, when it is done, what you will not do if it matters '
+  + '("I\'ll draft the reply by Friday; I won\'t send it"). No key or password, nothing as done. Then start without waiting for a yes; the result does not repeat it. '
+  + 'None for reading (look up, search, review, summarise), what gets an approval card (merge, push, release, delete, send), a question, small talk, thanks, an answer or a stop. '
+  + 'If unclear in a way that changes the result, ask with ask_person instead.';
 
 /** The group chat a wake runs in, as its prompt names it. */
 export interface WakeGroup {

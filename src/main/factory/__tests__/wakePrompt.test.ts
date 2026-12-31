@@ -62,12 +62,16 @@ describe('buildWakePrompt — an instruction is said back before the work', () =
   it('the owner\'s message has it: marked, a question when unclear, on a rerun as well', () => {
     const line = buildWakePrompt({ item: item(human), profile }).split('\n').find((l) => l.includes(SAID)) ?? '';
     expect(line).toContain('room_post with read_back true (kind status, title only)');
-    expect(line).toContain('No key or password in it, and nothing as already done.');
-    expect(line).toContain('The result does not repeat it.');
-    expect(line).toContain('unclear in a way that changes the result, ask with ask_person instead');
-    expect(line).toContain('A question, small talk, thanks, an answer to your question or a request to stop gets no read-back.');
+    expect(line).toContain('No key or password, nothing as done.');
+    expect(line).toContain('the result does not repeat it.');
+    expect(line).toContain('If unclear in a way that changes the result, ask with ask_person instead.');
+    // Three levels: reading gets none, a change here one line, and an outside act its approval card.
+    expect(line).toContain('has you change something on this computer, yourself or by a worker');
+    expect(line).toContain('what you work on, what you change, when it is done');
+    expect(line).toContain('Then start without waiting for a yes;');
+    expect(line).toContain('None for reading (look up, search, review, summarise), what gets an approval card (merge, push, release, delete, send), a question, small talk, thanks, an answer or a stop.');
     // It rides on every message of the owner's: keep it short.
-    expect(line.length).toBeLessThan(900);
+    expect(line.length).toBeLessThan(750);
     expect(buildWakePrompt({ item: item(human, 2), profile })).toContain(line);
   });
 
