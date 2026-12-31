@@ -541,9 +541,9 @@ describe('lookups the runtime and rooms read', () => {
       });
       expect(since).toEqual([7, undefined, undefined, undefined, undefined, undefined]);
       // The manual turn took in the owner's message in the 1:1.
-      const added = queue.enqueue({ botId: 'bot-rb5', workspaceId: 'ws-1', reason: human, priority: 0, threadId: 'dm:bot-rb5' });
+      const added = queue.enqueue({ botId: 'bot-rb5', workspaceId: 'ws-1', reason: human, priority: 0, threadId: 'dm:bot-0000000a' });
       working = added;
-      expect(runningWakeOf('bot-rb5')?.readBack).toEqual({ wakeId: added?.id, threadId: 'dm:bot-rb5', since: 7 });
+      expect(runningWakeOf('bot-rb5')?.readBack).toEqual({ wakeId: added?.id, threadId: 'dm:bot-0000000a', since: 7 });
     } finally {
       setBotRuntime(null);
     }
