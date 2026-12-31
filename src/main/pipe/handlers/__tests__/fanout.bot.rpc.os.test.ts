@@ -571,8 +571,8 @@ describe('task.fanout.start — bot origin', () => {
       await i.byOwner('done');
       expect((await refused({ workItem: 1 })).message).toContain('#1 is done. Reopen it with work_item update (status working), or start without work_item.');
       await i.byOwner('working');
-      for (let k = 1; k < WORK_ITEM_LIMITS.links; k++) await linkStartedTask(i.store, BOT_ID, 1, `t-${k}`);
-      expect((await refused({ workItem: 1, titles: ['a', 'b'] })).message).toContain('has 1 of its 8 links free and this needs 2');
+      for (let k = 0; k < WORK_ITEM_LIMITS.links - 2; k++) await linkStartedTask(i.store, BOT_ID, 1, `t-${k}`);
+      expect((await refused({ workItem: 1, titles: ['a', 'b'] })).message).toContain('has room for 1 more task (its last link is kept for a question) and this needs 2. Start fewer tasks, or start without work_item.');
       for (const bad of [0, 1.5, '1', null]) expect((await refused({ workItem: bad })).code).toBe('INVALID_ARGUMENT');
       expect(r.port.seen.size).toBe(0);
       expect(r.port.outcomes).toEqual([]);
@@ -655,7 +655,7 @@ describe('task.fanout.start — bot origin', () => {
       await r.flush();
       r.approve(); // answer it
       await vi.waitFor(() => expect(r.port.outcomes).toHaveLength(1), { timeout: 10_000 });
-      expect(r.port.outcomes[0].tasks[0]).toMatchObject({ started: true, unlinked: { item: 1, why: expect.stringContaining('0 of its 8 links free') } });
+      expect(r.port.outcomes[0].tasks[0]).toMatchObject({ started: true, unlinked: { item: 1, why: expect.stringContaining('has room for 0 more tasks') } });
     });
 
     it('a link that cannot be written leaves the worker running and tells the bot', async () => {
@@ -665,12 +665,12 @@ describe('task.fanout.start — bot origin', () => {
       r.port.linkWorkItem = async () => { throw new Error('EACCES'); };
       expect(await r.call(go({ workItem: 1 }), botCtx('lead'))).toMatchObject({ ok: true });
       await r.flush();
-      r.port.linkWorkItem = async () => 'work item #1 has 0 of its 8 links free and this needs 1';
+      r.port.linkWorkItem = async () => 'work item #1 has room for 0 more tasks and this needs 1';
       expect(await r.call(go({ idempotencyKey: 'wake:w-1:2', prompt: 'other', workItem: 1 }), botCtx('lead'))).toMatchObject({ ok: true });
       await r.flush();
       expect(r.port.outcomes.map((o) => o.tasks[0])).toMatchObject([
         { started: true, unlinked: { item: 1, why: 'the work items file could not be written' } },
-        { started: true, unlinked: { item: 1, why: 'work item #1 has 0 of its 8 links free and this needs 1' } },
+        { started: true, unlinked: { item: 1, why: 'work item #1 has room for 0 more tasks and this needs 1' } },
       ]);
       expect(r.port.started).toHaveLength(2);
       // No ledger row, so main never came to the link.

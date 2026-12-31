@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { BotWorkItemStore, botAdd, fileBytes, linkStartedTask, ownerStatus, parseWorkItems, workItemsFile } from '../botWorkItems';
+import { BotWorkItemStore, botAdd, botLink, fileBytes, linkStartedTask, ownerStatus, parseWorkItems, taskItemRefusal, workItemsFile } from '../botWorkItems';
 import { registerWorkItemRpc, WORK_ITEM_TEXT_REFUSAL, type WorkItemPorts } from '../botWorkItemsModule';
 import { __resetFactoryStopForTesting } from '../factoryStop';
 import { WORK_ITEM_LIMITS, WORK_ITEM_RPC, type WorkItemsFile } from '../../../shared/botWorkItem';
@@ -471,10 +471,31 @@ describe('a task main starts for an item', () => {
     expect(fileBytes(full)).toBeGreaterThan(WORK_ITEM_LIMITS.fileBytes);
     fs.mkdirSync(path.dirname(workItemsFile(dir, BOT)!), { recursive: true });
     fs.writeFileSync(workItemsFile(dir, BOT)!, JSON.stringify(full));
-    for (let i = 0; i < WORK_ITEM_LIMITS.links; i++) expect(await linkStartedTask(store, BOT, 1, `t-${i}`)).toBeNull();
-    expect(await linkStartedTask(store, BOT, 1, 't-over')).toBe('work item #1 has 0 of its 8 links free and this needs 1');
+    for (let i = 0; i < 7; i++) expect(await linkStartedTask(store, BOT, 1, `t-${i}`)).toBeNull();
+    // The last link is a question's, so the item can still go to needs_you.
+    expect(await linkStartedTask(store, BOT, 1, 't-over')).toBe('work item #1 has room for 0 more tasks (its last link is kept for a question) and this needs 1');
+    handoffs.set('h-1', ask('h-1', BOT));
+    const { call } = harness(store);
+    expect(await store.mutate(BOT, 'system', (f, at) => botLink(f, 1, { kind: 'ask', id: 'h-1' }, at))).toMatchObject({ ok: true });
+    expect(await call({ action: 'update', n: 1, status: 'needs_you' })).toMatchObject({ ok: true });
     const raw = JSON.parse(fs.readFileSync(workItemsFile(dir, BOT)!, 'utf8'));
-    expect(parseWorkItems(raw)!.items[0].links).toEqual(Array.from({ length: 8 }, (_, i) => ({ kind: 'task', id: `t-${i}` })));
+    expect(parseWorkItems(raw)!.items[0].links).toEqual([...Array.from({ length: 7 }, (_, i) => ({ kind: 'task', id: `t-${i}` })), { kind: 'ask', id: 'h-1' }]);
+  });
+
+  it('may take the last link once the item has a question; the refusal before that says what to do, and a full item stops no launch', async () => {
+    const file: WorkItemsFile = { version: 1, nextN: 1, items: [] };
+    botAdd(file, { title: 'a' }, 'working', 1);
+    const link = (kind: 'ask' | 'task', id: string) => expect(botLink(file, 1, { kind, id }, 1)).toMatchObject({ ok: true });
+    expect(taskItemRefusal(file, 1, 7)).toBeNull();
+    expect(taskItemRefusal(file, 1, 8)).toBe('work item #1 has room for 7 more tasks (its last link is kept for a question) and this needs 8. Start fewer tasks, or start without work_item.');
+    link('ask', 'h-1');
+    expect(taskItemRefusal(file, 1, 7)).toBeNull();
+    for (let i = 0; i < 7; i++) link('task', `t-${i}`);
+    expect(taskItemRefusal(file, 1, 1)).toBe('work item #1 has room for 0 more tasks and this needs 1. Start fewer tasks, or start without work_item.');
+    // The bot's own link action may still use all 8 for tasks.
+    file.items[0].links = [];
+    for (let i = 0; i < 8; i++) link('task', `t-${i}`);
+    expect(taskItemRefusal(file, 1, 0)).toBeNull();
   });
 });
 

@@ -273,8 +273,11 @@ export function taskItemRefusal(file: WorkItemsFile | null, n: number, count: nu
   if (!item) return `work item #${n} is not one of this bot's. Take a number from work_item list, or ${instead}.`;
   if (item.cancelledByOwner) return `work item #${n} ${OWNER_CANCELLED_ITEM}. Do not start its work; ask the owner first if it is still needed.`;
   if (!isOpenWorkItemStatus(item.status)) return `work item #${n} is ${item.status}. Reopen it with work_item update (status working), or ${instead}.`;
-  const free = WORK_ITEM_LIMITS.links - item.links.length;
-  if (count > free) return `work item #${n} has ${free} of its ${WORK_ITEM_LIMITS.links} links free and this needs ${count}. Start fewer tasks, or ${instead}.`;
+  // The last link is kept for a question: without one the bot could never
+  // move the item to needs_you.
+  const kept = item.links.some((l) => l.kind === 'ask') ? 0 : 1;
+  const room = Math.max(0, WORK_ITEM_LIMITS.links - kept - item.links.length);
+  if (count > room) return `work item #${n} has room for ${room} more task${room === 1 ? '' : 's'}${kept ? ' (its last link is kept for a question)' : ''} and this needs ${count}. Start fewer tasks, or ${instead}.`;
   return null;
 }
 
