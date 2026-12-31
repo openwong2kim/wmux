@@ -928,14 +928,18 @@ describe('a request that started from outside text is approved on its card', () 
   });
 
   it('words to one bot are not held by another bot\'s outside request; words to several bots or the whole room are', async () => {
-    const r = rig();
-    const own = await r.ask(DEV, { action: 'merge', prNumber: 1, reason: 'x' });
-    from(r, { tainted: true }, OTHER.id);
-    const outside = await r.ask(OTHER, { action: 'merge', prNumber: 2, reason: 'y' });
-    r.ownerSays('merge them', 'general', [DEV.id, OTHER.id]);
-    r.ownerSays('merge them', 'general', [DEV.id], undefined, true);
+    const dev = bot('bot-0000aaa1');
+    const rev = bot('bot-0000bbb2');
+    const r = rig({ bots: () => ({ listEnabled: () => [dev, rev], get: (id) => [dev, rev].find((b) => b.id === id) ?? null }) });
+    from(r, {}, dev.id);
+    from(r, { tainted: true }, rev.id);
+    const own = await r.ask(dev, { action: 'merge', prNumber: 1, reason: 'x' });
+    const outside = await r.ask(rev, { action: 'merge', prNumber: 2, reason: 'y' });
+    r.ownerSays('merge them', 'general', [dev.id, rev.id]);
     expect([state(r, own), state(r, outside)]).toEqual(['pending', 'pending']);
-    r.ownerSays('merge it', 'general', [DEV.id]);
+    r.ownerSays('merge them', 'general', [dev.id], undefined, true);
+    expect([state(r, own), state(r, outside)]).toEqual(['pending', 'pending']);
+    r.ownerSays('merge it', 'general', [dev.id]);
     expect([state(r, own), state(r, outside)]).toEqual(['approved', 'pending']);
   });
 
