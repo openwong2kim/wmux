@@ -53,7 +53,6 @@ import { isTerminalSurfaceType } from './surfaceKinds';
 import { ComputerUseDot } from '../shared/ComputerUseDots';
 import { chatTabLabel, useChatTabLabels } from '../ChatV2/status';
 import { useShowsChatV2 } from '../ChatV2/ChatSurface';
-import { ChatKindBadge } from '../Chat/ChatKindBadge';
 
 export { isTerminalSurfaceType };
 
@@ -468,7 +467,7 @@ export default function SurfaceTabs({
   // A tab a chat-v2 chat holds in chat view is named after its agent, derived
   // here and never written to the title, so it ends with the chat.
   useChatTabLabels(surfaces, chatViewEnabled);
-  // The chat-only view names its kind here, in the header, beside the Terminal / Chat switch.
+  // The chat view keeps its header quiet: the Terminal / Chat switch and one ⋮ with every pane action.
   const shownSurface = surfaces.find((s) => s.id === activeSurfaceId);
   const showsChatV2 = useShowsChatV2(shownSurface?.ptyId || undefined, chatViewEnabled, shownSurface?.viewMode);
   const tabLabel = (s: Surface): string => chatTabLabel(s, chatViewEnabled) ?? (s.title || (s.surfaceType === 'board' ? t('company.board') : t('surface.terminal')));
@@ -504,7 +503,10 @@ export default function SurfaceTabs({
   const paneRoleBinding = useStore((s) =>
     paneRoleName ? s.orchestratorRoleBindings[paneRoleName] : undefined,
   );
-  const mode: PaneActionsMode = actionsMode ?? (paneActionsSetting ? 'full' : 'none');
+  const baseMode: PaneActionsMode = actionsMode ?? (paneActionsSetting ? 'full' : 'none');
+  // The ⋮ keeps the whole cluster's room there, so the switch stays under the pointer when it is pressed.
+  const foldedForChat = showsChatV2 && baseMode === 'full';
+  const mode: PaneActionsMode = foldedForChat ? 'overflow' : baseMode;
   // Browser mirror (wmux web /app): tabs switch, nothing else — no close,
   // rename, drag, pane move or action menu.
   const readOnly = useStore((s) => s.readOnly);
@@ -1442,7 +1444,10 @@ export default function SurfaceTabs({
       {(() => {
         const surface = surfaces.find((s) => s.id === activeSurfaceId);
         if (!chatViewEnabled || readOnly || !surface || (surface.surfaceType && surface.surfaceType !== 'terminal')) return null;
-        return <>{showsChatV2 && <span className="wmux-chat-kind-slot"><ChatKindBadge kind="chatOnly" /></span>}<div className="wmux-chat-toggle" role="group" aria-label={t('chat.viewMode')} title={t('chat.viewMode')}>
+        return <div className="wmux-chat-toggle" data-chatv2={showsChatV2 || undefined} role="group"
+          // Which kind of chat this is has no label of its own: the switch's name and tooltip say it.
+          aria-label={showsChatV2 ? `${t('chat.viewMode')} \u00b7 ${t('chat.kind.chatOnly')}` : t('chat.viewMode')}
+          title={showsChatV2 ? `${t('chat.kind.chatOnly')}. ${t('chat.kind.chatOnlyHint')}` : t('chat.viewMode')}>
           {(['terminal', 'chat'] as const).map((view) => <button key={view} type="button"
             className={FOCUS_RING} data-surface-view={view}
             aria-pressed={(surface.viewMode ?? 'terminal') === view}
@@ -1451,7 +1456,7 @@ export default function SurfaceTabs({
             onClick={(e) => { e.stopPropagation(); useStore.getState().setSurfaceViewMode(surface.id, view); }}>
             {t(`chat.${view}`)}
           </button>)}
-        </div></>;
+        </div>;
       })()}
 
       {/* D2 — muted enforced-model badge on a role-bound TERMINAL pane. Amber
@@ -1656,7 +1661,8 @@ export default function SurfaceTabs({
           cluster, so it stays pinned to the right edge. */}
       {mode === 'overflow' && (
         <div
-          className="flex items-center shrink-0 h-full pl-1 pr-0.5 border-l border-transparent"
+          className="flex items-center justify-end shrink-0 h-full pl-1 pr-0.5 border-l border-transparent"
+          style={foldedForChat ? { width: PANE_ACTIONS_CLUSTER_WIDTH } : undefined}
           data-pane-actions="overflow"
         >
           <button

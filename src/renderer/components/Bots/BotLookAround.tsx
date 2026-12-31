@@ -4,9 +4,10 @@
 //
 //   BotLookAroundRows  Bot settings › Work: the switch, how often, weekdays
 //                      only, what to look for, the last look, Look now.
-//   BotSuggestions     above the bot's composer: what its looks suggested,
-//                      each with Start (drafts it into the message box,
-//                      unsent) and Dismiss. Plain text; no colour but state.
+//   BotSuggestionChips above the bot's composer: what its looks suggested, a
+//                      chip each that drafts it into the message box, unsent.
+//   BotSuggestionsPanel  See all, in the panel beside the chat: why, link,
+//                      warnings, Start and Dismiss.
 //   useLookAround      the view from main (lookAround.handler.ts), read
 //                      again every 15 s while shown and after each action.
 // Main keeps the state and records a started suggestion (lookPending.ts);
@@ -19,6 +20,8 @@ import Checkbox from '../ui/Checkbox';
 import TextArea from '../ui/TextArea';
 import Button from '../ui/Button';
 import { FOCUS_RING } from '../focusRing';
+import { IconWarning, IconX } from '../icons';
+import { RoundButton } from './BotsParts';
 import {
   LOOK_EVERY,
   LOOK_LIMITS,
@@ -188,38 +191,79 @@ export function BotLookAroundRows({ botId, view, t, onChange, onLookNow, Row }: 
   );
 }
 
-/** The bot's suggestions, above its composer. Nothing while there are none
- *  and no look is running. */
-export function BotSuggestions({ view, t, onStart, onDismiss }: { view: LookView; t: T; onStart: (s: LookSuggestion) => void; onDismiss: (s: LookSuggestion) => void }): ReactElement | null {
-  const [open, setOpen] = useState(true);
+/** Main keeps them oldest first; a new one is not to be past the row's end. */
+const newestFirst = (view: LookView): LookSuggestion[] => [...view.suggestions].reverse();
+
+const warnText = (s: LookSuggestion, t: T): string | null =>
+  s.warnings && s.warnings.length > 0 ? t('bots.look.warn', { list: s.warnings.map((w) => t(`bots.look.warnKind.${w}`)).join(', ') }) : null;
+
+/** The bot's suggestions as one row of chips above its composer: a press
+ *  drafts one, as its Start does. One with a warning wears a mark that says
+ *  it. The reasons, links and Dismiss are behind See all. Nothing while there
+ *  are none and no look is running. */
+export function BotSuggestionChips({ view, open, t, onStart, onAll }: { view: LookView; open: boolean; t: T; onStart: (s: LookSuggestion) => void; onAll: () => void }): ReactElement | null {
   if (view.suggestions.length === 0 && !view.running) return null;
   return (
-    <div className="wmux-bots-suggestions" data-bots-suggestions role="group" aria-label={t('bots.look.suggestions')}>
-      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={`flex w-full items-baseline gap-2 px-1 text-left text-[12px] ${FOCUS_RING}`}>
-        <span className="text-[var(--text-main)]">{t('bots.look.suggestions')}</span>
-        <span className="text-[var(--text-muted)]">
+    <div className="wmux-bots-chips" data-bots-suggestions role="group" aria-label={t('bots.look.suggestions')}>
+      {view.suggestions.length === 0 ? <span className="text-[var(--text-muted)]">{t('bots.look.looking')}</span> : (
+        <>
+          <span className="wmux-bots-chips-row">
+            {newestFirst(view).map((s) => {
+              const warn = warnText(s, t);
+              return (
+                <button key={s.id} type="button" data-testid="bot-suggestion-start" data-bots-suggestion-chip={s.id} title={[s.title, s.why, warn].filter(Boolean).join('\n')} onClick={() => onStart(s)} className={`wmux-bots-suggestion ${FOCUS_RING}`}>
+                  <span className="min-w-0 truncate">{s.title}</span>
+                  {warn && <span role="img" aria-label={warn} data-bots-suggestion-warn className="inline-flex shrink-0 text-[var(--accent-yellow)]"><IconWarning size={13} /></span>}
+                </button>
+              );
+            })}
+          </span>
+          <button type="button" data-bots-suggestions-all aria-expanded={open} onClick={onAll} className={`wmux-bots-chips-all ${FOCUS_RING}`}>{t('bots.look.seeAll')}</button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Every suggestion in the panel beside the chat: why, its link, what to be
+ *  careful of, Start and Dismiss. Plain text; no colour but state. */
+export function BotSuggestionsPanel({ view, t, onStart, onDismiss, onClose, style }: {
+  view: LookView;
+  t: T;
+  onStart: (s: LookSuggestion) => void;
+  onDismiss: (s: LookSuggestion) => void;
+  onClose: () => void;
+  /** The panel's width beside the chat (the splitter's). */
+  style?: React.CSSProperties;
+}): ReactElement {
+  const label = t('bots.look.suggestions');
+  return (
+    <aside className="wmux-bots-side wmux-bots-look" data-bots-suggestions-panel aria-label={label} style={style}>
+      <div className="wmux-bots-worker-head">
+        <span className="min-w-0 truncate font-semibold text-[var(--text-main)]">{label}</span>
+        <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text-muted)]">
           {view.running ? t('bots.look.looking') : view.lastRun ? t('bots.look.lookedAt', { time: formatNoticeTime(view.lastRun.at) }) : ''}
         </span>
-        <span className="ml-auto text-[11px] text-[var(--text-muted)]">{open ? '▾' : '▸'}</span>
-      </button>
-      {open && (
-        <ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0">
-          {view.suggestions.map((s) => (
-            <li key={s.id} data-bots-suggestion-row={s.id} className="wmux-bots-suggestion-row group">
-              <div className="min-w-0 flex-1">
-                <p className="m-0 truncate text-[13px] text-[var(--text-main)]">{s.title}</p>
-                <p className="m-0 line-clamp-2 text-[12px] text-[var(--text-sub)]">{s.why}</p>
-                {s.link && <p className="m-0 truncate font-mono text-[11px] text-[var(--text-muted)]">{s.link.replace(/^https:\/\//, '')}</p>}
-                {s.warnings && s.warnings.length > 0 && <p className="m-0 text-[11px] text-[var(--text-sub)]">{t('bots.look.warn', { list: s.warnings.map((w) => t(`bots.look.warnKind.${w}`)).join(', ') })}</p>}
-              </div>
-              <div className="flex shrink-0 items-start gap-1">
+        <RoundButton quiet label={t('bots.look.close')} data-bots-suggestions-close onClick={onClose}><IconX size={16} /></RoundButton>
+      </div>
+      <ul className="wmux-bots-side-scroll m-0 flex list-none flex-col gap-2">
+        {view.suggestions.length === 0 && <li className="p-2 text-[var(--text-muted)]">{t('bots.look.none')}</li>}
+        {newestFirst(view).map((s) => {
+          const warn = warnText(s, t);
+          return (
+            <li key={s.id} data-bots-suggestion-row={s.id} className="wmux-bots-suggestion-row">
+              <p className="m-0 font-semibold text-[var(--text-main)]">{s.title}</p>
+              <p className="m-0 mt-1 text-[12px] text-[var(--text-sub)]">{s.why}</p>
+              {s.link && <p className="m-0 mt-1 break-all font-mono text-[12px] text-[var(--text-muted)]">{s.link.replace(/^https:\/\//, '')}</p>}
+              {warn && <p className="m-0 mt-1 text-[12px] text-[var(--text-sub)]">{warn}</p>}
+              <div className="mt-2.5 flex gap-2">
                 <Button size="sm" variant="secondary" data-testid="bot-suggestion-start" onClick={() => onStart(s)}>{t('bots.look.start')}</Button>
                 <Button size="sm" variant="ghost" data-testid="bot-suggestion-dismiss" onClick={() => onDismiss(s)}>{t('bots.look.dismiss')}</Button>
               </div>
             </li>
-          ))}
-        </ul>
-      )}
-    </div>
+          );
+        })}
+      </ul>
+    </aside>
   );
 }

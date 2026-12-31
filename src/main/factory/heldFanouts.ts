@@ -64,6 +64,8 @@ export interface HeldFanout {
   titles: string[];
   /** Absent: they were too long to keep. */
   args?: HeldFanoutArgs;
+  /** Its work item, when the arguments are not kept (they carry it). */
+  workItem?: number;
   /** The arguments' fingerprint (sha256 of their redacted JSON), kept when
    *  they are not: a retry that starts it is matched by it. */
   fingerprint: string;
@@ -88,7 +90,7 @@ export interface HeldFanout {
   readFolders?: string[];
 }
 
-export type HoldInput = Omit<HeldFanout, 'id' | 'heldAt' | 'titles' | 'count' | 'fingerprint' | 'args'> & {
+export type HoldInput = Omit<HeldFanout, 'id' | 'heldAt' | 'titles' | 'count' | 'fingerprint' | 'args' | 'workItem'> & {
   args: HeldFanoutArgs;
   /** Hold it only with its arguments kept (a request the bot is not asked to resend). */
   requireArgs?: boolean;
@@ -97,9 +99,11 @@ export type HoldInput = Omit<HeldFanout, 'id' | 'heldAt' | 'titles' | 'count' | 
 /** Where a request came from: its thread and the handoff its wake delivered. */
 export type HeldContext = Pick<HeldFanout, 'threadId' | 'handoffId'>;
 
-/** The fingerprint of a request's arguments, as `hold` and `started` see them. */
+/** The fingerprint of a request's arguments, as `hold` and `started` see them.
+ *  Without its work item: the same tasks for another item, or for none, are
+ *  the same work (earlierRuns.ts starts it once). */
 export function heldFanoutFingerprint(args: HeldFanoutArgs): string {
-  return createHash('sha256').update(JSON.stringify(redactStoredSecretsDeep(args))).digest('hex');
+  return createHash('sha256').update(JSON.stringify({ ...redactStoredSecretsDeep(args), work_item: undefined })).digest('hex');
 }
 
 export interface HeldFanoutPorts {
@@ -138,6 +142,8 @@ function strings(v: unknown, max: number, each: number): string[] | null {
   if (!Array.isArray(v) || v.length > max) return null;
   return v.every((x) => typeof x === 'string' && x.length <= each) ? [...(v as string[])] : null;
 }
+
+export const isWorkItemNumber = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
 
 /** Well-formed held arguments (a fresh object), or null. */
 export function sanitizeHeldFanoutArgs(raw: unknown): HeldFanoutArgs | null {
@@ -185,6 +191,10 @@ export function sanitizeHeldFanoutArgs(raw: unknown): HeldFanoutArgs | null {
     if (typeof r.thread_id !== 'string' || r.thread_id.length === 0 || r.thread_id.length > 240) return null;
     out.thread_id = r.thread_id;
   }
+  if (r.work_item !== undefined) {
+    if (!isWorkItemNumber(r.work_item)) return null;
+    out.work_item = r.work_item;
+  }
   return Buffer.byteLength(JSON.stringify(out), 'utf8') <= HELD_ARGS_MAX_BYTES ? out : null;
 }
 
@@ -224,7 +234,7 @@ function parseHeld(raw: unknown): HeldFanout | null {
   if (typeof r.fingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(r.fingerprint)) return null;
   return {
     id: r.id, botId: r.botId, workspaceId: r.workspaceId, heldAt: r.heldAt as number, count: r.count as number, titles,
-    ...(args ? { args } : {}), fingerprint: r.fingerprint, ...(threadId ? { threadId } : {}), tainted: r.tainted,
+    ...(args ? { args } : {}), ...(isWorkItemNumber(r.workItem) ? { workItem: r.workItem } : {}), fingerprint: r.fingerprint, ...(threadId ? { threadId } : {}), tainted: r.tainted,
     ...(typeof r.guest === 'boolean' ? { guest: r.guest } : {}),
     ...(typeof r.handoffId === 'string' ? { handoffId: r.handoffId } : {}),
     ...(isHeldWakeKind(r.wakeKind) ? { wakeKind: r.wakeKind } : {}),
@@ -296,7 +306,7 @@ export class HeldFanouts {
       heldAt: now,
       count: titles.length,
       titles: titles.map((t) => t.slice(0, NAME_MAX)),
-      ...(args ? { args } : {}),
+      ...(args ? { args } : input.args.work_item !== undefined ? { workItem: input.args.work_item } : {}),
       fingerprint: heldFanoutFingerprint(input.args),
       ...(input.threadId ? { threadId: input.threadId } : {}),
       tainted: input.tainted,
@@ -504,7 +514,7 @@ export class HeldFanouts {
         workspaceId: h.workspaceId,
         reason: {
           kind: 'held_fanout', heldId: h.id, heldAt: h.heldAt, titles: h.titles,
-          ...(h.args ? { args: h.args } : {}), fingerprint: h.fingerprint, tainted: h.tainted,
+          ...(h.args ? { args: h.args } : {}), ...(h.workItem !== undefined ? { workItem: h.workItem } : {}), fingerprint: h.fingerprint, tainted: h.tainted,
           ...(typeof h.guest === 'boolean' ? { guest: h.guest } : {}), ...(h.handoffId ? { handoffId: h.handoffId } : {}),
           ...(h.wakeKind ? { wakeKind: h.wakeKind } : {}),
           ...(h.askedBy ? { askedBy: h.askedBy } : {}),

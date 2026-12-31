@@ -14,7 +14,7 @@
 // counts here: steadyPress.ts.
 import { BOT_IMPORT_APP_NAMES } from '../../../shared/botImportApps';
 import { useEffect, useState } from 'react';
-import type { ApprovalRuleNeed } from '../../../shared/botApproval';
+import type { ApprovalAction, ApprovalRuleNeed } from '../../../shared/botApproval';
 import type { RoomCard as RoomCardData } from '../../../shared/room';
 import { useStore } from '../../stores';
 import Button from '../ui/Button';
@@ -26,6 +26,11 @@ import { approvalPhase, approvalsApi, refreshApprovals, useApprovals, type Appro
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
 const RULE_NEEDS: readonly ApprovalRuleNeed[] = ['verifier', 'noChecks', 'author'];
+
+/** Acts that cannot be taken back once approved: a release, and a command the
+ *  agent itself flags as dangerous. As in the chat view, the refusal is the
+ *  solid button and the go-ahead the red one. */
+const DANGEROUS: ReadonlySet<ApprovalAction> = new Set<ApprovalAction>(['release', 'native_tool']);
 
 export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
   card: RoomCardData;
@@ -71,6 +76,7 @@ export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
       setBusy(false);
     }
   };
+  const danger = !!req && DANGEROUS.has(req.action);
   // What an "always allow" rule from this request would still lack here.
   const needs = (req?.ruleNeeds ?? []).filter((n) => RULE_NEEDS.includes(n));
   return (
@@ -105,13 +111,13 @@ export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
       )}
       {phase.phase === 'pending' && canAnswer && (
         <div ref={steady.ref} className="flex flex-wrap items-center gap-1.5">
-          <Button size="sm" variant="secondary" data-testid="approval-deny" disabled={busy || !steady.armed} onClick={(e) => steady.press(e, () => void decide('deny'))}>{t('room.approval.deny')}</Button>
+          <Button size="sm" variant={danger ? 'primary' : 'secondary'} data-testid="approval-deny" disabled={busy || !steady.armed} onClick={(e) => steady.press(e, () => void decide('deny'))}>{t('room.approval.deny')}</Button>
           {phase.canAlways && (
             <Button size="sm" variant="secondary" data-testid="approval-always" disabled={busy || !steady.armed || steady.unseen} title={t('room.approval.alwaysTitle')} onClick={(e) => steady.press(e, () => void decide('always'))}>
               {t('room.approval.always')}
             </Button>
           )}
-          <Button size="sm" variant="primary" data-testid="approval-approve" disabled={busy || !steady.armed || steady.unseen} onClick={(e) => steady.press(e, () => void decide('approve'))}>{t(req?.keyUse ? 'room.approval.keyUse.allow' : 'room.approval.approve')}</Button>
+          <Button size="sm" variant={danger ? 'dangerTinted' : 'primary'} data-testid="approval-approve" disabled={busy || !steady.armed || steady.unseen} onClick={(e) => steady.press(e, () => void decide('approve'))}>{t(req?.keyUse ? 'room.approval.keyUse.allow' : 'room.approval.approve')}</Button>
         </div>
       )}
       {phase.phase === 'pending' && canAnswer && steady.unseen && <p data-approval-unseen className="text-[11px] text-[var(--text-muted)]">{t('room.approval.unseen')}</p>}

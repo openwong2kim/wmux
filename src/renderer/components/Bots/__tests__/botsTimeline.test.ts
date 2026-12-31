@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { setLocale } from '../../../i18n';
 import type { RoomCard } from '../../../../shared/room';
 import type { RoomEntry } from '../botsModel';
-import { LIVE_ARRIVAL_MS, RUN_WINDOW_MS, SEPARATOR_GAP_MS, buildTimeline, clockTime, elapsed, fullTime, liveNewAfter, separatorLabel, splitThreads, threadCards, unreadCount } from '../botsTimeline';
+import { LIVE_ARRIVAL_MS, RUN_WINDOW_MS, SEPARATOR_GAP_MS, buildTimeline, clockTime, elapsed, fullTime, liveNewAfter, mainEvent, separatorLabel, splitThreads, threadCards, unreadCount } from '../botsTimeline';
 
 let seq = 0;
 function card(p: Partial<RoomCard> = {}): RoomCard {
@@ -157,8 +157,21 @@ describe('time and counts', () => {
     // The day period's wording depends on the ICU data present (Electron's says 오후).
     expect(separatorLabel(new Date(2026, 9, 11, 20, 37).getTime(), T0, t, 'ko')).toMatch(/^botsPage\.chat\.dateTime\(10월 11일 \(일\)\|.*8:37\)$/);
     expect(separatorLabel(new Date(2025, 9, 11, 20, 37).getTime(), T0, t, 'en-US')).toContain('2025');
+    expect(separatorLabel(new Date(2026, 9, 14, 8, 5).getTime(), T0, t, 'en-US')).toBe('botsPage.chat.dateTime(botsPage.files.today|8:05 AM)');
     expect(elapsed(14_000)).toBe('0:14');
     expect(elapsed(3_725_000)).toBe('1:02:05');
+  });
+
+  it('a folded run says its most important event: a refusal, what waits on the owner, a spent limit, else the newest', () => {
+    const plain = card({ kind: 'fact' });
+    const budget = card({ kind: 'budget' });
+    const asks = card({ kind: 'fact', notice: { code: 'task.inputRequired' } });
+    const refusal = card({ kind: 'refusal' });
+    const newest = card({ kind: 'fact' });
+    expect(mainEvent([plain, newest])).toBe(newest);
+    expect(mainEvent([budget, newest])).toBe(budget);
+    expect(mainEvent([asks, budget])).toBe(asks);
+    expect(mainEvent([refusal, asks, budget])).toBe(refusal);
   });
 
   it('counts bot messages after the read time as unread, never the owner\'s or system lines', () => {

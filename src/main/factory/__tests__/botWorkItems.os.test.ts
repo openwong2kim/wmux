@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { BotWorkItemStore, botAdd, fileBytes, ownerStatus, workItemsFile } from '../botWorkItems';
+import { BotWorkItemStore, botAdd, botLink, fileBytes, linkStartedTask, ownerStatus, parseWorkItems, taskItemRefusal, workItemsFile } from '../botWorkItems';
 import { registerWorkItemRpc, WORK_ITEM_TEXT_REFUSAL, type WorkItemPorts } from '../botWorkItemsModule';
 import { __resetFactoryStopForTesting } from '../factoryStop';
 import { WORK_ITEM_LIMITS, WORK_ITEM_RPC, type WorkItemsFile } from '../../../shared/botWorkItem';
@@ -418,6 +418,84 @@ describe('a bot closing an item as done over open work', () => {
     const r = await store.mutate(BOT, 'owner', (file, at) => ownerStatus(file, [{ n: 1, expectedRevision: rev }], 'done', at));
     expect(r).toMatchObject({ ok: true });
     expect(store.read(BOT)!.items[0].status).toBe('done');
+  });
+});
+
+describe('an open question on an item', () => {
+  async function asked() {
+    handoffs.set('h-1', ask('h-1', BOT));
+    const h = harness();
+    await h.call({ action: 'add', title: 'ship it', status: 'working' });
+    expect(await h.call({ action: 'link', n: 1, link: { kind: 'ask', id: 'h-1' } })).toMatchObject({ ok: true });
+    return h;
+  }
+
+  it('blocks done, forced or not, and says what to do; cancelling is not blocked', async () => {
+    const { call, store } = await asked();
+    cards.set('h-1', 'card-9');
+    for (const p of [{ action: 'close', n: 1 }, { action: 'update', n: 1, status: 'done' }, { action: 'close', n: 1, force: true, reason: 'enough' }]) {
+      expect(await call(p)).toEqual({ ok: false, code: 'open_question', message: '#1 still has an open question to the owner: card card-9. Wait for the answer, or close it by its card with question_close when it needs none.' });
+    }
+    // One queued behind another question of its thread is open too.
+    handoffs.set('h-1', ask('h-1', BOT, 'queued'));
+    cards.clear();
+    expect(await call({ action: 'close', n: 1 })).toMatchObject({ ok: false, code: 'open_question', message: expect.stringContaining('has no card yet') });
+    expect(store.read(BOT)!.items[0].status).toBe('working');
+    expect(await call({ action: 'close', n: 1, status: 'cancelled' })).toMatchObject({ ok: true });
+  });
+
+  it.each(['answered', 'expired'] as const)('no longer blocks once it is %s', async (status) => {
+    const { call } = await asked();
+    handoffs.set('h-1', ask('h-1', BOT, status));
+    expect(await call({ action: 'close', n: 1 })).toMatchObject({ ok: true, item: { status: 'done' } });
+  });
+
+  it('one main cannot judge does not block, and the owner may still move the item to done', async () => {
+    const { call, store, ports } = await asked();
+    const rev = store.read(BOT)!.items[0].revision;
+    expect(await store.mutate(BOT, 'owner', (file, at) => ownerStatus(file, [{ n: 1, expectedRevision: rev }], 'done', at))).toMatchObject({ ok: true });
+    expect(await call({ action: 'update', n: 1, status: 'working' })).toMatchObject({ ok: true });
+    ports.handoff = () => undefined;
+    expect(await call({ action: 'close', n: 1 })).toMatchObject({ ok: true });
+  });
+});
+
+describe('a task main starts for an item', () => {
+  it('is linked within the format an older main reads, past the bot\'s byte cap', async () => {
+    const store = new BotWorkItemStore(dir);
+    const full: WorkItemsFile = { version: 1, nextN: 1, items: [] };
+    for (let i = 0; i < 90; i++) {
+      botAdd(full, { title: `t${i}`, note: '한'.repeat(WORK_ITEM_LIMITS.noteChars) }, 'planned', Date.now());
+      if (i > 0) Object.assign(full.items[i], { status: 'done', closedAt: Date.now() });
+    }
+    expect(fileBytes(full)).toBeGreaterThan(WORK_ITEM_LIMITS.fileBytes);
+    fs.mkdirSync(path.dirname(workItemsFile(dir, BOT)!), { recursive: true });
+    fs.writeFileSync(workItemsFile(dir, BOT)!, JSON.stringify(full));
+    for (let i = 0; i < 7; i++) expect(await linkStartedTask(store, BOT, 1, `t-${i}`)).toBeNull();
+    // The last link is a question's, so the item can still go to needs_you.
+    expect(await linkStartedTask(store, BOT, 1, 't-over')).toBe('work item #1 has room for 0 more tasks (its last link is kept for a question) and this needs 1');
+    handoffs.set('h-1', ask('h-1', BOT));
+    const { call } = harness(store);
+    expect(await store.mutate(BOT, 'system', (f, at) => botLink(f, 1, { kind: 'ask', id: 'h-1' }, at))).toMatchObject({ ok: true });
+    expect(await call({ action: 'update', n: 1, status: 'needs_you' })).toMatchObject({ ok: true });
+    const raw = JSON.parse(fs.readFileSync(workItemsFile(dir, BOT)!, 'utf8'));
+    expect(parseWorkItems(raw)!.items[0].links).toEqual([...Array.from({ length: 7 }, (_, i) => ({ kind: 'task', id: `t-${i}` })), { kind: 'ask', id: 'h-1' }]);
+  });
+
+  it('may take the last link once the item has a question; the refusal before that says what to do, and a full item stops no launch', async () => {
+    const file: WorkItemsFile = { version: 1, nextN: 1, items: [] };
+    botAdd(file, { title: 'a' }, 'working', 1);
+    const link = (kind: 'ask' | 'task', id: string) => expect(botLink(file, 1, { kind, id }, 1)).toMatchObject({ ok: true });
+    expect(taskItemRefusal(file, 1, 7)).toBeNull();
+    expect(taskItemRefusal(file, 1, 8)).toBe('work item #1 has room for 7 more tasks (its last link is kept for a question) and this needs 8. Start fewer tasks, or start without work_item.');
+    link('ask', 'h-1');
+    expect(taskItemRefusal(file, 1, 7)).toBeNull();
+    for (let i = 0; i < 7; i++) link('task', `t-${i}`);
+    expect(taskItemRefusal(file, 1, 1)).toBe('work item #1 has room for 0 more tasks and this needs 1. Start fewer tasks, or start without work_item.');
+    // The bot's own link action may still use all 8 for tasks.
+    file.items[0].links = [];
+    for (let i = 0; i < 8; i++) link('task', `t-${i}`);
+    expect(taskItemRefusal(file, 1, 0)).toBeNull();
   });
 });
 

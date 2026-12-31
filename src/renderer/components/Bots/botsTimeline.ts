@@ -209,12 +209,20 @@ export function fullTime(at: number, locale: string = getLocale()): string {
   return new Date(at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
+const EVENT_WEIGHT = (c: RoomCard): number => (c.kind === 'refusal' ? 3 : c.notice?.code === 'task.inputRequired' || c.notice?.code === 'worker.waiting' ? 2 : c.kind === 'budget' ? 1 : 0);
+
+/** Of a folded run of wmux's events, the one its line says whole: a refusal,
+ *  what waits on the owner, a spent limit, else the newest. Pure. */
+export function mainEvent(cards: readonly RoomCard[]): RoomCard {
+  return cards.reduce((best, c) => (EVENT_WEIGHT(c) >= EVENT_WEIGHT(best) ? c : best));
+}
+
 /** A separator's label in the reader's language: the date with its weekday
- *  and the time ("Sun, Oct 11 · 8:37 PM", "10월 11일 (일) 오후 8:37"); the
- *  year only when it is not this year's. */
+ *  and the time ("Sun, Oct 11 · 8:37 PM", "10월 11일 (일) 오후 8:37"), or
+ *  "Today" and the time; the year only when it is not this year's. */
 export function separatorLabel(at: number, now: number, t: T, locale?: string): string {
   const d = new Date(at);
-  const date = d.toLocaleDateString(locale, {
+  const date = d.toDateString() === new Date(now).toDateString() ? t('botsPage.files.today') : d.toLocaleDateString(locale, {
     weekday: 'short', month: 'short', day: 'numeric',
     ...(d.getFullYear() !== new Date(now).getFullYear() ? { year: 'numeric' } : {}),
   });
