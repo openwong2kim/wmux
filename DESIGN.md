@@ -3140,17 +3140,23 @@ flat fill, one control (owner decision 2026-12-31). Sizes and gaps are the
   asks and runs its own default model.
 - **An approval** is a filled card (20px radius) pinned on the composer, one at
   a time ("1 of 3"): "Needs you" in `--attention-text`, the question (15px,
-  600), the exact command, path or request raised to the page's colour, one line
-  of warning when there is one, then Deny on the left and Allow on the right,
-  44px high, sharing the width. Details holds the rest (the change, the folder,
-  the keys). A request or a change held only in part says so. Orange is never a
-  border. A destructive command warns in red, its Allow is red on a light red
-  fill, and Deny is the solid default. The composer stays under it: from the
-  card, the transcript or an empty composer Esc denies and Cmd/Ctrl+Enter
-  allows, except that a destructive call has no allow key. Buttons wait a moment
-  before they take a press; an answer leaves a muted receipt on its row. A
-  question from the agent has the same grammar in the transcript, its options as
-  filled rows.
+  600), the whole request raised to the page's colour, one line of warning when
+  there is one, then Deny on the left and Allow on the right, 44px high, sharing
+  the width. The request is shown as it will run: a command apart from what it
+  runs with, an input by its fields under small muted names, a character nobody
+  would see as its code point. Allow is off until the end of the text was on the
+  screen; when the text does not fit, a line above the buttons says so. One too
+  long for the card shows its first part and a "Show the whole request (212 KB)"
+  link; if it cannot be loaded the line says so with "Try again". A request that
+  may not be complete says why. Details holds the folder and the keys. Orange is
+  never a border. A destructive command, or one that runs outside the sandbox,
+  warns in red, its Allow is red on a light red fill, and Deny is the solid
+  default. The composer stays under it: from the card, the transcript or an
+  empty composer Esc denies and Cmd/Ctrl+Enter allows, except that a destructive
+  call and a request too long for the card have no allow key. Buttons wait a
+  moment before they take a press; an answer leaves a muted receipt on its row.
+  A question from the agent has the same grammar in the transcript, its options
+  as filled rows.
 - **An error** is one readable line with a red cross, the raw text behind
   Details, and Retry on the last one.
 - **Header.** On a chat pane the Terminal / Chat switch sits on a track and the
