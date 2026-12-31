@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Block } from '../../../shared/chatv2/session';
+import type { Block, ToolPreviewLine } from '../../../shared/chatv2/session';
 import { answersFromReply, type FormAnswers } from '../../../shared/chatv2/questions';
 import { isOtherOption, type UserQuestionPrompt, type UserQuestionReply } from '../../../shared/chatv2/userQuestion';
 import { CHATV2_ANSWER_ARM_MS } from '../../../shared/chatv2/limits';
+import { MAX_LINE_CHARS, MAX_PREVIEW_LINES } from '../../../shared/chatv2/preview';
 import { CHATV2_BARE_MODE_NOTICE } from '../../../shared/chatv2/bareMode';
 import { useT } from '../../hooks/useT';
 import { S } from './strings';
 import { toolFamily } from './rows';
 import { relativeToCwd } from './format';
-import { IconCheck, IconX } from '../icons';
+import { IconCheck, IconWarning, IconX } from '../icons';
 
 // When this renderer first saw each request, by request id. The arm counts
 // from here, not from the daemon's stamp, so a clock skew between the two can
@@ -56,16 +57,65 @@ export function isDestructiveCommand(command: string): boolean {
   return DESTRUCTIVE.test(command);
 }
 
-/** What an approval asks, in words, and the command or path it is about. */
-export function approvalAsk(block: Block, cwd: string): { title: string; subject: string; destructive: boolean } {
+/** An edit's lines, as its row and its approval's Details show them. */
+export function DiffLines({ lines }: { lines: readonly ToolPreviewLine[] }) {
+  return (
+    <pre>
+      {lines.map((line, index) => (
+        <span key={index} className="wmux-chatv2-line" data-kind={line.kind}>
+          {line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '} {line.text}
+        </span>
+      ))}
+    </pre>
+  );
+}
+
+/** A request the daemon wrote out whole: the tool's name and its input as JSON, not cut ("..."). */
+const WHOLE_REQUEST = /^[\w.-]+: \{[\s\S]*\}$/;
+/** The agents' own file tools; an edit by any other tool is shown as its request. */
+const EDIT_REQUEST = /^(?:Edit|MultiEdit|Write|NotebookEdit): /;
+/** An edit of every match in the file, not of one place. In a quoted string the quotes are escaped, so text cannot match. */
+const REPLACES_ALL = /"replace_all":true/;
+
+/**
+ * What an approval asks, in words, and the exact command, path or request it
+ * is about. Only the agent's own shell and file tools are shown as a command
+ * or a path: any other call shows its request, since a path or kind found in it
+ * is a guess. `partial`: the view may not hold the whole request (it was cut,
+ * or it is the tool's own description, which the agent writes, as a
+ * connector's can be), and the card says so.
+ */
+export function approvalAsk(block: Block, cwd: string): { title: string; subject: string; destructive: boolean; partial: boolean } {
   const tool = block.tool;
   const family = toolFamily(block);
+  const name = (tool?.title ?? block.text ?? '').trim();
+  const request = tool?.detail?.trim() ?? '';
+  const asked = /^([\w.-]+): /.exec(request)?.[1];
+  const connector = [name, asked].find((candidate) => candidate?.startsWith('mcp__'));
   // A command is shown exactly as it will run; only a file path is shortened to the chat's directory.
-  const command = tool?.preview?.command ?? (family === 'command' ? tool?.title : undefined);
-  const subject = command ? command.trim() : relativeToCwd((tool?.preview?.path ?? tool?.title ?? block.text ?? '').trim(), cwd);
-  const destructive = family === 'command' && isDestructiveCommand(subject);
-  const title = family === 'command' ? S.approveCommand : family === 'edit' ? S.approveEdit : S.approveTool(tool?.title?.split(/\s/)[0] || S.approveToolFallback);
-  return { title, subject, destructive };
+  const command = tool?.preview?.command?.trim();
+  if (family === 'command' && !connector) {
+    const subject = command || name;
+    return { title: S.approveCommand, subject, destructive: isDestructiveCommand(subject), partial: !command };
+  }
+  if (family === 'edit' && !connector && (!request || EDIT_REQUEST.test(request))) {
+    const shown = relativeToCwd(name, cwd);
+    const path = tool?.preview?.path?.trim();
+    const file = path ? relativeToCwd(path, cwd) : '';
+    // A title that says more than the path (a deletion, a move, several files) is shown with it.
+    const saysMore = /^(?:Delete|Move)\b/.test(shown) || (/\s/.test(shown) && !!file && !shown.includes(file.split(/[\\/]/).pop() ?? file));
+    const subject = !file ? shown : !saysMore ? file : shown.includes(file) ? shown : `${shown}\n${file}`;
+    // Of several files the preview names the first only.
+    return { title: S.approveEdit, subject, destructive: false, partial: !file || /^Edit \d+ files$/.test(name) };
+  }
+  const whole = !connector && !block.agentRun && WHOLE_REQUEST.test(request);
+  const subject = connector && command ? `${connector.split(/\s/)[0]}: ${command}` : !request ? name : whole || request.includes(name) ? request : `${name}\n${request}`;
+  return {
+    title: S.approveTool((connector ?? asked ?? name).split(/\s/)[0] || S.approveToolFallback),
+    subject,
+    destructive: !!command && isDestructiveCommand(command),
+    partial: !whole,
+  };
 }
 
 /** The answer a decided approval leaves in the transcript, under its tool row: muted, like every receipt. */
@@ -90,9 +140,12 @@ function inTextField(element: Element | null): boolean {
 const MOD_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '\u2318' : 'Ctrl+';
 
 /**
- * The approval that waits, pinned over the composer so it is on screen
- * wherever the reader scrolled. It says what is asked and shows the command
- * itself; a destructive command reads red and defaults to Deny.
+ * The approval that waits, pinned at the composer so it is on screen wherever
+ * the reader scrolled: a question, the exact command or path, one line of
+ * warning when there is one, two buttons, and Details for the rest (where it
+ * runs, what the edit changes, the keys). `waiting` is how many approvals wait
+ * in all; this one is the oldest. A destructive command keeps its red wording
+ * and defaults to Deny.
  *
  * Focus moves to the default answer only in the active pane, and only when
  * focus is already in this chat and not in a text field: never out of the
@@ -105,11 +158,12 @@ const MOD_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navig
  * given from inside the card hands focus to the composer, so it never drops
  * out of the chat and the next card can be answered from the keyboard too.
  */
-export function PinnedApproval({ block, cwd, active, onAnswer }: { block: Block; cwd: string; active: boolean; onAnswer: Answer }) {
+export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer }: { block: Block; cwd: string; active: boolean; waiting?: number; onAnswer: Answer }) {
   const approval = block.approval!;
   const armed = useArmed(approval.requestId);
   const [sending, setSending] = useState(false);
   const [answered, setAnswered] = useState(false);
+  const [details, setDetails] = useState(false);
   const allowRef = useRef<HTMLButtonElement>(null);
   const denyRef = useRef<HTMLButtonElement>(null);
   const ask = approvalAsk(block, cwd);
@@ -135,6 +189,8 @@ export function PinnedApproval({ block, cwd, active, onAnswer }: { block: Block;
     const focused = document.activeElement;
     const chat = cardRef.current?.closest('.wmux-chatv2');
     if (!chat || !focused || !chat.contains(focused) || inTextField(focused)) return;
+    // Already on the card (its Details open before the buttons arm): the next Enter is still Details'.
+    if (cardRef.current?.contains(focused)) return;
     (ask.destructive ? denyRef : allowRef).current?.focus();
   }, [armed, active, approval.requestId]);
   // The keys work from anywhere in this chat, the composer included: taken before the composer sees them.
@@ -145,8 +201,8 @@ export function PinnedApproval({ block, cwd, active, onAnswer }: { block: Block;
     const target = event.target instanceof Element ? event.target : null;
     // From the card, the composer or the transcript only: Esc in the find box closes find.
     if (!target?.closest('[data-chatv2-approval], .wmux-chatv2-composer, .wmux-chatv2-viewport')) return;
-    // An open composer menu (⋯ or /), or focus in a menu, a list or the chip row, owns its keys: Esc closes it.
-    if (target.closest('[role="menu"], [role="listbox"], .wmux-chatv2-chips, [data-chatv2-folded-chips]')
+    // An open composer popover (the settings, or /), or focus in one, owns its keys: Esc closes it.
+    if (target.closest('[role="menu"], [role="listbox"], [data-chatv2-settings]')
       || cardRef.current?.closest('.wmux-chatv2')?.querySelector('.wmux-chatv2-composer [aria-expanded="true"]')) return;
     // A draft (typed text, or a file staged in the composer) keeps both keys: Esc and Cmd/Ctrl+Enter are the composer's own there.
     const typing = inTextField(target) && (((target as HTMLInputElement).value ?? target?.textContent ?? '').trim() !== ''
@@ -167,21 +223,55 @@ export function PinnedApproval({ block, cwd, active, onAnswer }: { block: Block;
     return () => chat.removeEventListener('keydown', listener, true);
   }, []);
   if (answered || approval.decided) return null;
+  const preview = block.tool?.preview;
+  // The change as far as the preview carries it; what it leaves out is said, never passed off as the whole edit.
+  const lines = preview?.lines ?? [];
+  const changed = lines.filter((line) => line.kind !== 'context').length;
+  const more = (preview?.additions ?? 0) + (preview?.deletions ?? 0) - changed;
+  // A new file's preview carries no counts, only its first lines; a long line is cut with an ellipsis.
+  const cut = (!!preview?.contentOnly && lines.length >= MAX_PREVIEW_LINES) || lines.some((line) => line.text.length >= MAX_LINE_CHARS && line.text.endsWith('\u2026'));
+  // One replacement stands for every match in the file, and some edits come with no lines at all.
+  const request = block.tool?.detail?.trim() ?? '';
+  const elsewhere = toolFamily(block) === 'edit' && !ask.partial && (!lines.length || REPLACES_ALL.test(request));
+  // The request itself was cut, so whether it replaces every match is not known here.
+  const unsure = EDIT_REQUEST.test(request) && !WHOLE_REQUEST.test(request);
   return (
     <div ref={cardRef} className="wmux-chatv2-card" data-pinned role="group" aria-label={ask.title} data-chatv2-approval={approval.requestId} data-destructive={ask.destructive || undefined}>
-      <span className="wmux-chatv2-card-title">{ask.title}</span>
-      {ask.subject && <pre className="wmux-chatv2-card-subject">{ask.subject}</pre>}
-      {ask.destructive && <span className="wmux-chatv2-card-warning">{S.approveDestructive}</span>}
+      <div className="wmux-chatv2-card-body">
+        <div className="wmux-chatv2-card-head">
+          <span data-needs-you>{S.needsYou}</span>
+          <span>
+            {waiting > 1 && <span data-chatv2-waiting>{S.approvalOf(1, waiting)}</span>}
+            <button type="button" className="wmux-chatv2-quiet" data-chatv2-details aria-expanded={details} onClick={() => setDetails(!details)}>{details ? S.detailsHide : S.details}</button>
+          </span>
+        </div>
+        <p className="wmux-chatv2-card-title">{ask.title}</p>
+        {ask.subject && <pre className="wmux-chatv2-card-subject">{ask.subject}</pre>}
+        {ask.partial && <p className="wmux-chatv2-card-note" data-chatv2-partial>{S.partOfRequest}</p>}
+        {ask.destructive && <p className="wmux-chatv2-card-warning"><IconWarning size={16} />{S.approveDestructive}</p>}
+        {details && (
+          <div className="wmux-chatv2-card-details" data-chatv2-approval-details>
+            {lines.length > 0 && <div className="wmux-chatv2-pre" data-diff><DiffLines lines={lines} /></div>}
+            {more > 0 && <p>{S.moreLines(more)}</p>}
+            {/* The count is of the one place shown, so what may lie beyond it is said as well. */}
+            {(cut && more <= 0) || elsewhere ? <p>{S.partOfChange}</p> : unsure && <p>{S.partOfRequest}</p>}
+            {cwd && <p>{S.runsIn(cwd)}</p>}
+            <p className="wmux-chatv2-card-hint">{ask.destructive ? S.approveDenyKeyHint : S.approveKeysHint(MOD_KEY)}</p>
+          </div>
+        )}
+      </div>
+      {/* The refusal on the left, the go-ahead on the right, as on the Bots page: destructive commands too. */}
       <div className="wmux-chatv2-card-actions">
-        <button ref={allowRef} type="button" className="wmux-chatv2-btn" data-variant={ask.destructive ? 'destructive' : 'primary'} disabled={disabled} onClick={() => void answer('allow')}>{S.allow}</button>
-        <button ref={denyRef} type="button" className="wmux-chatv2-btn" disabled={disabled} onClick={() => void answer('deny')}>{S.deny}</button>
-        <span className="wmux-chatv2-card-hint">{ask.destructive ? S.approveDenyKeyHint : S.approveKeysHint(MOD_KEY)}</span>
+        <button ref={denyRef} type="button" className="wmux-chatv2-btn" data-variant={ask.destructive ? 'primary' : undefined} disabled={disabled}
+          title={S.approveDenyKeyHint} aria-keyshortcuts="Escape" onClick={() => void answer('deny')}>{S.deny}</button>
+        <button ref={allowRef} type="button" className="wmux-chatv2-btn" data-variant={ask.destructive ? 'destructive' : 'primary'} disabled={disabled}
+          title={ask.destructive ? undefined : S.approveKeysHint(MOD_KEY)} aria-keyshortcuts={ask.destructive ? undefined : 'Meta+Enter Control+Enter'} onClick={() => void answer('allow')}>{S.allow}</button>
       </div>
     </div>
   );
 }
 
-export function QuestionCard({ prompt, onAnswer, enter }: { prompt: UserQuestionPrompt; onAnswer: Answer; enter?: boolean }) {
+export function QuestionCard({ prompt, blockId, findActive, onAnswer, enter }: { prompt: UserQuestionPrompt; blockId?: string; findActive?: boolean; onAnswer: Answer; enter?: boolean }) {
   const armed = useArmed(prompt.requestId);
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [custom, setCustom] = useState<Record<string, string>>({});
@@ -205,10 +295,12 @@ export function QuestionCard({ prompt, onAnswer, enter }: { prompt: UserQuestion
   };
   const disabled = !armed || sending || answered;
   return (
-    <div className="wmux-chatv2-card" role="group" aria-label={prompt.title ?? prompt.questions[0]?.prompt} data-chatv2-question={prompt.requestId} data-enter={enter || undefined}>
+    <div className="wmux-chatv2-card" role="group" aria-label={prompt.title ?? prompt.questions[0]?.prompt} data-chatv2-question={prompt.requestId} data-block-id={blockId} data-find-active={findActive || undefined} data-enter={enter || undefined}>
+      <div className="wmux-chatv2-card-head"><span data-needs-you>{S.needsYou}</span></div>
       {prompt.questions.map((question) => (
         <fieldset key={question.id} className="wmux-chatv2-question">
-          <legend>{question.header ? <span className="wmux-chatv2-card-title">{question.header}</span> : null}{question.prompt}</legend>
+          {/* The short name tells several questions apart; one question says enough itself. */}
+          <legend className="wmux-chatv2-card-title">{question.header && prompt.questions.length > 1 ? <span className="wmux-chatv2-card-label">{question.header}</span> : null}{question.prompt}</legend>
           {question.options.filter((option) => !isOtherOption(option)).map((option) => {
             const checked = (picked[question.id] ?? []).includes(option.id);
             return (
@@ -239,8 +331,8 @@ export function QuestionCard({ prompt, onAnswer, enter }: { prompt: UserQuestion
         </fieldset>
       ))}
       <div className="wmux-chatv2-card-actions">
-        <button type="button" className="wmux-chatv2-btn" data-variant="primary" disabled={disabled || !complete} onClick={() => void send('allow')}>{S.submit}</button>
         <button type="button" className="wmux-chatv2-btn" disabled={disabled} onClick={() => void send('deny')}>{S.skip}</button>
+        <button type="button" className="wmux-chatv2-btn" data-variant="primary" disabled={disabled || !complete} onClick={() => void send('allow')}>{S.submit}</button>
       </div>
     </div>
   );
