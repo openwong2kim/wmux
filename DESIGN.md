@@ -1324,7 +1324,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   connection shows no names at all. The header's Terminal opens the worker shown
   last in the chat, else one that waits, else a running one; Ctrl+Shift+T (⌘⇧T)
   does the same, and is the page's key only while the open chat has the button:
-  anywhere else it goes on to the terminal. With only tasks and no terminal the
+  anywhere else it is no shortcut. With only tasks and no terminal the
   panel holds those rows alone.
   The panel only views the worker: the pane's tab strip and its split,
   browser and zoom controls stay on Workspaces. A side panel and the chat

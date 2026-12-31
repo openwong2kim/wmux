@@ -208,7 +208,7 @@ export const WMUX_KEYMAP: readonly KeymapEntry[] = [
   { action: 'toggleFleetView', combo: 'Ctrl+Shift+A', descriptionKey: 'settings.sc.toggleFleetView' },
   { action: 'toggleBotsView', combo: 'Ctrl+Shift+J', descriptionKey: 'settings.sc.toggleBotsView' },
   // The worker's terminal beside a bot's chat. Claimed only on the Bots page
-  // with one to show; anywhere else the key goes on to the pane.
+  // with one to show; anywhere else the key does what it did without this row.
   { action: 'toggleBotsTerminal', combo: 'Ctrl+Shift+T', descriptionKey: 'settings.sc.toggleBotsTerminal' },
   { action: 'clearMultiview', combo: 'Ctrl+Shift+G', descriptionKey: 'settings.sc.clearMultiview' },
   { action: 'openBrowser', combo: 'Ctrl+Shift+L', descriptionKey: 'settings.sc.openBrowser' },

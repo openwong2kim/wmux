@@ -244,6 +244,20 @@ describe('openPrivateBrowser (Ctrl+Shift+N)', () => {
   });
 });
 
+describe('toggleBotsTerminal (Ctrl+Shift+T)', () => {
+  it('is the only binding on its combo on every platform, and leaves Ctrl+T to New tab', () => {
+    for (const platform of ['win32', 'darwin', 'linux'] as const) {
+      const bindings = defaultBindings(platform);
+      const combo = bindings.find((b) => b.action === 'toggleBotsTerminal')?.combo;
+      expect(bindings.filter((b) => b.combo === combo)).toHaveLength(1);
+    }
+    const key = { key: 'T', code: 'KeyT', shiftKey: true };
+    expect(resolveShortcut(ev(key), win)).toBe('toggleBotsTerminal');
+    expect(resolveShortcut(ev({ ...key, ctrlKey: false, metaKey: true }), mac)).toBe('toggleBotsTerminal');
+    expect(resolveShortcut(ev({ key: 't', code: 'KeyT' }), win)).toBe('newSurface');
+  });
+});
+
 describe('effectiveBindings — the user\'s overrides', () => {
   const upAlt = ev({ key: 'ArrowUp', code: 'ArrowUp', ctrlKey: false, altKey: true });
 

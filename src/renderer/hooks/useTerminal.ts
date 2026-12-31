@@ -3268,8 +3268,6 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       // On the alternate screen Ctrl+M is the full-screen app's Enter, not a
       // scrollback bookmark (useKeyboard asks the same predicate).
       if (shortcut === 'addBookmark' && !claimsBookmarkKey(terminal)) return true;
-      // The Bots page's own, and only while its chat has a terminal to show.
-      if (shortcut === 'toggleBotsTerminal' && botsTerminalToggle() === null) return true;
       // #1280 — the Rich Input chord bubbles from HERE, instead of merely
       // being preventDefault'd downstream: xterm's own encode path calls
       // stopPropagation (its `cancel()`), so otherwise the chord never reaches
@@ -3286,6 +3284,9 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
             && !useStore.getState().inspectModeActive) {
           return false; // let DOM bubble to useComposeShortcut
         }
+      } else if (shortcut === 'toggleBotsTerminal' && botsTerminalToggle() === null) {
+        // No shortcut without a terminal to show on the Bots page: it goes on
+        // below as any other Ctrl+Shift combo, never as ^T to the pane.
       } else if (shortcut === 'mentionAgent') {
         // Same gate as useKeyboard: claimed only in the active agent pane's own
         // terminal. In a shell — or a floating pane / brain embed while a leaf

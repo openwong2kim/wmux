@@ -2052,11 +2052,9 @@ describe('Bots page', () => {
     setFactoryBotPort({ ...port, resumeWorker });
     await render(<BotsPage />);
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
-    // With no terminal to show, the header's button is the workers'. The ended
-    // one is not listed; the open one is.
-    expect(q('[data-bots-terminal-open]')?.textContent).toBe('Workers');
-    act(() => q('[data-bots-terminal-open]')!.click());
-    expect(q('[data-bots-tasks-panel]')).not.toBeNull();
+    // Under the open worker's terminal; the ended one is not listed.
+    await act(async () => q('[data-bots-terminal-open]')!.click());
+    expect(q('[data-bots-worker-panel="t1"] [data-bots-tasks]')).not.toBeNull();
     expect(q('[data-bots-task="wtask-done-00000002"]')).toBeNull();
     const bubble = q('[data-bots-task="wtask-open-00000001"]')!;
     expect(bubble.querySelector('[data-bots-worker-open]')).toBeNull();
@@ -2282,6 +2280,7 @@ describe('Bots page', () => {
 
   it('a cleared open task whose folder was kept for uncommitted changes says so in the panel, with no Resume when its worker cannot resume', async () => {
     seedRooms();
+    act(() => useStore.setState({ fanoutOrigin: {} } as never));
     bots[1] = { ...bots[1], tasks: [{
       taskId: 'wtask-kept-00000001', taskWorkspaceId: 't-gone', ownerWorkspaceId: 'w1', botId: LEAD, title: 'Kept one',
       status: 'review_requested' as const, stage: 'coded' as const, worker: 'stopped' as const, folder: 'kept_dirty' as const, updatedAt: Date.now(),
@@ -2289,7 +2288,11 @@ describe('Bots page', () => {
     setFactoryBotPort({ ...port, resumeWorker: vi.fn(async () => ({ ok: true })) });
     await render(<BotsPage />);
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    // No terminal in this chat: the header's button is the workers', and the
+    // panel holds the tasks alone.
+    expect(q('[data-bots-terminal-open]')?.textContent).toBe('Workers');
     act(() => q('[data-bots-terminal-open]')!.click());
+    expect([!!q('[data-bots-tasks-panel]'), q('[data-bots-worker-panel]')]).toEqual([true, null]);
     const rail = q('[data-bots-task="wtask-kept-00000001"]')!;
     expect(rail.querySelector('[data-bots-task-folder-kept]')?.textContent).toContain('Folder kept: uncommitted changes');
     expect(rail.querySelector('[data-bots-task-resume]')).toBeNull();
@@ -2302,7 +2305,7 @@ describe('Bots page', () => {
     bots[1] = { ...bots[1], tasks: [task, { ...task, taskId: 'wtask-lost-00000001', taskWorkspaceId: 't-gone', title: 'Lost one', stage: 'working' as const, folder: 'kept_dirty' as const }] };
     await render(<BotsPage />);
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
-    act(() => q('[data-bots-terminal-open]')!.click());
+    await act(async () => q('[data-bots-terminal-open]')!.click());
     expect(q('[data-bots-task="wtask-start-00000001"]')!.textContent).toContain('Starting…');
     // Open, its pane gone: how it ends is not known yet.
     expect(q('[data-bots-task="wtask-lost-00000001"]')!.textContent).toContain('Not running');
@@ -2313,7 +2316,7 @@ describe('Bots page', () => {
     expect([row.getAttribute('data-worker-state'), row.getAttribute('aria-label')]).toEqual(['starting', 'New one, Starting…']);
     await act(async () => row.click());
     expect(q('[data-bots-worker-panel-state]')?.textContent).toBe('Starting…');
-    act(() => useStore.setState({ fanoutTaskId: {} } as never));
+    act(() => useStore.setState({ fanoutTaskId: {}, botsWorkerPanel: null } as never));
   });
 
   it('a task the owner stopped reads Cancelled with no error mark, not Failed', async () => {
