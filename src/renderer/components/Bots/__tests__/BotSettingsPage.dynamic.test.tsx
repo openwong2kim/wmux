@@ -293,6 +293,16 @@ describe('BotSettingsPage', () => {
     expect(q('[data-testid="bot-settings-workers"]')).toBeNull();
   });
 
+  it('an engine error stands on top with its Fix, which is off while the bots are', async () => {
+    const r = row({ parked: { reason: 'error', at: 1 } });
+    r.status = { ...r.status!, presence: 'parked', lastError: { message: 'x', at: 1, code: 'not_installed' } } as BotStatus;
+    const fix = () => q<HTMLButtonElement>('[data-bots-engine-error-fix]')!;
+    await mount(r, { update: vi.fn(async () => ({ ok: true })), act: vi.fn(async () => ({ ok: true })) });
+    expect([fix().disabled, fix().closest('[hidden]')]).toEqual([false, null]);
+    await mount(r, {}, { readOnly: true });
+    expect(fix().disabled).toBe(true);
+  });
+
   it('the bots off: nothing edits, Delete bot stays', async () => {
     await mount(row(), { update: vi.fn(async () => ({ ok: true })), remove: vi.fn(async () => ({ ok: true })) });
     await act(async () => root.render(

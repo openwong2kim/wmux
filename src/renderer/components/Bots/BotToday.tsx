@@ -5,7 +5,7 @@
 // a localized line in place of the raw English lastError, a Fix action, and
 // the raw detail behind a toggle.
 
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import Button from '../ui/Button';
 import { useStore } from '../../stores';
 import type { FactoryBotPort, FactoryBotRow } from '../Room/factoryPorts';
@@ -20,6 +20,7 @@ import type { BotStatus } from '../../../shared/bot';
 import { stoppedByError } from './botsModel';
 import { CLAUDE_CODE_INSTALL_URL } from '../../../shared/factoryEngine';
 import { openFactorySettings } from './botsAddBot';
+import { SettingsPageContext } from './BotSettingsRow';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -332,6 +333,7 @@ export function BotParkedLine({ row, act, t, className }: { row: FactoryBotRow; 
  *  is and its fix. Nothing for any other park (the page's top says it). */
 export function BotEngineError({ row, act, onChangeEngine, t }: { row: FactoryBotRow; act?: FactoryBotPort['act']; onChangeEngine?: () => void; t: T }): React.ReactElement | null {
   const { canResume, busy, resume } = useResume(row, act, t);
+  const { locked } = useContext(SettingsPageContext);
   const err = engineErrorOf(row);
   if (!err) return null;
   return (
@@ -342,7 +344,7 @@ export function BotEngineError({ row, act, onChangeEngine, t }: { row: FactoryBo
       message={err.message}
       t={t}
       canResume={canResume}
-      busy={busy}
+      busy={busy || locked}
       onResume={() => void resume()}
       {...(onChangeEngine ? { onChangeEngine } : {})}
     />

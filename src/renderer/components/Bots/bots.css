@@ -1140,13 +1140,15 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
 .wmux-bot-settings [data-bots-engine-error] { margin-top: 16px; padding: 14px 18px; border-radius: 20px; background: var(--bots-fill); --text-muted: var(--text-subtle); }
 
 .wmux-bot-settings-group { margin: 22px 14px 8px; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--text-muted); }
+/* A model list opens over the card's edge. */
+.wmux-bot-settings .wmux-bots-group-rows { overflow: visible; }
 .wmux-bot-settings-advanced { margin-top: 10px; }
 .wmux-bot-settings-advanced[hidden],
 .wmux-bot-settings [data-row-body][hidden],
 .wmux-bot-settings-act:empty,
 .wmux-bot-settings [data-bot-settings-section]:has(.wmux-bots-group-rows:empty) { display: none; }
 
-.wmux-bot-settings-head { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 58px; padding: 11px 16px; text-align: left; }
+.wmux-bot-settings-head { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 58px; padding: 11px 16px; border-radius: 15px; text-align: left; }
 button.wmux-bot-settings-head:hover { background: color-mix(in srgb, var(--text-main) 4%, transparent); }
 /* A whole row's focus ring stays inside the card (shared parts, above); a
    small control's stands around it. */

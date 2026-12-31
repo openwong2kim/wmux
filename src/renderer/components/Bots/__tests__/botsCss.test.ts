@@ -20,6 +20,8 @@ describe('bots.css', () => {
     // Their own display would win over the hidden attribute.
     expect(css).toMatch(/\.wmux-bot-settings-advanced\[hidden\],\s*\.wmux-bot-settings \[data-row-body\]\[hidden\],[^{}]*\{ display: none; \}/);
     expect(css).toMatch(/\.wmux-bot-settings-foot\[hidden\] \{ display: none; \}/);
+    // The model list is drawn in its row: the card must not cut it.
+    expect(rule('.wmux-bot-settings .wmux-bots-group-rows')).toMatch(/overflow:\s*visible/);
     // The old section nav and profile popover are gone.
     expect(css).not.toMatch(/\.wmux-bot-settings-nav|\.wmux-bots-profile/);
   });
