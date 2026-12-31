@@ -899,9 +899,8 @@ const stoppedTurns = new Map<string, string>();
  *  and Stop — the turn only, neutral (the profile's Stop also ends its
  *  workers). While the owner's message waits behind it (`ahead`: how many
  *  wakes run before that one), also Stop and send now, and Add now while the
- *  turn can take it (`addable`). `own`: the chat's own bot, whom the header
- *  names and says is working. The outcome is a toast. */
-function TurnLine({ row, ahead, addable, own = false, t, now, readOnly }: { row: FactoryBotRow; ahead?: number; addable?: boolean; own?: boolean; t: T; now?: number; readOnly: boolean }) {
+ *  turn can take it (`addable`). The outcome is a toast. */
+function TurnLine({ row, ahead, addable, t, now, readOnly }: { row: FactoryBotRow; ahead?: number; addable?: boolean; t: T; now?: number; readOnly: boolean }) {
   const [busy, setBusy] = useState(false);
   const started = row.status?.currentTurn?.startedAt;
   const tick = useSecondTick(now === undefined);
@@ -957,8 +956,8 @@ function TurnLine({ row, ahead, addable, own = false, t, now, readOnly }: { row:
     <div className="wmux-bots-rail-row" data-bots-turn={row.bot.id}>
       <span aria-hidden="true" className="inline-block h-[6px] w-[6px] shrink-0 rounded-full bg-[var(--text-muted)]" />
       <span className="min-w-0 truncate text-[12px] text-[var(--text-sub)]">
-        <span className={own && typeof started === 'number' ? 'sr-only' : undefined}>{`${t('botsPage.chat.botWorking', { name: row.bot.name })}${typeof started === 'number' ? ' · ' : ''}`}</span>
-        {typeof started === 'number' && <span className="tabular-nums text-[var(--text-muted)]">{elapsed(at - started)}</span>}
+        {t('botsPage.chat.botWorking', { name: row.bot.name })}
+        {typeof started === 'number' && <span className="tabular-nums text-[var(--text-muted)]">{` · ${elapsed(at - started)}`}</span>}
         {queued > 0 && <span className="text-[var(--text-muted)]">{` · ${t('botsPage.chat.queued', { count: queued })}`}</span>}
         {!!ahead && <span className="text-[var(--text-muted)]">{` · ${t('botsPage.chat.earlierFirst')}`}</span>}
       </span>
@@ -1096,10 +1095,8 @@ const RAIL_ROWS_MAX = 3;
  *  bot's call, and the owner's Resume for it stays in its panel and on its
  *  card). Nothing at all while nothing works; with the bots off, no turns
  *  and no Stop or Resume. */
-function WorkingRail({ turns, tasks, ownBotId, t, now, readOnly, resumePort, shownId, onOpen }: {
+function WorkingRail({ turns, tasks, t, now, readOnly, resumePort, shownId, onOpen }: {
   turns: ReturnType<typeof conversationTurns>;
-  /** The 1:1's bot. */
-  ownBotId?: string;
   tasks: readonly BotTaskView[];
   t: T;
   now?: number;
@@ -1116,7 +1113,7 @@ function WorkingRail({ turns, tasks, ownBotId, t, now, readOnly, resumePort, sho
   const more = rows.length - shownRows.length;
   return (
     <div className="wmux-bots-rail" data-bots-rail role="group" aria-label={t('botsPage.chat.rail')}>
-      {live.map(({ row, ahead, addable }) => <TurnLine key={row.bot.id} row={row} ahead={ahead} addable={addable} own={row.bot.id === ownBotId} t={t} now={now} readOnly={readOnly} />)}
+      {live.map(({ row, ahead, addable }) => <TurnLine key={row.bot.id} row={row} ahead={ahead} addable={addable} t={t} now={now} readOnly={readOnly} />)}
       {shownRows}
       {(more > 0 || all) && rows.length > RAIL_ROWS_MAX && (
         <button
@@ -1124,7 +1121,7 @@ function WorkingRail({ turns, tasks, ownBotId, t, now, readOnly, resumePort, sho
           data-bots-rail-more
           aria-expanded={all}
           onClick={() => setAll((v) => !v)}
-          className={`wmux-bots-more self-start ${FOCUS_RING}`}
+          className={`self-start px-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] ${FOCUS_RING}`}
         >
           {all ? t('room.showLess') : t('botsPage.chat.moreRows', { count: more })}
         </button>
@@ -3116,7 +3113,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
             onDismiss={(s) => void look.dismiss(s)}
           />
         )}
-        <WorkingRail turns={turns} tasks={railTasks} {...(conversation.kind === 'bot' ? { ownBotId: conversation.row.bot.id } : {})} t={t} now={now} readOnly={readOnly} resumePort={resumePort} shownId={shownId} onOpen={openWorker} />
+        <WorkingRail turns={turns} tasks={railTasks} t={t} now={now} readOnly={readOnly} resumePort={resumePort} shownId={shownId} onOpen={openWorker} />
         {!readOnly && !removedBot && conversation.kind === 'bot' && (
           <BotParkedLine key={conversation.id} row={conversation.row} act={jobPort?.act} t={t} className="wmux-bots-parked" />
         )}
