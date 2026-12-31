@@ -16,6 +16,7 @@ import { FOCUS_RING } from '../focusRing';
 import { useStore } from '../../stores';
 import { trashesInFolders } from '../../../shared/botFolderChange';
 import { systemHere } from './botsProfile';
+import { SettingRow } from './BotSettingsRow';
 import type { BotConnectedPick, BotConnectedSetRequest, BotConnectedView } from '../../../shared/botConnectedFolder';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -36,10 +37,9 @@ export function getBotConnectedPort(): BotConnectedPort | null {
 
 type Shown = Extract<BotConnectedView, { ok: true }>;
 
-export function BotConnectedFolders({ botId, t, Row, port: p = getBotConnectedPort() }: {
-  botId: string; t: T; port?: BotConnectedPort | null;
-  Row: (props: { label: string; testId?: string; hint?: React.ReactNode; children: React.ReactNode }) => React.ReactElement;
-}): React.ReactElement | null {
+/** `searches`: the bot may search the web, so what it read in a folder that
+ *  allows it can go out in a search. */
+export function BotConnectedFolders({ botId, t, searches = false, port: p = getBotConnectedPort() }: { botId: string; t: T; searches?: boolean; port?: BotConnectedPort | null }): React.ReactElement | null {
   const [view, setView] = useState<Shown | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -83,7 +83,13 @@ export function BotConnectedFolders({ botId, t, Row, port: p = getBotConnectedPo
     </div>
   );
   return (
-    <Row label={t('bots.connected.label')} testId="connected-folders" hint={t('bots.connected.hint')}>
+    <SettingRow
+      id="connected-folders"
+      name={t('bots.connected.label')}
+      value={view.folders.map((f) => f.shown.split(/[\\/]/).filter(Boolean).pop() ?? f.shown).join(', ') || t('botsPage.settings.none')}
+      line={view.folders.length > 0 ? [t('bots.connected.line'), searches && view.folders.some((f) => !f.noSearch) && t('bots.connected.lineSearch')].filter(Boolean).join(' ') : undefined}
+    >
+      <p>{t('bots.connected.hint')}</p>
       <div className="text-[12px]" data-bot-connected>
         {view.folders.length > 0 && (
           <ul className="mb-2 space-y-1">
@@ -133,7 +139,7 @@ export function BotConnectedFolders({ botId, t, Row, port: p = getBotConnectedPo
         {view.note && <p role="status" className="mt-1 text-[11px] text-[var(--text-muted)]">{t(`bots.connected.note.${view.note}`)}</p>}
         {(failed ?? unsaved) && <p role="alert" className="mt-1 text-[11px] text-[var(--accent-red)]">{failed ?? t(`bots.connected.unsaved.${unsaved}`)}</p>}
       </div>
-    </Row>
+    </SettingRow>
   );
 }
 

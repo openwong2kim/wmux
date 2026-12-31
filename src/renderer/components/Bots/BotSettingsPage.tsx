@@ -2,52 +2,57 @@
 //
 // Every setting of one bot, in one place on the Bots page, in place of its
 // chat (DESIGN.md › Bots › Bot settings page): the chat header's ⚙ and its
-// name pill open it, and so does each bot's row in Settings › Bots. A status
-// strip on top (its state and why, today's use, one Pause or Resume), a
-// section nav, the sections, and a footer Save.
+// name open it, and so does each bot's row in Settings › Bots. One page: the
+// bot, its live line and one Pause or Resume on top, then groups of rows
+// (BotSettingsRow.tsx), the rare ones under Advanced. A row's line says what
+// the owner must know without opening it: a cost, a limit, what leaves this
+// computer, what cannot be undone, who else may ask the bot.
 //
 // Form fields (name, picture, job, repository, limits, models, what its
-// workers run on, the commands switch) are a draft saved by the footer's
-// Save (botSettings.ts settingsSave), disabled until something changed.
-// Actions (Pause / Resume, the engine switch, connections, skills, memory,
-// New conversation, Stop, Delete bot) act at once, as they always have.
-// Leaving with unsaved changes asks first (BotsPage holds the ask).
+// workers run on, web search, the commands switch, who can ask) are a draft
+// saved by the footer's Save (botSettings.ts settingsSave); the footer shows
+// once something changed. Actions (Pause / Resume, the engine switch,
+// connections, Look around, skills, memory, New conversation, Stop, Delete
+// bot) act at once, as they always have. Leaving with unsaved changes asks
+// first (BotsPage holds the ask).
 
 import { SavedFromLine } from './SavedFromLine';
 import BotHandedPanes from './BotHandedPanes';
-import { BotLookAroundRows, useLookAround } from './BotLookAround';
+import { BotLookAroundRow, useLookAround } from './BotLookAround';
 import { BotExportRow, BotFirstOnConfirm } from './BotPackageDialogs';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Input from '../ui/Input';
 import Select from '../ui/Select';
-import Switch from '../ui/Switch';
 import { FOCUS_RING } from '../focusRing';
+import { Icon } from '../icons';
 import { useStore } from '../../stores';
 import { BOT_JOB_MAX, BOT_NAME_MAX, botWebApart, isHermesEngine, isOwnHermesEngine, botTemplate } from '../../../shared/bot';
 import { DEFAULT_BOT_WORKER_AGENT, botWorkerAgentLabel, type BotWorkerAgentOption } from '../../../shared/botWorkerAgent';
 import type { FactoryBotPort, FactoryBotRow } from '../Room/factoryPorts';
 import BotAvatar from '../Room/BotAvatar';
 import { PresenceDot, botActionsFor, botPresence } from '../Room/BotChips';
+import { GroupCard, IconBack, RoundButton } from './BotsParts';
+import { SettingField, SettingRow, SettingsPageContext, type SettingsPageState } from './BotSettingsRow';
 import { botKindLabel } from '../Room/roomFormat';
 import { avatarPickError, pickFolderDialog, repoKeyLabel, templateJob } from '../Settings/FactoryTab';
 import { routineScheduleText, routineStateText, useBotRoutines } from '../Schedules/BotRoutines';
-import { BotEngineLine } from './BotEngineLine';
+import { BotEngineLine, engineName, pickableEngine } from './BotEngineLine';
 import { BrainModelFields, WorkerModelFields } from './BotModelLines';
-import { BotCommands, getBotCommandPort, useBotCommands } from './BotCommands';
+import { BotCommands, BotCommandsSwitch, getBotCommandPort, useBotCommands } from './BotCommands';
 import { BotConnections } from './BotConnections';
 import { BotRecipeChecklist } from './BotRecipes';
 import { BotSkills } from './BotSkills';
 import { BotMemory } from './BotMemory';
 import { BotConnectedFolders } from './BotConnectedFolders';
 import { BotWorkFolder } from './BotWorkFolder';
-import { BotWebHint, HermesWeb } from './BotWebHint';
-import { BotToday, blockerText, parkedText, workerTimeText } from './BotToday';
+import { BotWeb, HermesWeb } from './BotWeb';
+import { BotEngineError, BotToday, blockerText, parkedText, usdText, workerTimeText } from './BotToday';
 import { botBudgetView } from './botBudgetView';
-import { CANNOT_DO_MY_HERMES, botCanDo } from './botsProfile';
-import { botWakesOn, changedFields, settingsEdits, settingsForm, settingsSave, type BotSettingsForm } from './botSettings';
+import { CANNOT_DO_MY_HERMES, botCanDo, unusableBrainModel } from './botsProfile';
+import { botWakesOn, changedFields, settingsEdits, settingsForm, settingsSave, type BotSettingsForm, type SettingsRowId } from './botSettings';
 import { InlineConfirm } from './InlineConfirm';
-import { BotAskers } from './BotAskers';
+import { BotAskers, askersLine } from './BotAskers';
 import { AskerGrantConfirm } from './AskerGrantConfirm';
 import { saveConfirm, type SaveConfirm } from './botAskersForm';
 import { botHandles } from '../../../shared/githubMention';
@@ -63,52 +68,38 @@ type T = (key: string, vars?: Record<string, string | number>) => string;
 /** The bot port verbs the page uses (absent ones show no control). */
 export type BotSettingsPort = Partial<Pick<FactoryBotPort, 'update' | 'act' | 'remove' | 'pickAvatar' | 'setAvatar' | 'workerAgents'>>;
 
-export type BotSettingsSection = 'basics' | 'engine' | 'work' | 'limits' | 'connections' | 'memory' | 'canDo' | 'remove';
+/** The rows under Advanced a link or a refused Save may lead to. */
+const ADVANCED_ROWS: readonly SettingsRowId[] = ['workers'];
 
-const SECTIONS: readonly BotSettingsSection[] = ['basics', 'engine', 'work', 'limits', 'connections', 'memory', 'canDo', 'remove'];
-
-/** The sections a bot's page shows: a My Hermes bot starts no wmux workers
- *  and gets no connections, so Work and Connections are left out. Pure. */
-export function botSettingsSections(row: FactoryBotRow): BotSettingsSection[] {
-  const own = isOwnHermesEngine(row.bot.engine);
-  return SECTIONS.filter((s) => !(own && (s === 'work' || s === 'connections')));
-}
-
-/** Look around's rows (BotLookAround.tsx); nothing until main answers. */
-function LookRows({ botId, t }: { botId: string; t: (key: string, vars?: Record<string, string | number>) => string }) {
+/** Look around's row (BotLookAround.tsx); nothing until main answers. */
+function LookRow({ botId, t }: { botId: string; t: T }) {
   const look = useLookAround(botId);
   if (!look.view) return null;
-  return (
-    <>
-      <BotLookAroundRows botId={botId} view={look.view} t={t} onChange={(next) => void look.set(next)} onLookNow={() => void look.lookNow()} Row={Row} />
-      {look.error && <p role="alert" data-bot-look-error className="m-0 text-[12px] text-[var(--accent-red)]">{look.error}</p>}
-    </>
-  );
+  return <BotLookAroundRow botId={botId} view={look.view} error={look.error} t={t} onChange={(next) => void look.set(next)} onLookNow={() => void look.lookNow()} />;
 }
 
-function Row({ label, htmlFor, hint, children, testId }: { label: string; htmlFor?: string; hint?: React.ReactNode; children: React.ReactNode; testId?: string }) {
+/** A 14px name over one card of rows. */
+function Group({ id, name, children }: { id: string; name: string; children: React.ReactNode }) {
+  const nameId = useId();
   return (
-    <div className="wmux-bot-settings-row" {...(testId ? { 'data-bot-settings-row': testId } : {})}>
-      {htmlFor ? <label htmlFor={htmlFor} className="wmux-bot-settings-label">{label}</label> : <span className="wmux-bot-settings-label">{label}</span>}
-      <div className="min-w-0 flex-1">
-        {children}
-        {hint && <div className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">{hint}</div>}
-      </div>
+    <div data-bot-settings-section={id}>
+      <h3 id={nameId} className="wmux-bot-settings-group">{name}</h3>
+      <GroupCard aria-labelledby={nameId}>{children}</GroupCard>
     </div>
   );
 }
 
-/** The status strip: state and what keeps the bot from new work, today's
- *  turns, worker time and workers, and the one Pause / Resume (Turn on for a
- *  bot that is off). */
-function StatusStrip({ row, port, t, readOnly }: { row: FactoryBotRow; port: BotSettingsPort; t: T; readOnly: boolean }) {
+/** The bot on top: its character and name, one live line (its state and
+ *  today's turns), what keeps it from new work, and the one Pause / Resume
+ *  (Turn on for a bot that is off). */
+function PageTop({ row, port, t, readOnly }: { row: FactoryBotRow; port: BotSettingsPort; t: T; readOnly: boolean }) {
   const [busy, setBusy] = useState(false);
   // A bot added from a file asks before its first turn-on (BotFirstOnConfirm).
   const [firstOn, setFirstOn] = useState(false);
   const view = botBudgetView(row.bot, row.status);
   const actions = botActionsFor(row);
   const presence = useProfilePresenceKey(row);
-  // One state: off, paused by the owner, parked (its reason beside it), or
+  // One state: off, paused by the owner, parked (its reason under it), or
   // on with its presence.
   const parked = !!row.bot.parked || botPresence(row) === 'parked';
   const pausedByOwner = row.bot.enabled && row.bot.parked?.reason === 'human';
@@ -134,32 +125,26 @@ function StatusStrip({ row, port, t, readOnly }: { row: FactoryBotRow; port: Bot
     : !row.bot.enabled ? (update ? { key: 'botsPage.settings.turnOn', id: 'bots-turn-on-bot', go: () => update(row.bot.id, { enabled: true }) } : null)
       : actions.resume ? (act ? { key: 'room.bot.resume', id: 'bots-resume-bot', go: () => act('resume', row.bot.id) } : null)
         : act ? { key: 'botsPage.pause.bot', id: 'bots-pause-bot', go: () => act('park', row.bot.id) } : null;
-  const counts: string[] = [];
-  // A My Hermes bot starts no wmux workers: its worker limits say nothing.
-  const workers = !isOwnHermesEngine(row.bot.engine);
-  for (const line of view.lines) {
-    if (line.id === 'turnsDay') counts.push(t('botsPage.settings.stripTurns', { used: line.used, max: line.used + line.left }));
-    else if (line.id === 'workerTime' && workers) counts.push(t('botsPage.settings.stripWorkerTime', { used: workerTimeText(line.usedMin, t), max: workerTimeText(line.maxMin, t) }));
-    else if (line.id === 'workers' && workers) counts.push(t('botsPage.settings.stripWorkers', { used: line.running, max: line.max }));
-  }
+  const turns = view.lines.find((line) => line.id === 'turnsDay');
   return (
-    <div className="wmux-bot-settings-strip" role="status">
-      <span className="flex items-center gap-1.5 font-[var(--title-weight,500)] text-[var(--text-main)]">
-        <PresenceDot presence={botPresence(row)} />
-        <span data-bots-profile-state {...(pausedByOwner ? { 'data-bots-profile-parked': 'human' } : {})}>{state}</span>
-      </span>
-      {view.blocker && !pausedByOwner && (
-        <span
-          data-bots-profile-blocker={view.blocker.kind}
-          {...(row.bot.parked ? { 'data-bots-profile-parked': row.bot.parked.reason } : {})}
-          className="text-[var(--text-sub)]"
-        >
-          {parkedText(row, t) ?? blockerText(view.blocker, row.bot.name, t)}
-        </span>
+    <div className="wmux-bot-settings-who">
+      <BotAvatar bot={row.bot} size={72} t={t} />
+      <h2>{row.bot.name}</h2>
+      <div role="status">
+        <p className="wmux-bot-settings-live">
+          <PresenceDot presence={botPresence(row)} />
+          <span data-bots-profile-state {...(pausedByOwner ? { 'data-bots-profile-parked': 'human' } : {})}>{state}</span>
+          {turns?.id === 'turnsDay' && <span className="tabular-nums">{`· ${t('botsPage.settings.stripTurns', { used: turns.used, max: turns.used + turns.left })}`}</span>}
+        </p>
+        {view.blocker && !pausedByOwner && (
+          <p data-bots-profile-blocker={view.blocker.kind} {...(row.bot.parked ? { 'data-bots-profile-parked': row.bot.parked.reason } : {})}>
+            {parkedText(row, t) ?? blockerText(view.blocker, row.bot.name, t)}
+          </p>
+        )}
+      </div>
+      {button && (
+        <Button size="sm" variant={button.id === 'bots-pause-bot' ? 'secondary' : 'primary'} className="wmux-bot-settings-pause" data-testid={button.id} disabled={busy} onClick={() => (button.id === 'bots-turn-on-bot' && row.bot.fromFile ? setFirstOn(true) : void run(button.go))}>{t(button.key)}</Button>
       )}
-      {counts.map((c) => <span key={c} className="tabular-nums text-[var(--text-sub)]">{c}</span>)}
-      <span className="flex-1" />
-      {button && <Button size="sm" variant="secondary" data-testid={button.id} disabled={busy} onClick={() => (button.id === 'bots-turn-on-bot' && row.bot.fromFile ? setFirstOn(true) : void run(button.go))}>{t(button.key)}</Button>}
       {firstOn && button && (
         <BotFirstOnConfirm name={row.bot.name} triggers={row.bot.triggers} engine={row.bot.engine} template={row.bot.template} importedApp={row.bot.importedFrom?.app} t={t} onCancel={() => setFirstOn(false)} onTurnOn={() => { setFirstOn(false); if (update) void run(() => update(row.bot.id, { enabled: true, fromFileConfirmed: true })); }} />
       )}
@@ -202,8 +187,8 @@ function useTrustedAuthors(read: boolean): string[] | null {
 }
 
 export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, stopPort, readOnly = false, onBack, onDirtyChange, leaveAsk, pickFolder = pickFolderDialog }: {
-  /** The section to open at. */
-  openAt?: { section?: BotSettingsSection; nonce: number } | null;
+  /** The row to open at. */
+  openAt?: { section?: SettingsRowId; nonce: number } | null;
   row: FactoryBotRow;
   /** Its live workers (the strip's count and the profile's Today). */
   workers: readonly BotWorker[];
@@ -235,13 +220,22 @@ export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, 
   const edit = (patch: Partial<BotSettingsForm>) => setEdits((cur) => ({ ...cur, ...patch }));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const sections = botSettingsSections(row);
+  // A bot on the owner's own Hermes starts no wmux workers, gets no
+  // connections and schedules no routines: those rows are left out.
   const ownHermes = isOwnHermesEngine(bot.engine);
-  const workerOptions = useWorkerAgents(sections.includes('work') ? port.workerAgents : undefined);
-  const routines = (useBotRoutines()?.routines ?? []).filter((r) => r.botId === id);
+  const workerOptions = useWorkerAgents(ownHermes ? undefined : port.workerAgents);
+  const readRoutines = useBotRoutines();
+  const routines = readRoutines && !readRoutines.failed ? readRoutines.routines.filter((r) => r.botId === id) : null;
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [active, setActive] = useState<BotSettingsSection>('basics');
-  const trusted = useTrustedAuthors(sections.includes('work'));
+  // The row a link, a refused Save or the engine's error leads to.
+  const [ask, setAsk] = useState<SettingsPageState['ask']>(null);
+  const [advanced, setAdvanced] = useState(false);
+  const advancedId = useId();
+  const show = (to: SettingsRowId) => {
+    if (ADVANCED_ROWS.includes(to)) setAdvanced(true);
+    setAsk((cur) => ({ row: to, nonce: (cur?.nonce ?? 0) + 1 }));
+  };
+  const trusted = useTrustedAuthors(!ownHermes);
   // Every bot it could hand work to, in any workspace.
   const allBots = useFactoryBots(null);
   // Who Save would let in, waiting on the reach confirm.
@@ -254,7 +248,7 @@ export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, 
   // `confirmed`: the confirm's key; a save whose additions changed since asks again.
   const save = async (confirmed?: string) => {
     const plan = settingsSave(bot, base, form, startingJob, t);
-    if (!plan.ok) { setError(plan.error); return; }
+    if (!plan.ok) { setError(plan.error); show(plan.row); return; }
     const ask = plan.patch.askers !== undefined || plan.patch.repoFolder ? whoSaveLetsIn() : null;
     if (ask && ask.key !== confirmed) { setGrantAsk(ask); return; }
     setGrantAsk(null);
@@ -303,31 +297,22 @@ export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, 
     }
   };
 
-  // A link may lead to one section (an approval card's "Open its memory").
+  // A link may lead to one row (an approval card's "Open its memory").
   useEffect(() => {
-    if (openAt?.section) goTo(openAt.section, 'auto');
+    if (openAt?.section) show(openAt.section);
   // Once, for each time it is asked.
   }, [openAt]);
 
-  // The nav marks the section at the top of the scroll; a click scrolls to it.
-  const onScroll = () => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const top = el.getBoundingClientRect().top;
-    // Scrolled to the end: the last section, however short.
-    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) { setActive(sections[sections.length - 1]); return; }
-    let current: BotSettingsSection = sections[0];
-    for (const s of sections) {
-      const sec = el.querySelector<HTMLElement>(`[data-bot-settings-section="${s}"]`);
-      if (sec && sec.getBoundingClientRect().top - top <= 24) current = s;
-    }
-    setActive(current);
-  };
-  const goTo = (s: BotSettingsSection, behavior: ScrollBehavior = 'smooth') => {
-    setActive(s);
-    scrollRef.current?.querySelector<HTMLElement>(`[data-bot-settings-section="${s}"]`)?.scrollIntoView({ block: 'start', behavior });
-  };
-
+  // The footer goes with its last change: the focus it held stays on the page.
+  const footer = dirty || saving || error !== null || leaveAsk !== null;
+  const footRef = useRef<HTMLDivElement>(null);
+  const footHeld = useRef(false);
+  useEffect(() => {
+    const now = document.activeElement;
+    // A button that turned off as it was pressed has already lost it.
+    if (!footer && footHeld.current && (now === document.body || footRef.current?.contains(now))) scrollRef.current?.focus({ preventScroll: true });
+    footHeld.current = false;
+  }, [footer]);
   const shownAvatar = form.picture === undefined ? bot.avatar : form.picture ?? undefined;
   const ownJob = !!bot.job;
   const canDo = botCanDo(bot);
@@ -343,157 +328,134 @@ export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, 
     if (!o.supported) return t('botsPage.profile.workersUnavailable', { name: o.label });
     return o.installed ? o.label : t('botsPage.profile.workersNotInstalled', { name: o.label });
   };
-  const heading = (s: BotSettingsSection) => <h3 className="wmux-bot-settings-heading">{t(`botsPage.settings.section.${s}`)}</h3>;
+  const template = botKindLabel(bot, t);
+  const wakes = botWakesOn(bot.triggers).map((k) => t(k));
+  const searches = isHermesEngine(bot.engine) || form.web === true;
+  const unusable = unusableBrainModel(bot.engine);
+  const today = botBudgetView(bot, row.status).lines;
+  const turnsToday = today.find((line) => line.id === 'turnsDay');
+  const costToday = today.find((line) => line.id === 'cost');
+  const usedLine = [
+    turnsToday?.id === 'turnsDay' && t('botsPage.settings.usedToday', { used: turnsToday.used }),
+    costToday?.id === 'cost' && t('botsPage.settings.costToday', { cost: usdText(costToday.dayUsd) }),
+  ].filter(Boolean).join(' · ');
+  const none = t('botsPage.settings.none');
+  const repoName = form.repoFolder ?? (bot.repo ? repoKeyLabel(bot.repo.repoKey) : null);
 
   return (
-    <section className="wmux-bots-chat wmux-bot-settings" data-bot-settings={id} aria-label={t('botsPage.settings.title', { name: bot.name })}>
-      <div className="wmux-bots-chat-head wmux-bot-settings-head">
-        <button type="button" data-bot-settings-back onClick={onBack} aria-label={t('botsPage.settings.back')} title={t('botsPage.settings.back')} className={`wmux-bots-back wmux-bot-settings-back ${FOCUS_RING}`}>
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="9,2.5 4.5,7 9,11.5" /></svg>
-        </button>
-        <span className="min-w-0 truncate text-[13px] font-[var(--title-weight,500)] text-[var(--text-main)]">{bot.name}</span>
-        <span className="shrink-0 text-[13px] text-[var(--text-muted)]">{`· ${t('botsPage.settings.short')}`}</span>
-      </div>
-      <StatusStrip row={row} port={port} t={t} readOnly={readOnly} />
-      <div className="wmux-bot-settings-body">
-        <nav className="wmux-bot-settings-nav" aria-label={t('botsPage.settings.sections')}>
-          {sections.map((s) => (
-            <button key={s} type="button" data-bot-settings-nav={s} aria-current={active === s ? 'true' : undefined} onClick={() => goTo(s)} className={`wmux-bot-settings-nav-item ${FOCUS_RING}`}>
-              {t(`botsPage.settings.section.${s}`)}
-            </button>
-          ))}
-        </nav>
-        <div ref={scrollRef} className="wmux-bot-settings-scroll" onScroll={onScroll} data-bots-profile={id}>
-          <fieldset disabled={readOnly || saving} className="wmux-bot-settings-form">
-            <section data-bot-settings-section="basics" className="wmux-bot-settings-section">
-              {heading('basics')}
-              <Row label={t('settings.factory.botName')} htmlFor="bot-settings-name">
-                <div className="flex items-center gap-3">
-                  <span data-testid="factory-picture-preview" className="inline-flex shrink-0"><BotAvatar bot={{ ...bot, avatar: shownAvatar }} size={30} t={t} /></span>
-                  <Input id="bot-settings-name" data-testid="bot-settings-name" value={form.name} maxLength={BOT_NAME_MAX} onChange={(e) => edit({ name: e.target.value })} className="min-w-0 flex-1 text-[13px]" />
-                </div>
-                {port.pickAvatar && port.setAvatar && (
-                  <div className="mt-1.5 flex items-center gap-1.5">
-                    <Button size="sm" variant="secondary" data-testid="factory-picture-choose" onClick={() => void pickPicture()}>{t('settings.factory.changePicture')}</Button>
-                    {shownAvatar && <Button size="sm" variant="ghost" data-testid="factory-picture-remove" onClick={() => edit({ picture: null })}>{t('settings.factory.removePicture')}</Button>}
-                  </div>
-                )}
-              </Row>
-              <Row
-                label={t('botsPage.profile.job')}
-                htmlFor="bot-settings-job"
-                testId="job"
-                hint={<span data-bots-profile-job-default={ownJob ? undefined : ''}>{ownJob || !startingJob ? t('botsPage.settings.jobHint') : t('botsPage.settings.jobStarting', { template: botKindLabel(bot, t) })}</span>}
-              >
-                <textarea
-                  id="bot-settings-job"
-                  data-testid="bots-profile-job-input"
-                  value={form.job}
-                  rows={4}
-                  maxLength={BOT_JOB_MAX}
-                  placeholder={t('botsPage.profile.noJob')}
-                  onChange={(e) => edit({ job: e.target.value })}
-                  onKeyDown={(e) => e.stopPropagation()}
-                  className={`w-full rounded-[6px] border border-[var(--line)] focus:border-[var(--line-strong)] bg-transparent px-2 py-1.5 text-[13px] text-[var(--text-main)] outline-none ${FOCUS_RING}`}
-                />
-                {bot.job && <SavedFromLine botId={id} texts={[bot.job]} t={t} disabled={readOnly || form.job !== bot.job} />}
-              </Row>
-              <Row label={t('botsPage.profile.workspace')}><span data-bot-settings-workspace className="wmux-bot-settings-value">{workspaceName}</span></Row>
-              <BotWorkFolder botId={bot.id} name={bot.name} t={t} Row={Row} />
-              <BotConnectedFolders key={bot.id} botId={bot.id} t={t} Row={Row} />
-              <Row label={t('botsPage.profile.repo')} testId="repo" hint={bot.repo ? undefined : <span data-bots-profile-repo-hint>{t('botsPage.profile.repoHint')}</span>}>
-                <div className="flex min-w-0 items-center gap-2 text-[13px]" data-bots-profile-repo>
-                  {(form.repoFolder || bot.repo) && <span data-bots-profile-repo-key className="wmux-bot-settings-value min-w-0 truncate" title={form.repoFolder ?? bot.repo?.repoPath}>
-                    {form.repoFolder ?? (bot.repo ? repoKeyLabel(bot.repo.repoKey) : '')}
-                  </span>}
-                  <Button size="sm" variant={bot.repo || form.repoFolder ? 'ghost' : 'secondary'} data-testid="bots-profile-repo-change" onClick={() => void pickRepo()}>
-                    {t(bot.repo || form.repoFolder ? 'settings.factory.addBotChangeFolder' : 'settings.factory.addBotConnectRepo')}
-                  </Button>
-                </div>
-              </Row>
-            </section>
+    <SettingsPageContext.Provider value={{ locked: readOnly || saving, ask }}>
+    <section className="wmux-bots-chat wmux-bots-look wmux-bot-settings" data-bot-settings={id} aria-label={t('botsPage.settings.title', { name: bot.name })}>
+      <RoundButton label={t('botsPage.settings.back')} data-bot-settings-back className="wmux-bot-settings-back" onClick={onBack}><IconBack /></RoundButton>
+      <div ref={scrollRef} tabIndex={-1} className="wmux-bot-settings-scroll" data-bots-profile={id}>
+        <div className="wmux-bot-settings-page">
+          <PageTop row={row} port={port} t={t} readOnly={readOnly} />
+          <BotEngineError row={row} act={update ? port.act : undefined} t={t} {...(!readOnly && pickableEngine(bot.engine) ? { onChangeEngine: () => show('engine') } : {})} />
 
-            <section data-bot-settings-section="engine" className="wmux-bot-settings-section">
-              {heading('engine')}
-              <BotEngineLine row={row} t={t} />
-              <Row label={t('botsPage.models.thinksOn')}>
-                <BrainModelFields engine={bot.engine} model={form.brainModel} effort={form.brainEffort} onModel={(m) => edit({ brainModel: m })} onEffort={(e) => edit({ brainEffort: e })} t={t} />
-              </Row>
-            </section>
-
-            {sections.includes('work') && (
-              <section data-bot-settings-section="work" className="wmux-bot-settings-section">
-                {heading('work')}
-                <Row label={t('botsPage.profile.workersRunOn')} htmlFor="bot-settings-workers-engine">
-                  <Select
-                    id="bot-settings-workers-engine"
-                    data-testid="bots-profile-workers-engine"
-                    value={form.workerAgent}
-                    disabled={!port.workerAgents || workerOptions === null}
-                    onChange={(e) => edit({ workerAgent: e.target.value, workerModel: '', workerEffort: '' })}
-                  >
-                    <option value="">{t('botsPage.profile.workersDefault', { name: botWorkerAgentLabel(DEFAULT_BOT_WORKER_AGENT) })}</option>
-                    {agentChoices.map((o) => <option key={o.agent} value={o.agent} disabled={!o.installed || !o.supported}>{agentText(o)}</option>)}
-                  </Select>
-                </Row>
-                <Row label={t('botsPage.models.workerModel')}>
-                  <WorkerModelFields agent={form.workerAgent} model={form.workerModel} effort={form.workerEffort} onModel={(m) => edit({ workerModel: m })} onEffort={(e) => edit({ workerEffort: e })} t={t} />
-                </Row>
-                <BotCommands row={row} t={t} {...(form.commands !== null ? { enabled: form.commands } : {})} onEnabledChange={(v) => edit({ commands: v })} />
-                {form.web !== null && (
-                  <Row label={t('bots.web.label')} hint={<BotWebHint offer={bot.web !== true} t={t} />} testId="web">
-                    <div className="flex items-center gap-2 text-[12px]">
-                      <span className="min-w-0 flex-1 text-[var(--text-main)]">{t('bots.web.switch')}</span>
-                      <Switch checked={form.web} aria-label={t('bots.web.switch')} data-testid="bot-web-switch" onCheckedChange={(v) => edit({ web: v })} />
-                    </div>
-                  </Row>
-                )}
-                {isHermesEngine(bot.engine) && !isOwnHermesEngine(bot.engine) && (
-                  <Row label={t('bots.web.label')} hint={botWebApart(bot) ? <BotWebHint offer={false} hermes t={t} /> : t('bots.web.hermes.hint')} testId="web">
-                    <HermesWeb botId={bot.id} apart={botWebApart(bot)} update={update} t={t} />
-                  </Row>
-                )}
-                <LookRows botId={bot.id} t={t} />
-                <Row label={t('botsPage.askers.title')} testId="askers">
-                  <BotAskers bot={bot} value={form.askers} onChange={(next) => edit({ askers: next })} trusted={trusted} t={t} handle={botHandles(allBots.map((r) => r.bot)).get(bot.id)} />
-                </Row>
-                <Row label={t('hand.settings.label')} testId="handed">
-                  <BotHandedPanes botId={bot.id} t={t} />
-                </Row>
-                <Row label={t('botsPage.settings.wakesOn')} testId="wakes">
-                  <p data-bot-settings-wakes className="wmux-bot-settings-value">{botWakesOn(bot.triggers).map((k) => t(k)).join(' · ')}</p>
-                  {routines.length > 0 && (
-                    <ul className="mt-1 space-y-0.5 text-[12px]" data-bots-profile-routines>
-                      {routines.map((r) => (
-                        <li key={r.id} data-bot-routine={r.id} className="min-w-0">
-                          {/* Opens Schedules with this routine selected, where it is run, paused or
-                              deleted. A link, not a button: the form's fieldset is disabled while the
-                              profile is read-only or saving, and looking at a routine changes nothing. */}
-                          <a
-                            href="#"
-                            className={`block max-w-full truncate rounded text-left hover:underline ${FOCUS_RING} ${r.state !== 'active' ? 'text-[var(--text-muted)]' : 'text-[var(--text-sub)]'}`}
-                            onClick={(e) => { e.preventDefault(); useStore.getState().openRoutineInSchedules(r.id); }}
-                            data-bot-routine-open
-                          >
-                            {`${r.title} · ${routineScheduleText(r.schedule)} · ${routineStateText(r)}`}
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </Row>
-              </section>
+          <Group id="canDo" name={t('botsPage.settings.section.canDo')}>
+            {!ownHermes && commandsView && form.commands !== null && <BotCommandsSwitch view={commandsView} checked={form.commands} onChange={(v) => edit({ commands: v })} t={t} />}
+            {form.web !== null && <BotWeb checked={form.web} onChange={(v) => edit({ web: v })} t={t} />}
+            {isHermesEngine(bot.engine) && !ownHermes && <HermesWeb botId={id} apart={botWebApart(bot)} update={update} t={t} />}
+            {!ownHermes && <LookRow botId={id} t={t} />}
+            {!ownHermes && (
+              <SettingRow id="askers" name={t('botsPage.askers.title')} value={t(`botsPage.askers.mode.${form.askers.mode}`)} line={askersLine(bot, form.askers, trusted, t)}>
+                <BotAskers bot={bot} value={form.askers} onChange={(next) => edit({ askers: next })} trusted={trusted} t={t} handle={botHandles(allBots.map((r) => r.bot)).get(id)} />
+              </SettingRow>
             )}
+            <BotHandedPanes botId={id} held t={t} />
+            <SettingRow id="all" name={t('botsPage.settings.canDoAll')} line={ownHermes ? <span data-cannot-do>{t(CANNOT_DO_MY_HERMES)}</span> : undefined}>
+              <ul className="space-y-1" data-bots-profile-can-do>
+                {canDo.map((key) => <li key={key} data-can-do={key}>{t(key)}</li>)}
+              </ul>
+              {!ownHermes && isHermesEngine(bot.engine) && <p>{t('botsPage.hermes.canDo')}</p>}
+            </SettingRow>
+          </Group>
 
-            <section data-bot-settings-section="limits" className="wmux-bot-settings-section">
-              {heading('limits')}
-              {([
-                ['perDay', 'settings.factory.turnsPerDay', undefined],
-                ['perHour', 'settings.factory.turnsPerHour', t('settings.factory.noHourlyLimit')],
-                ['workers', 'settings.factory.workers', undefined],
-              ] as const).filter(([key]) => !(ownHermes && key === 'workers')).map(([key, label, placeholder]) => (
-                <Row key={key} label={t(label)} htmlFor={`bot-settings-${key}`}>
-                  <div className="w-[120px]">
+          <Group id="connections" name={t('botsPage.settings.section.connections')}>
+            {!ownHermes && <BotRecipeChecklist bot={bot} t={t} />}
+            {!ownHermes && <BotConnections row={row} t={t} />}
+            <SettingRow id="repo" name={t('botsPage.profile.repo')} value={repoName ? <span data-bots-profile-repo-key title={form.repoFolder ?? bot.repo?.repoPath}>{repoName}</span> : none}>
+              {!bot.repo && <p data-bots-profile-repo-hint>{t('botsPage.profile.repoHint')}</p>}
+              <div data-bots-profile-repo>
+                <Button size="sm" variant="secondary" data-testid="bots-profile-repo-change" onClick={() => void pickRepo()}>
+                  {t(repoName ? 'settings.factory.addBotChangeFolder' : 'settings.factory.addBotConnectRepo')}
+                </Button>
+              </div>
+            </SettingRow>
+            <BotConnectedFolders key={id} botId={id} t={t} searches={searches} />
+            <BotWorkFolder botId={id} name={bot.name} t={t} />
+          </Group>
+
+          <Group id="memory" name={t('botsPage.settings.section.memory')}>
+            <BotMemory row={row} t={t} />
+            <BotSkills row={row} t={t} />
+            {!ownHermes && routines && (routines.length === 0
+              ? <SettingRow id="routines" name={t('botsPage.settings.routines')} value={none} />
+              : (
+                <SettingRow id="routines" name={t('botsPage.settings.routines')} value={routines.length === 1 ? routines[0].title : t('botsPage.settings.count', { count: routines.length })}>
+                  <ul className="space-y-1" data-bots-profile-routines>
+                    {routines.map((r) => (
+                      <li key={r.id} data-bot-routine={r.id} className="min-w-0">
+                        {/* Opens Schedules with this routine selected, where it is run, paused or
+                            deleted. A link, not a button: the row's fieldset is disabled while the
+                            page is read-only or saving, and looking at a routine changes nothing. */}
+                        <a
+                          href="#"
+                          className={`block max-w-full truncate rounded text-left hover:underline ${FOCUS_RING} ${r.state !== 'active' ? 'text-[var(--text-muted)]' : ''}`}
+                          onClick={(e) => { e.preventDefault(); useStore.getState().openRoutineInSchedules(r.id); }}
+                          data-bot-routine-open
+                        >
+                          {`${r.title} · ${routineScheduleText(r.schedule)} · ${routineStateText(r)}`}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </SettingRow>
+              ))}
+          </Group>
+
+          <Group id="basics" name={t('botsPage.settings.section.basics')}>
+            <SettingRow id="name" name={t('botsPage.settings.nameAndPicture')} value={form.name}>
+              <div className="flex items-center gap-3">
+                <span data-testid="factory-picture-preview" className="inline-flex shrink-0"><BotAvatar bot={{ ...bot, avatar: shownAvatar }} size={36} t={t} /></span>
+                <Input id="bot-settings-name" data-testid="bot-settings-name" aria-label={t('settings.factory.botName')} value={form.name} maxLength={BOT_NAME_MAX} onChange={(e) => edit({ name: e.target.value })} className="min-w-0 flex-1" />
+              </div>
+              {port.pickAvatar && port.setAvatar && (
+                <div className="flex items-center gap-2">
+                  <Button size="sm" variant="secondary" data-testid="factory-picture-choose" onClick={() => void pickPicture()}>{t('settings.factory.changePicture')}</Button>
+                  {shownAvatar && <Button size="sm" variant="ghost" data-testid="factory-picture-remove" onClick={() => edit({ picture: null })}>{t('settings.factory.removePicture')}</Button>}
+                </div>
+              )}
+            </SettingRow>
+            <SettingRow id="job" name={t('botsPage.profile.job')} value={startingJob && form.job.trim() === startingJob.trim() ? template : form.job.trim().split('\n')[0] || none}>
+              <textarea
+                id="bot-settings-job"
+                data-testid="bots-profile-job-input"
+                aria-label={t('botsPage.profile.job')}
+                value={form.job}
+                rows={5}
+                maxLength={BOT_JOB_MAX}
+                placeholder={t('botsPage.profile.noJob')}
+                onChange={(e) => edit({ job: e.target.value })}
+                onKeyDown={(e) => e.stopPropagation()}
+                className={`ui-input ${FOCUS_RING}`}
+              />
+              <p data-bots-profile-job-default={ownJob ? undefined : ''}>{ownJob || !startingJob ? t('botsPage.settings.jobHint') : t('botsPage.settings.jobStarting', { template })}</p>
+              {bot.job && <SavedFromLine botId={id} texts={[bot.job]} t={t} disabled={readOnly || form.job !== bot.job} />}
+            </SettingRow>
+            <SettingRow id="engine" name={t('botsPage.engine.label')} value={engineName(bot.engine, t)} line={unusable !== null ? t('botsPage.models.storedInvalid', { model: unusable }) : undefined}>
+              <BotEngineLine row={row} t={t} />
+              <SettingField label={t('botsPage.models.thinksOn')}>
+                <BrainModelFields engine={bot.engine} model={form.brainModel} effort={form.brainEffort} onModel={(m) => edit({ brainModel: m })} onEffort={(e) => edit({ brainEffort: e })} t={t} />
+              </SettingField>
+            </SettingRow>
+            <SettingRow id="limits" name={t('botsPage.settings.section.limits')} value={t('botsPage.settings.turnsADay', { count: form.perDay })} line={usedLine || undefined}>
+              <div className="flex flex-wrap gap-3">
+                {([
+                  ['perDay', 'settings.factory.turnsPerDay', undefined],
+                  ['perHour', 'settings.factory.turnsPerHour', t('settings.factory.noHourlyLimit')],
+                  ['workers', 'settings.factory.workers', undefined],
+                ] as const).filter(([key]) => !(ownHermes && key === 'workers')).map(([key, label, placeholder]) => (
+                  <SettingField key={key} label={t(label)} htmlFor={`bot-settings-${key}`}>
                     <Input
                       id={`bot-settings-${key}`}
                       data-testid={`bot-settings-${key}`}
@@ -502,55 +464,81 @@ export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, 
                       value={form[key]}
                       {...(placeholder ? { placeholder } : {})}
                       onChange={(e) => edit({ [key]: e.target.value })}
-                      className="text-[13px]"
                     />
-                  </div>
-                </Row>
-              ))}
-              {!ownHermes && <p className="text-[11px] text-[var(--text-muted)]">{t('botsPage.settings.limitsHint', { time: workerTimeText(Math.round(bot.budget.maxWorkerHoursPerDay * 60), t) })}</p>}
-              <BotToday row={row} act={update ? port.act : undefined} liveWorkers={workers.length} t={t} underStrip workerLines={!ownHermes} />
-            </section>
+                  </SettingField>
+                ))}
+              </div>
+              {!ownHermes && <p>{t('botsPage.settings.limitsHint', { time: workerTimeText(Math.round(bot.budget.maxWorkerHoursPerDay * 60), t) })}</p>}
+              <BotToday row={row} liveWorkers={workers.length} t={t} workerLines={!ownHermes} />
+            </SettingRow>
+          </Group>
 
-            {sections.includes('connections') && (
-              <section data-bot-settings-section="connections" className="wmux-bot-settings-section">
-                {heading('connections')}
-                <BotRecipeChecklist bot={bot} t={t} />
-                <BotConnections row={row} t={t} />
-              </section>
+          <Group id="more" name={t('botsPage.settings.section.more')}>
+            {!readOnly && (
+              <div className="wmux-bot-settings-act">
+                <StopBot row={row} port={stopPort} t={t} />
+                {/* Beside the Pause on top: what this one does more. */}
+                {stopPort.stopBot && bot.enabled && <p data-stop-line className="wmux-bot-settings-line">{t('botsPage.settings.stopLine')}</p>}
+              </div>
             )}
+            <button type="button" data-bot-settings-advanced aria-expanded={advanced} aria-controls={advancedId} onClick={() => setAdvanced((v) => !v)} className={`wmux-bot-settings-head ${FOCUS_RING}`}>
+              <span className="wmux-bot-settings-text">
+                <span className="wmux-bot-settings-name">{t('botsPage.settings.section.advanced')}</span>
+                <span className="wmux-bot-settings-line">{t(ownHermes ? 'botsPage.settings.advancedLineOwn' : 'botsPage.settings.advancedLine')}</span>
+              </span>
+              <span aria-hidden="true" className="wmux-bot-settings-chevron" data-open={advanced || undefined}><Icon size={14}><polyline points="5.2,3 9.2,7 5.2,11" /></Icon></span>
+            </button>
+          </Group>
 
-            <section data-bot-settings-section="memory" className="wmux-bot-settings-section">
-              {heading('memory')}
-              <BotSkills row={row} t={t} />
-              <BotMemory row={row} t={t} />
-            </section>
-
-            <section data-bot-settings-section="canDo" className="wmux-bot-settings-section" data-bots-profile-can-do>
-              {heading('canDo')}
-              <ul className="space-y-0.5 text-[13px] text-[var(--text-main)]">
-                {canDo.map((key) => <li key={key} data-can-do={key}>{t(key)}</li>)}
-              </ul>
-              {ownHermes && <p data-cannot-do className="text-[12px] text-[var(--text-muted)]">{t(CANNOT_DO_MY_HERMES)}</p>}
-              {/* A My Hermes bot has no Work section, but can still be handed panes. */}
-              {ownHermes && (
-                <Row label={t('hand.settings.label')} testId="handed">
-                  <BotHandedPanes botId={bot.id} t={t} />
-                </Row>
+          <div id={advancedId} hidden={!advanced} className="wmux-bot-settings-advanced">
+            <GroupCard data-bot-settings-section="advanced" aria-label={t('botsPage.settings.section.advanced')}>
+              {!ownHermes && (
+                <SettingRow id="workers" name={t('botsPage.settings.workers')} value={botWorkerAgentLabel(form.workerAgent || DEFAULT_BOT_WORKER_AGENT)}>
+                  <SettingField label={t('botsPage.profile.workersRunOn')} htmlFor="bot-settings-workers-engine">
+                    <Select
+                      id="bot-settings-workers-engine"
+                      data-testid="bots-profile-workers-engine"
+                      value={form.workerAgent}
+                      disabled={!port.workerAgents || workerOptions === null}
+                      onChange={(e) => edit({ workerAgent: e.target.value, workerModel: '', workerEffort: '' })}
+                    >
+                      <option value="">{t('botsPage.profile.workersDefault', { name: botWorkerAgentLabel(DEFAULT_BOT_WORKER_AGENT) })}</option>
+                      {agentChoices.map((o) => <option key={o.agent} value={o.agent} disabled={!o.installed || !o.supported}>{agentText(o)}</option>)}
+                    </Select>
+                  </SettingField>
+                  <SettingField label={t('botsPage.models.workerModel')}>
+                    <WorkerModelFields agent={form.workerAgent} model={form.workerModel} effort={form.workerEffort} onModel={(m) => edit({ workerModel: m })} onEffort={(e) => edit({ workerEffort: e })} t={t} />
+                  </SettingField>
+                </SettingRow>
               )}
-              {!ownHermes && isHermesEngine(bot.engine) && <p className="text-[12px] text-[var(--text-muted)]">{t('botsPage.hermes.canDo')}</p>}
-            </section>
-          </fieldset>
-
-          <section data-bot-settings-section="remove" className="wmux-bot-settings-section wmux-bot-settings-form">
-            {heading('remove')}
-            {!readOnly && <StopBot row={row} port={stopPort} t={t} />}
-            {!readOnly && <BotExportRow botId={row.bot.id} t={t} />}
-            <DeleteBot row={row} port={port.remove ? { remove: port.remove } : undefined} t={t} />
-          </section>
+              {!ownHermes && (
+                <SettingRow id="wakes" name={t('botsPage.settings.wakesOn')} value={t('botsPage.settings.count', { count: wakes.length })}>
+                  <p data-bot-settings-wakes>{wakes.join(' · ')}</p>
+                </SettingRow>
+              )}
+              {!ownHermes && <BotCommands row={row} t={t} />}
+              <BotHandedPanes botId={id} held={false} t={t} />
+              <SettingRow id="workspace" name={t('botsPage.profile.workspace')} value={<span data-bot-settings-workspace>{workspaceName}</span>} />
+              {!readOnly && <BotExportRow botId={id} t={t} />}
+              {port.remove && (
+                <div className="wmux-bot-settings-act">
+                  <p className="wmux-bot-settings-line">{t('botsPage.settings.deleteLine')}</p>
+                  <DeleteBot row={row} port={{ remove: port.remove }} t={t} />
+                </div>
+              )}
+            </GroupCard>
+          </div>
         </div>
       </div>
       {!readOnly && (
-        <div className="wmux-bot-settings-foot" data-bot-settings-foot>
+        <div
+          ref={footRef}
+          hidden={!footer}
+          className="wmux-bot-settings-foot"
+          data-bot-settings-foot
+          onFocus={() => { footHeld.current = true; }}
+          onBlur={(e) => { if (e.relatedTarget) footHeld.current = false; }}
+        >
           {leaveAsk ? (
             <div className="w-full">
               <InlineConfirm
@@ -569,7 +557,7 @@ export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, 
               <span className="min-w-0 flex-1 text-[12px] text-[var(--text-muted)]">
                 {error ? <span role="alert" className="text-[var(--accent-red)]">{error}</span> : t('botsPage.settings.applyNext')}
               </span>
-              <Button size="sm" variant="ghost" data-testid="bot-settings-cancel" disabled={!dirty || saving} onClick={() => { setEdits({}); setError(null); }}>{t('settings.factory.cancel')}</Button>
+              <Button size="sm" variant="ghost" data-testid="bot-settings-cancel" disabled={!(dirty || error) || saving} onClick={() => { setEdits({}); setError(null); }}>{t('settings.factory.cancel')}</Button>
               <Button size="sm" variant="primary" data-testid="bot-settings-save" disabled={!dirty || saving || !port.update} onClick={() => void save()}>{t('settings.factory.save')}</Button>
             </>
           )}
@@ -592,5 +580,6 @@ export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, 
         />
       )}
     </section>
+    </SettingsPageContext.Provider>
   );
 }

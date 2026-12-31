@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The profile's Today block renders each limit and, on top, the line that
-// says what stops the bot (with Resume while it is parked).
+// Today renders each limit; an engine error has a card with its fix; the
+// chat's line says what stops the bot (with Resume while it is parked).
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,7 +8,8 @@ import type { FactoryBotRow } from '../../Room/factoryPorts';
 import { DEFAULT_BOT_BUDGETS, type BotProfile, type BotStatus } from '../../../../shared/bot';
 import { en } from '../../../i18n/locales/en';
 import { useStore } from '../../../stores';
-import { BotParkedLine, BotToday } from '../BotToday';
+import { botBudgetView } from '../botBudgetView';
+import { BotEngineError, BotParkedLine, BotToday, blockerText } from '../BotToday';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -45,9 +46,9 @@ afterEach(() => {
 describe('BotToday', () => {
   it('shows each limit and says the reviewer is out of worker time, not stuck', () => {
     act(() => root.render(<BotToday row={row()} t={t} />));
-    const blocker = host.querySelector('[data-bots-profile-blocker]');
-    expect(blocker?.getAttribute('data-bots-profile-blocker')).toBe('workerTime');
-    expect(blocker?.textContent).toBe('Reviewer has used its worker hours for today');
+    const blocker = botBudgetView(row().bot, row().status).blocker;
+    expect(blocker?.kind).toBe('workerTime');
+    expect(blockerText(blocker!, 'Reviewer', t)).toBe('Reviewer has used its worker hours for today');
     expect(host.querySelector('[data-bots-profile-turns]')?.textContent).toBe('174 used · 26 left');
     const line = (id: string) => host.querySelector(`[data-bots-today-line="${id}"]`);
     expect(line('workerTime')?.textContent).toBe('Worker time6h of 6h');
@@ -56,7 +57,6 @@ describe('BotToday', () => {
     expect(line('turnsDay')?.getAttribute('data-reached')).toBeNull();
     expect(line('workers')?.textContent).toBe('Worker slots in use0 of 1');
     expect(line('queue')?.textContent).toBe('Queue50 of 50');
-    expect(host.querySelector('[data-testid="bots-resume-bot"]')).toBeNull();
   });
 
   it('names the slots held by tasks in review, so the cap line agrees with Workers now', () => {
@@ -72,29 +72,18 @@ describe('BotToday', () => {
     expect(host.querySelector('[data-bots-today-line="workers"]')?.textContent).toBe('Worker slots in use2 of 3');
   });
 
-  it('a parked bot\'s line says why and Resume resumes it', async () => {
-    const actFn = vi.fn(async () => ({ ok: true }));
-    const r = row({ parked: { reason: 'human', at: 1 } }, { presence: 'parked' });
-    act(() => root.render(<BotToday row={r} act={actFn} t={t} />));
-    const blocker = host.querySelector('[data-bots-profile-parked="human"]');
-    expect(blocker?.textContent).toContain('Paused by you.');
-    await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="bots-resume-bot"]')!.click(); });
-    expect(actFn).toHaveBeenCalledWith('resume', 'bot-0000000a');
-  });
-
-  it('a bot paused during its running turn offers Resume', () => {
-    const r = row({ parked: { reason: 'human', at: 1 } }, { presence: 'running' });
-    act(() => root.render(<BotToday row={r} act={vi.fn(async () => ({ ok: true }))} t={t} />));
-    expect(host.querySelector('[data-bots-profile-parked="human"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="bots-resume-bot"]')).not.toBeNull();
-  });
-
-  it('a parked bot whose status is not reported yet still says why, with Resume', () => {
-    const r = { ...row({ parked: { reason: 'error', at: 1 } }), status: null };
-    act(() => root.render(<BotToday row={r} act={vi.fn(async () => ({ ok: true }))} t={t} />));
-    expect(host.querySelector('[data-bots-profile-parked="error"]')?.textContent).toContain('Stopped after errors');
-    expect(host.querySelector('[data-testid="bots-resume-bot"]')).not.toBeNull();
-    expect(host.querySelector('[data-bots-today-line]')).toBeNull();
+  it('an engine this build cannot run leads to the engine\'s row, where it can be changed', async () => {
+    const r = row({ parked: { reason: 'error', at: 1 } }, { presence: 'parked', lastError: { message: 'x', at: 1, code: 'my_hermes_unavailable' } });
+    const change = vi.fn();
+    act(() => root.render(<BotEngineError row={r} act={vi.fn(async () => ({ ok: true }))} onChangeEngine={change} t={t} />));
+    expect(host.querySelector('[data-bots-engine-error-fix]')).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('[data-bots-engine-error-change]')!.click());
+    expect(change).toHaveBeenCalledTimes(1);
+    act(() => root.render(<BotEngineError row={r} t={t} />));
+    expect(host.querySelector('[data-bots-engine-error-change]')).toBeNull();
+    // Nothing for a bot that runs.
+    act(() => root.render(<BotEngineError row={row()} t={t} />));
+    expect(host.textContent).toBe('');
   });
 
   it('a bot stopped as Hermes was not ready: Fix asks Hermes again and resumes only once it is ready', async () => {
@@ -104,7 +93,7 @@ describe('BotToday', () => {
     act(() => useStore.setState({ toasts: [] } as never));
     const actFn = vi.fn(async () => ({ ok: true }));
     const r = row({ parked: { reason: 'error', at: 1 } }, { presence: 'parked', lastError: { message: 'hermes: not ready', at: 1, code: 'hermes_not_ready' } });
-    act(() => root.render(<BotToday row={r} act={actFn} t={t} />));
+    act(() => root.render(<BotEngineError row={r} act={actFn} t={t} />));
     const fix = () => act(async () => { host.querySelector<HTMLButtonElement>('[data-bots-engine-error-fix]')!.click(); });
     await fix();
     expect(actFn).not.toHaveBeenCalled();
@@ -116,10 +105,9 @@ describe('BotToday', () => {
     expect(readiness.mock.calls.every(([opts]) => opts?.fresh === true)).toBe(true);
   });
 
-  it('no blocker line when nothing stops the bot', () => {
+  it('says worker time in hours and minutes, and no queue when it is empty', () => {
     const r = row({}, { queueDepth: 0, budgetLeft: { turnsHour: null, turnsDay: 26, workerHoursDay: 4 }, usage: { turnsHour: null, turnsDay: 174, workerHoursDay: 2.25, workersRunning: 0 } });
     act(() => root.render(<BotToday row={r} t={t} />));
-    expect(host.querySelector('[data-bots-profile-blocker]')).toBeNull();
     expect(host.querySelector('[data-bots-today-line="workerTime"]')?.textContent).toBe('Worker time2h 15m of 6h');
     expect(host.querySelector('[data-bots-today-line="queue"]')).toBeNull();
   });

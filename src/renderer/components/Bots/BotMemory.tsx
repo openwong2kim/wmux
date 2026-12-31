@@ -15,6 +15,7 @@ import { getFactoryBotPort } from '../Room/factoryPorts';
 import { InlineConfirm } from './InlineConfirm';
 import { SavedElsewhereList, SavedFromLine } from './SavedFromLine';
 import { MemoryUpkeep } from './BotMemoryTidy';
+import { SettingRow } from './BotSettingsRow';
 import { BotMemoryHistory, getBotMemoryHistoryPort, type BotMemoryHistoryPort } from './BotMemoryHistory';
 import type { MemoryClearRequest, MemoryReadResult, MemoryRemoveRequest, MemorySimpleResult, MemoryTarget, MemoryView } from '../../../shared/botMemory';
 
@@ -157,18 +158,18 @@ export function BotMemory({ row, t, port: p = getBotMemoryPort(), historyPort = 
     void act(() => p.remove({ botId, target, index, text }), t('bots.memory.removeFailed'));
   };
   const clear = (target: MemoryTarget) => () => act(() => p.clear({ botId, target }), t('bots.memory.clearFailed'));
+  const notes = stores.memory.entries.length + stores.user.entries.length;
   return (
     <>
-    <div className="flex items-baseline gap-3 py-1 text-[12px]" data-bots-profile-memory>
-      <span className="w-[112px] shrink-0 text-[var(--text-muted)]">{t('bots.memory.label')}</span>
-      <div className="min-w-0 flex-1 space-y-1.5">
+    <SettingRow id="memory" name={t('bots.memory.label')} value={notes > 0 ? t('botsPage.settings.count', { count: notes }) : t('botsPage.settings.none')}>
+      <div className="space-y-3 text-[12px]" data-bots-profile-memory>
         <MemoryStore botId={botId} store={stores.memory} title={t('bots.memory.notes')} clearText={t('bots.memory.clearConfirm', { name: row.bot.name })} t={t} busy={busy} onRemove={remove('memory')} onClear={clear('memory')} onHistory={historyPort.available ? () => setHistoryOpen(true) : undefined} />
         <MemoryStore botId={botId} store={stores.user} title={t('bots.memory.user')} clearText={t('bots.memory.userClearConfirm')} t={t} busy={busy} onRemove={remove('user')} onClear={clear('user')} />
         <SavedElsewhereList botId={botId} t={t} disabled={busy} />
         <p className="text-[11px] text-[var(--text-muted)]">{t('bots.memory.hint')}</p>
         {error && <p role="alert" className="text-[var(--accent-red)]">{error}</p>}
       </div>
-    </div>
+    </SettingRow>
     <MemoryUpkeep botId={botId} t={t} />
     {historyOpen && <BotMemoryHistory botId={botId} t={t} port={historyPort} onClose={() => setHistoryOpen(false)} />}
     </>
