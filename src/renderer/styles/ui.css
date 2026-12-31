@@ -921,6 +921,13 @@ details[open] > .wmux-chatv2-tool-line .wmux-chatv2-chevron { transform: rotate(
 .wmux-chatv2-card-title { display: block; margin: 0; color: var(--text-main); font-size: var(--cv2-ui); font-weight: 600; line-height: 22px; }
 .wmux-chatv2-card-label { display: block; color: var(--text-muted); font-size: 13px; font-weight: 400; line-height: 20px; }
 .wmux-chatv2-card-subject { max-height: min(218px, 30cqh); overflow: auto; margin: 10px 0 0; padding: 12px 16px; border-radius: 14px; background: var(--bg-base); color: var(--text-main); font-size: 14px; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Its last line: a box of its own, so it is on screen only when the text's end is (useSeenEnd). */
+.wmux-chatv2-card-end { height: 1px; }
+.wmux-chatv2-card-subject [data-hidden-char] { color: var(--cv2-danger); }
+.wmux-chatv2-field + .wmux-chatv2-field { margin-top: 10px; }
+.wmux-chatv2-field-name { display: block; color: var(--text-muted); font-family: var(--font-ui); font-size: 12px; line-height: 18px; }
+.wmux-chatv2-field-value { display: block; }
+.wmux-chatv2-card-read { display: flex; flex-shrink: 0; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 12px; color: var(--text-sub); font-size: var(--cv2-small); line-height: 20px; }
 .wmux-chatv2-card-warning { display: flex; align-items: flex-start; gap: 7px; margin-top: 10px; color: var(--cv2-danger); font-size: var(--cv2-small); line-height: 20px; }
 .wmux-chatv2-card-warning > svg { flex-shrink: 0; margin-top: 2px; }
 .wmux-chatv2-card-details { display: flex; flex-direction: column; gap: 6px; max-height: 30cqh; overflow-y: auto; margin-top: 12px; color: var(--text-sub); font-size: var(--cv2-small); line-height: 21px; overflow-wrap: anywhere; }

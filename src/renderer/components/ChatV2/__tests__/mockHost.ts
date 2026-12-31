@@ -237,6 +237,8 @@ export function createMockHost(options: MockHostOptions = {}): MockHost {
       const record = find(params);
       if (!record) return notFound();
       const full = host.fullBodies.get(`${params.blockId}:${params.field}`);
+      // What an approval asks is served only for the text that waits.
+      if (params.field === 'request' && record.session.blocks.find((b) => b.id === params.blockId)?.approval?.request?.digest !== params.digest) return chatV2Error('body-gone', 'That text is no longer kept.');
       if (full === undefined) return chatV2Error('body-gone', 'The full output is no longer kept.');
       const offset = params.offset ?? 0;
       if (host.failBodiesAt !== undefined && offset >= host.failBodiesAt) {

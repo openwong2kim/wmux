@@ -100,13 +100,17 @@ export class EventBatcher {
  */
 const DELTA_PIECE_BYTES = 15 * 1024;
 
+/** Longest command an event over its size still carries in its preview. */
+const PREVIEW_COMMAND_BYTES = 4 * 1024;
+
 /**
  * An event as the host stamps it: stream deltas split into pieces, and every
  * other event's long agent-authored fields cut so one stamped event stays
  * near CHATV2_MAX_EVENT_BYTES. The text cuts are larger than the fold's own
  * caps. The daemon's capped fold and every renderer fold the same bounded
  * event, so they agree; only the uncapped shadow fold (for `bodies`) gets the
- * full event.
+ * full event. A long command is left out, never shortened: a part of it reads
+ * as another command.
  */
 export function boundEvent(event: HarnessEvent): HarnessEvent[] {
   if (event.type === 'message.delta' || event.type === 'reasoning.delta') {
@@ -126,8 +130,12 @@ export function boundEvent(event: HarnessEvent): HarnessEvent[] {
       if (typeof bounded.detail === 'string') bounded.detail = cut(bounded.detail, 12 * 1024);
       const preview = bounded.preview as Record<string, unknown> | undefined;
       if (preview) {
+        const { command, ...rest } = preview;
         bounded.preview = {
-          ...preview,
+          ...rest,
+          ...(typeof command === 'string' && utf8Bytes(command) <= PREVIEW_COMMAND_BYTES ? { command } : {}),
+          ...(typeof preview.title === 'string' ? { title: cut(preview.title, 1024) } : {}),
+          ...(typeof preview.query === 'string' ? { query: cut(preview.query, 1024) } : {}),
           ...(typeof preview.output === 'string' ? { output: cut(preview.output, 8 * 1024) } : {}),
           ...(Array.isArray(preview.lines)
             ? { lines: (preview.lines as Array<{ text: string }>).slice(0, 200).map((line) => ({ ...line, text: truncateUtf8(line.text, 512) })) }

@@ -178,8 +178,8 @@ export default function ChatV2View({ paneId, active, onTerminal, cwd }: {
   // A handed-off chat sends nothing (the terminal holds the conversation).
   const retryText = retryId && view?.binding.capabilities.send && view.binding.status !== 'handed-off' && !lastUser?.overflow?.text && !lastUser?.attachments?.length ? lastUser?.text : undefined;
   const actions = useMemo<TranscriptActions>(() => ({
-    answer: (requestId, decision, answers) => controller?.answer(requestId, decision, answers) ?? Promise.resolve(false),
-    body: (blockId, field, offset) => controller?.body(blockId, field, offset) ?? Promise.resolve(null),
+    answer: (requestId, decision, answers, digest) => controller?.answer(requestId, decision, answers, digest) ?? Promise.resolve(false),
+    body: (blockId, field, offset, digest) => controller?.body(blockId, field, offset, undefined, digest) ?? Promise.resolve(null),
     ...(retryId && retryText ? { retryId, retry: () => controller?.send(retryText) ?? Promise.resolve(false) } : {}),
   }), [controller, retryId, retryText]);
 
@@ -351,7 +351,7 @@ export default function ChatV2View({ paneId, active, onTerminal, cwd }: {
   // A failed move into chat matters until the pane has a chat again.
   const showMoveError = !!moveError && (!view || view.binding.status === 'handed-off');
   const error = state.error || showMoveError
-    ? <div className="wmux-chatv2-notice" data-tone="error" role="alert">{state.error?.message ?? <MoveError paneId={paneId} linkClassName="wmux-chatv2-link" />}</div>
+    ? <div className="wmux-chatv2-notice" data-tone="error" role="alert">{(state.error?.message === 'prompt-changed' ? S.requestChanged : state.error?.message) ?? <MoveError paneId={paneId} linkClassName="wmux-chatv2-link" />}</div>
     : null;
 
   if (state.phase === 'empty' || !view) {
@@ -461,7 +461,7 @@ export default function ChatV2View({ paneId, active, onTerminal, cwd }: {
         ) : (
           <>
           <QueuedMessages draftKey={draftKey} deliveringId={deliveringId} queuedLabel={t('chat.queued')} />
-          {pendingApproval && <PinnedApproval key={pendingApproval.approval!.requestId} block={pendingApproval} cwd={view.session.cwd} active={active} waiting={waitingApprovals.length} onAnswer={actions.answer} />}
+          {pendingApproval && <PinnedApproval key={`${pendingApproval.approval!.requestId}:${pendingApproval.approval!.request?.digest ?? ''}`} block={pendingApproval} cwd={view.session.cwd} active={active} waiting={waitingApprovals.length} onAnswer={actions.answer} onReadBody={actions.body} />}
           <Composer
             key={`${binding.chatSessionId}:${draftRev}`}
             paneId={paneId}

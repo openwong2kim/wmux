@@ -1287,15 +1287,31 @@ describe('chat v2 host: pane state (#3275)', () => {
       expect(card(second).approval).toEqual({ requestId: 'req-1', requestedAt: expect.any(Number), decided: 'cancelled' });
     });
 
-    it('takes an allow that names no text, as an earlier window sends it, for a cut request too', async () => {
-      const r = rig();
+    it.each([true, false])('takes an allow that names no text only for a request shown whole (phone decisions on: %s)', async (nativeOn) => {
+      const r = rig({ nativeOn });
       const b = await waiting(r);
       r.clock.now += 2_000;
-      expect(await r.host.call('answer', { ...session(b), requestId: 'req-1', decision: 'allow' }, 'main')).toEqual({ ok: true });
+      const answer = (decision: 'allow' | 'deny', digest?: string) => r.host.call('answer', { ...session(b), requestId: 'req-1', decision, ...(digest ? { digest } : {}) }, 'main');
+      expect(await answer('allow')).toEqual({ ok: false, error: { code: 'approval-refused', message: 'request-not-shown' } });
+      expect(r.fake().responses('req-1')).toEqual([]);
+      expect(await answer('allow', card(r).approval!.request!.digest)).toEqual({ ok: true });
       await until(() => r.fake().responses('req-1').length === 1);
       // What runs is the input the text was written from.
       expect(r.fake().responses('req-1')[0]).toEqual({ behavior: 'allow', updatedInput: long });
       await r.host.dispose();
+    });
+
+    it('takes a deny that names no text for a cut request, and an allow for a short one', async () => {
+      const cut = rig();
+      const a = await waiting(cut);
+      cut.clock.now += 2_000;
+      expect(await cut.host.call('answer', { ...session(a), requestId: 'req-1', decision: 'deny' }, 'main')).toEqual({ ok: true });
+      await cut.host.dispose();
+      const short = rig();
+      const b = await waiting(short, { target: 'a' });
+      short.clock.now += 2_000;
+      expect(await short.host.call('answer', { ...session(b), requestId: 'req-1', decision: 'allow' }, 'main')).toEqual({ ok: true });
+      await short.host.dispose();
     });
 
     it('is judged whole: a destructive tail the phone line leaves out marks the record', async () => {

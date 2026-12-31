@@ -1,0 +1,274 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ApprovalRequest, Block } from '../../../../shared/chatv2/session';
+import { utf8Bytes } from '../../../../shared/chatv2/limits';
+import { PinnedApproval } from '../Cards';
+import { isDestructive, requestFields } from '../approvalRequest';
+import type { BodyRead } from '../controller';
+import { endOnScreen } from './seenEnd';
+
+let host: HTMLDivElement;
+let root: Root;
+const onAnswer = vi.fn(async (_id: string, _decision: 'allow' | 'deny', _answers?: unknown, _digest?: string) => true);
+const onReadBody = vi.fn(async (_block: string, _field: 'request', _offset: number, _digest: string): Promise<BodyRead | null> => null);
+let digests = 0;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.useFakeTimers();
+  onAnswer.mockClear();
+  onReadBody.mockReset();
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  await act(async () => endOnScreen(true));
+  vi.useRealTimers();
+});
+
+const asks = (text: string, over: Partial<ApprovalRequest> = {}): ApprovalRequest =>
+  ({ tool: 'Bash', text, complete: true, bytes: utf8Bytes(text), digest: `d-${++digests}`, ...over });
+/** The block holds the first part of it, as the fold leaves a long one. */
+const cutOf = (text: string, over: Partial<ApprovalRequest> = {}): ApprovalRequest => asks(text.slice(0, 20), { bytes: utf8Bytes(text), ...over });
+
+async function show(request: ApprovalRequest | undefined, arm = true): Promise<void> {
+  const block = { id: '1.1', role: 'tool', text: 'x', tool: { title: 'x', kind: 'execute', preview: { kind: 'shell', command: 'x' } }, approval: { requestId: 'r1', requestedAt: 0, request } } as unknown as Block;
+  await act(async () => root.render(
+    <div className="wmux-chatv2">
+      <div tabIndex={-1} className="wmux-chatv2-viewport" data-log />
+      <PinnedApproval key={request?.digest} block={block} cwd="/repo" active onAnswer={onAnswer} onReadBody={onReadBody} />
+    </div>));
+  if (arm) await act(async () => { vi.advanceTimersByTime(1_600); });
+}
+const q = <T extends HTMLElement = HTMLElement>(selector: string) => host.querySelector<T>(selector);
+const deny = () => q<HTMLButtonElement>('.wmux-chatv2-card-actions button:first-child')!;
+const allow = () => q<HTMLButtonElement>('.wmux-chatv2-card-actions button:last-child')!;
+const text = () => q('.wmux-chatv2-card-subject')!.textContent;
+const notes = () => [...host.querySelectorAll('[data-chatv2-partial]')].map((p) => p.textContent);
+const key = async (init: KeyboardEventInit) => { await act(async () => { q('[data-log]')!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })); }); };
+const press = async (button: HTMLElement) => { await act(async () => { button.click(); }); };
+
+describe('allowing what an approval asks', () => {
+  it('takes no click, Enter on Allow or Cmd/Ctrl+Enter until the end of the text was on screen; Deny and Esc work', async () => {
+    await act(async () => endOnScreen(false));
+    const request = asks('one\ntwo');
+    await show(request);
+    q('[data-log]')!.focus();
+    expect(allow().disabled).toBe(true);
+    expect(allow().getAttribute('aria-describedby')).toBe(q('[data-chatv2-read]')!.id);
+    expect(q('[data-chatv2-read]')!.textContent).toBe('Read to the end to allow it.');
+    await press(allow());
+    // The attribute is not the lock: the answer itself is refused.
+    allow().disabled = false;
+    await press(allow());
+    await key({ key: 'Enter', ctrlKey: true });
+    await key({ key: 'Enter', metaKey: true });
+    expect(onAnswer).not.toHaveBeenCalled();
+    expect(document.activeElement).not.toBe(allow());
+    await act(async () => endOnScreen(true));
+    expect(q('[data-chatv2-read]')!.dataset.chatv2Read).toBe('done');
+    // Read once is read: scrolling back takes nothing away.
+    await act(async () => endOnScreen(false));
+    await key({ key: 'Enter', ctrlKey: true });
+    expect(onAnswer.mock.calls).toEqual([['r1', 'allow', undefined, request.digest]]);
+
+    await show(asks('three\nfour'));
+    await key({ key: 'Escape' });
+    expect(onAnswer).toHaveBeenLastCalledWith('r1', 'deny', undefined, expect.any(String));
+    await show(asks('five\nsix'));
+    await press(deny());
+    expect(onAnswer).toHaveBeenCalledTimes(3);
+  });
+
+  it('starts over when the request is raised again with another text: unread, and the press delay again', async () => {
+    await show(asks('first'));
+    expect(allow().disabled).toBe(false);
+    await act(async () => endOnScreen(false));
+    const second = asks('second');
+    await show(second, false);
+    await act(async () => endOnScreen(true));
+    expect([deny().disabled, allow().disabled]).toEqual([true, true]);
+    await act(async () => { vi.advanceTimersByTime(1_600); });
+    await press(allow());
+    expect(onAnswer).toHaveBeenLastCalledWith('r1', 'allow', undefined, second.digest);
+  });
+
+  it('allows nothing while the change has not arrived', async () => {
+    await show(asks('The changes have not arrived yet', { tool: 'Edit', complete: false, incomplete: ['loading'] }));
+    expect(allow().disabled).toBe(true);
+    await key({ key: 'Enter', ctrlKey: true });
+    expect(onAnswer).not.toHaveBeenCalled();
+    expect(notes()).toEqual(['The change has not arrived yet.']);
+  });
+});
+
+describe('a request the block holds a part of', () => {
+  const whole = `echo start\n${'x'.repeat(40)}\necho end`;
+  const load = () => press(q('[data-chatv2-read-all]')!);
+
+  it('is read when asked for, then to its end, and has no allow key', async () => {
+    const request = cutOf(whole);
+    onReadBody.mockResolvedValueOnce({ text: whole });
+    await show(request);
+    expect(text()).toBe(whole.slice(0, 20));
+    // Its end is on screen, but it is the end of a part.
+    expect(allow().disabled).toBe(true);
+    await act(async () => endOnScreen(false));
+    q('[data-chatv2-read-all]')!.focus();
+    await load();
+    expect(onReadBody).toHaveBeenCalledWith('1.1', 'request', 0, request.digest);
+    expect(text()).toBe(whole);
+    expect(document.activeElement).toBe(q('.wmux-chatv2-card-subject'));
+    expect(allow().disabled).toBe(true);
+    await act(async () => endOnScreen(true));
+    expect(allow().disabled).toBe(false);
+    await key({ key: 'Enter', ctrlKey: true });
+    expect(onAnswer).not.toHaveBeenCalled();
+    await press(allow());
+    expect(onAnswer).toHaveBeenCalledWith('r1', 'allow', undefined, request.digest);
+  });
+
+  it('stays closed when it cannot be read, and offers it again from where it stopped', async () => {
+    onReadBody
+      .mockResolvedValueOnce(null) // gone, or a stale epoch
+      .mockRejectedValueOnce(new Error('pipe'))
+      .mockResolvedValueOnce({ text: whole.slice(0, 30), nextOffset: 30, stopped: 'error' })
+      .mockResolvedValueOnce({ text: whole.slice(30) });
+    await show(cutOf(whole));
+    for (let i = 0; i < 3; i++) {
+      await load();
+      expect(q('[role="alert"]')!.textContent).toBe('The whole request could not be loaded.');
+      expect(q('[data-chatv2-read-all]')!.textContent).toBe('Try again');
+      expect([deny().disabled, allow().disabled]).toEqual([false, true]);
+    }
+    await load();
+    expect(onReadBody.mock.calls.map((call) => call[2])).toEqual([0, 0, 0, 30]);
+    expect(text()).toBe(whole);
+    expect(allow().disabled).toBe(false);
+  });
+
+  it('takes no text of another size than announced, and starts it over', async () => {
+    onReadBody.mockResolvedValueOnce({ text: whole.slice(0, -1) }).mockResolvedValueOnce({ text: whole });
+    await show(cutOf(whole));
+    await load();
+    expect(q('[data-chatv2-read]')!.dataset.chatv2Read).toBe('failed');
+    expect(allow().disabled).toBe(true);
+    await load();
+    expect(onReadBody.mock.calls.map((call) => call[2])).toEqual([0, 0]);
+    expect(allow().disabled).toBe(false);
+  });
+
+  it('goes on past the part one reading takes, and is whole only at its end', async () => {
+    onReadBody.mockResolvedValueOnce({ text: whole.slice(0, 30), nextOffset: 30, stopped: 'limit' }).mockResolvedValueOnce({ text: whole.slice(30) });
+    await show(cutOf(whole));
+    await load();
+    expect(q('[data-chatv2-read-all]')!.textContent).toBe('Show the rest');
+    expect(allow().disabled).toBe(true);
+    await load();
+    expect(allow().disabled).toBe(false);
+  });
+
+  it('drops what arrives for a text that was replaced meanwhile', async () => {
+    let arrive: (read: BodyRead) => void = () => undefined;
+    onReadBody.mockReturnValueOnce(new Promise((resolve) => { arrive = resolve; }));
+    await show(cutOf(whole));
+    await load();
+    await show(cutOf(`${whole} && more`));
+    await act(async () => arrive({ text: whole }));
+    expect(text()).toBe(whole.slice(0, 20));
+    expect(allow().disabled).toBe(true);
+  });
+});
+
+describe('what the card shows', () => {
+  it('shows characters that hide or reorder text as marks, left to right, and all of the text', async () => {
+    await show(asks(`a\u202eb\u200bc\u001bd\re${'\n'.repeat(200)}rm x`));
+    expect(q('.wmux-chatv2-card-subject')!.getAttribute('dir')).toBe('ltr');
+    expect(text()).toBe(`a\u27e8U+202E\u27e9b\u27e8U+200B\u27e9c\u27e8U+001B\u27e9d\u27e8U+000D\u27e9e${'\n'.repeat(200)}rm x`);
+    await show(asks('\u200b'.repeat(2_500)));
+    expect(host.querySelectorAll('[data-hidden-char]')).toHaveLength(2_000);
+    expect(text()).toBe('\u27e8U+200B\u27e9'.repeat(2_500));
+  });
+
+  it('writes an input out by its fields, every one of them, and leaves other text as it is', async () => {
+    const input = { file_path: '/repo/a.ts', old_string: 'a', new_string: 'a\nb', replace_all: true };
+    await show(asks(JSON.stringify(input, null, 2), { tool: 'Edit' }));
+    expect([...host.querySelectorAll<HTMLElement>('[data-field]')].map((f) => [f.dataset.field, f.children[0].textContent, f.children[1].textContent])).toEqual([
+      ['file_path', 'File', '/repo/a.ts'], ['old_string', 'Before', 'a'], ['new_string', 'After', 'a\nb'], ['replace_all', 'replace_all', 'true']]);
+    expect(q('.wmux-chatv2-card-title')!.textContent).toBe('Make this edit?');
+    const odd = { 'to\u202e': 'true', n: 1, list: ['x'] };
+    await show(asks(JSON.stringify(odd, null, 2), { tool: 'mcp__mail__send' }));
+    expect([...host.querySelectorAll('[data-field]')].map((f) => f.textContent)).toEqual(['"to\u27e8U+202E\u27e9""true"', 'n1', 'list[\n  "x"\n]']);
+    expect(q('.wmux-chatv2-card-title')!.textContent).toBe('Allow mcp__mail__send?');
+    // Not what the daemon writes for an input, or a command that only looks like one.
+    expect(requestFields('mcp__x', '{"a":1,"a":2}')).toBeNull();
+    expect(requestFields('Bash', '{\n  "a": 1\n}')).toBeNull();
+  });
+
+  it('gives the reasons the text may not be all of it, and says so for what it does not know', async () => {
+    await show(asks('ls', { tool: 'Shell', complete: false, incomplete: ['may-carry-permissions'] }));
+    expect(notes()).toEqual(['The agent does not say whether this also gets extra permissions or leaves the sandbox.']);
+    expect(allow().disabled).toBe(false);
+    const unsure = ['This may not be the whole request.'];
+    await show(asks('ls', { complete: false, incomplete: ['new-reason' as 'missing'] }));
+    expect(notes()).toEqual(unsure);
+    await show(asks('ls', { complete: false }));
+    expect(notes()).toEqual(unsure);
+    await show({ ...asks('ls'), elevated: true } as ApprovalRequest);
+    expect(notes()).toEqual(unsure);
+    await show(asks('ls'));
+    expect(notes()).toEqual([]);
+  });
+
+  it('gives a request outside the sandbox the red grammar: a line, Deny first in line, no allow key', async () => {
+    await show(asks('ls\ndangerouslyDisableSandbox: true', { unsandboxed: true }), false);
+    q('[data-log]')!.focus();
+    await act(async () => { vi.advanceTimersByTime(1_600); });
+    expect(q('[data-chatv2-unsandboxed]')!.textContent).toBe('Runs outside the sandbox.');
+    expect(host.querySelectorAll('.wmux-chatv2-card-warning')).toHaveLength(1);
+    expect([deny().dataset.variant, allow().dataset.variant]).toEqual(['primary', 'destructive']);
+    expect(document.activeElement).toBe(deny());
+    await key({ key: 'Enter', ctrlKey: true });
+    expect(onAnswer).not.toHaveBeenCalled();
+  });
+
+  it('looks for a destructive command in all of the text once it is there', async () => {
+    const long = `${'echo a\n'.repeat(60)}rm -rf build`;
+    onReadBody.mockResolvedValueOnce({ text: long });
+    await show(cutOf(long));
+    expect(q('[data-destructive]')).toBeNull();
+    await press(q('[data-chatv2-read-all]')!);
+    expect(q('[data-destructive]')).not.toBeNull();
+  });
+});
+
+describe('isDestructive', () => {
+  it('marks what the shared list marks, and what this card marked before', () => {
+    for (const command of ['rm -rf x', 'npm publish', 'terraform destroy', 'git push --force', 'git clean -xf', 'git reset --hard', 'DROP TABLE a',
+      'rm -r x', 'rm -f x', 'rm --recursive x', 'git push origin main -f', 'git branch -D x', 'sudo ls', 'chmod -R 777 .', 'kill -9 1', 'killall -9 node',
+      'mkfs.ext4 /dev/sdb', 'dd if=a of=/dev/sdb', 'cat a > /dev/sda']) expect(isDestructive('Bash', command), command).toBe(true);
+    for (const command of ['ls', 'npm test', 'git push origin main', 'rm x', 'chmod 644 a', 'kill 1']) expect(isDestructive('Bash', command), command).toBe(false);
+    expect(isDestructive('PowerShell', 'rm -r .\\src')).toBe(true);
+  });
+
+  it('reads the values of an input, and marks a file edit by the shared list only', () => {
+    const json = (input: object) => JSON.stringify(input, null, 2);
+    expect(isDestructive('mcp__ssh__run', json({ host: 'a', args: ['cd /srv', 'rm\t-rf .'] }))).toBe(true);
+    expect(isDestructive('mcp__ssh__run', json({ command: 'sudo ls' }))).toBe(true);
+    expect(isDestructive('Write', json({ file_path: 'a.md', content: 'Run sudo ls' }))).toBe(false);
+    expect(isDestructive('Write', json({ file_path: 'a.sh', content: 'rm -rf /srv' }))).toBe(true);
+  });
+
+  it('takes time in step with the length of the text', () => {
+    for (const text of ['git push '.repeat(100_000), 'git push\n'.repeat(100_000), 'rm -'.repeat(100_000), `rm -${'a'.repeat(400_000)}`, '> '.repeat(200_000), `git${' '.repeat(400_000)}`]) {
+      const started = Date.now();
+      isDestructive('Bash', text);
+      expect(Date.now() - started, text.slice(0, 12)).toBeLessThan(5_000);
+    }
+  });
+});

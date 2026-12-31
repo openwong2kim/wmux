@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CHATV2_ANSWER_ARM_MS } from '../../../../shared/chatv2/limits';
 import type { Block, ToolPreviewLine } from '../../../../shared/chatv2/session';
 import { setChatV2BridgeForTests } from '../bridge';
+import './seenEnd';
 import { ApprovalCard, approvalAsk, PinnedApproval, QuestionCard, readableError } from '../Cards';
 import { deliverChatDrop, dropOnChat } from '../../Chat/chatAttachments';
 import { chatV2Error } from '../../../../shared/chatv2/ipc';

@@ -26,6 +26,19 @@ describe('boundEvent on an approval', () => {
     }
   });
 
+  it('leaves a long command out of the preview instead of shortening it, and keeps a short one', () => {
+    const command = `echo ${'a'.repeat(200 * 1024)}`;
+    const tool = (over: string, more: Record<string, unknown>): HarnessEvent => ({
+      type: 'tool.updated', callId: 't1', title: over, kind: 'execute', status: 'pending', detail: `Bash: ${over}`, preview: { kind: 'shell', title: over, command: over, ...more } });
+    const request = approvalRequest({ tool: 'Bash', text: command, incomplete: [] });
+    for (const event of [tool(command, {}), { type: 'approval.requested', requestId: 'r1', title: command, kind: 'execute', preview: { kind: 'shell', title: command, command }, request } satisfies HarnessEvent]) {
+      const [bounded] = boundEvent(event);
+      expect(utf8Bytes(JSON.stringify(bounded))).toBeLessThan(CHATV2_MAX_EVENT_BYTES);
+      expect((bounded as { preview?: object }).preview).not.toHaveProperty('command');
+    }
+    expect(boundEvent(tool('ls', { output: 'x'.repeat(CHATV2_MAX_EVENT_BYTES) }))[0]).toMatchObject({ preview: { command: 'ls' } });
+  });
+
   it('gives another digest to another text, flag or revision, and the same one to the same', () => {
     const base = { tool: 'Bash', text: 'ls', incomplete: [] };
     const digests = [

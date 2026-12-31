@@ -17,8 +17,8 @@ import { useT } from '../../hooks/useT';
 import { toPlatformClipboardText } from '../../../shared/clipboardText';
 
 export interface TranscriptActions {
-  answer(requestId: string, decision: 'allow' | 'deny', answers?: FormAnswers): Promise<boolean>;
-  body(blockId: string, field: 'text' | 'detail' | 'output', offset?: number): Promise<BodyRead | null>;
+  answer(requestId: string, decision: 'allow' | 'deny', answers?: FormAnswers, digest?: string): Promise<boolean>;
+  body(blockId: string, field: 'text' | 'detail' | 'output' | 'request', offset?: number, digest?: string): Promise<BodyRead | null>;
   /** Send the failed turn's prompt again; only the newest error offers it (`retryId`). */
   retry?: () => Promise<boolean>;
   retryId?: string;

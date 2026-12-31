@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Block, ToolPreviewLine } from '../../../shared/chatv2/session';
 import { answersFromReply, type FormAnswers } from '../../../shared/chatv2/questions';
 import { isOtherOption, type UserQuestionPrompt, type UserQuestionReply } from '../../../shared/chatv2/userQuestion';
@@ -9,6 +9,7 @@ import { useT } from '../../hooks/useT';
 import { S } from './strings';
 import { toolFamily } from './rows';
 import { relativeToCwd } from './format';
+import { isDestructive, isShell, requestNotes, RequestText, requestTitle, sizeText, useSeenEnd, useWholeRequest, type ReadBody } from './approvalRequest';
 import { IconCheck, IconWarning, IconX } from '../icons';
 
 // When this renderer first saw each request, by request id. The arm counts
@@ -45,17 +46,7 @@ export function useArmed(requestId: string): boolean {
   return armed;
 }
 
-type Answer = (requestId: string, decision: 'allow' | 'deny', answers?: FormAnswers) => Promise<boolean>;
-
-/**
- * A command that can destroy data or history: it gets the red wording, and
- * Deny becomes the focused default. A plain pattern list; it never blocks.
- */
-const DESTRUCTIVE = /\brm\s+(?:-\w*[rf]|--recursive|--force)|\bgit\s+(?:push\b.*\s(?:-f|--force)\b|reset\s+--hard|clean\s+-\w*f|branch\s+-D)|\bdrop\s+(?:table|database|schema)\b|\btruncate\s+table\b|\bmkfs\b|\bdd\s+if=|\bchmod\s+-R\b|\bsudo\b|\bkill(?:all)?\s+-9\b|>\s*\/dev\/(?:sd|disk)/i;
-
-export function isDestructiveCommand(command: string): boolean {
-  return DESTRUCTIVE.test(command);
-}
+type Answer = (requestId: string, decision: 'allow' | 'deny', answers?: FormAnswers, digest?: string) => Promise<boolean>;
 
 /** An edit's lines, as its row and its approval's Details show them. */
 export function DiffLines({ lines }: { lines: readonly ToolPreviewLine[] }) {
@@ -78,8 +69,8 @@ const EDIT_REQUEST = /^(?:Edit|MultiEdit|Write|NotebookEdit): /;
 const REPLACES_ALL = /"replace_all":true/;
 
 /**
- * What an approval asks, in words, and the exact command, path or request it
- * is about. Only the agent's own shell and file tools are shown as a command
+ * What an approval from a daemon that does not send its request asks, in
+ * words, and the exact command, path or request it is about. Only the agent's own shell and file tools are shown as a command
  * or a path: any other call shows its request, since a path or kind found in it
  * is a guess. `partial`: the view may not hold the whole request (it was cut,
  * or it is the tool's own description, which the agent writes, as a
@@ -96,7 +87,7 @@ export function approvalAsk(block: Block, cwd: string): { title: string; subject
   const command = tool?.preview?.command?.trim();
   if (family === 'command' && !connector) {
     const subject = command || name;
-    return { title: S.approveCommand, subject, destructive: isDestructiveCommand(subject), partial: !command };
+    return { title: S.approveCommand, subject, destructive: isDestructive('Bash', subject), partial: !command };
   }
   if (family === 'edit' && !connector && (!request || EDIT_REQUEST.test(request))) {
     const shown = relativeToCwd(name, cwd);
@@ -113,7 +104,7 @@ export function approvalAsk(block: Block, cwd: string): { title: string; subject
   return {
     title: S.approveTool((connector ?? asked ?? name).split(/\s/)[0] || S.approveToolFallback),
     subject,
-    destructive: !!command && isDestructiveCommand(command),
+    destructive: !!command && isDestructive('Bash', command),
     partial: !whole,
   };
 }
@@ -141,11 +132,17 @@ const MOD_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navig
 
 /**
  * The approval that waits, pinned at the composer so it is on screen wherever
- * the reader scrolled: a question, the exact command or path, one line of
- * warning when there is one, two buttons, and Details for the rest (where it
- * runs, what the edit changes, the keys). `waiting` is how many approvals wait
- * in all; this one is the oldest. A destructive command keeps its red wording
- * and defaults to Deny.
+ * the reader scrolled: a question, the whole request, one line of warning when
+ * there is one, two buttons, and Details for the rest (where it runs, the
+ * keys). `waiting` is how many approvals wait in all; this one is the oldest.
+ * A destructive request, or one that runs outside the agent's sandbox, keeps
+ * its red wording and defaults to Deny.
+ *
+ * Allow works once the end of the whole text was on the screen, whichever way
+ * it is pressed (`answer`), and names that text by its digest. A request the
+ * block holds only a part of is read when the reader asks for it. Deny and Esc
+ * always work. The caller keys the card on the digest: a request raised again
+ * with another text starts over, press delay included.
  *
  * Focus moves to the default answer only in the active pane, and only when
  * focus is already in this chat and not in a text field: never out of the
@@ -153,29 +150,56 @@ const MOD_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navig
  * and never from nowhere (a background pane's card would take it). From the
  * card, the composer or the transcript, Esc denies and Cmd/Ctrl+Enter allows,
  * so the card can be answered from the composer; neither key answers while a
- * draft is typed there (Cmd/Ctrl+Enter is its send). A destructive call has
- * no allow key: it takes a click, or Enter on the Allow button. An answer
+ * draft is typed there (Cmd/Ctrl+Enter is its send). A destructive call, or a
+ * request that was cut, has no allow key: it takes a click, or Enter on the
+ * Allow button. An answer
  * given from inside the card hands focus to the composer, so it never drops
  * out of the chat and the next card can be answered from the keyboard too.
  */
-export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer }: { block: Block; cwd: string; active: boolean; waiting?: number; onAnswer: Answer }) {
+export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onReadBody }: { block: Block; cwd: string; active: boolean; waiting?: number; onAnswer: Answer; onReadBody?: ReadBody }) {
   const approval = block.approval!;
-  const armed = useArmed(approval.requestId);
+  const { request } = approval;
+  const armed = useArmed(request?.digest ?? approval.requestId);
   const [sending, setSending] = useState(false);
   const [answered, setAnswered] = useState(false);
   const [details, setDetails] = useState(false);
   const allowRef = useRef<HTMLButtonElement>(null);
   const denyRef = useRef<HTMLButtonElement>(null);
-  const ask = approvalAsk(block, cwd);
+  const read = useWholeRequest(block.id, request, onReadBody);
+  const [endRef, seen] = useSeenEnd();
+  const asked = useMemo(() => {
+    if (!request) return approvalAsk(block, cwd);
+    return { title: requestTitle(request.tool), subject: read.text, destructive: isDestructive(request.tool, read.text), partial: false };
+  }, [block, cwd, request, read.text]);
+  const destroys = asked.destructive;
+  const ask = { ...asked, destructive: destroys || !!request?.unsandboxed };
+  // Not to its end yet, or there is no change to read yet.
+  const unread = !read.whole || !seen;
+  const blocked = unread || !!request?.incomplete?.includes('loading');
+  const noAllowKey = ask.destructive || read.cut;
+  // It did not fit at first: say when it was read, in the place that asked for it.
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => { if (seen === false) setScrolled(true); }, [seen]);
+  const readId = useId();
   const cardRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLDivElement>(null);
+  // The button that asked for the text goes when it arrives: the keyboard goes on in the text.
+  const toText = useRef(false);
+  useEffect(() => {
+    if (!toText.current || read.state === 'loading') return;
+    toText.current = false;
+    if (read.whole) textRef.current?.focus();
+  }, [read.state, read.whole]);
+  const load = () => { toText.current = true; read.load(); };
   const disabled = !armed || sending;
   const answer = async (decision: 'allow' | 'deny') => {
+    if (decision === 'allow' && blocked) return;
     // Taken before the answer goes: the decided session can remove this card before the answer resolves.
     const chat = cardRef.current?.closest('.wmux-chatv2');
     const fromCard = !!cardRef.current?.contains(document.activeElement);
     setSending(true);
     try {
-      if (!(await onAnswer(approval.requestId, decision))) return;
+      if (!(await (request ? onAnswer(approval.requestId, decision, undefined, request.digest) : onAnswer(approval.requestId, decision)))) return;
       // The focused button is gone (or dropped focus to the body while disabled for the
       // send): focus stays in this chat, on its composer. Focus the reader moved elsewhere stays.
       const focused = document.activeElement;
@@ -191,6 +215,7 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer }: { 
     if (!chat || !focused || !chat.contains(focused) || inTextField(focused)) return;
     // Already on the card (its Details open before the buttons arm): the next Enter is still Details'.
     if (cardRef.current?.contains(focused)) return;
+    if (!ask.destructive && blocked) return;
     (ask.destructive ? denyRef : allowRef).current?.focus();
   }, [armed, active, approval.requestId]);
   // The keys work from anywhere in this chat, the composer included: taken before the composer sees them.
@@ -208,7 +233,7 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer }: { 
     const typing = inTextField(target) && (((target as HTMLInputElement).value ?? target?.textContent ?? '').trim() !== ''
       || !!target?.closest('.wmux-chatv2-composer')?.querySelector('[data-attachment]'));
     if (typing) return;
-    const allow = !ask.destructive && event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;
+    const allow = !noAllowKey && event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;
     const deny = event.key === 'Escape';
     if (!allow && !deny) return;
     event.preventDefault();
@@ -231,10 +256,10 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer }: { 
   // A new file's preview carries no counts, only its first lines; a long line is cut with an ellipsis.
   const cut = (!!preview?.contentOnly && lines.length >= MAX_PREVIEW_LINES) || lines.some((line) => line.text.length >= MAX_LINE_CHARS && line.text.endsWith('\u2026'));
   // One replacement stands for every match in the file, and some edits come with no lines at all.
-  const request = block.tool?.detail?.trim() ?? '';
-  const elsewhere = toolFamily(block) === 'edit' && !ask.partial && (!lines.length || REPLACES_ALL.test(request));
+  const detail = block.tool?.detail?.trim() ?? '';
+  const elsewhere = toolFamily(block) === 'edit' && !ask.partial && (!lines.length || REPLACES_ALL.test(detail));
   // The request itself was cut, so whether it replaces every match is not known here.
-  const unsure = EDIT_REQUEST.test(request) && !WHOLE_REQUEST.test(request);
+  const unsure = EDIT_REQUEST.test(detail) && !WHOLE_REQUEST.test(detail);
   return (
     <div ref={cardRef} className="wmux-chatv2-card" data-pinned role="group" aria-label={ask.title} data-chatv2-approval={approval.requestId} data-destructive={ask.destructive || undefined}>
       <div className="wmux-chatv2-card-body">
@@ -246,26 +271,42 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer }: { 
           </span>
         </div>
         <p className="wmux-chatv2-card-title">{ask.title}</p>
-        {ask.subject && <pre className="wmux-chatv2-card-subject">{ask.subject}</pre>}
-        {ask.partial && <p className="wmux-chatv2-card-note" data-chatv2-partial>{S.partOfRequest}</p>}
-        {ask.destructive && <p className="wmux-chatv2-card-warning"><IconWarning size={16} />{S.approveDestructive}</p>}
+        <div ref={textRef} className="wmux-chatv2-card-subject" data-mono dir="ltr" {...(scrolled || read.cut ? { role: 'region', 'aria-label': S.requestText, tabIndex: 0 } : {})}>
+          {request ? <RequestText tool={request.tool} text={read.text} /> : ask.subject}
+          {read.whole && <div ref={endRef} className="wmux-chatv2-card-end" />}
+        </div>
+        {(request ? requestNotes(request) : ask.partial ? [S.partOfRequest] : []).map((note) => <p key={note} className="wmux-chatv2-card-note" data-chatv2-partial>{note}</p>)}
+        {request?.unsandboxed && <p className="wmux-chatv2-card-warning" data-chatv2-unsandboxed><IconWarning size={16} />{S.approveUnsandboxed}</p>}
+        {destroys && <p className="wmux-chatv2-card-warning"><IconWarning size={16} />{request && !isShell(request.tool) ? S.approveDestructiveText : S.approveDestructive}</p>}
         {details && (
           <div className="wmux-chatv2-card-details" data-chatv2-approval-details>
-            {lines.length > 0 && <div className="wmux-chatv2-pre" data-diff><DiffLines lines={lines} /></div>}
-            {more > 0 && <p>{S.moreLines(more)}</p>}
+            {/* With the whole request above, the preview has nothing to add. */}
+            {!request && lines.length > 0 && <div className="wmux-chatv2-pre" data-diff><DiffLines lines={lines} /></div>}
+            {!request && more > 0 && <p>{S.moreLines(more)}</p>}
             {/* The count is of the one place shown, so what may lie beyond it is said as well. */}
-            {(cut && more <= 0) || elsewhere ? <p>{S.partOfChange}</p> : unsure && <p>{S.partOfRequest}</p>}
+            {!request && ((cut && more <= 0) || elsewhere) ? <p>{S.partOfChange}</p> : !request && unsure && <p>{S.partOfRequest}</p>}
             {cwd && <p>{S.runsIn(cwd)}</p>}
-            <p className="wmux-chatv2-card-hint">{ask.destructive ? S.approveDenyKeyHint : S.approveKeysHint(MOD_KEY)}</p>
+            <p className="wmux-chatv2-card-hint">{noAllowKey ? S.approveDenyKeyHint : S.approveKeysHint(MOD_KEY)}</p>
           </div>
         )}
       </div>
+      {(read.cut || scrolled) && (
+        <div id={readId} className="wmux-chatv2-card-read" data-chatv2-read={unread ? read.state : 'done'}>
+          {read.state === 'failed' && <span role="alert">{S.requestFailed}</span>}
+          {!read.whole && (
+            <button type="button" className="wmux-chatv2-link" data-chatv2-read-all disabled={read.state === 'loading'} onClick={load}>
+              {read.state === 'loading' ? S.loadingFull : read.state === 'failed' ? S.tryAgain : read.state === 'rest' ? S.showRest : S.showRequest(sizeText(request?.bytes ?? 0))}
+            </button>
+          )}
+          {read.state !== 'failed' && <span role="status">{unread ? S.readToAllow : S.readToEnd}</span>}
+        </div>
+      )}
       {/* The refusal on the left, the go-ahead on the right, as on the Bots page: destructive commands too. */}
       <div className="wmux-chatv2-card-actions">
         <button ref={denyRef} type="button" className="wmux-chatv2-btn" data-variant={ask.destructive ? 'primary' : undefined} disabled={disabled}
           title={S.approveDenyKeyHint} aria-keyshortcuts="Escape" onClick={() => void answer('deny')}>{S.deny}</button>
-        <button ref={allowRef} type="button" className="wmux-chatv2-btn" data-variant={ask.destructive ? 'destructive' : 'primary'} disabled={disabled}
-          title={ask.destructive ? undefined : S.approveKeysHint(MOD_KEY)} aria-keyshortcuts={ask.destructive ? undefined : 'Meta+Enter Control+Enter'} onClick={() => void answer('allow')}>{S.allow}</button>
+        <button ref={allowRef} type="button" className="wmux-chatv2-btn" data-variant={ask.destructive ? 'destructive' : 'primary'} disabled={disabled || blocked} aria-describedby={unread ? readId : undefined}
+          title={unread ? S.readToAllow : noAllowKey ? undefined : S.approveKeysHint(MOD_KEY)} aria-keyshortcuts={noAllowKey ? undefined : 'Meta+Enter Control+Enter'} onClick={() => void answer('allow')}>{S.allow}</button>
       </div>
     </div>
   );
