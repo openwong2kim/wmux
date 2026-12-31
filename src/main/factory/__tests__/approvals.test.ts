@@ -1060,12 +1060,14 @@ describe('the bots learn what became of a request (A4)', () => {
   });
 
   it('the answer to a skill that came with a bot is told with its name only and marks no conversation', () => {
-    const r = noticeRig();
+    const dev = bot('bot-0000aaa1');
+    const notices: BotNoticeInput[] = [];
+    const r = rig({ bots: () => ({ listEnabled: () => [dev], get: () => dev }), notice: (n) => notices.push(n) });
     const files = { content: '---\nname: paper-notes\ndescription: Notes\nversion: 1.0.0\n---\nWrite notes.\n', references: [] };
-    const asked = r.svc.proposeImportedSkill(binding(DEV), { name: 'paper-notes', hash: skillHash(files), version: '1.0.0', files, from: { file: 'desk.wmuxbot' } });
+    const asked = r.svc.proposeImportedSkill(binding(dev), { name: 'paper-notes', hash: skillHash(files), version: '1.0.0', files, from: { file: 'desk.wmuxbot' } });
     if (!asked.ok) throw new Error(asked.message);
     r.svc.decide({ requestId: asked.request.requestId, decision: 'deny' }, 'desktop');
-    expect(r.notices.map((n) => [n.title, n.tainted])).toEqual([['The owner turned down the skill paper-notes 1.0.0 that came with the file you were added from.', undefined]]);
+    expect(notices.map((n) => [n.title, n.tainted])).toEqual([['The owner turned down the skill paper-notes 1.0.0 that came with the file you were added from.', undefined]]);
   });
 
   it('a refused merge is told in plain words; the view carries the plain text', async () => {

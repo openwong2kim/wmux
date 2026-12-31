@@ -221,7 +221,7 @@ const ACTION_WORDS: Readonly<Record<string, string>> = {
   owner_profile: 'Change the owner\'s profile',
   bot_memory: 'Change the bot\'s notes',
   routine: 'Set up a routine',
-  native_tool: 'Run a command',
+  native_tool: 'Run a command or make an edit',
   key_use: 'Use a key',
 };
 

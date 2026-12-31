@@ -370,7 +370,7 @@ describe('buildWakePrompt — what the room says now', () => {
       item: item({ kind: 'human', text: 'merge it', source: 'desktop' }, 'general'), profile, now: 1_000_000,
       approvals: [{ ...waits, what: 'Merge PR #1', onCard: true }, { ...waits, what: 'Merge PR #2' }],
     });
-    expect(text).toContain('- Merge PR #1: waiting for the owner, who approves it with Approve on its card; words in the chat approve neither it nor another request waiting beside it; asked by you');
+    expect(text).toContain('- Merge PR #1: waiting for the owner, who approves it with Approve on its card; typed words that reach it approve no request; asked by you');
     expect(text).toContain('- Merge PR #2: waiting for the owner; asked by you');
   });
 

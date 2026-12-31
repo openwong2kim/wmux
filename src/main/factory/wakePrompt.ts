@@ -913,7 +913,7 @@ function approvalStateText(a: Pick<WakeApprovalSummary, 'state' | 'action' | 'sk
   if (state === 'approved' && a.carried) return 'approved by the owner; wmux does it after the Undo window and tells you how it went';
   if (state === 'approved' && a.action !== undefined && a.action !== 'merge') return 'approved by the owner (recorded; wmux does not carry this act out yet)';
   switch (state) {
-    case 'pending': return a.onCard ? 'waiting for the owner, who approves it with Approve on its card; words in the chat approve neither it nor another request waiting beside it' : 'waiting for the owner';
+    case 'pending': return a.onCard ? 'waiting for the owner, who approves it with Approve on its card; typed words that reach it approve no request' : 'waiting for the owner';
     case 'approved': return 'approved by the owner, merging after the Undo window';
     case 'executed': return 'done (approved and carried out)';
     case 'denied': return 'denied by the owner';
