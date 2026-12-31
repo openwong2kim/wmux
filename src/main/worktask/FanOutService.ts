@@ -1532,7 +1532,7 @@ export class FanOutService {
     /** Write scope / dependency notes (taskGraphNote); '' = none. */
     taskNote?: string;
     /** The task's write scope as given ([] = none): stored on its stamp,
-     *  and on its ledger row (#3021). */
+     *  and on the ledger row of a bot's task or a nested one (#3021). */
     files?: string[];
     /** #1919 — called when the launch check concludes the agent never started. */
     onLaunchFailed?: (task: FanOutTaskResult) => void;
@@ -2192,7 +2192,8 @@ export class FanOutService {
     // write failure never fails the fan-out (the reconciler mirrors a
     // materialized task on the next look).
     let registered = false;
-    const startedAt = ctx.baseOid ?? (ctx.files?.length ? plan?.createdBranchOid : undefined);
+    const botFiles = ctx.requester?.kind === 'bot' && ctx.files?.length ? ctx.files : null;
+    const startedAt = ctx.baseOid ?? (botFiles ? plan?.createdBranchOid : undefined);
     try {
       rememberMissionChannel(taskId, channelId);
       await getTaskLedger().register({
@@ -2232,11 +2233,11 @@ export class FanOutService {
                 ...(nestedTree?.root ? { root: nestedTree.root } : {}),
                 ...(nestedTree?.ancestors?.length ? { ancestors: nestedTree.ancestors } : {}),
                 ...(rowDepth ? { depth: rowDepth } : {}),
-                // The files it agreed to touch: main's push holds a bot's
-                // task to them (agreedFiles.ts).
-                ...(nestedTree?.files?.length ? { files: nestedTree.files } : ctx.files?.length ? { files: ctx.files } : {}),
+                // The files a bot's task agreed to touch: main's push holds it
+                // to them (agreedFiles.ts).
+                ...(nestedTree?.files?.length ? { files: nestedTree.files } : botFiles ? { files: botFiles } : {}),
                 // Asked first, the owner read the list on that card (keyAsk.ts).
-                ...(ctx.keyPermit && ctx.files?.length ? { filesShown: true as const } : {}),
+                ...(botFiles && ctx.keyPermit ? { filesShown: true as const } : {}),
               },
             }
           : {}),
