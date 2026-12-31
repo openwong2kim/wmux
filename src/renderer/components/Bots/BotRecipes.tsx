@@ -30,6 +30,7 @@ import {
 } from '../../../shared/botRecipes';
 import { CONNECTOR_SERVICES, isSignInService } from '../../../shared/connectorServices';
 import { getBotConnectorPort, useBotConnectors, type BotConnectorPort } from '../Room/botConnectors';
+import { SettingRow } from './BotSettingsRow';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -200,11 +201,10 @@ function RecipeChecklist({ bot, recipe: r, t, port = getBotConnectorPort(), oaut
   const statuses = useSignIns(r, library, oauthStatus);
   const os = platform ?? (globalThis as { electronAPI?: { platform?: string } }).electronAPI?.platform;
   const rows = recipeChecklist(r, { library, botId: bot.id, platform: os, signedIn: (id) => signedInOf(statuses[id]) });
+  const missing = rows.filter((row) => row.state !== 'ready' && row.state !== 'checking' && row.state !== 'platform');
   return (
-    <div className="flex items-baseline gap-3 py-1 text-[12px]" data-bots-profile-recipe={r.id}>
-      <span className="w-[112px] shrink-0 text-[var(--text-muted)]">{t('botsPage.profile.recipe')}</span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-[var(--text-main)]">{t(r.titleKey)}</p>
+    <SettingRow id="recipe" name={t('botsPage.profile.recipe')} value={t(r.titleKey)} line={missing.map((row) => `${row.name}: ${stateLabel(row, t)}`).join(' · ') || undefined}>
+      <div className="text-[12px]" data-bots-profile-recipe={r.id}>
         <ul className="space-y-0.5">
           {rows.map((row) => {
             const label = stateLabel(row, t);
@@ -225,9 +225,9 @@ function RecipeChecklist({ bot, recipe: r, t, port = getBotConnectorPort(), oaut
             );
           })}
         </ul>
-        {rows.some((row) => row.state !== 'ready' && row.state !== 'checking' && row.state !== 'platform') && <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">{t('botsPage.profile.recipeHint')}</p>}
+        {missing.length > 0 && <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">{t('botsPage.profile.recipeHint')}</p>}
         {rows.some((row) => row.state === 'ready') && <p data-recipe-ready-note className="mt-0.5 text-[11px] text-[var(--text-muted)]">{t('botsPage.profile.recipeReadyNote')}</p>}
       </div>
-    </div>
+    </SettingRow>
   );
 }

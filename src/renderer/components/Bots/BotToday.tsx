@@ -1,11 +1,11 @@
-// The bot profile's Today block: one line on what keeps the bot from new
-// work now (with Resume when it is parked), then each limit with what is
-// used of it. botBudgetView.ts decides; this only words and colours it.
-// When the park came from a known engine_unavailable cause, a Fix card
-// replaces the raw English lastError with a localized line, a Fix action,
-// and the raw detail behind a toggle.
+// What keeps a bot from new work, in words, and Today: each limit with what is
+// used of it (in the settings page's Daily limit row). botBudgetView.ts
+// decides; this only words and colours it. When the park came from a known
+// engine_unavailable cause, the settings page has a card on top (BotEngineError):
+// a localized line in place of the raw English lastError, a Fix action, and
+// the raw detail behind a toggle.
 
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import Button from '../ui/Button';
 import { useStore } from '../../stores';
 import type { FactoryBotPort, FactoryBotRow } from '../Room/factoryPorts';
@@ -20,6 +20,7 @@ import type { BotStatus } from '../../../shared/bot';
 import { stoppedByError } from './botsModel';
 import { CLAUDE_CODE_INSTALL_URL } from '../../../shared/factoryEngine';
 import { openFactorySettings } from './botsAddBot';
+import { SettingsPageContext } from './BotSettingsRow';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -182,6 +183,9 @@ function useEngineFix({ botId, code, canResume, onResume, t }: { botId: string; 
   return { label: fixLabel, show: showFix, busy: fixBusy, run: fix };
 }
 
+/** Fixed only by running the bot on another engine. */
+const needsOtherEngine = (code: EngineErrorCode): boolean => code === 'my_hermes_unavailable' || code === 'acp_test_only';
+
 /** Localized engine-error card with Fix + details. Pure over the row's lastError. */
 function EngineErrorCard({
   botId,
@@ -192,7 +196,7 @@ function EngineErrorCard({
   onResume,
   canResume,
   busy,
-  resumeButton,
+  onChangeEngine,
 }: {
   botId: string;
   code: EngineErrorCode;
@@ -203,8 +207,8 @@ function EngineErrorCard({
   onResume: () => void;
   canResume: boolean;
   busy: boolean;
-  /** Its own Resume (false where the page's status strip holds the one). */
-  resumeButton: boolean;
+  /** Shows the page's Engine row; absent where it cannot be changed there. */
+  onChangeEngine?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const fix = useEngineFix({ botId, code, canResume, onResume, t });
@@ -222,8 +226,9 @@ function EngineErrorCard({
             {fix.label}
           </Button>
         )}
-        {canResume && resumeButton && (
-          <Button size="sm" variant="secondary" data-testid="bots-resume-bot" disabled={busy} onClick={onResume}>{t('room.bot.resume')}</Button>
+        {/* An engine this build cannot run is switched in its row. */}
+        {needsOtherEngine(code) && onChangeEngine && (
+          <Button size="sm" variant="secondary" data-bots-engine-error-change onClick={onChangeEngine}>{t('botsPage.settings.changeEngine')}</Button>
         )}
       </div>
       <button
@@ -294,7 +299,7 @@ export function BotParkedLine({ row, act, t, className }: { row: FactoryBotRow; 
   const at = row.bot.parked.at;
   const stopped = stoppedByError(row.bot);
   // An engine this build cannot run is switched in the bot's settings.
-  const switchEngine = code === 'my_hermes_unavailable' || code === 'acp_test_only';
+  const switchEngine = needsOtherEngine(code);
   const fixing = stopped && !!err && openedFix.get(row.bot.id) !== at && !signedInSince(row) && (switchEngine || fix.show);
   const run = async () => {
     if (!fixing) return resume();
@@ -324,64 +329,55 @@ export function BotParkedLine({ row, act, t, className }: { row: FactoryBotRow; 
   );
 }
 
-/** `liveWorkers`: the bot's workers live now (the profile's "Workers now"),
- *  to name the slots held by tasks in review. `underStrip`: shown under the
- *  settings page's status strip, which names the blocker and holds the one
- *  Resume, so it shows neither (an engine error's Fix still resumes once its
- *  cause is gone). `workerLines` false: no worker time or slots (a bot that
- *  starts no wmux workers). */
-export function BotToday({ row, act, liveWorkers, t, underStrip = false, workerLines = true }: { row: FactoryBotRow; act?: FactoryBotPort['act']; liveWorkers?: number; t: T; underStrip?: boolean; workerLines?: boolean }) {
+/** The engine error that stopped the bot, on top of its settings page: what it
+ *  is and its fix. Nothing for any other park (the page's top says it). */
+export function BotEngineError({ row, act, onChangeEngine, t }: { row: FactoryBotRow; act?: FactoryBotPort['act']; onChangeEngine?: () => void; t: T }): React.ReactElement | null {
   const { canResume, busy, resume } = useResume(row, act, t);
-  const view = botBudgetView(row.bot, row.status);
-  if (!view.blocker && view.lines.length === 0) return null;
-  const inReviewTasks = (row.tasks ?? []).filter((task) => task.stage === 'coded').length;
+  const { locked } = useContext(SettingsPageContext);
   const err = engineErrorOf(row);
+  if (!err) return null;
+  return (
+    <EngineErrorCard
+      botId={row.bot.id}
+      code={err.code}
+      {...(err.account ? { account: err.account } : {})}
+      message={err.message}
+      t={t}
+      canResume={canResume}
+      busy={busy || locked}
+      onResume={() => void resume()}
+      {...(onChangeEngine ? { onChangeEngine } : {})}
+    />
+  );
+}
+
+/** `liveWorkers`: the bot's workers live now (the profile's "Workers now"),
+ *  to name the slots held by tasks in review. `workerLines` false: no worker
+ *  time or slots (a bot that starts no wmux workers). */
+export function BotToday({ row, liveWorkers, t, workerLines = true }: { row: FactoryBotRow; liveWorkers?: number; t: T; workerLines?: boolean }) {
+  const view = botBudgetView(row.bot, row.status);
+  if (view.lines.length === 0) return null;
+  const inReviewTasks = (row.tasks ?? []).filter((task) => task.stage === 'coded').length;
 
   return (
-    <div className="flex items-baseline gap-3 py-1 text-[12px]" data-bots-profile-today>
-      <span className="w-[112px] shrink-0 text-[var(--text-muted)]">{t('botsPage.profile.today')}</span>
-      <div className="min-w-0 flex-1">
-        {err && (
-          <EngineErrorCard
-            botId={row.bot.id}
-            code={err.code}
-            {...(err.account ? { account: err.account } : {})}
-            message={err.message}
-            t={t}
-            canResume={canResume}
-            busy={busy}
-            onResume={() => void resume()}
-            resumeButton={!underStrip}
-          />
-        )}
-        {view.blocker && !err && !underStrip && (
-          <div
-            className="flex items-center gap-3 pb-1"
-            data-bots-profile-blocker={view.blocker.kind}
-            {...(row.bot.parked ? { 'data-bots-profile-parked': row.bot.parked.reason } : {})}
-          >
-            <span className="min-w-0 flex-1 text-[var(--text-sub)]">{blockerText(view.blocker, row.bot.name, t)}</span>
-            {canResume && <Button size="sm" variant="secondary" data-testid="bots-resume-bot" disabled={busy} onClick={() => void resume()}>{t('room.bot.resume')}</Button>}
-          </div>
-        )}
-        <ul className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2 gap-y-0.5 tabular-nums">
-          {view.lines.filter((line) => workerLines || (line.id !== 'workerTime' && line.id !== 'workers')).map((line) => {
-            const { label, value } = lineText(line, t, liveWorkers, inReviewTasks);
-            return (
-              <li
-                key={line.id}
-                data-bots-today-line={line.id}
-                data-reached={line.reached ? 'true' : undefined}
-                {...(line.id === 'cost' ? { title: t('botsPage.profile.today.costHint') } : {})}
-                className={`col-span-2 grid grid-cols-subgrid ${line.reached ? 'text-[var(--accent-yellow)]' : 'text-[var(--text-sub)]'}`}
-              >
-                <span className={`whitespace-nowrap ${line.reached ? '' : 'text-[var(--text-muted)]'}`}>{label}</span>
-                <span {...(line.id === 'turnsDay' ? { 'data-bots-profile-turns': '' } : {})}>{value}</span>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
+    <div className="text-[12px]" data-bots-profile-today>
+      <ul className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2 gap-y-0.5 tabular-nums">
+        {view.lines.filter((line) => workerLines || (line.id !== 'workerTime' && line.id !== 'workers')).map((line) => {
+          const { label, value } = lineText(line, t, liveWorkers, inReviewTasks);
+          return (
+            <li
+              key={line.id}
+              data-bots-today-line={line.id}
+              data-reached={line.reached ? 'true' : undefined}
+              {...(line.id === 'cost' ? { title: t('botsPage.profile.today.costHint') } : {})}
+              className={`col-span-2 grid grid-cols-subgrid ${line.reached ? 'text-[var(--accent-yellow)]' : 'text-[var(--text-sub)]'}`}
+            >
+              <span className={`whitespace-nowrap ${line.reached ? '' : 'text-[var(--text-muted)]'}`}>{label}</span>
+              <span {...(line.id === 'turnsDay' ? { 'data-bots-profile-turns': '' } : {})}>{value}</span>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

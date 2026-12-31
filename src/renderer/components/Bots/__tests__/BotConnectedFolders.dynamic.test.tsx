@@ -10,7 +10,6 @@ import { BotConnectedFolders, NewBotFolders, useNewBotFolders, type BotConnected
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const BOT = 'bot-0000000a';
 const t = (key: string, vars?: Record<string, string | number>) => (vars ? `${key} ${Object.values(vars).join(' ')}` : key);
-const Row = ({ label, children }: { label: string; children: React.ReactNode }) => <div data-row={label}>{children}</div>;
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
@@ -27,7 +26,7 @@ const click = (sel: string) => act(async () => $(sel)!.click());
 const docs = { path: '/h/Documents', shown: '~/Documents', outside: false, noSearch: false, access: 'ask' as 'ask' | 'read' };
 const downloads = { path: '/h/Downloads', shown: '~/Downloads', outside: true, noSearch: false, access: 'ask' as 'ask' | 'read' };
 const view = (folders: Array<typeof docs>, over: object = {}): BotConnectedView => ({ ok: true, available: true, folders, ...over });
-const show = (port: Partial<BotConnectedPort>) => act(async () => root.render(<BotConnectedFolders botId={BOT} t={t} Row={Row} port={{ list: async () => view([]), connect: vi.fn(), set: vi.fn(), disconnect: vi.fn(), ...port } as BotConnectedPort} />));
+const show = (port: Partial<BotConnectedPort>) => act(async () => root.render(<BotConnectedFolders botId={BOT} t={t} port={{ list: async () => view([]), connect: vi.fn(), set: vi.fn(), disconnect: vi.fn(), ...port } as BotConnectedPort} />));
 
 it('shows nothing for a bot that reads no folders', async () => {
   await show({ list: async () => view([], { available: false }) });

@@ -6,7 +6,9 @@
  */
 import type { Block, Session } from '../../../shared/chatv2/session';
 import type { UserQuestionPrompt } from '../../../shared/chatv2/userQuestion';
+import { getLocale } from '../../i18n';
 import { turnModelLabel } from './format';
+import { S } from './strings';
 
 /**
  * `stopped`: the turn ended (interrupted, failed, at the usage limit) before
@@ -25,7 +27,8 @@ export type TranscriptRow =
   | { kind: 'image'; key: string; block: Block }
   | { kind: 'notice'; key: string; block: Block; tone: 'error' | 'interrupt' }
   | { kind: 'meta'; key: string; block: Block }
-  | { kind: 'question'; key: string; prompt: UserQuestionPrompt }
+  /** `blockId`: the call that asks it, whose own row it replaces (find lands here). */
+  | { kind: 'question'; key: string; prompt: UserQuestionPrompt; blockId?: string }
   | ToolGroupRow
   | TurnFoldRow
   | {
@@ -80,6 +83,8 @@ export type TurnFoldRow = {
   outcome?: Block['outcome'];
   /** Failed tool calls inside the fold. */
   failed: number;
+  /** The one thing the turn did that its line names: files edited, else commands run, else what it read. */
+  did?: { family: ToolFamily; count: number };
   answer: string;
   rows: TranscriptRow[];
 };
@@ -177,6 +182,8 @@ export function sessionRows(session: Session, cache: RowCache = new WeakMap()): 
     footers.set(turn, row);
     if (row) rows.push(row);
   };
+  const prompt = session.pendingQuestion;
+  let asking: string | undefined;
   for (const block of session.blocks) {
     if (block.role === 'user') {
       close(false);
@@ -193,13 +200,14 @@ export function sessionRows(session: Session, cache: RowCache = new WeakMap()): 
       if (!held || held.kind !== row.kind) { held = { ...row, state: 'stopped' }; stopped.set(block, held); }
       row = held;
     }
+    // The call that asks the open question is the question's card, not a line above it.
+    if (prompt && row?.kind === 'tool' && row.state === 'running' && block.tool?.title === 'AskUserQuestion') { asking = block.id; continue; }
     if (row) rows.push(row);
   }
-  const prompt = session.pendingQuestion;
   if (prompt) {
     let row = cache.get(prompt);
-    if (row === undefined) {
-      row = { kind: 'question', key: `q:${prompt.requestId}`, prompt };
+    if (row?.kind !== 'question' || row.blockId !== asking) {
+      row = { kind: 'question', key: `q:${prompt.requestId}`, prompt, ...(asking ? { blockId: asking } : {}) };
       cache.set(prompt, row);
     }
     if (row) rows.push(row);
@@ -262,20 +270,23 @@ function callTarget(block: Block): string {
   return block.tool?.preview?.path ?? (title && /\s/.test(title) ? title : block.id);
 }
 
-/** "Read 3 files, edited 2, ran 1 command" for the finished calls of a run ('' when none finished). */
-export function runSentence(blocks: readonly Block[]): string {
-  const order: ToolFamily[] = [];
-  const counts = new Map<ToolFamily, Set<string> | number>();
+/** Calls by kind, in the order the kinds were first used; reads and edits count distinct files. */
+function countCalls(blocks: readonly Block[]): Map<ToolFamily, number> {
+  const targets = new Map<ToolFamily, Set<string>>();
   for (const block of blocks) {
     const family = toolFamily(block);
-    if (!counts.has(family)) { order.push(family); counts.set(family, family === 'read' || family === 'edit' ? new Set<string>() : 0); }
-    const count = counts.get(family)!;
-    if (typeof count === 'number') counts.set(family, count + 1); else count.add(callTarget(block));
+    const seen = targets.get(family) ?? new Set<string>();
+    targets.set(family, seen.add(family === 'read' || family === 'edit' ? callTarget(block) : block.id));
   }
+  return new Map([...targets].map(([family, seen]) => [family, seen.size]));
+}
+
+/** "Read 3 files, edited 2, ran 1 command" for the finished calls of a run ('' when none finished). */
+export function runSentence(blocks: readonly Block[]): string {
+  // Only English says a noun once for several kinds; elsewhere each kind has its own phrase.
+  if (getLocale() !== 'en') return [...countCalls(blocks)].map(([family, n]) => S.did(family, n)).join(', ');
   let lastNoun = '';
-  const parts = order.map((family) => {
-    const count = counts.get(family)!;
-    const n = typeof count === 'number' ? count : count.size;
+  const parts = [...countCalls(blocks)].map(([family, n]) => {
     const noun = runNoun(family, n);
     // "edited 2" after "Read 3 files": the noun is already said (only for the same plural).
     const part = family === 'search' && n === 1 ? 'searched once'
@@ -394,6 +405,15 @@ function toolRowsIn(rows: readonly TranscriptRow[]): Extract<TranscriptRow, { ki
   return rows.flatMap((row) => (row.kind === 'toolGroup' ? toolRowsIn(row.rows) : row.kind === 'tool' ? [row] : []));
 }
 
+/** What a settled turn's line names, most telling first. Only calls that ran count. */
+const DID_ORDER: readonly ToolFamily[] = ['edit', 'command', 'read', 'search', 'other'];
+
+function turnDid(calls: readonly Extract<TranscriptRow, { kind: 'tool' }>[]): TurnFoldRow['did'] {
+  const counts = countCalls(calls.filter((row) => row.state === 'done' && !deniedCall(row)).map((row) => row.block));
+  const family = DID_ORDER.find((candidate) => counts.has(candidate));
+  return family && { family, count: counts.get(family)! };
+}
+
 // Folds of the previous call per cache, by key.
 const turnFoldCache = new WeakMap<RowCache, Map<string, TurnFoldRow>>();
 
@@ -438,6 +458,8 @@ export function foldTurns(rows: TranscriptRow[], cache: RowCache = new WeakMap()
     // Copy offers only a whole answer: a capped block holds just its first part.
     const prose = open.filter((row): row is Extract<TranscriptRow, { kind: 'assistant' }> => row.kind === 'assistant');
     const answer = prose.some((row) => row.block.overflow?.text) ? '' : prose.map((row) => row.block.text).join('\n\n').trim();
+    const calls = toolRowsIn(members);
+    const did = turnDid(calls);
     const fresh: TurnFoldRow = {
       kind: 'turnFold',
       key: `${user.key}:fold`,
@@ -446,7 +468,8 @@ export function foldTurns(rows: TranscriptRow[], cache: RowCache = new WeakMap()
       ...(footer?.startedAt != null ? { startedAt: footer.startedAt } : {}),
       ...(footer?.durationMs != null ? { durationMs: footer.durationMs } : {}),
       ...(footer?.outcome ? { outcome: footer.outcome } : {}),
-      failed: toolRowsIn(members).filter(failedCall).length,
+      failed: calls.filter(failedCall).length,
+      ...(did ? { did } : {}),
       answer,
       rows: members,
     };
@@ -469,5 +492,6 @@ export function transcriptRows(session: Session, cache: RowCache = new WeakMap()
 /** Whether `row` shows the block `blockId`, itself or through a run or a folded turn. */
 export function rowHolds(row: TranscriptRow, blockId: string): boolean {
   if (row.kind === 'toolGroup' || row.kind === 'turnFold') return row.rows.some((member) => rowHolds(member, blockId));
+  if (row.kind === 'question') return row.blockId === blockId;
   return 'block' in row && row.block.id === blockId;
 }

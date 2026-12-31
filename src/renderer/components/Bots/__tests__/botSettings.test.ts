@@ -27,8 +27,8 @@ describe('settingsSave', () => {
     const ownBase = settingsForm(own, 'Coordinate the team.', null);
     expect(settingsSave(own, ownBase, { ...ownBase, job: '' }, 'Coordinate the team.', t)).toEqual({ ok: true, patch: { job: null } });
     expect(settingsSave(b, base, { ...base, perHour: '' }, '', t)).toEqual({ ok: true, patch: { budget: { maxTurnsPerHour: null } } });
-    expect(settingsSave(b, base, { ...base, perDay: '-1' }, '', t)).toEqual({ ok: false, error: 'botsPage.settings.limitInvalid' });
-    expect(settingsSave(b, base, { ...base, name: '  ' }, '', t)).toEqual({ ok: false, error: 'botsPage.settings.nameInvalid' });
+    expect(settingsSave(b, base, { ...base, perDay: '-1' }, '', t)).toEqual({ ok: false, error: 'botsPage.settings.limitInvalid', row: 'limits' });
+    expect(settingsSave(b, base, { ...base, name: '  ' }, '', t)).toEqual({ ok: false, error: 'botsPage.settings.nameInvalid', row: 'name' });
   });
 
   it('never sends an engine for a bot that is not on Claude, so Save cannot undo an engine switch', () => {

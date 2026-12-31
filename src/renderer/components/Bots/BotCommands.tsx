@@ -5,8 +5,9 @@
 // (main-window IPC). Shown only where the bot runs commands at all (a Claude
 // SDK bot on a machine with the OS sandbox and a new enough Claude Code), or
 // at least keeps files in its work folder (every Claude SDK bot): then without
-// the rules. One switch lets the bot do both (on by default; off, it holds
-// none of the tools). Under it main's recent decisions, newest first, a few at a time:
+// the rules. The switch that lets the bot do both is its own row (BotCommandsSwitch,
+// a field of the page's form; on by default; off, it holds none of the tools). The
+// history row has main's recent decisions, newest first, a few at a time:
 // when, the command or path, allowed or refused (a refusal's word red) and
 // why (a reviewer verdict with its risk and rationale);
 // every one warns and asks to confirm first, since a program not on the
@@ -21,6 +22,7 @@ import { FOCUS_RING } from '../focusRing';
 import type { FactoryBotRow } from '../Room/factoryPorts';
 import { getFactoryBotPort } from '../Room/factoryPorts';
 import { timeAgo } from '../../utils/timeAgo';
+import { SettingRow } from './BotSettingsRow';
 import {
   RULE_ALLOWABLE_LAYERS,
   type BotCommandAllowRequest,
@@ -112,9 +114,22 @@ export function reviewText(e: BotCommandLogEntry, t: T): string {
   return `${risk}${r.rationale ? ` · ${r.rationale}` : ''}`;
 }
 
-/** `enabled` / `onEnabledChange`: the switch as a field of a form that saves
- *  it later (the bot's settings page); absent, the switch saves at once. */
-export function BotCommands({ row, t, port: p = getBotCommandPort(), enabled, onEnabledChange }: { row: FactoryBotRow; t: T; port?: BotCommandPort; enabled?: boolean; onEnabledChange?: (enabled: boolean) => void }): React.ReactElement | null {
+/** The switch, saved with the page's form. */
+export function BotCommandsSwitch({ view, checked, onChange, t }: { view: Pick<CommandsView, 'available'>; checked: boolean; onChange: (enabled: boolean) => void; t: T }): React.ReactElement {
+  // Where the sandbox does not run (Windows) a bot only keeps files.
+  const kind = view.available ? 'commands' : 'files';
+  return (
+    <SettingRow
+      id="commands"
+      name={t(`bots.${kind}.switch`)}
+      line={t(`bots.${kind}.hint`)}
+      control={<Switch checked={checked} aria-label={t(`bots.${kind}.switch`)} data-testid="bot-commands-switch" onCheckedChange={onChange} />}
+    />
+  );
+}
+
+/** What it ran, and the owner's rules. */
+export function BotCommands({ row, t, port: p = getBotCommandPort() }: { row: FactoryBotRow; t: T; port?: BotCommandPort }): React.ReactElement | null {
   const botId = row.bot.id;
   const view = useBotCommands(botId, p);
   const [shown, setShown] = useState(COMMANDS_PAGE);
@@ -125,8 +140,6 @@ export function BotCommands({ row, t, port: p = getBotCommandPort(), enabled, on
   // One request at a time (the ref holds it between a click and the next render).
   const inFlight = useRef(false);
   if (!p.available || !view || (!view.available && !view.files)) return null;
-  // Where the sandbox does not run (Windows) a bot only keeps files.
-  const text = (k: 'label' | 'switch' | 'hint'): string => t(`bots.${view.available ? 'commands' : 'files'}.${k}`);
   const act = (run: () => Promise<BotCommandSimpleResult>, failed: string): void => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -141,20 +154,8 @@ export function BotCommands({ row, t, port: p = getBotCommandPort(), enabled, on
   };
   const entries = view.entries.slice(0, shown);
   return (
-    <div className="flex items-baseline gap-3 py-1 text-[12px]" data-bots-profile-commands>
-      <span className="w-[112px] shrink-0 text-[var(--text-muted)]">{text('label')}</span>
-      <div className="min-w-0 flex-1 space-y-1.5">
-        <div className="flex items-center gap-2">
-          <span className="min-w-0 flex-1 text-[var(--text-main)]">{text('switch')}</span>
-          <Switch
-            checked={enabled ?? view.enabled}
-            disabled={busy}
-            aria-label={text('switch')}
-            data-testid="bot-commands-switch"
-            onCheckedChange={(v) => (onEnabledChange ? onEnabledChange(v) : act(() => p.setEnabled({ botId, enabled: v }), t('bots.commands.switchFailed')))}
-          />
-        </div>
-        <p className="text-[11px] text-[var(--text-muted)]">{text('hint')}</p>
+    <SettingRow id="command-history" name={t(view.available ? 'bots.commands.history' : 'bots.files.history')}>
+      <div className="space-y-3 text-[12px]" data-bots-profile-commands>
         <div data-bot-commands-log>
           <span className="text-[var(--text-muted)]">{t('bots.commands.recent')}</span>
           {view.entries.length === 0 && <p className="text-[var(--text-muted)]">{t('bots.commands.empty')}</p>}
@@ -215,6 +216,6 @@ export function BotCommands({ row, t, port: p = getBotCommandPort(), enabled, on
         </div>}
         {error && <p role="alert" className="text-[var(--accent-red)]">{error}</p>}
       </div>
-    </div>
+    </SettingRow>
   );
 }

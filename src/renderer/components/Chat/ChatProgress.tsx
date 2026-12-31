@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useT } from '../../hooks/useT';
 import type { ChatRunState } from './chatRunState';
-import { ChatKindBadge } from './ChatKindBadge';
+import { ChatKindMark } from './ChatKindMark';
 
 export function ChatProgress({ state, lastSyncedAt, onTerminal, extra }: {
   state: ChatRunState; lastSyncedAt: number | null; onTerminal: () => void;
@@ -17,7 +17,7 @@ export function ChatProgress({ state, lastSyncedAt, onTerminal, extra }: {
       <div role="status" aria-live="polite" className="wmux-chat-progress-label">
         <span className="wmux-chat-progress-dot" aria-hidden="true" />{t(`chat.state.${state}`)}
       </div>
-      <ChatKindBadge kind="terminal" />
+      <ChatKindMark />
     </div>
     <div className="wmux-chat-progress-detail">
       <span>{state === 'working' ? t('chat.recordedUpdates') : seconds === null ? state === 'ready' ? '' : t('chat.checkingConnection') : t('chat.lastSynced', { seconds })}</span>

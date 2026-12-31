@@ -585,11 +585,6 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   (12%, a button on a card), `--bots-raise` (white 10% on the page: a row on a
   card, a round button). Not `--selection`, which looks redefine and which
   means selected. Muted text on a fill is `--text-subtle`.
-- **Contract for the next part (not built yet): settings.** One page of
-  `GroupCard`s under 14px muted group names, no section nav: the character, the
-  name and the live line on top; a row is its name, at most one short line, and
-  its value with a chevron or a Switch; what is rarely used sits under
-  **Advanced**.
 - **Layout:** the conversation list is a 256px column on `--bg-mantle` that
   meets the body at one `--stroke` seam. The body is the chat on `--bg-base`,
   then, when one is open, a 6px drag handle whose centre line is the one seam,
@@ -778,71 +773,94 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   "Open settings") goes through one store ask (`openBotSettings`), so it
   lands on the page, never at the top of Settings. The page takes the
   chat's place in the body (the list stays; under the 800px layout it opens
-  over the list as the chat does): the 44px header band with a round back
-  button (back to the chat, shown in both layouts) and "<name> · Settings";
-  a status strip under one `--stroke` hairline — one state: Off, "Paused
-  by you", Parked (with what parked it beside it), or On with its presence
-  ("On · Idle", "On · Resuming…" after Resume as before); the first thing
-  that keeps it from new work (Today's blocker, below); today's turns of
-  the cap, worker time, workers in use; then the page's one Pause, Resume
-  while parked, or Turn on while off; then a 180px section nav (32px rows,
-  the selected one on `--selection` with the look's `--select-ring`;
-  hidden under a 640px page) beside the scrolling sections, each a 13px
-  `--text-sub` heading over 140px-label rows: **Basics** (name and
-  picture, job — one value: its own, else its template's starting job with
-  a hint naming the template — workspace, read-only, its work folder
-  (below), and repository, Add
-  bot's folder picker and wording), **Engine** (the engine picker with its
-  readiness, as below; Thinks on: model combobox and effort Select, or the
-  Hermes model as text), **Work** (workers run on, worker model and effort,
-  the commands switch with its log and rules, Search the web (a switch, on a
-  bot on Claude only, on for a new bot; off, its hint starts with one line
-  that offers it; its hint says that queries leave this computer and the
-  limits, the rest behind Show more; a bot on Hermes goes online by itself,
-  so words stand where the switch would, and one from before its web use was
-  marked gets one button for that, confirmed in place, with no way back), Look around (below), Who can ask (below), and Wakes up on: its messages and handoffs, then one phrase per kind of fact its triggers
-  name, then the routines it set itself), **Limits** (turns a day, turns an
-  hour — empty for none — workers at once; a muted line with its worker
-  time a day; then Today, below, without its own blocker line or Resume,
-  an engine error keeping its Fix), **Connections** (every enabled library
-  connection with a checkbox, ticked where its workers get it; a tick that
+  over the list as the chat does).
+  **One page (owner decision 2026-12-31), no section nav:** one column, at most
+  660px, centred. On top the 72px character, the name (20px / 700) and one
+  live line: Off, "Paused by you", Parked, or On with its presence ("On · Idle",
+  "On · Resuming…"), then today's turns of the cap; under it, when there is one,
+  the first thing that keeps the bot from new work (below). The round back
+  button stands at the top left, the page's one Pause, Resume or Turn on at the
+  top right (the last two primary). An engine error is a filled card right under
+  it with its Fix, its details, and Change engine where only that helps. The
+  page's ground is `--bots-fill`; the groups are plain raised cards on it (white
+  12% on `--bg-base` here, 20px), with no ring, fill or hairline around them,
+  and a field in a card is `--bots-fill` again. Muted text is lifted towards
+  `--text-main` so that a row's line reads at 4.5:1 on both
+  (settingsGround.test.ts). The
+  `GroupCard`s stand under 14px / 500 muted names:
+  - *What it can do:* Run commands and keep files (Keep files where no
+    commands run), Search the web, Look around, Who can ask, the panes handed to
+    it (only while there is one), Everything it can do (by engine).
+  - *Connections:* its recipe, Connected apps, Code repository, Connected
+    folders, Work folder.
+  - *Memory and routines:* Memory, Skills, Routines (each a link to it in
+    Schedules), Tidy its notes at night.
+  - *Basics:* Name and picture, Job (its own, else its template's starting
+    job with a hint naming the template), Engine (with its readiness and Thinks
+    on), Daily limit (turns a day, turns an hour, empty for none, workers at once;
+    then Today, below).
+  - *More:* New conversation and Stop and rest, with one line on what it does
+    more than Pause, then **Advanced**, a row
+    that opens one more card: Workers (what they run on and their model), Wakes up on,
+    Command history and rules, Handed panes while there is none, Workspace
+    (read-only), Export to a file, Delete bot.
+
+  **A row** (`SettingRow`, BotSettingsRow.tsx) is at least 58px: its name (15px
+  / 500), at most one short 13px muted line, and at the right its value (muted,
+  cut with an ellipsis, as typed, saved or not) with a chevron, or its Switch or
+  button. The whole row is the button that opens it in place; where a control
+  stands at the right, an underlined **Details** under the line does. What a
+  closed row holds stays as it was left. A longer text is behind the row or
+  Details, or goes when it only repeats the name.
+  **Never behind a press**, in the row's one line: what costs (web search,
+  Look around, the nightly tidy-up, today's cost estimate), a limit that can
+  surprise, what leaves this computer, what cannot be undone, and who else may
+  give the bot work (Who can ask: the mode's people in numbers, "Anyone who
+  opens an issue or pull request…" while a trigger asks for no trusted author,
+  and that the owner's other bots can hand it work). That line wraps, it is
+  never cut. A bot on Hermes goes online by itself: "Always on" stands where the
+  switch would, and one from before its web use was marked has one line and one
+  button for that under the row, confirmed in place, with no way back.
+  **Connected apps** opens every enabled library connection with a checkbox,
+  ticked where its workers get it; a tick that
   gives the bot a connection which reaches anything first asks in a quiet
   alert dialog: one grouped row per thing it reaches, and where it reaches
   far, a muted "This connection reaches far." and what to narrow, with Edit
   connection… (words only, no tone colour); an untick, or a connection with
   no tool picked, acts at once; under an app the bot looks things up in
-  itself, one muted 11px line: "Reads when you ask", the routines that read it
+  itself, one muted line: "Reads when you ask", the routines that read it
   (each a link to it in Schedules) and when it last did; an untick of one a
   routine reads asks in place, with the primary; Add connection opens the
-  dialog scoped to this bot; the recipe's
-  checklist), **Memory & skills** (Skills and Memory, below), **What it can
-  do** (by engine, below) and **Stop or remove** (New conversation, Stop,
-  Delete bot, below). A My Hermes bot shows no Work or
-  Connections, and no worker limits in the strip, Limits or Today: it starts no wmux workers and holds only `room_post`, so it
+  dialog scoped to this bot.
+  A My Hermes bot shows no commands, web, Look around, Who can ask, recipe,
+  apps, routines, workers or wakes, and no worker limits: it starts no wmux
+  workers and holds only `room_post`, so it
   can do two things — talk with the owner in its own chat, and use its
   Hermes's own tools under that Hermes's approvals — with one muted line
   on what it cannot (start wmux workers, read other chats or rooms,
   schedule wmux routines). The form fields — name, picture, job,
-  repository, limits, models and effort, workers run on, the commands
-  switch — are a draft saved by one footer Save (primary) beside Cancel,
-  both disabled until something changed, with the muted line "Changes apply
+  repository, limits, models and effort, workers run on, web search, the
+  commands switch, who can ask — are a draft saved by one footer Save (primary)
+  beside Cancel. The footer is there only while something changed or was
+  refused, with the muted line "Changes apply
   from the bot's next turn." or the refusal in red; Save sends one
   bot.update patch, then the picture, then the commands switch, and a bad
-  model id or limit is refused before main is asked. Actions act at once:
+  name, model id or limit is refused before main is asked, its row opened and
+  focused. Actions act at once:
   Pause / Resume / Turn on, the engine switch (with My Hermes's native
-  confirm), connection ticks and Add connection, skills and memory, New
-  conversation, Stop and Delete bot. Leaving with unsaved changes (back,
+  confirm), connection ticks and Add connection, folders, Look around, skills
+  and memory, New conversation, Stop and Delete bot. Leaving with unsaved changes (back,
   another conversation, another bot's page) replaces the footer with an
   InlineConfirm ("Leave without saving? …", Discard changes as the primary,
   Keep editing); leaving the Bots page itself (the rail, a shortcut,
-  Settings) asks the same way, through the route's leave guard. While the bots
-  are off the form is disabled and only Delete bot acts.
-  Today (owner decision 2026-10-16): the status strip names the first
-  thing that keeps the bot from new work — paused by the owner,
-  stopped after errors, the usage limit until a time, out of turns until a
+  Settings) asks the same way, through the route's leave guard. A link may name
+  a row: it opens, scrolls to the top and takes the focus. While the bots
+  are off every row still opens, its fields are disabled and only Delete bot acts.
+  What keeps the bot from new work (owner decision 2026-10-16) is one of: paused
+  by the owner, stopped after errors, the usage limit until a time, out of turns until a
   time, out of worker time for today (with its reset), its workers at its
-  cap, the factory's workers or agent slots full, its queue full — beside its one
-  Resume; Today, under Limits, has one muted line per limit in
+  cap, the factory's workers or agent slots full, its queue full. Today, in
+  Daily limit, has one muted line per limit in
   tabular figures: turns this hour (only with an hourly cap) and today,
   used and left; worker time used of its cap; worker slots in use of its cap (the cap counts slots held, so a task in
   review whose worker still holds one is named: "2 of 3 · 2 held by tasks in
@@ -863,7 +881,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   shows a warning and opens empty. Workers run on: a native Select of
   Default (the presets' engine) and each installed engine with a worker
   guard, one not installed listed but disabled.
-  Pause (in the strip) is a neutral secondary that parks the bot at once,
+  Pause is a neutral secondary that parks the bot at once,
   with no confirm; New conversation a neutral secondary that asks in place ("Start a new
   conversation with <name>? It forgets this conversation; its open cards
   and queued work stay."), its result a toast, mid-turn saying to stop the
@@ -875,13 +893,14 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   then."); Resume brings those routines back at their next slot, with no
   catch-up run, never one the owner, the bot itself or an off switch
   paused (a stop from before this plan reads as the owner's) — the solid red only on its final confirm,
-  never a window dialog; under it Delete bot, the same, its confirm saying
-  what happens: its messages stay, its running workers stop, its routines
+  never a window dialog; Delete bot, under Advanced, the same, "This cannot be
+  undone." beside it, its confirm saying what happens: its messages stay, its running workers stop, its routines
   go. A stop's result is a toast naming what stopped (counts at zero left
   out) and that the bot rests until it is resumed.
 - **Skills (2026-10-16):** a bot writes its own skills — procedures, not
-  facts — and the owner approves each one. On its settings page, under
-  Memory & skills, a Skills row lists them one line each: the name, then muted
+  facts — and the owner approves each one. On its settings page
+  the Skills row (how many are approved, and how many wait for the owner) opens
+  to one line each: the name, then muted
   where it stands ("approved 1.1.0", "waiting for your approval (1.0.0)",
   "approved 1.0.0 · update 1.1.0 waiting for your approval", "archived",
   or after "approved 1.0.0" the muted note that it changed since approval
@@ -962,8 +981,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   with the text) and the owner's message, then shows
   SKILL.md and each reference whole in fences of their own; one too long for
   a card waits in the skill window.
-- **Memory (2026-10-21):** under Skills, a Memory row shows what the bot
-  keeps for its later sessions in two lists: its own notes, and About you
+- **Memory (2026-10-21):** the Memory row (how many entries) opens to what the bot
+  keeps for its later sessions, in two lists: its own notes, and About you
   (the owner's profile, shared by every bot). Each list's muted title
   carries how much of its limit is used ("312 of 2200 characters"); its
   entries are main-text lines, each with a muted Remove that acts at once;
@@ -986,9 +1005,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   the title in 12px, folded to three lines when long, with an underlined "Show
   all" that has to be used first; a character a reader would not see is marked
   where it sits, with a muted line that counts them.
-- **Memory upkeep (2026-12-07):** under Memory, a Memory upkeep row: the
+- **Memory upkeep (2026-12-07):** a row of its own: the
   Switch "Tidy its notes at night" (on by default for the subscription,
-  off for a Claude API key), a muted hint (the 3–6 AM window, one short
+  off for a Claude API key), its line the cost, and behind Details a muted hint (the 3–6 AM window, one short
   call, rules and approved notes never touched, the latest tidy-up undoable;
   after auto-off, a muted line saying so instead), then a muted "Last
   tidied {time} · N changes" with a muted Review text button, and a
@@ -1015,9 +1034,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   shows its reason as one muted line. The footer holds the secondary "Undo
   this change", enabled only for a selected row that can be undone, and the
   primary Done, with focus on Done. Empty: one muted line. No colour.
-- **A bot as a file (2026-12-07):** Stop or remove has a secondary
-  "Export to a file…" with one muted hint (what goes, never notes,
-  repository or keys); it opens a Dialog listing, under muted labels, what
+- **A bot as a file (2026-12-07):** Advanced has an "Export to a file" row
+  ("Never its notes, repository or keys.") with a secondary Export…; it opens a Dialog listing, under muted labels, what
   goes (main-text lines) and what stays here (muted lines), then main's
   save dialog. A key in the bot refuses the export in one red line and
   disables Export. Add bot has the muted text button "Add from a
@@ -1047,8 +1065,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   connected by it. A recipe that comes with template skills ends that line
   by naming them: each is offered after Add as a skill proposal in the
   bot's 1:1, approved on its own card like one the bot wrote. It grants nothing. A bot made from one has a Recipe row
-  on its settings page, in Connections: the recipe's name in the main
-  text, then one line per service it needs — the name (main text once
+  on its settings page, in Connections: the recipe's name as its value, what is
+  still to set up as its line, and inside one line per service it needs — the name (main text once
   ready, muted otherwise) and its state as a muted text button (Checking…
   until the library and its sign-in are read, Sign in needed or Token
   needed, Not given to this bot, Tools not picked, Ready to try — "· with a
@@ -1060,9 +1078,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   schedule while a signed-in task can run only once per bot conversation.
   The first-run panel offers the same form under its repository line, as
   the muted text button "Start from a recipe…".
-- **Work folder:** the path on a main-text mono line (where it will
-  be, before there is one) with a secondary Open folder at its
-  end, and a muted hint. Under it, only when there are any, "Your versions,
+- **Work folder:** the path is the row's mono line (where it will
+  be, before there is one), a secondary Open folder at its
+  end, a muted hint behind Details. There too, only when there are any, "Your versions,
   kept before the bot changed them": a mono line each with a muted time and
   a muted Restore, five at a time with Show more. Restore acts at once and
   says so in one muted line, since the replaced version is kept too; a
@@ -1071,7 +1089,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   Photos alone, up to what a message takes, are staged on the message with
   a secondary "Put in its folder" beside them. Delete bot's confirm
   says the folder stays. No fills, no chips.
-- **Connected folders:** under the work folder, one line per folder the
+- **Connected folders:** the row names them and says that nothing changes there
+  without the owner's approval and, while the bot may search the web after
+  reading one, that a search can carry words from them. It opens to one line per folder the
   owner connected (the path on a main-text mono line, a muted "When new
   files come" that opens that form on Schedules with the bot and the folder
   filled in, a muted Rules and a muted Disconnect that acts at once), then a secondary "Connect a folder…".
@@ -1080,12 +1100,12 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   line that says why. A folder that is not taken is one red line. Add bot and
   the first screen have the same button under where the bot works, with a mono
   line and a muted Remove per picked folder; the rules stay on the bot's page.
-- **Commands (2026-10-21):** a Commands row for every Claude SDK bot: first
-  "Let this bot run commands and keep files" with a
+- **Commands (2026-10-21):** for every Claude SDK bot, under What it can do,
+  "Run commands and keep files" with a
   Switch (on by default; off, the bot holds neither the command nor the file
-  tools) and
-  a muted hint; where the bot runs no commands (no OS sandbox, an older
-  Claude Code) the row is Files, "Let this bot keep files", without the rules; then Recent, main's decisions newest first, 20 at a time
+  tools) and one line on where they run; where the bot runs no commands (no OS sandbox, an older
+  Claude Code) the row is "Keep files". Under Advanced, "Command history and
+  rules" (else "File history", without the rules) opens to Recent, main's decisions newest first, 20 at a time
   with a muted Show more: the command or path on a main-text mono line,
   under it one muted line — Allowed, or Refused in the danger red (the
   word only), the time, the tool, where it was decided (a reviewer
@@ -1293,12 +1313,13 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   no task-ledger fact reaches a Fleet row.
 - **Look around (2026-12-07):** a bot that looks around on a schedule
   (shared/botLookAround.ts) shows it in two places, both in the existing
-  grammar. On its settings page, in Work, a row group in the 140px-label
-  rows: the switch "Look around on a schedule" with its read-only hint (a
-  bot that cannot look shows why in the hint, and its switch is disabled
+  grammar. On its settings page, under What it can do:
+  the switch "Look around and suggest next steps", its line that it only reads
+  and what a look costs (a
+  bot that cannot look shows why there, and its switch is disabled
   while off — one that is on can still be turned off); when
-  on, How often (a native Select) with "Weekdays only", Look for (a 2-row
-  TextArea, saved on blur), and Last looked (one 12px sub-text line: time,
+  on, the line starts with the interval, and Details has How often (a native Select) with "Weekdays only", Look for (a 2-row
+  TextArea, saved on blur), and Last looked (one sub-text line: time,
   how long, how many, "· next <time>" muted) with a secondary Look now,
   which reads "Looking…" and is disabled while a look runs. In the bot's
   chat, one row of **suggestion chips** above the composer: 36px,
@@ -1471,18 +1492,17 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   wait in the conversation, an "Approve N pending" chip sits above the box; like
   the owner's typed "ok" it approves only a merge or a close; a comment, a new
   issue or a request that started from outside text is approved on its own card.
-- **Handed panes (2026-12-09, PR-17b):** a row in the bot settings page's
-  Work section, above Wakes up on, on the 140px label row "Handed panes":
-  one 12px line per pane handed to the bot (`#tag · workspace`, the hand
+- **Handed panes (2026-12-09, PR-17b):** a "Handed panes" row on the bot's
+  settings page, under What it can do while the bot holds one (its line says so
+  when it can type there), else under Advanced. It opens to
+  one line per pane handed to the bot (`#tag · workspace`, the hand
   word, a muted "until 15:00", a ghost Take back on the right), then a
   secondary "Take back all". With none, one muted line: "None. Hand a pane
   from its tab menu."
-  A My Hermes bot, which has no Work section, shows the same row under
-  What it can do.
-- **Who can ask (pending owner approval, 2026-12-07):** a row group in
-  the bot settings page's Work section, above Wakes up on, on the 140px
-  label row "Who can ask". A `SegmentedControl` (hugging its options, not
-  the row's width) picks one of three: Trusted authors (the default: the
+- **Who can ask (pending owner approval, 2026-12-07):** a row of
+  the bot settings page, under What it can do; its value is the mode and its
+  line who that is (Bot settings page, above). It opens to a `SegmentedControl` (hugging its options, not
+  the row's width) that picks one of three: Trusted authors (the default: the
   owner, Settings › Factory's trusted authors and the people listed here,
   on triggers that ask for a trusted author), Only me, and These people
   (the owner and the people listed here, on every trigger). One 12px
@@ -2816,7 +2836,8 @@ page, which takes files anywhere.
   file tree seams instead of beside them; the pane tab strip and the file
   tree header end on the same line.
 - A fill **or** a hairline, never both: user bubbles are fills without a
-  border; composers are a hairline without a fill (the Bots composer a fill without a hairline); Fleet cards and selected
+  border; composers are a hairline without a fill (the chat view's and the
+  Bots composer are a fill without a hairline); Fleet cards and selected
   rows are fills; the sheet is an edge plus a faint shadow.
 - No boxes inside boxes: no inner card around a selected workspace's agents,
   no doubled container in a column, no dividers between toolbar buttons, no
@@ -2969,22 +2990,10 @@ always neutral (the fill ladder).
   uppercase or tracked labels in chrome except a look's group labels
   (Graphite's sidebar group heads, via `--group-case` / `--group-track`).
 - **Scale:** 11px metadata, chips and footers · 12px Fleet detail and
-  secondary controls · 13px rows, tabs, menus, body · 14px chat prose and
-  composer input · 16px page and dialog titles (`--text-display-size`);
+  secondary controls · 13px rows, tabs, menus, body · 14px
+  composer input (the chat view has its own scale) · 16px page and dialog titles (`--text-display-size`);
   Settings has its own calmer scale (see Settings under Component rules).
   Tabular figures for counts, durations and diff stats.
-- **Chat view reading type** (owner decision 2026-12-04; tokens `--cv2-*` on
-  `.wmux-chatv2` in `ui.css`, the one place these are set): prose 14px on a
-  whole-pixel 22px line, paragraphs 12px apart, list items 4px apart;
-  headings 18 / 16 / 15px on a 1.35 line with 8px above; a 46rem measure
-  shared by the transcript and the composer dock; 8px between the rows of a
-  turn, 32px above each new prompt, 16px above the composer. The prompt
-  bubble is the prose line on `--bg-surface`, 8px 14px padding, 12px
-  radius, at most 80% wide, no border. Code blocks are 12.5px mono on a 20px
-  line, 14px side and 12px bottom padding, a 30px header row, 10px radius,
-  4px more than the blank line around it, no border; inline code 12.5px with 1px 5px
-  padding and a 6px radius; tables 13px on a 1.5 line with 6px 10px cells. Work lines (13px)
-  and the turn line keep their sizes. The composer's own type is unchanged.
 - **Icons** cap at 16px in chrome (19px on the rail); wmux's own icon set
   (`icons.tsx`), never emoji.
 - **Density:** the chrome module is **40px** (titlebar, pane header, file
@@ -3021,19 +3030,7 @@ always neutral (the fill ladder).
 
 - **Tool calls render as flat mono log lines,** never boxed chips: status
   glyph + tool name + one-line arg summary + right-aligned jump link (muted
-  at rest, accent on hover). The chat view is the exception (owner decision
-  2026-11-25): every unbroken run of calls is **one sans line**, a sentence in the order
-  the kinds were first used ("Read 3 files, edited 2, ran 1 command"; a noun
-  the item before already said is dropped), the call still running named
-  after it ("· Running npm test"), failures counted in red ("1 failed"); a
-  single call shows its own line ("Ran npm test"). Paths are shown relative
-  to the chat's working directory. Mono is kept for the command, path or
-  pattern itself, never for the verb or the sentence.
-- **Done is quiet in the chat view** (owner decision 2026-11-25): no green
-  check per finished call. A run, and a settled turn's line, carry at most
-  one muted check (`--text-muted`, like the sidebar's complete mark); calls
-  inside a run carry none. Red stays for failures. Green still means added
-  lines in a diff stat or diff.
+  at rest, accent on hover). The chat view is the exception (Chat view).
 - **Every claim is one click from its evidence:** anything referencing a
   pane gets a jump affordance.
 - **Buttons:** primary = solid `--primary-fill` / `--primary-ink`, one per
@@ -3047,36 +3044,15 @@ always neutral (the fill ladder).
   actions (fan-out) stay neutral at rest.
 - **Composer:** one box with a `--line` hairline (`--line-strong` focused)
   and no fill; input on top, a toolbar row under it with chips and a solid
-  26px send. The chat, channel and orchestrator composers share it.
-  Chat 2's composer (2026-11-25): a `+` attach button starts the chip row
-  (any file; an image shows a thumbnail chip, another file a file-glyph
-  chip); the chip row never scrolls, so a chip that can change wears the
-  chip fill and a chevron while a fixed one is plain muted text, and a
-  narrow pane drops the fixed agent chip first. Model and effort stay
-  changeable between turns of a started chat. Send and Stop are one round
-  button: Stop (neutral, a square) while a reply runs and nothing is typed,
-  Send otherwise; with a draft, Stop stays in the ⋯ menu and as `/stop`.
-  Actions that are not chips (Continue in Terminal) and the working
-  directory sit in a ⋯ menu beside it. An image chip's thumbnail is the
-  staged copy, drawn in the renderer. `/` opens a menu above the
-  box: in-chat commands, then the agent's skills. Moa's
-  composer sits directly on the panel fill with no footer frame (one field,
-  one border, send inside); its key hint shows only while the field is
-  focused and empty, or when the field is disabled and the hint says why.
+  26px send. The channel and orchestrator composers share it.
+  The chat view has its own (Chat view). Moa's composer sits directly on the
+  panel fill with no footer frame (one field, one border, send inside); its key
+  hint shows only while the field is focused and empty, or when the field is
+  disabled and the hint says why.
 - **User bubble:** a content-10% fill, no border, full round on one line and
-  12px when it wraps. Queued messages are not bubbles: they wait as compact
-  rows in the bubble fill in the dock above the composer, with Edit and ×,
-  and enter the transcript only once sent. Assistant prose
-  has no bubble. Each recorded turn ends in a muted receipt: check, duration
-  (when the transcript carried both times), clock time, copy. In the chat
-  view (owner decision 2026-11-25) a **settled turn folds its work** into that
-  receipt, placed as one quiet line directly under the prompt ("Worked for
-  2m 14s ›", "Failed after 3s", "Interrupted after 4s"): tool runs, reasoning
-  and the prose written along the way go behind it, and only the answer (the
-  prose after the last piece of work) and the turn's own notices, plans and
-  images stay open. Click opens it. The clock time, model and Copy (of the
-  answer) show on hover or focus. The running turn stays open, with its live
-  footer at the bottom.
+  12px when it wraps. Assistant prose has no bubble. Each recorded turn ends in
+  a muted receipt: check, duration (when the transcript carried both times),
+  clock time, copy. The chat view has its own (Chat view).
 - **Popovers** 12px, `--line` hairline, `--shadow-popover`; menu rows 6px.
 - No emoji glyphs in chrome; status marks are icons, not text glyphs.
 - **Agent verbs** stay one workspace-spanning bar overlaid on the grid's
@@ -3123,16 +3099,12 @@ always neutral (the fill ladder).
     round, 11px — dot, "Dictating 0:05", muted "Esc to cancel"; a spinner
     and "Transcribing…" after. It takes no layout row (the PTY is never
     resized) and lets the pointer through.
-- **Chat kind badge and "Show as chat"** (owner decision 2026-10-24):
-  - **Kind badge.** The top of each chat view names which chat it is with a
-    neutral `Badge` (11px, full round, no colour: the kind is not a state).
-    Chat 1, which follows the agent in the terminal, reads "Terminal-linked
-    chat" at the right of its progress row (under the status when the pane
-    is too narrow, never clipped); chat 2 reads "Chat only" in the pane
-    header, just before the Terminal / Chat switch (owner decision
-    2026-11-25; it no longer takes a row of its own). Each has a one-line hover explanation. Chat 1's approval
-    note is plain: "Waiting for your approval." and an Answer in Terminal
-    link that switches the pane to its terminal.
+- **"Show as chat"** (owner decision 2026-10-24):
+  - **Which chat it is** has no label (owner spec 2026-12-31). Chat 1, which
+    follows the agent in the terminal, carries an info mark at the right of its
+    progress row, "Terminal-linked chat" and what that means in its tooltip and
+    accessible name. It cannot answer an approval, so its note reads "Waiting
+    for your approval." with an Open in Terminal link.
   - **First-start question.** The pane header's Terminal / Chat switch is
     labelled "Show as chat". The first time Claude or Codex runs in a pane,
     a card floats in the terminal's top-right corner (`--bg-surface`, the
@@ -3142,19 +3114,69 @@ always neutral (the fill ladder).
     on and switches that pane. A user who already had the chat view setting,
     on or off, is never asked and keeps the value; changing it in Settings
     ends the question for every agent.
-- **Agent chip** (chat 2): the new-chat composer's chips start with an
-  Agent chip — Claude Code or Codex — in the composer's chip style, before
-  the model chip. Once the chat starts it is a fixed chip naming its agent.
-  An agent without the Claude model list (Codex) shows its model as a fixed
-  "Codex default" chip, and its permissions chip stays at Ask, disabled,
-  with the hover line "A Codex chat always asks before it runs a command or
-  edits a file." The empty state's line and the composer's placeholder name
-  the chosen agent. No colour: the agent is not a state.
 - **Continue in chat** (macOS and Linux): a "Continue in chat" link beside
   Open Terminal in chat 1's progress row (a terminal Claude at rest) and on
   chat 2's handed-off notice (its Claude exited). It opens a confirmation
   `Dialog` that names the processes the stop ends ("node (MCP server)") and
   says that one that already left Claude's tree keeps running. No colour.
+
+### Chat view
+
+A pane shown as a chat (chat 2, `components/ChatV2`). Prose on the page, one
+flat fill, one control (owner decision 2026-12-31). Sizes and gaps are the
+`--cv2-*` tokens on `.wmux-chatv2` in `ui.css`, and set nowhere else.
+
+- **Type.** Answers 16px on a 27px line, paragraphs 14px apart, headings
+  21 / 19 / 17px. The prompt, the composer and buttons 15px; work lines, notes
+  and tables 14px. A 664px column shared by text and composer; 12px between the
+  rows of a turn, 32px above each prompt.
+- **Fill.** The prompt bubble (20px radius, at most 74% wide), code (13px mono
+  on 21px, 18px radius, file name and Copy above it), cards and the composer
+  share `--cv2-fill`, with no border. Answers have no bubble. Quiet words are the
+  view's own `--text-muted`, 4.5:1 or better in the five looks.
+- **A settled turn is one sentence** under its prompt: how long it worked and
+  the most telling thing it did ("Worked for 1m 12s · edited 2 files ›"), then
+  failures in red. No mark. Click opens the work; the model, the time and Copy
+  show on hover or focus. Only the answer and the turn's own notices, plans and
+  images stay open. The running turn stays open with its live line below; while
+  the turn waits on the owner the card says so and that line goes.
+- **Work lines.** An unbroken run of calls is one sans sentence ("Read 3 files,
+  edited 2, ran 1 command"), the running call named after it; a single call
+  shows its own line. Mono only for the command, path or pattern; paths are
+  relative to the chat's folder. At most one muted check per run, red for
+  failures; stopped and denied calls are counted apart, never as done.
+- **Composer.** A pill on the fill, 52px high, a ring only on focus: attach,
+  text, the settings control, mic, and one round button that is Stop (neutral)
+  while a reply runs and nothing is typed, else Send. The text takes a row of its
+  own when it does not fit (a 20px-radius box then), and always under 520px. `/`
+  opens commands and the agent's skills. Queued messages wait as rows above it,
+  with Edit and ×.
+- **The settings control** reads "model · permission" (a new chat's agent and a
+  chosen effort too). Its popover holds agent, model, effort, permissions, the
+  folder, Continue in Terminal, and Stop while a draft is typed. **The
+  permission words are always on screen:** the model's name is cut, then
+  dropped, before they are. "Runs without asking" is red with the warning mark.
+  What cannot change now is shown there as text or disabled; a Codex chat always
+  asks and runs its own default model.
+- **An approval** is a filled card (20px radius) pinned on the composer, one at
+  a time ("1 of 3"): "Needs you" in `--attention-text`, the question (15px,
+  600), the exact command, path or request raised to the page's colour, one line
+  of warning when there is one, then Deny on the left and Allow on the right,
+  44px high, sharing the width. Details holds the rest (the change, the folder,
+  the keys). A request or a change held only in part says so. Orange is never a
+  border. A destructive command warns in red, its Allow is red on a light red
+  fill, and Deny is the solid default. The composer stays under it: from the
+  card, the transcript or an empty composer Esc denies and Cmd/Ctrl+Enter
+  allows, except that a destructive call has no allow key. Buttons wait a moment
+  before they take a press; an answer leaves a muted receipt on its row. A
+  question from the agent has the same grammar in the transcript, its options as
+  filled rows.
+- **An error** is one readable line with a red cross, the raw text behind
+  Details, and Retry on the last one.
+- **Header.** On a chat pane the Terminal / Chat switch sits on a track and the
+  pane's actions fold into its ⋮, which keeps their room so the switch stays in
+  place. That the chat is a "Chat only" one is in the switch's tooltip and
+  accessible name. Terminal panes keep their header.
 
 ### Dialogs & forms
 
@@ -3503,33 +3525,27 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-23 | Owner-approved plan (one meaning for Stop): Stop for one bot becomes Stop and rest, and Stop all does the same for every bot, with Resume all in the page menu. This reverses the 2026-10-15 rule that routines a stop paused stay paused: resuming the bot from that rest brings them back at their next slot. A bot's own stop_my_work and turning the bots off keep that rule. |
 | 2026-12-25 | Owner decision: a finished pane can blink as a whole. Settings → Notifications → Finished pane: Border (default, as before), Whole pane three times, or Whole pane until I look; `--accent-green` at 18% on the shared status clock, off whenever the clock stands still | The owner likes the blinking border and wants the pane itself to blink; 18% keeps the terminal's default text at 6:1 or better in every look |
 | 2026-12-25 | Owner decision: a workspace can resume its agents by itself after a restart, chosen in its row menu (Resume agents after a restart); without a choice it follows the app setting. Through this choice Claude Code comes back in the permission mode it ran in, bypass included; through the app setting alone never in bypass | All or nothing did not fit: some workspaces should go on unattended after a reboot, others not |
-| 2026-12-31 | Owner decision (picked from mockups): the Bots page gets a bigger, calmer look of its own. The bot's name and one live line head the chat; its answers are neutral bubbles, the owner's wear the bot's colour as a tint; cards and bubbles are flat fills without an outline; a notice is one sentence with one button and Details; work items are a grouped list; the composer is filled, with photos in its "+". Replaces the 2026-12-22 text on the page, the name pill, the avatar beside each run and the needs-you hairline on the page's cards. The owner's written spec of the same day, which wins over the mockup: approvals stay in the conversation as cards of one grammar, the header is two compact lines, at most one line stands above the composer at rest, and one side panel holds the rest. Suggestions are a row of chips; the working rail is gone (the header says the time and opens the turn's Stop; a line stands above the composer only while the owner's message waits); one side panel holds the terminal, the tasks, files and suggestions. Settings as one page of grouped cards follows (Bots › Contract for the next part) | Two tidy rounds in November did not make the page pleasant: small type, outlines around everything and explanations of four lines in the chat |
+| 2026-12-31 | Owner decision (picked from mockups): the Bots page gets a bigger, calmer look of its own. The bot's name and one live line head the chat; its answers are neutral bubbles, the owner's wear the bot's colour as a tint; cards and bubbles are flat fills without an outline; a notice is one sentence with one button and Details; work items are a grouped list; the composer is filled, with photos in its "+". Replaces the 2026-12-22 text on the page, the name pill, the avatar beside each run and the needs-you hairline on the page's cards. The owner's written spec of the same day, which wins over the mockup: approvals stay in the conversation as cards of one grammar, the header is two compact lines, at most one line stands above the composer at rest, and one side panel holds the rest. Suggestions are a row of chips; the working rail is gone (the header says the time and opens the turn's Stop; a line stands above the composer only while the owner's message waits); one side panel holds the terminal, the tasks, files and suggestions. | Two tidy rounds in November did not make the page pleasant: small type, outlines around everything and explanations of four lines in the chat |
+| 2026-12-31 | Owner decision (same mockups): a bot's settings are one page of grouped rows, not eight sections behind a nav with a hint beside every field. A row has a name, one line and a value or a switch, and opens in place; what is rarely used is under Advanced; costs, surprising limits, what leaves the computer, what cannot be undone and who else may give the bot work stay in view. The footer Save shows only while something changed. Behaviour and saved data are as before | The page read like a manual |
+| 2026-12-31 | Owner decision (chat view, chosen from mockups): answers 16px on a 27px line, a settled turn as one sentence that says what it did, one flat fill, one composer control for agent, model, effort and permission with the permission always visible, approvals as a short filled card on the composer with two 44px buttons and no orange border, the kind of chat in a tooltip instead of a badge, and one ⋮ in a chat pane's header (Component Rules › Chat view). Replaces the 2026-11-25 and 2026-12-04 chat view rows where they differ and the 2026-10-24 badge for chat 2 | The view was small, busy and outlined: up to eight composer controls at 11px, an approval announced three times, and a bypass word that vanished in a narrow pane |
 
 ### Desktop conversation view
 
 Each local terminal surface can switch between Terminal and Chat without replacing
-its PTY. Terminal remains the default and the fallback for approvals and unsupported
-agents. The chat presentation adapts assistant-ui's official MIT-licensed Thread
-registry component: a 44rem conversation column, plain assistant replies, muted
-rounded user messages, a rounded composer with an arrow send button, and a sticky
-viewport footer with a scroll-to-latest control. Theme colors come from wmux.
-Avoid repeating speaker labels and timestamps on every message. Keep the same
-Chat / Terminal switch accessible in Minimal mode.
-
-The desktop adapter currently reads Claude Code transcript events and sends to the
-verified live Claude session. Updates follow recorded events, not a separate model
-connection. Tool bodies and code blocks load on expansion; approvals stay in
-Terminal. Drafts survive view switches within the same conversation. Regeneration,
-message editing and voice controls are hidden until supported.
+its PTY. Terminal remains the default and the fallback for unsupported agents.
+Chat 1 follows the live agent's transcript and adapts assistant-ui's MIT-licensed
+Thread component (a 44rem column, a scroll-to-latest control); its approvals stay in
+Terminal. Chat 2's look is Component Rules › Chat view. Drafts survive view switches
+within the same conversation. Keep the same Chat / Terminal switch in Minimal mode.
 
 Chat feedback (2026-09-25, owner-approved): a file dropped or pasted into Chat
 view becomes a composer chip (thumbnail, name, × or Backspace removes it) and the
 sent message shows the picture; a refused file says why in one line. While a turn
 runs, a neutral Stop button (never amber; Esc in an empty composer, never during
-IME composition, except while an approval is pinned, when Esc denies it) reads Stopping…, then Stopped or "kept running". A message sent
-mid-turn to Claude shows as Queued until it runs (chat 2: in the dock above the
-composer, not in the transcript; its Send and Stop are one button). The thread anchors to the bottom:
-no empty reply row or reserved gap under the latest prompt.
+IME composition, except while an approval is pinned, when Esc denies it) reads
+Stopping…, then Stopped or "kept running". A message sent mid-turn shows as Queued
+until it runs. The thread anchors to the bottom: no empty reply row or reserved gap
+under the latest prompt.
 
 ### Sidebar rows (2026-09-24)
 

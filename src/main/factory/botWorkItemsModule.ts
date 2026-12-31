@@ -315,7 +315,7 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
       const taskIds = p.store.read(bot.id)?.items.find((i) => i.n === Number(n))?.links.filter((l) => l.kind === 'task').map((l) => l.id) ?? [];
       let prs = new Map<string, BotTaskPr>();
       try { prs = await (p.taskPrs ?? (async () => new Map<string, BotTaskPr>()))(bot, taskIds); } catch { prs = new Map(); }
-      guard = { openWork: (item) => openWorkOf(item, bot, p, prs), ...(forceReason ? { forceReason } : {}) };
+      guard = { openWork: (item) => openWorkOf(item, bot, p, prs), questionCard: (id) => p.questionCard(id), ...(forceReason ? { forceReason } : {}) };
     }
 
     const result = await p.store.mutate(bot.id, 'bot', (file, at): { ok: true; item: WorkItem } | Refusal => {
