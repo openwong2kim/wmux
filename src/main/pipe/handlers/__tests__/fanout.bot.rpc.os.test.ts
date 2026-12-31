@@ -1247,10 +1247,10 @@ describe('task.fanout.start — bot origin', () => {
   });
 
   it('refuses files its push could not read as meant, and takes braces', async () => {
-    const r = rig('lead');
+    const r = rig('lead', {}, { builtinPresets: true });
     expect(errorOf(await r.call({ idempotencyKey: 'wake:w-1:1', titles: ['x', 'y'], files: [['docs'], ['src/@(api|ui)/**']] }, botCtx('lead')))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('files[1]') });
     expect(r.start).not.toHaveBeenCalled();
-    expect(await r.call({ idempotencyKey: 'wake:w-1:2', titles: ['x'], files: [['src/{api,ui}/**']] }, botCtx('lead'))).toMatchObject({ status: 'accepted' });
+    expect(await r.call({ idempotencyKey: 'wake:w-1:2', titles: ['x'], files: [['src/{api,ui}/**']], preset: 'default' }, botCtx('lead'))).toMatchObject({ status: 'accepted' });
   });
 
   it('refuses roles/agents instead of a preset, and dependsOn', async () => {
