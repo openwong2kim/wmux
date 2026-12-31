@@ -1782,11 +1782,11 @@ export async function resumeWorker(
 ): Promise<WorkerResumeResult> {
   if (resuming.has(taskId)) return refuse('busy', 'this worker is being resumed already');
   if (clearing.has(taskId)) return refuse('busy', 'this worker\'s pane is being closed; try again in a moment');
-  resuming.add(taskId);
   // Judged with the wake that asks: another may run once the worker is up.
   const plan = by.kind === 'bot' && message
     ? planAddFiles(ports.row?.(taskId) ?? null, message, ports.senderTainted?.(by.botId) === false && ports.senderConversationTainted?.(by.botId) === false)
     : null;
+  resuming.add(taskId);
   // The task's folder is held for the resume: a cleanup cannot remove it
   // between the checks below and the worker's pane opening in it.
   let release: (() => void) | null = null;

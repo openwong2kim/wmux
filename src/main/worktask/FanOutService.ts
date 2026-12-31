@@ -2192,6 +2192,7 @@ export class FanOutService {
     // write failure never fails the fan-out (the reconciler mirrors a
     // materialized task on the next look).
     let registered = false;
+    const startedAt = ctx.baseOid ?? (ctx.files?.length ? plan?.createdBranchOid : undefined);
     try {
       rememberMissionChannel(taskId, channelId);
       await getTaskLedger().register({
@@ -2217,7 +2218,9 @@ export class FanOutService {
                 ...(ctx.checkout ? { checkout: { sha: ctx.checkout.sha, detached: true as const } } : {}),
                 // The commit the task branch was created from: the no-changes
                 // check's base (main's record, not the worktree's task.json).
-                ...(plan && !ctx.checkout && ctx.baseOid ? { baseOid: ctx.baseOid } : {}),
+                // A listed task that fell back to the local HEAD needs it for
+                // its push too.
+                ...(plan && !ctx.checkout && startedAt ? { baseOid: startedAt } : {}),
                 ...(ctx.threadId ? { threadId: ctx.threadId } : {}),
                 ...(ctx.handoffId ? { handoffId: ctx.handoffId } : {}),
                 ...(ctx.routineRun ? { routineRun: ctx.routineRun } : {}),

@@ -182,9 +182,14 @@ export function createWorkTaskReconciler(ports: WorkTaskReconcilerPorts): () => 
           let files: readonly string[] = [];
           try {
             origin = ports.originOf?.(t.paneGroupId) ?? null;
-            files = ports.filesOf?.(t.paneGroupId) ?? [];
           } catch {
             origin = null;
+          }
+          try {
+            files = origin?.kind === 'bot' ? ports.filesOf?.(t.paneGroupId) ?? [] : [];
+          } catch {
+            // A row with no list would push anything: the next look mirrors it.
+            continue;
           }
           try {
             await l.register({

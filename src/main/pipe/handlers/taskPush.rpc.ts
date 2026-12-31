@@ -264,7 +264,7 @@ export function registerTaskPushRpc(router: RpcRouter, deps: TaskPushRpcDeps): v
         // Every task, bot or not: the repository's own default branch too (a
         // task branch can be named by a person), read by the pushed-to key.
         repoDefaultBranch: deps.repoDefaultBranch ?? ((key: string) => readRepoDefaultBranchByKey(key)),
-        ...(files.length > 0 ? { agreedFiles: { files, ...(dispatch?.baseOid ? { baseOid: dispatch.baseOid } : {}) } } : {}),
+        ...(files.length > 0 ? { agreedFiles: { files, ...(dispatch?.baseOid ? { baseOid: dispatch.baseOid } : {}), ...(now && !isOpenLedgerStatus(now.status) ? { ended: true } : {}) } } : {}),
       }, ...(deps.git ? [deps.git] : []));
       if (result.ok) record.record(r.row.id, result.head);
       return { ...result, taskId: r.row.id };

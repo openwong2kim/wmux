@@ -10,7 +10,8 @@
 //     folder too, with everything under it. (The fan-out's own overlap check
 //     and a nested adopt read only a pattern's fixed folder part, which would
 //     let `*.md` stand for the whole repository.) Extended patterns such as
-//     `@(a|b)` match only a path spelled that way;
+//     `@(a|b)` are not read; a bot's start with one is refused
+//     (unreadEntry);
 //   - an entry is tried as a literal path first, so `app/[id]/page.tsx` is
 //     that file;
 //   - names compare case-exactly unless the repository's `core.ignorecase`
@@ -18,8 +19,8 @@
 //
 // Two kinds of file go with the work without being listed, because a
 // repository's own rules ask for them and parallel tasks may not both list
-// them: a lockfile whose manifest the task changed within its list, and a new
-// file in a changelog fragment folder the default branch already has.
+// them: a lockfile beside a manifest the task changed within its list, and a
+// new file in a changelog fragment folder the default branch already has.
 
 import { FANOUT_SCOPE_MAX_ENTRIES, normalizeScopeEntry } from './fanoutTaskGraph';
 import type { LedgerDispatch } from './ledger';
@@ -123,6 +124,14 @@ function expandBraces(pattern: string): string[] {
   return done;
 }
 
+/** Why the push could not read an entry the way it was meant, or null. */
+export function unreadEntry(entry: string): string | null {
+  if (/[@+!*?]\(/.test(entry)) return `${shownPath(entry)} uses an extended pattern; write it with braces, like src/{api,ui}`;
+  // Left as it is although it holds a group.
+  if (/\{[^{}]*,[^{}]*\}/.test(entry) && expandBraces(entry)[0] === entry) return `the braces in ${shownPath(entry)} stand for more than ${BRACE_MAX} patterns`;
+  return null;
+}
+
 /** A test for one normalized entry. */
 function entryTest(entry: string): (file: string) => boolean {
   if (entry === '.' || entry === '**') return () => true;
@@ -151,15 +160,12 @@ export function pathsOutsideAgreed(agreed: readonly string[], changed: readonly 
     const n = normalizeScopeEntry(raw);
     return 'error' in n ? [] : [entryTest(form(n.scope))];
   });
-  const outside = changed.filter((c) => !tests.some((t) => t(form(c.path))));
-  if (outside.length === 0) return outside;
-  const out = new Set(outside);
-  const inside = changed.filter((c) => !out.has(c)).map((c) => c.path);
-  return outside.filter(({ path }) => {
+  const inside = new Set(changed.filter((c) => tests.some((t) => t(form(c.path)))).map((c) => c.path));
+  return changed.filter(({ path }) => {
+    if (inside.has(path)) return false;
     const cut = path.lastIndexOf('/') + 1;
-    const manifest = Object.hasOwn(LOCKFILE_MANIFEST, path.slice(cut)) ? LOCKFILE_MANIFEST[path.slice(cut)] : null;
-    // A workspace's lockfile sits above the manifests it covers.
-    return !manifest || !inside.some((p) => p.startsWith(path.slice(0, cut)) && p.slice(p.lastIndexOf('/') + 1) === manifest);
+    const name = path.slice(cut);
+    return !Object.hasOwn(LOCKFILE_MANIFEST, name) || !inside.has(path.slice(0, cut) + LOCKFILE_MANIFEST[name]);
   });
 }
 
@@ -200,7 +206,7 @@ export const AGREED_FILES_READING = `How such a list is read: ${AGREED_FILES_EXA
   + 'A folder an entry names or matches is covered with everything in it, and a renamed file counts under both names.';
 
 /** Added for a task whose push is held to its list. */
-export const AGREED_FILES_PUSH_NOTE = ' wmux pushes your branch only while it changes nothing else; a lockfile that goes with a manifest you changed, and a new changelog fragment, need no entry.';
+export const AGREED_FILES_PUSH_NOTE = ' wmux pushes your branch only while it changes nothing else; a lockfile beside a manifest you changed, and a new changelog fragment, need no entry.';
 
 /** Every path a task may change: its agreed list and what was added since.
  *  Empty: the task was given no list. */
@@ -241,6 +247,8 @@ export function parseAddFiles(text: string): { files: string[] } | { error: stri
     if (/[\s`'"<>]|\p{C}/u.test(raw)) return { error: `${shownPath(raw)} is not a plain path; separate paths with commas, with no quotes or spaces in them` };
     const n = normalizeScopeEntry(raw);
     if ('error' in n) return n;
+    const unread = unreadEntry(n.scope);
+    if (unread) return { error: unread };
     const covers = entryTest(n.scope);
     if (ANY_NAME.some(covers)) return { error: `${shownPath(n.scope)} covers the whole repository` };
     if (!files.includes(n.scope)) files.push(n.scope);

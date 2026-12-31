@@ -80,6 +80,9 @@ const execFileP = promisify(execFile);
 
 export const TASK_PUSH_TIMEOUT_MS = 120_000;
 
+/** The most output one git call may print: a list of some 200,000 files. */
+const GIT_OUTPUT_MAX = 16 * 1024 * 1024;
+
 type GitOut = { code: number; stdout: string; stderr: string };
 
 /** Runs git in `cwd` with `env` added; resolves with the exit code and
@@ -148,7 +151,7 @@ export interface TaskPushInput extends TaskGitRepoInput, TaskOriginPinInput {
   repoDefaultBranch?: (repoKey: string) => Promise<string | null>;
   /** The files a bot's task may change (agreedFiles.ts), and the commit its
    *  branch was created from. Absent: it was given no list. */
-  agreedFiles?: { files: readonly string[]; baseOid?: string };
+  agreedFiles?: { files: readonly string[]; baseOid?: string; ended?: boolean };
 }
 
 export type TaskPushResult =
@@ -167,7 +170,7 @@ export async function defaultGit(args: string[], cwd: string, extra?: Record<str
   const env = hostGitEnv(extra);
   try {
     const timeout = Math.max(1, Math.min(opts?.timeoutMs ?? TASK_PUSH_TIMEOUT_MS, TASK_PUSH_TIMEOUT_MS));
-    const { stdout, stderr } = await execFileP('git', args, { cwd, env, timeout, windowsHide: true, maxBuffer: 1024 * 1024 });
+    const { stdout, stderr } = await execFileP('git', args, { cwd, env, timeout, windowsHide: true, maxBuffer: GIT_OUTPUT_MAX });
     return { code: 0, stdout: String(stdout), stderr: String(stderr) };
   } catch (err) {
     const e = err as { code?: unknown; stdout?: unknown; stderr?: unknown; message?: string };
@@ -235,7 +238,7 @@ export function taskGitDirTarget(dir: string, platform: NodeJS.Platform = proces
 export type TaskPushExec = (file: string, args: string[], env: NodeJS.ProcessEnv) => Promise<GitOut>;
 
 async function defaultWslExec(file: string, args: string[], env: NodeJS.ProcessEnv): Promise<GitOut> {
-  const opts = { cwd: os.homedir(), env, timeout: TASK_PUSH_TIMEOUT_MS, windowsHide: true, maxBuffer: 1024 * 1024, encoding: 'buffer' as const };
+  const opts = { cwd: os.homedir(), env, timeout: TASK_PUSH_TIMEOUT_MS, windowsHide: true, maxBuffer: GIT_OUTPUT_MAX, encoding: 'buffer' as const };
   try {
     const { stdout, stderr } = await execFileP(file, args, opts);
     return { code: 0, stdout: stdout.toString('utf8'), stderr: decodeWslOutput(stderr) };
@@ -826,7 +829,7 @@ export async function pushTaskBranch(input: TaskPushInput, git: TaskPushGit = de
     if (refused) return { ok: false, reason: 'secrets', ...refused };
   }
   if (input.agreedFiles) {
-    const refused = await agreedFilesRefusal(repo, url, { ...input.agreedFiles, sha, defaultBranch: remoteHead ?? own[0] ?? null });
+    const refused = await agreedFilesRefusal(repo, url, { ...input.agreedFiles, sha, defaultBranch: remoteHead ?? byKey });
     if (refused) return refused;
   }
   const pushed = await repo.inRelay(url, (run) => run(taskPushArgs(input.branch, url, sha)));

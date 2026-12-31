@@ -1246,6 +1246,13 @@ describe('task.fanout.start — bot origin', () => {
     expect(errorOf(await r.call({ idempotencyKey: 'wake:w-1:1', titles: ['x'], preset: 'verify', checkout: { sha: SHA } }, botCtx('verifier'))).code).toBe('FAILED_PRECONDITION');
   });
 
+  it('refuses files its push could not read as meant, and takes braces', async () => {
+    const r = rig('lead');
+    expect(errorOf(await r.call({ idempotencyKey: 'wake:w-1:1', titles: ['x', 'y'], files: [['docs'], ['src/@(api|ui)/**']] }, botCtx('lead')))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('files[1]') });
+    expect(r.start).not.toHaveBeenCalled();
+    expect(await r.call({ idempotencyKey: 'wake:w-1:2', titles: ['x'], files: [['src/{api,ui}/**']] }, botCtx('lead'))).toMatchObject({ status: 'accepted' });
+  });
+
   it('refuses roles/agents instead of a preset, and dependsOn', async () => {
     const lead = rig('lead');
     expect(errorOf(await lead.call({ idempotencyKey: 'wake:w-1:1', titles: ['x'], agents: [{ agent: 'codex' }] }, botCtx('lead'))).code).toBe('NOT_AUTHORIZED');

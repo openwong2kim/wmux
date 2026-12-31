@@ -153,14 +153,17 @@ describe('createWorkTaskReconciler', () => {
     expect(row && taskSignedIn(row)).toBe(true);
   });
 
-  it('a mirrored row keeps the files its stamp holds, so its push is still held to them', async () => {
+  it('a mirrored row keeps the files its stamp holds, so its push is still held to them; one whose list cannot be read waits', async () => {
     const tasks = [{ id: 'wtask-fl', title: 'recovered', status: 'open', owner: { verifiedWorkspaceId: 'ws-parent' }, paneGroupId: 'ws-fl' }];
-    await createWorkTaskReconciler({
+    const look = (filesOf: () => string[]) => createWorkTaskReconciler({
       candidateOwners: () => ['ws-parent'],
       missionList: async () => ({ ok: true, results: [{ verifiedWorkspaceId: 'ws-parent', ok: true, tasks }] }),
       originOf: () => ({ kind: 'bot', botId: 'bot-a' }),
-      filesOf: () => ['src'],
+      filesOf,
     })();
+    await look(() => { throw new Error('locked'); });
+    expect(ledger.get('wtask-fl')).toBeNull();
+    await look(() => ['src']);
     expect(ledger.get('wtask-fl')?.dispatch).toEqual({ origin: { kind: 'bot', botId: 'bot-a' }, files: ['src'], reconciled: true });
   });
 

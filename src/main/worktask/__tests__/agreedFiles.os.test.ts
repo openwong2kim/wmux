@@ -49,11 +49,11 @@ function mergeMain(): void {
   git(work, 'merge', '-q', '--no-edit', 'FETCH_HEAD');
 }
 
-const push = (files: string[] | null, over: { baseOid?: string; git?: TaskPushGit } = {}) => pushTaskBranch({
+const push = (files: string[] | null, over: { baseOid?: string; ended?: boolean; git?: TaskPushGit } = {}) => pushTaskBranch({
   worktreePath: work, branch: 'wtask/one', defaultBranches: [], noHooksDir: path.join(root, 'no-hooks'),
   gitCommonDir: fs.realpathSync.native(path.join(repo, '.git')), gitWorktreeDir: fs.realpathSync.native(git(work, 'rev-parse', '--path-format=absolute', '--git-dir')),
   relayRoot: path.join(root, 'relay'), taskId: 'wtask-1',
-  ...(files ? { agreedFiles: { files, baseOid: over.baseOid ?? base } } : {}),
+  ...(files ? { agreedFiles: { files, baseOid: over.baseOid ?? base, ...(over.ended ? { ended: true } : {}) } } : {}),
 }, over.git ?? defaultGit, { protocols: ['https', 'ssh', 'file'] });
 
 const pushed = (): string => git(origin, 'for-each-ref', '--format=%(objectname)', 'refs/heads/wtask/one');
@@ -84,6 +84,10 @@ describe('the push of a task started with files', () => {
     const error = (r as { error: string }).error;
     for (const said of ['may change only src,', 'lib/c.ts', base.slice(0, 12), 'input_required', '"add files: path, path"', 'worker_message', 'Create PR', 'no bot or worker']) expect(error).toContain(said);
     expect(pushed()).toBe(before);
+    // An ended task takes no status: its worker is resumed with the line.
+    const ended = (await push(['src'], { ended: true })) as { error: string };
+    expect(ended.error).toMatch(/end the turn.*worker_resume.*"add files: path, path"/);
+    expect(ended.error).not.toContain('input_required');
     // Allowed since, or with no list: the same commit goes.
     expect(await push(['src', 'lib/*.ts'])).toMatchObject({ ok: true });
     expect(pushed()).toBe(git(work, 'rev-parse', 'HEAD'));
@@ -142,6 +146,31 @@ describe('the push of a task started with files', () => {
     expect(await push(['src'])).toMatchObject({ ok: true });
     put(work, { 'lib/c.ts': 'C\n' });
     expect(await push(['src'])).toMatchObject(refusedFor('lib/c.ts'));
+    // Main's work undone counts too, although one merge base has it that way.
+    git(work, 'rm', '-q', 'docs/m.md');
+    git(work, 'checkout', '-q', base, '--', 'lib/c.ts');
+    git(work, 'commit', '-qm', 'undo');
+    const r = await push(['src']);
+    expect(r).toMatchObject(refusedFor('docs/m.md'));
+    expect((r as { error: string }).error).toContain(git(origin, 'rev-parse', 'main').slice(0, 12));
+  });
+
+  it('a folder main renamed does not move the branch\'s own new files', async () => {
+    put(work, { 'src/n.ts': 'n\n' });
+    const other = path.join(root, 'other');
+    execFileSync('git', ['clone', '-q', origin, other]);
+    git(other, 'mv', 'src', 'app');
+    git(other, 'commit', '-qm', 'rename');
+    git(other, 'push', '-q', 'origin', 'HEAD:main');
+    expect(await push(['src'])).toMatchObject({ ok: true });
+  });
+
+  it('a branch that conflicts with main is held to its own changes alone', async () => {
+    onMain({ 'src/a.ts': 'main\n', 'lib/c.ts': 'main\n' });
+    put(work, { 'src/a.ts': 'A\n' });
+    expect(await push(['src'])).toMatchObject({ ok: true });
+    put(work, { 'lib/c.ts': 'C\n' });
+    expect(await push(['src'])).toMatchObject(refusedFor('lib/c.ts'));
   });
 
   it('the remote\'s default branch is asked, not the repository\'s own ref, moved or old', async () => {
@@ -163,6 +192,11 @@ describe('the push of a task started with files', () => {
     put(work, { 'src/a.ts': 'A\n' });
     expect(await push(['src'], { baseOid: develop })).toMatchObject({ ok: true });
     expect(await push(['src'])).toMatchObject(refusedFor('lib/d.ts'));
+    // Its own change there is put back from where it started, not from main.
+    put(work, { 'lib/d.ts': 'D\n' });
+    const r = await push(['src'], { baseOid: develop });
+    expect(r).toMatchObject(refusedFor('lib/d.ts'));
+    expect((r as { error: string }).error).toContain(develop.slice(0, 12));
   });
 
   it('a rename needs both names, a deletion and a new file count, whatever diff.renames says', async () => {
@@ -218,7 +252,7 @@ describe('the push of a task started with files', () => {
 
   it('a comparison that fails refuses under its own reason, says to try again, and the next push goes', async () => {
     put(work, { 'src/a.ts': 'A\n' });
-    for (const [verb, why] of [['fetch', 'could not be fetched'], ['diff-tree', 'could not be listed'], ['merge-base', 'merge base']]) {
+    for (const [verb, why] of [['fetch', 'could not be fetched'], ['diff-tree', 'could not be listed'], ['merge-tree', 'could not be compared with the default branch']]) {
       const failing: TaskPushGit = (args, ...rest) => (args.includes(verb) ? Promise.resolve({ code: 128, stdout: '', stderr: 'boom' }) : defaultGit(args, ...rest));
       const r = await push(['src'], { git: failing });
       expect(r, verb).toMatchObject({ ok: false, reason: 'files-unchecked', error: expect.stringContaining(why) });
@@ -232,6 +266,6 @@ describe('the push of a task started with files', () => {
     git(work, 'checkout', '-q', '--orphan', 'lone');
     git(work, 'commit', '-qm', 'lone');
     git(work, 'branch', '-qM', 'lone', 'wtask/one');
-    expect(await push(['src'], { baseOid: '0'.repeat(40) })).toMatchObject({ ok: false, reason: 'files-unchecked', error: expect.stringContaining('no commit in common') });
+    expect(await push(['src'], { baseOid: '0'.repeat(40) })).toMatchObject({ ok: false, reason: 'files-unchecked', error: expect.stringContaining('unrelated histories') });
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ADD_FILES_PREFIX, AGREED_FILES_EXAMPLES, AGREED_FILES_READING, allowedFilesOf, fragmentFolderOf, parseAddFiles, parseNameStatusZ, pathsOutsideAgreed, shownPath } from '../agreedFiles';
+import { ADD_FILES_PREFIX, AGREED_FILES_EXAMPLES, AGREED_FILES_READING, allowedFilesOf, fragmentFolderOf, parseAddFiles, parseNameStatusZ, pathsOutsideAgreed, shownPath, unreadEntry } from '../agreedFiles';
 
 const outside = (agreed: string[], paths: string[], ignoreCase = false): string[] =>
   pathsOutsideAgreed(agreed, paths.map((path) => ({ path, added: false })), ignoreCase).map((c) => c.path);
@@ -41,8 +41,10 @@ describe('pathsOutsideAgreed', () => {
     expect(Date.now() - started).toBeLessThan(2000);
   });
 
-  it('a lockfile goes with an agreed manifest the task changed, at its level or above it, and with no other', () => {
-    expect(outside(['packages/a'], ['packages/a/package.json', 'package-lock.json', 'packages/b/package-lock.json', 'Cargo.lock'])).toEqual(['packages/b/package-lock.json', 'Cargo.lock']);
+  it('a lockfile goes with the agreed manifest beside it that the task changed, and with no other', () => {
+    expect(outside(['package.json', 'crates'], ['package.json', 'package-lock.json', 'crates/a/Cargo.toml', 'crates/a/Cargo.lock'])).toEqual([]);
+    // A manifest elsewhere, a test fixture's say, does not open the root's.
+    expect(outside(['test'], ['test/fixtures/app/package.json', 'package-lock.json'])).toEqual(['package-lock.json']);
     expect(outside(['src'], ['src/a.ts', 'package-lock.json'])).toEqual(['package-lock.json']);
     // The manifest is outside too: it carries nothing in.
     expect(outside(['src'], ['package.json', 'package-lock.json'])).toEqual(['package.json', 'package-lock.json']);
@@ -78,6 +80,12 @@ it('allowedFilesOf: the agreed list and each addition; none without a list', () 
   expect(allowedFilesOf({ files: ['src'], filesAdded: [{ files: ['docs', 'src'], at: 1 }, { files: ['a'], at: 2 }] })).toEqual(['src', 'docs', 'a']);
   expect(allowedFilesOf({ filesAdded: [{ files: ['docs'], at: 1 }] })).toEqual([]);
   expect(allowedFilesOf(undefined)).toEqual([]);
+});
+
+it('an entry the push cannot read as meant is named, at the start and in a message', () => {
+  for (const e of ['src/@(api|ui)/**', 'src/!(x)', '+(a)', '{a,b}'.repeat(8)]) expect(unreadEntry(e), e).toBeTruthy();
+  for (const e of ['src/{api,ui}/**', 'app/(shop)/a.ts', 'app/[id]', 'src/{one}']) expect(unreadEntry(e), e).toBeNull();
+  expect(parseAddFiles('add files: src/@(api|ui)')).toHaveProperty('error');
 });
 
 describe('parseAddFiles', () => {

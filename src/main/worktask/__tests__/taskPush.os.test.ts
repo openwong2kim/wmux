@@ -662,7 +662,7 @@ describe('task.push RPC', () => {
   });
 
   it('hands the push a bot task\'s files, those added since too; a task with no list, or not a bot\'s, none', async () => {
-    const base = { id: 'wtask-1', ownerWorkspaceId: 'ws-owner', taskWorkspaceId: 'ws-task' };
+    const base = { id: 'wtask-1', ownerWorkspaceId: 'ws-owner', taskWorkspaceId: 'ws-task', status: 'working' };
     const dispatch = { origin: { kind: 'bot', botId: 'bot-1' }, repoKey: 'github.com/acme/app', gitCommonDir: '/r/.git', baseOid: 'b'.repeat(40) };
     const given = async (d: Record<string, unknown>): Promise<unknown> => {
       const s = setup({ row: { ...base, dispatch: d } });
@@ -671,6 +671,9 @@ describe('task.push RPC', () => {
     };
     expect(await given({ ...dispatch, files: ['src'], filesAdded: [{ files: ['docs'], at: 1 }] })).toEqual({ files: ['src', 'docs'], baseOid: 'b'.repeat(40) });
     expect(await given(dispatch)).toBeUndefined();
+    const ended = setup({ row: { ...base, status: 'completed', dispatch: { ...dispatch, files: ['src'] } } });
+    await ended.call({ senderPtyId: 'pty-1' }, local);
+    expect(ended.push.mock.calls[0][0]).toMatchObject({ agreedFiles: { ended: true } });
     expect(await given({ ...dispatch, origin: { kind: 'pane' }, files: ['src'] })).toBeUndefined();
   });
 
