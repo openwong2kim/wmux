@@ -19,7 +19,7 @@
 // Otherwise the message goes as it is, nothing is added, and the bot is told.
 
 import type { LedgerEntry } from '../../shared/ledger';
-import { ADD_FILES_PREFIX, allowedFilesOf, parseAddFiles, shownPath } from '../../shared/agreedFiles';
+import { ADD_FILES_PREFIX, allowedFilesOf, ownerReadFiles, parseAddFiles, shownPath } from '../../shared/agreedFiles';
 
 /** What a message's `add files:` line will do, judged when it is asked. */
 export type AddFilesPlan = { files: string[]; needsOwner: string | null } | { why: string };
@@ -33,11 +33,9 @@ export function planAddFiles(row: Pick<LedgerEntry, 'dispatch'> | null, text: st
   if ('error' in said) return { why: said.error };
   const d = row?.dispatch;
   if (!d?.files?.length) return { why: 'this task was started with no list of files, so nothing holds it back' };
-  // A row rebuilt from the task's stamp does not say what the owner read.
-  const shown = d.filesShown === true || d.reconciled === true;
   const needsOwner = !clean
     ? 'this turn or its conversation carried outside text'
-    : shown ? 'the owner read this task\'s list on a card' : null;
+    : ownerReadFiles(d) ? 'the owner read this task\'s list on a card' : null;
   return { files: said.files, needsOwner };
 }
 
@@ -46,7 +44,7 @@ export function planAddFiles(row: Pick<LedgerEntry, 'dispatch'> | null, text: st
 export async function runAddFiles(plan: AddFilesPlan, ownerAllowed: boolean, add: ((files: readonly string[]) => Promise<string | null>) | undefined): Promise<string> {
   const no = (why: string): string => `The "${ADD_FILES_PREFIX.trim()}" line added nothing: ${why}. The message itself was delivered.`;
   if ('why' in plan) return no(plan.why);
-  if (plan.needsOwner && !ownerAllowed) return no(`${plan.needsOwner}, and only a message they allowed on its own card adds files then. The owner can publish the branch with their own Create PR button`);
+  if (plan.needsOwner && !ownerAllowed) return no(`${plan.needsOwner}, and then only a message the owner allowed on its own card adds files. Sending it again changes nothing: have the worker take the change out, or tell the owner, who can publish the branch with their own Create PR button`);
   if (!add) return no('the task\'s record cannot be written now');
   try {
     const refused = await add(plan.files);
@@ -60,5 +58,7 @@ export async function runAddFiles(plan: AddFilesPlan, ownerAllowed: boolean, add
 export function agreedFilesHint(row: Pick<LedgerEntry, 'status' | 'dispatch'>): string | undefined {
   const files = allowedFilesOf(row.dispatch);
   if (row.status !== 'input_required' || files.length === 0) return undefined;
-  return `wmux pushes this task only while it changes nothing outside ${files.map(shownPath).join(', ')}. To allow more, put a line of its own in a message to it: "${ADD_FILES_PREFIX}path, path".`;
+  const held = `wmux pushes this task only while it changes nothing outside ${files.map(shownPath).join(', ')}.`;
+  if (ownerReadFiles(row.dispatch)) return `${held} The owner read that list on a card, so you cannot add to it by yourself: have the worker take other changes out, or tell the owner, who can publish the branch with their own Create PR button.`;
+  return `${held} To allow more, put a line of its own in a message to it: "${ADD_FILES_PREFIX}path, path".`;
 }

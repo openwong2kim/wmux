@@ -671,6 +671,7 @@ describe('task.push RPC', () => {
     };
     expect(await given({ ...dispatch, files: ['src'], filesAdded: [{ files: ['docs'], at: 1 }] })).toEqual({ files: ['src', 'docs'], baseOid: 'b'.repeat(40) });
     expect(await given(dispatch)).toBeUndefined();
+    expect(await given({ ...dispatch, files: ['src'], filesShown: true })).toMatchObject({ files: ['src'], ownerRead: true });
     const ended = setup({ row: { ...base, status: 'completed', dispatch: { ...dispatch, files: ['src'] } } });
     await ended.call({ senderPtyId: 'pty-1' }, local);
     expect(ended.push.mock.calls[0][0]).toMatchObject({ agreedFiles: { ended: true } });

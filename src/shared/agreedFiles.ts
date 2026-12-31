@@ -215,6 +215,13 @@ export function allowedFilesOf(d: Pick<LedgerDispatch, 'files' | 'filesAdded'> |
   return [...new Set([...d.files, ...(d.filesAdded ?? []).flatMap((a) => a.files)])];
 }
 
+/** Whether only the owner's yes to a message lets it add files: they read the
+ *  list on a card. A row rebuilt from the task's stamp does not say, so it
+ *  counts as read. */
+export function ownerReadFiles(d: Pick<LedgerDispatch, 'filesShown' | 'reconciled'> | undefined): boolean {
+  return d?.filesShown === true || d?.reconciled === true;
+}
+
 /** The line a bot's message to its worker adds files with. */
 export const ADD_FILES_PREFIX = 'add files: ';
 

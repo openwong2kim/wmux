@@ -49,11 +49,11 @@ function mergeMain(): void {
   git(work, 'merge', '-q', '--no-edit', 'FETCH_HEAD');
 }
 
-const push = (files: string[] | null, over: { baseOid?: string; ended?: boolean; git?: TaskPushGit } = {}) => pushTaskBranch({
+const push = (files: string[] | null, over: { baseOid?: string; ended?: boolean; ownerRead?: boolean; git?: TaskPushGit } = {}) => pushTaskBranch({
   worktreePath: work, branch: 'wtask/one', defaultBranches: [], noHooksDir: path.join(root, 'no-hooks'),
   gitCommonDir: fs.realpathSync.native(path.join(repo, '.git')), gitWorktreeDir: fs.realpathSync.native(git(work, 'rev-parse', '--path-format=absolute', '--git-dir')),
   relayRoot: path.join(root, 'relay'), taskId: 'wtask-1',
-  ...(files ? { agreedFiles: { files, baseOid: over.baseOid ?? base, ...(over.ended ? { ended: true } : {}) } } : {}),
+  ...(files ? { agreedFiles: { files, baseOid: over.baseOid ?? base, ...(over.ended ? { ended: true } : {}), ...(over.ownerRead ? { ownerRead: true } : {}) } } : {}),
 }, over.git ?? defaultGit, { protocols: ['https', 'ssh', 'file'] });
 
 const pushed = (): string => git(origin, 'for-each-ref', '--format=%(objectname)', 'refs/heads/wtask/one');
@@ -88,6 +88,12 @@ describe('the push of a task started with files', () => {
     const ended = (await push(['src'], { ended: true })) as { error: string };
     expect(ended.error).toMatch(/end the turn.*worker_resume.*"add files: path, path"/);
     expect(ended.error).not.toContain('input_required');
+    // A list the owner read: the line is not offered, the ways that work are.
+    for (const over of [{ ownerRead: true }, { ownerRead: true, ended: true }]) {
+      const read = (await push(['src'], over)) as { error: string };
+      expect(read.error).toMatch(/Take those changes out.*neither you nor the bot can add to it.*Create PR/);
+      expect(read.error).not.toContain('add files:');
+    }
     // Allowed since, or with no list: the same commit goes.
     expect(await push(['src', 'lib/*.ts'])).toMatchObject({ ok: true });
     expect(pushed()).toBe(git(work, 'rev-parse', 'HEAD'));

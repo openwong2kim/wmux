@@ -144,6 +144,9 @@ describe('worker_message', () => {
 
     it('a bot that answers a waiting worker of a listed task without the line is told of it; others hear nothing', async () => {
       expect((await send(listed({ filesAdded: [{ files: ['docs'], at: 1 }] }), 'go ahead')).result.note).toMatch(/src, docs.*"add files: path, path"/);
+      const read = (await send(listed({ filesShown: true }), 'go ahead')).result.note;
+      expect(read).toMatch(/cannot add to it by yourself.*Create PR/);
+      expect(read).not.toContain('add files:');
       expect((await send(row({ status: 'working', dispatch: { ...BASE, files: ['src'] } }), 'go ahead')).result.note).toBeUndefined();
       expect((await send(row(), 'go ahead')).result.note).toBeUndefined();
     });

@@ -151,7 +151,7 @@ export interface TaskPushInput extends TaskGitRepoInput, TaskOriginPinInput {
   repoDefaultBranch?: (repoKey: string) => Promise<string | null>;
   /** The files a bot's task may change (agreedFiles.ts), and the commit its
    *  branch was created from. Absent: it was given no list. */
-  agreedFiles?: { files: readonly string[]; baseOid?: string; ended?: boolean };
+  agreedFiles?: { files: readonly string[]; baseOid?: string; ended?: boolean; ownerRead?: boolean };
 }
 
 export type TaskPushResult =
