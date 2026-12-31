@@ -156,8 +156,11 @@ describe('wakeContext', () => {
       { ...row, prNumber: 1, state: 'pending', tainted: true },
       { ...row, prNumber: 2, state: 'pending', tainted: false },
       { ...row, prNumber: 3, state: 'approved', tainted: true },
+      { ...row, action: 'routine', repoKey: '', state: 'pending', tainted: true },
+      { ...row, action: 'key_use', repoKey: '', state: 'pending', tainted: true },
+      { ...row, action: 'key_use', repoKey: '', state: 'pending', tainted: false },
     ] }), me, 10);
-    expect(got.map((a) => [a.what, a.onCard])).toEqual([['Merge PR #1', true], ['Merge PR #2', undefined], ['Merge PR #3', undefined]]);
+    expect(got.map((a) => [a.what, a.onCard])).toEqual([['Merge PR #1', true], ['Merge PR #2', undefined], ['Merge PR #3', undefined], ['Set up a routine', true], ['Use a key', true]]);
   });
 
   it('on a room message: the other bots\' cards after it in its thread; none for a message to one bot', () => {

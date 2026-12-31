@@ -2396,7 +2396,11 @@ export class ApprovalService {
       message = { ...stored, refs: { ...(stored.refs ?? {}), botIds: room } };
     }
     const ids = typedApprovalTargets(message, pending, (id) => writer.get(stored.workspaceId, id), threadCards);
-    if (pending.some((r) => ids.includes(r.requestId) && !approvableOffCard(r))) return [];
+    const onCard = pending.filter((r) => ids.includes(r.requestId) && !approvableOffCard(r));
+    if (onCard.length > 0) {
+      this.log(`[factory] typed words approved nothing: ${onCard.map((r) => r.requestId).join(', ')} started from outside text and is approved on its card`);
+      return [];
+    }
     const done: string[] = [];
     for (const id of ids) {
       const r = this.requests.get(id);

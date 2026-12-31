@@ -218,11 +218,17 @@ const ACTION_WORDS: Readonly<Record<string, string>> = {
   release: 'Publish a release of',
   pr_close: 'Close without merging',
   skill: 'Load the skill',
+  owner_profile: 'Change the owner\'s profile',
+  bot_memory: 'Change the bot\'s notes',
+  routine: 'Set up a routine',
+  native_tool: 'Run a command',
+  key_use: 'Use a key',
 };
 
 /** The approval requests a wake shows: pending and approved ones, and the
  *  ones settled within the window, newest change first. Not the questions
- *  about keys: their bot is woken with each answer (keyAsk.ts). Pure. */
+ *  about keys: their bot is woken with each answer (keyAsk.ts); one that
+ *  waits on its card is named, as it may hold the owner's typed words. Pure. */
 export function wakeApprovals(ports: WakeContextPorts, profile: BotProfile, now: number): WakeApprovalSummary[] {
   let rows: ReturnType<NonNullable<WakeContextPorts['approvals']>> = [];
   try {
@@ -231,7 +237,7 @@ export function wakeApprovals(ports: WakeContextPorts, profile: BotProfile, now:
     rows = [];
   }
   return rows
-    .filter((r) => r.action !== 'key_use')
+    .filter((r) => r.action !== 'key_use' || (r.state === 'pending' && r.tainted))
     .filter((r) => r.state === 'pending' || r.state === 'approved' || now - r.updatedAt <= WAKE_CONTEXT_LIMITS.APPROVAL_WINDOW_MS)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, WAKE_CONTEXT_LIMITS.APPROVALS)
@@ -239,7 +245,7 @@ export function wakeApprovals(ports: WakeContextPorts, profile: BotProfile, now:
       const subject = r.skill ? `${r.skill.name} ${r.skill.version}` : r.prNumber !== undefined ? `PR #${r.prNumber}` : r.issueNumber !== undefined ? `issue #${r.issueNumber}` : r.repoKey;
       const skill = r.action === 'skill' && r.state === 'approved' && r.skill ? approvedSkillStatus(ports, r.botId, r.skill) : undefined;
       return {
-        what: `${ACTION_WORDS[r.action] ?? r.action} ${subject}`,
+        what: `${ACTION_WORDS[r.action] ?? r.action} ${subject}`.trim(),
         state: r.state,
         action: r.action,
         // A template skill came with the recipe the owner picked: nobody asked.
