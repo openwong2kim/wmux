@@ -826,17 +826,26 @@ function SystemGroup({ cards: all, thread, ctx }: { cards: RoomCardData[]; threa
 /** The date and time, centred and muted, at a new day and after an hour's
  *  quiet. No rule: the label alone divides (one boundary). */
 function DayDivider({ at, ctx }: { at: number; ctx: RowCtx }) {
-  // "Today" ends at midnight, in a chat left open too.
-  const [now, setNow] = useState(() => Date.now());
+  // "Today" ends at midnight, in a chat left open too: drawn again then, and
+  // when the window comes back (a timer may stand still while a machine sleeps).
+  const [, redraw] = useState(0);
+  const now = ctx.now ?? Date.now();
   const today = new Date(at).toDateString() === new Date(now).toDateString();
   useEffect(() => {
     if (!today) return undefined;
-    const id = window.setTimeout(() => setNow(Date.now()), new Date(now).setHours(24, 0, 0, 0) - Date.now() + 50);
-    return () => window.clearTimeout(id);
-  }, [today, now]);
+    const again = () => redraw((n) => n + 1);
+    const id = window.setTimeout(again, new Date().setHours(24, 0, 0, 0) - Date.now() + 50);
+    document.addEventListener('visibilitychange', again);
+    window.addEventListener('focus', again);
+    return () => {
+      window.clearTimeout(id);
+      document.removeEventListener('visibilitychange', again);
+      window.removeEventListener('focus', again);
+    };
+  }, [today]);
   return (
     <div className="wmux-bots-day" data-bots-day role="separator">
-      <span title={fullTime(at)}>{separatorLabel(at, ctx.now ?? now, ctx.t, getLocale())}</span>
+      <span title={fullTime(at)}>{separatorLabel(at, now, ctx.t, getLocale())}</span>
     </div>
   );
 }
