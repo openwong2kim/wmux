@@ -173,6 +173,37 @@ describe('the push of a task started with files', () => {
     expect(await push(['src'])).toMatchObject(refusedFor('lib/c.ts'));
   });
 
+  it('an outside file both sides changed counts where the merge keeps main\'s side: deleted here, a binary, a submodule', async () => {
+    const other = path.join(root, 'other');
+    const gitlink = (dir: string, oid: string) => {
+      git(dir, 'update-index', '--add', '--cacheinfo', `160000,${oid},vendor/x`);
+      git(dir, 'commit', '-qm', 'pointer');
+      return git(dir, 'rev-parse', 'HEAD');
+    };
+    // Both sides start with the binary and the submodule.
+    onMain({ 'lib/i.bin': 'a\0a' });
+    const first = gitlink(other, base);
+    git(other, 'push', '-q', 'origin', 'HEAD:main');
+    mergeMain();
+    expect(await push(['src'])).toMatchObject({ ok: true });
+    const start = git(work, 'rev-parse', 'HEAD');
+    fs.mkdirSync(path.join(other, 'vendor', 'x'), { recursive: true });
+    put(other, { 'lib/c.ts': 'main\n', 'lib/i.bin': 'b\0b' });
+    gitlink(other, first);
+    git(other, 'push', '-q', 'origin', 'HEAD:main');
+    const commitOn = (change: () => void) => {
+      git(work, 'reset', '-q', '--hard', start);
+      change();
+      git(work, 'commit', '-qm', 'conflict');
+    };
+    commitOn(() => { git(work, 'rm', '-q', 'lib/c.ts'); });
+    expect(await push(['src'])).toMatchObject(refusedFor('lib/c.ts'));
+    commitOn(() => { fs.writeFileSync(path.join(work, 'lib', 'i.bin'), 'c\0c'); git(work, 'add', 'lib/i.bin'); });
+    expect(await push(['src'])).toMatchObject(refusedFor('lib/i.bin'));
+    commitOn(() => { git(work, 'update-index', '--cacheinfo', `160000,${start},vendor/x`); });
+    expect(await push(['src'])).toMatchObject(refusedFor('vendor/x'));
+  });
+
   it('the remote\'s default branch is asked, not the repository\'s own ref, moved or old', async () => {
     put(work, { 'lib/c.ts': 'C\n' });
     git(work, 'update-ref', 'refs/remotes/origin/main', 'HEAD');

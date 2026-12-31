@@ -65,14 +65,18 @@ async function outsidePaths(run: Run, url: string, input: AgreedFilesInput & { d
   const diff = async (from: string, to: string): Promise<ChangedPath[]> => parseNameStatusZ(
     await need(['diff-tree', '-r', '-z', '--name-status', '--no-renames', '--ignore-submodules=none', from, to], 'the changed files could not be listed'));
   // The merge into the default branch, in the relay's objects only. Exit 1: it
-  // has conflicts, and its tree holds those files too. Without renames: a
-  // folder main renamed would otherwise move the branch's files.
-  const merged = await run(['-c', 'merge.renames=false', '-c', 'merge.directoryRenames=false', 'merge-tree', '--write-tree', '-z', '--no-messages', tip, input.sha]);
-  const tree = merged.stdout.split('\0')[0].trim();
+  // has conflicts, named after the tree. Without renames: a folder main
+  // renamed would otherwise move the branch's files.
+  const merged = await run(['-c', 'merge.renames=false', '-c', 'merge.directoryRenames=false', 'merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', tip, input.sha]);
+  const [tree, ...conflicts] = merged.stdout.split('\0');
   if ((merged.code !== 0 && merged.code !== 1) || !/^[0-9a-f]{40,64}$/.test(tree)) {
     throw new Error(`the branch could not be compared with the default branch: ${merged.stderr.trim().slice(0, 300) || `git exited ${merged.code}`}`);
   }
   let changed = await diff(tip, tree);
+  // Both sides changed these. The tree may hold main's side alone (a file one
+  // side deleted, a binary), which reads as no change.
+  const seen = new Set(changed.map((c) => c.path));
+  for (const path of new Set(conflicts)) if (path && !seen.has(path)) changed.push({ path, added: false });
   // Exit 1: the commit it started at is not on the default branch.
   const elsewhere = changed.length > 0 && input.baseOid !== undefined && (await run(['merge-base', '--is-ancestor', input.baseOid, tip])).code === 1 ? input.baseOid : null;
   if (elsewhere) {
