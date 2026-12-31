@@ -2,8 +2,8 @@
 //
 // A 1:1 conversation is a bot's own room cards and the owner's messages to
 // it; a group chat is the owner's, its own thread of its workspace's room
-// (botsModel.ts). The bot stands at the top centre with one live line under
-// its name (botsLive.ts). Messages are bubbles in runs (owner decision
+// (botsModel.ts). The header is two lines: the bot's name, and under it what
+// it does now (botsLive.ts). Messages are bubbles in runs (owner decision
 // 2026-12-31): a bot's on the left in a neutral fill, the owner's on the right
 // in the bot's own colour as a tint; the author is named above a run, with a
 // small avatar, only where it is not plain (a group, a guest, another bot in a
@@ -39,7 +39,7 @@
 // its schedule, a refusal its plain sentences (roomFormat.ts). A bot's
 // greeting is its 1:1's; a group chat shows no greeting and no "joined"
 // line — its bots introduce themselves when the owner first writes there.
-// An empty 1:1 opens with the bot's face, job and a few first messages to
+// An empty 1:1 opens with the bot's job and a few first messages to
 // pick from.
 //
 // While the bots are off the conversation is read-only: no answers and no
@@ -557,7 +557,7 @@ function MessageRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 
   // and colour as the room knows them (a removed bot's from its tombstone).
   const known = ctx.actors[botId];
   const face = botRow?.bot ?? (role ? { id: botId, name: known?.name ?? name, role, ...(known?.avatar ? { avatar: known.avatar } : {}) } : null);
-  // An open question is the room's own card (its own header and border,
+  // An open question is the room's own card (its own header and fill,
   // answered in place); with the bots off it reads as a bubble.
   const question = card.kind === 'question' && !ctx.readOnly;
   // An approval card always shows its request's state (answers only while
@@ -2650,7 +2650,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   /** A group chat's pill: rename it, change its bots or delete it (absent:
    *  the pill does nothing). */
   onEditGroup?: () => void;
-  /** A bot's ⚙ and its name pill: its settings page (absent: neither). */
+  /** A bot's settings button and its name: its settings page (absent: neither). */
   onOpenSettings?: () => void;
   /** A thread to open beside the chat (a bot row led here to what it asks);
    *  a new nonce opens it again. */
