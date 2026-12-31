@@ -73,8 +73,8 @@ export interface CodexFileChange {
   kind: 'add' | 'delete' | 'update';
   movePath?: string;
   diff: string;
-  /** The entry has a field this driver does not know. */
-  unknown?: true;
+  /** Fields of the entry this driver does not know, one line each. */
+  unknown?: string[];
 }
 
 /**
@@ -96,8 +96,8 @@ export function fileChangesOf(value: unknown): CodexFileChange[] | null {
     if (type !== 'add' && type !== 'delete' && type !== 'update') return null;
     const move = kind.move_path;
     if (move != null && (type !== 'update' || typeof move !== 'string' || !move)) return null;
-    const known = onlyKeys(change, ['path', 'kind', 'diff']) && onlyKeys(kind, ['type', 'move_path']);
-    changes.push({ path, kind: type, ...(typeof move === 'string' ? { movePath: move } : {}), diff: change.diff, ...(known ? {} : { unknown: true as const }) });
+    const unknown = [...unknownParams(change, ['path', 'kind', 'diff']), ...unknownParams(kind, ['type', 'move_path'])];
+    changes.push({ path, kind: type, ...(typeof move === 'string' ? { movePath: move } : {}), diff: change.diff, ...(unknown.length ? { unknown } : {}) });
   }
   return changes;
 }
@@ -203,7 +203,7 @@ export function fileChangeCard(changes: CodexFileChange[], cwd: string): { ok: t
 
 /** A content fingerprint of a change set: a card shown for one diff must not approve another. */
 export function changesKey(changes: CodexFileChange[]): string {
-  return JSON.stringify(changes.map((c) => [c.path, c.kind, c.movePath ?? '', c.diff]));
+  return JSON.stringify(changes.map((c) => [c.path, c.kind, c.movePath ?? '', c.diff, c.unknown ?? []]));
 }
 
 // --- approvals ----------------------------------------------------------
@@ -242,7 +242,7 @@ function pathText(path: string): string {
   return /[\x00-\x1f\x7f\u2028\u2029]/.test(path) ? JSON.stringify(path) : path;
 }
 
-/** One line for each param not in `known`, which this driver has not shown and does not know. */
+/** One line for each field not in `known`, which this driver has not shown and does not know. */
 function unknownParams(params: Record<string, unknown>, known: readonly string[]): string[] {
   return Object.entries(params).filter(([name, value]) => value != null && !known.includes(name)).map(([name, value]) => fieldLine(name, value));
 }
@@ -279,11 +279,10 @@ export function commandRequest(params: Record<string, unknown>, cwd: string): Ap
 }
 
 /** The lines of a file, each behind its mark, as a diff writes a whole file. */
-function markedLines(text: string, mark: '+' | '-'): string[] {
-  if (!text) return [];
+function markedLines(text: string, mark: '+' | '-'): string {
   const ended = text.endsWith('\n');
-  const lines = (ended ? text.slice(0, -1) : text).split('\n').map((line) => `${mark}${line}`);
-  return ended ? lines : [...lines, '\\ No newline at end of file'];
+  const marked = mark + (ended ? text.slice(0, -1) : text).replaceAll('\n', `\n${mark}`);
+  return ended ? marked : `${marked}\n\\ No newline at end of file`;
 }
 
 /** What a file-change approval's own params ask besides its item's changes. */
@@ -301,8 +300,9 @@ export function fileChangeRequest(changes: CodexFileChange[], params: { lines: s
   for (const change of changes) {
     const verb = change.kind === 'add' ? 'Create' : change.kind === 'delete' ? 'Delete' : 'Edit';
     lines.push(`${verb} ${pathText(change.path)}${change.movePath ? ` → ${pathText(change.movePath)}` : ''}`);
+    if (change.unknown) lines.push(...change.unknown);
     if (change.kind === 'update') lines.push(change.diff.replace(/\n$/, ''));
-    else lines.push(...markedLines(change.diff, change.kind === 'add' ? '+' : '-'));
+    else if (change.diff) lines.push(markedLines(change.diff, change.kind === 'add' ? '+' : '-'));
   }
   return { tool: 'Edit', text: lines.join('\n') || 'The changes have not arrived yet', incomplete };
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { HarnessEvent } from '../../../../shared/chatv2/harnessEvents';
 import { CodexDriver } from '../codex/codexDriver';
-import { codexVersionFromUserAgent, codexVersionSupported, permissionsCard } from '../codex/codexProtocol';
+import { codexVersionFromUserAgent, codexVersionSupported, fileChangeRequest, permissionsCard } from '../codex/codexProtocol';
 import type { ChatV2DriverDecision, ChatV2DriverSink, ChatV2DriverStart } from '../types';
 import { FakeCodex, THREAD_ID } from './fakeCodex';
 import { tick, until } from './fakeClaude';
@@ -409,12 +409,22 @@ describe('CodexDriver', () => {
     t.fake.note('item/fileChange/patchUpdated', { itemId: 'fc_1', changes: [{ path: '/tmp/x/a.txt', kind: { type: 'update', mode: '755' }, diff: DIFF }] });
     await until(() => t.decisions.length === 3);
     const second = askedOf(t, '3').request;
-    expect(second).toMatchObject({ complete: false, incomplete: ['unknown-field'] });
+    expect(second).toMatchObject({ text: `Edit /tmp/x/a.txt\nmode: "755"\n${DIFF.trimEnd()}`, complete: false, incomplete: ['unknown-field'] });
     expect(second.digest).not.toBe(first.digest);
-    t.fake.request(4, 'item/fileChange/requestApproval', { itemId: 'fc_1', grantRoot: '/srv' });
+    // Only a field it does not know changed: still another card.
+    t.fake.note('item/fileChange/patchUpdated', { itemId: 'fc_1', changes: [{ path: '/tmp/x/a.txt', kind: { type: 'update', mode: '644' }, diff: DIFF }] });
     await until(() => t.decisions.length === 4);
+    expect(askedOf(t, '3').request.digest).not.toBe(second.digest);
+    t.fake.request(4, 'item/fileChange/requestApproval', { itemId: 'fc_1', grantRoot: '/srv' });
+    await until(() => t.decisions.length === 5);
     expect(askedOf(t, '4').request.text.split('\n')[0]).toBe('grantRoot: "/srv"');
     await t.driver.stop();
+  });
+
+  it('writes out a deleted file of very many lines', () => {
+    const { text } = fileChangeRequest([{ path: '/tmp/x/big.csv', kind: 'delete', diff: 'a,b\n'.repeat(300_000) }], { lines: [], unknown: false });
+    expect(text).toHaveLength('Delete /tmp/x/big.csv'.length + 300_000 * 5);
+    expect(text.endsWith('\n-a,b')).toBe(true);
   });
 
   it('writes a permissions approval out line by line, and its title is what it grants, not the reason', async () => {
