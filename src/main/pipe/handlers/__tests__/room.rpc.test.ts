@@ -23,7 +23,7 @@ import { loadThreadDecision } from '../../../deck/deckDecisionStore';
 import { HANDOFFS_FILENAME, HandoffRouter, deckDecisionPort, invitesFreeText, setHandoffRouter } from '../../../factory/handoffRouter';
 import { RoomWriter, type FactoryRoomPorts, type RunningWake } from '../../../factory/roomWriter';
 import { humanAddressees, humanCardIdOfRun, humanRunId, postHumanMessage } from '../../../factory/humanMessage';
-import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationFolders, conversationMarks, endConversation, noteConversationSaved, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, setSignedInStaysOut, startConversation } from '../../../factory/conversationMarks';
+import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationFolders, conversationMarks, endConversation, noteConversationSaved, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, setSignedInStaysOut, startConversation, takeMarkRefusals } from '../../../factory/conversationMarks';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../../../factory/guestWorkspaces';
 import { islandRooms, writeFactCards } from '../../../factory/roomWriter';
 import { routePlanAnswer } from '../../../factory/morningReport';
@@ -738,6 +738,8 @@ describe('an instruction said back (RoomPostParams.readBack)', () => {
       await r.back('I will write the draft.');
       r.begin(`rb-${next}`, next);
       expect(await r.back('I\'ll write that draft.')).toMatchObject({ ok: true, duplicate: true, card: { title: 'I will write the draft.' } });
+      // A result marked by mistake is refused on a rerun too, never swallowed as that card.
+      expect(await r.back('The draft is ready.')).toMatchObject({ ok: false, code: 'not_now' });
       expect(await r.post('The draft is ready.')).toMatchObject({ ok: true, card: { title: 'The draft is ready.' } });
       expect(r.titles()).toEqual(['I will write the draft.', 'The draft is ready.']);
     }
@@ -801,7 +803,12 @@ describe('an instruction said back (RoomPostParams.readBack)', () => {
       expect(stored).toMatchObject({ title: 'I will use [secret:K].', marks: { botId: r.dev.id, tainted: true } });
       r.begin('rb-2');
       r.wake.thread = 'general';
-      expect(await handleRoomPost({ kind: 'status', title: 'I will', readBack: true }, asBot(r.dev), { ...r.deps, signedIn: () => true })).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('signed-in') });
+      expect(await handleRoomPost({ kind: 'status', title: 'I will', readBack: true }, asBot(r.dev), { ...r.deps, signedIn: () => true })).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('Nothing was posted') });
+      // That refusal is none of the conversation's marks: the message is not offered again for it.
+      takeMarkRefusals(r.dev.id);
+      markConversation(r.dev.id, 'signedIn');
+      expect(await handleRoomPost({ kind: 'status', title: 'I will', readBack: true }, asBot(r.dev), { ...r.deps, signedIn: undefined })).toMatchObject({ ok: false });
+      expect([...takeMarkRefusals(r.dev.id)]).toEqual([]);
     } finally {
       endConversation(r.dev.id);
       __resetRedactedSecretsForTesting();

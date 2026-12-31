@@ -408,6 +408,10 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     const threadRefused = botThreadRefusal(ports, bot, pinned);
     if (threadRefused) return refusal('invalid', threadRefused);
     const threadId = pinned ?? wakeThread ?? GENERAL_THREAD;
+    const wake = runningWake(ports, bot.botId);
+    // Before the signed-in rule, whose refusal has the message offered again.
+    const noReadBack = p.readBack === true ? readBackRefusal(ports, bot, wake, threadId, (deps.signedIn ?? conversationSignedIn)(bot.botId) !== false) : null;
+    if (noReadBack) return refusal('not_now', noReadBack);
     // What a signed-in task read stays in this conversation: it is told to
     // the owner in the bot's own 1:1, and to no other bot.
     if ((deps.signedIn ?? conversationSignedIn)(bot.botId) !== false) {
@@ -426,17 +430,12 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       if (threadId !== dmThreadId(bot.botId)) return refusal('not_now', `in a turn that new files started you post only in your 1:1 with the owner (thread_id "dm:${bot.botId}")`);
       if (mentions?.some((m) => m !== bot.botId)) return refusal('not_now', 'in a turn that new files started you mention no other bot');
     }
-    const wake = runningWake(ports, bot.botId);
     // Decided now, before the file copy waits: the card keeps its wake's
     // provenance even if that wake ends meanwhile.
     const fromGuest = isGuestSourcedTurn(bot.botId);
     const asked = cardMarksOf(bot.botId);
     const routineRun = routineRunNow(bot.botId) ?? null;
     const turn = sourcesTurn(bot.botId);
-    if (p.readBack === true) {
-      const no = readBackRefusal(writer, ports, bot, wake, threadId, wakeThread ?? GENERAL_THREAD);
-      if (no) return refusal('not_now', no);
-    }
     const clientPostId = p.readBack === true && wake ? readBackKey(wake.wakeId) : p.clientPostId ?? wakeOrdinals.next(wake, 'post');
     // A card the bot names no parent for answers the owner message its wake
     // is about, when it lands in that message's thread. A post moved to the
@@ -487,6 +486,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       if (orphans.length > 0) copied.store.remove(bot.workspaceId, orphans);
     }
     if (!r.ok) return r;
+    if (p.readBack === true && wake) saidBack.set(bot.botId, runKey(wake));
     if (!r.duplicate && sourcesTurn(bot.botId) === turn) noteCardAfterSearch(bot.botId, { workspaceId: r.card.workspaceId, id: r.card.id }, sources !== undefined);
     // A repeat brings back the words of an earlier attempt.
     if (r.duplicate) markReader(bot.botId, [r.card]);
@@ -595,17 +595,22 @@ export async function postTurnText(
   );
 }
 
+/** The run of a turn (its wake and when it began) in which each bot last said
+ *  an instruction back. */
+const saidBack = new Map<string, string>();
+const runKey = (wake: RunningWake): string => `${wake.wakeId}@${wake.readBackSince}`;
+
 /** Why a post may not be the turn's read-back (RoomPostParams.readBack), or
  *  null: only the first of a turn on the owner's message to this bot alone,
- *  in that turn's thread, and no line of a group's round. A rerun of the turn
- *  may post it again and gets the first card. */
-function readBackRefusal(writer: RoomWriter, ports: Partial<FactoryRoomPorts>, bot: BotBinding, wake: RunningWake | null, threadId: ThreadId, wakeThread: ThreadId): string | null {
-  const since = wake?.readBackSince;
-  if (!wake || since === undefined || threadId !== wakeThread || inGroupRound(ports, bot, threadId)) {
-    return 'read_back is only for a turn on the owner\'s message to you alone, in that message\'s thread. Nothing was posted: go on with the work without saying it back.';
+ *  in that turn's thread, where the bot may post, and no line of a group's
+ *  round. A rerun of the turn may post it again and gets the first card. */
+function readBackRefusal(ports: Partial<FactoryRoomPorts>, bot: BotBinding, wake: RunningWake | null, threadId: ThreadId, signedIn: boolean): string | null {
+  if (wake?.readBackSince === undefined || threadId !== (runningWakeThread(ports, bot.botId) ?? GENERAL_THREAD)
+    || inGroupRound(ports, bot, threadId) || (signedIn && threadId !== dmThreadId(bot.botId))) {
+    return 'read_back is not for this turn or thread. Nothing was posted: go on with the work without saying it back.';
   }
-  const said = writer.find(bot.workspaceId, (c) => c.clientPostId === readBackKey(wake.wakeId) && c.at >= since, { guests: true });
-  return said ? 'you said it back already in this turn. Nothing was posted: post anything else, the result too, without read_back.' : null;
+  return saidBack.get(bot.botId) === runKey(wake)
+    ? 'you said it back already in this turn. Nothing was posted: go on with the work, and give its result without read_back.' : null;
 }
 
 /** Whether a bot's post in a thread is a line of a group chat's round
