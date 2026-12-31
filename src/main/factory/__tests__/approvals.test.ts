@@ -875,6 +875,97 @@ describe('the phone operator\'s route (main side)', () => {
   });
 });
 
+describe('a request that started from outside text is approved on its card', () => {
+  const from = (r: ReturnType<typeof rig>, wake: Partial<ApprovalWake>, id = DEV.id) =>
+    r.state.wakes.set(id, { wakeId: `w-${JSON.stringify(wake)}`, attempt: 1, threadId: null, tainted: false, ...wake });
+  const state = (r: ReturnType<typeof rig>, q: { requestId: string }) => r.svc.get(q.requestId)?.state;
+  const reply = (r: ReturnType<typeof rig>, cardId: string | undefined) => {
+    const p = r.writer.post({ workspaceId: WS, kind: 'human', actor: { kind: 'human' }, title: 'merge it', refs: { botId: DEV.id }, replyTo: cardId as string });
+    if (!p.ok) throw new Error('post failed');
+    return r.svc.onOwnerCard(p.card);
+  };
+
+  it.each([[{ tainted: true }], [{ guest: true }], [{ guest: 'unknown' as const }]])('typed words leave it pending, said twice too; its card approves it (%o)', async (wake) => {
+    const r = rig();
+    from(r, wake);
+    const a = await r.ask(DEV, { action: 'merge', prNumber: 1, reason: 'x' });
+    expect(a.tainted).toBe(true);
+    r.ownerSays('merge it');
+    r.ownerSays('머지해');
+    expect(state(r, a)).toBe('pending');
+    expect(r.svc.decide({ requestId: a.requestId, decision: 'approve', source: 'chip' }, 'desktop')).toMatchObject({ ok: false, code: 'not_here' });
+    expect(r.svc.decide({ requestId: a.requestId, decision: 'approve', source: 'card' }, 'desktop')).toMatchObject({ ok: true, request: { state: 'approved' } });
+    // Undone, it is on its card again.
+    r.svc.decide({ requestId: a.requestId, decision: 'undo' }, 'desktop');
+    r.ownerSays('ok');
+    expect(state(r, a)).toBe('pending');
+    expect(r.svc.decide({ requestId: a.requestId, decision: 'deny' }, 'desktop')).toMatchObject({ ok: true, request: { state: 'denied' } });
+  });
+
+  it.each([['above', true], ['below', false]])('words that reach it approve no other request: the other one %s it', async (_where, ownFirst) => {
+    const r = rig();
+    const ask = (n: number, tainted: boolean) => { from(r, { tainted }); return r.ask(DEV, { action: 'merge', prNumber: n, reason: 'x' }); };
+    const first = await ask(1, !ownFirst);
+    const second = await ask(2, ownFirst);
+    r.ownerSays('merge it');
+    expect([state(r, first), state(r, second)]).toEqual(['pending', 'pending']);
+    // A reply names one request: the outside one stays, the other is approved.
+    const [own, outside] = ownFirst ? [first, second] : [second, first];
+    expect(reply(r, outside.cardId)).toEqual([]);
+    expect(reply(r, own.cardId)).toEqual([own.requestId]);
+    expect(state(r, outside)).toBe('pending');
+  });
+
+  it('answered on its card, or left above the owner\'s next message, it no longer holds the words', async () => {
+    const r = rig();
+    from(r, { tainted: true });
+    const outside = await r.ask(DEV, { action: 'merge', prNumber: 1, reason: 'x' });
+    r.ownerSays('wait, what about the tests?');
+    from(r, { tainted: false });
+    const own = await r.ask(DEV, { action: 'merge', prNumber: 2, reason: 'y' });
+    r.ownerSays('ok');
+    expect([state(r, outside), state(r, own)]).toEqual(['pending', 'approved']);
+  });
+
+  it('words to one bot are not held by another bot\'s outside request; words to several bots or the whole room are', async () => {
+    const r = rig();
+    const own = await r.ask(DEV, { action: 'merge', prNumber: 1, reason: 'x' });
+    from(r, { tainted: true }, OTHER.id);
+    const outside = await r.ask(OTHER, { action: 'merge', prNumber: 2, reason: 'y' });
+    r.ownerSays('merge them', 'general', [DEV.id, OTHER.id]);
+    r.ownerSays('merge them', 'general', [DEV.id], undefined, true);
+    expect([state(r, own), state(r, outside)]).toEqual(['pending', 'pending']);
+    r.ownerSays('merge it', 'general', [DEV.id]);
+    expect([state(r, own), state(r, outside)]).toEqual(['approved', 'pending']);
+  });
+
+  it('from the phone: its Approve decides, words sent with the operator token do not', async () => {
+    const { handlePhoneBotApprovalCommand } = await import('../../phone/PhoneBotApprovals');
+    const r = rig();
+    from(r, { tainted: true });
+    const a = await r.ask(DEV, { action: 'merge', prNumber: 1, reason: 'x' });
+    r.ownerSays('ok', undefined, [DEV.id], `phone:${createHash('sha256').update('operator').digest('hex').slice(0, 16)}:m-1`);
+    expect(state(r, a)).toBe('pending');
+    expect(handlePhoneBotApprovalCommand('workspaces.botApprovalDecide', { requestId: a.requestId, decision: 'approve' }, () => r.svc)).toMatchObject({ request: { state: 'approved' } });
+  });
+
+  it('one waiting across a restart stays on its card; a stored request that does not say where it started is not read', async () => {
+    const r = rig();
+    from(r, { tainted: true });
+    const a = await r.ask(DEV, { action: 'merge', prNumber: 1, reason: 'x' });
+    const said = r.writer.post({ workspaceId: WS, kind: 'human', actor: { kind: 'human' }, title: 'ok', refs: { botId: DEV.id } });
+    if (!said.ok) throw new Error('post failed');
+    const again = new ApprovalService(r.ports);
+    expect(again.get(a.requestId)).toMatchObject({ state: 'pending', tainted: true });
+    expect(again.onOwnerCard(said.card)).toEqual([]);
+    expect(again.get(a.requestId)?.state).toBe('pending');
+    const stored = JSON.parse(fs.readFileSync(r.ports.file, 'utf8')) as { requests: Array<Record<string, unknown>> };
+    delete stored.requests[0].tainted;
+    for (const f of fs.readdirSync(path.dirname(r.ports.file))) fs.writeFileSync(path.join(path.dirname(r.ports.file), f), JSON.stringify(stored));
+    expect(() => new ApprovalService(r.ports)).toThrow('Invalid approval entry');
+  });
+});
+
 describe('typed approval from a phone', () => {
   const phoneId = (actor: string) => `phone:${createHash('sha256').update(actor).digest('hex').slice(0, 16)}:m-1`;
 

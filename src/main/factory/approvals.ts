@@ -20,7 +20,8 @@
 //     pending requests shown right above it (after the owner's previous
 //     message there; a reply to one approval card, that request only) —
 //     unless a question asked since then is still open (the words may
-//     answer that instead).
+//     answer that instead), or one of those requests started from outside
+//     text (`tainted`): it is approved on its card, and the words approve none.
 //
 // A request's card goes where the bot talks with the owner — the thread of
 // the owner's latest message to it, usually `general` — and links the PR's
@@ -89,6 +90,7 @@ import {
   RULE_OTHER_ASKER,
   TEXT_ACT_ACTIONS,
   TYPED_APPROVABLE_ACTIONS,
+  approvableOffCard,
   firstRuleSkip,
   isOwnerApprovalText,
   type ActAction,
@@ -2157,6 +2159,9 @@ export class ApprovalService {
             ? 'a release is approved with Approve on its card, where what it publishes is shown'
             : 'this act publishes text: approve it with Approve on its card, where the text is shown');
         }
+        if (p.source === 'chip' && !approvableOffCard(cur)) {
+          return refuse('not_here', 'this request started from outside text: approve it with Approve on its card');
+        }
         // Every request that carries a payloadHash needs it echoed: an app
         // that sends none does not know what it approves, a close included.
         if (cur.payloadHash !== undefined && typeof p.payloadHash !== 'string') {
@@ -2375,7 +2380,9 @@ export class ApprovalService {
     // A skill or a profile change is approved on its card only, where the
     // change is shown.
     // A text act is approved on its card only, where its text is shown.
-    const pending = [...this.requests.values()].filter((r) => r.state === 'pending' && !CARD_ONLY_ACTIONS.has(r.action) && TYPED_APPROVABLE_ACTIONS.has(r.action));
+    // One that started from outside text is on its card only too, but stays
+    // in the list: the words may have meant it, so they pass to no other.
+    const pending = [...this.requests.values()].filter((r) => r.state === 'pending' && (approvableOffCard(r) || r.tainted !== false));
     // The thread's latest cards: what sits between the requests and the words.
     const threadCards = writer.read(stored.workspaceId, { threadId: stored.threadId }).cards;
     let message: RoomCard = stored;
@@ -2389,6 +2396,7 @@ export class ApprovalService {
       message = { ...stored, refs: { ...(stored.refs ?? {}), botIds: room } };
     }
     const ids = typedApprovalTargets(message, pending, (id) => writer.get(stored.workspaceId, id), threadCards);
+    if (pending.some((r) => ids.includes(r.requestId) && !approvableOffCard(r))) return [];
     const done: string[] = [];
     for (const id of ids) {
       const r = this.requests.get(id);

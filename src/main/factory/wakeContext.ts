@@ -72,6 +72,8 @@ export interface WakeContextPorts {
     botId: string; createdAt: number; updatedAt: number; refusal?: string;
     /** An act main carries out (approvals.ts `act`). */
     act?: unknown;
+    /** It started from outside text. */
+    tainted?: boolean;
   }>;
   botName: (botId: string) => string | null;
   /** The app's UI locale (e.g. "ko", "en", "zh-TW"). */
@@ -248,6 +250,7 @@ export function wakeApprovals(ports: WakeContextPorts, profile: BotProfile, now:
         ...(r.refusal ? { refusal: r.refusal } : {}),
         ...(skill ? { skill } : {}),
         ...(r.act ? { carried: true as const } : {}),
+        ...(r.state === 'pending' && r.tainted ? { onCard: true as const } : {}),
       };
     });
 }

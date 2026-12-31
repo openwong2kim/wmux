@@ -364,6 +364,16 @@ describe('buildWakePrompt — what the room says now', () => {
     expect(buildWakePrompt({ item: item({ kind: 'handoff', handoffId: 'h-2' }), profile, handoff: { ...fromBot, kind: 'result' } })).not.toContain('reports this work to the owner');
   });
 
+  it('names the waiting request that is approved on its card', () => {
+    const waits = { state: 'pending', action: 'merge', askedBy: 'you', at: 1_000_000 } as const;
+    const text = buildWakePrompt({
+      item: item({ kind: 'human', text: 'merge it', source: 'desktop' }, 'general'), profile, now: 1_000_000,
+      approvals: [{ ...waits, what: 'Merge PR #1', onCard: true }, { ...waits, what: 'Merge PR #2' }],
+    });
+    expect(text).toContain('- Merge PR #1: waiting for the owner, who approves it with Approve on its card; words in the chat approve neither it nor another request waiting beside it; asked by you');
+    expect(text).toContain('- Merge PR #2: waiting for the owner; asked by you');
+  });
+
   it('lists the approvals as they stand, the other bots\' replies to a room message, the language and the owner\'s clock', () => {
     const text = buildWakePrompt({
       item: item({ kind: 'human', text: '머지할거 머지해', source: 'desktop', runId: 'run-c', room: true }, 'general'),

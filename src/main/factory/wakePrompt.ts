@@ -275,6 +275,8 @@ export interface WakeApprovalSummary {
   skill?: 'loaded' | 'archived' | 'changed' | 'replaced';
   /** An act wmux carries out once approved (a comment, an issue, a close). */
   carried?: true;
+  /** Pending, and approved on its card only: it started from outside text. */
+  onCard?: true;
 }
 
 /** Another bot's reply to the same owner message. */
@@ -905,13 +907,13 @@ const SKILL_APPROVED_TEXT: Readonly<Record<NonNullable<WakeApprovalSummary['skil
   replaced: 'approved, since replaced by another approved version',
 };
 
-function approvalStateText(a: Pick<WakeApprovalSummary, 'state' | 'action' | 'skill' | 'carried'>): string {
+function approvalStateText(a: Pick<WakeApprovalSummary, 'state' | 'action' | 'skill' | 'carried' | 'onCard'>): string {
   const state = a.state;
   if (state === 'approved' && a.action === 'skill') return a.skill ? SKILL_APPROVED_TEXT[a.skill] : 'approved by the owner';
   if (state === 'approved' && a.carried) return 'approved by the owner; wmux does it after the Undo window and tells you how it went';
   if (state === 'approved' && a.action !== undefined && a.action !== 'merge') return 'approved by the owner (recorded; wmux does not carry this act out yet)';
   switch (state) {
-    case 'pending': return 'waiting for the owner';
+    case 'pending': return a.onCard ? 'waiting for the owner, who approves it with Approve on its card; words in the chat approve neither it nor another request waiting beside it' : 'waiting for the owner';
     case 'approved': return 'approved by the owner, merging after the Undo window';
     case 'executed': return 'done (approved and carried out)';
     case 'denied': return 'denied by the owner';

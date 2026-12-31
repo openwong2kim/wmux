@@ -150,6 +150,16 @@ describe('wakeContext', () => {
     expect(wakeApprovals(ports([], { approvals: () => { throw new Error('x'); } }), me, now)).toEqual([]);
   });
 
+  it('a waiting request that started from outside text is marked as approved on its card; a settled one is not', () => {
+    const row = { action: 'merge', repoKey: 'k', botId: me.id, createdAt: 1, updatedAt: 5 };
+    const got = wakeApprovals(ports([], { approvals: () => [
+      { ...row, prNumber: 1, state: 'pending', tainted: true },
+      { ...row, prNumber: 2, state: 'pending', tainted: false },
+      { ...row, prNumber: 3, state: 'approved', tainted: true },
+    ] }), me, 10);
+    expect(got.map((a) => [a.what, a.onCard])).toEqual([['Merge PR #1', true], ['Merge PR #2', undefined], ['Merge PR #3', undefined]]);
+  });
+
   it('on a room message: the other bots\' cards after it in its thread; none for a message to one bot', () => {
     const before = said('bot-0000000b', 'old');
     const msg = owner('Hi', { clientPostId: 'cp-1' });

@@ -375,6 +375,33 @@ describe('the other acts', () => {
     expect(r.svc.get(pr.requestId)?.state).toBe('executed');
   });
 
+  it('a close that started from outside text is approved on its card or with the phone\'s button, not by typed words or the chip', async () => {
+    const r = rig({ wake: { tainted: true } });
+    const close = await r.ask({ action: 'issue_close', issueNumber: 3, reason: 'fixed' });
+    const pr = await r.ask({ action: 'pr_close', prNumber: 1, reason: 'superseded' });
+    expect([close.tainted, pr.tainted]).toEqual([true, true]);
+    const said = r.writer.post({ workspaceId: WS, kind: 'human', actor: { kind: 'human' }, title: 'ok', threadId: close.threadId, refs: { botId: DEV.id } });
+    if (!said.ok) throw new Error('post failed');
+    expect(r.svc.onOwnerCard(said.card)).toEqual([]);
+    expect(r.approve(close.requestId, { source: 'chip', payloadHash: close.payloadHash })).toMatchObject({ ok: false, code: 'not_here' });
+    expect(r.svc.get(close.requestId)?.state).toBe('pending');
+    expect(r.approve(close.requestId, { source: 'card', payloadHash: close.payloadHash })).toMatchObject({ ok: true, request: { state: 'approved' } });
+    expect(handlePhoneBotApprovalCommand(PHONE_BOT_APPROVAL_DECIDE_COMMAND, { requestId: pr.requestId, decision: 'approve', payloadHash: pr.payloadHash }, () => r.svc))
+      .toMatchObject({ request: { state: 'approved' } });
+  });
+
+  it('typed words do not pass from a comment that started from outside text to the close above it', async () => {
+    const r = rig();
+    const close = await r.ask({ action: 'issue_close', issueNumber: 3, reason: 'fixed' });
+    r.wakes.set(DEV.id, { ...(r.wakes.get(DEV.id) as ApprovalWake), wakeId: 'w-2', tainted: true });
+    const comment = await r.ask(COMMENT);
+    expect(comment).toMatchObject({ tainted: true, threadId: close.threadId });
+    const said = r.writer.post({ workspaceId: WS, kind: 'human', actor: { kind: 'human' }, title: 'ok', threadId: close.threadId, refs: { botId: DEV.id } });
+    if (!said.ok) throw new Error('post failed');
+    expect(r.svc.onOwnerCard(said.card)).toEqual([]);
+    expect(r.svc.get(close.requestId)?.state).toBe('pending');
+  });
+
   it('a close is approved only with its payloadHash, the empty text\'s: an older phone app sending none is refused and nothing runs', async () => {
     const r = rig();
     const close = await r.ask({ action: 'issue_close', issueNumber: 3, reason: 'fixed' });
