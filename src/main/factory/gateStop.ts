@@ -58,13 +58,14 @@ function shownTail(tail: string): string {
 export function gateStopQuestion(row: LedgerEntry, item: { n: number; title: string } | null): { title: string; body: string } {
   const name = row.title.replace(/\s+/g, ' ').trim().slice(0, 120) || row.id;
   const g = row.gate;
-  const tail = taskSignedIn(row) ? '' : shownTail(g?.tail ?? '');
+  const signedIn = taskSignedIn(row) || row.dispatch?.browser?.signedIn === true;
+  const tail = signedIn ? '' : shownTail(g?.tail ?? '');
   return {
     title: `Same failure twice, stopped: ${name}`,
     body: [
       `\`${g?.command ?? 'The gate'}\` failed the same way on ${row.sameFailure?.times ?? STOP_AFTER} commits in a row (exit ${g?.exitCode ?? '?'}), so the worker of the task "${name}"${item ? ` (work item #${item.n} "${item.title}")` : ''} is not sent on by itself.`,
       'Answer, and the bot may try again. It passes on what you write here.',
-      ...(tail ? [`The end of the output:\n${tail}`] : taskSignedIn(row) ? ['The output is not shown: this task has a signed-in connection.'] : []),
+      ...(tail ? [`The end of the output:\n${tail}`] : signedIn ? ['The output is not shown: this task is signed in to an app or a site of yours.'] : []),
     ].join('\n\n'),
   };
 }

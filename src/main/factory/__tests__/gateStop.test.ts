@@ -272,8 +272,11 @@ describe('the same gate failure twice', () => {
     expect(open()).toHaveLength(1);
   });
 
-  it('a signed-in task\'s card holds the command and none of the output', async () => {
-    await start({ gatewayConnectors: ['mail'] } as Partial<LedgerDispatch>);
+  it.each([
+    ['connection', { connectors: ['mail'], gatewayConnectors: ['mail'] }],
+    ['browser', { browser: { source: 'owner_chrome', signedIn: true } }],
+  ] as Array<[string, Partial<LedgerDispatch>]>)('the card of a task with a signed-in %s holds the command and none of the output', async (_what, dispatch) => {
+    await start(dispatch);
     await fails('the secret figure is 42');
     await fails('the secret figure is 42');
     const card = rooms.find('ws-1', (c) => c.kind === 'question', { guests: true });
