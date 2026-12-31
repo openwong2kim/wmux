@@ -9,6 +9,7 @@ import { TaskLedger } from '../../../daemon/ledger/TaskLedger';
 import type { BotBinding, BotProfile } from '../../../shared/bot';
 import type { LedgerDispatch, LedgerEntry, LedgerGateResult } from '../../../shared/ledger';
 import type { WakeItem } from '../../../shared/wake';
+import { resolveThreadDecision } from '../../deck/deckDecisionStore';
 import { BotWorkItemStore, botAdd, botLink, itemOfTask, reconcileAsks } from '../botWorkItems';
 import { gateStopQuestion, gateStopRefusal, liftGateStop, stopOnSameFailure, type GateStopPorts } from '../gateStop';
 import { HANDOFF_STORE_LIMITS, HandoffRouter, deckDecisionPort, setHandoffRouter } from '../handoffRouter';
@@ -172,8 +173,7 @@ describe('the same gate failure twice', () => {
     await fails('x');
     await fails('x');
     const d = deckDecisionPort(dir).inThread('ws-1', `task:${TASK}`);
-    const { resolveThreadDecision } = await import('../../deck/deckDecisionStore');
-    await resolveThreadDecision('ws-1', d?.id ?? '', '', { resolvedBy: 'human', dismissed: true } as never, dir);
+    await resolveThreadDecision('ws-1', d?.id ?? '', '', { resolvedBy: 'human', dismissed: true }, dir);
     await router.reconcile();
     await settled();
     expect(row().sameFailure).toBeUndefined();
