@@ -36,18 +36,26 @@ describe('what a worker does now', () => {
     expect(el.textContent).toBe('fleet.nowing.ran(npm test) · botsPage.steps.many(7|1:58)');
   });
 
-  it('folds the steps in the panel, the same kind in a row on one line', async () => {
+  it('lists the steps in the panel, the same kind in a row on one line, the running one marked, the older behind Show more', async () => {
     const { el } = await mount(<WorkerPanelNow workspaceId="t1" running targets t={t} />, STEPS, '→ c.ts');
-    const toggle = el.querySelector<HTMLButtonElement>('[data-bots-worker-steps-toggle]')!;
+    expect(el.querySelector('[data-bots-worker-now]')?.textContent).toContain('botsPage.steps.now · botsPage.steps.many(7|1:58)');
+    const said = (root: Element) => [...root.querySelectorAll('li')].map((li) => li.textContent);
+    expect(said(el)).toEqual(['botsPage.did.read (2)', 'fleet.now.ran(npm)']);
+    expect(el.querySelector('[aria-current]')).toBeNull();
+    expect(el.querySelector('[data-bots-worker-steps-toggle]')).toBeNull();
+    const verbs = ['read', 'ran', 'read', 'ran', 'read'] as const;
+    const long = await mount(<WorkerPanelNow workspaceId="t1" running targets t={t} />, { ...STEPS, recent: verbs.map((verb, n) => ({ verb, target: `s${n}` })) }, '→ c.ts');
+    expect(said(long.el)).toHaveLength(4);
+    // What it does now is the newest line: that one still runs.
+    expect(long.el.querySelector('[aria-current="step"]')?.textContent).toBe('fleet.now.read(s4)');
+    const toggle = long.el.querySelector<HTMLButtonElement>('[data-bots-worker-steps-toggle]')!;
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(el.querySelector('[data-bots-worker-steps]')).toBeNull();
     act(() => toggle.click());
-    expect([...el.querySelectorAll('li')].map((li) => li.textContent)).toEqual(['botsPage.did.read (2)', 'fleet.now.ran(npm)']);
+    expect(said(long.el)).toHaveLength(5);
   });
 
   it('names nothing for a task that is signed in or not known', async () => {
     const { el } = await mount(<WorkerPanelNow workspaceId="t1" running targets={false} t={t} />, STEPS, '→ c.ts');
-    act(() => el.querySelector<HTMLButtonElement>('[data-bots-worker-steps-toggle]')!.click());
     expect(el.textContent).toContain('botsPage.now.read');
     expect(el.innerHTML).not.toMatch(/npm|[abc]\.ts/);
   });

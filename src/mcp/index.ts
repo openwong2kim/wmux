@@ -2565,6 +2565,7 @@ registerFanOutTools(server, {
   resolveWorkspaceId: requireWorkspaceId,
   // Tasks on another PC reply to a pane: a bot or a commander cannot start them.
   remotePc: BOT_ROLE === undefined && SURFACE_PROFILE !== 'commander',
+  bot: BOT_ROLE !== undefined,
 });
 
 // === Remote spawn (full + core) — ask a paired PC to start an agent ===

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { applyHarnessEvents } from '../../../../shared/chatv2/apply';
 import type { HarnessEvent } from '../../../../shared/chatv2/harnessEvents';
 import { newChatSession } from '../../../../shared/chatv2/session';
-import { groupToolRows, pendingRequests, sessionRows } from '../rows';
+import { findTranscriptBlocks } from '../find';
+import { groupToolRows, pendingRequests, rowHolds, sessionRows } from '../rows';
 import { formatElapsed, formatWorkingDuration, toolLabelParts, turnModelLabel } from '../format';
 
 function fold(events: HarnessEvent[], model = 'claude-opus-5-5') {
@@ -60,6 +61,20 @@ describe('sessionRows (fold-to-view mapping)', () => {
     const kinds = sessionRows(session).map((row) => row.kind);
     expect(kinds.slice(-2)).toEqual(['question', 'footer']);
     expect(kinds).toContain('notice');
+  });
+
+  it('lets find land on the question card, which stands in for the call that asks it', () => {
+    const cache = new WeakMap();
+    const asked: HarnessEvent[] = [
+      { type: 'user.message', text: 'go', clientMessageId: 'c-00000001' },
+      { type: 'tool.started', callId: 't1', title: 'AskUserQuestion', kind: 'other', status: 'in_progress' },
+      { type: 'question.asked', requestId: 'q1', callId: 't1', questions: [{ id: 'q0', prompt: 'Which?', multiSelect: false, allowCustom: true, options: [{ id: 'a', label: 'A' }] }] },
+    ];
+    const session = fold(asked);
+    const rows = sessionRows(session, cache);
+    const [match] = findTranscriptBlocks(session.blocks, 'AskUserQuestion');
+    expect(rows.filter((row) => rowHolds(row, match)).map((row) => row.kind)).toEqual(['question']);
+    expect(sessionRows(session, cache).find((row) => row.kind === 'question')).toBe(rows.find((row) => row.kind === 'question'));
   });
 
   it('labels the default model by the agent name, and an interrupted turn by its outcome', () => {

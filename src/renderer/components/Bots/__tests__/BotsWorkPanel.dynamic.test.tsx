@@ -119,7 +119,7 @@ it('opens from the chat head with the groups, five rows and Show N more; Closed 
   ];
   await openChat();
   expect(q('[data-bots-work-panel]')).toBeNull();
-  await click('[data-bots-work-open]');
+  await click('[data-bots-panel-open]');
   expect(q('[data-bots-work-panel]')).not.toBeNull();
   expect(factory.workItemsList).toHaveBeenCalledWith({ botId: LEAD, workspaceId: 'w1' });
   expect(factory.inboxList).toHaveBeenCalled();
@@ -144,14 +144,14 @@ it('opens from the chat head with the groups, five rows and Show N more; Closed 
   expect(q('[data-bots-work-group="needs_you"] [data-bots-work-status]')).toBeNull();
   expect(q('[data-bots-work-group="closed"] [data-bots-work-status="done"]')!.className).toContain('accent-green');
   // The head control closes it again.
-  await click('[data-bots-work-open]');
+  await click('[data-bots-panel-open]');
   expect(q('[data-bots-work-panel]')).toBeNull();
 });
 
 it('a system check-back event is never listed as activity', async () => {
   items = [item(3, 'waiting', { waitingOn: 'Vendor', events: [{ at: 5, by: 'bot', kind: 'made' }, { at: 9, by: 'system', kind: 'checked_back' }] })];
   await openChat();
-  await click('[data-bots-work-open]');
+  await click('[data-bots-panel-open]');
   await click('[data-bots-work-item="3"]');
   const events = [...container!.querySelectorAll('[data-bots-work-events] li')].map((li) => li.textContent);
   expect(events).toHaveLength(1);
@@ -161,7 +161,7 @@ it('a system check-back event is never listed as activity', async () => {
 it('list → detail → back; a comment names the revision and one id, kept for a retry of the same words', async () => {
   items = [item(3, 'working', { doneMeans: 'Tests pass', note: 'Halfway', events: [{ at: 5, by: 'bot', kind: 'made' }, { at: 9, by: 'owner', kind: 'comment' }] })];
   await openChat();
-  await click('[data-bots-work-open]');
+  await click('[data-bots-panel-open]');
   await click('[data-bots-work-item="3"]');
   expect(q('[data-bots-work-detail="3"]')).not.toBeNull();
   expect(q('[data-bots-work-detail]')!.textContent).toContain('Tests pass');
@@ -197,7 +197,7 @@ it('every raised question links to its card, and a bot event reads the list and 
     { kind: 'task', id: 't1', pr: { number: 12, state: 'merged' } },
   ] })];
   await openChat();
-  await click('[data-bots-work-open]');
+  await click('[data-bots-panel-open]');
   await click('[data-bots-work-item="7"]');
   expect(container!.querySelectorAll('button[data-bots-work-link="ask"]')).toHaveLength(2);
   expect(q('span[data-bots-work-link="ask"]')!.getAttribute('data-gone')).toBe('true');
@@ -214,7 +214,7 @@ it('every raised question links to its card, and a bot event reads the list and 
 it('a changed item reads the list again and says so', async () => {
   items = [item(3, 'working')];
   await openChat();
-  await click('[data-bots-work-open]');
+  await click('[data-bots-panel-open]');
   await click('[data-bots-work-item="3"]');
   const before = factory.workItemsList.mock.calls.length;
   factory.workItemsStatus.mockResolvedValueOnce({ ok: false, code: 'revision_conflict' } as never);
@@ -227,7 +227,7 @@ it('a changed item reads the list again and says so', async () => {
 it('Cancel all stale asks in place, then cancels every stale item at its revision in one call', async () => {
   items = [item(1, 'working', { stale: true }), item(2, 'planned', { stale: true }), item(3, 'working')];
   await openChat();
-  await click('[data-bots-work-open]');
+  await click('[data-bots-panel-open]');
   expect(container!.querySelectorAll('[data-bots-work-group="working"] [data-bots-work-item]')).toHaveLength(1);
   expect(q('[data-bots-work-group="stale"]')).not.toBeNull();
   await click('[data-bots-work-cancel-stale]');
@@ -244,7 +244,7 @@ it('snooze is offered only on an item the inbox lists: a timed snooze, until it 
   items = [item(4, 'waiting', { waitingOn: 'review' }), item(5, 'working'), item(6, 'waiting')];
   rows = [inboxRow(4, false), inboxRow(6, true)];
   await openChat();
-  await click('[data-bots-work-open]');
+  await click('[data-bots-panel-open]');
   // A snoozed item sits in Snoozed.
   await click('[data-bots-work-fold="snoozed"]');
   expect(q('[data-bots-work-group="snoozed"] [data-bots-work-item="6"]')).not.toBeNull();
@@ -276,7 +276,7 @@ it('snooze is offered only on an item the inbox lists: a timed snooze, until it 
 it('a failed refresh after a good read says the list may be out of date, in the list and in a detail', async () => {
   items = [item(3, 'working')];
   await openChat();
-  await click('[data-bots-work-open]');
+  await click('[data-bots-panel-open]');
   expect(q('[data-bots-work-refresh-failed]')).toBeNull();
   factory.workItemsList.mockResolvedValueOnce({ ok: false, code: 'unavailable' } as never);
   const onEvent = factory.onBotEvent.mock.calls.at(-1)![0];
@@ -296,7 +296,7 @@ it('a failed refresh after a good read says the list may be out of date, in the 
 it('an open Cancel all stale confirm goes away when Bots pause, so nothing is cancelled from a read-only view', async () => {
   items = [item(1, 'working', { stale: true })];
   await openChat();
-  await click('[data-bots-work-open]');
+  await click('[data-bots-panel-open]');
   await click('[data-bots-work-cancel-stale]');
   expect(q('[data-testid="bots-work-cancel-stale-confirm"]')).not.toBeNull();
   act(() => useStore.setState({ roomStatus: { running: true, enabled: false, hqWorkspaceId: 'hq' } } as never));
@@ -308,7 +308,7 @@ it('an open Cancel all stale confirm goes away when Bots pause, so nothing is ca
 it('a draft typed while a comment sends is kept; only the sent words are cleared', async () => {
   items = [item(3, 'working')];
   await openChat();
-  await click('[data-bots-work-open]');
+  await click('[data-bots-panel-open]');
   await click('[data-bots-work-item="3"]');
   const box = q<HTMLTextAreaElement>('[data-bots-work-comment]')!;
   const type = async (v: string) => {
@@ -337,8 +337,8 @@ it("the Inbox's Enter on a work item opens the bot's Work panel on that item, on
   // The detail came after the list loaded: its Back still takes focus.
   expect(document.activeElement).toBe(q('[data-bots-work-back]'));
   // Closing Work forgets the ask: opened again, it shows the list.
-  await click('[data-bots-work-open]');
-  await click('[data-bots-work-open]');
+  await click('[data-bots-panel-open]');
+  await click('[data-bots-panel-open]');
   expect(q('[data-bots-work-panel]')).not.toBeNull();
   expect(q('[data-bots-work-detail]')).toBeNull();
 });
@@ -365,7 +365,7 @@ it('an Inbox ask made before the Bots page has its bots waits for them', async (
 it('an Inbox ask for an item the shown list predates reads the list again and opens it', async () => {
   items = [item(3, 'working')];
   await openChat();
-  await click('[data-bots-work-open]');
+  await click('[data-bots-panel-open]');
   items = [item(3, 'working'), item(4, 'waiting', { waitingOn: 'review' })];
   await act(async () => { useStore.getState().openBotFromInbox({ botId: LEAD, workItem: 4 }); });
   await flush();
@@ -377,7 +377,7 @@ it('an Inbox ask is not taken again when the chat comes back from settings', asy
   await openChat();
   await act(async () => { useStore.getState().openBotFromInbox({ botId: LEAD, workItem: 4 }); });
   await flush();
-  await click('[data-bots-work-open]');
+  await click('[data-bots-panel-open]');
   expect(q('[data-bots-work-panel]')).toBeNull();
   await click('[data-bots-settings]');
   await click('[data-bot-settings-back]');
@@ -420,7 +420,7 @@ it("an item whose worker's pane hit a usage limit reads Waiting with the reset, 
   const worker = { ...ws('wk', 'worker'), rootPane: { ...leaf('wk'), surfaces: [{ id: 's1', ptyId: 'pty-w', title: 'w' }], activeSurfaceId: 's1' } } as unknown as Workspace;
   const resetsAt = new Date(2026, 11, 9, 14, 0).getTime();
   act(() => useStore.setState((st) => ({ workspaces: [...st.workspaces, worker], usageLimits: { 'pty-w': { ptyId: 'pty-w', provider: 'claude', detectedAt: 1, resetsAt, source: 'hook' } }, usageLimitWaiting: { 'pty-w': true } }) as never));
-  await click('[data-bots-work-open]');
+  await click('[data-bots-panel-open]');
   expect(q('[data-bots-work-group="waiting"] [data-bots-work-item="1"]')!.textContent).toMatch(/^Item 1usage limit until /);
   expect(q('[data-bots-work-group="working"] [data-bots-work-item="2"]')).not.toBeNull();
   await click('[data-bots-work-item="1"]');
@@ -445,7 +445,7 @@ it('a snoozed item whose worker is held stays in Snoozed with its status word', 
   await openChat({ tasks: [{ taskId: 't1', taskWorkspaceId: 'wk', ownerWorkspaceId: 'w1', botId: LEAD, title: 'Fix', status: 'in_progress', stage: 'working' } as never] });
   const worker = { ...ws('wk', 'worker'), rootPane: { ...leaf('wk'), surfaces: [{ id: 's1', ptyId: 'pty-w', title: 'w' }], activeSurfaceId: 's1' } } as unknown as Workspace;
   act(() => useStore.setState((st) => ({ workspaces: [...st.workspaces, worker], usageLimits: { 'pty-w': { ptyId: 'pty-w', provider: 'claude', detectedAt: 1, source: 'hook' } }, usageLimitWaiting: { 'pty-w': true } }) as never));
-  await click('[data-bots-work-open]');
+  await click('[data-bots-panel-open]');
   await click('[data-bots-work-fold="snoozed"]');
   expect(q('[data-bots-work-group="snoozed"] [data-bots-work-item="1"] [data-bots-work-status="working"]')).not.toBeNull();
   expect(q('[data-bots-work-group="snoozed"] [data-bots-work-stale]')).not.toBeNull();
@@ -480,7 +480,8 @@ it('a report is two clicks from the chat; Back, the filter and the panel\'s own 
   try {
     items = [item(1, 'working')];
     await openChat();
-    await click('[data-bots-files-open]');
+    await click('[data-bots-panel-open]');
+    await click('[data-testid="bots-side-view"] [role="radio"]:nth-child(2)');
     await click('[data-bots-files-row]');
     expect(q('[data-bots-file-panel]')?.textContent).toContain('last week');
     await click('[data-bots-file-back]');
@@ -495,9 +496,14 @@ it('a report is two clicks from the chat; Back, the filter and the panel\'s own 
     await click('[data-testid="bots-side-view"] [aria-checked="false"]');
     expect(q('[data-bots-work-item="1"]')).not.toBeNull();
     expect(q('[data-testid="bots-side-view"]')!.contains(document.activeElement)).toBe(true);
-    expect([q('[data-bots-work-open]'), q('[data-bots-files-open]')].map((b) => b!.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
-    await click('[data-bots-files-open]');
-    await click('[data-bots-files-open]');
+    // One button in the header for all of it: it closes the panel, and opens the tab last used.
+    expect(container!.querySelectorAll('.wmux-bots-hero-end [aria-pressed]')).toHaveLength(1);
+    await click('[data-testid="bots-side-view"] [role="radio"]:nth-child(2)');
+    await click('[data-bots-panel-open]');
+    expect([q('[data-bots-files-panel]'), q('[data-bots-panel-open]')!.getAttribute('aria-pressed')]).toEqual([null, 'false']);
+    await click('[data-bots-panel-open]');
+    expect(q('[data-bots-files-panel]')).not.toBeNull();
+    await click('[data-bots-panel-open]');
     expect(q('[data-bots-files-panel]')).toBeNull();
   } finally {
     delete (factory as { workFolder?: unknown }).workFolder;

@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-// A bot's work item as a card in its 1:1: its state word and mark, its one
-// line, its pull request (a chip when one can be drawn, else in words), See
-// the question while it waits on one, and Open in Work.
+// A bot's work items in its 1:1, a row each in one list: its state word, its
+// one line, its pull request (a chip when one can be drawn, else in words),
+// See the question while it waits on one; the row opens it in Work.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkItemView } from '../../../../shared/botWorkItem';
-import BotsItemCard from '../BotsItemCard';
+import BotsItemCard, { BotsItemList } from '../BotsItemCard';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -31,14 +31,14 @@ afterEach(() => {
 const q = (sel: string) => host.querySelector<HTMLElement>(sel);
 
 describe('BotsItemCard', () => {
-  it('an item in progress: its state, title, note, when it changed and Open in Work', () => {
+  it('an item in progress: its state, title, note, when it changed, and the row opens it', () => {
     const onOpen = vi.fn();
     act(() => root.render(<BotsItemCard item={item({ note: 'Reading the auth module' })} t={t} onOpen={onOpen} />));
     expect(q('[data-bots-item="4"]')?.dataset.itemStatus).toBe('working');
     expect(q('[data-bots-item-state]')?.textContent).toBe('botsPage.items.status.working');
     expect(q('[data-bots-item-title]')?.textContent).toBe('Fix the login bug');
     expect(q('[data-bots-item-line]')?.textContent).toBe('Reading the auth module');
-    expect(q('[data-bots-item-updated]')?.textContent).toMatch(/^botsPage\.itemCard\.updated\(/);
+    expect(q('[data-bots-item-open]')?.title).toMatch(/^Fix the login bug · botsPage\.itemCard\.updated\(/);
     expect(q('[data-bots-item-ask]')).toBeNull();
     act(() => q('[data-bots-item-open]')!.click());
     expect(onOpen).toHaveBeenCalledWith(4);
@@ -62,6 +62,25 @@ describe('BotsItemCard', () => {
     expect(q('[data-bots-item-pr="12"] [data-bots-item-pr-state]')?.textContent).toBe('· botsPage.items.pr.merged');
     act(() => root.render(<BotsItemCard item={item({ status: 'done', closedAt: 5_000, links })} t={t} onOpen={() => undefined} prChip={() => null} />));
     expect(q('[data-bots-item-pr="12"]')?.textContent).toBe('botsPage.items.link.pr(12|botsPage.items.pr.merged)');
+  });
+
+  it('Planned goes unsaid beside a note, but not for a screen reader', () => {
+    act(() => root.render(<BotsItemCard item={item({ status: 'planned', note: 'by Friday' })} t={t} onOpen={() => undefined} />));
+    expect(q('[data-bots-item-state]')?.className).toBe('sr-only');
+    act(() => root.render(<BotsItemCard item={item({ status: 'planned' })} t={t} onOpen={() => undefined} />));
+    expect(q('[data-bots-item-state]')?.className).toBe('');
+  });
+
+  it('neighbouring items are one card with how many and See all', () => {
+    const onAll = vi.fn();
+    const onOpen = vi.fn();
+    act(() => root.render(<BotsItemList items={[item(), item({ n: 5, title: 'Tidy the table' })]} t={t} heldOf={(n) => (n === 5 ? { kind: 'provider' } : undefined)} onAll={onAll} onOpen={onOpen} />));
+    expect(host.querySelectorAll('section')).toHaveLength(1);
+    expect(q('section')?.getAttribute('aria-label')).toBe('botsPage.itemCard.count(2)');
+    expect(q('[data-bots-item="5"]')?.dataset.itemStatus).toBe('waiting');
+    act(() => q('[data-bots-items-all]')!.click());
+    act(() => q('[data-bots-item-open="5"]')!.click());
+    expect([onAll.mock.calls.length, onOpen.mock.calls]).toEqual([1, [[5]]]);
   });
 
   it('a held worker\'s item reads Waiting and why', () => {

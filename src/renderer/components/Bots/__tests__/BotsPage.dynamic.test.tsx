@@ -26,6 +26,8 @@ import { readReadiness, type EnginePort } from '../botsEngine';
 import MiniSidebar from '../../Sidebar/MiniSidebar';
 import { focusNotificationTarget } from '../../../hooks/useNotificationListener';
 import { chatCards, composerHint, fitSideSplit, isOwnJump, oneToOneRefusal } from '../BotsChat';
+import { setBotHandPort, type BotHandPort } from '../botHands';
+import { botsTerminalToggle } from '../botsTerminalKey';
 import type { Conversation } from '../botsModel';
 import { refreshApprovals, setApprovalsApiForTests, type ApprovalsApi } from '../../Room/approvalsStore';
 import { setBotGroupPort, type BotGroupPort } from '../../Room/botGroups';
@@ -855,7 +857,43 @@ describe('Bots page', () => {
     expect(q(`[data-room-card-id="${plan.id}"] [data-card-body]`)?.textContent).toContain('Fix login');
   });
 
-  it('system cards show their body (folded) in a group, and the ones about a bot\'s work in its 1:1', async () => {
+  it('the header\'s live line: what waits in this chat leads to the next card, a pane it may type in to that pane\'s card, the name to its settings', async () => {
+    const DM = `dm:${LEAD}`;
+    cards.push(
+      card({ workspaceId: 'w1', actor: by('w1', LEAD), kind: 'question', state: 'open', title: 'First?', threadId: DM, at: 500 }),
+      card({ workspaceId: 'w1', actor: by('w1', LEAD), kind: 'question', state: 'open', title: 'Second?', threadId: DM, at: 510 }),
+    );
+    const [first, second] = cards.slice(-2).map((c) => c.id);
+    cards = cards.filter((c) => c.title !== 'Merge #1 now?');
+    const pane = { ptyId: 'pty-1', level: 'drive' };
+    setBotHandPort({ available: true, list: async () => ({ ok: true, grants: [{ grantId: 'g1', botId: LEAD, workspaceId: 'w1', panes: [pane], until: Date.now() + 60_000, log: [] }] }) } as unknown as BotHandPort);
+    const seen: (string | undefined)[] = [];
+    const proto = Element.prototype as { scrollIntoView?: () => void };
+    const had = proto.scrollIntoView;
+    proto.scrollIntoView = function (this: HTMLElement) { seen.push(this.dataset.roomCardId); };
+    try {
+      seedRooms();
+      await render(<BotsPage />);
+      await act(async () => { q(`[data-bots-row="bot:${LEAD}"]`)!.click(); });
+      const next = q('[data-bots-live-next]')!;
+      expect(next.textContent).toBe('2 waiting for your answer');
+      expect(next.closest('[data-bots-pill]')).toBeNull();
+      seen.length = 0;
+      act(() => next.click());
+      act(() => next.click());
+      act(() => next.click());
+      expect(seen).toEqual([first, second, first]);
+      act(() => q('[data-bots-live-hand]')!.click());
+      expect(document.querySelector('[data-hand-card="drive"] [data-hand-action="take-back"]')).not.toBeNull();
+      act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      expect(document.querySelector('[data-hand-card]')).toBeNull();
+    } finally {
+      if (had) proto.scrollIntoView = had; else delete proto.scrollIntoView;
+      setBotHandPort(null);
+    }
+  });
+
+  it('system cards are one sentence with their body behind Details in a group, and the ones about a bot\'s work in its 1:1', async () => {
     const reasons = 'The lane refused the merge:\n- no required checks\n- the file list was empty\n- the author is not trusted';
     cards.push(card({ workspaceId: 'w1', actor: { kind: 'system' }, kind: 'refusal', threadId: 'pr:github.com/acme/api#1', title: 'Merge refused for #1 at abc1234', body: reasons, at: 420 }));
     const refusalId = cards[cards.length - 1].id;
@@ -869,15 +907,17 @@ describe('Bots page', () => {
     const line = q(`[data-bots-thread-panel] [data-room-card-id="${refusalId}"]`)!;
     expect(line.getAttribute('data-bots-bubble')).toBe('system');
     expect(line.textContent).toContain('Merge refused for #1');
-    const body = line.querySelector('[data-card-body]')!;
-    expect(body.textContent).toContain('no required checks');
-    expect(body.getAttribute('data-clamped')).toBe('true');
-    act(() => line.querySelector<HTMLButtonElement>('[data-card-more]')!.click());
-    expect(line.querySelector('[data-card-body]')?.getAttribute('data-clamped')).toBeNull();
+    expect(line.querySelector('[data-card-body]')).toBeNull();
+    const more = line.querySelector<HTMLButtonElement>('[data-card-more]')!;
+    expect([more.textContent, more.getAttribute('aria-expanded')]).toEqual(['Details', 'false']);
+    act(() => more.click());
+    expect(line.querySelector('[data-card-body]')?.textContent).toContain('no required checks');
+    expect(more.getAttribute('aria-expanded')).toBe('true');
     // Lead asked in that PR's thread: the refusal is in Lead's 1:1 too; the
     // room-wide CI fact is not.
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
     act(() => q('[data-bots-thread-summary="pr:github.com/acme/api#1"]')!.click());
+    act(() => q(`[data-bots-thread-panel] [data-room-card-id="${refusalId}"] [data-card-more]`)!.click());
     expect(q(`[data-bots-thread-panel] [data-room-card-id="${refusalId}"] [data-card-body]`)?.textContent).toContain('the author is not trusted');
     expect(q('[data-bots-messages] [data-room-card-id="c6"]')).toBeNull();
   });
@@ -1185,10 +1225,11 @@ describe('Bots page', () => {
     const shown = () => [...container.querySelectorAll('[data-bots-messages] [data-room-card-id]')].map((el) => el.getAttribute('data-room-card-id'));
     expect(shown()).toEqual(['c2', 'c3', 'c5']);
     expect(q('[data-bots-bubble="owner"]')?.textContent).toContain('Thanks lead');
-    expect(q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')?.placeholder).toBe('Message Lead');
+    expect(q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')?.getAttribute('aria-label')).toBe('Message Lead');
+    expect(q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')?.placeholder).toBe('Send a message');
     act(() => q('[data-bots-row="group:grp-000000a1"]')!.click());
     expect(shown()).toEqual(['c2', 'c3', 'c4', 'c5', 'c6']);
-    expect(q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')?.placeholder).toBe('Message api');
+    expect(q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')?.getAttribute('aria-label')).toBe('Message api');
     // Back (the narrow layout's list) and the profile under the pill.
     act(() => q('[data-bots-back]')!.click());
     expect(q('[data-bots-page]')?.getAttribute('data-view')).toBe('list');
@@ -1342,6 +1383,8 @@ describe('Bots page', () => {
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
     const send = () => q<HTMLButtonElement>('[data-testid="bots-composer-send"]')!;
     expect(send().disabled).toBe(true);
+    // Attach photos is the "+" menu's first entry.
+    act(() => q('[data-bots-chat] [data-bots-composer-plus]')!.click());
     await act(async () => { q('[data-bots-composer-attach]')!.click(); });
     await act(async () => { await Promise.resolve(); });
     // The PNG is staged; the text file is refused with one line.
@@ -1354,6 +1397,8 @@ describe('Bots page', () => {
     expect(posted.at(-1)?.body).toBeUndefined();
     expect(container.querySelector('[data-bots-composer-photos]')).toBeNull();
     // Backspace at the start of the box takes the last chip off.
+    // Attach photos is the "+" menu's first entry.
+    act(() => q('[data-bots-chat] [data-bots-composer-plus]')!.click());
     await act(async () => { q('[data-bots-composer-attach]')!.click(); });
     await act(async () => { await Promise.resolve(); });
     const input = q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')!;
@@ -1993,7 +2038,7 @@ describe('Bots page', () => {
     act(() => useStore.getState().setBotsWorkerPanel(null));
   });
 
-  it('an open task whose worker was paused stays in the rail with Resume, which shows the new pane; a refusal for want of a slot is worded', async () => {
+  it('an open task whose worker was paused is in the panel with Resume, which shows the new pane; a refusal for want of a slot is worded', async () => {
     seedRooms();
     const now = Date.now();
     const task = (taskId: string, extra: Record<string, unknown> = {}) => ({
@@ -2007,7 +2052,9 @@ describe('Bots page', () => {
     setFactoryBotPort({ ...port, resumeWorker });
     await render(<BotsPage />);
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
-    // The ended one is not in the rail; the open one is.
+    // Under the open worker's terminal; the ended one is not listed.
+    await act(async () => q('[data-bots-terminal-open]')!.click());
+    expect(q('[data-bots-worker-panel="t1"] [data-bots-tasks]')).not.toBeNull();
     expect(q('[data-bots-task="wtask-done-00000002"]')).toBeNull();
     const bubble = q('[data-bots-task="wtask-open-00000001"]')!;
     expect(bubble.querySelector('[data-bots-worker-open]')).toBeNull();
@@ -2019,6 +2066,92 @@ describe('Bots page', () => {
     expect(useStore.getState().botsWorkerPanel?.workspaceId).toBe('t1');
     expect(q('[data-bots-worker-panel="t1"]')).not.toBeNull();
     act(() => useStore.getState().setBotsWorkerPanel(null));
+  });
+
+  it('Terminal opens the worker that waits, on the tabs of the one panel, and the key does the same', async () => {
+    seedRooms();
+    const pane = (id: string) => ({ ...ws(id, `wtask: ${id}`), rootPane: { id: `${id}-p`, type: 'leaf', ordinal: 1, surfaces: [{ id: `s-${id}`, ptyId: `pty-${id}`, title: '', shell: 'zsh', cwd: '/', surfaceType: 'terminal' }], activeSurfaceId: `s-${id}` } }) as Workspace;
+    act(() => useStore.setState({
+      workspaces: [ws('hq', 'Headquarters'), ws('w1', 'api'), pane('t1'), pane('t2')],
+      fanoutOrigin: { t1: { kind: 'bot', botId: LEAD }, t2: { kind: 'bot', botId: LEAD } },
+      surfaceAgent: { 'pty-t1': { name: 'Claude Code', status: 'running' }, 'pty-t2': { name: 'Claude Code', status: 'awaiting_input' } },
+      surfaceAgentStatus: { 'pty-t1': 'running', 'pty-t2': 'awaiting_input' },
+    } as never));
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${VERIFIER}"]`)!.click());
+    // No worker: no button, and the key is not the page's.
+    expect([q('[data-bots-terminal-open]'), botsTerminalToggle()]).toEqual([null, null]);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const open = q('[data-bots-terminal-open]')!;
+    expect([open.textContent, open.getAttribute('aria-pressed')]).toEqual(['Terminal', 'false']);
+    act(() => open.click());
+    expect(q('[data-bots-worker-panel="t2"]')).not.toBeNull();
+    // The other tabs lead away and back to the same worker, one panel at a time.
+    const tab = (name: string) => [...container.querySelectorAll<HTMLElement>('[data-testid="bots-side-view"] [role="radio"]')].find((el) => el.textContent === name)!;
+    act(() => tab('Files').click());
+    expect([q('[data-bots-worker-panel]'), !!q('[data-bots-files-panel]')]).toEqual([null, true]);
+    act(() => tab('Terminal').click());
+    expect([!!q('[data-bots-worker-panel="t2"]'), q('[data-bots-files-panel]')]).toEqual([true, null]);
+    act(() => botsTerminalToggle()!());
+    expect([q('[data-bots-worker-panel]'), q('[data-bots-splitter]')]).toEqual([null, null]);
+    // The one shown last here. A panel no tab opened leaves the focus alone.
+    act(() => q<HTMLTextAreaElement>('[data-bots-chat] [data-testid="bots-composer-input"]')!.focus());
+    act(() => q('[data-bots-worker="t1"]')!.click());
+    expect(document.activeElement?.getAttribute('data-testid')).toBe('bots-composer-input');
+    act(() => botsTerminalToggle()!());
+    act(() => botsTerminalToggle()!());
+    expect(q('[data-bots-worker-panel="t1"]')).not.toBeNull();
+    act(() => useStore.getState().setBotsWorkerPanel(null));
+  });
+
+  it('the tasks\' panel goes on as they do: a refused Resume is said when it closed, a started worker is a row to open, and nothing left closes it', async () => {
+    seedRooms();
+    act(() => useStore.setState({ fanoutOrigin: {} } as never));
+    const task = (extra: Record<string, unknown>) => ({ taskId: 'wtask-open-00000001', taskWorkspaceId: 't-gone', ownerWorkspaceId: 'w1', botId: LEAD, title: 'Paused one', status: 'review_requested' as const, stage: 'coded' as const, worker: 'resumable' as const, updatedAt: Date.now(), ...extra });
+    const notify: Array<() => void> = [];
+    const tell = async (tasks: unknown[]) => {
+      bots[1] = { ...bots[1], tasks: tasks as never };
+      await act(async () => { notify.forEach((fn) => fn()); });
+      for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); });
+    };
+    let answer: (r: { ok: boolean; code?: string; cap?: number }) => void = () => undefined;
+    const resumeWorker = vi.fn(() => new Promise<{ ok: boolean; code?: string; cap?: number }>((done) => { answer = done; }));
+    bots[1] = { ...bots[1], tasks: [task({})] };
+    setFactoryBotPort({ ...port, resumeWorker, list: async () => [...bots], subscribe: (fn: () => void) => { notify.push(fn); return () => undefined; } } as never);
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const open = () => q('[data-bots-panel-open]');
+    const tab = () => q('[data-testid="bots-side-view"] [aria-checked="true"]')?.textContent;
+    act(() => open()!.click());
+    act(() => q('[data-bots-task-resume]')!.click());
+    act(() => q('[data-bots-tasks-close]')!.click());
+    await act(async () => answer({ ok: false, code: 'no_slot', cap: 4 }));
+    expect(useStore.getState().toasts.at(-1)?.message).toContain('No free agent slot (the limit is 4)');
+    // Its worker starts while the panel is open: a row, never a terminal by itself.
+    act(() => open()!.click());
+    await tell([task({ taskWorkspaceId: 't1', status: 'working', stage: 'working', worker: undefined })]);
+    expect([tab(), q('[data-bots-worker-panel]')]).toEqual(['Terminal', null]);
+    expect(q('[data-bots-terminal-open]')?.getAttribute('aria-pressed')).toBe('false');
+    act(() => q('[data-bots-tasks-panel] [data-bots-worker-open="t1"]')!.click());
+    expect(q('[data-bots-worker-panel="t1"]')).not.toBeNull();
+    // It pauses and its workspace is cleared: nothing is shown, and one press
+    // lists the task.
+    await tell([task({ taskWorkspaceId: 't1' })]);
+    expect(q('[data-bots-worker-panel="t1"]')).not.toBeNull();
+    const all = useStore.getState().workspaces;
+    act(() => useStore.setState({ workspaces: all.filter((w) => w.id !== 't1') } as never));
+    expect([open()?.getAttribute('aria-pressed'), q('[data-bots-splitter]')]).toEqual(['false', null]);
+    act(() => open()!.click());
+    expect(q('[data-bots-tasks-panel] [data-bots-task="wtask-open-00000001"]')).not.toBeNull();
+    act(() => q('[data-bots-tasks-close]')!.click());
+    act(() => useStore.setState({ workspaces: all, botsWorkerPanel: null } as never));
+    // The last task ends: the panel is gone, and stays gone with the next one.
+    await tell([task({})]);
+    act(() => open()!.click());
+    await tell([]);
+    expect([open()?.getAttribute('aria-pressed'), q('[data-bots-tasks-panel]')]).toEqual(['false', null]);
+    await tell([task({})]);
+    expect([open()?.getAttribute('aria-pressed'), q('[data-bots-tasks-panel]')]).toEqual(['false', null]);
   });
 
   it('a skill to read keeps its button beside other system lines, and opens there', async () => {
@@ -2197,8 +2330,9 @@ describe('Bots page', () => {
     expect(work.querySelector('[data-bots-apply-result="ok"]')?.textContent).toContain('a.txt');
   });
 
-  it('a cleared open task whose folder was kept for uncommitted changes says so in the rail, with no Resume when its worker cannot resume', async () => {
+  it('a cleared open task whose folder was kept for uncommitted changes says so in the panel, with no Resume when its worker cannot resume', async () => {
     seedRooms();
+    act(() => useStore.setState({ fanoutOrigin: {} } as never));
     bots[1] = { ...bots[1], tasks: [{
       taskId: 'wtask-kept-00000001', taskWorkspaceId: 't-gone', ownerWorkspaceId: 'w1', botId: LEAD, title: 'Kept one',
       status: 'review_requested' as const, stage: 'coded' as const, worker: 'stopped' as const, folder: 'kept_dirty' as const, updatedAt: Date.now(),
@@ -2206,18 +2340,25 @@ describe('Bots page', () => {
     setFactoryBotPort({ ...port, resumeWorker: vi.fn(async () => ({ ok: true })) });
     await render(<BotsPage />);
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    // No terminal in this chat: no Terminal in the header, and the panel opens
+    // on the tasks alone.
+    expect(q('[data-bots-terminal-open]')).toBeNull();
+    act(() => q('[data-bots-panel-open]')!.click());
+    expect(q('[data-testid="bots-side-view"] [aria-checked="true"]')?.textContent).toBe('Workers');
+    expect([!!q('[data-bots-tasks-panel]'), q('[data-bots-worker-panel]')]).toEqual([true, null]);
     const rail = q('[data-bots-task="wtask-kept-00000001"]')!;
     expect(rail.querySelector('[data-bots-task-folder-kept]')?.textContent).toContain('Folder kept: uncommitted changes');
     expect(rail.querySelector('[data-bots-task-resume]')).toBeNull();
     expect(rail.getAttribute('data-task-state')).toBe('done');
   });
 
-  it('a worker being started reads Starting…, at the foot of the chat and then on its row, and never Done', async () => {
+  it('a worker being started reads Starting…, in the panel and then on its row, and never Done', async () => {
     seedRooms();
     const task = { taskId: 'wtask-start-00000001', taskWorkspaceId: '', ownerWorkspaceId: 'w1', botId: LEAD, title: 'New one', status: 'working' as const, stage: 'starting' as const, updatedAt: Date.now() };
     bots[1] = { ...bots[1], tasks: [task, { ...task, taskId: 'wtask-lost-00000001', taskWorkspaceId: 't-gone', title: 'Lost one', stage: 'working' as const, folder: 'kept_dirty' as const }] };
     await render(<BotsPage />);
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    await act(async () => q('[data-bots-terminal-open]')!.click());
     expect(q('[data-bots-task="wtask-start-00000001"]')!.textContent).toContain('Starting…');
     // Open, its pane gone: how it ends is not known yet.
     expect(q('[data-bots-task="wtask-lost-00000001"]')!.textContent).toContain('Not running');
@@ -2227,8 +2368,8 @@ describe('Bots page', () => {
     const row = q('[data-bots-tree] [data-bots-worker="t1"]')!;
     expect([row.getAttribute('data-worker-state'), row.getAttribute('aria-label')]).toEqual(['starting', 'New one, Starting…']);
     await act(async () => row.click());
-    expect(q('[data-bots-worker-panel-state]')?.textContent).toBe('· Starting…');
-    act(() => useStore.setState({ fanoutTaskId: {} } as never));
+    expect(q('[data-bots-worker-panel-state]')?.textContent).toBe('Starting…');
+    act(() => useStore.setState({ fanoutTaskId: {}, botsWorkerPanel: null } as never));
   });
 
   it('a task the owner stopped reads Cancelled with no error mark, not Failed', async () => {
@@ -2265,7 +2406,7 @@ describe('Bots page', () => {
     expect(note.className).toContain('text-[var(--text-muted)]');
     expect(row.getAttribute('aria-label')).toBe('Kept one, Cancelled · Folder kept: uncommitted changes');
     act(() => row.click());
-    expect(q('[data-bots-worker-panel-state]')?.textContent).toBe('· Cancelled · Folder kept: uncommitted changes');
+    expect(q('[data-bots-worker-panel-state]')?.textContent).toBe('Cancelled · Folder kept: uncommitted changes');
     act(() => useStore.getState().setBotsWorkerPanel(null));
   });
 
@@ -2285,7 +2426,7 @@ describe('Bots page', () => {
     expect(mark?.getAttribute('aria-label')).toBe('In review · worker paused');
     expect(mark?.querySelector('svg')).toBeNull();
     act(() => row.click());
-    expect(q('[data-bots-worker-panel-state]')?.textContent).toBe('· In review · worker paused');
+    expect(q('[data-bots-worker-panel-state]')?.textContent).toBe('In review · worker paused');
     act(() => useStore.getState().setBotsWorkerPanel(null));
   });
 
@@ -2738,6 +2879,101 @@ describe('Bots page', () => {
     expect(input().value).toBe('deploy that now, please');
   });
 
+  describe('suggestion chips', () => {
+    const one = { id: 's-1', botId: LEAD, title: 'Update deps', why: 'They are old', ask: 'Update the dependencies.', link: 'https://github.com/acme/api/pull/4', warnings: ['sudo'], createdAt: 1 };
+    const two = { id: 's-2', botId: LEAD, title: 'Sum up the open PRs', why: 'Three wait', ask: 'Sum up the open pull requests.', createdAt: 2 };
+    const input = () => q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')!;
+    const marked = () => q('[data-testid="bots-composer-suggested"]') !== null;
+    const type = (text: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), text);
+      input().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    async function withLook(run: (port: { start: ReturnType<typeof vi.fn>; dismiss: ReturnType<typeof vi.fn>; clearDraft: ReturnType<typeof vi.fn> }) => Promise<void>, view: object = {}) {
+      const look = getLookAroundPort();
+      const before = { ...look };
+      const port = {
+        start: vi.fn(async (_bot: string, id: string) => ({ ok: true as const, ask: id === one.id ? one.ask : two.ask })),
+        dismiss: vi.fn(async () => ({ ok: true as const })),
+        clearDraft: vi.fn(async () => ({ ok: true as const })),
+      };
+      Object.assign(look, { available: true, view: async () => ({ ok: true, view: { settings: { on: true, every: 'every4h', weekdaysOnly: true }, unavailable: null, running: false, suggestions: [one, two], ...view } }), ...port });
+      try {
+        seedRooms();
+        await render(<BotsPage />);
+        await act(async () => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+        await run(port);
+      } finally {
+        Object.assign(look, before);
+      }
+    }
+
+    it('a chip drafts its suggestion, marked and unsent; the message that goes says it went with it', () => withLook(async (port) => {
+      const chips = [...container.querySelectorAll<HTMLElement>('[data-bots-suggestion-chip]')];
+      // The newest first: a new one is never past the row's end.
+      expect(chips.map((c) => c.textContent)).toEqual([two.title, one.title]);
+      // What to be careful of is said on the chip, before a press.
+      expect(chips[1].querySelector('[data-bots-suggestion-warn]')?.getAttribute('aria-label')).toBe('Careful: sudo');
+      expect(chips[0].querySelector('[data-bots-suggestion-warn]')).toBeNull();
+      await act(async () => chips[0].click());
+      expect(port.start).toHaveBeenCalledWith(LEAD, 's-2');
+      expect([input().value, marked(), posted.length]).toEqual([two.ask, true, 0]);
+      await act(async () => q('[data-testid="bots-composer-send"]')!.click());
+      expect(posted.at(-1)?.title).toContain('Sum up the open pull requests.');
+      expect(port.clearDraft.mock.calls).toEqual([[LEAD, true]]);
+      expect(marked()).toBe(false);
+    }));
+
+    it('a drafted chip cleared or retyped is told as gone, not sent', () => withLook(async (port) => {
+      await act(async () => q('[data-bots-suggestion-chip="s-1"]')!.click());
+      await type(`${one.ask} And the lock file.`);
+      expect([marked(), port.clearDraft.mock.calls.length]).toEqual([true, 0]);
+      await type('');
+      expect(marked()).toBe(false);
+      expect(port.clearDraft.mock.calls).toEqual([[LEAD, false]]);
+      expect(posted).toEqual([]);
+    }));
+
+    it('See all shows why, the link, the warning and Dismiss beside the chat; Start there drafts and closes it', () => withLook(async (port) => {
+      const all = q('[data-bots-suggestions-all]')!;
+      expect(q('[data-bots-suggestions-panel]')).toBeNull();
+      act(() => all.click());
+      const panel = q('[data-bots-suggestions-panel]')!;
+      const first = panel.querySelector('[data-bots-suggestion-row="s-1"]')!;
+      for (const said of [one.why, 'github.com/acme/api/pull/4', 'Careful: sudo']) expect(first.textContent).toContain(said);
+      await act(async () => first.querySelector<HTMLElement>('[data-testid="bot-suggestion-dismiss"]')!.click());
+      expect(port.dismiss).toHaveBeenCalledWith(LEAD, 's-1');
+      act(() => q('[data-bots-suggestions-close]')!.click());
+      expect(q('[data-bots-suggestions-panel]')).toBeNull();
+      expect(document.activeElement).toBe(all);
+      act(() => all.click());
+      await act(async () => q('[data-bots-suggestions-panel] [data-bots-suggestion-row="s-2"] [data-testid="bot-suggestion-start"]')!.click());
+      expect(q('[data-bots-suggestions-panel]')).toBeNull();
+      expect([input().value, marked()]).toEqual([two.ask, true]);
+      expect(document.activeElement).toBe(input());
+    }));
+
+    it('gives its place to the turn\'s line: at most one line stands above the box', async () => {
+      bots[1] = { ...bots[1], status: { ...bots[1].status!, presence: 'running', currentTurn: { wakeId: 'w-1', startedAt: Date.now(), threadId: `dm:${LEAD}` }, queueDepth: 0 } };
+      const above = () => [!!q('[data-bots-suggestions]'), !!q('[data-bots-rail]')];
+      await withLook(async () => {
+        expect(above()).toEqual([true, false]);
+        act(() => q('[data-bots-live-turn]')!.click());
+        expect(above()).toEqual([false, true]);
+        act(() => q('[data-bots-live-turn]')!.click());
+        expect(above()).toEqual([true, false]);
+      });
+    });
+
+    it('no suggestion: a running look is one line, else nothing', async () => {
+      await withLook(async () => {
+        expect(q('[data-bots-suggestions]')?.textContent).toBe('Looking around…');
+        expect(q('[data-bots-suggestions-all]')).toBeNull();
+      }, { suggestions: [], running: true });
+      act(() => root.render(null));
+      await withLook(async () => expect(q('[data-bots-suggestions]')).toBeNull(), { suggestions: [] });
+    });
+  });
+
   it.each([
     // Not posted: the suggestion is still offered, so only the owner's own words come back.
     ['x', 'Before Friday:'],
@@ -2801,7 +3037,10 @@ describe('Bots page', () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), value);
       input().dispatchEvent(new Event('input', { bubbles: true }));
     });
-    const photo = () => act(async () => { q('[data-bots-composer-attach]')!.click(); await Promise.resolve(); });
+    const photo = async () => {
+      act(() => q('[data-bots-chat] [data-bots-composer-plus]')!.click());
+      await act(async () => { q('[data-bots-composer-attach]')!.click(); await Promise.resolve(); });
+    };
     const staged = () => [...container.querySelectorAll('[data-bots-composer-photos] .wmux-chat-attachment-name')].map((el) => el.textContent);
     const send = () => act(async () => q('[data-testid="bots-composer-send"]')!.click());
     if (words) await typeText(words);
@@ -3030,6 +3269,8 @@ describe('Bots page', () => {
     expect(fitSideSplit(0.75, 800)).toBeCloseTo(434 / 800);
     expect(fitSideSplit(0.3, 800)).toBeCloseTo(320 / 800);
     expect(fitSideSplit(0.9, 2000)).toBe(0.75);
+    // The 400px it starts with is a share it can keep on a wide window.
+    expect(fitSideSplit(400 / 1800, 1800)).toBeCloseTo(400 / 1800);
   });
 
   it('isStillStarting: a new bot starts until its first message, unless its turn failed', () => {
@@ -3118,7 +3359,7 @@ describe('Bots page', () => {
     expect(q('[data-room-card-id="c2"] [data-bots-fold-toggle]')).toBeNull();
   });
 
-  it('messages in runs: in a room the name tops the run, the avatar sits beside its first message', async () => {
+  it('messages in runs: in a room the avatar and the name top the run, none beside a message', async () => {
     // Right after c2 (seq 2), before the owner's reply.
     cards.splice(2, 0, { ...card({ workspaceId: 'w1', actor: by('w1', LEAD), title: 'And the second part, @Verifier please check', at: 205 }), seq: 2.5 });
     seedRooms();
@@ -3128,14 +3369,13 @@ describe('Bots page', () => {
     const next = q(`[data-room-card-id="${cards[2].id}"]`)!;
     expect(first.querySelector('[data-bots-msg-head]')?.textContent).toBe('Lead');
     // The name is in the bot's identity colour; a mention is the bot's mark and name.
-    expect((first.querySelector('[data-bots-msg-head] span') as HTMLElement).style.color).toContain('color-mix');
+    expect((first.querySelector('[data-bots-msg-head] > span:last-child') as HTMLElement).style.color).toContain('color-mix');
     expect(first.querySelector('.wmux-bots-bubble-bot')).not.toBeNull();
     expect(first.getAttribute('data-run-end')).toBeNull();
-    expect(first.querySelector('.wmux-bots-msg-gutter [data-bot-avatar]')).not.toBeNull();
+    expect(first.querySelector('[data-bots-msg-head] [data-bot-avatar]')).not.toBeNull();
     expect(next.getAttribute('data-continuation')).toBe('true');
     expect(next.querySelector('[data-bots-msg-head]')).toBeNull();
     expect(next.getAttribute('data-run-end')).toBe('true');
-    expect(next.querySelector('.wmux-bots-msg-gutter [data-bot-avatar]')).toBeNull();
     const mention = next.querySelector(`[data-bots-mention="${VERIFIER}"]`)!;
     expect(mention.textContent).toBe('Verifier');
     expect(mention.querySelector('[data-bot-avatar]')).not.toBeNull();
@@ -3163,7 +3403,9 @@ describe('Bots page', () => {
     const form = q('[data-bots-chat] [data-testid="bots-composer"]')!;
     expect(form.className).toContain('wmux-bots-composer-pill');
     act(() => q('[data-bots-chat] [data-bots-composer-plus]')!.click());
-    // The menu takes focus on its first item; arrows move through it.
+    // The menu takes focus on its first item, Attach photos; arrows move through it.
+    expect(document.activeElement?.hasAttribute('data-bots-composer-attach')).toBe(true);
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });
     expect(document.activeElement?.getAttribute('data-bots-composer-suggestion')).toBe('botsPage.chat.suggestDo');
     act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });
     expect(document.activeElement?.getAttribute('data-bots-composer-suggestion')).toBe('botsPage.chat.suggestStart');
@@ -3173,22 +3415,42 @@ describe('Bots page', () => {
     expect(q('[data-bots-composer-menu]')).toBeNull();
   });
 
-  it('the working rail says who is working and for how long, and its Stop interrupts the turn only', async () => {
+  it('nothing stands above the composer at rest: the header says the time, and its press shows the turn with a Stop that interrupts it only', async () => {
     const act$ = vi.fn(async () => ({ ok: true }));
-    bots[1] = { ...bots[1], status: { ...bots[1].status!, presence: 'running', currentTurn: { wakeId: 'w-1', startedAt: Date.now() - 14_000 }, queueDepth: 2 } };
-    setFactoryBotPort({ ...port, act: act$ });
+    const notify: Array<() => void> = [];
+    const turn$ = (on: boolean) => {
+      bots[1] = { ...bots[1], status: { ...bots[1].status!, presence: on ? 'running' : 'idle', currentTurn: on ? { wakeId: 'w-1', startedAt: Date.now() - 14_000 } : undefined, queueDepth: on ? 2 : 0 } };
+    };
+    turn$(true);
+    setFactoryBotPort({ ...port, act: act$, list: async () => [...bots], subscribe: (fn) => { notify.push(fn); return () => undefined; } });
     seedRooms();
     await render(<BotsPage />);
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    expect(q('[data-bots-rail]')).toBeNull();
+    const live = q('[data-bots-live-turn]')!;
+    expect(live.textContent).toMatch(/^Working · 0:1[45]$/);
+    expect(live.getAttribute('aria-expanded')).toBe('false');
+    act(() => live.click());
     const turn = q(`[data-bots-rail] [data-bots-turn="${LEAD}"]`)!;
     expect(turn.textContent).toContain('Lead working');
     expect(turn.textContent).toMatch(/0:1[45]/);
     expect(turn.textContent).toContain('2 queued');
     await act(async () => { q<HTMLButtonElement>(`[data-bots-turn-stop="${LEAD}"]`)!.click(); });
     expect(act$).toHaveBeenCalledWith('interrupt', LEAD, undefined, 'w-1');
-    // With the bots off there is no turn line and no Stop.
+    // Opened for that turn: the next one does not open it by itself.
+    const seen = async (on: boolean) => {
+      turn$(on);
+      await act(async () => { notify.forEach((fn) => fn()); });
+      for (let n = 0; n < 5 && !!q('[data-bots-live-turn]') !== on; n++) await act(async () => { await Promise.resolve(); });
+    };
+    await seen(false);
+    expect([q('[data-bots-live-turn]'), q('[data-bots-rail]')]).toEqual([null, null]);
+    await seen(true);
+    expect(q('[data-bots-rail]')).toBeNull();
+    // With the bots off there is no turn and no Stop.
+    act(() => q('[data-bots-live-turn]')!.click());
     act(() => useStore.setState({ roomStatus: { running: true, enabled: false, hqWorkspaceId: 'hq' } } as never));
-    expect(q('[data-bots-turn-stop]')).toBeNull();
+    expect([q('[data-bots-live-turn]'), q('[data-bots-turn-stop]')]).toEqual([null, null]);
   });
 
   it('Stop and send now shows where the owner\'s message waits, stops that turn only, and says what goes first', async () => {
@@ -3263,6 +3525,9 @@ describe('Bots page', () => {
     expect(act$).toHaveBeenLastCalledWith('interrupt', LEAD, undefined, 'w-2');
   });
 
+  /** The turns of the open conversation, from the header. */
+  const openTurns = () => act(() => { const b = q('[data-bots-live-turn]'); if (b?.getAttribute('aria-expanded') === 'false') b.click(); });
+
   it('a turn shows as working in the conversation it answers in: a 1:1 turn in that 1:1, a room turn in the room', async () => {
     const running = (threadId?: string) => {
       bots[1] = { ...bots[1], status: { ...bots[1].status!, presence: 'running', currentTurn: { wakeId: 'w-1', startedAt: Date.now(), ...(threadId ? { threadId } : {}) }, queueDepth: 0 } };
@@ -3271,8 +3536,10 @@ describe('Bots page', () => {
     seedRooms();
     await render(<BotsPage />);
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
-    expect(q(`[data-bots-rail] [data-bots-turn="${LEAD}"]`)).not.toBeNull();
+    openTurns();
+    expect(q(`[data-bots-turn="${LEAD}"]`)).not.toBeNull();
     act(() => q('[data-bots-row="group:grp-000000a1"]')!.click());
+    openTurns();
     expect(q(`[data-bots-turn="${LEAD}"]`)).toBeNull();
   });
 
@@ -3281,8 +3548,10 @@ describe('Bots page', () => {
     seedRooms();
     await render(<BotsPage />);
     act(() => q('[data-bots-row="group:grp-000000a1"]')!.click());
+    openTurns();
     expect(q(`[data-bots-turn="${LEAD}"]`)).not.toBeNull();
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    openTurns();
     expect(q(`[data-bots-turn="${LEAD}"]`)).toBeNull();
   });
 
@@ -3295,11 +3564,14 @@ describe('Bots page', () => {
     act(() => useStore.setState({ roomThreads: { hq: [], w1: [{ threadId: 'handoff:h-9', title: 'Build', lastAt: 1, lastSeq: 1, cardCount: 1, openQuestions: 0, lastKind: 'handoff', status: 'open', unread: null, groupId: 'grp-000000c1' }] } } as never));
     await render(<BotsPage />);
     act(() => q(`[data-bots-row="${G}"]`)!.click());
+    openTurns();
     expect(q(`[data-bots-turn="${LEAD}"]`)).not.toBeNull();
     expect(q(`[data-bots-turn="${VERIFIER}"]`)).not.toBeNull();
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    openTurns();
     expect(q(`[data-bots-turn="${LEAD}"]`)).toBeNull();
     act(() => q('[data-bots-row="group:grp-000000a1"]')!.click());
+    openTurns();
     expect(q(`[data-bots-turn="${LEAD}"]`)).toBeNull();
     expect(q(`[data-bots-turn="${VERIFIER}"]`)).toBeNull();
   });
@@ -3310,10 +3582,15 @@ describe('Bots page', () => {
     act(() => useStore.setState({ roomThreads: { hq: [], w1: [{ threadId: 'handoff:h-1', title: 'Check', lastAt: 1, lastSeq: 1, cardCount: 1, openQuestions: 0, lastKind: 'handoff', status: 'open', unread: null, dmBotId: LEAD }] } } as never));
     await render(<BotsPage />);
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    openTurns();
     expect(q(`[data-bots-turn="${VERIFIER}"]`)).not.toBeNull();
+    // Named, and beside what this chat's own bot does.
+    expect(q('[data-bots-live-turn]')?.textContent).toMatch(/^Verifier working · /);
     act(() => q('[data-bots-row="group:grp-000000a1"]')!.click());
+    openTurns();
     expect(q(`[data-bots-turn="${VERIFIER}"]`)).toBeNull();
     act(() => q(`[data-bots-row="bot:${VERIFIER}"]`)!.click());
+    openTurns();
     expect(q(`[data-bots-turn="${VERIFIER}"]`)).toBeNull();
     // The page remembers the open conversation across mounts: leave the room open.
     act(() => q('[data-bots-row="group:grp-000000a1"]')!.click());

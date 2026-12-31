@@ -26,17 +26,11 @@ describe('bots.css', () => {
 
   it('the chat header\'s workers button shows only in the one-column layout, mirroring the back button', () => {
     expect(rule('.wmux-bots-head-workers')).toMatch(/display:\s*none/);
-    expect(rule('.wmux-bots-head-end')).toMatch(/right:\s*16px/);
+    expect(rule('.wmux-bots-hero-end')).toMatch(/margin-left:\s*auto/);
+    expect(rule('.wmux-bots-round.wmux-bots-hero-back')).toMatch(/display:\s*none/);
     const narrow = css.indexOf('@container bots (max-width: 799px) {');
     expect(narrow).toBeGreaterThan(-1);
     expect(css.indexOf('.wmux-bots-head-workers { display: inline-flex; }', narrow)).toBeGreaterThan(narrow);
-  });
-
-  it('one of Work and Files is left where the chat column is narrow, the pressed one while the files show', () => {
-    expect(rule('.wmux-bots-chat')).toMatch(/container-name:\s*botscolumn/);
-    const narrow = css.indexOf('@container botscolumn (max-width: 559px) {');
-    expect(narrow).toBeGreaterThan(-1);
-    expect(css.indexOf("[data-bots-files-open][aria-pressed='false']:not([data-alone]) { display: none; }", narrow)).toBeGreaterThan(narrow);
   });
 
   it('the worker panel draws no pane done, notification or glow ring (Workspaces keeps them)', () => {

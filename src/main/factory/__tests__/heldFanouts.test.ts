@@ -6,7 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentSlots } from '../agentSlots';
-import { HELD_MAX_MS, HELD_PER_BOT_MAX, HeldFanouts, heldFanoutWakesChanged, heldWakeIsFor, installHeldFanoutReleases, releaseHeldFanouts, setHeldFanouts, type HeldFanoutPorts } from '../heldFanouts';
+import { HELD_MAX_MS, HELD_PER_BOT_MAX, HeldFanouts, heldFanoutFingerprint, heldFanoutWakesChanged, heldWakeIsFor, installHeldFanoutReleases, releaseHeldFanouts, sanitizeHeldFanoutArgs, setHeldFanouts, type HeldFanoutPorts } from '../heldFanouts';
+import { keyAskFingerprint } from '../keyAsk';
+import type { HeldFanoutArgs } from '../../../shared/wake';
 import { holderInputsChanged } from '../holderInputs';
 import { __resetRedactedSecretsForTesting, setRedactedSecrets } from '../secretRedaction';
 import { WakeQueue, dropQueuedHeldFanoutWakes, setWakeQueue, wakeQueuePath } from '../wakeQueue';
@@ -41,6 +43,40 @@ const request = (botId: string, title: string) => ({
   threadId: 'pr:github.com/o/r#7' as const,
   tainted: false,
   handoffId: 'h-dispatch',
+});
+
+describe('a held request\'s work item', () => {
+  it('is kept with the arguments, and is no part of what makes the request the same one', () => {
+    const args = { titles: ['fix it'], prompt: 'fix' };
+    expect(sanitizeHeldFanoutArgs({ ...args, work_item: 3 })).toEqual({ ...args, work_item: 3 });
+    for (const bad of [0, 1.5, '3', null]) expect(sanitizeHeldFanoutArgs({ ...args, work_item: bad })).toBeNull();
+    expect(heldFanoutFingerprint({ ...args, work_item: 3 })).toBe(heldFanoutFingerprint(args));
+    expect(heldFanoutFingerprint({ ...args, prompt: 'other' })).not.toBe(heldFanoutFingerprint(args));
+    const permit = (a: HeldFanoutArgs) => keyAskFingerprint({ botId: 'b', args: a, items: [], connectors: [] });
+    expect(permit({ ...args, work_item: 3 })).toBe(permit(args));
+  });
+});
+
+describe('a held request too long to keep', () => {
+  it('still names its work item to the woken bot, over a restart', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'held-item-'));
+    const r = rig(dir);
+    try {
+      const long = request(BOT_A, 'big');
+      expect(r.held.hold({ ...long, args: { titles: ['big'], task_prompts: Array.from({ length: 4 }, () => 'x'.repeat(7_000)), work_item: 3 } })).toMatchObject({ workItem: 3 });
+      await r.held.flush();
+      const again = HeldFanouts.at(dir, r.ports);
+      again.load();
+      await again.releaseNow();
+      again.dispose();
+      const reason = r.queue.list({ botId: BOT_A })[0].reason;
+      expect(reason).toMatchObject({ kind: 'held_fanout', workItem: 3 });
+      expect(reason).not.toHaveProperty('args');
+    } finally {
+      setHeldFanouts(null);
+      await r.queue.flush();
+    }
+  });
 });
 
 describe('HeldFanouts', () => {

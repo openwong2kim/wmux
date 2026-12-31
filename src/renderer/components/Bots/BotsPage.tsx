@@ -39,6 +39,8 @@ import { timelineKey } from '../../stores/slices/roomSlice';
 import { FOCUS_RING } from '../focusRing';
 import Button from '../ui/Button';
 import { IconMoreHorizontal, IconPlus, IconSearch } from '../icons';
+import { IconBack, RoundButton } from './BotsParts';
+import { workingLine } from './botsLive';
 import Popover from '../ui/Popover';
 import { getFactoryBotPort, getFactorySettingsPort, type FactoryBotPort, type FactoryBotRow, type FactorySettingsPort } from '../Room/factoryPorts';
 import Dialog, { DialogBody, DialogHeader } from '../ui/Dialog';
@@ -46,12 +48,12 @@ import Input from '../ui/Input';
 import { AddBotForm, AddBotRepoRow, addBotBlockedReason, attachFolders, pickFolderDialog, teamNames, teamPlan, useAddBotRepo } from '../Settings/FactoryTab';
 import { TEAM_TEMPLATES } from '../../../shared/botCreate';
 import { PresenceDot, botPresence } from '../Room/BotChips';
-import { actorLabel, appCardText, routineCardText, formatCardTime, noticeText } from '../Room/roomFormat';
+import { actorLabel, formatCardTime, wordedCard } from '../Room/roomFormat';
 import BotAvatar from '../Room/BotAvatar';
 import { RoomAvatar } from './BotsAvatar';
 import BotsWorkerTree, { TreeToggle } from './BotsWorkerTree';
 import { mergeChatSearch, useBotsChatSearch } from './useBotsChatSearch';
-import { BotsChat, BotsNeedsYou } from './BotsChat';
+import { BotsChat, BotsNeedsYou, NeedsYouIcon } from './BotsChat';
 import { BotSettingsPage } from './BotSettingsPage';
 import { startDraft } from './botsDrafts';
 import { createBot, openFactorySettings, turnBotsOn } from './botsAddBot';
@@ -114,14 +116,14 @@ export function conversationPreview(
 ): string {
   if (c.kind === 'bot' && c.elsewhere) {
     const group = titleOf(c.elsewhere.conversationId);
-    const text = (noticeText(c.elsewhere.card, t) ?? appCardText(c.elsewhere.card, t) ?? routineCardText(c.elsewhere.card, t))?.title ?? c.elsewhere.card.title;
+    const text = wordedCard(c.elsewhere.card, t)?.title ?? c.elsewhere.card.title;
     return group ? t('botsPage.inGroup', { group, text }) : text;
   }
   const last: RoomCard | null = c.last;
   if (!last) return t('botsPage.noMessages');
   if (last.actor.kind === 'human') return t('botsPage.you', { text: last.title });
   // A card main words by its code (a question about a key) is in the reader's language here too.
-  const text = (noticeText(last, t) ?? appCardText(last, t) ?? routineCardText(last, t))?.title ?? last.title;
+  const text = wordedCard(last, t)?.title ?? last.title;
   if (c.kind === 'room' && last.actor.kind === 'bot') return `${actorLabel(last.actor, t, bots, actors)}: ${text}`;
   return text;
 }
@@ -151,6 +153,8 @@ function ConversationRow({ c, title, preview, selected, t, onSelect, now, unread
   const shownAt = previewCard(c)?.at ?? null;
   // A deleted bot's 1:1: read-only, its name muted, no presence.
   const removed = c.kind === 'bot' && c.removed === true;
+  // Only a bot that takes no work wears a dot: working and resting are words.
+  const presence = c.kind === 'bot' && !removed ? botPresence(c.row) : null;
   return (
     <button
       type="button"
@@ -164,18 +168,18 @@ function ConversationRow({ c, title, preview, selected, t, onSelect, now, unread
       className={`wmux-bots-row-button ${selected || picked ? 'is-selected' : ''} ${FOCUS_RING}`}
     >
       <span className="relative shrink-0">
-        {c.kind === 'bot' ? <BotAvatar bot={c.row.bot} size={32} working={botPresence(c.row) === 'running'} /> : <RoomAvatar bots={c.bots} size={32} />}
-        {c.kind === 'bot' && !removed && (
-          <span className="absolute -right-0.5 -bottom-0.5 inline-flex rounded-full bg-[var(--bg-mantle)] p-[2px]"><PresenceDot presence={botPresence(c.row)} /></span>
+        {c.kind === 'bot' ? <BotAvatar bot={c.row.bot} size={40} working={presence === 'running'} /> : <RoomAvatar bots={c.bots} size={40} />}
+        {(presence === 'parked' || presence === 'stopped') && (
+          <span className="absolute -right-0.5 -bottom-0.5 inline-flex rounded-full bg-[var(--bg-mantle)] p-[2px]"><PresenceDot presence={presence} /></span>
         )}
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-1.5">
-          <span className={`min-w-0 truncate text-[13px] font-[var(--title-weight,500)] ${removed ? 'text-[var(--text-muted)]' : 'text-[var(--text-main)]'}`}>{title}</span>
-          {shownAt !== null && <span className="ml-auto shrink-0 text-[11px] tabular-nums text-[var(--text-muted)]">{formatCardTime(shownAt, now)}</span>}
+          <span className={`wmux-bots-row-name ${removed ? 'is-removed' : ''}`}>{title}</span>
+          {shownAt !== null && <span className="wmux-bots-row-time">{formatCardTime(shownAt, now)}</span>}
         </span>
         <span className={`flex items-center gap-1.5 ${toggleRoom ? 'pr-[34px]' : ''}`}>
-          <span className={`min-w-0 flex-1 truncate text-[12px] ${unread > 0 ? 'text-[var(--text-sub)]' : 'text-[var(--text-muted)]'}`}>{preview}</span>
+          <span className={`wmux-bots-row-line ${unread > 0 ? 'is-unread' : ''}`}>{preview}</span>
           <NeedsBadge count={c.needsYou} />
           {c.needsYou <= 0 && <UnreadBadge count={unread} />}
         </span>
@@ -484,17 +488,15 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
 /** A bot just added, before its greeting: its chat's place, saying so. */
 function StartingChat({ bot, t, onBack }: { bot: BotProfile; t: T; onBack: () => void }) {
   return (
-    <section className="wmux-bots-chat" data-bots-chat={botConversationId(bot.id)} data-bots-starting aria-label={bot.name}>
-      <div className="wmux-bots-chat-head">
-        <button type="button" data-bots-back onClick={onBack} aria-label={t('botsPage.back')} title={t('botsPage.back')} className={`wmux-bots-back ${FOCUS_RING}`}>
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="9,2.5 4.5,7 9,11.5" /></svg>
-        </button>
+    <section className="wmux-bots-chat wmux-bots-look" data-bots-chat={botConversationId(bot.id)} data-bots-starting aria-label={bot.name}>
+      <div className="wmux-bots-hero">
+        <RoundButton label={t('botsPage.back')} data-bots-back className="wmux-bots-hero-back" onClick={onBack}><IconBack /></RoundButton>
+        <span className="wmux-bots-who" role="status">
+          <span className="wmux-bots-who-open"><BotAvatar bot={bot} size={38} /><span className="wmux-bots-who-name">{bot.name}</span></span>
+          <span className="wmux-bots-who-live">{t('botsPage.add.starting', { name: bot.name })}</span>
+        </span>
       </div>
-      <div role="status" className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
-        <BotAvatar bot={bot} size={48} />
-        <div className="text-[13px] font-[var(--title-weight,500)] text-[var(--text-main)]">{t('botsPage.add.starting', { name: bot.name })}</div>
-        <p className="text-[12px] text-[var(--text-muted)]">{t('botsPage.add.startingDetail')}</p>
-      </div>
+      <p className="flex flex-1 items-center justify-center px-6 text-center text-[var(--text-muted)]">{t('botsPage.add.startingDetail')}</p>
     </section>
   );
 }
@@ -513,19 +515,9 @@ function HeaderMenu({ t, onStopAll, onResumeAll, onGuests }: { t: T; onStopAll: 
   const close = () => { setOpen(false); buttonRef.current?.focus(); };
   return (
     <span ref={wrapRef} className="relative inline-flex">
-      <button
-        ref={buttonRef}
-        type="button"
-        data-bots-menu
-        aria-label={t('botsPage.menu')}
-        title={t('botsPage.menu')}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className={`wmux-bots-icon-button ${open ? 'is-open' : ''} ${FOCUS_RING}`}
-      >
-        <IconMoreHorizontal size={16} />
-      </button>
+      <RoundButton ref={buttonRef} quiet label={t('botsPage.menu')} open={open} data-bots-menu aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <IconMoreHorizontal size={18} />
+      </RoundButton>
       {open && (
         <Popover
           role="menu"
@@ -590,19 +582,9 @@ function AddMenu({ t, onAddBot, onAddTeam, onNewGroup, onNewFolder }: { t: T; on
   const item = `ui-section-row w-full text-left text-[13px] ${FOCUS_RING}`;
   return (
     <span ref={wrapRef} className="relative inline-flex">
-      <button
-        ref={buttonRef}
-        type="button"
-        data-bots-add
-        aria-label={t('botsPage.add.menu')}
-        title={t('botsPage.add.menu')}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className={`wmux-bots-icon-button ${open ? 'is-open' : ''} ${FOCUS_RING}`}
-      >
-        <IconPlus size={16} />
-      </button>
+      <RoundButton ref={buttonRef} label={t('botsPage.add.menu')} open={open} data-bots-add aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <IconPlus size={18} />
+      </RoundButton>
       {open && (
         <Popover
           role="menu"
@@ -666,7 +648,7 @@ export function splitArchive<R extends { c: Conversation }>(rows: readonly R[]):
  *  with the team (the bots alone make no room), until used or dismissed. */
 function TeamNotice({ t, workspace, onMake, onDismiss }: { t: T; workspace: string; onMake: () => void; onDismiss: () => void }) {
   return (
-    <div data-bots-team-notice role="status" className="mx-3 mb-2 flex flex-col items-start gap-2 rounded-[10px] bg-[var(--selection-subtle)] px-3 py-2">
+    <div data-bots-team-notice role="status" className="mx-2.5 mb-2 flex flex-col items-start gap-2 rounded-[14px] bg-[var(--bots-fill)] px-3 py-2.5">
       {/* The list column is narrow: the line and × share the first row and
           the action takes its own, so neither squeezes the text. */}
       <div className="flex w-full items-center gap-2">
@@ -758,7 +740,12 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
   // Message text matches too (main's room search, debounced): a matching
   // row previews the match while the query stands.
   const chatSearch = useBotsChatSearch(q, api);
-  const shown = mergeChatSearch(rows, q, chatSearch.matches);
+  // A bot at work says what it does now in place of a message already read;
+  // a search shows the messages.
+  const shown = mergeChatSearch(rows, q, chatSearch.matches).map((r) => {
+    const doing = !q && r.c.kind === 'bot' && !r.c.removed && r.c.needsYou === 0 && r.unread === 0 && on ? workingLine(r.c.row, r.c.workers, t) : null;
+    return doing ? { ...r, preview: doing } : r;
+  });
   const { live: shownLive, archived: shownArchived } = splitArchive(shown);
   // Archive's fold: folded until toggled, and open while searching or while
   // one of its chats is open (DESIGN.md › Bots › Archive), toggled or not.
@@ -1184,24 +1171,22 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
       <>
         {paused && <PausedBanner t={t} settings={settingsPort} confirmOn={confirmOn} />}
         <div className="wmux-bots-body">
-        <nav className="wmux-bots-list" aria-label={t('botsPage.conversations')}>
+        <nav className="wmux-bots-list wmux-bots-look" aria-label={t('botsPage.conversations')}>
           <div className="wmux-bots-list-head">
-            <h1 className="min-w-0 flex-1 truncate text-[16px] font-[var(--title-weight,500)] text-[var(--text-main)]">{t('botsPage.title')}</h1>
-            <button
-              type="button"
+            <h1 className="wmux-bots-list-title">{t('botsPage.title')}</h1>
+            <RoundButton
+              label={t('botsPage.search')}
+              open={searchOpen}
               data-bots-search-toggle
-              aria-label={t('botsPage.search')}
-              title={t('botsPage.search')}
               aria-expanded={searchOpen}
               onClick={() => {
                 setSearchOpen((v) => !v);
                 if (!searchOpen) requestAnimationFrame(() => searchRef.current?.focus());
                 else setQuery('');
               }}
-              className={`wmux-bots-icon-button ${searchOpen ? 'is-open' : ''} ${FOCUS_RING}`}
             >
-              <IconSearch size={16} />
-            </button>
+              <IconSearch size={18} />
+            </RoundButton>
             {(stopPort.stopAll || guestsPort.available) && (
               <HeaderMenu
                 t={t}
@@ -1254,7 +1239,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
                     setSearchOpen(false);
                   }
                 }}
-                className={`h-[28px] w-full rounded-[6px] border border-[var(--line)] bg-transparent px-2 text-[13px] text-[var(--text-main)] placeholder:text-[var(--text-muted)] focus:border-[var(--line-strong)] ${FOCUS_RING}`}
+                className={`wmux-bots-search ${FOCUS_RING}`}
               />
             </div>
           )}
@@ -1293,12 +1278,10 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
                 onClick={() => select(NEEDS_YOU_ID)}
                 className={`wmux-bots-row-button wmux-bots-needs-row ${homeOpen ? 'is-selected' : ''} ${FOCUS_RING}`}
               >
-                <span aria-hidden="true" className="wmux-bots-needs-icon">
-                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 9.5h3l1 2h3l1-2h3" /><path d="M3.5 4.5 2.5 9.5v3h11v-3l-1-5z" /></svg>
-                </span>
+                <NeedsYouIcon />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-[var(--title-weight,500)] text-[var(--text-main)]">{t('botsPage.needsYou.title')}</span>
-                  <span className="block truncate text-[12px] text-[var(--text-muted)]">{home.total > 0 ? t('botsPage.needsYou.rowSome', { count: home.total }) : t('botsPage.needsYou.rowNone')}</span>
+                  <span className="wmux-bots-row-name block">{t('botsPage.needsYou.title')}</span>
+                  <span className="wmux-bots-row-line block">{home.total > 0 ? t('botsPage.needsYou.rowSome', { count: home.total }) : t('botsPage.needsYou.rowNone')}</span>
                 </span>
                 <NeedsBadge count={home.total} />
               </button>
