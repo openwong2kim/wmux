@@ -1,8 +1,10 @@
-// The approval titles main writes in English (main/factory/approvals.ts), in
-// the reader's language on the card: the whole title or none of it.
+// The approval titles and sentences main writes in English (main/factory/
+// approvals.ts), in the reader's language on the card: each whole or not at all.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { actCardLines, nativeToolLines, releaseCardLines, releaseCardTitle } from '../../../../main/factory/approvals';
+import type { ApprovalReleaseAct } from '../../../../shared/botApproval';
 import type { RoomCard } from '../../../../shared/room';
 import { loadLocale, setLocale, t } from '../../../i18n';
 import { ownerCardText, wordedCard } from '../roomFormat';
@@ -33,12 +35,15 @@ const TITLES: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['Let Hermes run this command?', ['Hermes']],
 ];
 
+const release = (over: Partial<ApprovalReleaseAct> = {}): ApprovalReleaseAct => ({
+  kind: 'release', mode: 'release', tagName: 'v1.2.3', targetSha: 'abc1234'.padEnd(40, '0'), defaultBranch: 'main', title: 'One', notes: 'Notes', prerelease: false, workflows: [], draft: false, ...over,
+});
+
 describe('an approval title main writes', () => {
   it('is still what main writes', () => {
+    expect([releaseCardTitle(release(), 'acme/api'), releaseCardTitle(release({ mode: 'workflow' }), 'acme/api')]).toEqual([RELEASE, TAG]);
     const main = readFileSync(path.join(__dirname, '../../../../main/factory/approvals.ts'), 'utf8');
     for (const said of [
-      '`Publish release ${act.tagName} of ${fullName} at ${at} — publishes a release, cannot be undone`',
-      '`Push tag ${act.tagName} to ${fullName} at ${at} — starts its release workflow, cannot be undone`',
       "`${ACTION_TITLE[r.action]} ${subject(r)}${r.headSha ? ` at ${r.headSha.slice(0, 7)}` : ''}?`",
       "merge: 'Merge',", "push_default: 'Push to the default branch of',", "issue_create: 'Open an issue on',", "issue_close: 'Close',",
       "comment: 'Comment on',", "release: 'Publish a release of',", "pr_close: 'Close',",
@@ -78,5 +83,87 @@ describe('an approval title main writes', () => {
     expect(shown(RELEASE, 'Kai asks: Tests pass.\n\n```wmux-payload\nKai asks: x\n```').body).toBe('Kai의 요청: Tests pass.\n\n```wmux-payload\nKai asks: x\n```');
     // A tag is no template.
     expect(shown(RELEASE.replace('v1.2.3', '{repo}')).title).toContain('{repo}');
+  });
+});
+
+describe('the sentences main writes under it', () => {
+  const PAYLOAD = 'Approve to post this. Marked Latest.\nMarked Latest.';
+  const facts = { behindBy: 0, checks: 'passed' as const, version: '1.2.3', alsoRuns: [] };
+  const lines = (act: ApprovalReleaseAct, over: object = {}, signedIn: boolean | 'maybe' = false) => releaseCardLines(act, [PAYLOAD], { login: 'octo-cat', facts: { ...facts, ...over }, signedIn });
+  const tagged = (workflows: string[]) => release({ mode: 'workflow', workflows });
+  const TWO = ['.github/workflows/a.yml', '.github/workflows/b.yml'];
+  const act = (a: object) => actCardLines({ title: 'Its title', ...a } as never, [PAYLOAD], { login: 'octo-cat', repoKey: 'github.com/acme/api', signedIn: 'maybe' });
+  const hermes = (ask: object, room = 8_000) => nativeToolLines(ask as never, room) ?? [];
+  /** Every sentence there is, from main's own functions. */
+  const CARDS: ReadonlyArray<readonly [string, readonly string[]]> = [
+    [RELEASE, lines(release())],
+    [RELEASE, lines(release({ prerelease: true }), { behindBy: 1, checks: 'failed', alsoRuns: [{ path: TWO[0], on: ['tag-push'] }, { path: TWO[1], on: ['tag-push', 'tag-create'] }, { path: 'c.yml', on: ['tag-push', 'tag-create', 'release-published'] }] }, true)],
+    [RELEASE, lines(release(), { behindBy: 7, checks: 'not-started' }, 'maybe')],
+    [TAG, lines(tagged(TWO.slice(0, 1)), { checks: 'running' })],
+    [TAG, lines(tagged(TWO), { checks: 'none' })],
+    [TAG, lines(tagged(TWO), { checks: 'not-started' })],
+    ['Comment on PR #4?', act({ kind: 'comment', target: 'pr', number: 4 })],
+    ['Comment on issue #5?', act({ kind: 'comment', target: 'issue', number: 5 })],
+    ['Open an issue on github.com/acme/api?', act({ kind: 'issue_create' })],
+    ['Close issue #5?', act({ kind: 'issue_close', number: 5, stateReason: 'completed' })],
+    ['Close issue #5?', act({ kind: 'issue_close', number: 5, stateReason: 'not_planned' })],
+    ['Close PR #4?', act({ kind: 'pr_close', number: 4 })],
+    ['Push to the default branch of github.com/acme/api?', ['wmux records your answer; it does not carry this act out yet.']],
+    ['Let Hermes run this command?', hermes({ title: 'Run', kind: 'command', text: 'ls', also: 'why' })],
+    ['Let Hermes run this command?', hermes({ title: 'Run', kind: 'command', text: '' })],
+    ['Let Hermes make this edit?', hermes({ title: 'Edit', kind: 'edit', text: '' })],
+    ['Let Hermes make this edit?', hermes({ title: 'Edit', kind: 'edit', text: Array.from({ length: 400 }, (_, i) => `line ${i} ${'x'.repeat(40)}`).join('\n'), files: ['/w/a.ts'] })],
+  ];
+  /** The lines outside the blocks, and the blocks. */
+  const parts = (body: string): { said: string[]; blocks: string } => {
+    const said: string[] = [];
+    const blocks: string[] = [];
+    let inside = false;
+    for (const line of body.split('\n')) {
+      if (line.startsWith('```')) { inside = !inside; blocks.push(line); } else (inside ? blocks : said).push(line);
+    }
+    return { said: said.filter(Boolean), blocks: blocks.join('\n') };
+  };
+  const bodyOf = (own: readonly string[]) => ['Kai asks: Marked Latest.', ...own].join('\n');
+
+  it('read as before in English', () => {
+    for (const [title, own] of CARDS) {
+      expect(own.length, title).toBeGreaterThan(0);
+      expect(shown(title, bodyOf(own)).body).toBe(bodyOf(own));
+    }
+  });
+
+  it.each(['ko', 'pl', 'zh'] as const)('are all in %s, the blocks and the reason as written', (locale) => {
+    setLocale(locale);
+    for (const [title, own] of CARDS) {
+      const was = parts(bodyOf(own));
+      const got = parts(shown(title, bodyOf(own)).body);
+      expect(got.blocks).toBe(was.blocks);
+      expect(got.said).toHaveLength(was.said.length);
+      expect(got.said[0]).toContain('Marked Latest.');
+      got.said.forEach((line, i) => {
+        expect(line, was.said[i]).not.toBe(was.said[i]);
+        expect(line).not.toMatch(/room\.approval|\{\w+\}/);
+        // What a sentence names stays: the login, the commit, a path, a PR, each number.
+        for (const name of was.said[i].match(/@[\w-]+|\babc1234\b|\bv1\.2\.3\b|[\w./]+\.yml|PR #\d+|github\.com\/acme\/api|\b\d+\b/g) ?? []) expect(line, was.said[i]).toContain(name);
+      });
+    }
+  });
+
+  it.each([['ko', '되돌릴 수 없어요'], ['pl', 'nie może cofnąć'], ['zh', '无法撤销']] as const)('keep in %s that wmux cannot take it back', (locale, words) => {
+    setLocale(locale);
+    expect(shown(RELEASE, bodyOf(lines(release()))).body).toContain(words);
+    expect(shown(TAG, bodyOf(lines(tagged(TWO)))).body).toContain(words);
+  });
+
+  it('stay as main wrote them when they differ in anything, and under a title that is not known', () => {
+    setLocale('ko');
+    const own = lines(release());
+    for (const line of [...own.filter((l) => l.startsWith('Approve ')).flatMap((l) => [`${l} `, l.replace('cannot', 'can'), l.replace('@octo-cat', 'octo-cat'), l.replace('10 s', 'ten s')]),
+      'marked latest.', 'Marked Latest. Really.', 'Checks on abc1234: fine.', 'c.yml also runs on this tag push and when the tag is created and when the release is published.', 'c.yml also runs at night.', 'Close issue #5?']) {
+      expect(shown(RELEASE, `Kai asks: x\n${line}`).body.split('\n').slice(1).join('\n').trim(), line).toBe(line.trim());
+    }
+    const cut = `${RELEASE.slice(0, -4)}…`;
+    expect(shown(cut, bodyOf(own))).toEqual({ title: cut, body: bodyOf(own) });
   });
 });
