@@ -105,7 +105,7 @@ export function ApprovalAnswers({ card, t, api, readOnly = false, now }: {
       )}
       {phase.phase === 'pending' && canAnswer && (
         <div ref={steady.ref} className="flex flex-wrap items-center gap-1.5">
-          <Button size="sm" variant="secondary" data-testid="approval-deny" disabled={busy || !steady.armed} onClick={(e) => steady.press(e, () => void decide('deny'))}>{t('room.approval.deny')}</Button>
+          <Button size="sm" variant="dangerTinted" data-testid="approval-deny" disabled={busy || !steady.armed} onClick={(e) => steady.press(e, () => void decide('deny'))}>{t('room.approval.deny')}</Button>
           {phase.canAlways && (
             <Button size="sm" variant="secondary" data-testid="approval-always" disabled={busy || !steady.armed || steady.unseen} title={t('room.approval.alwaysTitle')} onClick={(e) => steady.press(e, () => void decide('always'))}>
               {t('room.approval.always')}

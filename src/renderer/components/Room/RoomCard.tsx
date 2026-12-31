@@ -8,8 +8,7 @@
 // waiting card, bots.css) and holds the decision card that answers it; a failed verdict or a refusal colours its state word red, an exhausted
 // budget yellow, a merge or a finished task its check green.
 //
-// An open proposal a bot posted takes Approve / Decline in place (both
-// secondary: the HQ's plan holds the room's one primary), through
+// An open proposal a bot posted takes Approve / Decline in place, through
 // room:resolve with the plan's answer words (the shared CardAnswers).
 //
 // An open question is answered in place through the DeckDecisionCard, whose
