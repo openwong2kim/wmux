@@ -490,12 +490,11 @@ function StartingChat({ bot, t, onBack }: { bot: BotProfile; t: T; onBack: () =>
   return (
     <section className="wmux-bots-chat wmux-bots-look" data-bots-chat={botConversationId(bot.id)} data-bots-starting aria-label={bot.name}>
       <div className="wmux-bots-hero">
+        <RoundButton label={t('botsPage.back')} data-bots-back className="wmux-bots-hero-back" onClick={onBack}><IconBack /></RoundButton>
         <span className="wmux-bots-who" role="status">
-          <BotAvatar bot={bot} size={42} />
-          <span className="wmux-bots-who-name">{bot.name}</span>
+          <span className="wmux-bots-who-open"><BotAvatar bot={bot} size={38} /><span className="wmux-bots-who-name">{bot.name}</span></span>
           <span className="wmux-bots-who-live">{t('botsPage.add.starting', { name: bot.name })}</span>
         </span>
-        <RoundButton label={t('botsPage.back')} data-bots-back className="wmux-bots-hero-back" onClick={onBack}><IconBack /></RoundButton>
       </div>
       <p className="flex flex-1 items-center justify-center px-6 text-center text-[var(--text-muted)]">{t('botsPage.add.startingDetail')}</p>
     </section>

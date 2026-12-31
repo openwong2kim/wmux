@@ -1,9 +1,10 @@
 // ─── The Bots page's shared parts (DESIGN.md › Bots › Shared parts) ───────
 //
-// The pieces the conversation, the approval at the composer, the work panel
-// and the bot's settings are built from. The looks live in bots.css:
+// The pieces the conversation, its cards, the side panel and the bot's
+// settings are built from. The looks live in bots.css:
 //
-//   RoundButton  a 36px round icon button on the raised fill
+//   RoundButton  a 36px round icon button on the raised fill; `pill`: its
+//                label in words on a neutral fill
 //   GroupCard    a filled card with an optional head over raised rows
 //   .wmux-bots-look    on a surface: its type, and its `Button`s as pills
 //   .wmux-bots-tile    a row's 36px icon tile
@@ -20,21 +21,25 @@ export interface RoundButtonProps extends ButtonHTMLAttributes<HTMLButtonElement
   open?: boolean;
   /** No raised fill until hover: a menu beside the header's own actions. */
   quiet?: boolean;
+  /** Shows its label in place of an icon. */
+  pill?: boolean;
 }
 
 export const RoundButton = forwardRef<HTMLButtonElement, RoundButtonProps>(function RoundButton(
-  { label, open = false, quiet = false, className = '', title, ...rest },
+  { label, open = false, quiet = false, pill = false, className = '', title, children, ...rest },
   ref,
 ) {
   return (
     <button
       ref={ref}
       type="button"
-      aria-label={label}
+      aria-label={pill ? undefined : label}
       title={title ?? label}
-      className={`wmux-bots-round${quiet ? ' is-quiet' : ''}${open ? ' is-open' : ''} ${FOCUS_RING}${className ? ` ${className}` : ''}`}
+      className={`wmux-bots-round${quiet ? ' is-quiet' : ''}${pill ? ' is-pill' : ''}${open ? ' is-open' : ''} ${FOCUS_RING}${className ? ` ${className}` : ''}`}
       {...rest}
-    />
+    >
+      {pill ? label : children}
+    </button>
   );
 });
 
@@ -63,11 +68,6 @@ export function GroupCard({ head, action, children, className = '', ...rest }: G
 /** Back to the list (or to the chat). */
 export function IconBack({ size = 18 }: { size?: number }) {
   return <Icon size={size}><polyline points="8.6,3 4.6,7 8.6,11" /></Icon>;
-}
-
-/** The bot's work: a list. */
-export function IconWorkList({ size = 18 }: { size?: number }) {
-  return <Icon size={size}><path d="M5.2 4h6.4M5.2 7h6.4M5.2 10h6.4M2.6 4h.01M2.6 7h.01M2.6 10h.01" /></Icon>;
 }
 
 /** The bot's settings: two sliders. */

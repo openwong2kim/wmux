@@ -63,8 +63,8 @@ import { dmThreadBot, dmThreadId, groupThreadGroup, isOwnerOnlyCard, isRerunCard
 import { FOCUS_RING } from '../focusRing';
 import Button from '../ui/Button';
 import Popover from '../ui/Popover';
-import { IconFanOut, IconFile, IconPlus, IconX } from '../icons';
-import { IconBack, IconSliders, IconWorkList, RoundButton } from './BotsParts';
+import { IconFanOut, IconPlus, IconX } from '../icons';
+import { IconBack, IconSliders, RoundButton } from './BotsParts';
 import { liveLine } from './botsLive';
 import { ChatAttachmentChips } from '../Chat/ChatAttachmentViews';
 import { spliceAtCaret, type ChatAttachment } from '../Chat/chatAttachments';
@@ -116,6 +116,8 @@ import { needsYouSummary, type NeedsYouHome } from './botsNeedsYou';
 import { useMessageFold } from './messageFold';
 import { displayWorkspaceName } from '../../utils/fanoutProvenance';
 import { BOTS_SESSION_START, selectWorkerPanelHost } from '../../stores/slices/roomSlice';
+import { HandCard } from '../Pane/HandChip';
+import { handGrantsOfBot, useHandState } from './botHands';
 import { buildTimeline, clockTime, elapsed, fullTime, hasKindWord, isLongMessage, liveNewAfter, separatorLabel, splitThreads, threadCards, type ThreadView, type TimelineItem } from './botsTimeline';
 import { conversationStartedThreads, workView } from './botsWork';
 import BotsWorkCard from './BotsWorkCard';
@@ -187,6 +189,12 @@ export function composerHint(conversation: Conversation, shown: number, title: s
     if (conversation.row.bot.engine.kind === 'claude-sdk') return t('botsPage.leadHintFiles', { name: title });
   }
   return t('botsPage.messageTo', { name: title });
+}
+
+/** What the box shows of it: the header names the chat already, so "Message
+ *  <name>" is short here and whole for a screen reader. */
+function shownHint(hint: string, title: string, t: T): string {
+  return hint === t('botsPage.messageTo', { name: title }) ? t('botsPage.messageHint') : hint;
 }
 
 function newClientPostId(): string {
@@ -467,9 +475,8 @@ function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers
   const foldAt = useMessageFold(proseRef, foldable, !unfolded, `${title}\n${body}`);
   const folds = foldAt !== null;
   const folded = folds && !unfolded;
-  return (
-    <>
-      {(hasKindWord(card) || (tone && tone.word !== 'done')) && (
+  // On a card the kind is its subtitle; over a bubble's text, its head.
+  const kind = (hasKindWord(card) || (tone && tone.word !== 'done')) && (
         <div className="wmux-bots-kind" data-bots-kind>
           {hasKindWord(card) && (
             <span className={card.kind === 'refusal' ? 'text-[var(--accent-red)]' : card.kind === 'budget' ? 'text-[var(--accent-yellow)]' : waiting ? 'text-[var(--attention-text)]' : undefined}>
@@ -480,9 +487,13 @@ function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers
             <span data-card-verdict={tone.word} className={tone.tone === 'danger' ? 'text-[var(--accent-red)]' : undefined}>{t(`room.verdict.${tone.word}`)}</span>
           )}
         </div>
-      )}
+  );
+  return (
+    <>
+      {!waiting && kind}
       <div ref={proseRef} className={folded ? 'wmux-bots-fold is-folded' : undefined} style={folded ? { maxHeight: foldAt } : undefined} data-bots-folded={folds ? String(folded) : undefined}>
       <div className="wmux-bots-prose wmux-bots-prose-title break-words">{renderBrainMarkdown(title, ctx.markdown)}</div>
+      {waiting && kind}
       {/* What it asks comes before the answers: the owner reads what a yes
           does, then answers (an edit replaces the body while it is open).
           An access request's body is the phone's line; here its rows say it. */}
@@ -1625,7 +1636,7 @@ function addedTo(sent: string, now: string): boolean {
   return !!sent.trim() && now !== sent && now.includes(sent.trim());
 }
 
-function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, bots, placeholder, t, api, onSent, readOnly, cards = [], prefill, onDraftGone }: {
+function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, bots, placeholder, shown = placeholder, t, api, onSent, readOnly, cards = [], prefill, onDraftGone }: {
   conversation: Conversation;
   threadId: ThreadId;
   /** The room to post in when it is not the conversation's (a thread a 1:1
@@ -1641,7 +1652,9 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   /** The cards the conversation shows (the approve chip counts theirs). */
   cards?: readonly RoomCardData[];
   bots: readonly FactoryBotRow[];
+  /** The box's name, to whom included; `shown`: what stands in it. */
   placeholder: string;
+  shown?: string;
   t: T;
   api?: RoomsApi | null;
   onSent: (cardId: string, sent: SentTo[] | null) => void;
@@ -1663,6 +1676,10 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   const textNow = useRef(text);
   const workspaceId = workspaceOverride ?? conversation.workspaceId;
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // Grown past its first line: a rounder container, not a pill (bots.css).
+  useLayoutEffect(() => {
+    inputRef.current?.toggleAttribute('data-grown', inputRef.current.clientHeight > 40);
+  }, [text]);
   // The drafted suggestions still in the box (BotLookAround.tsx).
   const [suggested, setSuggested] = useState<readonly string[]>([]);
   const draftGone = useRef(onDraftGone);
@@ -2098,7 +2115,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
           value={text}
           data-testid="bots-composer-input"
           aria-label={placeholder}
-          placeholder={placeholder}
+          placeholder={shown}
           role={conversation.kind === 'room' ? 'combobox' : undefined}
           aria-autocomplete={conversation.kind === 'room' ? 'list' : undefined}
           aria-expanded={conversation.kind === 'room' ? suggesting : undefined}
@@ -2445,10 +2462,55 @@ export function useProfilePresenceKey(row: FactoryBotRow): string {
   return key;
 }
 
-/** Under the bot's name: what it is doing, in a few words (botsLive.ts). */
-function LiveLine({ row, workers, needsYou, off, t }: { row: FactoryBotRow; workers: readonly BotWorker[]; needsYou: number; off: boolean; t: T }) {
+/** Under the bot's name: what it is doing, in a few words (botsLive.ts). What
+ *  waits on the owner in this chat is a way to the next one; a pane the bot may
+ *  type in opens the pane's own card (Take back, 30 min more). */
+function LiveLine({ conversation, off, t, now, onOpenCard }: { conversation: BotConversation; off: boolean; t: T; now?: number; onOpenCard: (cardId: string) => void }) {
+  const { row, workers, needsYou } = conversation;
   const resuming = useProfilePresenceKey(row) === 'botsPage.profile.resuming';
-  return <span className="wmux-bots-who-live" data-bots-live>{liveLine(row, { workers, needsYou, off, resuming }, t)}</span>;
+  // Oldest first, as the chat reads.
+  const waiting = (conversation.waiting ?? []).filter((w) => w.conversationId === conversation.id).map((w) => w.card).reverse();
+  const live = liveLine(row, { workers, waiting, needsYou: needsYou > 0, off, resuming }, t);
+  const tick = useSecondTick(now === undefined && live.since !== undefined);
+  const lastId = useRef<string | null>(null);
+  const next = () => {
+    const card = waiting[(waiting.findIndex((c) => c.id === lastId.current) + 1) % waiting.length];
+    lastId.current = card.id;
+    onOpenCard(card.id);
+  };
+  const text = <>{live.text}{live.since !== undefined && <span className="tabular-nums">{` · ${elapsed((now ?? tick) - live.since)}`}</span>}</>;
+  const hands = useHandState();
+  const held = handGrantsOfBot(hands, row.bot.id).flatMap((grant) => grant.panes.filter((p) => p.level === 'drive').map((pane) => ({ grant, pane })))[0];
+  const handRef = useRef<HTMLButtonElement>(null);
+  const [handAt, setHandAt] = useState<DOMRect | null>(null);
+  const closeHand = useCallback(() => setHandAt(null), []);
+  // Nothing to say but the pane: it takes the line.
+  const quiet = live.state === 'resting' && !!held;
+  return (
+    <span className="wmux-bots-who-live" data-bots-live={live.state}>
+      <span aria-hidden="true" className="wmux-bots-who-dot" />
+      {!quiet && (waiting.length > 0 && live.state === 'waits'
+        ? <button type="button" data-bots-live-next onClick={next} className={FOCUS_RING}>{text}</button>
+        : <span className="min-w-0 truncate">{text}</span>)}
+      {held && (
+        <>
+          {!quiet && <span aria-hidden="true">·</span>}
+          <button
+            ref={handRef}
+            type="button"
+            data-bots-live-hand
+            aria-haspopup="dialog"
+            aria-expanded={handAt !== null}
+            onClick={() => setHandAt((v) => (v ? null : handRef.current?.getBoundingClientRect() ?? null))}
+            className={FOCUS_RING}
+          >
+            {t('botsPage.live.drives')}
+          </button>
+          {handAt && <HandCard grant={held.grant} pane={held.pane} bot={hands.bots.get(row.bot.id) ?? row.bot} anchor={handAt} triggerRef={handRef} onClose={closeHand} />}
+        </>
+      )}
+    </span>
+  );
 }
 
 /** Whether a card waits on the owner's answer: an open question, the live
@@ -3028,32 +3090,30 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     <div ref={areaRef} className="wmux-bots-chat-area" style={hue} data-worker-open={shownId || openThread || openFile || workPanel || filesPanel || activityPanel ? 'true' : undefined}>
     <section className="wmux-bots-chat wmux-bots-look" data-bots-chat={conversation.id} aria-label={title}>
       <div className="wmux-bots-hero">
-        <button
-          type="button"
-          data-bots-pill
-          aria-haspopup={conversation.kind === 'room' && onEditGroup ? 'dialog' : undefined}
-          title={conversation.kind === 'room' ? (onEditGroup ? t('botsPage.group.edit') : undefined) : onOpenSettings ? settingsLabel : undefined}
-          onClick={() => (conversation.kind === 'bot' ? onOpenSettings?.() : onEditGroup?.())}
-          disabled={removedBot || (conversation.kind === 'bot' ? !onOpenSettings : !onEditGroup)}
-          className={`wmux-bots-who ${FOCUS_RING}`}
-        >
-          {conversation.kind === 'bot' ? <BotAvatar bot={conversation.row.bot} size={42} working={botPresence(conversation.row) === 'running'} /> : <RoomAvatar bots={conversation.bots} size={42} layout="row" />}
-          <span className="wmux-bots-who-name">{title}</span>
-          {conversation.kind === 'bot' && !removedBot && <LiveLine row={conversation.row} workers={workers} needsYou={conversation.needsYou} off={pausedView} t={t} />}
-          {group && <span className="wmux-bots-who-live">{conversation.bots.length === 1 ? t('botsPage.botCountOne') : t('botsPage.botCount', { count: conversation.bots.length })}</span>}
-        </button>
         <RoundButton label={t('botsPage.back')} data-bots-back className="wmux-bots-hero-back" onClick={onBack}><IconBack /></RoundButton>
+        <div className="wmux-bots-who">
+          <button
+            type="button"
+            data-bots-pill
+            aria-haspopup={conversation.kind === 'room' && onEditGroup ? 'dialog' : undefined}
+            title={conversation.kind === 'room' ? (onEditGroup ? t('botsPage.group.edit') : undefined) : onOpenSettings ? settingsLabel : undefined}
+            onClick={() => (conversation.kind === 'bot' ? onOpenSettings?.() : onEditGroup?.())}
+            disabled={removedBot || (conversation.kind === 'bot' ? !onOpenSettings : !onEditGroup)}
+            className={`wmux-bots-who-open ${FOCUS_RING}`}
+          >
+            {conversation.kind === 'bot' ? <BotAvatar bot={conversation.row.bot} size={38} working={botPresence(conversation.row) === 'running'} /> : <RoomAvatar bots={conversation.bots} size={38} />}
+            <span className="wmux-bots-who-name">{title}</span>
+          </button>
+          {conversation.kind === 'bot' && !removedBot && <LiveLine conversation={conversation} off={pausedView} t={t} now={now} onOpenCard={openAsk} />}
+          {group && <span className="wmux-bots-who-live">{conversation.bots.length === 1 ? t('botsPage.botCountOne') : t('botsPage.botCount', { count: conversation.bots.length })}</span>}
+        </div>
         <span className="wmux-bots-hero-end">
           {tree.length > 0 && <HeadWorkers rows={tree} name={title} shownId={shownId} t={t} onOpen={openWorker} />}
           {conversation.kind === 'bot' && !removedBot && (
-            <RoundButton label={t('botsPage.items.open')} title={t('botsPage.items.openDesc', { name: title })} open={workOpen} aria-pressed={workOpen} data-bots-work-open onClick={() => toggleSide('items')}>
-              <IconWorkList />
-            </RoundButton>
+            <RoundButton pill label={t('botsPage.items.open')} title={t('botsPage.items.openDesc', { name: title })} open={workOpen} aria-pressed={workOpen} data-bots-work-open onClick={() => toggleSide('items')} />
           )}
           {conversation.kind === 'bot' && (
-            <RoundButton label={t('botsPage.files.open')} title={t('botsPage.files.openDesc', { name: title })} open={side === 'files'} aria-pressed={side === 'files'} data-bots-files-open data-alone={removedBot ? 'true' : undefined} onClick={() => toggleSide('files')}>
-              <IconFile size={18} />
-            </RoundButton>
+            <RoundButton pill label={t('botsPage.files.open')} title={t('botsPage.files.openDesc', { name: title })} open={side === 'files'} aria-pressed={side === 'files'} data-bots-files-open data-alone={removedBot ? 'true' : undefined} onClick={() => toggleSide('files')} />
           )}
           {conversation.kind === 'bot' && !removedBot && onOpenSettings && (
             <RoundButton label={settingsLabel} data-bots-settings onClick={onOpenSettings}><IconSliders /></RoundButton>
@@ -3129,6 +3189,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
             threadId={conversation.kind === 'bot' ? dmThreadId(conversation.row.bot.id) : conversation.threadId}
             bots={bots}
             placeholder={composerHint(conversation, cards.length, title, t)}
+            shown={shownHint(composerHint(conversation, cards.length, title, t), title, t)}
             t={t}
             api={api}
             onSent={onSent}
@@ -3312,11 +3373,10 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
     <div ref={areaRef} className="wmux-bots-chat-area" data-worker-open={openFile ? 'true' : undefined}>
     <section className="wmux-bots-chat wmux-bots-look" data-bots-needs-you aria-label={title}>
       <div className="wmux-bots-hero">
-        <span className="wmux-bots-who" data-bots-needs-title>
-          <NeedsYouIcon />
-          <span className="wmux-bots-who-name">{title}</span>
-        </span>
         <RoundButton label={t('botsPage.back')} data-bots-back className="wmux-bots-hero-back" onClick={onBack}><IconBack /></RoundButton>
+        <span className="wmux-bots-who" data-bots-needs-title>
+          <span className="wmux-bots-who-open"><NeedsYouIcon /><span className="wmux-bots-who-name">{title}</span></span>
+        </span>
       </div>
       <div className="wmux-bots-scroll-wrap">
         <div className="wmux-bots-messages" data-bots-messages>

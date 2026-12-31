@@ -1187,10 +1187,11 @@ describe('Bots page', () => {
     const shown = () => [...container.querySelectorAll('[data-bots-messages] [data-room-card-id]')].map((el) => el.getAttribute('data-room-card-id'));
     expect(shown()).toEqual(['c2', 'c3', 'c5']);
     expect(q('[data-bots-bubble="owner"]')?.textContent).toContain('Thanks lead');
-    expect(q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')?.placeholder).toBe('Message Lead');
+    expect(q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')?.getAttribute('aria-label')).toBe('Message Lead');
+    expect(q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')?.placeholder).toBe('Send a message');
     act(() => q('[data-bots-row="group:grp-000000a1"]')!.click());
     expect(shown()).toEqual(['c2', 'c3', 'c4', 'c5', 'c6']);
-    expect(q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')?.placeholder).toBe('Message api');
+    expect(q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')?.getAttribute('aria-label')).toBe('Message api');
     // Back (the narrow layout's list) and the profile under the pill.
     act(() => q('[data-bots-back]')!.click());
     expect(q('[data-bots-page]')?.getAttribute('data-view')).toBe('list');

@@ -1,5 +1,5 @@
-// The owner's bubble wears its bot's hue as a tint (bots.css --bots-tint):
-// message text on it stays readable for every hue on every built-in look.
+// The page's tinted fills (bots.css) on every built-in look: the owner's
+// bubble in each bot's hue (--bots-tint), and Deny's light red (--bots-no).
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -37,6 +37,18 @@ describe('the owner\'s bubble', () => {
         if (got < 4.5) low.push(`${id} ${hue} ${got.toFixed(2)}`);
       }
     }
+    expect(low).toEqual([]);
+  });
+});
+
+describe('Deny', () => {
+  it('reads at 4.5:1 or better on its light red', () => {
+    const share = (name: string): number => Number(new RegExp(`--${name}: color-mix\\(in srgb, var\\(--accent-red\\) (\\d+)%`).exec(css)?.[1]) / 100;
+    const low = (Object.keys(UI_THEME_TOKENS) as BuiltinThemeId[]).flatMap((id) => {
+      const { bgBase, textMain, accentRed } = deriveBuiltinPalette(id);
+      const got = contrast(mixHex(textMain, accentRed, share('bots-no-text')), mixHex(bgBase, accentRed, share('bots-no')));
+      return got >= 4.5 ? [] : [`${id} ${got.toFixed(2)}`];
+    });
     expect(low).toEqual([]);
   });
 });
