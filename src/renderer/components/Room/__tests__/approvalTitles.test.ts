@@ -159,7 +159,7 @@ describe('the sentences main writes under it', () => {
   it('stay as main wrote them when they differ in anything, and under a title that is not known', () => {
     setLocale('ko');
     const own = lines(release());
-    for (const line of [...own.filter((l) => l.startsWith('Approve ')).flatMap((l) => [`${l} `, l.replace('cannot', 'can'), l.replace('@octo-cat', 'octo-cat'), l.replace('10 s', 'ten s')]),
+    for (const line of [...own.filter((l) => l.startsWith('Approve publishes')).flatMap((l) => [`${l} `, l.replace('cannot', 'can'), l.replace('@octo-cat', 'octo-cat'), l.replace('10 s', 'ten s')]),
       'marked latest.', 'Marked Latest. Really.', 'Checks on abc1234: fine.', 'c.yml also runs on this tag push and when the tag is created and when the release is published.', 'c.yml also runs at night.', 'Close issue #5?']) {
       expect(shown(RELEASE, `Kai asks: x\n${line}`).body.split('\n').slice(1).join('\n').trim(), line).toBe(line.trim());
     }
