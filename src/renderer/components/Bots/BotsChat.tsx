@@ -98,7 +98,7 @@ import { botTemplate, delegatesFromConversation, isOwnHermesEngine, type BotPres
 import { templateJob } from '../Settings/FactoryTab';
 import BotAvatar, { botHue, botHueIndex, botIdentityColor, noteRemovedBotHues } from '../Room/BotAvatar';
 import { RoomAvatar } from './BotsAvatar';
-import { awaitsApproval, conversationCards, groupViewCards, livePlanIds, taskBubbles, conversationTurns, type BotTreeRow, type BotWorker, type Conversation, type RoomEntry } from './botsModel';
+import { type BotConversation, awaitsApproval, conversationCards, groupViewCards, livePlanIds, taskBubbles, conversationTurns, type BotTreeRow, type BotWorker, type Conversation, type RoomEntry } from './botsModel';
 import BotsWorkerTree, { TaskConnectorCalls, TaskVerification, connectorCallsLabel, treeRowLabel } from './BotsWorkerTree';
 import { loadWholeThread } from './useBots';
 import { loadRoomActors } from '../../hooks/useRoomSync';

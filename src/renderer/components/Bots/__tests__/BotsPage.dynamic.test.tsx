@@ -26,6 +26,7 @@ import { readReadiness, type EnginePort } from '../botsEngine';
 import MiniSidebar from '../../Sidebar/MiniSidebar';
 import { focusNotificationTarget } from '../../../hooks/useNotificationListener';
 import { chatCards, composerHint, fitSideSplit, isOwnJump, oneToOneRefusal } from '../BotsChat';
+import { setBotHandPort, type BotHandPort } from '../botHands';
 import type { Conversation } from '../botsModel';
 import { refreshApprovals, setApprovalsApiForTests, type ApprovalsApi } from '../../Room/approvalsStore';
 import { setBotGroupPort, type BotGroupPort } from '../../Room/botGroups';
@@ -853,6 +854,42 @@ describe('Bots page', () => {
     act(() => useStore.setState({ roomStatus: { running: true, enabled: false, hqWorkspaceId: 'hq' } } as never));
     expect(q(`[data-room-card-id="${plan.id}"] [data-testid="hq-plan-edit-input"]`)).toBeNull();
     expect(q(`[data-room-card-id="${plan.id}"] [data-card-body]`)?.textContent).toContain('Fix login');
+  });
+
+  it('the header\'s live line: what waits in this chat leads to the next card, a pane it may type in to that pane\'s card, the name to its settings', async () => {
+    const DM = `dm:${LEAD}`;
+    cards.push(
+      card({ workspaceId: 'w1', actor: by('w1', LEAD), kind: 'question', state: 'open', title: 'First?', threadId: DM, at: 500 }),
+      card({ workspaceId: 'w1', actor: by('w1', LEAD), kind: 'question', state: 'open', title: 'Second?', threadId: DM, at: 510 }),
+    );
+    const [first, second] = cards.slice(-2).map((c) => c.id);
+    cards = cards.filter((c) => c.title !== 'Merge #1 now?');
+    const pane = { ptyId: 'pty-1', level: 'drive' };
+    setBotHandPort({ available: true, list: async () => ({ ok: true, grants: [{ grantId: 'g1', botId: LEAD, workspaceId: 'w1', panes: [pane], until: Date.now() + 60_000, log: [] }] }) } as unknown as BotHandPort);
+    const seen: (string | undefined)[] = [];
+    const proto = Element.prototype as { scrollIntoView?: () => void };
+    const had = proto.scrollIntoView;
+    proto.scrollIntoView = function (this: HTMLElement) { seen.push(this.dataset.roomCardId); };
+    try {
+      seedRooms();
+      await render(<BotsPage />);
+      await act(async () => { q(`[data-bots-row="bot:${LEAD}"]`)!.click(); });
+      const next = q('[data-bots-live-next]')!;
+      expect(next.textContent).toBe('2 waiting for your answer');
+      expect(next.closest('[data-bots-pill]')).toBeNull();
+      seen.length = 0;
+      act(() => next.click());
+      act(() => next.click());
+      act(() => next.click());
+      expect(seen).toEqual([first, second, first]);
+      act(() => q('[data-bots-live-hand]')!.click());
+      expect(document.querySelector('[data-hand-card="drive"] [data-hand-action="take-back"]')).not.toBeNull();
+      act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      expect(document.querySelector('[data-hand-card]')).toBeNull();
+    } finally {
+      if (had) proto.scrollIntoView = had; else delete proto.scrollIntoView;
+      setBotHandPort(null);
+    }
   });
 
   it('system cards are one sentence with their body behind Details in a group, and the ones about a bot\'s work in its 1:1', async () => {
