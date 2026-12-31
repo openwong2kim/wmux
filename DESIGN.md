@@ -1329,7 +1329,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   The panel only views the worker: the pane's tab strip and its split,
   browser and zoom controls stay on Workspaces. A side panel and the chat
   share the area right of the list across the 6px drag handle on their seam
-  (also arrow keys when focused): the panel is 400px until it is dragged, then 30–75%,
+  (also arrow keys when focused): the panel is 400px until it is dragged, then up to 75%,
   never under 320px, the chat never under 360px; the share is kept per
   window. A drag moves a guide and applies the width on release, so the
   terminal is resized once. A bot worker's launch line clears the screen

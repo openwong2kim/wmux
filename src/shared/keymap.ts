@@ -354,7 +354,10 @@ export function defaultBindings(platform: NodeJS.Platform): ShortcutBinding[] {
 
 /** The bindings in force: the defaults with the user's overrides applied. */
 export function effectiveBindings(platform: NodeJS.Platform, overrides: ShortcutOverrides): ShortcutBinding[] {
-  const out = defaultBindings(platform).filter((b) => !(b.action in overrides));
+  // The Bots page's terminal key came after users could choose keys: one put
+  // on its combo before keeps it.
+  const chosen = new Set(Object.values(overrides));
+  const out = defaultBindings(platform).filter((b) => !(b.action in overrides) && !(b.action === 'toggleBotsTerminal' && chosen.has(b.combo)));
   for (const [action, combo] of Object.entries(overrides)) {
     if (isShortcutActionId(action) && typeof combo === 'string') out.push({ action, combo });
   }

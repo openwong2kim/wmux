@@ -2094,12 +2094,52 @@ describe('Bots page', () => {
     expect([!!q('[data-bots-worker-panel="t2"]'), q('[data-bots-files-panel]')]).toEqual([true, null]);
     act(() => botsTerminalToggle()!());
     expect([q('[data-bots-worker-panel]'), q('[data-bots-splitter]')]).toEqual([null, null]);
-    // The one shown last here.
+    // The one shown last here. A panel no tab opened leaves the focus alone.
+    act(() => q<HTMLTextAreaElement>('[data-bots-chat] [data-testid="bots-composer-input"]')!.focus());
     act(() => q('[data-bots-worker="t1"]')!.click());
+    expect(document.activeElement?.getAttribute('data-testid')).toBe('bots-composer-input');
     act(() => botsTerminalToggle()!());
     act(() => botsTerminalToggle()!());
     expect(q('[data-bots-worker-panel="t1"]')).not.toBeNull();
     act(() => useStore.getState().setBotsWorkerPanel(null));
+  });
+
+  it('the tasks\' panel goes on as they do: a refused Resume is said when it closed, a started worker is a row to open, and nothing left closes it', async () => {
+    seedRooms();
+    act(() => useStore.setState({ fanoutOrigin: {} } as never));
+    const task = (extra: Record<string, unknown>) => ({ taskId: 'wtask-open-00000001', taskWorkspaceId: 't-gone', ownerWorkspaceId: 'w1', botId: LEAD, title: 'Paused one', status: 'review_requested' as const, stage: 'coded' as const, worker: 'resumable' as const, updatedAt: Date.now(), ...extra });
+    const notify: Array<() => void> = [];
+    const tell = async (tasks: unknown[]) => {
+      bots[1] = { ...bots[1], tasks: tasks as never };
+      await act(async () => { notify.forEach((fn) => fn()); });
+      for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); });
+    };
+    let answer: (r: { ok: boolean; code?: string; cap?: number }) => void = () => undefined;
+    const resumeWorker = vi.fn(() => new Promise<{ ok: boolean; code?: string; cap?: number }>((done) => { answer = done; }));
+    bots[1] = { ...bots[1], tasks: [task({})] };
+    setFactoryBotPort({ ...port, resumeWorker, list: async () => [...bots], subscribe: (fn: () => void) => { notify.push(fn); return () => undefined; } } as never);
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const open = () => q('[data-bots-terminal-open]');
+    act(() => open()!.click());
+    act(() => q('[data-bots-task-resume]')!.click());
+    act(() => q('[data-bots-tasks-close]')!.click());
+    await act(async () => answer({ ok: false, code: 'no_slot', cap: 4 }));
+    expect(useStore.getState().toasts.at(-1)?.message).toContain('No free agent slot (the limit is 4)');
+    // Its worker starts while the panel is open: a row, never a terminal by itself.
+    act(() => open()!.click());
+    await tell([task({ taskWorkspaceId: 't1', status: 'working', stage: 'working', worker: undefined })]);
+    expect([open()?.textContent, q('[data-bots-worker-panel]')]).toEqual(['Terminal', null]);
+    act(() => q('[data-bots-tasks-panel] [data-bots-worker-open="t1"]')!.click());
+    expect(q('[data-bots-worker-panel="t1"]')).not.toBeNull();
+    act(() => useStore.getState().setBotsWorkerPanel(null));
+    // The last task ends: the panel is gone, and stays gone with the next one.
+    await tell([task({})]);
+    act(() => open()!.click());
+    await tell([]);
+    expect([open(), q('[data-bots-tasks-panel]')]).toEqual([null, null]);
+    await tell([task({})]);
+    expect([!!open(), q('[data-bots-tasks-panel]')]).toEqual([true, null]);
   });
 
   it('a skill to read keeps its button beside other system lines, and opens there', async () => {
@@ -3204,6 +3244,8 @@ describe('Bots page', () => {
     expect(fitSideSplit(0.75, 800)).toBeCloseTo(434 / 800);
     expect(fitSideSplit(0.3, 800)).toBeCloseTo(320 / 800);
     expect(fitSideSplit(0.9, 2000)).toBe(0.75);
+    // The 400px it starts with is a share it can keep on a wide window.
+    expect(fitSideSplit(400 / 1800, 1800)).toBeCloseTo(400 / 1800);
   });
 
   it('isStillStarting: a new bot starts until its first message, unless its turn failed', () => {

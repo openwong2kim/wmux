@@ -207,10 +207,9 @@ export default function BotsWorkerPanel({ workspaceId, hosted, name, state, atte
         {tabs ?? <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-[var(--text-main)]">{t('botsPage.worker.terminal')}</span>}
         <RoundButton quiet label={t('botsPage.chat.closeWorker')} data-bots-worker-panel-close onClick={onClose}><IconX size={16} /></RoundButton>
       </div>
-      {/* What it does now, its steps, what it was asked, then the others: it
-          scrolls by itself, so the terminal keeps its place under it. */}
-      <div className="wmux-bots-worker-top wmux-bots-look">
-        <div className="flex min-w-0 items-center gap-2">
+      {/* Not in the box that scrolls, which would cut the menu off. */}
+      <div className="wmux-bots-worker-who wmux-bots-look">
+        <div className="flex min-w-0 shrink-0 items-center gap-2">
           <span className="min-w-0 flex-1">
             <span className="block truncate font-semibold text-[var(--text-main)]" title={name}>{name}</span>
             {state && (
@@ -222,6 +221,10 @@ export default function BotsWorkerPanel({ workspaceId, hosted, name, state, atte
         {stop && confirmStop === stop.taskId && (
           <StopWorkerConfirm task={name} taskId={stop.taskId} stopTask={stop.stopTask} t={t} onClose={() => closeStop(stop.taskId, workspaceId)} />
         )}
+      </div>
+      {/* What it does now, its steps, what it was asked, then the others: it
+          scrolls by itself, so the terminal keeps its place under it. */}
+      <div className="wmux-bots-worker-top wmux-bots-look">
         <WorkerPanelNow key={workspaceId} workspaceId={workspaceId} running={running} targets={targets} t={t} />
         {taskId && <WorkerAsked key={taskId} taskId={taskId} t={t} />}
         {others}

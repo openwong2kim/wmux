@@ -256,6 +256,11 @@ describe('toggleBotsTerminal (Ctrl+Shift+T)', () => {
     expect(resolveShortcut(ev({ ...key, ctrlKey: false, metaKey: true }), mac)).toBe('toggleBotsTerminal');
     expect(resolveShortcut(ev({ key: 't', code: 'KeyT' }), win)).toBe('newSurface');
   });
+
+  it('yields to an action the user had put on that key', () => {
+    const b = effectiveBindings('win32', { newSurface: 'Ctrl+Shift+T' });
+    expect(resolveShortcut(ev({ key: 'T', code: 'KeyT', shiftKey: true }), b)).toBe('newSurface');
+  });
 });
 
 describe('effectiveBindings — the user\'s overrides', () => {

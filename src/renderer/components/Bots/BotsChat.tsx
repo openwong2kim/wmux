@@ -1091,14 +1091,21 @@ function TaskRow({ task, t, resumePort, readOnly, shownId, onOpen }: { task: Bot
             setError(null);
             void resumeWorker(task.taskId)
               .then((r) => {
-                if (!live.current.mounted) return;
+                if (!live.current.mounted) {
+                  // The panel closed meanwhile: a refusal is still said.
+                  if (!r.ok) useStore.getState().pushToast({ message: resumeRefusalText(r, t) || t('botsPage.worker.resume'), level: 'error' });
+                  return;
+                }
                 if (!r.ok) setError(resumeRefusalText(r, t));
                 else {
                   const opened = r.workspaceId ?? paneWorkspaceId;
                   if (opened) live.current.onOpen(opened);
                 }
               })
-              .catch((err: unknown) => { if (live.current.mounted) setError(String(err)); })
+              .catch((err: unknown) => {
+                if (live.current.mounted) setError(String(err));
+                else useStore.getState().pushToast({ message: String(err), level: 'error' });
+              })
               .finally(() => { if (live.current.mounted) setBusy(false); });
           }}
         >
@@ -1124,11 +1131,11 @@ function TurnBar({ turns, open, t, now }: { turns: ReturnType<typeof conversatio
 }
 
 /** What of this conversation's work the terminal shown does not say: in a group
- *  chat (whose list row has no tree) its other workers, and the tasks with no
- *  terminal: waiting for an agent slot, being started, or open with a stopped
+ *  chat (whose list row has no tree) its other workers, with no terminal shown
+ *  every worker, and the tasks with no terminal: waiting for an agent slot, being started, or open with a stopped
  *  worker that can resume (owner decision 2026-10-16: never an ended one). */
 function OtherWork({ workers, tasks, t, resumePort, readOnly, shownId, onOpen }: {
-  workers: readonly BotWorker[];
+  workers: readonly { workspaceId: string; name: string }[];
   tasks: readonly BotTaskView[];
   t: T;
   resumePort?: Pick<FactoryBotPort, 'resumeWorker'>;
@@ -1188,7 +1195,8 @@ function ChatIntro({ row, t, onPick, readOnly }: { row: FactoryBotRow; t: T; onP
  *  per-viewer convenience). */
 /** The share for a body whose width is not known; else SIDE_PANEL_PX. */
 export const SIDE_SPLIT_DEFAULT = 0.4;
-const SIDE_SPLIT_MIN = 0.3;
+/** SIDE_PANEL_MIN_PX is the real floor; 400px of a very wide window is a small share. */
+const SIDE_SPLIT_MIN = 0.1;
 const SIDE_SPLIT_MAX = 0.75;
 const SIDE_SPLIT_KEY = 'wmux.bots.sideSplit';
 
@@ -3119,9 +3127,9 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   // The one way to the terminal of this conversation's workers: the one shown
   // last here, else one that waits on the owner, else a running one. With no
   // terminal, the tasks that wait or can resume.
-  const paneWorkers: readonly { workspaceId: string; at: number }[] = tree.length > 0
-    ? tree.map((r) => ({ workspaceId: r.workspaceId, at: r.state === 'needsYou' || r.state === 'error' ? 0 : r.state === 'running' ? 1 : 2 }))
-    : workers.map((w) => ({ workspaceId: w.workspaceId, at: w.waiting ? 0 : 1 }));
+  const paneWorkers: readonly { workspaceId: string; name: string; at: number }[] = tree.length > 0
+    ? tree.map((r) => ({ workspaceId: r.workspaceId, name: r.title, at: r.state === 'needsYou' || r.state === 'error' ? 0 : r.state === 'running' ? 1 : 2 }))
+    : workers.map((w) => ({ workspaceId: w.workspaceId, name: w.name, at: w.waiting ? 0 : 1 }));
   const hasTerminal = paneWorkers.length > 0;
   const workerLabel = removedBot || (!hasTerminal && railTasks.length === 0) ? null : t(hasTerminal ? 'botsPage.worker.terminal' : 'botsPage.worker.workers');
   const lastWorker = useRef<string | null>(null);
@@ -3136,6 +3144,8 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   };
   const tasksPanel = side === 'worker' && !shown && !!workerLabel;
   const terminalOpen = tasksPanel || !!shown;
+  // The last task went: a later one does not bring the panel back by itself.
+  useEffect(() => { if (!workerLabel) setSide((v) => (v === 'worker' ? null : v)); }, [workerLabel]);
   const toggleTerminal = () => {
     if (!terminalOpen) { openTerminal(); return; }
     useStore.getState().setBotsWorkerPanel(null);
@@ -3143,7 +3153,10 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   };
   const toggleRef = useRef<(() => void) | null>(null);
   toggleRef.current = workerLabel ? toggleTerminal : null;
-  useEffect(() => onToggleBotsTerminal(() => toggleRef.current), []);
+  // Not while the narrow layout shows the list in the chat's place.
+  useEffect(() => onToggleBotsTerminal(() => (areaRef.current?.checkVisibility?.() === false ? null : toggleRef.current)), []);
+  // The tabs take the focus only in the panel a tab opened.
+  useEffect(() => { byTabs.current = false; });
   const tabFor: SideView | null = shown ? 'worker' : side === 'suggestions' ? null : side;
   const sideTabs = conversation.kind !== 'bot' || removedBot || !tabFor ? undefined : (
     <SideTabs
@@ -3161,7 +3174,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
       }}
     />
   );
-  const otherWork = <OtherWork workers={group ? workers.filter((w) => w.workspaceId !== shownId) : NO_WORKERS} tasks={railTasks} t={t} resumePort={resumePort} readOnly={readOnly} shownId={shownId} onOpen={openWorker} />;
+  const otherWork = <OtherWork workers={!shown ? paneWorkers : group ? workers.filter((w) => w.workspaceId !== shownId) : NO_WORKERS} tasks={railTasks} t={t} resumePort={resumePort} readOnly={readOnly} shownId={shownId} onOpen={openWorker} />;
   // The turns of this conversation, opened from the header's live line.
   const hereTurns = readOnly ? NO_TURNS : turns;
   const [turnsOpen, setTurnsOpen] = useState(false);
