@@ -330,7 +330,11 @@ describe('ClaudeDriver', () => {
     await t.start();
     await t.driver.send({ text: 'hi', attachments: [] });
     const depth = 50_000;
-    const line = `{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"mcp__ops__run","input":{"a":${'['.repeat(depth)}${']'.repeat(depth)}}}}`;
+    const input = `{"a":${'['.repeat(depth)}${']'.repeat(depth)}}`;
+    const line = `{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"mcp__ops__run","tool_use_id":"toolu_1","input":${input}}}`;
+    // The call itself comes first, streamed and then whole.
+    t.fake.out({ type: 'stream_event', session_id: 's', event: { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_1', name: 'mcp__ops__run', input: {} } } });
+    t.fake.raw(`{"type":"assistant","session_id":"s","message":{"id":"m-1","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"mcp__ops__run","input":${input}}]}}`);
     t.fake.raw(line);
     await until(() => t.decisions.length + t.fake.responses('req-1').length > 0);
     t.fake.raw(line);
