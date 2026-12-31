@@ -1301,17 +1301,12 @@ describe('chat v2 host: pane state (#3275)', () => {
       await r.host.dispose();
     });
 
-    it('takes a deny that names no text for a cut request, and an allow for a short one', async () => {
-      const cut = rig();
-      const a = await waiting(cut);
-      cut.clock.now += 2_000;
-      expect(await cut.host.call('answer', { ...session(a), requestId: 'req-1', decision: 'deny' }, 'main')).toEqual({ ok: true });
-      await cut.host.dispose();
-      const short = rig();
-      const b = await waiting(short, { target: 'a' });
-      short.clock.now += 2_000;
-      expect(await short.host.call('answer', { ...session(b), requestId: 'req-1', decision: 'allow' }, 'main')).toEqual({ ok: true });
-      await short.host.dispose();
+    it.each([['deny', long], ['allow', { target: 'a' }]] as const)('takes a %s that names no text: a deny always, an allow of a short request', async (decision, input) => {
+      const r = rig();
+      const b = await waiting(r, input);
+      r.clock.now += 2_000;
+      expect(await r.host.call('answer', { ...session(b), requestId: 'req-1', decision }, 'main')).toEqual({ ok: true });
+      await r.host.dispose();
     });
 
     it('is judged whole: a destructive tail the phone line leaves out marks the record', async () => {

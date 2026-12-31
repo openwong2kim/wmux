@@ -249,7 +249,7 @@ describe('what the card shows', () => {
 
 describe('isDestructive', () => {
   it('marks what the shared list marks, and what this card marked before', () => {
-    for (const command of ['rm -rf x', 'npm publish', 'terraform destroy', 'git push --force', 'git clean -xf', 'git reset --hard', 'DROP TABLE a',
+    for (const command of ['rm -rf x', 'npm publish', 'terraform destroy', 'git push --force', 'git clean -f', 'git clean -xfd', 'git reset --hard', 'DROP TABLE a',
       'rm -r x', 'rm -f x', 'rm --recursive x', 'git push origin main -f', 'git branch -D x', 'sudo ls', 'chmod -R 777 .', 'kill -9 1', 'killall -9 node',
       'mkfs.ext4 /dev/sdb', 'dd if=a of=/dev/sdb', 'cat a > /dev/sda']) expect(isDestructive('Bash', command), command).toBe(true);
     for (const command of ['ls', 'npm test', 'git push origin main', 'rm x', 'chmod 644 a', 'kill 1']) expect(isDestructive('Bash', command), command).toBe(false);

@@ -26,7 +26,7 @@ export function requestTitle(tool: string): string {
 // --- what can destroy ------------------------------------------------------
 
 /** What only this card marks besides the shared list, which panes and phones go by too. */
-const CARD_ONLY = /\brm\s+(?:-\w*[rf]|--recursive|--force)|\bgit\s+branch\s+-D|\bmkfs\b|\bdd\s+if=|\bchmod\s+-R\b|\bsudo\b|\bkill(?:all)?\s+-9\b|>\s*\/dev\/(?:sd|disk)/i;
+const CARD_ONLY = /\brm\s+(?:-\w*[rf]|--recursive|--force)|\bgit\s+(?:clean\s+-\w*f|branch\s+-D)|\bmkfs\b|\bdd\s+if=|\bchmod\s+-R\b|\bsudo\b|\bkill(?:all)?\s+-9\b|>\s*\/dev\/(?:sd|disk)/i;
 
 /** `git push` with `-f` later on its line; one look at each line. */
 function pushesWithForce(text: string): boolean {
