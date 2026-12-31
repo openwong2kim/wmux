@@ -5,12 +5,17 @@
 // login, a number) is carried over as it is.
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
+/** A workflow's path as main reads it (releaseAct.ts readWorkflows): a file's
+ *  name may hold a space or a comma, never a slash. */
+const YML = '\\.[yY][aA]?[mM][lL]';
+const WORKFLOW = `\\.github/workflows/[^/]+${YML}`;
+
 /** What each name in a sentence may be. None can hold the words around it. */
 const NAMES: Readonly<Record<string, string>> = {
   tag: '\\S+', repo: '\\S+', branch: '\\S+', version: '\\S+', sha: '[0-9a-f]{7}', login: '[\\w.-]+', secs: '\\d+',
   count: '\\d+', hidden: '\\d+', total: '\\d+',
   pr: '(?:PR #|MR !)\\d+', issue: 'issue #\\d+', what: '(?:PR #|MR !|issue #)\\d+',
-  workflow: '[^\\s,;]+', workflows: '[^\\s,;]+(?:, [^\\s,;]+)+',
+  workflow: WORKFLOW, workflows: `${WORKFLOW}(?:, ${WORKFLOW})+`,
 };
 
 const TITLES: Readonly<Record<string, string>> = {
@@ -76,7 +81,7 @@ const LINES: Readonly<Record<string, string>> = {
 };
 
 /** The workflows an act also starts, and by what. */
-const ALSO = /^(\S+) also runs (.+)\.$/;
+const ALSO = new RegExp(`^(.+${YML}) also runs (.+)\\.$`);
 const ALSO_ON: ReadonlyMap<string, string> = new Map([
   ['on this tag push', 'alsoPush'], ['when the tag is created', 'alsoCreate'], ['when the release is published', 'alsoPublish'],
 ]);

@@ -7,7 +7,7 @@ import { actCardLines, nativeToolLines, releaseCardLines, releaseCardTitle } fro
 import type { ApprovalReleaseAct } from '../../../../shared/botApproval';
 import type { RoomCard } from '../../../../shared/room';
 import { loadLocale, setLocale, t } from '../../../i18n';
-import { ownerCardText, wordedCard } from '../roomFormat';
+import { ASKED_WHY, ownerCardText, wordedCard } from '../roomFormat';
 
 const LOCALES = ['en', 'ko', 'pl', 'zh'] as const;
 beforeAll(async () => { for (const l of LOCALES) await loadLocale(l); });
@@ -81,6 +81,8 @@ describe('an approval title main writes', () => {
   it('comes with "<bot> asks:" in the same language, the reason and the rest as written', () => {
     setLocale('ko');
     expect(shown(RELEASE, 'Kai asks: Tests pass.\n\n```wmux-payload\nKai asks: x\n```').body).toBe('Kai의 요청: Tests pass.\n\n```wmux-payload\nKai asks: x\n```');
+    // Also when it reads like one of main's own reasons.
+    for (const why of ASKED_WHY.keys()) expect(shown(RELEASE, `Kai asks: ${why}`).body).toBe(`Kai의 요청: ${why}`);
     // A tag is no template.
     expect(shown(RELEASE.replace('v1.2.3', '{repo}')).title).toContain('{repo}');
   });
@@ -101,6 +103,9 @@ describe('the sentences main writes under it', () => {
     [RELEASE, lines(release(), { behindBy: 7, checks: 'not-started' }, 'maybe')],
     [TAG, lines(tagged(TWO.slice(0, 1)), { checks: 'running' })],
     [TAG, lines(tagged(TWO), { checks: 'none' })],
+    // A file's name may hold a space or a comma.
+    [TAG, lines(tagged(['.github/workflows/release ci, all.yml']), { alsoRuns: [{ path: '.github/workflows/also runs, too.YAML', on: ['tag-push', 'tag-create'] }] })],
+    [TAG, lines(tagged(['.github/workflows/a, b.yml', '.github/workflows/c d.yaml']))],
     [TAG, lines(tagged(TWO), { checks: 'not-started' })],
     ['Comment on PR #4?', act({ kind: 'comment', target: 'pr', number: 4 })],
     ['Comment on issue #5?', act({ kind: 'comment', target: 'issue', number: 5 })],
@@ -154,6 +159,23 @@ describe('the sentences main writes under it', () => {
     setLocale(locale);
     expect(shown(RELEASE, bodyOf(lines(release()))).body).toContain(words);
     expect(shown(TAG, bodyOf(lines(tagged(TWO)))).body).toContain(words);
+  });
+
+  it('are in the app\'s language whatever the text to be published holds', () => {
+    setLocale('ko');
+    const text = ['Now:', ...ASKED_WHY.keys(), 'Marked Latest.'].join('\n');
+    const own = actCardLines({ kind: 'comment', target: 'pr', number: 4, title: 'Its title' } as never, [text], { login: 'octo-cat', repoKey: 'github.com/acme/api', signedIn: false });
+    const got = shown('Comment on PR #4?', bodyOf(own));
+    expect(got.title).not.toBe('Comment on PR #4?');
+    expect(got.body).not.toContain('Approve to post');
+    expect(got.body).toContain(`\n${text}\n`);
+  });
+
+  it('name each workflow whole, spaces and commas too', () => {
+    setLocale('ko');
+    const names = ['.github/workflows/a, b.yml', '.github/workflows/c d.yaml'];
+    expect(shown(TAG, bodyOf(lines(tagged(names)))).body).toContain(names.join(', '));
+    expect(shown(TAG, bodyOf(lines(tagged(names.slice(0, 1))))).body).toContain(names[0]);
   });
 
   it('stay as main wrote them when they differ in anything, and under a title that is not known', () => {

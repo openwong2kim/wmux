@@ -550,12 +550,12 @@ export const ASKED_WHY: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** A card's first line, "<bot> asks: <why>", in the app's language: a why of
- *  the bot's own stays as it wrote it. */
-function askedLine(line: string, t: T): string {
+ *  the bot's own stays as it wrote it (`own`: this card's always is). */
+function askedLine(line: string, t: T, own = false): string {
   const at = line.indexOf(' asks: ');
   if (at <= 0) return line;
   const why = line.slice(at + ' asks: '.length);
-  const key = ASKED_WHY.get(why);
+  const key = own ? undefined : ASKED_WHY.get(why);
   return t('room.approval.skill.asks', { name: line.slice(0, at), reason: key ? t(key) : why });
 }
 
@@ -602,7 +602,7 @@ export function actCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: 
     }
     fence = fenceOpenLength(line);
     if (fence > 0) return line;
-    return i === 0 ? askedLine(line, t) : approvalLine(line, t) ?? line;
+    return i === 0 ? askedLine(line, t, true) : approvalLine(line, t) ?? line;
   });
   return { title, body: lines.join('\n') };
 }
@@ -614,9 +614,11 @@ export function appCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: 
   return m ? { title: t('appRequest.card', { app: m[1] }), body: card.body ?? '' } : null;
 }
 
-/** A card main words itself, in the reader's language; null for any other. */
+/** A card main words itself, in the reader's language; null for any other. An
+ *  act's comes before the ones known by a line of their body: the text it
+ *  publishes may hold such a line. */
 export function wordedCard(card: Pick<RoomCard, 'kind' | 'title' | 'body' | 'actor' | 'notice'>, t: T): { title: string; body: string } | null {
-  return noticeText(card, t) ?? skillCardText(card, t) ?? savingCardText(card, t) ?? actCardText(card, t) ?? appCardText(card, t) ?? routineCardText(card, t);
+  return noticeText(card, t) ?? actCardText(card, t) ?? skillCardText(card, t) ?? savingCardText(card, t) ?? appCardText(card, t) ?? routineCardText(card, t);
 }
 
 /** A card's title and body as the owner reads them: a factory system card
