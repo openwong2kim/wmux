@@ -243,8 +243,8 @@ function pathText(path: string): string {
 }
 
 /** One line for each field not in `known`, which this driver has not shown and does not know. */
-function unknownParams(params: Record<string, unknown>, known: readonly string[]): string[] {
-  return Object.entries(params).filter(([name, value]) => value != null && !known.includes(name)).map(([name, value]) => fieldLine(name, value));
+function unknownParams(params: Record<string, unknown>, known: readonly string[], incomplete: ApprovalText['incomplete'] = []): string[] {
+  return Object.entries(params).filter(([name, value]) => value != null && !known.includes(name)).map(([name, value]) => fieldLine(name, value, incomplete));
 }
 
 /**
@@ -259,23 +259,32 @@ export function commandRequest(params: Record<string, unknown>, cwd: string): Ap
   const lines: string[] = [];
   const command = str(params.command);
   if (command.trim()) lines.push(command);
-  else incomplete.push('missing');
+  else if (params.command == null || typeof params.command === 'string') incomplete.push('missing');
+  else {
+    incomplete.push('unknown-field');
+    lines.push(fieldLine('command', params.command, incomplete));
+  }
   const network = asRecord(params.networkApprovalContext);
   if (network && str(network.host) && str(network.protocol) && onlyKeys(network, ['host', 'protocol'])) {
     lines.push(`Network access to ${pathText(str(network.host))} (${pathText(str(network.protocol))})`);
   } else if (params.networkApprovalContext != null) {
     incomplete.push('unknown-field');
-    lines.push(fieldLine('networkApprovalContext', params.networkApprovalContext));
+    lines.push(fieldLine('networkApprovalContext', params.networkApprovalContext, incomplete));
   }
   const input = params.kind === 'writeStdin';
   const known = [...COMMAND_PARAMS, 'command', 'networkApprovalContext', 'cwd', 'environmentId', 'additionalPermissions'];
   if (input || params.kind === 'command') known.push('kind');
-  if (params.cwd != null && params.cwd !== cwd) lines.push(fieldLine('cwd', params.cwd));
-  if (params.environmentId != null && params.environmentId !== 'local') lines.push(fieldLine('environmentId', params.environmentId));
-  if (params.additionalPermissions != null) lines.push(fieldLine('additionalPermissions', params.additionalPermissions));
+  if (params.cwd != null && params.cwd !== cwd) lines.push(fieldLine('cwd', params.cwd, incomplete));
+  if (params.environmentId != null && params.environmentId !== 'local') lines.push(fieldLine('environmentId', params.environmentId, incomplete));
+  if (params.additionalPermissions != null) lines.push(fieldLine('additionalPermissions', params.additionalPermissions, incomplete));
   const unknown = unknownParams(params, known);
   if (unknown.length) incomplete.push('unknown-field');
   return { tool: input ? 'Shell input' : 'Shell', text: [...lines, ...unknown].join('\n') || 'No command was given', incomplete };
+}
+
+/** What a command approval is judged by: its params, and a command that came in parts as one line. */
+export function commandJudged(params: Record<string, unknown>): unknown {
+  return Array.isArray(params.command) ? [params, `${params.command.filter((part) => typeof part === 'string').join(' ')} `] : params;
 }
 
 /** The lines of a file, each behind its mark, as a diff writes a whole file. */
@@ -287,38 +296,48 @@ function markedLines(text: string, mark: '+' | '-'): string {
 
 /** What a file-change approval's own params ask besides its item's changes. */
 export function fileChangeParams(params: Record<string, unknown>): { lines: string[]; unknown: boolean } {
+  const unwritten: ApprovalText['incomplete'] = [];
   const unknown = unknownParams(params, [...REQUEST_PARAMS, 'grantRoot', 'availableDecisions']);
-  return { lines: [...(params.grantRoot != null ? [fieldLine('grantRoot', params.grantRoot)] : []), ...unknown], unknown: unknown.length > 0 };
+  const root = params.grantRoot != null ? [fieldLine('grantRoot', params.grantRoot, unwritten)] : [];
+  return { lines: [...root, ...unknown], unknown: unknown.length > 0 || unwritten.length > 0 };
 }
 
-/** A file-change approval written out: every path, whole, each with its whole diff. Empty `changes`: not arrived yet. */
+/**
+ * A file-change approval written out: every path, whole, each with its whole
+ * diff. Codex writes a new file, and a move's destination, over a file that is
+ * there. Empty `changes`: not arrived yet.
+ */
 export function fileChangeRequest(changes: CodexFileChange[], params: { lines: string[]; unknown: boolean }): ApprovalText {
   const incomplete: ApprovalText['incomplete'] = [];
   if (!changes.length) incomplete.push('loading');
   if (params.unknown || changes.some((change) => change.unknown)) incomplete.push('unknown-field');
   const lines = [...params.lines];
   for (const change of changes) {
-    const verb = change.kind === 'add' ? 'Create' : change.kind === 'delete' ? 'Delete' : 'Edit';
-    lines.push(`${verb} ${pathText(change.path)}${change.movePath ? ` → ${pathText(change.movePath)}` : ''}`);
+    const verb = change.kind === 'add' ? 'Create or replace' : change.kind === 'delete' ? 'Delete' : 'Edit';
+    lines.push(`${verb} ${pathText(change.path)}${change.movePath ? ` → ${pathText(change.movePath)} (created or replaced)` : ''}`);
+    if (change.kind === 'update' && !change.diff && !change.movePath) incomplete.push('missing');
     if (change.unknown) lines.push(...change.unknown);
+    if (!change.diff) continue;
     if (change.kind === 'update') lines.push(change.diff.replace(/\n$/, ''));
-    else if (change.diff) lines.push(markedLines(change.diff, change.kind === 'add' ? '+' : '-'));
+    else lines.push(markedLines(change.diff, change.kind === 'add' ? '+' : '-'));
   }
   return { tool: 'Edit', text: lines.join('\n') || 'The changes have not arrived yet', incomplete };
 }
 
 /** A permissions approval written out: what an approve grants, one line each (`permissionsCard`'s `lines`). */
 export function permissionsRequest(params: Record<string, unknown>, granted: readonly string[], cwd: string): ApprovalText {
-  const unknown = unknownParams(params, [...REQUEST_PARAMS, 'permissions', 'cwd', 'environmentId']);
+  const incomplete: ApprovalText['incomplete'] = [];
+  const unknown = unknownParams(params, [...REQUEST_PARAMS, 'permissions', 'cwd', 'environmentId'], incomplete);
+  if (unknown.length) incomplete.push('unknown-field');
   return {
     tool: 'Permissions',
     text: [
       ...granted,
-      ...(params.cwd != null && params.cwd !== cwd ? [fieldLine('cwd', params.cwd)] : []),
-      ...(params.environmentId != null && params.environmentId !== 'local' ? [fieldLine('environmentId', params.environmentId)] : []),
+      ...(params.cwd != null && params.cwd !== cwd ? [fieldLine('cwd', params.cwd, incomplete)] : []),
+      ...(params.environmentId != null && params.environmentId !== 'local' ? [fieldLine('environmentId', params.environmentId, incomplete)] : []),
       ...unknown,
     ].join('\n'),
-    incomplete: unknown.length ? ['unknown-field'] : [],
+    incomplete,
   };
 }
 

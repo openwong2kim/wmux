@@ -19,17 +19,18 @@
 //     same request id with a new revision, and the host replaces the card;
 //     a set of changes the card cannot list in full, or cannot read, is
 //     declined.
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { HarnessEvent } from '../../../../shared/chatv2/harnessEvents';
 import { CHATV2_PROVIDER_SESSION_ID } from '../../../../shared/chatv2/ipc';
 import { formQuestions, replyFromAnswers } from '../../../../shared/chatv2/questions';
-import type { TurnOutcome } from '../../../../shared/chatv2/session';
+import type { ApprovalRequest, TurnOutcome } from '../../../../shared/chatv2/session';
 import { questionPromptTitle } from '../../../../shared/chatv2/userQuestion';
 import type { NativeDecisionOutcome, NativeDecisionReply } from '../../../approvals/types';
 import { whichOnPath } from '../../../web/agentLaunch';
 import { gateInputIsCritical } from '../../../hooks/HookIngest';
-import { approvalRequest } from '../approvalRequest';
+import { approvalRequest, unshownReason, type ApprovalText } from '../approvalRequest';
 import { ChildBackend } from '../childBackend';
 import { McpGate } from '../mcpGate';
 import { asRecord, attachedFilesNote, parseJsonLine } from '../claude/claudeProtocol';
@@ -47,6 +48,7 @@ import {
   codexQuestions,
   codexVersionFromUserAgent,
   codexVersionSupported,
+  commandJudged,
   commandRequest,
   commandSummary,
   denyDecision,
@@ -116,6 +118,8 @@ export class CodexDriver implements ChatV2Driver {
   private threadId = '';
   private nextRpcId = 0;
   private revisions = 0;
+  /** Request ids and revisions start again in every process. */
+  private readonly nonce = randomBytes(8).toString('hex');
   // Client calls use their own string ids (`wmux-<n>`), apart from the server's request ids.
   private readonly calls = new Map<string, { resolve: (result: unknown) => void; reject: (error: Error) => void }>();
   private initialized = false;
@@ -722,6 +726,15 @@ export class CodexDriver implements ChatV2Driver {
     this.emit({ type: 'status', text: why });
   }
 
+  /** The whole request as its card carries it, or the reason it cannot be shown. */
+  private written(requestId: string, revision: string, write: () => ApprovalText): { request: ApprovalRequest } | { why: string } {
+    try {
+      return { request: approvalRequest(write(), { requestId, revision, driver: this.nonce }) };
+    } catch (error) {
+      return { why: unshownReason(error) };
+    }
+  }
+
   private nextRevision(): string {
     this.revisions += 1;
     return String(this.revisions);
@@ -762,10 +775,17 @@ export class CodexDriver implements ChatV2Driver {
       case 'item/commandExecution/requestApproval': {
         const deny = denyDecision(params.availableDecisions);
         const revision = this.nextRevision();
+        const written = this.written(requestId, revision, () => commandRequest(params, this.cwd));
+        if ('why' in written) {
+          this.settled.add(requestId);
+          this.reply(id, { decision: deny });
+          this.emit({ type: 'status', text: `Codex asked to run a command and was refused: ${written.why}.` });
+          return;
+        }
+        const { request } = written;
         this.pending.set(requestId, { kind: 'command', rpcId: id, deny, revision });
         const command = str(params.command);
-        const request = approvalRequest(commandRequest(params, this.cwd), revision);
-        sink.decision({ kind: 'permission', requestId, revision, question: 'Run this command?', toolName: 'Shell', summary: commandSummary(params), request, critical: gateInputIsCritical({ tool_input: params }), ...(deny === 'cancel' ? { denyLabel: CODEX_CANCEL_LABEL } : {}) });
+        sink.decision({ kind: 'permission', requestId, revision, question: 'Run this command?', toolName: 'Shell', summary: commandSummary(params), request, critical: gateInputIsCritical({ tool_input: commandJudged(params) }), ...(deny === 'cancel' ? { denyLabel: CODEX_CANCEL_LABEL } : {}) });
         this.emit({ type: 'approval.requested', requestId, title: command || 'Run a command', kind: 'execute', ...(itemId ? { callId: itemId } : {}), ...(command ? { preview: { kind: 'shell', command } } : {}), request });
         return;
       }
@@ -788,8 +808,15 @@ export class CodexDriver implements ChatV2Driver {
           return;
         }
         const revision = this.nextRevision();
+        const written = this.written(requestId, revision, () => permissionsRequest(params, card.lines, this.cwd));
+        if ('why' in written) {
+          this.settled.add(requestId);
+          this.reply(id, { permissions: {}, scope: 'turn' });
+          this.emit({ type: 'status', text: `Codex asked for more permissions and was refused (${written.why}).` });
+          return;
+        }
+        const { request } = written;
         this.pending.set(requestId, { kind: 'permissions', rpcId: id, grant: card.grant, revision });
-        const request = approvalRequest(permissionsRequest(params, card.lines, this.cwd), revision);
         sink.decision({ kind: 'permission', requestId, revision, question: 'Allow these permissions for this turn?', toolName: 'Permissions', summary: card.summary, request, critical: gateInputIsCritical({ tool_input: params }) });
         this.emit({ type: 'approval.requested', requestId, title: `Grant permissions for this turn: ${card.summary}`, kind: 'other', request });
         return;
@@ -824,8 +851,13 @@ export class CodexDriver implements ChatV2Driver {
       return;
     }
     pending.revision = this.nextRevision();
+    const written = this.written(requestId, pending.revision, () => fileChangeRequest(changes ?? [], pending.params));
+    if ('why' in written) {
+      this.withdraw(requestId, pending, `Codex asked to change files and was refused: ${written.why}.`);
+      return;
+    }
+    const { request } = written;
     const preview = changes?.length ? fileChangePreview(changes) : undefined;
-    const request = approvalRequest(fileChangeRequest(changes ?? [], pending.params), pending.revision);
     this.sink?.decision({
       kind: 'permission',
       requestId,

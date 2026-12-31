@@ -107,7 +107,12 @@ export class FakeCodex {
   }
 
   out(message: Record<string, unknown>): void {
-    this.child?.stdout.write(`${JSON.stringify(message)}\n`);
+    this.raw(JSON.stringify(message));
+  }
+
+  /** One stdout line as it is. */
+  raw(line: string): void {
+    this.child?.stdout.write(`${line}\n`);
   }
 
   /** A notification on the started thread. */

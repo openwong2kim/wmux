@@ -5,12 +5,12 @@ import { applyHarnessEvent } from '../../../../shared/chatv2/apply';
 import type { HarnessEvent } from '../../../../shared/chatv2/harnessEvents';
 import { CHATV2_APPROVAL_REQUEST_BYTES, CHATV2_MAX_EVENT_BYTES, utf8Bytes } from '../../../../shared/chatv2/limits';
 import { newChatSession } from '../../../../shared/chatv2/session';
-import { approvalRequest } from '../approvalRequest';
+import { approvalRequest, readableJson } from '../approvalRequest';
 import { boundEvent } from '../eventBatcher';
 
 describe('boundEvent on an approval', () => {
   const asks = (text: string): HarnessEvent =>
-    ({ type: 'approval.requested', requestId: 'r1', title: 'mcp__ops__run', request: approvalRequest({ tool: 'mcp__ops__run', text, incomplete: [] }) });
+    ({ type: 'approval.requested', requestId: 'r1', title: 'mcp__ops__run', request: approvalRequest({ tool: 'mcp__ops__run', text, incomplete: [] }, { requestId: 'r1' }) });
   const fold = (event: HarnessEvent, uncapped = false) =>
     applyHarnessEvent(newChatSession({ id: 'c1', harness: 'claude', cwd: '/repo' }), { seq: 1, at: 1_000, event }, { uncapped }).blocks[0]!;
 
@@ -26,13 +26,35 @@ describe('boundEvent on an approval', () => {
     }
   });
 
-  it('gives another digest to another text, flag or revision, and the same one to the same', () => {
+  it('gives another digest to another text, flag, request, revision or driver, and the same one to the same', () => {
     const base = { tool: 'Bash', text: 'ls', incomplete: [] };
+    const card = { requestId: '3', revision: '1', driver: 'a' };
     const digests = [
-      approvalRequest(base), approvalRequest(base, '1'), approvalRequest(base, '2'), approvalRequest({ ...base, text: 'ls ' }),
-      approvalRequest({ ...base, tool: 'Shell' }), approvalRequest({ ...base, unsandboxed: true }), approvalRequest({ ...base, incomplete: ['missing'] }),
+      approvalRequest(base, card), approvalRequest(base, { ...card, requestId: '4' }), approvalRequest(base, { ...card, revision: '2' }),
+      approvalRequest(base, { ...card, driver: 'b' }), approvalRequest({ ...base, text: 'ls ' }, card), approvalRequest({ ...base, tool: 'Shell' }, card),
+      approvalRequest({ ...base, unsandboxed: true }, card), approvalRequest({ ...base, incomplete: ['missing'] }, card),
     ].map((request) => request.digest);
     expect(new Set(digests).size).toBe(digests.length);
-    expect(approvalRequest(base, '1').digest).toBe(digests[1]);
+    expect(approvalRequest(base, { ...card }).digest).toBe(digests[0]);
+  });
+});
+
+describe('readableJson', () => {
+  it('indents, unless depth would make that many times as long', () => {
+    const plain = { path: '/w/a.txt', edits: [{ old: 'a', new: 'b' }, { old: 'c', new: 'd' }], n: 3, none: {}, list: [] };
+    expect(readableJson(plain)).toBe(JSON.stringify(plain, null, 2));
+    const wide = { items: Array.from({ length: 2_000 }, (_, i) => ({ id: i, name: `item ${i}` })) };
+    expect(readableJson(wide)).toBe(JSON.stringify(wide, null, 2));
+    let deep: unknown = Array.from({ length: 1_000 }, () => 1);
+    for (let i = 0; i < 1_000; i++) deep = [deep];
+    expect(readableJson(deep)).toBe(JSON.stringify(deep));
+  });
+
+  it('is never longer than four times the compact form, past the first 4 KiB', () => {
+    for (let depth = 1; depth < 400; depth += 13) {
+      let value: unknown = Array.from({ length: 50 }, (_, i) => ({ i }));
+      for (let i = 0; i < depth; i++) value = { a: value };
+      expect(readableJson(value).length).toBeLessThanOrEqual(Math.max(4_096, 4 * JSON.stringify(value).length));
+    }
   });
 });
