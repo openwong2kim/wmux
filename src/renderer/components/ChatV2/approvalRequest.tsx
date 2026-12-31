@@ -148,23 +148,23 @@ function Marked({ text }: { text: string }) {
   );
 }
 
-/** The input's fields, when `text` is a JSON object and nothing else: writing them out again gives the same text. */
+/** The input's fields, when `text` is a JSON object and nothing else: writing them out again gives the same text (compact when the daemon found it too large to indent). */
 export function requestFields(tool: string, text: string): Array<[string, unknown]> | null {
   if (SHELLS.has(tool) || !text.startsWith('{')) return null;
   try {
     const input = JSON.parse(text) as Record<string, unknown>;
     const fields = Object.entries(input);
-    return fields.length && JSON.stringify(input, null, 2) === text ? fields : null;
+    return fields.length && (JSON.stringify(input, null, 2) === text || JSON.stringify(input) === text) ? fields : null;
   } catch { return null; }
 }
 
 const SHORT_JSON = 80;
 
 /** A string as it is, unless its quotes say something: that it is empty or ends in a space, or (`string` unknown) that it is no number, list or flag. */
-function fieldText(value: unknown, string: boolean): string {
+function fieldText(value: unknown, string: boolean, indent: boolean): string {
   if (typeof value !== 'string') {
     const line = JSON.stringify(value);
-    return line.length <= SHORT_JSON ? line : JSON.stringify(value, null, 2);
+    return !indent || line.length <= SHORT_JSON ? line : JSON.stringify(value, null, 2);
   }
   if (value.includes('\n')) return value;
   return value === '' || /\s$/.test(value) || (!string && /^(?:true|false|null)$|^[-\d["{]/.test(value)) ? JSON.stringify(value) : value;
@@ -199,7 +199,7 @@ export const RequestText = memo(function RequestText({ tool, text, commandChars 
         const [label, kind] = known[name] ?? [];
         return (
           <Field key={name} name={name} kind={kind} label={label ?? <Marked text={/^[\w.-]+$/.test(name) ? name : JSON.stringify(name)} />}>
-            <Marked text={fieldText(value, !!label)} />
+            <Marked text={fieldText(value, !!label, text.startsWith('{\n'))} />
           </Field>
         );
       })}

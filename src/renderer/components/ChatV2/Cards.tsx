@@ -46,6 +46,9 @@ export function useArmed(requestId: string): boolean {
   return armed;
 }
 
+/** One text of one request: what a card, its press delay and what was read of it belong to. */
+export const approvalKey = (block: Block): string => [block.approval!.requestId, block.approval!.request?.digest].filter(Boolean).join(':');
+
 type Answer = (requestId: string, decision: 'allow' | 'deny', answers?: FormAnswers, digest?: string) => Promise<boolean>;
 
 /** An edit's lines, as its row and its approval's Details show them. */
@@ -141,8 +144,9 @@ const MOD_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navig
  * Allow works once the end of the whole text was on the screen, whichever way
  * it is pressed (`answer`), and names that text by its digest. A request the
  * block holds only a part of is read when the reader asks for it. Deny and Esc
- * always work. The caller keys the card on the digest: a request raised again
- * with another text starts over, press delay included.
+ * always work. The caller keys the card on `approvalKey`: a request raised
+ * again with another text, or another request with the same text, starts over,
+ * press delay included.
  *
  * Focus moves to the default answer only in the active pane, and only when
  * focus is already in this chat and not in a text field: never out of the
@@ -159,7 +163,7 @@ const MOD_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navig
 export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onReadBody }: { block: Block; cwd: string; active: boolean; waiting?: number; onAnswer: Answer; onReadBody?: ReadBody }) {
   const approval = block.approval!;
   const { request } = approval;
-  const armed = useArmed(request?.digest ?? approval.requestId);
+  const armed = useArmed(approvalKey(block));
   const [sending, setSending] = useState(false);
   const [answered, setAnswered] = useState(false);
   const [details, setDetails] = useState(false);

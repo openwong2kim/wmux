@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalRequest, Block } from '../../../../shared/chatv2/session';
 import { utf8Bytes } from '../../../../shared/chatv2/limits';
-import { PinnedApproval } from '../Cards';
+import { approvalKey, PinnedApproval } from '../Cards';
 import { isDestructive, requestFields } from '../approvalRequest';
 import type { BodyRead } from '../controller';
 import { endOnScreen } from './seenEnd';
@@ -36,12 +36,12 @@ const asks = (text: string, over: Partial<ApprovalRequest> = {}): ApprovalReques
 /** The block holds the first part of it, as the fold leaves a long one. */
 const cutOf = (text: string, over: Partial<ApprovalRequest> = {}): ApprovalRequest => asks(text.slice(0, 20), { bytes: utf8Bytes(text), ...over });
 
-async function show(request: ApprovalRequest | undefined, arm = true): Promise<void> {
-  const block = { id: '1.1', role: 'tool', text: 'x', tool: { title: 'x', kind: 'execute', preview: { kind: 'shell', command: 'x' } }, approval: { requestId: 'r1', requestedAt: 0, request } } as unknown as Block;
+async function show(request: ApprovalRequest | undefined, arm = true, requestId = 'r1'): Promise<void> {
+  const block = { id: '1.1', role: 'tool', text: 'x', tool: { title: 'x', kind: 'execute', preview: { kind: 'shell', command: 'x' } }, approval: { requestId, requestedAt: 0, request } } as unknown as Block;
   await act(async () => root.render(
     <div className="wmux-chatv2">
       <div tabIndex={-1} className="wmux-chatv2-viewport" data-log />
-      <PinnedApproval key={request?.digest} block={block} cwd="/repo" active onAnswer={onAnswer} onReadBody={onReadBody} />
+      <PinnedApproval key={approvalKey(block)} block={block} cwd="/repo" active onAnswer={onAnswer} onReadBody={onReadBody} />
     </div>));
   if (arm) await act(async () => { vi.advanceTimersByTime(1_600); });
 }
@@ -96,6 +96,22 @@ describe('allowing what an approval asks', () => {
     await act(async () => { vi.advanceTimersByTime(1_600); });
     await press(allow());
     expect(onAnswer).toHaveBeenLastCalledWith('r1', 'allow', undefined, second.digest);
+  });
+
+  it('starts over for another request with the same text and digest', async () => {
+    const same = cutOf('a long request, the same twice');
+    onReadBody.mockResolvedValue({ text: 'a long request, the same twice' });
+    await show(same, true, 'twin-1');
+    await press(q('[data-chatv2-read-all]')!);
+    expect(allow().disabled).toBe(false);
+    await show(same, false, 'twin-2');
+    expect(text()).toBe('a long request, the s'.slice(0, 20));
+    expect([deny().disabled, allow().disabled]).toEqual([true, true]);
+    await act(async () => { vi.advanceTimersByTime(1_600); });
+    expect([deny().disabled, allow().disabled]).toEqual([false, true]);
+    await press(q('[data-chatv2-read-all]')!);
+    await press(allow());
+    expect(onAnswer.mock.calls).toEqual([['twin-2', 'allow', undefined, same.digest]]);
   });
 
   it('allows nothing while the change has not arrived', async () => {
@@ -207,6 +223,10 @@ describe('what the card shows', () => {
     await show(asks(JSON.stringify(odd, null, 2), { tool: 'mcp__mail__send' }));
     expect([...host.querySelectorAll('[data-field]')].map((f) => f.textContent)).toEqual(['"to\u27e8U+202E\u27e9""true"', 'n1', 'list["x"]']);
     expect(q('.wmux-chatv2-card-title')!.textContent).toBe('Allow mcp__mail__send?');
+    // Written without line breaks when it is too large for them: the same fields, nothing indented again.
+    const list = Array.from({ length: 40 }, (_, n) => n);
+    await show(asks(JSON.stringify({ list, note: 'a' }), { tool: 'mcp__x__y' }));
+    expect([...host.querySelectorAll('[data-field] > :last-child')].map((f) => f.textContent)).toEqual([JSON.stringify(list), 'a']);
     // Not what the daemon writes for an input, or a command that only looks like one.
     expect(requestFields('mcp__x', '{"a":1,"a":2}')).toBeNull();
     expect(requestFields('Bash', '{\n  "a": 1\n}')).toBeNull();

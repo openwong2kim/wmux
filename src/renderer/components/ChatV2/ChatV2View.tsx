@@ -6,7 +6,7 @@ import { Composer, dequeueMessage, enqueueMessage, moveDraft, QueuedMessages, re
 import { clientMessageId } from './controller';
 import { shortDir } from '../../utils/shortDir';
 import { FindBar } from './FindBar';
-import { PinnedApproval } from './Cards';
+import { approvalKey, PinnedApproval } from './Cards';
 import { rowHolds, transcriptRows, type RowCache, type TranscriptRow } from './rows';
 import { S } from './strings';
 import { OpenScope, TranscriptRowView, type TranscriptActions } from './Transcript';
@@ -461,7 +461,7 @@ export default function ChatV2View({ paneId, active, onTerminal, cwd }: {
         ) : (
           <>
           <QueuedMessages draftKey={draftKey} deliveringId={deliveringId} queuedLabel={t('chat.queued')} />
-          {pendingApproval && <PinnedApproval key={`${pendingApproval.approval!.requestId}:${pendingApproval.approval!.request?.digest ?? ''}`} block={pendingApproval} cwd={view.session.cwd} active={active} waiting={waitingApprovals.length} onAnswer={actions.answer} onReadBody={actions.body} />}
+          {pendingApproval && <PinnedApproval key={approvalKey(pendingApproval)} block={pendingApproval} cwd={view.session.cwd} active={active} waiting={waitingApprovals.length} onAnswer={actions.answer} onReadBody={actions.body} />}
           <Composer
             key={`${binding.chatSessionId}:${draftRev}`}
             paneId={paneId}
