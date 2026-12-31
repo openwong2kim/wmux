@@ -359,23 +359,23 @@ export function BotToday({ row, liveWorkers, t, workerLines = true }: { row: Fac
 
   return (
     <div className="text-[12px]" data-bots-profile-today>
-        <ul className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2 gap-y-0.5 tabular-nums">
-          {view.lines.filter((line) => workerLines || (line.id !== 'workerTime' && line.id !== 'workers')).map((line) => {
-            const { label, value } = lineText(line, t, liveWorkers, inReviewTasks);
-            return (
-              <li
-                key={line.id}
-                data-bots-today-line={line.id}
-                data-reached={line.reached ? 'true' : undefined}
-                {...(line.id === 'cost' ? { title: t('botsPage.profile.today.costHint') } : {})}
-                className={`col-span-2 grid grid-cols-subgrid ${line.reached ? 'text-[var(--accent-yellow)]' : 'text-[var(--text-sub)]'}`}
-              >
-                <span className={`whitespace-nowrap ${line.reached ? '' : 'text-[var(--text-muted)]'}`}>{label}</span>
-                <span {...(line.id === 'turnsDay' ? { 'data-bots-profile-turns': '' } : {})}>{value}</span>
-              </li>
-            );
-          })}
-        </ul>
+      <ul className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2 gap-y-0.5 tabular-nums">
+        {view.lines.filter((line) => workerLines || (line.id !== 'workerTime' && line.id !== 'workers')).map((line) => {
+          const { label, value } = lineText(line, t, liveWorkers, inReviewTasks);
+          return (
+            <li
+              key={line.id}
+              data-bots-today-line={line.id}
+              data-reached={line.reached ? 'true' : undefined}
+              {...(line.id === 'cost' ? { title: t('botsPage.profile.today.costHint') } : {})}
+              className={`col-span-2 grid grid-cols-subgrid ${line.reached ? 'text-[var(--accent-yellow)]' : 'text-[var(--text-sub)]'}`}
+            >
+              <span className={`whitespace-nowrap ${line.reached ? '' : 'text-[var(--text-muted)]'}`}>{label}</span>
+              <span {...(line.id === 'turnsDay' ? { 'data-bots-profile-turns': '' } : {})}>{value}</span>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

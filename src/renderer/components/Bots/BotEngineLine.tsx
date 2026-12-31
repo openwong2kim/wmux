@@ -299,40 +299,40 @@ export function BotEngineLine({ row, t, port: given }: { row: FactoryBotRow; t: 
 
   return (
     <div data-bots-profile-engine>
-        {!editable || shown === null ? (
-          <span data-testid="bots-profile-engine-value" className="text-[var(--text-main)]">{engineName(row.bot.engine, t)}</span>
-        ) : (
-          <EngineSelect
-            testId="bots-profile-engine"
-            label={label}
-            value={shown}
-            onPick={pick}
-            status={my.status}
-            disabled={pending !== null}
-            botId={row.bot.id}
-            t={t}
+      {!editable || shown === null ? (
+        <span data-testid="bots-profile-engine-value" className="text-[var(--text-main)]">{engineName(row.bot.engine, t)}</span>
+      ) : (
+        <EngineSelect
+          testId="bots-profile-engine"
+          label={label}
+          value={shown}
+          onPick={pick}
+          status={my.status}
+          disabled={pending !== null}
+          botId={row.bot.id}
+          t={t}
+        />
+      )}
+      {error && <p role="alert" className="mt-1 text-[11px] text-[var(--accent-red)]">{error}</p>}
+      {editable && <MyHermesUnsupportedLine status={my.status} t={t} />}
+      {onHermes && port.readiness && <HermesReadinessRow readiness={readiness} checking={checking} recheck={recheck} port={port} t={t} />}
+      {ownProfile !== null && port.myHermes && <MyHermesReadinessRow readiness={my.readiness} checking={my.checking} recheck={my.recheck} profile={ownProfile} t={t} />}
+      {staged && (
+        <div className="mt-1.5">
+          <InlineConfirm
+            text={staged.engine === 'my-hermes'
+              ? t('botsPage.engine.myHermesSwitchConfirm', { name: row.bot.name })
+              : t('botsPage.engine.switchConfirm', { name: row.bot.name })}
+            confirmLabel={staged.engine === 'my-hermes' ? t('botsPage.engine.useMyHermes') : t('botsPage.engine.switch')}
+            cancelLabel={t('settings.factory.cancel')}
+            busy={false}
+            tone="primary"
+            testId="bots-profile-engine-switch"
+            onConfirm={() => void save(staged)}
+            onCancel={() => setStaged(null)}
           />
-        )}
-        {error && <p role="alert" className="mt-1 text-[11px] text-[var(--accent-red)]">{error}</p>}
-        {editable && <MyHermesUnsupportedLine status={my.status} t={t} />}
-        {onHermes && port.readiness && <HermesReadinessRow readiness={readiness} checking={checking} recheck={recheck} port={port} t={t} />}
-        {ownProfile !== null && port.myHermes && <MyHermesReadinessRow readiness={my.readiness} checking={my.checking} recheck={my.recheck} profile={ownProfile} t={t} />}
-        {staged && (
-          <div className="mt-1.5">
-            <InlineConfirm
-              text={staged.engine === 'my-hermes'
-                ? t('botsPage.engine.myHermesSwitchConfirm', { name: row.bot.name })
-                : t('botsPage.engine.switchConfirm', { name: row.bot.name })}
-              confirmLabel={staged.engine === 'my-hermes' ? t('botsPage.engine.useMyHermes') : t('botsPage.engine.switch')}
-              cancelLabel={t('settings.factory.cancel')}
-              busy={false}
-              tone="primary"
-              testId="bots-profile-engine-switch"
-              onConfirm={() => void save(staged)}
-              onCancel={() => setStaged(null)}
-            />
-          </div>
-        )}
+        </div>
+      )}
     </div>
   );
 }
