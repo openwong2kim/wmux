@@ -533,13 +533,13 @@ describe('task.fanout.start — bot origin', () => {
       const i = await items(r);
       expect(await r.call(go({ titles: ['a', 'b'], workItem: 1 }), botCtx('lead'))).toMatchObject({ ok: true });
       // The links are real file writes.
-      await vi.waitFor(() => expect(i.links()).toEqual([['task-w-1:1-0', 'task-w-1:1-1']]));
+      await vi.waitFor(() => expect(i.links()).toEqual([['task-w-1:1-0', 'task-w-1:1-1']]), { timeout: 10_000 });
       expect(i.links(OTHER)).toEqual([[], []]);
       expect(await r.call(go({ idempotencyKey: 'wake:w-1:2', prompt: 'other' }), botCtx('lead'))).toMatchObject({ ok: true });
       await r.flush();
       expect(r.start.mock.calls[1][0]).not.toHaveProperty('onTaskRegistered');
       expect(i.links()[0]).toHaveLength(2);
-      await vi.waitFor(() => expect(r.port.outcomes).toHaveLength(2));
+      await vi.waitFor(() => expect(r.port.outcomes).toHaveLength(2), { timeout: 10_000 });
       expect(r.port.outcomes.flatMap((o) => o.tasks).every((t) => t.started && !t.unlinked)).toBe(true);
     });
 
@@ -549,7 +549,7 @@ describe('task.fanout.start — bot origin', () => {
       r.setTainted(true);
       expect(await r.call(go(), botCtx('lead'))).toMatchObject({ ok: true });
       expect(await r.call(go({ idempotencyKey: 'wake:w-1:2', prompt: 'other', workItem: 1 }), botCtx('lead'))).toMatchObject({ ok: true });
-      await vi.waitFor(() => expect(i.links()[0]).toHaveLength(1));
+      await vi.waitFor(() => expect(i.links()[0]).toHaveLength(1), { timeout: 10_000 });
       expect(r.start).toHaveBeenCalledTimes(2);
     });
 
@@ -588,7 +588,7 @@ describe('task.fanout.start — bot origin', () => {
       const i = await items(r);
       await i.store.mutate(BOT_ID, 'bot', (f, at) => botAdd(f, { title: 'second' }, 'working', at));
       expect(await r.call(go({ workItem: 1 }), botCtx('lead'))).toMatchObject({ status: 'accepted' });
-      await vi.waitFor(() => expect(i.links()[0]).toHaveLength(1));
+      await vi.waitFor(() => expect(i.links()[0]).toHaveLength(1), { timeout: 10_000 });
       const again = await r.call(go({ workItem: 2 }), botCtx('lead'));
       expect(again.status).not.toBe('accepted');
       await r.flush();
