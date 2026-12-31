@@ -112,6 +112,7 @@ import { awaitsReconcile, requestReconcile } from './reconcileRequest';
 import { adoptTerminal, parkTerminal, restoreParkedViewport, type ParkedTerminal } from '../terminal/terminalPark';
 import { toPlatformClipboardText } from '../../shared/clipboardText';
 import { captureColdFrame, clearPersistedColdFrames, coldFrameFits, dropColdFrame, persistColdFrames, splitTrailingEscape, takeColdFrame, WarmFrameSwap, COLD_FRAME_MAX_ENTRIES, FULL_RESET, REPAINT_BEGIN, REPAINT_END, type ColdFrame } from '../terminal/coldFrame';
+import { botsTerminalToggle } from '../components/Bots/botsTerminalKey';
 
 // One detector for every pane in this renderer: the ESC-pair state is keyed by
 // ptyId, and a per-mount instance would lose a double-tap split across a remount.
@@ -3283,6 +3284,9 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
             && !useStore.getState().inspectModeActive) {
           return false; // let DOM bubble to useComposeShortcut
         }
+      } else if (shortcut === 'toggleBotsTerminal' && botsTerminalToggle() === null) {
+        // No shortcut without a terminal to show on the Bots page: it goes on
+        // below as any other Ctrl+Shift combo, never as ^T to the pane.
       } else if (shortcut === 'mentionAgent') {
         // Same gate as useKeyboard: claimed only in the active agent pane's own
         // terminal. In a shell — or a floating pane / brain embed while a leaf

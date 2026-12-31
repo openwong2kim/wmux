@@ -65,6 +65,7 @@ import {
   builtinCombosFor,
   comboFromEvent,
   concreteCombo,
+  effectiveBindings,
   defaultRowsFor,
   displayCombo,
   isPluginPageShortcut,
@@ -5199,6 +5200,7 @@ export function TabShortcuts() {
   // Palette commands that ship with no key: listed so a key given to one (here
   // or from the palette) can be seen, changed and taken off again.
   const unsetLabel = t('settings.sc.unset');
+  const inForce = new Set(effectiveBindings(platform, shortcutOverrides).map((b) => b.action));
   // Each plugin rail page is one too, plus any page that still holds a key
   // after its plugin went away, so that key can be taken off.
   const pluginPages = railPagePlugins(plugins).map((p) => pluginPageShortcut(p.name));
@@ -5250,10 +5252,13 @@ export function TabShortcuts() {
           const override = shortcutOverrides[entry.action];
           const disabled = override === null;
           const combo = typeof override === 'string' ? override : concreteCombo(entry, platform);
+          // Its default key was already the user's for something else.
+          const yielded = override === undefined && !inForce.has(entry.action);
           return (
             <KbdRow
               key={entry.action}
-              keys={displayCombo(combo, platform)}
+              keys={yielded ? unsetLabel : displayCombo(combo, platform)}
+              unset={yielded}
               description={describe(entry.action)}
               // #1152 — a built-in can be switched off; the key then passes
               // through to the terminal (Codex Ctrl+T, a TUI's Alt+Up, …).

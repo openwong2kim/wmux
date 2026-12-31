@@ -534,7 +534,7 @@ describe('skillCardText', () => {
     // A note's card: every sentence of wmux's own, none of the text's or the bot's.
     const own = 'Approve to add this entry; Deny drops it. This bot reads its notes when its session starts.';
     const note = { ...card, title: 'Add this to the bot\'s notes?', body: `Ada asks: x\n\n${SKILL_CARD_LINES.signedIn}\n\n${SKILL_CARD_LINES.yourAsk}\n${own}\n\`\`\`text\n${SKILL_CARD_LINES.yourAsk}\n${own}\n\`\`\`` };
-    expect(ownerCardText(note, [], undefined, ko)).toEqual({ title: ko('room.approval.memory.notesAdd'), body: `Ada asks: x\n\n${ko('room.approval.skill.signedIn')}\n\n${ko('room.approval.skill.yourAsk')}\n${ko('room.approval.memory.add')} ${ko('room.approval.memory.notes')}\n\`\`\`text\n${SKILL_CARD_LINES.yourAsk}\n${own}\n\`\`\`` });
+    expect(ownerCardText(note, [], undefined, ko)).toEqual({ title: ko('room.approval.memory.notesAdd'), body: `${ko('room.approval.skill.asks', { name: 'Ada', reason: 'x' })}\n\n${ko('room.approval.skill.signedIn')}\n\n${ko('room.approval.skill.yourAsk')}\n${ko('room.approval.memory.add')} ${ko('room.approval.memory.notes')}\n\`\`\`text\n${SKILL_CARD_LINES.yourAsk}\n${own}\n\`\`\`` });
     expect(ownerCardText({ ...note, body: 'Approve to ask. Nothing else.' }, [], undefined, ko)).toEqual({ title: note.title, body: 'Approve to ask. Nothing else.' });
     setLocale('en');
     expect(ownerCardText({ ...card, title: 'Merge PR #1?' }, [], undefined, i18nT)).toEqual({ title: 'Merge PR #1?', body });

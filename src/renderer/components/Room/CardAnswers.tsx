@@ -4,7 +4,7 @@
 // HQ room's pinned plan, a proposal in the room timeline, and both in a Bots
 // conversation. A plan takes Approve (the one primary), Edit and Decline; an
 // edit opens the owner's revised plan in place and is sent as an approval
-// with edits. A proposal takes Approve and Decline (both secondary). Every
+// with edits. A proposal takes Approve (primary) and Decline. Every
 // answer goes through room:resolve with the words the proposing role reads.
 import { useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -117,7 +117,7 @@ export function ProposalAnswers({ card, workspaceId, t, api }: { card: RoomCardD
   return (
     <div data-card-answers="proposal" className="mt-1.5 flex flex-wrap items-center gap-1.5">
       <Button size="sm" variant="secondary" data-testid="room-proposal-decline" disabled={busy} onClick={() => void answer(PROPOSAL_RESOLUTION.decline)}>{t('room.hq.decline')}</Button>
-      <Button size="sm" variant="secondary" data-testid="room-proposal-approve" disabled={busy} onClick={() => void answer(PROPOSAL_RESOLUTION.approve)}>{t('room.hq.approve')}</Button>
+      <Button size="sm" variant="primary" data-testid="room-proposal-approve" disabled={busy} onClick={() => void answer(PROPOSAL_RESOLUTION.approve)}>{t('room.hq.approve')}</Button>
       {error && <p role="alert" className="basis-full text-[11px] text-[var(--accent-red)]">{error}</p>}
     </div>
   );

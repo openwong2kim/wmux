@@ -2,6 +2,7 @@
 // reads in the reader's language there too, not only in the chat.
 import { describe, expect, it } from 'vitest';
 import type { RoomCard } from '../../../../shared/room';
+import { MEMORY_CARD_WORDS } from '../../../../shared/botSkill';
 import { conversationPreview } from '../BotsPage';
 import type { Conversation } from '../botsModel';
 
@@ -24,5 +25,11 @@ describe('conversationPreview', () => {
     expect(conversationPreview(chat(app), t, [])).toBe('appRequest.card {"app":"Gmail"}');
     expect(conversationPreview(chat(card, app), t, [])).toBe('appRequest.card {"app":"Gmail"}');
     expect(conversationPreview(chat(app, card), t, [])).toBe('room.notice.key.ask {"keys":"NPM_TOKEN"}');
+  });
+
+  it('a note card\'s title is in the reader\'s language, as on the card', () => {
+    const note = { ...card, notice: undefined, title: MEMORY_CARD_WORDS.notesAdd, body: `Dev asks: Keep this in my notes, as you asked.\n\n${MEMORY_CARD_WORDS.add} ${MEMORY_CARD_WORDS.notes}` } as RoomCard;
+    const chat = (last: RoomCard): Conversation => ({ kind: 'bot', last } as unknown as Conversation);
+    expect(conversationPreview(chat(note), t, [])).toBe('room.approval.memory.notesAdd');
   });
 });

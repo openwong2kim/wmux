@@ -462,6 +462,49 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
   return { title: t(titleKey, vars), body: wordedBody ? t(bodyKey, vars) : (card.body ?? '') };
 }
 
+/** The notices whose own title is no plain sentence with what the owner needs
+ *  (what happened, until when, what to do): their line in a chat, by the args
+ *  it names. The title and the body, the phone's words too, stay behind
+ *  Details. */
+const NOTICE_LINES: ReadonlyMap<string, readonly string[]> = new Map([
+  ['conversation.refused', ['bot']],
+  ['worker.stopUnconfirmed', ['title']], ['worker.waiting', ['title']],
+  ['task.apart', ['title']], ['task.apartEmpty', ['title']], ['task.apartWaiting', ['title']], ['task.apartUnknown', []],
+  ['task.asks', ['title']], ['task.notLaunched', ['title']],
+  ['wake.apart', ['bot']], ['routine.workersDropped', ['bot']],
+  ['budget.turns', ['bot', 'time']], ['budget.hours', ['bot', 'time']], ['budget.heldAt', ['bot', 'time']], ['budget.heldManual', ['bot']],
+  ['app.declinedKept', ['app']], ['turn.unsettled', []],
+  ['wake.refused.routineBotWritten', []], ['wake.refused.routineOutsideDm', []], ['wake.refused.routineCleanUnknown', []],
+  ['wake.refused.routineTainted', []], ['wake.refused.roomDirtyPaused', []], ['wake.refused.notOwnerMessage', []],
+  ['wake.refused.outsideDm', []], ['wake.refused.notAttended', []], ['wake.refused.roomUnreadable', []], ['wake.refused.roomDirty', []],
+]);
+
+/** Which line of NOTICE_LINES a notice takes: most are its own code. */
+function noticeLineKey(code: string, args: Readonly<Record<string, string | number>>): string {
+  const timed = typeof args.until === 'number';
+  switch (code) {
+    case 'budget.exhausted':
+      if (!timed) return '';
+      return args.limit === 'turns_hour' || args.limit === 'turns_day' ? 'budget.turns' : args.limit === 'worker_hours_day' ? 'budget.hours' : '';
+    case 'budget.held': return timed ? 'budget.heldAt' : 'budget.heldManual';
+    case 'wake.refused': return `wake.refused.${args.refusal}`;
+    case 'task.inputRequired': return args.why === 'launchFailed' ? 'task.notLaunched' : INPUT_REQUIRED_WHY.has(String(args.why)) ? 'task.asks' : '';
+    default: return code;
+  }
+}
+
+/** A notice as the one plain sentence a chat shows (DESIGN.md › Bots ›
+ *  Notices), or null: its title is that sentence. Pure over `t`. */
+export function noticeLine(card: Pick<RoomCard, 'actor' | 'notice'>, t: T, now: number = Date.now()): string | null {
+  const notice = card.actor.kind === 'system' ? card.notice : undefined;
+  if (!notice) return null;
+  const args = notice.args ?? {};
+  const key = noticeLineKey(notice.code, args);
+  const vars: Record<string, string | number> = { ...args, ...(typeof args.until === 'number' ? { time: formatNoticeTime(args.until, now) } : {}) };
+  // A card written before it named its subject keeps its title.
+  return NOTICE_LINES.get(key)?.every((name) => vars[name] !== undefined) ? t(`botsPage.notice.${key}`, vars) : null;
+}
+
 const SKILL_CARD_LINE_KEYS: ReadonlyMap<string, string> = new Map(Object.entries(SKILL_CARD_LINES).map(([key, line]) => [line, `room.approval.skill.${key}`]));
 
 /** A skill's approval card with wmux's own words (its title and the lines
@@ -486,13 +529,34 @@ export function skillCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t
     if (file) return t('room.approval.skill.file', { file: file[1] });
     const app = /^This skill came from your (.+) bot on this computer\. Nothing loads until you approve it\.$/.exec(line);
     if (app) return t('room.approval.skill.app', { app: app[1] });
-    const at = line.indexOf(' asks: ');
-    return at > 0 ? t('room.approval.skill.asks', { name: line.slice(0, at), reason: line.slice(at + ' asks: '.length) }) : line;
+    return askedLine(line, t);
   });
   return { title: t(m[1] === 'Add' ? 'room.approval.skill.addTitle' : 'room.approval.skill.updateTitle', { skill: m[2], version: m[3] }), body: lines.join('\n') };
 }
 
-const MEMORY_CARD_KEYS: ReadonlyMap<string, string> = new Map(Object.entries(MEMORY_CARD_WORDS).map(([key, line]) => [line, `room.approval.memory.${key}`]));
+const MEMORY_CARD_KEYS: ReadonlyMap<string, string> = new Map([
+  ...Object.entries(MEMORY_CARD_WORDS).map(([key, line]): [string, string] => [line, `room.approval.memory.${key}`]),
+  ['Save this routine?', 'room.approval.why.routineTitle'],
+]);
+
+/** Why main asks, on a card the owner's own message led to
+ *  (main/factory/approvals.ts proposeOwnerAsked). */
+export const ASKED_WHY: ReadonlyMap<string, string> = new Map([
+  ['Keep this in my notes, as you asked.', 'room.approval.why.notes'],
+  ['Set up this routine you asked for.', 'room.approval.why.routine'],
+  ['Remember this about you, for every bot.', 'room.approval.why.profile'],
+  ['Learn this skill, as you asked.', 'room.approval.why.skill'],
+]);
+
+/** A card's first line, "<bot> asks: <why>", in the app's language: a why of
+ *  the bot's own stays as it wrote it. */
+function askedLine(line: string, t: T): string {
+  const at = line.indexOf(' asks: ');
+  if (at <= 0) return line;
+  const why = line.slice(at + ' asks: '.length);
+  const key = ASKED_WHY.get(why);
+  return t('room.approval.skill.asks', { name: line.slice(0, at), reason: key ? t(key) : why });
+}
 
 /** wmux's own line on such a card in the app's language, or null. What Approve
  *  does and who reads the entry are two sentences of one line. */
@@ -509,13 +573,14 @@ function savingLine(line: string, t: T): string | null {
 export function savingCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: T): { title: string; body: string } | null {
   if (card.kind !== 'approval' || !card.body?.split('\n').some((l) => savingLine(l, t) !== null)) return null;
   let fence = 0;
-  const lines = card.body.split('\n').map((line) => {
+  const lines = card.body.split('\n').map((line, i) => {
     if (fence > 0) {
       if (closesFence(line, fence)) fence = 0;
       return line;
     }
     fence = fenceOpenLength(line);
-    return (fence === 0 ? savingLine(line, t) : null) ?? line;
+    if (fence > 0) return line;
+    return savingLine(line, t) ?? (i === 0 ? askedLine(line, t) : line);
   });
   return { title: savingLine(card.title, t) ?? card.title, body: lines.join('\n') };
 }
@@ -527,6 +592,11 @@ export function appCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: 
   return m ? { title: t('appRequest.card', { app: m[1] }), body: card.body ?? '' } : null;
 }
 
+/** A card main words itself, in the reader's language; null for any other. */
+export function wordedCard(card: Pick<RoomCard, 'kind' | 'title' | 'body' | 'actor' | 'notice'>, t: T): { title: string; body: string } | null {
+  return noticeText(card, t) ?? skillCardText(card, t) ?? savingCardText(card, t) ?? appCardText(card, t) ?? routineCardText(card, t);
+}
+
 /** A card's title and body as the owner reads them: a factory system card
  *  in the reader's language (`t`, noticeText; a skill's approval card's own
  *  words too), a routine's schedule (not the
@@ -534,7 +604,7 @@ export function appCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: 
  *  role tag after a bot's name in what main wrote, and in a bot's own words
  *  the ids it cites shown as what they stand for (`labels`). Pure. */
 export function ownerCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body' | 'actor' | 'notice'>, botNames: readonly string[], labels?: IdLabels, t?: T): { title: string; body: string } {
-  const worded = t ? noticeText(card, t) ?? skillCardText(card, t) ?? savingCardText(card, t) ?? appCardText(card, t) ?? routineCardText(card, t) : null;
+  const worded = t ? wordedCard(card, t) : null;
   let title = worded?.title ?? card.title;
   let body = (worded?.body ?? card.body ?? '').trim();
   if (card.kind === 'routine') body = routineCardBody(body);

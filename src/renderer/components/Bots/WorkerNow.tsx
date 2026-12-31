@@ -8,7 +8,7 @@ import { useStore } from '../../stores';
 import { joinSteps, workerStep, type WorkerStep, type WorkerStepLine, type WorkerSteps, type WorkerStepsReply } from '../../../shared/workerNow';
 import { HOOK_RUNNING_TTL_MS } from '../../stores/selectors/fleet';
 import { FOCUS_RING } from '../focusRing';
-import { IconChevron } from '../icons';
+import { IconCheck } from '../icons';
 import { collectTerminalSurfaces } from '../../utils/paneTraversal';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -27,9 +27,13 @@ function useWorkerPty(workspaceId: string): string | undefined {
  *  tool. Any other state replaces it, and one not heard of again goes with the
  *  sidebar's (an agent that died sends no end), so an old line never stays. */
 export function useWorkerNow(workspaceId: string, running: boolean, targets: boolean, t: T): string | null {
-  const pty = useWorkerPty(workspaceId);
-  const step = useStore(useShallow((s) => (running && pty && s.agentClockMs - (s.surfaceActivityAt[pty] ?? 0) < HOOK_RUNNING_TTL_MS ? workerStep(s.surfaceActivity[pty]) : null)));
+  const step = useStepNow(workspaceId, running);
   return step && nowText(step, targets, t);
+}
+
+function useStepNow(workspaceId: string, running: boolean): WorkerStep | null {
+  const pty = useWorkerPty(workspaceId);
+  return useStore(useShallow((s) => (running && pty && s.agentClockMs - (s.surfaceActivityAt[pty] ?? 0) < HOOK_RUNNING_TTL_MS ? workerStep(s.surfaceActivity[pty]) : null)));
 }
 
 function nowText(step: WorkerStep, targets: boolean, t: T): string {
@@ -89,37 +93,42 @@ export function WorkerRowNow({ workspaceId, targets, t }: { workspaceId: string;
   return <span data-bots-worker-now title={text} className="mt-0.5 block truncate text-[11px] tabular-nums text-[var(--text-muted)]">{text}</span>;
 }
 
-/** On top of the worker's panel: the line now, and the steps folded. */
+/** Lines of the steps shown before Show more. */
+const STEPS_SHORT = 4;
+
+/** On top of the worker's panel: what it does now with how long it has been at
+ *  it, then its newest steps, the one still running marked. The transcript
+ *  holds no time per step, so only the whole has one. */
 export function WorkerPanelNow({ workspaceId, running, targets, t }: { workspaceId: string; running: boolean; targets: boolean; t: T }) {
-  const now = useWorkerNow(workspaceId, running, targets, t);
+  const step = useStepNow(workspaceId, running);
   const steps = useWorkerSteps(workspaceId, running);
-  const [open, setOpen] = useState(false);
+  const [all, setAll] = useState(false);
   const listId = useId();
   const count = stepsText(steps, t);
-  if (!now && !count) return null;
+  if (!step && !count) return null;
+  const lines = steps ? joinSteps(steps.recent) : [];
+  const shown = all ? lines : lines.slice(-STEPS_SHORT);
   return (
-    <div className="wmux-bots-worker-now" data-bots-worker-now aria-label={t('botsPage.steps.label')} role="group">
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text-main)]" title={now ?? undefined}>{now}</span>
-        {count && (
-          <button
-            type="button"
-            data-bots-worker-steps-toggle
-            aria-expanded={open}
-            aria-controls={open ? listId : undefined}
-            aria-label={`${count}. ${t(open ? 'botsPage.steps.hide' : 'botsPage.steps.show')}`}
-            onClick={() => setOpen((v) => !v)}
-            className={`wmux-bots-work-toggle shrink-0 tabular-nums ${FOCUS_RING}`}
-          >
-            {count}
-            <span aria-hidden="true" className={`wmux-bots-work-chevron ${open ? 'is-open' : ''}`}><IconChevron size={10} /></span>
-          </button>
-        )}
+    <div data-bots-worker-now aria-label={t('botsPage.steps.label')} role="group">
+      <div className="wmux-bots-worker-now">
+        <span className="block text-[12px] tabular-nums text-[var(--text-muted)]">{[step ? t('botsPage.steps.now') : null, count].filter(Boolean).join(' · ')}</span>
+        {step && <span className="block truncate font-semibold text-[var(--text-main)]" title={nowText(step, targets, t)}>{nowText(step, targets, t)}</span>}
       </div>
-      {open && steps && (
+      {shown.length > 0 && (
         <ol id={listId} className="wmux-bots-worker-steps" data-bots-worker-steps>
-          {joinSteps(steps.recent).map((line, i) => <li key={i} className="truncate">{stepText(line, targets, t)}</li>)}
+          {shown.map((line, i) => {
+            const now = i === shown.length - 1 && step?.verb === line.verb;
+            return (
+              <li key={lines.length - shown.length + i} aria-current={now ? 'step' : undefined}>
+                <span aria-hidden="true" className="inline-flex w-4 shrink-0 justify-center">{now ? <span className="wmux-bots-who-dot" /> : <IconCheck size={14} />}</span>
+                <span className="min-w-0 truncate">{stepText(line, targets, t)}</span>
+              </li>
+            );
+          })}
         </ol>
+      )}
+      {lines.length > STEPS_SHORT && (
+        <button type="button" data-bots-worker-steps-toggle aria-expanded={all} aria-controls={listId} onClick={() => setAll((v) => !v)} className={`wmux-bots-more ${FOCUS_RING}`}>{t(all ? 'room.showLess' : 'room.showMore')}</button>
       )}
     </div>
   );

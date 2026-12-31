@@ -6,7 +6,7 @@ import type { WorkItemView } from '../../../../shared/botWorkItem';
 import type { RoomCard, ThreadId } from '../../../../shared/room';
 import type { TimelineItem } from '../botsTimeline';
 import { withWorkflows } from '../botsWorkflow';
-import { chatWorkItems, countNewItems, itemCardView, oldestShown, withWorkItems } from '../botsItems';
+import { chatWorkItems, countNewItems, groupWorkItems, itemCardView, oldestShown, withWorkItems } from '../botsItems';
 
 const DM = 'dm:bot-0000000a' as ThreadId;
 
@@ -45,6 +45,21 @@ describe('itemCardView', () => {
     expect(itemCardView(item({ links })).askCardId).toBeNull();
     expect(itemCardView(item({ links, status: 'needs_you' })).askCardId).toBe('card-9');
     expect(itemCardView(item({ status: 'needs_you', links: [{ kind: 'ask', id: 'h-1' }] })).askCardId).toBeNull();
+  });
+});
+
+describe('groupWorkItems', () => {
+  it('neighbours are one list keyed by its first item; a message between them parts two', () => {
+    const one = item({ n: 1, createdAt: 110 });
+    const two = item({ n: 2, createdAt: 120 });
+    const three = item({ n: 3, createdAt: 400 });
+    const placed = withWorkItems([msg('m1', 100, false), msg('m2', 300, false)], [one, two, three], 'bot-0000000a', 'w1');
+    const grouped = groupWorkItems(placed);
+    expect(grouped.map((i) => i.key)).toEqual(['m1', 'item:bot-0000000a:1', 'm2', 'item:bot-0000000a:3']);
+    expect(grouped[1]).toMatchObject({ kind: 'items', items: [one, two] });
+    // One added at its end keeps the list's key, and the input is left as it was.
+    expect(groupWorkItems(placed.slice(0, 2))[1].key).toBe('item:bot-0000000a:1');
+    expect(placed.filter((i) => i.kind === 'item')).toHaveLength(3);
   });
 });
 
