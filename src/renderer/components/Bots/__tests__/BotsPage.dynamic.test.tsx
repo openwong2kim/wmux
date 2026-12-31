@@ -2132,7 +2132,10 @@ describe('Bots page', () => {
     expect([open()?.textContent, q('[data-bots-worker-panel]')]).toEqual(['Terminal', null]);
     act(() => q('[data-bots-tasks-panel] [data-bots-worker-open="t1"]')!.click());
     expect(q('[data-bots-worker-panel="t1"]')).not.toBeNull();
-    // Its workspace is cleared: nothing is shown, and one press lists the task.
+    // It pauses and its workspace is cleared: nothing is shown, and one press
+    // lists the task.
+    await tell([task({ taskWorkspaceId: 't1' })]);
+    expect(q('[data-bots-worker-panel="t1"]')).not.toBeNull();
     const all = useStore.getState().workspaces;
     act(() => useStore.setState({ workspaces: all.filter((w) => w.id !== 't1') } as never));
     expect([open()?.getAttribute('aria-pressed'), q('[data-bots-splitter]')]).toEqual(['false', null]);
