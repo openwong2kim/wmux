@@ -13,6 +13,7 @@
 
 import { TASK_CRITERIA_MAX, TASK_CRITERION_MAX_CHARS } from '../../shared/nonCodeTaskEvidence';
 import { hasHiddenText } from '../../shared/botTextScan';
+import { LEDGER_SUMMARY_MAX_BYTES } from '../../daemon/ledger/TaskLedger';
 import { FANOUT_PROMPT_MAX_BYTES } from '../../shared/workTask';
 import { secretValueKind } from '../../shared/secretGuard';
 import { redactStoredSecrets } from './secretRedaction';
@@ -29,7 +30,9 @@ export function parseDoneMeans(raw: unknown, titles: number): { criteria: string
   if (!Array.isArray(raw) || !raw.every((t): t is string => typeof t === 'string')) return { error: `done_means is an array: ${SHAPE}` };
   if (raw.length !== titles) return { error: `done_means has ${raw.length} entries but there are ${titles} titles: ${SHAPE}` };
   const criteria: string[][] = [];
-  for (const [k, text] of raw.entries()) {
+  for (const [k, sent] of raw.entries()) {
+    // Before it is split: a stored value may be wrapped over two lines.
+    const text = redactStoredSecrets(sent);
     const lines = text.split(/\r\n?|\n/).map((l) => l.replace(/[ \t]+/g, ' ').trim().replace(/^[-*•] /, '').trim()).filter((l) => l.length > 0);
     if (lines.length === 0) return { error: `done_means[${k}] is empty: ${SHAPE}` };
     if (lines.length > TASK_CRITERIA_MAX) return { error: `done_means[${k}] has ${lines.length} lines: ${SHAPE}` };
@@ -38,9 +41,8 @@ export function parseDoneMeans(raw: unknown, titles: number): { criteria: string
       if (hasHiddenText(line)) return { error: `done_means[${k}] holds characters that do not show; write it again without them` };
       const kind = secretValueKind(line);
       if (kind) return { error: `done_means[${k}] holds a key (${kind}); a secret goes through secret_request, never into a task's text` };
-      const clean = redactStoredSecrets(line);
-      if (clean.length > TASK_CRITERION_MAX_CHARS) return { error: `done_means[${k}] has a line of ${clean.length} characters: ${SHAPE}` };
-      kept.push(clean);
+      if (line.length > TASK_CRITERION_MAX_CHARS) return { error: `done_means[${k}] has a line of ${line.length} characters: ${SHAPE}` };
+      kept.push(line);
     }
     criteria.push(kept);
   }
@@ -55,8 +57,15 @@ export function doneMeansNote(criteria: readonly string[]): string {
     'This task counts as done when each of these is true:',
     ...criteria.map((c) => `- ${c}`),
     '',
-    'In your ledger summary, say for each of them whether it holds and how you checked it. When one does not hold and you cannot make it hold, report input_required and name it.',
+    `In your ledger summary, after the link and the outcome, say in a few words for each of them whether it holds and how you checked it. The summary keeps ${LEDGER_SUMMARY_MAX_BYTES} bytes; what is past them is cut.`,
+    'When one cannot hold, an outcome your instructions above allow (no-repro, no-drift, an answered question) is still reported their way, and says so. Otherwise report input_required and name it.',
   ].join('\n');
+}
+
+/** A bot's own words to a worker, for the owner's window (taskAsks.ts): the
+ *  criteria it gave are among them, the preset's own lines are not. */
+export function askedWords(text: string, given: readonly string[] | undefined): string {
+  return given ? `${text}\n\nDone means:\n${given.map((c) => `- ${c}`).join('\n')}` : text;
 }
 
 /** Each task's own prompt with its criteria. With `fits` (the preset's own

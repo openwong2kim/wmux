@@ -532,7 +532,7 @@ describe('task.fanout.start — bot origin', () => {
       expect(await r.call(go({ doneMeans: ['It saves\nThe gate passes'] }), botCtx('lead'))).toMatchObject({ ok: true });
       await r.flush();
       expect(reqOf(r).criteria).toEqual([['It saves', 'The gate passes']]);
-      expect(reqOf(r).taskPrompts![0]).toContain('- It saves\n- The gate passes\n\nIn your ledger summary, say for each of them');
+      expect(reqOf(r).taskPrompts![0]).toContain('- It saves\n- The gate passes\n\nIn your ledger summary, after the link');
     });
 
     it('each task gets its own, and the approval shows what each worker reads', async () => {
@@ -572,18 +572,33 @@ describe('task.fanout.start — bot origin', () => {
       expect(errorOf(await r.call(go(), { origin: 'local', commanderWorkspace: 'ws-bot' })).message).toContain('doneMeans only from a factory bot');
     });
 
-    it('is part of what makes a request the same one; the same key answers with the first start whatever it says', async () => {
+    it('in other words is the same work still, not a second start; the same key answers with the first start whatever it says', async () => {
       const args = { titles: ['fix it'], prompt: 'fix' };
-      expect(heldFanoutFingerprint({ ...args, done_means: ['a'] })).not.toBe(heldFanoutFingerprint({ ...args, done_means: ['b'] }));
-      expect(heldFanoutFingerprint({ ...args, done_means: undefined })).toBe(heldFanoutFingerprint(args));
+      expect(heldFanoutFingerprint({ ...args, done_means: ['a'] })).toBe(heldFanoutFingerprint(args));
       const r = rig('lead');
       expect(await r.call(go({ doneMeans: ['a'] }), botCtx('lead'))).toMatchObject({ status: 'accepted' });
       await r.flush();
       for (const doneMeans of [['b'], null, undefined]) expect((await r.call(go({ doneMeans }), botCtx('lead'))).status).toBe('completed');
       expect(r.start).toHaveBeenCalledTimes(1);
       // Work a message sent again already started is said to run, not asked about.
-      r.port.fanoutBefore = () => 'you started exactly this';
-      expect(errorOf(await r.call(go({ idempotencyKey: 'wake:w-1:2' }), botCtx('lead'))).message).toContain('you started exactly this');
+      const first = heldFanoutFingerprint({ ...args, preset: 'repro', done_means: ['a'] });
+      r.port.fanoutBefore = (_b, request) => (request === first ? 'you started exactly this' : null);
+      for (const doneMeans of [null, ['in other words']]) expect(errorOf(await r.call(go({ idempotencyKey: 'wake:w-1:2', doneMeans }), botCtx('lead'))).message).toContain('you started exactly this');
+    });
+
+    it('the owner\'s window keeps the bot\'s own lines, not the preset\'s', async () => {
+      const kept: string[] = [];
+      setTaskAsks({ keep: (_id: string, words: string) => { kept.push(words); } } as unknown as TaskAsks);
+      try {
+        const r = rig('lead');
+        r.start.mockImplementation(async (req: FanOutRequest): Promise<FanOutResult> => { req.mayLaunch?.({ index: 0, taskId: 't' }); return { ok: true, tasks: [{ index: 0, title: 'fix it', ok: true, taskId: 't', workspaceId: 'ws' }] }; });
+        await r.call(go({ doneMeans: ['It saves'] }), botCtx('lead'));
+        await r.call(go({ idempotencyKey: 'wake:w-1:2', prompt: 'other', doneMeans: undefined }), botCtx('lead'));
+        await r.flush();
+        expect(kept).toEqual(['fix\n\nDone means:\n- It saves', 'other']);
+      } finally {
+        setTaskAsks(null);
+      }
     });
 
     it('a request is held with it; one held before it existed starts as it was kept, and only that one', async () => {
@@ -599,9 +614,19 @@ describe('task.fanout.start — bot origin', () => {
       setWakeQueue(queue);
       try {
         const args = { titles: ['fix it'], prompt: 'fix', preset: 'repro' };
-        const wake = queue.enqueue({ botId: BOT_ID, workspaceId: 'ws-bot', priority: 1, threadId: 'general', reason: { kind: 'held_fanout', heldId: 'held-d', heldAt: 1, titles: args.titles, args, fingerprint: heldFanoutFingerprint(args), tainted: false } })!;
-        queue.start(wake.id);
-        r.setWake(wake.id);
+        const woken = (heldId: string, over: object) => {
+          const w = queue.enqueue({ botId: BOT_ID, workspaceId: 'ws-bot', priority: 1, threadId: 'general', reason: { kind: 'held_fanout', heldId, heldAt: 1, titles: args.titles, fingerprint: heldFanoutFingerprint(args), tainted: false, ...over } })!;
+          queue.start(w.id);
+          r.setWake(w.id);
+          return w;
+        };
+        // One that had it is asked for it again, its arguments kept or not.
+        for (const [heldId, over] of [['held-a', { args: { ...args, done_means: ['It saves'] } }], ['held-b', { doneMeans: true }]] as const) {
+          const w = woken(heldId, over);
+          expect(errorOf(await r.call(go({ idempotencyKey: `wake:${w.id}:1` }), botCtx('lead'))).message).toContain('done_means');
+          queue.finish(w.id);
+        }
+        const wake = woken('held-d', { args });
         const key = (n: number) => ({ idempotencyKey: `wake:${wake.id}:${n}` });
         expect(errorOf(await r.call(go({ ...key(1), prompt: 'something else' }), botCtx('lead'))).message).toContain('done_means');
         expect(await r.call(go(key(1)), botCtx('lead'))).toMatchObject({ ok: true });

@@ -63,14 +63,14 @@ describe('a held request too long to keep', () => {
     const r = rig(dir);
     try {
       const long = request(BOT_A, 'big');
-      expect(r.held.hold({ ...long, args: { titles: ['big'], task_prompts: Array.from({ length: 4 }, () => 'x'.repeat(7_000)), work_item: 3 } })).toMatchObject({ workItem: 3 });
+      expect(r.held.hold({ ...long, args: { titles: ['big'], task_prompts: Array.from({ length: 4 }, () => 'x'.repeat(7_000)), work_item: 3, done_means: ['it holds'] } })).toMatchObject({ workItem: 3, doneMeans: true });
       await r.held.flush();
       const again = HeldFanouts.at(dir, r.ports);
       again.load();
       await again.releaseNow();
       again.dispose();
       const reason = r.queue.list({ botId: BOT_A })[0].reason;
-      expect(reason).toMatchObject({ kind: 'held_fanout', workItem: 3 });
+      expect(reason).toMatchObject({ kind: 'held_fanout', workItem: 3, doneMeans: true });
       expect(reason).not.toHaveProperty('args');
     } finally {
       setHeldFanouts(null);

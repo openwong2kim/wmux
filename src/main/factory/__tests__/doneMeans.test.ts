@@ -28,7 +28,14 @@ describe('parseDoneMeans', () => {
     for (const bad of ['a\u202eb', 'a\u200bb', 'a\u0007b']) expect((parseDoneMeans([bad], 1) as { error: string }).error).toContain('do not show');
     setRedactedSecrets([{ name: 'SHOP', value: 'shop-value-123456' }]);
     expect(JSON.stringify(parseDoneMeans(['signs in with shop-value-123456'], 1))).not.toContain('shop-value-123456');
+    expect(JSON.stringify(parseDoneMeans(['signs in with shop-value-\n123456'], 1))).not.toMatch(/shop-value-|123456/);
   });
+});
+
+it('the worker is told the outcomes its preset allows stay valid, and how much its summary keeps', () => {
+  const note = doneMeansNote(['a']);
+  expect(note).toContain('no-repro, no-drift, an answered question');
+  expect(note).toContain('keeps 2048 bytes');
 });
 
 it('a missing one is asked for with exactly what to send', () => {

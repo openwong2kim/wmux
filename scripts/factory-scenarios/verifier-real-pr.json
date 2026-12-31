@@ -31,7 +31,10 @@
                       "feat: add widget"
                     ],
                     "prompt": "Add a file widget.txt containing the word widget, commit it and report.",
-                    "preset": "default"
+                    "preset": "default",
+                    "done_means": [
+                      "The task's file is committed"
+                    ]
                   }
                 }
               ]

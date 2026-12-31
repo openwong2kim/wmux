@@ -66,6 +66,8 @@ export interface HeldFanout {
   args?: HeldFanoutArgs;
   /** Its work item, when the arguments are not kept (they carry it). */
   workItem?: number;
+  /** It had done_means, and the arguments are not kept. */
+  doneMeans?: true;
   /** The arguments' fingerprint (sha256 of their redacted JSON), kept when
    *  they are not: a retry that starts it is matched by it. */
   fingerprint: string;
@@ -90,7 +92,7 @@ export interface HeldFanout {
   readFolders?: string[];
 }
 
-export type HoldInput = Omit<HeldFanout, 'id' | 'heldAt' | 'titles' | 'count' | 'fingerprint' | 'args' | 'workItem'> & {
+export type HoldInput = Omit<HeldFanout, 'id' | 'heldAt' | 'titles' | 'count' | 'fingerprint' | 'args' | 'workItem' | 'doneMeans'> & {
   args: HeldFanoutArgs;
   /** Hold it only with its arguments kept (a request the bot is not asked to resend). */
   requireArgs?: boolean;
@@ -100,10 +102,11 @@ export type HoldInput = Omit<HeldFanout, 'id' | 'heldAt' | 'titles' | 'count' | 
 export type HeldContext = Pick<HeldFanout, 'threadId' | 'handoffId'>;
 
 /** The fingerprint of a request's arguments, as `hold` and `started` see them.
- *  Without its work item: the same tasks for another item, or for none, are
- *  the same work (earlierRuns.ts starts it once). */
+ *  Without its work item and its done_means: the same tasks for another item,
+ *  or with their criteria in other words, are the same work (earlierRuns.ts
+ *  starts it once). The owner's yes does cover the criteria (keyAsk.ts). */
 export function heldFanoutFingerprint(args: HeldFanoutArgs): string {
-  return createHash('sha256').update(JSON.stringify({ ...redactStoredSecretsDeep(args), work_item: undefined })).digest('hex');
+  return createHash('sha256').update(JSON.stringify({ ...redactStoredSecretsDeep(args), work_item: undefined, done_means: undefined })).digest('hex');
 }
 
 export interface HeldFanoutPorts {
@@ -239,7 +242,7 @@ function parseHeld(raw: unknown): HeldFanout | null {
   if (typeof r.fingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(r.fingerprint)) return null;
   return {
     id: r.id, botId: r.botId, workspaceId: r.workspaceId, heldAt: r.heldAt as number, count: r.count as number, titles,
-    ...(args ? { args } : {}), ...(isWorkItemNumber(r.workItem) ? { workItem: r.workItem } : {}), fingerprint: r.fingerprint, ...(threadId ? { threadId } : {}), tainted: r.tainted,
+    ...(args ? { args } : {}), ...(isWorkItemNumber(r.workItem) ? { workItem: r.workItem } : {}), ...(r.doneMeans === true ? { doneMeans: true as const } : {}), fingerprint: r.fingerprint, ...(threadId ? { threadId } : {}), tainted: r.tainted,
     ...(typeof r.guest === 'boolean' ? { guest: r.guest } : {}),
     ...(typeof r.handoffId === 'string' ? { handoffId: r.handoffId } : {}),
     ...(isHeldWakeKind(r.wakeKind) ? { wakeKind: r.wakeKind } : {}),
@@ -311,7 +314,10 @@ export class HeldFanouts {
       heldAt: now,
       count: titles.length,
       titles: titles.map((t) => t.slice(0, NAME_MAX)),
-      ...(args ? { args } : input.args.work_item !== undefined ? { workItem: input.args.work_item } : {}),
+      ...(args ? { args } : {
+        ...(input.args.work_item !== undefined ? { workItem: input.args.work_item } : {}),
+        ...(input.args.done_means ? { doneMeans: true as const } : {}),
+      }),
       fingerprint: heldFanoutFingerprint(input.args),
       ...(input.threadId ? { threadId: input.threadId } : {}),
       tainted: input.tainted,
@@ -519,7 +525,7 @@ export class HeldFanouts {
         workspaceId: h.workspaceId,
         reason: {
           kind: 'held_fanout', heldId: h.id, heldAt: h.heldAt, titles: h.titles,
-          ...(h.args ? { args: h.args } : {}), ...(h.workItem !== undefined ? { workItem: h.workItem } : {}), fingerprint: h.fingerprint, tainted: h.tainted,
+          ...(h.args ? { args: h.args } : {}), ...(h.workItem !== undefined ? { workItem: h.workItem } : {}), ...(h.doneMeans ? { doneMeans: true as const } : {}), fingerprint: h.fingerprint, tainted: h.tainted,
           ...(typeof h.guest === 'boolean' ? { guest: h.guest } : {}), ...(h.handoffId ? { handoffId: h.handoffId } : {}),
           ...(h.wakeKind ? { wakeKind: h.wakeKind } : {}),
           ...(h.askedBy ? { askedBy: h.askedBy } : {}),

@@ -142,7 +142,7 @@ import { LOOK_TURN_SURFACE_REFUSAL, SHARED_SURFACE } from '../../../shared/botSu
 import { WAKE_LIMITS, botFanoutIdempotencyKey, type HeldFanoutArgs, type HeldWakeKind, type WakeItem } from '../../../shared/wake';
 import { getBotStore } from '../../factory/botStore';
 import { OWNER_CANCELLED_ITEM, getBotWorkItemStore, linkStartedTask, taskItemRefusal } from '../../factory/botWorkItems';
-import { doneMeansMissing, parseDoneMeans, withDoneMeans } from '../../factory/doneMeans';
+import { askedWords, doneMeansMissing, parseDoneMeans, withDoneMeans } from '../../factory/doneMeans';
 import { withBotWorkerAgent } from '../../../shared/botWorkerAgent';
 import { keysAskedAbout, parseSecretNames, secretNamesRefusal } from '../../factory/secretGrants';
 import { getSecretStore } from '../../factory/secretStore';
@@ -2044,6 +2044,8 @@ export function registerFanOutRpc(
     let botWorkerPrompt: string | undefined;
     /** A bot's code tasks: when each counts as done (factory/doneMeans.ts). */
     let criteria: string[][] | undefined;
+    /** Those the bot gave itself. */
+    let givenCriteria: string[][] | undefined;
     /** Each task's own prompt as its worker reads it, with those lines. */
     let workerTaskPrompts = parsed.taskPrompts;
     /** A bot's research task: no repository, no worktree (botFanoutPresets.ts). */
@@ -2096,7 +2098,7 @@ export function registerFanOutRpc(
         if (!botFanoutPreset(botPresetName)?.criteria) return deny('INVALID_ARGUMENT', `the ${botPresetName} preset takes no done_means: it is for default, repro and maintain. Send the call without it`);
         const given = parseDoneMeans(doneMeans, parsed.titles.length);
         if ('error' in given) return deny('INVALID_ARGUMENT', given.error);
-        criteria = given.criteria;
+        criteria = givenCriteria = given.criteria;
         workerTaskPrompts = withDoneMeans(composed, parsed.taskPrompts, criteria);
       }
       const tooLong = workerTaskPrompts.some((own) =>
@@ -2163,8 +2165,8 @@ export function registerFanOutRpc(
     if (bot && botPresetName && presetCriteria) {
       const wake = currentWakeItem(bot.botId);
       const held = wake?.id === botWakeId && wake.reason.kind === 'held_fanout' ? wake.reason : null;
-      // A held request comes back as it was kept.
-      const asKept = !!held && (!held.args || held.fingerprint === requested);
+      // A request held without one comes back as it was kept.
+      const asKept = !!held && (held.args ? held.fingerprint === requested && !held.args.done_means : !held.doneMeans);
       if (doneMeans === null && !workflow && !asKept) return deny('INVALID_ARGUMENT', `task.fanout.start: ${doneMeansMissing(botPresetName, parsed.titles.length)}`);
       criteria = parsed.titles.map(() => [...presetCriteria]);
       workerTaskPrompts = withDoneMeans(botWorkerPrompt ?? sharedPrompt, parsed.taskPrompts, criteria, true);
@@ -2895,7 +2897,7 @@ export function registerFanOutRpc(
                 ?? reserveAtTaskLaunch(task?.index, task?.accountId, task?.wslPlace);
               if (!refusal) launchPassed = true;
               // The bot's own words, for the owner's window (factory/taskAsks.ts).
-              if (!refusal && bot && task?.taskId) getTaskAsks()?.keep(task.taskId, [sharedPrompt, parsed.taskPrompts[task.index] ?? ''].filter((p) => p.length > 0).join('\n\n'));
+              if (!refusal && bot && task?.taskId) getTaskAsks()?.keep(task.taskId, askedWords([sharedPrompt, parsed.taskPrompts[task.index] ?? ''].filter((p) => p.length > 0).join('\n\n'), givenCriteria?.[task.index]));
               if (!refusal && task && fallbackTasks.has(task.index)) notePoolCallerFallback();
               // A pool worker whose pane turns out WSL is checked on the
               // caller's account at its create: held there as it would be here.
