@@ -5253,7 +5253,7 @@ export function TabShortcuts() {
           const disabled = override === null;
           const combo = typeof override === 'string' ? override : concreteCombo(entry, platform);
           // Its default key was already the user's for something else.
-          const yielded = override === undefined && !inForce.has(entry.action) && entry.action !== 'prefix';
+          const yielded = override === undefined && !inForce.has(entry.action);
           return (
             <KbdRow
               key={entry.action}
