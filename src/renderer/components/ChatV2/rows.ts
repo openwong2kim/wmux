@@ -27,7 +27,8 @@ export type TranscriptRow =
   | { kind: 'image'; key: string; block: Block }
   | { kind: 'notice'; key: string; block: Block; tone: 'error' | 'interrupt' }
   | { kind: 'meta'; key: string; block: Block }
-  | { kind: 'question'; key: string; prompt: UserQuestionPrompt }
+  /** `blockId`: the call that asks it, whose own row it replaces (find lands here). */
+  | { kind: 'question'; key: string; prompt: UserQuestionPrompt; blockId?: string }
   | ToolGroupRow
   | TurnFoldRow
   | {
@@ -182,6 +183,7 @@ export function sessionRows(session: Session, cache: RowCache = new WeakMap()): 
     if (row) rows.push(row);
   };
   const prompt = session.pendingQuestion;
+  let asking: string | undefined;
   for (const block of session.blocks) {
     if (block.role === 'user') {
       close(false);
@@ -199,13 +201,13 @@ export function sessionRows(session: Session, cache: RowCache = new WeakMap()): 
       row = held;
     }
     // The call that asks the open question is the question's card, not a line above it.
-    if (prompt && row?.kind === 'tool' && row.state === 'running' && block.tool?.title === 'AskUserQuestion') continue;
+    if (prompt && row?.kind === 'tool' && row.state === 'running' && block.tool?.title === 'AskUserQuestion') { asking = block.id; continue; }
     if (row) rows.push(row);
   }
   if (prompt) {
     let row = cache.get(prompt);
-    if (row === undefined) {
-      row = { kind: 'question', key: `q:${prompt.requestId}`, prompt };
+    if (row?.kind !== 'question' || row.blockId !== asking) {
+      row = { kind: 'question', key: `q:${prompt.requestId}`, prompt, ...(asking ? { blockId: asking } : {}) };
       cache.set(prompt, row);
     }
     if (row) rows.push(row);
@@ -490,5 +492,6 @@ export function transcriptRows(session: Session, cache: RowCache = new WeakMap()
 /** Whether `row` shows the block `blockId`, itself or through a run or a folded turn. */
 export function rowHolds(row: TranscriptRow, blockId: string): boolean {
   if (row.kind === 'toolGroup' || row.kind === 'turnFold') return row.rows.some((member) => rowHolds(member, blockId));
+  if (row.kind === 'question') return row.blockId === blockId;
   return 'block' in row && row.block.id === blockId;
 }

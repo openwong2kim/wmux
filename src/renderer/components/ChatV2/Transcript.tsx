@@ -701,7 +701,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, cwd, act
     case 'meta':
       return <div className="wmux-chatv2-meta" {...entering}>{row.block.text}</div>;
     case 'question':
-      return <QuestionCard prompt={row.prompt} onAnswer={actions.answer} enter={enter} />;
+      return <QuestionCard prompt={row.prompt} blockId={row.blockId} findActive={findActive} onAnswer={actions.answer} enter={enter} />;
     case 'footer':
       return <TurnFooter row={row} enter={enter} />;
   }

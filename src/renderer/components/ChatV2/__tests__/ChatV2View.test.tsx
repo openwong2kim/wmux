@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CHATV2_ANSWER_ARM_MS } from '../../../../shared/chatv2/limits';
-import type { Block } from '../../../../shared/chatv2/session';
+import type { Block, ToolPreviewLine } from '../../../../shared/chatv2/session';
 import { setChatV2BridgeForTests } from '../bridge';
 import { ApprovalCard, approvalAsk, PinnedApproval, QuestionCard, readableError } from '../Cards';
 import { deliverChatDrop, dropOnChat } from '../../Chat/chatAttachments';
@@ -512,6 +512,31 @@ describe('ChatV2View', () => {
       expect(host.querySelector('textarea')).toBe(box);
       expect(document.activeElement).toBe(box);
     } finally { tall.mockRestore(); }
+  });
+
+  it('measures a draft again in a narrower pane, and gives its popovers the room above the box', async () => {
+    let width = 600;
+    const observed: Array<() => void> = [];
+    vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { observed.push(callback); } observe() { return undefined; } disconnect() { return undefined; } });
+    const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) { return this instanceof HTMLTextAreaElement && this.value && width < 560 ? 60 : 36; });
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) { return { top: this.matches('.wmux-chatv2-composer') ? 130 : 30, width } as DOMRect; });
+    try {
+      await mock.call('subscribe', { paneId: 'daemon-narrower' });
+      await mock.call('create', { paneId: 'daemon-narrower', agent: 'claude', mode: 'default' });
+      await act(async () => root.render(<ChatV2View paneId="daemon-narrower" active onTerminal={() => undefined} />));
+      await flush();
+      const composer = host.querySelector('.wmux-chatv2-composer') as HTMLElement;
+      const box = host.querySelector('textarea') as HTMLTextAreaElement;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'fits at first');
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(composer.style.getPropertyValue('--cv2-above')).toBe('86px');
+      expect(composer.hasAttribute('data-tall')).toBe(false);
+      width = 540;
+      await act(async () => { observed.forEach((callback) => callback()); });
+      expect(composer.hasAttribute('data-tall')).toBe(true);
+    } finally { rect.mockRestore(); height.mockRestore(); vi.unstubAllGlobals(); }
   });
 
   it('keeps an unterminated code fence as code while it streams', async () => {
@@ -1337,6 +1362,20 @@ describe('pinned approval and turn errors', () => {
     await act(async () => root.render(<div className="wmux-chatv2"><PinnedApproval key="written" block={written} cwd="/repo" active onAnswer={vi.fn(async () => true)} /></div>));
     await act(async () => { (host.querySelector('[data-chatv2-details]') as HTMLButtonElement).click(); });
     expect(host.querySelector('[data-chatv2-approval-details]')?.textContent).toContain('Only part of the change is shown here.');
+    // What an edit does beyond the lines shown is said too.
+    const details = async (key: string, detail: string, lines?: ToolPreviewLine[]) => {
+      const edit = tool({ title: 'Edit a.ts', kind: 'edit', detail, preview: { kind: 'write', path: '/repo/a.ts', ...(lines ? { additions: 1, deletions: 1, lines } : {}) } });
+      await act(async () => root.render(<div className="wmux-chatv2"><PinnedApproval key={key} block={edit} cwd="/repo" active onAnswer={vi.fn(async () => true)} /></div>));
+      await act(async () => { (host.querySelector('[data-chatv2-details]') as HTMLButtonElement).click(); });
+      return host.querySelector('[data-chatv2-approval-details]')?.textContent ?? '';
+    };
+    const swap: ToolPreviewLine[] = [{ kind: 'del', text: 'a' }, { kind: 'add', text: 'b' }];
+    const part = /Only part of the change|may not be the whole request/;
+    expect(await details('once', 'Edit: {"old_string":"a","new_string":"b"}', swap)).not.toMatch(part);
+    expect(await details('quoted', 'Edit: {"old_string":"a","new_string":"\\"replace_all\\":true"}', swap)).not.toMatch(part);
+    expect(await details('all', 'Edit: {"old_string":"a","new_string":"b","replace_all":true}', swap)).toContain('Only part of the change is shown here.');
+    expect(await details('multi', 'MultiEdit: {"edits":[]}')).toContain('Only part of the change is shown here.');
+    expect(await details('cut', 'Edit: {"old_string":"a...', swap)).toContain('This may not be the whole request.');
   });
 
   it('says an API error in words and keeps the raw text behind Details', () => {

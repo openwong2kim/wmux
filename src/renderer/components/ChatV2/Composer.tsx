@@ -163,6 +163,8 @@ export interface ComposerMenuItem {
 
 /** Taller than one line of text and its padding: the box goes to two rows. */
 const ONE_LINE_PX = 40;
+/** Kept free around a popover above the box: 6px to the box, 8px to the top of the chat. */
+const POPOVER_GAP_PX = 14;
 
 /** A square on the 14px icon grid: Stop. */
 function StopIcon() {
@@ -461,10 +463,28 @@ export function Composer({ paneId, draftKey, chips, placeholder, disabled, runni
   // One row while the text fits beside the control, two once it does not, until the box is
   // empty again. Only the layout changes: the same field stays, with its focus and IME.
   const [tall, setTall] = useState(false);
+  // The box's width (a narrower pane wraps the same text) and the room above it, which its popovers may fill.
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = box.current;
+    const chat = el?.closest('.wmux-chatv2');
+    if (!el || !chat || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      const { top, width: now } = el.getBoundingClientRect();
+      el.style.setProperty('--cv2-above', `${Math.max(0, Math.floor(top - chat.getBoundingClientRect().top - POPOVER_GAP_PX))}px`);
+      setWidth(now);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    observer.observe(chat);
+    return () => observer.disconnect();
+  }, []);
   useLayoutEffect(() => {
     if (!text) setTall(false);
     else if (text.includes('\n') || (input.current?.scrollHeight ?? 0) > ONE_LINE_PX) setTall(true);
-  }, [text]);
+  }, [text, width]);
 
   const modelKnown = CLAUDE_MODEL_OPTIONS.some((option) => option.value === chips.model);
   const effortKnown = !chips.effort || caps.efforts.includes(chips.effort);
@@ -528,7 +548,7 @@ export function Composer({ paneId, draftKey, chips, placeholder, disabled, runni
     </Popover>
   );
   return (
-    <div className="wmux-chatv2-composer" data-chatv2-composer data-tall={tall || staged.length > 0 || undefined}>
+    <div ref={box} className="wmux-chatv2-composer" data-chatv2-composer data-tall={tall || staged.length > 0 || undefined}>
       {slashOpen && (
         <Popover role="presentation" className="wmux-chatv2-slash" aria-label={S.commandsAndSkills}>
           {catalog === null && skills && <p className="wmux-chatv2-slash-note" role="status">{S.loadingSkills}</p>}

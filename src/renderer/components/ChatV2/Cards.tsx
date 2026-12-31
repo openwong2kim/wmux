@@ -74,6 +74,8 @@ export function DiffLines({ lines }: { lines: readonly ToolPreviewLine[] }) {
 const WHOLE_REQUEST = /^[\w.-]+: \{[\s\S]*\}$/;
 /** The agents' own file tools; an edit by any other tool is shown as its request. */
 const EDIT_REQUEST = /^(?:Edit|MultiEdit|Write|NotebookEdit): /;
+/** An edit of every match in the file, not of one place. In a quoted string the quotes are escaped, so text cannot match. */
+const REPLACES_ALL = /"replace_all":true/;
 
 /**
  * What an approval asks, in words, and the exact command, path or request it
@@ -228,6 +230,11 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer }: { 
   const more = (preview?.additions ?? 0) + (preview?.deletions ?? 0) - changed;
   // A new file's preview carries no counts, only its first lines; a long line is cut with an ellipsis.
   const cut = (!!preview?.contentOnly && lines.length >= MAX_PREVIEW_LINES) || lines.some((line) => line.text.length >= MAX_LINE_CHARS && line.text.endsWith('\u2026'));
+  // One replacement stands for every match in the file, and some edits come with no lines at all.
+  const request = block.tool?.detail?.trim() ?? '';
+  const elsewhere = toolFamily(block) === 'edit' && !ask.partial && (!lines.length || REPLACES_ALL.test(request));
+  // The request itself was cut, so whether it replaces every match is not known here.
+  const unsure = EDIT_REQUEST.test(request) && !WHOLE_REQUEST.test(request);
   return (
     <div ref={cardRef} className="wmux-chatv2-card" data-pinned role="group" aria-label={ask.title} data-chatv2-approval={approval.requestId} data-destructive={ask.destructive || undefined}>
       <div className="wmux-chatv2-card-body">
@@ -245,7 +252,7 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer }: { 
         {details && (
           <div className="wmux-chatv2-card-details" data-chatv2-approval-details>
             {lines.length > 0 && <div className="wmux-chatv2-pre" data-diff><DiffLines lines={lines} /></div>}
-            {more > 0 ? <p>{S.moreLines(more)}</p> : cut && <p>{S.partOfChange}</p>}
+            {more > 0 ? <p>{S.moreLines(more)}</p> : cut || elsewhere ? <p>{S.partOfChange}</p> : unsure && <p>{S.partOfRequest}</p>}
             {cwd && <p>{S.runsIn(cwd)}</p>}
             <p className="wmux-chatv2-card-hint">{ask.destructive ? S.approveDenyKeyHint : S.approveKeysHint(MOD_KEY)}</p>
           </div>
@@ -262,7 +269,7 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer }: { 
   );
 }
 
-export function QuestionCard({ prompt, onAnswer, enter }: { prompt: UserQuestionPrompt; onAnswer: Answer; enter?: boolean }) {
+export function QuestionCard({ prompt, blockId, findActive, onAnswer, enter }: { prompt: UserQuestionPrompt; blockId?: string; findActive?: boolean; onAnswer: Answer; enter?: boolean }) {
   const armed = useArmed(prompt.requestId);
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [custom, setCustom] = useState<Record<string, string>>({});
@@ -286,7 +293,7 @@ export function QuestionCard({ prompt, onAnswer, enter }: { prompt: UserQuestion
   };
   const disabled = !armed || sending || answered;
   return (
-    <div className="wmux-chatv2-card" role="group" aria-label={prompt.title ?? prompt.questions[0]?.prompt} data-chatv2-question={prompt.requestId} data-enter={enter || undefined}>
+    <div className="wmux-chatv2-card" role="group" aria-label={prompt.title ?? prompt.questions[0]?.prompt} data-chatv2-question={prompt.requestId} data-block-id={blockId} data-find-active={findActive || undefined} data-enter={enter || undefined}>
       <div className="wmux-chatv2-card-head"><span data-needs-you>{S.needsYou}</span></div>
       {prompt.questions.map((question) => (
         <fieldset key={question.id} className="wmux-chatv2-question">

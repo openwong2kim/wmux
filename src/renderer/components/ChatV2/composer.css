@@ -42,8 +42,8 @@
   .wmux-chatv2-composer-actions { flex-wrap: wrap; }
 }
 
-/* Its popover, above the box and never wider than it: a row per setting, then where the chat runs and its actions. */
-.wmux-chatv2-settings { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 20; width: min(340px, 100cqw); max-height: min(420px, max(140px, calc(70cqh - 80px))); overflow-y: auto; padding: 8px; }
+/* Its popover, above the box, never wider than it nor taller than the room there (--cv2-above, measured): a row per setting, then where the chat runs and its actions. */
+.wmux-chatv2-settings { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 20; width: min(340px, 100cqw); max-height: min(420px, var(--cv2-above, 50cqh)); overflow-y: auto; padding: 8px; }
 .wmux-chatv2-setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; padding: 0 10px; border-radius: 8px; font-size: var(--cv2-small); }
 .wmux-chatv2-setting > span:first-child { flex-shrink: 0; color: var(--text-sub); }
 .wmux-chatv2-setting > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -66,7 +66,7 @@
 .wmux-chatv2-attachment-remove:hover { background: var(--cv2-fill-strong); color: var(--text-main); }
 
 /* The / menu: above the composer, the width of the box. */
-.wmux-chatv2-slash { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 20; max-height: min(320px, max(140px, calc(70cqh - 80px))); display: flex; flex-direction: column; }
+.wmux-chatv2-slash { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 20; max-height: min(320px, var(--cv2-above, 50cqh)); display: flex; flex-direction: column; }
 .wmux-chatv2-slash-list { overflow-y: auto; }
 .wmux-chatv2-slash-note { padding: 4px 10px; color: var(--text-muted); font-size: 12px; }
 .wmux-chatv2-slash-row { display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 34px; padding: 6px 12px; border-radius: 8px; text-align: left; font-size: 14px; color: var(--text-main); }
