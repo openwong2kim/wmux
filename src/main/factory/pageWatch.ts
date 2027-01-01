@@ -27,9 +27,10 @@
 //   - when no site answers, it is this computer that is offline: that is not
 //     held against the pages, for OFFLINE_MS at most;
 //   - a change is on disk before its wake is queued and goes when that wake's
-//     turn is done, when a run of the routine posted something since it was
-//     first handed over (a quit may come between that post and the end of the
-//     turn), or when the owner cut it. So no quit loses one or tells it twice.
+//     turn is done, when a turn it was handed to posted something (that turn may
+//     have failed after it, or a quit have cut it), or when the owner cut it. So
+//     no quit and no second try loses one or tells it twice. What the queue does
+//     not know any more and nobody posted was not told.
 //     A wake that ended without telling it comes again, later each time. Until
 //     then the page is not looked at;
 //   - what the page says is somebody else's words: they stand in the wake's
@@ -90,6 +91,8 @@ export const PAGE_WATCH = Object.freeze({
   /** A change that was not told is handed over again after this; doubled each
    *  time, up to a day. */
   AGAIN_MS: 5 * 60_000,
+  /** Of a change, the wakes remembered that it was handed to. */
+  HANDED: 50,
 });
 
 /** What the owner has watched. `part`: a phrase on the page. `word`: it comes,
@@ -189,7 +192,7 @@ function within(told: readonly string[]): string[] {
 /** What is remembered of a page: the hashes of its lines with the day each was
  *  last there (those of the last look at the end, in their order) and whether the
  *  word is there, or a part's own lines. */
-export interface PageBase { known?: Map<string, number>; part?: string[]; word?: boolean }
+export interface PageBase { known?: Map<string, number>; /** How many of them the last look found. */ last?: number; part?: string[]; word?: boolean }
 
 const hashOf = (key: string): string => createHash('sha256').update(key).digest('base64url').slice(0, 16);
 /** Whether the word is there. Not inside a longer one that ends like it
@@ -272,22 +275,22 @@ export function remembered(rule: PageRule, had: PageBase | undefined, all: reado
   if (rule.part !== undefined) return { part: [...lines, ...(left?.gone ?? [])] };
   const day = dayOf(at);
   const known = new Map(had?.known);
-  for (const line of lines) {
-    const hash = hashOf(lineKey(line));
+  const hashes = new Set(lines.map((l) => hashOf(lineKey(l))));
+  for (const hash of hashes) {
     // Last seen last, so the oldest go first.
     known.delete(hash);
     known.set(hash, day);
   }
   for (const [hash, seen] of known) if (day - seen > PAGE_WATCH.KNOWN_DAYS || known.size > PAGE_WATCH.KNOWN) known.delete(hash);
-  return rule.word === undefined ? { known } : { known, word: hasWord(rule, all) };
+  return { known, last: hashes.size, ...(rule.word === undefined ? {} : { word: hasWord(rule, all) }) };
 }
 
 // ── The state of one routine ───────────────────────────────────────────────
 
 /** A change on its way to the bot. `dueAt` is its wake's (0: none yet, and what
- *  is new meanwhile is added to it); `since`: when it was first handed over;
- *  `given`: its turn has the words. */
-export interface PageChange { dueAt: number; since?: number; fresh: string[]; more?: number; before?: string[]; now?: string[]; given?: true; tries?: number }
+ *  is new meanwhile is added to it); `handed`: that of each wake it was handed
+ *  to, which stands on what their turns post; `given`: its turn has the words. */
+export interface PageChange { dueAt: number; handed?: number[]; fresh: string[]; more?: number; before?: string[]; now?: string[]; given?: true; tries?: number }
 
 /** One change for both: each line once, the first ones when not all fit, as
  *  the later ones are still on the page. */
@@ -296,7 +299,7 @@ function together(had: PageChange | undefined, next: PageChange): PageChange {
   const all = [...new Set([...had.fresh, ...next.fresh])];
   const fresh = within(all);
   const more = (had.more ?? 0) + (next.more ?? 0) + all.length - fresh.length;
-  return { dueAt: 0, fresh, ...(more > 0 ? { more } : {}), ...(next.now ? { before: had.before ?? next.before, now: next.now } : {}), ...(had.tries ? { tries: had.tries } : {}), ...(had.since !== undefined ? { since: had.since } : {}) };
+  return { dueAt: 0, fresh, ...(more > 0 ? { more } : {}), ...(next.now ? { before: had.before ?? next.before, now: next.now } : {}), ...(had.tries ? { tries: had.tries } : {}) };
 }
 
 interface PageState {
@@ -337,17 +340,17 @@ function stored(s: PageState): unknown {
 }
 
 function parseState(raw: unknown): PageState | null {
-  const r = raw as (Omit<PageState, 'base'> & { version?: unknown; base?: { known?: unknown; part?: unknown; word?: unknown } }) | null;
+  const r = raw as (Omit<PageState, 'base'> & { version?: unknown; base?: { known?: unknown; last?: unknown; part?: unknown; word?: unknown } }) | null;
   if (!r || r.version !== VERSION || typeof r.rule?.url !== 'string' || !int(r.rule.everyMs) || !int(r.next)) return null;
   const { base } = r;
   const known = Array.isArray(base?.known) ? base.known.filter((k): k is [string, number] => Array.isArray(k) && typeof k[0] === 'string' && int(k[1])) : undefined;
   const c = r.change;
-  const change = c && int(c.dueAt) && strings(c.fresh) ? { dueAt: c.dueAt, ...(int(c.since) ? { since: c.since } : {}), fresh: c.fresh, ...(int(c.more) ? { more: c.more } : {}), ...(strings(c.before) ? { before: c.before } : {}), ...(strings(c.now) ? { now: c.now } : {}), ...(c.given === true ? { given: true as const } : {}), ...(int(c.tries) ? { tries: c.tries } : {}) } : undefined;
+  const change = c && int(c.dueAt) && strings(c.fresh) ? { dueAt: c.dueAt, ...(Array.isArray(c.handed) ? { handed: c.handed.filter(int) } : {}), fresh: c.fresh, ...(int(c.more) ? { more: c.more } : {}), ...(strings(c.before) ? { before: c.before } : {}), ...(strings(c.now) ? { now: c.now } : {}), ...(c.given === true ? { given: true as const } : {}), ...(int(c.tries) ? { tries: c.tries } : {}) } : undefined;
   const f = r.failed;
   const word = typeof r.rule.word === 'string';
   return {
     rule: { url: r.rule.url, everyMs: r.rule.everyMs, ...(typeof r.rule.part === 'string' ? { part: r.rule.part } : {}), ...(typeof r.rule.word === 'string' ? { word: r.rule.word } : {}), ...(r.rule.gone === true ? { gone: true as const } : {}) },
-    ...(strings(base?.part) ? { base: { part: base.part } } : known && word === (typeof base?.word === 'boolean') ? { base: { known: new Map(known), ...(word ? { word: base?.word === true } : {}) } } : {}),
+    ...(strings(base?.part) ? { base: { part: base.part } } : known && word === (typeof base?.word === 'boolean') ? { base: { known: new Map(known), ...(int(base?.last) ? { last: base.last } : {}), ...(word ? { word: base?.word === true } : {}) } } : {}),
     ...(int(r.count) ? { count: r.count } : {}),
     ...(int(r.lookedAt) ? { lookedAt: r.lookedAt } : {}),
     next: r.next,
@@ -406,9 +409,9 @@ export interface PageWatchDeps {
   fire: (routineId: string, dueAt: number) => boolean;
   /** Without `list` nothing is known of a wake, so none is made. */
   wakes: () => (WakeSinkApi & Partial<Pick<WakeQueue, 'list'>>) | null;
-  /** Whether a run of the routine posted anything to the chat at `since` or
-   *  later, by the cards on disk. */
-  posted: (routineId: string, since: number) => boolean;
+  /** Whether the bot posted anything to the chat in the turn of one of the wakes
+   *  `dueAts` of this routine, by the cards on disk. */
+  posted: (routineId: string, dueAts: readonly number[]) => boolean;
   /** To the owner, once: it cannot be read; it, or all pages of its bot
    *  together, changes too often to wake the bot each time; or what was
    *  remembered of it was lost, and it began anew. */
@@ -476,7 +479,7 @@ export class PageWatch {
   changed(): void {
     if (!this.running) return;
     if (this.working) this.more = true;
-    else if (this.states.size > 0 || this.deps.routines().length > 0) void this.look();
+    else if (this.states.size > 0 || this.deps.routines().length > 0 || !this.swept) void this.look();
   }
 
   /** Look at this page at the next chance, whatever its time. False: it is not
@@ -532,6 +535,12 @@ export class PageWatch {
     const s = this.states.get(routineId);
     const r = this.find(routineId);
     if (!s?.change || !r || s.change.dueAt !== dueAt || !sameRule(r.rule, s.rule) || this.deps.allowed(r.botId) !== true) return { ok: false };
+    // Its first try posted and then failed, or the queue had to start from an older state.
+    if (this.posted(routineId, s.change)) {
+      this.drop(routineId, s);
+      this.changed();
+      return { ok: false };
+    }
     if (!s.change.given) {
       s.change.given = true;
       this.unsaved.add(routineId);
@@ -678,10 +687,19 @@ export class PageWatch {
     if (why) this.failed(id, s, why);
   }
 
-  /** No line of it is as it was: a page for maintenance, or a new one. */
+  /** It is another page at the same address, for maintenance or for good: no
+   *  line of it is as it was. A word goes only from the page it stood on, so
+   *  about half of what the last look found must still be there. Not asked of new
+   *  lines: below the same menu a list may be all new, and is news. */
   private another(s: PageState, lines: readonly string[]): boolean {
-    const known = s.base?.known;
-    return known !== undefined && (s.count ?? 0) >= PAGE_WATCH.FEW_LINES && !lines.some((l) => known.has(hashOf(lineKey(l))));
+    const { base } = s;
+    if (!base?.known || (s.count ?? 0) < PAGE_WATCH.FEW_LINES) return false;
+    const here = new Set(lines.map((l) => hashOf(lineKey(l))));
+    if (base.word === true && !hasWord(s.rule, lines)) {
+      const last = [...base.known.keys()].slice(-(base.last ?? 1));
+      return last.filter((h) => here.has(h)).length * 2 < last.length;
+    }
+    return ![...here].some((h) => base.known?.has(h));
   }
 
   /** No site that is watched answered when it was last asked. With one site
@@ -696,7 +714,9 @@ export class PageWatch {
     const now = this.now();
     const was = s.failed;
     const since = Math.min(was?.since ?? now, now);
-    const counts = !(silent(why) && now - since < PAGE_WATCH.OFFLINE_MS && this.offline());
+    // At the first look the address may be mistyped, whatever the other sites do.
+    const offline = (): boolean => (s.base ? this.offline() : this.deps.online?.() === false);
+    const counts = !(silent(why) && now - since < PAGE_WATCH.OFFLINE_MS && offline());
     const other = why === 'replaced' ? Math.min(was?.other ?? now, now) : was?.other;
     const f: NonNullable<PageState['failed']> = { ...was, why, since, times: (was?.times ?? 0) + (counts ? 1 : 0), ...(other !== undefined ? { other } : {}) };
     s.failed = f;
@@ -794,16 +814,20 @@ export class PageWatch {
    *  quiet. */
   private settle(r: WatchedPage, s: PageState): void {
     const { change } = s;
-    if (!change || change.since === undefined || !this.deps.wakes()?.list) return;
+    if (!change?.handed || !this.deps.wakes()?.list) return;
     const wake = this.wakeOf(r, change.dueAt);
     if (wake && (wake.state === 'queued' || wake.state === 'running' || wake.state === 'parked')) return;
-    // The queue forgets a turn that ended after a while; one it does not know
-    // soon after may have been cut by a quit before the queue was on disk.
-    const ended = change.given && (wake ? wake.state === 'done' : Math.abs(this.now() - change.dueAt) > DAY_MS);
-    if (!ended && !this.deps.posted(r.id, change.since)) return;
+    if ((change.given && wake?.state === 'done') || this.posted(r.id, change)) this.drop(r.id, s);
+  }
+
+  private posted(id: string, change: PageChange): boolean {
+    return change.handed !== undefined && change.handed.length > 0 && this.deps.posted(id, change.handed);
+  }
+
+  private drop(id: string, s: PageState): void {
     delete s.change;
-    this.againAt.delete(r.id);
-    this.unsaved.add(r.id);
+    this.againAt.delete(id);
+    this.unsaved.add(id);
   }
 
   /** Its wakes of the last day. */
@@ -830,7 +854,7 @@ export class PageWatch {
     if (wake && (wake.state === 'queued' || wake.state === 'running' || wake.state === 'parked')) return;
     const again = this.againAt.get(id);
     if (again !== undefined && again > this.now() && again <= this.now() + DAY_MS) return;
-    const { given: _given, tries = 0, ...change } = s.change;
+    const { given: _given, tries = 0, handed = [], ...change } = s.change;
     const held = this.held(r, s, s.change);
     if (held) {
       // Looks go on meanwhile, and what they find is added to it.
@@ -847,7 +871,7 @@ export class PageWatch {
     }
     // No two of its wakes have one time, also when the clock was set back.
     const dueAt = this.now() + (s.change.dueAt === this.now() ? 1 : 0);
-    s.change = { ...change, dueAt, since: change.since ?? dueAt, tries: tries + 1 };
+    s.change = { ...change, dueAt, handed: [...handed, dueAt].slice(-PAGE_WATCH.HANDED), tries: tries + 1 };
     this.againAt.set(id, this.now() + Math.min(DAY_MS, PAGE_WATCH.AGAIN_MS * 2 ** Math.min(tries, 10)));
     this.unsaved.add(id);
     // On disk first. Nothing waits between the last check and the wake.
