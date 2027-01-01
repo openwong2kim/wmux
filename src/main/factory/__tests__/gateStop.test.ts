@@ -153,7 +153,7 @@ describe('the same gate failure twice', () => {
     expect(answers()).toHaveLength(1);
     const answer = router.get((answers()[0].reason as { handoffId: string }).handoffId);
     expect(answer).toMatchObject({ kind: 'answer', payload: { body: 'use the other parser', refs: { taskId: TASK } } });
-    const taint = new WakeTaint({ handoff: (id) => router.get(id), fact: () => null, taskRow: (id) => ledger.get(id), runningWake: () => null } as unknown as ConstructorParameters<typeof WakeTaint>[0]);
+    const taint = new WakeTaint({ handoff: (id: string) => router.get(id), fact: () => null, taskRow: (id: string) => ledger.get(id), runningWake: () => null } as unknown as ConstructorParameters<typeof WakeTaint>[0]);
     expect(taint.handoffGuest(answer?.id ?? '')).toBe(false);
     expect(taint.handoffTainted(answer?.id ?? '')).toBe(false);
     expect(await sendOn(() => taint.handoffGuest(answer?.id ?? '') !== false)).toMatchObject({ ok: true });
