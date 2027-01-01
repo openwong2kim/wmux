@@ -55,4 +55,34 @@ describe('the wiring\'s wake context', () => {
       wiring.dispose?.();
     }
   });
+
+  it('quotes a group chat to its members only, and work to the bot woken in it', () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-wiring-ctx-'));
+    const group = 'group:grp-0000aaaa' as ThreadId;
+    const work = 'handoff:h-1' as ThreadId;
+    const members = [A];
+    const writer = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), readsGroup: (_ws, t, id) => t === 'general' || members.includes(id) });
+    setRoomWriter(writer);
+    const said = writer.append({ workspaceId: 'ws-1', threadId: group, kind: 'human', actor: { kind: 'human' }, title: 'Q3 revenue is 4.2M' })!;
+    writer.append({ workspaceId: 'ws-1', threadId: group, kind: 'status', actor: { kind: 'bot', workspaceId: 'ws-1', botId: A }, title: 'A REPLY ABOUT Q3' });
+    writer.append({ workspaceId: 'ws-1', threadId: work, kind: 'fact', actor: { kind: 'system' }, title: 'Q3 work opened', refs: { threadId: group } });
+    const wiring = createFactoryWiring({ wmuxDir: () => dir });
+    try {
+      const { wakeContext, readThreadTail } = __botRuntimePortsForTesting();
+      const wake = (reason: WakeItem['reason'], threadId?: ThreadId): WakeItem => ({ id: 'w', botId: B.id, workspaceId: 'ws-1', reason, priority: 0, enqueuedAt: 1, attempts: 1, state: 'running', ...(threadId ? { threadId } : {}) });
+      const items = [
+        wake({ kind: 'routine', routineId: 'r-1', dueAt: 1 }),
+        wake({ kind: 'human', text: 'hi all', source: 'desktop', room: true, clientMessageId: said.id }, group),
+      ];
+      for (const item of items) expect(JSON.stringify(wakeContext!(B, item)), item.reason.kind).not.toContain('Q3');
+      const tail = (t: ThreadId, dmReader: string) => readThreadTail!('ws-1', t, 1, { dmReader });
+      expect(tail(group, B.id)).toEqual({ cards: [], truncated: false, hiddenGuestCards: 0 });
+      expect(tail(group, A)).toMatchObject({ cards: [{ title: 'A REPLY ABOUT Q3' }], truncated: true });
+      expect(tail(work, B.id)).toMatchObject({ cards: [{ title: 'Q3 work opened' }] });
+      members.push(B.id);
+      expect(JSON.stringify(wakeContext!(B, items[1]))).toContain('A REPLY ABOUT Q3');
+    } finally {
+      wiring.dispose?.();
+    }
+  });
 });

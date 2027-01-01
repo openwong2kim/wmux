@@ -18,10 +18,12 @@
 //                 data from a signed-in task (conversationMarks.ts) posts
 //                 only in its own 1:1, and mentions no bot.
 //   room.read     a bot: its own room (a Coordinator-template bot, by its live
-//                 profile: any room), never another bot's 1:1; the operator:
+//                 profile: any room), never another bot's 1:1, a group chat
+//                 it is not in (a Coordinator reads every one) or work those
+//                 started without it (RoomWriter.threadHidden); the operator:
 //                 any room, and may record its read position (markThroughSeq).
 //   room.search   a bot: its own room only (no Coordinator extension), never
-//                 a guest's cards or another bot's 1:1; the operator: any room.
+//                 a guest's cards or what room.read leaves out; the operator: any room.
 //   room.threads  the operator.
 //   room.resolve  the operator: answers a question card (through its
 //                 decision, which the handoff router turns into the answer)
@@ -46,7 +48,6 @@ import { GUEST_TURN_SURFACE_REFUSAL, SHARED_SURFACE, type BotToolName, type Fact
 import {
   BOT_POSTABLE_CARD_KINDS,
   GENERAL_THREAD,
-  dmThreadBot,
   dmThreadId,
   ROOM_EVENT,
   ROOM_LIMITS,
@@ -98,6 +99,7 @@ import {
   readBackKey,
   writeFactCards,
   writeBotHookCard,
+  type HiddenThread,
   wakeOrdinals,
   emitHumanCorrection,
   type FactoryRoomPorts,
@@ -148,6 +150,16 @@ export function botReadsEveryRoom(ports: Partial<FactoryRoomPorts>, botId: strin
   } catch {
     return false;
   }
+}
+
+/** Whether a bot reads the group chat living in a thread of a room: one of
+ *  its members now, or a Coordinator, which reads every room. A `general`
+ *  that is no group's is read by every bot of the room; a group chat that was
+ *  deleted by none. */
+export function readsGroupChat(ports: Partial<FactoryRoomPorts>, workspaceId: string, threadId: ThreadId, botId: string): boolean {
+  const group = ports.groups?.byThread(workspaceId, threadId);
+  if (!group) return threadId === GENERAL_THREAD;
+  return group.memberIds.includes(botId) || botReadsEveryRoom(ports, botId);
 }
 
 function params(raw: unknown): Record<string, unknown> {
@@ -405,7 +417,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     // dispatch was said in posts in the opened thread (postThread).
     const wakeThread = runningWakeThread(ports, bot.botId);
     const pinned = getHandoffRouter()?.postThread(bot.botId, namedThread) ?? namedThread;
-    const threadRefused = botThreadRefusal(ports, bot, pinned);
+    const threadRefused = botThreadRefusal(ports, bot, pinned, writer);
     if (threadRefused) return refusal('invalid', threadRefused);
     const threadId = pinned ?? wakeThread ?? GENERAL_THREAD;
     const wake = runningWake(ports, bot.botId);
@@ -766,6 +778,13 @@ function readableWorkspace(
   return requested;
 }
 
+/** Why a bot does not read a thread it names (RoomWriter.threadHidden). */
+const NOT_YOURS: Readonly<Record<HiddenThread, string>> = {
+  dm: 'another bot\'s 1:1 with the owner is read only by that bot',
+  group: 'a group chat is read only by the bots in it',
+  work: 'work another bot\'s 1:1 or a group chat started is read only by the bots that take part in it',
+};
+
 export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: RoomHandlerDeps): unknown {
   const caller = factoryCaller(ctx);
   if ('ok' in caller) return caller;
@@ -776,10 +795,10 @@ export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: 
   if (typeof ws !== 'string') return ws;
   const threadId = p.threadId === undefined ? null : parseThreadId(p.threadId);
   if (p.threadId !== undefined && !threadId) return refusal('invalid', 'threadId is not a thread id');
-  // Another bot's 1:1 with the owner is theirs: a bot reads only its own.
+  const turnThread = caller.kind === 'bot' && ws === caller.bot.workspaceId ? runningWakeThread(deps.ports(), caller.bot.botId) : null;
   if (caller.kind === 'bot' && threadId) {
-    const dmOf = dmThreadBot(threadId);
-    if (dmOf !== null && dmOf !== caller.bot.botId) return refusal('not_yours', 'another bot\'s 1:1 with the owner is read only by that bot');
+    const hidden = writer.threadHidden(ws, threadId, caller.bot.botId, turnThread);
+    if (hidden) return refusal('not_yours', NOT_YOURS[hidden]);
   }
   if (p.markThroughSeq !== undefined) {
     if (caller.kind !== 'operator') return refusal('operator_only', 'only the owner records a read position');
@@ -804,7 +823,7 @@ export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: 
     guests,
     // Owner-only cards (access requests): the owner's views only.
     owner: caller.kind === 'operator',
-    ...(caller.kind === 'bot' ? { dmReader: caller.bot.botId } : {}),
+    ...(caller.kind === 'bot' ? { dmReader: caller.bot.botId, turnThread } : {}),
   });
   const brought = caller.kind === 'bot' && page.cards.some((c) => routineWords(caller.bot.botId, c.marks));
   if (caller.kind === 'bot') page.cards = markReader(caller.bot.botId, page.cards).map(cardForBot);
@@ -877,7 +896,7 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
     // An external guest's cards: the owner's views only (see handleRoomRead).
     guests: caller.kind === 'operator',
     owner: caller.kind === 'operator',
-    ...(caller.kind === 'bot' ? { dmReader: caller.bot.botId } : {}),
+    ...(caller.kind === 'bot' ? { dmReader: caller.bot.botId, turnThread: runningWakeThread(deps.ports(), caller.bot.botId) } : {}),
   });
   const brought = caller.kind === 'bot' && page.hits.some((h) => routineWords(caller.bot.botId, h.marks));
   if (caller.kind === 'bot') page.hits = markReader(caller.bot.botId, page.hits).map((h) => { const out = { ...h }; delete out.marks; return out; });
@@ -1001,6 +1020,7 @@ export function createRoomModule(
       if (getRoomWriter()) return;
       const writer = new RoomWriter({
         dir: path.join(deps.wmuxDir(), 'factory', ROOMS_DIRNAME),
+        readsGroup: (workspaceId, threadId, botId) => readsGroupChat(resolve(), workspaceId, threadId, botId),
         emit: (payload: RoomEventPayload) => {
           const win = deps.getMainWindow();
           if (win && !win.isDestroyed()) win.webContents.send(ROOM_EVENT, payload);

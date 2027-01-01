@@ -89,6 +89,17 @@ const params = { title: 'Check PRs', prompt: 'Look at the open PRs.', schedule: 
 beforeEach(() => setSavedTextFolders((o) => getSavedFrom().foldersOf(o)));
 afterEach(() => setSavedTextFolders(null));
 
+describe('the thread a bot\'s routine runs in', () => {
+  it('is no other bot\'s 1:1, and no group chat it is not in', async () => {
+    const bot = { bot: { botId: A, workspaceId: 'ws-1', role: 'lead' } } as unknown as RpcContext;
+    const r = rig();
+    expect(await r.call(ROUTINE_RPC.set, { ...params, threadId: 'dm:bot-0000beef' }, bot)).toEqual({ ok: false, code: 'not_authorized', message: 'threadId: a bot posts in its own 1:1 thread only' });
+    expect(await r.call(ROUTINE_RPC.set, { ...params, threadId: 'group:grp-0000beef' }, bot)).toEqual({ ok: false, code: 'not_authorized', message: 'threadId: a bot posts in a group chat it is in and in work it takes part in' });
+    expect(r.store.list(A)).toEqual([]);
+    expect(await r.call(ROUTINE_RPC.set, { ...params, threadId: `dm:${A}` }, bot)).toMatchObject({ ok: true, routine: { threadId: `dm:${A}` } });
+  });
+});
+
 describe('a routine that reads apps', () => {
   const morning = { title: 'Morning', prompt: 'Which mail needs me?', schedule: { kind: 'daily', hour: 7, minute: 0 }, apps: ['gmail'] };
   const bot = { bot: { botId: A, workspaceId: 'ws-1', role: 'lead' } } as unknown as RpcContext;

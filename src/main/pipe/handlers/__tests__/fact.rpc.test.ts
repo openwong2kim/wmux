@@ -107,6 +107,18 @@ describe('fact.poll', () => {
     expect(ids(await handleFactPoll(log, { sinceSeq: 0 }, OPERATOR))).toEqual([1, 2]);
   });
 
+  it('what a task of a group chat came to is read by its members, its own bot and a Coordinator', async () => {
+    const DEV: BotBinding = { workspaceId: 'ws-a', botId: 'bot-0000000d', role: 'lead' };
+    const OUT: BotBinding = { workspaceId: 'ws-a', botId: 'bot-0000000e', role: 'lead' };
+    const coordinator = (id: string) => id === MOA.botId;
+    const writer = new RoomWriter({ dir: path.join(dir, 'rooms'), readsGroup: (_ws, _t, id) => id === LEAD.botId || id === MOA.botId });
+    const of = (threadId: string): FactDraft => ({ ...draft(`t-${threadId}`, 'ws-a'), ref: { taskId: `t-${threadId}`, botId: DEV.botId }, payload: { title: 'the figures', threadId } });
+    log.append(of('group:grp-0000aaaa'));
+    log.append(of('pr:github.com/o/r#1'));
+    const ids = async (b: BotBinding) => ((await handleFactPoll(log, { sinceSeq: 0 }, bot(b), () => null, coordinator, () => () => true, () => writer)) as { facts: { seq: number }[] }).facts.map((f) => f.seq);
+    expect([await ids(LEAD), await ids(DEV), await ids(MOA), await ids(OUT)]).toEqual([[1, 2], [1, 2], [1, 2], [2]]);
+  });
+
   it('a directed fact reaches only its bot: no other bot in its workspace and no Coordinator reads it; the operator does', async () => {
     const DEV: BotBinding = { workspaceId: 'ws-a', botId: 'bot-0000000d', role: 'lead' };
     const coordinator = (id: string) => id === MOA.botId;

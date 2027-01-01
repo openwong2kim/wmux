@@ -56,7 +56,7 @@ import type { BotGroup } from '../../shared/botGroup';
 import type { RoomCard, ThreadId } from '../../shared/room';
 import type { WakeItem } from '../../shared/wake';
 import type { FactorySettings } from '../../shared/factorySettings';
-import { ROOM_LIMITS, dmThreadBot, dmThreadId, inAnotherBotsDm, isGuestSourcedCard, parseThreadId, taskThreadOf } from '../../shared/room';
+import { ROOM_LIMITS, dmThreadBot, dmThreadId, isGuestSourcedCard, parseThreadId, taskThreadOf } from '../../shared/room';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle } from './factoryHost';
 import { getFactLog, type FactLog } from './factLog';
 import { noticeBot } from './botNotices';
@@ -390,7 +390,7 @@ export function resolveFactsWhere(log: unknown, match: (f: Fact) => boolean, lim
 /** The room cards a wake's context reads, as bot `dmReader` sees them:
  *  another bot's 1:1 cards are left out. */
 export function wakeRoomCards(writer: RoomWriter | null, workspaceId: string, threadId: ThreadId | null, limit: number, sinceSeq: number | undefined, dmReader: string): RoomCard[] {
-  return writer?.read(workspaceId, { ...(threadId ? { threadId } : {}), limit, ...(sinceSeq !== undefined ? { sinceSeq } : {}), dmReader }).cards ?? [];
+  return writer?.read(workspaceId, { ...(threadId ? { threadId } : {}), limit, ...(sinceSeq !== undefined ? { sinceSeq } : {}), dmReader, turnThread: threadId }).cards ?? [];
 }
 
 /** The newest `n` cards of a thread, oldest first, and whether older ones exist. */
@@ -402,19 +402,22 @@ export function threadTail(writer: RoomWriter | null, workspaceId: string, threa
   // dispatch said there) reads none of its cards.
   const dmOf = opts.dmReader === undefined ? null : dmThreadBot(threadId);
   if (dmOf !== null && dmOf !== opts.dmReader) return { cards: [], truncated: false, hiddenGuestCards: 0 };
-  const page = writer.read(workspaceId, { threadId, limit: n, guests });
+  // The same goes for a group chat the bot is not in (RoomWriter.read); work
+  // it is woken in it reads.
+  const as = opts.dmReader === undefined ? {} : { dmReader: opts.dmReader, turnThread: threadId };
+  const page = writer.read(workspaceId, { threadId, limit: n, guests, ...as });
   // Older cards exist when the page is full and one came before it (guest
   // cards left out count as none: the summary's count includes them).
   const first = page.cards[0];
   const truncated = page.cards.length >= n && !!first
-    && writer.find(workspaceId, (c) => c.threadId === threadId && c.seq < first.seq, { guests }) !== null;
+    && writer.find(workspaceId, (c) => c.threadId === threadId && c.seq < first.seq, { guests, ...as }) !== null;
   // The guest cards a clean wake leaves out of that window, counted so its
   // prompt can say they exist (their words stay out).
   let hiddenGuestCards = 0;
   if (!guests) {
     let sinceSeq = truncated ? first.seq - 1 : 0;
     for (;;) {
-      const more = writer.read(workspaceId, { threadId, sinceSeq, guests: true });
+      const more = writer.read(workspaceId, { threadId, sinceSeq, guests: true, ...as });
       hiddenGuestCards += more.cards.filter(isGuestSourcedCard).length;
       if (!more.hasMore || more.nextSinceSeq <= sinceSeq) break;
       sinceSeq = more.nextSinceSeq;
@@ -887,7 +890,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
 
   const contextPorts = (dmReader: string): WakeContextPorts => ({
     cards: (workspaceId, threadId, limit, sinceSeq) => wakeRoomCards(getRoomWriter(), workspaceId, threadId, limit, sinceSeq, dmReader),
-    findCard: (workspaceId, match) => getRoomWriter()?.find(workspaceId, (c) => !inAnotherBotsDm(c.threadId, dmReader) && match(c)) ?? null,
+    findCard: (workspaceId, match) => getRoomWriter()?.find(workspaceId, match, { dmReader }) ?? null,
     approvals: (workspaceId) => getApprovalService()?.listForWake(workspaceId) ?? [],
     botName: (botId) => getBotDirectory()?.get(botId)?.name || null,
     uiLocale: uiLocaleNow,
