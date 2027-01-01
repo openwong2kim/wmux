@@ -143,9 +143,10 @@ export interface ParsedTerminalPrompt {
    */
   commandBoxed?: true;
   /**
-   * With the top rule off the screen: rows above the title, or above the command
-   * when none was read, that look like a title this version does not know. One may be the call's
-   * own description instead, which only the call can tell (dialogMatchesToolCall).
+   * With the top rule off the screen: the rows from the first one that looks like
+   * a title this version does not know down to the command (or to a known title).
+   * They may be the call's own description instead, which only the call can tell
+   * (dialogMatchesToolCall).
    */
   titleLikeRows?: string[];
   /** Set only by `parsePlanPrompt`: the ExitPlanMode dialog's own rows. */
@@ -420,7 +421,7 @@ export function parseTerminalPrompt(
   }
   const gutterDrawn = gutterRows.length > 0;
   const firstCommand = body.findIndex((line) => indentOf(line) > minIndent);
-  const titleLikeRows = topRuleFound || fullTitle !== undefined ? [] : titleLike(body.slice(0, firstCommand < 0 ? body.length : firstCommand));
+  const titleLikeRows = topRuleFound || fullTitle !== undefined ? [] : fromTitleLike(body.slice(0, firstCommand < 0 ? body.length : firstCommand));
   const fullReason = reasonParts.length > 0 ? reasonParts.join(' ') : undefined;
 
   // The hash takes the FULL text. Caps below are for display only; hashing a
@@ -587,7 +588,7 @@ function parseBoxedPrompt(
   let titleLikeRows: string[] = [];
   if (!topRuleFound) {
     const t = head.findIndex((line) => toolFromDialogTitle(normalizePromptText(line)) !== undefined);
-    titleLikeRows = titleLike(t < 0 ? head : head.slice(0, t));
+    titleLikeRows = fromTitleLike(t < 0 ? head : head.slice(0, t));
     head = t >= 0 ? head.slice(t) : [];
   }
   const commandRows = nonBlank(box.upper + 1, box.lower).map((line) => normalizePromptText(line.trim().replace(GUTTER, '')));
@@ -1053,7 +1054,11 @@ export function toolFromDialogTitle(title: string | undefined): string | undefin
 
 /** A "<Tool> command" title with words after it, which this version may not know. */
 const COMMAND_TITLE_START = /^\w[\w-]* command(?: ·| \()/i;
-const titleLike = (rows: readonly string[]): string[] => rows.map(normalizePromptText).filter((row) => COMMAND_TITLE_START.test(row));
+const fromTitleLike = (rows: readonly string[]): string[] => {
+  const text = rows.map(normalizePromptText);
+  const at = text.findIndex((row) => COMMAND_TITLE_START.test(row));
+  return at < 0 ? [] : text.slice(at);
+};
 
 /** The title says Claude runs this call outside its sandbox ("Bash command (unsandboxed)" or "Bash command · unsandboxed"). */
 export function titleSaysUnsandboxed(title: string | undefined): boolean {
@@ -1236,8 +1241,7 @@ export function dialogMatchesToolCall(
     if (parsed.title !== undefined && toolFromDialogTitle(parsed.title) !== call.name) return false;
     // A title wmux does not know may say where the command runs.
     // Above a row read as the title, it is the title and that row the description.
-    const [row, ...more] = parsed.titleLikeRows ?? [];
-    if (row !== undefined && (more.length > 0 || parsed.title !== undefined || !normalizePromptText(call.description ?? '').startsWith(row))) return false;
+    if (parsed.titleLikeRows && (parsed.title !== undefined || !descriptionRowsSpell(parsed.titleLikeRows, normalizePromptText(call.description ?? '')))) return false;
   } else if (!parsed.topRuleFound || toolFromDialogTitle(parsed.title) !== call.name) {
     return false;
   }

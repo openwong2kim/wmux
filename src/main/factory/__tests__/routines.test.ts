@@ -12,7 +12,7 @@ import { ROUTINE_LIMITS, type RoutineSchedule } from '../../../shared/botRoutine
 import type { WakeEnqueueInput } from '../wakeQueue';
 import type { RoomCardInput } from '../roomWriter';
 import { onBotLifecycle } from '../../pipe/handlers/routine.rpc';
-import { ONCE_GRACE_MS, RoutineStore, inQuietHours, latestSlot, nextSlot, parseQuietHours, parseSchedule, routinesPath, scheduleLabel } from '../routines';
+import { MONTHLY_GRACE_MS, ONCE_GRACE_MS, RoutineStore, inQuietHours, latestSlot, nearestMonthly, nextSlot, parseQuietHours, parseSchedule, routinesMorePath, routinesPath, scheduleLabel } from '../routines';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -796,5 +796,417 @@ describe('the owner\'s routines', () => {
     clock += HOUR;
     expect(r.store.tick()).toEqual([]);
     expect(r.wakes).toHaveLength(1);
+  });
+});
+
+describe('monthly routines', () => {
+  type Monthly = Extract<RoutineSchedule, { kind: 'monthly' }>;
+  const on = (day: number, hour = 9, minute = 0): Monthly => ({ kind: 'monthly', day, hour, minute });
+  const at = (y: number, m: number, d: number, h = 9, min = 0): number => new Date(y, m - 1, d, h, min).getTime();
+  const DAY = 24 * HOUR;
+
+  it('parseSchedule: a day 1 to 31 and a time, no weekdays', () => {
+    expect(parseSchedule({ kind: 'monthly', day: 1, hour: 9, minute: 0 })).toEqual(on(1));
+    expect(parseSchedule({ kind: 'monthly', day: 31, hour: 0, minute: 59 })).toEqual(on(31, 0, 59));
+    for (const bad of [{ day: 0 }, { day: 32 }, { day: 1.5 }, { day: 'last' }, {}, { day: 1, hour: 24 }, { day: 1, minute: 60 }, { day: 1, weekdays: [1] }]) {
+      expect(typeof parseSchedule({ kind: 'monthly', hour: 9, minute: 0, ...bad }), JSON.stringify(bad)).toBe('string');
+    }
+    expect([on(1), on(30), on(31, 7, 5)].map(scheduleLabel)).toEqual(['monthly on day 1 at 09:00', 'monthly on day 30 (or the last day) at 09:00', 'monthly on the last day at 07:05']);
+  });
+
+  it('a day a month does not have is its last day, over a leap year and the end of a year', () => {
+    const run = (day: number, from: number, n: number): string[] => {
+      const out: string[] = [];
+      for (let t = from; out.length < n;) {
+        t = nextSlot(on(day), t);
+        out.push(`${new Date(t).getMonth() + 1}/${new Date(t).getDate()}`);
+      }
+      return out;
+    };
+    expect(run(31, at(2026, 12, 1), 5)).toEqual(['12/31', '1/31', '2/28', '3/31', '4/30']);
+    expect(run(30, at(2028, 1, 1), 3)).toEqual(['1/30', '2/29', '3/30']);
+    expect(run(29, at(2027, 1, 30), 2)).toEqual(['2/28', '3/29']);
+    expect(run(1, at(2026, 11, 1), 3)).toEqual(['12/1', '1/1', '2/1']);
+  });
+
+  it('runs once in each month whatever the clock does on the day, in any time zone', () => {
+    for (const hour of [0, 1, 2, 3]) {
+      for (let day = 1; day <= 31; day++) {
+        const months: number[] = [];
+        for (let t = at(2027, 1, 1) - DAY; months.length < 12;) {
+          t = nextSlot(on(day, hour, 30), t);
+          months.push(new Date(t).getMonth());
+        }
+        expect(months, `day ${day} at ${hour}:30`).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+      }
+    }
+  });
+
+  it('of missed months only the latest one counts', () => {
+    expect(latestSlot(on(1), at(2027, 1, 1), at(2027, 3, 5))).toBe(at(2027, 3, 1));
+    expect(latestSlot(on(31), at(2027, 1, 31), at(2027, 3, 5))).toBe(at(2027, 2, 28));
+    expect(latestSlot(on(1), at(2027, 1, 1), at(2027, 1, 1))).toBe(at(2027, 1, 1));
+  });
+
+  it('a run set in another time zone is the same day\'s here', () => {
+    for (const off of [-14, -9, 0, 9, 14]) expect(nearestMonthly(on(1), at(2027, 3, 1) + off * HOUR), String(off)).toBe(at(2027, 3, 1));
+    expect(nearestMonthly(on(31), at(2027, 2, 28) + 13 * HOUR)).toBe(at(2027, 2, 28));
+  });
+
+  it('fires on its day, next a month on; up to 14 days late once, later only the missed card', () => {
+    const r = rig();
+    const made = set(r, A, { schedule: on(1) });
+    if (!made.ok) throw new Error(made.message);
+    const get = () => r.store.get(made.routine.id)!;
+    expect(get().nextDueAt).toBe(at(2026, 11, 1));
+    clock = at(2026, 11, 1);
+    expect(r.store.tick()).toEqual([made.routine.id]);
+    expect(get().nextDueAt).toBe(at(2026, 12, 1));
+    // Two weeks off: once, with the day it was due.
+    clock = at(2026, 12, 1) + MONTHLY_GRACE_MS;
+    expect(r.store.tick()).toHaveLength(1);
+    expect(r.store.tick()).toEqual([]);
+    expect(r.wakes.at(-1)?.reason).toMatchObject({ kind: 'routine', dueAt: at(2026, 12, 1) });
+    // Later than that: a card, no wake; the next month is as ever.
+    const wakes = r.wakes.length;
+    clock = at(2027, 1, 1) + MONTHLY_GRACE_MS + MIN;
+    expect(r.store.tick()).toEqual([]);
+    expect(r.wakes).toHaveLength(wakes);
+    expect(r.cards.at(-1)).toMatchObject({ title: 'Routine missed: Check PRs', body: expect.stringContaining('It was due on 2027-01-01 at 09:00') });
+    expect(get()).toMatchObject({ state: 'active', nextDueAt: at(2027, 2, 1) });
+  });
+
+  it('after three months off it runs for the latest month, or says that it missed it', () => {
+    const r = rig();
+    if (!set(r, A, { schedule: on(1) }).ok) throw new Error('set');
+    clock = at(2027, 2, 10);
+    expect(r.store.tick()).toHaveLength(1);
+    expect(r.wakes.at(-1)?.reason).toMatchObject({ dueAt: at(2027, 2, 1) });
+    expect(r.cards.filter((c) => c.title.startsWith('Routine missed'))).toHaveLength(0);
+  });
+
+  it('a bot that cannot run on the day does not lose the month: parked, or not there yet', () => {
+    const r = rig();
+    const made = set(r, A, { schedule: on(1) });
+    if (!made.ok) throw new Error(made.message);
+    // Parked over the slot (a usage limit, say), which pauses the routine.
+    clock = at(2026, 11, 1, 8, 40);
+    onBotLifecycle(r.store, A, 'parked');
+    clock = at(2026, 11, 1, 10);
+    expect(r.store.tick()).toEqual([]);
+    onBotLifecycle(r.store, A, 'resumed');
+    expect(r.store.tick()).toHaveLength(1);
+    expect(r.wakes.at(-1)?.reason).toMatchObject({ dueAt: at(2026, 11, 1) });
+    expect(r.store.get(made.routine.id)?.nextDueAt).toBe(at(2026, 12, 1));
+    // Parked with the run still queued, which takes that back.
+    onBotLifecycle(r.store, A, 'parked');
+    clock += HOUR;
+    onBotLifecycle(r.store, A, 'resumed');
+    expect(r.store.tick()).toHaveLength(1);
+    expect(r.wakes.at(-1)?.reason).toMatchObject({ dueAt: at(2026, 11, 1) });
+    // It cannot run at the slot itself: it waits, looked at once a minute.
+    r.bots[0].parked = { reason: 'error', at: 1 };
+    clock = at(2026, 12, 1);
+    expect(r.store.tick()).toEqual([]);
+    r.bots[0].parked = undefined;
+    clock += HOUR;
+    expect(r.store.tick()).toHaveLength(1);
+    // The owner's own pause is a pause: nothing is caught up.
+    r.store.pause({ kind: 'owner' }, made.routine.id, true);
+    clock = at(2027, 1, 2);
+    r.store.pause({ kind: 'owner' }, made.routine.id, false);
+    expect(r.store.get(made.routine.id)?.nextDueAt).toBe(at(2027, 2, 1));
+  });
+
+  it('a park keeps the slot: one nobody had looked at yet, one over a restart, and none twice in another time zone', async () => {
+    const r = rig();
+    const made = set(r, A, { schedule: on(1) });
+    if (!made.ok) throw new Error(made.message);
+    // Due while the computer slept, parked before the first look.
+    clock = at(2026, 11, 1, 9, 1);
+    onBotLifecycle(r.store, A, 'parked');
+    await r.store.flush();
+    const again = r.make();
+    again.load();
+    clock = at(2026, 11, 1, 10);
+    onBotLifecycle(again, A, 'resumed');
+    expect(again.tick()).toHaveLength(1);
+    expect(again.get(made.routine.id)?.nextDueAt).toBe(at(2026, 12, 1));
+    // It ran, and the computer is 17 hours further west: November comes again there.
+    r.queued.at(-1)!.state = 'done';
+    clock = at(2026, 11, 1, 8);
+    onBotLifecycle(again, A, 'parked');
+    onBotLifecycle(again, A, 'resumed');
+    expect(again.get(made.routine.id)?.nextDueAt).toBe(at(2026, 12, 1));
+  });
+
+  describe.each([['', false], [', with a quit in between', true]])('a park that takes back a waiting run%s', (_when, quit) => {
+    const begin = () => {
+      const r = rig();
+      const made = set(r, A, { schedule: on(1) });
+      if (!made.ok) throw new Error(made.message);
+      const { id } = made.routine;
+      let store = r.store;
+      const between = async () => {
+        if (!quit) return;
+        await store.flush();
+        store = r.make();
+        store.load();
+      };
+      const park = () => { onBotLifecycle(store, A, 'parked'); onBotLifecycle(store, A, 'resumed'); };
+      return { ...r, id, between, park, now: () => store, next: () => store.get(id)?.nextDueAt, due: () => (r.wakes.at(-1)?.reason as { dueAt: number }).dueAt, end: () => { r.queued.at(-1)!.state = 'done'; } };
+    };
+    const slot = at(2026, 11, 1);
+    const later = at(2026, 12, 1);
+
+    it('one the owner started, in a month that ran: the month stays as it was', async () => {
+      const r = begin();
+      clock = slot;
+      expect(r.now().tick()).toHaveLength(1);
+      r.end();
+      // Also on the day itself.
+      for (const when of [slot + HOUR, at(2026, 11, 15)]) {
+        clock = when;
+        expect(r.now().runNow(A, r.id).ok).toBe(true);
+        await r.between();
+        r.park();
+        expect(r.now().tick()).toEqual([]);
+        expect(r.next()).toBe(later);
+      }
+    });
+
+    it('the month\'s own: it comes back, also when the owner had started one before it, or in another time zone', async () => {
+      const r = begin();
+      clock = slot - 30 * MIN;
+      expect(r.now().runNow(A, r.id).ok).toBe(true);
+      clock = slot;
+      expect(r.now().tick()).toHaveLength(1);
+      await r.between();
+      r.park();
+      expect(r.next()).toBe(slot);
+      expect(r.now().tick()).toHaveLength(1);
+      expect([r.due(), r.next()]).toEqual([slot, later]);
+      // It was queued 14 hours east of here.
+      (r.queued.at(-1)!.reason as { dueAt: number }).dueAt -= 14 * HOUR;
+      await r.between();
+      r.park();
+      expect(r.next()).toBe(slot);
+    });
+
+    it('one the owner started for a month whose own could not start: that month comes back, once', async () => {
+      const r = begin();
+      clock = slot;
+      expect(r.now().tick()).toHaveLength(1);
+      clock += 25 * HOUR;
+      r.queued.at(-1)!.state = 'dropped';
+      r.now().couldNotStart({ ...r.queued.at(-1)!, workspaceId: 'ws-1', attempts: 0, dropped: { code: 'expired' } } as never);
+      await r.between();
+      expect(r.now().runNow(A, r.id).ok).toBe(true);
+      expect(r.due()).toBe(slot);
+      await r.between();
+      r.park();
+      expect(r.now().tick()).toHaveLength(1);
+      expect([r.due(), r.next()]).toEqual([slot, later]);
+      r.end();
+      clock += HOUR;
+      expect(r.now().runNow(A, r.id).ok).toBe(true);
+      expect(r.due()).toBe(clock);
+      await r.between();
+      r.park();
+      expect(r.next()).toBe(later);
+    });
+  });
+
+  it('a slot that waits for its bot does not keep the timer busy, and is missed in the end', () => {
+    const r = rig();
+    if (!set(r, A, { schedule: on(1) }).ok) throw new Error('set');
+    r.bots[0].enabled = false;
+    clock = at(2026, 11, 1);
+    r.store.start();
+    r.store.tick();
+    expect(r.timers.at(-1)?.ms).toBe(MIN);
+    clock += MONTHLY_GRACE_MS + MIN;
+    r.store.tick();
+    expect(r.cards.at(-1)?.title).toBe('Routine missed: Check PRs');
+  });
+
+  it('a time zone that changes while it runs: the next look puts the slot at the local time, and the month runs once', () => {
+    const before = process.env.TZ;
+    try {
+      process.env.TZ = 'Asia/Seoul';
+      clock = at(2026, 10, 20);
+      const r = rig();
+      const made = set(r, A, { schedule: on(1) });
+      if (!made.ok) throw new Error(made.message);
+      const next = () => r.store.get(made.routine.id)?.nextDueAt;
+      r.store.start();
+      expect(next()).toBe(Date.UTC(2026, 10, 1, 0));
+      process.env.TZ = 'America/New_York';
+      // The timer itself looks, within a minute.
+      const timer = r.timers.at(-1)!;
+      expect(timer.ms).toBeLessThanOrEqual(MIN);
+      clock += timer.ms;
+      timer.fn();
+      expect(next()).toBe(Date.UTC(2026, 10, 1, 14));
+      clock = next()!;
+      expect(r.store.tick()).toHaveLength(1);
+      // Back east after it ran: November is not due again.
+      process.env.TZ = 'Asia/Seoul';
+      clock += MIN;
+      expect(r.store.tick()).toEqual([]);
+      expect(next()).toBe(Date.UTC(2026, 11, 1, 0));
+      expect(r.wakes).toHaveLength(1);
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+  });
+
+  it('moved to another time zone: no month runs twice, and a run to come is at the local time', async () => {
+    const r = rig();
+    const made = set(r, A, { schedule: on(1) });
+    if (!made.ok) throw new Error(made.message);
+    await r.store.flush();
+    const file = routinesMorePath(dir);
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { routines: Array<Record<string, unknown>> };
+    // As a wmux 14 hours east had written it.
+    raw.routines[0].nextDueAt = at(2026, 11, 1) - 14 * HOUR;
+    fs.writeFileSync(file, JSON.stringify(raw));
+    const again = r.make();
+    again.load();
+    expect(again.get(made.routine.id)?.nextDueAt).toBe(at(2026, 11, 1));
+    // That one fired before the move: the next is December's.
+    clock = at(2026, 11, 1) - 13 * HOUR;
+    fs.writeFileSync(file, JSON.stringify(raw));
+    const fired = r.make();
+    fired.load();
+    expect(fired.tick()).toHaveLength(1);
+    expect(fired.get(made.routine.id)?.nextDueAt).toBe(at(2026, 12, 1));
+  });
+});
+
+describe('an older wmux', () => {
+  const monthly: RoutineSchedule = { kind: 'monthly', day: 1, hour: 9, minute: 0 };
+  const read = (file: string): Array<Record<string, unknown>> => (JSON.parse(fs.readFileSync(file, 'utf8')) as { routines: Array<Record<string, unknown>> }).routines;
+  const kinds = (file: string) => read(file).map((x) => (x.schedule as { kind: string }).kind);
+  const put = (file: string, routines: unknown[], version = 1) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ version, routines }));
+  };
+  const row = (id: string, schedule: unknown, over: Record<string, unknown> = {}) => ({ id, botId: A, workspaceId: 'ws-1', title: id, prompt: 'p', schedule, state: 'active', createdAt: 1, updatedAt: 1, ...over });
+  /** 4.21.0: it skips a kind it does not know, and writes what it has read. */
+  const older = (edit: (rows: Array<Record<string, unknown>>) => Array<Record<string, unknown>> = (x) => x) => {
+    const known = ['interval', 'daily', 'once', 'files'];
+    put(routinesPath(dir), edit(read(routinesPath(dir)).filter((x) => known.includes((x.schedule as { kind: string }).kind))));
+  };
+
+  it('finds no kind it does not know in its file, and a monthly routine is there again after it', async () => {
+    const r = rig();
+    set(r);
+    const made = set(r, A, { schedule: monthly, title: 'Rent' });
+    if (!made.ok) throw new Error(made.message);
+    await r.store.flush();
+    expect(kinds(routinesPath(dir))).toEqual(['interval']);
+    expect(kinds(routinesMorePath(dir))).toEqual(['monthly']);
+    older((rows) => rows.map((x) => ({ ...x, title: 'Changed there' })));
+    const again = r.make();
+    again.load();
+    expect(again.list().map((x) => x.title)).toEqual(['Changed there', 'Rent']);
+    expect(again.get(made.routine.id)).toMatchObject({ schedule: monthly, state: 'active' });
+  });
+
+  it('no second file before there is something for it', async () => {
+    const r = rig();
+    set(r);
+    await r.store.flush();
+    expect(fs.existsSync(routinesMorePath(dir))).toBe(false);
+  });
+
+  it('a routine that changes between the files is in one of them at every moment, and the newer one counts', async () => {
+    const r = rig();
+    const made = set(r);
+    if (!made.ok) throw new Error(made.message);
+    await r.store.flush();
+    const before = read(routinesPath(dir));
+    clock += MIN;
+    expect(set(r, A, { routineId: made.routine.id, schedule: monthly }).ok).toBe(true);
+    await r.store.flush();
+    expect([kinds(routinesMorePath(dir)), read(routinesPath(dir))]).toEqual([['monthly'], []]);
+    // Ended between the two writes: both files have it.
+    put(routinesPath(dir), before);
+    const again = r.make();
+    again.load();
+    expect(again.list().map((x) => x.schedule)).toEqual([monthly]);
+    await again.flush();
+    expect(read(routinesPath(dir))).toEqual([]);
+    // And back.
+    expect(again.set({ botId: A, workspaceId: 'ws-1' }, { routineId: made.routine.id, title: 'x', prompt: 'y', schedule: hourly }).ok).toBe(true);
+    await again.flush();
+    expect([kinds(routinesPath(dir)), read(routinesMorePath(dir))]).toEqual([['interval'], []]);
+  });
+
+  it('two changes in one moment: the one that moved it still counts', async () => {
+    const r = rig();
+    const made = set(r);
+    if (!made.ok) throw new Error(made.message);
+    await r.store.flush();
+    const before = read(routinesPath(dir));
+    set(r, A, { routineId: made.routine.id, schedule: monthly });
+    set(r, A, { routineId: made.routine.id, schedule: monthly, title: 'Rent' });
+    r.store.pause({ kind: 'owner' }, made.routine.id, true);
+    await r.store.flush();
+    put(routinesPath(dir), before);
+    const again = r.make();
+    again.load();
+    expect(again.list()).toMatchObject([{ title: 'Rent', schedule: monthly, state: 'paused' }]);
+  });
+
+  it('while the new place cannot be written, the old one keeps the routine', async () => {
+    const r = rig();
+    const made = set(r);
+    if (!made.ok) throw new Error(made.message);
+    await r.store.flush();
+    (r.store as unknown as { morePersister: { schedule: () => Promise<void> } }).morePersister.schedule = () => Promise.reject(new Error('no space'));
+    clock += MIN;
+    set(r, A, { routineId: made.routine.id, schedule: monthly });
+    await expect(r.store.flush()).rejects.toThrow('no space');
+    expect(read(routinesPath(dir)).map((x) => x.id)).toEqual([made.routine.id]);
+  });
+
+  it('a kind of a newer wmux is kept as it stands in either file, counted, and goes with its bot', async () => {
+    const mail = row('r-newer0001', { kind: 'mail', from: ['a@b.c'] }, { extra: { deep: [1] } });
+    const odd = row('r-newer0002', { kind: 'moon', phase: 'full' }, { botId: B });
+    put(routinesPath(dir), [row('r-known0001', hourly), mail]);
+    put(routinesMorePath(dir), [odd, row('r-known0002', monthly)]);
+    const r = rig();
+    expect(r.store.list().map((x) => x.id)).toEqual(['r-known0001', 'r-known0002']);
+    expect([r.store.newer(), r.store.newer(A)]).toEqual([2, 1]);
+    set(r);
+    await r.store.flush();
+    expect(read(routinesPath(dir)).find((x) => x.id === mail.id)).toEqual(mail);
+    expect(read(routinesMorePath(dir)).find((x) => x.id === odd.id)).toEqual(odd);
+    expect(r.store.removeBot(B)).toBe(1);
+    await r.store.flush();
+    expect(read(routinesMorePath(dir)).map((x) => x.id)).toEqual(['r-known0002']);
+  });
+
+  it('a second file it cannot read is left alone: the others run, and no monthly one is set', async () => {
+    put(routinesPath(dir), [row('r-known0001', hourly)]);
+    put(routinesMorePath(dir), [row('r-known0002', monthly)], 2);
+    const before = fs.readFileSync(routinesMorePath(dir), 'utf8');
+    const r = rig();
+    expect(r.store.list().map((x) => x.id)).toEqual(['r-known0001']);
+    expect(r.store.unread()).toBe(true);
+    expect(set(r, A, { schedule: monthly })).toMatchObject({ ok: false, code: 'not_started' });
+    expect(set(r).ok).toBe(true);
+    await r.store.flush();
+    expect(fs.readFileSync(routinesMorePath(dir), 'utf8')).toBe(before);
+  });
+
+  it('one whose bot was deleted there goes once the bots are known', async () => {
+    put(routinesMorePath(dir), [row('r-known0002', monthly, { botId: 'bot-0000000z' })]);
+    const r = rig();
+    r.store.tick();
+    expect(r.store.list()).toEqual([]);
   });
 });

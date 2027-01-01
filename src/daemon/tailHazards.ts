@@ -163,8 +163,8 @@ function tailChange(text: string): TailHazard | null {
 }
 
 /**
- * Does `tail` restore a cursor (and its character sets) saved before it began?
- * A replay that starts at the tail puts it somewhere else.
+ * Does `tail` restore a cursor (with its character sets and colours) saved
+ * before it began? A replay that starts at the tail restores another one.
  */
 export function restoresEarlierCursor(tail: string): boolean {
   let saved = false;
@@ -176,6 +176,12 @@ export function restoresEarlierCursor(tail: string): boolean {
     else if (!saved) return true;
   }
   return false;
+}
+
+/** Does `text` save a cursor? */
+export function savesCursor(text: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  return /\x1b(?:7|\[s|\[\?(?:\d*;)*1048(?:;\d*)*h)/.test(text);
 }
 
 /** Is the last cursor save in `text` not restored yet? */

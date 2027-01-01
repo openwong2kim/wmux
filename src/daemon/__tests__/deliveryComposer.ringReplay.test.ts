@@ -321,6 +321,13 @@ describe('state a checkpoint does not keep', () => {
     expect((await screen(p))[4]).toBe('         here');
   });
 
+  it('stays good over a restore when no cursor was ever saved: that goes home from it too', async () => {
+    const p = await longSession();
+    await p.feed('\x1b8here');
+    const rows = await screen(p);
+    expect([rows[0].slice(0, 4), rows[2]]).toEqual(['here', RULE]);
+  });
+
   it('is not taken while a line-drawing character set is on, nor read once one is shifted in', async () => {
     const p = pane(1 << 20, false);
     await p.feed('\x1b[?1049h\x1b[2J\x1b(0');
@@ -331,6 +338,15 @@ describe('state a checkpoint does not keep', () => {
     expect(await take(p)).toBe(true);
     await p.feed(`${at(4, 1, '\x0eqqq\x0f')}`);
     expect((await screen(p))[3]).toBe('───');
+  });
+
+  it('is taken again once the output that left such a state on is cleared', async () => {
+    const p = pane(1 << 20, false);
+    await p.feed('\x1b[?1049h\x1b[2J\x1b[4h');
+    expect(await take(p)).toBe(false);
+    p.ring.clear();
+    await p.feed('\x1b[2J');
+    expect(await take(p)).toBe(true);
   });
 
   it('is taken after another program left margins of a smaller pane, tab stops or an unused character set', async () => {
