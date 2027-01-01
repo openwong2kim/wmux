@@ -244,6 +244,12 @@ function common(a: readonly string[], b: readonly string[]): Array<[number, numb
   return pairs;
 }
 
+function addTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+}
+
 /** A line without what may be another number each time: what one line that
  *  stands for another has in common with it. */
 const numberless = (line: string): string => lineKey(line).replace(/\d(?:[\d.,]*\d)?/g, '#');
@@ -254,12 +260,10 @@ function edits(part: readonly string[], now: readonly string[]): Pick<PageDiffer
   const gone: PageDifference['gone'] = new Map();
   let [i, j] = [0, 0];
   for (const [toI, toJ] of [...common(part, now), [part.length, now.length]]) {
+    // By what they are without numbers, the last one first.
     const old = new Map<string, number[]>();
-    for (let k = i; k < toI; k++) {
-      const key = numberless(part[k]);
-      old.set(key, [...(old.get(key) ?? []), k]);
-      gone.set(k, part[k]);
-    }
+    for (let k = toI - 1; k >= i; k--) addTo(old, numberless(part[k]), k);
+    for (let k = i; k < toI; k++) gone.set(k, part[k]);
     let after = i - 1;
     const coming: string[] = [];
     const put = (at: number): void => {
@@ -271,7 +275,9 @@ function edits(part: readonly string[], now: readonly string[]): Pick<PageDiffer
       }
     };
     for (; j < toJ; j++) {
-      const over = old.get(numberless(now[j]))?.find((k) => k > after);
+      const same = old.get(numberless(now[j])) ?? [];
+      while (same.length > 0 && same[same.length - 1] <= after) same.pop();
+      const over = same.pop();
       if (over === undefined) {
         coming.push(now[j]);
         continue;
@@ -294,7 +300,7 @@ export function applied(part: readonly string[], d: PageDifference): string[] {
   const instead = new Map<number, string>();
   for (const f of d.fresh.values()) {
     if (f.over !== undefined) instead.set(f.over, f.line);
-    else if (f.at !== undefined) before.set(f.at, [...(before.get(f.at) ?? []), f.line]);
+    else if (f.at !== undefined) addTo(before, f.at, f.line);
   }
   return [...part, null].flatMap((line, i) => [...(before.get(i) ?? []), ...(instead.has(i) ? [instead.get(i) as string] : line === null || d.gone.has(i) ? [] : [line])]);
 }

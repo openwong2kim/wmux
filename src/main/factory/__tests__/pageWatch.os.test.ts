@@ -153,10 +153,13 @@ describe('what is new on a page', () => {
       if (d) expect(applied(was, d)).toEqual(is);
       else expect(is).toEqual(was);
     }
-    const long = (w: string) => ['P', ...Array.from({ length: 9_000 }, (_, i) => `${w}${i}`)];
-    const from = performance.now();
-    expect(applied(long('a'), difference(rule, { part: long('a') }, long('b'))!)).toEqual(long('b'));
-    expect(performance.now() - from).toBeLessThan(2_000);
+    // Long ones, of other words and of other numbers only.
+    const long = (w: string, n: number) => ['P', ...Array.from({ length: 9_000 }, (_, i) => `${w}${2 * i + n}`)];
+    for (const [was, is] of [[long('a', 0), long('b', 0)], [long('', 0), long('', 1)], [[...long('', 0), ...long('a', 0)], long('', 1)]]) {
+      const from = performance.now();
+      expect(applied(was, difference(rule, { part: was }, is)!)).toEqual(is);
+      expect(performance.now() - from).toBeLessThan(1_000);
+    }
   });
 
   it('a new line of a part must say the same at both looks, its numbers too', () => {
