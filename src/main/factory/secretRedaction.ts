@@ -9,12 +9,14 @@
 //
 // A value is matched exactly, in its common encodings (base64 with and
 // without padding, base64url, percent-encoding, JSON string escaping, hex),
-// and also when a terminal wrapped it across lines. Each match becomes
-// `[secret:NAME]`. With nothing stored this is the identity.
+// and also when a terminal wrapped it across lines. A value that holds line
+// breaks (a key file) is matched whatever breaks the text shows it with.
+// Each match becomes `[secret:NAME]`. With nothing stored this is the identity.
 
 import { BOT_SECRET_LIMITS } from '../../shared/botSecret';
 
-interface Needle { text: string; marker: string }
+/** `respelled`: not a form of the value as it is stored (respelledForms). */
+interface Needle { text: string; marker: string; respelled?: true }
 
 let needles: Needle[] = [];
 /** The starts of all needles, to tell in one look that a text holds none:
@@ -60,6 +62,22 @@ export function secretForms(value: string): string[] {
   return [...forms].filter((f) => f.length >= BOT_SECRET_LIMITS.VALUE_MIN);
 }
 
+/** More forms of a value of several lines: as it is with each kind of line
+ *  break, with and without those at its ends, and with none, which is found in
+ *  a text read without its breaks. None for a value of one line. Pure. */
+export function respelledForms(value: string): string[] {
+  // By index: a pattern would try a long run of breaks inside again and again.
+  let from = 0;
+  let to = value.length;
+  while (from < to && LINE_BREAK.test(value[from])) from += 1;
+  while (to > from && LINE_BREAK.test(value[to - 1])) to -= 1;
+  const inner = value.slice(from, to);
+  if (!LINE_BREAK.test(inner) || !isRedactableSecretValue(value)) return [];
+  const own = new Set(secretForms(value));
+  const spelled = [value, inner].flatMap((v) => ['\n', '\r\n'].map((br) => v.replace(/\r\n|\r|\n/g, br)));
+  return [...new Set([...spelled, inner.replace(/[\r\n]/g, '')].filter((v) => v.length >= BOT_SECRET_LIMITS.VALUE_MIN).flatMap(secretForms))].filter((f) => !own.has(f));
+}
+
 type RedactedEntries = ReadonlyArray<{ name: string; value: string }>;
 
 /** Each source's values: the secret store's, the bots' Claude API key
@@ -98,7 +116,9 @@ function rebuildNeedles(): void {
   const next: Needle[] = [];
   for (const e of [...sources.values()].flat()) {
     if (typeof e.value !== 'string' || e.value.length < BOT_SECRET_LIMITS.VALUE_MIN) continue;
-    for (const text of secretForms(e.value)) next.push({ text, marker: `[secret:${e.name}]` });
+    const marker = `[secret:${e.name}]`;
+    for (const text of secretForms(e.value)) next.push({ text, marker });
+    for (const text of respelledForms(e.value)) next.push({ text, marker, respelled: true });
   }
   // Longest first, so a form that contains another is replaced whole.
   next.sort((a, b) => b.text.length - a.text.length);
@@ -170,18 +190,21 @@ const INNER_LINE_MIN = 16;
  */
 export function redactStoredSecretEdges(text: string): string {
   let out = redactStoredSecrets(text);
-  if (needles.length === 0 || typeof out !== 'string' || out.length < EDGE_FRAGMENT_MIN) return out;
+  // A piece is told by the value as it is stored: the brackets that end a key
+  // file, without their line breaks, would end other files too.
+  const own = needles.filter((n) => !n.respelled);
+  if (own.length === 0 || typeof out !== 'string' || out.length < EDGE_FRAGMENT_MIN) return out;
   out = out.split(/(\r\n|\r|\n)/).map((line) => {
     // The line's text without its indent, or after a search result's
     // `path:line:` prefix.
     for (const core of [line.trim(), /^.*?[:-]\d+[:-](.*)$/.exec(line)?.[1]?.trim() ?? '']) {
       if (core.length < INNER_LINE_MIN) continue;
-      const n = needles.find((x) => x.text.length > core.length && x.text.includes(core));
+      const n = own.find((x) => x.text.length > core.length && x.text.includes(core));
       if (n) return line.replace(core, n.marker);
     }
     return line;
   }).join('');
-  for (const n of needles) {
+  for (const n of own) {
     let { t, at } = withoutBreaks(out);
     if (t.length < EDGE_FRAGMENT_MIN) break;
     // The longest end of the value the text starts with.
@@ -227,12 +250,19 @@ function walk(value: unknown, depth: number, redact: (text: string) => string): 
   // Past the cap the structure is serialised and redacted as text rather than
   // passed through unseen.
   if (depth >= MAX_DEPTH) {
+    let red: string;
     try {
       const json = JSON.stringify(value);
-      const red = redactStoredSecrets(json);
-      return red === json ? value : JSON.parse(red);
+      red = redactStoredSecrets(json);
+      if (red === json) return value;
     } catch {
       return value;
+    }
+    try {
+      return JSON.parse(red);
+    } catch {
+      // A marker took the place of brackets: the masked text, never the original.
+      return red;
     }
   }
   if (Array.isArray(value)) {
