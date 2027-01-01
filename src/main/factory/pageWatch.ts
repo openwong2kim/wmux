@@ -128,9 +128,9 @@ const PIECE = /[^]{1,2000}/g;
 /** The lines of a page a rule looks at, and whether there is more that it does
  *  not. Null: the part is not there. `cut`: the text ends in the middle. */
 export function linesOf(rule: PageRule, text: string, cut = false): { lines: string[]; cut: boolean } | null {
-  const all = text.split('\n').map((l) => tidy(l.replace(/^- /, ''))).filter((l) => l !== '' && l !== '-');
+  let all = text.split('\n').map((l) => tidy(l.replace(/^- /, ''))).filter((l) => l !== '' && l !== '-');
   // Its end is cut in the middle, at another place after each change above it.
-  if (cut) all.push(...pieces(all.pop() ?? '').slice(0, -1));
+  if (cut) all = all.concat(pieces(all.pop() ?? '').slice(0, -1));
   if (rule.part === undefined) {
     const lines = [...new Set(all.flatMap(pieces))];
     return { lines: lines.slice(0, PAGE_WATCH.LINES), cut: cut || lines.length > PAGE_WATCH.LINES };
@@ -386,6 +386,8 @@ export class PageWatch {
   private readonly now: () => number;
   private timer: NodeJS.Timeout | null = null;
   private running = false;
+  /** Disposed of: a round that is under way asks and hands over nothing more. */
+  private over = false;
   private working: Promise<void> | null = null;
   private more = false;
 
@@ -395,11 +397,13 @@ export class PageWatch {
 
   start(): void {
     this.running = true;
+    this.over = false;
     this.changed();
   }
 
   dispose(): void {
     this.running = false;
+    this.over = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
   }
@@ -477,7 +481,11 @@ export class PageWatch {
       const now = JSON.stringify(this.view(r.id) ?? null);
       if (this.told.get(r.id) === now) continue;
       this.told.set(r.id, now);
-      this.deps.counted?.(r.botId);
+      try {
+        this.deps.counted?.(r.botId);
+      } catch (err) {
+        console.warn(`[factory] the watched page of ${r.id} not shown: ${String(err)}`);
+      }
     }
   }
 
@@ -486,7 +494,6 @@ export class PageWatch {
     this.working ??= this.round().catch((err) => console.warn(`[factory] watched pages: ${String(err)}`)).finally(() => {
       this.working = null;
       if (!this.running) return;
-      this.tellReaders();
       if (this.timer) clearTimeout(this.timer);
       this.timer = null;
       if (this.more) {
@@ -496,6 +503,7 @@ export class PageWatch {
         this.timer = setTimeout(() => { void this.look(); }, PAGE_WATCH.TICK_MS);
         this.timer.unref?.();
       }
+      this.tellReaders();
     });
     return this.working;
   }
@@ -504,22 +512,35 @@ export class PageWatch {
     const all = this.deps.routines();
     await this.forget(new Set(all.map((r) => r.id)));
     // Read before anything else: a wake that waits needs its words.
-    for (const r of all) await this.stateOf(r);
+    for (const r of all) await this.alone(r.id, () => this.stateOf(r));
     // Who waits longest goes first: a site answers only so many an hour.
     const inTurn = all.map((r) => r.id).sort((a, b) => (this.states.get(a)?.next ?? 0) - (this.states.get(b)?.next ?? 0));
     for (const id of inTurn) {
-      const s = this.states.get(id);
-      const r = this.find(id);
-      if (s && r) this.settle(r, s);
-      if (s && r?.active) {
-        const allowed = this.deps.allowed(r.botId);
-        if (allowed === false) this.deps.pause(id);
-        else if (allowed && !(r.quietHours && inQuietHours(r.quietHours, this.now()))) {
-          if (!s.change && this.due(s)) await this.lookAt(id, s);
-          await this.hand(id, s);
-        }
-      }
+      await this.alone(id, () => this.turnOf(id));
       await this.save(id);
+    }
+  }
+
+  /** What goes wrong with one routine is not in the way of the others. */
+  private async alone(id: string, work: () => Promise<void>): Promise<void> {
+    if (this.over) return;
+    try {
+      await work();
+    } catch (err) {
+      console.warn(`[factory] the watched page of ${id}: ${String(err)}`);
+    }
+  }
+
+  private async turnOf(id: string): Promise<void> {
+    const s = this.states.get(id);
+    const r = this.find(id);
+    if (s && r) this.settle(r, s);
+    if (!s || !r?.active) return;
+    const allowed = this.deps.allowed(r.botId);
+    if (allowed === false) this.deps.pause(id);
+    else if (allowed && !(r.quietHours && inQuietHours(r.quietHours, this.now()))) {
+      if (!s.change && this.due(s)) await this.lookAt(id, s);
+      await this.hand(id, s);
     }
   }
 
@@ -532,7 +553,7 @@ export class PageWatch {
   /** The routine as it is now, when it is still watched for what `s` is of. */
   private current(id: string, s: PageState): WatchedPage | undefined {
     const r = this.find(id);
-    return this.states.get(id) === s && r?.active && sameRule(r.rule, s.rule) ? r : undefined;
+    return !this.over && this.states.get(id) === s && r?.active && sameRule(r.rule, s.rule) ? r : undefined;
   }
 
   /** Whether this site may be asked now; if so, it counts as asked. */
@@ -548,8 +569,6 @@ export class PageWatch {
   private async lookAt(id: string, s: PageState): Promise<void> {
     const url = webAddress(s.rule.url);
     let why: PageTrouble | null = !url || this.deps.secret(url) ? 'address' : null;
-    let lines: string[] | null = null;
-    let cut = false;
     if (url && !why) {
       if (!this.take(bare(url))) return;
       const got = await (this.deps.fetch ?? fetchWebPage)(url, { text: PAGE_WATCH.TEXT, mayFollow: (next) => sameSite(url, next) && !this.deps.secret(next) });
@@ -559,16 +578,22 @@ export class PageWatch {
       else if (signsIn(got.page.url) && !signsIn(url)) why = 'sign_in';
       else if (got.page.scripted) why = 'scripts';
       else {
-        const seen = linesOf(s.rule, got.page.text, got.page.cut);
-        if (!seen) why = 'no_part';
-        // An empty answer is no page whose words all went.
-        else if (seen.lines.length === 0) why = 'scripts';
-        else ({ lines, cut } = seen);
+        const before = s.failed;
+        try {
+          const seen = linesOf(s.rule, got.page.text, got.page.cut);
+          if (!seen) why = 'no_part';
+          // An empty answer is no page whose words all went.
+          else if (seen.lines.length === 0) why = 'scripts';
+          else this.read(id, s, seen.lines, seen.cut);
+        } catch (err) {
+          console.warn(`[factory] the watched page of ${id} not understood: ${String(err)}`);
+          why = 'not_text';
+          if (before) s.failed = before;
+        }
       }
     }
     this.unsaved.add(id);
-    if (why || !lines) this.failed(id, s, why ?? 'no_part');
-    else this.read(id, s, lines, cut);
+    if (why) this.failed(id, s, why);
   }
 
   private failed(id: string, s: PageState, why: PageTrouble): void {

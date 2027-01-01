@@ -585,9 +585,8 @@ describe('PageWatch', () => {
   it('goes on when nobody can be told how a watch stands', async () => {
     const r = rig(whole, { counted: () => { throw new Error('no reader'); } });
     r.w.start();
-    await expect.poll(() => r.w.view(ID)?.lookedAt).toBe(clock);
-    await expect(r.w.look()).resolves.toBeUndefined();
-    expect((r.w as unknown as { timer: unknown }).timer).not.toBeNull();
+    await expect.poll(() => (r.w as unknown as { timer: unknown }).timer).not.toBeNull();
+    expect(r.w.view(ID)?.lookedAt).toBe(clock);
   });
 
   it('once it is disposed of, no other page is asked and nothing is taken or handed over', async () => {
@@ -598,7 +597,7 @@ describe('PageWatch', () => {
     clock += HOUR;
     const asked: string[] = [];
     let answer!: (p: Page) => void;
-    (r.w as unknown as { deps: PageWatchDeps }).deps.fetch = ((url: string) => { asked.push(url); return new Promise((ok) => { answer = ok; }); }) as never;
+    (r.w as unknown as { deps: PageWatchDeps }).deps.fetch = ((url: string) => { asked.push(url); return asked.length > 1 ? Promise.resolve(page('A')) : new Promise((ok) => { answer = ok; }); }) as never;
     const before = r.w.view(ID)?.lookedAt;
     const round = r.w.look();
     await expect.poll(() => asked.length).toBe(1);

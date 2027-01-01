@@ -67,7 +67,7 @@ function decode(s: string): string {
  *  bounded: the page may be made to be slow to read. */
 const SCRIPTED_TEXT = 200;
 const SCRIPT = /<script\b/i;
-const APP_SHELL = /<(?:div|main|section)\b[^>]{0,300}\bid\s{0,5}=\s{0,5}["']?(?:root|app|main|mount|__next|__nuxt|___gatsby)\b[^>]{0,300}>\s{0,200}<(?:\/|noscript|script)/i;
+const APP_SHELL = /<(?:div|main|section)\b[^<>]{0,300}\bid\s{0,5}=\s{0,5}["']?(?:root|app|main|mount|__next|__nuxt|___gatsby)\b[^<>]{0,300}>\s{0,200}<(?:\/|noscript|script)/i;
 const NEEDS_SCRIPTS = /<noscript\b[^<]{0,300}(?:<[^<]{0,300}){0,10}?(?:javascript|자바스크립트)/i;
 const scripted = (raw: string, text: string): boolean => text.length < SCRIPTED_TEXT && SCRIPT.test(raw) && (text === '' || APP_SHELL.test(raw) || NEEDS_SCRIPTS.test(raw));
 
