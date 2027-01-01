@@ -226,6 +226,14 @@ describe('OwnerRequestAnswers', () => {
     expect(container.querySelector('[data-testid="factory-key-open-NPM_TOKEN"]')).toBeNull();
   });
 
+  it('Settings › Bots says that a key file without its line breaks is to be entered again', async () => {
+    const secrets = [{ name: 'NPM_TOKEN', createdAt: 1, updatedAt: 1, usable: true, cut: true as const }, { name: 'GH_TOKEN', createdAt: 1, updatedAt: 1, usable: true }];
+    act(() => root.render(<BotSecretsSection t={t} port={{ ...secretPort, list: async () => ({ ok: true as const, secrets }) }} now={2} />));
+    await flush();
+    expect(container.querySelector('[data-testid="factory-key-cut-NPM_TOKEN"]')?.textContent).toBe('settings.factory.keyCut');
+    expect(container.querySelector('[data-testid="factory-key-cut-GH_TOKEN"]')).toBeNull();
+  });
+
   it('Settings › Bots says which bots a key is for, and one click opens it to every bot', async () => {
     const own = { ...secretPort, list: async () => ({ ok: true as const, secrets: [{ name: 'NPM_TOKEN', createdAt: 1, updatedAt: 1, usable: true, bots: [bot.id] }] }) };
     act(() => root.render(<BotSecretsSection t={t} port={own} now={2} />));

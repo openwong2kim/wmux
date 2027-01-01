@@ -62,10 +62,22 @@ export function secretForms(value: string): string[] {
   return [...forms].filter((f) => f.length >= BOT_SECRET_LIMITS.VALUE_MIN);
 }
 
+/** A key file (PEM) stored with its breaks written as \n: a tool reads it with
+ *  real ones. Null for any other value. */
+function writtenOut(value: string): string | null {
+  return /^\s*-----BEGIN /.test(value) && !LINE_BREAK.test(value) && value.includes('\\n') ? value.replace(/(?:\\r)?\\n/g, '\n') : null;
+}
+
 /** More forms of a value of several lines: as it is with each kind of line
  *  break, with and without those at its ends, and with none, which is found in
- *  a text read without its breaks. None for a value of one line. Pure. */
+ *  a text read without its breaks. None for a value of one line, but for a key
+ *  file with its breaks written out. Pure. */
 export function respelledForms(value: string): string[] {
+  const read = writtenOut(value);
+  if (read) {
+    const own = new Set(secretForms(value));
+    return [...secretForms(read), ...respelledForms(read)].filter((f) => !own.has(f));
+  }
   // By index: a pattern would try a long run of breaks inside again and again.
   let from = 0;
   let to = value.length;

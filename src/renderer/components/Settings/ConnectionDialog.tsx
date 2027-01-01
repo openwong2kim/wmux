@@ -14,6 +14,7 @@ import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
 import Button from '../ui/Button';
 import Field, { FieldOwnIds } from '../ui/Field';
 import Input from '../ui/Input';
+import KeyInput from '../ui/KeyInput';
 import Checkbox from '../ui/Checkbox';
 import Select from '../ui/Select';
 import SegmentedControl from '../ui/SegmentedControl';
@@ -370,20 +371,17 @@ export function ConnectionDialog({ t, bots, editing, initialDraft, presetBotId, 
                   )}
                   {isStored ? (
                     <span className="flex items-center gap-1.5 text-[12px] text-[var(--text-sub)]">
-                      {t('settings.factory.connections.keyStored')}
+                      {t(editing?.cutKeys?.includes(k.secret) ? 'botSecret.keyCut' : 'settings.factory.connections.keyStored')}
                       <Button size="sm" variant="ghost" onClick={() => patch({ replacing: true })}>{t('settings.factory.connections.keyReplace')}</Button>
                     </span>
                   ) : (
-                    <Input
-                      type="password"
-                      autoComplete="off"
-                      spellCheck={false}
+                    <KeyInput
+                      t={t}
                       aria-label={t('settings.factory.connections.keyValue')}
                       placeholder={t('settings.factory.connections.keyValue')}
                       data-testid={`connection-key-value-${i}`}
-                      maxLength={BOT_SECRET_LIMITS.VALUE_MAX}
                       value={k.value}
-                      onChange={(e) => patch({ value: e.target.value })}
+                      onValueChange={(v) => patch({ value: v })}
                       className="min-w-[120px] flex-1 text-[12px]"
                     />
                   )}
