@@ -536,6 +536,40 @@ describe('a quit and a new start', () => {
     expect(item()).toMatchObject({ status: 'needs_you' });
   });
 
+  it('after the answer to a question whose stop was never written: the count starts again', async () => {
+    await start();
+    await fails('x');
+    vi.spyOn(ledger, 'changeSameFailure').mockRejectedValue(quit());
+    vi.spyOn(router, 'closeStopQuestion').mockRejectedValue(quit());
+    await fails('x');
+    await move('working');
+    // Answered on disk, not taken in yet.
+    router.dispose();
+    await resolveThreadDecision('ws-1', deckDecisionPort(dir).inThread('ws-1', `task:${TASK}`)?.id ?? '', 'go on', { resolvedBy: 'human' }, dir);
+    await restart();
+    await lifted();
+    expect(answers()).toHaveLength(1);
+    await fails('x');
+    expect(open()).toHaveLength(0);
+  });
+
+  it('a full work item keeps the open question it has, and one that is closed gives way', async () => {
+    await start();
+    await linked();
+    for (let i = 0; i < 6; i += 1) await items.mutate(BOT, 'bot', (f, at) => botLink(f, 1, { kind: 'task', id: `wtask-${i}` }, at));
+    const other = await router.askPerson(binding, { title: 'Which parser?', body: '', threadId: `dm:${BOT}` });
+    if (!other.ok) throw new Error('ask failed');
+    await items.mutate(BOT, 'bot', (f, at) => botLink(f, 1, { kind: 'ask', id: other.handoffId }, at));
+    await fails('x');
+    await fails('x');
+    const asks = () => item()?.links.filter((l) => l.kind === 'ask').map((l) => l.id);
+    expect(asks()).toEqual([other.handoffId]);
+    await router.answer(other.handoffId, 'the second');
+    await restart();
+    expect(asks()).toEqual([row().sameFailure?.askId]);
+    expect(item()).toMatchObject({ status: 'needs_you' });
+  });
+
   it.each(['review_requested', 'working'] as const)('after the answer, before the row says so (%s): the count starts again from none', async (status) => {
     await start();
     await linked();

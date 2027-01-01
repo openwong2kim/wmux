@@ -171,7 +171,8 @@ export async function stopOnSameFailure(taskId: string, ports: GateStopPorts = L
  *  now: at a start it comes up after the gate (settleGateStops). */
 async function itemWaits(botId: string, taskId: string, askId: string, ports: GateStopPorts): Promise<void> {
   const store = ports.items();
-  if (store) await waitOnStopQuestion(store, botId, taskId, askId);
+  const open = (id: string): boolean => { const s = ports.questions()?.get(id)?.status; return s === 'queued' || s === 'delivered'; };
+  if (store) await waitOnStopQuestion(store, botId, taskId, askId, open);
 }
 
 /** At start, once the question router and the work items are up: finish what a
@@ -187,10 +188,11 @@ export async function settleGateStops(ports: GateStopPorts = LIVE): Promise<void
 }
 
 /** The owner answered `askId`, or (without one) sent the worker on or saw the
- *  task end: the count starts again. Never throws. */
+ *  task end: the count starts again, also on a row that a quit or a failed
+ *  write kept from being stopped on that question. Never throws. */
 export async function liftGateStop(taskId: string, askId?: string, ports: GateStopPorts = LIVE): Promise<void> {
   try {
-    const lifted = await ports.ledger().changeSameFailure(taskId, (kept) => (askId === undefined || kept.askId === askId ? null : undefined));
+    const lifted = await ports.ledger().changeSameFailure(taskId, (kept) => (askId === undefined || !kept.stopped || kept.askId === askId ? null : undefined));
     if (lifted) ports.changed?.(ports.ledger().get(taskId)?.dispatch?.origin.botId);
     if (askId === undefined) await ports.questions()?.closeStopQuestion(taskId);
   } catch (err) {

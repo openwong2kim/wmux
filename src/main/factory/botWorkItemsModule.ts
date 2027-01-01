@@ -378,10 +378,14 @@ registerFactoryRpcModule('work-items', (router, deps) => {
       // The store first, so a stop the gate makes meanwhile finds it; the
       // bots' tool last, once the items say which questions are open.
       setBotWorkItemStore(store);
+      halt();
+      // A check-back wake dropped unrun gives its items their episode back.
+      offDropped = onWakeDropped((wake) => {
+        void checkbackDropped(disposed ? null : store, wake).catch((err) => console.warn(`[factory] work items: check-back not undone: ${String(err)}`));
+      });
       await settleGateStops();
       if (disposed) return;
       active = true;
-      halt();
       stopCheckbacks = startCheckbacks({
         store: () => (active ? store : null),
         bots: () => getBotDirectory()?.listEnabled() ?? [],
@@ -389,10 +393,6 @@ registerFactoryRpcModule('work-items', (router, deps) => {
         factoryEnabled: () => getFactorySettings().enabled,
         askOpen: askOpenOf(liveLinkPorts()),
         log: (m) => console.warn(`[factory] work items: ${m}`),
-      });
-      // A check-back wake dropped unrun gives its items their episode back.
-      offDropped = onWakeDropped((wake) => {
-        void checkbackDropped(active ? store : null, wake).catch((err) => console.warn(`[factory] work items: check-back not undone: ${String(err)}`));
       });
     },
     stop() { disposed = true; active = false; halt(); },

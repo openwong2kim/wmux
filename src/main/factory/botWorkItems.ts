@@ -301,15 +301,15 @@ export function itemOfTask(file: WorkItemsFile | null, taskId: string): WorkItem
 /** Main asked the owner about a stopped task (gateStop.ts): its item, if it has
  *  one, waits for them on that question. Link and status are one write, so an
  *  item with the link is left as it is. Throws when nothing could be written. */
-export async function waitOnStopQuestion(store: BotWorkItemStore, botId: string, taskId: string, askId: string): Promise<void> {
+export async function waitOnStopQuestion(store: BotWorkItemStore, botId: string, taskId: string, askId: string, askOpen: AskOpen): Promise<void> {
   const r = await store.mutate(botId, 'system', (file, now): { ok: boolean } => {
     const item = itemOfTask(file, taskId);
     if (!item) return { ok: false };
     if (item.links.some((l) => l.kind === 'ask' && l.id === askId)) return { ok: true };
     // Full: a link is kept for a question (taskItemRefusal), so an older
-    // question holds it and gives way.
+    // question holds it, and gives way once it is closed.
     if (item.links.length >= WORK_ITEM_LIMITS.links) {
-      const old = item.links.findIndex((l) => l.kind === 'ask');
+      const old = item.links.findIndex((l) => l.kind === 'ask' && askOpen(l.id) === false);
       if (old < 0) return { ok: false };
       item.links.splice(old, 1);
     }

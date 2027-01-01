@@ -1979,7 +1979,8 @@ export class HandoffRouter {
       // two): it closes with that answer.
       const stored = this.storedAnswer(h.id);
       if (stored || d?.status === 'resolved') {
-        if (this.finalizeAnswer(h, stored?.payload.body ?? d?.resolution ?? '', d?.dismissed === true) && d) {
+        const dismissed = stored ? stored.payload.body === DISMISSED_ANSWER : d?.dismissed === true;
+        if (this.finalizeAnswer(h, stored?.payload.body ?? d?.resolution ?? '', dismissed) && d) {
           await this.opts.decisions.clear(ws, h.threadId, d.id).catch(() => false);
         }
       } else if (!d) {
