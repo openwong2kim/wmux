@@ -63,7 +63,7 @@ describe('fetchWebPage', () => {
       'c.example': [['93.184.216.34'], ['127.0.0.1']],
     });
     for (const url of ['https://a.example/', 'https://b.example/', 'https://c.example/']) {
-      expect(await fetchWebPage(url, s.deps)).toEqual({ ok: false, reason: 'that name leads to an address on a private network' });
+      expect(await fetchWebPage(url, s.deps)).toEqual({ ok: false, code: 'private', reason: 'that name leads to an address on a private network' });
     }
     expect(s.connected).toEqual(['93.184.216.34']);
     // One look-up a request, never a second one for the same connection.
@@ -77,23 +77,54 @@ describe('fetchWebPage', () => {
       'https://in.example/': { status: 302, headers: { location: 'http://192.168.0.1/admin' } },
       'https://loop.example/': { status: 302, headers: { location: '/' } },
       'https://login.example/': { status: 401 },
+      'https://gone.example/': { status: 404 },
+      'https://ill.example/': { status: 503 },
       'https://pdf.example/': { headers: { 'content-type': 'application/pdf' } },
     }, {});
     expect(await fetchWebPage('https://a.example/', s.deps)).toMatchObject({ ok: true, page: { url: 'https://b.example/x', text: 'there' } });
     s.asked.length = 0;
-    expect(await fetchWebPage('https://a.example/', { ...s.deps, mayFollow: () => false })).toMatchObject({ ok: false });
+    expect(await fetchWebPage('https://a.example/', { ...s.deps, mayFollow: () => false })).toMatchObject({ ok: false, code: 'elsewhere' });
     expect(await fetchWebPage('https://in.example/', s.deps)).toMatchObject({ ok: false });
     expect(s.asked).toEqual(['https://a.example/', 'https://in.example/']);
-    expect(await fetchWebPage('https://loop.example/', s.deps)).toEqual({ ok: false, reason: 'the page redirects too many times' });
-    expect(await fetchWebPage('https://login.example/', s.deps)).toMatchObject({ ok: false, reason: expect.stringContaining('needs a sign-in') });
-    expect(await fetchWebPage('https://pdf.example/', s.deps)).toMatchObject({ ok: false, reason: expect.stringContaining('no page of text') });
+    expect(await fetchWebPage('https://loop.example/', s.deps)).toEqual({ ok: false, code: 'redirects', reason: 'the page redirects too many times' });
+    expect(await fetchWebPage('https://login.example/', s.deps)).toMatchObject({ ok: false, code: 'sign_in', reason: expect.stringContaining('needs a sign-in') });
+    expect(await fetchWebPage('https://pdf.example/', s.deps)).toMatchObject({ ok: false, code: 'not_text', reason: expect.stringContaining('no page of text') });
+    expect(await fetchWebPage('https://gone.example/', s.deps)).toMatchObject({ ok: false, code: 'missing' });
+    expect(await fetchWebPage('https://ill.example/', s.deps)).toMatchObject({ ok: false, code: 'status' });
   });
 
   it('answers a packing it does not know, or one that is broken, in words', async () => {
     for (const encoding of ['constructor', '__proto__', 'toString', 'zstd']) {
-      expect(await fetchWebPage('https://a.example/', site({ 'https://a.example/': { headers: { 'content-encoding': encoding }, body: 'x' } }, {}).deps), encoding).toEqual({ ok: false, reason: 'the site answered in a form wmux does not read' });
+      expect(await fetchWebPage('https://a.example/', site({ 'https://a.example/': { headers: { 'content-encoding': encoding }, body: 'x' } }, {}).deps), encoding).toEqual({ ok: false, code: 'unreachable', reason: 'the site answered in a form wmux does not read' });
     }
     expect(await fetchWebPage('https://a.example/', site({ 'https://a.example/': { headers: { 'content-encoding': 'gzip' }, body: 'not packed' } }, {}).deps)).toMatchObject({ ok: false });
+  });
+
+  const readBody = (body: string) => fetchWebPage('https://slow.example/', site({ 'https://slow.example/': { body: `<script></script>${body}` } }, {}).deps);
+  it('tells a page that has its words from scripts, and no short page without them', async () => {
+    const s = site({
+      'https://app.example/': { body: '<title>Shop</title><div id="root"></div><noscript>Turn on scripts</noscript><script src="/app.js"></script>' },
+      'https://short.example/': { body: '<p>Sold out</p>' },
+      'https://count.example/': { body: '<p>Lamp</p><p>Sold out</p><script async src="https://stats.example/a.js"></script>' },
+      'https://needs.example/': { body: '<p>Loading</p><noscript><p>Please enable JavaScript.</p></noscript><script src="/app.js"></script>' },
+      'https://long.example/': { body: `<script>x()</script><p>${'word '.repeat(60)}</p>` },
+    }, {});
+    const scripted = async (url: string) => { const r = await fetchWebPage(url, s.deps); return r.ok && r.page.scripted; };
+    expect([await scripted('https://app.example/'), await scripted('https://short.example/'), await scripted('https://long.example/')]).toEqual([true, undefined, undefined]);
+    expect([await scripted('https://count.example/'), await scripted('https://needs.example/')]).toEqual([undefined, true]);
+  });
+
+  // Each has a word to read, so that it is looked at for its scripts.
+  it.each([
+    ['places for an app', '<div id=app'.repeat(95_000)],
+    ['tags', '<div '.repeat(200_000)],
+    ['short noscripts', '<noscript>'.repeat(100_000)],
+    ['long noscripts', `<noscript>${'a'.repeat(285)}`.repeat(3_500)],
+    ['signs', `<noscript>${'<'.repeat(900_000)}`],
+  ])('reads a page of %s that never close without a wait', async (_what, body) => {
+    const from = performance.now();
+    expect(await readBody(`x${body}`)).toMatchObject({ ok: true, page: { text: 'x' } });
+    expect(performance.now() - from).toBeLessThan(1_000);
   });
 
   it('stops at its limits', async () => {
@@ -109,6 +140,8 @@ describe('fetchWebPage', () => {
     await fetchWebPage('https://a.example/gz', s.deps);
     expect(unpacked).toHaveBeenCalled();
     unpacked.mockRestore();
+    const more = await fetchWebPage('https://a.example/', { ...s.deps, text: 100_000 });
+    expect(more.ok && more.page.text.length).toBe(100_000);
     const ko = await fetchWebPage('https://ko.example/', site({ 'https://ko.example/': { body: '\uAC00'.repeat(40_000) } }, {}).deps);
     expect(ko.ok && ko.page.text.length).toBe(WEB_PAGE_LIMITS.TEXT / 2);
   });

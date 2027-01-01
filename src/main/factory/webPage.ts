@@ -24,7 +24,11 @@ export const WEB_PAGE_LIMITS = {
 } as const;
 
 export interface WebLink { text: string; url: string }
-export interface WebPage { url: string; title: string; text: string; cut: boolean; links: WebLink[] }
+/** `scripted`: it has its words from scripts, in a browser only. */
+export interface WebPage { url: string; title: string; text: string; cut: boolean; links: WebLink[]; scripted?: true }
+/** Why a page was not read, for what acts on it (pageWatch.ts); `reason` says it
+ *  in words. */
+export type WebPageCode = 'elsewhere' | 'redirects' | 'sign_in' | 'missing' | 'status' | 'not_text' | 'timeout' | 'private' | 'unreachable';
 
 const HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 
@@ -58,6 +62,15 @@ function decode(s: string): string {
   });
 }
 
+/** A page with scripts is `scripted` when it has no text, or has less than this
+ *  and an empty place for an app, or says that it needs JavaScript. Every run is
+ *  bounded: the page may be made to be slow to read. */
+const SCRIPTED_TEXT = 200;
+const SCRIPT = /<script\b/i;
+const APP_SHELL = /<(?:div|main|section)\b[^<>]{0,300}\bid\s{0,5}=\s{0,5}["']?(?:root|app|main|mount|__next|__nuxt|___gatsby)\b[^<>]{0,300}>\s{0,200}<(?:\/|noscript|script)/i;
+const NEEDS_SCRIPTS = /<noscript\b[^<]{0,300}(?:<[^<]{0,300}){0,10}?(?:javascript|자바스크립트)/i;
+const scripted = (raw: string, text: string): boolean => text.length < SCRIPTED_TEXT && SCRIPT.test(raw) && (text === '' || APP_SHELL.test(raw) || NEEDS_SCRIPTS.test(raw));
+
 /** Elements whose content is not text to read. */
 const DROPPED = new Set(['script', 'style', 'noscript', 'template', 'svg', 'iframe', 'object', 'textarea', 'select']);
 const BLOCKS = new Set(['p', 'div', 'br', 'hr', 'li', 'ul', 'ol', 'dl', 'dt', 'dd', 'tr', 'table', 'section', 'article', 'header', 'footer', 'main', 'nav', 'aside', 'pre', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'figure', 'figcaption', 'form', 'title', 'head', 'body']);
@@ -87,9 +100,9 @@ function hrefOf(tag: string): string | null {
   return m ? decode(m[1].replace(/^["']|["']$/g, '')).trim() : null;
 }
 
-/** The start of a text that fits WEB_PAGE_LIMITS.TEXT. */
-function fitted(text: string): string {
-  let left: number = WEB_PAGE_LIMITS.TEXT;
+/** The start of a text that fits `most` (as WEB_PAGE_LIMITS.TEXT counts). */
+function fitted(text: string, most: number): string {
+  let left = most;
   let at = 0;
   while (at < text.length && (left -= text.charCodeAt(at) < 128 ? 1 : 2) >= 0) at += 1;
   return text.slice(0, at);
@@ -168,6 +181,9 @@ const UNPACK: Readonly<Record<string, () => NodeJS.ReadWriteStream>> = { gzip: c
 export interface WebPageDeps {
   /** Asked for each redirect's address (webAddress gave it). */
   mayFollow?: (url: string) => boolean;
+  /** Characters of text kept, for a reader that is no model
+   *  (WEB_PAGE_LIMITS.TEXT). */
+  text?: number;
   /** Tests: the name lookup, and the request. */
   resolve?: Parameters<typeof oauthLookup>[1];
   request?: typeof request;
@@ -220,7 +236,7 @@ function decoder(type: string, body: Buffer): TextDecoder {
 }
 
 /** Fetch a page (an address webAddress gave). */
-export async function fetchWebPage(start: string, deps: WebPageDeps = {}): Promise<{ ok: true; page: WebPage } | { ok: false; reason: string }> {
+export async function fetchWebPage(start: string, deps: WebPageDeps = {}): Promise<{ ok: true; page: WebPage } | { ok: false; reason: string; code: WebPageCode }> {
   const signal = AbortSignal.timeout(WEB_PAGE_LIMITS.TIMEOUT_MS);
   let url = start;
   try {
@@ -228,26 +244,26 @@ export async function fetchWebPage(start: string, deps: WebPageDeps = {}): Promi
       const r = await ask(url, signal, deps);
       if (r.status >= 300 && r.status < 400) {
         const next = webAddress(r.location, url);
-        if (!next || deps.mayFollow?.(next) === false) return { ok: false, reason: 'the page sends its visitors on to an address wmux does not open for you (a sign-in page, often; a page that needs a sign-in is not read this way)' };
-        if (hop >= WEB_PAGE_LIMITS.REDIRECTS) return { ok: false, reason: 'the page redirects too many times' };
+        if (!next || deps.mayFollow?.(next) === false) return { ok: false, code: 'elsewhere', reason: 'the page sends its visitors on to an address wmux does not open for you (a sign-in page, often; a page that needs a sign-in is not read this way)' };
+        if (hop >= WEB_PAGE_LIMITS.REDIRECTS) return { ok: false, code: 'redirects', reason: 'the page redirects too many times' };
         url = next;
         continue;
       }
-      if (r.status === 401 || r.status === 403) return { ok: false, reason: `the site does not show this page to wmux (${r.status}); a page that needs a sign-in is not read this way` };
-      if (r.status < 200 || r.status >= 300) return { ok: false, reason: `the site answered ${r.status}` };
+      if (r.status === 401 || r.status === 403) return { ok: false, code: 'sign_in', reason: `the site does not show this page to wmux (${r.status}); a page that needs a sign-in is not read this way` };
+      if (r.status < 200 || r.status >= 300) return { ok: false, code: r.status === 404 || r.status === 410 ? 'missing' : 'status', reason: `the site answered ${r.status}` };
       const kind = r.type.split(';')[0].trim();
       const html = kind === '' || kind === 'text/html' || kind === 'application/xhtml+xml';
-      if (!html && !/^(text\/|application\/(json|xml)$|application\/[\w.-]+\+(json|xml)$)/.test(kind)) return { ok: false, reason: `it is no page of text (${kind.slice(0, 60)})` };
+      if (!html && !/^(text\/|application\/(json|xml)$|application\/[\w.-]+\+(json|xml)$)/.test(kind)) return { ok: false, code: 'not_text', reason: `it is no page of text (${kind.slice(0, 60)})` };
       const raw = decoder(r.type, r.body).decode(r.body);
       const read = html ? readHtml(raw, url, kind === 'application/xhtml+xml') : { title: '', text: seen(raw).trim(), links: [] };
-      const text = fitted(read.text);
-      return { ok: true, page: { url, title: read.title, text, cut: r.cut || text.length < read.text.length, links: read.links } };
+      const text = fitted(read.text, deps.text ?? WEB_PAGE_LIMITS.TEXT);
+      return { ok: true, page: { url, title: read.title, text, cut: r.cut || text.length < read.text.length, links: read.links, ...(html && scripted(raw, read.text) ? { scripted: true as const } : {}) } };
     }
   } catch (err) {
-    if (signal.aborted) return { ok: false, reason: 'the site did not answer in time (wmux reads pages directly, without a proxy)' };
+    if (signal.aborted) return { ok: false, code: 'timeout', reason: 'the site did not answer in time (wmux reads pages directly, without a proxy)' };
     const code = (err as { code?: string }).code;
     const message = err instanceof Error ? err.message : String(err);
-    if (/^Unsafe OAuth address/.test(message)) return { ok: false, reason: 'that name leads to an address on a private network' };
-    return { ok: false, reason: code || /resolution failed|No OAuth address/.test(message) ? 'the site could not be reached (wmux reads pages directly, without a proxy)' : message.slice(0, 200) };
+    if (/^Unsafe OAuth address/.test(message)) return { ok: false, code: 'private', reason: 'that name leads to an address on a private network' };
+    return { ok: false, code: 'unreachable', reason: code || /resolution failed|No OAuth address/.test(message) ? 'the site could not be reached (wmux reads pages directly, without a proxy)' : message.slice(0, 200) };
   }
 }
