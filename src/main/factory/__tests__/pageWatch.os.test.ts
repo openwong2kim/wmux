@@ -32,6 +32,10 @@ describe('what counts as the same line', () => {
     ['2027-01-02 Saturday', '2027-01-03 Sunday'],
     ['어제 올라옴', '오늘 올라옴'],
     ['Posted yesterday', 'Posted today'],
+    ['Lamp ₩39,000 Jan 2, 2027', 'Lamp ₩39,000 Feb 11, 2027'],
+    ['$39, updated 2 January', '$39, updated 11 February'],
+    ['₩39,000 May 5', '₩39,000 May 19'],
+    ['30% off until May 5, 2000 zł', '30% off until May 9, 2000 zł'],
   ])('%s = %s', (a, b) => { expect(lineKey(a)).toBe(lineKey(b)); });
 
   it.each([
@@ -39,6 +43,7 @@ describe('what counts as the same line', () => {
     ['Sold out', 'In stock'], ['January sale', 'February sale'], ['May 2027 was good', 'Maybe 2027 was good'], ['Market 5 opens', 'Decks 5 opens'],
     ['램프 39만원', '램프 35만원'], ['3万円', '2万円'], ['CHF 39', 'CHF 35'], ['1 299 kr', '1 199 kr'], ['Price $15 may change', 'Price $20 may change'], ['May 10% off', 'May 20% off'], ['$12.99 may vary', '$12.49 may vary'],
     ['Sunday market', 'Monday market'],
+    ['15.99-25.99 zł', '12.99-25.99 zł'], ['2000.50-3000.50 zł', '2010.50-3000.50 zł'], ['From May 10 zł', 'From May 20 zł'], ['USD 15 may change', 'USD 20 may change'], ['May 10,000원', 'May 20,000원'],
   ])('%s is not %s', (a, b) => { expect(lineKey(a)).not.toBe(lineKey(b)); });
 });
 
@@ -95,6 +100,12 @@ describe('what is new on a page', () => {
     expect(linesOf(whole, `${'One whole sentence of it. '.repeat(30)}and hal`, true)?.lines).toEqual(['One whole sentence of it.']);
     expect(see({ ...whole, word: 'Notice a', gone: true }, text(0), text(1), true)).toBeNull();
     expect(see({ ...whole, word: 'Notice a', gone: true }, text(0), text(1))).toMatchObject({ word: 'awaited' });
+  });
+
+  it('of a page that is cut: a list that is another one below the same menu is new', () => {
+    const list = (name: string, age: (i: number) => string) => `${[...'abcdefghij'].map((c) => `Menu ${c}`).join('\n')}\n${[...'abcdefghijklmnopqrst'].map((c, i) => `${name} ${c}\n${age(i)}`).join('\n')}\nhalf a li`;
+    const fresh = see(whole, list('Old', (i) => `${i + 1} days ago`), list('New', () => 'Today'), true)?.fresh;
+    expect([fresh?.length, fresh?.[0], fresh?.at(-1)]).toEqual([20, 'New a', 'New t']);
   });
 
   it('a word: when it comes, or when it goes, never the other way', () => {
@@ -169,7 +180,8 @@ describe('PageWatch', () => {
           return true;
         },
         wakes: () => ({ enqueue: () => null, list: () => wakes }) as never,
-        tell: (_id, what) => said.push(what.kind === 'busy' ? 'busy' : what.why),
+        unparsed: () => new Set(),
+        tell: (_id, what) => said.push(what.kind === 'unreadable' ? what.why : what.kind),
         secret: (url) => url.includes('hunter2'),
         fetch: (async (url: string, d: { mayFollow: (u: string) => boolean }) => { asked.push({ url, at: clock, mayFollow: d.mayFollow }); return state.page; }) as never,
         now: () => clock, ...over,
@@ -227,16 +239,29 @@ describe('PageWatch', () => {
     expect(fs.readFileSync(file(), 'utf8')).not.toContain('New notice');
   });
 
-  it('an advertisement that is another one at the second look wakes nobody, and is known from then on', async () => {
+  it('an advertisement that is another one at the second look wakes nobody, and is known after the second time', async () => {
     const r = rig();
     await r.w.look();
-    r.state.page = page('A\nB\nBuy shoes');
-    await r.after(HOUR);
-    r.state.page = page('A\nB\nBuy hats');
-    await r.after(PAGE_WATCH.CONFIRM_MS);
+    for (const other of ['Buy hats', 'Buy caps']) {
+      r.state.page = page('A\nB\nBuy shoes');
+      await r.after(HOUR);
+      r.state.page = page(`A\nB\n${other}`);
+      await r.after(PAGE_WATCH.CONFIRM_MS);
+    }
     expect(r.wakes).toHaveLength(0);
     await r.turn('A\nB\nBuy shoes');
     expect(r.wakes).toHaveLength(0);
+  });
+
+  it('news whose second look met an older copy of the page, beside an advertisement, is still told', async () => {
+    const r = rig();
+    await r.w.look();
+    r.state.page = page('A\nB\nNews');
+    await r.after(HOUR);
+    r.state.page = page('A\nB\nBuy hats');
+    await r.after(PAGE_WATCH.CONFIRM_MS);
+    await r.turn('A\nB\nNews');
+    expect(await r.end()).toMatchObject({ fresh: ['News'] });
   });
 
   it('news that only the second look found is not lost to what both found', async () => {
@@ -288,30 +313,174 @@ describe('PageWatch', () => {
     expect(await word.end()).toMatchObject({ word: 'in stock', fresh: ['Now in stock'] });
   });
 
-  it('new look after look: once a day from the fifth on, and said once', async () => {
+  it('new look after look: after the fifth once a day, with all there was, and said once', async () => {
     const r = rig();
     await r.w.look();
     for (let i = 0; i < 5; i++) {
       await r.turn(`A\nB\nStory ${'x'.repeat(i + 1)}`);
       await r.end();
     }
-    expect([r.wakes.length, r.said, r.w.view(ID)?.busy]).toEqual([5, ['busy'], true]);
+    expect([r.wakes.length, r.said, r.w.view(ID)?.busy]).toEqual([5, [], undefined]);
     const woke = clock;
-    for (let i = 0; i < 20; i++) await r.turn(`A\nB\nStory ${'y'.repeat(i + 1)}`);
-    expect([r.wakes.length, clock - woke < DAY]).toEqual([5, true]);
-    for (let i = 0; i < 6; i++) await r.turn('A\nB\nStory z');
-    expect(r.wakes).toHaveLength(6);
-    expect(r.said).toEqual(['busy']);
-    await r.end();
+    for (let i = 0; i < 22; i++) await r.turn(`A\nB\nStory ${'y'.repeat(i + 1)}`);
+    expect([r.wakes.length, clock - woke < DAY, r.said]).toEqual([5, true, ['busy']]);
+    expect(r.w.view(ID)).toMatchObject({ busy: true, waiting: true, held: 'page' });
+    for (let i = 0; i < 2; i++) await r.turn('A\nB\nStory z');
+    expect([r.wakes.length, r.said]).toEqual([6, ['busy']]);
+    const told = await r.end();
+    // Also what was gone again by then.
+    expect(told.ok && [told.fresh.length, told.fresh[0], told.fresh.at(-1)]).toEqual([23, 'Story y', 'Story z']);
     // Quiet now and then is not quiet.
     for (let i = 0; i < 4; i++) {
       r.state.page = page(`A\nB\nStory ${i % 2 ? 'z' : 'w'.repeat(i + 1)}`);
       await r.after(HOUR);
     }
     expect(r.w.view(ID)?.busy).toBe(true);
-    r.state.page = page('A\nB\nStory z');
     for (let i = 0; i < 3; i++) await r.after(HOUR);
     expect(r.w.view(ID)?.busy).toBeUndefined();
+  });
+
+  it('new at most looks and quiet at some: no more than 6 wakes a day, also after a quit; the rest is told with the next one', async () => {
+    const r = rig();
+    await r.w.look();
+    const from = clock;
+    for (let i = 0; i < 22; i++) {
+      await r.turn(i % 5 === 4 ? 'A\nB' : `A\nB\nStory ${'x'.repeat(i + 1)}`);
+      if (r.wakes.at(-1)?.state === 'queued') await r.end();
+    }
+    expect([clock - from < DAY, r.wakes.length, r.said]).toEqual([true, PAGE_WATCH.WAKES_A_DAY, ['busy']]);
+    const again = r.make();
+    await again.look();
+    expect([r.wakes.length, again.view(ID)?.held]).toEqual([6, 'page']);
+    while (r.wakes.length < 7 && clock - from < 2 * DAY) await r.after(HOUR, again);
+    const told = again.forWake(ID, (r.wakes[6].reason as { dueAt: number }).dueAt);
+    expect(told.ok && told.fresh.length).toBeGreaterThan(8);
+    expect(r.said).toEqual(['busy']);
+  });
+
+  it('a bot is woken 20 times a day at most, over all its pages', async () => {
+    const r = rig();
+    r.rows.length = 0;
+    for (let i = 0; i < 5; i++) r.rows.push({ id: `r-page0000${i}`, botId: BOT, rule: { url: `https://example${i}.com/`, everyMs: 4 * HOUR }, active: true });
+    await r.w.look();
+    for (let i = 0; i < 5; i++) {
+      await (async () => { r.state.page = page(`A\nB\nStory ${'x'.repeat(i + 1)}`); await r.after(4 * HOUR); await r.after(PAGE_WATCH.CONFIRM_MS); })();
+      for (const wake of r.wakes) {
+        const { routineId, dueAt } = wake.reason as { routineId: string; dueAt: number };
+        r.w.forWake(routineId, dueAt);
+        wake.state = 'done';
+      }
+      await r.w.look();
+    }
+    expect([r.wakes.length, r.said]).toEqual([PAGE_WATCH.BOT_WAKES_A_DAY, ['bot_busy']]);
+    expect(r.rows.filter((row) => r.w.view(row.id)?.held === 'bot')).toHaveLength(5);
+    for (let i = 0; i < 6; i++) await r.after(HOUR);
+    expect(r.wakes).toHaveLength(25);
+  });
+
+  it('what is kept for later: a word that came and went, and a part from its first change to its last', async () => {
+    const word = rig({ ...whole, word: 'in stock' });
+    word.state.page = page('Lamp');
+    await word.w.look();
+    for (let i = 0; i < 7; i++) {
+      await word.turn('Lamp in stock');
+      if (i < 6) await word.end();
+      await word.turn('Lamp');
+    }
+    expect(word.wakes).toHaveLength(6);
+    while (word.wakes.length < 7 && clock < new Date(2027, 0, 7).getTime()) await word.after(HOUR);
+    expect(await word.end()).toMatchObject({ ok: true, word: 'in stock', fresh: ['Lamp in stock'], back: true });
+    another();
+    const part = rig({ ...whole, part: 'Deadline' });
+    part.state.page = page('Deadline\nJan 1');
+    await part.w.look();
+    for (let i = 2; i < 10; i++) {
+      await part.turn(`Deadline\nJan ${i}`);
+      if (part.wakes.at(-1)?.state === 'queued') await part.end();
+    }
+    expect(part.wakes).toHaveLength(5);
+    for (let i = 0; i < 24; i++) await part.after(HOUR);
+    expect(await part.end()).toMatchObject({ fresh: ['Jan 7', 'Jan 8', 'Jan 9'], before: ['Deadline', 'Jan 6'], now: ['Deadline', 'Jan 9'] });
+  });
+
+  const MENU = [...'abcdef'].map((c) => `Menu ${c}`).join('\n');
+  it('another page at the same address is no change; told after a day, whatever was said before, and begun anew when the owner wants', async () => {
+    const r = rig({ ...whole, word: 'in stock', gone: true });
+    r.state.page = page(`${MENU}\nLamp in stock`);
+    await r.w.look();
+    r.state.page = page('Down for maintenance\nBack soon');
+    await r.after(HOUR);
+    await r.after(PAGE_WATCH.CONFIRM_MS);
+    await r.after(HOUR);
+    expect([r.wakes.length, r.said, r.w.view(ID)?.trouble, r.w.view(ID)?.word]).toEqual([0, [], 'replaced', true]);
+    // The word is still known after a quit.
+    const again = r.make();
+    await again.look();
+    expect(again.view(ID)?.word).toBe(true);
+    r.state.page = page(`${MENU}\nLamp in stock`);
+    await r.after(DAY);
+    expect(r.w.view(ID)?.trouble).toBeUndefined();
+
+    r.state.page = down();
+    for (let i = 0; i < 4; i++) await r.after(DAY);
+    expect(r.said).toEqual(['unreachable']);
+    r.state.page = page('All new\nLamp');
+    await r.after(DAY);
+    expect(r.said).toEqual(['unreachable']);
+    for (let i = 0; i < 3; i++) await r.after(DAY);
+    expect([r.said, r.wakes.length]).toEqual([['unreachable', 'replaced'], 0]);
+    expect(r.w.anew(ID)).toBe(true);
+    await r.after(MIN);
+    expect(r.w.view(ID)).toMatchObject({ lookedAt: clock, word: false });
+    expect([r.w.view(ID)?.trouble, r.wakes.length]).toEqual([undefined, 0]);
+  });
+
+  it('a whole page that is another one is no news either; a short one may change all its lines', async () => {
+    const r = rig();
+    r.state.page = page(MENU);
+    await r.w.look();
+    await r.turn('Are you a robot?');
+    expect([r.wakes.length, r.w.view(ID)?.trouble]).toEqual([0, 'replaced']);
+    another();
+    const short = rig();
+    short.state.page = page('Sold out');
+    await short.w.look();
+    await short.turn('Come in');
+    expect(await short.end()).toMatchObject({ fresh: ['Come in'] });
+  });
+
+  it('when no site answers, this computer is offline: nothing is counted for three days, and looks go on soon after', async () => {
+    const r = rig();
+    const other = 'r-page00002';
+    r.rows.push({ id: other, botId: BOT, rule: { ...whole, url: 'https://example.net/' }, active: true });
+    await r.w.look();
+    const down2 = async (ms: number) => { for (let t = 0; t < ms; t += 15 * MIN) await r.after(15 * MIN); };
+    r.state.page = down();
+    await down2(2 * DAY);
+    expect(r.said).toEqual([]);
+    r.state.page = page('A\nB');
+    await r.after(15 * MIN);
+    await r.after(15 * MIN);
+    expect([r.w.view(ID)?.trouble, r.w.view(other)?.trouble]).toEqual([undefined, undefined]);
+    // Two sites that are gone for good do not stay unsaid.
+    r.state.page = down('timeout');
+    await down2(5 * DAY);
+    expect(r.said).toEqual(['timeout', 'timeout']);
+  });
+
+  it('one site that is gone is told beside one that answers; the only one is not while the computer says it is offline', async () => {
+    const r = rig();
+    r.rows.push({ id: 'r-page00002', botId: BOT, rule: { ...whole, url: 'https://example.net/' }, active: true });
+    await r.w.look();
+    (r.w as unknown as { deps: PageWatchDeps }).deps.fetch = (async (url: string) => (url === URL_ ? down() : page('A\nB'))) as never;
+    for (let i = 0; i < 40; i++) await r.after(HOUR);
+    expect(r.said).toEqual(['unreachable']);
+    another();
+    const off = rig(whole, { online: () => false });
+    await off.w.look();
+    off.state.page = down();
+    for (let i = 0; i < 40; i++) await off.after(HOUR);
+    expect(off.said).toEqual([]);
   });
 
   it('a page that cannot be read: at once at the first look, else after three over a day, once; waits grow', async () => {
@@ -551,6 +720,22 @@ describe('PageWatch', () => {
     const shut = r.make();
     await shut.look();
     expect([shut.view(ID)?.trouble, fs.statSync(file()).isDirectory()]).toEqual(['kept', true]);
+    // Not for a moment's trouble, and once.
+    expect(r.said).toEqual([]);
+    for (let i = 0; i < 5; i++) await shut.look();
+    expect(r.said).toEqual(['kept']);
+  });
+
+  it('a watch that had to start anew says so, once; a new one, and one whose address changed, do not', async () => {
+    const r = rig();
+    await r.w.look();
+    r.rows[0].rule = { ...whole, url: 'https://example.net/' };
+    await r.after(HOUR);
+    expect(r.said).toEqual([]);
+    another();
+    fs.writeFileSync(file(), '{"version":1,');
+    for (let i = 0; i < 2; i++) await r.make().look();
+    expect(r.said).toEqual(['anew']);
   });
 
   it('a turn that has no such change, or whose bot may not use the web now, gets nothing', async () => {
@@ -621,6 +806,32 @@ describe('PageWatch', () => {
     await r.w.look();
     expect(r.asked.at(-1)?.url).toBe('https://example.net/');
     expect(r.wakes).toHaveLength(0);
+  });
+
+  it('what is kept of a routine that is gone goes at the start, with its broken copies; of a row it cannot read it stays', async () => {
+    const put = (id: string) => {
+      fs.mkdirSync(path.join(dir, 'corrupted'), { recursive: true });
+      for (const name of [`${id}.json`, `${id}.json.bak`, `corrupted/${id}.json.1.bak`]) fs.writeFileSync(path.join(dir, name), '{}');
+    };
+    const kept = () => [...fs.readdirSync(dir), ...fs.readdirSync(path.join(dir, 'corrupted'))].filter((n) => n.startsWith('r-')).sort();
+    put('r-gone0001');
+    put('r-newer001');
+    let unparsed: ReadonlySet<string> | null = null;
+    const r = rig(whole, { unparsed: () => unparsed });
+    r.rows.length = 0;
+    await r.w.look();
+    // The list of routines cannot be read now.
+    expect(kept()).toHaveLength(6);
+    unparsed = new Set(['r-newer001']);
+    await r.w.look();
+    expect(kept()).toEqual(['r-newer001.json', 'r-newer001.json.1.bak', 'r-newer001.json.bak']);
+    // A routine that goes later takes its copies with it too.
+    r.rows.push({ id: ID, botId: BOT, rule: whole, active: true });
+    await r.w.look();
+    fs.writeFileSync(path.join(dir, 'corrupted', `${ID}.json.1.bak`), '{}');
+    r.rows.length = 0;
+    await r.w.look();
+    expect(kept()).toHaveLength(3);
   });
 
   it('what is kept goes with the routine; a newer wmux\'s file is left alone', async () => {
