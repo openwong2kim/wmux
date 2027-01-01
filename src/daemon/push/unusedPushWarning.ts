@@ -30,9 +30,8 @@ export interface UnusedWarningDeps {
 }
 
 /**
- * Noted only when Apple accepted it, since the phone may end 14 days after.
- * Otherwise the store asks again the next day; until then the phone
- * stays. Never rejects.
+ * Noted only when Apple accepted it; otherwise the store asks again the next
+ * day. When a phone ends is `unusedEndsAt`'s to say. Never rejects.
  */
 export async function sendUnusedWarning(deps: UnusedWarningDeps, deviceId: string, unusedDays: number): Promise<void> {
   try {

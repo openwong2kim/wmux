@@ -361,8 +361,9 @@ interface DeviceRecord {
   [DEVICE_GRANT_CREATE_WORKSPACE]?: true;
   /** Counted days since the last use (unusedDevices.ts). Absent is 0. */
   unusedDays?: number;
-  /** `unusedDays` when Apple accepted a warning push. Cleared by any use. */
+  /** `unusedDays` when Apple accepted the first and the second warning push. Cleared by any use. */
   unusedWarnedAt?: number;
+  unusedWarnedAgainAt?: number;
   /** `unusedDays` at the last counted day on which it got pushes. Cleared by any use. */
   unusedPushAt?: number;
   /** Why `revokedAt` was set, when nobody asked for it. */
@@ -1226,6 +1227,7 @@ export class DeviceStore {
     if (record.unusedDays === undefined && record.unusedWarnedAt === undefined) return false;
     delete record.unusedDays;
     delete record.unusedWarnedAt;
+    delete record.unusedWarnedAgainAt;
     delete record.unusedPushAt;
     this.unusedUnpersisted = true;
     return true;
@@ -1296,7 +1298,7 @@ export class DeviceStore {
     if (!this.warnUnused || !warningHour(at)) return;
     const today = localDate(at);
     for (const record of active) {
-      if (record.revokedAt !== undefined || !this.getsPushes(record) || !unusedWarningDue(record)) continue;
+      if (record.revokedAt !== undefined || !this.getsPushes(record) || unusedWarningDue(record) === null) continue;
       if (this.warnAskedOn.get(record.deviceId) === today) continue;
       this.warnAskedOn.set(record.deviceId, today);
       this.warnUnused(record.deviceId, record.unusedDays ?? 0);
@@ -1304,15 +1306,16 @@ export class DeviceStore {
   }
 
   /**
-   * Apple accepted a push warning this device of its end: it may end 14 counted
-   * days from now. The first one counts, so a repeat does not put the end off.
-   * False when there is nothing to warn about, or the write failed.
+   * Apple accepted the warning push this device is due (`unusedWarningDue`);
+   * with none due, nothing changes. False when there is nothing to warn about,
+   * or the write failed.
    */
   noteUnusedWarning(deviceId: string): boolean {
     const record = this.devices.get(deviceId);
     if (!record || record.revokedAt !== undefined || !record.unusedDays) return false;
-    if (record.unusedWarnedAt === undefined) {
-      record.unusedWarnedAt = record.unusedDays;
+    const due = unusedWarningDue(record);
+    if (due !== null) {
+      record[due === 'first' ? 'unusedWarnedAt' : 'unusedWarnedAgainAt'] = record.unusedDays;
       this.unusedUnpersisted = true;
     }
     return !this.unusedUnpersisted || this.persist();
@@ -1635,6 +1638,8 @@ function coerceDevice(raw: unknown): DeviceRecord | null {
   if (unusedDays) record.unusedDays = unusedDays;
   const warnedAt = positiveInt(o['unusedWarnedAt']);
   if (unusedDays && warnedAt && warnedAt <= unusedDays) record.unusedWarnedAt = warnedAt;
+  const warnedAgainAt = positiveInt(o['unusedWarnedAgainAt']);
+  if (unusedDays && warnedAgainAt && warnedAgainAt <= unusedDays) record.unusedWarnedAgainAt = warnedAgainAt;
   const pushAt = positiveInt(o['unusedPushAt']);
   if (unusedDays && pushAt && pushAt <= unusedDays) record.unusedPushAt = pushAt;
   return record;

@@ -6761,13 +6761,18 @@ A device that nobody uses for 90 days ends by itself: the same end as a revoke
 - **Days are counted, not read from the calendar.** A date counts once this
   computer has served for 30 minutes on it. Days when it is off or asleep count
   nothing. Every use starts the count again.
-- **A device that gets pushes** is warned by one 14 counted days before its
-  end: an ordinary push of `kind: "unused_warning"` with a title and a body, and
-  nothing to answer. It ends no earlier than 14 counted days after Apple accepted
-  that push. It is sent between 9 and 21 o'clock by this computer. Until one is
-  accepted it is sent again each day, and the device does not end.
-- **A device that stops getting pushes** (its registration is gone, or push was
-  turned off) before it was warned has 14 counted days from then.
+- **No device ends without a warning that a person could see**, on the phone or
+  on the computer's Remote page, 14 counted days before its end:
+  - A device that gets no pushes is shown on the Remote page for its last 14
+    days.
+  - A device that gets pushes is sent one 14 counted days before its end, and a
+    second one 7 days before it: ordinary pushes of `kind: "unused_warning"`
+    with a title and a body, and nothing to answer. They go out between 9 and 21
+    o'clock by the computer. One that Apple does not accept is sent again the
+    next day. The device ends 14 counted days after the first accepted one.
+  - When none was accepted by day 90, or the device stopped getting pushes
+    before one was, the Remote page shows it from then on, and it ends 14
+    counted days later. A push accepted after that does not move the end.
 
 ### Responses
 

@@ -58,20 +58,32 @@ describe('unusedEndsAt', () => {
     expect(unusedEndsAt({}, false)).toBe(91);
     expect(unusedEndsAt({ unusedDays: 80, unusedPushAt: 10 }, false)).toBe(91);
   });
-  it('waits for a warning, then 14 days, never before the 91st', () => {
-    expect(unusedEndsAt({ unusedDays: 200 }, true)).toBeNull();
-    expect(unusedEndsAt({ unusedWarnedAt: 76 }, true)).toBe(91);
-    expect(unusedEndsAt({ unusedWarnedAt: 95 }, true)).toBe(109);
+  it('is 14 days after the first warning, or after the day the pushes stopped, never before the 91st', () => {
+    expect(unusedEndsAt({ unusedDays: 77, unusedWarnedAt: 77 }, true)).toBe(91);
+    expect(unusedEndsAt({ unusedDays: 85, unusedWarnedAt: 84, unusedPushAt: 85 }, true)).toBe(98);
+    expect(unusedEndsAt({ unusedDays: 88, unusedWarnedAt: 84, unusedPushAt: 88 }, false)).toBe(98);
+    expect(unusedEndsAt({ unusedDays: 86, unusedPushAt: 86 }, false)).toBe(100);
   });
-  it('gives 14 days from the last one with pushes, or from a warning that was there already', () => {
-    expect(unusedEndsAt({ unusedDays: 120, unusedPushAt: 120 }, false)).toBe(134);
-    expect(unusedEndsAt({ unusedDays: 95, unusedWarnedAt: 90, unusedPushAt: 95 }, false)).toBe(104);
+  it('★ is never after the 104th, whatever became of the pushes', () => {
+    expect(unusedEndsAt({ unusedDays: 89 }, true)).toBeNull();
+    for (const state of [{}, { unusedPushAt: 95 }, { unusedWarnedAt: 95 }, { unusedWarnedAt: 90, unusedPushAt: 95 }]) {
+      expect(unusedEndsAt({ unusedDays: 95, ...state }, true)).toBe(104);
+    }
+    expect(unusedEndsAt({ unusedDays: 95, unusedPushAt: 95 }, false)).toBe(104);
   });
-  it('a warning is due 14 days before the earliest end, until one was accepted', () => {
-    expect(unusedWarningDue({})).toBe(false);
-    expect(unusedWarningDue({ unusedDays: 76 })).toBe(false);
-    expect(unusedWarningDue({ unusedDays: 77 })).toBe(true);
-    expect(unusedEndsAt({ unusedWarnedAt: 77 }, true)).toBe(91);
-    expect(unusedWarningDue({ unusedDays: 78, unusedWarnedAt: 77 })).toBe(false);
+});
+
+describe('unusedWarningDue', () => {
+  it('is the first 14 days before the earliest end, and the second 7 days before the end', () => {
+    expect(unusedWarningDue({})).toBeNull();
+    expect(unusedWarningDue({ unusedDays: 76 })).toBeNull();
+    expect(unusedWarningDue({ unusedDays: 77 })).toBe('first');
+    expect(unusedWarningDue({ unusedDays: 83, unusedWarnedAt: 77 })).toBeNull();
+    expect(unusedWarningDue({ unusedDays: 84, unusedWarnedAt: 77 })).toBe('second');
+    expect(unusedWarningDue({ unusedDays: 88, unusedWarnedAt: 77, unusedWarnedAgainAt: 84 })).toBeNull();
+  });
+  it('a first one accepted in the last 7 days is the only one', () => {
+    expect(unusedWarningDue({ unusedDays: 100 })).toBe('first');
+    expect(unusedWarningDue({ unusedDays: 101, unusedWarnedAt: 100 })).toBeNull();
   });
 });
