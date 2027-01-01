@@ -1222,7 +1222,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   check, an earlier report's too, comes before the worker's words, except a
   question, which leads; a result about an earlier report is
   named as one. How much of its evidence is verified is the worker's claim, so
-  it stands with the worker's words. **Folded** it is read at a glance, a done
+  it stands with the worker's words. A task completed without a passed check
+  says so in a line of its own with the reason given, in nobody's mouth; a
+  merged one does not, its state says it. **Folded** it is read at a glance, a done
   task in about 200px and a question in about 130px: two lines of the worker's
   words, wmux's facts in a row, one action. One **Details** opens the rest: the
   whole text, the agreed files, "done means", what the check printed, what was

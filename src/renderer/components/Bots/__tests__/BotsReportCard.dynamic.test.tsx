@@ -187,6 +187,18 @@ it('a report main could not complete has a next step, and the reason in Details'
   expect(el.querySelector('[data-report-not-run]')!.textContent).toContain('the ledger could not be written');
 });
 
+it('a completion without a passed check has a line of its own, in nobody\'s mouth', () => {
+  const done: Partial<BotTaskView> = { stage: 'closed', status: 'completed', gate: { exitCode: 1, at: 1, headSha: SHA, command: 'npm test' } };
+  const el = draw({ ...done, says: { text: 'done', by: 'worker' }, forced: { reason: 'waived\u202e' } });
+  expect(part(el, 'forced')!.textContent).toBe('Completed without a passed check: waived[U+202E]');
+  for (const p of ['worker', 'wmux']) expect(part(el, p)!.textContent).not.toContain('waived');
+  act(() => root!.unmount());
+  const bare = draw({ ...done, forced: {} });
+  expect([part(bare, 'worker'), part(bare, 'forced')!.textContent]).toEqual([null, 'Completed without a passed check.']);
+  act(() => root!.unmount());
+  expect(part(draw({ ...done, says: { text: 'Not needed', by: 'agent' } }), 'worker')!.textContent).toBe('Another agent says Not needed');
+});
+
 it('evidence: how much the worker marked verified, and that there is none', () => {
   const done: Partial<BotTaskView> = { preset: 'research', stage: 'closed', status: 'completed' };
   expect(draw({ ...done, verification: { state: 'missing', verified: 0, total: 0 } }).querySelector('[data-report-evidence]')!.textContent).toBe('It attached no results to verify.');

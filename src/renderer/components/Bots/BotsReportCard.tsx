@@ -176,7 +176,7 @@ export default function BotsReportCard({ report, task, t, now = Date.now(), prCh
   const evidence = v.evidence && <div data-report-evidence className="text-[var(--text-muted)]">{v.evidence.total > 0 ? t('botsPage.report.evidence', v.evidence) : t('botsPage.report.evidence.none')}</div>;
   // A question the bot asks the owner already is not said twice.
   const says = (asking && onQuestion) || v.says?.by === 'wmux' ? null : v.says;
-  const label = t(says?.by === 'bot' ? 'botsPage.report.botSays' : asking && !v.signedIn ? 'botsPage.report.workerAsks' : 'botsPage.report.workerSays');
+  const label = t(says?.by === 'bot' ? 'botsPage.report.botSays' : says?.by === 'agent' ? 'botsPage.report.agentSays' : asking && !v.signedIn ? 'botsPage.report.workerAsks' : 'botsPage.report.workerSays');
   const worker = (words || says || evidence) && (
     <div className="wmux-bots-report-part" data-report-part="worker">
       {says ? <Said text={says.text} label={label} open={open} /> : <Label>{label}</Label>}
@@ -241,6 +241,11 @@ export default function BotsReportCard({ report, task, t, now = Date.now(), prCh
           <div className="wmux-bots-report-title" dir="auto">{title}</div>
           {first ? checked : worker}
           {first ? worker : checked}
+          {v.forced && (
+            <div className="wmux-bots-report-part" data-report-part="forced" dir="auto">
+              {v.forced.reason ? t('botsPage.report.forced.reason', { reason: plain(v.forced.reason) }) : t('botsPage.report.forced')}
+            </div>
+          )}
           {agreedShown && (
             <div className="wmux-bots-report-part" data-report-part="files">
               <div data-report-files="agreed"><Label>{t('botsPage.report.files.label')}</Label> {t('botsPage.report.files.agreed', { files: pathList(files, open, t) })}</div>

@@ -16,7 +16,7 @@
 import type { BotProfile } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
 import type { LedgerEntry } from '../../shared/ledger';
-import { BOT_TASK_SUMMARY_MAX, BOT_TASK_TAIL_MAX, botTaskStage, type BotTaskPr, type BotTaskView, type BotTaskWords } from '../../shared/botTask';
+import { BOT_TASK_SUMMARY_MAX, BOT_TASK_TAIL_MAX, botTaskStage, splitForced, type BotTaskPr, type BotTaskView, type BotTaskWords } from '../../shared/botTask';
 import { taskSignedIn, isRemoteTask, isResearchDispatch } from '../../shared/ledger';
 import { nonCodeVerificationState } from '../../shared/nonCodeTaskEvidence';
 import { normalizeRepoKey } from '../../shared/repoKey';
@@ -62,18 +62,28 @@ export function prOfBranch(index: PrIndex, repoKey: string | null | undefined, b
   return { number: n, state: index.ended.get(`${repo}#${n}`) ?? 'open' };
 }
 
+/** The row's summary without the ledger's mark of a completion without a
+ *  passed check, and the reason in that mark. */
+function forcedOf(row: LedgerEntry): { words: string; reason?: string } {
+  const text = typeof row.summary === 'string' ? row.summary : '';
+  if (row.forced) return { words: text.slice(0, row.forced.from), reason: row.forced.reason };
+  // From before the row said so: nothing else completes such a task.
+  const passed = row.gate?.recordedBy === 'system' && row.gate.exitCode === 0 && !(row.completion?.source === 'merge' && text.endsWith('[forced: merged]'));
+  return row.status === 'completed' && !passed && !isResearchDispatch(row.dispatch) ? splitForced(text) : { words: text };
+}
+
 /** A row's summary and whose words it is. A task main moved on by itself
  *  (stuck at the start, stopped, its launch failed) carries main's own line;
  *  the mark main puts before a merged task's summary is not the worker's. */
 function wordsOf(row: LedgerEntry): BotTaskWords | undefined {
-  let text = typeof row.summary === 'string' ? row.summary.trim() : '';
+  let text = forcedOf(row).words.trim();
   // taskGate.ts mergedMark (not imported: it brings the gate runner along).
   const mark = row.completion?.source === 'merge' ? `[merged: PR #${row.completion.pr}]` : '';
   if (mark && text.startsWith(mark)) text = text.slice(mark.length).trim();
   if (!text) return undefined;
   const moved = row.status === 'input_required' || row.status === 'failed' || row.status === 'cancelled';
   const by = row.summaryBy ?? (moved ? row.updatedBy.kind : 'worker');
-  return { text, by: by === 'brain' ? 'bot' : by === 'system' && moved ? 'wmux' : 'worker' };
+  return { text, by: by === 'brain' ? 'bot' : by === 'agent' ? 'agent' : by === 'system' && moved ? 'wmux' : 'worker' };
 }
 
 /** Whether the row's gate graded an earlier report than the one it stands on
@@ -105,6 +115,7 @@ export function botTaskView(row: LedgerEntry, pr: BotTaskPr | null): BotTaskView
   const signedIn = taskSignedIn(row);
   const summary = typeof row.summary === 'string' && !signedIn ? row.summary.replace(/\s+/g, ' ').trim().slice(0, BOT_TASK_SUMMARY_MAX) : '';
   const says = signedIn ? undefined : wordsOf(row);
+  const reason = row.completion?.source === 'merge' ? undefined : forcedOf(row).reason;
   const criteria = signedIn ? undefined : row.dispatch?.criteria;
   const tail = g && !signedIn && g.exitCode !== 0 ? g.tail.trim().slice(-BOT_TASK_TAIL_MAX) : '';
   // Graded only once the worker reported (the report carries the evidence)
@@ -143,6 +154,7 @@ export function botTaskView(row: LedgerEntry, pr: BotTaskPr | null): BotTaskView
     ...(pr ? { pr } : {}),
     ...(summary ? { summary } : {}),
     ...(says ? { says } : {}),
+    ...(reason !== undefined ? { forced: signedIn ? {} : { reason } } : {}),
     ...(criteria?.length ? { criteria: [...criteria] } : {}),
     ...(row.dispatch?.files?.length ? { files: [...row.dispatch.files] } : {}),
     ...(row.dispatch?.files?.length && row.dispatch.filesAdded?.length && !signedIn ? { filesAdded: row.dispatch.filesAdded.map((a) => ({ files: [...a.files], at: a.at })) } : {}),

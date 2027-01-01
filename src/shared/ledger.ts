@@ -100,8 +100,13 @@ export interface LedgerEntry {
   gate?: LedgerGateResult;
   summary?: string;
   /** Who wrote `summary`: a status change without one keeps the words of the
-   *  one before. Absent on a row written before this was kept. */
-  summaryBy?: LedgerActorKind;
+   *  one before. `brain`: the bot whose task it is; `agent`: another agent of
+   *  the workspace. Absent on a row written before this was kept. */
+  summaryBy?: LedgerActorKind | 'agent';
+  /** It was completed without a passed check: the reason given, and where in
+   *  `summary` the ledger's mark of it begins (its length, where the mark was
+   *  cut away). What stands before that is `summaryBy`'s. */
+  forced?: { reason: string; from: number };
   /** Monotonic revision, +1 per accepted write. Every update names the
    *  `expectedRev` it read; the writer refuses a stale one (compare-and-swap),
    *  so two concurrent writers cannot both pass `canTransition` against the

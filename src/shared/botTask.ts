@@ -69,6 +69,10 @@ export interface BotTaskView {
   /** The words of its latest summary, whole, and whose they are. Shown as
    *  plain text. */
   says?: BotTaskWords;
+  /** It was completed without a passed check, and the reason given (none on a
+   *  signed-in task). Not its worker's words, and not its bot's: a bot cannot
+   *  force. Absent on a merged task, whose state says it. */
+  forced?: { reason?: string };
   /** When it counts as done, as its bot or its preset said at the start. */
   criteria?: string[];
   /** The files it agreed to change at the start. */
@@ -118,7 +122,7 @@ export interface BotTaskView {
 }
 
 /** A task's summary and who wrote it (BotTaskView.says). */
-export interface BotTaskWords { text: string; by: 'worker' | 'bot' | 'wmux' }
+export interface BotTaskWords { text: string; /** `agent`: another agent of the workspace than its bot. */ by: 'worker' | 'bot' | 'agent' | 'wmux' }
 
 /** One reported PR's checks (BotTaskView.prGrades). */
 export interface BotTaskPrGrade {
@@ -208,4 +212,13 @@ export function botTaskStage(entry: Pick<LedgerEntry, 'status' | 'gate'>, pr: Bo
     default:
       return 'working';
   }
+}
+
+const FORCED_MARK = '[forced: ';
+/** A summary of a task completed without a passed check, and the reason the
+ *  ledger put behind it: where the ledger did not say where that begins (a
+ *  stored line, a row from before it did), at the last such mark. Pure. */
+export function splitForced(text: string): { words: string; reason?: string } {
+  const at = text.lastIndexOf(FORCED_MARK);
+  return at < 0 ? { words: text } : { words: text.slice(0, at).trimEnd(), reason: text.slice(at + FORCED_MARK.length).replace(/\]$/, '').trim() };
 }

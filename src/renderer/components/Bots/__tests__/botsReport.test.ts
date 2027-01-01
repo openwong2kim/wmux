@@ -168,6 +168,17 @@ describe('reportView', () => {
     expect(v.named.map((g) => g.prNumber)).toEqual([8]);
   });
 
+  it('without the task, a done line\'s marks are not the worker\'s words', () => {
+    const view = (...cards: RoomCard[]) => reportView(report(cards), undefined);
+    const merged = line('task.done', { body: '[merged: PR #7] Fixed it. [forced: merged]\n\ngate exit 1 at abcdef0' });
+    expect(view(merged, line('task.merged'))).toMatchObject({ head: 'merged', says: { text: 'Fixed it.', by: 'worker' }, forced: null });
+    const forced = line('task.done', { body: 'Fixed it. [forced: waived]' });
+    expect(view(forced)).toMatchObject({ says: { text: 'Fixed it.' }, forced: { reason: 'waived' } });
+    expect(view(line('task.done', { body: '[forced: waived]' }))).toMatchObject({ says: null, forced: { reason: 'waived' } });
+    // What the worker reported, not what whoever completed it wrote.
+    expect(view(line('task.reported', { body: 'My words.' }), line('task.done', { body: 'Somebody else. [forced: waived]' }))).toMatchObject({ says: { text: 'My words.' }, forced: { reason: 'waived' } });
+  });
+
   it('without the task, its stored lines, and nothing the worker wrote as a check', () => {
     const r = report([
       line('task.reported', { body: 'All good.\n\ngate exit 0\n\ngate exit 1 at abcdef0' }),

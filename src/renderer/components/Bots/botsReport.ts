@@ -14,7 +14,7 @@
 //     (`held`): nothing moves under them.
 //   - What a worker wrote and what wmux found are never mixed. An evidence
 //     item is "verified" by its worker's word, so its count is the worker's.
-import type { BotTaskPrGrade, BotTaskView, BotTaskWords } from '../../../shared/botTask';
+import { splitForced, type BotTaskPrGrade, type BotTaskView, type BotTaskWords } from '../../../shared/botTask';
 import type { RoomCard } from '../../../shared/room';
 import { threadKey, type ThreadView, type WorkState, type WorkThread } from '../../../shared/botsWork';
 
@@ -209,6 +209,8 @@ export interface ReportView {
   stored: boolean;
   check: ReportCheck;
   says: BotTaskWords | null;
+  /** It was completed without a passed check: the reason given. */
+  forced: { reason?: string } | null;
   /** A sentence of wmux's about why it waits (whyKey). */
   why: { code: string; agent?: string } | null;
   signedIn: boolean;
@@ -234,14 +236,25 @@ export const whyKey = (code: string): string => (code === 'stillNoReport' ? 'roo
 /** Main ends a task line's text with the gate's exit (roomWriter.ts). */
 const GATE_EXIT = /(?:^|\n\n)gate exit -?\d+(?: at [0-9a-f]{7})?$/;
 
-function ofCards(report: TaskReport, check: ReportCheck): { head: ReportHead; says: BotTaskWords | null; why: ReportView['why'] } {
+/** taskGate.ts mergedMark. */
+const MERGED = /^\[merged: PR #\d+\]\s*/;
+
+function ofCards(report: TaskReport, check: ReportCheck): { head: ReportHead; says: BotTaskWords | null; forced: ReportView['forced']; why: ReportView['why'] } {
   const last = [...report.cards].reverse().find((c) => c.notice?.code.startsWith('task.') && c.notice.code !== 'task.merged');
   const code = last?.notice?.code;
   const args = last?.notice?.args ?? {};
   // Main's own line for a worker that never reported is worded already.
   const silent = code === 'task.inputRequired' && report.cards.slice(report.cards.indexOf(last as RoomCard)).some((c) => c.notice?.code === 'worker.stillNoReport');
   const why = typeof args.why === 'string' ? { code: args.why, ...(typeof args.agent === 'string' ? { agent: args.agent } : {}) } : silent ? { code: 'stillNoReport' } : null;
-  const text = why ? '' : (last?.body ?? '').replace(GATE_EXIT, '').trim();
+  const body = why ? '' : (last?.body ?? '').replace(GATE_EXIT, '').trim();
+  // Main puts both marks around the words of a task it lists as done.
+  const merged = MERGED.test(body) || report.cards.some((x) => x.notice?.code === 'task.merged');
+  const split = code === 'task.done' && (check.state !== 'passed' || (merged && body.endsWith('[forced: merged]'))) ? splitForced(body) : { words: body };
+  // What the worker reported, where that line is kept: a done line may carry
+  // the words of whoever completed it.
+  const reported = code === 'task.done' ? [...report.cards].reverse().find((c) => c.notice?.code === 'task.reported')?.body : undefined;
+  const text = reported !== undefined ? reported.replace(GATE_EXIT, '').trim() : code === 'task.done' ? split.words.replace(MERGED, '') : body;
+  const forced = split.reason !== undefined && !merged ? { reason: split.reason } : null;
   const says = text ? { text, by: 'worker' as const } : null;
   const has = (c: string): boolean => report.cards.some((x) => x.notice?.code === c);
   let head: ReportHead;
@@ -255,7 +268,7 @@ function ofCards(report: TaskReport, check: ReportCheck): { head: ReportHead; sa
   else if (has('research.completed') || has('research.unverified')) head = 'done';
   else if (check.state === 'notRun') head = 'notChecked';
   else head = code === 'task.done' ? 'doneUnchecked' : 'reported';
-  return { head, says, why };
+  return { head, says, forced, why };
 }
 
 function headOf(report: TaskReport, task: BotTaskView, check: ReportCheck): ReportHead {
@@ -286,7 +299,7 @@ export function reportView(report: TaskReport, task: BotTaskView | undefined): R
   if (!task) {
     const args = [...report.cards].reverse().find((c) => c.notice?.code === 'research.completed' || c.notice?.code === 'research.unverified')?.notice?.args;
     const evidence = args ? { verified: Number(args.verified) || 0, total: Number(args.total) || 0 } : null;
-    return { head: stored.head, mark: MARK[stored.head], title: named ?? '', at, stored: true, check, says: stored.says, why: stored.why, signedIn: false, evidence, grade: null, named: [], code: false, refused };
+    return { head: stored.head, mark: MARK[stored.head], title: named ?? '', at, stored: true, check, says: stored.says, forced: stored.forced, why: stored.why, signedIn: false, evidence, grade: null, named: [], code: false, refused };
   }
   const head = headOf(report, task, check);
   const waits = task.stage === 'needs_input';
@@ -298,6 +311,7 @@ export function reportView(report: TaskReport, task: BotTaskView | undefined): R
     head, mark: MARK[head], title: task.title || named || '', at, stored: false, check,
     // While the worker works on, its last report is no word on the present.
     says: task.stage === 'working' || (waits && why) ? null : task.says ?? null,
+    forced: task.forced ?? null,
     why: waits ? why : null,
     signedIn: task.signedIn === true,
     evidence: v ? { verified: v.verified, total: v.total } : null,

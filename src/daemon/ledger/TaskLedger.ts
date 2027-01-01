@@ -151,6 +151,9 @@ export interface LedgerUpdateInput {
   actor: LedgerActor;
   expectedRev: number;
   summary?: string;
+  /** The summary is another agent's than the task's bot, which writes as the
+   *  same `brain` (the ledger RPC knows which it is). */
+  summaryBy?: 'agent';
   force?: boolean;
   reason?: string;
   /** On a move to `completed` only: what ended it (LedgerEntry.completion).
@@ -553,6 +556,13 @@ function withCheckedChanged(e: LedgerEntry): LedgerEntry {
   return e.changed === undefined ? e : { ...e, changed: copyChanged(e.changed) };
 }
 
+/** The same for its `forced`. */
+function withCheckedForced(e: LedgerEntry): LedgerEntry {
+  const f = e.forced as Partial<NonNullable<LedgerEntry['forced']>> | null | undefined;
+  if (f === undefined || (f && typeof f.reason === 'string' && Number.isSafeInteger(f.from) && (f.from as number) >= 0)) return e;
+  return { ...e, forced: undefined };
+}
+
 function isOrphanShape(v: unknown): v is OrphanedEvent {
   if (!v || typeof v !== 'object') return false;
   const o = v as Record<string, unknown>;
@@ -853,7 +863,9 @@ export class TaskLedger {
       updatedAt: this.now(),
       updatedBy: input.actor,
       ...(summary !== undefined ? { summary } : {}),
-      ...(given !== undefined ? { summaryBy: input.actor.kind } : {}),
+      // A merge is main's write and heads the words the row had: still theirs.
+      ...(given !== undefined && !input.completion ? { summaryBy: input.summaryBy ?? input.actor.kind } : {}),
+      ...(forcedReason !== undefined && summary !== undefined ? { forced: { reason: forcedReason, from: Math.min(base ? base.length + 1 : 0, summary.length) } } : {}),
       // A new report: what a no-changes skip is recorded for.
       ...(next === 'review_requested' ? { reportedAtRev: entry.rev + 1 } : {}),
       ...(next === 'completed' && input.completion?.source === 'merge' && Number.isInteger(input.completion.pr) && input.completion.pr > 0
@@ -1434,14 +1446,14 @@ export class TaskLedger {
     switch (line.op) {
       case 'entry': {
         const e = (line as { entry?: unknown }).entry;
-        if (isEntryShape(e)) this.entries.set(e.id, withCheckedChanged(withCheckedSameFailure(withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e))))));
+        if (isEntryShape(e)) this.entries.set(e.id, withCheckedForced(withCheckedChanged(withCheckedSameFailure(withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e)))))));
         return;
       }
       case 'snapshot': {
         const s = line as { entries?: unknown; orphans?: unknown };
         this.entries.clear();
         if (Array.isArray(s.entries)) {
-          for (const e of s.entries) if (isEntryShape(e)) this.entries.set(e.id, withCheckedChanged(withCheckedSameFailure(withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e))))));
+          for (const e of s.entries) if (isEntryShape(e)) this.entries.set(e.id, withCheckedForced(withCheckedChanged(withCheckedSameFailure(withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e)))))));
         }
         this.orphans = Array.isArray(s.orphans) ? s.orphans.filter(isOrphanShape) : [];
         const lost = (line as { lostUpTo?: unknown }).lostUpTo;
