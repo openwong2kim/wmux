@@ -265,7 +265,7 @@ describe('handoff.send — addressee, attribution, delivery', () => {
     if (!d.ok) throw new Error('dispatch failed');
     expect(h.router.get(d.handoffId)?.askedAt).toBe(1_234);
     h.router.dispose();
-    const again = new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => h.ports, rooms: () => h.rooms, log: () => undefined });
+    const again = new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => h.ports, rooms: () => h.rooms, now: () => now, log: () => undefined });
     routers.push(again);
     await again.start();
     expect(again.get(d.handoffId)?.askedAt).toBe(1_234);

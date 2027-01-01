@@ -15,7 +15,7 @@ import type { TaskLedger } from '../../../../daemon/ledger/TaskLedger';
 import { setTaskLedgerForTests } from '../../../deck/taskLedgerHost';
 import { GroupStore, groupsFilePath } from '../../../factory/groupStore';
 import { setHandoffRouter, type HandoffRouter } from '../../../factory/handoffRouter';
-import { getRoomWriter, setFactoryRoomPorts, type FactoryRoomPorts } from '../../../factory/roomWriter';
+import { getRoomWriter, ofOthersThreads, setFactoryRoomPorts, type FactoryRoomPorts } from '../../../factory/roomWriter';
 import { __resetGuestWorkspacesForTesting, noteGuestRecordWorkspaces } from '../../../factory/guestWorkspaces';
 import { handleFactPoll } from '../fact.rpc';
 import { createHandoffModule } from '../handoff.rpc';
@@ -112,7 +112,7 @@ describe('who reads what in a room', () => {
     write(g.threadId, 'plum for you', member, { refs: { botIds: [outsider.id] } });
     write(g.threadId, 'plum which one', outsider);
     write(g.threadId, 'plum two');
-    expect(reads(outsider, g.threadId)).toBe(GROUP_REASON);
+    expect(reads(outsider, g.threadId)).toEqual(['plum which one']);
     turn.set(outsider.id, g.threadId);
     expect(reads(outsider, g.threadId)).toEqual(['plum for you', 'plum which one']);
     write(g.threadId, 'plum the second', member, { replyTo: getRoomWriter()!.read('ws1', { threadId: g.threadId }).cards[2].id });
@@ -245,6 +245,9 @@ describe('who reads what in a room', () => {
     const near = bot(7, 'ws2');
     all.push(near);
     try {
+      const told = (payload: Record<string, unknown>): Fact => ({ id: 'f', seq: 1, kind: 'handoff.received', at: now, dedupeKey: 'k', workspaceId: 'ws2', ref: { handoffId: 'h-1' }, payload: { threadId: 'general', title: 'plum', ...payload } });
+      const hidden = ofOthersThreads(near.id);
+      expect([hidden(told({ fromWorkspaceId: 'ws1' })), hidden(told({ fromWorkspaceId: 'ws2' })), hidden(told({}))]).toEqual([true, false, false]);
       for (const pruned of [false, true]) {
         if (pruned) prune();
         expect(reads(near, 'general', 'ws2')).toEqual(['plum here']);

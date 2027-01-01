@@ -563,30 +563,34 @@ describe('lookups the runtime and rooms read', () => {
     const item = queue.enqueue({ botId: 'bot-1', workspaceId: 'ws-1', reason: { kind: 'handoff', handoffId: 'h-1' }, priority: 1 });
     expect(runningWakeOf('bot-1')).toBeNull();
     queue.start(item?.id ?? '');
-    expect(runningWakeOf('bot-1')).toEqual({ wakeId: item?.id, attempt: 1, handoffId: 'h-1', reasonKind: 'handoff' });
-    expect(runningWakeOf('bot-1')).toEqual({ wakeId: item?.id, attempt: 1, handoffId: 'h-1', reasonKind: 'handoff' });
+    expect(runningWakeOf('bot-1')).toEqual({ wakeId: item?.id, askedAt: item?.enqueuedAt, attempt: 1, handoffId: 'h-1', reasonKind: 'handoff' });
+    expect(runningWakeOf('bot-1')).toEqual({ wakeId: item?.id, askedAt: item?.enqueuedAt, attempt: 1, handoffId: 'h-1', reasonKind: 'handoff' });
     queue.retry(item?.id ?? '');
     queue.start(item?.id ?? '');
     expect(runningWakeOf('bot-1')?.attempt).toBe(2);
     // A mention carries its handoff; an owner message its run.
     const mention = queue.enqueue({ botId: 'bot-2', workspaceId: 'ws-1', reason: { kind: 'mention', cardId: 'c-1', handoffId: 'h-2', fromBotId: 'bot-0000000a' }, priority: 1 });
     queue.start(mention?.id ?? '');
-    expect(runningWakeOf('bot-2')).toEqual({ wakeId: mention?.id, attempt: 1, handoffId: 'h-2', reasonKind: 'mention' });
+    expect(runningWakeOf('bot-2')).toEqual({ wakeId: mention?.id, askedAt: mention?.enqueuedAt, attempt: 1, handoffId: 'h-2', reasonKind: 'mention' });
     const human = queue.enqueue({ botId: 'bot-3', workspaceId: 'ws-1', reason: { kind: 'human', text: 'Hi', source: 'desktop', runId: 'run-c-1', room: true }, priority: 0 });
     queue.start(human?.id ?? '');
     // An owner-message wake names the owner card its run was started from.
-    expect(runningWakeOf('bot-3')).toEqual({ wakeId: human?.id, attempt: 1, runId: 'run-c-1', reasonKind: 'human', ownerCardId: 'c-1' });
+    expect(runningWakeOf('bot-3')).toEqual({ wakeId: human?.id, askedAt: human?.enqueuedAt, attempt: 1, runId: 'run-c-1', reasonKind: 'human', ownerCardId: 'c-1' });
     // A wake about one task names it (a question asked in it is about it).
     const task = queue.enqueue({ botId: 'bot-4', workspaceId: 'ws-1', reason: { kind: 'facts', factIds: ['task.input_required:wtask-7@2'], trigger: { kind: 'task.input_required' } }, priority: 1 });
     queue.start(task?.id ?? '');
-    expect(runningWakeOf('bot-4')).toEqual({ wakeId: task?.id, attempt: 1, reasonKind: 'facts', taskId: 'wtask-7' });
+    expect(runningWakeOf('bot-4')).toEqual({ wakeId: task?.id, askedAt: task?.enqueuedAt, attempt: 1, reasonKind: 'facts', taskId: 'wtask-7' });
     const two = queue.enqueue({ botId: 'bot-5', workspaceId: 'ws-1', reason: { kind: 'facts', factIds: ['task.done:wtask-1@2', 'task.done:wtask-2@2'], trigger: { kind: 'task.done' } }, priority: 1 });
     queue.start(two?.id ?? '');
     expect(runningWakeOf('bot-5')?.taskId).toBeUndefined();
     // A held fan-out's wake leads back to the handoff its asking wake delivered.
     const held = queue.enqueue({ botId: 'bot-6', workspaceId: 'ws-1', reason: { kind: 'held_fanout', heldId: 'held-1', heldAt: 1, titles: ['x'], tainted: false, handoffId: 'h-6' }, priority: 1 });
     queue.start(held?.id ?? '');
-    expect(runningWakeOf('bot-6')).toEqual({ wakeId: held?.id, attempt: 1, handoffId: 'h-6', reasonKind: 'held_fanout' });
+    expect(runningWakeOf('bot-6')).toEqual({ wakeId: held?.id, askedAt: held?.enqueuedAt, attempt: 1, handoffId: 'h-6', reasonKind: 'held_fanout' });
+    // A held request's wake: when it was first asked for.
+    const held = queue.enqueue({ botId: 'bot-9', workspaceId: 'ws-1', reason: { kind: 'held_fanout', heldId: 'held-1', heldAt: 77, titles: ['x'], tainted: false }, priority: 1 });
+    queue.start(held?.id ?? '');
+    expect(runningWakeOf('bot-9')?.askedAt).toBe(77);
   });
 
   it('a task wake answers the handoff all its tasks were started for; mixed or missing ones answer none', () => {
