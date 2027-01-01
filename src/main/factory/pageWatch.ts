@@ -408,6 +408,8 @@ interface PageState {
   lookedAt?: number;
   next: number;
   cut?: true;
+  /** The first look is still to be told: when it was, and some of its lines. */
+  first?: { at: number; some: string[] };
   /** `other`: since when it is another page; told on its own, as is that it is
    *  too long: neither passes by itself. */
   failed?: { why: PageTrouble; since: number; times: number; told?: true; other?: number; otherTold?: true; longTold?: true };
@@ -457,6 +459,7 @@ function parseState(raw: unknown): PageState | null {
     ...(int(r.lookedAt) ? { lookedAt: r.lookedAt } : {}),
     next: r.next,
     ...(r.cut === true ? { cut: true as const } : {}),
+    ...(int(r.first?.at) && strings(r.first.some) ? { first: { at: r.first.at, some: r.first.some } } : {}),
     ...(f && typeof f.why === 'string' && int(f.since) && int(f.times) ? { failed: { why: f.why, since: f.since, times: f.times, ...(f.told === true ? { told: true as const } : {}), ...(int(f.other) ? { other: f.other } : {}), ...(f.otherTold === true ? { otherTold: true as const } : {}), ...(f.longTold === true ? { longTold: true as const } : {}) } } : {}),
     ...(change ? { change } : {}),
     streak: int(r.streak) ? r.streak : 0,
