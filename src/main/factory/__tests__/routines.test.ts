@@ -13,6 +13,7 @@ import type { WakeEnqueueInput } from '../wakeQueue';
 import type { RoomCardInput } from '../roomWriter';
 import { onBotLifecycle } from '../../pipe/handlers/routine.rpc';
 import { MONTHLY_GRACE_MS, ONCE_GRACE_MS, RoutineStore, inQuietHours, latestSlot, nearestMonthly, nextSlot, parseQuietHours, parseSchedule, routinesMorePath, routinesPath, scheduleLabel } from '../routines';
+import { restoreTimeZone } from '../../../test-utils/timeZone';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -800,11 +801,7 @@ describe('the owner\'s routines', () => {
 });
 
 describe('a daily routine when the time zone changes', () => {
-  const before = process.env.TZ;
-  afterEach(() => {
-    if (before === undefined) delete process.env.TZ;
-    else process.env.TZ = before;
-  });
+  afterEach(restoreTimeZone);
   // Each zone change at a time in UTC, January 2027.
   const moves = [
     ['west after its run', 'Asia/Seoul', 'America/New_York', Date.UTC(2027, 0, 2, 23)],
@@ -812,7 +809,7 @@ describe('a daily routine when the time zone changes', () => {
     ['east after its run', 'America/New_York', 'Asia/Seoul', Date.UTC(2027, 0, 3, 21)],
     ['east past the local time of its run', 'America/New_York', 'Asia/Seoul', Date.UTC(2027, 0, 3, 1)],
   ] as const;
-  it.each(moves.flatMap((m) => [[...m, false] as const, [`${m[0]}, closed meanwhile`, m[1], m[2], m[3], true] as const]))('%s: each day runs once, at the local time', async (_what, from, to, moved, closed) => {
+  it.each(moves.flatMap((m) => [[...m, '' as string] as const, [`${m[0]}, closed meanwhile`, m[1], m[2], m[3], 'closed'] as const, [`${m[0]}, from an older build`, m[1], m[2], m[3], 'older'] as const]))('%s: each day runs once, at the local time', async (_what, from, to, moved, closed) => {
     process.env.TZ = from;
     clock = new Date(2027, 0, 2, 12).getTime();
     const r = rig();
@@ -826,6 +823,13 @@ describe('a daily routine when the time zone changes', () => {
         await store.flush();
         process.env.TZ = to;
         if (closed) {
+          if (closed === 'older') {
+            // It did not say which day a slot is for.
+            const raw = JSON.parse(fs.readFileSync(routinesPath(dir), 'utf8')) as { routines: Array<{ dueDay?: string }> };
+            expect(raw.routines[0].dueDay).toBeDefined();
+            delete raw.routines[0].dueDay;
+            fs.writeFileSync(routinesPath(dir), JSON.stringify(raw));
+          }
           store = r.make();
           store.load();
         }
@@ -840,27 +844,15 @@ describe('a daily routine when the time zone changes', () => {
     expect(ran).toEqual(['3 at 7', '4 at 7', '5 at 7']);
   });
 
-  it('a slot kept by an older build, which did not say its day, stays where it is', async () => {
-    process.env.TZ = 'Asia/Seoul';
-    clock = new Date(2027, 0, 3, 6).getTime();
-    const r = rig();
-    const made = set(r, A, { schedule: { kind: 'daily', hour: 7, minute: 0 } });
-    if (!made.ok) throw new Error(made.message);
-    clock += HOUR;
-    expect(r.store.tick()).toHaveLength(1);
-    await r.store.flush();
-    const raw = JSON.parse(fs.readFileSync(routinesPath(dir), 'utf8')) as { routines: Array<{ dueDay?: string }> };
-    expect(raw.routines[0].dueDay).toBe('2027-01-04');
-    delete raw.routines[0].dueDay;
-    fs.writeFileSync(routinesPath(dir), JSON.stringify(raw));
-    process.env.TZ = 'America/New_York';
-    clock = new Date(2027, 0, 3, 8).getTime();
-    const store = r.make();
-    store.load();
-    expect(store.tick()).toEqual([]);
-    clock = Date.UTC(2027, 0, 3, 22);
-    expect(store.tick()).toHaveLength(1);
-    expect(store.get(made.routine.id)?.nextDueAt).toBe(new Date(2027, 0, 4, 7).getTime());
+  it('a slot kept by an older build in the same zone stays where it is, as far east and west as there are zones', async () => {
+    for (const zone of ['Pacific/Kiritimati', 'Pacific/Pago_Pago', 'Pacific/Honolulu', 'Pacific/Auckland', 'UTC']) {
+      process.env.TZ = zone;
+      clock = new Date(2027, 0, 3, 8).getTime();
+      fs.writeFileSync(routinesPath(dir), JSON.stringify({ version: 1, routines: [{ id: 'r-older0001', botId: A, workspaceId: 'ws-1', title: 'Look', prompt: 'Look.', schedule: { kind: 'daily', hour: 7, minute: 0 }, state: 'active', createdAt: 1, updatedAt: 1, nextDueAt: new Date(2027, 0, 4, 7).getTime() }] }));
+      const store = rig().store;
+      expect(store.tick(), zone).toEqual([]);
+      expect(store.get('r-older0001')?.nextDueAt, zone).toBe(new Date(2027, 0, 4, 7).getTime());
+    }
   });
 });
 
@@ -1096,7 +1088,6 @@ describe('monthly routines', () => {
   });
 
   it('a time zone that changes while it runs: the next look puts the slot at the local time, and the month runs once', () => {
-    const before = process.env.TZ;
     try {
       process.env.TZ = 'Asia/Seoul';
       clock = at(2026, 10, 20);
@@ -1122,8 +1113,7 @@ describe('monthly routines', () => {
       expect(next()).toBe(Date.UTC(2026, 11, 1, 0));
       expect(r.wakes).toHaveLength(1);
     } finally {
-      if (before === undefined) delete process.env.TZ;
-      else process.env.TZ = before;
+      restoreTimeZone();
     }
   });
 

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MorningSchedule } from '../factory/morningSchedule';
 import { TidyRunner } from '../factory/botMemoryTidyRun';
 import { followTimeZone, readTimeZone } from '../timeZone';
+import { restoreTimeZone } from '../../test-utils/timeZone';
 
 const env = (vars: NodeJS.ProcessEnv) => {
   const deleted: string[] = [];
@@ -40,6 +41,17 @@ describe('the computer\'s time zone', () => {
       expect(looked).toEqual([0, 1, 2]);
     } finally {
       process.env = real;
+    }
+  });
+
+  it('is the first one again after a test that named others', () => {
+    const noon = Date.UTC(2027, 0, 2, 12);
+    const first = new Date(noon).getHours();
+    for (const zone of ['Asia/Seoul', 'America/New_York']) {
+      process.env.TZ = zone;
+      expect(new Date(noon).getHours()).toBe(zone === 'Asia/Seoul' ? 21 : 7);
+      restoreTimeZone();
+      expect(new Date(noon).getHours()).toBe(first);
     }
   });
 

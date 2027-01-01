@@ -23,6 +23,7 @@ import {
   sweepOpenItems,
   weekStartOf,
 } from '../trackRecord';
+import { restoreTimeZone } from '../../test-utils/timeZone';
 
 const H = 60 * 60 * 1000;
 // Wednesday 2026-09-30 12:00 local.
@@ -193,11 +194,7 @@ describe('retro schedule', () => {
 });
 
 describe('a week that began in another time zone', () => {
-  const before = process.env.TZ;
-  afterEach(() => {
-    if (before === undefined) delete process.env.TZ;
-    else process.env.TZ = before;
-  });
+  afterEach(restoreTimeZone);
   it.each([['Asia/Seoul', 'America/New_York'], ['America/New_York', 'Asia/Seoul']])('from %s to %s: one week, one card', (from, to) => {
     process.env.TZ = from;
     const schedule = { enabled: true, day: 1, hour: 9 };

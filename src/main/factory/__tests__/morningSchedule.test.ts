@@ -9,6 +9,7 @@ import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../../../shared/
 import { factDedupeKey } from '../../../shared/facts';
 import { MorningSchedule, localDay, morningDecision, morningDue, previousMorningDay, reportDay } from '../morningSchedule';
 import type { MorningFireResult } from '../morningReport';
+import { restoreTimeZone } from '../../../test-utils/timeZone';
 
 let dir = '';
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-wp3a-morning-')); });
@@ -46,11 +47,7 @@ describe('morningDue', () => {
 });
 
 describe('the morning report when the time zone changes', () => {
-  const before = process.env.TZ;
-  afterEach(() => {
-    if (before === undefined) delete process.env.TZ;
-    else process.env.TZ = before;
-  });
+  afterEach(restoreTimeZone);
   it.each([
     ['west after the report', 'Asia/Seoul', 'America/New_York', Date.UTC(2026, 9, 13, 1)],
     ['west before the report', 'Asia/Seoul', 'America/New_York', Date.UTC(2026, 9, 12, 23)],
