@@ -61,9 +61,10 @@ export const NATIVE_TEXT_MAX_LINES = 100;
  * text or have no width.
  */
 // eslint-disable-next-line no-control-regex, no-misleading-character-class -- matching them is the point
-const UNSHOWN = /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Zl}\p{Zp}\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\uffa0]/gu;
-/** A joiner where text needs one: inside an emoji, or between letters of a script that joins them. */
+const UNSHOWN = /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Zl}\p{Zp}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+/** One of them where text needs it: an emoji's own style and joiners, or a joiner between letters of a script that joins them. */
 const NEEDED_JOINER = new RegExp([
+  String.raw`(?<=\p{Extended_Pictographic})[\ufe0e\ufe0f]|(?<=[0-9#*])\ufe0f(?=\u20e3)`,
   String.raw`(?<=[\p{Extended_Pictographic}\ufe0f\u{1f3fb}-\u{1f3ff}])\u200d(?=\p{Extended_Pictographic})`,
   ...['Arabic', 'Syriac', 'Devanagari', 'Bengali', 'Gurmukhi', 'Gujarati', 'Oriya', 'Tamil', 'Telugu', 'Kannada', 'Malayalam', 'Sinhala', 'Khmer', 'Myanmar']
     .map((script) => String.raw`(?<=\p{Script=${script}})[\u200c\u200d](?=\p{Script=${script}})`),

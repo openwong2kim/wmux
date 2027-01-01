@@ -129,7 +129,9 @@ export type ChatV2DriverDecision =
        * instead of `request.text`.
        */
       files?: { edits: PhoneFileEdit[]; rest: string[] };
-      /** More is asked than a phone should decide on (a folder outside the chat's, a missing command, a whole folder): it can only deny. */
+      /** The folder the request runs in, when it names one: outside the chat's, a phone can only deny it. */
+      folder?: string;
+      /** More is asked than a phone should decide on (no command, more permissions, a whole folder): it can only deny. */
       phonePartial?: boolean;
       /** The whole request names a destructive action (`summary` is a cut line of it). */
       critical: boolean;

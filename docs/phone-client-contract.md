@@ -7353,7 +7353,7 @@ only**, and every rule above for a `managed` binding applies:
   conversation; once settled the row with the **same `id`** reads `Allowed`,
   `Denied` or `Approval cancelled`.
 - A pending tool permission's `summary` on `GET /api/approvals` is the whole
-  request for a client that declares `terminal-prompt-answer`: up to 4,000
+  request for a client that declares `terminal-prompt-answer` or `decision-v2`: up to 4,000
   characters or 100 lines, then `…`, with real line breaks and tabs. Draw it as
   plain text over as many lines as it needs. For the agent's own file tools it
   names each file and its size, one per line (`Edit src/a.ts, +3 −1`,
@@ -7363,9 +7363,11 @@ only**, and every rule above for a `managed` binding applies:
   characters and `…`.
 - Some of them are **view-only** on every device: a request longer than that,
   one with a character that had to be written out, one that asks to run outside
-  the agent's sandbox, a file outside the chat's folder, and a Codex request
-  that names no command, runs outside the chat's folder, or asks for more
-  permissions or a whole folder. The record has no `choices`,
+  the agent's sandbox, a file outside the chat's folder, a Codex command that is
+  not named, runs outside the chat's folder or brings more permissions of its
+  own, a Codex file change that asks for a whole folder, and, on a server
+  without `--allow-transcript`, any request over 200 characters (its `summary`
+  is the short line). The record has no `choices`,
   `promptFingerprint`, `question`, `form` or `formFingerprint`, and its `reason`
   says what to do. `POST /api/approvals/<id>/decline` denies it, under the same
   rules as any other decline; every other answer gets
@@ -7373,6 +7375,9 @@ only**, and every rule above for a `managed` binding applies:
   is answered. The desktop's answer resolves the record (`phase:"resolve"`,
   `resolvedBy:"desktop"`), so the card goes as after any other answer. A
   request asked again with other text is a new record, which can be answerable.
+- An allow is checked against the disk once more: when a file edit no longer
+  leads where the card said (a link changed, the file exists now), it answers
+  `409 {error:"prompt-changed"}` and a new record replaces the card.
 - `POST …/chat/messages` answers `409 {error:"managed-read-only"}`
   (`effect:"none"`), and `POST …/chat/launch` answers
   `409 {error:"launch-not-ready", reason:"agent-running"}`: the pane already

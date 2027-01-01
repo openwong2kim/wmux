@@ -783,10 +783,30 @@ function parseGitPatch(text: string): {
   };
 }
 
-/** How many lines a change from one text to another adds and removes. */
+/** The most line pairs `lineCounts` compares; past it, what lies between the common ends counts as replaced. */
+const LINE_PAIRS_MAX = 1_000_000;
+
+/** How many lines a change from one text to another adds and removes, at the least. */
 export function lineCounts(oldText: string, newText: string): { additions: number; deletions: number } {
-  const { additions, deletions } = compactDiff(oldText, newText);
-  return { additions, deletions };
+  let from = textLines(oldText);
+  let to = textLines(newText);
+  let start = 0;
+  while (start < from.length && start < to.length && from[start] === to[start]) start += 1;
+  let end = 0;
+  while (end < from.length - start && end < to.length - start && from[from.length - 1 - end] === to[to.length - 1 - end]) end += 1;
+  from = from.slice(start, from.length - end);
+  to = to.slice(start, to.length - end);
+  // The longest common subsequence, a row at a time.
+  let kept = new Uint32Array(to.length + 1);
+  if (from.length * to.length <= LINE_PAIRS_MAX) {
+    for (const line of from) {
+      const row = new Uint32Array(to.length + 1);
+      for (let j = 0; j < to.length; j += 1) row[j + 1] = line === to[j] ? kept[j] + 1 : Math.max(kept[j + 1], row[j]);
+      kept = row;
+    }
+  }
+  const same = kept[to.length];
+  return { additions: to.length - same, deletions: from.length - same };
 }
 
 function compactDiff(

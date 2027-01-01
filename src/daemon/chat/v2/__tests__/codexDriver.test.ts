@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { HarnessEvent } from '../../../../shared/chatv2/harnessEvents';
 import { CHATV2_APPROVAL_REQUEST_MAX_BYTES } from '../../../../shared/chatv2/limits';
 import { CodexDriver } from '../codex/codexDriver';
-import { codexVersionFromUserAgent, codexVersionSupported, commandPhonePartial, fileChangeRequest, permissionsCard } from '../codex/codexProtocol';
+import { codexVersionFromUserAgent, codexVersionSupported, fileChangeRequest, permissionsCard } from '../codex/codexProtocol';
 import type { ChatV2DriverDecision, ChatV2DriverSink, ChatV2DriverStart } from '../types';
 import { FakeCodex, THREAD_ID } from './fakeCodex';
 import { tick, until } from './fakeClaude';
@@ -429,12 +429,6 @@ describe('CodexDriver', () => {
     };
     expect(line({ type: 'path', path: '/srv/*' })).toEqual(['write /srv/*']);
     expect(line({ type: 'glob_pattern', pattern: '/srv/*' })).toEqual(['write paths matching /srv/*']);
-  });
-
-  it('takes the chat folder by either of its names, the chat\'s and the one Codex resolved', () => {
-    const at = (cwd: string) => commandPhonePartial({ command: 'ls', cwd }, ['/tmp/x', '/private/tmp/x']);
-    expect([at('/tmp/x'), at('/private/tmp/x/src'), at('/private/tmp/y')]).toEqual([false, false, true]);
-    expect(commandPhonePartial({ command: 'dir', cwd: 'C:\\w\\src' }, ['C:\\w', ''])).toBe(false);
   });
 
   it('writes out a deleted file of very many lines', () => {

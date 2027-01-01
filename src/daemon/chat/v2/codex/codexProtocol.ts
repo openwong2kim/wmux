@@ -231,20 +231,14 @@ export function commandSummary(params: Record<string, unknown>): string {
   return str(params.command) || 'Run a command';
 }
 
-/** `path` is `folder` or inside it, as both are written. */
-function inside(path: string, folder: string): boolean {
-  return !!folder && (path === folder || path.startsWith(`${folder}/`) || path.startsWith(`${folder}\\`)) && !/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(path);
-}
-
 /**
- * A command a phone may only deny: it runs in none of the chat's `folders`,
- * asks for more permissions, or names neither its command nor the network
- * host it is about.
+ * A command a phone may only deny, wherever it runs: it asks for more
+ * permissions, or names neither its command nor the network host it is about.
  */
-export function commandPhonePartial(params: Record<string, unknown>, folders: readonly string[]): boolean {
+export function commandPhonePartial(params: Record<string, unknown>): boolean {
   const network = asRecord(params.networkApprovalContext);
   return !(str(params.command).trim() || (network && str(network.host) && str(network.protocol)))
-    || (params.cwd != null && !folders.some((folder) => inside(str(params.cwd), folder)))
+    || (params.cwd != null && !str(params.cwd))
     || params.additionalPermissions != null;
 }
 

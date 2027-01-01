@@ -3031,6 +3031,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
           answerNative({ ...native }, {
             decision,
             formKind: form.kind,
+            ...(origin === 'desktop' ? { atDesktop: true as const } : {}),
             // A permission's Yes/No is the decision itself; a question names its option.
             ...(choiceKey && form.kind === 'questions' ? { choiceKey } : {}),
             ...(answers && decision === 'approve' && form.kind === 'questions'

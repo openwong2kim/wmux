@@ -461,6 +461,8 @@ export interface NativeDecisionReply {
   answers?: Array<{ keys: string[]; other?: string }>;
   /** A chat-v2 permission decision's revision, passed back as it was raised (chat/v2/types.ts). */
   revision?: string;
+  /** Answered by the person at this machine (`answerNativeFromDesktop`), not from a device's card. */
+  atDesktop?: true;
 }
 
 /**

@@ -54,9 +54,9 @@ async function placeOf(file: string, cwd: string): Promise<Place> {
     if (!found?.[0]) return unknown;
     const [real, root] = [found[0], found[1]];
     const below = path.relative(root, real.path);
-    const inside = below !== '' && below !== '..' && !below.startsWith(`..${path.sep}`) && !path.isAbsolute(below);
+    const inside = below !== '..' && !below.startsWith(`..${path.sep}`) && !path.isAbsolute(below);
     const written = path.relative(cwd, target);
-    return { inside, exists: real.exists, shown: inside ? (written.startsWith('..') ? below : written) : file };
+    return { inside, exists: real.exists, shown: inside ? ((written.startsWith('..') ? below : written) || file) : file };
   } catch {
     return unknown;
   } finally {
@@ -85,19 +85,22 @@ async function fileLine(edit: PhoneFileEdit, cwd: string): Promise<{ line: strin
   };
 }
 
+export interface PhoneRequest { summary: string; phoneText: string; viewOnly: boolean }
+
 /** The text a phone shows for a permission, its short form for every other place, and whether the phone may only look and deny. */
 export async function phoneRequest(
   decision: Extract<ChatV2DriverDecision, { kind: 'permission' }>,
   cwd: string,
-): Promise<{ summary: string; phoneText: string; viewOnly: boolean }> {
+): Promise<PhoneRequest> {
   const { request, files } = decision;
   const named = files ? await Promise.all(files.edits.map((edit) => fileLine(edit, cwd))) : [];
   const asked = files ? [...named.map((file) => file.line), ...files.rest].join('\n') : request.text;
   const { text, whole } = nativeText(asked);
+  const away = named.some((file) => !file.inside) || (decision.folder !== undefined && !(await placeOf(decision.folder, cwd)).inside);
   return {
     // One line: a break is a mark there, not nothing.
     summary: (files ? asked : decision.summary).trim().replace(/\n/g, ' ↵ ').replace(/\t/g, ' '),
     phoneText: text,
-    viewOnly: !whole || request.unsandboxed === true || decision.phonePartial === true || named.some((file) => !file.inside),
+    viewOnly: !whole || request.unsandboxed === true || decision.phonePartial === true || away,
   };
 }

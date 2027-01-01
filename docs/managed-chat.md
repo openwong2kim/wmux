@@ -320,9 +320,11 @@ and its size instead: `Edit src/a.ts, +3 −1`, `Write src/a.ts, 40 lines,
 replaces the file`. Some requests can only be denied on the phone and are
 allowed at the computer: longer ones, text with control characters or with
 characters that are invisible or reorder it, a request to run outside the
-agent's sandbox, a file outside the chat's folder, and a Codex request that
-names no command, runs outside the chat's folder, or asks for more permissions
-or a whole folder. The destructive mark looks at commands, connector calls and
+agent's sandbox, a file outside the chat's folder, a Codex command that is not
+named, runs outside the chat's folder or brings more permissions of its own,
+and a Codex file change that asks for a whole folder. Without
+`--allow-transcript` a phone is sent at most 200 characters, and a longer
+request can only be denied there. The destructive mark looks at commands, connector calls and
 paths, not at the content the agent writes into a file.
 
 The driver loads your user, project and local Claude Code settings, as `claude`

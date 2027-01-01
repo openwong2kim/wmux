@@ -5,9 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApprovalRegistry } from '../../../approvals/ApprovalRegistry';
+import { coerceApprovalState, getApprovalStatePath } from '../../../approvals/approvalStore';
 import { NATIVE_TEXT_MAX, NATIVE_TEXT_MAX_LINES, nativeText } from '../../../approvals/terminalPrompt';
 import { DECISION_V2_WEB_ANSWER, TERMINAL_PROMPT_WEB_ANSWER, TERMINAL_PROMPT_WEB_DECLINE, type ApprovalEvent, type ApprovalRequest } from '../../../approvals/types';
-import type { NativeDecisionReply } from '../../../approvals/types';
+import type { NativeDecisionOutcome, NativeDecisionReply } from '../../../approvals/types';
 import { buildApprovalPushPayload } from '../../../push/approvalPushPayload';
 import { approvalRequest } from '../approvalRequest';
 import { ClaudeDriver } from '../claude/claudeDriver';
@@ -41,10 +42,10 @@ class RaisingDriver implements ChatV2Driver {
   async send(): Promise<void> { /* The turn stays open. */ }
   async interrupt(): Promise<boolean> { return false; }
   async stop(): Promise<void> { /* No process. */ }
-  async answer(_id: string, reply: NativeDecisionReply) {
-    if (reply.decision === 'approve' && reply.revision !== String(this.revision)) return 'changed' as const;
+  async answer(_id: string, reply: NativeDecisionReply): Promise<NativeDecisionOutcome> {
+    if (reply.decision === 'approve' && reply.revision !== String(this.revision)) return 'changed';
     this.answers.push(reply);
-    return 'ok' as const;
+    return 'ok';
   }
   raise(summary: string): void {
     const revision = String(++this.revision);
@@ -147,7 +148,10 @@ describe('a chat permission on the phone', () => {
     }
     await until(() => fake.responses('req-1').length === 1);
     expect(fake.responses('req-1')[0]).toEqual({ behavior: 'allow', updatedInput: input });
-    expect(fs.readFileSync(path.join(dir, 'approvals.json'), 'utf8')).not.toContain('a'.repeat(202));
+    const saved = fs.readFileSync(getApprovalStatePath(dir), 'utf8');
+    expect(saved).not.toContain('a'.repeat(202));
+    // A restart keeps it in the phone's history.
+    expect(coerceApprovalState(JSON.parse(saved)).requests.at(-1)?.viewOnly).toBe(viewOnly ? true : undefined);
   });
 
   it('takes a deny from the phone for a view-only request, once, and not while the computer answers', async () => {
@@ -201,6 +205,48 @@ describe('a chat permission on the phone', () => {
     expect(t.record()?.channel).toBe(viewOnly ? 'none' : 'native-rpc');
   });
 
+  it('takes the card away when the computer answers a request the agent dropped', async () => {
+    const driver = new RaisingDriver();
+    const t = await chat(driver);
+    driver.raise('b'.repeat(NATIVE_TEXT_MAX + 1));
+    await until(() => !!t.card());
+    t.clock.now += 2_000;
+    driver.answer = async () => 'not-found';
+    expect(await t.desktop('r1', 'allow')).toMatchObject({ ok: false, error: { code: 'approval-not-found' } });
+    await until(() => !t.record());
+  });
+
+  it('asks again when a file edit no longer leads where the card said', async () => {
+    const fake = new FakeClaude();
+    const t = await chat(new ClaudeDriver({ settingSources: 'project', command: 'claude', backend: fake.backend() }));
+    fake.canUseTool('req-1', 'Write', { file_path: `${dir}/a.ts`, content: 'x' }, 'toolu_1');
+    await until(() => !!t.card());
+    const first = t.record()?.id;
+    const allow = () => t.registry.resolve({ id: t.record()?.id ?? '', resolvedBy: 'device Phone (d1)', decision: 'approve', choiceKey: '1', promptFingerprint: t.record()?.promptFingerprint, terminalPromptAnswer: TERMINAL_PROMPT_WEB_ANSWER });
+    expect(t.shown()).toBe('Write a.ts, 1 line, new file');
+    fs.writeFileSync(path.join(dir, 'a.ts'), 'mine\n');
+    t.clock.now += 2_000;
+    expect(await allow()).toMatchObject({ ok: false, reason: 'prompt-changed' });
+    expect(fake.responses('req-1')).toEqual([]);
+    await until(() => t.record()?.id !== first && !!t.record());
+    expect(t.shown()).toBe('Write a.ts, 1 line, replaces the file');
+    expect(t.registry.list().pending).toHaveLength(1);
+    t.clock.now += 2_000;
+    expect(await allow()).toMatchObject({ ok: true });
+    await until(() => fake.responses('req-1').length === 1);
+
+    fake.canUseTool('req-2', 'Write', { file_path: `${dir}/sub/b.ts`, content: 'x' }, 'toolu_2');
+    await until(() => !!t.record());
+    const second = t.record()?.id;
+    fs.symlinkSync(os.tmpdir(), path.join(dir, 'sub'));
+    t.clock.now += 2_000;
+    expect(await allow()).toMatchObject({ ok: false, reason: 'prompt-changed' });
+    await until(() => t.record()?.id !== second && !!t.record());
+    expect(t.record()?.channel).toBe('none');
+    t.clock.now += 2_000;
+    expect(await t.desktop('req-2', 'allow')).toEqual({ ok: true });
+  });
+
   it('marks a command, a connector call and a path as destructive, not the content of a file', async () => {
     const fake = new FakeClaude();
     const t = await chat(new ClaudeDriver({ settingSources: 'project', command: 'claude', backend: fake.backend() }));
@@ -227,12 +273,17 @@ describe('a chat permission on the phone', () => {
     ['in the chat\'s folder', { command: 'ls', cwd: '<dir>' }, false],
     ['in a folder inside it', { command: 'ls', cwd: '<dir>/src' }, false],
     ['in another folder', { command: 'ls', cwd: '/srv/other' }, true],
+    ['through a link inside it', { command: 'ls', cwd: '<dir>/src-link' }, false],
+    ['through a link out of it', { command: 'ls', cwd: '<dir>/out' }, true],
     ['in a folder that only starts like it', { command: 'ls', cwd: '<dir>-other' }, true],
     ['in a folder that leads out of it', { command: 'ls', cwd: '<dir>/../other' }, true],
     ['with no command', { reason: 'Harmless words' }, true],
     ['with no command, about a network host', { command: null, networkApprovalContext: { host: 'example.com', protocol: 'https' } }, false],
     ['with more permissions', { command: 'ls', additionalPermissions: { network: { enabled: true } } }, true],
   ])('a Codex command %s: view-only is %3$s', async (_name, params, viewOnly) => {
+    fs.mkdirSync(path.join(dir, 'src'));
+    fs.symlinkSync(path.join(dir, 'src'), path.join(dir, 'src-link'));
+    fs.symlinkSync(os.tmpdir(), path.join(dir, 'out'));
     const fake = new FakeCodex();
     const t = await chat(new CodexDriver({ command: 'codex', backend: fake.backend() }));
     fake.request(1, 'item/commandExecution/requestApproval', { itemId: 'i1', ...params, ...(typeof params.cwd === 'string' ? { cwd: params.cwd.replace('<dir>', dir) } : {}) });
@@ -304,10 +355,10 @@ describe('a chat permission on the phone', () => {
   });
 
   it('nativeText keeps what plain text shows, and writes out the rest', () => {
-    for (const whole of ['ls', ' ls ', 'a\nb', '\tls\n', 'é → ü', 'echo \u{1f469}\u{1f3fd}\u200d\u{1f4bb} \u2764\ufe0f\u200d\u{1f525}', '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645', '\u0915\u094d\u200d\u0937', '한글 日本語']) expect(nativeText(whole), JSON.stringify(whole)).toEqual({ text: whole, whole: true });
+    for (const whole of ['ls', ' ls ', 'a\nb', '\tls\n', 'é → ü', '5\ufe0f\u20e3 \u2714\ufe0e', 'echo \u{1f469}\u{1f3fd}\u200d\u{1f4bb} \u2764\ufe0f\u200d\u{1f525}', '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645', '\u0915\u094d\u200d\u0937', '한글 日本語']) expect(nativeText(whole), JSON.stringify(whole)).toEqual({ text: whole, whole: true });
     for (const [raw, text] of [
       ['a\r', 'a[U+000D]'], ['a\u001b[31m', 'a[U+001B][31m'], ['a\u007f', 'a[U+007F]'], ['a\u0085b', 'a[U+0085]b'], ['a\u2029b', 'a[U+2029]b'], ['a\u202eb', 'a[U+202E]b'],
-      ['a\u2066b', 'a[U+2066]b'], ['a\u200bb', 'a[U+200B]b'], ['a\ufeff', 'a[U+FEFF]'], ['a\u200db', 'a[U+200D]b'], ['x\u200c', 'x[U+200C]'], ['a\u{e0041}', 'a[U+E0041]'], ['a\u3164', 'a[U+3164]'], ['', ''], [' \n', ' \n'],
+      ['a\u2066b', 'a[U+2066]b'], ['a\u200bb', 'a[U+200B]b'], ['a\ufeff', 'a[U+FEFF]'], ['a\u200db', 'a[U+200D]b'], ['x\u200c', 'x[U+200C]'], ['a\u{e0041}', 'a[U+E0041]'], ['a\u3164', 'a[U+3164]'], ['a\ufe00.txt', 'a[U+FE00].txt'], ['b\u{e0100}', 'b[U+E0100]'], ['a\ufe0f', 'a[U+FE0F]'], ['5\ufe0f', '5[U+FE0F]'], ['', ''], [' \n', ' \n'],
     ]) expect(nativeText(raw), JSON.stringify(raw)).toEqual({ text, whole: false });
     expect(nativeText(`${'a'.repeat(NATIVE_TEXT_MAX - 1)}\u{1f469}`)).toEqual({ text: `${'a'.repeat(NATIVE_TEXT_MAX - 1)}…`, whole: false });
   });

@@ -164,6 +164,7 @@ function coerceRequest(raw: unknown): ApprovalRequest | null {
   // Kept so a native answer given before a restart still reads as one in the
   // history (it has no `pressedAt`). A closed set, like `kind`.
   if (o['channel'] === 'native-rpc' || o['channel'] === 'none' || o['channel'] === 'fenced-keys') out.channel = o['channel'];
+  if (o['viewOnly'] === true) out.viewOnly = true;
   // A stepwise answer's progress: a restart expires one that had not finished.
   const step = o['step'];
   if (step && typeof step === 'object' && !Array.isArray(step)) {
