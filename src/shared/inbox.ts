@@ -24,7 +24,7 @@
 // reads as unread again and comes back from the archive. "Until it changes"
 // keeps the item's `sig` and ends once the item's state signature moves.
 
-import type { CardKind } from './room';
+import type { CardKind, CardNotice } from './room';
 
 export const INBOX_LIMITS = {
   /** Marks kept, newest written first. */
@@ -68,6 +68,9 @@ export interface InboxItem {
   botId?: string;
   workspaceId?: string;
   cardKind?: CardKind;
+  /** A question main words itself (RoomCard.notice): its title in the
+   *  reader's language comes from it. */
+  notice?: CardNotice;
   /** Written in a guest-sourced turn: outside text, shown as such. */
   outside?: true;
   /** A question card's row: the bot's open work item that waits on this

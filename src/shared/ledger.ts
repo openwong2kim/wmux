@@ -143,6 +143,24 @@ export interface LedgerEntry {
    *  (main/metadata/prGradeHost.ts). Written by main only, never from a
    *  worker's word; absent while none was graded. */
   prGrades?: Record<string, LedgerPrGrade>;
+  /** The gate failure the task had last, when it can come back
+   *  (daemon/ledger/sameFailure.ts). Absent after a pass or an answer. */
+  sameFailure?: LedgerSameFailure;
+}
+
+/** A gate failure and on how many commits in a row it was the same. */
+export interface LedgerSameFailure {
+  /** A hash of the command and the end of its output. Not for showing. */
+  key: string;
+  /** The last commit it was found on. */
+  headSha: string;
+  times: number;
+  /** Epoch ms of that run (LedgerGateResult.at). */
+  at: number;
+  /** The owner is asked, and until they answer the bot does not send the
+   *  worker on (main/factory/gateStop.ts). `askId`: that question's handoff. */
+  stopped?: true;
+  askId?: string;
 }
 
 /** How a PR's checks stood when main last read them:
