@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { __resetRedactedSecretsForTesting, redactStoredSecretEdges, redactStoredSecrets, respelledForms, secretForms, setRedactedAccountVault, setRedactedSecrets } from '../secretRedaction';
+import { __resetRedactedSecretsForTesting, redactStoredSecretEdges, redactStoredSecrets, redactStoredSecretsDeep, respelledForms, secretForms, setRedactedAccountVault, setRedactedSecrets } from '../secretRedaction';
 
 interface Entry { name: string; value: string }
 
@@ -118,6 +118,23 @@ describe('redactStoredSecrets', () => {
     // Too short without its breaks: its hex is an ordinary number.
     setRedactedSecrets([{ name: 'SHORT', value: '12\n\n\n\n\n34' }]);
     for (const text of ['1234', '31323334']) expect(redactStoredSecrets(text)).toBe(text);
+  });
+
+  it('takes values with long runs of line breaks inside in no time', () => {
+    const entries = Array.from({ length: 16 }, (_, i) => ({ name: `K${i}`, value: `prefix${i}${'\n'.repeat(16_000)}x` }));
+    const began = performance.now();
+    setRedactedSecrets(entries);
+    expect(performance.now() - began).toBeLessThan(1_500);
+    expect(redactStoredSecrets('prefix3x')).toBe('[secret:K3]');
+  });
+
+  it('past the depth cap a value that is JSON itself is masked, though what is left is none', () => {
+    setRedactedSecrets([{ name: 'DEPLOY_KEY', value: '{\n"token":"walnut-garden-58"\n}' }, { name: 'API_TOKEN', value: 'walnut-garden-58' }]);
+    let deep: unknown = { token: 'walnut-garden-58' };
+    for (let i = 0; i < 14; i += 1) deep = { nested: deep };
+    const red = JSON.stringify(redactStoredSecretsDeep(deep));
+    expect(red).not.toContain('walnut-garden-58');
+    expect(red).toContain('[secret:DEPLOY_KEY]');
   });
 
   it('leaves the end of another file that closes as a stored key file does', () => {

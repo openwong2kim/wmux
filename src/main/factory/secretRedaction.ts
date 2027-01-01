@@ -66,7 +66,12 @@ export function secretForms(value: string): string[] {
  *  break, with and without those at its ends, and with none, which is found in
  *  a text read without its breaks. None for a value of one line. Pure. */
 export function respelledForms(value: string): string[] {
-  const inner = value.replace(/^[\r\n]+|[\r\n]+$/g, '');
+  // By index: a pattern would try a long run of breaks inside again and again.
+  let from = 0;
+  let to = value.length;
+  while (from < to && LINE_BREAK.test(value[from])) from += 1;
+  while (to > from && LINE_BREAK.test(value[to - 1])) to -= 1;
+  const inner = value.slice(from, to);
   if (!LINE_BREAK.test(inner) || !isRedactableSecretValue(value)) return [];
   const own = new Set(secretForms(value));
   const spelled = [value, inner].flatMap((v) => ['\n', '\r\n'].map((br) => v.replace(/\r\n|\r|\n/g, br)));
@@ -245,12 +250,19 @@ function walk(value: unknown, depth: number, redact: (text: string) => string): 
   // Past the cap the structure is serialised and redacted as text rather than
   // passed through unseen.
   if (depth >= MAX_DEPTH) {
+    let red: string;
     try {
       const json = JSON.stringify(value);
-      const red = redactStoredSecrets(json);
-      return red === json ? value : JSON.parse(red);
+      red = redactStoredSecrets(json);
+      if (red === json) return value;
     } catch {
       return value;
+    }
+    try {
+      return JSON.parse(red);
+    } catch {
+      // A marker took the place of brackets: the masked text, never the original.
+      return red;
     }
   }
   if (Array.isArray(value)) {
