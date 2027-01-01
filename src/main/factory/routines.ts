@@ -1050,6 +1050,13 @@ export class RoutineStore {
     return this.fireWatched(routineId, 'files', dueAt);
   }
 
+  /** Whether its bot runs at all now; no change is handed to one that does not. */
+  mayRun(routineId: string): boolean {
+    const r = this.routines.find((x) => x.id === routineId);
+    const bot = r ? this.botOf(r.botId) : null;
+    return bot !== null && this.canRun(bot);
+  }
+
   /** Its page changed: the same. */
   firePage(routineId: string, dueAt: number): boolean {
     return this.fireWatched(routineId, 'page', dueAt);

@@ -97,7 +97,7 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
     dir: path.join(home, 'factory', 'page-watch'),
     routines: () => routines.pages(), unparsed: () => routines.newerIds(),
     allowed: (id) => mayWatchPages(id, () => bots), pause: (id) => routines.pausePage(id),
-    fire: (id, dueAt) => routines.firePage(id, dueAt), wakes: () => queue,
+    mayRun: (id) => routines.mayRun(id), fire: (id, dueAt) => routines.firePage(id, dueAt), wakes: () => queue,
     posted: (id, dueAts) => pageToldBy(rooms, routines.get(id), dueAts),
     tell: (id, what) => { const r = routines.get(id); if (r) tellOfPage(rooms, r, bots.get(r.botId)?.name ?? r.botId, what); },
     secret: (url) => url.includes('hunter2'), now: () => clock,

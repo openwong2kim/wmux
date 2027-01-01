@@ -495,6 +495,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
         unparsed: () => store.newerIds(),
         allowed: mayWatchPages,
         pause: (id) => store.pausePage(id),
+        mayRun: (id) => store.mayRun(id),
         fire: (id, dueAt) => store.firePage(id, dueAt),
         wakes: getWakeQueue,
         posted: (id, dueAts) => pageToldBy(getRoomWriter(), store.get(id), dueAts),
