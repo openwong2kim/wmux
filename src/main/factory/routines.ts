@@ -713,8 +713,8 @@ export class RoutineStore {
    *  Throws while some cannot be read: none may be taken for gone then. */
   textsOf(botId: string): string[] {
     if (this.moreOff !== null) throw new Error(`${ROUTINES_MORE_FILENAME} is not read`);
-    const all: Array<{ title?: unknown; prompt?: unknown }> = [...this.routines.filter((r) => r.botId === botId), ...this.unknown.flatMap((u) => (u.raw.botId === botId ? [u.raw] : []))];
-    return all.flatMap((r) => [r.title, r.prompt]).filter((x): x is string => typeof x === 'string');
+    const unknown = this.unknown.filter((u) => u.raw.botId === botId).flatMap((u) => [u.raw.title, u.raw.prompt]);
+    return [...this.routines.filter((r) => r.botId === botId).flatMap((r) => [r.title, r.prompt]), ...unknown.filter((x): x is string => typeof x === 'string')];
   }
 
   /** The bot's routines made in these wakes, or by approving these requests. */
