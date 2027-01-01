@@ -182,11 +182,12 @@ describe('a routine that a changed page starts', () => {
     let on = false;
     const keep = (): void => {
       if (!on) return;
-      const now = JSON.stringify(fs.readdirSync(home, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => [f.parentPath, f.name, fs.readFileSync(path.join(f.parentPath, f.name), 'utf8')]));
+      const now = JSON.stringify(fs.readdirSync(home, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && !f.name.includes('.tmp.')).map((f) => [f.parentPath, f.name, fs.readFileSync(path.join(f.parentPath, f.name), 'utf8')]));
       if (now === last) return;
       last = now;
       const to = path.join(dir, `quit-${copies.length}`);
-      fs.cpSync(home, to, { recursive: true });
+      // Another write may be on its way: what it has not renamed yet is nothing.
+      fs.cpSync(home, to, { recursive: true, filter: (from) => !from.includes('.tmp.') });
       copies.push({ at: clock, to });
     };
     const r = await boot(home, site, { onPost: keep });
