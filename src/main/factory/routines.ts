@@ -26,9 +26,12 @@
 //   A done routine never fires again (a change with a new time re-arms it);
 //   a pause or stop takes back its wake still waiting, and it is dropped
 //   DONE_KEEP_MS after it ended;
+// - a monthly routine's missed slot fires up to MONTHLY_GRACE_MS late; later
+//   than that a card says it was missed. In another time zone a slot still to
+//   come moves to the local time, and no month has two;
 // - an interval routine's slot is skipped when it, or the moment it would
-//   fire, falls inside the routine's quiet hours. Daily and one-time routines
-//   run at the time chosen for them;
+//   fire, falls inside the routine's quiet hours. Daily, monthly and one-time
+//   routines run at the time chosen for them;
 // - a `files` routine has no slots: fileWatch.ts looks at its folder and fires
 //   it (fireFiles), or pauses it when the folder cannot be watched, until the
 //   owner resumes it. A park keeps its files waiting; any other pause does not;
@@ -40,6 +43,13 @@
 // - creating, changing, pausing or resuming one posts a `routine` card in the
 //   bot's room (a park or an off switch does not: the Schedules page shows it),
 //   and so does a one-time routine that was missed.
+//
+// Two files: 4.21.0 skips a routine whose schedule it does not know when it
+// reads routines.json, and its next write leaves it out. So a kind it does not
+// know stands in routines-more.json, which it never opens. A routine whose
+// schedule changes between them stays as it was in the file it leaves until the
+// other one has it; found in both, the newer counts. A kind this build does not
+// know is kept as it stands in either.
 //
 // A change that did not reach the file is still made in memory and retried
 // with the next write (the store keeps no history worth refusing for).
@@ -76,12 +86,15 @@ import { WAKE_LIMITS, type WakeItem, type WakeState } from '../../shared/wake';
 
 export const ROUTINES_VERSION = 1 as const;
 export const ROUTINES_FILENAME = 'routines.json';
+export const ROUTINES_MORE_FILENAME = 'routines-more.json';
 
 /** Longest interval: a far-off single wake is a `once` routine instead. */
 export const ROUTINE_MAX_INTERVAL_MS = 30 * 24 * 3_600_000;
 /** How late a one-time routine may still fire (the app was closed at its
  *  time); later, it is done as missed. */
 export const ONCE_GRACE_MS = 6 * 3_600_000;
+/** How late a monthly routine may still fire; later, the month is missed. */
+export const MONTHLY_GRACE_MS = 14 * 24 * 3_600_000;
 /** A done one-time routine is dropped on load this long after it ended. */
 const DONE_KEEP_MS = 7 * 24 * 3_600_000;
 /** The timer looks at the routines at least this often. */
@@ -90,6 +103,10 @@ export const TICK_MIN_MS = 250;
 
 export function routinesPath(wmuxDir: string): string {
   return path.join(wmuxDir, 'factory', ROUTINES_FILENAME);
+}
+
+export function routinesMorePath(wmuxDir: string): string {
+  return path.join(wmuxDir, 'factory', ROUTINES_MORE_FILENAME);
 }
 
 /** What a routine's set takes and keeps of its params. */
@@ -168,6 +185,14 @@ export function parseSchedule(raw: unknown, minIntervalMs: number = ROUTINE_LIMI
     const weekdays = [...new Set(r.weekdays as number[])].sort((a, b) => a - b);
     return weekdays.length === 7 ? { kind: 'daily', hour, minute } : { kind: 'daily', hour, minute, weekdays };
   }
+  if (r.kind === 'monthly') {
+    const { day, hour, minute } = r;
+    if (typeof day !== 'number' || !Number.isInteger(day) || day < 1 || day > 31) return 'day must be 1..31 (31 is the last day of every month)';
+    if (typeof hour !== 'number' || !Number.isInteger(hour) || hour < 0 || hour > 23) return 'hour must be 0..23';
+    if (typeof minute !== 'number' || !Number.isInteger(minute) || minute < 0 || minute > 59) return 'minute must be 0..59';
+    if (r.weekdays !== undefined) return 'a monthly routine has a day of the month and no weekdays';
+    return { kind: 'monthly', day, hour, minute };
+  }
   if (r.kind === 'once') {
     const at = typeof r.at === 'string' && ISO_AT_RE.test(r.at) ? Date.parse(r.at) : r.at;
     if (typeof at !== 'number' || !Number.isSafeInteger(at) || at <= 0) return 'at must be an ISO 8601 date and time, e.g. 2026-10-23T09:00 (local) or 2026-10-23T09:00+09:00';
@@ -217,11 +242,30 @@ function dayAllowed(at: number, s: Extract<RoutineSchedule, { kind: 'daily' }>):
   return !s.weekdays || s.weekdays.includes(new Date(at).getDay());
 }
 
-/** The first slot strictly after `after` (local time for a daily one). A
- *  one-time routine has one slot, its time, past or not. Pure. */
-export function nextSlot(s: Exclude<RoutineSchedule, { kind: 'files' }>, after: number): number {
+/** A schedule with times of its own. */
+type Timed = Exclude<RoutineSchedule, { kind: 'files' }>;
+const isTimed = (s: RoutineSchedule): s is Timed => s.kind !== 'files';
+type Monthly = Extract<RoutineSchedule, { kind: 'monthly' }>;
+
+/** Its slot in the month `offset` months from the one `base` is in. */
+function monthlyAt(base: number, offset: number, s: Monthly): number {
+  const d = new Date(base);
+  const last = new Date(d.getFullYear(), d.getMonth() + offset + 1, 0).getDate();
+  return new Date(d.getFullYear(), d.getMonth() + offset, Math.min(s.day, last), s.hour, s.minute, 0, 0).getTime();
+}
+
+/** The slot here that `at`, a slot worked out in any time zone, stands for:
+ *  zones are about a day apart at most, slots four weeks at least. Pure. */
+export function nearestMonthly(s: Monthly, at: number): number {
+  return [-1, 0, 1].map((i) => monthlyAt(at, i, s)).reduce((a, b) => (Math.abs(b - at) < Math.abs(a - at) ? b : a));
+}
+
+/** The first slot strictly after `after` (local time for a daily or monthly
+ *  one). A one-time routine has one slot, its time, past or not. Pure. */
+export function nextSlot(s: Timed, after: number): number {
   if (s.kind === 'interval') return after + s.everyMs;
   if (s.kind === 'once') return s.at;
+  if (s.kind === 'monthly') return monthlyAt(after, 0, s) > after ? monthlyAt(after, 0, s) : monthlyAt(after, 1, s);
   for (let i = 0; i <= 8; i++) {
     const at = dailyAt(after, i, s);
     if (at > after && dayAllowed(at, s)) return at;
@@ -231,9 +275,10 @@ export function nextSlot(s: Exclude<RoutineSchedule, { kind: 'files' }>, after: 
 
 /** The latest slot at or before `now` of a routine due at `dueAt` (≤ now):
  *  the one slot a run of missed slots fires. Pure. */
-export function latestSlot(s: Exclude<RoutineSchedule, { kind: 'files' }>, dueAt: number, now: number): number {
+export function latestSlot(s: Timed, dueAt: number, now: number): number {
   if (now <= dueAt || s.kind === 'once') return dueAt;
   if (s.kind === 'interval') return dueAt + Math.floor((now - dueAt) / s.everyMs) * s.everyMs;
+  if (s.kind === 'monthly') return [0, -1].map((i) => monthlyAt(now, i, s)).find((at) => at <= now && at >= dueAt) ?? dueAt;
   for (let i = 0; i <= 8; i++) {
     const at = dailyAt(now, -i, s);
     if (at <= now && at >= dueAt && dayAllowed(at, s)) return at;
@@ -242,9 +287,26 @@ export function latestSlot(s: Exclude<RoutineSchedule, { kind: 'files' }>, dueAt
 }
 
 /** When it is due next, as a field: a `files` one never is. */
-const dueAfter = (s: RoutineSchedule, after: number): { nextDueAt?: number } => (s.kind === 'files' ? {} : { nextDueAt: nextSlot(s, after) });
+const dueAfter = (s: RoutineSchedule, after: number): { nextDueAt?: number } => (isTimed(s) ? { nextDueAt: nextSlot(s, after) } : {});
+
+/** Whether it stands in routines-more.json: 4.21.0 does not know its kind. */
+const isMore = (s: RoutineSchedule): boolean => !['interval', 'daily', 'once', 'files'].includes(s.kind);
+const KINDS: readonly RoutineSchedule['kind'][] = ['interval', 'daily', 'monthly', 'once', 'files'];
+
+/** An entry of a file whose kind of schedule this build does not know. */
+function isNewer(raw: unknown): raw is Record<string, unknown> & { id: string; botId: string } {
+  const r = raw as { id?: unknown; botId?: unknown; schedule?: { kind?: unknown } | null } | null;
+  return typeof r?.id === 'string' && ROUTINE_ID_RE.test(r.id) && typeof r.botId === 'string' && typeof r.schedule?.kind === 'string' && !(KINDS as readonly string[]).includes(r.schedule.kind);
+}
 
 const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/** "2027-01-01 at 09:00". */
+function dayAndTime(at: number): string {
+  const d = new Date(at);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} at ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 /** The schedule in a few words, e.g. "every 60 min", "daily at 09:00". Pure. */
 export function scheduleLabel(s: RoutineSchedule): string {
@@ -252,13 +314,10 @@ export function scheduleLabel(s: RoutineSchedule): string {
     const min = Math.round(s.everyMs / 60_000);
     return min % 60 === 0 && min >= 60 ? `every ${min / 60} h` : `every ${min} min`;
   }
-  if (s.kind === 'once') {
-    const d = new Date(s.at);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `once on ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} at ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  }
+  if (s.kind === 'once') return `once on ${dayAndTime(s.at)}`;
   if (s.kind === 'files') return `when new ${s.endings ? `${s.endings.join(', ')} ` : ''}files come into ${s.folder}`;
   const hhmm = `${String(s.hour).padStart(2, '0')}:${String(s.minute).padStart(2, '0')}`;
+  if (s.kind === 'monthly') return `monthly on ${s.day === 31 ? 'the last day' : `day ${s.day}${s.day > 28 ? ' (or the last day)' : ''}`} at ${hhmm}`;
   return s.weekdays ? `${s.weekdays.map((d) => WEEKDAY[d]).join(', ')} at ${hhmm}` : `daily at ${hhmm}`;
 }
 
@@ -396,6 +455,17 @@ export function routineAppNames(ids: readonly string[], services: readonly Conne
 export class RoutineStore {
   private routines: StoredRoutine[] = [];
   private readonly persister: FilePersister;
+  /** Of routines-more.json. */
+  private readonly morePersister: FilePersister;
+  /** That file is there, or was written. */
+  private moreThere = false;
+  /** Why it is not written: it could not be read, or is a newer wmux's. */
+  private moreOff: string | null = null;
+  /** Entries of a kind this build does not know, as they stand, and where. */
+  private unknown: Array<{ raw: Record<string, unknown> & { id: string; botId: string }; more: boolean }> = [];
+  /** Routines whose schedule changed between the files, as the file they leave
+   *  has them, until the other one is written. */
+  private readonly leaving = new Map<string, { was: StoredRoutine; more: boolean }>();
   private readonly now: () => number;
   private readonly newId: () => string;
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
@@ -422,24 +492,94 @@ export class RoutineStore {
     });
     this.clearTimer = deps.clearTimer ?? ((h) => clearTimeout(h as NodeJS.Timeout));
     this.log = deps.log ?? ((m) => console.warn(`[factory] routines: ${m}`));
-    this.persister = createFilePersister(deps.file, () => ({ version: ROUTINES_VERSION, routines: this.routines }));
+    this.persister = createFilePersister(deps.file, () => ({ version: ROUTINES_VERSION, routines: this.rowsOf(false) }));
+    this.morePersister = createFilePersister(this.moreFile(), () => ({ version: ROUTINES_VERSION, routines: this.rowsOf(true) }));
   }
 
   /** Read the file (missing → empty). Throws on another version. */
   load(): void {
     const raw = readVersionedFile(this.deps.file, ROUTINES_VERSION);
     const list = raw && Array.isArray(raw.routines) ? raw.routines : [];
-    const seen = new Set<string>();
+    const found = new Map<string, { r: StoredRoutine | null; raw: unknown; at: number; more: boolean }>();
+    for (const [more, entries] of [[false, list], [true, this.readMore()]] as const) {
+      for (const entry of entries) {
+        const r = parseStored(entry);
+        if (!r && !isNewer(entry)) continue;
+        const { id, updatedAt } = entry as { id: string; updatedAt?: unknown };
+        const at = Number(updatedAt) || 0;
+        const had = found.get(id);
+        // In both files: wmux ended while it moved, and the newer one counts.
+        if (!had || (had.more !== more && at > had.at)) found.set(id, { r, raw: entry, at, more });
+      }
+    }
     this.routines = [];
-    for (const entry of list) {
-      const r = parseStored(entry);
-      if (!r || seen.has(r.id)) continue;
-      seen.add(r.id);
+    this.unknown = [];
+    this.leaving.clear();
+    for (const { r, raw: entry, more } of found.values()) {
+      if (!r) {
+        if (isNewer(entry)) this.unknown.push({ raw: entry, more });
+        continue;
+      }
       if (expired(r, this.now())) continue;
       // An active routine always has a due time.
       if (r.state === 'active' && r.nextDueAt === undefined) Object.assign(r, dueAfter(r.schedule, this.now()));
+      this.toLocal(r);
+      // It stood in the other file: there it stays until this one has it.
+      if (isMore(r.schedule) !== more && !(isMore(r.schedule) && this.moreOff !== null)) this.leaving.set(r.id, { was: { ...r }, more });
       this.routines.push(r);
     }
+  }
+
+  private moreFile(): string {
+    return path.join(path.dirname(this.deps.file), ROUTINES_MORE_FILENAME);
+  }
+
+  /** The entries of routines-more.json. One that cannot be read stops only the
+   *  kinds that stand there, and is not written over. */
+  private readMore(): unknown[] {
+    this.moreOff = null;
+    try {
+      const raw = readVersionedFile(this.moreFile(), ROUTINES_VERSION);
+      this.moreThere = raw !== null;
+      return raw && Array.isArray(raw.routines) ? raw.routines : [];
+    } catch (err) {
+      this.moreOff = String(err);
+      this.log(`${ROUTINES_MORE_FILENAME} not loaded: ${this.moreOff}`);
+      return [];
+    }
+  }
+
+  /** What belongs in one of the two files now. */
+  private rowsOf(more: boolean): unknown[] {
+    const here = this.routines.filter((r) => isMore(r.schedule) === more);
+    const left = [...this.leaving.values()].filter((l) => l.more === more && !here.some((r) => r.id === l.was.id));
+    return [...here, ...left.map((l) => l.was), ...this.unknown.filter((u) => u.more === more).map((u) => u.raw)];
+  }
+
+  private async save(): Promise<void> {
+    const write = (): Promise<unknown> => {
+      const writes = [this.persister.schedule()];
+      if (this.moreOff === null && (this.moreThere || this.rowsOf(true).length > 0)) {
+        this.moreThere = true;
+        writes.push(this.morePersister.schedule());
+      }
+      return Promise.all(writes);
+    };
+    const moved = [...this.leaving];
+    await write();
+    const settled = moved.filter(([id, l]) => this.leaving.get(id) === l);
+    for (const [id] of settled) this.leaving.delete(id);
+    if (settled.length > 0) await write();
+  }
+
+  /** A monthly slot still to come is at the local time here, also when it was
+   *  worked out in another time zone. Returns whether it moved. */
+  private toLocal(r: StoredRoutine): boolean {
+    if (r.schedule.kind !== 'monthly' || r.nextDueAt === undefined || r.nextDueAt <= this.now()) return false;
+    const at = nearestMonthly(r.schedule, r.nextDueAt);
+    if (at === r.nextDueAt) return false;
+    r.nextDueAt = at;
+    return true;
   }
 
   /** Start the timer: a slot missed while the app was closed fires on the
@@ -512,11 +652,11 @@ export class RoutineStore {
   }
 
   flush(): Promise<void> {
-    return this.persister.schedule();
+    return this.save();
   }
 
   private changed(botIds: Iterable<string>): void {
-    void this.persister.schedule().catch((err) => this.log(`routines.json write failed: ${String(err)}`));
+    void this.save().catch((err) => this.log(`routines write failed: ${String(err)}`));
     for (const botId of new Set(botIds)) {
       try {
         this.deps.emit?.({ type: 'routines-changed', botId });
@@ -548,6 +688,12 @@ export class RoutineStore {
   /** Every routine, or one bot's, oldest first (copies). */
   list(botId?: string): BotRoutine[] {
     return this.routines.filter((r) => botId === undefined || r.botId === botId).map((r) => this.shown(r));
+  }
+
+  /** How many routines (of one bot) a newer wmux made that this one does not
+   *  know: kept, neither run nor listed. */
+  newer(botId?: string): number {
+    return this.unknown.filter((u) => botId === undefined || u.raw.botId === botId).length;
   }
 
   /** The bot's routines made in these wakes, or by approving these requests. */
@@ -582,6 +728,7 @@ export class RoutineStore {
     if (!prompt) return bad(`prompt is required (at most ${ROUTINE_LIMITS.PROMPT_MAX} characters)`);
     const schedule = parseSchedule(p.schedule, this.deps.minIntervalMs ?? ROUTINE_LIMITS.MIN_INTERVAL_MS, this.now());
     if (typeof schedule === 'string') return bad(schedule);
+    if (isMore(schedule) && this.moreOff !== null) return { ok: false, code: 'not_started', message: `wmux cannot read the file this kind of routine is kept in (factory/${ROUTINES_MORE_FILENAME}), or a newer wmux wrote it, so none is saved` };
     if (schedule.kind === 'files') {
       const why = this.deps.filesFolder ? this.deps.filesFolder(botId, schedule.folder) : 'schedule.kind must be interval, daily or once';
       if (why !== null) return bad(why);
@@ -668,7 +815,12 @@ export class RoutineStore {
    *  changed routine early (and a one-time routine again at its new time),
    *  so it goes; a done one-time routine given a new time runs again. */
   private change(r: StoredRoutine, fields: RoutineFields, actor: Party): void {
-    const now = this.now();
+    let now = this.now();
+    if (isMore(r.schedule) !== isMore(fields.schedule)) {
+      // The one with the later change counts, should both files have it.
+      now = Math.max(now, r.updatedAt + 1);
+      if (!this.leaving.has(r.id)) this.leaving.set(r.id, { was: { ...r }, more: isMore(r.schedule) });
+    }
     r.title = fields.title;
     r.prompt = fields.prompt;
     r.schedule = fields.schedule;
@@ -742,6 +894,7 @@ export class RoutineStore {
     if (!r || r.botId !== botId) return { ok: false, code: 'not_found', message: `no routine ${routineId} for this bot` };
     this.dropQueued(r);
     this.routines = this.routines.filter((x) => x !== r);
+    this.leaving.delete(r.id);
     this.card(r, { kind: 'human' }, 'Routine deleted');
     this.changed([r.botId]);
     return { ok: true, routine: publicCopy(r) };
@@ -1004,9 +1157,11 @@ export class RoutineStore {
   /** A removed bot's routines go with it. */
   removeBot(botId: string): number {
     for (const r of this.routines) if (r.botId === botId && r.apps) this.dropQueued(r);
-    const before = this.routines.length;
+    const before = this.routines.length + this.unknown.length;
     this.routines = this.routines.filter((r) => r.botId !== botId);
-    const n = before - this.routines.length;
+    this.unknown = this.unknown.filter((u) => u.raw.botId !== botId);
+    for (const [id, l] of this.leaving) if (l.was.botId === botId) this.leaving.delete(id);
+    const n = before - this.routines.length - this.unknown.length;
     if (n > 0) this.changed([botId]);
     return n;
   }
@@ -1039,9 +1194,14 @@ export class RoutineStore {
     const touched = new Set<string>();
     // Done routines kept long enough go, while the app stays open too.
     for (const r of this.routines) if (expired(r, now)) touched.add(r.botId);
-    if (touched.size > 0) this.routines = this.routines.filter((r) => !expired(r, now));
+    // An older wmux, which does not know routines-more.json, deleted the bot.
+    const bots = this.deps.bots();
+    const gone = new Set(bots ? this.routines.filter((r) => isMore(r.schedule) && !bots.get(r.botId)) : []);
+    for (const r of gone) touched.add(r.botId);
+    if (touched.size > 0) this.routines = this.routines.filter((r) => !expired(r, now) && !gone.has(r));
+    for (const r of this.routines) if (r.state === 'active' && this.toLocal(r)) touched.add(r.botId);
     for (const r of this.routines) {
-      if (r.state !== 'active' || r.schedule.kind === 'files' || r.nextDueAt === undefined || r.nextDueAt > now) continue;
+      if (r.state !== 'active' || !isTimed(r.schedule) || r.nextDueAt === undefined || r.nextDueAt > now) continue;
       // What reads the apps is not up: the slot waits for it (arm).
       if (r.apps && !this.deps.apps?.()) continue;
       touched.add(r.botId);
@@ -1073,8 +1233,13 @@ export class RoutineStore {
       // The latest slot due is the one that fires; the next is the slot
       // after it (after now, on the routine's own grid).
       const dueAt = latestSlot(r.schedule, r.nextDueAt, now);
-      r.nextDueAt = nextSlot(r.schedule, dueAt);
+      r.nextDueAt = nextSlot(r.schedule, r.schedule.kind === 'monthly' ? nearestMonthly(r.schedule, dueAt) : dueAt);
       if (!runner) continue;
+      if (r.schedule.kind === 'monthly' && now - dueAt > MONTHLY_GRACE_MS) {
+        const why = `It was due on ${dayAndTime(dueAt)}, more than ${MONTHLY_GRACE_MS / 86_400_000} days ago, so it did not run.`;
+        this.card(r, { kind: 'system' }, 'Routine missed', { why });
+        continue;
+      }
       if (r.quietHours && r.schedule.kind === 'interval' && (inQuietHours(r.quietHours, dueAt) || inQuietHours(r.quietHours, now))) continue;
       if (this.fire(r, runner, dueAt)) {
         r.lastFiredAt = now;

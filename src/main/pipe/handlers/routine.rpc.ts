@@ -212,7 +212,7 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     if (!store) return NOT_STARTED;
     const botId = obj(raw).botId;
     if (botId !== undefined && typeof botId !== 'string') return refuse('invalid_argument', 'botId must be a bot id');
-    return { ok: true, routines: store.list(botId) };
+    return { ok: true, routines: store.list(botId), newer: store.newer(botId) };
   });
 
   router.register(ROUTINE_RPC.ownerSet, async (raw, ctx?: RpcContext) => {

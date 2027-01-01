@@ -23,6 +23,12 @@ export function describeDays(weekdays: readonly number[]): string {
   return sorted.map((d) => weekdayName(d)).join(' ');
 }
 
+/** "Monthly on day 1, 09:00"; 31 is the last day of every month. */
+export function describeMonthly(day: number, time: string): string {
+  if (day === 31) return t('schedules.routines.monthlyLast', { time });
+  return t(day > 28 ? 'schedules.routines.monthlyOrLast' : 'schedules.routines.monthly', { day, time });
+}
+
 export function describeTrigger(a: Automation): string {
   return `${describeDays(a.trigger.weekdays)} ${a.trigger.time}`;
 }

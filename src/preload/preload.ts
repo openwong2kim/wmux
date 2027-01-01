@@ -1850,6 +1850,11 @@ const electronAPI = {
       if (resp?.ok !== true || resp.result?.ok !== true || !Array.isArray(resp.result.routines)) throw new Error('the routines could not be read');
       return resp.result.routines as import('../shared/botRoutine').BotRoutine[];
     },
+    // How many a newer wmux made that this one keeps and does not run.
+    newerRoutines: async (): Promise<number> => {
+      const resp = (await ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.list', {})) as { result?: { newer?: unknown } } | null;
+      return typeof resp?.result?.newer === 'number' ? resp.result.newer : 0;
+    },
     // The owner's controls for one routine of a bot (routine.ownerPause /
     // ownerRun / ownerRemove as the operator): the result, or why not.
     routineOwner: async (

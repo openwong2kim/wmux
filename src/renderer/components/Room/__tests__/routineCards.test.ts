@@ -69,6 +69,9 @@ describe('a routine card main writes', () => {
     ['hours, of apps', { kind: 'interval', everyMs: 2 * HOUR }, { apps: ['gmail', 'google-calendar'] }],
     ['daily', { kind: 'daily', hour: 7, minute: 0 }, {}],
     ['some days', { kind: 'daily', hour: 7, minute: 5, weekdays: [1, 3] }, {}],
+    ['a day of the month', { kind: 'monthly', day: 1, hour: 9, minute: 0 }, {}],
+    ['a day not every month has', { kind: 'monthly', day: 30, hour: 9, minute: 0 }, {}],
+    ['the last day of the month', { kind: 'monthly', day: 31, hour: 9, minute: 0 }, {}],
     ['once', { kind: 'once', at: new Date(2026, 11, 27, 9, 0).getTime() }, {}],
     ['new files', { kind: 'files', folder: path.resolve('/v/Bills') }, { quietHours: { start: '22:00', end: '07:00' } }],
     ['new files of a kind', { kind: 'files', folder: path.resolve('/v/Bills'), endings: ['pdf', 'jpg'] }, {}],
@@ -96,6 +99,11 @@ describe('a routine card main writes', () => {
     clock += 2 * HOUR;
     store.pause({ kind: 'owner' }, once, false);
     for (const why of Object.keys(FILES_STOPS) as Array<keyof typeof FILES_STOPS>) store.pauseFiles(set({ kind: 'files', folder: path.resolve('/v/Bills') }), why);
+
+    set({ kind: 'monthly', day: 1, hour: 9, minute: 0 });
+    clock = new Date(2027, 0, 20, 9, 0).getTime();
+    store.tick();
+    expect(routineCardText(cards.at(-1)!, t)?.body).toMatch(/1월 1일/);
 
     const mail = set({ kind: 'daily', hour: 7, minute: 0 }, { apps: ['gmail'] });
     const gmail = CONNECTOR_SERVICES.find((s) => s.id === 'gmail')!;

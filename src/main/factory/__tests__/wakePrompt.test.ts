@@ -468,6 +468,14 @@ describe('buildWakePrompt — what the room says now', () => {
     expect(first).toContain('The owner has not written yet: write in Korean');
   });
 
+  it('a routine that runs days after it was due is told so', () => {
+    const due = Date.UTC(2026, 9, 1, 9);
+    const at = (late: number) => buildWakePrompt({ item: { ...item({ kind: 'routine', routineId: 'r-abcdefgh', dueAt: due }), enqueuedAt: due + late }, profile });
+    expect(at(10 * 86_400_000)).toContain('this run comes 10 days late');
+    expect(at(86_400_000)).toContain('this run comes 1 day late');
+    expect(at(3_600_000)).not.toContain('late');
+  });
+
   it('a routine due time is the owner\'s local time when the clock is known', () => {
     const r = { kind: 'routine' as const, routineId: 'r-abcdefgh', dueAt: Date.UTC(2026, 9, 13, 9) };
     expect(buildWakePrompt({ item: item(r), profile, clock })).toContain('is due (2026-10-13 18:00 Asia/Seoul)');
