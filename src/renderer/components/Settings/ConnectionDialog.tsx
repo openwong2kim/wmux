@@ -370,7 +370,7 @@ export function ConnectionDialog({ t, bots, editing, initialDraft, presetBotId, 
                     </>
                   )}
                   {isStored ? (
-                    <span className="flex items-center gap-1.5 text-[12px] text-[var(--text-sub)]">
+                    <span className="flex min-w-[200px] flex-1 items-center gap-1.5 text-[12px] text-[var(--text-sub)]">
                       {t(editing?.cutKeys?.includes(k.secret) ? 'botSecret.keyCut' : 'settings.factory.connections.keyStored')}
                       <Button size="sm" variant="ghost" onClick={() => patch({ replacing: true })}>{t('settings.factory.connections.keyReplace')}</Button>
                     </span>
