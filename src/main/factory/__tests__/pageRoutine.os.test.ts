@@ -113,7 +113,7 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
   setBotRuntimePorts({
     wakeTainted: () => false, wakeSignedIn: () => false,
     resolveRoutine: (id) => { const r = routines.get(id); return r ? { routineId: r.id, title: r.title, prompt: r.prompt, schedule: scheduleLabel(r.schedule), botId: r.botId } : null; },
-    routinePage: (id, dueAt) => watch.forWake(id, dueAt), routinePageCut: (id, dueAt) => watch.cut(id, dueAt),
+    routinePage: (id, dueAt) => watch.forWake(id, dueAt), routinePageCut: (id, dueAt) => watch.cut(id, dueAt), routinePageUnread: (id, dueAt) => watch.unread(id, dueAt),
     contextReady: () => watch.ready(),
   });
   // It begins nothing before the round lets it, so that a wake is on disk queued
