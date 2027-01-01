@@ -226,6 +226,21 @@ describe('the words are the owner\'s', () => {
     expect(updateMemory(dir, 'memory', BOT, { action: 'remove', match: 'CI runs' })).toMatchObject({ ok: false, code: 'changed' });
   });
 
+  it('an edit of the profile is undone from its own history; a history of no list is refused', async () => {
+    await save('Works in Seoul.', undefined, 'user');
+    await save('Works in Busan.', 'Works in Seoul.', 'user');
+    expect(await rows()).toEqual([]);
+    const res = await call(BOT_MEMORY_IPC.history, { botId: BOT, target: 'user' }) as MemoryHistoryResult;
+    const id = res.ok ? res.rows[0].id : '';
+    // Another list does not know the row.
+    expect(await undo(id)).toMatchObject({ ok: false });
+    emit.mockClear();
+    expect(await call(BOT_MEMORY_IPC.historyUndo, { botId: BOT, target: 'user', id })).toEqual({ ok: true });
+    expect(entries('user')).toEqual(['Works in Seoul.']);
+    expect(emit).toHaveBeenCalledWith({ type: 'memory-changed', botId: BOT });
+    expect(await call(BOT_MEMORY_IPC.history, { botId: BOT, target: 'owner.txt' })).toMatchObject({ ok: false });
+  });
+
   it('an edited note still comes from the folder its words came from', async () => {
     updateMemory(dir, 'memory', BOT, { action: 'add', text: 'Acme ows 82,000' });
     expect(getSavedFrom(dir).saving(BOT, 'Acme ows 82,000', ['/docs/Bills'])).toBe(true);

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HISTORY_LIMITS, MEMORY_LIMITS } from '../../../shared/botMemory';
 import {
   applyMemoryChange,
+  botMemoryBlock,
   clearMemory,
   commitTidy,
   forgetMemoryOfRemovedBots,
@@ -17,6 +18,7 @@ import {
   readTidyInput,
   readTidyRow,
   removeMemoryEntry,
+  saveOwnerEntry,
   undoHistoryRow,
   undoTidyRun,
   updateMemory,
@@ -85,10 +87,60 @@ describe('what a row holds', () => {
     for (const t of ['Note alpha.', 'Note bravo.', 'Note charlie.']) expect(gone(t)).toBe(true);
   });
 
-  it('writes no row for the owner profile', () => {
-    applyMemoryChange(dir, 'user', BOT, { action: 'add', text: 'Prefers tabs.' });
-    expect(fs.existsSync(hfile())).toBe(false);
-  });
+  for (const target of ['user', 'people'] as const) {
+    describe(`the shared list ${target}`, () => {
+      const change = (c: Parameters<typeof applyMemoryChange>[3]) => applyMemoryChange(dir, target, BOT, c);
+      const list = () => readMemoryView(dir, target, BOT).entries;
+      const shared = () => readHistoryView(dir, BOT, target);
+      const all = () => fs.readdirSync(path.join(dir, 'factory', 'bot-memory')).map((f) => fs.readFileSync(path.join(dir, 'factory', 'bot-memory', f), 'utf8')).join('\n');
+
+      it('has a history of its own, the same whichever bot it is opened from; a wrong yes is taken back', () => {
+        change({ action: 'add', text: 'Prefers tabs.' });
+        change({ action: 'replace', old: 'Prefers tabs.', text: 'Prefers spaces.' });
+        expect(view()).toEqual([]);
+        expect(readHistoryView(dir, 'bot-0000000b', target)).toEqual(shared());
+        expect(shared().map((r) => [r.kind, r.added, r.removed, r.undoable])).toEqual([
+          ['card', ['Prefers spaces.'], ['Prefers tabs.'], true],
+          ['card', ['Prefers tabs.'], [], false],
+        ]);
+        expect(undoHistoryRow(dir, BOT, shared()[0].id, target)).toMatchObject({ ok: true });
+        expect(list()).toEqual(['Prefers tabs.']);
+        // No bot is told of, or reads, what was replaced.
+        change({ action: 'replace', old: 'Prefers tabs.', text: 'Prefers four spaces.' });
+        expect(botMemoryBlock(dir, BOT, { ownerProfile: true })).not.toMatch(/tabs|action removed/);
+      });
+
+      it('takes back an entry the owner approved', () => {
+        change({ action: 'add', text: 'Prefers tabs.' });
+        expect(shared()[0]).toMatchObject({ kind: 'card', added: ['Prefers tabs.'], undoable: true });
+        expect(undoHistoryRow(dir, BOT, shared()[0].id, target)).toMatchObject({ ok: true });
+        expect(list()).toEqual([]);
+      });
+
+      it('what the owner removes is gone for good, with what it came from; Clear takes all of it', () => {
+        change({ action: 'add', text: 'Lives at 1 Main St.' });
+        saveOwnerEntry(dir, target, BOT, 'Lives in Seoul.', 'Lives at 1 Main St.');
+        expect(removeMemoryEntry(dir, target, BOT, 0, 'Lives in Seoul.')).toEqual({ ok: true });
+        for (const t of ['Lives at 1 Main St.', 'Lives in Seoul.']) for (const s of [t, noteHash(t)]) expect(all()).not.toContain(s);
+        expect(shared()[0]).toMatchObject({ kind: 'owner', undoable: false, why: 'owner' });
+        change({ action: 'add', text: 'Likes tea.' });
+        change({ action: 'remove', old: 'Likes tea.' });
+        expect(shared()[0]).toMatchObject({ kind: 'card', undoable: false, why: 'purged' });
+        add('A note of the bot.');
+        clearMemory(dir, target, BOT);
+        expect(shared()).toEqual([]);
+        expect(view()).toHaveLength(1);
+      });
+
+      it('leaves with its 30 days, and stays when a bot is deleted', () => {
+        change({ action: 'add', text: 'Prefers tabs.' });
+        forgetMemoryOfRemovedBots(dir, () => false);
+        expect(shared()).toHaveLength(1);
+        expireHistory(dir, Date.now() + HISTORY_LIMITS.KEEP_MS + 1000);
+        expect(shared()).toEqual([]);
+      });
+    });
+  }
 
   it('records a tidy-up run as one row', () => {
     add('The repo uses pnpm.');

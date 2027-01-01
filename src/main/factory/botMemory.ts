@@ -18,7 +18,7 @@
 // the owner's Remove, Clear and approved removals purge it from there too,
 // while the words their own edit replaced stay there for its Undo, unread by
 // any bot.
-// Every change is a row of the bot's notes history (botMemoryHistory.ts),
+// Every change is a row of the store's history (botMemoryHistory.ts),
 // which names notes by hash only and which the owner can undo a row of.
 //
 // Every text is checked by memoryGuard.ts before it is kept, refused when a
@@ -64,7 +64,7 @@ import { isGuestWorkspace } from './guestWorkspaces';
 import { withoutHiddenText } from '../../shared/botTextScan';
 import { memoryTextThreat, withoutUnseen } from './memoryGuard';
 import { redactStoredSecrets } from './secretRedaction';
-import { deleteRemovedNotes, noteHash, readRemovedNotes, recordRemovedNotes, removedNotesFile, type LeavingNote } from './botMemoryRemoved';
+import { deleteRemovedNotes, memoryKey, noteHash, readRemovedNotes, recordRemovedNotes, removedNotesFile, type LeavingNote } from './botMemoryRemoved';
 import { appendHistory, deleteHistory, historyFile, historyTexts, planUndo, purgeOwnerRemoval, readHistory, type HistoryBy } from './botMemoryHistory';
 
 export const BOT_MEMORY_DIRNAME = 'bot-memory';
@@ -76,7 +76,7 @@ const READ_MAX_BYTES = 64 * 1024;
 const BOT_FILE_RE = /^(bot-[0-9a-f]{8})\.(txt|tidy\.json|removed\.json|history\.json)$/;
 /** A removed-notes or history temporary file a crash left between its write
  *  and rename. */
-const REMOVED_TMP_RE = /^bot-[0-9a-f]{8}\.(removed|history)\.json\.\d+\.\d+\.tmp$/;
+const REMOVED_TMP_RE = /^(?:bot-[0-9a-f]{8}|owner|people)\.(removed|history)\.json\.\d+\.\d+\.tmp$/;
 
 type Refusal = Extract<MemoryUpdateResult, { ok: false }>;
 
@@ -317,6 +317,15 @@ function purgeOwnerRemoved(wmuxDir: string, botId: string, texts: readonly strin
   }
 }
 
+/** The tidy-up's undo row goes, after a write it must not undo. */
+function dropTidyRow(wmuxDir: string, botId: string): void {
+  try {
+    removeTidyRow(wmuxDir, botId);
+  } catch (err) {
+    console.warn(`[factory] memory: the tidy-up row of ${botId} not removed: ${String(err)}`);
+  }
+}
+
 /** Records where a text about to be saved comes from, and the saved texts it is
  *  made of (SavedFrom.saving); false: it may not be saved. */
 export type RecordSaved = (text: string, made: readonly string[]) => boolean;
@@ -326,9 +335,10 @@ export type RecordSaved = (text: string, made: readonly string[]) => boolean;
 type PlanBy = 'bot' | 'owner-words' | 'card' | 'owner';
 
 /** Write a plan's entries; the result the bot reads. A note the bot itself
- *  replaced or removed goes to its removed notes, and so do the words an
- *  owner's edit replaced, for its Undo; one the owner asked or approved
- *  removing is purged. */
+ *  replaced or removed goes to its removed notes, and so do the words
+ *  replaced by the owner's edit, or in a shared list by a card they approved,
+ *  for its Undo; one the owner asked to change, or approved removing, is
+ *  purged. */
 function commitPlan(wmuxDir: string, target: MemoryTarget, botId: string, plan: MemoryPlan, by: PlanBy, record?: RecordSaved): MemoryUpdateResult {
   const action = plan.change.action;
   if (plan.unchanged) return { ok: true, action, unchanged: true, message: plan.unchanged, ...view(target, plan.entries) };
@@ -345,32 +355,29 @@ function commitPlan(wmuxDir: string, target: MemoryTarget, botId: string, plan: 
     return refuse('write_failed', `the memory could not be written (${(err as NodeJS.ErrnoException)?.code ?? 'error'})`);
   }
   const old = plan.change.old;
-  const left = target === 'memory' && old !== undefined && !plan.next.includes(old);
+  const key = memoryKey(target, botId);
+  const left = old !== undefined && !plan.next.includes(old);
+  // A card for a shared list is a bot's proposal, so a wrong yes can be taken
+  // back; one for a bot's notes is what the owner asked for (bot_memory).
   // Words that would not pass the checks now are not kept: no Undo could
   // bring them back.
-  const keptBy = by === 'bot' || (by === 'owner' && old !== undefined && acceptable(old)) ? by : null;
+  const keptBy = by === 'bot' ? by : (by === 'owner' || (by === 'card' && target !== 'memory')) && action === 'replace' && old !== undefined && acceptable(old) ? 'owner' : null;
   if (left) {
-    if (keptBy) recordLeaving(wmuxDir, botId, [{ text: old, by: keptBy, ...(plan.change.action === 'replace' && plan.change.text ? { into: plan.change.text } : {}) }]);
+    if (keptBy) recordLeaving(wmuxDir, key, [{ text: old, by: keptBy, ...(plan.change.action === 'replace' && plan.change.text ? { into: plan.change.text } : {}) }]);
     else {
       // The owner's removal: the tidy-up's undo row (which may hold it) goes too.
-      ownerChanged(botId);
-      purgeOwnerRemoved(wmuxDir, botId, [old], plan.next);
-      try {
-        removeTidyRow(wmuxDir, botId);
-      } catch (err) {
-        console.warn(`[factory] memory: the tidy-up row of ${botId} not removed: ${String(err)}`);
-      }
+      if (target === 'memory') ownerChanged(botId);
+      purgeOwnerRemoved(wmuxDir, key, [old], plan.next);
+      if (target === 'memory') dropTidyRow(wmuxDir, botId);
     }
   }
-  if (target === 'memory') {
-    const text = plan.change.text;
-    const added = text !== undefined && !plan.entries.includes(text) && plan.next.includes(text) ? [text] : [];
-    appendHistory(wmuxDir, botId, {
-      by: { kind: by },
-      added,
-      ...(left ? (keptBy ? { removed: [old], links: text !== undefined ? [[old, text] as const] : [] } : { removedCount: 1 }) : {}),
-    }, Date.now());
-  }
+  const text = plan.change.text;
+  const added = text !== undefined && !plan.entries.includes(text) && plan.next.includes(text) ? [text] : [];
+  appendHistory(wmuxDir, key, {
+    by: { kind: by },
+    added,
+    ...(left ? (keptBy ? { removed: [old], links: text !== undefined ? [[old, text] as const] : [] } : { removedCount: 1 }) : {}),
+  }, Date.now());
   return { ok: true, action, message: action === 'remove' ? 'Removed. Your next session starts without it.' : SAVED, ...view(target, plan.next) };
 }
 
@@ -390,7 +397,7 @@ export function updateMemory(
   let res: MemoryUpdateResult;
   if (!plan.ok) res = plan;
   else if (target === 'memory' && plan.change.old !== undefined && unseenOf(wmuxDir, botId).has(noteHash(plan.change.old))) {
-    res = refuse('changed', 'nothing changed: the owner wrote this note by hand since you last read your notes, and it reads as in entries now. Their words win over what you remember; send your change again only if it still holds.', { entries: plan.entries, used: entriesUsage(plan.entries), limit: memoryLimit(target) });
+    res = refuse('changed', 'nothing changed: the owner wrote or put back this note since you last read your notes, and it reads as in entries now. Their words win over what you remember; send your change again only if it still holds.', { entries: plan.entries, used: entriesUsage(plan.entries), limit: memoryLimit(target) });
   } else res = commitPlan(wmuxDir, target, botId, plan, opts.ownerAsked === true ? 'owner-words' : 'bot', opts.record);
   // Shown in every answer that carries the entries.
   if (target === 'memory' && res.entries) notesShown(wmuxDir, botId);
@@ -455,13 +462,14 @@ export function removeMemoryEntry(wmuxDir: string, target: MemoryTarget, botId: 
   // too, and so does every removed note and history row linked to it. All
   // first, so a failure leaves a removal the owner can try again.
   const next = entries.filter((_, i) => i !== index);
+  const key = memoryKey(target, botId);
   if (target === 'memory') {
     ownerChanged(botId);
     removeTidyRow(wmuxDir, botId);
-    purgeOwnerRemoval(wmuxDir, botId, [entries[index]], next, Date.now());
   }
+  purgeOwnerRemoval(wmuxDir, key, [entries[index]], next, Date.now());
   writeStored(file, next);
-  if (target === 'memory') appendHistory(wmuxDir, botId, { by: { kind: 'owner' }, removedCount: 1 }, Date.now());
+  appendHistory(wmuxDir, key, { by: { kind: 'owner' }, removedCount: 1 }, Date.now());
   return { ok: true };
 }
 
@@ -473,9 +481,9 @@ export function clearMemory(wmuxDir: string, target: MemoryTarget, botId: string
   if (target === 'memory') {
     ownerChanged(botId);
     removeTidyRow(wmuxDir, botId);
-    deleteRemovedNotes(wmuxDir, botId);
-    deleteHistory(wmuxDir, botId);
   }
+  deleteRemovedNotes(wmuxDir, memoryKey(target, botId));
+  deleteHistory(wmuxDir, memoryKey(target, botId));
   fs.rmSync(file, { force: true });
   return { ok: true };
 }
@@ -685,18 +693,19 @@ function tidyPlan(wmuxDir: string, botId: string, entries: readonly string[]): {
   return block ? { ok: false, why: block } : { ok: true };
 }
 
-/** A bot's notes history as the owner sees it, newest first: each note's
+/** A store's history as the owner sees it, newest first: each entry's
  *  text where it is still kept, masked for the stored secret values, and
  *  whether the row can be undone now. */
-export function readHistoryView(wmuxDir: string, botId: string): MemoryHistoryRowView[] {
-  const file = memoryFile(wmuxDir, 'memory', botId);
-  if (!file || !historyFile(wmuxDir, botId)) return [];
+export function readHistoryView(wmuxDir: string, botId: string, target: MemoryTarget = 'memory'): MemoryHistoryRowView[] {
+  const file = memoryFile(wmuxDir, target, botId);
+  const key = memoryKey(target, botId);
+  if (!file || !historyFile(wmuxDir, key)) return [];
   const now = Date.now();
-  const rows = readHistory(wmuxDir, botId, now);
+  const rows = readHistory(wmuxDir, key, now);
   if (rows.length === 0) return [];
   const entries = readStored(file);
-  const texts = historyTexts(wmuxDir, botId, entries, now);
-  const opts = { text: (h: string) => texts.get(h), accept: acceptable, usage: entriesUsage, limit: memoryLimit('memory') };
+  const texts = historyTexts(wmuxDir, key, entries, now);
+  const opts = { text: (h: string) => texts.get(h), accept: acceptable, usage: entriesUsage, limit: memoryLimit(target) };
   return rows.map((r) => {
     const named = (side: readonly string[]): string[] => side.flatMap((h) => {
       const t = texts.get(h);
@@ -728,13 +737,14 @@ export function readHistoryView(wmuxDir: string, botId: string): MemoryHistoryRo
  *  owner's removal (purged with every linked note once the notes are
  *  written, the tidy-up's undo row gone, a tidy-up in flight refused);
  *  `takenOut` names them so their approvals go too. The latest tidy-up still undoable goes through its own
- *  Undo. `ownersBack`: what it put back
- *  that is the owner's: words they wrote, or those their own edit replaced. */
-export function undoHistoryRow(wmuxDir: string, botId: string, id: string): { ok: true; takenOut: string[]; ownersBack?: string[] } | { ok: false; error: string; why?: MemoryHistoryBlock } {
-  const file = memoryFile(wmuxDir, 'memory', botId);
+ *  Undo. `ownersBack`: what it put back in a bot's notes that is the
+ *  owner's: words they wrote, or those their own edit replaced. */
+export function undoHistoryRow(wmuxDir: string, botId: string, id: string, target: MemoryTarget = 'memory'): { ok: true; takenOut: string[]; ownersBack?: string[] } | { ok: false; error: string; why?: MemoryHistoryBlock } {
+  const file = memoryFile(wmuxDir, target, botId);
   if (!file) return { ok: false, error: 'not a bot' };
+  const key = memoryKey(target, botId);
   const now = Date.now();
-  const rows = readHistory(wmuxDir, botId, now);
+  const rows = readHistory(wmuxDir, key, now);
   const row = rows.find((r) => r.id === id);
   if (!row) return { ok: false, error: 'That change is no longer in the history.' };
   // A row naming its notes by count only is never undone from here: the
@@ -746,8 +756,8 @@ export function undoHistoryRow(wmuxDir: string, botId: string, id: string): { ok
     return res.ok ? { ok: true, takenOut: res.takenOut } : res;
   }
   const entries = readStored(file);
-  const texts = historyTexts(wmuxDir, botId, entries, now);
-  const plan = planUndo(rows, id, entries, { text: (h) => texts.get(h), accept: acceptable, usage: entriesUsage, limit: memoryLimit('memory') });
+  const texts = historyTexts(wmuxDir, key, entries, now);
+  const plan = planUndo(rows, id, entries, { text: (h) => texts.get(h), accept: acceptable, usage: entriesUsage, limit: memoryLimit(target) });
   if (!plan.ok) {
     return plan.why === 'not_found' ? { ok: false, error: 'That change is no longer in the history.' } : { ok: false, error: HISTORY_BLOCKED[plan.why], why: plan.why };
   }
@@ -756,15 +766,14 @@ export function undoHistoryRow(wmuxDir: string, botId: string, id: string): { ok
   // whose failure deletes both records whole (purgeOwnerRemoved).
   writeStored(file, plan.next);
   if (plan.takenOut.length > 0) {
-    ownerChanged(botId);
-    try {
-      removeTidyRow(wmuxDir, botId);
-    } catch (err) {
-      console.warn(`[factory] memory: the tidy-up row of ${botId} not removed: ${String(err)}`);
+    if (target === 'memory') {
+      ownerChanged(botId);
+      dropTidyRow(wmuxDir, botId);
     }
-    purgeOwnerRemoved(wmuxDir, botId, plan.takenOut, plan.next);
+    purgeOwnerRemoved(wmuxDir, key, plan.takenOut, plan.next);
   }
-  appendHistory(wmuxDir, botId, { by: { kind: 'undo', of: id }, added: plan.restored, removedCount: plan.takenOut.length }, now);
+  appendHistory(wmuxDir, key, { by: { kind: 'undo', of: id }, added: plan.restored, removedCount: plan.takenOut.length }, now);
+  if (target !== 'memory') return { ok: true, takenOut: plan.takenOut };
   const owners = new Set(rows.filter((r) => r.by.kind === 'owner').flatMap((r) => r.added));
   const ownersBack = plan.restored.filter((t) => row.by.kind === 'owner' || owners.has(noteHash(t)));
   for (const back of ownersBack) unseenOf(wmuxDir, botId).add(noteHash(back));

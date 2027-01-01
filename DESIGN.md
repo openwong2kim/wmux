@@ -1035,13 +1035,16 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   main-text notes, a muted note on what Undo keeps, then the secondary
   "Undo tidy-up" and the primary Done, with focus on Done. No colour: the
   change is words.
-- **Notes history (2026-12-08):** the bot's notes list carries a muted
-  History text button beside Clear (About you and People have none). The
-  owner's own adds and edits are rows like the bot's ("You") and can be undone. It opens a Dialog
-  "Notes history" built as the tidy-up review: the last 30 days of changes,
+- **Memory history (2026-12-08; all three lists 2027-01-01):** each list of the
+  Memory row carries a muted History text button beside Clear. The
+  owner's own adds and edits are rows like the bot's ("You"), and so is a change
+  approved on a card ("Approved on a card"); in About you and People an approved
+  add or replacement can be undone. What the owner removes, or approves
+  removing, is gone for good. It opens a Dialog
+  "History", its description naming the list, built as the tidy-up review: the last 30 days of changes,
   newest first, under muted day labels (Today, Yesterday, a date), each day
-  one grouped list. A row is the 13px change ("Added a note", "Replaced a
-  note", "Tidied · N changes", "Removed N notes") over a muted "who · time"
+  one grouped list. A row is the 13px change ("Added an entry", "Replaced
+  an entry", "Tidied · N changes", "Removed N entries") over a muted "who · time"
   line, then muted Added / Removed labels over the notes as words; notes no
   longer kept are one muted count. A row is selected on click (the
   `--selection` fill, `aria-pressed`); a selected row that cannot be undone

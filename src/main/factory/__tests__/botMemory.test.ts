@@ -157,7 +157,7 @@ describe('the owner\'s remove and clear', () => {
     fs.writeFileSync(path.join(botMemoryDir(dir), 'bot-deadbeef.txt'), 'gone');
     add('owner fact', 'user');
     expect(forgetMemoryOfRemovedBots(dir, (id) => id === BOT)).toBe(1);
-    expect(fs.readdirSync(botMemoryDir(dir)).sort()).toEqual([`${BOT}.history.json`, `${BOT}.txt`, 'owner.txt']);
+    expect(fs.readdirSync(botMemoryDir(dir)).sort()).toEqual([`${BOT}.history.json`, `${BOT}.txt`, 'owner.history.json', 'owner.txt']);
   });
 });
 
