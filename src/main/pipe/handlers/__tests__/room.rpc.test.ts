@@ -1659,15 +1659,15 @@ describe('whose thread a bot reads', () => {
     expect(titles(r.read(r.one, WORK))).toHaveLength(2);
     expect(titles(r.read(r.one, 'task:t-1'))).toHaveLength(2);
     expect(titles(r.read(r.one, 'handoff:h-3'))).toEqual(['plum report in h-3']);
-    // A pointer that says the owner went on from here in others' work starts none.
+    // A pointer that says the owner went on from here in others' work does not make it this 1:1's.
     r.say('handoff:h-4', 'report in h-4', r.two);
     r.main(`dm:${r.one.id}` as ThreadId, 'Finished', { threadId: 'handoff:h-4', pointer: 'askedIn' });
-    expect(r.read(r.one, 'handoff:h-4')).toMatchObject({ code: 'not_yours', message: why });
+    expect(titles(r.read(r.out, 'handoff:h-4'))).toEqual(['report in h-4']);
     expect(r.find(r.two)).toHaveLength(7);
     // Its turn runs there: that thread, and no other.
     r.s.wake.thread = WORK;
     expect(titles(r.read(r.out, WORK))).toHaveLength(2);
-    expect(r.all(r.out)).toEqual([`plum opened in ${WORK}`, `plum report in ${WORK}`]);
+    expect(r.all(r.out)).toEqual([`plum opened in ${WORK}`, `plum report in ${WORK}`, 'report in h-4']);
     r.s.wake.thread = null;
     // Main hands it on to the third bot: the whole of it from then on.
     r.main(WORK, 'plum dispatch to the third', { botId: r.out.id });
@@ -1732,7 +1732,7 @@ describe('whose thread a bot reads', () => {
     const at = (when: number, title: string, more: Partial<Parameters<RoomWriter['append']>[0]>) => r.s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'human', actor: human, title, at: when, ...more });
     at(10, 'plum for the group', {});
     at(11, 'Answered: plum', { kind: 'fact', actor: { kind: 'system' }, body: 'the owner\'s words', refs: { handoffId: 'h-5' } });
-    at(12, 'plum from a guest', { kind: 'guest', actor: { kind: 'system' } });
+    at(12, 'plum from a guest', { kind: 'guest', actor: { kind: 'system' }, guest: { guestId: '0b5f6a7e-1c2d-4e3f-8a9b-0c1d2e3f4a5b', name: 'G' } });
     at(13, 'plum from wmux', { kind: 'fact', actor: { kind: 'system' }, refs: { pr: 3 } });
     at(21, 'plum for the room', {});
     const guests = (b: BotProfile) => r.s.writer.read('ws1', { dmReader: b.id, guests: true }).cards.map((c) => c.title);
