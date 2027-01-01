@@ -404,11 +404,12 @@ describe('PageWatch', () => {
     expect(told.ok && [told.fresh.length, told.fresh[0], told.fresh.at(-1)]).toEqual([23, 'Story y', 'Story z']);
     // Quiet now and then is not quiet.
     for (let i = 0; i < 4; i++) {
-      r.state.page = page(`A\nB\nStory ${i % 2 ? 'z' : 'w'.repeat(i + 1)}`);
+      await r.turn(`A\nB\nStory ${'w'.repeat(i + 1)}`);
+      await r.after(HOUR);
       await r.after(HOUR);
     }
     expect(r.w.view(ID)?.busy).toBe(true);
-    for (let i = 0; i < 3; i++) await r.after(HOUR);
+    await r.after(HOUR);
     expect(r.w.view(ID)?.busy).toBeUndefined();
   });
 
@@ -1018,6 +1019,170 @@ describe('PageWatch', () => {
     (w as unknown as { deps: PageWatchDeps }).deps.fetch = (async (url: string) => (url === URL_ ? broken : page('A\nB'))) as never;
     for (let i = 0; i < 9; i++) await r.after(DAY, w);
     expect([w.view(ID)?.trouble, w.view(other)?.lookedAt, r.said]).toEqual(['not_text', clock, ['not_text']]);
+  });
+
+  it('a word that is to go cannot be waited for on a page that is cut: said at the first look, and when it grows later', async () => {
+    const rule: PageRule = { ...whole, word: 'Sold out', gone: true };
+    const r = rig(rule);
+    r.state.page = page('A\nSold out\nB', { cut: true });
+    await r.w.look();
+    expect([r.said, r.w.view(ID)?.trouble, r.w.view(ID)?.word]).toEqual([['long'], 'long', undefined]);
+    // It is short enough by now: that look is the first one.
+    r.state.page = page('A\nSold out\nB');
+    await r.after(HOUR);
+    expect([r.said, r.w.view(ID)?.trouble, r.w.view(ID)?.word]).toEqual([['long'], undefined, true]);
+    await r.turn('A\nIn stock\nB');
+    expect(r.wakes).toHaveLength(1);
+    another();
+    const grows = rig(rule);
+    grows.state.page = page('A\nSold out\nB');
+    await grows.w.look();
+    grows.state.page = page('A\nIn stock\nB', { cut: true });
+    for (let i = 0; i < 48; i++) await grows.after(HOUR);
+    expect([grows.said, grows.wakes.length]).toEqual([['long'], 0]);
+    another();
+    const comes = rig({ ...whole, word: 'In stock' });
+    comes.state.page = page('A\nSold out\nB', { cut: true });
+    await comes.w.look();
+    expect([comes.said, comes.w.view(ID)?.word]).toEqual([[], false]);
+  });
+
+  it('a watch that cannot go on is said after three rounds, once: what is kept cannot be written, or what it asks fails', async () => {
+    const stuck = (r: ReturnType<typeof rig>) => [r.said, (r.w.view(ID) as { stuck?: true }).stuck];
+    const r = rig();
+    const full = vi.spyOn(fsp, 'mkdir').mockRejectedValue(new Error('no space left'));
+    try {
+      await r.w.look();
+      await r.after(MIN);
+      expect(stuck(r)).toEqual([[], undefined]);
+      for (let i = 0; i < 5; i++) await r.after(MIN);
+      expect(stuck(r)).toEqual([['stuck'], true]);
+    } finally {
+      full.mockRestore();
+    }
+    await r.after(MIN);
+    expect(stuck(r)).toEqual([['stuck'], undefined]);
+    another();
+    const unknown = rig(whole, { posted: () => { throw new Error('the cards cannot be read'); } });
+    await unknown.w.look();
+    await unknown.turn('A\nB\nNews');
+    unknown.wakes[0].state = 'interrupted';
+    for (let i = 0; i < 4; i++) await unknown.after(MIN);
+    expect([...stuck(unknown), unknown.wakes.length]).toEqual([['stuck'], true, 1]);
+    another();
+    const secrets = rig(whole, { secret: () => { throw new Error('locked'); } });
+    for (let i = 0; i < 4; i++) await secrets.after(MIN);
+    expect([...stuck(secrets), secrets.asked.length]).toEqual([['stuck'], true, 0]);
+  });
+
+  it('a change that no queue takes is said as well, although it is tried later and later', async () => {
+    for (const fire of [() => false, () => { throw new Error('no queue'); }]) {
+      const r = rig(whole, { fire });
+      await r.w.look();
+      await r.turn('A\nB\nNews');
+      for (let i = 0; i < 30; i++) await r.after(MIN);
+      expect([r.said, r.w.view(ID)?.stuck]).toEqual([['stuck'], true]);
+      another();
+    }
+    const late = rig();
+    await late.w.look();
+    late.state.fires = false;
+    await late.turn('A\nB\nNews');
+    late.state.fires = true;
+    for (let i = 0; i < 10; i++) await late.after(MIN);
+    expect([late.said, late.wakes.length, late.w.view(ID)?.stuck]).toEqual([[], 1, undefined]);
+  });
+
+  it('rounds that follow each other at once are a moment, not three rounds', async () => {
+    const r = rig(whole, { secret: () => { throw new Error('locked'); } });
+    for (let i = 0; i < 6; i++) await r.w.look();
+    expect([r.said, r.w.view(ID)?.stuck]).toEqual([[], undefined]);
+    await r.after(MIN);
+    expect([r.said, r.w.view(ID)?.stuck]).toEqual([['stuck'], true]);
+  });
+
+  it('what could not be said is said the next time', async () => {
+    const said: string[] = [];
+    let up = false;
+    const tell: PageWatchDeps['tell'] = (_id, what) => { if (!up) throw new Error('no room'); said.push(what.kind); };
+    const r = rig(whole, { tell });
+    r.state.page = down('status');
+    await r.w.look();
+    up = true;
+    await r.after(HOUR);
+    await r.after(HOUR);
+    expect(said).toEqual(['unreadable']);
+    another();
+    said.length = 0;
+    const often = rig(whole, { tell });
+    await often.w.look();
+    for (let i = 0; i < PAGE_WATCH.WAKES_A_DAY; i++) {
+      await often.after(HOUR);
+      await often.turn(`A\nB\nNews ${'abcdef'[i]}`);
+      await often.end();
+    }
+    up = false;
+    await often.turn('A\nB\nNews g');
+    up = true;
+    await often.after(MIN);
+    await often.after(MIN);
+    expect(said).toEqual(['busy']);
+  });
+
+  it('that a page is too long is said also after it could not be read for another reason', async () => {
+    const r = rig({ ...whole, word: 'Sold out', gone: true });
+    r.state.page = down('status');
+    await r.w.look();
+    r.state.page = page('A\nSold out', { cut: true });
+    for (let i = 0; i < 5; i++) await r.after(HOUR, i < 3 ? r.w : r.make());
+    expect(r.said).toEqual(['status', 'long']);
+  });
+
+  it('a list of routines that fails for a moment does not end the rounds', async () => {
+    const r = rig(whole, { unparsed: () => { throw new Error('not now'); } });
+    await r.w.look();
+    expect(r.w.view(ID)?.lookedAt).toBe(clock);
+  });
+
+  it('a counter that is another one at every look does not make a page busy whose news is months apart', async () => {
+    const r = rig();
+    let n = 0;
+    const look = async (ms: number, news: string) => { r.state.page = page(`A\nB\n${news}\nRate $${n += 1}`); await r.after(ms); };
+    await look(0, '');
+    for (let i = 0; i < 8; i++) {
+      const news = Array.from({ length: i + 1 }, (_, k) => `News ${'abcdefgh'[k]}`).join('\n');
+      for (const told of [true, false, false]) {
+        await look(DAY, news);
+        await look(PAGE_WATCH.CONFIRM_MS, news);
+        if (told) await r.end();
+      }
+    }
+    expect([r.wakes.length, r.said, r.w.view(ID)?.busy]).toEqual([8, [], undefined]);
+  });
+
+  it('after a turn that the owner stopped, the next change does not wait for the old one\'s delay', async () => {
+    const r = rig();
+    await r.w.look();
+    await r.turn('A\nB\nNews');
+    for (let i = 0; i < 4; i++) {
+      r.wakes.at(-1)!.state = 'dropped';
+      const n = r.wakes.length;
+      while (r.wakes.length === n) await r.after(MIN);
+    }
+    // By now it waits 80 minutes, and the next change is there after 62.
+    await r.end('interrupted', true);
+    expect(r.wakes).toHaveLength(5);
+    await r.turn('A\nB\nNews\nMore');
+    expect(r.wakes).toHaveLength(6);
+  });
+
+  it('sites that a page sends on to are forgotten an hour later', async () => {
+    const r = rig();
+    const w = r.make();
+    let n = 0;
+    (w as unknown as { deps: PageWatchDeps }).deps.fetch = (async (_url: string, d: { mayFollow: (u: string) => boolean }) => { d.mayFollow(`https://x${n += 1}.example.com/`); return r.state.page; }) as never;
+    for (let i = 0; i < 20; i++) await r.after(HOUR, w);
+    expect([n, (w as unknown as { asked: Map<string, unknown> }).asked.size]).toEqual([20, 2]);
   });
 
   it('goes on when nobody can be told how a watch stands', async () => {
