@@ -23,7 +23,7 @@ import { setBotRuntime, type BotRuntime } from '../BotRuntime';
 import { botTaskView } from '../botTasks';
 import { __resetConversationMarksForTesting, startConversation } from '../conversationMarks';
 import { factFromLedgerTransition } from '../factIngest';
-import { runningWakeOf } from '../factoryWiring';
+import { runningWakeOf, writeCancelledReport } from '../factoryWiring';
 import { gateStopRefusal, liftGateStop, stopOnSameFailure, type GateStopPorts } from '../gateStop';
 import { HandoffRouter, deckDecisionPort, setHandoffRouter } from '../handoffRouter';
 import { RoomWriter, setRoomWriter, writeFactCards, type FactoryRoomPorts } from '../roomWriter';
@@ -152,6 +152,7 @@ beforeEach(async () => {
   // As the rooms module does: each fact becomes the lines it stands for.
   factLog.subscribe((f) => { writeFactCards(rooms, f, bots, (id) => router.get(id), (id) => ledger.get(id)); });
   offs.push(ledger.onTransition((t) => { const d = factFromLedgerTransition(t); if (d) append(d); }));
+  offs.push(ledger.onTransition((t) => writeCancelledReport(rooms, t, bots)));
 
   const stop: GateStopPorts = {
     ledger: () => ({
@@ -251,6 +252,23 @@ describe('said back, worked on, reported on one card', () => {
     expect(reportView(report, task)).toMatchObject({ ...want, head: 'checked', stored: false });
     // Once main holds the task no more, its stored lines say the same.
     expect(reportView(report, undefined)).toMatchObject({ ...want, head: 'checked', stored: true });
+  });
+
+  it.each([
+    ['with words of its own', 'The owner fixed it by hand.', { text: 'The owner fixed it by hand.', by: 'bot' }],
+    ['without a word', undefined, { text: 'I think it works now.', by: 'worker' }],
+  ] as const)('a reported task its bot cancels %s reads so on that one card, also once its row is gone; its line wakes nobody', async (_how, summary, says) => {
+    await startWork(DONE);
+    endTurn();
+    await gated(1, 1, 'expected 1 to be 2', 'I think it works now.');
+    const wakes = queue.list({ botId: BOT }).length;
+    expect(await ledgerRpc({ taskId: TASK_ID, status: 'cancelled', expectedRev: row().rev, ...(summary ? { summary } : {}) }, AS_BOT)).toMatchObject({ ok: true });
+    const { reports, main } = chat();
+    expect(reports.size).toBe(1);
+    expect(main).toHaveLength(3);
+    const [report] = reports.values();
+    for (const task of [taskNow(), undefined]) expect(reportView(report, task)).toMatchObject({ head: 'cancelled', says });
+    expect(queue.list({ botId: BOT })).toHaveLength(wakes);
   });
 });
 

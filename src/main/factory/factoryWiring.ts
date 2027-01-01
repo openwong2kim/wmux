@@ -75,7 +75,9 @@ import { setSavedTextFolders, setSignedInStaysOut } from './conversationMarks';
 import { foldersAtStart, foldersOfJob, foldersOfRoutine } from './rememberedTexts';
 import { getSavedFrom } from './savedFrom';
 import { botResearchRoot } from './botFolderPath';
-import { capBody, getRoomWriter, oneLine, setFactoryRoomPorts, type FactoryRoomPorts, type RoomBotHookEvent, type RoomWriter, type RunningWake } from './roomWriter';
+import type { LedgerTransition } from '../../daemon/ledger/TaskLedger';
+import { cancelledReportDraft } from './factIngest';
+import { capBody, getRoomWriter, oneLine, setFactoryRoomPorts, writeFactCards, type FactoryRoomPorts, type RoomBotHookEvent, type RoomWriter, type RunningWake } from './roomWriter';
 import { getBotRuntime, setBotRuntimePorts } from './BotRuntime';
 import { placeSources } from './botWeb';
 import { addNowOf, ownerCardProof, ownerWordsOf } from './ownerAsked';
@@ -185,6 +187,18 @@ export class TriggerCursor {
 /** A task fact of a task a bot started: its wake comes from the fan-out path. */
 export function isBotOwnedTaskFact(f: Fact): boolean {
   return f.kind.startsWith('task.') && typeof f.ref?.botId === 'string' && f.ref.botId.length > 0;
+}
+
+/** The line of a reported task that its bot cancelled (cancelledReportDraft),
+ *  into the room alone. Best effort: never throws. */
+export function writeCancelledReport(writer: RoomWriter | null, t: LedgerTransition, bots?: BotDirectoryApi): void {
+  const draft = writer && cancelledReportDraft(t);
+  if (!draft) return;
+  try {
+    writeFactCards(writer, { ...draft, id: `local-task.cancelled:${t.entry.id}@${t.entry.rev}`, seq: 0, dedupeKey: '' }, bots, undefined, () => t.entry);
+  } catch (err) {
+    console.warn(`[factory] cancelled task ${t.entry.id} has no line: ${String(err)}`);
+  }
 }
 
 /** A task's lifecycle fact (task.done / task.failed / task.input_required),
@@ -1041,6 +1055,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
         // failed one taken up again is asked about again, or for the first
         // time when it failed before it could be.
         if (t.entry.dispatch?.origin.kind !== 'bot') return;
+        writeCancelledReport(getRoomWriter(), t, getBotDirectory() ?? undefined);
         if (t.to === 'completed') void liftGateStop(t.entry.id);
         else if (t.to === 'cancelled' || t.to === 'failed') void getHandoffRouter()?.closeStopQuestion(t.entry.id).catch(() => undefined);
         else if (t.from === 'failed' && t.entry.sameFailure) void stopOnSameFailure(t.entry.id);
