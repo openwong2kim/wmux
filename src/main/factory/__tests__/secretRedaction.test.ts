@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { __resetRedactedSecretsForTesting, redactStoredSecrets, secretForms, setRedactedAccountVault, setRedactedSecrets } from '../secretRedaction';
+import { __resetRedactedSecretsForTesting, redactStoredSecretEdges, redactStoredSecrets, respelledForms, secretForms, setRedactedAccountVault, setRedactedSecrets } from '../secretRedaction';
 
 interface Entry { name: string; value: string }
 
 /** The masking as it was first written, every form looked for in every text:
  *  what redactStoredSecrets must answer, however it gets there. */
 function plainly(text: string, entries: readonly Entry[]): string {
-  const needles = entries.flatMap((e) => secretForms(e.value).map((form) => ({ form, marker: `[secret:${e.name}]` })))
+  const needles = entries.flatMap((e) => [...secretForms(e.value), ...respelledForms(e.value)].map((form) => ({ form, marker: `[secret:${e.name}]` })))
     .sort((a, b) => b.form.length - a.form.length);
   let out = text;
   for (const n of needles) out = out.split(n.form).join(n.marker);
@@ -69,7 +69,7 @@ describe('redactStoredSecrets', () => {
   it('answers as the first way did for every text, with values that hold, overlap and follow each other, whole and cut by line breaks', () => {
     setRedactedSecrets(ENTRIES);
     const r = random(7);
-    const forms = ENTRIES.flatMap((e) => secretForms(e.value));
+    const forms = ENTRIES.flatMap((e) => [...secretForms(e.value), ...respelledForms(e.value)]);
     const pick = (): string => forms[Math.floor(r() * forms.length)];
     let changed = 0;
     for (let i = 0; i < 6000; i += 1) {
@@ -109,6 +109,21 @@ describe('redactStoredSecrets', () => {
         expect(redactStoredSecrets(other)).toBe(other);
       });
     }
+  });
+
+  it('gives a value of one line, and short lines, no other spelling', () => {
+    expect(respelledForms('walnut-garden-58')).toEqual([]);
+    // Breaks only at its ends: one line.
+    expect(respelledForms('walnut-garden-58\n')).toEqual([]);
+    // Too short without its breaks: its hex is an ordinary number.
+    setRedactedSecrets([{ name: 'SHORT', value: '12\n\n\n\n\n34' }]);
+    for (const text of ['1234', '31323334']) expect(redactStoredSecrets(text)).toBe(text);
+  });
+
+  it('leaves the end of another file that closes as a stored key file does', () => {
+    setRedactedSecrets([{ name: 'KEY', value: '{\n  "a": {\n    "b": {\n      "c": "walnut-garden-58"\n    }\n  }\n}' }]);
+    const window = '    }\n  }\n}\nthe next line';
+    expect(redactStoredSecretEdges(window)).toBe(window);
   });
 
   it('follows the values: one added, one taken away, two sources', () => {

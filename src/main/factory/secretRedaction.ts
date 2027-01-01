@@ -9,13 +9,14 @@
 //
 // A value is matched exactly, in its common encodings (base64 with and
 // without padding, base64url, percent-encoding, JSON string escaping, hex),
-// and also when a terminal wrapped it across lines. A value with line breaks
-// of its own (a key file) is matched whatever breaks the text shows it with.
+// and also when a terminal wrapped it across lines. A value that holds line
+// breaks (a key file) is matched whatever breaks the text shows it with.
 // Each match becomes `[secret:NAME]`. With nothing stored this is the identity.
 
 import { BOT_SECRET_LIMITS } from '../../shared/botSecret';
 
-interface Needle { text: string; marker: string }
+/** `respelled`: not a form of the value as it is stored (respelledForms). */
+interface Needle { text: string; marker: string; respelled?: true }
 
 let needles: Needle[] = [];
 /** The starts of all needles, to tell in one look that a text holds none:
@@ -44,25 +45,10 @@ export function isRedactableSecretValue(value: string): boolean {
 
 /** The forms of one value that are matched. Pure. */
 export function secretForms(value: string): string[] {
+  const forms = new Set<string>([value]);
   // A value that is not well-formed Unicode is never stored
   // (isRedactableSecretValue); its raw form is still matched.
   if (!isRedactableSecretValue(value)) return [value];
-  const forms = new Set<string>();
-  for (const written of spellings(value)) addForms(forms, written);
-  return [...forms].filter((f) => f.length >= BOT_SECRET_LIMITS.VALUE_MIN);
-}
-
-/** A value as texts write it: as it is; one with line breaks of its own also
- *  with each kind of break, with none at its ends, and without any (which is
- *  found in a text read without its breaks). Pure. */
-function spellings(value: string): string[] {
-  if (!LINE_BREAK.test(value)) return [value];
-  const inner = value.replace(/^[\r\n]+|[\r\n]+$/g, '');
-  return [value, ...[value, inner].flatMap((v) => ['\n', '\r\n'].map((br) => v.replace(/\r\n|\r|\n/g, br))), value.replace(/[\r\n]/g, '')];
-}
-
-function addForms(forms: Set<string>, value: string): void {
-  forms.add(value);
   const bytes = Buffer.from(value, 'utf8');
   const b64 = bytes.toString('base64');
   forms.add(b64);
@@ -73,6 +59,18 @@ function addForms(forms: Set<string>, value: string): void {
   const hex = bytes.toString('hex');
   forms.add(hex);
   forms.add(hex.toUpperCase());
+  return [...forms].filter((f) => f.length >= BOT_SECRET_LIMITS.VALUE_MIN);
+}
+
+/** More forms of a value of several lines: as it is with each kind of line
+ *  break, with and without those at its ends, and with none, which is found in
+ *  a text read without its breaks. None for a value of one line. Pure. */
+export function respelledForms(value: string): string[] {
+  const inner = value.replace(/^[\r\n]+|[\r\n]+$/g, '');
+  if (!LINE_BREAK.test(inner) || !isRedactableSecretValue(value)) return [];
+  const own = new Set(secretForms(value));
+  const spelled = [value, inner].flatMap((v) => ['\n', '\r\n'].map((br) => v.replace(/\r\n|\r|\n/g, br)));
+  return [...new Set([...spelled, inner.replace(/[\r\n]/g, '')].filter((v) => v.length >= BOT_SECRET_LIMITS.VALUE_MIN).flatMap(secretForms))].filter((f) => !own.has(f));
 }
 
 type RedactedEntries = ReadonlyArray<{ name: string; value: string }>;
@@ -113,7 +111,9 @@ function rebuildNeedles(): void {
   const next: Needle[] = [];
   for (const e of [...sources.values()].flat()) {
     if (typeof e.value !== 'string' || e.value.length < BOT_SECRET_LIMITS.VALUE_MIN) continue;
-    for (const text of secretForms(e.value)) next.push({ text, marker: `[secret:${e.name}]` });
+    const marker = `[secret:${e.name}]`;
+    for (const text of secretForms(e.value)) next.push({ text, marker });
+    for (const text of respelledForms(e.value)) next.push({ text, marker, respelled: true });
   }
   // Longest first, so a form that contains another is replaced whole.
   next.sort((a, b) => b.text.length - a.text.length);
@@ -185,18 +185,21 @@ const INNER_LINE_MIN = 16;
  */
 export function redactStoredSecretEdges(text: string): string {
   let out = redactStoredSecrets(text);
-  if (needles.length === 0 || typeof out !== 'string' || out.length < EDGE_FRAGMENT_MIN) return out;
+  // A piece is told by the value as it is stored: the brackets that end a key
+  // file, without their line breaks, would end other files too.
+  const own = needles.filter((n) => !n.respelled);
+  if (own.length === 0 || typeof out !== 'string' || out.length < EDGE_FRAGMENT_MIN) return out;
   out = out.split(/(\r\n|\r|\n)/).map((line) => {
     // The line's text without its indent, or after a search result's
     // `path:line:` prefix.
     for (const core of [line.trim(), /^.*?[:-]\d+[:-](.*)$/.exec(line)?.[1]?.trim() ?? '']) {
       if (core.length < INNER_LINE_MIN) continue;
-      const n = needles.find((x) => x.text.length > core.length && x.text.includes(core));
+      const n = own.find((x) => x.text.length > core.length && x.text.includes(core));
       if (n) return line.replace(core, n.marker);
     }
     return line;
   }).join('');
-  for (const n of needles) {
+  for (const n of own) {
     let { t, at } = withoutBreaks(out);
     if (t.length < EDGE_FRAGMENT_MIN) break;
     // The longest end of the value the text starts with.
