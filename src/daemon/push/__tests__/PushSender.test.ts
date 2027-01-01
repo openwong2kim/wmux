@@ -31,6 +31,19 @@ function device(deviceId: string): { target: PushTarget; privateKey: Buffer } {
   };
 }
 
+/** The relay's answer, with the stage header that says who gave it. */
+function answer(status: number, stage?: 'relay' | 'apns', reason?: string): () => Response {
+  return () => new Response(JSON.stringify({ ok: false, ...(reason ? { reason } : {}) }), {
+    status,
+    headers: stage ? { 'x-wmux-relay-stage': stage } : {},
+  });
+}
+
+/** The same device after the phone registered (again) at `at`. */
+function registered(target: PushTarget, at: number, apnsToken = target.push.apnsToken): PushTarget {
+  return { ...target, push: { ...target.push, apnsToken, registeredAt: at } };
+}
+
 interface Harness {
   sender: PushSender;
   calls: Array<{ url: string; init: RequestInit }>;
@@ -243,12 +256,22 @@ describe('PushSender — failure handling', () => {
   });
 
   it('★ prunes a token Apple reported dead', async () => {
-    const h = makeSender([410], [device('d1').target]);
+    const h = makeSender([answer(410, 'apns', 'Unregistered')], [device('d1').target]);
     h.sender.notify({ title: 't', body: 'b' });
     await h.sender.flush();
     expect(h.forgotten).toEqual(['d1']);
     // 410 is a verdict, not a transport failure — no retry.
     expect(h.calls).toHaveLength(1);
+  });
+
+  it('★ keeps the phone on a 410 that did not come from Apple', async () => {
+    for (const reply of [answer(410, 'relay', 'gone'), answer(410), 410]) {
+      const h = makeSender([reply], [device('d1').target]);
+      h.sender.notify({ title: 't', body: 'b' });
+      await h.sender.flush();
+      expect(h.forgotten).toEqual([]);
+      expect(h.logs.some((l) => l.includes('relay answered 410'))).toBe(true);
+    }
   });
 
   it('a throwing send does not wedge the queue', async () => {
@@ -312,6 +335,174 @@ describe('PushSender — a broken pipeline is visible', () => {
     h.sender.notify({ title: 't', body: 'b' });
     await h.sender.flush();
     expect(h.logs.some((l) => l.includes('relay is answering again'))).toBe(true);
+  });
+});
+
+describe('PushSender — a token Apple refuses', () => {
+  const send = async (h: Harness): Promise<number> => {
+    h.sender.notify({ title: 't', body: 'b' });
+    await h.sender.flush();
+    return h.calls.length;
+  };
+
+  it('★ is not sent to again until the phone registers', async () => {
+    for (const reason of ['BadDeviceToken', 'DeviceTokenNotForTopic']) {
+      const d1 = registered(device('d1').target, 1);
+      const h = makeSender([answer(400, 'apns', reason), 200], [d1]);
+      expect(await send(h)).toBe(1);
+      expect(await send(h)).toBe(1);
+      // The registration stays: only the phone can replace it.
+      expect(h.forgotten).toEqual([]);
+
+      // The same token registered again is a new registration, and is tried.
+      h.setTargets([registered(d1, 2)]);
+      expect(await send(h)).toBe(2);
+      expect(await send(h)).toBe(3);
+    }
+  });
+
+  it('a new token is tried at once', async () => {
+    const d1 = registered(device('d1').target, 1);
+    const h = makeSender([answer(400, 'apns', 'BadDeviceToken'), 200], [d1]);
+    await send(h);
+    h.setTargets([registered(d1, 1, 'c'.repeat(64))]);
+    expect(await send(h)).toBe(2);
+  });
+
+  it('a registration that lands while the refused send is in flight is tried', async () => {
+    const d1 = registered(device('d1').target, 1);
+    const h: Harness = makeSender([
+      () => {
+        h.setTargets([registered(d1, 2)]);
+        return answer(400, 'apns', 'BadDeviceToken')();
+      },
+      200,
+    ], [d1]);
+    await send(h);
+    expect(await send(h)).toBe(2);
+  });
+
+  it('a phone refused again after registering waits again', async () => {
+    const d1 = registered(device('d1').target, 1);
+    const h = makeSender([answer(400, 'apns', 'BadDeviceToken')], [d1]);
+    await send(h);
+    h.setTargets([registered(d1, 2)]);
+    expect(await send(h)).toBe(2);
+    expect(await send(h)).toBe(2);
+  });
+
+  it('does not hold the other phones', async () => {
+    const d1 = registered(device('d1').target, 1);
+    const d2 = registered(device('d2').target, 1, 'b'.repeat(64));
+    const h = makeSender([answer(400, 'apns', 'BadDeviceToken'), 200], [d1, d2]);
+    await send(h);
+    await send(h);
+    const tokens = h.calls.map((c) => (JSON.parse(String(c.init.body)) as { apnsDeviceToken: string }).apnsDeviceToken[0]);
+    expect(tokens).toEqual(['a', 'b', 'b']);
+  });
+
+  it('★ any other refusal is not about the phone, and the next notification is sent', async () => {
+    for (const reply of [
+      answer(400, 'relay', 'bad-device-token'),
+      answer(400, 'relay', 'BadDeviceToken'),
+      answer(400, undefined, 'BadDeviceToken'),
+      answer(400, 'apns', 'BadCollapseId'),
+      answer(403, 'apns', 'InvalidProviderToken'),
+      answer(429, 'apns', 'TooManyRequests'),
+      answer(400, 'apns'),
+      401,
+      500,
+      'throw' as const,
+    ]) {
+      const h = makeSender([reply], [registered(device('d1').target, 1)]);
+      const first = await send(h);
+      expect(await send(h)).toBe(first * 2);
+    }
+  });
+
+  it('says once that it waits for the phone, never the token', async () => {
+    const h = makeSender([answer(400, 'apns', 'BadDeviceToken')], [registered(device('d1').target, 1)]);
+    await send(h);
+    await send(h);
+    expect(h.logs.filter((l) => l.includes('until d1 registers again'))).toHaveLength(1);
+    expect(h.logs.join('\n')).not.toContain('a'.repeat(64));
+  });
+});
+
+describe('PushSender — the result of a send', () => {
+  const payload = { title: 't', body: 'b' };
+
+  it('★ says what became of it for each device', async () => {
+    const unsealable: PushTarget = {
+      deviceId: 'unsealable',
+      name: 'unsealable',
+      push: { apnsToken: 'b'.repeat(64), publicKey: Buffer.alloc(32).toString('base64') },
+    };
+    const names = ['ok', 'gone', 'refused', 'limited'];
+    const h = makeSender([
+      200,
+      answer(410, 'apns', 'Unregistered'),
+      answer(400, 'apns', 'BadDeviceToken'),
+      answer(429, 'relay', 'rate-limited'),
+    ], [...names.map((n) => registered(device(n).target, 1)), unsealable]);
+
+    expect(await h.sender.deliver(payload)).toEqual([
+      { deviceId: 'ok', result: 'delivered' },
+      { deviceId: 'gone', result: 'forgotten', status: 410, stage: 'apns', reason: 'Unregistered' },
+      { deviceId: 'refused', result: 'refused', status: 400, stage: 'apns', reason: 'BadDeviceToken' },
+      { deviceId: 'limited', result: 'failed', status: 429, stage: 'relay', reason: 'rate-limited' },
+      { deviceId: 'unsealable', result: 'unsealable' },
+    ]);
+  });
+
+  it('a phone whose token was refused reads as waiting, and nothing is sent', async () => {
+    const h = makeSender([answer(400, 'apns', 'BadDeviceToken')], [registered(device('d1').target, 1)]);
+    await h.sender.deliver(payload);
+    expect(await h.sender.deliver(payload)).toEqual([{ deviceId: 'd1', result: 'waiting' }]);
+    expect(h.calls).toHaveLength(1);
+  });
+
+  it('a relay that never answered has no status', async () => {
+    const h = makeSender(['throw'], [device('d1').target]);
+    expect(await h.sender.deliver(payload)).toEqual([{ deviceId: 'd1', result: 'failed', status: null }]);
+  });
+
+  it('narrows like notify does, and is empty when nobody is registered', async () => {
+    const h = makeSender([200], [device('d1').target, device('d2').target]);
+    expect(await h.sender.deliver(payload, { deviceIds: ['d2'] })).toEqual([{ deviceId: 'd2', result: 'delivered' }]);
+    h.setTargets([]);
+    expect(await h.sender.deliver(payload)).toEqual([]);
+  });
+
+  it('is null when push is off', async () => {
+    const h = makeSender([200], [device('d1').target], { relayUrl: undefined });
+    expect(await h.sender.deliver(payload)).toBeNull();
+  });
+
+  it('★ settles with null when a full queue drops it', async () => {
+    const h = makeSender([200], [device('d1').target]);
+    h.sender.notify(payload); // in flight, so the rest wait
+    const oldest = h.sender.deliver(payload);
+    for (let i = 0; i < PUSH_QUEUE_CAP; i++) h.sender.notify(payload);
+    expect(await oldest).toBeNull();
+
+    const refused = h.sender.deliver(payload, { yields: true });
+    expect(await refused).toBeNull();
+    await h.sender.flush();
+  });
+
+  it('settles with null, and the queue goes on, when the send itself throws', async () => {
+    const h = makeSender([200], [device('d1').target]);
+    const broken = new PushSender({
+      relayUrl: RELAY,
+      relaySecret: SECRET,
+      targets: () => { throw new Error('roster unreadable'); },
+      forgetPush: () => undefined,
+      log: (_l, m) => h.logs.push(m),
+    });
+    expect(await broken.deliver(payload)).toBeNull();
+    await broken.flush();
+    expect(h.logs).toContain('[push] send failed: roster unreadable');
   });
 });
 
