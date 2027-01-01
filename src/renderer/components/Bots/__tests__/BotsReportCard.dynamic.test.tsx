@@ -189,7 +189,7 @@ it('a report main could not complete has a next step, and the reason in Details'
 
 it('evidence: how much the worker marked verified, and that there is none', () => {
   const done: Partial<BotTaskView> = { preset: 'research', stage: 'closed', status: 'completed' };
-  expect(draw({ ...done, verification: { state: 'not_verified', verified: 0, total: 0 } }).querySelector('[data-report-evidence]')!.textContent).toBe('It attached no results to verify.');
+  expect(draw({ ...done, verification: { state: 'missing', verified: 0, total: 0 } }).querySelector('[data-report-evidence]')!.textContent).toBe('It attached no results to verify.');
 });
 
 it('a stop after the same failure leads to its question; Resume or its bot when that is gone', () => {
