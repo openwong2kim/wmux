@@ -111,7 +111,7 @@ import { warmRustSnapshot } from './RustSnapshot';
 import { generateSnapshotUnqueued, enqueueSnapshotJob, generateTextSnapshot, generateTextSnapshotUnqueued, runSmallSnapshotJob, capTextRowsToFrameBudget, MAX_SCROLLBACK } from './HeadlessSnapshot';
 import { queuedComposerRows, queuedScreenTail, queuedScreenText, queuedTextSnapshot, queuedTextTail } from './queuedSessionText';
 import { usageLimitMenuOnScreen, usageLimitWaitOnScreen } from './usageLimit/limitMenu';
-import { FolderTrustRefusedError, folderTrustRefusal, folderTrustState, readFolderTrust, registerFolderTrustRpc, setFolderTrustTimingLog } from './folderTrustState';
+import { FolderTrustRefusedError, folderTrustRefusal, folderTrustState, readFolderTrust, registerFolderTrustRpc, renderSeenPaneScreen, setFolderTrustTimingLog } from './folderTrustState';
 import { FOLDER_TRUST_DELIVERY_BUDGET_MS } from '../shared/folderTrustWording';
 import { HOST_WINDOW_RPC, createHostWindowRpc } from './hostWindowRpc';
 import { isTerminalCoreMissing, TERMINAL_CORE_MISSING, type TerminalPty } from '../shared/terminalPty';
@@ -1034,7 +1034,7 @@ async function readPromptScreenOf(
   const keyInputRevision = managed.bridge.getKeyInputRevision();
   const incarnation = managed.meta.incarnationId ?? null;
   const cols = managed.ptyProcess.cols ?? managed.meta.cols;
-  const frame = await renderPaneScreen(() => sessionManager.getSession(sessionId), generateTextSnapshot, { reuse: true });
+  const frame = await renderSeenPaneScreen(() => sessionManager.getSession(sessionId), generateTextSnapshot, { reuse: true });
   if (!frame) return null;
   return {
     rows: frame.rows,

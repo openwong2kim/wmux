@@ -7,7 +7,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ApprovalRegistry, type PromptScreenMark } from '../ApprovalRegistry';
+import { renderPaneScreen } from '../../AwaitingScreenVerifier';
+import { renderSeenPaneScreen, type FolderTrustSession } from '../../folderTrustState';
+import { enqueueSnapshotJob, generateTextSnapshot } from '../../HeadlessSnapshot';
+import { RingBuffer } from '../../RingBuffer';
+import { noteScreenOutput } from '../../screenCheckpoint';
 import { UNKNOWN_CELL } from '../../sessionTextReplay';
+import { OutputModeTracker } from '../../util/outputModeTracker';
 import { parseAskPicker } from '../askPicker';
 import { questionOnScreen } from '../approvalKeystrokes';
 import { parsePlanPrompt, parseTerminalPrompt, terminalPromptAnswerability } from '../terminalPromptParse';
@@ -161,6 +167,30 @@ describe('a dialog with cells the read could not see', () => {
       decisionV2: { ticket: DECISION_V2_WEB_ANSWER, requestId: '01J00000000000000000000000', formFingerprint: record.formFingerprint!, action: 'approve-manual' },
     } as Parameters<typeof t.registry.resolve>[0])).toMatchObject({ ok: false });
     expect(t.h.writes).toEqual([]);
+  });
+
+  // Claude's fullscreen view draws no blank that is there already, so after
+  // hours of output a replay of the ring alone has seen none of them.
+  it.each([[true, 2], [false, undefined]])('in a long session reads them from the screen checkpoint (kept: %s)', async (kept, choices) => {
+    const ring = new RingBuffer(8192, 'node');
+    const modes = new OutputModeTracker();
+    const size = { cols: COLS, rows: ROWS.length };
+    const feed = async (text: string) => {
+      ring.write(Buffer.from(text));
+      modes.feed(text, ring.totalBytesWritten);
+      if (kept) noteScreenOutput(ring, modes, () => size);
+      await enqueueSnapshotJob(async () => undefined);
+    };
+    await feed('\x1b[?1049h\x1b[2J');
+    for (let i = 0; i < 600; i++) await feed(`\x1b[1;1H● line ${i}`.padEnd(40));
+    await feed(ROWS.flatMap((row, i) => [...row.matchAll(/\S+/g)].map((m) => `\x1b[${i + 1};${m.index + 1}H${m[0]}`)).join(''));
+    const pane = { meta: size, ptyProcess: size, ringBuffer: ring, bridge: { isMuted: false, outputModes: modes } } as unknown as FolderTrustSession;
+    expect((await renderPaneScreen(() => pane, generateTextSnapshot))!.unknown).toBeDefined();
+    const seen = (await renderSeenPaneScreen(() => pane, generateTextSnapshot))!;
+    expect(seen.unknown === undefined).toBe(kept);
+    expect(seen.mark).toBe(ring.totalBytesWritten);
+    expect(seen.rows.slice(20)).toEqual(ROWS.slice(20).map((row) => row.trimEnd()));
+    expect((await ask(make({ rows: seen.rows, ...(seen.unknown ? { unknown: seen.unknown } : {}) }), tool, input)).choices?.length).toBe(choices);
   });
 
   it('is not answerable with two plain Yes', () => {

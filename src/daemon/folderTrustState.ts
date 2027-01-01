@@ -448,6 +448,29 @@ async function renderScreenRead(
 }
 
 /**
+ * renderPaneScreen for a reader that must see every cell (an approval's
+ * dialog). Its replay of a ring that dropped bytes leaves cells unseen, among
+ * them every blank a fullscreen TUI had no need to draw: then the pane's
+ * screen checkpoint is read, which has them. Still `unknown` when there is none.
+ */
+export async function renderSeenPaneScreen(
+  live: () => FolderTrustSession | undefined,
+  snapshot: Snapshot,
+  opts: Parameters<typeof renderPaneScreen>[2] = {},
+): Promise<AwaitingFrame | null> {
+  const frame = await renderPaneScreen(live, snapshot, opts);
+  const session = live();
+  const ring = session ? checkpointRing(session.ringBuffer) : null;
+  if (!frame?.unknown || !session || !ring) return frame;
+  // As renderPaneScreen: neither a clear nor a resize away and back moves the byte count.
+  const generations = (): string => `${ring.clearGeneration}:${(ring as { geometryGeneration?: number }).geometryGeneration}`;
+  const before = generations();
+  const seen = await renderScreenRead(live, ring, session, snapshot).catch(() => null);
+  if (generations() !== before) return null;
+  return seen === null || seen === 'oversized' ? frame : seen;
+}
+
+/**
  * The mark a read is taken at (the ring's lifetime byte count, plus the held
  * output's for a muted session), and the pane it parses: the session itself,
  * or, while it is muted, its ring and the output held outside it. Null when a
