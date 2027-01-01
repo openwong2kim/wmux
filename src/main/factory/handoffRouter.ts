@@ -80,6 +80,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { atomicReadJSONSync, atomicWriteTextSync } from '../../daemon/util/atomicWrite';
+import { keepCopyOrMoveSync, moveAsideSync } from '../../daemon/util/atomicWrite/quarantine';
 import { answerWithoutQuestion, cardMarkNews, cardMarksOf, noteWordsShown, signedInStaysOut } from './conversationMarks';
 import { redactStoredSecretsDeep } from './secretRedaction';
 import { BOT_ID_RE, BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, delegatesFromConversation, isBotRole, isCoordinatorBot, type BotBinding, type BotProfile } from '../../shared/bot';
@@ -463,6 +464,9 @@ function callerRefs(value: unknown): ReturnType<typeof sanitizeRefs> {
 export class HandoffRouter {
   private readonly records = new Map<string, Handoff>();
   private lines = 0;
+  /** What the file holds and `records` does not: lines that could not be read,
+   *  or the whole file. Kept aside before a rewrite drops it. */
+  private unread = 0;
   private chain: Promise<unknown> = Promise.resolve();
   private offDecisions: (() => void) | null = null;
   /** Handoffs delivered per turn (`<wakeId>#<attempt>`). */
@@ -521,11 +525,12 @@ export class HandoffRouter {
   private load(): void {
     this.records.clear();
     this.lines = 0;
+    this.unread = 0;
     let text = '';
     try {
       text = fs.readFileSync(this.opts.file, 'utf8');
     } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') this.log('handoffs unreadable; starting empty', err);
+      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') this.keepUnreadable(err);
     }
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
@@ -534,14 +539,27 @@ export class HandoffRouter {
       try {
         raw = JSON.parse(line);
       } catch {
+        this.unread += 1;
         continue;
       }
       const h = parseHandoff(raw);
       if (h) this.records.set(h.id, h);
+      else this.unread += 1;
     }
     const before = this.records.size;
     this.prune();
     if (this.records.size < before || this.lines - this.records.size >= HANDOFF_STORE_LIMITS.COMPACT_SLACK) this.compact();
+  }
+
+  /** The file is there but cannot be read: moved aside, so that what is
+   *  written from now on neither fails on it nor replaces it. */
+  private keepUnreadable(err: unknown): void {
+    try {
+      this.log(`handoffs unreadable; moved to ${moveAsideSync(this.opts.file, `unreadable: ${String(err)}`)}, starting empty`, err);
+    } catch (moveErr) {
+      this.unread = 1;
+      this.log(`handoffs unreadable and not moved aside (${String(moveErr)}); starting empty, and the file is not rewritten`, err);
+    }
   }
 
   private prune(): void {
@@ -561,6 +579,12 @@ export class HandoffRouter {
   private compact(): void {
     try {
       fs.mkdirSync(path.dirname(this.opts.file), { recursive: true });
+      if (this.unread > 0) {
+        // Throws when it cannot be kept: the file then stays as it is.
+        keepCopyOrMoveSync(this.opts.file, `${this.unread} part(s) could not be read`);
+        this.log('handoffs: a copy with the lines that could not be read is kept in corrupted/');
+        this.unread = 0;
+      }
       const text = [...this.records.values()].map((h) => JSON.stringify(h)).join('\n');
       atomicWriteTextSync(this.opts.file, text ? `${text}\n` : '');
       this.lines = this.records.size;

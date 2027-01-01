@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import nodeFs from 'node:fs';
 import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -901,6 +902,67 @@ describe('ask_person', () => {
     expect(restarted.router.get(second.handoffId)!.status).toBe('delivered');
     expect(restarted.wakes).toHaveLength(1);
     expect(loadWorkspaceDecisions('ws1', dir).map((d) => d.question)).toEqual(['second']);
+  });
+});
+
+describe('a handoffs file that cannot be read', () => {
+  const file = () => path.join(dir, 'factory', HANDOFFS_FILENAME);
+  const kept = () => fs.readdirSync(path.join(dir, 'factory', 'corrupted')).map((n) => path.join(dir, 'factory', 'corrupted', n));
+  const ask = async (h: Harness, b: BotProfile, title: string) => {
+    const r = await h.router.askPerson(binding(b), { title, body: '', threadId: `task:${title}` as ThreadId });
+    if (!r.ok) throw new Error(r.message);
+    return r.handoffId;
+  };
+
+  it('is moved aside before anything is written, and new questions are stored', async () => {
+    const lead = bot('ws1', 'lead');
+    // A folder in its place: no read works on it, on any system.
+    fs.mkdirSync(file(), { recursive: true });
+    fs.writeFileSync(path.join(file(), 'inside'), 'old');
+    const h = await harness([lead]);
+    expect(kept()).toHaveLength(1);
+    expect(fs.readFileSync(path.join(kept()[0], 'inside'), 'utf8')).toBe('old');
+    const id = await ask(h, lead, 'q1');
+    h.router.dispose();
+    expect((await harness([lead])).router.get(id)?.status).toBe('delivered');
+  });
+
+  it.each([
+    ['a line that is no JSON', '{"version":1,"id":"h-to'],
+    ['a record this version does not know', JSON.stringify({ version: 2, id: 'h-new' })],
+  ])('%s is kept in a copy when the file is rewritten, once', async (_what, line) => {
+    const lead = bot('ws1', 'lead');
+    const h = await harness([lead]);
+    const id = await ask(h, lead, 'q1');
+    h.router.dispose();
+    const last = fs.readFileSync(file(), 'utf8').trim().split('\n').at(-1) as string;
+    const before = `${line}\n${`${last}\n`.repeat(HANDOFF_STORE_LIMITS.COMPACT_SLACK + 2)}`;
+    fs.writeFileSync(file(), before);
+    const h2 = await harness([lead]);
+    expect(h2.router.get(id)?.status).toBe('delivered');
+    expect(fs.readFileSync(file(), 'utf8').trim().split('\n')).toHaveLength(1);
+    expect(kept().map((p) => fs.readFileSync(p, 'utf8'))).toEqual([before]);
+    h2.router.dispose();
+    await harness([lead]);
+    expect(kept()).toHaveLength(1);
+  });
+
+  it('that can be neither moved nor copied is never rewritten', async () => {
+    const lead = bot('ws1', 'lead');
+    const h = await harness([lead]);
+    await ask(h, lead, 'q1');
+    h.router.dispose();
+    const last = fs.readFileSync(file(), 'utf8').trim().split('\n').at(-1) as string;
+    const before = `not json\n${`${last}\n`.repeat(HANDOFF_STORE_LIMITS.COMPACT_SLACK + 2)}`;
+    fs.writeFileSync(file(), before);
+    vi.spyOn(nodeFs, 'copyFileSync').mockImplementation(() => { throw new Error('disk full'); });
+    vi.spyOn(nodeFs, 'renameSync').mockImplementation(() => { throw new Error('busy'); });
+    try {
+      await harness([lead]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(fs.readFileSync(file(), 'utf8')).toBe(before);
   });
 });
 
