@@ -34,7 +34,8 @@ describe('the question about a stopped task', () => {
     expect(title).toBe(`같은 실패 두 번, 멈춤: ${TITLE}`);
     const answered = ownerCardText({ kind: 'fact', actor: { kind: 'system' }, title: 'x', notice: { code: 'handoff.sent', args: { hop: 'answer', to: 'Dev', title: gateStopQuestion(row(), 3).title } } }, [], undefined, t);
     expect(answered.title).toContain(title);
-    expect(body).toContain('답하시면 봇이 다시 시도할 수 있어요. 쓰신 내용은 작업자에게 전달돼요.');
+    expect(body).toContain(`\`npm test\` 검사가 커밋 2개에서 연달아 똑같이 실패해서(종료 코드 2) "${TITLE}"(할 일 #3) 작업을 멈췄어요. 답하시기 전에는 봇이 워커에게 다시 시키지 않아요.`);
+    expect(body).toContain('답하시면 봇이 다시 시도할 수 있어요. 쓰신 내용은 워커에게 전달돼요.');
   });
 
   it.each(['ko', 'pl', 'zh'] as const)('keeps in %s the command, the numbers, the task\'s name and the output, and no English of its own', (locale) => {
