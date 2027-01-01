@@ -130,6 +130,7 @@ import {
   type FanoutPreset,
 } from '../../../shared/fanoutPreset';
 import { childScopeWithin, validateFanoutTaskGraph, type FanoutTaskGraph } from '../../../shared/fanoutTaskGraph';
+import { unreadEntry } from '../../../shared/agreedFiles';
 import { agentRow } from '../../../shared/agentIdentity';
 import { machineHealthSpawnGate, type SpawnGateVerdict } from '../../health/spawnGate';
 import { noteUsageReserveHeld, usageReserveHoldForAccount, usageReserveHoldForWorkspace, usageReserveRefusalText, type UsageReserveHold } from '../../usage/usageReserve';
@@ -2001,6 +2002,10 @@ export function registerFanOutRpc(
     if ('error' in parsed) return deny('INVALID_ARGUMENT', parsed.error);
     const graph = validateFanoutTaskGraph(params['files'], params['dependsOn'], parsed.titles.length);
     if ('error' in graph) return deny('INVALID_ARGUMENT', graph.error);
+    // A bot task's push is held to its files (worktask/agreedFiles.ts): one
+    // main could not read then is refused now.
+    const unread = bot ? graph.files.flatMap((files, k) => files.map((f) => ({ k, why: unreadEntry(f) }))).find((u) => u.why) : undefined;
+    if (unread) return deny('INVALID_ARGUMENT', `files[${unread.k}]: ${unread.why}`);
     // A task fanning out again gives each child only a part of its own write
     // scope (#3021). Reached only once the depth check allowed the call.
     if (nested) {

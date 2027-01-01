@@ -589,7 +589,8 @@ export interface BotWorkerMessageParams {
  *  worker's prompt; `held` when the gated delivery gave up (someone kept
  *  typing, the pane stayed busy) and nothing was typed. */
 export type BotWorkerMessageResult =
-  | { ok: true; status: 'delivered'; taskId: string }
+  /** `note`: what the message's `add files:` line did (main/factory/taskFiles.ts). */
+  | { ok: true; status: 'delivered'; taskId: string; note?: string }
   | { ok: false; code: 'held' | 'not_found' | 'not_running' | 'rate_limited' | 'invalid_argument' | 'factory_off' | 'not_now' | 'not_started' | 'not_authorized'; message: string };
 
 export const BOT_WORKER_MESSAGE_LIMITS = {

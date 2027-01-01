@@ -3160,17 +3160,35 @@ flat fill, one control (owner decision 2026-12-31). Sizes and gaps are the
   asks and runs its own default model.
 - **An approval** is a filled card (20px radius) pinned on the composer, one at
   a time ("1 of 3"): "Needs you" in `--attention-text`, the question (15px,
-  600), the exact command, path or request raised to the page's colour, one line
-  of warning when there is one, then Deny on the left and Allow on the right,
-  44px high, sharing the width. Details holds the rest (the change, the folder,
-  the keys). A request or a change held only in part says so. Orange is never a
-  border. A destructive command warns in red, its Allow is red on a light red
-  fill, and Deny is the solid default. The composer stays under it: from the
-  card, the transcript or an empty composer Esc denies and Cmd/Ctrl+Enter
-  allows, except that a destructive call has no allow key. Buttons wait a moment
-  before they take a press; an answer leaves a muted receipt on its row. A
-  question from the agent has the same grammar in the transcript, its options as
-  filled rows.
+  600), the whole request raised to the page's colour, one line of warning when
+  there is one, then Deny on the left and Allow on the right, 44px high, sharing
+  the width. The request is shown as it will run: a command apart from what it
+  runs with, an input by its fields under small muted names, a character nobody
+  would see as its code point, a line end of a command as a small muted ↵ (a
+  wrapped line has none). A file's path and the short fields stand above the
+  long ones. The text takes up to half the pane (420px at most), then scrolls.
+  **The right button is never a dead end.** An ordinary request can be allowed
+  with lines still below; "12 more lines below" under the text says so, in the
+  main text colour, and scrolls when pressed. Where the end counts the button
+  says "Read to the end": one press loads the rest and goes there, then the same
+  button is Allow, after the press delay again. The end counts for a request too
+  long for the card, a red one, a connector call, a permissions request, a
+  change of several files, a command or an edit with more than its usual
+  options, one that is not known to be complete, a text with hidden characters
+  or a wide gap, and any request where the card has room for fewer than six
+  lines;
+  the notes and warnings always have to be on the screen. A failed load is one
+  line above the buttons and "Try again" on the button. Deny never moves. A request that
+  may not be complete says why. Details holds the folder and the keys. Orange is
+  never a border. A destructive command, one that runs outside the sandbox, or a change to a
+  file that runs by itself (a git hook, an agent's settings, a CI workflow)
+  warns in red, its Allow is red on a light red fill, and Deny is the solid
+  default. The composer stays under it: from the card, the transcript or an
+  empty composer Esc denies and Cmd/Ctrl+Enter does what the right button does,
+  except that a red request has no allow key. Buttons wait a moment before they
+  take a press, and a key held down is none; an answer leaves
+  a muted receipt on its row. A question from the agent has the same grammar in
+  the transcript, its options as filled rows.
 - **An error** is one readable line with a red cross, the raw text behind
   Details, and Retry on the last one.
 - **Header.** On a chat pane the Terminal / Chat switch sits on a track and the

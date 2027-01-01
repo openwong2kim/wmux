@@ -140,6 +140,7 @@ export function inboxItems(p: InboxSourcePorts): InboxGathered {
           botId: c.actor.botId,
           workspaceId: c.workspaceId,
           cardKind: c.kind,
+          ...(c.kind === 'question' && c.notice ? { notice: c.notice } : {}),
           ...(isGuestSourcedCard(c) ? { outside: true as const } : {}),
           ...workItemLabel(c, workItemsOf.get(c.actor.botId) ?? null),
           target: { kind: 'card', workspaceId: c.workspaceId, threadId: c.threadId, cardId: c.id },

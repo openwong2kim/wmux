@@ -4,9 +4,10 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BotBinding, BotProfile } from '../../../shared/bot';
 import type { Connector } from '../../../shared/botConnector';
+import type { LedgerEntry } from '../../../shared/ledger';
 import { ApprovalService, KEY_ASKS_PER_BOT, type ApprovalWake } from '../approvals';
 import type { BotNoticeInput } from '../botNotices';
 import { setConnectorStore, type ConnectorStore } from '../connectorStore';
@@ -19,6 +20,7 @@ import { __resetRedactedSecretsForTesting } from '../secretRedaction';
 import { SecretStore, type SecretCrypto } from '../secretStore';
 import { SecretUseLog } from '../vaultLog';
 import { onVaultLocked, setVaultLocked } from '../vaultLock';
+import { WorkerMessageLimiter, deliverWorkerMessage } from '../workerMessage';
 
 const WS = 'ws-1';
 const BOT: BotBinding = { workspaceId: WS, botId: 'bot-0000000a', role: 'lead' };
@@ -573,6 +575,38 @@ describe('a key that asks first', () => {
       expect(above('three')).toBeUndefined();
     } finally {
       setSavedTextFolders(null);
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('a list the owner read on a card grows only by a message whose own card shows the added paths and that they allowed', async () => {
+    const r = rig();
+    const { svc, asks } = r.start();
+    setConversationMarkSaver(async () => undefined);
+    const task = { id: 'wtask-1', taskWorkspaceId: 'ws-t', title: 'Fix', status: 'input_required', dispatch: { origin: { kind: 'bot', botId: BOT.botId, tainted: true }, files: ['src'], filesShown: true } } as unknown as LedgerEntry;
+    const addFiles = vi.fn(async () => null);
+    const say = (text: string) => deliverWorkerMessage({
+      row: () => task, livePane: async () => 'pty-1', submit: async () => true, botName: () => 'Desk', addFiles,
+      senderTainted: () => true, senderSignedIn: () => false, senderWakeId: () => 'w-1', guestOfWake: () => false, noteFolders: async () => true,
+      askWords: (botId, w, about) => asks.words(botId, w, about),
+    }, new WorkerMessageLimiter(), BOT.botId, { taskId: 'wtask-1', text });
+    try {
+      startConversation(BOT.botId, { tainted: true, signedIn: false }, { fresh: true });
+      const text = `Yes, go on.\n${'why '.repeat(300)}\nadd files: docs/a.md, lib/*.ts`;
+      // No card for these words yet: they go, and add nothing.
+      expect(await say(text)).toMatchObject({ ok: true, note: expect.stringContaining('added nothing') });
+      await noteConversationSaved(BOT.botId, ['connectedRead'], ['/docs']);
+      expect(await say(text)).toMatchObject({ ok: false, code: 'not_now' });
+      expect(addFiles).not.toHaveBeenCalled();
+      const [card] = pending(svc);
+      expect(card.keyUse?.tasks).toEqual([{ title: 'Fix', text }]);
+      svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop');
+      // Other paths are other words.
+      expect(await say(text.replace('docs/a.md', 'docs/b.md'))).toMatchObject({ ok: false, code: 'not_now' });
+      expect(await say(text)).toMatchObject({ ok: true, note: expect.stringContaining('docs/a.md, lib/*.ts') });
+      expect(addFiles).toHaveBeenCalledExactlyOnceWith('wtask-1', ['docs/a.md', 'lib/*.ts']);
+    } finally {
+      setConversationMarkSaver(null);
       __resetConversationMarksForTesting();
     }
   });

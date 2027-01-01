@@ -282,6 +282,32 @@ describe('what an approval asks', () => {
     expect(without).not.toHaveProperty('overflow');
   });
 
+  it('has a row of its own while another request of the same call waits, also when it is raised again', () => {
+    const ask = (requestId: string, text: string, callId?: string): HarnessEvent => ({ type: 'approval.requested', requestId, title: 'Bash', kind: 'execute', ...(callId ? { callId } : {}), request: request(text) });
+    const waiting = (session: Session) => session.blocks.flatMap((b) => (b.approval && !b.approval.decided ? [[b.approval.requestId, b.approval.request?.text]] : []));
+    const events = stampAll([
+      ...started, ask('r1', 'one', 't1'), ask('r2', 'two', 't1'), ask('r2', 'two again', 't1'), ask('r1', 'one again', 't1'), ask('r3', 'three'), ask('r3', 'three again'),
+      { type: 'approval.resolved', requestId: 'r2', decision: 'deny' }, { type: 'approval.resolved', requestId: 'r1', decision: 'allow' },
+    ]);
+    const all = applyHarnessEvents(base(), events.slice(0, 8));
+    expect(waiting(all)).toEqual([['r1', 'one again'], ['r2', 'two again'], ['r3', 'three again']]);
+    expect(all.blocks).toHaveLength(4);
+    const settled = applyHarnessEvents(all, events.slice(8));
+    expect(settled.blocks.map((b) => b.approval?.decided)).toEqual([undefined, 'allow', 'deny', undefined]);
+    // A view that holds only the transcript's end makes the same rows, or is sent a new snapshot.
+    const before = applyHarnessEvents(base(), events.slice(0, 3));
+    const after = applyHarnessEvents(before, events.slice(3, 5));
+    expect(blockChangeFrom(before, after)).toBe(2);
+    expect(applyHarnessEvents({ ...before, blocks: before.blocks.slice(2) }, events.slice(3, 5)).blocks).toEqual(after.blocks.slice(2));
+  });
+
+  it('takes the row of its call again once the earlier request is answered', () => {
+    const ask = (requestId: string): HarnessEvent => ({ type: 'approval.requested', requestId, title: 'Bash', kind: 'execute', callId: 't1', request: request(requestId) });
+    const session = applyHarnessEvents(base(), stampAll([...started, ask('r1'), { type: 'approval.resolved', requestId: 'r1', decision: 'allow' }, ask('r2')]));
+    expect(session.blocks).toHaveLength(2);
+    expect(card(session).approval).toMatchObject({ requestId: 'r2', request: request('r2') });
+  });
+
   it('is dropped, with its cut mark, however the request settles', () => {
     const settles: HarnessEvent[] = [
       { type: 'approval.resolved', requestId: 'r1', decision: 'allow' },

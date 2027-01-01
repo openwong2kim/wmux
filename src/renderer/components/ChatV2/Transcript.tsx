@@ -17,8 +17,8 @@ import { useT } from '../../hooks/useT';
 import { toPlatformClipboardText } from '../../../shared/clipboardText';
 
 export interface TranscriptActions {
-  answer(requestId: string, decision: 'allow' | 'deny', answers?: FormAnswers): Promise<boolean>;
-  body(blockId: string, field: 'text' | 'detail' | 'output', offset?: number): Promise<BodyRead | null>;
+  answer(requestId: string, decision: 'allow' | 'deny', answers?: FormAnswers, digest?: string): Promise<boolean>;
+  body(blockId: string, field: 'text' | 'detail' | 'output' | 'request', offset?: number, digest?: string): Promise<BodyRead | null>;
   /** Send the failed turn's prompt again; only the newest error offers it (`retryId`). */
   retry?: () => Promise<boolean>;
   retryId?: string;
@@ -360,6 +360,9 @@ export function callLabel(block: Block, state: ToolState, cwd: string): CallLabe
   // A command reads exactly as it ran; only paths in other titles are shortened to the chat's directory.
   const raw = (tool?.title || block.text || tool?.kind || 'Tool').trim();
   const title = family === 'command' ? raw : relativeToCwd(raw, cwd);
+  // A connector's call is named by its tool: a command in its input is not one the agent's shell runs.
+  const connector = block.approval?.request?.tool.startsWith('mcp__') ? block.approval.request.tool : undefined;
+  if (connector) return { verb: S.waitingForApproval, object: connector, mono: true };
   if (block.approval && !block.approval.decided) return { verb: S.waitingForApproval, object: preview?.command ?? title, mono: family !== 'other' };
   // A call the owner denied never ran: it says so, instead of reading as run.
   if (block.approval?.decided === 'deny') return { verb: S.denied, object: preview?.command ?? title, mono: family !== 'other' };
@@ -383,10 +386,13 @@ const READABLE_TITLE = /^(Read|List|Find|Search|Edit|Write|Delete|Move|Fetch|Ski
  * What a command printed: the preview's output, else the result detail. The
  * detail starts as the request ("Bash: git add .") and keeps it when the
  * command printed nothing, so a detail that is just the request is no output.
+ * `omitted`: the command was too long to be sent along, so there is none to
+ * compare with and the tool's name tells.
  */
-export function shellOutput(output: string | undefined, detail: string | undefined, command: string | null): string {
+export function shellOutput(output: string | undefined, detail: string | undefined, command: string | null, omitted = false): string {
   if (output) return output;
   if (!detail) return '';
+  if (omitted && /^(?:Bash|PowerShell|Shell): /.test(detail)) return '';
   const request = /^[\w.-]+: ([\s\S]*)$/.exec(detail);
   return request && command && command.startsWith(request[1]) ? '' : detail;
 }
@@ -400,7 +406,7 @@ function ToolRow({ block, state, cwd, actions, findActive, enter, inRun }: { blo
   const family = toolFamily(block);
   const shell = family === 'command';
   const command = shell ? preview?.command ?? (!preview && !READABLE_TITLE.test(title) ? title : null) : null;
-  const output = shell ? shellOutput(preview?.output, tool?.detail, command) : '';
+  const output = shell ? shellOutput(preview?.output, tool?.detail, command, preview?.commandOmitted) : '';
   const stats = family === 'edit' ? diffStats(block) : null;
   const hasBody = shell ? !!(output || block.overflow?.output || block.overflow?.detail) : !!(preview?.lines?.length || preview?.output || tool?.detail);
   // A call held for the owner's answer is not running yet: it waits (its card is pinned over the composer).

@@ -8,12 +8,12 @@
 //   - the fileChange item carries the diff; its approval request does not;
 //   - `decline` skips the tool and the turn goes on; `cancel` skips it and
 //     interrupts the turn; a reply the server cannot parse skips the tool too.
-import { CHATV2_APPROVAL_REQUEST_MAX_BYTES, utf8Bytes } from '../../../../shared/chatv2/limits';
+import { utf8Bytes } from '../../../../shared/chatv2/limits';
 import type { ToolPreview, ToolPreviewLine } from '../../../../shared/chatv2/session';
 import { MAX_LINE_CHARS, MAX_PREVIEW_LINES } from '../../../../shared/chatv2/preview';
 import type { UserQuestion } from '../../../../shared/chatv2/userQuestion';
 import { TERMINAL_PROMPT_SUMMARY_MAX } from '../../../approvals/terminalPrompt';
-import { fieldLine, type ApprovalText } from '../approvalRequest';
+import { canBeShown, fieldLine, type ApprovalText } from '../approvalRequest';
 import type { PhoneFileEdit } from '../phoneRequest';
 import { asRecord } from '../claude/claudeProtocol';
 
@@ -294,7 +294,7 @@ export function commandRequest(params: Record<string, unknown>, cwd: string): Ap
   if (params.additionalPermissions != null) lines.push(fieldLine('additionalPermissions', params.additionalPermissions, incomplete));
   const unknown = unknownParams(params, known);
   if (unknown.length) incomplete.push('unknown-field');
-  return { tool: input ? 'Shell input' : 'Shell', text: [...lines, ...unknown].join('\n') || 'No command was given', incomplete };
+  return { tool: input ? 'Shell input' : 'Shell', text: [...lines, ...unknown].join('\n') || 'No command was given', incomplete, ...(command.trim() ? { command } : {}) };
 }
 
 /** The changes as a phone is told them: files and sizes, and what else the request asks. */
@@ -341,7 +341,7 @@ export function fileChangeParams(params: Record<string, unknown>): { lines: stri
  */
 export function fileChangeRequest(changes: CodexFileChange[], params: { lines: string[]; unknown: boolean }): ApprovalText {
   const whole = fileChangeText(changes, params, false);
-  if (utf8Bytes(whole.text) <= CHATV2_APPROVAL_REQUEST_MAX_BYTES || !changes.some((change) => change.kind === 'delete' && change.diff)) return whole;
+  if (canBeShown(whole.text) || !changes.some((change) => change.kind === 'delete' && change.diff)) return whole;
   return fileChangeText(changes, params, true);
 }
 

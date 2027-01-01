@@ -998,6 +998,7 @@ export function claudeApprovalText(
     tool: toolName,
     text: lines.join("\n"),
     incomplete,
+    ...(command ? { command } : {}),
     // A string is not the known shape (`unknown-field`), but it still asks.
     unsandboxed: unsandboxed === true || unsandboxed === "true",
   };

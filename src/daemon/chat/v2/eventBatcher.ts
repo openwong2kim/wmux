@@ -106,7 +106,8 @@ const DELTA_PIECE_BYTES = 15 * 1024;
  * near CHATV2_MAX_EVENT_BYTES. The text cuts are larger than the fold's own
  * caps. The daemon's capped fold and every renderer fold the same bounded
  * event, so they agree; only the uncapped shadow fold (for `bodies`) gets the
- * full event.
+ * full event. A command that does not fit is left out, never shortened: a part
+ * of it reads as another command.
  */
 export function boundEvent(event: HarnessEvent): HarnessEvent[] {
   if (event.type === 'message.delta' || event.type === 'reasoning.delta') {
@@ -121,13 +122,17 @@ export function boundEvent(event: HarnessEvent): HarnessEvent[] {
     case 'agent.step':
     case 'approval.requested': {
       const bounded = { ...event } as Record<string, unknown>;
-      if (typeof bounded.title === 'string') bounded.title = cut(bounded.title, 1024);
+      if (typeof bounded.title === 'string' && utf8Bytes(bounded.title) > 1024) bounded.title = `${cut(bounded.title, 1024)}…`;
       if (typeof bounded.text === 'string') bounded.text = cut(bounded.text, 8 * 1024);
       if (typeof bounded.detail === 'string') bounded.detail = cut(bounded.detail, 12 * 1024);
       const preview = bounded.preview as Record<string, unknown> | undefined;
+      const command = preview?.command;
       if (preview) {
+        const { command: _long, ...rest } = preview;
         bounded.preview = {
-          ...preview,
+          ...rest,
+          ...(typeof preview.title === 'string' ? { title: cut(preview.title, 1024) } : {}),
+          ...(typeof preview.query === 'string' ? { query: cut(preview.query, 1024) } : {}),
           ...(typeof preview.output === 'string' ? { output: cut(preview.output, 8 * 1024) } : {}),
           ...(Array.isArray(preview.lines)
             ? { lines: (preview.lines as Array<{ text: string }>).slice(0, 200).map((line) => ({ ...line, text: truncateUtf8(line.text, 512) })) }
@@ -137,6 +142,11 @@ export function boundEvent(event: HarnessEvent): HarnessEvent[] {
       // `bytes` still tells the fold that there is more.
       const request = bounded.request as { text: string } | undefined;
       if (request) bounded.request = { ...request, text: truncateUtf8(request.text, CHATV2_APPROVAL_REQUEST_BYTES) };
+      if (typeof command === 'string') {
+        const short = bounded.preview as Record<string, unknown>;
+        bounded.preview = { ...short, command };
+        if (utf8Bytes(JSON.stringify(bounded)) > CHATV2_MAX_EVENT_BYTES) bounded.preview = { ...short, commandOmitted: true };
+      }
       return [bounded as HarnessEvent];
     }
     case 'plan':

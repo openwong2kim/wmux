@@ -286,6 +286,13 @@ describe('the Inbox', () => {
     expect(item(CARD)?.textContent).toContain('No longer needs you.');
   });
 
+  it('a question main words shows its words from the notice, not the stored title', async () => {
+    rows = rows.map((r) => (r.key === CARD ? { ...r, title: 'stored English', notice: { code: 'gate.stopped', args: { title: 'Fix the README' } } } : r));
+    act(() => { botEvent?.(); });
+    await vi.waitFor(() => expect(item(CARD)?.textContent).toContain('Same failure twice, stopped: Fix the README'), { timeout: 5_000 });
+    expect(item(CARD)?.textContent).not.toContain('stored English');
+  });
+
   it('Enter on bot news reads it and opens the work item in its Work panel', async () => {
     rows = rows.map((r) => (r.key === ITEM ? { ...r, read: false } : r));
     act(() => { botEvent?.(); });

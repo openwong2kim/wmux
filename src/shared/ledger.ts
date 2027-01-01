@@ -143,6 +143,24 @@ export interface LedgerEntry {
    *  (main/metadata/prGradeHost.ts). Written by main only, never from a
    *  worker's word; absent while none was graded. */
   prGrades?: Record<string, LedgerPrGrade>;
+  /** The gate failure the task had last, when it can come back
+   *  (daemon/ledger/sameFailure.ts). Absent after a pass or an answer. */
+  sameFailure?: LedgerSameFailure;
+}
+
+/** A gate failure and on how many commits in a row it was the same. */
+export interface LedgerSameFailure {
+  /** A hash of the command and the end of its output. Not for showing. */
+  key: string;
+  /** The last commit it was found on. */
+  headSha: string;
+  times: number;
+  /** Epoch ms of that run (LedgerGateResult.at). */
+  at: number;
+  /** The owner is asked, and until they answer the bot does not send the
+   *  worker on (main/factory/gateStop.ts). `askId`: that question's handoff. */
+  stopped?: true;
+  askId?: string;
 }
 
 /** How a PR's checks stood when main last read them:
@@ -385,9 +403,15 @@ export interface LedgerDispatch {
   root?: string;
   ancestors?: string[];
   depth?: number;
-  /** A nested task's write scope as stored (normalized, repo-relative),
-   *  written with the fields above. Stored only; not enforced here. */
+  /** The files the task agreed to touch (normalized, repo-relative), as given
+   *  at its start; never changed after. Main refuses to push a bot's task that
+   *  changed others (main/worktask/agreedFiles.ts). Absent = no list. */
   files?: string[];
+  /** The owner read `files` on a card before the task started: only a message
+   *  they allow on its own card adds to it. */
+  filesShown?: true;
+  /** What the bot added to `files` later, each time apart (epoch ms). */
+  filesAdded?: { files: string[]; at: number }[];
 }
 
 /** The bot fan-out preset of a research task: no repository, no worktree,

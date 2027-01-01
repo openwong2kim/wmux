@@ -75,15 +75,18 @@ import {
   LEDGER_POOL_ATTEMPTS_MAX,
   LEDGER_POOL_REFUSALS_MAX,
   type LedgerRemoteWaiting,
+  type LedgerSameFailure,
   type LedgerStatus,
 } from '../../shared/ledger';
 import { sanitizeConversationFolders } from '../../shared/room';
 import { sanitizeRoutineRun } from '../../shared/wake';
+import { copySameFailure, nextSameFailure } from './sameFailure';
 import { sanitizeTaskCriteria, gradeNonCodeEvidence } from '../../shared/nonCodeTaskEvidence';
 import { A2A_REMOTE_MESSAGE_ID_RE, parseA2aRemoteProgress } from '../../shared/a2aRemote';
 import { SPAWN_BASE_NOTE_MAX } from '../../shared/a2aSpawn';
 import { MAX_FANOUT_DEPTH } from '../../shared/fanoutTaskCaps';
 import { FANOUT_SCOPE_ENTRY_MAX_CHARS, FANOUT_SCOPE_MAX_ENTRIES } from '../../shared/fanoutTaskGraph';
+import { allowedFilesOf } from '../../shared/agreedFiles';
 import type { CompletionEvidence } from '../../shared/types';
 
 export const LEDGER_FILENAME = 'task-ledger.jsonl';
@@ -336,11 +339,19 @@ function copyDispatch(d: LedgerDispatch): LedgerDispatch {
       ? { ancestors: [...d.ancestors] }
       : {}),
     ...(typeof d.depth === 'number' && Number.isInteger(d.depth) && d.depth >= 1 && d.depth <= 8 ? { depth: d.depth } : {}),
-    ...(Array.isArray(d.files) && d.files.length > 0 && d.files.length <= FANOUT_SCOPE_MAX_ENTRIES
-      && d.files.every((f) => typeof f === 'string' && f.length > 0 && f.length <= FANOUT_SCOPE_ENTRY_MAX_CHARS && !/\p{Cc}/u.test(f))
-      ? { files: [...d.files] }
-      : {}),
+    ...(isFileList(d.files) ? { files: [...d.files] } : {}),
+    ...(d.filesShown === true ? { filesShown: true as const } : {}),
+    ...((() => {
+      const added = Array.isArray(d.filesAdded) ? d.filesAdded.filter((a) => isFileList(a?.files) && Number.isFinite(a.at)).slice(0, FANOUT_SCOPE_MAX_ENTRIES) : [];
+      return added.length > 0 ? { filesAdded: added.map((a) => ({ files: [...a.files], at: a.at })) } : {};
+    })()),
   };
+}
+
+/** A task's list of files as main stores it. */
+function isFileList(v: unknown): v is string[] {
+  return Array.isArray(v) && v.length > 0 && v.length <= FANOUT_SCOPE_MAX_ENTRIES
+    && v.every((f) => typeof f === 'string' && f.length > 0 && f.length <= FANOUT_SCOPE_ENTRY_MAX_CHARS && !/\p{Cc}/u.test(f));
 }
 
 /** A workspace id as a nested task's lineage records it. */
@@ -520,6 +531,11 @@ function withCheckedPrGrades(e: LedgerEntry): LedgerEntry {
   return rest;
 }
 
+/** The same for its `sameFailure`. */
+function withCheckedSameFailure(e: LedgerEntry): LedgerEntry {
+  return e.sameFailure === undefined ? e : { ...e, sameFailure: copySameFailure(e.sameFailure) };
+}
+
 function isOrphanShape(v: unknown): v is OrphanedEvent {
   if (!v || typeof v !== 'object') return false;
   const o = v as Record<string, unknown>;
@@ -645,7 +661,9 @@ export class TaskLedger {
         // gets the dispatch once; a recorded dispatch is never replaced,
         // except the reconciler's own (origin only) by the full one.
         if (input.dispatch && (!existing.dispatch || (existing.dispatch.reconciled === true && input.dispatch.reconciled !== true))) {
-          const entry: LedgerEntry = this.redact({ ...existing, dispatch: copyDispatch(input.dispatch) });
+          // What the bot added to its list meanwhile stays.
+          const added = existing.dispatch?.filesAdded;
+          const entry: LedgerEntry = this.redact({ ...existing, dispatch: copyDispatch({ ...input.dispatch, ...(added ? { filesAdded: added } : {}) }) });
           await this.append({ op: 'entry', entry });
           this.entries.set(entry.id, entry);
           return entry;
@@ -905,6 +923,7 @@ export class TaskLedger {
       const bounded = boundGate(this.redact(gate));
       const updated: LedgerEntry = this.redact({
         ...entry,
+        sameFailure: nextSameFailure(entry.sameFailure, bounded),
         gate: entry.status === 'review_requested' ? { ...bounded, reportRev: entry.reportedAtRev ?? entry.rev } : bounded,
         rev: entry.rev + 1,
         updatedAt: this.now(),
@@ -1070,6 +1089,26 @@ export class TaskLedger {
     });
   }
 
+  /** Files a bot lets its task change beside those agreed at the start
+   *  (LedgerDispatch.filesAdded), kept apart from them with the time. No
+   *  status change, no rev bump, no transition event. Resolves with why not,
+   *  or null once the row holds them. */
+  addFiles(id: string, files: readonly string[], at: number): Promise<string | null> {
+    return this.serialize(async () => {
+      const entry = this.entries.get(id);
+      if (!entry?.dispatch?.files) return 'the task was started with no list of files';
+      const had = allowedFilesOf(entry.dispatch);
+      const fresh = files.filter((f) => !had.includes(f));
+      if (fresh.length === 0) return null;
+      if (had.length + fresh.length > FANOUT_SCOPE_MAX_ENTRIES) return `a task's list holds at most ${FANOUT_SCOPE_MAX_ENTRIES} entries; name a folder instead`;
+      const dispatch = copyDispatch({ ...entry.dispatch, filesAdded: [...(entry.dispatch.filesAdded ?? []), { files: fresh, at }] });
+      const updated: LedgerEntry = this.redact({ ...entry, dispatch });
+      await this.append({ op: 'entry', entry: updated });
+      this.entries.set(id, updated);
+      return null;
+    });
+  }
+
   /** A capped connection's call count for a bot task, counted by main's
    *  signed-in gateway (main/connectors/workerGateway.ts), merged in place
    *  (mergeConnectorCalls: never lowered). No status change, no rev bump, no
@@ -1116,6 +1155,22 @@ export class TaskLedger {
       await this.append({ op: 'entry', entry: updated });
       this.entries.set(id, updated);
       return { entry: updated, changed: true };
+    });
+  }
+
+  /** Change the row's sameFailure in place: `change` gets the kept one and
+   *  gives the new one, null for none, or undefined for no change. No status
+   *  change, no rev bump, no transition event. Resolves with whether it
+   *  changed. */
+  changeSameFailure(id: string, change: (kept: LedgerSameFailure) => LedgerSameFailure | null | undefined): Promise<boolean> {
+    return this.serialize(async () => {
+      const entry = this.entries.get(id);
+      const next = entry?.sameFailure ? change(entry.sameFailure) : undefined;
+      if (!entry || next === undefined) return false;
+      const updated: LedgerEntry = { ...entry, sameFailure: next ?? undefined };
+      await this.append({ op: 'entry', entry: updated });
+      this.entries.set(id, updated);
+      return true;
     });
   }
 
@@ -1345,14 +1400,14 @@ export class TaskLedger {
     switch (line.op) {
       case 'entry': {
         const e = (line as { entry?: unknown }).entry;
-        if (isEntryShape(e)) this.entries.set(e.id, withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e))));
+        if (isEntryShape(e)) this.entries.set(e.id, withCheckedSameFailure(withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e)))));
         return;
       }
       case 'snapshot': {
         const s = line as { entries?: unknown; orphans?: unknown };
         this.entries.clear();
         if (Array.isArray(s.entries)) {
-          for (const e of s.entries) if (isEntryShape(e)) this.entries.set(e.id, withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e))));
+          for (const e of s.entries) if (isEntryShape(e)) this.entries.set(e.id, withCheckedSameFailure(withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e)))));
         }
         this.orphans = Array.isArray(s.orphans) ? s.orphans.filter(isOrphanShape) : [];
         const lost = (line as { lostUpTo?: unknown }).lostUpTo;

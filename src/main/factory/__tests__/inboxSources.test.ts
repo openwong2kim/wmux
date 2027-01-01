@@ -44,6 +44,13 @@ describe('inboxItems', () => {
     expect(items[0]).toMatchObject({ key: `card:ws-1:${roomCards[0].id}`, target: { kind: 'card', workspaceId: 'ws-1', threadId: 'general', cardId: roomCards[0].id } });
   });
 
+  it('the question about a stopped task is a to-do that opens the task\'s thread, with the notice its words come from', () => {
+    const notice = { code: 'gate.stopped', args: { title: 'Fix the README' } };
+    const asked = card({ state: 'open', threadId: 'task:wtask-a1', refs: { taskId: 'wtask-a1' }, notice });
+    const { items } = inboxItems(ports({ roomCards: [asked] }));
+    expect(items).toEqual([expect.objectContaining({ todo: true, botId: 'bot-a', notice, target: { kind: 'card', workspaceId: 'ws-1', threadId: 'task:wtask-a1', cardId: asked.id } })]);
+  });
+
   it('lists only a bot\'s newest plan, and skips a removed bot\'s cards', () => {
     const old = card({ kind: 'plan', state: 'open', at: NOW - 5000 });
     const newer = card({ kind: 'plan', state: 'open', at: NOW - 100 });
