@@ -205,6 +205,9 @@ describe('what a task\'s report shows', () => {
     expect(view('review_requested', { summary: 'line one\nline two' })).toEqual({ text: 'line one\nline two', by: 'worker' });
     expect(view('input_required', { summary: 'stuck at the start', updatedBy: { kind: 'system', workspaceId: 'ws-1' } })).toMatchObject({ by: 'wmux' });
     expect(view('cancelled', { summary: 'not needed', updatedBy: { kind: 'brain', workspaceId: 'ws-1' } })).toMatchObject({ by: 'bot' });
+    // A status change without a summary keeps the words, and whose they are.
+    expect(view('cancelled', { summary: 'half done', summaryBy: 'worker', updatedBy: { kind: 'brain', workspaceId: 'ws-1' } })).toMatchObject({ by: 'worker' });
+    expect(view('completed', { summary: 'settled it', summaryBy: 'brain' })).toMatchObject({ by: 'bot' });
     // Main's mark before a merged task's summary is not the worker's.
     expect(view('completed', { summary: `${mergedMark(7)} moved the button`, completion: { source: 'merge', pr: 7 } })).toEqual({ text: 'moved the button', by: 'worker' });
   });
@@ -225,6 +228,8 @@ describe('what a task\'s report shows', () => {
     const graded = (headSha: string, reportRev = 4) => ({ gate: { ...PASS, headSha, reportRev } });
     expect(shown('completed', graded(A))).toEqual({ count: 2, paths: ['src/a', 'x'], outsideCount: 1, outside: ['x'] });
     expect(shown('completed', graded(B))).toBeUndefined();
+    // Graded, but on no commit wmux could name.
+    expect(shown('completed', { gate: { ...PASS, headSha: undefined, reportRev: 4 } })).toBeUndefined();
     // Not graded yet: the last push, unless an earlier report was graded on it.
     expect(shown('review_requested', {})).toMatchObject({ count: 2 });
     expect(shown('input_required', graded(B, 2))).toMatchObject({ outsideCount: 1 });

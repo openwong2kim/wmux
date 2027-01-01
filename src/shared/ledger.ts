@@ -99,6 +99,9 @@ export interface LedgerEntry {
   status: LedgerStatus;
   gate?: LedgerGateResult;
   summary?: string;
+  /** Who wrote `summary`: a status change without one keeps the words of the
+   *  one before. Absent on a row written before this was kept. */
+  summaryBy?: LedgerActorKind;
   /** Monotonic revision, +1 per accepted write. Every update names the
    *  `expectedRev` it read; the writer refuses a stale one (compare-and-swap),
    *  so two concurrent writers cannot both pass `canTransition` against the

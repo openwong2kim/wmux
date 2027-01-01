@@ -169,9 +169,10 @@ export async function agreedFilesRefusal(repo: Pick<TaskGitRepo, 'inRelay' | 'in
   return { ok: false, reason: 'outside-files', error: outsideFilesText(input, paths, outside.length, restore), outsideFiles: paths };
 }
 
+/** The names as git has them: the ledger masks them before it cuts any. */
 function changedRecord(sha: string, c: Compared): LedgerChangedFiles {
-  const shown = (paths: readonly ChangedPath[]): string[] => paths.slice(0, LEDGER_CHANGED_PATHS_MAX).map((p) => shownPath(p.path));
-  return { headSha: sha, count: c.changed.length, paths: shown(c.changed), outsideCount: c.outside.length, outside: shown(c.outside) };
+  const first = (paths: readonly ChangedPath[]): string[] => paths.slice(0, LEDGER_CHANGED_PATHS_MAX).map((p) => p.path);
+  return { headSha: sha, count: c.changed.length, paths: first(c.changed), outsideCount: c.outside.length, outside: first(c.outside) };
 }
 
 /** What `sha` changes, for a task whose push is held to no list: the same

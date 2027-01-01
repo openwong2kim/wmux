@@ -7879,6 +7879,7 @@ export const en = {
   'botsPage.report.signedIn': "This task used a signed-in connection, so its words are not shown here.",
   'botsPage.report.signedInAsks': "This task used a signed-in connection, so its question is only in its terminal.",
   'botsPage.report.evidence': "It marks {verified} of {total} results as verified.",
+  'botsPage.report.evidence.none': "It attached no results to verify.",
   'botsPage.report.seeQuestion': "See the question",
   'botsPage.report.ask.answer': "Answer through the bot",
   'botsPage.report.ask.answer.text': "My answer for “{title}”: ",

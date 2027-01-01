@@ -2368,6 +2368,27 @@ describe('Bots page', () => {
     expect(box.value).toBe('my draft\n\nPlease take “Add a flag” up again and tell me how it ends.');
   });
 
+  it('in a group a report\'s request goes to the bot whose task it is, two of one name included; in the thread panel it is put in that box', async () => {
+    const taskId = 'wtask-same-00000001';
+    const line = (threadId: RoomCard['threadId'], at: number) => card({ workspaceId: 'w1', threadId, actor: { kind: 'system' }, kind: 'fact', title: 'Task failed: Add a flag', refs: { taskId }, notice: { code: 'task.failed', args: { title: 'Add a flag' } }, at });
+    cards.push(line(`task:${taskId}`, 800), card({ workspaceId: 'w1', threadId: `task:${taskId}`, actor: { kind: 'bot', workspaceId: 'w1', botId: VERIFIER }, kind: 'status', title: 'I look into it', at: 810 }));
+    seedRooms();
+    bots = bots.map((r) => (r.bot.id === LEAD || r.bot.id === VERIFIER ? { ...r, bot: { ...r.bot, name: 'Dev' } } : r))
+      .map((r) => (r.bot.id === VERIFIER ? { ...r, tasks: [{ taskId, taskWorkspaceId: 't1', ownerWorkspaceId: 'w1', botId: VERIFIER, title: 'Add a flag', status: 'failed' as const, stage: 'failed' as const, updatedAt: Date.now() }] } : r));
+    await render(<BotsPage />);
+    act(() => q('[data-bots-row="group:grp-000000a1"]')!.click());
+    const report = q(`[data-bots-report="${taskId}"]`)!;
+    await act(async () => { report.querySelector<HTMLElement>('[data-report-ask="again"]')!.click(); });
+    await act(async () => { q('[data-testid="bots-composer-send"]')!.click(); });
+    expect(posted[0]).toMatchObject({ title: 'Please take “Add a flag” up again and tell me how it ends.', mentions: [VERIFIER] });
+    act(() => report.querySelector<HTMLElement>('[data-report-details-toggle]')!.click());
+    act(() => report.querySelector<HTMLElement>('[data-report-thread]')!.click());
+    const panel = q(`[data-bots-thread-panel="task:${taskId}"]`)!;
+    await act(async () => { panel.querySelector<HTMLElement>('[data-report-ask="again"]')!.click(); });
+    expect(panel.querySelector<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')!.value).toContain('Add a flag');
+    expect(q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')!.value).toBe('');
+  });
+
   it('a cleared open task whose folder was kept for uncommitted changes says so in the panel, with no Resume when its worker cannot resume', async () => {
     seedRooms();
     act(() => useStore.setState({ fanoutOrigin: {} } as never));

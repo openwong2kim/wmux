@@ -1219,7 +1219,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   the check with its command and commit, the changed files (counted when the
   branch is pushed, and only for the commit the report stands on; else "not
   compared", never 0), the pull request from the task's branch (named once, by its link) and its checks. A failed
-  check comes before the worker's words; a result about an earlier report is
+  check, an earlier report's too, comes before the worker's words, except a
+  question, which leads; a result about an earlier report is
   named as one. How much of its evidence is verified is the worker's claim, so
   it stands with the worker's words. **Folded** it is read at a glance, a done
   task in about 200px and a question in about 130px: two lines of the worker's

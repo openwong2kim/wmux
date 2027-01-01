@@ -7461,6 +7461,7 @@ export const ko = {
   'botsPage.report.signedIn': "로그인한 연결을 쓴 작업이라 내용은 여기에 보이지 않아요.",
   'botsPage.report.signedInAsks': "로그인한 연결을 쓴 작업이라 질문은 워커 터미널에만 있어요.",
   'botsPage.report.evidence': "결과 {total}개 중 {verified}개를 확인했다고 표시함.",
+  'botsPage.report.evidence.none': "확인할 결과를 붙이지 않음.",
   'botsPage.report.seeQuestion': "질문 보기",
   'botsPage.report.ask.answer': "봇에게 답 전하기",
   'botsPage.report.ask.answer.text': "“{title}” 작업에 대한 답: ",

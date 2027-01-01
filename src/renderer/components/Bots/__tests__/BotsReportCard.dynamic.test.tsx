@@ -51,8 +51,12 @@ it('keeps the worker\'s words out of what wmux checked, as plain text', () => {
 });
 
 it('a failed check comes first, and its output is behind Details as output', () => {
-  const el = draw({ gate: { exitCode: 1, at: 1, headSha: SHA, command: 'npm test', tail: '3 tests failed' }, says: { text: 'done', by: 'worker' } });
+  let el = draw({ gate: { exitCode: 1, at: 1, headSha: SHA, command: 'npm test', tail: '3 tests failed' }, says: { text: 'done', by: 'worker' } });
   expect(order(el)).toEqual(['wmux', 'worker']);
+  act(() => root!.unmount());
+  expect(order(draw({ gate: { exitCode: 1, at: 1, headSha: SHA, earlier: true }, says: { text: 'done', by: 'worker' } }))).toEqual(['wmux', 'worker']);
+  act(() => root!.unmount());
+  el = draw({ gate: { exitCode: 1, at: 1, headSha: SHA, command: 'npm test', tail: '3 tests failed' }, says: { text: 'done', by: 'worker' } });
   expect(el.querySelector('[data-report-fact="check"]')!.textContent).toContain('npm test: failed (exit 1) at aaaaaaa');
   expect(el.querySelector('[data-report-output]')).toBeNull();
   unfold(el);
@@ -172,6 +176,20 @@ it('no state that stands still is without a next step', () => {
     act(() => root!.unmount());
   }
   root = null;
+});
+
+it('a report main could not complete has a next step, and the reason in Details', () => {
+  const onAsk = vi.fn();
+  const el = draw({ preset: 'research' }, { onAsk }, { notice: { code: 'research.notCompleted' }, body: 'the ledger could not be written' });
+  expect(el.querySelector('[data-report-foot] [data-report-ask="again"]')).not.toBeNull();
+  expect(el.textContent).not.toContain('could not be written');
+  unfold(el);
+  expect(el.querySelector('[data-report-not-run]')!.textContent).toContain('the ledger could not be written');
+});
+
+it('evidence: how much the worker marked verified, and that there is none', () => {
+  const done: Partial<BotTaskView> = { preset: 'research', stage: 'closed', status: 'completed' };
+  expect(draw({ ...done, verification: { state: 'not_verified', verified: 0, total: 0 } }).querySelector('[data-report-evidence]')!.textContent).toBe('It attached no results to verify.');
 });
 
 it('a stop after the same failure leads to its question; Resume or its bot when that is gone', () => {

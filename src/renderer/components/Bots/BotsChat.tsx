@@ -1349,7 +1349,12 @@ function BotsThreadPanel({ conversation, cards, workspaceId, threadId, ctx: pare
   /** The panel's width beside the chat (the splitter's). */
   style?: React.CSSProperties;
 }) {
-  const ctx = { ...parentCtx, hideThread: threadId };
+  const [prefill, setPrefill] = useState<React.ComponentProps<typeof BotsComposer>['prefill']>(undefined);
+  // What a report here puts to its bot goes in this panel's own box.
+  const report = parentCtx.report?.ask
+    ? { ...parentCtx.report, ask: (text: string, botId?: string) => setPrefill({ text, nonce: Date.now(), added: true, ...(botId ? { to: botId } : {}) }) }
+    : parentCtx.report;
+  const ctx: RowCtx = { ...parentCtx, hideThread: threadId, ...(report ? { report } : {}) };
   const { t } = ctx;
   const label = threadLabel(threadId, t, ctx.taskTitle, ctx.requestTitle);
   const placed = placeReports(cards, { cards });
@@ -1402,6 +1407,7 @@ function BotsThreadPanel({ conversation, cards, workspaceId, threadId, ctx: pare
           onSent={onSent}
           readOnly={readOnly}
           cards={cards}
+          prefill={prefill}
         />
       </div>
     </aside>
@@ -1707,7 +1713,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   /** Text to put in the box (a suggested first message); a new nonce puts
    *  it in again. `suggested`: a look's suggestion (Start), shown with a line
    *  while its words are in the box. */
-  prefill?: { text: string; nonce: number; suggested?: true; /** Added after what is typed already, which it never replaces. */ added?: true };
+  prefill?: { text: string; nonce: number; suggested?: true; /** Added after what is typed already, which it never replaces. */ added?: true; /** The bot it goes to, in a group. */ to?: string };
   /** A suggestion's drafted words left the box: `sent` in a message that
    *  went, else cleared, retyped or the box closed. */
   onDraftGone?: (sent: boolean) => void;
@@ -1744,6 +1750,9 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   }, [text]);
   // The drafted suggestions still in the box (BotLookAround.tsx).
   const [suggested, setSuggested] = useState<readonly string[]>([]);
+  const picks = useMentionPicks(bots, workspaceId);
+  const picksNow = useRef(picks);
+  picksNow.current = picks;
   const draftGone = useRef(onDraftGone);
   draftGone.current = onDraftGone;
   const suggestedNow = useRef<readonly string[]>([]);
@@ -1759,6 +1768,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
     textNow.current = next;
     setText(next);
     if (!prefill.added) setSuggested(prefill.suggested ? [...suggestedNow.current, prefill.text] : []);
+    if (prefill.to && !picksNow.current.picked.includes(prefill.to)) picksNow.current.toggle(prefill.to);
     inputRef.current?.focus();
   }, [prefill]);
   useEffect(() => {
@@ -1814,7 +1824,6 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   const scopeBot = conversation.kind === 'bot' ? conversation.row.bot.id : undefined;
   const pendingForApproval = useMemo(() => (readOnly ? [] : pendingForChip(approvals, cards, scopeBot ? { botId: scopeBot } : { workspaceId })),
     [approvals, cards, readOnly, scopeBot, workspaceId]);
-  const picks = useMentionPicks(bots, workspaceId);
   // A group's bots that can take a message (oldest first).
   const roomCandidates = useMemo(() => (conversation.kind === 'room' ? conversation.bots.filter((r) => r.bot.enabled) : []), [conversation]);
   // The group's coordinator, which an unpicked message goes to alone (main's
@@ -2788,7 +2797,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const [activityOut, setActivityOut] = useState(false);
   // Whether the panel's own control was used to change it: the focus stays there.
   const byTabs = useRef(false);
-  const [prefill, setPrefill] = useState<{ text: string; nonce: number; suggested?: true; added?: true } | undefined>(undefined);
+  const [prefill, setPrefill] = useState<{ text: string; nonce: number; suggested?: true; added?: true; to?: string } | undefined>(undefined);
   // The draft's bot, while paused too: its draft is still cleared.
   const lookBotId = conversation.kind === 'bot' && !removedBot ? conversation.row.bot.id : null;
   const look = useLookAround(lookBotId);
@@ -3171,12 +3180,12 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     openTerminal: openWorker,
     ...(readOnly ? {} : {
       ask: (text: string, botId?: string) => {
-        // In a group it goes to the bot whose task it is.
-        const name = conversation.kind === 'room' ? conversation.bots.find((r) => r.bot.id === botId)?.bot.name : undefined;
-        setPrefill({ text: name ? `@${name} ${text}` : text, nonce: Date.now(), added: true });
+        // In a group it goes to the bot whose task it is: picked, not named
+        // in the text (two bots may have one name).
+        setPrefill({ text, nonce: Date.now(), added: true, ...(botId ? { to: botId } : {}) });
       },
     }),
-  }), [taskById, roomCards, openWorker, readOnly, conversation]);
+  }), [taskById, roomCards, openWorker, readOnly]);
   const ctx: RowCtx = { report: reportCtx, t, bots, actors, api, now, readOnly, jobPort: readOnly ? undefined : jobPort, nameOf, botNames, taskTitle, requestTitle, idLabels, sent, started, onThread, onOpenBot, onFold, markdown, ...(itemsCtx ? { items: itemsCtx } : {}), ...(conversation.kind === 'bot' ? { selfBot: conversation.row.bot.id } : {}), ...(cardResume ? { resume: cardResume } : {}), ...(cardApply ? { apply: cardApply } : {}), work: workCtx, onOpenFile, shownFileId: openFile?.file.id ?? null };
   // The open thread is read whole, from its first card (the cached room
   // timeline holds only its newest page), and shown from every card read

@@ -6864,6 +6864,7 @@ export const zh = {
   'botsPage.report.signedIn': "此任务使用了已登录的连接，因此这里不显示其内容。",
   'botsPage.report.signedInAsks': "此任务使用了已登录的连接，因此它的问题只在其终端中。",
   'botsPage.report.evidence': "它将 {total} 项结果中的 {verified} 项标为已验证。",
+  'botsPage.report.evidence.none': "没有附上可核对的结果。",
   'botsPage.report.seeQuestion': "查看问题",
   'botsPage.report.ask.answer': "通过机器人回答",
   'botsPage.report.ask.answer.text': "对“{title}”的回答：",

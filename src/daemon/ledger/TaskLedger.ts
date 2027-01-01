@@ -47,6 +47,7 @@ import * as fs from 'node:fs';
 import { assertNotLiveWmuxPath } from '../../shared/constants';
 import { normalizeRepoKey } from '../../shared/repoKey';
 import { isOriginPin } from '../../shared/originPin';
+import { shownPath } from '../../shared/agreedFiles';
 import * as path from 'node:path';
 import {
   LEDGER_GATE_TAIL_MAX_BYTES,
@@ -852,6 +853,7 @@ export class TaskLedger {
       updatedAt: this.now(),
       updatedBy: input.actor,
       ...(summary !== undefined ? { summary } : {}),
+      ...(given !== undefined ? { summaryBy: input.actor.kind } : {}),
       // A new report: what a no-changes skip is recorded for.
       ...(next === 'review_requested' ? { reportedAtRev: entry.rev + 1 } : {}),
       ...(next === 'completed' && input.completion?.source === 'merge' && Number.isInteger(input.completion.pr) && input.completion.pr > 0
@@ -1180,8 +1182,9 @@ export class TaskLedger {
   recordChanged(id: string, changed: LedgerChangedFiles): Promise<boolean> {
     return this.serialize(async () => {
       const entry = this.entries.get(id);
-      // Names from a worker's commit: redacted before they are kept.
-      const next = copyChanged({ ...changed, paths: this.redact(changed.paths), outside: this.redact(changed.outside) });
+      // Names from a worker's commit: redacted whole, then cut and escaped.
+      const kept = (paths: string[]): string[] => this.redact(paths.slice(0, LEDGER_CHANGED_PATHS_MAX)).map(shownPath);
+      const next = copyChanged({ ...changed, paths: kept(changed.paths), outside: kept(changed.outside) });
       if (!entry || !next) return false;
       const updated: LedgerEntry = { ...entry, changed: next };
       await this.append({ op: 'entry', entry: updated });

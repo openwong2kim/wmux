@@ -7807,6 +7807,7 @@ export const pl = {
   'botsPage.report.signedIn': "To zadanie używało zalogowanego połączenia, więc jego treść nie jest tu pokazywana.",
   'botsPage.report.signedInAsks': "To zadanie używało zalogowanego połączenia, więc jego pytanie jest tylko w terminalu.",
   'botsPage.report.evidence': "Oznacza {verified} z {total} wyników jako zweryfikowane.",
+  'botsPage.report.evidence.none': "Nie dołączono wyników do sprawdzenia.",
   'botsPage.report.seeQuestion': "Zobacz pytanie",
   'botsPage.report.ask.answer': "Odpowiedz przez bota",
   'botsPage.report.ask.answer.text': "Moja odpowiedź dla „{title}”: ",

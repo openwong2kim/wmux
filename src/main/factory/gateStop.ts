@@ -33,6 +33,15 @@ export interface GateStopPorts {
   bot: (botId: string) => Pick<BotProfile, 'id' | 'workspaceId' | 'role'> | null;
   items: () => BotWorkItemStore | null;
   log: (msg: string) => void;
+  /** A task was stopped, or its stop lifted: no transition says so. */
+  changed?: (botId: string | undefined) => void;
+}
+
+let tellChanged: ((botId: string | undefined) => void) | null = null;
+/** Hears of each stop and lift (the Bots page reads its tasks again). */
+export function onGateStopChanged(fn: (botId: string | undefined) => void): () => void {
+  tellChanged = fn;
+  return () => { if (tellChanged === fn) tellChanged = null; };
 }
 
 const LIVE: GateStopPorts = {
@@ -41,6 +50,7 @@ const LIVE: GateStopPorts = {
   bot: (botId) => getBotDirectory()?.get(botId) ?? null,
   items: () => getBotWorkItemStore(),
   log: (msg) => console.warn(msg),
+  changed: (botId) => tellChanged?.(botId),
 };
 
 /** The end of the gate's output for the owner's card: masked, then cut, in a
@@ -121,6 +131,7 @@ export async function stopOnSameFailure(taskId: string, ports: GateStopPorts = L
       await questions.closeStopQuestion(taskId);
       return;
     }
+    ports.changed?.(bot.botId);
     // Answered while the row was written.
     if (questions.get(askId)?.status === 'answered') await liftGateStop(taskId, askId, ports);
     else if (store) await waitOnStopQuestion(store, bot.botId, taskId, askId);
@@ -133,7 +144,8 @@ export async function stopOnSameFailure(taskId: string, ports: GateStopPorts = L
  *  task end: the count starts again. Never throws. */
 export async function liftGateStop(taskId: string, askId?: string, ports: GateStopPorts = LIVE): Promise<void> {
   try {
-    await ports.ledger().changeSameFailure(taskId, (kept) => (askId === undefined || kept.askId === askId ? null : undefined));
+    const lifted = await ports.ledger().changeSameFailure(taskId, (kept) => (askId === undefined || kept.askId === askId ? null : undefined));
+    if (lifted) ports.changed?.(ports.ledger().get(taskId)?.dispatch?.origin.botId);
     if (askId === undefined) await ports.questions()?.closeStopQuestion(taskId);
   } catch (err) {
     ports.log(`[factory] stop of task ${taskId} not lifted: ${String(err)}`);

@@ -72,7 +72,8 @@ function wordsOf(row: LedgerEntry): BotTaskWords | undefined {
   if (mark && text.startsWith(mark)) text = text.slice(mark.length).trim();
   if (!text) return undefined;
   const moved = row.status === 'input_required' || row.status === 'failed' || row.status === 'cancelled';
-  return { text, by: moved && row.updatedBy.kind === 'system' ? 'wmux' : moved && row.updatedBy.kind === 'brain' ? 'bot' : 'worker' };
+  const by = row.summaryBy ?? (moved ? row.updatedBy.kind : 'worker');
+  return { text, by: by === 'brain' ? 'bot' : by === 'system' && moved ? 'wmux' : 'worker' };
 }
 
 /** Whether the row's gate graded an earlier report than the one it stands on
@@ -83,13 +84,13 @@ function gateIsEarlier(row: LedgerEntry): boolean {
 }
 
 /** What its branch changed, when that was compared for the commit it stands
- *  on: the one its gate ran on. Without a gate on this report it is the last
- *  commit its worker pushed, unless an earlier report was graded on that. */
+ *  on: the one its gate ran on (none when wmux could not name that). Without a
+ *  gate on this report it is the last commit its worker pushed, unless an
+ *  earlier report was graded on that. */
 function changedOf(row: LedgerEntry, signedIn: boolean): BotTaskView['changed'] {
   const c = row.changed;
   if (!c) return undefined;
-  const graded = row.gate?.headSha;
-  if (graded && (graded === c.headSha) === gateIsEarlier(row)) return undefined;
+  if (row.gate && (row.gate.headSha === c.headSha) === gateIsEarlier(row)) return undefined;
   return { count: c.count, outsideCount: c.outsideCount, ...(signedIn ? { paths: [], outside: [] } : { paths: [...c.paths], outside: [...c.outside] }) };
 }
 

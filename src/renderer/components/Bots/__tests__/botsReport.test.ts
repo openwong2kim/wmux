@@ -70,6 +70,17 @@ describe('placeReports', () => {
     expect(stuck.main.map((x) => x.id)).toEqual([reported.id, paused.id]);
   });
 
+  it('does not stand at the line of a work card that stays', () => {
+    const own = { threadId: 'task:t1' as const, refs: { taskId: 't1', threadId: DM as RoomCard['threadId'] } };
+    const cancelled = line('task.stoppedByOwner');
+    const resumed = line('worker.resumed', own);
+    const cards = [cancelled, resumed, line('worker.stopUnconfirmed', own)];
+    const s = splitThreads(cards, () => false, new Set(['w1\u0000task:t1']));
+    const r = placeReports(s.main, { cards, threads: s.threads, work: s.work });
+    expect(r.main.map((x) => x.id)).toEqual([cancelled.id, resumed.id]);
+    expect([[...r.reports.keys()], [...r.work.keys()]]).toEqual([[cancelled.id], [resumed.id]]);
+  });
+
   it('a resumed worker brings the card along', () => {
     const cancelled = line('task.stoppedByOwner');
     const b = said('stopped');
@@ -111,6 +122,31 @@ describe('reportView', () => {
     expect(reportView(r, task({ reportRev: 6 }))).toMatchObject({ head: 'reported', check: { state: 'notRun', earlier: true } });
     // The repository has no check: exit 0 on the row, and still not a pass.
     expect(reportView(r, task({ stage: 'closed', status: 'completed', gate: { exitCode: 0, at: 1, skipped: 'no_gate_command' } }))).toMatchObject({ head: 'doneUnchecked', check: { state: 'notRun', why: 'no_gate_command' } });
+  });
+
+  it('a line that names no report is about the last one before it', () => {
+    const own = { clientPostId: undefined, refs: { taskId: 't1' } };
+    const passed = line('verify.passed', own);
+    const skipped = line('verify.skipped', own, { reason: 'deps_missing' });
+    const verify = task({ preset: 'verify', reportRev: 9 });
+    expect(reportView(report([line('task.reported'), passed, line('task.reported')]), { ...verify, gate: { ...pass, earlier: true } })).toMatchObject({ head: 'reported', check: { state: 'passed', earlier: true } });
+    expect(reportView(report([line('task.reported'), passed, line('task.reported')]), verify)).toMatchObject({ head: 'reported', check: { earlier: true } });
+    expect(reportView(report([line('task.reported'), skipped]), verify)).toMatchObject({ head: 'notChecked', check: { why: 'deps_missing' } });
+  });
+
+  it('what main could not complete keeps its reason, until the task goes on', () => {
+    const no = line('research.notCompleted', { body: 'the ledger could not be written' });
+    const r = report([line('task.reported'), no]);
+    expect(reportView(r, task({ preset: 'research' })).refused?.id).toBe(no.id);
+    expect(reportView(r, task({ preset: 'research', stage: 'closed', status: 'completed' })).refused).toBeNull();
+    expect(reportView(report([line('task.reported'), no, line('task.reported')]), task({ preset: 'research' })).refused).toBeNull();
+  });
+
+  it('without the task, main\'s own explanation is not the worker\'s, and a research result keeps its count', () => {
+    const silent = reportView(report([line('task.inputRequired', { body: 'answered twice' }), line('worker.stillNoReport')]), undefined);
+    expect(silent).toMatchObject({ head: 'needsInput', says: null, why: { code: 'stillNoReport' } });
+    const research = reportView(report([line('task.reported'), line('research.unverified', {}, { verified: 0, total: 2 })]), undefined);
+    expect(research).toMatchObject({ head: 'done', check: { state: 'notForKind' }, evidence: { verified: 0, total: 2 } });
   });
 
   it('says a worker\'s words are its own only when they are', () => {

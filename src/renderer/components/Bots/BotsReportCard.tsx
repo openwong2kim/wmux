@@ -159,8 +159,10 @@ export default function BotsReportCard({ report, task, t, now = Date.now(), prCh
   const title = plain(v.title) || t('botsPage.report.untitled');
   const check = checkText(v.check, t, v.stored);
   const failed = check.tone === 'bad';
-  const first = v.head === 'checkFailed' || v.head === 'sameFailure';
   const asking = v.head === 'needsInput';
+  // A failed check, an earlier one too, is read before the worker's claim; a
+  // question is no claim.
+  const first = (failed && !asking) || v.head === 'sameFailure';
   // Nothing checked while it asks: a quiet word beside the action, no box for it.
   const quiet = asking && v.check.state === 'none' && !open;
   const changed = task?.changed;
@@ -171,7 +173,7 @@ export default function BotsReportCard({ report, task, t, now = Date.now(), prCh
   const pr = task?.pr;
 
   const words = v.signedIn ? t(asking ? 'botsPage.report.signedInAsks' : 'botsPage.report.signedIn') : null;
-  const evidence = v.evidence && <div data-report-evidence className="text-[var(--text-muted)]">{t('botsPage.report.evidence', v.evidence)}</div>;
+  const evidence = v.evidence && <div data-report-evidence className="text-[var(--text-muted)]">{v.evidence.total > 0 ? t('botsPage.report.evidence', v.evidence) : t('botsPage.report.evidence.none')}</div>;
   // A question the bot asks the owner already is not said twice.
   const says = (asking && onQuestion) || v.says?.by === 'wmux' ? null : v.says;
   const label = t(says?.by === 'bot' ? 'botsPage.report.botSays' : asking && !v.signedIn ? 'botsPage.report.workerAsks' : 'botsPage.report.workerSays');
@@ -207,12 +209,13 @@ export default function BotsReportCard({ report, task, t, now = Date.now(), prCh
     </div>
   );
 
-  const notRun = v.check.card && v.check.state === 'notRun' ? ownerCardText(v.check.card, [], undefined, t).body : '';
+  const unsettled = v.refused ?? (v.check.state === 'notRun' ? v.check.card : undefined);
+  const notRun = unsettled ? ownerCardText(unsettled, [], undefined, t).body : '';
   const criteria = task?.criteria ?? [];
   const agreedShown = files.length > 0 && (open || added.length > 0 || outside > 0);
   const terminal = paneOpen && onTerminal && (asking || v.mark === 'working') ? <Button size="sm" variant="secondary" data-report-terminal onClick={() => onTerminal(pane)}>{t('botsPage.report.openTerminal')}</Button> : null;
   const question = onQuestion && (asking || v.head === 'sameFailure') ? <Button size="sm" variant="secondary" data-report-question onClick={onQuestion}>{t('botsPage.report.seeQuestion')}</Button> : null;
-  const asks = onAsk ? ASK[v.head] : undefined;
+  const asks = onAsk ? ASK[v.head] ?? (v.refused ? 'again' : undefined) : undefined;
   const ask = asks && onAsk ? <Button size="sm" variant="secondary" data-report-ask={asks} onClick={() => onAsk(t(`botsPage.report.ask.${asks}.text`, { title }))}>{t(`botsPage.report.ask.${asks}`)}</Button> : null;
   // One action on the folded card, the nearest to what it needs; the others
   // are in Details. Its bot is asked when nothing nearer works. Work that

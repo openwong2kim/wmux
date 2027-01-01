@@ -85,10 +85,6 @@ export function placeReports(main: readonly RoomCard[], o: {
     const own = `task:${taskId}`;
     const cards = o.cards.filter((x) => x.workspaceId === c.workspaceId && (x.threadId === c.threadId || x.threadId === own) && reportTaskOf(x) === taskId);
     if (!cards.some((x) => x.id === c.id)) cards.push(c);
-    const newest = cards.reduce((best, x) => (isResult(x) && x.at >= best.at ? x : best), c);
-    const anchor = cards.find((x) => x.id === o.held?.get(key)) ?? newest;
-    if (anchor.id !== newest.id) late = true;
-    anchors.set(key, anchor.id);
     const ids = new Set(cards.map((x) => x.id));
     for (const id of ids) gone.add(id);
     // Its worker's own thread was a work card of its own: the report says it
@@ -97,6 +93,12 @@ export function placeReports(main: readonly RoomCard[], o: {
       if (w.workspaceId !== c.workspaceId || w.threadId !== own || !w.all.every((x) => ids.has(x.id))) continue;
       work.delete(id);
     }
+    // Not at a line where a work card that stays stands.
+    const free = cards.filter((x) => !work.has(x.id));
+    const newest = free.reduce((best, x) => (isResult(x) && x.at >= best.at ? x : best), c);
+    const anchor = free.find((x) => x.id === o.held?.get(key)) ?? newest;
+    if (anchor.id !== newest.id) late = true;
+    anchors.set(key, anchor.id);
     const thread = [...ids].map((id) => o.threads?.get(id)).find((x) => x !== undefined && x.replies + 1 > cards.length);
     reports.set(anchor.id, { taskId, workspaceId: c.workspaceId, cards, anchor, ...(thread ? { thread } : {}) });
   }
@@ -164,17 +166,26 @@ function checkOf(report: TaskReport, task: BotTaskView | undefined): ReportCheck
   } : null;
   if (ofView && !ofView.earlier) return ofView;
   const open = task?.stage === 'working' || task?.stage === 'needs_input';
+  let again = false;
   for (const c of [...report.cards].reverse()) {
     const said = checkOfCard(c);
-    if (!said) continue;
-    const rev = Number(GATE_KEY.exec(c.clientPostId ?? '')?.[2] ?? NaN);
-    const now = !task || (!open && (task.reportRev === undefined || !(rev < task.reportRev)));
+    if (!said) {
+      if (c.notice?.code === 'task.reported') again = true;
+      continue;
+    }
+    const rev = GATE_KEY.exec(c.clientPostId ?? '')?.[2];
+    // A line that names no report is about the last one before it; a pass is
+    // on the task too, so one the task does not have is no pass of this report.
+    const ofThis = rev !== undefined && task?.reportRev !== undefined ? Number(rev) >= task.reportRev
+      : !again && !(ofView && (said.state === 'passed' || said.state === 'unpinned'));
+    const now = !task || (!open && ofThis);
     // Main's record of a run is fuller than its line.
     if (now) return said;
     return ofView ?? { ...said, earlier: true };
   }
   if (ofView) return ofView;
-  return { state: task && (task.signedIn || task.preset === 'research') ? 'notForKind' : 'none' };
+  const research = task ? task.signedIn || task.preset === 'research' : report.cards.some((c) => c.notice?.code.startsWith('research.'));
+  return { state: research ? 'notForKind' : 'none' };
 }
 
 /** The card's headline, as the last part of `botsPage.report.state.*`. */
@@ -201,7 +212,8 @@ export interface ReportView {
   /** A sentence of wmux's about why it waits (whyKey). */
   why: { code: string; agent?: string } | null;
   signedIn: boolean;
-  /** Its worker's evidence: how much of it the worker marked verified. */
+  /** Its worker's evidence: how much of it the worker marked verified (of
+   *  none at all: it attached none). */
   evidence: { verified: number; total: number } | null;
   /** The checks of the pull request from the task's own branch. */
   grade: BotTaskPrGrade | null;
@@ -209,7 +221,12 @@ export interface ReportView {
   named: BotTaskPrGrade[];
   /** Whether it changes code, so files and a check belong on it. */
   code: boolean;
+  /** The line that says why main could not complete it, while it stands so. */
+  refused: RoomCard | null;
 }
+
+/** Main could not complete the task, and the line's text says why. */
+const REFUSED = new Set(['gate.passedNotCompleted', 'research.notCompleted']);
 
 /** The words of ReportView.why. */
 export const whyKey = (code: string): string => (code === 'stillNoReport' ? 'room.notice.worker.stillNoReport.body' : `room.notice.task.inputRequired.why.${code}`);
@@ -221,7 +238,9 @@ function ofCards(report: TaskReport, check: ReportCheck): { head: ReportHead; sa
   const last = [...report.cards].reverse().find((c) => c.notice?.code.startsWith('task.') && c.notice.code !== 'task.merged');
   const code = last?.notice?.code;
   const args = last?.notice?.args ?? {};
-  const why = typeof args.why === 'string' ? { code: args.why, ...(typeof args.agent === 'string' ? { agent: args.agent } : {}) } : null;
+  // Main's own line for a worker that never reported is worded already.
+  const silent = code === 'task.inputRequired' && report.cards.slice(report.cards.indexOf(last as RoomCard)).some((c) => c.notice?.code === 'worker.stillNoReport');
+  const why = typeof args.why === 'string' ? { code: args.why, ...(typeof args.agent === 'string' ? { agent: args.agent } : {}) } : silent ? { code: 'stillNoReport' } : null;
   const text = why ? '' : (last?.body ?? '').replace(GATE_EXIT, '').trim();
   const says = text ? { text, by: 'worker' as const } : null;
   const has = (c: string): boolean => report.cards.some((x) => x.notice?.code === c);
@@ -261,9 +280,13 @@ export function reportView(report: TaskReport, task: BotTaskView | undefined): R
   const check = checkOf(report, task);
   const at = report.cards.reduce((m, c) => Math.max(m, c.at), 0);
   const stored = ofCards(report, check);
+  const last = [...report.cards].reverse().find(isResult);
+  const refused = last && REFUSED.has(last.notice?.code ?? '') && (!task || task.stage === 'coded') ? last : null;
   const named = [...report.cards].reverse().map((c) => c.notice?.args?.title).find((x): x is string => typeof x === 'string' && x.trim() !== '');
   if (!task) {
-    return { head: stored.head, mark: MARK[stored.head], title: named ?? '', at, stored: true, check, says: stored.says, why: stored.why, signedIn: false, evidence: null, grade: null, named: [], code: false };
+    const args = [...report.cards].reverse().find((c) => c.notice?.code === 'research.completed' || c.notice?.code === 'research.unverified')?.notice?.args;
+    const evidence = args ? { verified: Number(args.verified) || 0, total: Number(args.total) || 0 } : null;
+    return { head: stored.head, mark: MARK[stored.head], title: named ?? '', at, stored: true, check, says: stored.says, why: stored.why, signedIn: false, evidence, grade: null, named: [], code: false, refused };
   }
   const head = headOf(report, task, check);
   const waits = task.stage === 'needs_input';
@@ -277,9 +300,10 @@ export function reportView(report: TaskReport, task: BotTaskView | undefined): R
     says: task.stage === 'working' || (waits && why) ? null : task.says ?? null,
     why: waits ? why : null,
     signedIn: task.signedIn === true,
-    evidence: v && v.total > 0 ? { verified: v.verified, total: v.total } : null,
+    evidence: v ? { verified: v.verified, total: v.total } : null,
     grade: grades.find((g) => g.prNumber === task.pr?.number) ?? null,
     named: grades.filter((g) => g.prNumber !== task.pr?.number && g.grade === 'red'),
     code: !task.signedIn && task.preset !== 'research' && task.preset !== 'verify',
+    refused,
   };
 }
