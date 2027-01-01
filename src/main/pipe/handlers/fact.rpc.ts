@@ -46,7 +46,7 @@ import { sanitizeConversationFolders } from '../../../shared/room';
 import { onPrVerdictRecorded } from '../../github/prVerdictStore';
 import { factVisibleToBot } from '../../factory/wakeTaint';
 import { factInIsland } from '../../factory/guestWorkspaces';
-import { inAnotherBotsDm } from '../../../shared/room';
+import { GENERAL_THREAD, inAnotherBotsDm } from '../../../shared/room';
 import { factThreadId, getRoomWriter, type RoomWriter } from '../../factory/roomWriter';
 import { isFencedBotWorkerSession } from '../../agents/botWorkerMergeGuard';
 import { toolRefusalOf } from '../../agents/toolRefusals';
@@ -91,16 +91,19 @@ export function ofAnothersDm(f: Pick<Fact, 'payload'>, botId: string): boolean {
   return inAnotherBotsDm(f.payload?.threadId, botId);
 }
 
-/** Which facts are of a thread `botId` does not read (RoomWriter.threadReader),
- *  as their room card would be, and do not name the bot itself. */
-function ofOthersThreads(botId: string, writer: Pick<RoomWriter, 'threadReader'> | null): (f: Fact) => boolean {
+/** Which facts are of a thread `botId` does not read, as their room card
+ *  would be (RoomWriter), and do not name the bot itself. */
+function ofOthersThreads(botId: string, writer: Pick<RoomWriter, 'threadReader' | 'readsGeneral'> | null): (f: Fact) => boolean {
   const rooms = new Map<string, ReturnType<RoomWriter['threadReader']>>();
   return (f) => {
     if (ofAnothersDm(f, botId)) return true;
     if (!f.workspaceId || !writer || f.ref?.botId === botId) return false;
+    const thread = factThreadId(f);
+    // In General only these repeat what somebody said.
+    if (thread === GENERAL_THREAD) return /^(?:handoff|human)\./.test(f.kind) && !writer.readsGeneral(f.workspaceId, botId, f.at);
     let hidden = rooms.get(f.workspaceId);
     if (!hidden) rooms.set(f.workspaceId, hidden = writer.threadReader(f.workspaceId, botId));
-    return hidden(factThreadId(f)) !== null;
+    return hidden(thread) !== null;
   };
 }
 
@@ -111,7 +114,7 @@ export async function handleFactPoll(
   repoOfBot: (botId: string) => string | null = botRepoKey,
   readsEverywhere: (botId: string) => boolean = botReadsEverywhere,
   visibleToBot: (botId: string) => (f: Fact) => boolean = factVisibleToBot,
-  rooms: () => Pick<RoomWriter, 'threadReader'> | null = getRoomWriter,
+  rooms: () => Pick<RoomWriter, 'threadReader' | 'readsGeneral'> | null = getRoomWriter,
 ): Promise<FactPollResult | FactoryRefusal> {
   if (!ctx?.bot && ctx?.operator !== true) return refuse('forbidden', 'fact.poll is for bots and the operator');
   if (!log) return refuse('unavailable', 'the fact log is not running');

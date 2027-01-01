@@ -1629,8 +1629,8 @@ export class HandoffRouter {
   }
 
   /** A thread a bot may not name: another bot's 1:1, a group chat it is not
-   *  in, or work those started without it, unless its running wake is in it (a bot asked there answers
-   *  there). */
+   *  in, or work those started without it, unless its running wake is in it
+   *  (a bot asked there answers there). */
   private othersDm(sender: BotBinding, threadId: ThreadId | undefined): boolean {
     if (namesOthersThread(this.opts.ports(), sender, threadId, this.opts.rooms())) return true;
     const of = dmThreadBot(threadId);

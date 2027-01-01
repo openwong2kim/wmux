@@ -105,6 +105,16 @@ describe('wakeContext', () => {
     expect(wakeLanguage(ports(cards, { uiLocale: () => 'en' }), me, wake({ kind: 'intro' }))).toEqual({ name: 'Korean', source: 'owner', earlier: true });
   });
 
+  it('takes the language\'s name, and no word, from what the owner wrote where the bot does not read', () => {
+    const intro = wake({ kind: 'intro' });
+    const at = (words: string, locale: string, cards: RoomCard[] = []) => wakeLanguage(ports(cards, { uiLocale: () => locale, ownerWordsElsewhere: () => words }), me, intro);
+    expect(at('분기 실적 정리해줘', 'en')).toEqual({ name: 'Korean', source: 'owner', earlier: true });
+    expect(at('sum up the quarter', 'en')).toEqual({ name: 'English', source: 'owner', earlier: true });
+    // No name for it: the UI language, and still no sample.
+    expect(at('sum up the quarter', 'ko')).toEqual({ name: 'Korean', source: 'ui' });
+    expect(at('분기 실적 정리해줘', 'en', [owner('Hello there')])).toEqual({ name: 'English', source: 'owner', sample: 'Hello there', earlier: true });
+  });
+
   it('names the language of Latin-script words from the UI language when it could be theirs; the owner\'s script always wins', () => {
     const intro = wake({ kind: 'intro' });
     // en UI, English words: English (the greeting no longer guesses).

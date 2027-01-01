@@ -77,6 +77,9 @@ export interface WakeContextPorts {
     onCard?: boolean;
   }>;
   botName: (botId: string) => string | null;
+  /** The owner's latest words in the room that `cards` leaves out because the
+   *  bot does not read them: only their language is taken, never a word. */
+  ownerWordsElsewhere?: (workspaceId: string) => string | null;
   /** The app's UI locale (e.g. "ko", "en", "zh-TW"). */
   uiLocale?: () => string;
   /** The live group chat a thread of a room is (groupStore.ts). */
@@ -151,7 +154,8 @@ function isOwnerCard(c: RoomCard): boolean {
  *  bot started) to
  *  that bot, else to this bot in the room, else their latest message to
  *  anyone in the room (a bot added
- *  after the owner wrote follows the owner too), else the UI language. A
+ *  after the owner wrote follows the owner too; of words it does not read
+ *  the language's name only), else the UI language. A
  *  wake on the owner's message carries a sample of its words; any other wake
  *  only when the script does not name the language, marked as a sample
  *  (earlier words must not read as a request for this wake). Words whose
@@ -193,6 +197,14 @@ export function wakeLanguage(ports: WakeContextPorts, profile: BotProfile, item:
     return { name, source: 'owner', ...(sample ? { sample } : {}), ...(human ? {} : { earlier: true as const }) };
   }
   const locale = ports.uiLocale?.();
+  let elsewhere: string | null = null;
+  try {
+    elsewhere = ports.ownerWordsElsewhere?.(item.workspaceId) ?? null;
+  } catch {
+    /* the UI language */
+  }
+  const theirs = elsewhere && (scriptLanguage(elsewhere) ?? (locale && latinScript(elsewhere) ? latinUiLanguage(locale) : null));
+  if (theirs) return { name: theirs, source: 'owner', earlier: true };
   return locale ? { name: localeLanguageName(locale), source: 'ui' } : null;
 }
 

@@ -75,11 +75,16 @@ describe('the wiring\'s wake context', () => {
         wake({ kind: 'human', text: 'hi all', source: 'desktop', room: true, clientMessageId: said.id }, group),
       ];
       for (const item of items) expect(JSON.stringify(wakeContext!(B, item)), item.reason.kind).not.toContain('Q3');
+      // The language's name only, and not from another bot's 1:1.
+      writer.append({ workspaceId: 'ws-1', threadId: group, kind: 'human', actor: { kind: 'human' }, title: '분기 실적 정리해줘' });
+      writer.append({ workspaceId: 'ws-1', threadId: `dm:${A}` as ThreadId, kind: 'human', actor: { kind: 'human' }, title: 'これをお願いします' });
+      expect(wakeContext!(B, items[0])).toMatchObject({ language: { name: 'Korean', source: 'owner', earlier: true } });
+      expect(JSON.stringify(wakeContext!(B, items[0]))).not.toContain('분기');
       const card = (dmReader: string) => writer.find('ws-1', (c) => c.id === said.id, { dmReader })?.title;
       expect([card(A), card(B.id)]).toEqual(['Q3 revenue is 4.2M', undefined]);
       const tail = (t: ThreadId, dmReader: string) => readThreadTail!('ws-1', t, 1, { dmReader });
       expect(tail(group, B.id)).toEqual({ cards: [], truncated: false, hiddenGuestCards: 0 });
-      expect(tail(group, A)).toMatchObject({ cards: [{ title: 'A REPLY ABOUT Q3' }], truncated: true });
+      expect(tail(group, A)).toMatchObject({ cards: [{ title: '분기 실적 정리해줘' }], truncated: true });
       expect(tail(work, B.id)).toMatchObject({ cards: [{ title: 'Q3 work opened' }] });
       members.push(B.id);
       expect(JSON.stringify(wakeContext!(B, items[1]))).toContain('A REPLY ABOUT Q3');

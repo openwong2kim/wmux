@@ -86,7 +86,7 @@ const WIRE: RpcContext = { origin: 'local', externalWire: true };
 
 function setup(bots: BotProfile[]) {
   const work = new Map<ThreadId, WorkRecord>();
-  const writer = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), log: () => undefined, readsGroup: (ws, threadId, botId) => readsGroupChat(ports, ws, threadId, botId), readsEveryRoom: (botId) => botReadsEveryRoom(ports, botId), workOf: (threadId) => work.get(threadId) ?? null });
+  const writer = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), log: () => undefined, readsGroup: (ws, threadId, botId, at) => readsGroupChat(ports, ws, threadId, botId, at), readsEveryRoom: (botId) => botReadsEveryRoom(ports, botId), workOf: (threadId) => work.get(threadId) ?? null });
   const facts: Fact[] = [];
   const wakes: Array<Parameters<FactoryRoomPorts['wakes']['enqueue']>[0]> = [];
   const wake: { thread: string | null; id: RunningWake | null } = { thread: null, id: null };
@@ -1563,7 +1563,6 @@ describe('room.read / room.threads', () => {
   it('the operator records a read position; a bot cannot', () => {
     const lead = bot('ws1', 'lead');
     const s = setup([lead]);
-    s.work.set('task:t', { bots: [], owners: true });
     s.writer.append({ workspaceId: 'ws1', threadId: 'task:t', kind: 'status', actor: { kind: 'system' }, title: 'a' });
     expect(handleRoomRead({ markThroughSeq: 1, threadId: 'task:t' }, asBot(lead), s.deps)).toMatchObject({ ok: false, code: 'operator_only' });
     expect(handleRoomRead({ workspaceId: 'ws1', markThroughSeq: 1 }, OPERATOR, s.deps)).toMatchObject({ ok: false, code: 'invalid' });
@@ -1646,7 +1645,7 @@ describe('whose thread a bot reads', () => {
 
   it('work a 1:1 or a group chat started is read by the bots that take part in it', () => {
     const r = rooms();
-    const why = 'work is read only by the bots that take part in it';
+    const why = 'work another bot\'s 1:1 or a group chat started is read only by the bots that take part in it';
     for (const [work, from] of [[WORK, `dm:${r.one.id}`], ['task:t-1', GROUP], ['handoff:h-2', GROUP]] as Array<[ThreadId, ThreadId]>) {
       r.main(work, `plum opened in ${work}`, { threadId: from, botId: r.two.id });
       r.say(work, `plum report in ${work}`, r.two);
@@ -1676,64 +1675,73 @@ describe('whose thread a bot reads', () => {
     expect(r.read(r.out, 'task:t-1')).toMatchObject({ code: 'not_yours', message: why });
   });
 
-  it('a PR\'s thread and the owner\'s own task are the room\'s; other work is not, whatever is known of it', () => {
+  it('a PR\'s thread, and work not known to come from a 1:1 or a group chat, are the room\'s', () => {
     const r = rooms();
-    const pr = 'pr:github.com/acme/app#12' as ThreadId;
-    r.main(pr, 'plum sent to the PR', { threadId: `dm:${r.one.id}` });
+    r.main('pr:github.com/acme/app#12' as ThreadId, 'plum sent to the PR', { threadId: `dm:${r.one.id}` });
     r.main('task:t-own', 'plum done for the owner', { taskId: 't-own' });
-    r.s.work.set('task:t-own', { bots: [], owners: true });
-    // No card names its bot or its conversation: a question about a stopped
-    // task, a plan, work whose opening card is gone.
-    r.main('task:t-2', 'plum stopped', { taskId: 't-2' });
     r.say('plan:p-1', 'plum plan', r.one);
     r.say('handoff:h-9', 'plum report', r.two);
-    expect([r.all(r.out), r.find(r.out)]).toEqual([['plum sent to the PR', 'plum done for the owner'], ['plum sent to the PR', 'plum done for the owner']]);
-    for (const t of ['task:t-2', 'plan:p-1', 'handoff:h-9'] as ThreadId[]) expect(r.read(r.out, t)).toMatchObject({ code: 'not_yours', message: 'work is read only by the bots that take part in it' });
-    expect(titles(r.read(r.one, 'plan:p-1'))).toEqual(['plum plan']);
-    // Its record says whose it is, and where it was asked for.
-    r.s.work.set('task:t-2', { bots: [r.out.id] });
-    r.s.work.set('handoff:h-9', { bots: [r.one.id, r.two.id], from: GROUP });
-    expect(titles(r.read(r.out, 'task:t-2'))).toEqual(['plum stopped']);
-    expect(titles(r.read(r.one, 'handoff:h-9'))).toEqual(['plum report']);
-    expect(r.read(r.out, 'handoff:h-9')).toMatchObject({ code: 'not_yours' });
-    // Said in General, it is the room's, and so is a task of it; unless a group chat lives there.
-    r.s.work.set('handoff:h-9', { bots: [r.two.id], from: 'general' });
-    r.s.work.set('task:t-2', { bots: [r.two.id], from: 'handoff:h-9' });
-    expect([titles(r.read(r.out, 'handoff:h-9')), titles(r.read(r.out, 'task:t-2'))]).toEqual([['plum report'], ['plum stopped']]);
+    const all = ['plum sent to the PR', 'plum done for the owner', 'plum plan', 'plum report'];
+    expect([r.all(r.out), r.find(r.out)]).toEqual([all, all]);
+  });
+
+  it('the task ledger and the handoffs say where work comes from when no card does', () => {
+    const r = rooms();
+    const why = 'work another bot\'s 1:1 or a group chat started is read only by the bots that take part in it';
+    const party = (b: BotProfile) => ({ kind: 'bot', workspaceId: 'ws1', botId: b.id, role: 'lead' });
+    const on = (handoffs: Record<string, unknown>, tasks: Record<string, unknown>) => {
+      for (const t of ['handoff:h-1', 'task:t-1'] as ThreadId[]) r.s.work.set(t, workRecord(t, { task: (id) => tasks[id] as never, handoff: (id) => handoffs[id] as never })!);
+    };
+    const task = (threadId?: string) => ({ 't-1': { dispatch: { origin: { kind: 'bot', botId: r.two.id }, ...(threadId ? { threadId } : {}) } } });
+    const handoff = (more: Record<string, unknown>) => ({ 'h-1': { from: party(r.one), to: party(r.two), status: 'delivered', createdAt: 50, opensThread: true, ...more } });
+    const reads = (b: BotProfile, t: ThreadId) => r.read(b, t);
+    r.main(WORK, 'plum opened', { handoffId: 'h-1' });
+    r.main('task:t-1', 'plum stopped', { taskId: 't-1' });
+    // From the 1:1, and a task started in that work.
+    on(handoff({ openedIn: `dm:${r.one.id}` }), task(WORK));
+    for (const t of [WORK, 'task:t-1'] as ThreadId[]) {
+      expect(reads(r.out, t)).toMatchObject({ code: 'not_yours', message: why });
+      expect(reads(r.two, t)).toMatchObject({ ok: true });
+    }
+    expect(reads(r.one, 'task:t-1')).toMatchObject({ ok: true });
+    // One that was refused never reached its addressee.
+    on(handoff({ openedIn: `dm:${r.one.id}`, status: 'refused' }), task());
+    expect(reads(r.two, WORK)).toMatchObject({ code: 'not_yours', message: why });
+    // Said in General: the room's, unless General is a group chat, or was one then.
+    on(handoff({}), task());
+    for (const t of [WORK, 'task:t-1'] as ThreadId[]) expect(reads(r.out, t)).toMatchObject({ ok: true });
     r.s.ports.groups = { byThread: (_ws, t) => (t === 'general' ? { ...r.group, threadId: 'general' } : null) };
-    for (const t of ['handoff:h-9', 'task:t-2'] as ThreadId[]) expect(r.read(r.out, t)).toMatchObject({ code: 'not_yours', message: 'work is read only by the bots that take part in it' });
+    for (const t of [WORK, 'task:t-1'] as ThreadId[]) expect(reads(r.out, t)).toMatchObject({ code: 'not_yours', message: why });
+    r.s.ports.groups = { byThread: () => null, roomGroupUntil: () => 50 };
+    expect(reads(r.out, WORK)).toMatchObject({ code: 'not_yours', message: why });
+    r.s.ports.groups = { byThread: () => null, roomGroupUntil: () => 49 };
+    expect(reads(r.out, WORK)).toMatchObject({ ok: true });
+    for (const t of ['task:gone', 'handoff:gone', 'plan:h-1'] as ThreadId[]) expect(workRecord(t, { task: () => null, handoff: () => null })).toBeNull();
+    expect(workRecord('task:own', { task: () => ({}), handoff: () => null })).toBeNull();
   });
 
   it('a refusal makes no bot part of the work it was refused in', () => {
     const r = rooms();
     r.main(WORK, 'plum opened', { threadId: `dm:${r.one.id}` });
     r.s.writer.append({ workspaceId: 'ws1', threadId: WORK, kind: 'refusal', actor: { kind: 'system' }, title: 'Handoff refused', refs: { botId: r.out.id } });
-    expect(r.read(r.out, WORK)).toMatchObject({ code: 'not_yours', message: 'work is read only by the bots that take part in it' });
+    expect(r.read(r.out, WORK)).toMatchObject({ code: 'not_yours', message: 'work another bot\'s 1:1 or a group chat started is read only by the bots that take part in it' });
   });
 
-  it('a General that was a group chat stays closed to who was not addressed there once it is deleted', () => {
+  it('in a General that was a group chat, what was said up to its end stays closed, and a guest\'s words with it', () => {
     const r = rooms('general');
-    r.say('general', 'plum for the group');
-    r.s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'fact', actor: { kind: 'system' }, title: 'Answered: plum', body: 'the owner\'s words', refs: { handoffId: 'h-5' } });
-    r.main('general', 'plum from wmux', { pr: 3 });
-    expect(r.all(r.out)).toEqual(['plum from wmux']);
-    r.live.group = null;
-    r.s.ports.groups = { byThread: () => null, hadRoomGroup: (ws) => ws === 'ws1' };
-    expect([r.all(r.out), r.all(r.one)]).toEqual([['plum from wmux'], ['plum from wmux']]);
-  });
-
-  it('reads whose work it is from the task ledger and the handoffs', () => {
-    const bots = { kind: 'bot', workspaceId: 'ws1', role: 'lead' } as const;
-    const ports = {
-      task: (id: string) => (id === 'mine' ? { dispatch: { origin: { kind: 'bot', botId: 'bot-0000000a' }, threadId: GROUP } } : id === 'owner' ? {} : null) as never,
-      handoff: (id: string) => (id === 'h' ? { from: { ...bots, botId: 'bot-0000000a' }, to: { ...bots, botId: 'bot-0000000b' }, openedIn: 'dm:bot-0000000a', opensThread: true } : id === 'g' ? { from: bots, to: { kind: 'human' }, opensThread: true } : id === 'n' ? { from: { kind: 'system' }, to: { kind: 'human' } } : null) as never,
-    };
-    expect(workRecord('task:mine', ports)).toEqual({ bots: ['bot-0000000a'], from: GROUP });
-    expect(workRecord('task:owner', ports)).toEqual({ bots: [], owners: true });
-    expect(workRecord('handoff:h', ports)).toEqual({ bots: ['bot-0000000a', 'bot-0000000b'], from: 'dm:bot-0000000a' });
-    expect(workRecord('handoff:g', ports)).toMatchObject({ from: 'general' });
-    expect(workRecord('handoff:n', ports)).toEqual({ bots: [] });
-    for (const t of ['task:gone', 'handoff:gone', 'plan:h'] as ThreadId[]) expect(workRecord(t, ports)).toBeNull();
+    const at = (when: number, title: string, more: Partial<Parameters<RoomWriter['append']>[0]>) => r.s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'human', actor: human, title, at: when, ...more });
+    at(10, 'plum for the group', {});
+    at(11, 'Answered: plum', { kind: 'fact', actor: { kind: 'system' }, body: 'the owner\'s words', refs: { handoffId: 'h-5' } });
+    at(12, 'plum from a guest', { kind: 'guest', actor: { kind: 'system' } });
+    at(13, 'plum from wmux', { kind: 'fact', actor: { kind: 'system' }, refs: { pr: 3 } });
+    at(21, 'plum for the room', {});
+    const guests = (b: BotProfile) => r.s.writer.read('ws1', { dmReader: b.id, guests: true }).cards.map((c) => c.title);
+    expect(guests(r.one)).toHaveLength(5);
+    expect([r.all(r.out), guests(r.out)]).toEqual([['plum from wmux'], ['plum from wmux']]);
+    r.s.ports.groups = { byThread: () => null, roomGroupUntil: () => 20 };
+    for (const b of [r.out, r.one]) expect([r.all(b), guests(b)]).toEqual([['plum from wmux', 'plum for the room'], ['plum from wmux', 'plum for the room']]);
+    r.s.ports.groups = { byThread: () => null, roomGroupUntil: () => null };
+    expect(guests(r.out)).toHaveLength(5);
   });
 
   it('a Coordinator reads the group chats of every room, and no 1:1 nor what it started', () => {
@@ -1747,7 +1755,7 @@ describe('whose thread a bot reads', () => {
     r.main('task:t-3', 'plum task of the 1:1', { taskId: 't-3' });
     r.s.work.set('task:t-3', { bots: [r.two.id], from: WORK });
     expect(r.all(r.hq, 'ws1')).toEqual(['plum for the group', 'plum opened from the group', 'plum from HQ']);
-    expect(handleRoomRead({ workspaceId: 'ws1', threadId: WORK }, asBot(r.hq), r.s.deps)).toMatchObject({ code: 'not_yours', message: 'work is read only by the bots that take part in it' });
+    expect(handleRoomRead({ workspaceId: 'ws1', threadId: WORK }, asBot(r.hq), r.s.deps)).toMatchObject({ code: 'not_yours', message: 'work another bot\'s 1:1 or a group chat started is read only by the bots that take part in it' });
   });
 
   it('a bot names no work it has no part in, so a post does not make it a reader', async () => {
@@ -1757,8 +1765,8 @@ describe('whose thread a bot reads', () => {
     for (const t of [WORK, GROUP]) expect(await post(r.out, t)).toEqual({ ok: false, code: 'invalid', message: 'a bot posts in a group chat it is in and in work it takes part in' });
     expect(r.all(r.out)).toEqual([]);
     expect(await post(r.two, WORK)).toMatchObject({ ok: true });
-    // On record and without a card yet, it is closed too; one that is nothing yet is anybody's.
-    r.s.work.set('task:t-5', { bots: [r.two.id] });
+    // On record and without a card yet, it is closed too.
+    r.s.work.set('task:t-5', { bots: [r.two.id], from: GROUP });
     expect(await post(r.out, 'task:t-5')).toMatchObject({ ok: false, message: 'a bot posts in a group chat it is in and in work it takes part in' });
     expect(await post(r.out, 'report:new')).toMatchObject({ ok: true });
     const router = new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => r.s.ports, rooms: () => r.s.writer, log: () => undefined });
@@ -1778,7 +1786,6 @@ describe('room.search', () => {
   it('matches every term case-insensitively in title or body, newest first, with a snippet', () => {
     const lead = bot('ws1', 'lead');
     const s = setup([lead]);
-    s.work.set('task:t', { bots: [], owners: true });
     s.writer.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title: 'Deploy the staging server', body: 'use the blue Database' });
     s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'system' }, title: 'unrelated' });
     s.writer.append({ workspaceId: 'ws1', threadId: 'task:t', kind: 'human', actor: { kind: 'human' }, title: 'the DATABASE password rotates', body: 'staging only' });

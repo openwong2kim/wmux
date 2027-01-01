@@ -19,8 +19,8 @@
 //                 only in its own 1:1, and mentions no bot.
 //   room.read     a bot: its own room (a Coordinator-template bot, by its live
 //                 profile: any room), never another bot's 1:1, a group chat
-//                 it is not in (a Coordinator reads every one) or work it has
-//                 no part in (RoomWriter.threadHidden); the operator:
+//                 it is not in (a Coordinator reads every one) or work those
+//                 started without it (RoomWriter.threadHidden); the operator:
 //                 any room, and may record its read position (markThroughSeq).
 //   room.search   a bot: its own room only (no Coordinator extension), never
 //                 a guest's cards or what room.read leaves out; the operator: any room.
@@ -157,31 +157,31 @@ export function botReadsEveryRoom(ports: Partial<FactoryRoomPorts>, botId: strin
 }
 
 /** Whether a bot reads the group chat living in a thread of a room: one of
- *  its members now, or a Coordinator, which reads every room. A `general`
- *  that never was a group's is read by every bot of the room; a group chat
- *  that was deleted by none. */
-export function readsGroupChat(ports: Partial<FactoryRoomPorts>, workspaceId: string, threadId: ThreadId, botId: string): boolean {
+ *  its members now, or a Coordinator, which reads every room. A group chat
+ *  that was deleted is read by none, in `general` what was said up to then
+ *  (`at`, default now); a `general` that never was one by every bot. */
+export function readsGroupChat(ports: Partial<FactoryRoomPorts>, workspaceId: string, threadId: ThreadId, botId: string, at = Infinity): boolean {
   const group = ports.groups?.byThread(workspaceId, threadId);
-  if (!group) return threadId === GENERAL_THREAD && ports.groups?.hadRoomGroup?.(workspaceId) !== true;
+  if (!group) return threadId === GENERAL_THREAD && at > (ports.groups?.roomGroupUntil?.(workspaceId) ?? -Infinity);
   return group.memberIds.includes(botId) || botReadsEveryRoom(ports, botId);
 }
 
-/** A piece of work as the task ledger or the handoff router has it. */
-export function workRecord(threadId: ThreadId, ports: { task: (id: string) => Pick<LedgerEntry, 'dispatch'> | null | undefined; handoff: (id: string) => Pick<Handoff, 'from' | 'to' | 'opensThread' | 'openedIn'> | null | undefined }): WorkRecord | null {
+/** A bot's task or a handoff as the task ledger or the handoff router has it. */
+export function workRecord(threadId: ThreadId, ports: { task: (id: string) => Pick<LedgerEntry, 'dispatch'> | null | undefined; handoff: (id: string) => Pick<Handoff, 'from' | 'to' | 'status' | 'opensThread' | 'openedIn' | 'createdAt'> | null | undefined }): WorkRecord | null {
   const id = threadId.slice(threadId.indexOf(':') + 1);
   if (threadId.startsWith('task:')) {
-    const row = ports.task(id);
-    if (!row) return null;
-    const origin = row.dispatch?.origin;
-    if (origin?.kind !== 'bot') return { bots: [], owners: true };
-    const from = taskOriginThread(row.dispatch?.threadId);
-    return { bots: [origin.botId], ...(from ? { from } : {}) };
+    const d = ports.task(id)?.dispatch;
+    if (d?.origin.kind !== 'bot') return null;
+    // A row names no thread for one started in General.
+    return { bots: d.origin.botId ? [d.origin.botId] : [], from: taskOriginThread(d.threadId) ?? GENERAL_THREAD };
   }
   const h = threadId.startsWith('handoff:') ? ports.handoff(id) : null;
   if (!h) return null;
   // One that opened its thread from no 1:1 and no group chat was said in General.
   const from = h.openedIn ?? (h.opensThread === true ? GENERAL_THREAD : undefined);
-  return { bots: [h.from, h.to].flatMap((p) => (p.kind === 'bot' ? [p.botId] : [])), ...(from ? { from } : {}) };
+  // A refused one never reached its addressee.
+  const ends = h.status === 'refused' ? [h.from] : [h.from, h.to];
+  return { bots: ends.flatMap((p) => (p.kind === 'bot' ? [p.botId] : [])), ...(from ? { from, at: h.createdAt } : {}) };
 }
 
 function params(raw: unknown): Record<string, unknown> {
@@ -804,7 +804,7 @@ function readableWorkspace(
 const NOT_YOURS: Readonly<Record<HiddenThread, string>> = {
   dm: 'another bot\'s 1:1 with the owner is read only by that bot',
   group: 'a group chat is read only by the bots in it',
-  work: 'work is read only by the bots that take part in it',
+  work: 'work another bot\'s 1:1 or a group chat started is read only by the bots that take part in it',
 };
 
 export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: RoomHandlerDeps): unknown {
@@ -1042,7 +1042,7 @@ export function createRoomModule(
       if (getRoomWriter()) return;
       const writer = new RoomWriter({
         dir: path.join(deps.wmuxDir(), 'factory', ROOMS_DIRNAME),
-        readsGroup: (workspaceId, threadId, botId) => readsGroupChat(resolve(), workspaceId, threadId, botId),
+        readsGroup: (workspaceId, threadId, botId, at) => readsGroupChat(resolve(), workspaceId, threadId, botId, at),
         readsEveryRoom: (botId) => botReadsEveryRoom(resolve(), botId),
         workOf: (threadId) => workRecord(threadId, { task: (id) => getTaskLedger().get(id), handoff: (id) => getHandoffRouter()?.get(id) }),
         emit: (payload: RoomEventPayload) => {
