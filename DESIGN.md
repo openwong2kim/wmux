@@ -1224,8 +1224,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   named as one. How much of its evidence is verified is the worker's claim, so
   it stands with the worker's words. A task completed without a passed check
   says so in a line of its own with the reason given, in nobody's mouth; a
-  merged one does not, its state says it. A stored line that does not say who
-  wrote it (any but the report) names no speaker. **Folded** it is read at a glance, a done
+  merged one does not, its state says it. Every label
+  comes from the author recorded with the words, on the row and on the stored
+  line; where none is recorded, nobody is named. **Folded** it is read at a glance, a done
   task in about 200px and a question in about 130px: two lines of the worker's
   words, wmux's facts in a row, one action. One **Details** opens the rest: the
   whole text, the agreed files, "done means", what the check printed, what was

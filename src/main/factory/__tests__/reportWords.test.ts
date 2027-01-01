@@ -180,7 +180,8 @@ describe('every writer of a summary, and the label on its words', () => {
   });
 
   it('what main learns of a task on another PC is wmux\'s', async () => {
-    await ledger.register({ id: 'r', taskWorkspaceId: remoteTaskWorkspaceId('r'), ownerWorkspaceId: 'ws-1', title: 'x', remote: { hostId: '11111111-1111-4111-8111-111111111111', pc: 'box', spawnId: 'spn-11111111-1111-4111-8111-111111111111', root: 'app', state: 'sent' } as LedgerRemote });
+    const spawnId = 'sp-11111111-1111-4111-8111-111111111111';
+    await ledger.register({ id: 'r', taskWorkspaceId: remoteTaskWorkspaceId(spawnId), ownerWorkspaceId: 'ws-1', title: 'x', remote: { hostId: '11111111-1111-4111-8111-111111111111', pc: 'box', spawnId, root: 'app', state: 'sent' } as LedgerRemote });
     const asked = await ledger.update({ id: 'r', status: 'input_required', actor: { kind: 'brain', workspaceId: 'ws-1' }, expectedRev: 1, summary: 'Mine.' });
     expect(asked).toMatchObject({ ok: true, entry: { summaryBy: 'brain' } });
     expect(await ledger.updateRemote('r', {}, { summary: 'the agent waits', expectedRev: 2 })).toMatchObject({ summary: 'the agent waits', summaryBy: 'system' });
