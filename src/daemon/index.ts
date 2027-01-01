@@ -327,6 +327,7 @@ import { refuseSignedOutAgent, SESSION_LOGIN_WAIT_MS } from './web/agentSignedOu
 import { AgentSetupDetector } from '../main/firstRun/AgentSetupDetector';
 import { serveTurnFailure } from './turnFailure/serveTurnFailure';
 import { buildTurnFailedPushPayload, turnFailedPushCollapseId } from './push/turnFailedPushPayload';
+import { sendUnusedWarning } from './push/unusedPushWarning';
 import { agentSlugToDisplay, isAgentSignal, isFreshSessionSource, isModelAnswerSignal, type AgentSignal } from '../shared/hooks/signal-types';
 import { checkNativeTranscriptPath } from './transcript/providers';
 import { keepOwnWslTranscriptPath, proveWslTranscriptPath, wslTranscriptSharePath } from './hooks/transcriptPathGuard';
@@ -701,6 +702,8 @@ let deviceStore: DeviceStore | null = null;
 // before it ends unused. True until main() has built the sender, so nothing
 // ends unwarned in the time before.
 let pushSenderEnabled: () => boolean = () => true;
+// Warns a phone that ends soon; set with the sender, like the one above.
+let warnUnusedPhone: (deviceId: string, unusedDays: number) => void = () => undefined;
 
 // Pane spawn/close for `wmux web`. Module-scoped for the same reason as the
 // servers above: it is built inside registerRpcHandlers (where the two RPC
@@ -897,7 +900,7 @@ function getGuestBotStore(): GuestBotStore {
 
 function getDeviceStore(): DeviceStore {
   if (!deviceStore) {
-    deviceStore = new DeviceStore({ wmuxDir, log: (level, msg) => log(level, msg), pushEnabled: () => pushSenderEnabled() });
+    deviceStore = new DeviceStore({ wmuxDir, log: (level, msg) => log(level, msg), pushEnabled: () => pushSenderEnabled(), warnUnused: (deviceId, days) => warnUnusedPhone(deviceId, days) });
   }
   return deviceStore;
 }
@@ -11252,6 +11255,12 @@ async function main(): Promise<void> {
     log: (level, msg) => log(level, msg),
   });
   pushSenderEnabled = () => pushSender.enabled;
+  warnUnusedPhone = (deviceId, days) => void sendUnusedWarning({
+    sender: pushSender,
+    note: (id) => getDeviceStore().noteUnusedWarning(id),
+    computer: () => os.hostname(),
+    log: (level, msg) => log(level, msg),
+  }, deviceId, days);
   // The phone-less path, alongside push rather than instead of it. Inert until
   // the operator puts a URL in `config.notifySinks`; `WMUX_NOTIFY_SINKS=0`
   // turns it off outright. Outbound only — no new listening surface.

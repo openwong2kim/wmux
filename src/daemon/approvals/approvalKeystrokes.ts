@@ -494,7 +494,8 @@ export function looksLikeChoiceOnScreen(
  *   changed     the question row is there but the option rows do not all
  *               match (a re-render, a wrap the prefix rule cannot bridge).
  *   match       the question row, then each option row in key order below it,
- *               then Claude's own free-text row (`N. Type something.`).
+ *               then Claude's own free-text row (`N. Type something.`, from
+ *               2.1.339 `N. Type something else`).
  *
  * Identity is the whole dialog, not one label: a question whose option 1 is
  * "Yes" must not match a permission prompt's `❯ 1. Yes`. Each option row is
@@ -518,7 +519,7 @@ export type QuestionScreenProof = 'unprovable' | 'absent' | 'changed' | 'match';
 const FRAME_EDGE = /^[\s│║┃]*|[\s│║┃]*$/g;
 const MIN_QUESTION_PREFIX = 8;
 const MIN_LABEL_PREFIX = 3;
-const FREE_TEXT_ROW = /^(?:❯\s*)?\d{1,2}\.\s+(?:\[[^\]]*\]\s*)?Type something\.?$/;
+const FREE_TEXT_ROW = /^(?:❯\s*)?\d{1,2}\.\s+(?:\[[^\]]*\]\s*)?Type something(?:\.| else)?$/;
 
 const normalizeText = (text: string): string => text.replace(/\s+/g, ' ').trim();
 

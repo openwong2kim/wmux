@@ -21,26 +21,26 @@ describe('RelaySettings — what decides', () => {
   it('★ the switch, then the relay in Settings, then the environment, then off', () => {
     const settings = open(ENV);
     expect(settings.current()).toEqual(FROM_ENV);
-    expect(settings.view()).toEqual({ off: null, source: 'environment', relayUrl: 'https://env.example', on: true });
+    expect(settings.view()).toEqual({ off: null, source: 'environment', relayUrl: 'https://env.example', on: true, killSwitch: false });
 
     expect(settings.save(MINE, SECRET)).toBeNull();
     expect(settings.current()).toEqual({ relayUrl: MINE, relaySecret: SECRET });
-    expect(settings.view()).toEqual({ off: null, source: 'settings', relayUrl: MINE, on: true });
+    expect(settings.view()).toEqual({ off: null, source: 'settings', relayUrl: MINE, on: true, killSwitch: false });
 
     expect(settings.setOn(false)).toBeNull();
     expect(settings.current()).toBeNull();
-    expect(settings.view()).toEqual({ off: 'switched-off', source: 'settings', relayUrl: MINE, on: false });
+    expect(settings.view()).toEqual({ off: 'switched-off', source: 'settings', relayUrl: MINE, on: false, killSwitch: false });
 
     // What was off stays off.
     expect(settings.remove()).toBeNull();
     expect(settings.current()).toBeNull();
-    expect(settings.view()).toEqual({ off: 'switched-off', source: 'environment', relayUrl: 'https://env.example', on: false });
+    expect(settings.view()).toEqual({ off: 'switched-off', source: 'environment', relayUrl: 'https://env.example', on: false, killSwitch: false });
     expect(settings.setOn(true)).toBeNull();
     expect(settings.current()).toEqual(FROM_ENV);
 
     const none = open({});
     expect(none.current()).toBeNull();
-    expect(none.view()).toEqual({ off: 'no-relay', source: null, relayUrl: null, on: true });
+    expect(none.view()).toEqual({ off: 'no-relay', source: null, relayUrl: null, on: true, killSwitch: false });
   });
 
   it('the switch turns the environment\'s relay off too, and keeps it off after a restart', () => {
@@ -52,8 +52,10 @@ describe('RelaySettings — what decides', () => {
     expect(again.current()).toEqual(FROM_ENV);
   });
 
-  it('WMUX_PUSH=0 is named before anything else', () => {
-    expect(open({ ...ENV, WMUX_PUSH: '0' }).view().off).toBe('kill-switch');
+  it('WMUX_PUSH=0 is said beside the rest, and hides none of it', () => {
+    expect(open({ ...ENV, WMUX_PUSH: '0' }).view()).toMatchObject({ killSwitch: true, off: null, source: 'environment' });
+    fs.writeFileSync(file(), '{');
+    expect(open({ WMUX_PUSH: '0' }).view()).toMatchObject({ killSwitch: true, off: 'unreadable' });
   });
 
   it('survives a restart', () => {
@@ -74,7 +76,7 @@ describe('RelaySettings — a file that cannot be read', () => {
       const log = vi.fn();
       const settings = open(ENV, { log });
       expect(settings.current(), text).toBeNull();
-      expect(settings.view(), text).toEqual({ off: 'unreadable', source: null, relayUrl: null, on: false });
+      expect(settings.view(), text).toEqual({ off: 'unreadable', source: null, relayUrl: null, on: false, killSwitch: false });
       expect(settings.setOn(true), text).toBe('unreadable');
       expect(settings.current(), text).toBeNull();
       expect(log, text).toHaveBeenCalledExactlyOnceWith('warn', `[push] off: ${PUSH_RELAY_FILE} cannot be read`);

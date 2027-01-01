@@ -1,0 +1,49 @@
+{
+ "version": "Claude Code 2.1.358",
+ "cols": 44,
+ "rows": 15,
+ "buffer": "alternate",
+ "case": "named",
+ "questions": [
+  {
+   "question": "Which size?",
+   "header": "Size",
+   "multiSelect": false,
+   "options": [
+    {
+     "label": "Small",
+     "description": "Small size"
+    },
+    {
+     "label": "Medium",
+     "description": "Medium size"
+    },
+    {
+     "label": "Large",
+     "description": "Large size"
+    }
+   ]
+  }
+ ],
+ "frames": [
+  {
+   "screen": [
+    "",
+    "",
+    "────────────────────────────────────────────",
+    "  Ask · Size",
+    "",
+    "  Which size?",
+    "  ❯ 1. Small",
+    "       Small size",
+    "    2. Medium",
+    "       Medium size",
+    "  ↓ 3. Large",
+    "       Large size",
+    "  +1 more option",
+    "  enter to select · esc to cancel",
+    "─────────────────────────────── my-session ─"
+   ]
+  }
+ ]
+}

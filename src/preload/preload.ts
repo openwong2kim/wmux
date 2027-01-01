@@ -188,6 +188,7 @@ import type {
   WebTailscaleOpenResult,
   WebTailscaleOpenTarget,
 } from '../shared/web';
+import type { PushRelayChange, PushRelayStatus, PushTestAnswer } from '../shared/pushRelay';
 import { PC_RAIL_IPC } from '../shared/pcRail';
 import type {
   PcRailApprovalsRequest,
@@ -3219,6 +3220,16 @@ document.addEventListener('DOMContentLoaded', () => {
     ipcRenderer.invoke(IPC.WEB_DEVICE_REVOKE, { deviceId }) as Promise<WebDeviceRevokeResult>,
   deviceSetInput: (deviceId: string, allowInput: boolean) =>
     ipcRenderer.invoke(IPC.WEB_DEVICE_SET_INPUT, { deviceId, allowInput }) as Promise<WebDeviceSetInputResult>,
+};
+
+// The push relay of one's own (Settings › Remote & phone). The secret goes out with `save` only.
+(electronAPI as Record<string, unknown>).pushRelay = {
+  status: () => ipcRenderer.invoke(IPC.PUSH_RELAY_STATUS) as Promise<PushRelayStatus | 'older-daemon'>,
+  save: (relayUrl: string, relaySecret?: string) =>
+    ipcRenderer.invoke(IPC.PUSH_RELAY_SAVE, { relayUrl, relaySecret }) as Promise<PushRelayChange>,
+  setOn: (on: boolean) => ipcRenderer.invoke(IPC.PUSH_RELAY_SET_ON, { on }) as Promise<PushRelayChange>,
+  remove: () => ipcRenderer.invoke(IPC.PUSH_RELAY_REMOVE) as Promise<PushRelayChange>,
+  test: () => ipcRenderer.invoke(IPC.PUSH_RELAY_TEST) as Promise<PushTestAnswer>,
 };
 
 // Remote workspace attach — registered remote wmux web hosts + the per-pane

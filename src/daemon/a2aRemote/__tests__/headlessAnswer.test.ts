@@ -42,6 +42,14 @@ describe('screenPicker', () => {
     expect(pickerIdOf(OPEN, 'daemon-bbbb2222')).not.toBe(found.pickerId);
   });
 
+  it('reads the picker Claude Code draws from 2.1.339 on, and sees none once it is answered', () => {
+    const { frames } = JSON.parse(fs.readFileSync(path.join(DIR, '..', 'claude-dialogs', '2.1.358', 'claude-ask-korean-digit-60x40.json'), 'utf8')) as
+      { frames: Array<{ screen: string[] }> };
+    const found = screenPicker(SESSION, frames[0]!.screen);
+    expect(found).toMatchObject({ optionCount: 3, question: { header: '확인 알림', multiSelect: false } });
+    expect(screenPicker(SESSION, frames[1]!.screen)).toEqual({ refused: 'no-picker' });
+  });
+
   it('a choice\'s description is part of the id: the same labels with other descriptions are another picker', () => {
     const other = OPEN.map((row) => row.replace('Deploy now   ', 'Deploy later ').replace(/^(\s+)Deploy now$/, '$1Deploy later'));
     expect(other).not.toEqual(OPEN);

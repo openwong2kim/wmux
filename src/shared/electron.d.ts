@@ -104,6 +104,7 @@ import type {
   RegisterMcpResult,
   SampleTaskStartPayload,
 } from './firstRun';
+import type { PushRelayChange, PushRelayStatus, PushTestAnswer } from './pushRelay';
 import type { AgentId, AgentSetupStatus } from './agentSetup';
 import type { AgentSetupPlan, SetAgentPathResult } from './agentInstall';
 
@@ -447,6 +448,16 @@ declare global {
          * live streams so the phone re-handshakes into its smaller grant.
          */
         deviceSetInput: (deviceId: string, allowInput: boolean) => Promise<WebDeviceSetInputResult>;
+      };
+      /** The push relay of one's own (shared/pushRelay.ts). Rejects when the daemon does not answer. */
+      pushRelay: {
+        /** `older-daemon`: one from before this setting still runs the panes. */
+        status: () => Promise<PushRelayStatus | 'older-daemon'>;
+        /** Without a secret the saved one stays, if the address does. */
+        save: (relayUrl: string, relaySecret?: string) => Promise<PushRelayChange>;
+        setOn: (on: boolean) => Promise<PushRelayChange>;
+        remove: () => Promise<PushRelayChange>;
+        test: () => Promise<PushTestAnswer>;
       };
       /**
        * Remote workspace attach — registered remote wmux web hosts + the
