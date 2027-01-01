@@ -89,6 +89,13 @@ the tool refuses the field. The screens, key by key, are in
 
 It needs no login and no model: a stand-in on loopback answers Claude Code.
 
+The permission dialogs changed in the same version, and only in their key row:
+`tab to amend · esc to cancel` (`esc to cancel` with the cursor on a standing
+grant), `enter to confirm · esc to cancel` under Fetch, and under the plan
+`esc to cancel`, after `ctrl+g to edit in <editor> · <path> · ` when an editor
+is set. The countdown reads `⚠ Claude Code will automatically block this
+request in 1:59, to avoid holding up an unattended session` (2.1.337 already).
+
 The screens are in `claude-2.1.311/`, beside one synthetic screen (marked so
 in its `note`) of the shape a 57-column phone-sized pane logged with the box
 from column 31.

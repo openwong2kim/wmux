@@ -1,0 +1,69 @@
+{
+ "version": "Claude Code 2.1.358",
+ "cols": 60,
+ "rows": 40,
+ "buffer": "alternate",
+ "case": "edit",
+ "calls": [
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "list.txt"
+   }
+  },
+  {
+   "tool": "Edit",
+   "input": {
+    "file_path": "list.txt",
+    "old_string": "beta",
+    "new_string": "delta"
+   }
+  }
+ ],
+ "frames": [
+  {
+   "screen": [
+    "",
+    " ▐▛███▛█   Claude Code v2.1.358",
+    "▝▜██████▀  Opus 5.6 · API Usage Billing",
+    " ▝▝   ▝▝   ~/proj",
+    "",
+    "",
+    "❯ case edit                                                 ",
+    "",
+    "● One moment.",
+    "",
+    "  Read 1 file",
+    "",
+    "● One moment.",
+    "",
+    "● Update(list.txt)",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "────────────────────────────────────────────────────────────",
+    " Edit file",
+    " list.txt",
+    "",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    " 1  alpha",
+    " 2 -beta                                                    ",
+    " 2 +delta                                                   ",
+    " 3  gamma",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "",
+    " Do you want to make this edit to list.txt?",
+    " ❯ 1. Yes",
+    "   2. Yes, and switch to accept edits (auto-approve file ",
+    "      edits and common file commands) for this session",
+    "      (shift+tab)",
+    "   3. No",
+    "",
+    " tab to amend · esc to cancel"
+   ]
+  }
+ ]
+}

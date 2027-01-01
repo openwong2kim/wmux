@@ -1,0 +1,62 @@
+{
+ "version": "Claude Code 2.1.358",
+ "cols": 120,
+ "rows": 40,
+ "buffer": "alternate",
+ "case": "bash-long",
+ "calls": [
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "set -e\nfor name in alpha beta gamma delta; do\n  echo \"checking $name in the work folder of this project\"\n  test -d \"build/$name\" && ls -la \"build/$name\" | tail -n 5\ndone\ncat > /tmp/made-up-list.txt <<'LIST'\nfirst line of the list\nsecond line of the list\nLIST\nsort -u /tmp/made-up-list.txt | head -n 20\nmkdir -p build/alpha/with/a/rather/long/path/that/a/narrow/pane/has/to/break/somewhere",
+    "description": "Check the build folders and make a list"
+   }
+  }
+ ],
+ "frames": [
+  {
+   "screen": [
+    " ▝▝   ▝▝   ~/proj",
+    "",
+    "",
+    "❯ case bash-long                                                                                                        ",
+    "",
+    "● One moment.",
+    "",
+    "  Checking the build folders and make a list",
+    "  ⎿  $ set -e",
+    "     for name in alpha beta gamma delta; do",
+    "     echo \"checking $name in the work folder of this project\"",
+    "     test -d \"build/$name\" && ls -la \"build/$name\" | tail -n 5",
+    "     done…",
+    "",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    " Bash command",
+    " Check the build folders and make a list",
+    "",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    " │ set -e",
+    " │ for name in alpha beta gamma delta; do",
+    " │   echo \"checking $name in the work folder of this project\"",
+    " │   test -d \"build/$name\" && ls -la \"build/$name\" | tail -n 5",
+    " │ done",
+    " │ cat > /tmp/made-up-list.txt <<'LIST'",
+    " │ first line of the list",
+    " │ second line of the list",
+    " │ LIST",
+    " │ sort -u /tmp/made-up-list.txt | head -n 20",
+    " │ mkdir -p build/alpha/with/a/rather/long/path/that/a/narrow/pane/has/to/break/somewhere",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "",
+    " A variable in this command can't be checked before it runs",
+    "",
+    " Do you want to proceed?",
+    " ❯ 1. Yes",
+    "   2. Yes, and switch to auto mode · auto mode handles these prompts for you",
+    "   3. No",
+    "",
+    " tab to amend · esc to cancel"
+   ]
+  }
+ ]
+}

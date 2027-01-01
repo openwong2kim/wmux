@@ -28,19 +28,18 @@ import { GateBroker } from '../GateBroker';
 let tmpDir: string;
 
 /**
- * The screen a Claude Code AskUserQuestion select actually puts up: a framed
- * question with numbered options and the `❯` cursor on the highlighted one.
- * This is the ONLY shape the registry will press into.
+ * The screen a Claude Code AskUserQuestion select puts up (2.1.283, as
+ * fixtures/terminal-prompts/claude-ask-single-01-initial.json), the cursor on
+ * option `at`. This is the ONLY shape the registry will press into.
  */
-const PROMPT_ROWS = [
-  '╭──────────────────────────────────────────╮',
-  '│ Which approach should I take?            │',
-  '│                                          │',
-  '│ ❯ 1. Rewrite the parser                  │',
-  '│   2. Patch the existing one              │',
-  '│   3. Type something.                     │',
-  '╰──────────────────────────────────────────╯',
+const pickerRows = (question: string, options: string[], at = 1, bar = ' ☐ Pick'): string[] => [
+  '─'.repeat(60), bar, '', question, '',
+  ...[...options, 'Type something.'].map((label, i) => `${i + 1 === at ? '❯' : ' '} ${i + 1}. ${label}`),
+  '─'.repeat(60), `  ${options.length + 2}. Chat about this`, '',
+  'Enter to select · ↑/↓ to navigate · Esc to cancel',
 ];
+const APPROACHES = ['Rewrite the parser', 'Patch the existing one'];
+const PROMPT_ROWS = pickerRows('Which approach should I take?', APPROACHES);
 
 /** What PROMPT_ROWS asks, as the hook reports it. */
 const PROMPT_RECORD = {
@@ -290,7 +289,7 @@ describe('ApprovalRegistry — lifecycle', () => {
       choices: [{ key: '1', label: 'Kale' }, { key: '2', label: 'Leek' }],
     });
     await settle();
-    own.setScreen(['Pick a veg?', '', '❯ 1. Kale', '  2. Leek', '  3. Type something.']);
+    own.setScreen(pickerRows('Pick a veg?', ['Kale', 'Leek']));
     expect(await own.registry.resolve({ id: 'req-1', decision: 'approve', resolvedBy: 'phone' })).toMatchObject({ ok: true });
     expect(own.writes).toEqual([{ sessionId: 'pty-a', data: '1' }]);
   });
@@ -427,13 +426,7 @@ describe('ApprovalRegistry — questions one key cannot answer (needs-v2)', () =
     questionShape: 'multi-question' as const,
   };
   // Its first tab, as measured (fixtures/terminal-prompts/claude-ask-multi-01-q1.json).
-  const Q1_ROWS = [
-    '←  ☐ Size  ☐ Toppings  ✔ Submit  →',
-    'Which size?',
-    '❯ 1. Small',
-    '  2. Large',
-    '  3. Type something.',
-  ];
+  const Q1_ROWS = pickerRows('Which size?', ['Small', 'Large'], 1, '←  ☐ Size  ☐ Toppings  ✔ Submit  →');
 
   it.each([
     ['multi-question, default approve', multiQuestion, undefined],
@@ -1008,7 +1001,7 @@ describe('risk hint — a UI step-up signal, never a gate', () => {
   it('★ never blocks an answer — a flagged request resolves like any other', async () => {
     const h = makeRegistry();
     await awaitingInput(h.registry, 'pty-a', 'claude', { question: 'git push --force to main?' });
-    h.setScreen(['git push --force to main?', '❯ 1. Rewrite the parser', '  2. Patch the existing one', '  3. Type something.']);
+    h.setScreen(pickerRows('git push --force to main?', APPROACHES));
 
     const res = await h.registry.resolve({ id: 'req-1', decision: 'approve', resolvedBy: 'phone' });
 
@@ -1231,15 +1224,7 @@ describe('choices and choiceKey — per-option resolve', () => {
   };
 
   /** A screen that shows option 2 with a cursor on it. */
-  const SCREEN_WITH_CHOICE_2 = [
-    '╭──────────────────────────────────────────╮',
-    '│ Which approach should I take?             │',
-    '│                                          │',
-    '│   1. Rewrite the parser                   │',
-    '│ ❯ 2. Patch the existing one              │',
-    '│   3. Type something.                     │',
-    '╰──────────────────────────────────────────╯',
-  ];
+  const SCREEN_WITH_CHOICE_2 = pickerRows('Which approach should I take?', APPROACHES, 2);
 
   it('carries choices onto the pending record', async () => {
     const h = makeRegistry();

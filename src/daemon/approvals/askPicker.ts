@@ -595,9 +595,9 @@ function parseAskReview(grid: readonly string[], start: number, bar: AskPickerTa
  * last non-blank row, starting at column 0, and exactly as wide as a plain
  * `────` rule row at column 0 elsewhere on the grid (the picker's own). Any
  * other row stays, and a picker with something else under its hint is still
- * not read. Rows are right-trimmed.
+ * not read. Rows are right-trimmed. A permission dialog has the same row there.
  */
-function withoutSessionName(rows: readonly string[]): readonly string[] {
+export function withoutSessionName(rows: readonly string[]): readonly string[] {
   let last = rows.length - 1;
   while (last >= 0 && !rows[last]!.trim()) last--;
   if (last < 0 || !LABELED_RULE.test(rows[last]!)) return rows;

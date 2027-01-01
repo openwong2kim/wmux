@@ -1691,6 +1691,53 @@
     "Claude Code"
    ]
   },
+  "claude-dialogs/2.1.339/claude-bash-danger-down-60x40.json": {
+   "steps": [
+    []
+   ],
+   "lastAgent": null,
+   "active": []
+  },
+  "claude-dialogs/2.1.339/claude-bash-short-down-60x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.339/claude-fetch-down-60x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
   "claude-dialogs/2.1.358/claude-ask-korean-digit-60x40.json": {
    "steps": [
     [
@@ -1840,6 +1887,275 @@
       "agent": "Claude Code",
       "status": "running",
       "message": "Agent started"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-bash-danger-down-120x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-bash-danger-down-60x40.json": {
+   "steps": [
+    []
+   ],
+   "lastAgent": null,
+   "active": []
+  },
+  "claude-dialogs/2.1.358/claude-bash-long-show-120x40.json": {
+   "steps": [
+    []
+   ],
+   "lastAgent": null,
+   "active": []
+  },
+  "claude-dialogs/2.1.358/claude-bash-long-show-60x40.json": {
+   "steps": [
+    []
+   ],
+   "lastAgent": null,
+   "active": []
+  },
+  "claude-dialogs/2.1.358/claude-bash-named-show-60x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-bash-short-down-120x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-bash-short-down-60x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-bash-tall-show-60x40.json": {
+   "steps": [
+    []
+   ],
+   "lastAgent": null,
+   "active": []
+  },
+  "claude-dialogs/2.1.358/claude-bash-taller-show-60x40.json": {
+   "steps": [
+    []
+   ],
+   "lastAgent": null,
+   "active": []
+  },
+  "claude-dialogs/2.1.358/claude-edit-show-60x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Edit approval requested"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-fetch-down-120x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-fetch-down-60x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-plan-editor-feedback-60x40.json": {
+   "steps": [
+    []
+   ],
+   "lastAgent": null,
+   "active": []
+  },
+  "claude-dialogs/2.1.358/claude-plan-feedback-60x40.json": {
+   "steps": [
+    []
+   ],
+   "lastAgent": null,
+   "active": []
+  },
+  "claude-dialogs/2.1.358/claude-read-show-60x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-search-show-120x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-search-show-60x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-write-show-60x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Edit approval requested"
      }
     ]
    ],
