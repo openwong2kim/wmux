@@ -24,7 +24,11 @@ export const WEB_PAGE_LIMITS = {
 } as const;
 
 export interface WebLink { text: string; url: string }
-export interface WebPage { url: string; title: string; text: string; cut: boolean; links: WebLink[] }
+/** `scripted`: almost no words, and scripts that may bring them in a browser. */
+export interface WebPage { url: string; title: string; text: string; cut: boolean; links: WebLink[]; scripted?: true }
+/** Why a page was not read, for what acts on it (pageWatch.ts); `reason` says it
+ *  in words. */
+export type WebPageCode = 'elsewhere' | 'redirects' | 'sign_in' | 'missing' | 'status' | 'not_text' | 'timeout' | 'private' | 'unreachable';
 
 const HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 
@@ -57,6 +61,9 @@ function decode(s: string): string {
     return n > 0 && n <= 0x10ffff && (n < 0xd800 || n > 0xdfff) ? String.fromCodePoint(n) : '';
   });
 }
+
+/** A page of scripts with fewer characters of text than this is `scripted`. */
+const SCRIPTED_TEXT = 200;
 
 /** Elements whose content is not text to read. */
 const DROPPED = new Set(['script', 'style', 'noscript', 'template', 'svg', 'iframe', 'object', 'textarea', 'select']);
@@ -220,7 +227,7 @@ function decoder(type: string, body: Buffer): TextDecoder {
 }
 
 /** Fetch a page (an address webAddress gave). */
-export async function fetchWebPage(start: string, deps: WebPageDeps = {}): Promise<{ ok: true; page: WebPage } | { ok: false; reason: string }> {
+export async function fetchWebPage(start: string, deps: WebPageDeps = {}): Promise<{ ok: true; page: WebPage } | { ok: false; reason: string; code: WebPageCode }> {
   const signal = AbortSignal.timeout(WEB_PAGE_LIMITS.TIMEOUT_MS);
   let url = start;
   try {
@@ -228,26 +235,26 @@ export async function fetchWebPage(start: string, deps: WebPageDeps = {}): Promi
       const r = await ask(url, signal, deps);
       if (r.status >= 300 && r.status < 400) {
         const next = webAddress(r.location, url);
-        if (!next || deps.mayFollow?.(next) === false) return { ok: false, reason: 'the page sends its visitors on to an address wmux does not open for you (a sign-in page, often; a page that needs a sign-in is not read this way)' };
-        if (hop >= WEB_PAGE_LIMITS.REDIRECTS) return { ok: false, reason: 'the page redirects too many times' };
+        if (!next || deps.mayFollow?.(next) === false) return { ok: false, code: 'elsewhere', reason: 'the page sends its visitors on to an address wmux does not open for you (a sign-in page, often; a page that needs a sign-in is not read this way)' };
+        if (hop >= WEB_PAGE_LIMITS.REDIRECTS) return { ok: false, code: 'redirects', reason: 'the page redirects too many times' };
         url = next;
         continue;
       }
-      if (r.status === 401 || r.status === 403) return { ok: false, reason: `the site does not show this page to wmux (${r.status}); a page that needs a sign-in is not read this way` };
-      if (r.status < 200 || r.status >= 300) return { ok: false, reason: `the site answered ${r.status}` };
+      if (r.status === 401 || r.status === 403) return { ok: false, code: 'sign_in', reason: `the site does not show this page to wmux (${r.status}); a page that needs a sign-in is not read this way` };
+      if (r.status < 200 || r.status >= 300) return { ok: false, code: r.status === 404 || r.status === 410 ? 'missing' : 'status', reason: `the site answered ${r.status}` };
       const kind = r.type.split(';')[0].trim();
       const html = kind === '' || kind === 'text/html' || kind === 'application/xhtml+xml';
-      if (!html && !/^(text\/|application\/(json|xml)$|application\/[\w.-]+\+(json|xml)$)/.test(kind)) return { ok: false, reason: `it is no page of text (${kind.slice(0, 60)})` };
+      if (!html && !/^(text\/|application\/(json|xml)$|application\/[\w.-]+\+(json|xml)$)/.test(kind)) return { ok: false, code: 'not_text', reason: `it is no page of text (${kind.slice(0, 60)})` };
       const raw = decoder(r.type, r.body).decode(r.body);
       const read = html ? readHtml(raw, url, kind === 'application/xhtml+xml') : { title: '', text: seen(raw).trim(), links: [] };
       const text = fitted(read.text);
-      return { ok: true, page: { url, title: read.title, text, cut: r.cut || text.length < read.text.length, links: read.links } };
+      return { ok: true, page: { url, title: read.title, text, cut: r.cut || text.length < read.text.length, links: read.links, ...(html && read.text.length < SCRIPTED_TEXT && /<script\b/i.test(raw) ? { scripted: true as const } : {}) } };
     }
   } catch (err) {
-    if (signal.aborted) return { ok: false, reason: 'the site did not answer in time (wmux reads pages directly, without a proxy)' };
+    if (signal.aborted) return { ok: false, code: 'timeout', reason: 'the site did not answer in time (wmux reads pages directly, without a proxy)' };
     const code = (err as { code?: string }).code;
     const message = err instanceof Error ? err.message : String(err);
-    if (/^Unsafe OAuth address/.test(message)) return { ok: false, reason: 'that name leads to an address on a private network' };
-    return { ok: false, reason: code || /resolution failed|No OAuth address/.test(message) ? 'the site could not be reached (wmux reads pages directly, without a proxy)' : message.slice(0, 200) };
+    if (/^Unsafe OAuth address/.test(message)) return { ok: false, code: 'private', reason: 'that name leads to an address on a private network' };
+    return { ok: false, code: 'unreachable', reason: code || /resolution failed|No OAuth address/.test(message) ? 'the site could not be reached (wmux reads pages directly, without a proxy)' : message.slice(0, 200) };
   }
 }

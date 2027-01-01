@@ -63,7 +63,7 @@ describe('fetchWebPage', () => {
       'c.example': [['93.184.216.34'], ['127.0.0.1']],
     });
     for (const url of ['https://a.example/', 'https://b.example/', 'https://c.example/']) {
-      expect(await fetchWebPage(url, s.deps)).toEqual({ ok: false, reason: 'that name leads to an address on a private network' });
+      expect(await fetchWebPage(url, s.deps)).toEqual({ ok: false, code: 'private', reason: 'that name leads to an address on a private network' });
     }
     expect(s.connected).toEqual(['93.184.216.34']);
     // One look-up a request, never a second one for the same connection.
@@ -77,23 +77,37 @@ describe('fetchWebPage', () => {
       'https://in.example/': { status: 302, headers: { location: 'http://192.168.0.1/admin' } },
       'https://loop.example/': { status: 302, headers: { location: '/' } },
       'https://login.example/': { status: 401 },
+      'https://gone.example/': { status: 404 },
+      'https://ill.example/': { status: 503 },
       'https://pdf.example/': { headers: { 'content-type': 'application/pdf' } },
     }, {});
     expect(await fetchWebPage('https://a.example/', s.deps)).toMatchObject({ ok: true, page: { url: 'https://b.example/x', text: 'there' } });
     s.asked.length = 0;
-    expect(await fetchWebPage('https://a.example/', { ...s.deps, mayFollow: () => false })).toMatchObject({ ok: false });
+    expect(await fetchWebPage('https://a.example/', { ...s.deps, mayFollow: () => false })).toMatchObject({ ok: false, code: 'elsewhere' });
     expect(await fetchWebPage('https://in.example/', s.deps)).toMatchObject({ ok: false });
     expect(s.asked).toEqual(['https://a.example/', 'https://in.example/']);
-    expect(await fetchWebPage('https://loop.example/', s.deps)).toEqual({ ok: false, reason: 'the page redirects too many times' });
-    expect(await fetchWebPage('https://login.example/', s.deps)).toMatchObject({ ok: false, reason: expect.stringContaining('needs a sign-in') });
-    expect(await fetchWebPage('https://pdf.example/', s.deps)).toMatchObject({ ok: false, reason: expect.stringContaining('no page of text') });
+    expect(await fetchWebPage('https://loop.example/', s.deps)).toEqual({ ok: false, code: 'redirects', reason: 'the page redirects too many times' });
+    expect(await fetchWebPage('https://login.example/', s.deps)).toMatchObject({ ok: false, code: 'sign_in', reason: expect.stringContaining('needs a sign-in') });
+    expect(await fetchWebPage('https://pdf.example/', s.deps)).toMatchObject({ ok: false, code: 'not_text', reason: expect.stringContaining('no page of text') });
+    expect(await fetchWebPage('https://gone.example/', s.deps)).toMatchObject({ ok: false, code: 'missing' });
+    expect(await fetchWebPage('https://ill.example/', s.deps)).toMatchObject({ ok: false, code: 'status' });
   });
 
   it('answers a packing it does not know, or one that is broken, in words', async () => {
     for (const encoding of ['constructor', '__proto__', 'toString', 'zstd']) {
-      expect(await fetchWebPage('https://a.example/', site({ 'https://a.example/': { headers: { 'content-encoding': encoding }, body: 'x' } }, {}).deps), encoding).toEqual({ ok: false, reason: 'the site answered in a form wmux does not read' });
+      expect(await fetchWebPage('https://a.example/', site({ 'https://a.example/': { headers: { 'content-encoding': encoding }, body: 'x' } }, {}).deps), encoding).toEqual({ ok: false, code: 'unreachable', reason: 'the site answered in a form wmux does not read' });
     }
     expect(await fetchWebPage('https://a.example/', site({ 'https://a.example/': { headers: { 'content-encoding': 'gzip' }, body: 'not packed' } }, {}).deps)).toMatchObject({ ok: false });
+  });
+
+  it('tells a page that has its words from scripts, and no short page without them', async () => {
+    const s = site({
+      'https://app.example/': { body: '<title>Shop</title><div id="root"></div><noscript>Turn on scripts</noscript><script src="/app.js"></script>' },
+      'https://short.example/': { body: '<p>Sold out</p>' },
+      'https://long.example/': { body: `<script>x()</script><p>${'word '.repeat(60)}</p>` },
+    }, {});
+    const scripted = async (url: string) => { const r = await fetchWebPage(url, s.deps); return r.ok && r.page.scripted; };
+    expect([await scripted('https://app.example/'), await scripted('https://short.example/'), await scripted('https://long.example/')]).toEqual([true, undefined, undefined]);
   });
 
   it('stops at its limits', async () => {
