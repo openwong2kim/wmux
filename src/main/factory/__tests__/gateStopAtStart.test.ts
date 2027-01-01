@@ -10,13 +10,13 @@ import { setTaskLedgerForTests } from '../../deck/taskLedgerHost';
 import { BotWorkItemStore, botAdd, botLink, getBotWorkItemStore } from '../botWorkItems';
 import type { FactoryHostDeps, FactoryRpcModule } from '../factoryHost';
 import { setHandoffRouter, type HandoffRouter } from '../handoffRouter';
+import '../botWorkItemsModule';
 
 const registered = vi.hoisted(() => new Map<string, unknown>());
 vi.mock('../factoryHost', async (original) => ({
   ...(await original<typeof import('../factoryHost')>()),
   registerFactoryRpcModule: (name: string, register: unknown) => { registered.set(name, register); },
 }));
-await import('../botWorkItemsModule');
 
 const BOT = 'bot-0000000a';
 const system = { kind: 'system' as const, workspaceId: 'ws-daemon' };
