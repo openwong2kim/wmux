@@ -24,6 +24,7 @@ interface Setting {
   relay: Required<RelayAddress> | null;
 }
 
+const ADDRESS_MAX = 2048;
 /** It goes into a header: one line of printable ASCII. */
 const SECRET_RE = /^[\x21-\x7e]{1,512}$/;
 
@@ -32,7 +33,7 @@ const SECRET_RE = /^[\x21-\x7e]{1,512}$/;
  * HTTP is only permitted for local relay development.
  */
 function cleanAddress(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length > 2048) return null;
+  if (typeof value !== 'string') return null;
   let url: URL;
   try {
     url = new URL(value.trim());
@@ -43,7 +44,8 @@ function cleanAddress(value: unknown): string | null {
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) return null;
   // Nothing that could itself be a secret: the address is shown in Settings.
   if (url.username || url.password || url.search || url.hash) return null;
-  return `${url.origin}${url.pathname}`.replace(/\/+$/, '');
+  const address = `${url.origin}${url.pathname}`.replace(/\/+$/, '');
+  return address.length > ADDRESS_MAX ? null : address;
 }
 
 /**
@@ -125,15 +127,15 @@ export class RelaySettings {
     return setting ? this.store({ ...setting, on }) : 'unreadable';
   }
 
-  /** Forget the relay and its secret. The environment's, if any, is used again. */
+  /** Forget the relay and its secret. What was off stays off: removing one must not start the environment's. */
   remove(): SettingChange {
-    return this.store({ on: true, relay: null });
+    return this.store({ on: this.load()?.on ?? false, relay: null });
   }
 
   private store(next: Setting): SettingChange {
     try {
       const text = JSON.stringify({ v: 1, on: next.on, ...(next.relay ?? {}) });
-      (this.opts.write ?? secureWriteTokenFile)(this.filePath, text);
+      (this.opts.write ?? replaceFile)(this.filePath, text);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
       this.opts.log?.('warn', `[push] ${PUSH_RELAY_FILE} not written${code ? ` (${code})` : ''}`);
@@ -158,6 +160,23 @@ export class RelaySettings {
       this.saidUnreadable = true;
     }
     return this.setting;
+  }
+}
+
+/**
+ * Whole or not at all: a full disk must not cost the saved relay. On Windows
+ * `secureWriteTokenFile` swaps the file by itself. The `.bak` name keeps a
+ * leftover out of a fenced worker's reach (workerFenceDataDirSecrets).
+ */
+function replaceFile(filePath: string, text: string): void {
+  if (process.platform === 'win32') return secureWriteTokenFile(filePath, text);
+  const next = `${filePath}.bak-new`;
+  try {
+    secureWriteTokenFile(next, text);
+    fs.renameSync(next, filePath);
+  } catch (err) {
+    fs.rmSync(next, { force: true });
+    throw err;
   }
 }
 

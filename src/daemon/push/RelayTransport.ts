@@ -235,16 +235,17 @@ export class RelayTransport {
    * by being sent again, and hammering the relay with it is the behaviour the
    * rate limit exists to stop.
    *
-   * A relay that said its service has ended is asked once a day (or when
-   * `ask` says so: a person's own test); null in between.
+   * A relay that said its service has ended is asked once a day; null in
+   * between. A person's own `test` always asks, and once only: they wait for
+   * the answer.
    */
-  async post(routePath: string, body: Record<string, unknown>, opts: { ask?: boolean } = {}): Promise<number | null> {
+  async post(routePath: string, body: Record<string, unknown>, opts: { test?: boolean } = {}): Promise<number | null> {
     this.lastAnswer = null;
     const relay = this.relay();
-    if (!relay || !(opts.ask || this.mayAsk)) return null;
+    if (!relay || !(opts.test || this.mayAsk)) return null;
     this.state.noteAsked(relay.relayUrl);
     let status = await this.postOnce(relay, routePath, body);
-    if (status === null || status >= 500) {
+    if (!opts.test && (status === null || status >= 500)) {
       await this.sleep(
         RELAY_RETRY_BASE_MS + Math.floor(jitterSeed(this.now()) * RELAY_RETRY_JITTER_MS),
       );

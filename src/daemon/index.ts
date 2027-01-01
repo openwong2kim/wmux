@@ -11247,16 +11247,6 @@ async function main(): Promise<void> {
     forgetPush: (deviceId) => getDeviceStore().forgetPush(deviceId),
     log: (level, msg) => log(level, msg),
   });
-  registerPushRelayRpc({
-    onRpc: (method, handler) => pipeServer.onRpc(method, handler),
-    settings: relaySettings,
-    sender: pushSender,
-    // The phones are known once the daemon has read its stores.
-    phones: async () => {
-      await afterRestore();
-      return getDeviceStore().pushTargets().map(({ deviceId, name }) => ({ deviceId, name }));
-    },
-  });
   // The phone-less path, alongside push rather than instead of it. Inert until
   // the operator puts a URL in `config.notifySinks`; `WMUX_NOTIFY_SINKS=0`
   // turns it off outright. Outbound only — no new listening surface.
@@ -11294,7 +11284,7 @@ async function main(): Promise<void> {
     send: (payload, opts) => {
       if (opts.requires !== BROWSER_HELP_PUSH_CAPABILITY || !opts.deviceIds) return pushSender.notify(payload, opts);
       const deviceIds = browserHelpPushRouter.narrowRelease(String(payload.browserHelpId), opts.deviceIds);
-      if (deviceIds.length > 0) pushSender.notify(payload, { ...opts, deviceIds, yields: true });
+      return deviceIds.length > 0 && pushSender.notify(payload, { ...opts, deviceIds, yields: true });
     },
     // Whether a held push went out or was evicted unsent decides whether its
     // record may later retract it. Only called on a release or an eviction,
@@ -11477,6 +11467,14 @@ async function main(): Promise<void> {
   };
   const pipeServer = new DaemonPipeServer(config.daemon.pipeName);
   applyAppHostAtBoot(pipeServer, wmuxDir, APP_SPAWNED);
+  registerPushRelayRpc({
+    onRpc: (method, handler) => pipeServer.onRpc(method, handler),
+    settings: relaySettings,
+    sender: pushSender,
+    phones: () => getDeviceStore().pushTargets().map(({ deviceId, name }) => ({ deviceId, name })),
+    // The lock screen missed what happened while there was no relay.
+    onChanged: () => liveActivityPusher?.onApprovalsChanged(),
+  });
   // N4 — main folds these into one notice per agent and account, and drops it
   // when any pane or run of that account is seen to work. Nothing about the
   // account beyond its folder is sent. A loss makes the login gate forget the

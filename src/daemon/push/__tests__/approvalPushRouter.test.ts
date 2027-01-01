@@ -10,6 +10,8 @@ function record(id: string): ApprovalRequest {
 
 function harness(present: { value: boolean }, graceMs = 0, orphanRetractMs?: number) {
   const sent: string[] = [];
+  /** Push is on: there is a relay, and it is not switched off. */
+  const push = { on: true };
   /** Every send in order, retractions included, with its collapse id. */
   const wire: Array<{ payload: PushPayload; collapseId: string }> = [];
   const parked = new Map<string, PushPayload>();
@@ -22,8 +24,10 @@ function harness(present: { value: boolean }, graceMs = 0, orphanRetractMs?: num
     collapseId: (r) => `ap-${r.sessionId}`,
     suppress: () => present.value,
     send: (payload, opts) => {
+      if (!push.on) return false;
       wire.push({ payload, collapseId: opts.collapseId });
       if (payload.approvalId !== undefined) sent.push(payload.approvalId as string);
+      return true;
     },
     park: (id, payload) => { parked.set(id, payload); },
     forget: (id) => { parked.delete(id); },
@@ -61,7 +65,7 @@ function harness(present: { value: boolean }, graceMs = 0, orphanRetractMs?: num
     now = end;
   };
   const retractions = () => wire.filter((w) => w.payload.kind === 'approval_retraction');
-  return { router, sent, wire, parked, release, drop, advance, retractions };
+  return { push, router, sent, wire, parked, release, drop, advance, retractions };
 }
 
 const replaceEvents = (from: string, to: string): ApprovalEvent[] => [
@@ -136,6 +140,16 @@ describe('ApprovalPushRouter — terminal_prompt grace and retraction', () => {
     expect(h.sent).toEqual(['a']);
     h.advance(10 * G);
     expect(h.wire).toHaveLength(1);
+  });
+
+  it('★ what came while push was off is not retracted once it is on', () => {
+    const h = harness({ value: false }, G);
+    h.push.on = false;
+    h.router.onEvent({ type: 'create', request: record('a') });
+    h.advance(G);
+    h.push.on = true;
+    h.router.onEvent(resolved('a'));
+    expect(h.wire).toEqual([]);
   });
 
   it('is never pushed when answered inside the grace', () => {

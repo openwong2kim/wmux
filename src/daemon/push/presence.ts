@@ -265,7 +265,8 @@ interface ParkedPush {
 
 export interface DeferredPushQueueDeps {
   /** Hand a payload to the sender. Same collapseId as the original attempt. */
-  send: (payload: PushPayload, opts: { collapseId?: string; requires?: string; deviceIds?: readonly string[] }) => void;
+  /** Answers false when push is off, or nobody is left to send to. */
+  send: (payload: PushPayload, opts: { collapseId?: string; requires?: string; deviceIds?: readonly string[] }) => unknown;
   /**
    * What finally happened to a held push: handed to `send` on release
    * (`delivered`), or evicted past {@link DEFERRED_PUSH_CAP} and never sent
@@ -389,12 +390,12 @@ export class DeferredPushQueue {
     for (const [approvalId, item] of entries) {
       // The approval id only — never the question or the choices.
       this.deps.log?.('info', `[push] desktop went away, delivering held push for ${approvalId}`);
-      this.deps.send(item.payload, {
+      const out = this.deps.send(item.payload, {
         ...(item.collapseId ? { collapseId: item.collapseId } : {}),
         ...(item.requires ? { requires: item.requires } : {}),
         ...(item.deviceIds ? { deviceIds: item.deviceIds } : {}),
       });
-      this.deps.onOutcome?.(approvalId, 'delivered', item.collapseId);
+      this.deps.onOutcome?.(approvalId, out === false ? 'dropped' : 'delivered', item.collapseId);
     }
   }
 

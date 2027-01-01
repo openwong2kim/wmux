@@ -10,12 +10,19 @@ export interface PushRelayRpcDeps {
   settings: RelaySettings;
   sender: Pick<PushSender, 'deliver'>;
   /** The phones that registered for notifications. */
-  phones: () => Promise<Array<{ deviceId: string; name: string }>>;
+  phones: () => Array<{ deviceId: string; name: string }>;
+  /** The relay or the switch was changed. */
+  onChanged: () => void;
 }
 
-export function registerPushRelayRpc({ onRpc, settings, sender, phones }: PushRelayRpcDeps): void {
-  const changed = (refused: SettingChange): PushRelayChange =>
-    (refused ? { ok: false, reason: refused } : { ok: true, status: settings.view() });
+export function registerPushRelayRpc({ onRpc, settings, sender, phones, onChanged }: PushRelayRpcDeps): void {
+  let running: Promise<PushTestAnswer> | null = null;
+  const changed = (refused: SettingChange): PushRelayChange => {
+    if (refused) return { ok: false, reason: refused };
+    running = null; // It asks the relay there was before.
+    onChanged();
+    return { ok: true, status: settings.view() };
+  };
 
   onRpc(PUSH_RELAY_RPC.status, async () => settings.view());
   onRpc(PUSH_RELAY_RPC.save, async (params) => changed(settings.save(params['relayUrl'], params['relaySecret'])));
@@ -26,15 +33,14 @@ export function registerPushRelayRpc({ onRpc, settings, sender, phones }: PushRe
   });
   onRpc(PUSH_RELAY_RPC.remove, async () => changed(settings.remove()));
 
-  let running: Promise<PushTestAnswer> | null = null;
   onRpc(PUSH_RELAY_RPC.test, () => {
     // A second press joins the test that is under way.
-    running ??= test().finally(() => { running = null; });
-    return running;
+    const joined = running ??= test();
+    return joined.finally(() => { if (running === joined) running = null; });
   });
 
   async function test(): Promise<PushTestAnswer> {
-    const names = new Map((await phones()).map((p) => [p.deviceId, p.name]));
+    const names = new Map(phones().map((p) => [p.deviceId, p.name]));
     // Straight to the sender: a person at the desk pressed it, so the hold for
     // a person at the desk does not apply.
     const results = await sender.deliver({ kind: 'test', title: 'Test from wmux', body: 'Notifications reach this iPhone.' }, { test: true });

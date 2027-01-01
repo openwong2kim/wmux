@@ -29,6 +29,7 @@ afterEach(() => {
 
 function daemon(replies: Array<() => Response>, targets: PushTarget[] = [phone('mina')]) {
   const logs: string[] = [];
+  const onChanged = vi.fn();
   const sent: Array<{ url: string; auth: string }> = [];
   let held: Promise<void> | null = null;
   const log = (_l: string, m: string): void => { logs.push(m); };
@@ -53,11 +54,12 @@ function daemon(replies: Array<() => Response>, targets: PushTarget[] = [phone('
     onRpc: (method, handler) => handlers.set(method, handler),
     settings,
     sender,
-    phones: async () => targets.map(({ deviceId, name }) => ({ deviceId, name })),
+    phones: () => targets.map(({ deviceId, name }) => ({ deviceId, name })),
+    onChanged,
   });
   const call = <T>(method: string, params: Record<string, unknown> = {}): Promise<T> => handlers.get(method)!(params) as Promise<T>;
   return {
-    logs, sent, call, state, sender,
+    logs, sent, call, state, sender, onChanged,
     hold: () => { let go = (): void => undefined; held = new Promise((r) => { go = r; }); return go; },
     test: () => call<PushTestAnswer>(PUSH_RELAY_RPC.test),
     save: (params: Record<string, unknown>) => call<PushRelayChange>(PUSH_RELAY_RPC.save, params),
@@ -100,6 +102,10 @@ describe('the app\'s calls about the push relay', () => {
     await expect(d.call(PUSH_RELAY_RPC.setOn, { on: 'yes' })).rejects.toThrow();
     expect(await d.call(PUSH_RELAY_RPC.remove)).toMatchObject({ ok: true, status: { off: 'no-relay' } });
     expect(d.sent).toHaveLength(1);
+    // The lock screen looks again after each change, and after none that was refused.
+    expect(d.onChanged).toHaveBeenCalledTimes(3);
+    await d.save({ relayUrl: 'nowhere', relaySecret: SECRET });
+    expect(d.onChanged).toHaveBeenCalledTimes(3);
   });
 
   it('★ WMUX_PUSH=0 goes before all of it', async () => {
@@ -164,6 +170,26 @@ describe('the test', () => {
     expect(d.sent).toHaveLength(1);
     await d.test();
     expect(d.sent).toHaveLength(2);
+  });
+
+  it('★ after a change it is a new test, not the one still asking the old relay', async () => {
+    const d = daemon([answer(401, 'relay', 'unauthorized'), answer(200, 'apns')]);
+    await d.save({ relayUrl: MINE, relaySecret: 'wrong' });
+    const go = d.hold();
+    const first = d.test();
+    await d.save({ relayUrl: MINE, relaySecret: SECRET });
+    const second = d.test();
+    go();
+    expect((await first).results).toMatchObject([{ status: 401 }]);
+    expect((await second).results).toEqual([{ deviceId: 'mina', name: "mina's iPhone", result: 'delivered' }]);
+    expect(d.sent.map((s) => s.auth)).toEqual(['Bearer wrong', `Bearer ${SECRET}`]);
+  });
+
+  it('asks once: a person waits for the answer', async () => {
+    const d = daemon([() => { throw new Error('no answer'); }]);
+    await d.save({ relayUrl: MINE, relaySecret: SECRET });
+    expect((await d.test()).results).toEqual([{ deviceId: 'mina', name: "mina's iPhone", result: 'failed', status: null }]);
+    expect(d.sent).toHaveLength(1);
   });
 
   it('is empty with no phone registered', async () => {

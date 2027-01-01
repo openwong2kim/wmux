@@ -2,7 +2,7 @@ import { ipcMain } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { IPC } from '../../../shared/constants';
+import { IPC, dataSuffix } from '../../../shared/constants';
 import { isUncOrDevicePath } from '../../../shared/cwdShape';
 import { wrapHandler } from '../wrapHandler';
 import { focusedPrimaryWindow, primaryWindow } from '../../window/auxiliaryWindows';
@@ -147,7 +147,8 @@ export function isSensitivePath(resolvedPath: string): boolean {
     }
 
     // Block specific files in home
-    for (const file of BLOCKED_FILES) {
+    // The second spelling is an instance's with a data folder of its own.
+    for (const file of [...BLOCKED_FILES, `.wmux${dataSuffix()}/push-relay.json`]) {
       const blocked = (homeNorm + '/' + file).toLowerCase();
       if (normalized === blocked) return true;
     }

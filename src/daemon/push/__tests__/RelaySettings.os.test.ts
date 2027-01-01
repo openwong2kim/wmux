@@ -31,7 +31,11 @@ describe('RelaySettings — what decides', () => {
     expect(settings.current()).toBeNull();
     expect(settings.view()).toEqual({ off: 'switched-off', source: 'settings', relayUrl: MINE, on: false });
 
+    // What was off stays off.
     expect(settings.remove()).toBeNull();
+    expect(settings.current()).toBeNull();
+    expect(settings.view()).toEqual({ off: 'switched-off', source: 'environment', relayUrl: 'https://env.example', on: false });
+    expect(settings.setOn(true)).toBeNull();
     expect(settings.current()).toEqual(FROM_ENV);
 
     const none = open({});
@@ -98,7 +102,8 @@ describe('RelaySettings — a file that cannot be read', () => {
     expect(settings.current()).toEqual({ relayUrl: MINE, relaySecret: SECRET });
     fs.writeFileSync(file(), '{');
     expect(open(ENV).remove()).toBeNull();
-    expect(open(ENV).current()).toEqual(FROM_ENV);
+    // The switch could not be read, so push does not start by itself.
+    expect(open(ENV).view()).toMatchObject({ off: 'switched-off', source: 'environment' });
   });
 });
 
@@ -151,6 +156,18 @@ describe('RelaySettings — the secret and its address', () => {
     settings.save(MINE, SECRET);
     settings.remove();
     for (const name of fs.readdirSync(dir)) expect(fs.readFileSync(path.join(dir, name), 'utf8')).not.toContain(SECRET);
+  });
+
+  it('an address too long once encoded is refused, not lost at the next start', () => {
+    expect(open().save(`${MINE}/${'가'.repeat(400)}`, SECRET)).toBe('bad-address');
+  });
+
+  it.skipIf(process.platform === 'win32')('★ a write that fails leaves the saved relay on disk', () => {
+    const settings = open();
+    settings.save(MINE, SECRET);
+    fs.mkdirSync(`${file()}.bak-new`); // where the new file is written first
+    expect(settings.save('https://other.example', 'other-secret')).toBe('not-saved');
+    expect(open().current()).toEqual({ relayUrl: MINE, relaySecret: SECRET });
   });
 
   it('a write that fails changes nothing, and its message is not logged', () => {

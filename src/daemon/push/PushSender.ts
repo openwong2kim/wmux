@@ -187,9 +187,12 @@ export class PushSender {
    *
    * `yields` marks a push that must never cost another one its place in the
    * queue (RELAY_YIELDING_CAP).
+   *
+   * Returns false when push is off, so nothing goes out.
    */
-  notify(payload: PushPayload, opts: PushSendOptions = {}): void {
+  notify(payload: PushPayload, opts: PushSendOptions = {}): boolean {
     void this.deliver(payload, opts);
+    return this.enabled;
   }
 
   /**
@@ -323,7 +326,7 @@ export class PushSender {
           ? { apnsEnvironment: target.push.apnsEnvironment }
           : {}),
         ...(receipt !== undefined ? { receipt } : {}),
-      }, { ask: opts.test === true });
+      }, { test: opts.test === true });
 
       const answer = this.transport.answerFor(status);
       // Only Apple's own answer says anything about the token or the push. One

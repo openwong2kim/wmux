@@ -94,7 +94,7 @@ export interface BrowserHelpPushRouterDeps {
   /** Is presence holding this payload back? */
   suppress: (payload: PushPayload) => boolean;
   /** `yields`: a help push never costs an approval its place in a queue. */
-  send: (payload: PushPayload, opts: { collapseId: string; requires: string; deviceIds: readonly string[]; yields: true }) => void;
+  send: (payload: PushPayload, opts: { collapseId: string; requires: string; deviceIds: readonly string[]; yields: true }) => unknown;
   park: (key: string, payload: PushPayload, collapseId: string, requires: string, deviceIds: readonly string[]) => void;
   forget: (key: string) => void;
   log?: (level: 'info' | 'warn', message: string) => void;
@@ -160,7 +160,8 @@ export class BrowserHelpPushRouter {
         record.state = 'parked';
         deps.park(BROWSER_HELP_PARK_PREFIX + id, payload, collapseId, BROWSER_HELP_PUSH_CAPABILITY, deviceIds);
       } else {
-        deps.send(payload, { collapseId, requires: BROWSER_HELP_PUSH_CAPABILITY, deviceIds, yields: true });
+        const out = deps.send(payload, { collapseId, requires: BROWSER_HELP_PUSH_CAPABILITY, deviceIds, yields: true });
+        if (out === false) record.state = 'dropped'; // Push is off.
       }
     }
   }
