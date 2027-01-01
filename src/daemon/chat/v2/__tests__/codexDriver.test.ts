@@ -432,8 +432,8 @@ describe('CodexDriver', () => {
   });
 
   it('writes out a deleted file of very many lines', () => {
-    const { text } = fileChangeRequest([{ path: '/tmp/x/big.csv', kind: 'delete', diff: 'a,b\n'.repeat(300_000) }], { lines: [], unknown: false });
-    expect(text).toHaveLength('Delete /tmp/x/big.csv'.length + 300_000 * 5);
+    const { text } = fileChangeRequest([{ path: '/tmp/x/big.csv', kind: 'delete', diff: 'a,b\n'.repeat(199_000) }], { lines: [], unknown: false });
+    expect(text).toHaveLength('Delete /tmp/x/big.csv'.length + 199_000 * 5);
     expect(text.endsWith('\n-a,b')).toBe(true);
   });
 

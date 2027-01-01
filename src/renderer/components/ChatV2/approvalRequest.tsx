@@ -127,8 +127,6 @@ export function useSeenEnd(isEnd: (end: HTMLElement) => boolean = () => true): [
     });
     observer.observe(el);
     stop.current = () => { clearInterval(again); observer.disconnect(); };
-    // `isEnd` is a plain function of the module.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return [end, seen];
 }
@@ -169,7 +167,7 @@ const WORD_OR_TAIL = /([\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10ff
 
 /** What one drawn character may take in UTF-16 units. A longer one never wraps, and the text past the edge is lost. */
 const CLUSTER_MAX = 16;
-const MAY_CLUSTER = /[^\u0000-\u007f]{16,}/;
+const MAY_CLUSTER = /[\u0080-\uffff]{16,}/;
 const clusters = new Intl.Segmenter('en', { granularity: 'grapheme' });
 
 type Piece = { kind: 'text' | 'mark' | 'rtl' | 'tail' | 'break'; text: string };
