@@ -176,7 +176,7 @@ describe('buildWakePrompt — group rooms and routines', () => {
   });
 
   it('a bot called into a group chat it is not in is told what it sees of it, not that it is one of its bots', () => {
-    const p = buildWakePrompt({ item: item({ kind: 'mention', handoffId: 'h-1' }), profile, roster, group: { name: 'Ship it', memberIds: ['bot-00000003'], spoke: false, called: true } });
+    const p = buildWakePrompt({ item: item({ kind: 'mention', cardId: 'c-1', handoffId: 'h-1', fromBotId: 'bot-00000003' }), profile, roster, group: { name: 'Ship it', memberIds: ['bot-00000003'], spoke: false, called: true } });
     expect(p).toContain('This thread is the owner\'s group chat "Ship it". You are not one of its bots: you were called into it. Of it you see only what called you and your own earlier messages. If you need more to answer, ask for it there.');
     expect(p).not.toContain('you are one of its bots');
   });

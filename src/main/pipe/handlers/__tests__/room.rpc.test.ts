@@ -1748,7 +1748,7 @@ describe('whose thread a bot reads', () => {
     r.s.ports.groups = { byThread: () => null, roomGroupUntil: () => 49 };
     expect(reads(r.out, WORK)).toMatchObject({ ok: true });
     for (const t of ['task:gone', 'handoff:gone', 'plan:h-1'] as ThreadId[]) expect(workRecord(t, { task: () => null, handoff: () => null })).toBeNull();
-    expect(workRecord('task:own', { task: () => ({}), handoff: () => null })).toBeNull();
+    expect(workRecord('task:own', { task: () => ({ ownerWorkspaceId: 'ws1' }), handoff: () => null })).toBeNull();
   });
 
   it('a refusal makes no bot part of the work it was refused in', () => {
