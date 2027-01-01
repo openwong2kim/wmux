@@ -7,12 +7,14 @@
 //     only, no cookies, no sign-in. A redirect is followed on the same site
 //     only, and no address that holds a stored secret is opened;
 //   - one look at a time, and per site HOST_GAP_MS apart and HOST_PER_HOUR an
-//     hour at most, over every bot;
+//     hour at most, over every bot. A redirect counts as well: one that has to
+//     wait is where the look goes on;
 //   - what counts (PageRule): a line that was not there before, where dates,
 //     times and plain numbers do not count unless the line has a price or a
 //     percentage; the PART_LINES lines from a phrase on, compared exactly; or a
 //     word that comes, or goes. Of a page that is cut, what only moved in from
-//     past the cut is not new, but a list that is another one is;
+//     past the cut is not new, but a list that is another one is. Of a part the
+//     order counts too, and only what both looks agree on is remembered;
 //   - the first look only remembers. A difference counts once a second look
 //     CONFIRM_MS later finds it too: an advertisement or a counter is another
 //     one by then. What only the second look found is left for the next one,
@@ -46,7 +48,7 @@ import { inQuietHours } from './routines';
 import type { WakeSinkApi } from './triggerEngine';
 import type { WakeQueue } from './wakeQueue';
 import type { WakeItem } from '../../shared/wake';
-import { fetchWebPage, webAddress, type WebPageCode } from './webPage';
+import { WEB_PAGE_LIMITS, fetchWebPage, webAddress, type WebPageCode } from './webPage';
 
 const DAY_MS = 24 * 3_600_000;
 
@@ -205,74 +207,138 @@ function says(text: string, word: string): boolean {
 const hasWord = (rule: PageRule, lines: readonly string[]): boolean => says(folded(lines.join(' ')), folded(rule.word ?? ''));
 const dayOf = (at: number): number => Math.floor(at / DAY_MS);
 
-/** New lines by what makes them the same at two looks, and lines that went.
- *  `swap`: it stands for one whose numbers were others. `word`: what the owner
- *  waits for, or the way back from it, which nobody is told of. */
-export interface PageDifference { fresh: Map<string, { line: string; swap?: true }>; gone: Set<string>; word?: 'awaited' | 'back' }
+/** New lines by what makes them the same at two looks. Of a part each has its
+ *  place among the remembered lines: it comes before line `at`, or stands for
+ *  line `over`, whose numbers were others; `gone` are the places of lines that
+ *  went. `word`: what the owner waits for, or the way back from it, which nobody
+ *  is told of. */
+export interface PageDifference { fresh: Map<string, { line: string; at?: number; over?: number }>; gone: Map<number, string>; word?: 'awaited' | 'back' }
 
-/** `a` without `b`, each line as often as it is there. */
-function without(a: readonly string[], b: readonly string[]): string[] {
-  const left = new Map<string, number>();
-  for (const l of b) left.set(l, (left.get(l) ?? 0) + 1);
-  return a.filter((l) => {
-    const n = left.get(l) ?? 0;
-    if (n > 0) left.set(l, n - 1);
-    return n === 0;
-  });
+/** Longer parts are compared as one piece between what is the same at both ends. */
+const MOST_CELLS = 4_000_000;
+
+/** The pairs of places of the lines `a` and `b` have in common, in order: as
+ *  many as there can be. */
+function common(a: readonly string[], b: readonly string[]): Array<[number, number]> {
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start += 1;
+  let end = 0;
+  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end += 1;
+  const pairs: Array<[number, number]> = Array.from({ length: start }, (_, i) => [i, i]);
+  const [n, m] = [a.length - start - end, b.length - start - end];
+  if ((n + 1) * (m + 1) <= MOST_CELLS) {
+    const most = new Uint16Array((n + 1) * (m + 1));
+    const cell = (i: number, j: number): number => i * (m + 1) + j;
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) most[cell(i, j)] = a[start + i] === b[start + j] ? most[cell(i + 1, j + 1)] + 1 : Math.max(most[cell(i + 1, j)], most[cell(i, j + 1)]);
+    }
+    for (let i = 0, j = 0; i < n && j < m;) {
+      if (a[start + i] === b[start + j]) pairs.push([start + i++, start + j++]);
+      else if (most[cell(i + 1, j)] >= most[cell(i, j + 1)]) i += 1;
+      else j += 1;
+    }
+  }
+  for (let i = end; i > 0; i--) pairs.push([a.length - i, b.length - i]);
+  return pairs;
+}
+
+/** A line without what may be another number each time: what one line that
+ *  stands for another has in common with it. */
+const numberless = (line: string): string => lineKey(line).replace(/\d(?:[\d.,]*\d)?/g, '#');
+
+/** What makes the lines `now` of the remembered `part`, each in its place. */
+function edits(part: readonly string[], now: readonly string[]): Pick<PageDifference, 'fresh' | 'gone'> {
+  const fresh: PageDifference['fresh'] = new Map();
+  const gone: PageDifference['gone'] = new Map();
+  let [i, j] = [0, 0];
+  for (const [toI, toJ] of [...common(part, now), [part.length, now.length]]) {
+    const old = new Map<string, number[]>();
+    for (let k = i; k < toI; k++) {
+      const key = numberless(part[k]);
+      old.set(key, [...(old.get(key) ?? []), k]);
+      gone.set(k, part[k]);
+    }
+    let after = i - 1;
+    const coming: string[] = [];
+    const put = (at: number): void => {
+      const seen = new Map<string, number>();
+      for (const line of coming.splice(0)) {
+        const n = (seen.get(line) ?? 0) + 1;
+        seen.set(line, n);
+        fresh.set(`+${at}:${n}:${line}`, { line, at });
+      }
+    };
+    for (; j < toJ; j++) {
+      const over = old.get(numberless(now[j]))?.find((k) => k > after);
+      if (over === undefined) {
+        coming.push(now[j]);
+        continue;
+      }
+      put(over);
+      fresh.set(`~${over}:${now[j]}`, { line: now[j], over });
+      gone.delete(over);
+      after = over;
+    }
+    put(toI);
+    i = toI + 1;
+    j = toJ + 1;
+  }
+  return { fresh, gone };
+}
+
+/** A part as it is remembered with the changes `d`, and with no other. */
+export function applied(part: readonly string[], d: PageDifference): string[] {
+  const before = new Map<number, string[]>();
+  const instead = new Map<number, string>();
+  for (const f of d.fresh.values()) {
+    if (f.over !== undefined) instead.set(f.over, f.line);
+    else if (f.at !== undefined) before.set(f.at, [...(before.get(f.at) ?? []), f.line]);
+  }
+  return [...part, null].flatMap((line, i) => [...(before.get(i) ?? []), ...(instead.has(i) ? [instead.get(i) as string] : line === null || d.gone.has(i) ? [] : [line])]);
 }
 
 /** What is new of `lines` against what is remembered; null: nothing. `cut`:
  *  the page goes on after them. */
 export function difference(rule: PageRule, base: PageBase, lines: readonly string[], cut = false): PageDifference | null {
   const fresh: PageDifference['fresh'] = new Map();
-  const gone = new Set<string>();
+  const gone: PageDifference['gone'] = new Map();
+  if (rule.part !== undefined) {
+    const d = edits(base.part ?? [], lines);
+    return d.fresh.size + d.gone.size > 0 ? d : null;
+  }
   if (rule.word !== undefined) {
     const is = hasWord(rule, lines);
     // Past the cut it may still be there.
     if (is === base.word || (cut && !is)) return null;
     return { fresh, gone, word: is === (rule.gone !== true) ? 'awaited' : 'back' };
   }
-  if (rule.part === undefined) {
-    const keys = lines.map(lineKey);
-    const hashes = keys.map(hashOf);
-    const known = hashes.map((h) => base.known?.has(h) === true);
-    // After the last line it knows, a cut page shows what was past the cut,
-    // unless the end it had is gone: then another list stands there.
-    const had = [...(base.known?.keys() ?? [])].slice(-PAGE_WATCH.END_LINES);
-    const here = new Set(hashes);
-    const moved = cut && had.filter((h) => !here.has(h)).length * 2 <= had.length;
-    const end = moved ? known.lastIndexOf(true) : lines.length;
-    lines.forEach((line, i) => { if (!known[i] && i < end) fresh.set(keys[i], { line }); });
-  } else {
-    const came = without(lines, base.part ?? []);
-    const swaps = new Map<string, number>();
-    for (const l of came) swaps.set(lineKey(l), (swaps.get(lineKey(l)) ?? 0) + 1);
-    const hadKeys = new Set((base.part ?? []).map(lineKey));
-    // Of a line whose numbers changed, they must be the same at both looks.
-    for (const line of came) hadKeys.has(lineKey(line)) ? fresh.set(line, { line, swap: true }) : fresh.set(lineKey(line), { line });
-    for (const line of without(base.part ?? [], lines)) {
-      const n = swaps.get(lineKey(line)) ?? 0;
-      if (n > 0) swaps.set(lineKey(line), n - 1);
-      else gone.add(line);
-    }
-  }
-  return fresh.size + gone.size > 0 ? { fresh, gone } : null;
+  const keys = lines.map(lineKey);
+  const hashes = keys.map(hashOf);
+  const known = hashes.map((h) => base.known?.has(h) === true);
+  // After the last line it knows, a cut page shows what was past the cut,
+  // unless the end it had is gone: then another list stands there.
+  const had = [...(base.known?.keys() ?? [])].slice(-PAGE_WATCH.END_LINES);
+  const here = new Set(hashes);
+  const moved = cut && had.filter((h) => !here.has(h)).length * 2 <= had.length;
+  const end = moved ? known.lastIndexOf(true) : lines.length;
+  lines.forEach((line, i) => { if (!known[i] && i < end) fresh.set(keys[i], { line }); });
+  return fresh.size > 0 ? { fresh, gone } : null;
 }
 
 /** What two looks agree on; null: nothing. */
 export function agreed(a: PageDifference, b: PageDifference): PageDifference | null {
   if (a.word || b.word) return a.word === b.word ? b : null;
   const fresh = new Map([...b.fresh].filter(([id]) => a.fresh.has(id)));
-  const gone = new Set([...b.gone].filter((l) => a.gone.has(l)));
+  const gone = new Map([...b.gone].filter(([i]) => a.gone.has(i)));
   return fresh.size + gone.size > 0 ? { fresh, gone } : null;
 }
 
 /** What is remembered after a look. `left`: a difference only it found, which
  *  the next look is to find again. */
 export function remembered(rule: PageRule, had: PageBase | undefined, all: readonly string[], at: number, left?: PageDifference): PageBase {
-  const unsure = new Set([...(left?.fresh.values() ?? [])].flatMap((f) => (f.swap ? [] : [f.line])));
+  if (rule.part !== undefined) return { part: [...all] };
+  const unsure = new Set([...(left?.fresh.values() ?? [])].map((f) => f.line));
   const lines = all.filter((l) => !unsure.has(l));
-  if (rule.part !== undefined) return { part: [...lines, ...(left?.gone ?? [])] };
   const day = dayOf(at);
   const known = new Map(had?.known);
   const hashes = new Set(lines.map((l) => hashOf(lineKey(l))));
@@ -283,6 +349,14 @@ export function remembered(rule: PageRule, had: PageBase | undefined, all: reado
   }
   for (const [hash, seen] of known) if (day - seen > PAGE_WATCH.KNOWN_DAYS || known.size > PAGE_WATCH.KNOWN) known.delete(hash);
   return { known, last: hashes.size, ...(rule.word === undefined ? {} : { word: hasWord(rule, all) }) };
+}
+
+/** What still counts as known at `at`: what the last look found, however long
+ *  ago that was, and of what was gone by then KNOWN_DAYS. */
+function inDate(base: PageBase, at: number): PageBase {
+  if (!base.known) return base;
+  const gone = base.known.size - (base.last ?? 0);
+  return { ...base, known: new Map([...base.known].filter(([, seen], i) => i >= gone || dayOf(at) - seen <= PAGE_WATCH.KNOWN_DAYS)) };
 }
 
 // ── The state of one routine ───────────────────────────────────────────────
@@ -324,6 +398,9 @@ interface PageState {
   woke: number[];
   /** The first of two looks found this. In memory: after a quit both come again. */
   doubt?: PageDifference;
+  doubtAt?: number;
+  /** Where a redirect led that had to wait, and the how manieth it is. */
+  via?: { url: string; hops: number };
   /** Lines (by hash) that a second look did not find once. In memory too. */
   missed?: Set<string>;
 }
@@ -335,7 +412,7 @@ const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) =
 const int = (v: unknown): v is number => Number.isSafeInteger(v);
 
 function stored(s: PageState): unknown {
-  const { base, doubt: _doubt, missed: _missed, ...rest } = s;
+  const { base, doubt: _doubt, doubtAt: _doubtAt, via: _via, missed: _missed, ...rest } = s;
   return { version: VERSION, ...rest, ...(base ? { base: { ...base, ...(base.known ? { known: [...base.known] } : {}) } } : {}) };
 }
 
@@ -498,7 +575,7 @@ export class PageWatch {
   anew(routineId: string): boolean {
     const s = this.states.get(routineId);
     if (!s) return false;
-    for (const key of ['base', 'count', 'lookedAt', 'cut', 'failed', 'doubt', 'missed'] as const) delete s[key];
+    for (const key of ['base', 'count', 'lookedAt', 'cut', 'failed', 'doubt', 'via', 'missed'] as const) delete s[key];
     s.next = this.now();
     this.unsaved.add(routineId);
     this.changed();
@@ -658,18 +735,36 @@ export class PageWatch {
     const url = webAddress(s.rule.url);
     let why: PageTrouble | null = !url || this.deps.secret(url) ? 'address' : null;
     if (url && !why) {
-      if (!this.take(bare(url))) return;
-      const got = await (this.deps.fetch ?? fetchWebPage)(url, { text: PAGE_WATCH.TEXT, mayFollow: (next) => sameSite(url, next) && !this.deps.secret(next) });
+      const { url: from, hops } = s.via ?? { url, hops: 0 };
+      if (!this.take(bare(from))) return;
+      delete s.via;
+      let followed = hops;
+      let waits: string | undefined;
+      const mayFollow = (next: string): boolean => {
+        if (!sameSite(url, next) || this.deps.secret(next)) return false;
+        followed += 1;
+        if (this.take(bare(next))) return true;
+        waits = next;
+        return false;
+      };
+      const got = await (this.deps.fetch ?? fetchWebPage)(from, { text: PAGE_WATCH.TEXT, mayFollow });
       if (!got.ok && silent(got.code)) this.unreached.add(bare(url));
       else this.unreached.delete(bare(url));
       // Changed, paused or deleted while the site answered.
       if (!this.current(id, s)) return;
-      if (!got.ok) why = got.code;
+      if (waits !== undefined && followed <= WEB_PAGE_LIMITS.REDIRECTS) {
+        // Due still: it goes on there as soon as the site may be asked again.
+        s.via = { url: waits, hops: followed };
+        return;
+      }
+      if (waits !== undefined) why = 'redirects';
+      else if (!got.ok) why = got.code;
       else if (signsIn(got.page.url) && !signsIn(url)) why = 'sign_in';
       else if (got.page.scripted) why = 'scripts';
       else {
         const before = s.failed;
         try {
+          if (s.base) s.base = inDate(s.base, this.now());
           const seen = linesOf(s.rule, got.page.text, got.page.cut);
           if (!seen) why = 'no_part';
           // An empty answer is no page whose words all went.
@@ -747,7 +842,7 @@ export class PageWatch {
       return;
     }
     const found = difference(s.rule, s.base, lines, cut);
-    const doubt = s.doubt;
+    const { doubt, doubtAt = now } = s;
     delete s.doubt;
     if (found) s.quiet = 0;
     else {
@@ -761,9 +856,12 @@ export class PageWatch {
       s.base = { ...remembered(s.rule, s.base, lines, now), ...(word !== undefined ? { word } : {}) };
       return;
     }
-    if (!doubt) {
-      s.doubt = found;
-      s.next = now + Math.min(PAGE_WATCH.CONFIRM_MS, s.rule.everyMs);
+    // A look the owner asked for may come sooner than the second one.
+    const early = doubt !== undefined && now >= doubtAt && now - doubtAt < PAGE_WATCH.CONFIRM_MS;
+    if (!doubt || early || now < doubtAt) {
+      s.doubt = early ? doubt : found;
+      s.doubtAt = early ? doubtAt : now;
+      s.next = s.doubtAt + PAGE_WATCH.CONFIRM_MS;
       return;
     }
     const sure = agreed(doubt, found);
@@ -777,8 +875,8 @@ export class PageWatch {
       s.streak += 1;
       if (s.streak > PAGE_WATCH.BUSY_LOOKS && s.rule.everyMs < PAGE_WATCH.BUSY_EVERY_MS) s.busy = true;
     }
-    const left: PageDifference = { fresh: new Map([...found.fresh].filter(([key]) => !sure.fresh.has(key))), gone: new Set([...found.gone].filter((l) => !sure.gone.has(l))) };
-    s.base = remembered(s.rule, s.base, lines, now, left);
+    const left: PageDifference = { fresh: new Map([...found.fresh].filter(([key]) => !sure.fresh.has(key))), gone: new Map() };
+    s.base = s.base.part ? { part: applied(s.base.part, sure) } : remembered(s.rule, s.base, lines, now, left);
   }
 
   /** What came and went twice is known from now on, as the next advertisement
@@ -872,12 +970,15 @@ export class PageWatch {
     // No two of its wakes have one time, also when the clock was set back.
     const dueAt = this.now() + (s.change.dueAt === this.now() ? 1 : 0);
     s.change = { ...change, dueAt, handed: [...handed, dueAt].slice(-PAGE_WATCH.HANDED), tries: tries + 1 };
+    // Counted before it is queued: a quit in between counts one too many, never one too few.
+    s.woke = [...this.woke(s), dueAt];
     this.againAt.set(id, this.now() + Math.min(DAY_MS, PAGE_WATCH.AGAIN_MS * 2 ** Math.min(tries, 10)));
     this.unsaved.add(id);
     // On disk first. Nothing waits between the last check and the wake.
-    if (!await this.save(id) || !this.current(id, s) || this.deps.allowed(r.botId) !== true || !this.deps.fire(id, dueAt)) return;
-    s.woke = [...this.woke(s), dueAt];
-    this.unsaved.add(id);
+    if (!await this.save(id) || !this.current(id, s) || this.deps.allowed(r.botId) !== true || !this.deps.fire(id, dueAt)) {
+      s.woke = s.woke.filter((t) => t !== dueAt);
+      this.unsaved.add(id);
+    }
   }
 
   // ── The routines' files ──
