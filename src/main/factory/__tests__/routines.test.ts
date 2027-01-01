@@ -1030,6 +1030,38 @@ describe('monthly routines', () => {
     expect(r.cards.at(-1)?.title).toBe('Routine missed: Check PRs');
   });
 
+  it('a time zone that changes while it runs: the next look puts the slot at the local time, and the month runs once', () => {
+    const before = process.env.TZ;
+    try {
+      process.env.TZ = 'Asia/Seoul';
+      clock = at(2026, 10, 20);
+      const r = rig();
+      const made = set(r, A, { schedule: on(1) });
+      if (!made.ok) throw new Error(made.message);
+      const next = () => r.store.get(made.routine.id)?.nextDueAt;
+      r.store.start();
+      expect(next()).toBe(Date.UTC(2026, 10, 1, 0));
+      process.env.TZ = 'America/New_York';
+      // The timer itself looks, within a minute.
+      const timer = r.timers.at(-1)!;
+      expect(timer.ms).toBeLessThanOrEqual(MIN);
+      clock += timer.ms;
+      timer.fn();
+      expect(next()).toBe(Date.UTC(2026, 10, 1, 14));
+      clock = next()!;
+      expect(r.store.tick()).toHaveLength(1);
+      // Back east after it ran: November is not due again.
+      process.env.TZ = 'Asia/Seoul';
+      clock += MIN;
+      expect(r.store.tick()).toEqual([]);
+      expect(next()).toBe(Date.UTC(2026, 11, 1, 0));
+      expect(r.wakes).toHaveLength(1);
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+  });
+
   it('moved to another time zone: no month runs twice, and a run to come is at the local time', async () => {
     const r = rig();
     const made = set(r, A, { schedule: on(1) });
