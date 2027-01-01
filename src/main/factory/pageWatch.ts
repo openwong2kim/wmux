@@ -893,14 +893,15 @@ export class PageWatch {
     if (!counts) return;
     if (why === 'replaced') {
       if (f.otherTold || now - (other ?? now) < DAY_MS) return;
+      this.deps.tell(id, { kind: 'unreadable', why });
       f.otherTold = true;
     } else {
       // At the very first look the owner is still there to mend the address.
       const mark = why === 'long' ? 'longTold' : 'told';
       if (f[mark] || (s.base && (f.times < PAGE_WATCH.TELL_AFTER || now - since < DAY_MS))) return;
+      this.deps.tell(id, { kind: 'unreadable', why });
       f[mark] = true;
     }
-    this.deps.tell(id, { kind: 'unreadable', why });
   }
 
   private read(s: PageState, lines: string[], cut: boolean): void {
@@ -1043,10 +1044,10 @@ export class PageWatch {
         this.unsaved.add(id);
       }
       if (held === 'page' ? s.busyTold : this.ofBot(r.botId).some((x) => x.botTold)) return;
+      this.deps.tell(id, { kind: held === 'page' ? 'busy' : 'bot_busy' });
       if (held === 'page') s.busyTold = true;
       else s.botTold = true;
       this.unsaved.add(id);
-      this.deps.tell(id, { kind: held === 'page' ? 'busy' : 'bot_busy' });
       return;
     }
     // No two of its wakes have one time, also when the clock was set back.
@@ -1057,7 +1058,7 @@ export class PageWatch {
     this.againAt.set(id, this.now() + Math.min(DAY_MS, PAGE_WATCH.AGAIN_MS * 2 ** Math.min(tries, 10)));
     this.unsaved.add(id);
     // On disk first. Nothing waits between the last check and the wake.
-    const ready = await this.save(id) && this.current(id, s) && this.deps.allowed(r.botId) === true;
+    const ready = await this.save(id) && this.current(id, s) !== undefined && this.deps.allowed(r.botId) === true;
     let queued = false;
     try {
       queued = ready && this.deps.fire(id, dueAt);
