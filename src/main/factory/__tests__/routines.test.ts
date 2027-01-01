@@ -839,6 +839,29 @@ describe('a daily routine when the time zone changes', () => {
     }
     expect(ran).toEqual(['3 at 7', '4 at 7', '5 at 7']);
   });
+
+  it('a slot kept by an older build, which did not say its day, stays where it is', async () => {
+    process.env.TZ = 'Asia/Seoul';
+    clock = new Date(2027, 0, 3, 6).getTime();
+    const r = rig();
+    const made = set(r, A, { schedule: { kind: 'daily', hour: 7, minute: 0 } });
+    if (!made.ok) throw new Error(made.message);
+    clock += HOUR;
+    expect(r.store.tick()).toHaveLength(1);
+    await r.store.flush();
+    const raw = JSON.parse(fs.readFileSync(routinesPath(dir), 'utf8')) as { routines: Array<{ dueDay?: string }> };
+    expect(raw.routines[0].dueDay).toBe('2027-01-04');
+    delete raw.routines[0].dueDay;
+    fs.writeFileSync(routinesPath(dir), JSON.stringify(raw));
+    process.env.TZ = 'America/New_York';
+    clock = new Date(2027, 0, 3, 8).getTime();
+    const store = r.make();
+    store.load();
+    expect(store.tick()).toEqual([]);
+    clock = Date.UTC(2027, 0, 3, 22);
+    expect(store.tick()).toHaveLength(1);
+    expect(store.get(made.routine.id)?.nextDueAt).toBe(new Date(2027, 0, 4, 7).getTime());
+  });
 });
 
 describe('monthly routines', () => {
