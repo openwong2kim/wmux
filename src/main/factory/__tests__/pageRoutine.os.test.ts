@@ -191,12 +191,20 @@ describe('a routine that a changed page starts', () => {
     let on = false;
     const keep = (): void => {
       if (!on) return;
-      const now = JSON.stringify(fs.readdirSync(home, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && !f.name.includes('.tmp.')).map((f) => [f.parentPath, f.name, fs.readFileSync(path.join(f.parentPath, f.name), 'utf8')]));
+      // Another write may be on its way: what it has not renamed yet is nothing,
+      // and a file it has just moved away is not there.
+      const files = fs.readdirSync(home, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && !f.name.includes('.tmp.')).flatMap((f) => {
+        const file = path.join(f.parentPath, f.name);
+        try { return [[path.relative(home, file), fs.readFileSync(file, 'utf8')]]; } catch { return []; }
+      });
+      const now = JSON.stringify(files);
       if (now === last) return;
       last = now;
       const to = path.join(dir, `quit-${copies.length}`);
-      // Another write may be on its way: what it has not renamed yet is nothing.
-      fs.cpSync(home, to, { recursive: true, filter: (from) => !from.includes('.tmp.') });
+      for (const [name, text] of files) {
+        fs.mkdirSync(path.dirname(path.join(to, name)), { recursive: true });
+        fs.writeFileSync(path.join(to, name), text);
+      }
       copies.push({ at: clock, to });
     };
     const r = await boot(home, site, { onPost: keep });
