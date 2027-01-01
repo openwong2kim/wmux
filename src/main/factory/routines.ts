@@ -300,6 +300,15 @@ export function latestSlot(s: Timed, dueAt: number, now: number): number {
 
 /** When it is due next, as a field: a `files` one never is. */
 const dueAfter = (s: RoutineSchedule, after: number): { nextDueAt?: number; dueDay?: string } => (isTimed(s) ? dueOn(s, nextSlot(s, after)) : {});
+/** The day of a daily slot that an older build kept without one. It was due at
+ *  its local time, so that time tells how far from UTC it was worked out: here,
+ *  if it is that time here, else between 10 hours west and 14 east of it. */
+function dayMeant(at: number, s: Extract<RoutineSchedule, { kind: 'daily' }>): string {
+  const d = new Date(at);
+  if (d.getHours() === s.hour && d.getMinutes() === s.minute) return localDay(at);
+  const ahead = s.hour * 60 + s.minute - d.getUTCHours() * 60 - d.getUTCMinutes();
+  return new Date(at + (((ahead + 600 + 1440) % 1440) - 600) * 60_000).toISOString().slice(0, 10);
+}
 const dueOn = (s: Timed, at: number): { nextDueAt: number; dueDay?: string } => ({ nextDueAt: at, ...(s.kind === 'daily' ? { dueDay: localDay(at) } : {}) });
 
 /** Whether it stands in routines-more.json: 4.21.0 does not know its kind. */
@@ -385,7 +394,7 @@ function parseStored(raw: unknown): StoredRoutine | null {
     createdAt: r.createdAt as number,
     updatedAt: r.updatedAt as number,
     ...(Number.isSafeInteger(r.lastFiredAt) ? { lastFiredAt: r.lastFiredAt as number } : {}),
-    ...((r.state === 'active' ? schedule.kind !== 'files' : schedule.kind === 'monthly' && paused?.reason === 'park') && Number.isSafeInteger(r.nextDueAt) ? { ...(isTimed(schedule) ? { nextDueAt: r.nextDueAt as number } : {}), ...(schedule.kind === 'daily' && typeof r.dueDay === 'string' && /^\d{4}-\d\d-\d\d$/.test(r.dueDay) ? { dueDay: r.dueDay } : {}) } : {}),
+    ...((r.state === 'active' ? schedule.kind !== 'files' : schedule.kind === 'monthly' && paused?.reason === 'park') && Number.isSafeInteger(r.nextDueAt) ? { ...(isTimed(schedule) ? { nextDueAt: r.nextDueAt as number } : {}), ...(schedule.kind === 'daily' ? { dueDay: typeof r.dueDay === 'string' && /^\d{4}-\d\d-\d\d$/.test(r.dueDay) ? r.dueDay : dayMeant(r.nextDueAt as number, schedule) } : {}) } : {}),
     ...(isClientId(r.clientRoutineId) ? { clientRoutineId: r.clientRoutineId } : {}),
     ...(r.author === 'owner' ? { author: 'owner' as const } : {}),
     ...(web ? { web } : {}),
@@ -590,8 +599,7 @@ export class RoutineStore {
 
   /** The next slot of a daily one, and of a monthly one that is still to come, is
    *  at the local time here, also when it was worked out in another time zone.
-   *  A daily slot without its day is from an older build and stays where it is:
-   *  the day it was meant for cannot be told here. Returns whether it moved. */
+   *  Returns whether it moved. */
   private toLocal(r: StoredRoutine): boolean {
     const { schedule } = r;
     if (r.nextDueAt === undefined) return false;
