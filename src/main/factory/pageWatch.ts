@@ -648,7 +648,15 @@ export class PageWatch {
     const r = this.find(routineId);
     if (!s?.change || !r || s.change.dueAt !== dueAt || !sameRule(r.rule, s.rule) || this.deps.allowed(r.botId) !== true) return { ok: false };
     // Its first try posted and then failed, or the queue had to start from an older state.
-    if (this.posted(routineId, s.change)) {
+    let posted: boolean;
+    try {
+      posted = this.posted(routineId, s.change);
+    } catch (err) {
+      // Not known: no turn now. The next round says what is wrong.
+      console.warn(`[factory] the watched page of ${routineId}: ${String(err)}`);
+      return { ok: false };
+    }
+    if (posted) {
       this.drop(routineId, s);
       this.changed();
       return { ok: false };
@@ -661,6 +669,16 @@ export class PageWatch {
     }
     const { fresh, more, before, now } = s.change;
     return { ok: true, url: s.rule.url, fresh: [...fresh], ...(more ? { more } : {}), ...(before ? { before: [...before] } : {}), ...(now ? { now: [...now] } : {}), ...(s.rule.word !== undefined ? { word: s.rule.word } : {}), ...(s.rule.gone ? { gone: true as const } : {}), ...(s.rule.word !== undefined && s.base?.word === (s.rule.gone === true) ? { back: true as const } : {}) };
+  }
+
+  /** The turn of the wake `dueAt` did not run, whatever an earlier try of it was
+   *  given: the change is still to be told. */
+  unread(routineId: string, dueAt: number): void {
+    const change = this.states.get(routineId)?.change;
+    if (change?.dueAt !== dueAt || !change.given) return;
+    delete change.given;
+    this.unsaved.add(routineId);
+    this.changed();
   }
 
   /** The owner cut the turn of the wake `dueAt`: they know of the change. */
@@ -1113,7 +1131,8 @@ export class PageWatch {
         const rounds = (this.shut.get(r.id)?.rounds ?? 0) + 1;
         this.shut.set(r.id, { why, rounds });
         // Not for a moment's trouble.
-        if (rounds === PAGE_WATCH.TELL_AFTER) this.deps.tell(r.id, { kind: 'unreadable', why, at: this.now() });
+        // As of that file, so that it is said once and not after each start.
+        if (rounds === PAGE_WATCH.TELL_AFTER) this.deps.tell(r.id, { kind: 'unreadable', why, at: await fs.promises.stat(this.file(r.id)).then((f) => Math.floor(f.mtimeMs), () => 0) });
         return;
       }
       this.shut.delete(r.id);

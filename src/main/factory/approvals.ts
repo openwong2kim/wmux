@@ -139,7 +139,8 @@ import type { BotDirectoryApi } from './triggerEngine';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRecord } from './wakeTaint';
 import { guestSide } from './guestWorkspaces';
 import { CONTEXT_FENCE_INFO, PAYLOAD_FENCE_INFO, UNSHOWABLE, actContentKey, actTextProblem, bodyWithMarker, fencedLines, hidesText, normalizeActText, payloadHashOf } from './actPayload';
-import { FILES_MAY, PAGE_MAY, nextSlot, routineAppNames, scheduleLabel } from './routines';
+import { routineTexts } from '../../shared/botRoutine';
+import { FILES_MAY, PAGE_MAY, everyLabel, nextSlot, routineAppNames, scheduleLabel } from './routines';
 import type { OwnerCardProof } from './ownerAsked';
 import { actEffectId, actRowClaimed, draftUndecided, type ActEffect, type ActEffectStatus } from './actEffectStore';
 import type { IssueFacts, PullFacts } from './actExecutor';
@@ -731,11 +732,15 @@ export function routineCardLines(r: ApprovalRoutine, o: { botId: string; botName
       ? `Approve to save this routine; Deny drops it. At each run wmux looks the prompt below up in the apps and brings you the answer; ${o.botName} does not see it.`
       : `Approve to save this routine; Deny drops it. Each run wakes ${o.botName} afresh, with the prompt below as its instructions.`,
     '',
-    `Schedule: ${scheduleLabel(s)} (${o.timeZone} time); ${next}`,
+    // The address and the words of a page are the bot's: below, as they are.
+    `Schedule: ${s.kind === 'page' ? `when a page changes, looked at ${everyLabel(s.everyMs)}` : scheduleLabel(s)} (${o.timeZone} time); ${next}`,
     `Quiet hours: ${r.quietHours ? `${r.quietHours.start}–${r.quietHours.end} ${s.kind === 'files' ? '(new files wait until they end)' : s.kind === 'page' ? '(the page is not looked at inside them)' : '(runs inside it are skipped)'}` : 'none'}`,
     `Runs in: ${thread}`,
     ...(s.kind === 'files' ? [FILES_MAY] : s.kind === 'page' ? [PAGE_MAY] : []),
     ...(r.apps?.length ? [`Reads: ${routineAppNames(r.apps)}`] : []),
+    ...(s.kind === 'page' ? ['', 'Page:', ...textBlock(s.url)] : []),
+    ...(s.kind === 'page' && s.part !== undefined ? ['', 'Only the part of it that begins with:', ...textBlock(s.part)] : []),
+    ...(s.kind === 'page' && s.word !== undefined ? ['', s.gone ? 'Only when these words are gone from it:' : 'Only when these words come on it:', ...textBlock(s.word)] : []),
     '',
     'Title:',
     ...textBlock(r.title),
@@ -1812,7 +1817,7 @@ export class ApprovalService {
     if (!profile || !profile.enabled || profile.workspaceId !== bot.workspaceId) return refuse('not_bot', 'this bot is not running in the factory');
     // A replace or remove shows the entry it changes too.
     const old = ask.action === 'routine' || ask.action === 'skill' ? '' : ask.change.old ?? '';
-    const texts = ask.action === 'routine' ? [ask.routine.title, ask.routine.prompt]
+    const texts = ask.action === 'routine' ? [...routineTexts(ask.routine), ...(ask.routine.schedule.kind === 'page' ? [ask.routine.schedule.url] : [])]
       : ask.action === 'skill' ? [ask.files.content, ...ask.files.references.map((r) => r.content)] : [ask.change.text ?? '', old];
     for (const t of texts) {
       const problem = ownerAskedTextProblem(t, t === old);

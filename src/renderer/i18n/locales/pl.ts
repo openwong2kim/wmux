@@ -7263,6 +7263,8 @@ export const pl = {
   'schedules.routines.pageLooks': "wmux zaraz sprawdzi stronę",
   'schedules.routines.pageNote': "wmux sam sprawdza stronę. Gdy jest coś nowego, budzi bota w waszym czacie 1:1.",
   'schedules.routines.pageMay': "wmux otwiera stronę bez logowania. Gdy jest coś nowego, bot nie uruchamia w tym przebiegu poleceń, a to, co ustawi, czeka na twoją zgodę.",
+  'schedules.routines.pageStuck': "Teraz nieobserwowana",
+  'schedules.routines.pageWaiting': "Zmiana czeka na bota",
   'schedules.routines.paused.files': "Wstrzymana (nie można obserwować folderu)",
   'schedules.routines.paused.files.disconnected': "Wstrzymana (folder odłączony)",
   'schedules.routines.paused.files.switched_off': "Wstrzymana (narzędzia plikowe wyłączone)",

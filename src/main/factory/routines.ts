@@ -78,6 +78,7 @@ import {
   type RoutineResult,
   type RoutineSchedule,
   type RoutineSetParams,
+  routineTexts,
 } from '../../shared/botRoutine';
 import { localDay } from './morningSchedule';
 import type { PageWatch, WatchedPage } from './pageWatch';
@@ -350,7 +351,7 @@ function dayAndTime(at: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} at ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function everyLabel(ms: number): string {
+export function everyLabel(ms: number): string {
   const min = Math.round(ms / 60_000);
   return min % 60 === 0 && min >= 60 ? `every ${min / 60} h` : `every ${min} min`;
 }
@@ -486,7 +487,7 @@ export interface RoutineStoreDeps {
    *  Missing: none. */
   replyTo?: (botId: string, workspaceId: string, threadId: ThreadId) => string | undefined;
   /** The connected folders a routine's words come from (rememberedTexts.ts). */
-  foldersOf?: (r: Pick<BotRoutine, 'botId' | 'title' | 'prompt'>) => string[] | null;
+  foldersOf?: (r: Pick<BotRoutine, 'botId' | 'title' | 'prompt' | 'schedule'>) => string[] | null;
   /** "Run bots" is on. */
   factoryEnabled: () => boolean;
   /** Runs those that read apps. Missing: none is set, and none runs. */
@@ -796,7 +797,7 @@ export class RoutineStore {
   textsOf(botId: string): string[] {
     if (this.moreOff !== null) throw new Error(`${ROUTINES_MORE_FILENAME} is not read`);
     const unknown = this.unknown.filter((u) => u.raw.botId === botId).flatMap((u) => [u.raw.title, u.raw.prompt]);
-    return [...this.routines.filter((r) => r.botId === botId).flatMap((r) => [r.title, r.prompt]), ...unknown.filter((x): x is string => typeof x === 'string')];
+    return [...this.routines.filter((r) => r.botId === botId).flatMap(routineTexts), ...unknown.filter((x): x is string => typeof x === 'string')];
   }
 
   /** The bot's routines made in these wakes, or by approving these requests. */
@@ -1165,8 +1166,8 @@ export class RoutineStore {
     const r = this.routines.find((x) => x.id === routineId);
     // A bot pauses or resumes its own routines, never one the owner wrote.
     if (!r || (actor.kind === 'bot' && (r.botId !== actor.botId || r.author === 'owner'))) return { ok: false, code: 'not_found', message: `you have no routine ${routineId}` };
-    // Paused because My Hermes refused it, or its folder: only the owner resumes it.
-    if (!paused && actor.kind === 'bot' && r.state === 'paused' && (r.paused?.reason === 'refused' || r.paused?.reason === 'files')) {
+    // Paused because My Hermes refused it, or its folder, or the web switch: only the owner resumes it.
+    if (!paused && actor.kind === 'bot' && r.state === 'paused' && (r.paused?.reason === 'refused' || r.paused?.reason === 'files' || r.paused?.reason === 'web')) {
       return { ok: false, code: 'not_authorized', message: 'wmux paused this routine until the owner resumes it' };
     }
     // The owner's pause holds until the owner resumes it.
@@ -1331,6 +1332,8 @@ export class RoutineStore {
     this.timer = null;
     // A done routine is due too: it is pruned DONE_KEEP_MS after it ended.
     const due = this.routines.flatMap((r) => r.state === 'active' && r.nextDueAt !== undefined ? [(r.apps && !this.deps.apps?.()) || this.held(r) ? this.now() + TICK_MAX_MS : r.nextDueAt]
+      // It has no time, and goes with its bot (tick).
+      : isWatched(r.schedule) && isMore(r.schedule) ? [this.now() + TICK_MAX_MS]
       : r.done ? [r.done.at + DONE_KEEP_MS + 1] : []);
     if (due.length === 0) return;
     const wait = Math.min(TICK_MAX_MS, Math.max(TICK_MIN_MS, Math.min(...due) - this.now()));

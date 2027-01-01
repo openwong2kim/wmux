@@ -408,6 +408,8 @@ export interface BotRuntimePorts {
    *  (pageWatch.ts): asked when nothing but the turn itself is left, as it then
    *  counts as told once the turn ends. */
   routinePage?: (routineId: string, dueAt: number) => PageForWake;
+  /** That turn did not run: the change is still to be told. */
+  routinePageUnread?: (routineId: string, dueAt: number) => void;
   /** The owner cut that turn: the change is not handed over again. */
   routinePageCut?: (routineId: string, dueAt: number) => void;
   /** The handoff a task wake answers (the one its tasks were started
@@ -1929,6 +1931,7 @@ export class BotRuntime {
       // Its folder was let go of, or its files were set aside, while it waited.
       if ((files && (!files.ok || !cleanOwn)) || (ofPage && !cleanOwn)) {
         console.warn(`[factory] ${item.id} not run: ${files ? 'its new files are not there any more' : 'its bot cannot be told of a page now'}`);
+        if (ofPage) ports.routinePageUnread?.(ofPage.routineId, ofPage.dueAt);
         if (run && this.deps.store.get(botId)) this.deps.store.mutateUsage(botId, (u) => { unrecordTurn(u, run.startedAt); });
         outcome = 'done';
         return;
@@ -2085,6 +2088,7 @@ export class BotRuntime {
         // Told meanwhile, or the bot may not use the web any more.
         if (!got.ok) {
           console.warn(`[factory] ${item.id} not run: nothing of its page is left to tell`);
+          ports.routinePageUnread?.(ofPage.routineId, ofPage.dueAt);
           giveBack();
           unread = true;
           outcome = 'done';

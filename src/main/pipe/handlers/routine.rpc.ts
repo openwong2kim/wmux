@@ -59,7 +59,7 @@
 import path from 'node:path';
 import { net, powerMonitor } from 'electron';
 import { BOT_EVENT, BOT_RPC, BOT_ID_RE, isOwnHermesEngine, type BotBinding, type BotEventPayload, type BotProfile } from '../../../shared/bot';
-import { ROUTINE_RPC, ROUTINE_LIMITS, type BotRoutine, type RoutineSchedule, type RoutineOwnerSetParams, type RoutineResult, type RoutineSetParams } from '../../../shared/botRoutine';
+import { ROUTINE_RPC, ROUTINE_LIMITS, routineTexts, type BotRoutine, type RoutineSchedule, type RoutineOwnerSetParams, type RoutineResult, type RoutineSetParams } from '../../../shared/botRoutine';
 import { dmThreadId, parseThreadId } from '../../../shared/room';
 import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } from '../../factory/factoryHost';
@@ -186,8 +186,6 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     // Its text goes to the apps' search each time, and may hold what the bot
     // read in the owner's folders: they see it whole first.
     if (readsApps(store, p) && (deps.readFolder ?? ((id: string) => conversationNoted(id, 'connectedRead')))(bot.botId)) return proposeRoutine(bot, store, p, deps);
-    // One put together by the bot could carry out what it knows, at each look.
-    if (newAddress(bot.botId, store, p, (deps.ownerSaid ?? runningOwnerWords)(bot.botId))) return proposeRoutine(bot, store, p, deps, true);
     const before = (deps.askedBefore ?? sameRequestBefore)(bot.botId, 'routine');
     if (before) return refuse('not_authorized', `routine_set: ${before}`);
     const key = p.clientRoutineId ?? deps.defaultKey?.(bot.botId);
@@ -195,11 +193,14 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     // the words it had may be in them.
     const had = typeof p.routineId === 'string' ? store.get(p.routineId) : null;
     // The title as the store keeps it.
-    for (const text of [oneLine(p.title, ROUTINE_LIMITS.TITLE_MAX), p.prompt]) {
-      if (typeof text === 'string' && !(deps.savingFrom ?? savingFromConversation)(bot.botId, text, had?.botId === bot.botId ? [had.title, had.prompt] : [])) {
+    const { part, word } = obj(p.schedule);
+    for (const text of [oneLine(p.title, ROUTINE_LIMITS.TITLE_MAX), p.prompt, ...[part, word].map((w) => oneLine(w, ROUTINE_LIMITS.PAGE_WORDS_MAX)).filter(Boolean)]) {
+      if (typeof text === 'string' && !(deps.savingFrom ?? savingFromConversation)(bot.botId, text, had?.botId === bot.botId ? routineTexts(had) : [])) {
         return refuse('not_started', 'wmux could not save where these words come from, so the routine was not saved; try again');
       }
     }
+    // One put together by the bot could carry out what it knows, at each look.
+    if (newAddress(bot.botId, store, p, (deps.ownerSaid ?? runningOwnerWords)(bot.botId))) return proposeRoutine(bot, store, p, deps, true);
     return answerBot(store.set({ botId: bot.botId, workspaceId: bot.workspaceId }, { ...(p as RoutineSetParams), ...(key ? { clientRoutineId: key } : {}) },
       (f, had) => routineAddresses(bot.botId, `${f.title}\n${f.prompt}`, (deps.ownerSaid ?? runningOwnerWords)(bot.botId), had)));
   });
@@ -209,7 +210,7 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     if (ctx?.bot) {
       if (!store) return NOT_STARTED;
       const routines = store.list(ctx.bot.botId);
-      const from = getSavedFrom().of(ctx.bot.botId, routines.flatMap((r) => [r.title, r.prompt]));
+      const from = getSavedFrom().of(ctx.bot.botId, routines.flatMap(routineTexts));
       if (from) noteFoldersShown(ctx.bot.botId, from);
       try {
         await saveConversationNotes(ctx.bot.botId);
@@ -521,7 +522,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
           const writer = getRoomWriter();
           return writer ? wakeReplyTo(writer, runningWake(resolveRoomPorts(), botId), workspaceId, threadId) : undefined;
         },
-        foldersOf: (r) => getSavedFrom().of(r.botId, [r.title, r.prompt]),
+        foldersOf: (r) => getSavedFrom().of(r.botId, routineTexts(r)),
         factoryEnabled: () => getFactorySettings().enabled,
         apps: getAppRoutines,
         appsProblem: (botId, apps) => { const a = getAppRoutines(); return a ? a.problem(botId, apps) : 'apps are not running yet'; },
@@ -562,6 +563,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
         routineFiles: (routineId, dueAt) => files.forWake(routineId, dueAt),
         routineFilesCut: (routineId, dueAt) => files.cut(routineId, dueAt),
         routinePage: (routineId, dueAt) => page.forWake(routineId, dueAt),
+        routinePageUnread: (routineId, dueAt) => page.unread(routineId, dueAt),
         routinePageCut: (routineId, dueAt) => page.cut(routineId, dueAt),
         onBotLifecycle: (botId, event) => onBotLifecycle(getRoutineStore(), botId, event),
         pauseRefusedRoutine: (botId, routineId) => getRoutineStore()?.pauseRefused(botId, routineId) ?? false,

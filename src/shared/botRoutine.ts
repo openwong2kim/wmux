@@ -156,6 +156,13 @@ export interface RoutinePageView {
   stuck?: true;
 }
 
+/** The words of a routine that its bot is given again: with those a page is
+ *  watched for. Pure. */
+export function routineTexts(r: Pick<BotRoutine, 'title' | 'prompt' | 'schedule'>): string[] {
+  const s = r.schedule;
+  return [r.title, r.prompt, ...(s.kind === 'page' ? [s.part, s.word].filter((w) => w !== undefined) : [])];
+}
+
 /** How a one-time routine ended: it fired, or its time passed unfired (the
  *  app was off for longer than the grace window, or the bot could not run). */
 export type RoutineDoneReason = 'fired' | 'missed';

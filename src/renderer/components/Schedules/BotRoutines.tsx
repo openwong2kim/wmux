@@ -11,6 +11,7 @@
 // (main's owner-only routine.owner* commands). Read through
 // `electronAPI.factory.listRoutines` (routine.list as the operator), again on
 // every bot event and after each owner action.
+import { routineTexts } from '../../../shared/botRoutine';
 import { SavedFromLine } from '../Bots/SavedFromLine';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -93,7 +94,11 @@ export function routineStateText(r: BotRoutine, now = Date.now()): string {
   if (r.state === 'paused') return t(r.paused?.files ? `schedules.routines.paused.files.${r.paused.files}` : `schedules.routines.paused.${r.paused?.reason ?? 'owner'}`);
   if (r.state === 'done') return t(`schedules.routines.done.${r.done?.reason ?? 'missed'}`);
   if (r.files?.trouble) return t('schedules.newFiles.trouble.short');
-  if (r.page) return r.page.trouble ? t(`room.notice.page.why.${r.page.trouble}`) : formatWhen(r.page.next, now);
+  if (r.page?.stuck) return t('schedules.routines.pageStuck');
+  if (r.page?.trouble) return t(`room.notice.page.why.${r.page.trouble}`);
+  if (r.page?.waiting) return t('schedules.routines.pageWaiting');
+  // In quiet hours its look waits, so its time may have passed.
+  if (r.page && r.page.next > now) return formatWhen(r.page.next, now);
   return r.nextDueAt !== undefined && r.schedule.kind !== 'once' ? formatWhen(r.nextDueAt, now) : t('schedules.routines.active');
 }
 
@@ -263,7 +268,7 @@ export function RoutineDetail({ routine: r, names, onEdit }: {
       <section className="wmux-schedule-history">
         <h3 className="wmux-schedule-section-title">{tt(r.apps ? 'schedules.routines.asks' : 'schedules.routines.prompt')}</h3>
         <p className="ui-note whitespace-pre-wrap" data-routine-prompt>{r.prompt}</p>
-        <SavedFromLine botId={r.botId} texts={[r.title, r.prompt]} t={tt} />
+        <SavedFromLine botId={r.botId} texts={routineTexts(r)} t={tt} />
         <p className="ui-note">{tt(r.apps ? 'schedules.routines.appsNote' : r.schedule.kind === 'files' ? 'schedules.newFiles.ownerNote' : r.schedule.kind === 'page' ? 'schedules.routines.pageNote' : 'schedules.routines.ownerNote')}</p>
       </section>
 

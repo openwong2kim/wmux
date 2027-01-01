@@ -48,6 +48,9 @@ function firstOf(r: BotRoutine, word: boolean | undefined): First {
   return r.schedule.gone ? (word ? 'goes' : 'goesMissing') : word ? 'comesThere' : 'comes';
 }
 
+/** Told apart from other troubles, and so also beside one (pageWatch.ts). */
+const LASTING: ReadonlySet<RoutinePageTrouble> = new Set(['long', 'replaced']);
+
 /** Throws when the card was not written: it is told again later. */
 export function tellOfPage(writer: Pick<RoomWriter, 'post'> | null, r: BotRoutine, bot: string, what: PageTold): void {
   if (!writer) throw new Error('the rooms are not up');
@@ -80,7 +83,7 @@ export function tellOfPage(writer: Pick<RoomWriter, 'post'> | null, r: BotRoutin
     refs: { routineId: r.id, botId: r.botId },
     ...(what.kind === 'first' ? { marks: { botId: r.botId, conversation: `page:${r.id}`, tainted: true as const } } : {}),
     // The same card again after a quit is no second one.
-    clientPostId: `page:${r.id}:${what.kind}:${what.at}`,
+    clientPostId: `page:${r.id}:${what.kind}${what.kind === 'unreadable' && LASTING.has(what.why) ? `:${what.why}` : ''}:${what.at}`,
   });
   if (!res.ok) throw new Error(res.message);
 }

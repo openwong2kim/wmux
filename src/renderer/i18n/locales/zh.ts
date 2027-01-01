@@ -6293,6 +6293,8 @@ export const zh = {
   'schedules.routines.pageLooks': "wmux 即将查看网页",
   'schedules.routines.pageNote': "wmux 会自行查看网页。有新内容时，会在你们的 1:1 聊天中唤醒机器人。",
   'schedules.routines.pageMay': "wmux 打开网页时不登录。有新内容时，机器人在该次运行中不执行命令，它设置的内容会等待你批准。",
+  'schedules.routines.pageStuck': "现在无法关注",
+  'schedules.routines.pageWaiting': "有变化正在等待机器人",
   'schedules.routines.paused.files': "已暂停（无法查看其文件夹）",
   'schedules.routines.paused.files.disconnected': "已暂停（文件夹未连接）",
   'schedules.routines.paused.files.switched_off': "已暂停（文件工具已关闭）",

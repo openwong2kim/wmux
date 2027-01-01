@@ -7335,6 +7335,8 @@ export const en = {
   'schedules.routines.pageLooks': "wmux looks at the page next",
   'schedules.routines.pageNote': "wmux looks at the page by itself. The bot is woken in your 1:1 chat when something is new.",
   'schedules.routines.pageMay': "wmux opens the page without signing in. When something is new, the bot runs no commands in that run, and what it sets up waits for your approval.",
+  'schedules.routines.pageStuck': "Not watched now",
+  'schedules.routines.pageWaiting': "A change waits for the bot",
   'schedules.routines.paused.files': "Paused (its folder cannot be watched)",
   'schedules.routines.paused.files.disconnected': "Paused (folder not connected)",
   'schedules.routines.paused.files.switched_off': "Paused (file tools off)",

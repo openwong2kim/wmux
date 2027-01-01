@@ -6917,6 +6917,8 @@ export const ko = {
   'schedules.routines.pageLooks': "wmux가 곧 페이지를 확인합니다",
   'schedules.routines.pageNote': "wmux가 페이지를 직접 확인하고, 새 내용이 있으면 1:1 채팅에서 봇을 깨웁니다.",
   'schedules.routines.pageMay': "wmux가 로그인 없이 페이지를 엽니다. 새 내용이 있어 실행될 때 봇은 명령을 실행하지 않고, 봇이 만들려는 것은 승인을 기다립니다.",
+  'schedules.routines.pageStuck': "지금은 지켜보지 못함",
+  'schedules.routines.pageWaiting': "바뀐 내용이 봇을 기다리는 중",
   'schedules.routines.paused.files': "멈춤 (폴더를 확인할 수 없음)",
   'schedules.routines.paused.files.disconnected': "멈춤 (폴더 연결 해제됨)",
   'schedules.routines.paused.files.switched_off': "멈춤 (파일 도구 꺼짐)",
