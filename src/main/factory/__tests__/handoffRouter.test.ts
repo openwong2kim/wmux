@@ -158,18 +158,20 @@ describe('handoff.send — addressee, attribution, delivery', () => {
     try {
       startConversation(b.id, { tainted: false, signedIn: false }, { fresh: true, maybeSignedIn: true });
       setSignedInStaysOut((id) => id === a.id);
-      const r = h.router.send(binding(b), { kind: 'dispatch', toBotId: a.id, title: 'Chase Acme about invoice 4411', body: 'It is overdue.' });
+      // A bare number can also occur in the generated handoff and run IDs.
+      const invoice = 'INV-4411';
+      const r = h.router.send(binding(b), { kind: 'dispatch', toBotId: a.id, title: `Chase Acme about invoice ${invoice}`, body: 'It is overdue.' });
       if (!r.ok) throw new Error(r.message);
       await settle();
       const woken = h.router.summarize(r.handoffId);
       expect(woken).toMatchObject({ kind: 'dispatch', title: 'words wmux kept from you', body: expect.stringContaining('refusal') });
       const fact = h.facts.find((f) => f.kind === 'handoff.received');
       if (!fact) throw new Error('no fact');
-      expect(JSON.stringify(fact)).not.toContain('4411');
+      expect(JSON.stringify(fact)).not.toContain(invoice);
       const room = new RoomWriter({ dir: path.join(dir, 'owner-room'), now: () => now, log: () => undefined });
-      expect(writeFactCards(room, fact, undefined, (id) => h.router.get(id)).some((c) => c.title.includes('4411'))).toBe(true);
+      expect(writeFactCards(room, fact, undefined, (id) => h.router.get(id)).some((c) => c.title.includes(invoice))).toBe(true);
       // Only what asks for something is to be answered.
-      const m = h.router.send(binding(b), { kind: 'message', toBotId: a.id, title: 'About 4411', body: 'x' });
+      const m = h.router.send(binding(b), { kind: 'message', toBotId: a.id, title: `About ${invoice}`, body: 'x' });
       if (!m.ok) throw new Error(m.message);
       expect(h.router.summarize(m.handoffId)?.body).toContain('Send nothing back');
       // Not sent to it at all: the sender is told no once, in clean words, and a no is not answered.
@@ -185,7 +187,7 @@ describe('handoff.send — addressee, attribution, delivery', () => {
       expect(h.router.list({}).filter((x) => x.kind === 'refusal')).toHaveLength(1);
       // Any other bot gets them as before.
       setSignedInStaysOut(null);
-      expect(h.router.summarize(r.handoffId)?.title).toBe('Chase Acme about invoice 4411');
+      expect(h.router.summarize(r.handoffId)?.title).toBe(`Chase Acme about invoice ${invoice}`);
     } finally {
       __resetConversationMarksForTesting();
     }
