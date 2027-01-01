@@ -25,7 +25,9 @@
 //   - a page that cannot be read is tried less and less often, and said once.
 //     One that only says something with scripts counts as such, else it would
 //     stay silent for ever; so does one where no line is as it was (a page for
-//     maintenance, a robot check), and the owner may begin anew with it;
+//     maintenance, a robot check), and the owner may begin anew with it. So
+//     does one that is cut when a word is to go from it: it may be past the cut;
+//   - a watch that fails here, round after round, is said once too;
 //   - when no site answers, it is this computer that is offline: that is not
 //     held against the pages, for OFFLINE_MS at most;
 //   - a change is on disk before its wake is queued and goes when that wake's
@@ -105,10 +107,10 @@ export const PAGE_WATCH = Object.freeze({
 export interface PageRule { url: string; everyMs: number; part?: string; word?: string; gone?: true }
 
 /** Why a page cannot be read: as webPage.ts says, or: it says nothing without
- *  scripts, the part is not on it, it is another page altogether, its address
- *  holds a stored secret, or what is kept of it here cannot be read, or is a
+ *  scripts, the part is not on it, it is another page altogether, it is too long
+ *  to see that a word went from it, its address holds a stored secret, or what is kept of it here cannot be read, or is a
  *  newer wmux's. */
-export type PageTrouble = WebPageCode | 'scripts' | 'no_part' | 'replaced' | 'address' | 'kept' | 'newer';
+export type PageTrouble = WebPageCode | 'scripts' | 'no_part' | 'replaced' | 'long' | 'address' | 'kept' | 'newer';
 
 // ── What counts as changed (pure) ──────────────────────────────────────────
 
@@ -490,6 +492,8 @@ export interface PageView {
    *  often enough today. */
   waiting?: true;
   held?: 'page' | 'bot';
+  /** It cannot be kept, or what the watch has to ask fails, since some rounds. */
+  stuck?: true;
 }
 
 export interface PageWatchDeps {
@@ -511,9 +515,10 @@ export interface PageWatchDeps {
    *  `dueAts` of this routine, by the cards on disk. */
   posted: (routineId: string, dueAts: readonly number[]) => boolean;
   /** To the owner, once: it cannot be read; it, or all pages of its bot
-   *  together, changes too often to wake the bot each time; or what was
-   *  remembered of it was lost, and it began anew. */
-  tell: (routineId: string, what: { kind: 'unreadable'; why: PageTrouble } | { kind: 'busy' | 'bot_busy' | 'anew' }) => void;
+   *  together, changes too often to wake the bot each time; what was remembered
+   *  of it was lost, and it began anew; or the watch fails here, as `view` says
+   *  with `stuck`. */
+  tell: (routineId: string, what: { kind: 'unreadable'; why: PageTrouble } | { kind: 'busy' | 'bot_busy' | 'anew' | 'stuck' }) => void;
   /** False: this computer has no network. */
   online?: () => boolean;
   /** Whether an address holds a stored secret. */
@@ -541,6 +546,8 @@ export class PageWatch {
   private readonly shut = new Map<string, { why: 'kept' | 'newer'; rounds: number }>();
   private readonly unsaved = new Set<string>();
   private readonly againAt = new Map<string, number>();
+  /** Rounds in a row that failed for a routine, and when that was told. */
+  private readonly stuck = new Map<string, { rounds: number; told?: number }>();
   private readonly told = new Map<string, string>();
   /** By site: when it was asked. */
   private readonly asked = new Map<string, number[]>();
@@ -607,7 +614,7 @@ export class PageWatch {
     const s = this.states.get(routineId);
     if (!s) {
       const why = this.shut.get(routineId)?.why;
-      return why && { next: 0, trouble: why };
+      return why ? { next: 0, trouble: why } : this.isStuck(routineId) ? { next: 0, stuck: true } : undefined;
     }
     const r = this.find(routineId);
     const held = r && s.change?.dueAt === 0 ? this.held(r, s, s.change) : null;
@@ -620,7 +627,12 @@ export class PageWatch {
       ...(s.busy ? { busy: true as const } : {}),
       ...(s.change ? { waiting: true as const } : {}),
       ...(held ? { held } : {}),
+      ...(this.isStuck(routineId) ? { stuck: true as const } : {}),
     };
+  }
+
+  private isStuck(id: string): boolean {
+    return (this.stuck.get(id)?.rounds ?? 0) >= PAGE_WATCH.TELL_AFTER;
   }
 
   /** What is kept of every such routine is read, or cannot be. */
@@ -653,8 +665,7 @@ export class PageWatch {
   cut(routineId: string, dueAt: number): void {
     const s = this.states.get(routineId);
     if (s?.change?.dueAt !== dueAt) return;
-    delete s.change;
-    this.unsaved.add(routineId);
+    this.drop(routineId, s);
     this.changed();
   }
 
@@ -696,25 +707,48 @@ export class PageWatch {
 
   private async round(): Promise<void> {
     const all = this.deps.routines();
-    await this.forget(new Set(all.map((r) => r.id)));
+    await this.alone('routines that are gone', () => this.forget(new Set(all.map((r) => r.id))));
+    for (const [site, times] of this.asked) if (!times.some((t) => this.lately(t))) this.asked.delete(site);
+    const failed = new Set<string>();
     // Read before anything else: a wake that waits needs its words.
-    for (const r of all) await this.alone(r.id, () => this.stateOf(r));
+    for (const r of all) if (!await this.alone(r.id, () => this.stateOf(r))) failed.add(r.id);
     // Who waits longest goes first: a site answers only so many an hour.
     const inTurn = all.map((r) => r.id).sort((a, b) => (this.states.get(a)?.next ?? 0) - (this.states.get(b)?.next ?? 0));
     for (const id of inTurn) {
-      await this.alone(id, () => this.turnOf(id));
-      await this.save(id);
+      if (!await this.alone(id, () => this.turnOf(id))) failed.add(id);
+      if (!await this.save(id)) failed.add(id);
+      await this.alone(id, async () => this.wentOn(id, !failed.has(id)));
     }
   }
 
-  /** What goes wrong with one routine is not in the way of the others. */
-  private async alone(id: string, work: () => Promise<void>): Promise<void> {
-    if (this.over) return;
+  /** What goes wrong with one routine is not in the way of the others. False:
+   *  it did. */
+  private async alone(id: string, work: () => Promise<void>): Promise<boolean> {
+    if (this.over) return true;
     try {
       await work();
+      return true;
     } catch (err) {
       console.warn(`[factory] the watched page of ${id}: ${String(err)}`);
+      return false;
     }
+  }
+
+  /** A watch that fails round after round would be silent for ever. Told once,
+   *  and again only when it went on for a day in between. */
+  private wentOn(id: string, did: boolean): void {
+    if (this.over || !this.find(id)) return;
+    const was = this.stuck.get(id);
+    if (did) {
+      if (was?.told === undefined || Math.abs(this.now() - was.told) >= DAY_MS) this.stuck.delete(id);
+      else was.rounds = 0;
+      return;
+    }
+    const is = { ...was, rounds: (was?.rounds ?? 0) + 1 };
+    this.stuck.set(id, is);
+    if (is.rounds < PAGE_WATCH.TELL_AFTER) return;
+    if (is.told === undefined) this.deps.tell(id, { kind: 'stuck' });
+    is.told = this.now();
   }
 
   private async turnOf(id: string): Promise<void> {
@@ -742,10 +776,14 @@ export class PageWatch {
     return !this.over && this.states.get(id) === s && r?.active && sameRule(r.rule, s.rule) ? r : undefined;
   }
 
+  private lately(t: number): boolean {
+    return t > this.now() - 3_600_000 && t <= this.now();
+  }
+
   /** Whether this site may be asked now; if so, it counts as asked. */
   private take(site: string): boolean {
     const now = this.now();
-    const times = (this.asked.get(site) ?? []).filter((t) => t > now - 3_600_000 && t <= now);
+    const times = (this.asked.get(site) ?? []).filter((t) => this.lately(t));
     this.asked.set(site, times);
     if (times.length >= PAGE_WATCH.HOST_PER_HOUR || times.some((t) => now - t < PAGE_WATCH.HOST_GAP_MS)) return false;
     times.push(now);
@@ -792,6 +830,8 @@ export class PageWatch {
           if (!seen) why = 'no_part';
           // An empty answer is no page whose words all went.
           else if (seen.lines.length === 0) why = 'scripts';
+          // Gone from it, or past the cut: nobody could say.
+          else if (seen.cut && s.rule.gone && s.rule.word !== undefined && s.rule.part === undefined) why = 'long';
           else if (this.another(s, seen.lines)) why = 'replaced';
           else this.read(s, seen.lines, seen.cut);
         } catch (err) {
@@ -869,13 +909,8 @@ export class PageWatch {
     const found = difference(s.rule, s.base, lines, cut);
     const { doubt, doubtAt = now } = s;
     delete s.doubt;
-    if (found) s.quiet = 0;
-    else {
-      s.quiet += 1;
-      if (!s.busy || s.quiet >= PAGE_WATCH.QUIET_LOOKS) {
-        s.streak = 0;
-        delete s.busy;
-      }
+    if (!found) {
+      this.calm(s);
       // A word that is not there may be past the cut.
       const { word } = s.base;
       s.base = { ...remembered(s.rule, s.base, lines, now), ...(word !== undefined ? { word } : {}) };
@@ -891,10 +926,13 @@ export class PageWatch {
     }
     const sure = agreed(doubt, found);
     if (!sure) {
+      // A counter, which is another one each time.
+      this.calm(s);
       // What only the second look found may be news: the next look says.
       if (s.base.known) s.base = { ...s.base, known: this.passedBy(s, s.base.known, doubt, now) };
       return;
     }
+    s.quiet = 0;
     if (sure.word !== 'back') {
       s.change = together(s.change, this.changeOf(s, sure, lines));
       s.streak += 1;
@@ -902,6 +940,14 @@ export class PageWatch {
     }
     const left: PageDifference = { fresh: new Map([...found.fresh].filter(([key]) => !sure.fresh.has(key))), gone: new Map() };
     s.base = s.base.part ? { part: applied(s.base.part, sure) } : remembered(s.rule, s.base, lines, now, left);
+  }
+
+  /** Nothing new at this look. */
+  private calm(s: PageState): void {
+    s.quiet += 1;
+    if (s.busy && s.quiet < PAGE_WATCH.QUIET_LOOKS) return;
+    s.streak = 0;
+    delete s.busy;
   }
 
   /** What came and went twice is known from now on, as the next advertisement
@@ -1039,6 +1085,7 @@ export class PageWatch {
     }
     if (!s || !sameRule(s.rule, r.rule)) {
       s = { rule: { ...r.rule }, next: this.now(), streak: 0, quiet: 0, woke: s?.woke ?? [], ...(s?.botTold ? { botTold: true as const } : {}) };
+      this.againAt.delete(r.id);
       this.unsaved.add(r.id);
     } else if (s.rule.everyMs !== r.rule.everyMs) {
       s.next = Math.min(s.next, (s.lookedAt ?? this.now()) + r.rule.everyMs);
@@ -1073,9 +1120,9 @@ export class PageWatch {
   /** Routines that are gone take what is kept of their page with them, also the
    *  copies of a broken file. Gone through at the start, and when one goes. */
   private async forget(ids: ReadonlySet<string>): Promise<void> {
-    for (const id of [...this.states.keys(), ...this.shut.keys()]) {
+    for (const id of [...this.states.keys(), ...this.shut.keys(), ...this.stuck.keys()]) {
       if (ids.has(id)) continue;
-      for (const m of [this.states, this.shut, this.unsaved, this.againAt, this.told]) m.delete(id);
+      for (const m of [this.states, this.shut, this.unsaved, this.againAt, this.stuck, this.told]) m.delete(id);
       this.swept = false;
     }
     if (this.swept) return;
