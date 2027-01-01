@@ -14,7 +14,7 @@
 //     (`held`): nothing moves under them.
 //   - What a worker wrote and what wmux found are never mixed. An evidence
 //     item is "verified" by its worker's word, so its count is the worker's.
-import { splitForced, type BotTaskPrGrade, type BotTaskView, type BotTaskWords } from '../../../shared/botTask';
+import { splitForced, wordsBy, type BotTaskPrGrade, type BotTaskView, type BotTaskWords } from '../../../shared/botTask';
 import type { RoomCard } from '../../../shared/room';
 import { threadKey, type ThreadView, type WorkState, type WorkThread } from '../../../shared/botsWork';
 
@@ -199,9 +199,6 @@ const MARK: Readonly<Record<ReportHead, WorkState>> = {
   failed: 'failed', cancelled: 'cancelled', stoppedByOwner: 'cancelled',
 };
 
-/** Somebody's words, and whose they are where that is known. */
-export interface ReportWords { text: string; by?: BotTaskWords['by'] }
-
 export interface ReportView {
   head: ReportHead;
   mark: WorkState;
@@ -211,9 +208,7 @@ export interface ReportView {
   /** Told from the stored lines: main holds the task no more. */
   stored: boolean;
   check: ReportCheck;
-  /** `by` is absent where nothing says who wrote it: a stored line of an ended
-   *  task, other than its report. */
-  says: ReportWords | null;
+  says: BotTaskWords | null;
   /** It was completed without a passed check: the reason given. */
   forced: { reason?: string } | null;
   /** A sentence of wmux's about why it waits (whyKey). */
@@ -244,7 +239,7 @@ const GATE_EXIT = /(?:^|\n\n)gate exit -?\d+(?: at [0-9a-f]{7})?$/;
 /** taskGate.ts mergedMark. */
 const MERGED = /^\[merged: PR #\d+\]\s*/;
 
-function ofCards(report: TaskReport, check: ReportCheck): { head: ReportHead; says: ReportWords | null; forced: ReportView['forced']; why: ReportView['why'] } {
+function ofCards(report: TaskReport, check: ReportCheck): { head: ReportHead; says: BotTaskWords | null; forced: ReportView['forced']; why: ReportView['why'] } {
   const last = [...report.cards].reverse().find((c) => c.notice?.code.startsWith('task.') && c.notice.code !== 'task.merged');
   const code = last?.notice?.code;
   const args = last?.notice?.args ?? {};
@@ -255,14 +250,9 @@ function ofCards(report: TaskReport, check: ReportCheck): { head: ReportHead; sa
   // Main puts both marks around the words of a task it lists as done.
   const merged = MERGED.test(body) || report.cards.some((x) => x.notice?.code === 'task.merged');
   const split: ReturnType<typeof splitForced> = code === 'task.done' && (check.state !== 'passed' || (merged && body.endsWith('[forced: merged]'))) ? splitForced(body) : { words: body };
-  // What the worker reported, where that line is kept: a done line may carry
-  // the words of whoever completed it.
-  const reported = code === 'task.done' ? [...report.cards].reverse().find((c) => c.notice?.code === 'task.reported')?.body : undefined;
-  const text = reported !== undefined ? reported.replace(GATE_EXIT, '').trim() : code === 'task.done' ? split.words.replace(MERGED, '') : body;
+  const text = code === 'task.done' ? split.words.replace(MERGED, '') : body;
   const forced = split.reason !== undefined && !merged ? { reason: split.reason } : null;
-  // Only a report is surely the worker's: its bot, another agent or main may
-  // have written any other line, which does not say who did.
-  const says: ReportWords | null = text ? { text, ...(code === 'task.reported' || reported !== undefined ? { by: 'worker' as const } : {}) } : null;
+  const says = text ? wordsBy(text, args.by) : null;
   const has = (c: string): boolean => report.cards.some((x) => x.notice?.code === c);
   let head: ReportHead;
   if (has('task.merged')) head = 'merged';
@@ -316,8 +306,9 @@ export function reportView(report: TaskReport, task: BotTaskView | undefined): R
   const v = task.verification;
   return {
     head, mark: MARK[head], title: task.title || named || '', at, stored: false, check,
-    // While the worker works on, its last report is no word on the present.
-    says: task.stage === 'working' || (waits && why) ? null : task.says ?? null,
+    // While the worker works on, its last report is no word on the present;
+    // nor is wmux's line on why it waited, once it waits no more.
+    says: task.stage === 'working' || (waits && why) || (task.says?.by === 'wmux' && !waits && task.stage !== 'failed' && task.stage !== 'cancelled') ? null : task.says ?? null,
     forced: task.forced ?? null,
     why: waits ? why : null,
     signedIn: task.signedIn === true,

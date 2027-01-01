@@ -36,6 +36,9 @@ export type LedgerStatus = (typeof LEDGER_STATUSES)[number];
  *  workspace owns; `system` is the daemon itself (fan-out lifecycle, gate
  *  runner). */
 export type LedgerActorKind = 'brain' | 'worker' | 'system';
+/** Whose words a summary is. `brain`: the bot whose task it is; `agent`:
+ *  another agent of the workspace; `system`: wmux. */
+export type LedgerAuthor = LedgerActorKind | 'agent';
 
 export interface LedgerActor {
   kind: LedgerActorKind;
@@ -99,10 +102,10 @@ export interface LedgerEntry {
   status: LedgerStatus;
   gate?: LedgerGateResult;
   summary?: string;
-  /** Who wrote `summary`: a status change without one keeps the words of the
-   *  one before. `brain`: the bot whose task it is; `agent`: another agent of
-   *  the workspace. Absent on a row written before this was kept. */
-  summaryBy?: LedgerActorKind | 'agent';
+  /** Who wrote `summary`, written with it by every write of it: a status
+   *  change without one keeps both. Absent on a row written before this was
+   *  kept: then nobody knows. */
+  summaryBy?: LedgerAuthor;
   /** It was completed without a passed check: the reason given, and where in
    *  `summary` the ledger's mark of it begins (its length, where the mark was
    *  cut away). What stands before that is `summaryBy`'s. */

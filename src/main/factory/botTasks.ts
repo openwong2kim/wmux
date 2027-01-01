@@ -16,7 +16,7 @@
 import type { BotProfile } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
 import type { LedgerEntry } from '../../shared/ledger';
-import { BOT_TASK_SUMMARY_MAX, BOT_TASK_TAIL_MAX, botTaskStage, splitForced, type BotTaskPr, type BotTaskView, type BotTaskWords } from '../../shared/botTask';
+import { BOT_TASK_SUMMARY_MAX, BOT_TASK_TAIL_MAX, botTaskStage, splitForced, wordsBy, type BotTaskPr, type BotTaskView, type BotTaskWords } from '../../shared/botTask';
 import { taskSignedIn, isRemoteTask, isResearchDispatch } from '../../shared/ledger';
 import { nonCodeVerificationState } from '../../shared/nonCodeTaskEvidence';
 import { normalizeRepoKey } from '../../shared/repoKey';
@@ -72,20 +72,14 @@ function forcedOf(row: LedgerEntry): { words: string; reason?: string } {
   return row.status === 'completed' && !passed && !isResearchDispatch(row.dispatch) ? splitForced(text) : { words: text };
 }
 
-/** A row's summary and whose words it is. A task main moved on by itself
- *  (stuck at the start, stopped, its launch failed) carries main's own line;
- *  the mark main puts before a merged task's summary is not the worker's. */
+/** A row's summary and whose words it is, as the row records it. The mark main
+ *  puts before a merged task's summary is nobody's words. */
 function wordsOf(row: LedgerEntry): BotTaskWords | undefined {
   let text = forcedOf(row).words.trim();
   // taskGate.ts mergedMark (not imported: it brings the gate runner along).
   const mark = row.completion?.source === 'merge' ? `[merged: PR #${row.completion.pr}]` : '';
   if (mark && text.startsWith(mark)) text = text.slice(mark.length).trim();
-  if (!text) return undefined;
-  const moved = row.status === 'input_required' || row.status === 'failed' || row.status === 'cancelled';
-  const by = row.summaryBy ?? (moved ? row.updatedBy.kind : 'worker');
-  // Main's line says why the task waited or ended: past, once it went on.
-  if (by === 'system') return moved ? { text, by: 'wmux' } : undefined;
-  return { text, by: by === 'brain' ? 'bot' : by };
+  return text ? wordsBy(text, row.summaryBy) : undefined;
 }
 
 /** Whether the row's gate graded an earlier report than the one it stands on

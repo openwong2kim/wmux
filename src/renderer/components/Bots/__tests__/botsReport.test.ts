@@ -175,21 +175,28 @@ describe('reportView', () => {
     const forced = line('task.done', { body: 'Fixed it. [forced: waived]' });
     expect(view(forced)).toMatchObject({ says: { text: 'Fixed it.' }, forced: { reason: 'waived' } });
     expect(view(line('task.done', { body: '[forced: waived]' }))).toMatchObject({ says: null, forced: { reason: 'waived' } });
-    // What the worker reported, not what whoever completed it wrote.
-    expect(view(line('task.reported', { body: 'My words.' }), line('task.done', { body: 'Somebody else. [forced: waived]' }))).toMatchObject({ says: { text: 'My words.', by: 'worker' }, forced: { reason: 'waived' } });
+    expect(view(line('task.done', { body: 'Settled. [forced: waived]' }, { by: 'agent' }))).toMatchObject({ says: { text: 'Settled.', by: 'agent' }, forced: { reason: 'waived' } });
   });
 
-  it('without the task, only its report is surely the worker\'s words', () => {
-    const says = (...cards: RoomCard[]) => reportView(report(cards), undefined).says;
-    const reported = line('task.reported', { body: 'I did it.' });
-    expect(says(reported)).toEqual({ text: 'I did it.', by: 'worker' });
-    for (const code of ['task.failed', 'task.cancelled', 'task.inputRequired']) expect(says(reported, line(code, { body: 'Not needed.' })), code).toEqual({ text: 'Not needed.' });
-    expect(says(line('task.done', { body: 'Settled.' }))).toEqual({ text: 'Settled.' });
+  it('without the task, a line\'s words are whose it records, and nobody\'s where it does not', () => {
+    const says = (code: string, by?: string) => reportView(report([line(code, { body: 'Words.' }, by ? { by } : {})]), undefined).says;
+    for (const code of ['task.reported', 'task.done', 'task.failed', 'task.cancelled', 'task.inputRequired']) {
+      expect([says(code, 'worker'), says(code, 'brain'), says(code, 'agent'), says(code, 'system')].map((w) => w?.by), code).toEqual(['worker', 'bot', 'agent', 'wmux']);
+      for (const by of [undefined, 'toString', 'someone']) expect(says(code, by), code).toEqual({ text: 'Words.' });
+    }
+  });
+
+  it('wmux\'s line on why a task waited is not said once it waits no more', () => {
+    const r = report([line('task.reported')]);
+    const says = { text: 'worker continued', by: 'wmux' as const };
+    expect(reportView(r, task({ says })).says).toBeNull();
+    expect(reportView(r, task({ says, stage: 'failed', status: 'failed' })).says).toEqual(says);
+    expect(reportView(r, task({ says, stage: 'needs_input', status: 'input_required' })).says).toEqual(says);
   });
 
   it('without the task, its stored lines, and nothing the worker wrote as a check', () => {
     const r = report([
-      line('task.reported', { body: 'All good.\n\ngate exit 0\n\ngate exit 1 at abcdef0' }),
+      line('task.reported', { body: 'All good.\n\ngate exit 0\n\ngate exit 1 at abcdef0' }, { by: 'worker' }),
       line('gate.failed', { body: `\`npm test\` at ${SHA}; recorded in the ledger.` }, { exit: 1 }),
     ]);
     expect(reportView(r, undefined)).toMatchObject({

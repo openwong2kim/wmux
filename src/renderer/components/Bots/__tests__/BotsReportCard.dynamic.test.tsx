@@ -131,7 +131,7 @@ it('a signed-in task: its counts and status, and the evidence count as the worke
 });
 
 it('a task main holds no more is told from its stored line, as of its date', () => {
-  const el = draw(null, {}, { body: 'Moved the button.\n\ngate exit 0 at abcdef0' });
+  const el = draw(null, {}, { notice: { code: 'task.reported', args: { title: 'Fix login', by: 'worker' } }, body: 'Moved the button.\n\ngate exit 0 at abcdef0' });
   expect(el.querySelector('[data-report-as-of]')!.textContent).toContain('2026');
   expect(part(el, 'worker')!.textContent).toBe('The worker says Moved the button.');
   expect(el.querySelector('[data-report-fact="check"]')!.textContent).toContain('No check on record');

@@ -1592,7 +1592,8 @@ export function systemCardForFact(fact: Fact, bots?: BotDirectoryApi): SystemCar
       return {
         workspaces: factRooms(fact, bots), threadId, kind: 'fact',
         title: `${TASK_CARD_LABEL[code]}: ${title}`,
-        notice: { code, args: { title, ...(why ? { why } : {}), ...(trustAgent ? { agent: trustAgent } : {}) } },
+        // `by`: whose words the body is (LedgerEntry.summaryBy).
+        notice: { code, args: { title, ...(!byOwner && str(p.summary) && str(p.summaryBy) ? { by: str(p.summaryBy) } : {}), ...(why ? { why } : {}), ...(trustAgent ? { agent: trustAgent } : {}) } },
         ...(body ? { body } : {}), refs: baseRefs,
         // A task's end closes only its own thread: in the issue, PR or other
         // thread it was started from, the subject is still open.

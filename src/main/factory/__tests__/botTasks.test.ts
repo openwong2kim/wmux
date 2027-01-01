@@ -202,14 +202,17 @@ describe('what a task\'s report shows', () => {
 
   it('says whose words the summary is, whole', () => {
     const view = (status: LedgerEntry['status'], over: Partial<LedgerEntry>) => botTaskView(row('t', status, over), null)?.says;
-    expect(view('review_requested', { summary: 'line one\nline two' })).toEqual({ text: 'line one\nline two', by: 'worker' });
-    expect(view('input_required', { summary: 'stuck at the start', updatedBy: { kind: 'system', workspaceId: 'ws-1' } })).toMatchObject({ by: 'wmux' });
-    expect(view('cancelled', { summary: 'not needed', updatedBy: { kind: 'brain', workspaceId: 'ws-1' } })).toMatchObject({ by: 'bot' });
+    expect(view('review_requested', { summary: 'line one\nline two', summaryBy: 'worker' })).toEqual({ text: 'line one\nline two', by: 'worker' });
+    expect(view('input_required', { summary: 'stuck at the start', summaryBy: 'system' })).toMatchObject({ by: 'wmux' });
+    // Nothing recorded (an older row), or something else: nobody, whoever wrote the row last.
+    expect(view('cancelled', { summary: 'x', updatedBy: { kind: 'worker', workspaceId: 'ws-1' } })).toEqual({ text: 'x' });
+    expect(view('completed', { summary: 'x', summaryBy: 'owner' as never })).toEqual({ text: 'x' });
+    expect(view('cancelled', { summary: 'not needed', summaryBy: 'brain' })).toMatchObject({ by: 'bot' });
     // A status change without a summary keeps the words, and whose they are.
     expect(view('cancelled', { summary: 'half done', summaryBy: 'worker', updatedBy: { kind: 'brain', workspaceId: 'ws-1' } })).toMatchObject({ by: 'worker' });
     expect(view('completed', { summary: 'settled it', summaryBy: 'brain' })).toMatchObject({ by: 'bot' });
     // Main's mark before a merged task's summary is not the worker's.
-    expect(view('completed', { summary: `${mergedMark(7)} moved the button`, completion: { source: 'merge', pr: 7 } })).toEqual({ text: 'moved the button', by: 'worker' });
+    expect(view('completed', { summary: `${mergedMark(7)} moved the button`, summaryBy: 'worker', completion: { source: 'merge', pr: 7 } })).toEqual({ text: 'moved the button', by: 'worker' });
   });
 
   it('marks a gate of an earlier report, and carries a failed one\'s end', () => {

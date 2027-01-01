@@ -1044,7 +1044,7 @@ export class TaskLedger {
         : entry.summary;
       if (JSON.stringify(remote) === JSON.stringify(entry.remote) && summary === entry.summary) return entry;
       const updated: LedgerEntry = this.redact({
-        ...entry, remote, ...(summary !== undefined ? { summary } : {}), rev: entry.rev + 1, updatedAt: this.now(), updatedBy: SYSTEM_ACTOR(),
+        ...entry, remote, ...(summary !== undefined && summary !== entry.summary ? { summary, summaryBy: 'system' as const } : {}), rev: entry.rev + 1, updatedAt: this.now(), updatedBy: SYSTEM_ACTOR(),
       });
       await this.append({ op: 'entry', entry: updated });
       this.entries.set(id, updated);
@@ -1235,6 +1235,7 @@ export class TaskLedger {
         updatedAt: this.now(),
         updatedBy: actor,
         summary: truncateHead(this.redact(summary), LEDGER_SUMMARY_MAX_BYTES),
+        summaryBy: actor.kind,
       });
       try {
         await this.append({ op: 'entry', entry: updated });

@@ -19,7 +19,7 @@
 // one whose worker is being started: `starting`, until the row is there or the
 // start failed.
 
-import type { LedgerEntry, LedgerGateResult, LedgerPrGradeValue, LedgerStatus } from './ledger';
+import type { LedgerEntry, LedgerGateResult, LedgerPrGradeValue, LedgerStatus, LedgerAuthor } from './ledger';
 
 export type BotTaskStage =
   | 'working'
@@ -122,7 +122,16 @@ export interface BotTaskView {
 }
 
 /** A task's summary and who wrote it (BotTaskView.says). */
-export interface BotTaskWords { text: string; /** `agent`: another agent of the workspace than its bot. */ by: 'worker' | 'bot' | 'agent' | 'wmux' }
+/** Words about a task and whose they are. `agent`: another agent of the
+ *  workspace than its bot. No `by`: nothing recorded says, so nobody is named. */
+export interface BotTaskWords { text: string; by?: 'worker' | 'bot' | 'agent' | 'wmux' }
+
+const SPEAKER: Readonly<Record<LedgerAuthor, NonNullable<BotTaskWords['by']>>> = { worker: 'worker', brain: 'bot', agent: 'agent', system: 'wmux' };
+/** Words with the author recorded for them, and with none where that is not a
+ *  known one: never a guess. Pure. */
+export function wordsBy(text: string, author: unknown): BotTaskWords {
+  return typeof author === 'string' && Object.prototype.hasOwnProperty.call(SPEAKER, author) ? { text, by: SPEAKER[author as LedgerAuthor] } : { text };
+}
 
 /** One reported PR's checks (BotTaskView.prGrades). */
 export interface BotTaskPrGrade {
