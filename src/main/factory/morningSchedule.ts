@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { atomicReadJSONSync, atomicWriteJSONSync } from '../../daemon/util/atomicWrite';
 import type { FactorySettings } from '../../shared/factorySettings';
+import { readTimeZone } from '../timeZone';
 import type { MorningFireResult } from './morningReport';
 
 export const MORNING_SCHEDULE_ID = 'morning';
@@ -144,7 +145,10 @@ export class MorningSchedule {
 
   start(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => void this.tick(), CHECK_MS);
+    this.timer = setInterval(() => {
+      readTimeZone();
+      void this.tick();
+    }, CHECK_MS);
     this.timer.unref?.();
     void this.tick();
   }

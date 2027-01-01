@@ -84,6 +84,7 @@ import { isClientId, oneLine, type RoomWriter } from './roomWriter';
 import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
 import type { WakeQueue } from './wakeQueue';
+import { readTimeZone } from '../timeZone';
 import { ownerAddresses, parseOwnerAddresses, type RoutineWeb, type OwnerAddresses } from './webAddresses';
 import { WAKE_LIMITS, type WakeItem, type WakeState } from '../../shared/wake';
 
@@ -1249,6 +1250,7 @@ export class RoutineStore {
     const wait = Math.min(TICK_MAX_MS, Math.max(TICK_MIN_MS, Math.min(...due) - this.now()));
     this.timer = this.setTimer(() => {
       this.timer = null;
+      readTimeZone();
       this.tick();
     }, wait);
   }
