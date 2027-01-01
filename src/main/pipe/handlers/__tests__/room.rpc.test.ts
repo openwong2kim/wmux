@@ -1743,13 +1743,17 @@ describe('whose thread a bot reads', () => {
     for (const t of [WORK, GROUP]) expect(await post(r.out, t)).toEqual({ ok: false, code: 'invalid', message: 'a bot posts in a group chat it is in and in work it takes part in' });
     expect(r.all(r.out)).toEqual([]);
     expect(await post(r.two, WORK)).toMatchObject({ ok: true });
+    // On record and without a card yet, it is closed too; one that is nothing yet is anybody's.
+    r.s.work.set('task:t-5', { bots: [r.two.id] });
+    expect(await post(r.out, 'task:t-5')).toMatchObject({ ok: false, message: 'a bot posts in a group chat it is in and in work it takes part in' });
+    expect(await post(r.out, 'report:new')).toMatchObject({ ok: true });
     const router = new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => r.s.ports, rooms: () => r.s.writer, log: () => undefined });
     routers.push(router);
     await router.start();
     const why = 'a bot names its own 1:1 thread, a group chat it is in or work it takes part in, only';
     expect(router.send(asBot(r.out).bot!, { kind: 'message', toBotId: r.two.id, title: 'plum', body: 'b', threadId: WORK })).toMatchObject({ ok: false, message: why });
     expect(await router.askPerson(asBot(r.out).bot!, { title: 'plum?', body: 'b', threadId: WORK } as never)).toMatchObject({ ok: false, message: why });
-    expect(r.all(r.out)).toEqual([]);
+    expect(r.all(r.out)).toEqual(['plum me too']);
   });
 });
 

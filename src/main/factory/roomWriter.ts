@@ -389,7 +389,8 @@ export function runningWakeThread(ports: Partial<FactoryRoomPorts>, botId: strin
  *  its running wake is in that thread (a bot asked there answers there). */
 export function namesOthersThread(ports: Partial<FactoryRoomPorts>, bot: { workspaceId: string; botId: string }, threadId: ThreadId | null | undefined, writer: RoomWriter | null = getRoomWriter()): boolean {
   if (!threadId || threadId === runningWakeThread(ports, bot.botId)) return false;
-  if (!groupThreadGroup(threadId)) return writer?.threadHidden(bot.workspaceId, threadId, bot.botId) === 'work';
+  // One that holds nothing yet is anybody's to open.
+  if (!groupThreadGroup(threadId)) return writer?.threadHidden(bot.workspaceId, threadId, bot.botId) === 'work' && writer.threadStands(bot.workspaceId, threadId);
   try {
     return ports.groups?.byThread(bot.workspaceId, threadId)?.memberIds.includes(bot.botId) !== true;
   } catch {
@@ -1244,6 +1245,16 @@ export class RoomWriter {
    *  the thread its running turn is in. */
   threadHidden(workspaceId: string, threadId: ThreadId, botId: string, turnThread?: ThreadId | null): HiddenThread | null {
     return this.threadReader(workspaceId, botId, turnThread)(threadId);
+  }
+
+  /** Whether a work thread holds a card of this room or is on record. */
+  threadStands(workspaceId: string, threadId: ThreadId): boolean {
+    if (this.room(workspaceId)?.cards.some((c) => c.threadId === threadId)) return true;
+    try {
+      return (this.opts.workOf?.(threadId) ?? null) !== null;
+    } catch {
+      return true;
+    }
   }
 
   /** threadHidden for many threads of one room: the room is gone through once. */

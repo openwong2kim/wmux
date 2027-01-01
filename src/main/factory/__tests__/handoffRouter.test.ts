@@ -76,7 +76,7 @@ interface Harness {
 async function harness(bots: BotProfile[], opts: { noFactLog?: boolean; wakes?: FactoryRoomPorts['wakes']; taint?: HandoffTaintPort } = {}): Promise<Harness> {
   const facts: Fact[] = [];
   const subs = new Set<(f: Fact) => void>();
-  const rooms = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), now: () => now, log: () => undefined, readsGroup: (ws, t, id) => readsGroupChat(ports, ws, t, id), readsEveryRoom: (id) => botReadsEveryRoom(ports, id), workOf: (t) => workRecord(t, { task: () => null, handoff: (id) => router.get(id) }) });
+  const rooms = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), now: () => now, log: () => undefined, readsGroup: (ws, t, id) => readsGroupChat(ports, ws, t, id), readsEveryRoom: (id) => botReadsEveryRoom(ports, id), workOf: (t) => workRecord(t, { task: () => ({}), handoff: (id) => router.get(id) }) });
   const factLog = {
     append(d: FactDraft): Fact | null {
       const key = factDedupeKey(d);
