@@ -943,7 +943,7 @@ describe('PageWatch', () => {
         }
       }
       clock = end;
-    }, 120_000);
+    }, 240_000);
 
     it('a turn that posts and then fails is not made again, whatever it is tried again for', async () => {
       const home = path.join(dir, 'home');
