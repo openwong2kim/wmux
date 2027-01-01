@@ -318,7 +318,7 @@ describe('APNs status passthrough', () => {
 
   it.each([
     ['/push', () => validBody()],
-    ['/live', () => ({ apnsToken: TOKEN, event: 'update', contentState: {}, timestamp: 1_800_000_000 })],
+    ['/live', () => ({ apnsToken: TOKEN, event: 'update', contentState: { pendingApprovals: 2, runningAgents: 3 }, timestamp: 1_800_000_000 })],
   ])('%s dates the retry to the time of the retry', async (route, body) => {
     const start = 1_800_000_000_000;
     let now = start;
