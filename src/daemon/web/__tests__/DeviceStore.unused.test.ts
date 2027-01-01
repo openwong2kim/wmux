@@ -363,6 +363,26 @@ describe('DeviceStore: unused devices', () => {
       expect(warnUnused).toHaveBeenCalledExactlyOnceWith(d.deviceId, 77);
     });
 
+    it('★ a phone paired again is not warned about its older pairing, which ends as shown on the Remote page', async () => {
+      pushEnabled = true;
+      clock = new Date(2027, 0, 1, 12).getTime();
+      const warnUnused = vi.fn();
+      const s = new DeviceStore({ wmuxDir: dir, now: () => clock, pushEnabled: () => pushEnabled, warnUnused });
+      const old = await s.mint({ name: 'Phone' });
+      s.registerPush(old.deviceId, PUSH);
+      clock += 1000;
+      const again = await s.mint({ name: 'Phone' });
+      s.registerPush(again.deviceId, PUSH);
+      const used = new Set([again.deviceId]);
+      expect(days(s, 90, used)).toEqual([]);
+      expect(warnUnused).not.toHaveBeenCalled();
+      expect(hint(s, old.deviceId)).toEqual({ days: 90, daysLeft: 13 });
+      expect(days(s, 14, used)).toEqual([old.deviceId]);
+      // Without the older one, the phone is warned like any other.
+      days(s, 77);
+      expect(warnUnused).toHaveBeenCalledExactlyOnceWith(again.deviceId, 77);
+    });
+
     it('is not to be warned while push is off or a stream is open', async () => {
       clock = new Date(2027, 0, 1, 12).getTime();
       const warnUnused = vi.fn();

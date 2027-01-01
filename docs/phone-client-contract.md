@@ -6769,7 +6769,10 @@ A device that nobody uses for 90 days ends by itself: the same end as a revoke
     second one 7 days before it: ordinary pushes of `kind: "unused_warning"`
     with a title and a body, and nothing to answer. They go out between 9 and 21
     o'clock by the computer. One that Apple does not accept is sent again the
-    next day. The device ends 14 counted days after the first accepted one.
+    next day. The device ends 14 counted days after the first accepted one. An
+    accepted push can still go unseen: a phone that is off for the next 5 minutes
+    does not show it. The Remote page shows the device from then on in any case.
+    A phone that was paired again is not warned about its older pairing.
   - When none was accepted by day 90, or the device stopped getting pushes
     before one was, the Remote page shows it from then on, and it ends 14
     counted days later. A push accepted after that does not move the end.

@@ -1300,6 +1300,11 @@ export class DeviceStore {
     for (const record of active) {
       if (record.revokedAt !== undefined || !this.getsPushes(record) || unusedWarningDue(record) === null) continue;
       if (this.warnAskedOn.get(record.deviceId) === today) continue;
+      // Paired again, this phone registered under a newer record: the warning
+      // would tell someone who uses wmux daily that they do not. The Remote
+      // page shows the old record's end.
+      if (active.some((d) => d !== record && d.revokedAt === undefined && d.push?.apnsToken === record.push?.apnsToken
+        && d.push !== undefined && d.push.registeredAt >= (record.push?.registeredAt ?? 0))) continue;
       this.warnAskedOn.set(record.deviceId, today);
       this.warnUnused(record.deviceId, record.unusedDays ?? 0);
     }
