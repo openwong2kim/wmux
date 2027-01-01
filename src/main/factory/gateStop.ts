@@ -168,16 +168,17 @@ export async function stopOnSameFailure(taskId: string, ports: GateStopPorts = L
 }
 
 /** The stopped task's work item waits on the question. The store is read only
- *  now: at a start it comes up after the gate (settleGateStops). */
+ *  now: it may come up while the owner is asked (settleGateStops). */
 async function itemWaits(botId: string, taskId: string, askId: string, ports: GateStopPorts): Promise<void> {
   const store = ports.items();
   const open = (id: string): boolean => { const s = ports.questions()?.get(id)?.status; return s === 'queued' || s === 'delivered'; };
   if (store) await waitOnStopQuestion(store, botId, taskId, askId, open);
 }
 
-/** At start, once the question router and the work items are up: finish what a
- *  quit left half done between a task's row, the question about its stop and
- *  its work item. Never throws. */
+/** At start: finish what a quit left half done between a task's row, the
+ *  question about its stop and its work item. Called at the end of both the
+ *  handoffs' and the work items' start, as either may come last; the earlier
+ *  call does what it can. Never throws. */
 export async function settleGateStops(ports: GateStopPorts = LIVE): Promise<void> {
   try {
     const stopped = ports.ledger().list({ openOnly: true }).filter((r) => r.sameFailure?.stopped).map((r) => r.id);

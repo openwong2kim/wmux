@@ -355,7 +355,6 @@ export function liveLinkPorts(): LinkPorts {
 registerFactoryRpcModule('work-items', (router, deps) => {
   const store = new BotWorkItemStore(deps.wmuxDir());
   let active = false;
-  let disposed = false;
   const ports: WorkItemPorts = {
     store,
     profile: (id) => getBotDirectory()?.get(id) ?? null,
@@ -375,17 +374,9 @@ registerFactoryRpcModule('work-items', (router, deps) => {
   const halt = () => { stopCheckbacks?.(); stopCheckbacks = null; offDropped?.(); offDropped = null; };
   return {
     async start() {
-      // The store first, so a stop the gate makes meanwhile finds it; the
-      // bots' tool last, once the items say which questions are open.
+      active = true;
       setBotWorkItemStore(store);
       halt();
-      // A check-back wake dropped unrun gives its items their episode back.
-      offDropped = onWakeDropped((wake) => {
-        void checkbackDropped(disposed ? null : store, wake).catch((err) => console.warn(`[factory] work items: check-back not undone: ${String(err)}`));
-      });
-      await settleGateStops();
-      if (disposed) return;
-      active = true;
       stopCheckbacks = startCheckbacks({
         store: () => (active ? store : null),
         bots: () => getBotDirectory()?.listEnabled() ?? [],
@@ -394,8 +385,13 @@ registerFactoryRpcModule('work-items', (router, deps) => {
         askOpen: askOpenOf(liveLinkPorts()),
         log: (m) => console.warn(`[factory] work items: ${m}`),
       });
+      // A check-back wake dropped unrun gives its items their episode back.
+      offDropped = onWakeDropped((wake) => {
+        void checkbackDropped(active ? store : null, wake).catch((err) => console.warn(`[factory] work items: check-back not undone: ${String(err)}`));
+      });
+      await settleGateStops();
     },
-    stop() { disposed = true; active = false; halt(); },
-    async dispose() { disposed = true; active = false; halt(); await store.flush(); setBotWorkItemStore(null); },
+    stop() { active = false; halt(); },
+    async dispose() { active = false; halt(); await store.flush(); setBotWorkItemStore(null); },
   };
 });
