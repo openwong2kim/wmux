@@ -150,7 +150,9 @@ export function routineCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>,
     if (apps) return t('room.routine.card.reads', { apps: apps[1] });
     return (i === 0 ? routineScheduleLine(line, t) : null) ?? line;
   });
-  return { title: t(`room.routine.card.${key}`, { routine: card.title.slice(at + 2) }), body: lines.join('\n') };
+  const title = t(`room.routine.card.${key}`, { routine: card.title.slice(at + 2) });
+  // The timeline shows a routine's line by its title alone: why belongs there.
+  return { title: key === 'moved' && lines[0] ? `${title} · ${lines[0]}` : title, body: lines.join('\n') };
 }
 
 /** The machine reasons main appends to a line: a trailing run of inline
