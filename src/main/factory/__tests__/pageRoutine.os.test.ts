@@ -19,6 +19,7 @@ import { RoutineStore, routinesMorePath, routinesPath, scheduleLabel } from '../
 import { persisterWritesSettled } from '../versionedFile';
 import { WakeQueue, wakeQueuePath } from '../wakeQueue';
 import type { fetchWebPage } from '../webPage';
+import { mayOpen } from '../webAddresses';
 import { mayWatchPages, pageRefusal, pageToldBy } from '../../pipe/handlers/routine.rpc';
 import { postTurnText } from '../../pipe/handlers/room.rpc';
 import type { RoutineRun } from '../../../shared/wake';
@@ -336,6 +337,39 @@ describe('a routine that a changed page starts', () => {
     const card = r.cards().at(-1)!;
     expect(card).toMatchObject({ threadId: dmThreadId(botId), actor: { kind: 'system' }, notice: { code: 'page.untold', args: { why: 'stopped', routine: 'Notices' } }, marks: { tainted: true } });
     expect(card.body).toContain(`\n\n\`\`\`\`\n${URL_}\n\n[a](https://evil.example) \`\`\`\n\`\`\`\``);
+  });
+
+  it('of a part only what differs is shown, what went too; and lines that do not fit are counted', async () => {
+    const untold = async (name: string, rule: Record<string, unknown>, before: string, after: string): Promise<RoomCard> => {
+      const site: Site = { text: before };
+      const ref: { r: Wmux | null } = { r: null };
+      const r = await boot(path.join(dir, name), site, { during: (o) => { ref.r!.stop(o.botId, false); return new Promise(() => undefined); } });
+      ref.r = r;
+      await begin(r, rule);
+      site.text = after;
+      await r.live(2 * HOUR, 30 * MIN);
+      return r.cards().find((c) => c.notice?.code === 'page.untold')!;
+    };
+    const part = await untold('part', { part: 'Prices' }, 'Menu\nPrices\nLamp 39\nDesk 99', 'Menu\nPrices\nLamp 42\nDesk 99');
+    expect(part.body).toContain(`${URL_}\n\n\u2212 Lamp 39\n+ Lamp 42\n`);
+    expect(part.body).not.toContain('Desk');
+    expect(part.body).toContain('What changed on the page:');
+    const many = Array.from({ length: 400 }, (_, i) => `Notice ${String.fromCharCode(97 + (i % 26), 97 + Math.floor(i / 26))} ${'word '.repeat(20)}`);
+    const long = await untold('long', {}, 'A', ['A', ...many].join('\n'));
+    const shown = long.body!.split('\n').filter((l) => l.startsWith('Notice ')).length;
+    expect(shown).toBeLessThan(400);
+    expect(long.notice?.args?.more).toBe(400 - shown);
+    expect(long.body).toContain(`with ${400 - shown} more lines not shown`);
+  });
+
+  it('its run may open the page it is about, whoever wrote the address', async () => {
+    const site: Site = { text: 'A\nB' };
+    const may: unknown[] = [];
+    const r = await boot(path.join(dir, 'home'), site, { during: (o) => { may.push(mayOpen(o.botId, URL_)); tells(o); } });
+    await begin(r);
+    site.text = 'A\nB\nNews';
+    await r.live(2 * HOUR, 30 * MIN);
+    expect(may).toEqual(['listed']);
   });
 
   it('a silent turn is tried once more, and its prompt says what reaches the owner', async () => {

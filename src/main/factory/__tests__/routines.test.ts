@@ -819,7 +819,7 @@ describe('a routine that a changed page starts', () => {
   it('a part or a word that shows nothing, or hides something, is refused', () => {
     const made = (words: object) => parseSchedule({ kind: 'page', url: 'https://example.com/a', everyMs: HOUR, ...words }, 15 * 60_000);
     for (const hidden of ['\u200b', 'In\u200b stock', '\u202eabc', '\u3164', '\u2062']) for (const key of ['part', 'word']) expect(made({ [key]: hidden }), JSON.stringify(hidden)).toMatch(/do not show/);
-    for (const fine of ['In stock', '\uc7ac\uace0 \uc788\uc74c', '\u2764\ufe0f sale']) expect(made({ word: fine }), fine).toMatchObject({ word: fine });
+    for (const fine of ['In stock', '\uc7ac\uace0 \uc788\uc74c', '\u2764\ufe0f sale', '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645', '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}']) expect(made({ word: fine }), fine).toMatchObject({ word: fine });
   });
 
   it('the words it watches for count as words of its own, as the title and the prompt do', () => {

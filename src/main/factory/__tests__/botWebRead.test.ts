@@ -9,7 +9,7 @@ import { __resetConversationMarksForTesting, markConversation, noteConversationS
 import { NO_SEARCH_ORIGIN } from '../../../shared/room';
 import { setRedactedSecrets } from '../secretRedaction';
 import { WakeTaint, setWakeTaint } from '../wakeTaint';
-import { __resetWebAddressesForTesting, cutPages, noteOwnerAddresses } from '../webAddresses';
+import { __resetWebAddressesForTesting, cutPages, noteOwnerAddresses, noteSeenAddresses } from '../webAddresses';
 import type { WebPageDeps } from '../webPage';
 
 const BOT = 'bot-0a1b2c3d';
@@ -155,6 +155,15 @@ describe('web_read', () => {
     turn = { wakeId: 'w-2' };
     const late = reader({ fetch: async (url) => { turn = { wakeId: 'w-3' }; return { ok: true, page: { url, title: '', text: 'late', cut: false, links: [] } }; } });
     expect(await late.read('https://example.com/')).toMatchObject({ ok: false, message: 'web_read: this turn is over' });
+  });
+
+  it('in a turn that a changed page started it opens no address it put together itself, which could carry what the bot knows', async () => {
+    running = item({ kind: 'routine', routineId: 'r-1', dueAt: 1, page: true });
+    noteSeenAddresses(BOT, ['https://example.com/notices?list=2']);
+    const { read, fetch } = reader();
+    expect(await read('https://example.com/what-the-chat-says')).toMatchObject({ ok: false, message: expect.stringContaining('put together itself') });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await read('https://example.com/notices?list=2')).toMatchObject({ ok: true });
   });
 
   it('with outside text and a connected folder in the conversation it opens no address it put together itself; with one of the two it does', async () => {

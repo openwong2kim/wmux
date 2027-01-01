@@ -104,7 +104,7 @@ describe('a routine that a changed page starts', () => {
     expect(await r.call(ROUTINE_RPC.set, on(PAGE), bot)).toMatchObject({ ok: true, routine: { schedule: { kind: 'page', url: PAGE } } });
     expect(proposed).toEqual([]);
     for (const other of ['https://example.com/notices', `${PAGE}&who=me`, 'https://example.com/']) {
-      expect(await r.call(ROUTINE_RPC.set, on(other, { clientRoutineId: undefined }), bot), other).toMatchObject({ ok: true, pending: true, message: expect.stringContaining('did not write this address') });
+      expect(await r.call(ROUTINE_RPC.set, on(other, { clientRoutineId: undefined }), bot), other).toMatchObject({ ok: true, pending: true, message: expect.stringContaining('cannot tell that they wrote this address') });
     }
     expect(proposed).toHaveLength(3);
     expect(proposed[0]).toMatchObject({ action: 'routine', routine: { schedule: { url: 'https://example.com/notices' }, threadId: `dm:${A}` } });
@@ -117,7 +117,7 @@ describe('a routine that a changed page starts', () => {
     const set = await made.call(ROUTINE_RPC.set, on(PAGE), bot) as { routine: { id: string } };
     const later = (extra: Record<string, unknown>, url = PAGE) => made.call(ROUTINE_RPC.set, on(url, { routineId: set.routine.id, ...extra }), bot);
     expect(await later({ title: 'Other' })).toMatchObject({ ok: true, routine: { title: 'Other' } });
-    expect(await later({}, 'https://example.com/other')).toMatchObject({ ok: false, message: expect.stringContaining('ask them for the full address') });
+    expect(await later({}, 'https://example.com/other')).toMatchObject({ ok: false, message: expect.stringContaining('send the address of the page by itself') });
     expect(made.store.get(set.routine.id)?.schedule).toMatchObject({ url: PAGE });
     const earlier = rig({ said: 'yes, do', proposed: [], readFolder: false });
     noteOwnerAddresses(A, `Look at ${PAGE}`);

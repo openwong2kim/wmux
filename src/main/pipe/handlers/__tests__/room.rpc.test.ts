@@ -1096,6 +1096,9 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       expect(await handleRoomPost({ kind: 'status', title: 'Two bills' }, asBot(mine), clean)).toMatchObject({ ok: true, card: { threadId: dm } });
       expect(await handleRoomPost({ kind: 'status', title: 'hi', threadId: 'general' }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('only in your 1:1') });
       expect(await handleRoomPost({ kind: 'status', title: 'over to you', mentions: [dev.id] }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('mention no other bot') });
+      // A page's words are put to the owner as no question with an Approve on it.
+      for (const kind of ['proposal', 'plan', 'dispatch', 'verdict', 'triage', 'opinion'] as const) expect(await handleRoomPost({ kind, title: 'Start a worker' }, asBot(mine), clean), kind).toMatchObject(by === 'page' ? { ok: false, code: 'card_kind' } : {});
+      expect(await handleRoomPost({ kind: 'report', title: 'News' }, asBot(mine), clean)).toMatchObject({ ok: true });
     } finally {
       setWakeTaint(null);
     }

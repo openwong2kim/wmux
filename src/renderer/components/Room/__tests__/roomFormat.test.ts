@@ -141,7 +141,8 @@ describe('owner text', () => {
     for (const kind of ['busy', 'bot_busy', 'anew'] as const) tellOfPage(writer, routine({}), 'Dev', { kind, at: 1 });
     for (const why of PAGE_STUCK) tellOfPage(writer, routine({}), 'Dev', { kind: 'stuck', at: 1, why });
     for (const why of PAGE_UNTOLD) tellOfPage(writer, routine({}), 'Dev', { kind: 'untold', at: 1, why, some: [evil] });
-    expect(posted).toHaveLength(31);
+    tellOfPage(writer, routine({}), 'Dev', { kind: 'untold', at: 1, why: 'silent', some: [evil], more: 7 });
+    expect(posted).toHaveLength(32);
     for (const locale of ['en', 'ko', 'pl', 'zh'] as const) {
       setLocale(locale);
       for (const card of posted) {
