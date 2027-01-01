@@ -332,7 +332,7 @@ export class KeyAsks {
     this.records = [...this.records, {
       ...(a.words ? { tool: a.words.tool } : {}),
       requestId: r.request.requestId, cardId: r.request.cardId ?? '', botId: a.bot.botId, workspaceId: a.bot.workspaceId, threadId: r.request.threadId,
-      subject: reason.subject, keys: reason.keys.map((k) => k.name), titles: a.tasks.map((t) => t.title), tainted: r.request.tainted, at: this.now(),
+      subject: reason.subject, keys: reason.keys.map((k) => k.name), titles: a.tasks.map((t) => t.title), tainted: r.request.tainted || a.request.tainted, at: this.now(),
     }];
     if (!this.save()) {
       // A card that a restart could not close is not shown.
@@ -377,13 +377,15 @@ export class KeyAsks {
 
   /** A question ended without a yes. `gone`: its bot was deleted. */
   ended(r: Pick<StoredApproval, 'requestId' | 'botId' | 'workspaceId' | 'threadId' | 'tainted' | 'keyUse'>, how: 'denied' | 'gone' | KeyUseClosed): void {
+    // The notice names the task: marked as its words are, not only as the wake was.
+    const tainted = r.tainted || this.records.find((k) => k.requestId === r.requestId)?.tainted === true;
     this.forget(r.requestId);
     const keys = (r.keyUse?.keys ?? []).map((k) => k.name);
     const names = (r.keyUse?.tasks ?? []).map((t) => t.title);
     const subject = r.keyUse?.subject ?? '';
     if (keys.length > 0) this.ports.uses()?.notAllowed({ botId: r.botId, items: keys, titles: names, outcome: how === 'denied' ? 'refused' : 'lapsed' });
     if (how === 'gone' || how === 'stopped') return;
-    const at = { bot: { botId: r.botId, workspaceId: r.workspaceId }, threadId: r.threadId, tainted: r.tainted };
+    const at = { bot: { botId: r.botId, workspaceId: r.workspaceId }, threadId: r.threadId, tainted };
     if (how === 'denied') this.tell(at, r.requestId, how, `The owner did not allow ${subject} for ${titles(names)}.`, 'It did not go out. Do not ask again, also not in other words, unless the owner brings it up. Go on without it, or say what cannot be done without it: you can still answer the owner in the chat.');
     else this.tell(at, r.requestId, how, `The question about ${subject} for ${titles(names)} was closed.`, `It did not go out: ${CLOSED_WORDS[how].replaceAll('fanout_start', r.keyUse?.tool ?? 'fanout_start')}.`);
   }

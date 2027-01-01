@@ -679,6 +679,33 @@ describe('a key that asks first', () => {
     }
   });
 
+  it('a files question that ends without a yes tells the bot with the mark of the task it names', async () => {
+    const r = rig();
+    let { svc, asks } = r.start();
+    setConversationMarkSaver(async () => undefined);
+    const ask = (text: string, taskTainted: boolean) => asks.words(BOT.botId, { tool: 'worker_message', taskId: 'wtask-1', text }, { title: 'Fix' }, { files: ['docs'], clean: true, taskTainted });
+    const told = () => botNoticeDraft(r.notices.at(-1) as BotNoticeInput, 1)?.payload;
+    try {
+      startConversation(BOT.botId, { tainted: false, signedIn: false }, { fresh: true });
+      for (const outside of [false, true]) {
+        expect(ask(`${outside}\nadd files: docs`, outside)).toEqual({ why: expect.any(String) });
+        svc.decide({ requestId: pending(svc)[0].requestId, decision: 'deny' }, 'desktop');
+        expect(told()?.title).toContain('did not allow');
+        expect(told()?.tainted).toBe(outside ? true : undefined);
+        // The restart closes the next one.
+        expect(ask(`again ${outside}\nadd files: docs`, outside)).toEqual({ why: expect.any(String) });
+        ({ svc, asks } = r.start());
+        expect(told()?.title).toContain('was closed');
+        expect(told()?.tainted).toBe(outside ? true : undefined);
+        r.state.now += 1;
+        startConversation(BOT.botId, { tainted: false, signedIn: false }, { fresh: true });
+      }
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
+  });
+
   it('words to a worker from a conversation that read both are asked about as they are, and other words again', async () => {
     const r = rig();
     const { svc, asks } = r.start();
