@@ -165,6 +165,64 @@ describe('Remote page', () => {
     expect($('[data-remote-needs]')).toBeNull();
   });
 
+  describe('devices nobody uses', () => {
+    const ago = (days: number) => Date.now() - days * 86_400_000;
+    const phone = (over: object) => ({ deviceId: DEVICE_ID, name: 'Demo iPhone', kind: 'phone', createdAt: 1, lastSeenAt: ago(90), allowInput: true, ...over });
+    const COMPUTER_ID = '5b0c7d11-4d2e-4a10-b6c7-d8e9f0a1b2c3';
+
+    it('says under the row how long a use still saves it, and keeps its actions', async () => {
+      stub([phone({ unused: { days: 78, daysLeft: 12 } })]);
+      await render();
+      const row = $('[data-remote-entry="phone"]')!;
+      expect(row.querySelector('[data-remote-unused]')?.textContent)
+        .toBe('Not used for 78 days. Open wmux on it within 12 days to keep its access. Days when this computer is off do not count.');
+      expect(row.querySelector('[data-remote-remove="phone"]')).not.toBeNull();
+      expect($('[data-remote-needs]')).toBeNull();
+    });
+
+    it('asks for today on the last day', async () => {
+      stub([phone({ unused: { days: 90, daysLeft: 0 } })]);
+      await render();
+      expect($('[data-remote-unused]')?.textContent).toBe('Not used for 90 days. Open wmux on it today to keep its access.');
+    });
+
+    it('keeps an ended phone for 30 days with Pair again, counted nowhere', async () => {
+      stub([
+        phone({ deviceId: 'live-1', name: 'New phone', lastSeenAt: Date.now(), activeNow: true }),
+        phone({ revokedAt: ago(2), endedBy: 'unused' }),
+        phone({ deviceId: 'old-1', name: 'Long gone', revokedAt: ago(31), endedBy: 'unused' }),
+        phone({ deviceId: 'rev-1', name: 'Revoked', revokedAt: ago(1) }),
+      ]);
+      await render();
+      const rows = container.querySelectorAll('[data-remote-ended]');
+      expect(rows).toHaveLength(1);
+      expect(rows[0].textContent).toBe('Demo iPhoneAccess ended: not used for 90 daysDisconnectedPair again');
+      expect($('[data-remote-summary]')?.textContent).toBe('1 of 1 phones connected');
+      expect($('[data-remote-group="phones"] .wmux-remote-count')?.textContent).toBe('1');
+      expect($('[data-remote-activity]')?.textContent).toContain('Access ended: Demo iPhone (not used for 90 days)');
+      act(() => $<HTMLButtonElement>(`[data-remote-pair-again="${DEVICE_ID}"]`)!.click());
+      expect(useStore.getState().phonePairOpen).toBe(true);
+      act(() => useStore.setState({ phonePairOpen: false }));
+    });
+
+    it('an ended computer says what ended and, with a PC paired, what did not', async () => {
+      const computer = phone({ deviceId: COMPUTER_ID, name: 'Studio', kind: 'computer', revokedAt: ago(2), endedBy: 'unused' });
+      stub([computer]);
+      await render();
+      const row = () => $(`[data-remote-ended="${COMPUTER_ID}"]`)!;
+      expect(row().textContent).toContain('Access to shared screens ended: not used for 90 days');
+      expect(row().textContent).not.toContain('Other PCs');
+      act(() => root.unmount());
+      root = createRoot(container);
+      stub([computer], { hosts: [{ hostId: PEER_HOST, name: 'Studio', role: 'server', state: 'connected', pending: 0 }] });
+      await render();
+      expect(row().textContent).toContain('If this PC is also listed under Other PCs, that pairing still works.');
+      await act(async () => $<HTMLButtonElement>(`[data-remote-pair-again="${COMPUTER_ID}"]`)!.click());
+      expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+      expect(useStore.getState().phonePairOpen).toBe(false);
+    });
+  });
+
   it('Escape returns to Workspaces, after cancelling an open confirmation', async () => {
     stub([{ deviceId: DEVICE_ID, name: 'Old laptop', kind: 'computer', createdAt: 1, lastSeenAt: 1, allowInput: false }]);
     await render();

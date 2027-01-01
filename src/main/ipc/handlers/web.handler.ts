@@ -581,6 +581,13 @@ export function registerWebHandlers(
     }),
   );
 
+  const asUnused = (raw: unknown): Pick<WebDeviceSummary, 'unused'> => {
+    const u = raw as { days?: unknown; daysLeft?: unknown } | null | undefined;
+    return typeof u?.days === 'number' && typeof u.daysLeft === 'number'
+      ? { unused: { days: u.days, daysLeft: u.daysLeft } }
+      : {};
+  };
+
   /**
    * Keep only records the renderer can actually render.
    *
@@ -607,6 +614,8 @@ export function registerWebHandlers(
       // full of read-only badges for devices that are typing right now.
       allowInput: typeof d['allowInput'] === 'boolean' ? d['allowInput'] : true,
       ...(typeof d['revokedAt'] === 'number' ? { revokedAt: d['revokedAt'] } : {}),
+      ...(d['endedBy'] === 'unused' ? { endedBy: 'unused' as const } : {}),
+      ...asUnused(d['unused']),
       // A grandfathered grant (the Remote page offers to set it); absent otherwise.
       ...(d['inputGrantImplicit'] === true ? { inputGrantImplicit: true as const } : {}),
       // Display-only, and optional: a daemon too old to send either still

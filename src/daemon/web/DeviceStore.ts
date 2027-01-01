@@ -5,6 +5,7 @@ import { scheduleTokenFileReHarden, secureWriteTokenFile } from '../../shared/se
 import { DeviceAuditLog, type DeviceActor } from './deviceAudit';
 import { normalizeDeviceKind, type DeviceKind } from '../../shared/web';
 import { DEVICE_GRANT_CREATE_WORKSPACE } from '../../shared/sshPcContract';
+import { UNUSED_HINT_DAYS, unusedEndsAt } from './unusedDevices';
 
 /**
  * M3 — the per-device credential roster for `wmux web` (`devices.json`).
@@ -19,9 +20,15 @@ import { DEVICE_GRANT_CREATE_WORKSPACE } from '../../shared/sshPcContract';
  *
  * ── What is on disk, and what is not ───────────────────────────────────────
  * The secret is NEVER persisted. Each record carries a per-device salt and the
- * scrypt output for that secret, so the file is not a credential: an attacker
- * who reads it gains nothing usable, which is what lets the ACL hardening below
- * be deferred instead of blocking the write.
+ * scrypt output for that secret, so nobody can sign in as a device with what the
+ * file holds. That is what lets the ACL hardening below be deferred instead of
+ * blocking the write.
+ *
+ * It does hold the roster (names, times, grants) and each phone's push
+ * registration: its APNs and Live Activity tokens and its public key. They are
+ * not credentials for this server, but they are the phone's push addresses, so
+ * the file is kept readable by the owner's account only: mode 0600, and on
+ * Windows an owner-only ACL that is set again shortly after each rewrite.
  *
  * ── Hashing parameters, and why they are deliberately modest ───────────────
  * scrypt, N=4096 (2^12), r=8, p=1, 32-byte key, 16-byte per-device salt,
@@ -61,10 +68,13 @@ const STATE_FILE = 'devices.json';
  * was removed" instead of the generic 401 a mistyped credential earns. A wrong
  * SECRET on a known device is `unknown`, never `revoked`: the answer must not
  * tell a guesser which half of the credential was right.
+ *
+ * `cause: 'unused'` beside `revoked`: nobody removed the device, it ended by
+ * itself after 90 days without use.
  */
 export type DeviceAuthResult =
   | { ok: true; deviceId: string; name?: string; allowInput: boolean; canCreateWorkspace?: true }
-  | { ok: false; reason: 'unknown' | 'revoked' };
+  | { ok: false; reason: 'unknown' | 'revoked'; cause?: 'unused' };
 
 export type DeviceBatchRevocationCause =
   | 'token-rotation'
@@ -114,6 +124,10 @@ export interface DeviceSummary {
   revokedAt?: number;
   /** What the device said it was at pairing. Display only; `unknown` for legacy records. */
   kind: DeviceKind;
+  /** Set beside `revokedAt` when the device ended by itself (see unusedDevices.ts). */
+  endedBy?: 'unused';
+  /** Only near the end: days without use, and how many more such days end it. */
+  unused?: { days: number; daysLeft: number };
 }
 
 /**
@@ -121,9 +135,10 @@ export interface DeviceSummary {
  * persisted, never logged, never returned twice — a phone that loses it
  * re-pairs.
  *
- * NO EXPIRY, deliberately (contract §7): a TTL on a phone credential runs out
+ * NO FIXED END, deliberately (contract §7): a TTL on a phone credential runs out
  * while the phone is in a pocket, with nobody at the desktop to re-pair — the
- * exact situation phone access exists for. Revocation is the whole mechanism.
+ * exact situation phone access exists for. It ends by revocation, or by itself
+ * after 90 days without use (`checkUnused`); a device in use never ends.
  */
 export interface MintedDevice {
   deviceId: string;
@@ -232,8 +247,8 @@ export const UNNAMED_DEVICE = 'Unnamed device';
  *
  * The APNs token is a routing handle Apple hands out and rotates; the public key
  * is the public half of a pair whose private half never leaves the phone's
- * Keychain. So adding these keeps the header's claim intact — someone who reads
- * `devices.json` still gains nothing usable, and the deferred ACL hardening
+ * Keychain. So adding these keeps the header's claim intact — nobody can sign in
+ * as a device with what `devices.json` holds, and the deferred ACL hardening
  * stays defensible. Storing a shared push secret here instead would have voided
  * both.
  */
@@ -344,6 +359,12 @@ interface DeviceRecord {
    * absent means NOT granted: no device has been creating workspaces all along.
    */
   [DEVICE_GRANT_CREATE_WORKSPACE]?: true;
+  /** Counted days since the last use (unusedDevices.ts). Absent is 0. */
+  unusedDays?: number;
+  /** `unusedDays` when a warning push was tried. Cleared by any use. */
+  unusedWarnedAt?: number;
+  /** Why `revokedAt` was set, when nobody asked for it. */
+  endedBy?: 'unused';
 }
 
 /** Resolve a record's grant, applying the grandfather rule in one place. */
@@ -354,6 +375,8 @@ function recordAllowsInput(record: DeviceRecord): boolean {
 export interface DevicePersistedState {
   version: 1;
   devices: DeviceRecord[];
+  /** The last date (`YYYY-MM-DD`, local) added to the `unusedDays` counters. */
+  unusedCountedDate?: string;
 }
 
 export const EMPTY_DEVICE_STATE: Readonly<DevicePersistedState> = Object.freeze({
@@ -386,6 +409,8 @@ export interface DeviceStoreOptions {
   log?: (level: 'info' | 'warn' | 'error', msg: string) => void;
   /** Clock seam, so tests can age `lastSeenAt` without sleeping. */
   now?: () => number;
+  /** Whether pushes are sent at all: a device that gets them is warned before it ends. */
+  pushEnabled?: () => boolean;
 }
 
 export class DeviceStore {
@@ -398,6 +423,10 @@ export class DeviceStore {
   private readonly devices = new Map<string, DeviceRecord>();
   private readonly verified = new Map<string, VerifiedSecret>();
   private readonly lastSeenPersistedAt = new Map<string, number>();
+  private readonly pushEnabled: () => boolean;
+  private unusedCountedDate: string | undefined;
+  /** An `unusedDays` change (or an end) is in memory and not on disk yet. */
+  private unusedUnpersisted = false;
   private hardenTimer: NodeJS.Timeout | null = null;
   /**
    * Revocations blocked in memory but not yet known to be durable. The map also
@@ -437,9 +466,12 @@ export class DeviceStore {
     this.now = opts.now ?? Date.now;
     this.log = opts.log ?? ((): void => undefined);
     this.audit = new DeviceAuditLog(opts.wmuxDir, this.now, (level, msg) => this.log(level, msg));
-    for (const record of loadDeviceState(this.filePath, this.log).devices) {
+    this.pushEnabled = opts.pushEnabled ?? ((): boolean => false);
+    const state = loadDeviceState(this.filePath, this.log);
+    for (const record of state.devices) {
       this.devices.set(record.deviceId, record);
     }
+    this.unusedCountedDate = state.unusedCountedDate;
   }
 
   // --- roster ---------------------------------------------------------------
@@ -458,7 +490,23 @@ export class DeviceStore {
         allowInput: recordAllowsInput(d),
         ...(d.revokedAt !== undefined ? { revokedAt: d.revokedAt } : {}),
         kind: d.kind ?? 'unknown',
+        ...(d.endedBy !== undefined ? { endedBy: d.endedBy } : {}),
+        ...this.unusedHint(d),
       }));
+  }
+
+  private unusedHint(record: DeviceRecord): Pick<DeviceSummary, 'unused'> {
+    const days = record.unusedDays ?? 0;
+    const endsAt = unusedEndsAt(record, this.getsPushes(record));
+    if (record.revokedAt !== undefined || days === 0 || endsAt === null) return {};
+    // The last whole day on which a use still saves it: the end itself comes
+    // during the day after.
+    const daysLeft = Math.max(0, endsAt - 1 - days);
+    return daysLeft <= UNUSED_HINT_DAYS ? { unused: { days, daysLeft } } : {};
+  }
+
+  private getsPushes(record: DeviceRecord): boolean {
+    return record.push !== undefined && this.pushEnabled();
   }
 
   /**
@@ -1056,7 +1104,7 @@ export class DeviceStore {
     // the roster and per-device throttling is both safe and more useful.
     if (record.revokedAt !== undefined) {
       this.audit.append({ event: 'auth-failure', deviceId, reason: 'revoked' }, { coalesceKey: deviceId });
-      return { ok: false, reason: 'revoked' };
+      return { ok: false, reason: 'revoked', ...(record.endedBy ? { cause: record.endedBy } : {}) };
     }
     if (!this.verify(record, secret)) {
       this.audit.append({ event: 'auth-failure', deviceId, reason: 'unknown' }, { coalesceKey: deviceId });
@@ -1139,18 +1187,108 @@ export class DeviceStore {
    * Note a successful auth. Always in memory; on disk at most once a minute per
    * device, because `lastSeenAt` is a convenience for the roster UI and is not
    * worth a write per request.
+   *
+   * `countsAsUse` false for the requests an app makes by itself (see
+   * SELF_REGISTRATION_ROUTES in WebTerminalServer): they say the device was
+   * seen, not that anybody uses it. A use that clears a counter is written at
+   * once, or a restart would bring the old count back.
    */
-  touch(deviceId: string): void {
+  touch(deviceId: string, countsAsUse = true): void {
     const record = this.devices.get(deviceId);
     if (!record || record.revokedAt !== undefined) return;
     const at = this.now();
     record.lastSeenAt = at;
+    const cleared = countsAsUse && this.clearUnused(record);
     const persistedAt = this.lastSeenPersistedAt.get(deviceId) ?? 0;
-    if (at - persistedAt < LAST_SEEN_PERSIST_MS) return;
+    if (!cleared && at - persistedAt < LAST_SEEN_PERSIST_MS) return;
     this.lastSeenPersistedAt.set(deviceId, at);
     // Best-effort: a lost `lastSeenAt` costs a stale timestamp in the roster,
-    // nothing more, so this one does not report failure to the caller.
+    // nothing more, so this one does not report failure to the caller. A
+    // cleared counter stays marked, and `checkUnused` writes it again.
     this.persist();
+  }
+
+  // --- unused devices (unusedDevices.ts) ------------------------------------
+
+  /** Back to 0. True when there was something to clear. */
+  private clearUnused(record: DeviceRecord): boolean {
+    if (record.unusedDays === undefined && record.unusedWarnedAt === undefined) return false;
+    delete record.unusedDays;
+    delete record.unusedWarnedAt;
+    this.unusedUnpersisted = true;
+    return true;
+  }
+
+  /**
+   * The server's periodic check. `streaming` are the devices that hold a
+   * stream now: that is use, and only the counter says so (`lastSeenAt` stays,
+   * since it also keeps the computer awake). With `date`, a date that served
+   * long enough, every other active device gets one more unused day, once per
+   * date, and those past their end are revoked. Returns the devices this call
+   * ended; the caller cuts their connections.
+   *
+   * ONE write for all of it, so the counters, the date and the ends are on
+   * disk together or not at all. When that write fails, memory is ahead: an
+   * ended device is refused from now on, and every later check writes again.
+   * If the disk fails until the daemon restarts, the old file comes back whole:
+   * the device gets in again with its older count, and ends again only after
+   * the missing days are counted anew. It errs towards access, and the log
+   * says so each time.
+   */
+  checkUnused(streaming: ReadonlySet<string>, date: string | null): string[] {
+    const active = [...this.devices.values()].filter((d) => d.revokedAt === undefined);
+    for (const record of active) {
+      if (streaming.has(record.deviceId)) this.clearUnused(record);
+    }
+    const ended: DeviceRecord[] = [];
+    // `!==`, not "later than": after a clock that ran ahead is set back, the
+    // real dates still count.
+    if (date !== null && date !== this.unusedCountedDate && active.length > 0) {
+      this.unusedCountedDate = date;
+      this.unusedUnpersisted = true;
+      const at = this.now();
+      for (const record of active) {
+        if (streaming.has(record.deviceId)) continue;
+        record.unusedDays = (record.unusedDays ?? 0) + 1;
+        const endsAt = unusedEndsAt(record, this.getsPushes(record));
+        if (endsAt === null || record.unusedDays < endsAt) continue;
+        record.revokedAt = at;
+        record.endedBy = 'unused';
+        this.forgetVerified(record.deviceId);
+        this.pendingRevocationAudits.set(record.deviceId, { name: record.name, actor: 'unused' });
+        ended.push(record);
+      }
+      if (ended.length > 0) this.pruneRevoked();
+    }
+    if (!this.unusedUnpersisted) return [];
+    const persisted = this.persist();
+    for (const { deviceId, name } of ended) {
+      if (persisted) {
+        this.log('info', `[web] device "${name}" (${deviceId}) ended: not used for 90 days`);
+        continue;
+      }
+      this.log('error', `[web] the end of unused device ${deviceId} could not be persisted; it is blocked in memory only`);
+      // Audited now and marked, for the reason given in `revoke`.
+      this.audit.append({ event: 'revoke', deviceId, name, actor: 'unused', reason: 'persist-failed' });
+      const pending = this.pendingRevocationAudits.get(deviceId);
+      if (pending) pending.audited = true;
+    }
+    return ended.map((d) => d.deviceId);
+  }
+
+  /**
+   * A push warning this device of its end was tried: it may end 14 counted
+   * days from now. The first try counts, so a repeat does not put the end off.
+   * False when there is nothing to warn about, or the write failed.
+   */
+  noteUnusedWarning(deviceId: string): boolean {
+    const record = this.devices.get(deviceId);
+    if (!record || record.revokedAt !== undefined || !record.unusedDays) return false;
+    if (record.unusedWarnedAt === undefined) {
+      record.unusedWarnedAt = record.unusedDays;
+      this.unusedUnpersisted = true;
+    }
+    return !this.unusedUnpersisted || this.persist();
   }
 
   /** Test/diagnostic view of the KDF cache. Holds no secret material. */
@@ -1205,7 +1343,8 @@ export class DeviceStore {
    * The deferred window is acceptable here in a way it would not be for a token
    * file: this file holds no secret. Salts and scrypt outputs are useless
    * without a 256-bit secret that is never written down, so a reader who wins
-   * the race between rename and re-harden learns the roster, not a credential.
+   * the race between rename and re-harden learns the roster and the push
+   * registrations, not a credential.
    *
    * Returns false instead of throwing; every caller decides for itself whether
    * a failed write is fatal (`mint` and `revoke` say yes, `touch` says no).
@@ -1243,7 +1382,11 @@ export class DeviceStore {
   }
 
   private persist(): boolean {
-    const state: DevicePersistedState = { version: 1, devices: [...this.devices.values()] };
+    const state: DevicePersistedState = {
+      version: 1,
+      devices: [...this.devices.values()],
+      ...(this.unusedCountedDate !== undefined ? { unusedCountedDate: this.unusedCountedDate } : {}),
+    };
     const payload = JSON.stringify(state, null, 2);
     const tmp = `${this.filePath}.tmp`;
     try {
@@ -1253,6 +1396,7 @@ export class DeviceStore {
         this.flushPendingRevocationAudits();
         this.flushFailedGrantAudits();
         this.unpersistedGrants.clear();
+        this.unusedUnpersisted = false;
         return true;
       }
       fs.writeFileSync(tmp, payload, { encoding: 'utf-8', mode: 0o600 });
@@ -1261,6 +1405,7 @@ export class DeviceStore {
       this.flushFailedGrantAudits();
       // The roster is written whole, so every in-memory grant is on disk now.
       this.unpersistedGrants.clear();
+      this.unusedUnpersisted = false;
       this.scheduleHarden();
       return true;
     } catch (err) {
@@ -1375,7 +1520,13 @@ export function coerceDeviceState(parsed: unknown): DevicePersistedState {
     seen.add(record.deviceId);
     devices.push(record);
   }
-  return { version: 1, devices };
+  // Unreadable is absent: at worst one date is counted twice.
+  const counted = o['unusedCountedDate'];
+  return {
+    version: 1,
+    devices,
+    ...(typeof counted === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(counted) ? { unusedCountedDate: counted } : {}),
+  };
 }
 
 function coerceDevice(raw: unknown): DeviceRecord | null {
@@ -1449,7 +1600,14 @@ function coerceDevice(raw: unknown): DeviceRecord | null {
       typeof o['revokedAt'] === 'number' && Number.isFinite(o['revokedAt'])
         ? o['revokedAt']
         : createdAt;
+    if (o['endedBy'] === 'unused') record.endedBy = 'unused';
   }
+  // A counter that cannot be read starts again at 0, and a warning that cannot
+  // be read was never tried: a damaged file ends nobody early.
+  const unusedDays = positiveInt(o['unusedDays']);
+  if (unusedDays) record.unusedDays = unusedDays;
+  const warnedAt = positiveInt(o['unusedWarnedAt']);
+  if (unusedDays && warnedAt && warnedAt <= unusedDays) record.unusedWarnedAt = warnedAt;
   return record;
 }
 

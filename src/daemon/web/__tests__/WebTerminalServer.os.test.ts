@@ -3347,7 +3347,7 @@ describe('WebTerminalServer', () => {
     const { token } = await pairDevice('Phone');
     const q = encodeURIComponent(token);
 
-    // A device secret is durable and never expires; a query string is the one
+    // A device secret is durable with no fixed end; a query string is the one
     // place a credential is guaranteed to be written down.
     const pane = await fetch(`${base()}/api/stream?session=s1&token=${q}`);
     expect(pane.status).toBe(401);
@@ -3444,7 +3444,7 @@ describe('WebTerminalServer', () => {
     // Host matched was allowed to mint — but Host is written by the caller, so
     // anyone who could reach the plaintext port (and had the pair code) sent
     // `Host: machine.tail-net.ts.net` straight to the LAN address, skipped the
-    // TLS front, and walked off with a credential that never expires.
+    // TLS front, and walked off with a credential with no fixed end.
     const fronted = await server.start({
       port: 0,
       host: '0.0.0.0',

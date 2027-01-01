@@ -226,7 +226,7 @@ export type WebTailscaleChecklist = TailscaleChecklist;
  * Why a pairing attempt would be refused.
  *
  * `insecure-transport` — the server is bound off-loopback over plain HTTP. A
- * device credential never expires, so it is not handed across a cleartext wire
+ * device credential has no fixed end, so it is not handed across a cleartext wire
  * (see WebTerminalServer.mintRefusal). Decided by the DAEMON, which knows the
  * bind.
  *
@@ -279,6 +279,13 @@ export interface WebDeviceSummary {
   inputGrantImplicit?: true;
   /** Set once and never cleared — revocation is permanent; a device re-pairs to return. */
   revokedAt?: number;
+  /** Beside `revokedAt`: nobody revoked it, it ended after 90 days without use. */
+  endedBy?: 'unused';
+  /**
+   * Only near that end: how many days it was not used, and on how many more a
+   * use still saves it. Counted by the daemon, in days this computer was on.
+   */
+  unused?: { days: number; daysLeft: number };
   /** What the device said it was when it paired. Display only. */
   kind?: DeviceKind;
   /**
@@ -495,7 +502,7 @@ export function buildDesktopPairLink(origin: string, code: string): string {
  *
  * Only an HTTPS address that another machine can reach: a Tailscale front or
  * the daemon's own TLS listener. A plaintext or loopback origin is never
- * offered — a device credential never expires, so it is not handed over in
+ * offered — a device credential has no fixed end, so it is not handed over in
  * the clear, and 127.0.0.1 means nothing on another computer.
  */
 export function webComputerPairOrigin(info: WebTerminalInfo): string {

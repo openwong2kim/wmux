@@ -144,6 +144,8 @@ export function inviteBundle(invite: string, ws: WorkspaceLink | null, now: numb
 export interface RemoteConnectDialogProps {
   /** Open on this tab. Absent: Invite when A2A is already listening, else Paste. */
   initialTab?: ConnectTab;
+  /** Start with "share workspaces" ticked, when it can be. Nothing is minted before Create invite. */
+  initialShare?: boolean;
   onClose: () => void;
   /** The dialog changed the A2A listener (turned it on): the page's line follows at once. */
   onA2aStatus?: (status: A2aRemoteStatus) => void;
@@ -155,7 +157,7 @@ export interface RemoteConnectDialogProps {
   onLanPaired?: () => void;
 }
 
-export default function RemoteConnectDialog({ initialTab, onClose, onLinkPane, onA2aStatus, onAddOverSsh, onLanPaired }: RemoteConnectDialogProps) {
+export default function RemoteConnectDialog({ initialTab, initialShare, onClose, onLinkPane, onA2aStatus, onAddOverSsh, onLanPaired }: RemoteConnectDialogProps) {
   const t = useT();
   const api = window.electronAPI?.a2aRemote;
   const web = window.electronAPI?.web;
@@ -208,6 +210,7 @@ export default function RemoteConnectDialog({ initialTab, onClose, onLinkPane, o
   const [wsLink, setWsLink] = useState<WorkspaceLink | null>(null);
   const [bundleCopied, setBundleCopied] = useState(false);
   const shareRef = useRef(false);
+  const presetShare = useRef(initialShare === true);
   const wsRef = useRef<WorkspaceLink | null>(null);
   wsRef.current = wsLink;
   // Bumped by every tick, untick and Discard: a mint that finishes after one
@@ -283,7 +286,15 @@ export default function RemoteConnectDialog({ initialTab, onClose, onLinkPane, o
     if (tab !== 'invite' || !web) return;
     let live = true;
     void web.status()
-      .then((info) => { if (live) setShareReady(webComputerPairOrigin(info) !== ''); })
+      .then((info) => {
+        if (!live) return;
+        const ready = webComputerPairOrigin(info) !== '';
+        setShareReady(ready);
+        if (!ready || !presetShare.current) return;
+        presetShare.current = false;
+        shareRef.current = true;
+        setShareOn(true);
+      })
       .catch(() => { /* no web server: the box stays off */ });
     return () => { live = false; };
   }, [tab, web]);
@@ -366,6 +377,8 @@ export default function RemoteConnectDialog({ initialTab, onClose, onLinkPane, o
   // Create invite (pressed, never on show): listener on if it was off, invite open, invite copied.
   const startInvite = useCallback(async () => {
     if (!api) return;
+    // An invite without the link is under way: a late status must not tick the box.
+    presetShare.current = false;
     setInviteError(null);
     setCreating(true);
     try {

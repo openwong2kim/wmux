@@ -50,6 +50,7 @@ import http from 'node:http';
 import { InboundCounter, isLoopbackHost, OwnAddresses } from '../net/inboundSeen';
 import { decideTrustedProxy, type TrustedProxyConfig, type TrustedProxyRefusal } from './trustedProxy';
 import { PhonePresence, type PresenceDevice } from './phonePresence';
+import { ServedDay, UNUSED_CHECK_MS } from './unusedDevices';
 import type { AgentStatus } from '../../shared/types';
 import { isRemoteAgentStatus } from '../../shared/remoteHosts';
 import { isA2aRoute, looksLikePeerCredential, parsePeerCredential, type A2aRemoteErrorCode } from '../../shared/a2aRemote';
@@ -366,7 +367,7 @@ export interface WebTerminalStartOptions {
    * (`--allow-transcript`). Its own flag, NOT folded into `allowInput`: the
    * transcript carries far wider reading than a mirror (thinking blocks, full
    * tool inputs, file contents the agent read — the whole session), and the
-   * device credential never expires, so a leak is a category change, not an
+   * device credential has no fixed end, so a leak is a category change, not an
    * increment. Absent → false (a pre-flag daemon reads as off, the same way a
    * missing `allowUpload` does). (#782)
    */
@@ -538,7 +539,7 @@ export type DeviceAuthResult =
    * checked against each other.
    */
   | { ok: true; deviceId: string; name?: string; allowInput: boolean; canCreateWorkspace?: true }
-  | { ok: false; reason: 'unknown' | 'revoked' };
+  | { ok: false; reason: 'unknown' | 'revoked'; cause?: 'unused' };
 
 /**
  * Per-device credentials as far as the HTTP surface is concerned (M3).
@@ -555,9 +556,9 @@ export type DeviceAuthResult =
  * password KDF has to be — a synchronous scrypt on the request path would stall
  * the daemon's whole event loop once per call.
  *
- * NO EXPIRY. A device credential lives until it is revoked; there is no TTL and
- * no refresh (contract §7). Revocation is the whole mechanism, which is why it
- * has to be immediate — see `disconnectDevice`.
+ * NO FIXED END. A device credential lives until it is revoked, or until 90 days
+ * without use (unusedDevices.ts); there is no TTL and no refresh (contract §7).
+ * Either end has to be immediate — see `disconnectDevice`.
  */
 export interface WebDeviceResolver {
   resolve(deviceId: string, secret: string): Promise<DeviceAuthResult> | DeviceAuthResult;
@@ -567,9 +568,16 @@ export interface WebDeviceResolver {
    * authorization: a store that does not track `lastSeenAt` is still a valid
    * resolver, and a roster row with a stale timestamp is a cosmetic loss.
    * Called on every authenticated device request — the store decides how often
-   * that is worth writing down.
+   * that is worth writing down. `countsAsUse` is false for a request the app
+   * makes by itself (SELF_REGISTRATION_ROUTES).
    */
-  touch?(deviceId: string): void;
+  touch?(deviceId: string, countsAsUse?: boolean): void;
+  /**
+   * Count a day without use and end the devices past their limit; answers the
+   * ids it ended, whose connections the server then cuts. `streaming` hold a
+   * stream now; `date` is null while today has not served long enough.
+   */
+  checkUnused?(streaming: ReadonlySet<string>, date: string | null): string[];
   /**
    * Record where to push to this device and the key to seal for it. Optional
    * for the same reason `touch` is: a server without push is still a working
@@ -692,7 +700,7 @@ export type WebPrincipal =
   | { kind: 'device'; deviceId: string; name?: string; allowInput: boolean; canCreateWorkspace?: true };
 
 /** Authenticated identity, or why the credential was refused. */
-type AuthOutcome = { ok: true; principal: WebPrincipal } | { ok: false; reason: 'unknown' | 'revoked' };
+type AuthOutcome = { ok: true; principal: WebPrincipal } | { ok: false; reason: 'unknown' | 'revoked'; cause?: 'unused' };
 
 /**
  * What `daemon.web.pairStart` answers. A discriminated union rather than
@@ -1202,6 +1210,16 @@ const MOA_CARD_IDS_MAX = 32;
  */
 const CHAT_WATCH_IDLE_MS = 120_000;
 const CHAT_WATCH_SWEEP_MS = 30_000;
+
+/**
+ * What the app sends by itself, with nobody opening it: a push that starts a
+ * Live Activity wakes it to register the new tokens. Not use of the device, or
+ * a phone in a drawer would never end (unusedDevices.ts).
+ */
+const SELF_REGISTRATION_ROUTES: ReadonlySet<string> = new Set([
+  '/api/push-registration',
+  '/api/live-activity-registration',
+]);
 /**
  * Ceiling on ONE expanded code block / tool body served to a phone. The desktop
  * reads these over a local pipe; a phone may be on cellular, and a `cat` of a
@@ -1274,7 +1292,7 @@ const DEVICE_CREDENTIAL_SEP = '.';
  * Long enough to open a stream and to survive the browser's own retry, short
  * enough that a ticket recovered from a proxy log or a Referer is worthless by
  * the time anyone reads it. Deliberately NOT the credential's lifetime: the
- * credential never expires, the ticket almost immediately does.
+ * credential has no fixed end, the ticket ends almost immediately.
  */
 const STREAM_TICKET_TTL_MS = 120_000;
 /** 256 bits of CSPRNG — the reason a plain Map lookup is safe (see resolveStreamTicket). */
@@ -1602,6 +1620,8 @@ export class WebTerminalServer {
    */
   private readonly chatWatchReads = new Map<string, Map<string, number>>();
   private chatWatchSweep: ReturnType<typeof setInterval> | null = null;
+  private unusedCheck: ReturnType<typeof setInterval> | null = null;
+  private servedDay: ServedDay | null = null;
   /** Memory-only, owner-bound launch receipts (contract §6.4). */
   private readonly chatLaunchReceipts = new ChatLaunchReceiptStore();
   /** Latest liveness state per pane, held for the open coalescing window. */
@@ -2127,6 +2147,9 @@ export class WebTerminalServer {
     // must never be what keeps the daemon alive.
     this.chatWatchSweep = setInterval(() => this.sweepChatWatches(), CHAT_WATCH_SWEEP_MS);
     this.chatWatchSweep.unref?.();
+    this.servedDay = new ServedDay(this.now());
+    this.unusedCheck = setInterval(() => this.checkUnusedDevices(), UNUSED_CHECK_MS);
+    this.unusedCheck.unref?.();
     // A device seen shortly before a restart is still attached for the rest of its window.
     this.presence.start();
     return this.status();
@@ -2188,6 +2211,8 @@ export class WebTerminalServer {
     // opened ends here rather than polling the plugin until the next start.
     if (this.chatWatchSweep) clearInterval(this.chatWatchSweep);
     this.chatWatchSweep = null;
+    if (this.unusedCheck) clearInterval(this.unusedCheck);
+    this.unusedCheck = null;
     this.chatV2PushOff?.();
     this.chatV2PushOff = null;
     this.chatV2PushHost = null;
@@ -2325,6 +2350,35 @@ export class WebTerminalServer {
       if (client.principal.kind === 'device') ids.add(client.principal.deviceId);
     }
     return ids;
+  }
+
+  /**
+   * Every device on any kind of stream. Wider than `liveDeviceIds`: it also
+   * has browser streams and streams still preparing their first screen.
+   */
+  private streamingDeviceIds(): Set<string> {
+    const ids = this.liveDeviceIds();
+    for (const client of this.pendingStreams) {
+      if (client.principal.kind === 'device') ids.add(client.principal.deviceId);
+    }
+    for (const id of this.browserStreams.deviceIds()) ids.add(id);
+    return ids;
+  }
+
+  /**
+   * Runs every UNUSED_CHECK_MS while the server serves. Counting, ending and
+   * the write are one step in the store; the ended devices' tickets and
+   * streams go right after it, as on a revoke. No request can run in between.
+   */
+  private checkUnusedDevices(): void {
+    const devices = this.deps.devices;
+    if (!devices?.checkUnused || !this.servedDay) return;
+    try {
+      const ended = devices.checkUnused(this.streamingDeviceIds(), this.servedDay.check(this.now()));
+      for (const deviceId of ended) this.disconnectDevice(deviceId);
+    } catch (err) {
+      this.deps.log('warn', `[web] unused device check failed: ${errMsg(err)}`);
+    }
   }
 
   /**
@@ -2533,7 +2587,7 @@ export class WebTerminalServer {
     // written by the caller. On a wildcard bind anyone who could reach the port
     // — and had the pair code — could send `Host: <the tailnet name>` straight
     // to the plaintext LAN address, skip the TLS front entirely, and collect a
-    // credential that never expires. A header cannot be evidence that a
+    // credential with no fixed end. A header cannot be evidence that a
     // connection was encrypted.
     //
     // Nothing legitimate is lost by dropping it. `wmux web --tailscale` binds
@@ -2547,7 +2601,7 @@ export class WebTerminalServer {
     if (webHostIsLoopback(bind)) return null;
     return (
       `refusing to mint a device credential: this server is bound to ${bind || 'a non-loopback address'} ` +
-      'over plain HTTP, and a device secret never expires. Three ways forward: (1) add ' +
+      'over plain HTTP, and a device secret does not expire while it is in use. Three ways forward: (1) add ' +
       '`--tls-cert <certificate>` and `--tls-key <private-key>` so wmux terminates HTTPS; ' +
       '(2) run `wmux web --tailscale` on its own, which binds loopback and lets ' +
       '`tailscale serve` terminate HTTPS for your tailnet; or (3) pair over loopback BEFORE exposing, which ' +
@@ -2833,7 +2887,7 @@ export class WebTerminalServer {
       // retry. So this field says "a credential naming this device was
       // presented", not "the holder proved they are that device". Never let
       // anything but wording key on it.
-      return this.json(res, 401, { error: 'unauthorized', reason: auth.reason });
+      return this.json(res, 401, { error: 'unauthorized', reason: auth.reason, ...(auth.cause ? { cause: auth.cause } : {}) });
     }
     const principal = auth.principal;
     // Admit before opening a file or registering any long-lived listeners.
@@ -10827,7 +10881,7 @@ export class WebTerminalServer {
    *
    * `allowQuery` is true ONLY for the two SSE routes, which must accept
    * `?token=` because EventSource cannot set headers. That exception is for the
-   * OPERATOR TOKEN ALONE: a device secret is durable and never expires, and a
+   * OPERATOR TOKEN ALONE: a device secret is durable with no fixed end, and a
    * query string is the one place a credential is guaranteed to be written down
    * (history, proxy logs, Referer). So a device credential presented in the
    * query authenticates nothing, on any route.
@@ -10883,8 +10937,8 @@ export class WebTerminalServer {
       this.deps.log('warn', `[web] device auth failed: ${errMsg(err)}`);
       return { ok: false, reason: 'unknown' };
     }
-    if (!result.ok) return { ok: false, reason: result.reason };
-    this.touchDevice(result.deviceId);
+    if (!result.ok) return { ok: false, reason: result.reason, ...(result.cause ? { cause: result.cause } : {}) };
+    this.touchDevice(result.deviceId, !SELF_REGISTRATION_ROUTES.has(url.pathname));
     return {
       ok: true,
       principal: {
@@ -10989,9 +11043,9 @@ export class WebTerminalServer {
   }
 
   /** Report a device's activity to the roster. Bookkeeping — never fatal. */
-  private touchDevice(deviceId: string): void {
+  private touchDevice(deviceId: string, countsAsUse = true): void {
     try {
-      this.deps.devices?.touch?.(deviceId);
+      this.deps.devices?.touch?.(deviceId, countsAsUse);
     } catch (err) {
       this.deps.log('warn', `[web] device touch failed: ${errMsg(err)}`);
     }

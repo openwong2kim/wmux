@@ -92,8 +92,9 @@ export type DeviceAuditEvent =
  * holding the operator token over HTTP; `device-self` is a paired device
  * acting on its own row. Kept apart because the web two travel over a network
  * and the question "which phone removed that device?" needs an answer.
+ * `unused` is nobody: the device ended after 90 days without use.
  */
-export type DeviceActor = 'desktop' | 'operator-web' | 'device-self';
+export type DeviceActor = 'desktop' | 'operator-web' | 'device-self' | 'unused';
 
 export interface DeviceAuditEntry {
   ts: number;

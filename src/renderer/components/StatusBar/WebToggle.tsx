@@ -620,7 +620,7 @@ export function WebPopoverBody({
             {grantRows(allowTranscript, allowUpload, allowInput, false)}
             {/* The only transport a phone can actually pair over. Listed FIRST
                 of the transports because it is the one most operators opening
-                this popover want: a device credential never expires, so it is
+                this popover want: a device credential has no fixed end, so it is
                 not handed out over plaintext, which rules the LAN option out
                 for pairing entirely. */}
             <Field label={t('web.tailscale')} className="ui-row">

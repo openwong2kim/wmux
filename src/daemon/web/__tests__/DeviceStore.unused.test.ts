@@ -1,0 +1,275 @@
+/**
+ * A device nobody uses for 90 counted days ends by itself. The store's half:
+ * the counter, the one write for counting and ending, and what a restart, a
+ * failing disk or an older daemon leaves behind.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DeviceStore, getDeviceStatePath } from '../DeviceStore';
+import { DeviceAuditLog } from '../deviceAudit';
+
+const DAY = 24 * 60 * 60_000;
+const PUSH = { apnsToken: 'a'.repeat(64), publicKey: Buffer.alloc(32, 1).toString('base64') };
+const NONE: ReadonlySet<string> = new Set();
+
+let dir: string;
+let clock: number;
+let pushEnabled: boolean;
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-devices-unused-'));
+  clock = Date.UTC(2027, 0, 1, 12);
+  pushEnabled = false;
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const open = (): DeviceStore => new DeviceStore({ wmuxDir: dir, now: () => clock, pushEnabled: () => pushEnabled });
+const today = (): string => new Date(clock).toISOString().slice(0, 10);
+/** `n` counted days; the ids they ended. */
+function days(s: DeviceStore, n: number, streaming = NONE): string[] {
+  const ended: string[] = [];
+  for (let i = 0; i < n; i++) {
+    clock += DAY;
+    ended.push(...s.checkUnused(streaming, today()));
+  }
+  return ended;
+}
+type Disk = { unusedCountedDate?: string; devices: Array<Record<string, unknown>> };
+const disk = (): Disk => JSON.parse(fs.readFileSync(getDeviceStatePath(dir), 'utf8')) as Disk;
+const rewrite = (change: (state: Disk) => void): void => {
+  const state = disk();
+  change(state);
+  fs.writeFileSync(getDeviceStatePath(dir), JSON.stringify(state));
+};
+const failWrites = () => vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw new Error('disk full'); });
+
+describe('DeviceStore: unused devices', () => {
+  it('keeps a device through 90 unused days and ends it on the 91st, for good', async () => {
+    const s = open();
+    const d = await s.mint({ name: 'Phone' });
+    expect(days(s, 90)).toEqual([]);
+    expect(s.resolve(d.deviceId, d.deviceSecret)).toMatchObject({ ok: true });
+    expect(days(s, 1)).toEqual([d.deviceId]);
+    const refused = { ok: false, reason: 'revoked', cause: 'unused' };
+    expect(s.resolve(d.deviceId, d.deviceSecret)).toEqual(refused);
+    expect(open().resolve(d.deviceId, d.deviceSecret)).toEqual(refused);
+    expect(open().list()[0]).toMatchObject({ endedBy: 'unused', revokedAt: clock });
+    expect(new DeviceAuditLog(dir).read().filter((e) => e.event === 'revoke')).toEqual([
+      expect.objectContaining({ deviceId: d.deviceId, name: 'Phone', actor: 'unused' }),
+    ]);
+    expect(days(s, 5)).toEqual([]);
+  });
+
+  it('counts a record from before the rule from 0, however old it is', async () => {
+    const s = open();
+    const d = await s.mint({ name: 'Old phone' });
+    rewrite((state) => { state.devices[0].lastSeenAt = 1; state.devices[0].createdAt = 1; });
+    const later = open();
+    expect(days(later, 90)).toEqual([]);
+    expect(days(later, 1)).toEqual([d.deviceId]);
+  });
+
+  it('a use starts the count again and is on disk at once', async () => {
+    const s = open();
+    const d = await s.mint({ name: 'Phone' });
+    days(s, 90);
+    s.touch(d.deviceId);
+    clock += 1000;
+    s.checkUnused(NONE, today());
+    expect(disk().devices[0].unusedDays).toBeUndefined();
+    expect(days(s, 90)).toEqual([]);
+    // Inside the minute in which lastSeenAt alone would not be written.
+    s.touch(d.deviceId);
+    expect(open().list()[0].unused).toBeUndefined();
+  });
+
+  it('a request the app makes by itself moves lastSeenAt and not the count', async () => {
+    const s = open();
+    const d = await s.mint({ name: 'Phone' });
+    days(s, 90);
+    s.touch(d.deviceId, false);
+    expect(s.list()[0].lastSeenAt).toBe(clock);
+    expect(days(s, 1)).toEqual([d.deviceId]);
+  });
+
+  it('a request before the first check after a restart saves a device at its limit', async () => {
+    const first = open();
+    const d = await first.mint({ name: 'Phone' });
+    days(first, 90);
+    const second = open();
+    expect(second.resolve(d.deviceId, d.deviceSecret)).toMatchObject({ ok: true });
+    second.touch(d.deviceId);
+    expect(days(second, 1)).toEqual([]);
+    expect(days(open(), 89)).toEqual([]);
+  });
+
+  it('counts a date once, across restarts', async () => {
+    await open().mint({ name: 'Phone' });
+    clock += DAY;
+    open().checkUnused(NONE, today());
+    open().checkUnused(NONE, today());
+    expect(disk()).toMatchObject({ unusedCountedDate: today(), devices: [{ unusedDays: 1 }] });
+  });
+
+  it('an open stream keeps a device without moving lastSeenAt, and writes only to clear a count', async () => {
+    const s = open();
+    const d = await s.mint({ name: 'Phone' });
+    const seen = s.list()[0].lastSeenAt;
+    const streaming = new Set([d.deviceId]);
+    expect(days(s, 100, streaming)).toEqual([]);
+    expect(s.list()[0].lastSeenAt).toBe(seen);
+    const write = vi.spyOn(fs, 'renameSync');
+    s.checkUnused(streaming, null);
+    s.checkUnused(streaming, today());
+    expect(write).not.toHaveBeenCalled();
+    days(s, 3);
+    write.mockClear();
+    s.checkUnused(streaming, null);
+    s.checkUnused(streaming, null);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(disk().devices[0].unusedDays).toBeUndefined();
+  });
+
+  it('writes a cleared count with a clock that went a year ahead and came back', async () => {
+    const s = open();
+    const d = await s.mint({ name: 'Phone' });
+    clock += 365 * DAY;
+    s.touch(d.deviceId);
+    clock -= 365 * DAY;
+    days(s, 5);
+    s.checkUnused(new Set([d.deviceId]), null);
+    expect(disk().devices[0].unusedDays).toBeUndefined();
+    days(s, 5);
+    s.touch(d.deviceId);
+    expect(disk().devices[0].unusedDays).toBeUndefined();
+  });
+
+  it('writes nothing while no device is active', async () => {
+    const s = open();
+    days(s, 2);
+    expect(fs.existsSync(getDeviceStatePath(dir))).toBe(false);
+    const d = await s.mint({ name: 'Phone' });
+    s.revoke(d.deviceId);
+    const write = vi.spyOn(fs, 'renameSync');
+    days(s, 2);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('retries a cleared count that could not be written', async () => {
+    const s = open();
+    const d = await s.mint({ name: 'Phone' });
+    days(s, 90);
+    const broken = failWrites();
+    s.touch(d.deviceId);
+    expect(disk().devices[0].unusedDays).toBe(90);
+    broken.mockRestore();
+    s.checkUnused(NONE, null);
+    expect(disk().devices[0].unusedDays).toBeUndefined();
+  });
+
+  it('an end that could not be written refuses the device, is audited once, and lands with a later check', async () => {
+    const s = open();
+    const d = await s.mint({ name: 'Phone' });
+    days(s, 90);
+    const broken = failWrites();
+    expect(days(s, 1)).toEqual([d.deviceId]);
+    expect(s.resolve(d.deviceId, d.deviceSecret)).toMatchObject({ ok: false, cause: 'unused' });
+    // Nothing of that day is on disk: a restart now gives the device back, one day short.
+    expect(disk().devices[0]).toMatchObject({ unusedDays: 90 });
+    expect(disk().devices[0].revokedAt).toBeUndefined();
+    expect(open().resolve(d.deviceId, d.deviceSecret)).toMatchObject({ ok: true });
+    broken.mockRestore();
+    expect(s.checkUnused(NONE, null)).toEqual([]);
+    expect(disk().devices[0]).toMatchObject({ endedBy: 'unused', revokedAt: clock });
+    expect(new DeviceAuditLog(dir).read().filter((e) => e.event === 'revoke')).toHaveLength(1);
+  });
+
+  it('starts the count again after an older daemon rewrote the file, and keeps an end', async () => {
+    const s = open();
+    const live = await s.mint({ name: 'Live' });
+    days(s, 50);
+    const gone = await s.mint({ name: 'Gone' });
+    s.touch(live.deviceId);
+    days(s, 91, new Set([live.deviceId]));
+    days(s, 40);
+    rewrite((state) => {
+      delete state.unusedCountedDate;
+      for (const d of state.devices) { delete d.unusedDays; delete d.endedBy; }
+    });
+    const back = open();
+    expect(back.resolve(gone.deviceId, gone.deviceSecret)).toEqual({ ok: false, reason: 'revoked' });
+    expect(days(back, 90)).toEqual([]);
+    expect(days(back, 1)).toEqual([live.deviceId]);
+  });
+
+  it('reads a damaged counter, date or warning as absent', async () => {
+    await open().mint({ name: 'Phone' });
+    rewrite((state) => {
+      state.unusedCountedDate = 'soon';
+      Object.assign(state.devices[0], { unusedDays: '400', unusedWarnedAt: -3 });
+    });
+    const s = open();
+    expect(days(s, 90)).toEqual([]);
+    expect(disk().devices[0]).toMatchObject({ unusedDays: 90 });
+    expect(disk().devices[0].unusedWarnedAt).toBeUndefined();
+  });
+
+  describe('a device that gets pushes', () => {
+    it('does not end unwarned, and ends 14 counted days after a warning', async () => {
+      pushEnabled = true;
+      const s = open();
+      const d = await s.mint({ name: 'Phone' });
+      expect(s.registerPush(d.deviceId, PUSH)).toEqual({ ok: true });
+      expect(days(s, 120)).toEqual([]);
+      expect(s.list()[0].unused).toBeUndefined();
+      expect(s.noteUnusedWarning(d.deviceId)).toBe(true);
+      expect(s.list()[0].unused).toEqual({ days: 120, daysLeft: 13 });
+      const again = open();
+      expect(days(again, 5)).toEqual([]);
+      // A second warning does not put the end off.
+      expect(again.noteUnusedWarning(d.deviceId)).toBe(true);
+      expect(days(again, 8)).toEqual([]);
+      expect(days(again, 1)).toEqual([d.deviceId]);
+    });
+
+    it('needs a new warning after a use', async () => {
+      pushEnabled = true;
+      const s = open();
+      const d = await s.mint({ name: 'Phone' });
+      s.registerPush(d.deviceId, PUSH);
+      days(s, 80);
+      s.noteUnusedWarning(d.deviceId);
+      s.touch(d.deviceId);
+      expect(days(s, 120)).toEqual([]);
+    });
+
+    it('follows the ordinary rule once its registration is dropped, or while no push is sent', async () => {
+      pushEnabled = true;
+      const s = open();
+      const dropped = await s.mint({ name: 'Dropped' });
+      const other = await s.mint({ name: 'Other' });
+      for (const d of [dropped, other]) s.registerPush(d.deviceId, PUSH);
+      expect(days(s, 95)).toEqual([]);
+      s.forgetPush(dropped.deviceId);
+      expect(days(s, 1)).toEqual([dropped.deviceId]);
+      pushEnabled = false;
+      expect(days(s, 1)).toEqual([other.deviceId]);
+    });
+  });
+
+  it('says how long is left only in the last 14 days', async () => {
+    const s = open();
+    await s.mint({ name: 'Phone' });
+    days(s, 75);
+    expect(s.list()[0].unused).toBeUndefined();
+    days(s, 1);
+    expect(s.list()[0].unused).toEqual({ days: 76, daysLeft: 14 });
+    days(s, 14);
+    expect(s.list()[0].unused).toEqual({ days: 90, daysLeft: 0 });
+  });
+});

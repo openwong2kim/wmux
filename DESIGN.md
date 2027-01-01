@@ -2062,7 +2062,17 @@ Settings › LAN keeps only the listener switches. Top to bottom:
     view-only applies at once; Allow typing asks once in the row (Cancel,
     then Allow typing as a neutral secondary, never the red), with one line
     under the row saying what it allows: approving requests and typing into
-    panes on this computer.
+    panes on this computer. In the last 14 days before a device ends for
+    lack of use, the line under its row says how long it was not used and
+    until when opening wmux on it keeps its access. A device that ended that
+    way keeps a row for 30 days after the live ones: "Access ended: not used
+    for 90 days" in its meta, Disconnected, and **Pair again** (secondary),
+    which opens the phone pairing, or for a computer Connect a PC on Invite
+    with sharing workspaces ticked.
+    A computer's row says that access to shared screens ended and, while any
+    A2A PC is paired, a line that a pairing under Other PCs still works. Ended
+    rows are neutral, count neither in the group's number nor in the summary,
+    and are not in Needs you: the remedy is on the device.
   - **Message links** — LanLink peers, messages only (a revoked one says
     Revoked in its meta). Paired from Connect a PC's LAN tab.
   - Status words are three: Connected, Disconnected (with "Disconnected 3h

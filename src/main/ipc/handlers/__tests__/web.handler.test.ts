@@ -652,6 +652,22 @@ describe('web.handler — device roster', () => {
     expect('inputGrantImplicit' in res.devices[1]).toBe(false);
   });
 
+  it('deviceList carries the end of an unused device, before and after, and drops a malformed one', async () => {
+    installConnected({
+      devices: [
+        { deviceId: 'd1', name: 'Near', createdAt: 1, lastSeenAt: 2, allowInput: true, unused: { days: 78, daysLeft: 12 } },
+        { deviceId: 'd2', name: 'Ended', createdAt: 1, lastSeenAt: 2, allowInput: true, revokedAt: 3, endedBy: 'unused' },
+        { deviceId: 'd3', name: 'Odd', createdAt: 1, lastSeenAt: 2, allowInput: true, unused: { days: '78' }, endedBy: 'x' },
+      ],
+    });
+    const res = (await getHandler(IPC.WEB_DEVICE_LIST)(fakeEvent)) as { devices: Array<{ unused?: unknown; endedBy?: string }> };
+    expect(res.devices.map((d) => [d.unused, d.endedBy])).toEqual([
+      [{ days: 78, daysLeft: 12 }, undefined],
+      [undefined, 'unused'],
+      [undefined, undefined],
+    ]);
+  });
+
   it('deviceList carries the panes each device is viewing, and leaves the field absent for an older daemon', async () => {
     installConnected({
       devices: [

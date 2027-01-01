@@ -643,7 +643,7 @@
   //
   // WHICH credential depends on how this browser authenticated. An operator
   // token rides `?token=` exactly as it always has. A per-device credential
-  // never may: it is durable and never expires, and a query string is the one
+  // never may: it is durable with no fixed end, and a query string is the one
   // place a secret is guaranteed to be written down (history, proxy logs,
   // Referer). A device uses `?ticket=` instead — a two-minute, device-bound
   // capability that only opens a stream. See ensureStreamTicket.
@@ -727,9 +727,14 @@
     }, function () { renewing = false; });
   }
 
-  /** The server's 401 `reason` ('revoked' | 'unknown'), or '' if unreadable. */
+  /**
+   * The server's 401 `reason` ('revoked' | 'unknown'), or '' if unreadable.
+   * 'unused' when its `cause` says the device ended by itself.
+   */
   function readReason(r) {
-    return r.json().then(function (b) { return (b && b.reason) || ''; }, function () { return ''; });
+    return r.json().then(function (b) {
+      return b && b.cause === 'unused' ? 'unused' : (b && b.reason) || '';
+    }, function () { return ''; });
   }
 
   function api(pathname, cache) {
@@ -789,7 +794,7 @@
 
   /**
    * Show the inline auth form. `stale` marks a rejected credential vs a missing
-   * one; `reason` is the server's own verdict ('revoked' | 'unknown').
+   * one; `reason` is the server's own verdict ('revoked' | 'unused' | 'unknown').
    *
    * `revoked` earns its own copy because it is the one case with a definite
    * cause and a definite remedy: a human removed this device on purpose, and
@@ -822,9 +827,11 @@
     setConn('error', 'no access');
     showOverlay(
       'auth',
-      reason === 'revoked' ? 'This device was removed' : stale ? 'Access token rejected' : 'Access token required',
+      reason === 'revoked' ? 'This device was removed' : reason === 'unused' ? 'Access ended' : stale ? 'Access token rejected' : 'Access token required',
       reason === 'revoked'
         ? 'The operator revoked this device from the wmux desktop. Ask them for a new pairing code to connect again.'
+        : reason === 'unused'
+          ? 'This device was not used for 90 days, so its access ended. Pair it again with a new code from the wmux desktop.'
         : stale
           ? 'The stored token is no longer valid — the server was stopped, or a new token was issued. A pairing code is the quickest way back in.'
           : 'Paste the token printed by wmux web, or open the full URL that includes it.'

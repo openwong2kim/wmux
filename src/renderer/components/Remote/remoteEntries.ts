@@ -35,6 +35,8 @@ export interface RemoteEntry {
   access: 'input' | 'input-when-on' | 'view' | 'messages' | null;
   /** A device whose typing grant was never set (a record older than grants). */
   grantImplicit?: boolean;
+  /** Near its end for lack of use: days not used, and days on which a use still saves it. */
+  unused?: { days: number; daysLeft: number };
   /** Host rows: the address, scheme and host only (never a credential). */
   address?: string;
 }
@@ -80,6 +82,19 @@ export function paneNamesByPty(
   return out;
 }
 
+/** How long a device that ended for lack of use keeps its row, with Pair again. */
+export const ENDED_ROW_MS = 30 * 24 * 60 * 60_000;
+
+/**
+ * Devices that ended after 90 days without use, newest first. Not entries:
+ * they are connected to nothing and count nowhere. A revoked one has no row.
+ */
+export function endedDevices(devices: readonly WebDeviceSummary[] | null, now: number): WebDeviceSummary[] {
+  return (devices ?? [])
+    .filter((d) => d.endedBy === 'unused' && d.revokedAt !== undefined && now - d.revokedAt < ENDED_ROW_MS)
+    .sort((a, b) => (b.revokedAt as number) - (a.revokedAt as number));
+}
+
 export function buildRemoteEntries(src: RemoteSources): RemoteEntry[] {
   const serverInput = src.info?.allowInput === true;
   const devices: RemoteEntry[] = (src.devices ?? [])
@@ -100,6 +115,7 @@ export function buildRemoteEntries(src: RemoteSources): RemoteEntry[] {
         : [...new Set(d.viewingSessions.map((id) => src.paneNameByPty?.[id]).filter((n): n is string => !!n))],
       access: !d.allowInput ? 'view' : serverInput ? 'input' : 'input-when-on',
       ...(d.inputGrantImplicit ? { grantImplicit: true } : {}),
+      ...(d.unused ? { unused: d.unused } : {}),
     }));
   const hosts: RemoteEntry[] = (src.hosts ?? []).map((h) => {
     const raw = src.hostStatus[h.id] ?? 'reachable';

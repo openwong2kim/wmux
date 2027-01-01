@@ -46,7 +46,7 @@ export interface WebPersistedState {
    * Whether `GET /api/sessions/:id/turns` was opted into (`--allow-transcript`).
    * Its own grant for the same reason as `allowUpload` but sharper: the
    * transcript reads the WHOLE session (thinking blocks, tool inputs, file
-   * contents the agent read), and the device credential never expires. Absent
+   * contents the agent read), and the device credential has no fixed end. Absent
    * in files written before this field existed, so it reads as false — a
    * restored server never gains a permission the operator did not ask for.
    */

@@ -266,7 +266,9 @@ export default function PairedDevicesModal({ onClose }: { onClose: () => void })
                         {/* A device paired before naming was required has no
                             name. Say so plainly instead of rendering an empty row. */}
                         <span className="truncate">{d.name || t('web.deviceUnnamed')}</span>
-                        {revoked && <Badge tone="danger">{t('web.deviceRevoked')}</Badge>}
+                        {revoked && (d.endedBy === 'unused'
+                          ? <Badge>{t('web.deviceEnded')}</Badge>
+                          : <Badge tone="danger">{t('web.deviceRevoked')}</Badge>)}
                       </p>
                       <p className="ui-row-detail flex items-center gap-1.5">
                         {/* Status = dot + text. Active is "alive", so it takes
@@ -280,7 +282,7 @@ export default function PairedDevicesModal({ onClose }: { onClose: () => void })
                             {t('web.deviceActiveNow')}
                           </>
                         ) : revoked
-                          ? t('web.deviceRevokedAt', { when: timeAgo(d.revokedAt as number) })
+                          ? t(d.endedBy === 'unused' ? 'web.deviceEndedAt' : 'web.deviceRevokedAt', { when: timeAgo(d.revokedAt as number) })
                           : t('web.deviceLastSeen', { when: timeAgo(d.lastSeenAt) })}
                       </p>
                     </div>
