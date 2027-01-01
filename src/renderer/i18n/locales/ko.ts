@@ -7402,7 +7402,7 @@ export const ko = {
   'botsPage.report.openTerminal': "터미널 열기",
   'botsPage.report.sameFailure': "같은 검사가 두 번 똑같이 실패했어요. 답하기 전에는 워커에게 다시 맡기지 않아요.",
   'botsPage.report.check.theCheck': "검사",
-  'botsPage.report.check.at': "({sha})",
+  'botsPage.report.check.at': "· 커밋 {sha}",
   'botsPage.report.check.passed': "{command}: 통과",
   'botsPage.report.check.unpinned': "{command}: 통과했지만 실행 중에 파일이 바뀜",
   'botsPage.report.check.failed': "{command}: 실패",

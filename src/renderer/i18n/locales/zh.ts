@@ -6805,7 +6805,7 @@ export const zh = {
   'botsPage.report.openTerminal': "打开终端",
   'botsPage.report.sameFailure': "同一项检查以同样方式失败了两次。在你回答之前，不会让 Worker 继续。",
   'botsPage.report.check.theCheck': "检查",
-  'botsPage.report.check.at': "（{sha}）",
+  'botsPage.report.check.at': "· 提交 {sha}",
   'botsPage.report.check.passed': "{command}：通过",
   'botsPage.report.check.unpinned': "{command}：通过，但运行期间文件有改动",
   'botsPage.report.check.failed': "{command}：失败",

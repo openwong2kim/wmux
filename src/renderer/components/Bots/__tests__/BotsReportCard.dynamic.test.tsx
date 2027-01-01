@@ -4,7 +4,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { BotTaskView } from '../../../../shared/botTask';
 import type { RoomCard } from '../../../../shared/room';
+import type { Workspace } from '../../../../shared/types';
 import { t } from '../../../i18n';
+import { useStore } from '../../../stores';
 import BotsReportCard from '../BotsReportCard';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -97,4 +99,15 @@ it('the agreed files, and what was added later apart with its time', () => {
   expect(el.querySelector('[data-report-files="agreed"]')!.textContent).toBe('At the start: src/login');
   expect(el.querySelector('[data-report-files="added"]')!.textContent).toContain('src/routes.ts');
   expect(el.querySelector('[data-report-fact="changed"]')!.textContent).toContain('3 files changed. Outside the agreed files: README.md');
+});
+
+it('offers the worker\'s terminal only while its pane is open', () => {
+  const onTerminal = vi.fn();
+  const over: Partial<BotTaskView> = { stage: 'needs_input', status: 'input_required', says: { text: 'Which branch?', by: 'worker' } };
+  expect(draw(over, { onTerminal }).querySelector('[data-report-terminal]')).toBeNull();
+  act(() => root!.unmount());
+  act(() => useStore.setState({ workspaces: [{ id: 'tw', name: 'tw' } as Workspace] }));
+  const el = draw(over, { onTerminal });
+  act(() => el.querySelector<HTMLElement>('[data-report-terminal]')!.click());
+  expect(onTerminal).toHaveBeenCalledWith('tw');
 });

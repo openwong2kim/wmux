@@ -89,7 +89,7 @@ export function checkText(check: ReportCheck, t: T, stored = false): { text: str
       case 'killed': return { text: `${t('botsPage.report.check.killed', { command })}${at}`, tone: 'bad' };
       case 'notRun': return { text: t('botsPage.report.check.notRun', { why: t(`botsPage.report.notRun.${check.why ?? 'other'}`) }), tone: 'warn' };
       case 'notForKind': return { text: t('botsPage.report.check.notForKind'), tone: 'plain' };
-      default: return { text: t(stored ? 'botsPage.report.check.noRecord' : 'botsPage.report.check.none'), tone: 'warn' };
+      default: return { text: t(stored ? 'botsPage.report.check.noRecord' : 'botsPage.report.check.none'), tone: 'plain' };
     }
   })();
   // An older result is neither good nor bad news about the present work.
