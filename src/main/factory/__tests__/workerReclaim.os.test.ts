@@ -973,6 +973,29 @@ describe('a research task (scratch folder, no worktree)', () => {
     expect(await resumeWorker(ports, 'wtask-abc-12345678', { kind: 'owner' })).toMatchObject({ ok: true });
     await settled(store);
   });
+
+  it('a task that waits for the owner after the same failure twice: a bot does not start its worker; the owner does, and that answers it', async () => {
+    const store = ReclaimedWorkers.at(dir);
+    await reclaimWorker(reclaimPorts(store, [session()], { row: () => row('review_requested'), turnEnded: () => true }).ports, row('review_requested'), 'reported');
+    const ownerResumed = vi.fn();
+    const ports: WorkerResumePorts = { store, listSessions: async () => [session({ agentProcessAlive: false, commandRunning: false })], typeLine: vi.fn(() => true), now: () => 9_000, gateStopped: () => 'the owner is asked', ownerResumed };
+    expect(await resumeWorker(ports, 'wtask-abc-12345678', { kind: 'bot', botId: BOT })).toMatchObject({ ok: false, code: 'not_now', message: 'the owner is asked' });
+    expect(ownerResumed).not.toHaveBeenCalled();
+    expect(await resumeWorker(ports, 'wtask-abc-12345678', { kind: 'owner' })).toMatchObject({ ok: true });
+    expect(ownerResumed).toHaveBeenCalledWith('wtask-abc-12345678');
+    await settled(store);
+  });
+
+  it('a stop that lands while a bot\'s resume is under way keeps the worker from starting', async () => {
+    const store = ReclaimedWorkers.at(dir);
+    await reclaimWorker(reclaimPorts(store, [session()], { row: () => row('review_requested'), turnEnded: () => true }).ports, row('review_requested'), 'reported');
+    let stopped: string | null = null;
+    const typeLine = vi.fn(() => true);
+    const ports: WorkerResumePorts = { store, listSessions: async () => { stopped = 'the owner is asked'; return [session({ agentProcessAlive: false, commandRunning: false })]; }, typeLine, now: () => 9_000, gatewayTask: () => false, senderSignedIn: () => false, gateStopped: () => stopped };
+    expect(await resumeWorker(ports, 'wtask-abc-12345678', { kind: 'bot', botId: BOT })).toMatchObject({ ok: false, code: 'not_now', message: 'the owner is asked' });
+    expect(typeLine).not.toHaveBeenCalled();
+    await settled(store);
+  });
 });
 
 describe('worker lifecycle cards stay out of the conversation that started the task', () => {

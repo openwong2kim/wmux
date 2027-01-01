@@ -157,7 +157,7 @@ export function RoomCard({ card, workspaceId, t, bots, replyToCard, decisionApi,
       aria-label={`${kindLabel(card.kind, t)}: ${title}`}
       className={waitsOnOwner
         ? 'wmux-bots-waiting'
-        : `px-3 py-2${divider ? ' border-b border-[var(--stroke)]' : ''}`}
+        : `max-w-full px-3 py-2${divider ? ' border-b border-[var(--stroke)]' : ''}`}
     >
       <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] min-w-0">
         {author && authorRole && (
@@ -210,7 +210,12 @@ export function RoomCard({ card, workspaceId, t, bots, replyToCard, decisionApi,
       )}
       {openQuestion && api && (
         <div className={answerable ? 'mt-1.5' : 'hidden'}>
-          <DeckDecisionCard api={api} onStream={NO_STREAM} workspaceId={workspaceId} onPendingChange={setAnswerable} bare t={t} />
+          <DeckDecisionCard api={api} onStream={NO_STREAM} workspaceId={workspaceId} onPendingChange={setAnswerable} bare words={card.notice && (
+            <>
+              <div className="text-[13px] font-semibold leading-relaxed break-words text-[var(--text-main)]">{title}</div>
+              <div data-card-body className="text-[13px] leading-relaxed text-[var(--text-sub)] break-words">{renderBrainMarkdown(body, { links: true, richCode: true })}</div>
+            </>
+          )} t={t} />
         </div>
       )}
       {!(openQuestion && answerable) && (

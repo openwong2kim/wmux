@@ -75,10 +75,12 @@ import {
   LEDGER_POOL_ATTEMPTS_MAX,
   LEDGER_POOL_REFUSALS_MAX,
   type LedgerRemoteWaiting,
+  type LedgerSameFailure,
   type LedgerStatus,
 } from '../../shared/ledger';
 import { sanitizeConversationFolders } from '../../shared/room';
 import { sanitizeRoutineRun } from '../../shared/wake';
+import { copySameFailure, nextSameFailure } from './sameFailure';
 import { sanitizeTaskCriteria, gradeNonCodeEvidence } from '../../shared/nonCodeTaskEvidence';
 import { A2A_REMOTE_MESSAGE_ID_RE, parseA2aRemoteProgress } from '../../shared/a2aRemote';
 import { SPAWN_BASE_NOTE_MAX } from '../../shared/a2aSpawn';
@@ -520,6 +522,11 @@ function withCheckedPrGrades(e: LedgerEntry): LedgerEntry {
   return rest;
 }
 
+/** The same for its `sameFailure`. */
+function withCheckedSameFailure(e: LedgerEntry): LedgerEntry {
+  return e.sameFailure === undefined ? e : { ...e, sameFailure: copySameFailure(e.sameFailure) };
+}
+
 function isOrphanShape(v: unknown): v is OrphanedEvent {
   if (!v || typeof v !== 'object') return false;
   const o = v as Record<string, unknown>;
@@ -905,6 +912,7 @@ export class TaskLedger {
       const bounded = boundGate(this.redact(gate));
       const updated: LedgerEntry = this.redact({
         ...entry,
+        sameFailure: nextSameFailure(entry.sameFailure, bounded),
         gate: entry.status === 'review_requested' ? { ...bounded, reportRev: entry.reportedAtRev ?? entry.rev } : bounded,
         rev: entry.rev + 1,
         updatedAt: this.now(),
@@ -1116,6 +1124,22 @@ export class TaskLedger {
       await this.append({ op: 'entry', entry: updated });
       this.entries.set(id, updated);
       return { entry: updated, changed: true };
+    });
+  }
+
+  /** Change the row's sameFailure in place: `change` gets the kept one and
+   *  gives the new one, null for none, or undefined for no change. No status
+   *  change, no rev bump, no transition event. Resolves with whether it
+   *  changed. */
+  changeSameFailure(id: string, change: (kept: LedgerSameFailure) => LedgerSameFailure | null | undefined): Promise<boolean> {
+    return this.serialize(async () => {
+      const entry = this.entries.get(id);
+      const next = entry?.sameFailure ? change(entry.sameFailure) : undefined;
+      if (!entry || next === undefined) return false;
+      const updated: LedgerEntry = { ...entry, sameFailure: next ?? undefined };
+      await this.append({ op: 'entry', entry: updated });
+      this.entries.set(id, updated);
+      return true;
     });
   }
 
@@ -1345,14 +1369,14 @@ export class TaskLedger {
     switch (line.op) {
       case 'entry': {
         const e = (line as { entry?: unknown }).entry;
-        if (isEntryShape(e)) this.entries.set(e.id, withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e))));
+        if (isEntryShape(e)) this.entries.set(e.id, withCheckedSameFailure(withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e)))));
         return;
       }
       case 'snapshot': {
         const s = line as { entries?: unknown; orphans?: unknown };
         this.entries.clear();
         if (Array.isArray(s.entries)) {
-          for (const e of s.entries) if (isEntryShape(e)) this.entries.set(e.id, withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e))));
+          for (const e of s.entries) if (isEntryShape(e)) this.entries.set(e.id, withCheckedSameFailure(withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e)))));
         }
         this.orphans = Array.isArray(s.orphans) ? s.orphans.filter(isOrphanShape) : [];
         const lost = (line as { lostUpTo?: unknown }).lostUpTo;

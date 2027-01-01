@@ -356,6 +356,10 @@ export interface TaskGatePorts {
    *  MERGE_SWEEP_MS). */
   mergeSweepMs?: number;
   wake: (input: { botId: string; workspaceId: string; reason: WakeReason; priority: 1; threadId: ThreadId }) => unknown;
+  /** After every gate run, and before a report whose gate failed wakes its
+   *  bot again: stop the task when it failed the same way again, and close
+   *  the question of one that did not (gateStop.ts; never throws). */
+  stopRepeated?: (taskId: string) => Promise<void>;
   /** A system card in the task's thread (best effort), keyed by the row it
    *  is about (`verifyGateFactId(taskId, rev)`): a key already carded writes
    *  nothing. */
@@ -490,6 +494,12 @@ export function installTaskGate(ports: TaskGatePorts): () => void {
     } catch (err) {
       log(`[factory] gate wake for ${entry.id} failed: ${String(err)}`);
     }
+  };
+  /** Wake the bot again about a report gated before a restart: a quit may have
+   *  come between its failure and the question about it. */
+  const wakeAgain = async (entry: LedgerEntry): Promise<void> => {
+    await ports.stopRepeated?.(entry.id);
+    if (stillReported(entry.id)?.rev === entry.rev) wake(entry);
   };
   /** The row now, when it still holds the report being gated. */
   const stillReported = (taskId: string): LedgerEntry | null => {
@@ -664,7 +674,7 @@ export function installTaskGate(ports: TaskGatePorts): () => void {
       const now = stillReported(row.id);
       if (answer !== 'open' || disposed || !now || now.rev !== later.rev) continue;
       if (later.then === 'gate') start(row.id);
-      else if (!running.has(row.id)) wake(now);
+      else if (!running.has(row.id)) await wakeAgain(now);
     }
   };
   /** One sweep tick: at most MERGE_SWEEP_MAX open reports of repositories
@@ -790,6 +800,7 @@ export function installTaskGate(ports: TaskGatePorts): () => void {
       // The commit the task started from: what its lint step diffs against.
       ...(before.dispatch?.baseOid ? { diffBase: before.dispatch.baseOid } : {}),
     });
+    await ports.stopRepeated?.(taskId);
     // A report that arrived during the run is gated again (start's finally);
     // this run's result does not settle it.
     const now = again.has(taskId) ? null : stillReported(taskId);
@@ -903,7 +914,7 @@ export function installTaskGate(ports: TaskGatePorts): () => void {
     // Woken only as it stood: a row that moved meanwhile was handled by what moved it.
     const now = stillReported(entry.id);
     if (disposed || !now || now.rev !== entry.rev || running.has(entry.id)) return;
-    wake(now);
+    await wakeAgain(now);
   };
   sweepOpen(0);
   const mergeSweep = mergeable() ? setInterval(sweepMerged, ports.mergeSweepMs ?? MERGE_SWEEP_MS) : null;

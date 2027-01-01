@@ -241,6 +241,25 @@ describe('RoomCard', () => {
     expect(api.resolve).toHaveBeenCalledWith({ workspaceId: WS, cardId: 'c3', resolution: 'Yes' });
   });
 
+  it('a question main words keeps those words and its output block above the answer field, not the stored decision\'s', async () => {
+    const bridge = {
+      decision: vi.fn(async () => ({ decision: { id: 'd-1', question: 'stored question', options: [], context: 'stored context', status: 'pending', raisedAt: 1 } })),
+      resolve: vi.fn(async () => ({ ok: true })),
+    } as unknown as RoomsApi;
+    setRoomsApiForTests(bridge);
+    const q = card(3, {
+      kind: 'question', state: 'open', title: 'stored title', body: 'stored\n\n```\nline one\nline two\n```', refs: { decisionId: 'd-1' },
+      notice: { code: 'gate.stopped', args: { title: 'Fix the README', command: 'npm test', times: 2, exit: 1 } },
+    });
+    await render(createElement(RoomCard, { card: q, workspaceId: WS, t, bots: [] }));
+    await act(async () => { await Promise.resolve(); });
+    const words = container.querySelector('[data-deck-decision]')!;
+    expect(words.textContent).toMatch(/^room\.notice\.gate\.stopped\(title=Fix the README.*room\.notice\.gate\.stopped\.body\(/);
+    expect(words.querySelector('pre')!.textContent).toContain('line one\nline two');
+    expect(container.textContent).not.toMatch(/stored|```/);
+    expect(container.querySelector('[data-decision-answer]')).not.toBeNull();
+  });
+
   it('an open question whose decision is already settled shows the question and that it waits, with no answer controls', async () => {
     const api = fakeApi({
       decision: vi.fn(async () => ({ decision: { id: 'd-1', question: 'Merge it?', options: ['Yes'], context: '', status: 'resolved', resolution: 'Yes', raisedAt: 1 } })),

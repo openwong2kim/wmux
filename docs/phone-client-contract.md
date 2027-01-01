@@ -5362,7 +5362,7 @@ bot-authored), checked before anything else; no input grant. Every answer is
 
 #### Room card notice codes
 
-A system card's `notice.code`, and an approval card's (`key.ask`, `start.ask`, `message.ask`, `resume.ask`), is one of these. The desktop words the card's
+A system card's `notice.code`, an approval card's (`key.ask`, `start.ask`, `message.ask`, `resume.ask`) and a question card's (`gate.stopped`) is one of these. The desktop words the card's
 title from the code with the English template below, `{name}` being the
 card's arg of that name; it carries the same templates in every language it
 ships. A card's `body` is served as written: show it as is. A code a later
@@ -5396,6 +5396,7 @@ worded (the values listed); a value not listed means the English `title`.
 | `gate.killed` | — | `Gate was killed: task left open` | — |
 | `gate.failed` | `exit` number | `Gate failed (exit {exit}): task left open` | — |
 | `gate.skipped` | `reason` string, `title` string | `Gate skipped ({reason}): task left open`<br>`Gate skipped for {title} ({reason}): task left open` | `reason`: `deps_missing`, `no_gate_command`, `gate_unavailable` or `no_changes`. `title`: the task's title, on a `no_changes` skip only (the second template); a card without it uses the first. |
+| `gate.stopped` | `title` string, `command` string, `times` number, `exit` number, `item` number, `signedIn` number | `Same failure twice, stopped: {title}` | A `question` card of the bot: the task's gate failed the same way on `times` commits in a row, and its worker waits for the owner's answer, given like any question's. `title`: the task's title; `command`, `exit`: the gate's. `item`: the number of the bot's work item, when the task has one. `signedIn` 1: the body shows no output, as the task is signed in to an app or a site. |
 | `gate.busy` | — | `Gate already running: task left open` | — |
 | `gate.noBase` | `detail` string | `No gate on the default branch yet: task left open` | `detail`: the error, in English. |
 | `gate.refused` | — | `Gate refused: task left open` | — |

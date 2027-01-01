@@ -8,7 +8,7 @@
 // question card (a WorkspaceDecision in the thread) and on the phone.
 
 import type { FactRef } from './facts';
-import type { CardMarks, ThreadId } from './room';
+import type { CardMarks, CardNotice, ThreadId } from './room';
 
 export type Party =
   | { kind: 'bot'; workspaceId: string; botId: string }
@@ -52,6 +52,12 @@ export interface Handoff {
   /** ask_person: asked in the bot's first (`intro`) wake — its greeting
    *  question, which closes once the bot has a job. Main-written. */
   intro?: true;
+  /** ask_person: main asks it for the bot, because the task's gate failed the
+   *  same way twice (main/factory/gateStop.ts). Only the owner's answer or
+   *  the task's end closes it, never the bot. Main-written. */
+  taskStop?: true;
+  /** ask_person: what the app words the question's card from. Main-written. */
+  notice?: CardNotice;
   /** ask_person: the owner card the asking turn was answering
    *  (RunningWake.ownerCardId); the question card replies to it when it is
    *  raised in that card's thread. Main-written. */
