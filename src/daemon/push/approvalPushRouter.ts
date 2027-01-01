@@ -76,7 +76,8 @@ export interface ApprovalPushRouterDeps {
   collapseId(request: ApprovalRequest): string;
   /** True when the push should be held (desktop present). */
   suppress(payload: PushPayload): boolean;
-  send(payload: PushPayload, opts: { collapseId: string }): void;
+  /** Answers false when push is off: nothing went out. */
+  send(payload: PushPayload, opts: { collapseId: string }): unknown;
   /** Hold a push; its fate comes back through {@link ApprovalPushRouter.onParkedOutcome}. */
   park(approvalId: string, payload: PushPayload, collapseId: string): void;
   forget(approvalId: string): void;
@@ -305,7 +306,10 @@ export class ApprovalPushRouter {
       this.remember(r.id, { state: 'parked' });
       return;
     }
-    this.deps.send(payload, { collapseId });
+    if (this.deps.send(payload, { collapseId }) === false) {
+      this.remember(r.id, { state: 'dropped' });
+      return;
+    }
     this.noteDelivered(collapseId, r.id);
     this.remember(r.id, { state: 'sent', deliveredId: r.id });
   }

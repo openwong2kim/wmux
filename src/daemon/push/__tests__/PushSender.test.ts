@@ -5,6 +5,7 @@ import { PUSH_REFUSAL_HOLD_MS, PUSH_SERVICE_ENDED_RECHECK_MS, PushRelayState } f
 import {
   PushSender,
   PUSH_QUEUE_CAP,
+  type PushSenderDeps,
   type PushTarget,
 } from '../PushSender';
 import {
@@ -64,7 +65,7 @@ const START = 1753420800000;
 function makeSender(
   replies: Array<number | 'throw' | (() => Response)>,
   targets: PushTarget[],
-  over: { relayUrl?: string; relaySecret?: string; state?: PushRelayState; stillWanted?: (p: PushPayload) => boolean } = {},
+  over: { relay?: PushSenderDeps['relay']; state?: PushRelayState; stillWanted?: (p: PushPayload) => boolean } = {},
 ): Harness {
   const calls: Array<{ url: string; init: RequestInit }> = [];
   const forgotten: string[] = [];
@@ -85,8 +86,7 @@ function makeSender(
   }) as unknown as typeof fetch;
 
   const sender = new PushSender({
-    relayUrl: 'relayUrl' in over ? over.relayUrl : RELAY,
-    relaySecret: 'relaySecret' in over ? over.relaySecret : SECRET,
+    relay: () => (over.relay ? over.relay() : { relayUrl: RELAY, relaySecret: SECRET }),
     targets: () => current,
     forgetPush: (id) => forgotten.push(id),
     log: (_l, m) => logs.push(m),
@@ -116,14 +116,14 @@ afterEach(() => {
 
 describe('PushSender — enablement', () => {
   it('is inert without a relay configured, rather than erroring per notification', () => {
-    const h = makeSender([200], [device('d1').target], { relayUrl: undefined });
+    const h = makeSender([200], [device('d1').target], { relay: () => null });
     expect(h.sender.enabled).toBe(false);
     h.sender.notify({ title: 't', body: 'b' });
     expect(h.calls).toHaveLength(0);
   });
 
   it('sends no Authorization header to a relay that needs no secret', async () => {
-    const h = makeSender([200], [device('d1').target], { relaySecret: undefined });
+    const h = makeSender([200], [device('d1').target], { relay: () => ({ relayUrl: RELAY }) });
     expect(h.sender.enabled).toBe(true);
     h.sender.notify({ title: 't', body: 'b' });
     await h.sender.flush();
@@ -430,7 +430,7 @@ describe('PushSender — a token Apple refuses', () => {
     const state = new PushRelayState({ now: () => START });
     await send(makeSender([refusal], [d1], { state }));
     expect(await send(makeSender([200], [d1], { state }))).toBe(0);
-    expect(await send(makeSender([200], [d1], { state, relayUrl: 'https://other.example' }))).toBe(1);
+    expect(await send(makeSender([200], [d1], { state, relay: () => ({ relayUrl: 'https://other.example', relaySecret: SECRET }) }))).toBe(1);
   });
 
   it('does not hold the other phones', async () => {
@@ -517,7 +517,7 @@ describe('PushSender — the result of a send', () => {
   });
 
   it('is null when push is off', async () => {
-    const h = makeSender([200], [device('d1').target], { relayUrl: undefined });
+    const h = makeSender([200], [device('d1').target], { relay: () => null });
     expect(await h.sender.deliver(payload)).toBeNull();
   });
 
@@ -535,8 +535,7 @@ describe('PushSender — the result of a send', () => {
   it('settles with null, and the queue goes on, when the send itself throws', async () => {
     const h = makeSender([200], [device('d1').target]);
     const broken = new PushSender({
-      relayUrl: RELAY,
-      relaySecret: SECRET,
+      relay: () => ({ relayUrl: RELAY, relaySecret: SECRET }),
       targets: () => { throw new Error('roster unreadable'); },
       forgetPush: () => undefined,
       log: (_l, m) => h.logs.push(m),
@@ -697,7 +696,7 @@ describe('PushSender — receipts', () => {
     await h.sender.deliver(payload);
     expect(h.bodies().every((b) => !('receipt' in b))).toBe(true);
 
-    const other = makeSender([accepted()], [d1], { state, relayUrl: 'https://other.example' });
+    const other = makeSender([accepted()], [d1], { state, relay: () => ({ relayUrl: 'https://other.example', relaySecret: SECRET }) });
     await other.sender.deliver(payload);
     expect(other.bodies()[0]).not.toHaveProperty('receipt');
   });

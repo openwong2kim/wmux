@@ -102,6 +102,37 @@ describe('BotApprovalPushRouter', () => {
   });
 });
 
+describe('BotApprovalPushRouter — push switched on later', () => {
+  it('★ retracts nothing it could not send, straight away or after a hold', () => {
+    for (const held of [false, true]) {
+      let present = held;
+      let on = false;
+      const sent: PushPayload[] = [];
+      const send = (payload: PushPayload): boolean => { if (on) sent.push(payload); return on; };
+      const queue: DeferredPushQueue = new DeferredPushQueue({
+        send,
+        isPresent: () => present,
+        staleAfterMs: () => 60_000,
+        setTimer: () => 1,
+        clearTimer: () => undefined,
+        onOutcome: (key, outcome) => router.onParkedOutcome(key, outcome),
+      });
+      const router = new BotApprovalPushRouter({
+        suppress: () => present,
+        send,
+        park: (key, payload, collapseId, requires) => queue.park(key, payload, collapseId, requires),
+        forget: (key) => queue.forget(key),
+      });
+      router.set([row()]);
+      present = false;
+      queue.onPresenceChanged();
+      on = true;
+      router.set([]);
+      expect(sent, held ? 'held' : 'at once').toEqual([]);
+    }
+  });
+});
+
 describe('BotApprovalPushRouter — the publishing main quits', () => {
   it('★ a held push is forgotten before presence releases it, and the next table pushes it once', () => {
     let present = true;

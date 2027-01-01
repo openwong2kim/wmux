@@ -3492,8 +3492,8 @@ version bump.
   authenticated route that resolves a pending hand-off card by its id alone,
   with two answers, Hand off and Cancel. Edit stays desktop-only until a
   contract for a phone text field exists.
-- **The relay is not deployed.** Until `WMUX_PUSH_RELAY_URL` and
-  `WMUX_PUSH_RELAY_SECRET` are set on a daemon, push is inert by design — not an
+- **The relay is not deployed.** Until a relay is entered in the app, or
+  `WMUX_PUSH_RELAY_URL` and `WMUX_PUSH_RELAY_SECRET` are set on a daemon, push is inert by design — not an
   error, just nothing sent.
 
 ---

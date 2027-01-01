@@ -38,6 +38,10 @@ describe('fs.handler security helpers', () => {
 
   it('treats the daemon auth token path as sensitive', () => {
     expect(isSensitivePath(path.join(home, '.wmux', 'daemon-auth-token'))).toBe(true);
+    expect(isSensitivePath(path.join(home, '.wmux', 'push-relay.json'))).toBe(true);
+    vi.stubEnv('WMUX_DATA_SUFFIX', '-dev');
+    expect(isSensitivePath(path.join(home, '.wmux-dev', 'push-relay.json'))).toBe(true);
+    vi.unstubAllEnvs();
   });
 
   it('rejects a symlink whose canonical target is sensitive', async () => {

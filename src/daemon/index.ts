@@ -347,7 +347,9 @@ import { CodexCwdBinder, codexLiveFor, describeCodexPane, readProcessStartMs, ty
 import { claudeLaunchedInBypass, commandLineBinding, paneRunsBypassClaude, settleStoppedBinding, withCaptureTsNotAhead, type AgentLaunchFact } from './transcript/agentCommandLineBinding';
 import { PushRelayState } from './push/PushRelayState';
 import { PushSender } from './push/PushSender';
-import { RelayTransport, relayFromEnv } from './push/RelayTransport';
+import { RelayTransport } from './push/RelayTransport';
+import { RelaySettings } from './push/RelaySettings';
+import { registerPushRelayRpc } from './push/pushRelayRpc';
 import { LiveActivityPusher, type LiveActivityCounts } from './push/LiveActivityPusher';
 import {
   approvalPushCollapseId,
@@ -11230,15 +11232,16 @@ async function main(): Promise<void> {
   });
 
   // Push. Inert unless a relay is configured, which is the normal state until
-  // the relay is deployed — an unconfigured install must not log a failure per
-  // notification. `WMUX_PUSH=0` turns it off outright.
+  // a person enters their own — an unconfigured install must not log a failure
+  // per notification. `WMUX_PUSH=0` turns it off outright.
   //
   // Subscribed to the registry rather than called from the hook path: the
   // bridge runs on a 2s budget inside the agent's process and must never wait
   // on us, and `notify` is fire-and-forget by construction.
   const pushRelayState = new PushRelayState({ dir: getWmuxDir(), log: (level, msg) => log(level, msg) });
+  const relaySettings = new RelaySettings({ dir: getWmuxDir(), env: process.env, log: (level, msg) => log(level, msg) });
   const pushSender = new PushSender({
-    ...relayFromEnv(process.env),
+    relay: () => relaySettings.current(),
     state: pushRelayState,
     // Most approvals end without a push that says so. By the pane too: a record
     // replaced within its episode is pushed once, under the first one's id.
@@ -11286,7 +11289,7 @@ async function main(): Promise<void> {
     send: (payload, opts) => {
       if (opts.requires !== BROWSER_HELP_PUSH_CAPABILITY || !opts.deviceIds) return pushSender.notify(payload, opts);
       const deviceIds = browserHelpPushRouter.narrowRelease(String(payload.browserHelpId), opts.deviceIds);
-      if (deviceIds.length > 0) pushSender.notify(payload, { ...opts, deviceIds, yields: true });
+      return deviceIds.length > 0 && pushSender.notify(payload, { ...opts, deviceIds, yields: true });
     },
     // Whether a held push went out or was evicted unsent decides whether its
     // record may later retract it. Only called on a release or an eviction,
@@ -11357,7 +11360,7 @@ async function main(): Promise<void> {
   // decrypt one. Inert on the same terms push is.
   liveActivityPusher = new LiveActivityPusher({
     transport: new RelayTransport({
-      ...relayFromEnv(process.env),
+      relay: () => relaySettings.current(),
       state: pushRelayState,
       log: (level, msg) => log(level, msg),
       tag: '[live-activity]',
@@ -11469,6 +11472,14 @@ async function main(): Promise<void> {
   };
   const pipeServer = new DaemonPipeServer(config.daemon.pipeName);
   applyAppHostAtBoot(pipeServer, wmuxDir, APP_SPAWNED);
+  registerPushRelayRpc({
+    onRpc: (method, handler) => pipeServer.onRpc(method, handler),
+    settings: relaySettings,
+    sender: pushSender,
+    phones: () => getDeviceStore().pushTargets().map(({ deviceId, name }) => ({ deviceId, name })),
+    // The lock screen missed what happened while there was no relay.
+    onChanged: () => liveActivityPusher?.onApprovalsChanged(),
+  });
   // N4 — main folds these into one notice per agent and account, and drops it
   // when any pane or run of that account is seen to work. Nothing about the
   // account beyond its folder is sent. A loss makes the login gate forget the
