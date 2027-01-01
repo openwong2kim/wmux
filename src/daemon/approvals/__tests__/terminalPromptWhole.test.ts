@@ -121,6 +121,9 @@ describe('a dialog whose title scrolled off', () => {
     const twice = [' Bash command · runs on build-box', ...boxed(' Bash command · runs on build-box')];
     const input = { command: COMMAND.slice(0, 20).join('\n'), description: 'Bash command · runs on build-box' };
     expect(await ask(make({ rows: twice }, { id: 'toolu_01', name: 'Bash', input, unanswered: 1 }), 'Bash', input)).not.toHaveProperty('choices');
+    // Nor are a title and the description under it one description with a line break.
+    const broken = { ...input, description: 'Bash command · runs on build-box\nand nothing else' };
+    expect(await ask(make({ rows: boxed(' Bash command · runs on build-box') }, { id: 'toolu_01', name: 'Bash', input: broken, unanswered: 1 }), 'Bash', broken)).not.toHaveProperty('choices');
     // A description in the very words of a title wmux knows is not the title.
     const known = { ...input, description: 'Bash command' };
     expect(await ask(make({ rows: [' Bash command · runs on build-box', ...boxed(' Bash command').filter((row) => row !== ' Count the steps')] }, { id: 'toolu_01', name: 'Bash', input: known, unanswered: 1 }), 'Bash', known)).not.toHaveProperty('choices');
@@ -195,9 +198,22 @@ describe('a plan the transcript wrote without its text', () => {
       decisionV2: { ticket: DECISION_V2_WEB_ANSWER, requestId: '01J00000000000000000000000', formFingerprint: record.formFingerprint!, action: 'approve-manual' },
     } as Parameters<typeof t.registry.resolve>[0]);
     t.h.now += 3_000;
-    t.h.pending = { id: 'toolu_02', name: 'ExitPlanMode', input: { plan: `${plan}\n3. One more` }, unanswered: 1 };
-    expect(await answer()).toMatchObject({ ok: false });
-    expect(t.h.writes).toEqual([]);
+    for (const input of [{ plan: `${plan}\n3. One more` }, {}]) {
+      t.h.pending = { id: 'toolu_02', name: 'ExitPlanMode', input, unanswered: 1 };
+      expect(await answer()).toMatchObject({ ok: false });
+      expect(t.h.writes).toEqual([]);
+    }
+  });
+
+  it('is answered while that call is the one waiting', async () => {
+    const t = make({ rows }, { id: 'toolu_01', name: 'ExitPlanMode', input: {}, unanswered: 1 });
+    const record = await ask(t, 'ExitPlanMode', { plan });
+    t.h.now += 3_000;
+    expect(await t.registry.resolve({
+      id: record.id, decision: 'approve', resolvedBy: 'device Test phone (dev-1)',
+      decisionV2: { ticket: DECISION_V2_WEB_ANSWER, requestId: '01J00000000000000000000000', formFingerprint: record.formFingerprint!, action: 'approve-manual' },
+    } as Parameters<typeof t.registry.resolve>[0])).toMatchObject({ ok: true });
+    expect(t.h.writes).toEqual(['2']);
   });
 });
 
@@ -322,6 +338,13 @@ describe('a dialog with cells the read could not see', () => {
     }
   });
 
+  it('has no plain No in one that also sets a rule', () => {
+    for (const mark of ["'", '’']) {
+      const rows = ROWS.map((row) => row.replace('4. No', `4. No, and don${mark}t ask again`));
+      expect(terminalPromptAnswerability(parseTerminalPrompt(rows, { cols: COLS })!).choices.map((c) => c.key)).toEqual(['1']);
+    }
+  });
+
   it('is not answerable with two plain Yes', () => {
     const rows = ROWS.map((row) => row.replace(/2\. Yes, and.*/, '2. Yes'));
     const parsed = parseTerminalPrompt(rows, { cols: COLS })!;
@@ -411,6 +434,34 @@ describe('an older question still pending under a permission dialog', () => {
   it('is found by the keys of its options, one of which may have no label on the card', async () => {
     const choices = QUESTION.choices.filter((c) => c.key !== '2');
     expect(await answerOver(ASKED, 'approve', { choices })).toMatchObject({ result: { ok: true }, writes: ['1'] });
+  });
+
+  it('is not answered with the default key when its first option is not on the card', async () => {
+    const card = { choices: QUESTION.choices.slice(1) };
+    for (const given of [undefined, '2'] as const) {
+      const { t, id } = await asked(card);
+      const result = await t.registry.resolve({ id, decision: 'approve', ...(given ? { choiceKey: given } : {}), resolvedBy: 'phone' });
+      expect(result).toMatchObject(given ? { ok: true } : { ok: false, reason: 'invalid-choice-key' });
+      expect(t.h.writes).toEqual(given ? ['2'] : []);
+    }
+  });
+
+  it('is cancelled only with the key hint itself close under its options', async () => {
+    const hint = ASKED.findIndex((row) => row.startsWith('Enter to select'));
+    const without = ASKED.slice(0, hint);
+    for (const rows of [
+      [...without, 'Use the arrows to navigate the list, or press Esc to cancel'],
+      [...without, 'one', 'two', 'three', ASKED[hint]!, 'four'],
+    ]) expect(await answerOver(rows, 'deny')).toMatchObject({ result: { ok: false, reason: 'prompt-changed' }, writes: [] });
+  });
+
+  it('is cancelled with an empty line in its question', async () => {
+    const at = ASKED.findIndex((row) => row === 'Which size?');
+    const rows = [...ASKED.slice(0, at), 'Which size?', '', 'Small is the default.', ...ASKED.slice(at + 1, ASKED.findIndex((row) => row.startsWith('Enter to select')) + 1), 'something new'];
+    expect(parseAskPicker(rows)).toBeNull();
+    expect(await answerOver(rows, 'deny', { question: 'Which size? Small is the default.' })).toMatchObject({ result: { ok: true }, writes: ['\x1b'] });
+    expect(await answerOver(rows, 'deny', { question: 'Which size? Large is the default.' })).toMatchObject({ result: { ok: false }, writes: [] });
+    expect(await answerOver(rows, 'deny')).toMatchObject({ result: { ok: false }, writes: [] });
   });
 
   it('is not cancelled over another dialog by a row the review screen also has', async () => {

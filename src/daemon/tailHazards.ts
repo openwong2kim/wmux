@@ -162,9 +162,13 @@ function tailChange(text: string): TailHazard | null {
   return null;
 }
 
+/** After a restore: nothing more, or mode and colour changes and then a move to an absolute place. */
+// eslint-disable-next-line no-control-regex
+const PLACED_RE = /(?:\x1b\[[?0-9;]*[hlm])*(?:$|\x1b\[\d*(?:;\d*)?[Hf])/y;
+
 /**
- * Does `tail` restore a cursor (and its character sets) saved before it began?
- * A replay that starts at the tail puts it somewhere else.
+ * Does `tail` write at a cursor saved before it began? A replay that starts at
+ * the tail restores it somewhere else, which a move right after it makes good.
  */
 export function restoresEarlierCursor(tail: string): boolean {
   let saved = false;
@@ -173,9 +177,18 @@ export function restoresEarlierCursor(tail: string): boolean {
   while ((m = TAIL_RE.exec(tail)) !== null) {
     if (m[1] !== undefined && !m[1].split(';').includes('1048')) continue;
     if (m[2] === 'h' || m[3] === 's' || m[4] === '7') saved = true;
-    else if (!saved) return true;
+    else if (!saved) {
+      PLACED_RE.lastIndex = m.index + m[0].length;
+      if (!PLACED_RE.test(tail)) return true;
+    }
   }
   return false;
+}
+
+/** Does `text` save a cursor? */
+export function savesCursor(text: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  return /\x1b(?:7|\[s|\[\?(?:\d*;)*1048(?:;\d*)*h)/.test(text);
 }
 
 /** Is the last cursor save in `text` not restored yet? */

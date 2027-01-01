@@ -128,7 +128,7 @@ import {
   TERMINAL_PROMPT_WEB_ANSWER,
   TERMINAL_PROMPT_WEB_DECLINE,
 } from './types';
-import type { QuestionShape } from './askUserQuestion';
+import { MAX_QUESTION_CHARS, type QuestionShape } from './askUserQuestion';
 import {
   answerLabels,
   answerListMatches,
@@ -194,31 +194,39 @@ function askedText(record: ApprovalRequest): string {
 
 const OPTION_KEY = /^\s*(?:❯\s*)?(\d{1,2})\.\s/;
 const FREE_TEXT_OPTION = /^\s*(?:❯\s*)?\d{1,2}\.\s+(?:\[[^\]]*\]\s*)?Type something(?:\.| else)?\s*$/;
-const PICKER_HINT = /enter to select|to navigate|esc to cancel/i;
+/** A row that starts as the picker's key hint does. */
+const PICKER_HINT = /^\s*(?:enter to (?:select|submit|confirm) · |↑\/↓ to navigate · |←\/→ to switch · |space to toggle · |esc to cancel\s*$)/i;
+/** Under the free-text row: a multi-select's Submit row, the rule, the chat row, then the hint. */
+const HINT_WITHIN_ROWS = 4;
+const PICKER_RULE = /^─{10,}\s*$/;
+/** The picker's tab bar or `Ask` header. */
+const PICKER_HEAD = /^(?:←? *[☐☒] |\s*Ask\b)/;
 
 /**
  * Are the question and its options the last ones on the grid? The free-text row,
- * not behind the gutter of a shown command, has the picker's key hint under it
- * and no row that starts another list of options; above option 1 is the
- * record's whole question, which another one may share its first row with.
+ * not behind the gutter of a shown command, has the picker's key hint close
+ * under it and no row that starts another list of options; above option 1, up to
+ * the picker's header, is the record's whole question and nothing else.
  */
 function questionDrawnLast(rows: readonly string[], record: ApprovalRequest): boolean {
   let at = rows.length - 1;
   while (at >= 0 && !FREE_TEXT_OPTION.test(rows[at]!)) at--;
-  if (at < 0) return false;
-  const last = Number(OPTION_KEY.exec(rows[at]!)![1]);
-  const below = rows.slice(at + 1);
   let first = at;
   while (first >= 0 && OPTION_KEY.exec(rows[first]!)?.[1] !== '1') first--;
-  let end = first;
-  while (end > 0 && !rows[end - 1]!.trim()) end--;
-  let start = end;
-  while (start > 0 && rows[start - 1]!.trim()) start--;
-  const drawn = rows.slice(Math.max(start, 0), Math.max(end, 0)).map((row) => row.replace(/^\s*│/, '')).join('').replace(/\s+/g, '');
-  return drawn.includes(askedText(record))
-    && last > (record.choices?.length ?? 0)
-    && !below.some((row) => Number(OPTION_KEY.exec(row)?.[1] ?? Infinity) <= last)
-    && below.some((row) => PICKER_HINT.test(row));
+  if (first < 0) return false;
+  const last = Number(OPTION_KEY.exec(rows[at]!)![1]);
+  const below = rows.slice(at + 1);
+  if (last <= (record.choices?.length ?? 0)
+    || below.some((row) => Number(OPTION_KEY.exec(row)?.[1] ?? Infinity) <= last)
+    || !below.filter((row) => row.trim()).slice(0, HINT_WITHIN_ROWS).some((row) => PICKER_HINT.test(row))) return false;
+  let start = first;
+  while (start > 0 && !PICKER_RULE.test(rows[start - 1]!)) start--;
+  let question = rows.slice(start, first);
+  if (PICKER_HEAD.test(question[0] ?? '')) question = question.slice(Math.max(1, question.findIndex((row) => !row.trim())));
+  const drawn = question.map((row) => row.replace(/^\s*│/, '')).join('').replace(/\s+/g, '');
+  const asked = askedText(record);
+  // A card's question is cut at MAX_QUESTION_CHARS.
+  return (record.question ?? '').length >= MAX_QUESTION_CHARS ? drawn.startsWith(asked) : drawn === asked;
 }
 
 /** The pane's state at one instant: output bytes, key-carrying input, the PTY incarnation. */
@@ -416,6 +424,8 @@ interface ToolCallBinding {
   unanswered?: number;
   /** Hook bindings: the hook's `prompt_id`, an extra discriminator. */
   promptId?: string;
+  /** Hook bindings of a plan: the transcript's pending call that holds no input (planLeftOut). */
+  leftOutId?: string;
   /** A note's own input with no evidence behind it: summary and label only. */
   unbindable?: boolean;
 }
@@ -473,7 +483,7 @@ interface TerminalPromptIdentity {
    * The tool call the record was bound to, with its whole input's hash: by
    * its transcript id, or (no id) by the PermissionRequest hook's evidence.
    */
-  call?: { id?: string; name: string; command: string; description?: string; unsandboxed?: true; inputHash: string; promptId?: string; inputKeys?: string[] };
+  call?: { id?: string; name: string; command: string; description?: string; unsandboxed?: true; inputHash: string; promptId?: string; leftOutId?: string; inputKeys?: string[] };
   /** The dialog read at creation spelled exactly that call's command. */
   matched: boolean;
   /** Matched with its top scrolled off (see buildTerminalPrompt). */
@@ -1784,7 +1794,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       };
     }
     if (evidence) {
-      return { name: evidence.name, input: evidence.input, ...(evidence.promptId ? { promptId: evidence.promptId } : {}) };
+      return { name: evidence.name, input: evidence.input, ...(evidence.promptId ? { promptId: evidence.promptId } : {}), ...(pending ? { leftOutId: pending.id } : {}) };
     }
     if (note.toolInput && note.toolName) return { name: note.toolName, input: note.toolInput, unbindable: true };
     return null;
@@ -2129,6 +2139,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
               command: planText ?? '',
               ...(binding.id ? { id: binding.id } : {}),
               ...(binding.promptId ? { promptId: binding.promptId } : {}),
+              ...(binding.leftOutId ? { leftOutId: binding.leftOutId } : {}),
               inputHash,
               inputKeys: Object.keys(binding.input),
             },
@@ -2505,6 +2516,9 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
           };
         }
         choiceDigit = match.key;
+      } else if (params.decision === 'approve' && !record.questionShape && record.choices?.length && record.choices[0]!.key !== keys.approve) {
+        // The default press is option 1, which this card does not show.
+        return { result: { ok: false, reason: 'invalid-choice-key', request: copyRequest(record) } as ApprovalResolveResult };
       }
 
       // ── Prove the key lands on THIS question, or write nothing ────────────
@@ -2692,7 +2706,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       const evidence = this.soleEvidence(record.sessionId);
       if (!evidence || !sameCall(evidence)) return 'call';
       if (call.promptId && evidence.promptId && evidence.promptId !== call.promptId) return 'call';
-      if (pending && !sameCall(pending) && !(planLeftOut(pending) && call.name === 'ExitPlanMode')) return 'call';
+      // A plan's transcript call may hold no input: then only that very one.
+      if (call.leftOutId ? pending?.id !== call.leftOutId : pending && !sameCall(pending)) return 'call';
     }
     if (live.mark.incarnation !== identity.mark.incarnation || live.mark.keyInputRevision !== identity.mark.keyInputRevision) {
       return 'input';

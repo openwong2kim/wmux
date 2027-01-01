@@ -32,7 +32,7 @@ import type { ReplayGeometry } from './RingBuffer';
 import type { OutputModes } from './OutputInterpreter';
 import { enqueueSnapshotJob, generateSnapshotUnqueued } from './HeadlessSnapshot';
 import { UNKNOWN_CELL, withUnknownCells } from './sessionTextReplay';
-import { cursorSaveOpen, restoresEarlierCursor, TailHazardScan } from './tailHazards';
+import { cursorSaveOpen, restoresEarlierCursor, savesCursor, TailHazardScan } from './tailHazards';
 
 /** What a checkpoint needs of a ring (RingBuffer). */
 export interface CheckpointRing {
@@ -56,6 +56,8 @@ interface ScreenCheckpoint {
   rows: number;
   /** The grid as ANSI (its modes, its alternate screen, its cursor). */
   payload: Buffer;
+  /** A cursor may be saved: with none, a restore goes home from the checkpoint too. */
+  saved: boolean;
   /** A character set other than ASCII was designated, though not in use. */
   designated: boolean;
   /** Shared by the checkpoints chained from one rebuilt from a wrapped ring: whether that chain asked for a redraw yet. */
@@ -142,7 +144,8 @@ const OPEN_SAVE_BYTES = 64 * 1024;
 const SHIFT_RE = /\x0e|\x1b[no]/;
 
 /** Do the bytes after a checkpoint use state from before it that it does not keep? */
-const needsEarlierState = (tail: string, designated: boolean): boolean => restoresEarlierCursor(tail) || (designated && SHIFT_RE.test(tail));
+const needsEarlierState = (tail: string, { saved, designated }: Pick<ScreenCheckpoint, 'saved' | 'designated'>): boolean =>
+  (saved && restoresEarlierCursor(tail)) || (designated && SHIFT_RE.test(tail));
 
 /** The replay of a screen read, and the ring's byte count at the read. */
 export interface ScreenReplay {
@@ -179,7 +182,7 @@ export function screenReplay(
   if (checkpoint && modes?.altScreen && checkpoint.generation === ring.clearGeneration && checkpoint.offset >= start && checkpoint.offset <= writtenAt
     && checkpoint.cols === size.cols && checkpoint.rows === size.rows
     && !(geometry?.changes ?? []).some((change) => start + change.offset >= checkpoint.offset)
-    && !needsEarlierState(data.toString('latin1', checkpoint.offset - start), checkpoint.designated)) {
+    && !needsEarlierState(data.toString('latin1', checkpoint.offset - start), checkpoint)) {
     // The payload enters the alternate screen and sets its modes itself: no preamble before it.
     const replay = Buffer.concat([checkpoint.payload, data.subarray(checkpoint.offset - start)]);
     return { data, replay, geometry: undefined, writtenAt, marked: checkpoint.payload.includes(UNKNOWN_CELL), rebuilt: false };
@@ -251,6 +254,9 @@ export async function takeScreenCheckpoint(
     counters.failed++;
     return false;
   }
+  // Bytes the ring dropped may have saved one; the last checkpoint knows of those before it.
+  const since = Math.max(0, (chainedFrom?.offset ?? 0) - (read.writtenAt - read.data.length));
+  const saved = read.rebuilt || chainedFrom?.saved === true || savesCursor(read.data.toString('latin1', since));
   const outcome = await generateSnapshotUnqueued({
     cols: at.cols,
     rows: at.rows,
@@ -274,7 +280,7 @@ export async function takeScreenCheckpoint(
   structural.delete(ring);
   // A checkpoint chained from the last one keeps its chain; one rebuilt from the ring starts a new chain.
   const lineage = !read.rebuilt && chainedFrom && read.marked ? chainedFrom.lineage : { nudged: false };
-  checkpoints.set(ring, { offset: read.writtenAt, generation, cols: at.cols, rows: at.rows, payload: outcome.payload, designated: left.designated, lineage });
+  checkpoints.set(ring, { offset: read.writtenAt, generation, cols: at.cols, rows: at.rows, payload: outcome.payload, saved, designated: left.designated, lineage });
   counters.taken++;
   if (read.rebuilt) counters.rebuiltFromWrappedRing++;
   // Once per chain: the handler waits for the pane to come to rest itself.
