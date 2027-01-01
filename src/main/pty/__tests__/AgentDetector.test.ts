@@ -1277,7 +1277,13 @@ describe('AgentDetector', () => {
     const KIRO_TRUST = 'Trust All Tools active, confirmations are off\n';
     const KIRO_PROMPT = '▸ ask a question or describe a task ↵\n';
 
-    it('opens the gate only after BOTH chrome and prompt evidence arrive', () => {
+    const prompts = [
+      KIRO_PROMPT,
+      `esc to cancel   ${KIRO_PROMPT}`,
+      'esc to cancel   ▸askaquestionordescribeatask↵\r\n',
+    ];
+
+    it.each(prompts)('waits for the prompt after the banner: %j', (prompt) => {
       const det = new AgentDetector();
       const cb = vi.fn();
       det.onEvent(cb);
@@ -1286,20 +1292,20 @@ describe('AgentDetector', () => {
       expect(cb).not.toHaveBeenCalled();
       expect(det.getLastAgent()).toBeNull();
 
-      det.feed(KIRO_PROMPT);
+      det.feed(prompt);
       expect(det.getLastAgent()).toBe('Kiro CLI');
       const statuses = cb.mock.calls.map((c) => c[0].status);
       expect(cb.mock.calls[0][0]).toMatchObject({ agent: 'Kiro CLI', status: 'running' });
-      expect(statuses).toContain('waiting');
+      expect(statuses).toEqual(['running', 'waiting']);
     });
 
-    it('accepts the two evidence lines in EITHER order (prompt first)', () => {
+    it.each(prompts)('replays the waiting state once when the prompt precedes the banner: %j', (prompt) => {
       const det = new AgentDetector();
       const cb = vi.fn();
       det.onEvent(cb);
 
       // The composer placeholder can be painted before the banner scrolls in.
-      det.feed(KIRO_PROMPT);
+      det.feed(prompt);
       expect(det.getLastAgent()).toBeNull();
 
       det.feed(KIRO_BANNER);
@@ -1309,6 +1315,13 @@ describe('AgentDetector', () => {
       const waiting = cb.mock.calls.filter((c) => c[0].status === 'waiting');
       expect(waiting).toHaveLength(1);
       expect(waiting[0][0]).toMatchObject({ agent: 'Kiro CLI', message: 'Ready for input' });
+    });
+
+    it('ignores a quoted prompt in text about Kiro', () => {
+      const det = new AgentDetector();
+      det.feed(KIRO_DOCS);
+      det.feed(`The placeholder is "${KIRO_PROMPT.trim()}".\n`);
+      expect(det.getLastAgent()).toBeNull();
     });
 
     it('accepts the v3 docs-URL chrome variant as chrome evidence', () => {
