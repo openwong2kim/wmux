@@ -5,6 +5,7 @@ import type React from 'react';
 import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ApprovalRequest } from '../../../shared/chatv2/session';
 import { utf8Bytes } from '../../../shared/chatv2/limits';
+import { quotePath } from '../../../shared/chatv2/paths';
 import { splitHiddenCharacters } from '../../../shared/companyFile';
 import { hasCriticalRisk, hasCriticalRiskIn } from '../../../shared/criticalPatterns';
 import { isSelfRunningPath } from '../../../shared/selfRunningPaths';
@@ -80,6 +81,7 @@ const KNOWN: ReadonlySet<string> = new Set<keyof ApprovalRequest>(['tool', 'text
 export function requestNotes(request: ApprovalRequest): string[] {
   const said = new Map<string, string>([
     ['loading', S.requestLoading], ['missing', S.requestMissing], ['unknown-field', S.requestUnknownField], ['may-carry-permissions', S.requestMayCarry], ['too-long', S.requestTooLong],
+    ['links-unchecked', S.requestLinksUnchecked],
   ]);
   const notes = (request.complete ? [] : request.incomplete ?? ['']).map((why) => said.get(why) ?? S.partOfRequest);
   if (Object.keys(request).some((key) => !KNOWN.has(key))) notes.push(S.partOfRequest);
@@ -110,7 +112,7 @@ export function endMatters(request: ApprovalRequest, text: string): boolean {
   const { tool, complete, incomplete, commandChars } = request;
   // What a connector sends cannot be taken back.
   if (tool === 'Permissions' || tool.startsWith('mcp__')) return true;
-  if (!complete && (incomplete ?? ['missing']).some((why) => why !== 'may-carry-permissions')) return true;
+  if (!complete && (incomplete ?? ['missing']).some((why) => why !== 'may-carry-permissions' && why !== 'links-unchecked')) return true;
   if (Object.keys(request).some((key) => !KNOWN.has(key))) return true;
   if (commandChars !== undefined && !text.slice(commandChars + 1).split('\n').every((line) => PLAIN_OPTION.test(line))) return true;
   const fields = requestFields(tool, text);
@@ -326,6 +328,9 @@ function fieldText(value: unknown, string: boolean, indent: boolean): string {
   return value === '' || value.startsWith('"') || /\s$/.test(value) || (!string && /^(?:true|false|null)$|^[-\d[{]/.test(value)) ? JSON.stringify(value) : value;
 }
 
+/** A file's path as it is, in quotes where its ends would not show. Never as JSON, which doubles a backslash. */
+const pathField = (path: string): string => (/^\s|\s$|^"|^$/.test(path) ? quotePath(path) : path);
+
 function Field({ name, label, kind, children }: { name: string; label: React.ReactNode; kind?: 'add' | 'del'; children: React.ReactNode }) {
   return (
     <div className="wmux-chatv2-field" data-field={name}>
@@ -379,7 +384,7 @@ export const RequestText = memo(function RequestText({ tool, text, commandChars,
       {ordered.map(([name, given]) => {
         const value = plainLineEnds && typeof given === 'string' && FILE_TEXTS.has(name) ? given.replaceAll('\r\n', '\n') : given;
         const [label, kind] = known.get(name) ?? [];
-        const shown = fieldText(value, !!label, text.startsWith('{\n'));
+        const shown = typeof value === 'string' && FILE_TOOLS.has(tool) && name.endsWith('_path') ? pathField(value) : fieldText(value, !!label, text.startsWith('{\n'));
         // A last line end shows as nothing: it gets a sign of its own.
         const ended = shown === value && shown.endsWith('\n');
         return (

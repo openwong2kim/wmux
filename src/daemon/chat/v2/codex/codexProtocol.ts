@@ -9,10 +9,10 @@
 //   - `decline` skips the tool and the turn goes on; `cancel` skips it and
 //     interrupts the turn; a reply the server cannot parse skips the tool too.
 import { utf8Bytes } from '../../../../shared/chatv2/limits';
+import { pathBreaksLine, quotePath } from '../../../../shared/chatv2/paths';
 import type { ToolPreview, ToolPreviewLine } from '../../../../shared/chatv2/session';
 import { MAX_LINE_CHARS, MAX_PREVIEW_LINES } from '../../../../shared/chatv2/preview';
 import type { UserQuestion } from '../../../../shared/chatv2/userQuestion';
-import { TERMINAL_PROMPT_SUMMARY_MAX } from '../../../approvals/terminalPrompt';
 import { canBeShown, fieldLine, type ApprovalText } from '../approvalRequest';
 import type { PhoneFileEdit } from '../phoneRequest';
 import { asRecord } from '../claude/claudeProtocol';
@@ -194,17 +194,6 @@ export function changeSummary(changes: CodexFileChange[], cwd = ''): string {
   }).join(', ');
 }
 
-/**
- * The file-change card's line. Approve applies every change, so the line
- * lists every file (and a move's destination); a set whose line would be cut
- * on the card is refused rather than approved partly unseen.
- */
-export function fileChangeCard(changes: CodexFileChange[], cwd: string): { ok: true; summary: string } | { ok: false; reason: string } {
-  const summary = changeSummary(changes, cwd);
-  if (summary.length > TERMINAL_PROMPT_SUMMARY_MAX) return { ok: false, reason: `Codex asked to change ${changes.length} files at once, more than one card can list` };
-  return { ok: true, summary };
-}
-
 /** A content fingerprint of a change set: a card shown for one diff must not approve another. */
 export function changesKey(changes: CodexFileChange[]): string {
   return JSON.stringify(changes.map((c) => [c.path, c.kind, c.movePath ?? '', c.diff, c.unknown ?? []]));
@@ -253,8 +242,12 @@ const COMMAND_PARAMS = [...REQUEST_PARAMS, 'approvalId', 'commandActions', 'prop
 
 /** A path on one line, as it is unless it would break the line. */
 export function pathText(path: string): string {
-  // eslint-disable-next-line no-control-regex -- finding them is the point
-  return /^\s|\s$|[\x00-\x1f\x7f\u2028\u2029]/.test(path) ? JSON.stringify(path) : path;
+  return /^\s|\s$/.test(path) || pathBreaksLine(path) ? quotePath(path) : path;
+}
+
+/** A field that holds a path, on a line of its own. */
+function pathLine(name: string, value: unknown, incomplete: ApprovalText['incomplete']): string {
+  return typeof value === 'string' ? `${name}: ${quotePath(value)}` : fieldLine(name, value, incomplete);
 }
 
 /** One line for each field not in `known`, which this driver has not shown and does not know. */
@@ -289,7 +282,7 @@ export function commandRequest(params: Record<string, unknown>, cwd: string): Ap
   const input = params.kind === 'writeStdin';
   const known = [...COMMAND_PARAMS, 'command', 'networkApprovalContext', 'cwd', 'environmentId', 'additionalPermissions'];
   if (input || params.kind === 'command') known.push('kind');
-  if (params.cwd != null && params.cwd !== cwd) lines.push(fieldLine('cwd', params.cwd, incomplete));
+  if (params.cwd != null && params.cwd !== cwd) lines.push(pathLine('cwd', params.cwd, incomplete));
   if (params.environmentId != null && params.environmentId !== 'local') lines.push(fieldLine('environmentId', params.environmentId, incomplete));
   if (params.additionalPermissions != null) lines.push(fieldLine('additionalPermissions', params.additionalPermissions, incomplete));
   const unknown = unknownParams(params, known);
@@ -329,7 +322,7 @@ function markedLines(text: string, mark: '+' | '-'): string {
 export function fileChangeParams(params: Record<string, unknown>): { lines: string[]; unknown: boolean; grantsRoot: boolean } {
   const unwritten: ApprovalText['incomplete'] = [];
   const unknown = unknownParams(params, [...REQUEST_PARAMS, 'grantRoot', 'availableDecisions']);
-  const root = params.grantRoot != null ? [fieldLine('grantRoot', params.grantRoot, unwritten)] : [];
+  const root = params.grantRoot != null ? [pathLine('grantRoot', params.grantRoot, unwritten)] : [];
   return { lines: [...root, ...unknown], unknown: unknown.length > 0 || unwritten.length > 0, grantsRoot: params.grantRoot != null };
 }
 
@@ -375,7 +368,7 @@ export function permissionsRequest(params: Record<string, unknown>, granted: rea
     tool: 'Permissions',
     text: [
       ...granted,
-      ...(params.cwd != null && params.cwd !== cwd ? [fieldLine('cwd', params.cwd, incomplete)] : []),
+      ...(params.cwd != null && params.cwd !== cwd ? [pathLine('cwd', params.cwd, incomplete)] : []),
       ...(params.environmentId != null && params.environmentId !== 'local' ? [fieldLine('environmentId', params.environmentId, incomplete)] : []),
       ...unknown,
     ].join('\n'),
@@ -439,9 +432,9 @@ function stringList(value: unknown): string[] | null {
 
 /**
  * The card for `item/permissions/requestApproval`: only keys this driver can
- * show are granted, an unknown key refuses the request, and a profile whose
- * line would be cut on the card is refused, since the human must see every
- * path before allowing it.
+ * show are granted, and an unknown key refuses the request. `lines` is what
+ * the human sees, every path of it; `summary` is the one-line form, cut short
+ * where it is shown.
  */
 export function permissionsCard(permissions: unknown): PermissionsCard {
   const profile = asRecord(permissions);
@@ -487,9 +480,7 @@ export function permissionsCard(permissions: unknown): PermissionsCard {
     grant.network = { enabled: network.enabled };
   }
   if (!parts.length) return { ok: false, reason: 'empty permission profile' };
-  const summary = parts.join('; ');
-  if (summary.length > TERMINAL_PROMPT_SUMMARY_MAX) return { ok: false, reason: 'permission profile too long to show in full' };
-  return { ok: true, summary, lines, grant };
+  return { ok: true, summary: parts.join('; '), lines, grant };
 }
 
 // --- request_user_input ---------------------------------------------------

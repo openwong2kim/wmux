@@ -47,13 +47,13 @@ import {
   changesKey,
   codexQuestions,
   codexVersionFromUserAgent,
+  changeSummary,
   codexVersionSupported,
   commandJudged,
   commandRequest,
   commandSummary,
   commandPhonePartial,
   denyDecision,
-  fileChangeCard,
   fileChangeParams,
   fileChangePreview,
   fileChangeRequest,
@@ -77,6 +77,8 @@ const STDERR_TAIL_BYTES = 2_048;
 /** Output kept on a finished command row. */
 const OUTPUT_TAIL_CHARS = 4_000;
 const LOADING_SUMMARY = 'File changes (details loading)';
+/** The most of a permission's one-line form its row's title takes; the card has all of it. */
+const TITLE_MAX = 200;
 
 /** Turn ids remembered as ended, so a late notification of one never reaches a newer turn. */
 const ENDED_TURNS_KEPT = 32;
@@ -847,7 +849,7 @@ export class CodexDriver implements ChatV2Driver {
         const { request } = written;
         this.pending.set(requestId, { kind: 'permissions', rpcId: id, grant: card.grant, revision });
         sink.decision({ kind: 'permission', requestId, revision, question: 'Allow these permissions for this turn?', toolName: 'Permissions', summary: card.summary, request, critical: gateInputIsCritical({ tool_input: params }) });
-        this.emit({ type: 'approval.requested', requestId, title: `Grant permissions for this turn: ${card.summary}`, kind: 'other', request });
+        this.emit({ type: 'approval.requested', requestId, title: `Grant permissions for this turn: ${card.summary.length > TITLE_MAX ? `${card.summary.slice(0, TITLE_MAX)}…` : card.summary}`, kind: 'other', request });
         return;
       }
       case 'item/tool/requestUserInput': {
@@ -873,38 +875,36 @@ export class CodexDriver implements ChatV2Driver {
 
   /** Changes null: unreadable; empty: not arrived yet (a card that approves nothing until they do). */
   private raiseFileChange(requestId: string, pending: Extract<Pending, { kind: 'fileChange' }>, changes: CodexFileChange[] | null): void {
-    const card = changes === null ? { ok: false as const, reason: 'Codex sent file changes chat cannot read' }
-      : changes.length ? fileChangeCard(changes, this.cwd) : { ok: true as const, summary: LOADING_SUMMARY };
-    if (!card.ok) {
-      this.withdraw(requestId, pending, `${card.reason}; they were declined.`);
+    if (changes === null) {
+      this.withdraw(requestId, pending, 'Codex sent file changes chat cannot read; they were declined.');
       return;
     }
     pending.revision = this.nextRevision();
-    const written = this.written(requestId, pending.revision, () => fileChangeRequest(changes ?? [], pending.params));
+    const written = this.written(requestId, pending.revision, () => fileChangeRequest(changes, pending.params));
     if ('why' in written) {
       this.withdraw(requestId, pending, `Codex asked to change files and was refused: ${written.why}.`);
       return;
     }
     const { request } = written;
-    const preview = changes?.length ? fileChangePreview(changes) : undefined;
+    const preview = changes.length ? fileChangePreview(changes) : undefined;
     this.sink?.decision({
       kind: 'permission',
       requestId,
       revision: pending.revision,
       question: 'Apply these file changes?',
       toolName: 'Edit',
-      summary: card.summary,
+      summary: changes.length ? changeSummary(changes, this.cwd) : LOADING_SUMMARY,
       request,
       // The files' content is the work, not a command.
-      critical: gateInputIsCritical({ tool_input: [(changes ?? []).map((c) => [c.path, c.movePath, c.unknown]), pending.params.lines] }),
-      ...(changes?.length ? { files: phoneFileEdits(changes, pending.params) } : {}),
+      critical: gateInputIsCritical({ tool_input: [changes.map((c) => [c.path, c.movePath, c.unknown]), pending.params.lines] }),
+      ...(changes.length ? { files: phoneFileEdits(changes, pending.params) } : {}),
       phonePartial: pending.params.grantsRoot,
       ...(pending.deny === 'cancel' ? { denyLabel: CODEX_CANCEL_LABEL } : {}),
     });
     this.emit({
       type: 'approval.requested',
       requestId,
-      title: changes?.length ? changeTitle(changes) : 'Edit files',
+      title: changes.length ? changeTitle(changes) : 'Edit files',
       kind: 'edit',
       ...(pending.itemId ? { callId: pending.itemId } : {}),
       ...(preview ? { preview } : {}),

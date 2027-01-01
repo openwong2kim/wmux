@@ -15,6 +15,7 @@ import { approvalRequest } from '../approvalRequest';
 import { ClaudeDriver } from '../claude/claudeDriver';
 import { CodexDriver } from '../codex/codexDriver';
 import { createChatV2Host } from '../host';
+import { phoneRequest } from '../phoneRequest';
 import type { ChatV2Driver, ChatV2DriverSink, ChatV2Host, ChatV2HostDeps } from '../types';
 import { FakeClaude, until } from './fakeClaude';
 import { FakeCodex, THREAD_ID } from './fakeCodex';
@@ -56,7 +57,8 @@ class RaisingDriver implements ChatV2Driver {
   }
 }
 
-async function chat(driver: ChatV2Driver) {
+/** `pathCheckMs`: long enough for any machine, unless the test is about a disk that does not answer. */
+async function chat(driver: ChatV2Driver, pathCheckMs = 120_000) {
   const clock = { now: 100_000 };
   const ref: { host?: ChatV2Host } = {};
   const events: ApprovalEvent[] = [];
@@ -74,6 +76,7 @@ async function chat(driver: ChatV2Driver) {
     wmuxDir: dir,
     log: () => undefined,
     now: () => clock.now,
+    pathCheckMs,
     sessionManager: { getSession: ((id: string) => (id === PANE ? pane : undefined)) as unknown as ChatV2HostDeps['sessionManager']['getSession'] },
     approvals: () => registry,
     paneFree: async () => true,
@@ -92,8 +95,8 @@ async function chat(driver: ChatV2Driver) {
   const record = () => registry.list().pending.find((r) => r.sessionId === PANE);
   const card = () => made.sessionForPane(PANE)?.blocks.find((b) => b.approval)?.approval;
   const sessionCards = () => (made.sessionForPane(PANE)?.blocks ?? []).flatMap((b) => (b.approval ? [b.approval] : []));
-  const desktop = (requestId: string, decision: 'allow' | 'deny') =>
-    made.call('answer', { paneId: PANE, chatSessionId, requestId, decision, digest: card()?.request?.digest }, 'main');
+  const desktop = (requestId: string, decision: 'allow' | 'deny', digest = card()?.request?.digest) =>
+    made.call('answer', { paneId: PANE, chatSessionId, requestId, decision, digest }, 'main');
   const shown = () => registry.nativeRequestText(record()?.id ?? '');
   const decline = () => registry.resolve({ id: record()?.id ?? '', resolvedBy: 'device Phone (d1)', decision: 'deny', terminalPromptDecline: TERMINAL_PROMPT_WEB_DECLINE });
   /** The two ways a phone allows: its Yes and its form. */
@@ -182,27 +185,27 @@ describe('a chat permission on the phone', () => {
 
   const lines = (count: number) => 'x\n'.repeat(count);
   it.each<[string, string, Record<string, unknown>, string, boolean]>([
-    ['an edit', 'Edit', { file_path: '<dir>/src/a.ts', old_string: 'a\nb', new_string: 'a\nc\nd\ne' }, 'Edit src/a.ts, +3 −1', false],
-    ['an edit in every place', 'Edit', { file_path: '<dir>/src/a.ts', old_string: 'a', new_string: 'b', replace_all: true }, 'Edit src/a.ts, +1 −1, in every place', false],
-    ['several edits', 'MultiEdit', { file_path: '<dir>/src/a.ts', edits: [{ old_string: 'a', new_string: 'b' }, { old_string: 'c', new_string: '' }] }, 'Edit src/a.ts, +1 −2', false],
-    ['a write over a file', 'Write', { file_path: '<dir>/src/a.ts', content: lines(40) }, 'Write src/a.ts, 40 lines, replaces the file', false],
-    ['a new file', 'Write', { file_path: '<dir>/new/b.ts', content: 'x' }, 'Write new/b.ts, 1 line, new file', false],
+    ['an edit', 'Edit', { file_path: '<dir>/src/a.ts', old_string: 'a\nb', new_string: 'a\nc\nd\ne' }, 'Edit {src/a.ts}, +3 −1', false],
+    ['an edit in every place', 'Edit', { file_path: '<dir>/src/a.ts', old_string: 'a', new_string: 'b', replace_all: true }, 'Edit {src/a.ts}, +1 −1, in every place', false],
+    ['several edits', 'MultiEdit', { file_path: '<dir>/src/a.ts', edits: [{ old_string: 'a', new_string: 'b' }, { old_string: 'c', new_string: '' }] }, 'Edit {src/a.ts}, +1 −2', false],
+    ['a write over a file', 'Write', { file_path: '<dir>/src/a.ts', content: lines(40) }, 'Write {src/a.ts}, 40 lines, replaces the file', false],
+    ['a new file', 'Write', { file_path: '<dir>/new/b.ts', content: 'x' }, 'Write {new/b.ts}, 1 line, new file', false],
     ['a field the line does not tell', 'Write', { file_path: '<dir>/b.ts', content: 'x', mode: '755' }, 'Write b.ts, 1 line, new file\nmode: "755"', false],
     ['a notebook cell', 'NotebookEdit', { notebook_path: '<dir>/n.ipynb', cell_id: 'c1', new_source: 'x\ny' }, 'Edit n.ipynb, replaces cell "c1", 2 lines', false],
-    ['a change of line ends', 'Edit', { file_path: '<dir>/src/a.ts', old_string: 'a\r\nb', new_string: 'a\nb' }, 'Edit src/a.ts, line breaks only', false],
-    ['a change of the last line break', 'Edit', { file_path: '<dir>/src/a.ts', old_string: 'a\n', new_string: 'a' }, 'Edit src/a.ts, line breaks only', false],
+    ['a change of line ends', 'Edit', { file_path: '<dir>/src/a.ts', old_string: 'a\r\nb', new_string: 'a\nb' }, 'Edit {src/a.ts}, line breaks only', false],
+    ['a change of the last line break', 'Edit', { file_path: '<dir>/src/a.ts', old_string: 'a\n', new_string: 'a' }, 'Edit {src/a.ts}, line breaks only', false],
     ['an edit that makes the file', 'Edit', { file_path: '<dir>/b.ts', old_string: '', new_string: 'x\ny' }, 'Edit b.ts, +2 −0, new file', false],
-    ['an edit too large to count', 'Edit', { file_path: '<dir>/src/a.ts', old_string: 'a\n'.repeat(2_000), new_string: 'b\n'.repeat(2_000) }, 'Edit src/a.ts, up to +2000 −2000', false],
+    ['an edit too large to count', 'Edit', { file_path: '<dir>/src/a.ts', old_string: 'a\n'.repeat(2_000), new_string: 'b\n'.repeat(2_000) }, 'Edit {src/a.ts}, up to +2000 −2000', false],
     ['a path from the home folder', 'Write', { file_path: '~/.zshrc', content: 'x' }, 'Write ~/.zshrc, 1 line, may replace a file', true],
     ['a path with a space in front', 'Write', { file_path: ' /etc/hosts', content: 'x' }, 'Write " /etc/hosts", 1 line, may replace a file', true],
-    ['a path with a space at the end', 'Write', { file_path: '<dir>/b.ts ', content: 'x' }, 'Write "b.ts ", 1 line, may replace a file', true],
+    ['a path with a space at the end', 'Write', { file_path: '<dir>/b.ts ', content: 'x' }, 'Write "<dir>/b.ts ", 1 line, may replace a file', true],
     ['a path that is not absolute', 'Edit', { file_path: 'src/a.ts', old_string: 'a', new_string: 'b' }, 'Edit src/a.ts, +1 −1', true],
-    ['a link to another file of the folder', 'Write', { file_path: '<dir>/notes.md', content: 'x' }, 'Write notes.md → src/a.ts, 1 line, replaces the file', false],
-    ['a file in another folder', 'Write', { file_path: '/srv/other/a.ts', content: 'x' }, 'Write /srv/other/a.ts, 1 line, new file', true],
+    ['a link to another file of the folder', 'Write', { file_path: '<dir>/notes.md', content: 'x' }, 'Write notes.md → {src/a.ts}, 1 line, replaces the file', false],
+    ['a file in another folder', 'Write', { file_path: '<root>srv/other/a.ts', content: 'x' }, 'Write <root>srv/other/a.ts, 1 line, new file', true],
     ['a way out of the folder', 'Edit', { file_path: '<dir>/../a.ts', old_string: 'a', new_string: 'b' }, 'Edit <dir>/../a.ts, +1 −1', true],
-    ['a link out of the folder', 'Write', { file_path: '<dir>/out/a.ts', content: 'x' }, 'Write <dir>/out/a.ts → <tmp>/a.ts, 1 line, new file', true],
+    ['a link out of the folder', 'Write', { file_path: '<dir>/out/a.ts', content: 'x' }, 'Write <dir>/out/a.ts → {<tmp>/a.ts}, 1 line, new file', true],
     ['a link to a file that is not there', 'Write', { file_path: '<dir>/gone', content: 'x' }, 'Write gone → nowhere, 1 line, new file', false],
-    ['such a link out of the folder', 'Write', { file_path: '<dir>/away', content: 'x' }, 'Write <dir>/away → /nowhere/a, 1 line, new file', true],
+    ['such a link out of the folder', 'Write', { file_path: '<dir>/away', content: 'x' }, 'Write <dir>/away → {<root>nowhere/a}, 1 line, new file', true],
     ['a link to itself', 'Write', { file_path: '<dir>/loop', content: 'x' }, 'Write <dir>/loop, 1 line, may replace a file', true],
   ])('tells %s by file and size', async (_name, tool, input, text, viewOnly) => {
     fs.mkdirSync(path.join(dir, 'src'));
@@ -210,14 +213,16 @@ describe('a chat permission on the phone', () => {
     fs.symlinkSync(os.tmpdir(), path.join(dir, 'out'));
     fs.symlinkSync(path.join(dir, 'src/a.ts'), path.join(dir, 'notes.md'));
     fs.symlinkSync(path.join(dir, 'nowhere'), path.join(dir, 'gone'));
-    fs.symlinkSync('/nowhere/a', path.join(dir, 'away'));
+    fs.symlinkSync(path.join(path.parse(dir).root, 'nowhere/a'), path.join(dir, 'away'));
     fs.symlinkSync('loop', path.join(dir, 'loop'));
-    const real = JSON.parse(JSON.stringify(input).replaceAll('<dir>', dir)) as Record<string, unknown>;
+    const placed = (text: string) => text.replaceAll('<dir>', dir).replaceAll('<root>', path.parse(dir).root).replace('<tmp>', fs.realpathSync.native(os.tmpdir()));
+    const real = Object.fromEntries(Object.entries(input).map(([name, value]) => [name, name.endsWith('_path') ? placed(value as string) : value]));
     const fake = new FakeClaude();
     const t = await chat(new ClaudeDriver({ settingSources: 'project', command: 'claude', backend: fake.backend() }));
     fake.canUseTool('req-1', tool, real, 'toolu_1');
     await until(() => !!t.card());
-    expect(t.shown()).toBe(text.replaceAll('<dir>', dir).replace('<tmp>', fs.realpathSync(os.tmpdir())));
+    // In braces: a path the daemon worked out, with the separators of this system. Any other is as the agent wrote it.
+    expect(t.shown()).toBe(text.replace(/\{(.*?)\}/g, (_all, file: string) => path.normalize(placed(file))).replace(/<(?:dir|root)>/g, placed));
     expect(t.record()?.channel).toBe(viewOnly ? 'none' : 'native-rpc');
   });
 
@@ -272,7 +277,7 @@ describe('a chat permission on the phone', () => {
     const asked = (index: number) => t.sessionCards()[index]?.request;
     fake.canUseTool('req-1', 'Write', { file_path: at('notes.md'), content: 'x' }, 'toolu_1');
     await until(() => !!asked(0));
-    expect(asked(0)?.links).toEqual([{ path: at('notes.md'), leadsTo: fs.realpathSync(at('a.md')) }]);
+    expect(asked(0)?.links).toEqual([{ path: at('notes.md'), leadsTo: fs.realpathSync.native(at('a.md')) }]);
     const first = asked(0)?.digest;
     fs.unlinkSync(at('notes.md'));
     fs.symlinkSync(at('b.md'), at('notes.md'));
@@ -280,7 +285,7 @@ describe('a chat permission on the phone', () => {
     expect((await t.phone())[0]).toMatchObject({ ok: false, reason: 'prompt-changed' });
     await until(() => asked(0)?.digest !== first);
     expect(t.sessionCards()).toHaveLength(1);
-    expect(asked(0)?.links).toEqual([{ path: at('notes.md'), leadsTo: fs.realpathSync(at('b.md')) }]);
+    expect(asked(0)?.links).toEqual([{ path: at('notes.md'), leadsTo: fs.realpathSync.native(at('b.md')) }]);
     t.clock.now += 2_000;
     expect(await t.desktop('req-1', 'allow')).toEqual({ ok: true });
     await until(() => fake.responses('req-1').length === 1);
@@ -290,6 +295,90 @@ describe('a chat permission on the phone', () => {
     fake.canUseTool('req-3', 'Write', { file_path: 'notes.md', content: 'x' }, 'toolu_3');
     await until(() => !!asked(2));
     for (const index of [1, 2]) expect(asked(index)).not.toHaveProperty('links');
+  });
+
+  it('shows a path in quotes as people write it, and leaves one that breaks the line to the desktop', async () => {
+    const fake = new FakeCodex();
+    const t = await chat(new CodexDriver({ command: 'codex', backend: fake.backend() }));
+    fake.request(1, 'item/commandExecution/requestApproval', { itemId: 'i1', command: 'ls', cwd: 'C:\\w\\new folder' });
+    await until(() => !!t.card());
+    expect(t.card()?.request?.text).toBe('ls\ncwd: "C:\\w\\new folder"');
+    t.clock.now += 2_000;
+    expect(await t.desktop('1', 'deny')).toEqual({ ok: true });
+    await until(() => !t.record());
+    fake.note('item/started', { item: { type: 'fileChange', id: 'fc_1', status: 'inProgress', changes: [{ path: path.join(dir, 'a\nb.txt'), kind: { type: 'delete' }, diff: 'x\n' }] } });
+    fake.request(2, 'item/fileChange/requestApproval', { itemId: 'fc_1' });
+    await until(() => !!t.record());
+    expect(t.shown()).toBe('Delete "a[U+000A]b.txt", 1 line');
+    expect(t.record()?.channel).toBe('none');
+  });
+
+  it('takes a folder that is a junction for a link', async () => {
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), 'chatv2-other-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'real'));
+      fs.symlinkSync(path.join(dir, 'real'), path.join(dir, 'in'), 'junction');
+      fs.symlinkSync(other, path.join(dir, 'out'), 'junction');
+      fs.symlinkSync(path.join(dir, 'later'), path.join(dir, 'soon'), 'junction');
+      const fake = new FakeClaude();
+      const t = await chat(new ClaudeDriver({ settingSources: 'project', command: 'claude', backend: fake.backend() }));
+      const ask = async (id: string, file: string) => {
+        fake.canUseTool(id, 'Write', { file_path: file, content: 'x' }, `toolu_${id}`);
+        await until(() => !!t.record());
+        t.clock.now += 2_000;
+        const seen = { shown: t.shown(), channel: t.record()?.channel, links: t.sessionCards().at(-1)?.request?.links };
+        await until(() => t.sessionCards().at(-1)?.requestId === id);
+        seen.links = t.sessionCards().at(-1)?.request?.links;
+        expect(await t.desktop(id, 'deny', t.sessionCards().at(-1)?.request?.digest)).toEqual({ ok: true });
+        await until(() => !t.record());
+        return seen;
+      };
+      const at = (...names: string[]) => path.join(dir, ...names);
+      const real = (...names: string[]) => path.join(fs.realpathSync.native(dir), ...names);
+      expect(await ask('1', at('in', 'a.ts'))).toEqual({ shown: `Write ${path.normalize('in/a.ts')} → ${path.normalize('real/a.ts')}, 1 line, new file`, channel: 'native-rpc', links: [{ path: at('in', 'a.ts'), leadsTo: real('real', 'a.ts') }] });
+      expect(await ask('2', at('out', 'a.ts'))).toMatchObject({ channel: 'none', links: [{ path: at('out', 'a.ts'), leadsTo: path.join(fs.realpathSync.native(other), 'a.ts') }] });
+      expect(await ask('3', at('soon', 'a.ts'))).toMatchObject({ channel: 'native-rpc', links: [{ path: at('soon', 'a.ts'), leadsTo: real('later', 'a.ts') }] });
+    } finally { fs.rmSync(other, { recursive: true, force: true }); }
+  });
+
+  // What only Windows does with a path: drives, shares, names it reads in two ways, and no telling by case.
+  describe.runIf(process.platform === 'win32')('with the paths of win32', () => {
+    const ask = async (file: string) => {
+      fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+      fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), '{}');
+      const fake = new FakeClaude();
+      const t = await chat(new ClaudeDriver({ settingSources: 'project', command: 'claude', backend: fake.backend() }));
+      fake.canUseTool('req-1', 'Write', { file_path: file, content: 'x' }, 'toolu_1');
+      await until(() => !!t.card());
+      return { shown: t.shown(), channel: t.record()?.channel, risk: t.record()?.risk, links: t.card()?.request?.links };
+    };
+    const slashes = (file: string) => file.replaceAll('\\', '/');
+    const settings = (file: string) => ({ shown: `Write ${file}, 1 line, replaces the file`, channel: 'native-rpc', risk: 'critical', links: undefined });
+
+    it('finds a file of the folder by either separator and in any case', async () => {
+      expect(await ask(path.join(dir, '.claude', 'settings.json'))).toEqual(settings('.claude\\settings.json'));
+    });
+    it('finds it written with slashes', async () => { expect(await ask(slashes(path.join(dir, '.claude', 'settings.json')))).toEqual(settings('.claude\\settings.json')); });
+    it('finds it in another case, which is no link', async () => { expect(await ask(path.join(dir.toUpperCase(), '.CLAUDE', 'Settings.JSON'))).toEqual(settings('.CLAUDE\\Settings.JSON')); });
+    it('finds it with the drive in the other case', async () => { expect(await ask(dir[0].toLowerCase() + path.join(dir, '.claude', 'settings.json').slice(1))).toEqual(settings('.claude\\settings.json')); });
+    it.each([
+      ['another drive', () => 'Q:\\w\\a.ts'],
+      ['a folder that only starts like it', () => `${dir}-other\\a.ts`],
+      ['a path with no drive', () => '/c/w/a.ts'],
+      ['a name that ends in a dot', () => path.join(dir, '.claude', 'settings.json.')],
+      ['a stream of a file', () => `${path.join(dir, 'a.ts')}:hidden`],
+    ])('leaves %s to the desktop, as it is written', async (_name, file) => {
+      const { shown, channel } = await ask(file());
+      expect([shown?.startsWith(`Write ${file()}, 1 line`), channel]).toEqual([true, 'none']);
+    });
+    it('marks a name that Windows reads as the settings', async () => { expect((await ask(path.join(dir, '.claude', 'settings.json.'))).risk).toBe('critical'); });
+    it('does not look at a share before the request is answered', async () => {
+      const looked = ['realpath', 'lstat', 'readlink'].map((name) => vi.spyOn(fsPromises, name as 'lstat'));
+      try {
+        expect(await ask('\\\\srv.invalid\\share\\a.ts')).toMatchObject({ shown: 'Write \\\\srv.invalid\\share\\a.ts, 1 line, may replace a file', channel: 'none' });
+        expect(looked.flatMap((spy) => spy.mock.calls.map(([file]) => String(file))).filter((file) => file.includes('srv.invalid'))).toEqual([]);
+      } finally { for (const spy of looked) spy.mockRestore(); }
+    });
   });
 
   it.each([['inside the folder', true], ['out of it, which only the desktop may allow', false]])('asks the desktop again when a link that leads %s has changed', async (_name, inside) => {
@@ -314,7 +403,7 @@ describe('a chat permission on the phone', () => {
       await until(() => t.card()?.request?.digest !== first);
       expect(t.sessionCards()).toHaveLength(1);
       expect(t.registry.list().pending).toHaveLength(1);
-      expect(t.card()?.request?.links).toEqual([{ path: link, leadsTo: path.join(fs.realpathSync(path.dirname(at('a.md'))), 'new.md') }]);
+      expect(t.card()?.request?.links).toEqual([{ path: link, leadsTo: path.join(fs.realpathSync.native(path.dirname(at('a.md'))), 'new.md') }]);
       // The same again, or a file made meanwhile, is no change.
       fs.writeFileSync(at('new.md'), 'x');
       t.clock.now += 2_000;
@@ -323,19 +412,48 @@ describe('a chat permission on the phone', () => {
     } finally { fs.rmSync(other, { recursive: true, force: true }); }
   });
 
-  it('does not hold a desktop allow up when the disk does not answer in time', async () => {
+  it('says when the disk does not answer in time, and does not hold a desktop allow up', async () => {
     const fake = new FakeClaude();
-    const t = await chat(new ClaudeDriver({ settingSources: 'project', command: 'claude', backend: fake.backend() }));
-    fake.canUseTool('req-1', 'Write', { file_path: path.join(dir, 'a.md'), content: 'x' }, 'toolu_1');
-    await until(() => !!t.card());
-    t.clock.now += 2_000;
+    const t = await chat(new ClaudeDriver({ settingSources: 'project', command: 'claude', backend: fake.backend() }), 20);
     const stuck = vi.spyOn(fsPromises, 'realpath').mockImplementation(() => new Promise(() => undefined));
     try {
-      const started = Date.now();
+      fake.canUseTool('req-1', 'Write', { file_path: path.join(dir, 'a.md'), content: 'x' }, 'toolu_1');
+      await until(() => !!t.card());
+      expect(t.card()?.request).toMatchObject({ complete: false, incomplete: ['links-unchecked'] });
+      // Where it leads is not known, so a phone may only deny it.
+      expect(t.record()?.channel).toBe('none');
+      t.clock.now += 2_000;
       expect(await t.desktop('req-1', 'allow')).toEqual({ ok: true });
-      expect(Date.now() - started).toBeLessThan(3_000);
       expect(stuck).toHaveBeenCalled();
     } finally { stuck.mockRestore(); }
+  });
+
+  it('looks each folder up once for all the files in it', async () => {
+    const fake = new FakeCodex();
+    const t = await chat(new CodexDriver({ command: 'codex', backend: fake.backend() }));
+    const looked = vi.spyOn(fsPromises, 'realpath');
+    try {
+      const changes = Array.from({ length: 500 }, (_, i) => ({ path: path.join(dir, 'not', 'there', `file-${i}.ts`), kind: { type: 'add' }, diff: 'x\n' }));
+      fake.note('item/started', { item: { type: 'fileChange', id: 'fc_1', status: 'inProgress', changes } });
+      fake.request(1, 'item/fileChange/requestApproval', { itemId: 'fc_1' });
+      await until(() => !!t.card(), 60_000);
+      expect(looked.mock.calls.length).toBeLessThan(10);
+    } finally { looked.mockRestore(); }
+  });
+
+  // The disks of these systems do not tell case apart, so the link is made up.
+  it.runIf(process.platform !== 'linux')('takes a link to a name that differs by case alone for a link', async () => {
+    const [written, real] = [path.join(dir, 'notes.md'), path.join(fs.realpathSync.native(dir), 'Notes.md')];
+    fs.writeFileSync(real, 'x');
+    const ask = async (link: boolean) => {
+      const spy = vi.spyOn(fsPromises, 'lstat').mockResolvedValue({ isSymbolicLink: () => link } as fs.Stats);
+      try {
+        const write = { kind: 'permission', request: { text: '' }, files: { edits: [{ kind: 'write', path: written, added: 1 }], rest: [] } };
+        return (await phoneRequest(write as unknown as Parameters<typeof phoneRequest>[0], dir, 120_000)).links;
+      } finally { spy.mockRestore(); }
+    };
+    expect(await ask(true)).toEqual([{ path: written, leadsTo: real }]);
+    expect(await ask(false)).toEqual([]);
   });
 
   it('takes the allow away when the same line now leads out of the folder', async () => {
@@ -363,7 +481,7 @@ describe('a chat permission on the phone', () => {
     const t = await chat(new ClaudeDriver({ settingSources: 'project', command: 'claude', backend: fake.backend() }));
     fake.canUseTool('req-1', 'Write', { file_path: `${dir}/notes.md`, content: '{}' }, 'toolu_1');
     await until(() => !!t.card());
-    expect(t.shown()).toBe('Write notes.md → .claude/settings.json, 1 line, replaces the file');
+    expect(t.shown()).toBe(`Write notes.md → ${path.normalize('.claude/settings.json')}, 1 line, replaces the file`);
     expect(t.record()).toMatchObject({ channel: 'native-rpc', risk: 'critical' });
     t.clock.now += 2_000;
     expect(await t.desktop('req-1', 'deny')).toEqual({ ok: true });
@@ -435,6 +553,35 @@ describe('a chat permission on the phone', () => {
     expect(t.record()).toMatchObject({ channel: 'native-rpc', summary: 'Write a.txt, 1 line, new file ↵ Move old.txt to b.txt, +1 −1, replaces the file ↵ Delete c.txt, 2 lines' });
     expect(t.record()).not.toHaveProperty('risk');
   });
+
+  it('shows a phone a set of many files, and past its own limit leaves the allow to the desktop', async () => {
+    const fake = new FakeCodex();
+    const t = await chat(new CodexDriver({ command: 'codex', backend: fake.backend() }));
+    const ask = async (id: number, count: number) => {
+      const changes = Array.from({ length: count }, (_, i) => ({ path: `${dir}/src/file-${i}.ts`, kind: { type: 'add' }, diff: 'x\n' }));
+      fake.note('item/started', { item: { type: 'fileChange', id: `fc_${id}`, status: 'inProgress', changes } });
+      fake.request(id, 'item/fileChange/requestApproval', { itemId: `fc_${id}` });
+      await until(() => !!t.record() && t.sessionCards().length === id, 60_000);
+      t.clock.now += 2_000;
+    };
+    await ask(1, 40);
+    expect(t.shown()?.split('\n')).toEqual(Array.from({ length: 40 }, (_, i) => `Write ${path.normalize(`src/file-${i}.ts`)}, 1 line, new file`));
+    expect(t.record()?.channel).toBe('native-rpc');
+    expect(t.record()?.summary).toHaveLength(201);
+    expect((await t.phone())[0]).toMatchObject({ ok: true });
+    await until(() => !t.record());
+
+    await ask(2, 3_000);
+    expect(t.record()?.channel).toBe('none');
+    expect(t.shown()?.endsWith('…')).toBe(true);
+    const asked = t.sessionCards()[1];
+    expect(asked?.request).toMatchObject({ complete: true });
+    expect(asked?.request).not.toHaveProperty('incomplete');
+    expect(asked?.request?.bytes).toBeGreaterThan(asked?.request?.text.length ?? 0);
+    expect(await t.desktop('2', 'allow', asked?.request?.digest)).toEqual({ ok: true });
+    await until(() => fake.replies(2).length === 1, 60_000);
+    expect(fake.replies(2)[0].result).toEqual({ decision: 'accept' });
+  }, 120_000);
 
   it.each([[null, false], ['/srv', true]])('a Codex file change with grantRoot %s: view-only is %s', async (grantRoot, viewOnly) => {
     const fake = new FakeCodex();

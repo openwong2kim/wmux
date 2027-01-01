@@ -584,6 +584,32 @@ describe('what the card shows', () => {
     expect([q('[data-destructive]'), q('[data-leads-to]')]).toEqual([null, null]);
   });
 
+  it('shows a Windows path with single backslashes, also in quotes, next to where it leads', async () => {
+    const write = (file_path: string, over: Partial<ApprovalRequest> = {}) => asks(JSON.stringify({ file_path, content: 'x' }, null, 2), { tool: 'Write', ...over });
+    const shown = () => q('[data-field="file_path"] .wmux-chatv2-field-value')!.textContent;
+    await show(write('C:\\w\\a.md'));
+    expect([shown(), q('[data-destructive]')]).toEqual(['C:\\w\\a.md', null]);
+    await show(write('C:\\w\\a.md '));
+    expect(shown()).toBe('"C:\\w\\a.md "');
+    for (const [path, as] of [['/w/a\n', '"/w/a[U+000A]"'], ['/w/a\t', '"/w/a[U+0009]"']]) {
+      await show(write(path));
+      expect(shown()).toBe(as);
+    }
+    await show(write('C:/w/notes.md', { links: [{ path: 'C:/w/notes.md', leadsTo: 'C:\\w\\.claude\\settings.json' }] }));
+    expect(shown()).toBe('C:/w/notes.md → C:\\w\\.claude\\settings.json');
+    expect(q('[data-destructive]')).not.toBeNull();
+    await show(asks('Delete C:\\w\\.git\\hooks\\pre-commit\n-x', { tool: 'Edit' }));
+    expect(q('[data-destructive]')).not.toBeNull();
+  });
+
+  it('says when where linked files lead could not be checked, and may be allowed as before', async () => {
+    const request = asks(JSON.stringify({ file_path: '/repo/notes.md', content: 'x' }, null, 2), { tool: 'Write', complete: false, incomplete: ['links-unchecked'] });
+    await show(request);
+    expect(notes()).toEqual(['Where linked files lead could not be checked.']);
+    expect(endMatters(request, request.text)).toBe(false);
+    expect(step()).toBe('allow');
+  });
+
   it('looks for a destructive command in all of the text once it is there', async () => {
     const long = `${'echo a\n'.repeat(60)}rm -rf build`;
     onReadBody.mockResolvedValueOnce({ text: long });

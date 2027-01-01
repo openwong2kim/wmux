@@ -874,6 +874,7 @@ export const ja = {
   'chat2.requestUnknownField': "このバージョンの wmux が知らない項目があります。",
   'chat2.requestMayCarry': "追加の権限を得るか、サンドボックスの外で動くかは、エージェントが示していません。",
   'chat2.requestTooLong': "削除されるファイルが長すぎるため、内容は表示されません。",
+  'chat2.requestLinksUnchecked': "リンクされたファイルの実際の場所を確認できませんでした。",
   'chat2.windowsLineEnds': "Windows の改行",
   'chat2.readOn': "最後まで見る",
   'chat2.linesBelow.one': "下にあと1行あります",

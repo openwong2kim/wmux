@@ -523,6 +523,7 @@ export const en = {
   'chat2.requestUnknownField': "Has a part this version of wmux does not know.",
   'chat2.requestMayCarry': "The agent does not say whether this also gets extra permissions or leaves the sandbox.",
   'chat2.requestTooLong': "The deleted file is too long to show here.",
+  'chat2.requestLinksUnchecked': "Where linked files lead could not be checked.",
   'chat2.windowsLineEnds': "Windows line ends",
   'chat2.readOn': "Read to the end",
   'chat2.linesBelow.one': "1 more line below",

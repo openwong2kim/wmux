@@ -3,8 +3,9 @@
 // from the input the agent sent, never from the agent's own words about it
 // (`description`, `reason`); this file adds what names that text.
 import { createHash } from 'node:crypto';
-import { CHATV2_APPROVAL_REQUEST_MAX_BYTES, CHATV2_APPROVAL_REQUEST_MAX_LINES, utf8Bytes } from '../../../shared/chatv2/limits';
+import { CHATV2_APPROVAL_REQUEST_BYTES, CHATV2_APPROVAL_REQUEST_MAX_BYTES, CHATV2_APPROVAL_REQUEST_MAX_LINES, utf8Bytes } from '../../../shared/chatv2/limits';
 import type { ApprovalIncomplete, ApprovalRequest } from '../../../shared/chatv2/session';
+import { isSelfRunningPath } from '../../../shared/selfRunningPaths';
 
 /** One request as a driver writes it out. `incomplete` empty: the text is all of it. */
 export interface ApprovalText {
@@ -57,10 +58,25 @@ export function approvalRequest(written: ApprovalText, card: { requestId: string
   return { tool, text, ...flags, bytes, digest };
 }
 
-/** `request` with the links its files lead through, which its digest covers as well. */
-export function withLinks(request: ApprovalRequest, links: NonNullable<ApprovalRequest['links']>): ApprovalRequest {
-  if (!links.length) return request;
-  return { ...request, links, digest: createHash('sha256').update(JSON.stringify([request.digest, links])).digest('hex') };
+/**
+ * `request` with the links its files lead through, which its digest covers as
+ * well. They go out with every block, so very many are cut, files that run by
+ * themselves last, and the request says that a part is missing. `late`: where some lead is
+ * not known, and it says that.
+ */
+export function withLinks(request: ApprovalRequest, links: NonNullable<ApprovalRequest['links']>, late = false): ApprovalRequest {
+  if (!links.length && !late) return request;
+  const ranked = [...links.filter((link) => isSelfRunningPath(link.leadsTo)), ...links.filter((link) => !isSelfRunningPath(link.leadsTo))];
+  let bytes = 0;
+  const kept = ranked.filter((link) => (bytes += utf8Bytes(JSON.stringify(link))) <= CHATV2_APPROVAL_REQUEST_BYTES);
+  const cut = kept.length < links.length;
+  const why: ApprovalIncomplete[] = [...(cut ? ['missing' as const] : []), ...(late ? ['links-unchecked' as const] : [])];
+  return {
+    ...request,
+    ...(links.length ? { links: cut ? kept : links } : {}),
+    ...(why.length ? { complete: false, incomplete: [...new Set([...(request.incomplete ?? []), ...why])] } : {}),
+    digest: createHash('sha256').update(JSON.stringify([request.digest, links, late])).digest('hex'),
+  };
 }
 
 /** Stands for a value that could not be written out. */
