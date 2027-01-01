@@ -45,6 +45,7 @@ export function DeckDecisionCard({
   workspaceId,
   onPendingChange,
   bare = false,
+  words,
   t: tProp,
 }: {
   api?: DeckDecisionApi;
@@ -58,6 +59,9 @@ export function DeckDecisionCard({
   /** Inside a row that already draws the needs-you boundary (a room's
    *  question card): no box and no eyebrow of its own. */
   bare?: boolean;
+  /** Drawn in place of the question and its context: the card's own words in
+   *  the reader's language, which the stored decision does not have. */
+  words?: React.ReactNode;
   t?: (key: string) => string;
 }): React.ReactElement | null {
   const t = tProp ?? (() => '');
@@ -161,7 +165,7 @@ export function DeckDecisionCard({
       {!bare && <div className="text-[11px] font-mono uppercase tracking-wider text-[var(--accent-yellow)]" {...tokenAttrs('warning', 'text')}>
         {t('deck.decisionEyebrow') || 'Decision needed'}
       </div>}
-      <div
+      {words ?? <><div
         className="text-[13px] font-semibold text-[var(--text-main)] leading-relaxed"
         {...tokenAttrs('textMain', 'text')}
       >
@@ -174,7 +178,7 @@ export function DeckDecisionCard({
         >
           {decision.context}
         </div>
-      )}
+      )}</>}
       {decision.options.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {decision.options.map((opt) => (
