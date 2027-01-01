@@ -1359,8 +1359,9 @@ What `/api/approvals` carries for this kind:
 Never `options` or `screenTail`. A record is **answerable** only when all of
 this holds when it is created:
 
-- the dialog is the ACTIVE one, it offers a plain `Yes`, and no row of it was
-  cut by the TUI (a row ending in `…`);
+- the dialog is the ACTIVE one, it offers exactly one plain `Yes`, no row of it
+  was cut by the TUI (a row ending in `…`), and the daemon's read saw every cell
+  of it (in a long session, output may be gone from the buffer it reads);
 - it is bound to the tool call the agent actually made, with the same tool and
   exactly the command the dialog shows, however long — either
   - by the pane's own Claude transcript: that call is its latest `tool_use`
@@ -1386,7 +1387,10 @@ this holds when it is created:
   calls, and the transcript window read shows where the batch starts), at
   least one command row is still on screen and is the tail of that
   call's command, and the question row and every option row down to the footer
-  are on screen. If the option row to press is off screen the dialog is not
+  are on screen. The call's input may then hold nothing but `command`,
+  `description`, `timeout`, `run_in_background` and `dangerouslyDisableSandbox`;
+  the last one makes the record `risk: "critical"`, as the title does when it is
+  on screen. If the option row to press is off screen the dialog is not
   active and the record is informational.
 
 There is no length limit any more: a command longer than the 200-character
@@ -1736,7 +1740,7 @@ there before writing.
 | 200 | `{state, durable}` | Answered. `durable: false` means the keystroke landed but the record did not survive — the answer is real, the history will not show it. Do **not** retry |
 | 400 | `{error: 'invalid-choice-key'}` | A supplied choice key is malformed or was attached to `deny`. Nothing is sent |
 | 409 | `{error: 'already-resolved', resolvedBy}` | Another surface won. `resolvedBy` names it (`operator`, or `device <name> (<id>)`) |
-| 409 | `{error: 'prompt-changed'}` | The question is on screen but its options do not all read back, or the pane took a key, a click or a new PTY between the daemon's screen read and its write (or kept drawing through two reads). Nothing typed; still pending — ask again |
+| 409 | `{error: 'prompt-changed'}` | The question is on screen but its options do not all read back, or it is not the dialog that is up, or the pane took a key, a click or a new PTY between the daemon's screen read and its write (or kept drawing through two reads). Nothing typed; still pending — ask again |
 | 410 | `{error: 'expired' \| 'prompt-gone', state?}` | The request outlived its usefulness, or its question left the screen (including a different dialog in its place). Stop showing it |
 | 422 | `{error: 'invalid-choice-key'}` | The `choiceKey` does not belong to this request's choices, or the option is not visible on screen. The request is still pending — retry with a valid key or omit `choiceKey` |
 | 501 | `{error: 'unsupported-agent', reason: 'unsupported-agent'}` | No keystroke map for this agent. Still answerable at the desktop — do not expire it locally |
