@@ -1332,6 +1332,8 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       expect(stored((await card('What the sign-in showed')).card.id)).toMatchObject({ botId: a.id, tainted: true, signedIn: true });
       s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title: 'Private figures' });
       expect((handleRoomSearch({ query: 'figures' }, asBot(b), s.deps) as { hits: unknown[] }).hits).toHaveLength(1);
+      expect(conversationMarks(b.id)).toEqual(clean);
+      await handleRoomSearch({ query: 'figures', outside: true }, asBot(b), s.deps);
       expect(conversationMarks(b.id)).toEqual({ tainted: true, signedIn: true });
       // What it wrote in a wake's own conversation it reads unmarked.
       endConversation(a.id);
@@ -1598,7 +1600,7 @@ describe('whose thread a bot reads', () => {
     const main = (threadId: ThreadId, title: string, refs: RoomCard['refs']) => s.writer.append({ workspaceId: 'ws1', threadId, kind: 'fact', actor: { kind: 'system' }, title, refs })!;
     const all = (b: BotProfile, ws?: string) => titles(handleRoomRead(ws ? { workspaceId: ws } : {}, asBot(b), s.deps));
     // Which cards it finds; the words of some are left out (outside).
-    const find = (b: BotProfile) => (handleRoomSearch({ query: 'plum' }, asBot(b), s.deps) as { hits: Array<{ cardId: string }> }).hits.map((h) => s.writer.get('ws1', h.cardId)?.title);
+    const find = (b: BotProfile) => (handleRoomSearch({ query: 'plum' }, asBot(b), s.deps) as { hits: Array<{ cardId: string }> }).hits.map((h) => s.writer.get('ws1', h.cardId)?.title).reverse();
     const read = (b: BotProfile, threadId: ThreadId, more: Record<string, unknown> = {}) => handleRoomRead({ threadId, ...more }, asBot(b), s.deps);
     return { s, out, one, two, hq, live, group, say, main, all, find, read };
   }
