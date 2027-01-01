@@ -78,6 +78,7 @@
 
 import crypto from 'node:crypto';
 import { withoutSessionName } from './askPicker';
+import { UNKNOWN_CELL } from '../sessionTextReplay';
 import { screenReaderKeyRow, type ScreenReaderKeyRow } from './screenReaderKeyRow';
 
 /** One grid row: plain text, or a text snapshot row with its soft-wrap flag. */
@@ -268,9 +269,16 @@ const indentOf = (row: string): number => row.length - row.trimStart().length;
 /** Whitespace runs collapsed to one space, trimmed: the unit both the display and the hash use. */
 export const normalizePromptText = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
+/** `unknown`: plain `rows` with UNKNOWN_CELL for each cell the read could not see. */
+export interface PromptParseOpts { cols?: number; unknown?: readonly string[] }
+
+/** Is a cell unseen from row `from` down to the grid's end? Such a dialog reads as cut. */
+const unseenFrom = (opts: PromptParseOpts, from: number): boolean =>
+  opts.unknown?.slice(Math.max(0, from)).some((row) => row.includes(UNKNOWN_CELL)) === true;
+
 export function parseTerminalPrompt(
   rows: readonly PromptRow[],
-  opts: { cols?: number } = {},
+  opts: PromptParseOpts = {},
 ): ParsedTerminalPrompt | null {
   // The screen-reader layout is read as nothing else. Its y/n key row is the
   // folder-trust question, not a permission dialog.
@@ -365,11 +373,11 @@ export function parseTerminalPrompt(
   // dashed rule, then the reason, all at the prose indent. The rule found
   // above is then the box's LOWER edge, not the dialog's top.
   const boxed = top >= 0 ? boxedCommand(lines, top - 1, questionStart, isTopRule, scrolled) : null;
-  if (boxed) return parseBoxedPrompt(grid, boxed, questionStart, fullQuestion, fullOptions, activity);
+  if (boxed) return parseBoxedPrompt(grid, boxed, questionStart, fullQuestion, fullOptions, activity, unseenFrom(opts, boxed.top));
   const drawn = lines.slice(topRuleFound ? top : 0, questionStart).filter((line) => line.trim().length > 0);
   const autoDeny = trailingAutoDeny(grid, topRuleFound ? top : 0, questionStart, indentOf(lines[questionStart]!));
   const body = autoDeny ? drawn.slice(0, drawn.length - autoDeny.rows) : drawn;
-  const bodyCut = body.some((line) => CUT_ROW.test(line));
+  const bodyCut = body.some((line) => CUT_ROW.test(line)) || unseenFrom(opts, topRuleFound ? top - 1 : 0);
   const cut = bodyCut || fullOptions.some((o) => o.cut);
   // The prose indent. With the top rule on screen it is the body's own
   // minimum; with the top cut off, the visible rows may all be command rows,
@@ -397,7 +405,7 @@ export function parseTerminalPrompt(
       fullTitle === undefined && fullCommand.length === 0 && reasonParts.length === 0
       // With the top rule cut off, the first prose row is still the title
       // when it reads like one ("Bash command"): never folded into the reason.
-      && (topRuleFound || toolFromDialogTitle(normalizePromptText(line)) !== undefined)
+      && (topRuleFound || readsAsTitle(line))
     ) {
       fullTitle = normalizePromptText(line);
     } else {
@@ -555,6 +563,7 @@ function parseBoxedPrompt(
   fullQuestion: string,
   fullOptions: ParsedOption[],
   activity: Activity,
+  unseen: boolean,
 ): ParsedTerminalPrompt {
   const { lines } = grid;
   const nonBlank = (from: number, to: number): string[] =>
@@ -565,7 +574,7 @@ function parseBoxedPrompt(
   // rows after it as the description.
   let head = box.upper < 0 ? [] : nonBlank(box.top + 1, box.upper);
   if (!topRuleFound) {
-    const t = head.findIndex((line) => toolFromDialogTitle(normalizePromptText(line)) !== undefined);
+    const t = head.findIndex(readsAsTitle);
     head = t >= 0 ? head.slice(t) : [];
   }
   const commandRows = nonBlank(box.upper + 1, box.lower).map((line) => normalizePromptText(line.trim().replace(GUTTER, '')));
@@ -576,7 +585,7 @@ function parseBoxedPrompt(
   const autoDeny = trailingAutoDeny(grid, box.lower + 1, questionStart, indentOf(lines[questionStart]!));
   const reasonRows = underBox.slice(0, underBox.length - (autoDeny?.rows ?? 0))
     .map((line) => normalizePromptText(line.trim().replace(GUTTER, '')));
-  const bodyCut = [...head, ...nonBlank(box.upper + 1, questionStart)].some((line) => CUT_ROW.test(line));
+  const bodyCut = unseen || [...head, ...nonBlank(box.upper + 1, questionStart)].some((line) => CUT_ROW.test(line));
   const cut = bodyCut || fullOptions.some((o) => o.cut);
   let truncated = false;
   const cap = (text: string): string => {
@@ -788,7 +797,7 @@ const hashParts = (parts: unknown): string => crypto
  */
 export function parsePlanPrompt(
   rows: readonly PromptRow[],
-  _opts: { cols?: number } = {},
+  opts: PromptParseOpts = {},
 ): ParsedTerminalPrompt | null {
   const lines = logicalRows(rows);
   // The LAST row ending the question is the live dialog. The TUI may wrap the
@@ -812,7 +821,7 @@ export function parsePlanPrompt(
   if (q < 0) return null;
   const fullQuestion = normalizePromptText(lines.slice(questionStart, q + 1).join(' '));
 
-  let cut = false;
+  let cut = unseenFrom(opts, questionStart - 1);
   const fullOptions: Array<{ key: string; label: string; selected: boolean }> = [];
   let feedbackIndex = -1;
   let after = q + 1;
@@ -937,8 +946,9 @@ export function decisionForChoiceLabel(label: string): 'approve' | 'deny' | null
  * Only the plain Yes and a plain No (`No`, or `No, …`) are ever answerable.
  * Anything that writes a lasting rule — "Yes, and don't ask again for …
  * commands", "always", "for this session" — or switches the permission mode
- * ("Yes, and switch to auto mode") stays display-only. No plain Yes, or a row
- * the TUI cut: not answerable. One cut is let through: an option whose
+ * ("Yes, and switch to auto mode") stays display-only. No plain Yes, two of
+ * them, a row the TUI cut or one with a cell the read could not see: not
+ * answerable. One cut is let through: an option whose
  * VISIBLE text already says it writes a lasting rule or switches the mode
  * (WebSearch's `2. Yes, and don't ask again for Web Search commands in
  * <cwd>…`). It is never offered and its key never pressed, and its cut label
@@ -970,9 +980,9 @@ export function terminalPromptAnswerability(
       return decision === 'approve' || (decision === 'deny' && !yesOnly);
     })
     .map((o) => ({ key: o.key, label: o.label.trim() }));
-  const hasYes = choices.some((c) => decisionForChoiceLabel(c.label) === 'approve');
+  const oneYes = choices.filter((c) => decisionForChoiceLabel(c.label) === 'approve').length === 1;
   const blockingCut = parsed.bodyCut || parsed.options.some((o) => o.cut && !saysLastingOrModeSwitch(o.label));
-  const answerable = hasYes && !blockingCut;
+  const answerable = oneYes && !blockingCut;
   return { answerable, choices: answerable ? choices : [] };
 }
 
@@ -1019,6 +1029,15 @@ export function toolFromDialogTitle(title: string | undefined): string | undefin
   const m = COMMAND_TITLE.exec(toolTitle(title));
   return m ? m[1] : TITLED_TOOLS.get(toolTitle(title));
 }
+
+/** Any "<Tool> command" title, one with words this version does not know after it included: that one names no tool. */
+const COMMAND_TITLE_START = /^\w[\w-]* command(?: ·| \()/i;
+
+/** With the dialog's top rule off the screen, is this row still its title? */
+const readsAsTitle = (row: string): boolean => {
+  const text = normalizePromptText(row);
+  return toolFromDialogTitle(text) !== undefined || COMMAND_TITLE_START.test(text);
+};
 
 /** The title says Claude runs this call outside its sandbox ("Bash command (unsandboxed)" or "Bash command · unsandboxed"). */
 export function titleSaysUnsandboxed(title: string | undefined): boolean {
