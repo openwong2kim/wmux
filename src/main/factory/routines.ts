@@ -1368,15 +1368,22 @@ export class RoutineStore {
         workspaceId: bot.workspaceId,
         reason: { kind: 'routine', routineId: r.id, dueAt, ...(r.schedule.kind === 'files' ? { files: true as const } : {}) },
         priority: 2,
-        // One started by new files talks with the owner alone.
-        // So does one whose thread is no longer the bot's to post in.
-        threadId: r.schedule.kind === 'files' || (r.threadId && this.deps.mayPost?.(bot, r.threadId) === false) ? dmThreadId(r.botId) : r.threadId ?? GENERAL_THREAD,
+        threadId: this.threadOf(r),
       });
       return !!item;
     } catch (err) {
       this.log(`wake for routine ${r.id} not queued: ${String(err)}`);
       return false;
     }
+  }
+
+  /** Where a routine runs and is told of. One started by new files talks with
+   *  the owner alone; so does one whose thread is no longer the bot's to post
+   *  in. */
+  private threadOf(r: StoredRoutine): ThreadId {
+    const thread = (r.threadId ?? GENERAL_THREAD) as ThreadId;
+    const closed = r.threadId !== undefined && this.deps.mayPost?.({ id: r.botId, workspaceId: r.workspaceId }, thread) === false;
+    return r.schedule.kind === 'files' || closed ? dmThreadId(r.botId) : thread;
   }
 
   /** Whether a routine of `bot` fires now: it is on, not parked by the
@@ -1432,7 +1439,7 @@ export class RoutineStore {
     try {
       this.deps.rooms()?.append({
         workspaceId: r?.workspaceId ?? item.workspaceId,
-        threadId: (r?.threadId ?? item.threadId ?? GENERAL_THREAD) as ThreadId,
+        threadId: r ? this.threadOf(r) : item.threadId ?? GENERAL_THREAD,
         kind: 'routine',
         actor: { kind: 'system' },
         title: `${retried ? ROUTINE_NOT_STARTED_TITLE.again : ROUTINE_NOT_STARTED_TITLE.first}${title}`,
@@ -1451,7 +1458,7 @@ export class RoutineStore {
    *  every one says which folders they come from. */
   private card(r: StoredRoutine, actor: Party, verb: string, extra: { prompt?: true; why?: string } = {}): void {
     try {
-      const threadId = (r.schedule.kind === 'files' ? dmThreadId(r.botId) : r.threadId ?? GENERAL_THREAD) as ThreadId;
+      const threadId = this.threadOf(r);
       const replyTo = actor.kind === 'bot' ? this.deps.replyTo?.(actor.botId, r.workspaceId, threadId) : undefined;
       this.deps.rooms()?.append({
         workspaceId: r.workspaceId,

@@ -282,6 +282,10 @@ describe('RoutineStore', () => {
     if (!made.ok) throw new Error('create');
     for (const now of [true, false]) { may = now; clock += HOUR; r.store.tick(); }
     expect(r.wakes.map((w) => w.threadId)).toEqual(['group:grp-0000aaaa', `dm:${A}`]);
+    // And is told of there: a run that did not start, and a change.
+    r.store.couldNotStart({ id: 'w', botId: A, workspaceId: 'ws-1', reason: { kind: 'routine', routineId: made.routine.id, dueAt: clock }, priority: 2, enqueuedAt: 1, attempts: 0, state: 'dropped', dropped: { code: 'queue_full' } });
+    r.store.pause({ kind: 'owner' }, made.routine.id, true);
+    expect(r.cards.slice(1).map((c) => c.threadId)).toEqual([`dm:${A}`, `dm:${A}`]);
   });
 
   it('fires when due: a directed schedule.fired fact and a routine wake for its bot only; then the next slot', () => {

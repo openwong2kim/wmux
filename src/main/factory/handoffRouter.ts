@@ -347,6 +347,7 @@ export function parseHandoff(raw: unknown): Handoff | null {
     ...(h.taskStop === true && h.kind === 'ask_person' ? { taskStop: true as const, ...(notice ? { notice } : {}) } : {}),
     ...(h.kind === 'ask_person' && typeof h.ownerCardId === 'string' && ID_RE.test(h.ownerCardId) ? { ownerCardId: h.ownerCardId } : {}),
     ...(h.kind === 'ask_person' && typeof h.forHop === 'string' && ID_RE.test(h.forHop) ? { forHop: h.forHop } : {}),
+    ...(h.kind === 'ask_person' && typeof h.turnHop === 'string' && ID_RE.test(h.turnHop) ? { turnHop: h.turnHop } : {}),
     ...(typeof h.guestSourced === 'boolean' ? { guestSourced: h.guestSourced } : {}),
     ...(marks ? { marks } : {}),
     ...(h.kind === 'dispatch' ? relayNext(h.next) : {}),
@@ -1710,6 +1711,7 @@ export class HandoffRouter {
         ...(asking?.reasonKind === 'intro' ? { intro: true as const } : {}),
         ...(asking?.ownerCardId ? { ownerCardId: asking.ownerCardId } : {}),
         ...(forHop ? { forHop } : {}),
+        ...(asking?.handoffId ? { turnHop: asking.handoffId } : {}),
         // Always said: an answer to it inherits it (wakeTaint.ts).
         guestSourced: askingGuest,
         ...(marks ? { marks } : {}),

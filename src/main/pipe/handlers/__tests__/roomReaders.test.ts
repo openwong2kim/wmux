@@ -168,6 +168,11 @@ describe('who reads what in a room', () => {
     await groups.flush();
     groups.load();
     expect(reads(outsider, 'general')).toEqual([]);
+    // A second one of the same id is not loaded either.
+    const whole = { id: 'grp-0000cafe', workspaceId: 'ws1', name: 'Ship', memberIds: [member.id, other.id], threadId: 'general', createdAt: 1, updatedAt: 1 };
+    fs.writeFileSync(groupsFilePath(dir), JSON.stringify({ version: 1, migrated: true, groups: [whole, { ...whole, workspaceId: 'ws2' }] }));
+    groups.load();
+    expect([reads(member, 'general'), reads(abroad, 'general', 'ws2')]).toEqual([['plum'], []]);
     fs.writeFileSync(groupsFilePath(dir), JSON.stringify({ version: 1, migrated: true, groups: {} }));
     groups.load();
     expect(reads(abroad, 'general', 'ws2')).toEqual([]);
@@ -292,25 +297,34 @@ describe('who reads what in a room', () => {
       handoff('h-3', abroad, abroad, undefined, { ...plain, kind: 'ask_person', to: { kind: 'human' }, forHop: 'h-1' });
       handoff('h-4', abroad, abroad, undefined, { ...plain, kind: 'answer', from: { kind: 'human' }, replyTo: 'h-3' });
       started('t-3', 'h-4');
+      // Asked once that handoff had its result.
+      handoff('h-7', abroad, abroad, undefined, { ...plain, kind: 'ask_person', to: { kind: 'human' }, turnHop: 'h-1' });
+      handoff('h-8', abroad, abroad, undefined, { ...plain, kind: 'answer', from: { kind: 'human' }, replyTo: 'h-7' });
+      started('t-5', 'h-8');
       // One that came in a PR's thread: what its turn says in General is the room's.
       handoff('h-5', member, abroad, undefined, { opensThread: undefined, threadId: 'pr:github.com/acme/app#7' });
       handoff('h-6', abroad, next, undefined, { ...plain, attribution: { originator: party(member), chain: ['h-5'] } });
       started('t-4', 'h-6', next);
-      for (const id of ['t-1', 't-2', 't-3', 't-4']) write(`task:${id}` as ThreadId, `plum ${id}`, 'main', {}, 'ws2');
+      for (const id of ['t-1', 't-2', 't-3', 't-4', 't-5']) write(`task:${id}` as ThreadId, `plum ${id}`, 'main', {}, 'ws2');
       for (const id of ['h-2', 'h-6']) write('general', `plum ${id}`, 'main', { refs: { handoffId: id } }, 'ws2');
       const told = (id: string): Fact => ({ id: 'f', seq: 1, kind: 'handoff.received', at: now, dedupeKey: 'k', workspaceId: 'ws2', ref: { handoffId: id }, payload: { threadId: 'general', title: 'plum', fromWorkspaceId: 'ws2' } });
       // A plan proposed in such a turn, and in any other.
       const plan = (id?: string) => getRoomWriter()!.originInGeneral({ botId: next.id, workspaceId: 'ws2' }, 5, id);
       expect(plan('h-2')).toMatchObject({ bots: [next.id], from: 'general', ws: 'ws1', at: now });
       for (const id of [undefined, 'h-gone']) expect(plan(id)).toEqual({ bots: [next.id], from: 'general', ws: 'ws2', at: 5 });
-      for (const pruned of [false, true]) {
-        if (pruned) prune();
-        for (const id of ['t-1', 't-2', 't-3']) expect(reads(near, `task:${id}` as ThreadId, 'ws2'), id).toBe(WORK_REASON);
+      // The handoffs go before the rows of tasks still open.
+      for (const gone of ['nothing', 'handoffs', 'all']) {
+        if (gone === 'handoffs') records.handoffs.clear();
+        if (gone === 'all') prune();
+        if (gone !== 'nothing') {
+          for (const kept of [write('task:t-1', 'plum t-1', 'main', {}, 'ws2'), write('general', 'plum h-2', 'main', { refs: { handoffId: 'h-2' } }, 'ws2')]) expect(kept.work, gone).toMatchObject({ from: 'general', ws: 'ws1' });
+        }
+        for (const id of ['t-1', 't-2', 't-3', 't-5']) expect(reads(near, `task:${id}` as ThreadId, 'ws2'), id).toBe(WORK_REASON);
         expect(reads(near, 'task:t-4', 'ws2')).toEqual(['plum t-4']);
         expect(reads(near, 'general', 'ws2')).toEqual(['plum h-6']);
         expect(['h-2', 'h-6'].map((id) => ofOthersThreads(near.id)(told(id)))).toEqual([true, false]);
         // Who takes part reads it, and a Coordinator of every room.
-        for (const b of [abroad, hq]) expect(reads(b, 'task:t-1', 'ws2')).toEqual(['plum t-1']);
+        for (const b of [abroad, hq]) expect(new Set(reads(b, 'task:t-1', 'ws2'))).toEqual(new Set(['plum t-1']));
         expect(reads(next, 'task:t-2', 'ws2')).toEqual(['plum t-2']);
       }
     } finally {
@@ -430,6 +444,12 @@ describe('who reads what in a room', () => {
     expect([reads(outsider, 'plan:p-1'), reads(hq, 'plan:p-1'), reads(outsider, 'plan:p-2')]).toEqual([WORK_REASON, WORK_REASON, WORK_REASON]);
     for (const b of [member, other, hq]) expect(reads(b, 'plan:p-2')).toHaveLength(2);
     expect(reads(outsider, 'plan:p-3')).toHaveLength(2);
+    // One proposed in a piece of work keeps where that came from, when nothing is left of it.
+    handoff('h-1', member, part, `dm:${member.id}`);
+    plan('p-4', 'handoff:h-1');
+    prune();
+    for (const b of [outsider, hq]) expect(reads(b, 'plan:p-4')).toBe(WORK_REASON);
+    expect(reads(member, 'plan:p-4')).toEqual(['plum plan']);
     // Sent on to another room, it is as it is at home.
     expect(write('plan:p-1', 'plum dispatch', 'main', {}, 'ws2').work).toMatchObject({ from: `dm:${member.id}`, ws: 'ws1' });
   });

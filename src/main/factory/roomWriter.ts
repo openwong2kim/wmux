@@ -1046,7 +1046,8 @@ export class RoomWriter {
     // Its record; else what main gives (a plan's), else what an earlier card
     // of it kept, here or in the room it came from.
     const workId = workIdOf({ threadId, actor, refs });
-    const work = workId ? sanitizeWork(this.workOn(workId) ?? input.work ?? this.keptWork(workId, state)) : undefined;
+    const onRecord = workId ? this.workOn(workId) : null;
+    const work = workId ? sanitizeWork(onRecord?.from ? onRecord : (input.work && this.rooted(input.work)) ?? this.keptWork(workId) ?? onRecord) : undefined;
     // A fact delivered twice (a re-subscribe, a replay) writes one card.
     const factKey = refs?.factId ? factCardKey({ refs, threadId, kind: input.kind }) : null;
     if (factKey && state.seenFacts.has(factKey)) return null;
@@ -1356,11 +1357,11 @@ export class RoomWriter {
   }
 
   /** What a card of this work kept of it. */
-  private keptWork(threadId: ThreadId, here: RoomState): WorkRecord | undefined {
-    for (const state of new Set([here, ...this.rooms.values()])) {
+  private keptWork(threadId: ThreadId): WorkRecord | undefined {
+    for (const state of this.rooms.values()) {
       for (let i = state.cards.length - 1; i >= 0; i -= 1) {
         const c = state.cards[i];
-        if (c.work && c.threadId === threadId) return c.work;
+        if (c.work && workIdOf(c) === threadId) return c.work;
       }
     }
     return undefined;
@@ -1381,13 +1382,23 @@ export class RoomWriter {
   /** What is on record of a piece of work now, and of the work it is from. */
   private workOn(threadId: ThreadId): WorkRecord | null {
     try {
-      const work = this.opts.workOf?.(threadId) ?? null;
-      let up = work;
-      for (let n = 0; up?.from && WORK_THREAD_RE.test(up.from) && n < 8; n += 1) up = this.opts.workOf?.(up.from) ?? null;
-      return work && up && up !== work && up.from ? { ...work, root: { from: up.from, ws: up.ws, at: up.at } } : work;
+      const work = this.opts.workOf?.(threadId);
+      return work ? this.rooted(work) : null;
     } catch {
       return null;
     }
+  }
+
+  /** With where the work it is from came from: that one's record and cards may
+   *  go before this one's. */
+  private rooted(work: WorkRecord): WorkRecord {
+    let up: WorkRecord | null = work;
+    for (let n = 0; up?.from && WORK_THREAD_RE.test(up.from) && n < 8; n += 1) {
+      const next: WorkRecord | null = this.opts.workOf?.(up.from) ?? null;
+      up = next?.from ? next : this.keptWork(up.from) ?? null;
+      if (up?.root) return { ...work, root: up.root };
+    }
+    return up && up !== work && up.from ? { ...work, root: { from: up.from, ws: up.ws, at: up.at } } : work;
   }
 
   /** Which work a bot reads: all but what is known to come from another bot's

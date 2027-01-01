@@ -92,7 +92,8 @@ const invalid = (field: 'name' | 'members' | 'workspace', message: string): BotG
 export class GroupStore {
   private groups: StoredGroup[] = [];
   private migratedFlag = false;
-  /** Entries that could not be read, as they are in the file: kept there. */
+  /** Entries that could not be read or repeat an id, as they are in the file:
+   *  kept there. */
   private lost: unknown[] = [];
   private unreadable: string | null = null;
   private readonly persister: FilePersister;
@@ -127,7 +128,7 @@ export class GroupStore {
       const g = parseStoredGroup(entry);
       if (!g || this.groups.some((o) => o.id === g.id)) {
         this.log('dropped a malformed or duplicate group');
-        if (!g) this.lost.push(entry);
+        this.lost.push(entry);
         continue;
       }
       this.groups.push(g);

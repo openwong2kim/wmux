@@ -274,13 +274,15 @@ describe('handoff.send — addressee, attribution, delivery', () => {
   it('the owner\'s late answer counts as of when its question\'s turn was asked, and so does its wake', async () => {
     const lead = bot('ws1', 'lead');
     const h = await harness([lead]);
-    h.wake.id = { wakeId: 'w-1', attempt: 1, askedAt: 1_234 } as never;
+    // On a handoff that has its result: no longer the hop the answer's wake answers.
+    h.wake.id = { wakeId: 'w-1', attempt: 1, askedAt: 1_234, handoffId: 'h-0' } as never;
     const ask = await h.router.askPerson(binding(lead), { title: 'Which?', body: '' });
     if (!ask.ok) throw new Error('ask failed');
     now += 86_400_000;
     await h.router.answer(ask.handoffId, 'this one');
     const reply = h.router.list().find((r) => r.kind === 'answer');
     expect([h.router.get(ask.handoffId)?.askedAt, reply?.askedAt]).toEqual([1_234, 1_234]);
+    expect(h.router.get(ask.handoffId)).toMatchObject({ turnHop: 'h-0' });
     expect(h.wakes.at(-1)?.reason).toEqual({ kind: 'handoff', handoffId: reply?.id, askedAt: 1_234 });
   });
 
