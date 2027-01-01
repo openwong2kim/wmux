@@ -240,7 +240,7 @@ describe('PageWatch', () => {
   }
   const file = () => path.join(dir, `${ID}.json`);
   /** Nothing is kept: the next rig begins anew. */
-  const another = () => { for (const name of fs.readdirSync(dir)) fs.rmSync(path.join(dir, name)); };
+  const another = () => { for (const name of fs.readdirSync(dir)) fs.rmSync(path.join(dir, name), { recursive: true }); };
 
   it('the first look only remembers and says what; nothing new wakes nobody and says nothing', async () => {
     const r = rig();
@@ -997,6 +997,7 @@ describe('PageWatch', () => {
         for (const end = clock + ms; clock < end;) {
           clock += step;
           await w.look();
+          if (queue.list().length > 0) await queue.flush();
           await turn();
           await w.look();
         }

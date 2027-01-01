@@ -218,7 +218,8 @@ export interface PageDifference { fresh: Map<string, { line: string; at?: number
 const MOST_CELLS = 4_000_000;
 
 /** The pairs of places of the lines `a` and `b` have in common, in order: as
- *  many as there can be. */
+ *  many as there can be, and rather those without a number, so that of a name
+ *  and its price it is the price that changed. */
 function common(a: readonly string[], b: readonly string[]): Array<[number, number]> {
   let start = 0;
   while (start < a.length && start < b.length && a[start] === b[start]) start += 1;
@@ -230,7 +231,8 @@ function common(a: readonly string[], b: readonly string[]): Array<[number, numb
     const most = new Uint16Array((n + 1) * (m + 1));
     const cell = (i: number, j: number): number => i * (m + 1) + j;
     for (let i = n - 1; i >= 0; i--) {
-      for (let j = m - 1; j >= 0; j--) most[cell(i, j)] = a[start + i] === b[start + j] ? most[cell(i + 1, j + 1)] + 1 : Math.max(most[cell(i + 1, j)], most[cell(i, j + 1)]);
+      const worth = /\d/.test(a[start + i]) ? 2 : 3;
+      for (let j = m - 1; j >= 0; j--) most[cell(i, j)] = a[start + i] === b[start + j] ? most[cell(i + 1, j + 1)] + worth : Math.max(most[cell(i + 1, j)], most[cell(i, j + 1)]);
     }
     for (let i = 0, j = 0; i < n && j < m;) {
       if (a[start + i] === b[start + j]) pairs.push([start + i++, start + j++]);
