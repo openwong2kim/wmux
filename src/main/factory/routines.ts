@@ -79,6 +79,7 @@ import {
   type RoutineSchedule,
   type RoutineSetParams,
 } from '../../shared/botRoutine';
+import { localDay } from './morningSchedule';
 import { isClientId, oneLine, type RoomWriter } from './roomWriter';
 import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
@@ -119,6 +120,9 @@ export type RoutineFields = Pick<BotRoutine, 'title' | 'prompt' | 'schedule' | '
 /** A routine as stored: the shared shape plus the key it was created with. */
 interface StoredRoutine extends BotRoutine {
   clientRoutineId?: string;
+  /** The local day `nextDueAt` of a daily one is on. In another time zone it is
+   *  that day's run still, so no day runs twice or not at all. */
+  dueDay?: string;
   /** The slot of a run that has begun and not ended: a quit cut it short. */
   openRun?: number;
   /** The slot of a monthly one whose run could not start or brought nothing:
@@ -294,7 +298,8 @@ export function latestSlot(s: Timed, dueAt: number, now: number): number {
 }
 
 /** When it is due next, as a field: a `files` one never is. */
-const dueAfter = (s: RoutineSchedule, after: number): { nextDueAt?: number } => (isTimed(s) ? { nextDueAt: nextSlot(s, after) } : {});
+const dueAfter = (s: RoutineSchedule, after: number): { nextDueAt?: number; dueDay?: string } => (isTimed(s) ? dueOn(s, nextSlot(s, after)) : {});
+const dueOn = (s: Timed, at: number): { nextDueAt: number; dueDay?: string } => ({ nextDueAt: at, ...(s.kind === 'daily' ? { dueDay: localDay(at) } : {}) });
 
 /** Whether it stands in routines-more.json: 4.21.0 does not know its kind. */
 const isMore = (s: RoutineSchedule): boolean => !['interval', 'daily', 'once', 'files'].includes(s.kind);
@@ -379,7 +384,7 @@ function parseStored(raw: unknown): StoredRoutine | null {
     createdAt: r.createdAt as number,
     updatedAt: r.updatedAt as number,
     ...(Number.isSafeInteger(r.lastFiredAt) ? { lastFiredAt: r.lastFiredAt as number } : {}),
-    ...((r.state === 'active' ? schedule.kind !== 'files' : schedule.kind === 'monthly' && paused?.reason === 'park') && Number.isSafeInteger(r.nextDueAt) ? { nextDueAt: r.nextDueAt as number } : {}),
+    ...((r.state === 'active' ? schedule.kind !== 'files' : schedule.kind === 'monthly' && paused?.reason === 'park') && Number.isSafeInteger(r.nextDueAt) ? { ...(isTimed(schedule) ? dueOn(schedule, r.nextDueAt as number) : {}), ...(schedule.kind === 'daily' && typeof r.dueDay === 'string' && /^\d{4}-\d\d-\d\d$/.test(r.dueDay) ? { dueDay: r.dueDay } : {}) } : {}),
     ...(isClientId(r.clientRoutineId) ? { clientRoutineId: r.clientRoutineId } : {}),
     ...(r.author === 'owner' ? { author: 'owner' as const } : {}),
     ...(web ? { web } : {}),
@@ -404,6 +409,7 @@ function publicCopy(r: StoredRoutine): BotRoutine {
   };
   delete out.clientRoutineId;
   delete out.openRun;
+  delete out.dueDay;
   delete out.owed;
   delete out.trouble;
   return out;
@@ -581,11 +587,15 @@ export class RoutineStore {
     await write();
   }
 
-  /** A monthly slot still to come is at the local time here, also when it was
-   *  worked out in another time zone. Returns whether it moved. */
+  /** The next slot of a daily one, and of a monthly one that is still to come, is
+   *  at the local time here, also when it was worked out in another time zone.
+   *  Returns whether it moved. */
   private toLocal(r: StoredRoutine): boolean {
-    if (r.schedule.kind !== 'monthly' || r.nextDueAt === undefined || r.nextDueAt <= this.now()) return false;
-    const at = nearestMonthly(r.schedule, r.nextDueAt);
+    const { schedule } = r;
+    if (r.nextDueAt === undefined) return false;
+    let at = r.nextDueAt;
+    if (schedule.kind === 'daily' && r.dueDay) at = dailyAt(new Date(`${r.dueDay}T12:00`).getTime(), 0, schedule);
+    else if (schedule.kind === 'monthly' && r.nextDueAt > this.now()) at = nearestMonthly(schedule, r.nextDueAt);
     if (at === r.nextDueAt) return false;
     r.nextDueAt = at;
     return true;
@@ -1293,7 +1303,7 @@ export class RoutineStore {
       // The latest slot due is the one that fires; the next is the slot
       // after it (after now, on the routine's own grid).
       const dueAt = latestSlot(r.schedule, r.nextDueAt, now);
-      r.nextDueAt = nextSlot(r.schedule, r.schedule.kind === 'monthly' ? nearestMonthly(r.schedule, dueAt) : dueAt);
+      Object.assign(r, dueAfter(r.schedule, r.schedule.kind === 'monthly' ? nearestMonthly(r.schedule, dueAt) : dueAt));
       if (r.schedule.kind === 'monthly' && !runner && now - dueAt <= MONTHLY_GRACE_MS) {
         r.nextDueAt = dueAt;
         continue;

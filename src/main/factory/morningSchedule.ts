@@ -31,6 +31,14 @@ export function localDay(t: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/** Whether the local day `day` is still to be done after the last one that was.
+ *  Further west the date goes back, and a day that was done is not done twice.
+ *  A last one further ahead than any two time zones are apart was kept while the
+ *  clock was wrong. Pure. */
+export function dayToDo(day: string, last: string | null | undefined, now: number): boolean {
+  return !last || day > last || last > localDay(now + 2 * 24 * 3_600_000);
+}
+
 /** How long after the hour a report fires without a handled previous day. */
 export const MORNING_GRACE_MS = 2 * 3_600_000;
 
@@ -58,7 +66,7 @@ export function morningDecision(
   const hour = settings.morning.hour;
   if (!settings.morning.weekdays.includes(d.getDay()) || d.getHours() < hour) return null;
   const day = localDay(now);
-  if (day === lastDay) return null;
+  if (!dayToDo(day, lastDay, now)) return null;
   // The previous scheduled day was handled: a late open today catches up.
   if (lastDay !== null && lastDay === previousMorningDay(settings.morning.weekdays, now)) return { day, fire: true };
   const start = new Date(d.getFullYear(), d.getMonth(), d.getDate(), hour).getTime();
