@@ -26,12 +26,12 @@
 import { neutralName } from '../../shared/typedLineName';
 import { BOT_WORKER_MESSAGE_LIMITS, type BotWorkerMessageResult } from '../../shared/bot';
 import { isRemoteTask, type LedgerEntry } from '../../shared/ledger';
+import { gateStopRefusal } from './gateStop';
 import { getWorkerResumePorts, resumeLineFor } from './workerReclaim';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, runningWakeTainted, type GuestProvenance } from './wakeTaint';
 import { askWorkerWords, type WordsTask } from './keyAsk';
 import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from './keyPermits';
 import { currentWakeId } from './wakeQueue';
-import { gateStopRefusal } from './gateStop';
 import { FOLDERS_NOT_WRITTEN, conversationMarks, conversationSignedIn, foldersOfWords, noteMarkRefusal, signedInRefusal, wroteFolders } from './conversationMarks';
 
 export const WORKER_MESSAGE_TASK_RE = /^wtask-[A-Za-z0-9_-]{1,80}$/;
