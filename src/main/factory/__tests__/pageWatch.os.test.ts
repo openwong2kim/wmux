@@ -441,6 +441,29 @@ describe('PageWatch', () => {
     expect([r.w.view(ID)?.trouble, r.wakes.length]).toEqual([undefined, 0]);
   });
 
+  it('a word does not go with the page it stood on, when only a line or two of that are left', async () => {
+    const r = rig({ ...whole, word: 'in stock', gone: true });
+    r.state.page = page(`${MENU}\nLamp in stock`);
+    await r.w.look();
+    await r.turn('Menu a\nMenu b\nThis page is not available now');
+    expect([r.wakes.length, r.w.view(ID)?.trouble, r.w.view(ID)?.word]).toEqual([0, 'replaced', true]);
+    // What the page remembers is counted by its last look, also after a quit.
+    const again = r.make();
+    r.state.page = page(`${MENU}\nLamp sold out`);
+    await r.after(DAY, again);
+    await r.after(PAGE_WATCH.CONFIRM_MS, again);
+    expect([r.wakes.length, again.view(ID)?.word]).toEqual([1, false]);
+  });
+
+  it('news on a page whose list is all new, below the same menu, is still news', async () => {
+    const r = rig();
+    const list = (w: string) => `Menu\n${[...'abcdefgh'].map((c) => `${w} ${c}`).join('\n')}`;
+    r.state.page = page(list('Old'));
+    await r.w.look();
+    await r.turn(list('New'));
+    expect(await r.end()).toMatchObject({ fresh: [...'abcdefgh'].map((c) => `New ${c}`) });
+  });
+
   it('a whole page that is another one is no news either; a short one may change all its lines', async () => {
     const r = rig();
     r.state.page = page(MENU);
@@ -472,6 +495,19 @@ describe('PageWatch', () => {
     r.state.page = down('timeout');
     await down2(5 * DAY);
     expect(r.said).toEqual(['timeout', 'timeout']);
+  });
+
+  it('a first look that fails is said at once, also when the other site is down; not when the computer says it is offline', async () => {
+    for (const online of [undefined, () => false]) {
+      const r = rig(whole, online ? { online } : {});
+      await r.w.look();
+      r.state.page = down();
+      await r.after(HOUR);
+      r.rows.push({ id: 'r-page00002', botId: BOT, rule: { ...whole, url: 'https://exmaple.net/' }, active: true });
+      await r.after(MIN);
+      expect(r.said).toEqual(online ? [] : ['unreachable']);
+      another();
+    }
   });
 
   it('one site that is gone is told beside one that answers; the only one is not while the computer says it is offline', async () => {
@@ -800,11 +836,11 @@ describe('PageWatch', () => {
 
   describe('with the queue and a bot that takes its turns', () => {
     /** wmux on the folder `home`: what it has on disk there, and nothing else. */
-    const boot = (home: string, site: { text: string }) => {
+    const boot = (home: string, site: { text: string }, fails = { left: 0 }) => {
       fs.mkdirSync(path.join(home, 'factory'), { recursive: true });
       const queue = new WakeQueue(wakeQueuePath(home), { now: () => clock });
       queue.load();
-      const cards = (): Array<{ routineId: string; at: number; text: string }> => {
+      const cards = (): Array<{ routineId: string; dueAt: number; text: string }> => {
         try { return JSON.parse(fs.readFileSync(path.join(home, 'cards.json'), 'utf8')); } catch { return []; }
       };
       let turns = 0;
@@ -813,7 +849,7 @@ describe('PageWatch', () => {
         allowed: () => true, pause: () => undefined, tell: () => undefined, secret: () => false, now: () => clock,
         wakes: () => queue,
         fire: (routineId, dueAt) => queue.enqueue({ botId: BOT, workspaceId: 'ws-1', reason: { kind: 'routine', routineId, dueAt }, priority: 2 }) !== null,
-        posted: (routineId, since) => cards().some((c) => c.routineId === routineId && c.at >= since),
+        posted: (routineId, dueAts) => cards().some((c) => c.routineId === routineId && dueAts.includes(c.dueAt)),
         fetch: (async () => page(site.text)) as never,
       });
       all.push(w);
@@ -825,10 +861,14 @@ describe('PageWatch', () => {
         const told = w.forWake(ID, item.reason.dueAt);
         await w.look();
         if (told.ok) {
-          fs.writeFileSync(path.join(home, 'cards.json.new'), JSON.stringify([...cards(), { routineId: ID, at: clock, text: told.fresh.join() }]));
+          fs.writeFileSync(path.join(home, 'cards.json.new'), JSON.stringify([...cards(), { routineId: ID, dueAt: item.reason.dueAt, text: told.fresh.join() }]));
           await fsp.rename(path.join(home, 'cards.json.new'), path.join(home, 'cards.json'));
         }
-        queue.finish(item.id);
+        // The model or the network gives up after the post.
+        if (told.ok && fails.left > 0) {
+          fails.left -= 1;
+          queue.retry(item.id);
+        } else queue.finish(item.id);
         await queue.flush();
       };
       const live = async (ms: number, step: number) => {
@@ -882,20 +922,66 @@ describe('PageWatch', () => {
       const states = copies.map((c) => { try { return JSON.parse(fs.readFileSync(wakeQueuePath(c.to), 'utf8')).items[0]?.state; } catch { return undefined; } });
       for (const state of ['queued', 'running', 'done']) expect(states).toContain(state);
       const end = clock;
+      // wmux is off for a minute or for long, or the clock was ahead or is set back.
+      const later = [MIN, 10 * DAY, DAY + MIN, -2 * HOUR];
+      const queues = ['kept', 'lost', 'backup'] as const;
       for (const [i, copy] of copies.entries()) {
-        for (const queueLost of [false, true]) {
-          clock = copy.at + MIN;
-          const to = `${copy.to}-${queueLost ? 'lost' : 'kept'}`;
-          fs.cpSync(copy.to, to, { recursive: true });
-          if (queueLost) for (const name of fs.readdirSync(path.join(to, 'factory'))) fs.rmSync(path.join(to, 'factory', name), { recursive: true });
-          const next = boot(to, site);
-          await next.live(3 * HOUR, HOUR);
-          await next.live(2 * DAY, DAY);
-          expect(next.cards().map((c) => c.text), `copy ${i} of ${copies.length}${queueLost ? ', without the queue' : ''}`).toEqual(['News']);
+        for (const off of later) {
+          for (const queue of queues) {
+            clock = copy.at + off;
+            const to = `${copy.to}-${queue}-${off}`;
+            fs.cpSync(copy.to, to, { recursive: true });
+            for (const name of fs.readdirSync(path.join(to, 'factory'))) {
+              if (queue === 'lost' || (queue === 'backup' && name === path.basename(wakeQueuePath(to)) && fs.existsSync(`${wakeQueuePath(to)}.bak`))) fs.rmSync(path.join(to, 'factory', name), { recursive: true });
+            }
+            const next = boot(to, site);
+            await next.live(3 * HOUR, HOUR);
+            await next.live(2 * DAY, DAY);
+            expect(next.cards().map((c) => c.text), `copy ${i} of ${copies.length}, off for ${off / MIN} min, queue ${queue}`).toEqual(['News']);
+            fs.rmSync(to, { recursive: true });
+          }
         }
       }
       clock = end;
+    }, 120_000);
+
+    it('a turn that posts and then fails is not made again, whatever it is tried again for', async () => {
+      const home = path.join(dir, 'home');
+      const site = { text: 'A\nB' };
+      const r = boot(home, site, { left: 2 });
+      await r.w.look();
+      site.text = 'A\nB\nNews';
+      await r.live(6 * HOUR, 30 * MIN);
+      expect([r.cards().map((c) => c.text), r.w.view(ID)?.waiting]).toEqual([['News'], undefined]);
+      site.text = 'A\nB\nNews\nMore news';
+      await r.live(6 * HOUR, 30 * MIN);
+      expect(r.cards().map((c) => c.text)).toEqual(['News', 'More news']);
     });
+  });
+
+  it('what another run of the routine posts is not this change told', async () => {
+    const posts: number[] = [];
+    const r = rig(whole, { posted: (_id, dueAts) => posts.some((at) => dueAts.includes(at)) });
+    await r.w.look();
+    await r.turn('A\nB\nFirst');
+    const first = (r.wakes[0].reason as { dueAt: number }).dueAt;
+    await r.end();
+    await r.turn('A\nB\nFirst\nSecond');
+    const second = (r.wakes[1].reason as { dueAt: number }).dueAt;
+    r.w.forWake(ID, second);
+    // The late result of a worker of the first run comes now; the turn is cut by a quit.
+    posts.push(first);
+    r.wakes[1].state = 'interrupted';
+    const again = r.make();
+    await r.after(MIN, again);
+    expect(r.wakes).toHaveLength(3);
+    const third = (r.wakes[2].reason as { dueAt: number }).dueAt;
+    expect(again.forWake(ID, third)).toMatchObject({ ok: true, fresh: ['Second'] });
+    // Its second hand-over posts, and the queue knows nothing of either.
+    posts.push(third);
+    r.wakes.length = 0;
+    await r.after(HOUR, again);
+    expect([r.wakes.length, again.view(ID)?.waiting]).toEqual([0, undefined]);
   });
 
   it('another address is begun anew, another interval is not; a look now waits for no time', async () => {
@@ -931,6 +1017,11 @@ describe('PageWatch', () => {
     unparsed = new Set(['r-newer001']);
     await r.w.look();
     expect(kept()).toEqual(['r-newer001.json', 'r-newer001.json.1.bak', 'r-newer001.json.bak']);
+    // The last one was deleted just before the quit: a start with no routine at all.
+    put('r-gone0001');
+    const empty = r.make();
+    empty.start();
+    await expect.poll(kept).toHaveLength(3);
     // A routine that goes later takes its copies with it too.
     r.rows.push({ id: ID, botId: BOT, rule: whole, active: true });
     await r.w.look();
