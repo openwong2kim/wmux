@@ -563,6 +563,51 @@ describe('PageWatch', () => {
     expect(r.w.forWake(ID, dueAt)).toEqual({ ok: false });
   });
 
+  it('a page of one line with more values than a call takes arguments is read', async () => {
+    const r = rig();
+    r.state.page = page(`[${','.repeat(199_999)}`, { cut: true });
+    await r.w.look();
+    expect([r.w.view(ID)?.lookedAt, r.said]).toEqual([clock, []]);
+  });
+
+  it('a page whose reading fails counts as one that cannot be read, and holds up no other', async () => {
+    const r = rig();
+    const other = 'r-page00002';
+    r.rows.push({ id: other, botId: BOT, rule: { ...whole, url: 'https://example.net/' }, active: true });
+    await r.w.look();
+    const broken = page(null as never);
+    const w = r.make();
+    (w as unknown as { deps: PageWatchDeps }).deps.fetch = (async (url: string) => (url === URL_ ? broken : page('A\nB'))) as never;
+    for (let i = 0; i < 9; i++) await r.after(DAY, w);
+    expect([w.view(ID)?.trouble, w.view(other)?.lookedAt, r.said]).toEqual(['not_text', clock, ['not_text']]);
+  });
+
+  it('goes on when nobody can be told how a watch stands', async () => {
+    const r = rig(whole, { counted: () => { throw new Error('no reader'); } });
+    r.w.start();
+    await expect.poll(() => r.w.view(ID)?.lookedAt).toBe(clock);
+    await expect(r.w.look()).resolves.toBeUndefined();
+    expect((r.w as unknown as { timer: unknown }).timer).not.toBeNull();
+  });
+
+  it('once it is disposed of, no other page is asked and nothing is taken or handed over', async () => {
+    const r = rig();
+    r.rows.push({ id: 'r-page00002', botId: BOT, rule: { ...whole, url: 'https://example.net/' }, active: true });
+    await r.w.look();
+    await r.after(HOUR);
+    clock += HOUR;
+    const asked: string[] = [];
+    let answer!: (p: Page) => void;
+    (r.w as unknown as { deps: PageWatchDeps }).deps.fetch = ((url: string) => { asked.push(url); return new Promise((ok) => { answer = ok; }); }) as never;
+    const before = r.w.view(ID)?.lookedAt;
+    const round = r.w.look();
+    await expect.poll(() => asked.length).toBe(1);
+    r.w.dispose();
+    answer(page('A\nB\nNews'));
+    await round;
+    expect([asked.length, r.w.view(ID)?.lookedAt, r.wakes.length]).toEqual([1, before, 0]);
+  });
+
   it('another address is begun anew, another interval is not; a look now waits for no time', async () => {
     const r = rig();
     await r.w.look();

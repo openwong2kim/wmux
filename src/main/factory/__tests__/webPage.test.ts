@@ -112,11 +112,19 @@ describe('fetchWebPage', () => {
     const scripted = async (url: string) => { const r = await fetchWebPage(url, s.deps); return r.ok && r.page.scripted; };
     expect([await scripted('https://app.example/'), await scripted('https://short.example/'), await scripted('https://long.example/')]).toEqual([true, undefined, undefined]);
     expect([await scripted('https://count.example/'), await scripted('https://needs.example/')]).toEqual([undefined, true]);
-    // A page made to be slow to read is not.
-    const slow = Date.now();
-    await readBody('<div '.repeat(200_000));
-    await readBody(`<noscript>${'<'.repeat(900_000)}`);
-    expect(Date.now() - slow).toBeLessThan(5_000);
+  });
+
+  // Each has a word to read, so that it is looked at for its scripts.
+  it.each([
+    ['places for an app', '<div id=app'.repeat(95_000)],
+    ['tags', '<div '.repeat(200_000)],
+    ['short noscripts', '<noscript>'.repeat(100_000)],
+    ['long noscripts', `<noscript>${'a'.repeat(285)}`.repeat(3_500)],
+    ['signs', `<noscript>${'<'.repeat(900_000)}`],
+  ])('reads a page of %s that never close without a wait', async (_what, body) => {
+    const from = performance.now();
+    expect(await readBody(`x${body}`)).toMatchObject({ ok: true, page: { text: 'x' } });
+    expect(performance.now() - from).toBeLessThan(1_000);
   });
 
   it('stops at its limits', async () => {
