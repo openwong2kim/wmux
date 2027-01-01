@@ -73,6 +73,19 @@ afterEach(() => {
 });
 
 describe('a tidy-up run', () => {
+  it('leaves notes a waiting digest speaks of, and runs what follows a tick after every bot, before the next tick', async () => {
+    writeNotes(NOTES);
+    const order: string[] = [];
+    let held = true;
+    const { r, asked } = runner({ held: () => held, after: async () => { order.push(`after ${asked.length}`); } });
+    await r.tick();
+    expect(asked).toHaveLength(0);
+    expect(await r.runNow(BOT)).toMatchObject({ ok: false });
+    held = false;
+    await Promise.all([r.tick(), r.tick()]);
+    expect(order).toEqual(['after 0', 'after 1']);
+  });
+
   it('applies the answer, keeps one undo row, posts the card, and undo gives the notes back', async () => {
     writeNotes(NOTES);
     const { r, posted, asked } = runner();

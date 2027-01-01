@@ -58,6 +58,7 @@
 // in a group suggests its bots.
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { TidyReviewFromChat } from './BotMemoryTidy';
+import { BotMemoryDigest } from './BotMemoryDigest';
 import { skillToReadBot } from '../../../shared/botsWork';
 import { SkillWindow, skillWindowPort } from './SkillWindow';
 import { dmThreadBot, dmThreadId, groupThreadGroup, isOwnerOnlyCard, isRerunCard, type RoomCard as RoomCardData, type ThreadId, type ThreadSummary } from '../../../shared/room';
@@ -819,7 +820,7 @@ function SystemGroup({ cards: all, thread, ctx }: { cards: RoomCardData[]; threa
   };
   // A run holding a card with a Resume, an Apply, a Run again or a Run it in a new conversation shows its lines, so the button shows.
   const runAgain = (c: RoomCardData): boolean => !ctx.readOnly && (isNotStartedCard(c) || isRerunCard(c)) && c.state !== 'resolved';
-  // So does one with a skill to read: its window opens from its line.
+  // So does one with a skill to read or something to remember: it opens from its line.
   const toRead = (c: RoomCardData): boolean => !ctx.readOnly && skillToReadBot(c) !== null;
   if (cards.length === 1 || open || cards.some((c) => resumeOf(c) !== null || applyOf(c) !== null || runAgain(c) || toRead(c) || (c.actor.kind === 'system' && (APP_LINES.has(c.notice?.code ?? '') || c.notice?.code === 'approval.onCard')))) {
     return (
@@ -1450,6 +1451,8 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
   // A skill too long for a card opens in a window of its own.
   const skillPort = card.actor.kind === 'system' && card.notice?.code === 'skill.toRead' && card.state !== 'resolved' && !readOnly ? skillWindowPort() : null;
   const skillReview = skillPort && typeof card.notice?.args?.review === 'string' ? card.notice.args.review : null;
+  // What the night proposes to remember opens its own (BotMemoryDigest.tsx).
+  const digest = card.notice?.code === 'memory.digest' && skillToReadBot(card) !== null && !readOnly;
   const [reviewing, setReviewing] = useState(false);
   // An app being looked up: its line has Stop, and goes once the answer is there.
   const looking = card.actor.kind === 'system' && card.notice?.code === 'app.looking';
@@ -1482,7 +1485,7 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
   const rest = line ? [title, body].filter(Boolean).join('\n\n') : reason ? '' : body;
   const rerun = isRerunCard(card);
   const signInOver = isSignInOver(card) && !readOnly && card.state !== 'resolved';
-  const pressed = !!onResume || !!onApply || !!signInBot || !!skillReview || (looking && !readOnly);
+  const pressed = !!onResume || !!onApply || !!signInBot || !!skillReview || digest || (looking && !readOnly);
   const asMessage = pressed || rerun || missed || signInOver;
   const details = rest && (
     <button type="button" data-card-more aria-expanded={expanded} onClick={() => setExpanded((v) => !v)} className={`wmux-bots-more ${FOCUS_RING}`}>
@@ -1542,6 +1545,11 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
               {t('bots.skillWindow.openToRead')}
             </Button>
           )}
+          {digest && (
+            <Button size="sm" variant="secondary" data-bots-card-digest aria-haspopup="dialog" onClick={() => setReviewing(true)}>
+              {t('bots.memoryDigest.open')}
+            </Button>
+          )}
           {onApply && <ApplyButton run={onApply} t={t} onResult={setApplied} />}
           {onResume && (
             <Button
@@ -1566,6 +1574,7 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
       </div>
       <RunInNewConversation card={card} t={t} readOnly={readOnly} />
       {reviewing && skillReview && skillPort && <SkillWindow req={{ kind: 'review', id: skillReview }} port={skillPort} t={t} onClose={() => setReviewing(false)} />}
+      {reviewing && digest && <BotMemoryDigest t={t} onClose={() => setReviewing(false)} />}
     </>
   );
   if (!asMessage) {

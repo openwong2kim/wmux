@@ -467,11 +467,14 @@ export function placeWork(entries: readonly WorkEntry[], opts: { work?: Readonly
   return { entries: out, at };
 }
 
-/** The bot whose long skill waits to be read, by the line in the chat that
- *  leads to it (skill.rpc.ts postSkillToReadCard); null for any other card.
- *  It waits on the owner as an approval card does. Pure. */
+/** wmux's own lines that open something the owner decides: a long skill to read
+ *  (skill.rpc.ts postSkillToReadCard), what to remember from their messages
+ *  (main/factory/botMemoryDigestCard.ts). */
+const LINES_TO_ANSWER: ReadonlySet<string> = new Set(['skill.toRead', 'memory.digest']);
+
+/** The bot whose open line of that kind this is; null for any other card. It waits on the owner as an approval card does. Pure. */
 export function skillToReadBot(c: Pick<RoomCard, 'actor' | 'state' | 'notice' | 'refs'>): string | null {
-  return c.actor.kind === 'system' && c.state === 'open' && c.notice?.code === 'skill.toRead' && typeof c.refs?.botId === 'string' ? c.refs.botId : null;
+  return c.actor.kind === 'system' && c.state === 'open' && c.notice !== undefined && LINES_TO_ANSWER.has(c.notice.code) && typeof c.refs?.botId === 'string' ? c.refs.botId : null;
 }
 
 /** The pull request each task opened, as a GitHub URL (`prUrl` for

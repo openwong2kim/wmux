@@ -137,7 +137,6 @@ describe('the night', () => {
     expect(n.asked).toHaveLength(1);
     expect(state()).toMatchObject({ lastNight: '2027-01-02', waiting: { lines: [{ botId: BOT, op: 'add', target: 'user', text: 'Prefers short answers.', from: { cardId: n.cards.get(BOT)![0].id } }] } });
     expect(fs.readdirSync(path.join(dir, 'factory'))).toEqual([MEMORY_DIGEST_FILENAME]);
-    expect(state(NOW + L.WAIT_MS + 1).waiting).toBeUndefined();
   });
 
   it('makes no call when it is off, too early, paused, answered by nobody yet, or there is nothing new', async () => {

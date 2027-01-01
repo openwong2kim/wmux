@@ -43,18 +43,23 @@ import os from 'node:os';
 import { ipcMain, type BrowserWindow } from 'electron';
 import { BOT_EVENT, type BotBinding, type BotEventPayload } from '../../../shared/bot';
 import { TidyRunner, sdkTidyAsk } from '../../factory/botMemoryTidyRun';
+import { DigestRunner, DIGEST_SYSTEM_PROMPT } from '../../factory/botMemoryDigestRun';
+import { DigestCard, messageStart } from '../../factory/botMemoryDigestCard';
+import { getBotWorkItemStore } from '../../factory/botWorkItems';
+import { isGuestWorkspace } from '../../factory/guestWorkspaces';
+import { MEMORY_DIGEST_IPC, MEMORY_DIGEST_LIMITS, type DigestAnswerRequest, type DigestAnswerResult, type DigestReadResult } from '../../../shared/botMemoryDigest';
 import { getBotDirectory } from '../../factory/botStore';
 import { resolveBotClaudeAuth } from '../../factory/claudeApiKey';
-import { currentWakeItem } from '../../factory/wakeQueue';
+import { currentWakeItem, getWakeQueue } from '../../factory/wakeQueue';
 import { getRoomWriter } from '../../factory/roomWriter';
 import { loadSdkQueryFn } from '../../deck/ClaudeSdkAdapter';
 import { resolveClaudeExecutable } from '../../claude/resolveClaudeExecutable';
 import { resolveBackgroundLaunch } from '../../account/backgroundLaunchAccount';
-import { dmThreadId } from '../../../shared/room';
+import { dmThreadId, type CardKind } from '../../../shared/room';
 import { MEMORY_TIDY_IPC } from '../../../shared/botMemoryTidy';
 import { SAVED_FROM_IPC, SAVED_FROM_TEXTS_MAX } from '../../../shared/botSavedFrom';
 import { homeShortPath } from '../../factory/botCreate';
-import { botClaudeAuthMode } from '../../../shared/factorySettings';
+import { botClaudeAuthMode, memoryDigestOn } from '../../../shared/factorySettings';
 import { getFactorySettings } from '../../factory/factorySettings';
 import { forgetApprovedEntry, forgetTidyStateOf, forgetTidyStateOfRemovedBots, getTidyRunner, markNotesSeen, readTidyStatus, recordApprovedEntry, setTidyEnabled } from '../../factory/botMemoryTidy';
 import { BOT_MEMORY_IPC, BOT_MEMORY_RPC, MEMORY_READ_REMOVED, MEMORY_TARGETS, REMOVED_NOTES_LIMITS, memoryLimit, type MemoryChange, type MemorySaveResult, type MemoryTarget, type MemoryUpdateResult } from '../../../shared/botMemory';
@@ -365,8 +370,8 @@ function keepFromTidy(dir: string, botId: string, text: string): void {
 }
 
 /** The owner's read, save, remove and clear, for the main window. Never throws. */
-export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: Pick<MemoryHandlerDeps, 'wmuxDir' | 'emit'>): () => void {
-  const channels = [...Object.values(BOT_MEMORY_IPC), ...Object.values(MEMORY_TIDY_IPC), ...Object.values(SAVED_FROM_IPC)];
+export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: Pick<MemoryHandlerDeps, 'wmuxDir' | 'emit'> & { digest?: () => Pick<DigestCard, 'read' | 'answer'> | null }): () => void {
+  const channels = [...Object.values(BOT_MEMORY_IPC), ...Object.values(MEMORY_TIDY_IPC), ...Object.values(MEMORY_DIGEST_IPC), ...Object.values(SAVED_FROM_IPC)];
   for (const c of channels) ipcMain.removeHandler(c);
   const denied = { ok: false, error: 'only the wmux window may do this' } as const;
   const notRunning = { ok: false, error: 'memory is not running yet' } as const;
@@ -493,17 +498,17 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
     if (!isMainWindowSender(e, getWindow())) return denied;
     const dir = deps.wmuxDir();
     if (!dir) return notRunning;
-    const p = { target: 'memory', ...obj(req) } as Record<string, unknown>;
-    if (typeof p.botId !== 'string' || !isTarget(p.target) || typeof p.id !== 'string' || p.id.length > 64) return { ok: false, error: 'botId and id are required' };
+    const { botId, id, target = 'memory' } = obj(req);
+    if (typeof botId !== 'string' || !isTarget(target) || typeof id !== 'string' || id.length > 64) return { ok: false, error: 'botId and id are required' };
     try {
-      const res = undoHistoryRow(dir, p.botId, p.id, p.target);
+      const res = undoHistoryRow(dir, botId, id, target);
       if (!res.ok) return res;
-      if (p.target !== 'memory') {
-        changed(p.botId);
+      if (target !== 'memory') {
+        changed(botId);
         return { ok: true };
       }
-      afterUndo(dir, p.botId, res.takenOut);
-      for (const back of res.ownersBack ?? []) keepFromTidy(dir, p.botId, back);
+      afterUndo(dir, botId, res.takenOut);
+      for (const back of res.ownersBack ?? []) keepFromTidy(dir, botId, back);
       return { ok: true };
     } catch {
       return { ok: false, error: 'The change could not be undone.' };
@@ -567,9 +572,41 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
     if (!run) return { ok: false, error: 'The tidy-up is not running yet.' };
     return run.run(botId);
   });
+  // What the night proposes to remember (factory/botMemoryDigestCard.ts).
+  ipcMain.handle(MEMORY_DIGEST_IPC.read, async (e): Promise<DigestReadResult> => {
+    if (!isMainWindowSender(e, getWindow())) return denied;
+    try {
+      return deps.digest?.()?.read() ?? notRunning;
+    } catch {
+      return { ok: false, error: 'The suggestions could not be read.' };
+    }
+  });
+  ipcMain.handle(MEMORY_DIGEST_IPC.answer, async (e, req: unknown): Promise<DigestAnswerResult> => {
+    if (!isMainWindowSender(e, getWindow())) return denied;
+    const answer = digestAnswerOf(req);
+    if (!answer) return { ok: false, error: 'at and lines are required' };
+    try {
+      return deps.digest?.()?.answer(answer) ?? notRunning;
+    } catch {
+      return { ok: false, error: 'The suggestions could not be saved.' };
+    }
+  });
   return () => {
     for (const c of channels) ipcMain.removeHandler(c);
   };
+}
+
+/** The window's answer to a digest, or null when it is not one. */
+function digestAnswerOf(req: unknown): DigestAnswerRequest | null {
+  const { at, lines } = obj(req);
+  if (typeof at !== 'number' || !Number.isSafeInteger(at) || !Array.isArray(lines) || lines.length > MEMORY_DIGEST_LIMITS.LINES_MAX) return null;
+  const out: DigestAnswerRequest['lines'] = [];
+  for (const raw of lines) {
+    const { id, text } = obj(raw);
+    if (typeof id !== 'string' || id.length > 64 || (text !== undefined && (typeof text !== 'string' || text.length > SAVE_TEXT_MAX))) return null;
+    out.push({ id, ...(text !== undefined ? { text } : {}) });
+  }
+  return { at, lines: out };
 }
 
 /** The longest text the owner's Save looks at. */
@@ -582,6 +619,7 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
   let offIpc: (() => void) | null = null;
   let offRemoved: (() => void) | null = null;
   let tidy: TidyRunner | null = null;
+  let digest: DigestCard | null = null;
   let expiry: ReturnType<typeof setInterval> | null = null;
   return {
     start() {
@@ -598,9 +636,19 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
       expire();
       expiry = setInterval(expire, REMOVED_NOTES_EXPIRY_TICK_MS);
       expiry.unref?.();
-      tidy = createTidyRunner(() => state.dir, emit);
+      const card = createDigestCard(() => state.dir, emit);
+      digest = card;
+      const night = createDigestRunner(() => state.dir, (botId) => tidy?.running(botId) ?? false);
+      tidy = createTidyRunner(() => state.dir, emit, {
+        held: (botId) => card.holds(botId),
+        after: async () => {
+          card.refresh();
+          await night.tick();
+          card.refresh();
+        },
+      });
       tidy.start();
-      offIpc = registerMemoryIpc(deps.getMainWindow, { wmuxDir: () => state.dir, emit });
+      offIpc = registerMemoryIpc(deps.getMainWindow, { wmuxDir: () => state.dir, emit, digest: () => digest });
       profileHost = ownerProfileApprovalHost(() => state.dir, emit);
       offRemoved = onBotRemoved((botId) => {
         const dir = state.dir;
@@ -608,6 +656,7 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
         try {
           clearMemory(dir, 'memory', botId);
           forgetTidyStateOf(dir, botId);
+          card.botRemoved(botId);
         } catch (err) {
           console.warn(`[factory] memory: the notes of removed bot ${botId} not deleted: ${String(err)}`);
         }
@@ -628,6 +677,7 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
       expiry = null;
       tidy?.dispose();
       tidy = null;
+      digest = null;
       offIpc?.();
       offIpc = null;
       offRemoved?.();
@@ -640,8 +690,9 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
 }
 
 /** The nightly tidy-up over the app's own sign-in, bots, wakes and room. */
-function createTidyRunner(wmuxDir: () => string | null, emit: (payload: BotEventPayload) => void): TidyRunner {
+function createTidyRunner(wmuxDir: () => string | null, emit: (payload: BotEventPayload) => void, digest: { held: (botId: string) => boolean; after: () => Promise<void> }): TidyRunner {
   return new TidyRunner({
+    ...digest,
     wmuxDir,
     bot: (botId) => getBotDirectory()?.get(botId) ?? null,
     bots: () => getBotDirectory()?.listEnabled() ?? [],
@@ -663,6 +714,79 @@ function createTidyRunner(wmuxDir: () => string | null, emit: (payload: BotEvent
       }
     },
     now: () => Date.now(),
+  });
+}
+
+/** The night's call for what to remember, as the tidy-up's: the bots' own
+ *  sign-in, wakes, rooms and work items. */
+function createDigestRunner(wmuxDir: () => string | null, tidying: (botId: string) => boolean): DigestRunner {
+  return new DigestRunner({
+    wmuxDir,
+    bots: () => getBotDirectory()?.listEnabled() ?? [],
+    factoryOn: () => getFactorySettings().enabled,
+    enabled: () => memoryDigestOn(getFactorySettings()),
+    auth: () => resolveBotClaudeAuth(),
+    launch: (workspaceId) => resolveBackgroundLaunch(workspaceId, 'claude', { resuming: false, conversationAccountId: undefined, checkQuota: true }),
+    busy: (botId) => currentWakeItem(botId) !== null || tidying(botId),
+    guest: (workspaceId) => isGuestWorkspace(workspaceId),
+    cards: (bot, since) => getRoomWriter()?.ownerCards(bot.workspaceId, (c) => c.threadId === dmThreadId(bot.id) && c.at > since).cards ?? [],
+    wakes: () => getWakeQueue()?.list?.() ?? [],
+    items: (botId) => getBotWorkItemStore()?.read(botId) ?? null,
+    fromFolder: (botId, texts) => {
+      const dir = wmuxDir();
+      return !dir || getSavedFrom(dir).of(botId, texts) !== null;
+    },
+    ask: async (prompt, base, signal) => sdkTidyAsk(await loadSdkQueryFn(), prompt, base, signal, DIGEST_SYSTEM_PROMPT),
+    claudeExecutable: () => resolveClaudeExecutable(),
+    now: () => Date.now(),
+  });
+}
+
+const DIGEST_CARD_KINDS: ReadonlySet<CardKind> = new Set<CardKind>(['fact']);
+
+/** The card that asks the owner about them, in a bot's 1:1. */
+function createDigestCard(wmuxDir: () => string | null, emit: (payload: BotEventPayload) => void): DigestCard {
+  return new DigestCard({
+    wmuxDir,
+    now: () => Date.now(),
+    bot: (botId) => getBotDirectory()?.get(botId) ?? null,
+    words: (bot, cardId) => {
+      const card = getRoomWriter()?.ownerCards(bot.workspaceId, (c) => c.id === cardId).cards[0];
+      return card ? messageStart(card) : null;
+    },
+    items: (botId) => getBotWorkItemStore()?.read(botId) ?? null,
+    post: (bot, count) => getRoomWriter()?.append({
+      workspaceId: bot.workspaceId,
+      threadId: dmThreadId(bot.id),
+      kind: 'fact',
+      actor: { kind: 'system' },
+      title: `Worth remembering from your messages: ${count}`,
+      body: 'Nothing is saved until you choose, in wmux on this computer.',
+      notice: { code: 'memory.digest', args: { count } },
+      refs: { botId: bot.id },
+      // Open while it waits: it counts under Needs you (shared/botsWork.ts).
+      state: 'open',
+    })?.id ?? null,
+    close: (card) => { getRoomWriter()?.setState(card.workspaceId, card.id, 'resolved'); },
+    open: () => [...new Set((getBotDirectory()?.listEnabled() ?? []).map((b) => b.workspaceId))].flatMap((ws) => (getRoomWriter()?.openCards(ws, DIGEST_CARD_KINDS) ?? [])
+      .filter((c) => c.actor.kind === 'system' && c.notice?.code === 'memory.digest')
+      .map((c) => ({ workspaceId: ws, id: c.id, botId: c.refs?.botId ?? '' }))),
+    record: (botId) => (text, made) => {
+      const dir = wmuxDir();
+      return !!dir && getSavedFrom(dir).saving(botId, text, null, made);
+    },
+    saved: (botId, target, gone, text) => {
+      const dir = wmuxDir();
+      if (dir && target === 'memory') {
+        if (gone !== undefined) forgetApproval(dir, botId, gone);
+        if (text !== undefined) keepFromTidy(dir, botId, text);
+      }
+      try {
+        emit({ type: 'memory-changed', botId });
+      } catch {
+        /* the profile re-reads on its next event */
+      }
+    },
   });
 }
 

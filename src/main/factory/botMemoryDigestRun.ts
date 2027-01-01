@@ -7,9 +7,10 @@
 // what holds waits in the state file for the owner. Nothing here writes to a
 // memory store.
 //
-// It runs from the end of the tidy-up's window, so the notes it reads are the
-// tidied ones and no two calls work on one bot's notes at a time. The caller
-// runs it after its tidy pass; nothing starts it yet.
+// It runs from the end of the tidy-up's window, after the tidy pass of the same
+// tick (botMemoryTidyRun.ts `after`), so the notes it reads are the tidied ones
+// and no two calls work on one bot's notes at a time. The card that asks the
+// owner is botMemoryDigestCard.ts.
 
 import { botTakesTurns, type BotProfile } from '../../shared/bot';
 import { MEMORY_TARGETS, type MemoryTarget } from '../../shared/botMemory';
@@ -19,7 +20,7 @@ import { MEMORY_TIDY_LIMITS } from '../../shared/botMemoryTidy';
 import type { RoomCard } from '../../shared/room';
 import type { WakeItem } from '../../shared/wake';
 import { loadable, prepareEntry } from './botMemory';
-import { digestSources, entryHash, readDigestState, writeDigestState, type WaitingLine } from './botMemoryDigest';
+import { digestSources, entryHash, readDigestState, skipHash, writeDigestState, type WaitingLine } from './botMemoryDigest';
 import { TIDY_SKIP_BACKOFF_MS, localNight } from './botMemoryTidy';
 import { TidySkip, callBase, unfenced, type TidyRunDeps } from './botMemoryTidyRun';
 
@@ -227,7 +228,7 @@ function merged(found: ReadonlyArray<{ bot: BotProfile; lines: DigestLine[] }>):
         for (const k of keys) shared.add(k);
       }
       out.push({
-        botId: bot.id, op: l.op, target: l.target,
+        id: String(out.length + 1), h: skipHash(l), botId: bot.id, op: l.op, target: l.target,
         ...(l.text !== undefined ? { text: l.text } : {}),
         ...(l.entry !== undefined ? { entry: entryHash(l.entry) } : {}),
         from: l.source.kind === 'message' ? { cardId: l.source.cardId } : { n: l.source.n },

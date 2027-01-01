@@ -19,7 +19,7 @@
 // what is there already, tells a time that only holds today, or brings in a number,
 // path or link its source does not hold is left out.
 
-import { MEMORY_TARGETS, type MemoryTarget } from './botMemory';
+import { MEMORY_TARGETS, type MemorySaveBlock, type MemoryTarget } from './botMemory';
 import { RULE_WORDS_RE, exactTokens, words } from './botMemoryTidy';
 
 export const MEMORY_DIGEST_LIMITS = {
@@ -42,6 +42,9 @@ export const MEMORY_DIGEST_LIMITS = {
   WAIT_MS: 24 * 3_600_000,
   /** A line the owner skipped is not proposed again for this long. */
   SKIPPED_MS: 30 * 24 * 3_600_000,
+  /** Cards in a row with nothing saved before a pause, and how long it is. */
+  SKIPS: 2,
+  PAUSE_MS: 7 * 24 * 3_600_000,
 } as const;
 
 /** One thing a digest read: the owner's message (its card) or a finished work
@@ -62,6 +65,42 @@ export interface DigestLine {
   entry?: string;
   source: DigestSource;
 }
+
+/** The owner's answer, over the main window only. */
+export const MEMORY_DIGEST_IPC = {
+  /** The waiting lines (→ DigestReadResult). */
+  read: 'factory:memory:digest:read',
+  /** Save the ticked lines and skip the others (DigestAnswerRequest → DigestAnswerResult). */
+  answer: 'factory:memory:digest:answer',
+} as const;
+
+/** One waiting line as the owner reads it. */
+export interface DigestLineView {
+  id: string;
+  op: DigestOp;
+  target: MemoryTarget;
+  /** The bot whose notes it is for, or whose chat it comes from. */
+  botId: string;
+  botName: string;
+  text?: string;
+  /** The entry it replaces or drops, as it reads now. */
+  entry?: string;
+  /** That entry has changed or gone since: the line no longer fits. */
+  gone?: true;
+  /** `words`: the start of the message or the item's title; absent when it is
+   *  no longer kept. */
+  from: { kind: 'message' | 'item'; at: number; words?: string };
+}
+/** `at`: the night's digest the lines are of; null: nothing waits. */
+export type DigestReadResult = { ok: true; at: number | null; lines: DigestLineView[] } | { ok: false; error: string };
+/** `lines`: the ticked ones, each with the words the owner read or wrote
+ *  (none: everything is skipped). */
+export interface DigestAnswerRequest { at: number; lines: Array<{ id: string; text?: string }> }
+/** `left`: ticked lines that were not saved. One whose entry changed is gone;
+ *  any other waits on, to be changed or skipped (`over`: characters too many). */
+export type DigestAnswerResult =
+  | { ok: true; saved: number; left: Array<{ id: string; why: MemorySaveBlock; over?: number }> }
+  | { ok: false; error: string };
 
 /** What the model calls the stores. */
 const LISTS: Record<string, MemoryTarget> = { notes: 'memory', about: 'user', people: 'people' };

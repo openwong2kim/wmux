@@ -46,6 +46,7 @@ import { BOT_WORK_FOLDER_IPC } from '../shared/botWorkFolder';
 import { BOT_CONNECTED_IPC } from '../shared/botConnectedFolder';
 import { BOT_FOLDER_CHANGE_IPC } from '../shared/botFolderChange';
 import { MEMORY_TIDY_IPC } from '../shared/botMemoryTidy';
+import { MEMORY_DIGEST_IPC } from '../shared/botMemoryDigest';
 import { BOT_COMMAND_IPC } from '../shared/botCommand';
 import { BOT_GROUP_IPC } from '../shared/botGroup';
 import { BOT_FOLDER_IPC } from '../shared/botFolder';
@@ -2004,6 +2005,11 @@ const electronAPI = {
         setEnabled: (req: import('../shared/botMemoryTidy').TidySetEnabledRequest) =>
           ipcRenderer.invoke(MEMORY_TIDY_IPC.setEnabled, req) as Promise<import('../shared/botMemoryTidy').TidySimpleResult>,
         runNow: (botId: string) => ipcRenderer.invoke(MEMORY_TIDY_IPC.runNow, { botId }) as Promise<import('../shared/botMemoryTidy').TidySimpleResult>,
+      },
+      // What the night proposes to remember (shared/botMemoryDigest.ts).
+      digest: {
+        read: () => ipcRenderer.invoke(MEMORY_DIGEST_IPC.read) as Promise<import('../shared/botMemoryDigest').DigestReadResult>,
+        answer: (req: import('../shared/botMemoryDigest').DigestAnswerRequest) => ipcRenderer.invoke(MEMORY_DIGEST_IPC.answer, req) as Promise<import('../shared/botMemoryDigest').DigestAnswerResult>,
       },
     },
     // A bot's commands (renderer/components/Bots/BotCommands.tsx): the
