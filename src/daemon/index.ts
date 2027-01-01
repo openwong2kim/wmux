@@ -345,8 +345,9 @@ import { admitCodexCapture, gateCodexStop } from './transcript/codexCapture';
 import { TURN_TEXT_READERS, turnIdOf } from './transcript/codexTurnText';
 import { CodexCwdBinder, codexLiveFor, describeCodexPane, readProcessStartMs, type CodexPaneFacts } from './transcript/codexRolloutByCwd';
 import { claudeLaunchedInBypass, commandLineBinding, paneRunsBypassClaude, settleStoppedBinding, withCaptureTsNotAhead, type AgentLaunchFact } from './transcript/agentCommandLineBinding';
+import { PushRelayState } from './push/PushRelayState';
 import { PushSender } from './push/PushSender';
-import { RelayTransport } from './push/RelayTransport';
+import { RelayTransport, relayFromEnv } from './push/RelayTransport';
 import { LiveActivityPusher, type LiveActivityCounts } from './push/LiveActivityPusher';
 import {
   approvalPushCollapseId,
@@ -11232,8 +11233,8 @@ async function main(): Promise<void> {
   // bridge runs on a 2s budget inside the agent's process and must never wait
   // on us, and `notify` is fire-and-forget by construction.
   const pushSender = new PushSender({
-    ...(process.env.WMUX_PUSH_RELAY_URL ? { relayUrl: process.env.WMUX_PUSH_RELAY_URL } : {}),
-    ...(process.env.WMUX_PUSH_RELAY_SECRET ? { relaySecret: process.env.WMUX_PUSH_RELAY_SECRET } : {}),
+    ...relayFromEnv(process.env),
+    state: new PushRelayState({ dir: getWmuxDir(), log: (level, msg) => log(level, msg) }),
     targets: () => getDeviceStore().pushTargets(),
     forgetPush: (deviceId) => getDeviceStore().forgetPush(deviceId),
     log: (level, msg) => log(level, msg),
@@ -11346,10 +11347,7 @@ async function main(): Promise<void> {
   // decrypt one. Inert on the same terms push is.
   liveActivityPusher = new LiveActivityPusher({
     transport: new RelayTransport({
-      ...(process.env.WMUX_PUSH_RELAY_URL ? { relayUrl: process.env.WMUX_PUSH_RELAY_URL } : {}),
-      ...(process.env.WMUX_PUSH_RELAY_SECRET
-        ? { relaySecret: process.env.WMUX_PUSH_RELAY_SECRET }
-        : {}),
+      ...relayFromEnv(process.env),
       log: (level, msg) => log(level, msg),
       tag: '[live-activity]',
       noun: 'update',

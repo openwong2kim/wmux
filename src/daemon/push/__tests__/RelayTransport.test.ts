@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { RELAY_QUEUE_CAP, RELAY_YIELDING_CAP, RelayTransport } from '../RelayTransport';
+import { RELAY_QUEUE_CAP, RELAY_YIELDING_CAP, RelayTransport, relayFromEnv } from '../RelayTransport';
 
 describe('RelayTransport URL safety', () => {
   afterEach(() => vi.unstubAllEnvs());
@@ -28,13 +28,21 @@ describe('RelayTransport URL safety', () => {
     expect(JSON.stringify(log.mock.calls)).not.toMatch(/relay\.example|hidden|sensitive-secret/);
   });
 
-  it('does not fetch or retry without a secret or with the push kill switch', async () => {
-    for (const disabled of ['no-secret', 'kill-switch']) {
+  it('★ the environment names a relay only with both variables', () => {
+    const url = 'https://relay.example';
+    expect(relayFromEnv({ WMUX_PUSH_RELAY_URL: url, WMUX_PUSH_RELAY_SECRET: 's' })).toEqual({ relayUrl: url, relaySecret: 's' });
+    for (const env of [{}, { WMUX_PUSH_RELAY_URL: url }, { WMUX_PUSH_RELAY_URL: url, WMUX_PUSH_RELAY_SECRET: '' }, { WMUX_PUSH_RELAY_SECRET: 's' }]) {
+      expect(relayFromEnv(env)).toEqual({});
+    }
+  });
+
+  it('does not fetch or retry without a URL or with the push kill switch', async () => {
+    for (const disabled of ['no-url', 'kill-switch']) {
       vi.stubEnv('WMUX_PUSH', disabled === 'kill-switch' ? '0' : '1');
       const fetchImpl = vi.fn();
       const sleep = vi.fn();
       const log = vi.fn();
-      const transport = new RelayTransport({ relayUrl: 'https://relay.example', relaySecret: disabled === 'no-secret' ? undefined : 'secret', fetchImpl, sleep, log });
+      const transport = new RelayTransport({ relayUrl: disabled === 'no-url' ? undefined : 'https://relay.example', relaySecret: 'secret', fetchImpl, sleep, log });
       expect(transport.enabled).toBe(false);
       expect(await transport.post('/push', {})).toBeNull();
       expect(fetchImpl).not.toHaveBeenCalled();

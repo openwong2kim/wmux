@@ -3061,8 +3061,7 @@ names this daemon does not know are kept.
 A `410` from Apple makes the daemon forget your registration, so a reinstalled
 app must register again before it hears anything. A token Apple refuses as
 invalid (`BadDeviceToken`, `DeviceTokenNotForTopic`) keeps its registration, but
-nothing more is sent to it until you register again, with the same token or a
-new one.
+is used at most once a day until you register a different token or stage.
 
 ---
 

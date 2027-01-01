@@ -11,6 +11,8 @@
 // This module knows URLs, statuses and a bearer secret. It never knows what a
 // body means.
 
+import { isRelayReceipt } from './PushRelayState';
+
 /** Give up on the relay rather than hold a slot indefinitely. */
 export const RELAY_TIMEOUT_MS = 5_000;
 
@@ -37,7 +39,7 @@ export const RELAY_YIELDING_CAP = 8;
 export interface RelayTransportDeps {
   /** Relay base URL, e.g. `https://push.wmux.example`. Absent = push is off. */
   relayUrl?: string;
-  /** The deployment-wide secret the relay requires. Absent = push is off. */
+  /** The deployment-wide secret, for a relay that requires one. Absent = none is sent. */
   relaySecret?: string;
   log?: (level: 'info' | 'warn' | 'error', message: string) => void;
   /** Injected for tests. */
@@ -50,6 +52,16 @@ export interface RelayTransportDeps {
   tag?: string;
   /** What one queued item is called in a log line. */
   noun?: string;
+}
+
+/**
+ * The relay the environment names. The two variables are one bundle: with only
+ * one of them set, push is off.
+ */
+export function relayFromEnv(env: NodeJS.ProcessEnv): { relayUrl?: string; relaySecret?: string } {
+  const relayUrl = env.WMUX_PUSH_RELAY_URL;
+  const relaySecret = env.WMUX_PUSH_RELAY_SECRET;
+  return relayUrl && relaySecret ? { relayUrl, relaySecret } : {};
 }
 
 /** Plain HTTP is only permitted for local relay development. */
@@ -114,7 +126,7 @@ export class RelayTransport {
    */
   get enabled(): boolean {
     if (process.env.WMUX_PUSH === '0') return false;
-    return Boolean(isSafeRelayUrl(this.deps.relayUrl) && this.deps.relaySecret);
+    return isSafeRelayUrl(this.deps.relayUrl);
   }
 
   /**
@@ -150,7 +162,9 @@ export class RelayTransport {
 
   /** Test seam: wait for the queue to empty. */
   async flush(): Promise<void> {
-    await this.drain();
+    do {
+      await this.drain();
+    } while (this.drainPromise || this.queue.length > 0);
   }
 
   /** Join the in-flight drain, or start one. Never runs two at once. */
@@ -158,6 +172,9 @@ export class RelayTransport {
     if (!this.drainPromise) {
       this.drainPromise = this.runDrain().finally(() => {
         this.drainPromise = null;
+        // Queued after the last look at the queue, before this ran: that
+        // `enqueue` joined a drain that was already over.
+        if (this.queue.length > 0) void this.drain();
       });
     }
     return this.drainPromise;
@@ -231,7 +248,7 @@ export class RelayTransport {
    */
   async post(routePath: string, body: Record<string, unknown>): Promise<number | null> {
     if (!isSafeRelayUrl(this.deps.relayUrl)) return null;
-    if (process.env.WMUX_PUSH === '0' || !this.deps.relaySecret) return null;
+    if (process.env.WMUX_PUSH === '0') return null;
     const first = await this.postOnce(routePath, body);
     if (first !== null && first < 500) return first;
     await this.sleep(
@@ -252,14 +269,14 @@ export class RelayTransport {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          authorization: `Bearer ${String(this.deps.relaySecret)}`,
+          ...(this.deps.relaySecret ? { authorization: `Bearer ${this.deps.relaySecret}` } : {}),
         },
         body: JSON.stringify(body),
         // A redirect off the pinned host would carry the bearer secret with it.
         redirect: 'manual',
         signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
       });
-      this.lastAnswer = res.status === 200 ? null : await readAnswer(res);
+      this.lastAnswer = await readAnswer(res);
       return res.status;
     } catch {
       // Never log the body or the URL's query — there is none, but the habit is
@@ -285,11 +302,15 @@ export interface RelayAnswer {
   status: number;
   reason?: string;
   stage?: 'relay' | 'apns';
+  /** With an accepted push: what the relay wants to see with the next one. */
+  receipt?: string;
+  /** How long the relay asks to wait, from `retry-after`. */
+  retryAfterMs?: number;
 }
 
 /**
- * Pull the reason and stage out of a refusal. Bounded, and best effort: a body
- * that is too long, not JSON, or carries a reason of the wrong shape yields the
+ * Pull what the relay says out of its answer. Bounded, and best effort: a body
+ * that is too long, not JSON, or carries a value of the wrong shape yields the
  * status alone. Nothing else from the body is kept, so nothing else can reach a
  * log.
  */
@@ -297,6 +318,8 @@ async function readAnswer(res: Response): Promise<RelayAnswer> {
   const answer: RelayAnswer = { status: res.status };
   const stage = res.headers.get('x-wmux-relay-stage');
   if (stage === 'relay' || stage === 'apns') answer.stage = stage;
+  const retryAfter = res.headers.get('retry-after');
+  if (retryAfter !== null && /^\d{1,6}$/.test(retryAfter)) answer.retryAfterMs = Number(retryAfter) * 1_000;
   try {
     const text = await readBounded(res, RELAY_ANSWER_MAX_BYTES);
     if (text === null) return answer;
@@ -304,6 +327,8 @@ async function readAnswer(res: Response): Promise<RelayAnswer> {
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       const reason = (parsed as { reason?: unknown }).reason;
       if (typeof reason === 'string' && SAFE_REASON.test(reason) && !HEX_RUN.test(reason)) answer.reason = reason;
+      const receipt = (parsed as { receipt?: unknown }).receipt;
+      if (res.status === 200 && isRelayReceipt(receipt)) answer.receipt = receipt;
     }
   } catch {
     // An unreadable body costs the detail, never the status.

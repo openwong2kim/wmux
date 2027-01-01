@@ -18,11 +18,13 @@
 // what Apple's word on a device token means for a push registration.
 
 import {
+  PUSH_MAX_AGE_MS,
   PushEnvelopeError,
   encodePushEnvelopeForRelay,
   sealPushEnvelope,
   type PushPayload,
 } from '../../shared/push/pushEnvelope';
+import { PushRelayState, type RelayTokenId } from './PushRelayState';
 import {
   RELAY_QUEUE_CAP,
   RELAY_RETRY_BASE_MS,
@@ -38,8 +40,6 @@ export interface PushTarget {
   push: {
     apnsToken: string;
     publicKey: string;
-    /** When the device registered this. A newer one is a new registration. */
-    registeredAt?: number;
     /**
      * Which Apple host this token belongs to, as the device reported at
      * registration. Forwarded verbatim; absent stays absent, and the relay then
@@ -54,12 +54,14 @@ export interface PushTarget {
 export interface PushSenderDeps {
   /** Relay base URL, e.g. `https://push.wmux.example`. Absent = push is off. */
   relayUrl?: string;
-  /** The deployment-wide secret the relay requires. Absent = push is off. */
+  /** The deployment-wide secret, for a relay that requires one. Absent = none is sent. */
   relaySecret?: string;
   /** Devices that can be pushed to right now. Re-read per send — the roster moves. */
   targets: () => PushTarget[];
   /** Called when Apple says a token is dead (410), so we stop sending to it. */
   forgetPush: (deviceId: string) => void;
+  /** What is kept about the relay across restarts. Absent = in memory only. */
+  state?: PushRelayState;
   log?: (level: 'info' | 'warn' | 'error', message: string) => void;
   /** Injected for tests. */
   now?: () => number;
@@ -67,6 +69,8 @@ export interface PushSenderDeps {
   fetchImpl?: typeof fetch;
   /** Injected for tests so a retry does not really sleep. */
   sleep?: (ms: number) => Promise<void>;
+  /** Injected for tests: run `fn` after `ms`, without keeping the daemon alive. */
+  schedule?: (fn: () => void, ms: number) => void;
 }
 
 /** Re-exported under their original names: these are this module's contract. */
@@ -78,11 +82,13 @@ export const PUSH_RETRY_JITTER_MS = RELAY_RETRY_JITTER_MS;
 /** APNs priorities the relay accepts. 10 = deliver now. */
 const PRIORITY_IMMEDIATE = 10;
 
-/**
- * Apple's reasons for a 400 that mean "this token will never work", as opposed
- * to a fault in the request. Sending to it again cannot succeed; only the phone
- * can fix it, by registering.
- */
+/** The relay's word that it no longer runs (with `stage: relay`). */
+const SERVICE_ENDED_REASON = 'service-ended';
+
+/** How long to wait after a 429 whose relay names no time. */
+const RATE_LIMIT_WAIT_MS = 60_000;
+
+/** Apple's reasons for a 400 that are about the token, not the request. */
 const REFUSED_TOKEN_REASONS: ReadonlySet<string> = new Set(['BadDeviceToken', 'DeviceTokenNotForTopic']);
 
 export interface PushSendOptions {
@@ -96,36 +102,40 @@ export interface PushSendOptions {
  * What became of one notification for one device:
  *   - delivered   Apple accepted it (not that the phone showed it)
  *   - forgotten   Apple says the token is gone; the registration was dropped
- *   - refused     Apple refused the token; nothing more is sent to this
- *                 registration
- *   - waiting     not sent: the token was refused before, and the phone has not
- *                 registered since
+ *   - refused     Apple refused the token; it is not used again for a day
+ *   - waiting     not sent: Apple refused this token less than a day ago
+ *   - ended       the relay's service has ended; it is asked again once a day
  *   - unsealable  not sent: the registered key cannot be sealed to
  *   - failed      the relay, Apple or the network failed it for another reason
  */
 export interface PushDeviceResult {
   deviceId: string;
-  result: 'delivered' | 'forgotten' | 'refused' | 'waiting' | 'unsealable' | 'failed';
-  /** With `forgotten`, `refused` and `failed`: null when nothing answered. */
+  result: 'delivered' | 'forgotten' | 'refused' | 'waiting' | 'ended' | 'unsealable' | 'failed';
+  /** When it was sent and not delivered: null when nothing answered. */
   status?: number | null;
   /** Who refused, and the reason they gave, when the answer said. */
   stage?: 'relay' | 'apns';
   reason?: string;
+  /** With `failed`: the relay was busy, and it is sent once more shortly. */
+  retrying?: true;
 }
 
 export class PushSender {
   private readonly deps: PushSenderDeps;
   private readonly now: () => number;
   private readonly transport: RelayTransport;
-  /**
-   * The registration, per device, whose token Apple refused. In memory only: a
-   * restart costs one more refused send.
-   */
-  private readonly refused = new Map<string, { apnsToken: string; registeredAt: number | undefined }>();
+  private readonly state: PushRelayState;
+  private readonly schedule: (fn: () => void, ms: number) => void;
+  /** Counts `deliver` calls, so a late second try can tell it is out of date. */
+  private serial = 0;
+  /** The newest call per collapse id, while one of that id is still under way. */
+  private readonly newest = new Map<string, number>();
 
   constructor(deps: PushSenderDeps) {
     this.deps = deps;
     this.now = deps.now ?? Date.now;
+    this.state = deps.state ?? new PushRelayState({ now: this.now });
+    this.schedule = deps.schedule ?? ((fn, ms) => { setTimeout(fn, ms).unref(); });
     this.transport = new RelayTransport({
       ...(deps.relayUrl !== undefined ? { relayUrl: deps.relayUrl } : {}),
       ...(deps.relaySecret !== undefined ? { relaySecret: deps.relaySecret } : {}),
@@ -177,19 +187,62 @@ export class PushSender {
    */
   deliver(payload: PushPayload, opts: PushSendOptions = {}): Promise<PushDeviceResult[] | null> {
     if (!this.enabled) return Promise.resolve(null);
+    const call = ++this.serial;
+    if (opts.collapseId) this.newest.set(opts.collapseId, call);
     return new Promise((resolve) => {
       this.transport.enqueue(
         async () => {
           try {
-            resolve(await this.send(payload, opts));
+            const results = await this.send(payload, opts, call, true);
+            if (!results.some((r) => r.retrying)) this.settle(opts, call);
+            resolve(results);
           } catch (err) {
+            this.settle(opts, call);
             resolve(null);
             throw err; // The queue logs it and goes on.
           }
         },
-        { yields: opts.yields === true, onDropped: () => resolve(null) },
+        {
+          yields: opts.yields === true,
+          onDropped: () => {
+            this.settle(opts, call);
+            resolve(null);
+          },
+        },
       );
     });
+  }
+
+  /** Since when the relay says its service has ended, or null. */
+  get serviceEndedSince(): number | null {
+    return this.deps.relayUrl ? this.state.serviceEndedSince(this.deps.relayUrl) : null;
+  }
+
+  /** Nothing of this call is still to be sent. */
+  private settle(opts: PushSendOptions, call: number): void {
+    if (opts.collapseId && this.newest.get(opts.collapseId) === call) this.newest.delete(opts.collapseId);
+  }
+
+  /**
+   * Send to these devices once more in `wait` ms. Skipped when a later push has the
+   * same collapse id: it replaces this one on the phone, and may be what
+   * retracts it.
+   */
+  private retryLater(payload: PushPayload, opts: PushSendOptions, call: number, deviceIds: string[], wait: number): void {
+    const again = { ...opts, deviceIds };
+    this.schedule(() => {
+      if (opts.collapseId && this.newest.get(opts.collapseId) !== call) return;
+      this.transport.enqueue(
+        async () => {
+          try {
+            if (!opts.collapseId || this.newest.get(opts.collapseId) === call) await this.send(payload, again, call, false);
+          } finally {
+            this.settle(opts, call);
+          }
+        },
+        { yields: opts.yields === true, onDropped: () => this.settle(opts, call) },
+      );
+    }, wait);
   }
 
   /** Test seam: wait for the queue to empty. */
@@ -197,20 +250,14 @@ export class PushSender {
     await this.transport.flush();
   }
 
-  /** Did Apple refuse the token of this very registration? */
-  private isRefused(target: PushTarget): boolean {
-    const held = this.refused.get(target.deviceId);
-    if (!held) return false;
-    if (held.apnsToken === target.push.apnsToken && held.registeredAt === target.push.registeredAt) return true;
-    this.refused.delete(target.deviceId);
-    return false;
-  }
-
-  private async send(payload: PushPayload, opts: PushSendOptions): Promise<PushDeviceResult[]> {
+  private async send(payload: PushPayload, opts: PushSendOptions, call: number, mayRetry: boolean): Promise<PushDeviceResult[]> {
+    const relayUrl = this.deps.relayUrl ?? '';
     const results: PushDeviceResult[] = [];
     let attempted = 0;
     let failed = 0;
     let lastStatus: number | null = null;
+    const busy: string[] = [];
+    let busyFor = 0;
     const requires = opts.requires;
     const only = opts.deviceIds ? new Set(opts.deviceIds) : null;
     const targets = this.deps
@@ -221,7 +268,16 @@ export class PushSender {
 
     for (const target of targets) {
       const { deviceId } = target;
-      if (this.isRefused(target)) {
+      const id: RelayTokenId = {
+        relayUrl,
+        apnsToken: target.push.apnsToken,
+        ...(target.push.apnsEnvironment ? { apnsEnvironment: target.push.apnsEnvironment } : {}),
+      };
+      if (!this.state.mayAsk(relayUrl)) {
+        results.push({ deviceId, result: 'ended' });
+        continue;
+      }
+      if (this.state.isRefused(id)) {
         results.push({ deviceId, result: 'waiting' });
         continue;
       }
@@ -245,6 +301,8 @@ export class PushSender {
         continue;
       }
 
+      this.state.noteAsked(relayUrl);
+      const receipt = this.state.receipt(id);
       const status = await this.transport.post('/push', {
         apnsDeviceToken: target.push.apnsToken,
         ciphertext: blob,
@@ -257,23 +315,39 @@ export class PushSender {
         ...(target.push.apnsEnvironment
           ? { apnsEnvironment: target.push.apnsEnvironment }
           : {}),
+        ...(receipt !== undefined ? { receipt } : {}),
       });
 
+      const answer = this.transport.answerFor(status);
       if (status === 200) {
+        this.state.noteServiceAnswers(relayUrl);
+        this.state.noteAccepted(id, answer?.receipt);
         results.push({ deviceId, result: 'delivered' });
         this.transport.noteDelivered();
         continue;
       }
-      const answer = this.transport.answerFor(status);
       const detail = {
         status,
         ...(answer?.stage ? { stage: answer.stage } : {}),
         ...(answer?.reason ? { reason: answer.reason } : {}),
       };
+      if (answer?.stage === 'relay' && answer.reason === SERVICE_ENDED_REASON) {
+        if (this.state.serviceEndedSince(relayUrl) === null) {
+          this.deps.log?.('warn', '[push] the relay says its service has ended; it is asked again once a day');
+        }
+        this.state.noteServiceEnded(relayUrl);
+        results.push({ deviceId, result: 'ended', ...detail });
+        continue;
+      }
+      // An answer without the relay's header may be anything in front of it.
+      if (answer?.stage) this.state.noteServiceAnswers(relayUrl);
       // Only Apple's own answer says anything about the token. A 410 or a 400
       // from the relay, or from something in front of it, says nothing.
       const fromApple = answer?.stage === 'apns';
-      if (status === 410 && fromApple) {
+      if (status === 410 && fromApple) this.state.forget(id);
+      // Read again: the phone may have registered a new token while this one
+      // was on its way, and the answer is not about that one.
+      if (status === 410 && fromApple && this.stillRegistered(target)) {
         // Apple's word that this token is gone. Continuing to send to it is
         // exactly the traffic that gets a provider throttled.
         this.deps.forgetPush(deviceId);
@@ -290,14 +364,24 @@ export class PushSender {
         this.transport.noteFailure(deviceId, status);
         const refused = status === 400 && fromApple && REFUSED_TOKEN_REASONS.has(answer?.reason ?? '');
         if (refused) {
-          // Kept, not forgotten: the registration may be fine and the relay on
-          // the wrong Apple host. The phone registers each time it is opened.
-          this.refused.set(deviceId, { apnsToken: target.push.apnsToken, registeredAt: target.push.registeredAt });
-          this.deps.log?.('warn', `[push] nothing more is sent until ${deviceId} registers again`);
+          // Not forgotten: the token may be fine and the relay on the wrong
+          // Apple host, so it gets one more try a day. Registering it again
+          // proves nothing, the app does that each time it is opened.
+          this.state.noteRefused(id);
+          this.deps.log?.('warn', `[push] Apple refused the token of ${deviceId}; it is not used again for a day`);
         }
-        results.push({ deviceId, result: refused ? 'refused' : 'failed', ...detail });
+        // The relay is busy, not broken: once more, while the notification is
+        // still worth reading.
+        const wait = answer?.retryAfterMs ?? RATE_LIMIT_WAIT_MS;
+        const retrying = mayRetry && status === 429 && answer?.stage === 'relay' && this.now() - ts + wait < PUSH_MAX_AGE_MS;
+        if (retrying) {
+          busy.push(deviceId);
+          busyFor = Math.max(busyFor, wait);
+        }
+        results.push({ deviceId, result: refused ? 'refused' : 'failed', ...detail, ...(retrying ? { retrying } : {}) });
       }
     }
+    if (busy.length > 0) this.retryLater(payload, opts, call, busy, busyFor);
     if (failed > 0) {
       this.deps.log?.(
         'warn',
@@ -306,5 +390,9 @@ export class PushSender {
       );
     }
     return results;
+  }
+
+  private stillRegistered(target: PushTarget): boolean {
+    return this.deps.targets().some((t) => t.deviceId === target.deviceId && t.push.apnsToken === target.push.apnsToken);
   }
 }
