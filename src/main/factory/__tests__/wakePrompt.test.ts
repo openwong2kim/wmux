@@ -443,6 +443,7 @@ describe('buildWakePrompt — what the room says now', () => {
       now: 1_000_000,
     });
     expect(text).toContain('- Merge PR #1: done (approved and carried out); asked by Wmux Reviewer, 2 min ago');
+    expect(text).toContain('Approval requests in this workspace that you can see here, as they stand now');
     expect(text).toContain('Never ask the owner to approve one that is approved, executed or denied');
     expect(text).toContain('What the other bots already answered to this message (2):');
     expect(text).toContain('"from": "Wmux Dev"');

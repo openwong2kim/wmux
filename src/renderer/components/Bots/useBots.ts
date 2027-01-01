@@ -71,6 +71,8 @@ export interface BotsState {
   groups: readonly BotGroup[];
   /** The group list has been read at least once. */
   groupsListed: boolean;
+  /** Rooms bots do not read while the list of group chats is damaged. */
+  closedRooms: readonly string[];
   /** The owner's bot folders, and a re-read of them. */
   folders: readonly BotFolder[];
   reloadFolders: () => void;
