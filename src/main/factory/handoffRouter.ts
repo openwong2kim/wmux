@@ -1679,7 +1679,7 @@ export class HandoffRouter {
    *  is one), or null when its card could not be put up. It goes to the task's
    *  own thread: in the 1:1 or the group the task came from it would hold up
    *  that conversation's other questions, and any word there would answer it. */
-  askAboutStop(bot: BotBinding, q: { key: string; taskId: string; title: string; body: string; notice: CardNotice; guest: boolean; marks?: CardMarks }): Promise<string | null> {
+  askAboutStop(bot: BotBinding, q: { key: string; taskId: string; title: string; body: string; options: string[]; notice: CardNotice; guest: boolean; marks?: CardMarks }): Promise<string | null> {
     return this.serial(async () => {
       const all = [...this.records.values()];
       const prior = all.find((h) => h.taskStop && h.clientHandoffId === q.key && h.from.kind === 'bot' && h.from.botId === bot.botId && (isOpenAsk(h) || h.status === 'answered'));
@@ -1696,7 +1696,7 @@ export class HandoffRouter {
         version: 1, id: newId('h'), runId: newId('run'), threadId, depth: 0, hopsInRun: 1,
         from, to: { kind: 'human' }, kind: 'ask_person', taskStop: true, notice: q.notice,
         attribution: { originator: from, chain: [] }, landing: 'room+phone',
-        payload: { title, body: capBody(q.body, HANDOFF_STORE_LIMITS.BODY_MAX), refs: { taskId: q.taskId } },
+        payload: { title, body: capBody(q.body, HANDOFF_STORE_LIMITS.BODY_MAX), refs: { taskId: q.taskId }, options: q.options },
         status: 'queued', clientHandoffId: q.key, guestSourced: q.guest, ...(q.marks ? { marks: q.marks } : {}),
         createdAt: this.now(), updatedAt: this.now(),
       };
@@ -1753,7 +1753,8 @@ export class HandoffRouter {
     // A lost status line is adopted again on the next reconcile.
     this.put({ ...h, status: 'delivered' });
     if (this.questionCardId(h)) return { decision };
-    const options = h.payload.options?.length ? `\n\nOptions: ${h.payload.options.join(' / ')}` : '';
+    // A card the app words shows its choices as buttons only.
+    const options = h.payload.options?.length && !h.notice ? `\n\nOptions: ${h.payload.options.join(' / ')}` : '';
     const writer = this.opts.rooms();
     // Raised now or later (queued behind the thread's open decision), the
     // question answers the owner message the bot asked it about.
@@ -1834,7 +1835,7 @@ export class HandoffRouter {
       const picks: { h: Handoff; option: string }[] = [];
       for (const h of [...this.records.values()]) {
         const options = h.payload.options ?? [];
-        if (!isOpenAsk(h) || options.length === 0 || !asked(h) || h.status !== 'delivered') continue;
+        if (!isOpenAsk(h) || h.taskStop || options.length === 0 || !asked(h) || h.status !== 'delivered') continue;
         const option = options.find((o) => isSameAnswer(text, o));
         const d = this.decisionOf(h);
         if (option && d && (d.status ?? 'pending') === 'pending') picks.push({ h, option });
@@ -2038,7 +2039,7 @@ export class HandoffRouter {
   private noteOverride(ask: Handoff, text: string): void {
     const ws = partyWorkspace(ask.from);
     const options = ask.payload.options ?? [];
-    if (ask.from.kind !== 'bot' || !ws || options.length === 0) return;
+    if (ask.from.kind !== 'bot' || ask.taskStop || !ws || options.length === 0) return;
     if (options.some((o) => isSameAnswer(text, o)) || invitesFreeText(ask)) return;
     emitHumanCorrection(this.opts.ports(), {
       workspaceId: ws,

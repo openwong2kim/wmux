@@ -2412,9 +2412,19 @@ export class ApprovalService {
       message = { ...stored, refs: { ...(stored.refs ?? {}), botIds: room } };
     }
     const ids = typedApprovalTargets(message, pending, (id) => writer.get(stored.workspaceId, id), threadCards);
-    const onCard = pending.filter((r) => ids.includes(r.requestId) && !approvableOffCard(r));
+    const onCard = ids.flatMap((id) => pending.filter((r) => r.requestId === id && !approvableOffCard(r)));
     if (onCard.length > 0) {
       this.log(`[factory] typed words approved nothing: ${onCard.map((r) => r.requestId).join(', ')} started from outside text and is approved on its card`);
+      // Said once per message (its clientPostId); the press leads to the card.
+      const many = onCard.length > 1;
+      writer.post({
+        workspaceId: stored.workspaceId, threadId: stored.threadId, kind: 'fact', actor: { kind: 'system' },
+        title: many ? `Nothing approved yet: ${onCard.length} of these requests started from outside text and are approved on their cards`
+          : 'Not approved yet: this request started from outside text and is approved on its card',
+        notice: { code: 'approval.onCard', args: { count: onCard.length } },
+        replyTo: onCard[0].cardId,
+        clientPostId: `approval-on-card:${stored.id}`,
+      });
       return [];
     }
     const done: string[] = [];

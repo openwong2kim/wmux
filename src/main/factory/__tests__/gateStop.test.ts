@@ -7,11 +7,12 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TaskLedger } from '../../../daemon/ledger/TaskLedger';
 import type { BotBinding, BotProfile } from '../../../shared/bot';
+import type { FactDraft } from '../../../shared/facts';
 import type { LedgerDispatch, LedgerEntry, LedgerGateResult } from '../../../shared/ledger';
 import type { WakeItem } from '../../../shared/wake';
 import { raiseThreadDecisionIfFree, resolveThreadDecision } from '../../deck/deckDecisionStore';
 import { BotWorkItemStore, botAdd, botLink, itemOfTask, reconcileAsks } from '../botWorkItems';
-import { gateStopQuestion, gateStopRefusal, liftGateStop, stopOnSameFailure, type GateStopPorts } from '../gateStop';
+import { TRY_AGAIN, gateStopQuestion, gateStopRefusal, liftGateStop, stopOnSameFailure, type GateStopPorts } from '../gateStop';
 import { HANDOFF_STORE_LIMITS, HandoffRouter, deckDecisionPort, setHandoffRouter } from '../handoffRouter';
 import { RoomWriter } from '../roomWriter';
 import { installTaskGate } from '../taskGate';
@@ -32,6 +33,7 @@ let items: BotWorkItemStore;
 let ports: GateStopPorts;
 let wakes: Array<Pick<WakeItem, 'reason'>>;
 let logs: string[];
+let facts: FactDraft[];
 let off: () => void;
 let now = 0;
 let next: LedgerGateResult;
@@ -39,6 +41,7 @@ let next: LedgerGateResult;
 const newRouter = (): HandoffRouter => new HandoffRouter({
   file: path.join(dir, 'handoffs.jsonl'), decisions: deckDecisionPort(dir), rooms: () => rooms, now: () => ++now, log: () => undefined,
   ports: () => ({
+    factLog: { append: (d) => { facts.push(d); return null; }, subscribe: () => () => undefined, readSince: () => ({ facts: [], cursor: null }) },
     bots: { listEnabled: () => [profile], get: (id: string) => (id === BOT ? profile : null) },
     wakes: { enqueue: (w) => { wakes.push(w as WakeItem); return { id: `w-${wakes.length}`, ...w, enqueuedAt: now, attempts: 0, state: 'queued' } as WakeItem; } },
   }),
@@ -86,6 +89,7 @@ beforeEach(async () => {
   commit = 0;
   wakes = [];
   logs = [];
+  facts = [];
   ledger = new TaskLedger({ dir: path.join(dir, 'ledger') });
   rooms = new RoomWriter({ dir: path.join(dir, 'rooms'), now: () => ++now, log: () => undefined });
   items = new BotWorkItemStore(dir);
@@ -167,6 +171,28 @@ describe('the same gate failure twice', () => {
     expect(open()).toHaveLength(0);
     await fails('expected 3 to be 4\nran in 8ms');
     expect(open()).toHaveLength(1);
+  });
+
+  it('one press answers it: a choice beside the text field, on no card text, and typed words override nothing', async () => {
+    await start();
+    await fails('x');
+    await fails('x');
+    expect(deckDecisionPort(dir).inThread('ws-1', `task:${TASK}`)?.options).toEqual([TRY_AGAIN]);
+    expect(open()[0].body).not.toContain('Options:');
+    await router.answer(row().sameFailure?.askId ?? '', TRY_AGAIN);
+    await lifted();
+    expect(router.get((answers()[0].reason as { handoffId: string }).handoffId)?.payload.body).toBe(TRY_AGAIN);
+    // Typed in the thread, the same words wake the bot as well.
+    await fails('x');
+    await fails('x');
+    await router.closeAnsweredInChat(BOT, { reason: { kind: 'human', messageId: 'm', text: 'try again' }, threadId: `task:${TASK}`, workspaceId: 'ws-1', enqueuedAt: now + 10 } as unknown as WakeItem);
+    await lifted();
+    expect(answers()).toHaveLength(2);
+    await fails('x');
+    await fails('x');
+    await router.answer(row().sameFailure?.askId ?? '', 'use the other parser');
+    await lifted();
+    expect(facts.filter((f) => f.kind === 'human.correction')).toEqual([]);
   });
 
   it('a dismissed question counts as an answer', async () => {

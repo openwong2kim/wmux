@@ -243,7 +243,7 @@ describe('RoomCard', () => {
 
   it('a question main words keeps those words and its output block above the answer field, not the stored decision\'s', async () => {
     const bridge = {
-      decision: vi.fn(async () => ({ decision: { id: 'd-1', question: 'stored question', options: [], context: 'stored context', status: 'pending', raisedAt: 1 } })),
+      decision: vi.fn(async () => ({ decision: { id: 'd-1', question: 'stored question', options: ['Try again'], context: 'stored context', status: 'pending', raisedAt: 1 } })),
       resolve: vi.fn(async () => ({ ok: true })),
     } as unknown as RoomsApi;
     setRoomsApiForTests(bridge);
@@ -258,6 +258,11 @@ describe('RoomCard', () => {
     expect(words.querySelector('pre')!.textContent).toContain('line one\nline two');
     expect(container.textContent).not.toMatch(/stored|```/);
     expect(container.querySelector('[data-decision-answer]')).not.toBeNull();
+    // Its one choice is worded too; what it answers is the choice.
+    const again = container.querySelector<HTMLButtonElement>('[data-decision-option]')!;
+    expect(again.textContent).toBe('room.notice.gate.stopped.again');
+    await act(async () => { again.click(); });
+    expect(bridge.resolve).toHaveBeenCalledWith({ workspaceId: WS, cardId: q.id, resolution: 'Try again' });
   });
 
   it('an open question whose decision is already settled shows the question and that it waits, with no answer controls', async () => {

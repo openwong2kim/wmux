@@ -903,6 +903,30 @@ describe('a request that started from outside text is approved on its card', () 
     expect(r.svc.decide({ requestId: a.requestId, decision: 'deny' }, 'desktop')).toMatchObject({ ok: true, request: { state: 'denied' } });
   });
 
+  it('words that approve nothing get one line under them that leads to the card; words that approve get none', async () => {
+    const r = rig();
+    const lines = () => r.writer.read(WS, { limit: 50 }).cards.filter((c) => c.notice?.code === 'approval.onCard');
+    from(r, { tainted: true });
+    const one = await r.ask(DEV, { action: 'merge', prNumber: 1, reason: 'x' });
+    const said = r.ownerSays('merge it');
+    expect(lines()).toHaveLength(1);
+    expect(lines()[0]).toMatchObject({ kind: 'fact', actor: { kind: 'system' }, threadId: said.threadId, replyTo: one.cardId, notice: { args: { count: 1 } } });
+    expect(lines()[0].seq).toBeGreaterThan(said.seq);
+    // The same message read again says nothing twice.
+    r.svc.onOwnerCard(said);
+    expect(lines()).toHaveLength(1);
+    await r.ask(DEV, { action: 'merge', prNumber: 2, reason: 'y' });
+    r.ownerSays('merge them');
+    expect(lines()).toHaveLength(2);
+    expect(lines()[1]).toMatchObject({ replyTo: one.cardId, notice: { args: { count: 2 } } });
+    const own = rig();
+    from(own, { tainted: false });
+    await own.ask(DEV, { action: 'merge', prNumber: 1, reason: 'x' });
+    own.ownerSays('merge it');
+    own.ownerSays('how are the tests?');
+    expect(own.writer.read(WS, { limit: 50 }).cards.some((c) => c.notice?.code === 'approval.onCard')).toBe(false);
+  });
+
   it.each([['above', true], ['below', false]])('words that reach it approve no other request: the other one %s it', async (_where, ownFirst) => {
     const r = rig();
     const ask = (n: number, tainted: boolean) => { from(r, { tainted }); return r.ask(DEV, { action: 'merge', prNumber: n, reason: 'x' }); };

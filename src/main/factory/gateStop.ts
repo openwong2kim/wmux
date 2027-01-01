@@ -21,6 +21,9 @@ import { redactStoredSecrets } from './secretRedaction';
 import { taskGuest, taskTainted } from './wakeTaint';
 
 const STOP_AFTER = 2;
+/** The one-press answer beside the text field; the app shows it in its own
+ *  language (RoomCard.tsx), the bot gets these words. */
+export const TRY_AGAIN = 'Try again';
 const SHOWN_LINES = 20;
 const SHOWN_CHARS = 1_500;
 
@@ -109,6 +112,7 @@ export async function stopOnSameFailure(taskId: string, ports: GateStopPorts = L
     const store = ports.items();
     const askId = bot && questions ? await questions.askAboutStop(bot, {
       key: `gate-stop:${taskId}:${f.at}${f.askId ? `:${f.askId}` : ''}`, taskId, guest: taskGuest(row) !== false, marks: marksOf(row, bot.botId),
+      options: [TRY_AGAIN],
       ...gateStopQuestion(row, itemOfTask(store?.read(bot.botId) ?? null, taskId)?.n ?? null),
     }) : null;
     if (!bot || !questions || !askId) {
