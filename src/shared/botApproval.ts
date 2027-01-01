@@ -416,28 +416,30 @@ export const OWNER_APPROVAL_TEXT_MAX = 40;
 export const OWNER_APPROVAL_WORDS: readonly string[] = [
   '머지해', '머지', '머지해줘', '머지하자', '머지할거 머지해', '올려', '올려줘', '진행해', '진행', '진행해줘', '해', '해줘', '응', '그래', '좋아', 'ㅇㅇ', 'ㅇㅋ',
   'merge', 'merge it', 'merge them', 'ok', 'okay', 'go', 'go ahead', 'yes', 'approve', 'approved', 'ship it', 'lgtm',
+  // What the Approve button says in the other languages.
+  '승인', '승인해', '승인해 줘', '승인해줘', '승인할게', 'zatwierdź', '批准',
 ];
 
-/** What the Approve button says in Korean, Polish and Chinese (English is in
- *  the list above), and how Korean says it in a sentence: typed alone, it
- *  approves as the button's word does. */
-export const OWNER_APPROVAL_BUTTON_WORDS: readonly string[] = ['승인', '승인해', '승인해 줘', '승인해줘', '승인할게', 'zatwierdź', '批准'];
-
 /** Whether an owner message reads as approval of the pending requests above
- *  it: short, and one of OWNER_APPROVAL_WORDS, or a button word not asked as
- *  a question ("승인?"), once trimmed, lowercased and
- *  stripped of trailing punctuation and a 요/주세요/please. Pure. */
+ *  it: hasOnlyApprovalWords, and no question ("merge it?"). Pure. */
 export function isOwnerApprovalText(text: unknown): boolean {
+  return hasOnlyApprovalWords(text) && !/[?？][\s.!~?？,]*$/u.test(text as string);
+}
+
+/** Short, and one of OWNER_APPROVAL_WORDS once trimmed, lowercased and
+ *  stripped of trailing punctuation and a 요/주세요/please. Asked as a
+ *  question too, which approves nothing. Pure. */
+export function hasOnlyApprovalWords(text: unknown): boolean {
   if (typeof text !== 'string') return false;
   const t = text.trim();
   if (t.length === 0 || t.length > OWNER_APPROVAL_TEXT_MAX) return false;
   const core = t
     .toLowerCase()
-    .replace(/[\s.!~?,]+$/u, '')
+    .replace(/[\s.!~?？,]+$/u, '')
     .replace(/\s*(please|pls)$/u, '')
     .replace(/주세요$/u, '줘')
     .replace(/요$/u, '')
     .replace(/\s+/g, ' ')
     .trim();
-  return core.length > 0 && (OWNER_APPROVAL_WORDS.includes(core) || (OWNER_APPROVAL_BUTTON_WORDS.includes(core) && !t.includes('?')));
+  return core.length > 0 && OWNER_APPROVAL_WORDS.includes(core);
 }

@@ -937,6 +937,16 @@ describe('a request that started from outside text is approved on its card', () 
     }
   });
 
+  it('a question is not an approval, and does not stop the yes after it', async () => {
+    const r = rig();
+    from(r, { tainted: false });
+    const own = await r.ask(DEV, { action: 'merge', prNumber: 1, reason: 'x' });
+    r.ownerSays('머지해?');
+    expect(state(r, own)).toBe('pending');
+    r.ownerSays('머지해');
+    expect(state(r, own)).toBe('approved');
+  });
+
   it('a clean request above the button\'s word is approved by it', async () => {
     const r = rig();
     from(r, { tainted: false });

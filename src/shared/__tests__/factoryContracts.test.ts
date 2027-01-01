@@ -284,6 +284,11 @@ describe('owner approval text', () => {
     ]) expect(isOwnerApprovalText(no), no).toBe(false);
   });
 
+  it('reads no approval word asked as a question as approval', () => {
+    for (const no of ['머지해?', 'merge it?', 'ok?', '진행해?', '머지해？', '머지해?!', 'merge it ?? ', 'OK?.', '진행해 주세요?']) expect(isOwnerApprovalText(no), no).toBe(false);
+    for (const yes of ['머지해!', '머지해.', 'ok']) expect(isOwnerApprovalText(yes), yes).toBe(true);
+  });
+
   it('reads anything else — a question, a long message, a negation, a non-string — as no approval', () => {
     for (const no of ['머지하지마', '머지할까?ㅁ', 'merge #12 after the CI fix lands tomorrow', 'no', '', '   ', 'x'.repeat(41), 42, null]) {
       expect(isOwnerApprovalText(no), String(no)).toBe(false);

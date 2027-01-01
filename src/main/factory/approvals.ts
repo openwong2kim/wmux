@@ -92,6 +92,7 @@ import {
   TYPED_APPROVABLE_ACTIONS,
   approvableOffCard,
   firstRuleSkip,
+  hasOnlyApprovalWords,
   isOwnerApprovalText,
   type ActAction,
   type ApprovalAct,
@@ -546,10 +547,11 @@ export function typedApprovalTargets(
   if (to.size === 0 && !message.replyTo) return [];
   // Right above the message: after the owner's previous message in the
   // thread that said something else (its words were about what came before
-  // it); "merge it" said twice still means the same requests.
+  // it); "merge it" said twice still means the same requests, as does
+  // "merge it?" and then "merge it".
   const before = threadCards.filter((c) => c.seq < message.seq);
   const previousOwner = before
-    .filter((c) => c.kind === 'human' && c.actor.kind === 'human' && !isOwnerApprovalText(c.body?.trim() ? c.body : c.title))
+    .filter((c) => c.kind === 'human' && c.actor.kind === 'human' && !hasOnlyApprovalWords(c.body?.trim() ? c.body : c.title))
     .reduce((m, c) => Math.max(m, c.seq), -Infinity);
   // The words may answer a question instead: none while one asked since
   // the owner's previous message is open.
