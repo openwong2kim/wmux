@@ -2109,7 +2109,7 @@ class Host implements ChatV2Host {
       ? await phoneRequest(decision, record.session.cwd) : undefined;
     held.phone = phone;
     if (phone && decision.kind === 'permission') {
-      held.request = withLinks(decision.request, phone.links);
+      held.request = withLinks(decision.request, phone.links, phone.late);
       held.digest = held.request.digest;
     }
     if (registry && !live.closed) {

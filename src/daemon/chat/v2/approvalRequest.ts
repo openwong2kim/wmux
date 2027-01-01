@@ -61,19 +61,21 @@ export function approvalRequest(written: ApprovalText, card: { requestId: string
 /**
  * `request` with the links its files lead through, which its digest covers as
  * well. They go out with every block, so very many are cut, files that run by
- * themselves last, and the request says that a part is missing.
+ * themselves last, and the request says that a part is missing. `late`: where some lead is
+ * not known, and it says that.
  */
-export function withLinks(request: ApprovalRequest, links: NonNullable<ApprovalRequest['links']>): ApprovalRequest {
-  if (!links.length) return request;
+export function withLinks(request: ApprovalRequest, links: NonNullable<ApprovalRequest['links']>, late = false): ApprovalRequest {
+  if (!links.length && !late) return request;
   const ranked = [...links.filter((link) => isSelfRunningPath(link.leadsTo)), ...links.filter((link) => !isSelfRunningPath(link.leadsTo))];
   let bytes = 0;
   const kept = ranked.filter((link) => (bytes += utf8Bytes(JSON.stringify(link))) <= CHATV2_APPROVAL_REQUEST_BYTES);
   const cut = kept.length < links.length;
+  const why: ApprovalIncomplete[] = [...(cut ? ['missing' as const] : []), ...(late ? ['links-unchecked' as const] : [])];
   return {
     ...request,
-    links: cut ? kept : links,
-    ...(cut ? { complete: false, incomplete: [...new Set([...(request.incomplete ?? []), 'missing' as const])] } : {}),
-    digest: createHash('sha256').update(JSON.stringify([request.digest, links])).digest('hex'),
+    ...(links.length ? { links: cut ? kept : links } : {}),
+    ...(why.length ? { complete: false, incomplete: [...new Set([...(request.incomplete ?? []), ...why])] } : {}),
+    digest: createHash('sha256').update(JSON.stringify([request.digest, links, late])).digest('hex'),
   };
 }
 

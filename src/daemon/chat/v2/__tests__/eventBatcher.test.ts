@@ -70,6 +70,13 @@ describe('boundEvent on an approval', () => {
     expect(withLinks(plain, [])).toBe(plain);
   });
 
+  it('says when where the files lead was not known in time', () => {
+    const plain = approvalRequest({ tool: 'Write', text: '/w/a.md', incomplete: [] }, { requestId: '3' });
+    const late = withLinks(plain, [], true);
+    expect(late).toEqual({ ...plain, complete: false, incomplete: ['links-unchecked'], digest: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(late.digest).not.toBe(plain.digest);
+  });
+
   it('cuts very many links, says so, and keeps the files that run by themselves', () => {
     const plain = approvalRequest({ tool: 'Edit', text: 'Edit /w/0', incomplete: ['unknown-field'] }, { requestId: '3' });
     const links = Array.from({ length: 1_000 }, (_, i) => ({ path: `/w/${i}`, leadsTo: `/srv/${i}` }));

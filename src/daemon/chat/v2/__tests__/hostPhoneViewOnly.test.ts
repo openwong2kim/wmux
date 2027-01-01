@@ -326,11 +326,13 @@ describe('a chat permission on the phone', () => {
   it('does not hold a desktop allow up when the disk does not answer in time', async () => {
     const fake = new FakeClaude();
     const t = await chat(new ClaudeDriver({ settingSources: 'project', command: 'claude', backend: fake.backend() }));
-    fake.canUseTool('req-1', 'Write', { file_path: path.join(dir, 'a.md'), content: 'x' }, 'toolu_1');
-    await until(() => !!t.card());
-    t.clock.now += 2_000;
     const stuck = vi.spyOn(fsPromises, 'realpath').mockImplementation(() => new Promise(() => undefined));
     try {
+      fake.canUseTool('req-1', 'Write', { file_path: path.join(dir, 'a.md'), content: 'x' }, 'toolu_1');
+      await until(() => !!t.card());
+      // The card says it, and the digest the allow names is the one it has.
+      expect(t.card()?.request).toMatchObject({ complete: false, incomplete: ['links-unchecked'] });
+      t.clock.now += 2_000;
       const started = Date.now();
       expect(await t.desktop('req-1', 'allow')).toEqual({ ok: true });
       expect(Date.now() - started).toBeLessThan(3_000);

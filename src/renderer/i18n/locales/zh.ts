@@ -7668,6 +7668,7 @@ export const zh = {
   'chat2.requestUnknownField': "包含此版本 wmux 不认识的内容。",
   'chat2.requestMayCarry': "代理未说明这是否会获得额外权限或离开沙盒。",
   'chat2.requestTooLong': "要删除的文件过长，此处不显示其内容。",
+  'chat2.requestLinksUnchecked': "无法确认链接文件实际指向的位置。",
   'chat2.windowsLineEnds': "Windows 换行符",
   'chat2.readOn': "查看到末尾",
   'chat2.linesBelow.one': "下方还有 1 行",
