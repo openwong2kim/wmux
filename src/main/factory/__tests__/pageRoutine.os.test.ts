@@ -112,8 +112,12 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
     routinePage: (id, dueAt) => watch.forWake(id, dueAt), routinePageCut: (id, dueAt) => watch.cut(id, dueAt),
     contextReady: () => watch.ready(),
   });
+  // It begins nothing before the round lets it, so that a wake is on disk queued
+  // first: in life either may come first.
+  const held: Array<() => void> = [];
   const runtime = new BotRuntime({
     store: bots, queue, sessions, settings: () => settings, wmuxDir: home, now: () => clock, setTimer: () => 0, clearTimer: () => undefined,
+    defer: (fn) => { held.push(fn); },
     ...(opts.runOfFact ? { runOfFact: opts.runOfFact } : {}),
     engines: (input) => ({ ok: true, adapter: adapter(input.binding.botId) }),
   });
@@ -122,11 +126,12 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
   const flush = async (): Promise<void> => { await bots.flush(); await routines.flush(); if (queue.list().length > 0) await queue.flush(); };
   const off = async (): Promise<void> => { runtime.dispose(); watch.dispose(); routines.dispose(); await ticks(); await flush(); await sessions.flush(); };
   offs.push(off);
+  const begins = async (): Promise<void> => { for (let i = 0; i < 4; i++) { for (const fn of held.splice(0)) fn(); await ticks(); } };
   const round = async (): Promise<void> => {
     await watch.look();
     await flush();
     runtime.kick();
-    await ticks();
+    await begins();
     await flush();
     await watch.look();
   };
@@ -134,7 +139,7 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
   const cards = (): RoomCard[] => rooms.ownerCards('ws-1', () => true).cards;
   const told = (): string[] => cards().filter((c) => c.actor.kind === 'bot' && c.kind === 'report').map((c) => c.title);
   const notices = (): string[] => cards().flatMap((c) => c.notice?.code ?? []);
-  return { bots, queue, rooms, routines, runtime, watch, prompts, settings, turns: () => turns, flush, off, round, live, cards, told, notices };
+  return { bots, queue, rooms, routines, runtime, watch, prompts, settings, turns: () => turns, flush, off, begins, round, live, cards, told, notices };
 }
 type Wmux = Awaited<ReturnType<typeof boot>>;
 
@@ -195,9 +200,10 @@ describe('a routine that a changed page starts', () => {
     site.text = 'A\nB\nNews';
     const real = fsp.rename.bind(fsp);
     const spy = vi.spyOn(fsp, 'rename').mockImplementation(async (from, to) => { keep(); await real(from, to); keep(); });
+    clock += HOUR - PAGE_WATCH.CONFIRM_MS;
     on = true;
     try {
-      await r.live(HOUR + 2 * PAGE_WATCH.CONFIRM_MS, PAGE_WATCH.CONFIRM_MS);
+      await r.live(4 * PAGE_WATCH.CONFIRM_MS, PAGE_WATCH.CONFIRM_MS);
     } finally {
       on = false;
       spy.mockRestore();
@@ -226,7 +232,7 @@ describe('a routine that a changed page starts', () => {
         }
       }
     }
-    expect(n).toBeGreaterThanOrEqual(200);
+    expect(n).toBeGreaterThanOrEqual(276);
   }, 600_000);
 
   it('a turn that posts and then fails is not made again; what a worker of it reports counts for its change alone', async () => {
@@ -263,6 +269,7 @@ describe('a routine that a changed page starts', () => {
       else {
         r.settings.enabled = false;
         r.runtime.kick();
+        await r.begins();
       }
       await ticks();
       r.settings.enabled = true;
@@ -277,7 +284,7 @@ describe('a routine that a changed page starts', () => {
     const r = await boot(path.join(dir, 'home'), site, { during: (o) => { marks.push(conversationMarks(o.botId)); tells(o); } });
     const { botId } = await begin(r);
     r.runtime.wake(botId, { text: 'hello' });
-    await ticks();
+    await r.begins();
     site.text = 'A\nB\nNews';
     await r.live(2 * HOUR, PAGE_WATCH.CONFIRM_MS);
     expect(marks).toEqual([{ tainted: false, signedIn: false }, { tainted: true, signedIn: false }]);

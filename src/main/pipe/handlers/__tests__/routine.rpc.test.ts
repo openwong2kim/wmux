@@ -138,7 +138,7 @@ describe('a routine that a changed page starts', () => {
   it('only for a bot on Claude that may use the web, and for no address with a stored secret', () => {
     const page = { kind: 'page' as const, url: PAGE, everyMs: 3_600_000 };
     const bots = (b: Partial<BotProfile> | null) => () => ({ get: () => (b ? profile(A, b) : null) });
-    expect([bots({ web: true }), bots({ web: false }), bots({ web: true, engine: { kind: 'acp' } as never }), bots(null)].map((b) => mayWatchPages(A, b))).toEqual([true, false, false, null]);
+    expect([bots({ web: true }), bots({}), bots({ web: true, engine: { kind: 'acp' } as never }), bots(null)].map((b) => mayWatchPages(A, b))).toEqual([true, false, false, null]);
     expect(pageRefusal(A, page, () => true, () => true)).toBeNull();
     expect(pageRefusal(A, { ...page, word: 'x', gone: true }, () => true, () => true)).toContain('too long');
     expect(pageRefusal(A, page, () => false, () => null)).toContain('Search the web');
