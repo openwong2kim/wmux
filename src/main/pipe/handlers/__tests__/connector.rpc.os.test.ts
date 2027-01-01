@@ -206,6 +206,14 @@ describe('saving a connection', () => {
     expect(await saveConnector({ connector: env({ purpose: KEY_FILE.join('') }), keyValues: { GH_MCP_TOKEN: value } }, deps)).toMatchObject({ ok: false, message: expect.stringContaining('A field holds a key') });
     const r = await saveConnector({ connector: env(), keyValues: { GH_MCP_TOKEN: value } }, deps);
     expect(r.ok && [r.connector.missingKeys, r.connector.cutKeys]).toEqual([[], undefined]);
+    // Nor once it is stored: this connection made remote, or a remote one that shares the key.
+    const id = r.ok ? r.connector.id : '';
+    const why = { ok: false, field: 'secrets', message: 'GH_MCP_TOKEN is sent in a header, which holds one line: this key has several.' };
+    expect(await saveConnector({ connector: { ...draft(), id } }, deps)).toMatchObject(why);
+    expect(await saveConnector({ connector: draft({ name: 'gh2' }) }, deps)).toMatchObject(why);
+    expect((await saveConnector({ connector: { ...draft(), id }, keyValues: { GH_MCP_TOKEN: TOKEN } }, deps)).ok).toBe(true);
+    expect(await saveConnector({ connector: env({ name: 'gh3' }), keyValues: { GH_MCP_TOKEN: value } }, deps)).toMatchObject({ ok: false, message: 'GH_MCP_TOKEN is sent in a header by the connection gh, which holds one line: this key has several.' });
+    expect((await saveConnector({ connector: { ...env(), id }, keyValues: { GH_MCP_TOKEN: value } }, deps)).ok).toBe(true);
     expect(secrets.release({ names: ['GH_MCP_TOKEN'] }, { actor: 'owner', purpose: 'terminal' })).toMatchObject({ ok: true, env: { GH_MCP_TOKEN: value } });
   });
 
