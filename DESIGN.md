@@ -3164,7 +3164,8 @@ flat fill, one control (owner decision 2026-12-31). Sizes and gaps are the
   there is one, then Deny on the left and Allow on the right, 44px high, sharing
   the width. The request is shown as it will run: a command apart from what it
   runs with, an input by its fields under small muted names, a character nobody
-  would see as its code point. Allow is off until the end of the text was on the
+  would see as its code point, a line end of a command as a small muted ↵ (a
+  wrapped line has none). Allow is off until the end of the text was on the
   screen; when the text does not fit, a line above the buttons says so. One too
   long for the card shows its first part and a "Show the whole request (212 KB)"
   link; if it cannot be loaded the line says so with "Try again". A request that
@@ -3174,9 +3175,9 @@ flat fill, one control (owner decision 2026-12-31). Sizes and gaps are the
   default. The composer stays under it: from the card, the transcript or an
   empty composer Esc denies and Cmd/Ctrl+Enter allows, except that a destructive
   call and a request too long for the card have no allow key. Buttons wait a
-  moment before they take a press; an answer leaves a muted receipt on its row.
-  A question from the agent has the same grammar in the transcript, its options
-  as filled rows.
+  moment before they take a press, and a key held down is none; an answer leaves
+  a muted receipt on its row. A question from the agent has the same grammar in
+  the transcript, its options as filled rows.
 - **An error** is one readable line with a red cross, the raw text behind
   Details, and Retry on the last one.
 - **Header.** On a chat pane the Terminal / Chat switch sits on a track and the
