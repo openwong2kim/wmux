@@ -340,6 +340,15 @@ describe('who reads what in a room', () => {
     }
   });
 
+  it('17 and 19: a task keeps where the work it is from came from, when nothing is left of that work', () => {
+    handoff('h-1', member, part, `dm:${member.id}`);
+    task('t-1', part, 'handoff:h-1');
+    write('task:t-1', 'plum inner', 'main');
+    prune();
+    for (const b of [outsider, hq]) expect(reads(b, 'task:t-1')).toBe(WORK_REASON);
+    for (const b of [member, part]) expect(reads(b, 'task:t-1')).toEqual(['plum inner']);
+  });
+
   it('20: a guest\'s card in a General that is a group chat is no notice', () => {
     generalGroup();
     write('general', 'plum guest', 'main', { kind: 'guest', guest: { guestId: '0b5f6a7e-1c2d-4e3f-8a9b-0c1d2e3f4a5b', name: 'G' } });
@@ -373,5 +382,8 @@ describe('who reads what in a room', () => {
     const log = { readWhere: (since: number, match: (f: Fact) => boolean) => ({ facts: facts.filter((f) => f.seq > since && match(f)), nextSeq: 4 }), subscribe: () => () => undefined, latestSeq: () => 4 };
     const poll = async (b: BotProfile) => ((await handleFactPoll(log as never, { sinceSeq: 0 }, as(b), () => null, (id) => id === hq.id, () => () => true)) as { facts: Fact[] }).facts.map((f) => f.seq);
     expect([await poll(outsider), await poll(part), await poll(hq)]).toEqual([[3, 4], [2, 3, 4], [1, 3]]);
+    // In a turn that runs in that work.
+    turn.set(outsider.id, 'handoff:h-1');
+    expect(await poll(outsider)).toEqual([2, 3, 4]);
   });
 });

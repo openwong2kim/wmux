@@ -1800,7 +1800,7 @@ export class BotRuntime {
         // but for what names the bot itself.
         // A Google fact whose rule was removed or moved while it waited is
         // left out, and so is one whose author may no longer ask the bot.
-        const others = ofOthersThreads(profile.id);
+        const others = ofOthersThreads(profile.id, undefined, item);
         facts = ((this.deps.resolveFacts ?? ports.resolveFacts)?.(r.factIds) ?? []).filter((f) => !others(f)
           && (!isGoogleFactKind(f.kind) || heldGoogleRule(profile.googleRules, f) !== null)
           && !this.factRefused(profile, r.trigger, f));
@@ -1980,7 +1980,7 @@ export class BotRuntime {
           for (const by of heldBack(botId)) if (by === 'signedIn' || by === 'maybeSignedIn') noteMarkRefusal(botId, by);
           // Nothing is lost unsaid: the owner sees what it was, and a bot that
           // asked is told no.
-          const hidden = ofOthersThreads(botId);
+          const hidden = ofOthersThreads(botId, undefined, item);
           const facts = item.reason.kind === 'facts' ? ((this.deps.resolveFacts ?? ports.resolveFacts)?.(item.reason.factIds) ?? []).filter((f) => !hidden(f)) : [];
           ports.noteWebApart?.(profile, item, conversationId(botId) ?? item.id, facts);
           giveBack();

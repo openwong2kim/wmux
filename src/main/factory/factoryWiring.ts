@@ -54,7 +54,7 @@ import type { MoaWakeAttachment, MoaWakePayload, MoaWakeRefusalCode, MoaWakeResu
 import { photoPlaceholderTitle, type RoomAttachment } from '../../shared/roomAttachments';
 import type { BotGroup } from '../../shared/botGroup';
 import type { RoomCard, ThreadId } from '../../shared/room';
-import type { WakeItem } from '../../shared/wake';
+import { wakeAskedAt, type WakeItem } from '../../shared/wake';
 import type { FactorySettings } from '../../shared/factorySettings';
 import { ROOM_LIMITS, dmThreadBot, dmThreadId, inAnotherBotsDm, isGuestSourcedCard, parseThreadId, taskThreadOf } from '../../shared/room';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle } from './factoryHost';
@@ -469,7 +469,7 @@ export function runningWakeOf(botId: string): RunningWake | null {
     ...(r.kind === 'handoff' || r.kind === 'mention' || (r.kind === 'held_fanout' && r.handoffId) ? { handoffId: r.handoffId } : taskHandoff ? { handoffId: taskHandoff } : {}),
     ...(r.kind === 'human' && r.runId ? { runId: r.runId } : {}),
     reasonKind: r.kind,
-    askedAt: r.kind === 'held_fanout' ? r.heldAt : item.enqueuedAt,
+    askedAt: wakeAskedAt(item),
     ...(taskIds.size === 1 ? { taskId: [...taskIds][0] } : {}),
     ...(ownerCardId ? { ownerCardId } : {}),
     ...(r.kind === 'human' && r.fresh ? { sentAgainAt: item.enqueuedAt } : {}),

@@ -118,6 +118,16 @@ describe('gardener wakes', () => {
     }
   });
 
+  it('wakes the Coordinator for a pattern it may read no correction of, and tells none of the words', () => {
+    const r = rig();
+    r.g.start();
+    const last = ['ONE', 'TWO', 'THREE'].map((note) => r.log.append(correction({ category: 'scope-creep', threadId: `dm:${LEAD.id}`, note }))).at(-1);
+    expect(r.wake).toHaveBeenCalledTimes(1);
+    expect(r.wake.mock.calls[0][0].reason.factIds).toEqual([last?.id]);
+    expect(r.note.mock.calls[0][3]).toContain('3 corrections of this pattern in the last 7 days; 0 of them');
+    expect(JSON.stringify(r.note.mock.calls)).not.toMatch(/ONE|TWO|THREE/);
+  });
+
   it('a proposal survives a restart: the same pattern is not proposed again', async () => {
     const r = rig();
     r.g.start();

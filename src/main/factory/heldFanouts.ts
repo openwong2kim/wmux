@@ -86,6 +86,8 @@ export interface HeldFanout {
   askedBy?: string;
   /** The owner allowed its keys then (keyAsk.ts); absent, it waited for a slot only. */
   allowedAt?: number;
+  /** When what the asking wake answered was said (LedgerDispatch.askedAt). */
+  askedAt?: number;
   /** The routine run it was asked in (LedgerDispatch.routineRun). */
   routineRun?: RoutineRun;
   /** The connected folders the asking conversation had read (LedgerDispatch.readFolders). */
@@ -248,6 +250,7 @@ function parseHeld(raw: unknown): HeldFanout | null {
     ...(isHeldWakeKind(r.wakeKind) ? { wakeKind: r.wakeKind } : {}),
     ...(ok(r.askedBy) ? { askedBy: r.askedBy } : {}),
     ...(Number.isSafeInteger(r.allowedAt) ? { allowedAt: r.allowedAt as number } : {}),
+    ...(Number.isSafeInteger(r.askedAt) ? { askedAt: r.askedAt as number } : {}),
     ...(sanitizeConversationFolders(r.readFolders) ? { readFolders: sanitizeConversationFolders(r.readFolders) } : {}),
     ...(sanitizeRoutineRun(r.routineRun) ? { routineRun: sanitizeRoutineRun(r.routineRun) } : {}),
   };
@@ -326,6 +329,7 @@ export class HeldFanouts {
       ...(input.wakeKind ? { wakeKind: input.wakeKind } : {}),
       ...(input.askedBy ? { askedBy: input.askedBy } : {}),
       ...(input.allowedAt !== undefined ? { allowedAt: input.allowedAt } : {}),
+      ...(input.askedAt !== undefined ? { askedAt: input.askedAt } : {}),
       ...(input.routineRun ? { routineRun: input.routineRun } : {}),
       ...(input.readFolders ? { readFolders: input.readFolders } : {}),
     };
@@ -530,6 +534,7 @@ export class HeldFanouts {
           ...(h.wakeKind ? { wakeKind: h.wakeKind } : {}),
           ...(h.askedBy ? { askedBy: h.askedBy } : {}),
           ...(h.allowedAt !== undefined ? { allowedAt: h.allowedAt } : {}),
+          ...(h.askedAt !== undefined ? { askedAt: h.askedAt } : {}),
           ...(h.routineRun ? { routineRun: h.routineRun } : {}),
           ...(h.readFolders ? { readFolders: h.readFolders } : {}),
         },

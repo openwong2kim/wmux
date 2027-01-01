@@ -378,7 +378,12 @@ export interface CardMarks {
 
 /** A piece of work: the bots it is between and, where that is known, the
  *  thread it was asked for in, whose room that is, and when. */
-export interface WorkRecord { bots: string[]; from?: ThreadId; ws?: string; at?: number }
+export interface WorkRecord extends WorkOrigin {
+  bots: string[];
+  /** `from` is work itself: where that came from, where it is known. */
+  root?: WorkOrigin;
+}
+export interface WorkOrigin { from?: ThreadId; ws?: string; at?: number }
 
 /** RoomCard.notice code of the card that offers the owner's message again in
  *  a new conversation (main/factory/freshRun.ts); `resolved` once used. */

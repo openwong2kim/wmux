@@ -584,7 +584,7 @@ describe('lookups the runtime and rooms read', () => {
     queue.start(two?.id ?? '');
     expect(runningWakeOf('bot-5')?.taskId).toBeUndefined();
     // A held fan-out's wake leads back to the handoff its asking wake delivered, and to when it was asked.
-    const held = queue.enqueue({ botId: 'bot-6', workspaceId: 'ws-1', reason: { kind: 'held_fanout', heldId: 'held-1', heldAt: 1, titles: ['x'], tainted: false, handoffId: 'h-6' }, priority: 1 });
+    const held = queue.enqueue({ botId: 'bot-6', workspaceId: 'ws-1', reason: { kind: 'held_fanout', heldId: 'held-1', heldAt: 9, askedAt: 1, titles: ['x'], tainted: false, handoffId: 'h-6' }, priority: 1 });
     queue.start(held?.id ?? '');
     expect(runningWakeOf('bot-6')).toEqual({ wakeId: held?.id, askedAt: 1, attempt: 1, handoffId: 'h-6', reasonKind: 'held_fanout' });
   });

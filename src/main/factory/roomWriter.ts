@@ -59,6 +59,7 @@ import {
   sanitizeConversationFolders,
   sanitizeRoomSources,
   type RoomSource,
+  type WorkOrigin,
   type WorkRecord,
 } from '../../shared/room';
 import { normalizeRepoKey } from './repoWatch';
@@ -833,17 +834,21 @@ function workIdOf(c: Pick<RoomCard, 'threadId' | 'actor' | 'refs'>): ThreadId | 
   return c.threadId === GENERAL_THREAD && c.actor.kind === 'system' && c.refs?.handoffId ? `handoff:${c.refs.handoffId}` as ThreadId : null;
 }
 
-/** RoomCard.work, or undefined. */
-function sanitizeWork(value: unknown): WorkRecord | undefined {
-  const v = value && typeof value === 'object' ? (value as Partial<WorkRecord>) : {};
-  if (!Array.isArray(v.bots)) return undefined;
+function sanitizeOrigin(v: Partial<WorkOrigin>): WorkOrigin {
   const from = parseThreadId(v.from);
   return {
-    bots: v.bots.filter((id) => typeof id === 'string' && BOT_ID_RE.test(id)).slice(0, 2),
     ...(from ? { from } : {}),
     ...(isRoomWorkspaceId(v.ws) ? { ws: v.ws } : {}),
     ...(typeof v.at === 'number' && Number.isFinite(v.at) ? { at: v.at } : {}),
   };
+}
+
+/** RoomCard.work, or undefined. */
+function sanitizeWork(value: unknown): WorkRecord | undefined {
+  const v = value && typeof value === 'object' ? (value as Partial<WorkRecord>) : {};
+  if (!Array.isArray(v.bots)) return undefined;
+  const root = v.root && typeof v.root === 'object' ? sanitizeOrigin(v.root) : {};
+  return { bots: v.bots.filter((id) => typeof id === 'string' && BOT_ID_RE.test(id)).slice(0, 2), ...sanitizeOrigin(v), ...(root.from ? { root } : {}) };
 }
 
 export class RoomWriter {
@@ -1342,10 +1347,13 @@ export class RoomWriter {
     return filled;
   }
 
-  /** What is on record of a piece of work now. */
+  /** What is on record of a piece of work now, and of the work it is from. */
   private workOn(threadId: ThreadId): WorkRecord | null {
     try {
-      return this.opts.workOf?.(threadId) ?? null;
+      const work = this.opts.workOf?.(threadId) ?? null;
+      let up = work;
+      for (let n = 0; up?.from && WORK_THREAD_RE.test(up.from) && n < 8; n += 1) up = this.opts.workOf?.(up.from) ?? null;
+      return work && up && up !== work && up.from ? { ...work, root: { from: up.from, ws: up.ws, at: up.at } } : work;
     } catch {
       return null;
     }
@@ -1358,7 +1366,7 @@ export class RoomWriter {
    *  its thread) and its record. A Coordinator reads what any group chat
    *  started. */
   private workReader(workspaceId: string, botId: string): (threadId: ThreadId) => boolean {
-    type Origin = Omit<WorkRecord, 'bots'> & { from: ThreadId };
+    type Origin = WorkOrigin & { from: ThreadId };
     const part = new Set<ThreadId>();
     const origins = new Map<ThreadId, Map<string, Origin>>();
     const add = (thread: ThreadId, o: Origin): void => {
@@ -1371,7 +1379,9 @@ export class RoomWriter {
     };
     const note = (thread: ThreadId, w: WorkRecord | null | undefined): void => {
       if (w?.bots.includes(botId)) part.add(thread);
-      if (w?.from) add(thread, { from: w.from, ...(w.ws ? { ws: w.ws } : {}), ...(w.at !== undefined ? { at: w.at } : {}) });
+      if (w?.from) add(thread, { ...w, from: w.from });
+      // Known of the work it is from too, whose own cards and record may be gone.
+      if (w?.from && w.root?.from) add(w.from, { ...w.root, from: w.root.from });
     };
     for (const c of this.room(workspaceId)?.cards ?? []) {
       if (cardInvolves(c, botId)) part.add(c.threadId);
@@ -1976,8 +1986,9 @@ const HANDOFF_CARD_FACTS: ReadonlySet<string> = new Set(['handoff.received', 'ha
 
 /** Which facts are of a thread `botId` does not read, as their room card
  *  would be (RoomWriter), and do not name the bot itself. For every way a
- *  fact's words reach a bot: fact.poll, a wake's prompt, the gardener's. */
-export function ofOthersThreads(botId: string, writer: Pick<RoomWriter, 'threadReader' | 'readsGeneral'> | null = getRoomWriter()): (f: Fact) => boolean {
+ *  fact's words reach a bot: fact.poll, a wake's prompt, the gardener's.
+ *  `turn`: where its turn runs; the work it runs in it reads. */
+export function ofOthersThreads(botId: string, writer: Pick<RoomWriter, 'threadReader' | 'readsGeneral'> | null = getRoomWriter(), turn?: { workspaceId: string; threadId?: ThreadId | null }): (f: Fact) => boolean {
   const rooms = new Map<string, ReturnType<RoomWriter['threadReader']>>();
   return (f) => {
     if (inAnotherBotsDm(f.payload?.threadId, botId)) return true;
@@ -1990,7 +2001,7 @@ export function ofOthersThreads(botId: string, writer: Pick<RoomWriter, 'threadR
       return !writer.readsGeneral(f.workspaceId, botId, f.at) || (isRoomWorkspaceId(said) && !writer.readsGeneral(said, botId, f.at));
     }
     let hidden = rooms.get(f.workspaceId);
-    if (!hidden) rooms.set(f.workspaceId, hidden = writer.threadReader(f.workspaceId, botId));
+    if (!hidden) rooms.set(f.workspaceId, hidden = writer.threadReader(f.workspaceId, botId, turn?.workspaceId === f.workspaceId ? turn.threadId : null));
     return hidden(thread) !== null;
   };
 }

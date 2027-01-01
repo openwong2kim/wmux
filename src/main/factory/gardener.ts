@@ -53,6 +53,8 @@ export interface CorrectionGroup {
   count: number;
   /** The facts the reading bot may see: none from another bot's 1:1. */
   factIds: string[];
+  /** The newest of them, when the reader may read none. */
+  hiddenIds?: string[];
   /** The workspaces of the corrected bots, most frequent first. */
   workspaceIds: string[];
   notes: string[];
@@ -112,6 +114,7 @@ export function correctionGroups(facts: readonly Fact[], bots: BotDirectoryApi |
         key,
         count: g.facts.length,
         factIds: shown.map((f) => f.id).slice(-GROUP_FACT_IDS_MAX),
+        ...(shown.length === 0 ? { hiddenIds: g.facts.map((f) => f.id).slice(-1) } : {}),
         workspaceIds: [...g.ws].sort((a, b) => b[1] - a[1]).map(([w]) => w),
         notes: shown.map((f) => (typeof f.payload.note === 'string' ? f.payload.note.slice(0, 160) : '')).filter(Boolean).slice(-3),
       };
@@ -216,7 +219,8 @@ export class Gardener {
           workspaceId: hq.workspaceId,
           priority: 2,
           threadId: `${GARDENER_THREAD_PREFIX}${id}` as ThreadId,
-          reason: { kind: 'facts', factIds: g.factIds, trigger: { kind: 'human.correction' } },
+          // With none it may read, one it is told is not readable: a wake names a fact.
+          reason: { kind: 'facts', factIds: g.factIds.length > 0 ? g.factIds : g.hiddenIds ?? [], trigger: { kind: 'human.correction' } },
         });
       } catch {
         queued = null;
