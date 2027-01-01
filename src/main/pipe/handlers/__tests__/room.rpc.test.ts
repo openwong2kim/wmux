@@ -1659,6 +1659,11 @@ describe('whose thread a bot reads', () => {
     // The bot whose 1:1 it was, a member of the group, and the one that works on it.
     expect(titles(r.read(r.one, WORK))).toHaveLength(2);
     expect(titles(r.read(r.one, 'task:t-1'))).toHaveLength(2);
+    expect(titles(r.read(r.one, 'handoff:h-3'))).toEqual(['plum report in h-3']);
+    // A pointer that says the owner went on from here in others' work starts none.
+    r.say('handoff:h-4', 'report in h-4', r.two);
+    r.main(`dm:${r.one.id}` as ThreadId, 'Finished', { threadId: 'handoff:h-4', pointer: 'askedIn' });
+    expect(r.read(r.one, 'handoff:h-4')).toMatchObject({ code: 'not_yours', message: why });
     expect(r.find(r.two)).toHaveLength(7);
     // Its turn runs there: that thread, and no other.
     r.s.wake.thread = WORK;
