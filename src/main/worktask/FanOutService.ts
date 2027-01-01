@@ -2379,7 +2379,9 @@ export class FanOutService {
     // Only a known agent launcher: the daemon names nothing else, so a check
     // on any other command would report every such task as failed.
     const { command } = splitModelEnvMarker(task.initialCommand ?? '');
-    if (!AGENT_SLUG_SET.has(launcherStem(command))) return;
+    // The daemon recognises both agent slugs and launchers such as kiro-cli.
+    const stem = launcherStem(command);
+    if (!AGENT_SLUG_SET.has(stem) && !AGENT_ROWS.some((row) => agentLauncherStem(row) === stem)) return;
     const confirmMs = this.launchConfirmMs;
     const pollMs = this.launchPollMs;
     const ask = (confirm: boolean): Promise<boolean | undefined> =>
