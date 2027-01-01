@@ -12,7 +12,7 @@ import { withoutHiddenText } from '../../shared/botTextScan';
 import type { HandoffStatus } from '../../shared/handoff';
 import { taskSignedIn, type LedgerEntry, type LedgerSameFailure } from '../../shared/ledger';
 import { redactSecrets } from '../../shared/redactSecrets';
-import { taskThreadOf, type CardMarks } from '../../shared/room';
+import type { CardMarks } from '../../shared/room';
 import { getTaskLedger } from '../deck/taskLedgerHost';
 import { getBotDirectory } from './botStore';
 import { getBotWorkItemStore, itemOfTask, waitOnStopQuestion, type BotWorkItemStore } from './botWorkItems';
@@ -54,8 +54,9 @@ function shownTail(tail: string): string {
   return `${fence}\n${text}\n${fence}`;
 }
 
-/** The owner's question about a stopped task. Pure. */
-export function gateStopQuestion(row: LedgerEntry, item: { n: number; title: string } | null): { title: string; body: string } {
+/** The owner's question about a stopped task. `item`: the number alone, as its
+ *  title may come from what the bot read since. Pure. */
+export function gateStopQuestion(row: LedgerEntry, item: number | null): { title: string; body: string } {
   const name = row.title.replace(/\s+/g, ' ').trim().slice(0, 120) || row.id;
   const g = row.gate;
   const signedIn = taskSignedIn(row) || row.dispatch?.browser?.signedIn === true;
@@ -63,7 +64,7 @@ export function gateStopQuestion(row: LedgerEntry, item: { n: number; title: str
   return {
     title: `Same failure twice, stopped: ${name}`,
     body: [
-      `\`${g?.command ?? 'The gate'}\` failed the same way on ${row.sameFailure?.times ?? STOP_AFTER} commits in a row (exit ${g?.exitCode ?? '?'}), so the worker of the task "${name}"${item ? ` (work item #${item.n} "${item.title}")` : ''} is not sent on by itself.`,
+      `\`${g?.command ?? 'The gate'}\` failed the same way on ${row.sameFailure?.times ?? STOP_AFTER} commits in a row (exit ${g?.exitCode ?? '?'}), so the worker of the task "${name}"${item ? ` (work item #${item})` : ''} is not sent on by itself.`,
       'Answer, and the bot may try again. It passes on what you write here.',
       ...(tail ? [`The end of the output:\n${tail}`] : signedIn ? ['The output is not shown: this task is signed in to an app or a site of yours.'] : []),
     ].join('\n\n'),
@@ -76,9 +77,9 @@ function marksOf(row: LedgerEntry, botId: string): CardMarks | undefined {
   return tainted || read ? { botId, conversation: `task:${row.id}`, ...(tainted ? { tainted: true as const } : {}), ...(read ? { connectedRead: read } : {}) } : undefined;
 }
 
-/** A gated report failed: ask the owner and stop the task when the failure is
- *  the same again, and close a question that is about another failure. Never
- *  throws. */
+/** A task's gate ran (or the task was taken up again): ask the owner and stop
+ *  the task when its failure is the same again, and close a question the row
+ *  is no longer stopped on. Never throws. */
 export async function stopOnSameFailure(taskId: string, ports: GateStopPorts = LIVE): Promise<void> {
   try {
     const row = ports.ledger().get(taskId);
@@ -86,10 +87,12 @@ export async function stopOnSameFailure(taskId: string, ports: GateStopPorts = L
     const questions = ports.questions();
     if (!row) return;
     if (f?.stopped) {
+      const asked = questions?.get(f.askId ?? '')?.status;
       // Answered, but a quit kept the row from saying so: this is the first
       // failure since.
-      if (questions?.get(f.askId ?? '')?.status === 'answered') await ports.ledger().changeSameFailure(taskId, ({ key, headSha, at }) => ({ key, headSha, times: 1, at }));
-      return;
+      if (asked === 'answered') await ports.ledger().changeSameFailure(taskId, ({ key, headSha, at }) => ({ key, headSha, times: 1, at }));
+      // Stopped with no question open (it closed when the task ended): ask again.
+      if (!questions || asked === 'answered' || asked === 'queued' || asked === 'delivered') return;
     }
     if (!f || f.times < STOP_AFTER) {
       await questions?.closeStopQuestion(taskId);
@@ -99,8 +102,8 @@ export async function stopOnSameFailure(taskId: string, ports: GateStopPorts = L
     const bot: BotBinding | null = profile ? { workspaceId: profile.workspaceId, botId: profile.id, role: profile.role } : null;
     const store = ports.items();
     const askId = bot && questions ? await questions.askAboutStop(bot, {
-      key: `gate-stop:${taskId}:${f.at}`, taskId, threadId: taskThreadOf(row), guest: taskGuest(row) !== false, marks: marksOf(row, bot.botId),
-      ...gateStopQuestion(row, itemOfTask(store?.read(bot.botId) ?? null, taskId)),
+      key: `gate-stop:${taskId}:${f.at}${f.askId ? `:${f.askId}` : ''}`, taskId, guest: taskGuest(row) !== false, marks: marksOf(row, bot.botId),
+      ...gateStopQuestion(row, itemOfTask(store?.read(bot.botId) ?? null, taskId)?.n ?? null),
     }) : null;
     if (!bot || !questions || !askId) {
       ports.log(`[factory] task ${taskId} failed the same way ${f.times} times and is not stopped: the owner could not be asked`);

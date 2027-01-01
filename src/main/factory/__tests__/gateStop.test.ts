@@ -9,7 +9,7 @@ import { TaskLedger } from '../../../daemon/ledger/TaskLedger';
 import type { BotBinding, BotProfile } from '../../../shared/bot';
 import type { LedgerDispatch, LedgerEntry, LedgerGateResult } from '../../../shared/ledger';
 import type { WakeItem } from '../../../shared/wake';
-import { resolveThreadDecision } from '../../deck/deckDecisionStore';
+import { raiseThreadDecisionIfFree, resolveThreadDecision } from '../../deck/deckDecisionStore';
 import { BotWorkItemStore, botAdd, botLink, itemOfTask, reconcileAsks } from '../botWorkItems';
 import { gateStopQuestion, gateStopRefusal, liftGateStop, stopOnSameFailure, type GateStopPorts } from '../gateStop';
 import { HANDOFF_STORE_LIMITS, HandoffRouter, deckDecisionPort, setHandoffRouter } from '../handoffRouter';
@@ -117,18 +117,19 @@ describe('the same gate failure twice', () => {
     await start();
     await items.mutate(BOT, 'bot', (f, at) => botAdd(f, { title: 'README work' }, 'working', at));
     await items.mutate(BOT, 'bot', (f, at) => botLink(f, 1, { kind: 'task', id: TASK }, at));
-    await fails('expected 3 to be 4 in 12ms');
+    await fails('expected 3 to be 4\nran in 12ms');
     expect(questions()).toHaveLength(0);
     expect(await sendOn()).toMatchObject({ ok: true });
 
-    await fails('expected 3 to be 4 in 90ms');
+    await fails('expected 3 to be 4\nran in 90ms');
     expect(open()).toHaveLength(1);
     const card = open()[0];
     expect(card).toMatchObject({ actor: { kind: 'bot', botId: BOT }, refs: { taskId: TASK } });
     expect(card.title).toContain('Fix the README');
     expect(card.body).toContain('`npm test`');
     expect(card.body).toContain('expected 3 to be 4');
-    expect(card.body).toContain('work item #1 "README work"');
+    expect(card.body).toContain('work item #1)');
+    expect(card.body).not.toContain('README work');
     expect(card.body).toContain('Answer, and the bot may try again.');
     const askId = row().sameFailure?.askId as string;
     expect(row().sameFailure).toMatchObject({ times: 2, stopped: true, askId });
@@ -141,7 +142,7 @@ describe('the same gate failure twice', () => {
     expect(!no.ok && no.message).toContain('do not start a new task for the same work');
     expect(await sendOn()).toMatchObject({ ok: false });
     // The worker reported again without the bot: still one card.
-    await fails('expected 3 to be 4 in 5ms');
+    await fails('expected 3 to be 4\nran in 5ms');
     expect(questions()).toHaveLength(1);
     expect(row().sameFailure).toMatchObject({ times: 3, stopped: true, askId });
 
@@ -161,9 +162,9 @@ describe('the same gate failure twice', () => {
     expect(file && reconcileAsks(file, (id) => ['queued', 'delivered'].includes(router.get(id)?.status ?? ''), 1)).toBe(true);
 
     // The count starts again: one more is not a stop, the second is.
-    await fails('expected 3 to be 4 in 7ms');
+    await fails('expected 3 to be 4\nran in 7ms');
     expect(open()).toHaveLength(0);
-    await fails('expected 3 to be 4 in 8ms');
+    await fails('expected 3 to be 4\nran in 8ms');
     expect(open()).toHaveLength(1);
   });
 
@@ -178,8 +179,8 @@ describe('the same gate failure twice', () => {
     expect(await sendOn()).toMatchObject({ ok: true });
   });
 
-  it('the owner\'s words in the task\'s thread answer it and wake the bot; words elsewhere do not', async () => {
-    await start();
+  it('a task from the bot\'s 1:1 is asked about in its own thread; words there answer it and wake the bot, words in the 1:1 do not', async () => {
+    await start({ threadId: `dm:${BOT}` });
     await fails('x');
     await fails('x');
     const said = (threadId: string) => ({ reason: { kind: 'human', messageId: 'm', text: 'use the other parser' }, threadId, workspaceId: 'ws-1', enqueuedAt: now + 10 }) as unknown as WakeItem;
@@ -201,6 +202,7 @@ describe('the same gate failure twice', () => {
     setHandoffRouter(router);
     await router.start();
     expect(await router.closeOwnQuestion(binding, open()[0].id)).toMatchObject({ ok: false, code: 'invalid' });
+    expect(await router.askPerson(binding, { title: 'Another thing', body: '', threadId: `dm:${BOT}` })).toMatchObject({ ok: true, status: 'delivered' });
     expect(await router.askPerson(binding, { title: 'May I skip it?', body: '', threadId: `task:${TASK}` })).toMatchObject({ ok: true, status: 'queued' });
     await router.closeTaskQuestions(TASK);
     await router.closeThreadQuestions('ws-1', `task:${TASK}`);
@@ -208,16 +210,53 @@ describe('the same gate failure twice', () => {
     expect(await sendOn()).toMatchObject({ ok: false, code: 'not_now' });
   });
 
-  it('a question that ran out of time leaves the task stopped until the owner acts', async () => {
+  it('the question stays open as long as the task is stopped, and the owner\'s resume ends both', async () => {
     await start();
     await fails('x');
     await fails('x');
     now += 8 * 24 * 3600_000;
     await router.reconcile();
-    expect(router.get(row().sameFailure?.askId ?? '')?.status).toBe('expired');
+    expect(open()).toHaveLength(1);
     expect(await sendOn()).toMatchObject({ ok: false, code: 'not_now' });
     await liftGateStop(TASK, undefined, ports);
+    expect(open()).toHaveLength(0);
     expect(await sendOn()).toMatchObject({ ok: true });
+  });
+
+  it('a stopped task with no question open is asked about again', async () => {
+    await start();
+    await fails('x');
+    await fails('x');
+    await router.closeStopQuestion(TASK);
+    expect(open()).toHaveLength(0);
+    await stopOnSameFailure(TASK, ports);
+    expect(open()).toHaveLength(1);
+    expect(router.get(row().sameFailure?.askId ?? '')?.status).toBe('delivered');
+  });
+
+  it('takes the place of the bot\'s own question in the thread, and stops nothing behind another decision there', async () => {
+    await start();
+    expect(await router.askPerson(binding, { title: 'Which parser?', body: '', threadId: `task:${TASK}` })).toMatchObject({ ok: true });
+    await fails('x');
+    await fails('x');
+    expect(open().map((c) => c.title)).toEqual([expect.stringContaining('Same failure twice')]);
+    await liftGateStop(TASK, undefined, ports);
+    await raiseThreadDecisionIfFree('ws-1', `task:${TASK}`, { question: 'Something else' }, dir);
+    await fails('x');
+    await fails('x');
+    expect(open()).toHaveLength(0);
+    expect(row().sameFailure?.stopped).toBeUndefined();
+    expect(await sendOn()).toMatchObject({ ok: true });
+  });
+
+  it('a pass that does not complete the task closes the question too', async () => {
+    await start();
+    await fails('x');
+    await fails('x');
+    await fails('ok', { exitCode: 0 });
+    expect(open()).toHaveLength(0);
+    expect(row()).toMatchObject({ status: 'review_requested' });
+    expect(row().sameFailure).toBeUndefined();
   });
 
   it('another failure drops the stop and closes the question', async () => {

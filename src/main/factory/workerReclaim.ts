@@ -1869,6 +1869,11 @@ async function resumeOnce(
   stillOk: (() => string | null) | undefined,
   yes: { permit: string | null },
 ): Promise<WorkerResumeResult> {
+  if (by.kind === 'bot' && ports.gateStopped) {
+    // Asked again at the launch and at the message: its gate may end meanwhile.
+    const ok = stillOk;
+    stillOk = () => ports.gateStopped?.(taskId) ?? ok?.() ?? null;
+  }
   const rec = ports.store.get(taskId);
   if (!rec) return refuse('not_reclaimed', 'this task\'s worker was not stopped by wmux, so there is nothing to resume');
   if (by.kind === 'bot' && rec.botId !== by.botId) return refuse('not_yours', 'a bot resumes only the workers of tasks it started');

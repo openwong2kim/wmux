@@ -46,6 +46,10 @@ describe('the same gate failure', () => {
     ['another line of the code', 'src/a.ts:12:20', 'src/a.ts:14:20'],
     ['another file', 'FAIL src/a.test.ts', 'FAIL src/b.test.ts'],
     ['a folder of the project named tmp', 'src/tmp/a.ts broke', 'src/tmp/b.ts broke'],
+    ['another date in the result', "AssertionError: expected '2024-01-31 10:00' to be '2024-03-01'", "AssertionError: expected '2024-02-29 10:00' to be '2024-03-01'"],
+    ['another duration in the result', 'expected 200ms', 'expected 150ms'],
+    ['another port in the result', '- localhost:8080', '- localhost:9090'],
+    ['a date alone', 'bad row 2024-01-31', 'bad row 2024-02-29'],
     ['a hash nobody can place', 'got 0123456789abcdef0', 'got 0123456789abcdef1'],
   ])('is another one with %s', (_what, a, b) => {
     expect(times(red(a), red(b, 'b'))).toBe(1);
@@ -55,6 +59,22 @@ describe('the same gate failure', () => {
     expect(times(red('x'), red('x', 'b', { command: 'npm run lint' }))).toBe(1);
     expect(times(red('x'), red('y', 'b'), red('x', 'c'))).toBe(1);
     expect(times(red('x'), red('', 'b', { exitCode: 0 }), red('x', 'c'))).toBe(1);
+  });
+
+  it('the gate\'s lint step is the same one over more changed files', () => {
+    const lint = (n: number, total: number, rule: string): Partial<LedgerGateResult> & { tail: string } => ({
+      command: `eslint on ${n} files changed since 0123456789ab`,
+      tail: `[gate] eslint on ${n} files changed since 0123456789ab: ${total} errors in them, 1 new\n  src/a.ts:3 ${rule}\n`,
+    });
+    const a = lint(3, 5, 'no-var');
+    const b = lint(4, 9, 'no-var');
+    const c = lint(4, 9, 'eqeqeq');
+    expect(times(red(a.tail, 'a', a), red(b.tail, 'b', b))).toBe(2);
+    expect(times(red(a.tail, 'a', a), red(c.tail, 'b', c))).toBe(1);
+  });
+
+  it('a gate that had nothing to run changes nothing', () => {
+    expect(times(red('x'), red('', 'b', { exitCode: 0, skipped: 'no_changes' }), red('x', 'c'))).toBe(2);
   });
 
   it('counts only on a new commit it is known to have run on', () => {

@@ -1674,18 +1674,24 @@ export class HandoffRouter {
   /** Main asks the owner for a bot about its stopped task (gateStop.ts):
    *  nothing of it comes from the wake the bot may be running. Resolves with
    *  the question's id (the open or answered one with the same `key`, if there
-   *  is one), or null when it could not be asked. */
-  askAboutStop(bot: BotBinding, q: { key: string; taskId: string; threadId: ThreadId; title: string; body: string; guest: boolean; marks?: CardMarks }): Promise<string | null> {
+   *  is one), or null when its card could not be put up. It goes to the task's
+   *  own thread: in the 1:1 or the group the task came from it would hold up
+   *  that conversation's other questions, and any word there would answer it. */
+  askAboutStop(bot: BotBinding, q: { key: string; taskId: string; title: string; body: string; guest: boolean; marks?: CardMarks }): Promise<string | null> {
     return this.serial(async () => {
       const all = [...this.records.values()];
       const prior = all.find((h) => h.taskStop && h.clientHandoffId === q.key && h.from.kind === 'bot' && h.from.botId === bot.botId && (isOpenAsk(h) || h.status === 'answered'));
       if (prior) return prior.id;
-      const open = all.filter((r) => isOpenAsk(r) && partyWorkspace(r.from) === bot.workspaceId).length;
+      const threadId = `task:${q.taskId}` as ThreadId;
+      // Like a newer question of the bot's own: it takes the place of the
+      // open one in the thread.
+      const replaced = all.filter((old) => isOpenAsk(old) && old.from.kind === 'bot' && old.from.botId === bot.botId && old.threadId === threadId);
+      const open = all.filter((r) => isOpenAsk(r) && partyWorkspace(r.from) === bot.workspaceId).length - replaced.length;
       const title = oneLine(q.title, HANDOFF_STORE_LIMITS.TITLE_MAX);
       if (!title || open >= HANDOFF_STORE_LIMITS.OPEN_ASKS_PER_WORKSPACE) return null;
       const from = botParty(bot);
       const h: Handoff = {
-        version: 1, id: newId('h'), runId: newId('run'), threadId: q.threadId, depth: 0, hopsInRun: 1,
+        version: 1, id: newId('h'), runId: newId('run'), threadId, depth: 0, hopsInRun: 1,
         from, to: { kind: 'human' }, kind: 'ask_person', taskStop: true,
         attribution: { originator: from, chain: [] }, landing: 'room+phone',
         payload: { title, body: capBody(q.body, HANDOFF_STORE_LIMITS.BODY_MAX), refs: { taskId: q.taskId } },
@@ -1693,8 +1699,10 @@ export class HandoffRouter {
         createdAt: this.now(), updatedAt: this.now(),
       };
       if (!this.put(h)) return null;
-      await this.tryRaise(h);
-      return h.id;
+      for (const old of replaced) await this.closeQuietly(old);
+      if ((await this.tryRaise(h)).decision) return h.id;
+      await this.closeQuietly(this.records.get(h.id) ?? h);
+      return null;
     });
   }
 
@@ -1832,7 +1840,7 @@ export class HandoffRouter {
       // Words in the thread of a stopped task answer the question there. The
       // turn that read them could not send the worker on yet: the answer
       // wakes the bot again.
-      const stop = [...this.records.values()].find((h) => h.taskStop && h.status === 'delivered' && before(h) && h.threadId === said && said === `task:${h.payload.refs?.taskId}`);
+      const stop = [...this.records.values()].find((h) => h.taskStop && h.status === 'delivered' && before(h) && h.threadId === said);
       const d = stop && text.trim() ? this.decisionOf(stop) : null;
       if (stop && d && (d.status ?? 'pending') === 'pending' && this.finalizeAnswer(stop, text.trim(), false)) {
         answered.push(stop.id);
@@ -1939,7 +1947,8 @@ export class HandoffRouter {
         }
       } else if (!d) {
         this.expire(h, 'the question was closed without an answer');
-      } else if (now - h.createdAt > HANDOFF_LIMITS.ASK_PERSON_TTL_MS) {
+      } else if (now - h.createdAt > HANDOFF_LIMITS.ASK_PERSON_TTL_MS && !(h.taskStop && h.from.kind === 'bot' && safeGet(this.opts.ports().bots, h.from.botId))) {
+        // (A stopped task's question stays as long as the task is stopped.)
         await this.opts.decisions.clear(ws, h.threadId, d.id).catch(() => false);
         this.expire(h, 'no answer within the question\'s time limit');
       }

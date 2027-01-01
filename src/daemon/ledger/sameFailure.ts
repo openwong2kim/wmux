@@ -50,21 +50,30 @@ export function gateRunWasCut(gate: Pick<LedgerGateResult, 'exitCode' | 'tail'>)
 
 const UNIT = '(?:ms|µs|us|ns|s|secs?|seconds?|milliseconds?|m|mins?|minutes?|h|hours?)';
 const TEMP_ROOT = String.raw`(?<![\w./\\-])(?:(?:/private)?/var/folders/[^/\s]+/[^/\s]+/T|(?:/private)?(?:/var)?/tmp|[A-Za-z]:[\\/]Users[\\/][^\\/\s]+[\\/]AppData[\\/]Local[\\/]Temp)`;
-const CHANGES: ReadonlyArray<readonly [RegExp, string]> = [
-  // Dates and clock times, also as file names write them.
-  [/\b\d{4}-\d\d-\d\d(?:[T _]\d\d[:_]\d\d(?:[:_]\d\d(?:[._,]\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?/g, '<time>'],
+/** A line that says what a check wanted and what it got: times, durations and
+ *  ports there are results, and stay. */
+const RESULT_LINE = /\b(?:expected|received|actual|assert|AssertionError)\b|^\s*[-+]\s|^\s*E\s/i;
+const RUN_CHANGES: ReadonlyArray<readonly [RegExp, string]> = [
+  // Dates with a time, also as file names write them, and clock times.
+  [/\b\d{4}-\d\d-\d\d[T _]\d\d[:_]\d\d(?:[:_]\d\d(?:[._,]\d+)?)?(?:Z|[+-]\d\d:?\d\d)?/g, '<time>'],
   [/(?<![\w.:/\\])\d{1,2}:\d\d:\d\d(?:[.,]\d+)?(?: ?[AP]M)?(?![\w:])/g, '<time>'],
   // Durations go altogether: a runner prints them only for what was slow.
   [new RegExp(String.raw`(?<![\w.:-])\d+(?:\.\d+)? ?${UNIT}(?: ?\d+(?:\.\d+)? ?${UNIT})*(?!\w)`, 'g'), ''],
-  [new RegExp(String.raw`${TEMP_ROOT}[\\/][^\\/\s'"\`:)]+`, 'g'), '<tmp>'],
   [/(\b(?:localhost|(?:\d{1,3}\.){3}\d{1,3})|\[?::1\]?):\d{2,5}\b/g, '$1:<port>'],
   [/\b(port:? )\d{2,5}\b/gi, '$1<port>'],
+];
+const CHANGES: ReadonlyArray<readonly [RegExp, string]> = [
+  [new RegExp(String.raw`${TEMP_ROOT}[\\/][^\\/\s'"\`:)]+`, 'g'), '<tmp>'],
+  // The gate's own lint step: how many files the task changed by now.
+  [/\beslint on \d+ files? changed since [0-9a-f]+(?:: \d+ errors? in them)?/g, 'eslint on the changed files'],
   [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<id>'],
   [/\b(pid:? |node:)\d+\b/gi, '$1<id>'],
   [/\b0x[0-9a-f]{6,16}\b/gi, '<id>'],
   // A line of a log file, not of the code.
   [/(\.log):\d+(?::\d+)?\b/g, '$1'],
 ];
+
+const replaceAll = (text: string, changes: typeof CHANGES): string => changes.reduce((t, [re, to]) => t.replace(re, to), text);
 
 /** The end of a gate's output without what changes from run to run: times,
  *  durations, temp paths, ports, ids, the commit itself, colours and the
@@ -73,21 +82,23 @@ export function normalGateTail(tail: string, headSha?: string): string {
   // A tail cut to its size starts inside a line.
   const cut = Buffer.byteLength(tail, 'utf8') > LEDGER_GATE_TAIL_MAX_BYTES - 4 && tail.includes('\n');
   const lines = plainLines(cut ? tail.slice(tail.indexOf('\n') + 1) : tail).filter((l) => !/^\[gate\] waited \d+s /.test(l));
-  let text = lines.join('\n');
+  let text = lines.map((l) => (RESULT_LINE.test(l) ? l : replaceAll(l, RUN_CHANGES))).join('\n');
   if (headSha) text = text.replace(/\b[0-9a-f]{7,64}\b/g, (hex) => (headSha.startsWith(hex) ? '<commit>' : hex));
-  for (const [re, to] of CHANGES) text = text.replace(re, to);
+  text = replaceAll(text, CHANGES);
   return text.split('\n').map((l) => l.replace(/[ \t]+/g, ' ').trim()).filter((l) => l.length > 0).join('\n');
 }
 
 /** The row's sameFailure once `gate` is recorded on it, or undefined for
- *  none. A pass, or a failure that is not the last one, starts again; a run
- *  that was cut short, or judged no new commit, changes nothing. Pure. */
+ *  none. A pass, or a failure that is not the last one, starts again; a gate
+ *  that had nothing to run, was cut short, or judged no new commit changes
+ *  nothing. Pure. */
 export function nextSameFailure(prev: LedgerSameFailure | undefined, gate: LedgerGateResult): LedgerSameFailure | undefined {
+  if (gate.skipped) return prev;
   if (gate.exitCode === 0) return undefined;
   if (!gate.headSha || gate.headSha === prev?.headSha || gateRunWasCut(gate)) return prev;
   const text = normalGateTail(gate.tail, gate.headSha);
   if (!/[\p{L}\p{N}]/u.test(text)) return undefined;
-  const key = createHash('sha256').update(`${gate.command}\0${text}`).digest('hex').slice(0, 32);
+  const key = createHash('sha256').update(`${replaceAll(gate.command, CHANGES)}\0${text}`).digest('hex').slice(0, 32);
   return prev?.key === key
     ? { ...prev, headSha: gate.headSha, times: prev.times + 1, at: gate.at }
     : { key, headSha: gate.headSha, times: 1, at: gate.at };
