@@ -7,11 +7,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TaskLedger } from '../../../daemon/ledger/TaskLedger';
-import type { LedgerDispatch, LedgerEntry } from '../../../shared/ledger';
+import type { LedgerActor, LedgerDispatch, LedgerEntry } from '../../../shared/ledger';
 import { registerLedgerRpc } from '../../pipe/handlers/ledger.rpc';
 import { botTaskView } from '../botTasks';
+import { factFromLedgerTransition } from '../factIngest';
 import { completeMergedTask } from '../taskGate';
 import { closeVerifyTask } from '../verdictedTasks';
+import { UNREPORTED_SUMMARY } from '../workerReportNudge';
 
 const BOT = 'bot-0000000a';
 const SHA = 'a'.repeat(40);
@@ -101,6 +103,30 @@ describe('whose words a report quotes', () => {
     const row = await reported('I am stuck.');
     await rpc({ taskId: 't', status: 'cancelled', expectedRev: row.rev, summary: 'Not needed.' }, commander);
     expect(view()?.says).toEqual({ text: 'Not needed.', by: 'agent' });
+  });
+
+  it('a report without a summary does not take over words main or the bot left on the row, on the card or in its chat line', async () => {
+    const lines: unknown[] = [];
+    ledger.onTransition((t) => { if (t.to === 'review_requested') lines.push(factFromLedgerTransition(t)?.payload?.summary); });
+    const move = async (status: string, actor: LedgerActor, summary?: string) => {
+      const r = await ledger.update({ id: 't', status, actor, expectedRev: (ledger.get('t') as LedgerEntry).rev, ...(summary ? { summary } : {}) });
+      if (!r.ok) throw new Error(r.message);
+    };
+    await reported('I fixed it.');
+    await move('input_required', { kind: 'system', workspaceId: 'ws-1' }, UNREPORTED_SUMMARY);
+    expect(view()?.says).toEqual({ text: UNREPORTED_SUMMARY, by: 'wmux' });
+    await move('review_requested', MINE);
+    expect(view()).not.toHaveProperty('says');
+    await move('failed', { kind: 'brain', workspaceId: 'ws-1' }, 'Wrong approach.');
+    await move('working', { kind: 'brain', workspaceId: 'ws-1' });
+    await move('review_requested', MINE);
+    expect(view()?.says).toEqual({ text: 'Wrong approach.', by: 'bot' });
+    await move('working', { kind: 'brain', workspaceId: 'ws-1' });
+    await move('review_requested', MINE, 'Done now.');
+    expect(view()?.says).toEqual({ text: 'Done now.', by: 'worker' });
+    await move('working', { kind: 'brain', workspaceId: 'ws-1' });
+    await move('review_requested', MINE);
+    expect(lines).toEqual(['I fixed it.', undefined, undefined, 'Done now.', 'Done now.']);
   });
 
   it('a row from before any of this was stored reads the same', async () => {

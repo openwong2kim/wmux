@@ -83,7 +83,9 @@ function wordsOf(row: LedgerEntry): BotTaskWords | undefined {
   if (!text) return undefined;
   const moved = row.status === 'input_required' || row.status === 'failed' || row.status === 'cancelled';
   const by = row.summaryBy ?? (moved ? row.updatedBy.kind : 'worker');
-  return { text, by: by === 'brain' ? 'bot' : by === 'agent' ? 'agent' : by === 'system' && moved ? 'wmux' : 'worker' };
+  // Main's line says why the task waited or ended: past, once it went on.
+  if (by === 'system') return moved ? { text, by: 'wmux' } : undefined;
+  return { text, by: by === 'brain' ? 'bot' : by };
 }
 
 /** Whether the row's gate graded an earlier report than the one it stands on
