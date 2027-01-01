@@ -72,8 +72,8 @@ async function trustOf(repoPath: string, since: number, now: number) {
 
 /** A system card in a room thread (best effort), with its stable code
  *  when it has one (RoomCard.notice). */
-function systemNote(workspaceId: string, threadId: ThreadId, title: string, body: string, notice?: CardNotice): void {
-  getRoomWriter()?.append({ workspaceId, threadId, kind: 'fact', actor: { kind: 'system' }, title, body, ...(notice ? { notice } : {}) });
+function systemNote(workspaceId: string, threadId: ThreadId, title: string, body: string, notice?: CardNotice, taskId?: string): void {
+  getRoomWriter()?.append({ workspaceId, threadId, kind: 'fact', actor: { kind: 'system' }, title, body, ...(notice ? { notice } : {}), ...(taskId ? { refs: { taskId } } : {}) });
 }
 
 /** The owner's one card asking to connect GitLab on a host (the read gate's

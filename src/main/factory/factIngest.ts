@@ -116,6 +116,10 @@ export function factFromLedgerTransition(t: LedgerTransition): FactDraft | null 
   const e = t.entry;
   const botId = botOrigin(e);
   const reach = taskReach(e);
+  // A result without a summary keeps the row's. What main, its bot or another
+  // agent wrote there is about what went before, and no word of the result.
+  const kept = kind === 'task.done' && t.report?.summary === undefined && e.summaryBy !== undefined && e.summaryBy !== 'worker';
+  const summary = kept ? undefined : t.summary ?? e.summary;
   return {
     kind,
     at: e.updatedAt,
@@ -133,7 +137,7 @@ export function factFromLedgerTransition(t: LedgerTransition): FactDraft | null 
       // A signed-in task's summary is what its worker read with the owner's
       // sign-in: it reaches its bot in that bot's own wake (the task's row),
       // never a fact every reader of the log, or a card, could carry on.
-      ...((t.summary ?? e.summary) && !taskSignedIn(e) ? { summary: cap(String(t.summary ?? e.summary), TEXT_CAP) } : {}),
+      ...(summary && !taskSignedIn(e) ? { summary: cap(summary, TEXT_CAP), ...(e.summaryBy ? { summaryBy: e.summaryBy } : {}) } : {}),
       ...(e.gate ? { gateExit: e.gate.exitCode, ...(e.gate.headSha ? { gateHeadSha: e.gate.headSha } : {}) } : {}),
       ...originThread(e),
     },

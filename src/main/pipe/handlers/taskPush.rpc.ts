@@ -46,7 +46,8 @@ import { taskPushRecordOf, type TaskPushRecord } from '../../worktask/taskPushRe
 import { fetchTaskRefs } from '../../worktask/taskFetch';
 import { reclaimedWorkerOfPane } from '../../factory/workerReclaim';
 import type { ReclaimedWorker } from '../../factory/workerReclaim';
-import type { LedgerEntry } from '../../../shared/ledger';
+import type { LedgerChangedFiles, LedgerEntry } from '../../../shared/ledger';
+import { BOT_EVENT } from '../../../shared/bot';
 import { allowedFilesOf, ownerReadFiles } from '../../../shared/agreedFiles';
 import { getFanOutGuards, nestingInEffect, taskLevelOf, type FanOutGuards } from '../../worktask/fanoutGuards';
 
@@ -250,6 +251,15 @@ export function registerTaskPushRpc(router: RpcRouter, deps: TaskPushRpcDeps): v
       // so its list stays what keeps parallel tasks apart.
       const dispatch = (now ?? r.row).dispatch;
       const files = dispatch?.origin.kind === 'bot' ? allowedFilesOf(dispatch) : [];
+      // What the branch changes, for the report the Bots page shows.
+      const recordChanged = async (changed: LedgerChangedFiles): Promise<void> => {
+        try {
+          const win = (await ledgerOf().recordChanged(r.row.id, changed)) ? deps.getWindow() : null;
+          if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, { type: 'bots-changed' });
+        } catch (err) {
+          console.warn(`[task.push] changed files of ${r.row.id} not recorded: ${String(err)}`);
+        }
+      };
       const result: TaskPushResult = await push({
         worktreePath: r.task.worktreePath,
         branch: r.task.branch,
@@ -265,6 +275,7 @@ export function registerTaskPushRpc(router: RpcRouter, deps: TaskPushRpcDeps): v
         // task branch can be named by a person), read by the pushed-to key.
         repoDefaultBranch: deps.repoDefaultBranch ?? ((key: string) => readRepoDefaultBranchByKey(key)),
         ...(files.length > 0 ? { agreedFiles: { files, ...(dispatch?.baseOid ? { baseOid: dispatch.baseOid } : {}), ...(now && !isOpenLedgerStatus(now.status) ? { ended: true } : {}), ...(ownerReadFiles(dispatch) ? { ownerRead: true } : {}) } } : {}),
+        ...(dispatch?.origin.kind === 'bot' ? { changedFiles: { ...(dispatch.baseOid ? { baseOid: dispatch.baseOid } : {}), record: (changed) => void recordChanged(changed) } } : {}),
       }, ...(deps.git ? [deps.git] : []));
       if (result.ok) record.record(r.row.id, result.head);
       return { ...result, taskId: r.row.id };

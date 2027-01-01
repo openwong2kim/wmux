@@ -47,6 +47,7 @@ import * as fs from 'node:fs';
 import { assertNotLiveWmuxPath } from '../../shared/constants';
 import { normalizeRepoKey } from '../../shared/repoKey';
 import { isOriginPin } from '../../shared/originPin';
+import { shownPath } from '../../shared/agreedFiles';
 import * as path from 'node:path';
 import {
   LEDGER_GATE_TAIL_MAX_BYTES,
@@ -61,7 +62,9 @@ import {
   canTransition,
   isLedgerStatus,
   isResearchDispatch,
+  LEDGER_CHANGED_PATHS_MAX,
   type LedgerActor,
+  type LedgerChangedFiles,
   type LedgerCompletion,
   type LedgerConnectorCalls,
   LEDGER_PR_GRADES_MAX,
@@ -148,6 +151,9 @@ export interface LedgerUpdateInput {
   actor: LedgerActor;
   expectedRev: number;
   summary?: string;
+  /** The summary is another agent's than the task's bot, which writes as the
+   *  same `brain` (the ledger RPC knows which it is). */
+  summaryBy?: 'agent';
   force?: boolean;
   reason?: string;
   /** On a move to `completed` only: what ended it (LedgerEntry.completion).
@@ -536,6 +542,27 @@ function withCheckedSameFailure(e: LedgerEntry): LedgerEntry {
   return e.sameFailure === undefined ? e : { ...e, sameFailure: copySameFailure(e.sameFailure) };
 }
 
+/** A record of changed files as it may be stored, or undefined. */
+function copyChanged(v: unknown): LedgerChangedFiles | undefined {
+  const o = v && typeof v === 'object' ? (v as Partial<LedgerChangedFiles>) : {};
+  const paths = (p: unknown): p is string[] => Array.isArray(p) && p.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 1_000);
+  const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+  if (typeof o.headSha !== 'string' || !/^[0-9a-f]{40,64}$/.test(o.headSha) || !count(o.count) || !count(o.outsideCount) || !paths(o.paths) || !paths(o.outside)) return undefined;
+  return { headSha: o.headSha, count: o.count, paths: o.paths.slice(0, LEDGER_CHANGED_PATHS_MAX), outsideCount: o.outsideCount, outside: o.outside.slice(0, LEDGER_CHANGED_PATHS_MAX) };
+}
+
+/** The same for its `changed`. */
+function withCheckedChanged(e: LedgerEntry): LedgerEntry {
+  return e.changed === undefined ? e : { ...e, changed: copyChanged(e.changed) };
+}
+
+/** The same for its `forced`. */
+function withCheckedForced(e: LedgerEntry): LedgerEntry {
+  const f = e.forced as Partial<NonNullable<LedgerEntry['forced']>> | null | undefined;
+  if (f === undefined || (f && typeof f.reason === 'string' && Number.isSafeInteger(f.from) && (f.from as number) >= 0)) return e;
+  return { ...e, forced: undefined };
+}
+
 function isOrphanShape(v: unknown): v is OrphanedEvent {
   if (!v || typeof v !== 'object') return false;
   const o = v as Record<string, unknown>;
@@ -836,6 +863,9 @@ export class TaskLedger {
       updatedAt: this.now(),
       updatedBy: input.actor,
       ...(summary !== undefined ? { summary } : {}),
+      // A merge is main's write and heads the words the row had: still theirs.
+      ...(given !== undefined && !input.completion ? { summaryBy: input.summaryBy ?? input.actor.kind } : {}),
+      ...(forcedReason !== undefined && summary !== undefined ? { forced: { reason: forcedReason, from: Math.min(base ? base.length + 1 : 0, summary.length) } } : {}),
       // A new report: what a no-changes skip is recorded for.
       ...(next === 'review_requested' ? { reportedAtRev: entry.rev + 1 } : {}),
       ...(next === 'completed' && input.completion?.source === 'merge' && Number.isInteger(input.completion.pr) && input.completion.pr > 0
@@ -1014,7 +1044,7 @@ export class TaskLedger {
         : entry.summary;
       if (JSON.stringify(remote) === JSON.stringify(entry.remote) && summary === entry.summary) return entry;
       const updated: LedgerEntry = this.redact({
-        ...entry, remote, ...(summary !== undefined ? { summary } : {}), rev: entry.rev + 1, updatedAt: this.now(), updatedBy: SYSTEM_ACTOR(),
+        ...entry, remote, ...(summary !== undefined && summary !== entry.summary ? { summary, summaryBy: 'system' as const } : {}), rev: entry.rev + 1, updatedAt: this.now(), updatedBy: SYSTEM_ACTOR(),
       });
       await this.append({ op: 'entry', entry: updated });
       this.entries.set(id, updated);
@@ -1157,6 +1187,23 @@ export class TaskLedger {
     });
   }
 
+  /** What main found the task's branch to change (LedgerEntry.changed), in
+   *  place of the record before. No status change, no rev bump, no transition
+   *  event. Resolves with whether the row holds it now. */
+  recordChanged(id: string, changed: LedgerChangedFiles): Promise<boolean> {
+    return this.serialize(async () => {
+      const entry = this.entries.get(id);
+      // Names from a worker's commit: redacted whole, then cut and escaped.
+      const kept = (paths: string[]): string[] => this.redact(paths.slice(0, LEDGER_CHANGED_PATHS_MAX)).map(shownPath);
+      const next = copyChanged({ ...changed, paths: kept(changed.paths), outside: kept(changed.outside) });
+      if (!entry || !next) return false;
+      const updated: LedgerEntry = { ...entry, changed: next };
+      await this.append({ op: 'entry', entry: updated });
+      this.entries.set(id, updated);
+      return true;
+    });
+  }
+
   /** Change the row's sameFailure in place: `change` gets the kept one and
    *  gives the new one, null for none, or undefined for no change. No status
    *  change, no rev bump, no transition event. Resolves with whether it
@@ -1188,6 +1235,7 @@ export class TaskLedger {
         updatedAt: this.now(),
         updatedBy: actor,
         summary: truncateHead(this.redact(summary), LEDGER_SUMMARY_MAX_BYTES),
+        summaryBy: actor.kind,
       });
       try {
         await this.append({ op: 'entry', entry: updated });
@@ -1399,14 +1447,14 @@ export class TaskLedger {
     switch (line.op) {
       case 'entry': {
         const e = (line as { entry?: unknown }).entry;
-        if (isEntryShape(e)) this.entries.set(e.id, withCheckedSameFailure(withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e)))));
+        if (isEntryShape(e)) this.entries.set(e.id, withCheckedForced(withCheckedChanged(withCheckedSameFailure(withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e)))))));
         return;
       }
       case 'snapshot': {
         const s = line as { entries?: unknown; orphans?: unknown };
         this.entries.clear();
         if (Array.isArray(s.entries)) {
-          for (const e of s.entries) if (isEntryShape(e)) this.entries.set(e.id, withCheckedSameFailure(withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e)))));
+          for (const e of s.entries) if (isEntryShape(e)) this.entries.set(e.id, withCheckedForced(withCheckedChanged(withCheckedSameFailure(withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e)))))));
         }
         this.orphans = Array.isArray(s.orphans) ? s.orphans.filter(isOrphanShape) : [];
         const lost = (line as { lostUpTo?: unknown }).lostUpTo;

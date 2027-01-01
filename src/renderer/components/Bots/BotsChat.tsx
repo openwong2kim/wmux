@@ -123,6 +123,8 @@ import { onToggleBotsTerminal } from './botsTerminalKey';
 import { buildTimeline, clockTime, elapsed, fullTime, hasKindWord, isLongMessage, liveNewAfter, mainEvent, separatorLabel, splitThreads, threadCards, type ThreadView, type TimelineItem } from './botsTimeline';
 import { conversationStartedThreads, workView } from './botsWork';
 import BotsWorkCard from './BotsWorkCard';
+import BotsReportCard from './BotsReportCard';
+import { placeReports } from './botsReport';
 import { useBotRoutines } from '../Schedules/BotRoutines';
 import BotsWorkflowCard from './BotsWorkflowCard';
 import type { WorkflowView } from '../../../shared/botWorkflow';
@@ -430,6 +432,10 @@ interface RowCtx {
   /** What a work card reads (absent: no work cards): which cards wait on
    *  the owner, the bots' tasks, and the pull request a task opened. */
   work?: { waits: (card: RoomCardData) => boolean; tasks: readonly BotTaskView[]; prUrl: (taskId: string) => string | null };
+  /** What a task's report reads and opens: the bots' tasks by id, the open
+   *  question about a task (or the one its hand-off names), a card of the
+   *  chat, a worker's terminal. */
+  report?: { tasks: ReadonlyMap<string, BotTaskView>; question: (taskId: string, handoffId?: string) => string | null; openCard: (cardId: string) => void; openTerminal: (workspaceId: string) => void; /** Puts words to the task's bot in the message box, unsent (absent: nothing can be sent here). */ ask?: (text: string, botId?: string) => void };
   /** What a work item's card reads and opens (absent: no item cards):
    *  the items its worker's pane holds, its pull request's chip, its
    *  detail in the Work panel and the question it waits on. */
@@ -752,6 +758,35 @@ function WorkRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 'wo
   );
 }
 
+/** A task's lines as its report: Apply, Resume, the question and the
+ *  terminal are main's own facts about the task, never its worker's words. */
+function ReportRow({ item, ctx }: { item: Extract<TimelineItem, { kind: 'report' }>; ctx: RowCtx }) {
+  const { report } = item;
+  const { t, apply, resume } = ctx;
+  const task = ctx.report?.tasks.get(report.taskId);
+  const url = task?.pr ? ctx.work?.prUrl(report.taskId) : null;
+  const question = ctx.report?.question(report.taskId, task?.sameFailure?.askId) ?? null;
+  const thread = report.thread && report.thread.threadId !== ctx.hideThread ? report.thread : null;
+  const canApply = !!apply && apply.applicable(report.taskId);
+  const canResume = !!resume && resume.resumable(report.taskId);
+  return (
+    <BotsReportCard
+      report={report}
+      {...(task ? { task } : {})}
+      t={t}
+      {...(ctx.now !== undefined ? { now: ctx.now } : {})}
+      prChip={url ? ctx.markdown.linkChip?.(url, null) ?? null : null}
+      {...(question ? { onQuestion: () => ctx.report?.openCard(question) } : {})}
+      {...(ctx.report ? { onTerminal: ctx.report.openTerminal } : {})}
+      {...(ctx.report?.ask ? { onAsk: (text: string) => ctx.report?.ask?.(text, task?.botId) } : {})}
+      {...(thread ? { onThread: () => ctx.onThread(thread.workspaceId, thread.threadId) } : {})}
+      {...(ctx.onFold ? { onFold: ctx.onFold } : {})}
+      {...(canApply && apply ? { apply: <WorkActions t={t} apply={() => apply.run(report.taskId)} /> } : {})}
+      {...(canResume && resume ? { resume: <WorkActions t={t} resume={() => resume.run(report.taskId)} /> } : {})}
+    />
+  );
+}
+
 /** Consecutive system cards of one thread: one line naming each (a
  *  refusal's or a budget's word kept in its colour) and how many, which
  *  opens into the cards themselves. A lone card is its own line. */
@@ -899,6 +934,7 @@ function TimelineView({ items, ctx, group = false, onCancelWorkflow }: { items: 
           case 'work': return <WorkRow key={item.key} item={item} ctx={ctx} group={group} />;
           case 'workflow': return <WorkflowRow key={item.key} item={item} ctx={ctx} group={group} onCancel={onCancelWorkflow} />;
           case 'items': return <ItemsRow key={item.key} item={item} ctx={ctx} />;
+          case 'report': return <ReportRow key={item.key} item={item} ctx={ctx} />;
         }
       })}
     </>
@@ -1321,12 +1357,18 @@ function BotsThreadPanel({ conversation, cards, workspaceId, threadId, ctx: pare
     if (el) el.scrollIntoView?.({ block: 'center' });
     else parentCtx.onCard?.(cardId);
   };
-  const ctx = { ...parentCtx, hideThread: threadId, onCard };
+  const [prefill, setPrefill] = useState<React.ComponentProps<typeof BotsComposer>['prefill']>(undefined);
+  // What a report here puts to its bot goes in this panel's own box.
+  const report = parentCtx.report?.ask
+    ? { ...parentCtx.report, ask: (text: string, botId?: string) => setPrefill({ text, nonce: Date.now(), added: true, ...(botId ? { to: botId } : {}) }) }
+    : parentCtx.report;
+  const ctx: RowCtx = { ...parentCtx, hideThread: threadId, onCard, ...(report ? { report } : {}) };
   const { t } = ctx;
   const label = threadLabel(threadId, t, ctx.taskTitle, ctx.requestTitle);
-  const [root, ...replies] = cards;
-  const rootItems = root ? buildTimeline([{ kind: 'card', card: root }], { waits }) : [];
-  const replyItems = buildTimeline(replies.map((card): RoomEntry => ({ kind: 'card', card })), { waits });
+  const placed = placeReports(cards, { cards });
+  const [root, ...replies] = placed.main;
+  const rootItems = root ? buildTimeline([{ kind: 'card', card: root }], { waits, reports: placed.reports }) : [];
+  const replyItems = buildTimeline(replies.map((card): RoomEntry => ({ kind: 'card', card })), { waits, reports: placed.reports });
   const lastId = cards[cards.length - 1]?.id ?? '';
   // Not while the window is hidden (see BotsChat's own pin): the pin missed
   // then is made when the window is shown again.
@@ -1372,6 +1414,7 @@ function BotsThreadPanel({ conversation, cards, workspaceId, threadId, ctx: pare
           onSent={onSent}
           readOnly={readOnly}
           cards={cards}
+          prefill={prefill}
         />
       </div>
     </aside>
@@ -1685,7 +1728,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   /** Text to put in the box (a suggested first message); a new nonce puts
    *  it in again. `suggested`: a look's suggestion (Start), shown with a line
    *  while its words are in the box. */
-  prefill?: { text: string; nonce: number; suggested?: true };
+  prefill?: { text: string; nonce: number; suggested?: true; /** Added after what is typed already, which it never replaces. */ added?: true; /** The bot it goes to, in a group. */ to?: string };
   /** A suggestion's drafted words left the box: `sent` in a message that
    *  went, else cleared, retyped or the box closed. */
   onDraftGone?: (sent: boolean) => void;
@@ -1722,6 +1765,9 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   }, [text]);
   // The drafted suggestions still in the box (BotLookAround.tsx).
   const [suggested, setSuggested] = useState<readonly string[]>([]);
+  const picks = useMentionPicks(bots, workspaceId);
+  const picksNow = useRef(picks);
+  picksNow.current = picks;
   const draftGone = useRef(onDraftGone);
   draftGone.current = onDraftGone;
   const suggestedNow = useRef<readonly string[]>([]);
@@ -1730,11 +1776,14 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
     if (!prefill) return;
     // A suggestion joins what the owner already typed; a first-message
     // chip replaces it (and the drafts it replaces are gone).
-    const next = prefill.suggested && textNow.current.trim() ? `${textNow.current.trimEnd()}\n\n${prefill.text}` : prefill.text;
-    if (!prefill.suggested && suggestedNow.current.length > 0) draftGone.current?.(false);
+    const typed = textNow.current.trimEnd();
+    const next = prefill.added && typed.endsWith(prefill.text.trimEnd()) ? typed
+      : (prefill.suggested || prefill.added) && typed.trim() ? `${typed}\n\n${prefill.text}` : prefill.text;
+    if (!prefill.suggested && !prefill.added && suggestedNow.current.length > 0) draftGone.current?.(false);
     textNow.current = next;
     setText(next);
-    setSuggested(prefill.suggested ? [...suggestedNow.current, prefill.text] : []);
+    if (!prefill.added) setSuggested(prefill.suggested ? [...suggestedNow.current, prefill.text] : []);
+    if (prefill.to && !picksNow.current.picked.includes(prefill.to)) picksNow.current.toggle(prefill.to);
     inputRef.current?.focus();
   }, [prefill]);
   useEffect(() => {
@@ -1790,7 +1839,6 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   const scopeBot = conversation.kind === 'bot' ? conversation.row.bot.id : undefined;
   const pendingForApproval = useMemo(() => (readOnly ? [] : pendingForChip(approvals, cards, scopeBot ? { botId: scopeBot } : { workspaceId })),
     [approvals, cards, readOnly, scopeBot, workspaceId]);
-  const picks = useMentionPicks(bots, workspaceId);
   // A group's bots that can take a message (oldest first).
   const roomCandidates = useMemo(() => (conversation.kind === 'room' ? conversation.bots.filter((r) => r.bot.enabled) : []), [conversation]);
   // The group's coordinator, which an unpicked message goes to alone (main's
@@ -2764,7 +2812,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const [activityOut, setActivityOut] = useState(false);
   // Whether the panel's own control was used to change it: the focus stays there.
   const byTabs = useRef(false);
-  const [prefill, setPrefill] = useState<{ text: string; nonce: number; suggested?: true } | undefined>(undefined);
+  const [prefill, setPrefill] = useState<{ text: string; nonce: number; suggested?: true; added?: true; to?: string } | undefined>(undefined);
   // The draft's bot, while paused too: its draft is still cleared.
   const lookBotId = conversation.kind === 'bot' && !removedBot ? conversation.row.bot.id : null;
   const look = useLookAround(lookBotId);
@@ -2809,7 +2857,23 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const [newAfter, setNewAfter] = useState(() => useStore.getState().botsSeenAt[conversationId] ?? BOTS_SESSION_START);
   // The threads this conversation started fold into work cards.
   const startedThreads = useMemo(() => conversationStartedThreads(conversation, roomCards, roomThreads), [conversation, roomCards, roomThreads]);
-  const { main, threads, surfaced, work } = useMemo(() => splitThreads(cards, waits, startedThreads), [cards, waits, startedThreads]);
+  const parts = useMemo(() => splitThreads(cards, waits, startedThreads), [cards, waits, startedThreads]);
+  const { threads, surfaced } = parts;
+  // A task's lines are one card where the newest of them stands. While the
+  // owner reads further up it stays where it was; at the end of the chat
+  // (`settled`) it moves on.
+  const reportAnchors = useRef<ReadonlyMap<string, string>>(new Map());
+  const [settled, setSettled] = useState(0);
+  const { main, work, reports, anchors, late } = useMemo(
+    () => placeReports(parts.main, { cards, threads: parts.threads, work: parts.work, held: atBottom.current ? null : reportAnchors.current }),
+    [parts, cards, settled],
+  );
+  const reportsLate = useRef(false);
+  useEffect(() => {
+    reportAnchors.current = anchors;
+    reportsLate.current = late;
+  }, [anchors, late]);
+  const settleReports = () => { if (reportsLate.current) setSettled((n) => n + 1); };
   // Who handed it off: a 1:1's bot; in a group, its coordinator or lead bot
   // (only their dispatch opens a thread), the nearest above when several.
   const coordinators = useMemo(
@@ -2819,8 +2883,8 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const workAuthor = conversation.kind === 'bot' ? conversation.row.bot.id : coordinators?.size === 1 ? [...coordinators][0] : undefined;
   const items = useMemo(() => {
     const entries: RoomEntry[] = main.map((card) => ({ kind: 'card' as const, card }));
-    return buildTimeline(entries, { waits, threads, surfaced, newAfter, work, ...(workAuthor ? { workAuthor } : coordinators ? { workCandidates: coordinators } : {}) });
-  }, [main, threads, surfaced, waits, newAfter, work, workAuthor, coordinators]);
+    return buildTimeline(entries, { waits, threads, surfaced, newAfter, work, reports, ...(workAuthor ? { workAuthor } : coordinators ? { workCandidates: coordinators } : {}) });
+  }, [main, threads, surfaced, waits, newAfter, work, reports, workAuthor, coordinators]);
   const flows = useConversationWorkflows(conversation, cards);
   // A 1:1 also shows what its bot took on, each item as one card.
   const itemBot = conversation.kind === 'bot' && !removedBot ? conversation.row.bot : null;
@@ -2933,6 +2997,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     const el = scrollRef.current;
     if (el) pinToBottom(el);
     atBottom.current = true;
+    settleReports();
     setNewCount(0);
     markSeen();
   };
@@ -3118,7 +3183,26 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
       else openItem(n);
     },
   } : undefined), [itemBot, heldItems, workCtx, markdown, roomCards]);
-  const ctx: RowCtx = { t, bots, actors, api, now, readOnly, jobPort: readOnly ? undefined : jobPort, nameOf, botNames, taskTitle, requestTitle, idLabels, sent, started, onThread, onOpenBot, onCard: (cardId) => openWaitingRef.current(cardId), onFold, markdown, ...(itemsCtx ? { items: itemsCtx } : {}), ...(conversation.kind === 'bot' ? { selfBot: conversation.row.bot.id } : {}), ...(cardResume ? { resume: cardResume } : {}), ...(cardApply ? { apply: cardApply } : {}), work: workCtx, onOpenFile, shownFileId: openFile?.file.id ?? null };
+  const taskById = useMemo(() => new Map(workCtx.tasks.map((task) => [task.taskId, task])), [workCtx]);
+  // A report that moved on or grew under a reader at the end keeps them there.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el && atBottom.current && document.visibilityState !== 'hidden') pinToBottom(el);
+  }, [settled, taskById]);
+  const reportCtx = useMemo((): NonNullable<RowCtx['report']> => ({
+    tasks: taskById,
+    question: (taskId, handoffId) => roomCards.find((c) => c.kind === 'question' && c.state === 'open' && (handoffId ? c.refs?.handoffId === handoffId : c.refs?.taskId === taskId))?.id ?? null,
+    openCard: (cardId) => openAskRef.current(cardId),
+    openTerminal: openWorker,
+    ...(readOnly ? {} : {
+      ask: (text: string, botId?: string) => {
+        // In a group it goes to the bot whose task it is: picked, not named
+        // in the text (two bots may have one name).
+        setPrefill({ text, nonce: Date.now(), added: true, ...(botId ? { to: botId } : {}) });
+      },
+    }),
+  }), [taskById, roomCards, openWorker, readOnly]);
+  const ctx: RowCtx = { report: reportCtx, t, bots, actors, api, now, readOnly, jobPort: readOnly ? undefined : jobPort, nameOf, botNames, taskTitle, requestTitle, idLabels, sent, started, onThread, onOpenBot, onCard: (cardId) => openWaitingRef.current(cardId), onFold, markdown, ...(itemsCtx ? { items: itemsCtx } : {}), ...(conversation.kind === 'bot' ? { selfBot: conversation.row.bot.id } : {}), ...(cardResume ? { resume: cardResume } : {}), ...(cardApply ? { apply: cardApply } : {}), work: workCtx, onOpenFile, shownFileId: openFile?.file.id ?? null };
   // The open thread is read whole, from its first card (the cached room
   // timeline holds only its newest page), and shown from every card read
   // for the room — not only this conversation's.
@@ -3226,7 +3310,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   /** Brings a card of the chat itself into view; false when it has none. */
   const showCard = useCallback((cardId: string): boolean => {
     if (scrollToCard(cardId)) return true;
-    const at = shownItems.findIndex((it) => (it.kind === 'message' && it.card.id === cardId) || (it.kind === 'system' && it.cards.some((c) => c.id === cardId)));
+    const at = shownItems.findIndex((it) => (it.kind === 'message' && it.card.id === cardId) || (it.kind === 'system' && it.cards.some((c) => c.id === cardId)) || (it.kind === 'report' && it.report.anchor.id === cardId));
     if (at < 0) return false;
     pendingAsk.current = cardId;
     revealRow(at);
@@ -3307,6 +3391,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
             atBottom.current = bottom;
             timelineWindow.onScroll(bottom);
             if (bottom) {
+              settleReports();
               setNewCount(0);
               markSeen();
             }

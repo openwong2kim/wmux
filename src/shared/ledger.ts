@@ -36,6 +36,9 @@ export type LedgerStatus = (typeof LEDGER_STATUSES)[number];
  *  workspace owns; `system` is the daemon itself (fan-out lifecycle, gate
  *  runner). */
 export type LedgerActorKind = 'brain' | 'worker' | 'system';
+/** Whose words a summary is. `brain`: the bot whose task it is; `agent`:
+ *  another agent of the workspace; `system`: wmux. */
+export type LedgerAuthor = LedgerActorKind | 'agent';
 
 export interface LedgerActor {
   kind: LedgerActorKind;
@@ -99,6 +102,14 @@ export interface LedgerEntry {
   status: LedgerStatus;
   gate?: LedgerGateResult;
   summary?: string;
+  /** Who wrote `summary`, written with it by every write of it: a status
+   *  change without one keeps both. Absent on a row written before this was
+   *  kept: then nobody knows. */
+  summaryBy?: LedgerAuthor;
+  /** It was completed without a passed check: the reason given, and where in
+   *  `summary` the ledger's mark of it begins (its length, where the mark was
+   *  cut away). What stands before that is `summaryBy`'s. */
+  forced?: { reason: string; from: number };
   /** Monotonic revision, +1 per accepted write. Every update names the
    *  `expectedRev` it read; the writer refuses a stale one (compare-and-swap),
    *  so two concurrent writers cannot both pass `canTransition` against the
@@ -146,7 +157,25 @@ export interface LedgerEntry {
   /** The gate failure the task had last, when it can come back
    *  (daemon/ledger/sameFailure.ts). Absent after a pass or an answer. */
   sameFailure?: LedgerSameFailure;
+  /** What a bot's code task changed, as main compared its branch with the
+   *  default branch when it pushed (or refused to push) it
+   *  (main/worktask/agreedFiles.ts). Absent: not compared. */
+  changed?: LedgerChangedFiles;
 }
+
+/** The files one commit changes against the default branch. */
+export interface LedgerChangedFiles {
+  headSha: string;
+  count: number;
+  /** The first LEDGER_CHANGED_PATHS_MAX of them. */
+  paths: string[];
+  /** How many lie outside the files the task may change, and the first
+   *  LEDGER_CHANGED_PATHS_MAX of those. */
+  outsideCount: number;
+  outside: string[];
+}
+
+export const LEDGER_CHANGED_PATHS_MAX = 20;
 
 /** A gate failure and on how many commits in a row it was the same. */
 export interface LedgerSameFailure {

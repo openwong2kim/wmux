@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { TASK_PUSH_TIMEOUT_MS, defaultGit, pushTaskBranch, type TaskPushGit } from '../taskPush';
 import { AGREED_FILES_FETCH_MS } from '../agreedFiles';
+import type { LedgerChangedFiles } from '../../../shared/ledger';
 import { trackedTempDir } from '../../../test-utils/trackedTempDir';
 
 vi.mock('electron', () => ({ app: { getPath: () => os.tmpdir() } }));
@@ -57,10 +58,12 @@ const oldGit: TaskPushGit = (args, ...rest) => {
 };
 let gitHere: TaskPushGit = defaultGit;
 
-const push = (files: string[] | null, over: { baseOid?: string; ended?: boolean; ownerRead?: boolean; git?: TaskPushGit } = {}) => pushTaskBranch({
+const found: LedgerChangedFiles[] = [];
+const push = (files: string[] | null, over: { baseOid?: string; ended?: boolean; ownerRead?: boolean; git?: TaskPushGit; tell?: boolean } = {}) => pushTaskBranch({
   worktreePath: work, branch: 'wtask/one', defaultBranches: [], noHooksDir: path.join(root, 'no-hooks'),
   gitCommonDir: fs.realpathSync.native(path.join(repo, '.git')), gitWorktreeDir: fs.realpathSync.native(git(work, 'rev-parse', '--path-format=absolute', '--git-dir')),
   relayRoot: path.join(root, 'relay'), taskId: 'wtask-1',
+  ...(over.tell ? { changedFiles: { baseOid: over.baseOid ?? base, record: (c: LedgerChangedFiles) => { found.push(c); } } } : {}),
   ...(files ? { agreedFiles: { files, baseOid: over.baseOid ?? base, ...(over.ended ? { ended: true } : {}), ...(over.ownerRead ? { ownerRead: true } : {}) } } : {}),
 }, over.git ?? gitHere, { protocols: ['https', 'ssh', 'file'] });
 
@@ -69,6 +72,7 @@ const pushed = (): string => git(origin, 'for-each-ref', '--format=%(objectname)
 const refusedFor = (...outsideFiles: string[]) => ({ ok: false, reason: 'outside-files', outsideFiles });
 
 beforeEach(() => {
+  found.length = 0;
   root = fs.realpathSync(trackedTempDir('wmux-agreed-files-'));
   origin = path.join(root, 'origin.git');
   repo = path.join(root, 'repo');
@@ -120,6 +124,35 @@ describe.each([['this git', defaultGit], ['a git with no merge-tree --write-tree
     expect(await push(null, { git: spy })).toMatchObject({ ok: true });
     expect(await push(['.'], { git: spy })).toMatchObject({ ok: true });
     expect(calls.some((a) => a.includes('fetch') || a.includes('diff-tree'))).toBe(false);
+  });
+
+  it('tells what the branch changed against main: with the check, refused or not, and after the push without one', async () => {
+    onMain({ 'main-only.ts': 'x\n' });
+    const sha = put(work, { 'src/new-a.ts': 'a\n', 'other.ts': 'o\n' });
+    expect(await push(['src'], { tell: true })).toMatchObject(refusedFor('other.ts'));
+    const both = { headSha: sha, count: 2, paths: ['other.ts', 'src/new-a.ts'] };
+    expect(found).toEqual([{ ...both, outsideCount: 1, outside: ['other.ts'] }]);
+    expect(await push(['src', 'other.ts'], { tell: true })).toMatchObject({ ok: true });
+    expect(found[1]).toEqual({ ...both, outsideCount: 0, outside: [] });
+    const next = put(work, { 'src/new-b.ts': 'b\n' });
+    expect(await push(null, { tell: true })).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(found).toHaveLength(3), 10_000);
+    expect(found[2]).toEqual({ headSha: next, count: 3, paths: ['other.ts', 'src/new-a.ts', 'src/new-b.ts'], outsideCount: 0, outside: [] });
+  });
+
+  it('without a list, a comparison that fails records nothing, and the push goes', async () => {
+    put(work, { 'src/new-a.ts': 'a\n' });
+    let tried = 0;
+    const failing: TaskPushGit = (args, ...rest) => {
+      if (!args.includes('diff-tree')) return gitHere(args, ...rest);
+      tried += 1;
+      return Promise.resolve({ code: 128, stdout: '', stderr: 'broken' });
+    };
+    expect(await push(null, { git: failing, tell: true })).toMatchObject({ ok: true });
+    // The relay takes one job at a time: this push ends after the comparison.
+    expect(await push(null)).toMatchObject({ ok: true });
+    expect(tried).toBeGreaterThan(0);
+    expect(found).toEqual([]);
   });
 
   it('a commit that puts the file back is enough', async () => {

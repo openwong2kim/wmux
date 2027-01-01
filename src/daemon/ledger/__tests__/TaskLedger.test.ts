@@ -531,6 +531,41 @@ describe('TaskLedger — transition matrix', () => {
     expect(reloaded?.prGrades).toEqual({ [url]: { prNumber: 42, headSha: sha, grade: 'red', failing: ['lint', 'unit'], at: 7 } });
   });
 
+  it('keeps the changed files main compared, bounded and redacted, with no rev bump, across a reload; a broken record is dropped on load', async () => {
+    const a = open({ redact: <T,>(v: T): T => JSON.parse(JSON.stringify(v).replaceAll('sk-live-123', '[redacted]')) as T });
+    await seed(a);
+    const rev = a.get('wtask-1')!.rev;
+    const headSha = 'a'.repeat(40);
+    // Masked whole, before a long name is cut and a hidden character written out.
+    const long = `${'d'.repeat(150)}sk-live-123.ts`;
+    const paths = ['sk-live-123\u202e.ts', long, ...Array.from({ length: 30 }, (_, i) => `src/${i}.ts`)];
+    expect(await a.recordChanged('wtask-1', { headSha, count: 31, paths, outsideCount: 1, outside: ['x'] })).toBe(true);
+    expect(await a.recordChanged('wtask-missing', { headSha, count: 0, paths: [], outsideCount: 0, outside: [] })).toBe(false);
+    expect(await a.recordChanged('wtask-1', { headSha: 'HEAD', count: 1, paths: [], outsideCount: 0, outside: [] })).toBe(false);
+    expect(a.get('wtask-1')?.rev).toBe(rev);
+    const kept = open().get('wtask-1')?.changed;
+    expect(kept).toMatchObject({ headSha, count: 31, outsideCount: 1, outside: ['x'] });
+    expect(kept?.paths).toHaveLength(20);
+    expect(kept?.paths[0]).toBe('"[redacted]\\u202e.ts"');
+    expect(kept?.paths[1]).toBe(`${'d'.repeat(150)}[redact...`);
+    const file = getTaskLedgerPath(dir);
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replaceAll('"count":31', '"count":-1'));
+    const broken = open().get('wtask-1');
+    expect(broken).toMatchObject({ id: 'wtask-1' });
+    expect(broken?.changed).toBeUndefined();
+  });
+
+  it('keeps who wrote the summary across a status change without one', async () => {
+    const a = open();
+    await seed(a);
+    const at = async (status: LedgerStatus, actor: LedgerActor, summary?: string) => {
+      expect(await a.update({ id: 'wtask-1', status, actor, expectedRev: a.get('wtask-1')!.rev, ...(summary ? { summary } : {}) })).toMatchObject({ ok: true });
+      return a.get('wtask-1');
+    };
+    expect(await at('failed', SYSTEM, 'could not start')).toMatchObject({ summaryBy: 'system' });
+    expect(await at('working', BRAIN)).toMatchObject({ summary: 'could not start', summaryBy: 'system' });
+  });
+
   it('a PR grade passes the ledger\'s secret redactor before it is kept', async () => {
     const a = open({ redact: <T,>(v: T): T => JSON.parse(JSON.stringify(v).replaceAll('sk-live-123', '[redacted]')) as T });
     await seed(a);

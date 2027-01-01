@@ -81,7 +81,7 @@ export function chatWorkItems(items: readonly WorkItemView[], oldest: number | n
 export function oldestShown(items: readonly TimelineItem[]): number | null {
   let oldest: number | null = null;
   for (const it of items) {
-    const at = it.kind === 'message' ? it.card.at : it.kind === 'system' ? it.cards[0]?.at : it.kind === 'work' || it.kind === 'day' ? it.at : undefined;
+    const at = it.kind === 'message' ? it.card.at : it.kind === 'system' ? it.cards[0]?.at : it.kind === 'work' || it.kind === 'report' || it.kind === 'day' ? it.at : undefined;
     if (typeof at === 'number' && (oldest === null || at < oldest)) oldest = at;
   }
   return oldest;

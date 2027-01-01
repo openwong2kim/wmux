@@ -9,6 +9,7 @@ import type { Fact } from '../../../shared/facts';
 import type { LedgerEntry, LedgerGateResult } from '../../../shared/ledger';
 import { BOT_TASK_SUMMARY_MAX, botTaskStage, isSystemGatePass } from '../../../shared/botTask';
 import { BOT_TASK_VIEW_MAX, TaskBranchCache, botTaskView, botTaskViews, indexPrFacts, prOfBranch, type BotTaskSources } from '../botTasks';
+import { mergedMark } from '../taskGate';
 import { factoryBotRowsWithTasks, type FactoryBotRow } from '../../ipc/handlers/factory.handler';
 
 const BOT = 'bot-0000000a';
@@ -110,7 +111,7 @@ describe('botTaskViews / FactoryBotRow.tasks', () => {
       { taskId: 'new', taskWorkspaceId: 'new-ws', ownerWorkspaceId: 'ws-1', botId: BOT, title: 'new', status: 'review_requested', stage: 'coded', preset: 'default', updatedAt: 9 },
       {
         taskId: 'old', taskWorkspaceId: 'old-ws', ownerWorkspaceId: 'ws-1', botId: BOT, title: 'old', status: 'completed', stage: 'waiting_to_merge', preset: 'default',
-        gate: { exitCode: 0, at: 1, headSha: 'a'.repeat(40) }, pr: { number: 7, state: 'open' }, updatedAt: 1,
+        gate: { exitCode: 0, at: 1, command: 'npm test', headSha: 'a'.repeat(40) }, pr: { number: 7, state: 'open' }, updatedAt: 1,
       },
     ]);
     expect(views.has('bot-0000000b')).toBe(false);
@@ -193,5 +194,79 @@ describe('tasks with no ledger row yet', () => {
     let starting = [pending('b')];
     const views = await botTaskViews([{ id: BOT }], sources({ rows: () => [row('c', 'working')], starting: () => starting, branches: async () => { starting = []; return new Map(); } }));
     expect(views.get(BOT)?.map((v) => v.taskId)).toEqual(['b', 'c']);
+  });
+});
+
+describe('what a task\'s report shows', () => {
+  const report = { reportedAtRev: 4, rev: 5 };
+
+  it('says whose words the summary is, whole', () => {
+    const view = (status: LedgerEntry['status'], over: Partial<LedgerEntry>) => botTaskView(row('t', status, over), null)?.says;
+    expect(view('review_requested', { summary: 'line one\nline two', summaryBy: 'worker' })).toEqual({ text: 'line one\nline two', by: 'worker' });
+    expect(view('input_required', { summary: 'stuck at the start', summaryBy: 'system' })).toMatchObject({ by: 'wmux' });
+    // Nothing recorded (an older row), or something else: nobody, whoever wrote the row last.
+    expect(view('cancelled', { summary: 'x', updatedBy: { kind: 'worker', workspaceId: 'ws-1' } })).toEqual({ text: 'x' });
+    expect(view('completed', { summary: 'x', summaryBy: 'owner' as never })).toEqual({ text: 'x' });
+    expect(view('cancelled', { summary: 'not needed', summaryBy: 'brain' })).toMatchObject({ by: 'bot' });
+    // A status change without a summary keeps the words, and whose they are.
+    expect(view('cancelled', { summary: 'half done', summaryBy: 'worker', updatedBy: { kind: 'brain', workspaceId: 'ws-1' } })).toMatchObject({ by: 'worker' });
+    expect(view('completed', { summary: 'settled it', summaryBy: 'brain' })).toMatchObject({ by: 'bot' });
+    // Main's mark before a merged task's summary is not the worker's.
+    expect(view('completed', { summary: `${mergedMark(7)} moved the button`, summaryBy: 'worker', completion: { source: 'merge', pr: 7 } })).toEqual({ text: 'moved the button', by: 'worker' });
+  });
+
+  it('marks a gate of an earlier report, and carries a failed one\'s end', () => {
+    const gate = (status: LedgerEntry['status'], g: Partial<LedgerGateResult>) => botTaskView(row('t', status, { ...report, gate: { ...PASS, reportRev: 4, ...g } }), null)?.gate;
+    expect(gate('completed', {})).toEqual({ exitCode: 0, at: 1, command: 'npm test', headSha: 'a'.repeat(40) });
+    expect(gate('review_requested', { exitCode: 1, tail: 'boom' })).toMatchObject({ exitCode: 1, tail: 'boom' });
+    expect(gate('review_requested', { reportRev: 2 })).toMatchObject({ earlier: true });
+    expect(gate('working', {})).toMatchObject({ earlier: true });
+    expect(gate('review_requested', { skipped: 'no_gate_command', command: 'none' })).not.toHaveProperty('command');
+  });
+
+  it('the files its branch changed: of the commit it stands on, or not compared', () => {
+    const [A, B] = ['a'.repeat(40), 'b'.repeat(40)];
+    const changed = { headSha: A, count: 2, paths: ['src/a', 'x'], outsideCount: 1, outside: ['x'] };
+    const shown = (status: LedgerEntry['status'], over: Partial<LedgerEntry>) => botTaskView(row('t', status, { ...report, changed, ...over }), null)?.changed;
+    const graded = (headSha: string, reportRev = 4) => ({ gate: { ...PASS, headSha, reportRev } });
+    expect(shown('completed', graded(A))).toEqual({ count: 2, paths: ['src/a', 'x'], outsideCount: 1, outside: ['x'] });
+    expect(shown('completed', graded(B))).toBeUndefined();
+    // Graded, but on no commit wmux could name.
+    expect(shown('completed', { gate: { ...PASS, headSha: undefined, reportRev: 4 } })).toBeUndefined();
+    // Not graded yet: the last push, unless an earlier report was graded on it.
+    expect(shown('review_requested', {})).toMatchObject({ count: 2 });
+    expect(shown('input_required', graded(B, 2))).toMatchObject({ outsideCount: 1 });
+    expect(shown('review_requested', graded(A, 2))).toBeUndefined();
+    expect(shown('completed', { ...graded(A), changed: undefined })).toBeUndefined();
+  });
+
+  it('files its bot added, and a stop after the same failure with its question', () => {
+    const dispatch = { origin: { kind: 'bot' as const, botId: BOT }, files: ['src'], filesAdded: [{ files: ['docs'], at: 7 }] };
+    const sameFailure = { key: 'c'.repeat(32), headSha: 'a'.repeat(40), times: 2, at: 1 };
+    const v = botTaskView(row('t', 'review_requested', { ...report, dispatch, sameFailure: { ...sameFailure, stopped: true, askId: 'hnd-1' } }), null);
+    expect(v).toMatchObject({ files: ['src'], filesAdded: [{ files: ['docs'], at: 7 }], sameFailure: { askId: 'hnd-1' } });
+    expect(JSON.stringify(v)).not.toContain(sameFailure.key);
+    // Once is no stop.
+    expect(botTaskView(row('t', 'review_requested', { ...report, dispatch, sameFailure: { ...sameFailure, times: 1 } }), null)).not.toHaveProperty('sameFailure');
+  });
+
+  it('a signed-in task\'s changed files are counts', () => {
+    const v = botTaskView(row('t', 'input_required', {
+      ...report, changed: { headSha: 'a'.repeat(40), count: 2, paths: ['src/a', 'x'], outsideCount: 1, outside: ['x'] },
+      dispatch: { origin: { kind: 'bot', botId: BOT }, gatewayConnectors: ['Mail'], files: ['src'], filesAdded: [{ files: ['docs'], at: 7 }] },
+    }), null);
+    expect(v?.changed).toEqual({ count: 2, paths: [], outsideCount: 1, outside: [] });
+    expect(v).not.toHaveProperty('filesAdded');
+  });
+
+  it('a signed-in task\'s view carries counts and status', () => {
+    const v = botTaskView(row('t', 'input_required', {
+      ...report, summary: 'Which invoice?', gate: { ...PASS, exitCode: 1, tail: 'boom', reportRev: 4 },
+      dispatch: { origin: { kind: 'bot', botId: BOT }, preset: 'research', gatewayConnectors: ['Mail'], criteria: ['cites a source'] },
+      connectorCalls: { c1: { name: 'Mail', calls: 2, limit: 20 } },
+    }), null);
+    expect(v).toMatchObject({ signedIn: true, stage: 'needs_input', connectorCalls: [{ name: 'Mail', calls: 2, limit: 20 }] });
+    for (const key of ['summary', 'says', 'criteria']) expect(v).not.toHaveProperty(key);
+    expect(v?.gate).not.toHaveProperty('tail');
   });
 });

@@ -33,6 +33,7 @@ let items: BotWorkItemStore;
 let ports: GateStopPorts;
 let wakes: Array<Pick<WakeItem, 'reason'>>;
 let logs: string[];
+let told: Array<string | undefined>;
 let facts: FactDraft[];
 let off: () => void;
 let now = 0;
@@ -89,13 +90,14 @@ beforeEach(async () => {
   commit = 0;
   wakes = [];
   logs = [];
+  told = [];
   facts = [];
   ledger = new TaskLedger({ dir: path.join(dir, 'ledger') });
   rooms = new RoomWriter({ dir: path.join(dir, 'rooms'), now: () => ++now, log: () => undefined });
   items = new BotWorkItemStore(dir);
   router = newRouter();
   setHandoffRouter(router);
-  ports = { ledger: () => ledger, questions: () => router, bot: (id) => (id === BOT ? profile : null), items: () => items, log: (m) => logs.push(m) };
+  ports = { ledger: () => ledger, questions: () => router, bot: (id) => (id === BOT ? profile : null), items: () => items, log: (m) => logs.push(m), changed: (botId) => told.push(botId) };
   await router.start();
   off = installTaskGate({
     onTransition: (fn) => ledger.onTransition(fn), ledgerRow: (id) => ledger.get(id), bot: () => profile,
@@ -138,6 +140,8 @@ describe('the same gate failure twice', () => {
     expect(card.body).toContain('Answer, and the bot may try again.');
     const askId = row().sameFailure?.askId as string;
     expect(row().sameFailure).toMatchObject({ times: 2, stopped: true, askId });
+    await eventually(() => expect(told).toEqual([BOT]));
+    told = [];
     const item = itemOfTask(items.read(BOT), TASK);
     expect(item).toMatchObject({ status: 'needs_you', links: [{ kind: 'task', id: TASK }, { kind: 'ask', id: askId }] });
 
@@ -153,6 +157,7 @@ describe('the same gate failure twice', () => {
 
     expect(await router.answer(askId, 'use the other parser')).toMatchObject({ ok: true });
     await lifted();
+    await eventually(() => expect(told.at(-1)).toBe(BOT));
     expect(open()).toHaveLength(0);
     // The answer is an ordinary wake with the owner's words, of a kind that
     // may write to the worker.

@@ -1210,6 +1210,42 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   holds the notices of its own thread; from before 1:1 threads (and, for a lone
   bot, from the room too) those naming the bot or its task. Those of work the
   conversation started are steps of its work card (Threads), not lines.
+- **Task report:** the lines about one task (reported, its gate, merged, asked,
+  stopped, its worker paused or done) are one card, `BotsReportCard`, in place
+  of them all; no card kind is stored for it. Its state and time, then the
+  task's name, then two parts that never mix. **The worker says** is the
+  worker's own text, plain: no markdown, no links, a character that does not
+  show written out. **wmux checked**, on the raised fill, is what main found:
+  the check with its command and commit, the changed files (counted when the
+  branch is pushed, and only for the commit the report stands on; else "not
+  compared", never 0), the pull request from the task's branch (named once, by its link) and its checks. A failed
+  check, an earlier report's too, comes before the worker's words, except a
+  question, which leads; a result about an earlier report is
+  named as one. How much of its evidence is verified is the worker's claim, so
+  it stands with the worker's words. A task completed without a passed check
+  says so in a line of its own with the reason given, in nobody's mouth; a
+  merged one does not, its state says it. Every label
+  comes from the author recorded with the words, on the row and on the stored
+  line; where none is recorded, nobody is named. **Folded** it is read at a glance, a done
+  task in about 200px and a question in about 130px: two lines of the worker's
+  words, wmux's facts in a row, one action. One **Details** opens the rest: the
+  whole text, the agreed files, "done means", what the check printed, what was
+  not compared, the other actions. Never behind it: a check that failed, was
+  skipped or has not run, files outside the agreed ones, files added later, and
+  a stop after the same failure twice. A question has its action on the card
+  (Open terminal, or the bot's open question) and "Not checked yet" as a quiet
+  word beside it, no box. **No state that stands still is without a next
+  step:** the nearest one that works is the card's button: the open question,
+  the terminal, Resume, else the bot itself ("Have the bot take it up", "Answer
+  through the bot", "Have the bot get it checked"), which puts a message in the
+  box after what is typed there, for the owner to send. Apply beside a failed
+  check is in Details. A signed-in
+  task shows counts and status only. Apply, Resume, Open terminal and the link
+  are main's own; a worker's text never makes a button. The card stands where
+  the task's newest result stands and moves on with the task, but not while the
+  owner reads further up: it changes in place and moves when they are back at
+  the end. A task main holds no more reads from its stored lines, "as of
+  <date>". It adds nothing to the unread count.
 - **An app's answer:** while an app is looked up for the owner, one notice says
   so ("Looking in Google Calendar") with **Stop**; it goes once the look-up
   ends. The answer is a filled card named for the app ("From Google

@@ -621,7 +621,7 @@ describe('task.push RPC', () => {
   type Handler = (params: Record<string, unknown>, ctx?: Record<string, unknown>) => Promise<unknown>;
   // A fresh wmux dir, removed after the case.
   const rpcDir = (): string => trackedTempDir('wmux-task-push-rpc-');
-  const setup = (over: { row?: unknown; tasks?: unknown[]; caller?: string | null; repoDefault?: string | null; botRepo?: string; head?: string; fail?: boolean; ended?: unknown; reclaimed?: (ws: string, pty: string) => { taskId: string; botId: string; ownerWorkspaceId: string } | null } = {}) => {
+  const setup = (over: { row?: unknown; tasks?: unknown[]; caller?: string | null; repoDefault?: string | null; botRepo?: string; head?: string; fail?: boolean; ended?: unknown; recordChanged?: (...a: unknown[]) => Promise<boolean>; reclaimed?: (ws: string, pty: string) => { taskId: string; botId: string; ownerWorkspaceId: string } | null } = {}) => {
     const handlers = new Map<string, Handler>();
     const dir = rpcDir();
     const push = vi.fn(async (i: { branch: string }) => (over.fail
@@ -632,6 +632,7 @@ describe('task.push RPC', () => {
       getWindow: () => null,
       daemon: { rpc: vi.fn(async () => ({ ok: true, tasks: over.tasks ?? [{ id: 'wtask-1', status: 'open', branch: 'wtask/one', worktreePath: '/w/one' }] })) },
       getLedger: () => ({
+        recordChanged: over.recordChanged,
         findOpenByTaskWorkspace: (ws: string) => (ws === 'ws-task' ? row : null),
         get: (id: string) => (over.ended !== undefined ? (id === 'wtask-1' ? over.ended : null) : row && (row as { id?: string }).id === id ? row : null),
       }) as never,
@@ -676,6 +677,21 @@ describe('task.push RPC', () => {
     await ended.call({ senderPtyId: 'pty-1' }, local);
     expect(ended.push.mock.calls[0][0]).toMatchObject({ agreedFiles: { ended: true } });
     expect(await given({ ...dispatch, origin: { kind: 'pane' }, files: ['src'] })).toBeUndefined();
+  });
+
+  it('keeps what a bot\'s task changed on its row, list or not; another task\'s is not asked for', async () => {
+    const dispatch = { origin: { kind: 'bot', botId: 'bot-1' }, repoKey: 'github.com/acme/app', gitCommonDir: '/r/.git' };
+    const row = { id: 'wtask-1', ownerWorkspaceId: 'ws-owner', taskWorkspaceId: 'ws-task', status: 'working', dispatch };
+    const recordChanged = vi.fn(async (..._a: unknown[]) => true);
+    const s = setup({ row, recordChanged });
+    expect(await s.call({ senderPtyId: 'pty-1' }, local)).toMatchObject({ ok: true });
+    const given = (x: typeof s) => (x.push.mock.calls[0][0] as { changedFiles?: { record: (c: unknown) => void } }).changedFiles;
+    const changed = { headSha: 'a'.repeat(40), count: 1, paths: ['a'], outsideCount: 0, outside: [] };
+    given(s)?.record(changed);
+    expect(recordChanged).toHaveBeenCalledWith('wtask-1', changed);
+    const pane = setup({ row: { ...row, dispatch: { ...dispatch, origin: { kind: 'pane' } } } });
+    await pane.call({ senderPtyId: 'pty-1' }, local);
+    expect(given(pane)).toBeUndefined();
   });
 
   it('a resumed worker of a task completed as making no changes cannot push; one of a task completed on a passing gate still can', async () => {

@@ -82,7 +82,7 @@ import { addNowOf, ownerCardProof, ownerWordsOf } from './ownerAsked';
 import { startedBefore } from './earlierRuns';
 import { offerFreshRun } from './freshRun';
 import { getHandoffRouter, summarizeHandoff } from './handoffRouter';
-import { liftGateStop, stopOnSameFailure } from './gateStop';
+import { liftGateStop, onGateStopChanged, stopOnSameFailure } from './gateStop';
 import { taskIdOfFactId } from './wakePrompt';
 import { getApprovalService } from './approvals';
 import { wakeContext, type WakeContextPorts } from './wakeContext';
@@ -1190,6 +1190,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
       offTasks.push(ledger.onTransition((t) => {
         if (t.entry.dispatch?.origin.kind === 'bot') pushBotsChanged(t.entry.dispatch.origin.botId);
       }));
+      offTasks.push(onGateStopChanged(pushBotsChanged));
       const offPrFacts = getFactLog()?.subscribe((f) => {
         if (f.kind === 'pr.opened' || f.kind === 'pr.merged' || f.kind === 'pr.closed') pushBotsChanged();
       });
