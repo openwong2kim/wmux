@@ -3,7 +3,7 @@
 // from the input the agent sent, never from the agent's own words about it
 // (`description`, `reason`); this file adds what names that text.
 import { createHash } from 'node:crypto';
-import { CHATV2_APPROVAL_REQUEST_MAX_BYTES, utf8Bytes } from '../../../shared/chatv2/limits';
+import { CHATV2_APPROVAL_REQUEST_MAX_BYTES, CHATV2_APPROVAL_REQUEST_MAX_LINES, utf8Bytes } from '../../../shared/chatv2/limits';
 import type { ApprovalIncomplete, ApprovalRequest } from '../../../shared/chatv2/session';
 
 /** One request as a driver writes it out. `incomplete` empty: the text is all of it. */
@@ -18,6 +18,11 @@ export interface ApprovalText {
 
 /** Why a request was declined instead of shown, in the words of its status line. */
 export class ApprovalUnshown extends Error {}
+
+/** Whether a card can show `text` to its end: not too long, and not too many lines. */
+export function canBeShown(text: string): boolean {
+  return utf8Bytes(text) <= CHATV2_APPROVAL_REQUEST_MAX_BYTES && (text.match(/\n|\\n/g)?.length ?? 0) <= CHATV2_APPROVAL_REQUEST_MAX_LINES;
+}
 
 /** `error` as the end of a status line. */
 export function unshownReason(error: unknown): string {
@@ -39,7 +44,7 @@ export function unshownMessage(error: unknown): string {
 export function approvalRequest(written: ApprovalText, card: { requestId: string; revision?: string; driver?: string }): ApprovalRequest {
   const { tool, text } = written;
   const bytes = utf8Bytes(text);
-  if (bytes > CHATV2_APPROVAL_REQUEST_MAX_BYTES) throw new ApprovalUnshown('it is too long to show');
+  if (!canBeShown(text)) throw new ApprovalUnshown('it is too long to show');
   const incomplete = [...new Set(written.incomplete)];
   const flags = {
     complete: incomplete.length === 0,

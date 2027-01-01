@@ -9,7 +9,7 @@ import { useT } from '../../hooks/useT';
 import { S } from './strings';
 import { toolFamily } from './rows';
 import { relativeToCwd } from './format';
-import { isDestructive, isShell, requestNotes, RequestText, requestTitle, sizeText, useSeenEnd, useWholeRequest, windowsLineEnds, type ReadBody } from './approvalRequest';
+import { isDestructive, isShell, requestNotes, RequestText, requestTitle, sizeText, textEndsAt, useSeenEnd, useWholeRequest, windowsLineEnds, type ReadBody } from './approvalRequest';
 import { IconCheck, IconWarning, IconX } from '../icons';
 
 // When this renderer first saw each request, by request id. The arm counts
@@ -46,8 +46,10 @@ export function useArmed(requestId: string): boolean {
   return armed;
 }
 
-/** One text of one request: what a card, its press delay and what was read of it belong to. */
-export const approvalKey = (block: Block): string => [block.approval!.requestId, block.approval!.request?.digest].filter(Boolean).join(':');
+/** One text of one request: what a card, its press delay and what was read of it belong to. Without a digest (an older daemon), what the card is written from tells. */
+export function approvalKey({ approval, tool }: Block): string {
+  return JSON.stringify([approval!.requestId, approval!.request?.digest ?? [tool?.title, tool?.preview?.command, tool?.preview?.path, tool?.detail]]);
+}
 
 type Answer = (requestId: string, decision: 'allow' | 'deny', answers?: FormAnswers, digest?: string) => Promise<boolean>;
 
@@ -133,6 +135,12 @@ function inTextField(element: Element | null): boolean {
 /** The platform's command key, as the hint names it. */
 const MOD_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '\u2318' : 'Ctrl+';
 
+/** In a field that holds typed text, or in the composer with a file staged. */
+function inTextWithDraft(target: Element | null): boolean {
+  return inTextField(target) && (((target as HTMLInputElement).value ?? target?.textContent ?? '').trim() !== ''
+    || !!target?.closest('.wmux-chatv2-composer')?.querySelector('[data-attachment]'));
+}
+
 /**
  * The approval that waits, pinned at the composer so it is on screen wherever
  * the reader scrolled: a question, the whole request, one line of warning when
@@ -170,7 +178,7 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
   const allowRef = useRef<HTMLButtonElement>(null);
   const denyRef = useRef<HTMLButtonElement>(null);
   const read = useWholeRequest(block.id, request, onReadBody);
-  const [endRef, textSeen] = useSeenEnd();
+  const [endRef, textSeen] = useSeenEnd(textEndsAt);
   // The notes and warnings under the text too: in a short pane they scroll away with the card's body.
   const [notesEndRef, notesSeen] = useSeenEnd();
   const seen = textSeen && notesSeen;
@@ -229,18 +237,23 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
   // The keys work from anywhere in this chat, the composer included: taken before the composer sees them.
   const keys = useRef<(event: KeyboardEvent) => void>(() => undefined);
   keys.current = (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    // A key held down answers nothing: it was pressed for what was there before this card, or its button, took the focus.
+    if (event.repeat && ((event.key === 'Enter' || event.key === ' ') ? target?.closest('.wmux-chatv2-card-actions') || event.metaKey || event.ctrlKey : event.key === 'Escape')
+      && target?.closest('[data-chatv2-approval], .wmux-chatv2-composer, .wmux-chatv2-viewport') && !inTextWithDraft(target)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     // 229: a key the IME holds (Safari and some IMEs leave isComposing unset).
     if (disabled || answered || event.isComposing || event.keyCode === 229) return;
-    const target = event.target instanceof Element ? event.target : null;
     // From the card, the composer or the transcript only: Esc in the find box closes find.
     if (!target?.closest('[data-chatv2-approval], .wmux-chatv2-composer, .wmux-chatv2-viewport')) return;
     // An open composer popover (the settings, or /), or focus in one, owns its keys: Esc closes it.
     if (target.closest('[role="menu"], [role="listbox"], [data-chatv2-settings]')
       || cardRef.current?.closest('.wmux-chatv2')?.querySelector('.wmux-chatv2-composer [aria-expanded="true"]')) return;
     // A draft (typed text, or a file staged in the composer) keeps both keys: Esc and Cmd/Ctrl+Enter are the composer's own there.
-    const typing = inTextField(target) && (((target as HTMLInputElement).value ?? target?.textContent ?? '').trim() !== ''
-      || !!target?.closest('.wmux-chatv2-composer')?.querySelector('[data-attachment]'));
-    if (typing) return;
+    if (inTextWithDraft(target)) return;
     const allow = !noAllowKey && event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;
     const deny = event.key === 'Escape';
     if (!allow && !deny) return;
@@ -287,7 +300,8 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
         {(request ? requestNotes(request) : ask.partial ? [S.partOfRequest] : []).map((note) => <p key={note} className="wmux-chatv2-card-note" data-chatv2-partial>{note}</p>)}
         {request?.unsandboxed && <p className="wmux-chatv2-card-warning" data-chatv2-unsandboxed><IconWarning size={16} />{S.approveUnsandboxed}</p>}
         {destroys && <p className="wmux-chatv2-card-warning"><IconWarning size={16} />{request && !isShell(request.tool) ? S.approveDestructiveText : S.approveDestructive}</p>}
-        <div ref={notesEndRef} className="wmux-chatv2-card-end" />
+        {/* Only with the whole text: what it says below can still come. */}
+        {read.whole && <div ref={notesEndRef} className="wmux-chatv2-card-end" />}
         {details && (
           <div className="wmux-chatv2-card-details" data-chatv2-approval-details>
             {/* With the whole request above, the preview has nothing to add. */}

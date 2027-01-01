@@ -3,9 +3,9 @@
 import { describe, expect, it } from 'vitest';
 import { applyHarnessEvent } from '../../../../shared/chatv2/apply';
 import type { HarnessEvent } from '../../../../shared/chatv2/harnessEvents';
-import { CHATV2_APPROVAL_REQUEST_BYTES, CHATV2_APPROVAL_REQUEST_MAX_BYTES, CHATV2_MAX_EVENT_BYTES, utf8Bytes } from '../../../../shared/chatv2/limits';
+import { CHATV2_APPROVAL_REQUEST_BYTES, CHATV2_APPROVAL_REQUEST_MAX_LINES, CHATV2_APPROVAL_REQUEST_MAX_BYTES, CHATV2_MAX_EVENT_BYTES, utf8Bytes } from '../../../../shared/chatv2/limits';
 import { newChatSession } from '../../../../shared/chatv2/session';
-import { approvalRequest, readableJson } from '../approvalRequest';
+import { ApprovalUnshown, approvalRequest, readableJson } from '../approvalRequest';
 import { boundEvent } from '../eventBatcher';
 
 describe('boundEvent on an approval', () => {
@@ -60,6 +60,16 @@ describe('boundEvent on an approval', () => {
     ].map((request) => request.digest);
     expect(new Set(digests).size).toBe(digests.length);
     expect(approvalRequest(base, { ...card }).digest).toBe(digests[0]);
+  });
+});
+
+describe('a request too long to show', () => {
+  it('is declined by its size and by its lines, those inside a JSON string too', () => {
+    const card = { requestId: '1' };
+    const asked = (text: string) => () => approvalRequest({ tool: 'Bash', text, incomplete: [] }, card);
+    expect(asked('a\n'.repeat(CHATV2_APPROVAL_REQUEST_MAX_LINES))).not.toThrow();
+    expect(asked('a\n'.repeat(CHATV2_APPROVAL_REQUEST_MAX_LINES + 1))).toThrow(ApprovalUnshown);
+    expect(asked(JSON.stringify({ content: '\n'.repeat(CHATV2_APPROVAL_REQUEST_MAX_LINES + 1) }))).toThrow(ApprovalUnshown);
   });
 });
 

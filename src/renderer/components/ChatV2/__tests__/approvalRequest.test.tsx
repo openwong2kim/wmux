@@ -7,7 +7,7 @@ import { utf8Bytes } from '../../../../shared/chatv2/limits';
 import { approvalKey, PinnedApproval } from '../Cards';
 import { isDestructive, requestFields } from '../approvalRequest';
 import type { BodyRead } from '../controller';
-import { endOnScreen } from './seenEnd';
+import { endOnScreen, textEndsBelow } from './seenEnd';
 
 let host: HTMLDivElement;
 let root: Root;
@@ -28,6 +28,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   await act(async () => endOnScreen(true));
+  textEndsBelow(0);
   vi.useRealTimers();
 });
 
@@ -125,6 +126,53 @@ describe('allowing what an approval asks', () => {
     expect(onAnswer.mock.calls).toEqual([['twin-2', 'allow', undefined, same.digest]]);
   });
 
+  it('takes the end marker for the end only where the text is laid out down to it', async () => {
+    textEndsBelow(20);
+    await show(asks('a text the engine stopped laying out'));
+    expect(allow().disabled).toBe(true);
+    await act(async () => { vi.advanceTimersByTime(1_000); });
+    expect(allow().disabled).toBe(true);
+    // A wider pane laid it out again.
+    textEndsBelow(0);
+    await act(async () => { vi.advanceTimersByTime(1_000); });
+    expect(allow().disabled).toBe(false);
+  });
+
+  it('does not count the notes as seen while only a part of the text is there', async () => {
+    const long = `${'echo a\n'.repeat(60)}rm -rf build`;
+    onReadBody.mockResolvedValueOnce({ text: long });
+    await show(cutOf(long));
+    await act(async () => endOnScreen(false));
+    await press(q('[data-chatv2-read-all]')!);
+    await act(async () => endOnScreen(true, '.wmux-chatv2-card-subject'));
+    expect(q('.wmux-chatv2-card-warning')).not.toBeNull();
+    expect(allow().disabled).toBe(true);
+    await act(async () => endOnScreen(true));
+    expect(allow().disabled).toBe(false);
+  });
+
+  it('takes no answer from a key that is held down: not the allow key, not Esc, not Enter or Space on a button', async () => {
+    await show(asks('first'));
+    await key({ key: 'Enter', ctrlKey: true, repeat: true });
+    await key({ key: 'Enter', metaKey: true, repeat: true });
+    await key({ key: 'Escape', repeat: true });
+    for (const button of [allow(), deny()]) for (const held of ['Enter', ' ']) {
+      const event = new KeyboardEvent('keydown', { key: held, repeat: true, bubbles: true, cancelable: true });
+      await act(async () => { button.dispatchEvent(event); });
+      // The browser presses the button unless this is taken away.
+      expect(event.defaultPrevented).toBe(true);
+    }
+    expect(onAnswer).not.toHaveBeenCalled();
+    await key({ key: 'Escape' });
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts over without a digest too, when what the card is written from changed', () => {
+    const block = (command: string) => ({ id: '1', role: 'tool', text: '', tool: { title: 'Bash', preview: { kind: 'shell', command } }, approval: { requestId: 'r1', requestedAt: 0 } }) as unknown as Block;
+    expect(approvalKey(block('ls'))).toBe(approvalKey(block('ls')));
+    expect(approvalKey(block('ls'))).not.toBe(approvalKey(block('ls -a')));
+  });
+
   it('allows nothing while the change has not arrived', async () => {
     await show(asks('The changes have not arrived yet', { tool: 'Edit', complete: false, incomplete: ['loading'] }));
     expect(allow().disabled).toBe(true);
@@ -217,9 +265,9 @@ describe('what the card shows', () => {
     await show(asks(`a\u202eb\u200bc\u001bd\re${'\n'.repeat(200)}rm x`));
     expect(q('.wmux-chatv2-card-subject')!.getAttribute('dir')).toBe('ltr');
     expect(text()).toBe(`a\u27e8U+202E\u27e9b\u27e8U+200B\u27e9c\u27e8U+001B\u27e9d\u27e8U+000D\u27e9e${'\n'.repeat(200)}rm x`);
-    await show(asks('\u200b'.repeat(2_500)));
-    expect(host.querySelectorAll('[data-hidden-char]')).toHaveLength(2_000);
-    expect(text()).toBe('\u27e8U+200B\u27e9'.repeat(2_500));
+    await show(asks('\u200b'.repeat(6_500)));
+    expect(host.querySelectorAll('[data-hidden-char]')).toHaveLength(6_000);
+    expect(text()).toBe('\u27e8U+200B\u27e9'.repeat(6_500));
   });
 
   it('shows what a shell reads otherwise than the eye: a CRLF, a blank that is no space, right-to-left names, blanks at a line end', async () => {
@@ -238,6 +286,8 @@ describe('what the card shows', () => {
     };
     const cr = '\u27e8U+000D\u27e9';
     expect(await edit({ old_string: 'a\r\nb', new_string: 'a\r\nc\r\n' })).toEqual([['a\nb', 'a\nc\u21b5'], 'Windows line ends']);
+    // A path is no file's text: its marks stay.
+    expect(await edit({ file_path: 'a\r\nb', new_string: 'c\r\nd' })).toEqual([[`a${cr}\nb`, 'c\nd'], 'Windows line ends']);
     // Ends that differ, in one text or between the two, and a CR of its own.
     expect(await edit({ old_string: 'a\r\nb\nc' })).toEqual([[`a${cr}\nb\nc`], undefined]);
     expect(await edit({ old_string: 'a\r\nb', new_string: 'a\nb' })).toEqual([[`a${cr}\nb`, 'a\nb'], undefined]);
@@ -249,11 +299,28 @@ describe('what the card shows', () => {
     expect(q('[data-chatv2-line-ends]')).toBeNull();
   });
 
+  it('gives each line end of a command a sign that is drawn and not written', async () => {
+    await show(asks('# a\nls \u21b5'));
+    expect(host.querySelectorAll('[data-line-break]')).toHaveLength(1);
+    // The same sign written in the text is no line end.
+    expect(text()).toBe('# a\nls \u27e8U+21B5\u27e9');
+    await show(asks(JSON.stringify({ content: 'a\nb \u21b5' }, null, 2), { tool: 'Write' }));
+    expect(host.querySelectorAll('[data-line-break]')).toHaveLength(0);
+  });
+
+  it('breaks up a character of endless parts, and leaves the ones people write', async () => {
+    await show(asks(`a${'\u0338'.repeat(40)}; ls`));
+    expect(text()).toBe(`a${'\u0338'.repeat(15)}${'\u27e8U+0338\u27e9'.repeat(25)}; ls`);
+    const plain = '\ud55c\uae00\uacfc \u0939\u093f\u0928\u094d\u0926\u0940 \u6f22\u5b57 \u00e9 '.repeat(20);
+    await show(asks(`${plain}x`));
+    expect(text()).toBe(`${plain}x`);
+  });
+
   it('draws a text of a megabyte in one pass over it', async () => {
-    for (const long of [`${' '.repeat(500_000)}x`, 'a '.repeat(300_000), '\u05d0 '.repeat(300_000), ' \n'.repeat(300_000)]) {
+    for (const long of [`${' '.repeat(500_000)}x`, 'a '.repeat(300_000), '\u05d0 '.repeat(300_000), ' \n'.repeat(300_000), '\uac00'.repeat(600_000), 'a\n'.repeat(200_000)]) {
       const started = Date.now();
       await show(asks(long));
-      expect(text()!.length).toBe(long.length);
+      expect(text()!.replaceAll('\u21b5', '').length).toBe(long.length);
       expect(Date.now() - started).toBeLessThan(10_000);
     }
   });
@@ -273,10 +340,13 @@ describe('what the card shows', () => {
     const input = { file_path: '/repo/a.ts', old_string: '  - 1', new_string: 'a\nb', replace_all: true };
     await show(asks(JSON.stringify(input, null, 2), { tool: 'Edit' }));
     expect([...host.querySelectorAll<HTMLElement>('[data-field]')].map((f) => [f.dataset.field, f.children[0].textContent, f.children[1].textContent])).toEqual([
-      ['file_path', 'File', '/repo/a.ts'], ['old_string', 'Before', '  - 1'], ['new_string', 'After', 'a\nb'], ['replace_all', 'replace_all', 'true']]);
+      ['file_path', 'File', '/repo/a.ts'], ['old_string', 'Before', '  - 1'], ['new_string', 'After', 'a\nb'], ['replace_all', '"replace_all"', 'true']]);
     expect(q('.wmux-chatv2-card-title')!.textContent).toBe('Make this edit?');
     await show(asks(JSON.stringify({ file_path: 'a', old_string: 'x ', new_string: '' }, null, 2), { tool: 'Edit' }));
     expect([...host.querySelectorAll('[data-field] > :last-child')].map((f) => f.textContent)).toEqual(['a', '"x "', '""']);
+    // A field named like a label is not that label.
+    await show(asks(JSON.stringify({ file_path: 'a', File: 'b', Content: 'c' }, null, 2), { tool: 'Write' }));
+    expect([...host.querySelectorAll('[data-field] > :first-child')].map((f) => f.textContent)).toEqual(['File', '"File"', '"Content"']);
     const odd = { 'to\u202e': 'true', n: 1, list: ['x'] };
     await show(asks(JSON.stringify(odd, null, 2), { tool: 'mcp__mail__send' }));
     expect([...host.querySelectorAll('[data-field]')].map((f) => f.textContent)).toEqual(['"to\u27e8U+202E\u27e9""true"', 'n1', 'list["x"]']);

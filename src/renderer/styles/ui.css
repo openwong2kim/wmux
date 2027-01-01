@@ -924,6 +924,8 @@ details[open] > .wmux-chatv2-tool-line .wmux-chatv2-chevron { transform: rotate(
 /* Its last line: a box of its own, so it is on screen only when the text's end is (useSeenEnd). */
 .wmux-chatv2-card-end { height: 1px; }
 .wmux-chatv2-card-subject [data-hidden-char] { color: var(--cv2-danger); }
+/* A line end of the text, where a wrapped line has none. Drawn, not written: a copy does not take it along. */
+.wmux-chatv2-card-subject [data-line-break]::before { content: '\21b5'; color: var(--text-muted); opacity: .7; }
 .wmux-chatv2-card-subject [data-blank-tail] { background: color-mix(in srgb, var(--accent-red) 16%, transparent); }
 .wmux-chatv2-field + .wmux-chatv2-field { margin-top: 10px; }
 .wmux-chatv2-field-name { display: block; color: var(--text-muted); font-family: var(--font-ui); font-size: 12px; line-height: 18px; }
@@ -945,7 +947,13 @@ details[open] > .wmux-chatv2-tool-line .wmux-chatv2-chevron { transform: rotate(
    than the pane, and of its parts only the card gives way: what it says scrolls, its buttons stay in view. */
 .wmux-chatv2-card[data-pinned] { flex: 0 1 auto; min-height: 88px; margin: 0; }
 /* With text left to read, room for its line and a few lines of the text: the composer gives way first. */
-.wmux-chatv2-card[data-pinned]:has(> .wmux-chatv2-card-read) { min-height: 200px; }
+.wmux-chatv2-card[data-pinned]:has(> .wmux-chatv2-card-read) { min-height: min(200px, calc(100cqh - 16px)); }
+/* Lower still, the buttons come first. */
+@container (max-height: 160px) {
+  .wmux-chatv2-card[data-pinned] { min-height: min(88px, calc(100cqh - 16px)); padding: 8px 16px; }
+  .wmux-chatv2-card[data-pinned] > .wmux-chatv2-card-read { display: none; }
+  .wmux-chatv2-card[data-pinned] > .wmux-chatv2-card-actions { margin-top: 6px; }
+}
 .wmux-chatv2-card-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 .wmux-chatv2-card[data-pinned] > .wmux-chatv2-card-actions { flex-shrink: 0; }
 .wmux-chatv2-dock > :not(.wmux-chatv2-card) { flex-shrink: 0; }

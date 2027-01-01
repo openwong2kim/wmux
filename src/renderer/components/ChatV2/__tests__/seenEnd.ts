@@ -13,6 +13,11 @@ class StandInObserver {
   }
 }
 (globalThis as Record<string, unknown>).IntersectionObserver = StandInObserver;
+// Nor does a range have a place. Where the end marker sits (0) is where a text ends, until a test says it ends lower.
+let textBottom = 0;
+Range.prototype.getBoundingClientRect = () => ({ height: 16, top: textBottom - 16, bottom: textBottom }) as DOMRect;
+/** How far below the marker the last character is drawn. */
+export function textEndsBelow(px: number): void { textBottom = px; }
 
 /** Call inside `act`: the end scrolls into view, or a new text is longer than its box. `within`: only of what is inside that. */
 export function endOnScreen(yes: boolean, within?: string): void {

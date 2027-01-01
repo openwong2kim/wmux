@@ -105,26 +105,60 @@ export function useWholeRequest(blockId: string, request: ApprovalRequest | unde
 }
 
 /** Whether the end of something has been on the screen, past every box that clips it. Undefined until it was looked at. */
-export function useSeenEnd(): [(end: HTMLElement | null) => void, boolean | undefined] {
+export function useSeenEnd(isEnd: (end: HTMLElement) => boolean = () => true): [(end: HTMLElement | null) => void, boolean | undefined] {
   const [seen, setSeen] = useState<boolean>();
-  const observer = useRef<IntersectionObserver | null>(null);
+  const stop = useRef<() => void>(() => undefined);
   const end = useCallback((el: HTMLElement | null) => {
-    observer.current?.disconnect();
-    observer.current = null;
+    stop.current();
+    stop.current = () => undefined;
     if (!el || typeof IntersectionObserver === 'undefined') return;
-    observer.current = new IntersectionObserver((entries) => {
-      const now = entries.some((entry) => entry.isIntersecting);
-      setSeen((was) => was || now);
+    let again: ReturnType<typeof setInterval> | undefined;
+    const observer = new IntersectionObserver((entries) => {
+      clearInterval(again);
+      const inView = !!entries.at(-1)?.isIntersecting;
+      const look = () => {
+        const now = inView && isEnd(el);
+        if (now) clearInterval(again);
+        setSeen((was) => was || now);
+      };
+      // In view, but not the end of the text as it is laid out now: a wider pane can change that.
+      if (inView && !isEnd(el)) again = setInterval(look, 300);
+      look();
     });
-    observer.current.observe(el);
+    observer.observe(el);
+    stop.current = () => { clearInterval(again); observer.disconnect(); };
+    // `isEnd` is a plain function of the module.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return [end, seen];
+}
+
+/**
+ * Whether `end`, drawn after a text, is where the text ends: the engine stops
+ * laying out past a height, and then puts what follows over what it left out.
+ * Nothing may be cut off sideways either.
+ */
+export function textEndsAt(end: HTMLElement): boolean {
+  const box = end.parentElement;
+  if (!box || box.scrollWidth > box.clientWidth + 1) return false;
+  const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  walker.currentNode = end;
+  for (let node = walker.previousNode(); node; node = walker.previousNode()) {
+    const last = (node.nodeValue ?? '').trimEnd().length;
+    if (!last) continue;
+    const range = document.createRange();
+    range.setStart(node, last - 1);
+    range.setEnd(node, last);
+    const at = range.getBoundingClientRect();
+    return at.height > 0 && at.bottom <= end.getBoundingClientRect().top + 1;
+  }
+  return true;
 }
 
 // --- drawing it ------------------------------------------------------------
 
 /** Pieces drawn as their own element; past them the rest is one string with its marks inline. */
-const PIECES_STYLED_MAX = 2000;
+const PIECES_STYLED_MAX = 6000;
 
 const mark = (c: string): string => `\u27e8U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}\u27e9`;
 
@@ -133,16 +167,46 @@ const OTHER_BLANKS = /([\r\u2800]|(?! )\p{Zs})/u;
 /** A word of a right-to-left script, or the blanks a line ends in. */
 const WORD_OR_TAIL = /([\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]+|(?<![ \t])[ \t]+(?=\n|$))/u;
 
-type Piece = { kind: 'text' | 'mark' | 'rtl' | 'tail'; text: string };
+/** What one drawn character may take in UTF-16 units. A longer one never wraps, and the text past the edge is lost. */
+const CLUSTER_MAX = 16;
+const MAY_CLUSTER = /[^\u0000-\u007f]{16,}/;
+const clusters = new Intl.Segmenter('en', { granularity: 'grapheme' });
 
-function piecesOf(text: string): Piece[] {
+type Piece = { kind: 'text' | 'mark' | 'rtl' | 'tail' | 'break'; text: string };
+
+/** `breaks`: each line end gets a sign, so a line that only wrapped does not pass for one. */
+function piecesOf(text: string, breaks = false): Piece[] {
   const pieces: Piece[] = [];
   const add = (kind: Piece['kind'], part: string) => { if (part) pieces.push({ kind, text: part }); };
+  /** A drawn character of more parts than any script needs: its first parts, then the others as their code points. */
+  const addDrawn = (kind: 'text' | 'rtl', part: string) => {
+    if (!MAY_CLUSTER.test(part)) { add(kind, part); return; }
+    let from = 0;
+    for (const { segment, index } of clusters.segment(part)) {
+      if (segment.length <= CLUSTER_MAX) continue;
+      let kept = '';
+      const rest: string[] = [];
+      for (const c of segment) if (!rest.length && kept.length + c.length <= CLUSTER_MAX) kept += c; else rest.push(c);
+      add(kind, part.slice(from, index) + kept);
+      for (const c of rest) add('mark', mark(c));
+      from = index + segment.length;
+    }
+    add(kind, part.slice(from));
+  };
+  const addText = (part: string) => {
+    if (!breaks) { addDrawn('text', part); return; }
+    // The sign itself, written in the text, is no line end.
+    part.split(/(\n|\u21b5)/).forEach((line, i) => (i % 2 === 0 ? addDrawn('text', line) : add(line === '\n' ? 'break' : 'mark', line === '\n' ? line : mark(line))));
+  };
   text.split(OTHER_BLANKS).forEach((outer, i) => {
     if (i % 2) { add('mark', mark(outer)); return; }
     splitHiddenCharacters(outer).forEach((inner, j) => {
       if (j % 2) { add('mark', mark(inner)); return; }
-      inner.split(WORD_OR_TAIL).forEach((part, k) => add(k % 2 === 0 ? 'text' : /^[ \t]/.test(part) ? 'tail' : 'rtl', part));
+      inner.split(WORD_OR_TAIL).forEach((part, k) => {
+        if (k % 2 === 0) addText(part);
+        else if (/^[ \t]/.test(part)) add('tail', part);
+        else addDrawn('rtl', part);
+      });
     });
   });
   return pieces;
@@ -153,8 +217,8 @@ function piecesOf(text: string): Piece[] {
  * shown as its code point, blanks at a line's end are tinted, and each
  * right-to-left word stands on its own, so two of them do not change places.
  */
-function Marked({ text }: { text: string }) {
-  const pieces = piecesOf(text);
+function Marked({ text, breaks }: { text: string; breaks?: boolean }) {
+  const pieces = piecesOf(text, breaks);
   const rest = pieces.slice(PIECES_STYLED_MAX);
   return (
     <>
@@ -162,9 +226,10 @@ function Marked({ text }: { text: string }) {
         if (piece.kind === 'mark') return <span key={i} data-hidden-char>{piece.text}</span>;
         if (piece.kind === 'tail') return <span key={i} data-blank-tail>{piece.text}</span>;
         if (piece.kind === 'rtl') return <bdi key={i}>{piece.text}</bdi>;
+        if (piece.kind === 'break') return <Fragment key={i}><span data-line-break />{piece.text}</Fragment>;
         return <Fragment key={i}>{piece.text}</Fragment>;
       })}
-      {rest.length > 0 && <bdo dir="ltr">{rest.map((piece) => piece.text).join('')}</bdo>}
+      {rest.length > 0 && <bdo dir="ltr">{rest.map((piece) => (piece.kind === 'break' ? '\u21b5\n' : piece.text)).join('')}</bdo>}
     </>
   );
 }
@@ -180,6 +245,9 @@ export function requestFields(tool: string, text: string): Array<[string, unknow
 }
 
 const SHORT_JSON = 80;
+
+/** The fields of a file tool that are a file's text. */
+const FILE_TEXTS: ReadonlySet<string> = new Set(['old_string', 'new_string', 'content']);
 
 /** A string as it is, unless its quotes say something: that it is empty, ends in a space or has quotes of its own, or (`string` unknown) that it is no number, list or flag. */
 function fieldText(value: unknown, string: boolean, indent: boolean): string {
@@ -203,11 +271,12 @@ function Field({ name, label, kind, children }: { name: string; label: React.Rea
 /**
  * Whether an edit's texts have Windows line ends and no other: the card says so
  * once instead of marking every line. Texts that differ in their line ends keep
- * the marks, and so does a command, where a carriage return changes what runs.
+ * the marks, and so does everything that is not a file's text: a path, or a
+ * command, where a carriage return changes what runs.
  */
 export function windowsLineEnds(tool: string, text: string): boolean {
   if (!FILE_TOOLS.has(tool)) return false;
-  const broken = strings(requestFields(tool, text)?.map(([, value]) => value)).filter((value) => /[\r\n]/.test(value));
+  const broken = strings(requestFields(tool, text)?.filter(([name]) => FILE_TEXTS.has(name)).map(([, value]) => value)).filter((value) => /[\r\n]/.test(value));
   return broken.length > 0 && broken.every((value) => !/\r(?!\n)|(?<!\r)\n/.test(value));
 }
 
@@ -218,25 +287,25 @@ export const RequestText = memo(function RequestText({ tool, text, commandChars,
   if (commandChars !== undefined) {
     return (
       <>
-        <Field name="command" label={S.fieldCommand}><Marked text={text.slice(0, commandChars)} /></Field>
-        {text.length > commandChars && <Field name="options" label={S.fieldOptions}><Marked text={text.slice(commandChars + 1)} /></Field>}
+        <Field name="command" label={S.fieldCommand}><Marked text={text.slice(0, commandChars)} breaks /></Field>
+        {text.length > commandChars && <Field name="options" label={S.fieldOptions}><Marked text={text.slice(commandChars + 1)} breaks /></Field>}
       </>
     );
   }
-  if (!fields) return <Marked text={text} />;
-  // A map: a field can have any name, `constructor` too.
+  if (!fields) return <Marked text={text} breaks={SHELLS.has(tool)} />;
+  // A map: a field can have any name, `constructor` too, and one named like a label here (`File`) keeps its quotes.
   const known = FILE_TOOLS.has(tool) ? fileFields() : new Map<string, FieldName>();
   return (
     <>
       {fields.map(([name, given]) => {
-        const value = plainLineEnds && typeof given === 'string' ? given.replaceAll('\r\n', '\n') : given;
+        const value = plainLineEnds && typeof given === 'string' && FILE_TEXTS.has(name) ? given.replaceAll('\r\n', '\n') : given;
         const [label, kind] = known.get(name) ?? [];
         const shown = fieldText(value, !!label, text.startsWith('{\n'));
         // A last line end shows as nothing: it gets a sign of its own.
         const ended = shown === value && shown.endsWith('\n');
         return (
-          <Field key={name} name={name} kind={kind} label={label ?? <Marked text={/^[\w.-]+$/.test(name) ? name : JSON.stringify(name)} />}>
-            <Marked text={ended ? shown.slice(0, -1) : shown} />
+          <Field key={name} name={name} kind={kind} label={label ?? <Marked text={known.size === 0 && /^[\w.-]+$/.test(name) ? name : JSON.stringify(name)} />}>
+            <Marked text={ended ? shown.slice(0, -1) : shown} breaks={!FILE_TOOLS.has(tool)} />
             {ended && <span data-hidden-char>{'\u21b5'}</span>}
           </Field>
         );
