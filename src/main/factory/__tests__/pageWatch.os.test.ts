@@ -364,7 +364,9 @@ describe('PageWatch', () => {
     for (let i = 0; i < 5; i++) r.rows.push({ id: `r-page0000${i}`, botId: BOT, rule: { url: `https://example${i}.com/`, everyMs: 4 * HOUR }, active: true });
     await r.w.look();
     for (let i = 0; i < 5; i++) {
-      await (async () => { r.state.page = page(`A\nB\nStory ${'x'.repeat(i + 1)}`); await r.after(4 * HOUR); await r.after(PAGE_WATCH.CONFIRM_MS); })();
+      r.state.page = page(`A\nB\nStory ${'x'.repeat(i + 1)}`);
+      await r.after(4 * HOUR);
+      await r.after(PAGE_WATCH.CONFIRM_MS);
       for (const wake of r.wakes) {
         const { routineId, dueAt } = wake.reason as { routineId: string; dueAt: number };
         r.w.forWake(routineId, dueAt);
@@ -374,7 +376,7 @@ describe('PageWatch', () => {
     }
     expect([r.wakes.length, r.said]).toEqual([PAGE_WATCH.BOT_WAKES_A_DAY, ['bot_busy']]);
     expect(r.rows.filter((row) => r.w.view(row.id)?.held === 'bot')).toHaveLength(5);
-    for (let i = 0; i < 6; i++) await r.after(HOUR);
+    for (let i = 0; i < 9; i++) await r.after(HOUR);
     expect(r.wakes).toHaveLength(25);
   });
 

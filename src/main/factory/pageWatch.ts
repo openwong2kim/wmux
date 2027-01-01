@@ -12,15 +12,20 @@
 //     times and plain numbers do not count unless the line has a price or a
 //     percentage; the PART_LINES lines from a phrase on, compared exactly; or a
 //     word that comes, or goes. Of a page that is cut, what only moved in from
-//     past the cut is not new;
+//     past the cut is not new, but a list that is another one is;
 //   - the first look only remembers. A difference counts once a second look
 //     CONFIRM_MS later finds it too: an advertisement or a counter is another
-//     one by then. What only the second look found is left for the next one;
-//   - a page that is new look after look wakes the bot once a day, and the
-//     owner is told once;
+//     one by then. What only the second look found is left for the next one,
+//     and what only the first found is known once that happened twice;
+//   - a page that is new look after look wakes its bot once a day, any page
+//     WAKES_A_DAY times and all of a bot's BOT_WAKES_A_DAY times. What is new
+//     until the next wake is collected for it, and the owner is told once;
 //   - a page that cannot be read is tried less and less often, and said once.
 //     One that only says something with scripts counts as such, else it would
-//     stay silent for ever;
+//     stay silent for ever; so does one where no line is as it was (a page for
+//     maintenance, a robot check), and the owner may begin anew with it;
+//   - when no site answers, it is this computer that is offline: that is not
+//     held against the pages, for OFFLINE_MS at most;
 //   - a change is on disk before its wake is queued and goes when that wake's
 //     turn is done, or the owner cut it, so a crash repeats one and never loses
 //     one. A wake that ended without telling it comes again, later each time.
@@ -60,7 +65,10 @@ export const PAGE_WATCH = Object.freeze({
   /** What is told of a change: characters in all, and of one line. */
   CHARS: 4_000,
   LINE_CHARS: 500,
-  /** New at so many looks in a row: it changes all the time. */
+  /** Wakes in 24 hours: by one page, and of one bot by all of its pages. */
+  WAKES_A_DAY: 6,
+  BOT_WAKES_A_DAY: 20,
+  /** New at more looks in a row than this: it changes all the time. */
   BUSY_LOOKS: 5,
   /** A routine that looks less often than this wakes its bot rarely anyway. */
   BUSY_EVERY_MS: 12 * 3_600_000,
@@ -68,6 +76,12 @@ export const PAGE_WATCH = Object.freeze({
   /** The first wait after a look that failed; doubled up to a day. */
   RETRY_MS: 15 * 60_000,
   TELL_AFTER: 3,
+  /** No site answers for longer than this: the pages may be gone after all. */
+  OFFLINE_MS: 3 * DAY_MS,
+  /** A page of fewer lines may have changed when no line is as it was. */
+  FEW_LINES: 5,
+  /** Lines at the end of a cut page: when most are gone, its list is another. */
+  END_LINES: 5,
   /** A change that was not told is handed over again after this; doubled each
    *  time, up to a day. */
   AGAIN_MS: 5 * 60_000,
@@ -78,37 +92,41 @@ export const PAGE_WATCH = Object.freeze({
 export interface PageRule { url: string; everyMs: number; part?: string; word?: string; gone?: true }
 
 /** Why a page cannot be read: as webPage.ts says, or: it says nothing without
- *  scripts, the part is not on it, its address holds a stored secret, or what
- *  is kept of it here cannot be read, or is a newer wmux's. */
-export type PageTrouble = WebPageCode | 'scripts' | 'no_part' | 'address' | 'kept' | 'newer';
+ *  scripts, the part is not on it, it is another page altogether, its address
+ *  holds a stored secret, or what is kept of it here cannot be read, or is a
+ *  newer wmux's. */
+export type PageTrouble = WebPageCode | 'scripts' | 'no_part' | 'replaced' | 'address' | 'kept' | 'newer';
 
 // ── What counts as changed (pure) ──────────────────────────────────────────
 
 const MONTH = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?';
-/** Not of a line with a price: "$15 may change" has no date. */
-const DATE_IN_WORDS = new RegExp(`\\b(?:${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?|\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH})(?:,?\\s+(?:19|20)\\d\\d)?\\b`, 'gi');
+const CODES = 'usd|eur|krw|pln|jpy|cny|gbp|chf|cad|aud|nzd|sek|nok|dkk|czk|huf|inr|hkd|twd|sgd|brl|try|uah|rub|kr|won';
+const DAY_NUMBER = '(?:0?[1-9]|[12]\\d|3[01])(?:st|nd|rd|th)?';
+/** Not where the number is a price's: "$15 may change", "May 10% off". */
+const DATE_IN_WORDS = new RegExp(`\\b(?:${MONTH}\\s+${DAY_NUMBER}|(?<![\\d.,]|\\p{Sc}\\s?|\\b(?:${CODES})\\s)${DAY_NUMBER}\\s+${MONTH})(?:,?\\s+(?:19|20)\\d\\d)?\\b(?![.,]?\\d|\\s?(?:[%‰]|\\p{Sc}(?!\\s?\\d)|(?:원|円|元|zł|percent|퍼센트|${CODES})(?!\\p{L})))`, 'giu');
 const DATES_AND_TIMES: readonly RegExp[] = [
-  /(?:19|20)\d\d\s?[-./]\s?\d{1,2}\s?[-./]\s?\d{1,2}(?:T(?=\d))?/g,
+  // One sign between all three, and a day there is: "15.99-25.99" is a price.
+  /(?:19|20)\d\d\s?([-./])\s?(?:0?[1-9]|1[0-2])\s?\1\s?(?:0?[1-9]|[12]\d|3[01])(?!\d)(?:T(?=\d))?/g,
   /(?:19|20)\d\d\s?[년年]\s?(?:\d{1,2}\s?[월月]\s?(?:\d{1,2}\s?[일日])?)?/g,
-  /\b\d{1,2}[-./]\d{1,2}[-./](?:19|20)?\d\d\b/g,
+  /\b(?:0?[1-9]|[12]\d|3[01])([-./])(?:0?[1-9]|[12]\d|3[01])\1(?:19|20)?\d\d\b(?![.,]\d)/g,
   /\d{1,2}\s?[월月]\s?\d{1,2}\s?[일日]/g,
   /(?:오전|오후|上午|下午)?\s?\d{1,2}:\d\d(?::\d\d)?(?:\s?[ap]\.?m\b\.?)?/gi,
   /(?:오전|오후)?\s?\d{1,2}시(?:\s?\d{1,2}분)?(?!간)/g,
   /\d{1,4}\s?(?:초|분|시간|일|주|개월|달|년)\s?전|방금(?:\s?전)?/g,
   /\b(?:\d{1,4}|an?)\s+(?:second|minute|min|hour|day|week|month|year)s?\s+ago\b|\bjust now\b|\b(?:today|yesterday)\b/gi,
   /오늘|어제|今天|昨天/g,
+  DATE_IN_WORDS,
 ];
 const DAY = '(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|[월화수목금토일]요일|(?:周|星期)[一二三四五六日天])';
 /** A day of the week beside a date. */
 const DAY_OF_DATE: readonly RegExp[] = [new RegExp(`\\b${DAY}[,.]?\\s*~`, 'gi'), new RegExp(`~\\s*(?:[(（]\\s*(?:${DAY}|[월화수목금토일一二三四五六日])\\s*[)）]|,?\\s*${DAY})`, 'gi')];
-const CODES = 'usd|eur|krw|pln|jpy|cny|gbp|chf|cad|aud|nzd|sek|nok|dkk|czk|huf|inr|hkd|twd|sgd|brl|try|uah|rub|kr|won';
 const PRICE = new RegExp(`[\\p{Sc}%‰]|\\d\\s?(?:[십백천만억十百千万萬億亿]\\s?){0,6}(?:원|円|元|zł|percent\\b|퍼센트|(?:${CODES})\\b)|\\b(?:${CODES})\\s?\\d`, 'iu');
 
 /** A line as it is compared: its dates and times, and its numbers when it
  *  names no price or percentage, are all the same. */
 export function lineKey(line: string): string {
   const price = PRICE.test(line);
-  const dated = [...DATES_AND_TIMES, ...(price ? [] : [DATE_IN_WORDS])].reduce((t, re) => t.replace(re, ' ~ '), line);
+  const dated = DATES_AND_TIMES.reduce((t, re) => t.replace(re, ' ~ '), line);
   const plain = DAY_OF_DATE.reduce((t, re) => t.replace(re, ' ~ '), dated);
   return (price ? plain : plain.replace(/\d(?:[\d.,]*\d)?/g, '#')).replace(/\s+/g, ' ').trim();
 }
@@ -155,17 +173,17 @@ function shown(line: string, word = ''): string {
 
 /** The first lines that fit PAGE_WATCH.CHARS. */
 function fitting(all: readonly string[], word?: string): string[] {
+  return within(all.map((l) => shown(l, word)));
+}
+function within(told: readonly string[]): string[] {
   let left = PAGE_WATCH.CHARS;
-  const out: string[] = [];
-  for (const line of all.map((l) => shown(l, word))) {
-    if ((left -= line.length + 1) < 0) break;
-    out.push(line);
-  }
-  return out;
+  const end = told.findIndex((line) => (left -= line.length + 1) < 0);
+  return told.slice(0, end < 0 ? told.length : end);
 }
 
 /** What is remembered of a page: the hashes of its lines with the day each was
- *  last there, a part's own lines, or whether the word is there. */
+ *  last there (those of the last look at the end, in their order) and whether the
+ *  word is there, or a part's own lines. */
 export interface PageBase { known?: Map<string, number>; part?: string[]; word?: boolean }
 
 const hashOf = (key: string): string => createHash('sha256').update(key).digest('base64url').slice(0, 16);
@@ -208,9 +226,14 @@ export function difference(rule: PageRule, base: PageBase, lines: readonly strin
   }
   if (rule.part === undefined) {
     const keys = lines.map(lineKey);
-    const known = keys.map((k) => base.known?.has(hashOf(k)) === true);
-    // After the last line it knows, a cut page shows what was past the cut.
-    const end = cut ? known.lastIndexOf(true) : lines.length;
+    const hashes = keys.map(hashOf);
+    const known = hashes.map((h) => base.known?.has(h) === true);
+    // After the last line it knows, a cut page shows what was past the cut,
+    // unless the end it had is gone: then another list stands there.
+    const had = [...(base.known?.keys() ?? [])].slice(-PAGE_WATCH.END_LINES);
+    const here = new Set(hashes);
+    const moved = cut && had.filter((h) => !here.has(h)).length * 2 <= had.length;
+    const end = moved ? known.lastIndexOf(true) : lines.length;
     lines.forEach((line, i) => { if (!known[i] && i < end) fresh.set(keys[i], { line }); });
   } else {
     const came = without(lines, base.part ?? []);
@@ -239,7 +262,6 @@ export function agreed(a: PageDifference, b: PageDifference): PageDifference | n
 /** What is remembered after a look. `left`: a difference only it found, which
  *  the next look is to find again. */
 export function remembered(rule: PageRule, had: PageBase | undefined, all: readonly string[], at: number, left?: PageDifference): PageBase {
-  if (rule.word !== undefined) return { word: hasWord(rule, all) };
   const unsure = new Set([...(left?.fresh.values() ?? [])].flatMap((f) => (f.swap ? [] : [f.line])));
   const lines = all.filter((l) => !unsure.has(l));
   if (rule.part !== undefined) return { part: [...lines, ...(left?.gone ?? [])] };
@@ -252,14 +274,24 @@ export function remembered(rule: PageRule, had: PageBase | undefined, all: reado
     known.set(hash, day);
   }
   for (const [hash, seen] of known) if (day - seen > PAGE_WATCH.KNOWN_DAYS || known.size > PAGE_WATCH.KNOWN) known.delete(hash);
-  return { known };
+  return rule.word === undefined ? { known } : { known, word: hasWord(rule, all) };
 }
 
 // ── The state of one routine ───────────────────────────────────────────────
 
-/** A change on its way to the bot. `dueAt` is its wake's (0: none yet);
- *  `given`: its turn has the words. */
+/** A change on its way to the bot. `dueAt` is its wake's (0: none yet, and what
+ *  is new meanwhile is added to it); `given`: its turn has the words. */
 export interface PageChange { dueAt: number; fresh: string[]; more?: number; before?: string[]; now?: string[]; given?: true; tries?: number }
+
+/** One change for both: each line once, the first ones when not all fit, as
+ *  the later ones are still on the page. */
+function together(had: PageChange | undefined, next: PageChange): PageChange {
+  if (!had) return next;
+  const all = [...new Set([...had.fresh, ...next.fresh])];
+  const fresh = within(all);
+  const more = (had.more ?? 0) + (next.more ?? 0) + all.length - fresh.length;
+  return { dueAt: 0, fresh, ...(more > 0 ? { more } : {}), ...(next.now ? { before: had.before ?? next.before, now: next.now } : {}), ...(had.tries ? { tries: had.tries } : {}) };
+}
 
 interface PageState {
   rule: PageRule;
@@ -269,16 +301,22 @@ interface PageState {
   lookedAt?: number;
   next: number;
   cut?: true;
-  failed?: { why: PageTrouble; since: number; times: number; told?: true };
+  /** `other`: since when it is another page; told on its own. */
+  failed?: { why: PageTrouble; since: number; times: number; told?: true; other?: number; otherTold?: true };
   change?: PageChange;
   /** Looks in a row that found something new, and that found nothing. */
   streak: number;
   quiet: number;
   busy?: true;
   busyTold?: true;
-  wokeAt?: number;
+  /** The owner was told of all the bot's pages together. */
+  botTold?: true;
+  /** Its wakes of the last day. */
+  woke: number[];
   /** The first of two looks found this. In memory: after a quit both come again. */
   doubt?: PageDifference;
+  /** Lines (by hash) that a second look did not find once. In memory too. */
+  missed?: Set<string>;
 }
 
 const sameRule = (a: PageRule, b: PageRule): boolean => a.url === b.url && a.part === b.part && a.word === b.word && a.gone === b.gone;
@@ -288,7 +326,7 @@ const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) =
 const int = (v: unknown): v is number => Number.isSafeInteger(v);
 
 function stored(s: PageState): unknown {
-  const { base, doubt: _doubt, ...rest } = s;
+  const { base, doubt: _doubt, missed: _missed, ...rest } = s;
   return { version: VERSION, ...rest, ...(base ? { base: { ...base, ...(base.known ? { known: [...base.known] } : {}) } } : {}) };
 }
 
@@ -300,20 +338,22 @@ function parseState(raw: unknown): PageState | null {
   const c = r.change;
   const change = c && int(c.dueAt) && strings(c.fresh) ? { dueAt: c.dueAt, fresh: c.fresh, ...(int(c.more) ? { more: c.more } : {}), ...(strings(c.before) ? { before: c.before } : {}), ...(strings(c.now) ? { now: c.now } : {}), ...(c.given === true ? { given: true as const } : {}), ...(int(c.tries) ? { tries: c.tries } : {}) } : undefined;
   const f = r.failed;
+  const word = typeof r.rule.word === 'string';
   return {
     rule: { url: r.rule.url, everyMs: r.rule.everyMs, ...(typeof r.rule.part === 'string' ? { part: r.rule.part } : {}), ...(typeof r.rule.word === 'string' ? { word: r.rule.word } : {}), ...(r.rule.gone === true ? { gone: true as const } : {}) },
-    ...(known ? { base: { known: new Map(known) } } : strings(base?.part) ? { base: { part: base.part } } : typeof base?.word === 'boolean' ? { base: { word: base.word } } : {}),
+    ...(strings(base?.part) ? { base: { part: base.part } } : known && word === (typeof base?.word === 'boolean') ? { base: { known: new Map(known), ...(word ? { word: base?.word === true } : {}) } } : {}),
     ...(int(r.count) ? { count: r.count } : {}),
     ...(int(r.lookedAt) ? { lookedAt: r.lookedAt } : {}),
     next: r.next,
     ...(r.cut === true ? { cut: true as const } : {}),
-    ...(f && typeof f.why === 'string' && int(f.since) && int(f.times) ? { failed: { why: f.why, since: f.since, times: f.times, ...(f.told === true ? { told: true as const } : {}) } } : {}),
+    ...(f && typeof f.why === 'string' && int(f.since) && int(f.times) ? { failed: { why: f.why, since: f.since, times: f.times, ...(f.told === true ? { told: true as const } : {}), ...(int(f.other) ? { other: f.other } : {}), ...(f.otherTold === true ? { otherTold: true as const } : {}) } } : {}),
     ...(change ? { change } : {}),
     streak: int(r.streak) ? r.streak : 0,
     quiet: int(r.quiet) ? r.quiet : 0,
     ...(r.busy === true ? { busy: true as const } : {}),
     ...(r.busyTold === true ? { busyTold: true as const } : {}),
-    ...(int(r.wokeAt) ? { wokeAt: r.wokeAt } : {}),
+    ...(r.botTold === true ? { botTold: true as const } : {}),
+    woke: Array.isArray(r.woke) ? r.woke.filter(int) : [],
   };
 }
 
@@ -322,8 +362,9 @@ function parseState(raw: unknown): PageState | null {
 /** A routine that a page starts, as the watch needs it. */
 export interface WatchedPage { id: string; botId: string; rule: PageRule; quietHours?: RoutineQuietHours; active: boolean }
 
-/** What a wake of such a routine tells the bot. Not ok: no turn. */
-export type PageForWake = { ok: true; url: string; word?: string; gone?: true } & Pick<PageChange, 'fresh' | 'more' | 'before' | 'now'> | { ok: false };
+/** What a wake of such a routine tells the bot. Not ok: no turn. `back`: the
+ *  word is as before again by now. */
+export type PageForWake = { ok: true; url: string; word?: string; gone?: true; back?: true } & Pick<PageChange, 'fresh' | 'more' | 'before' | 'now'> | { ok: false };
 
 /** How a watch stands, for the owner. */
 export interface PageView {
@@ -338,14 +379,19 @@ export interface PageView {
   cut?: true;
   trouble?: PageTrouble;
   busy?: true;
-  /** A change waits for the bot. */
+  /** A change waits for the bot; `held`: this page, or all of the bot's, woke it
+   *  often enough today. */
   waiting?: true;
+  held?: 'page' | 'bot';
 }
 
 export interface PageWatchDeps {
   /** `<wmuxDir>/factory/page-watch`. */
   dir: string;
   routines: () => readonly WatchedPage[];
+  /** Routines there are that this wmux cannot read: what is kept of them stays.
+   *  Null: the list cannot be read now, so nothing is deleted. */
+  unparsed: () => ReadonlySet<string> | null;
   /** Whether the bot may use the web; null: not known yet. */
   allowed: (botId: string) => boolean | null;
   /** The bot's web use is switched off: the routine rests until the owner acts. */
@@ -354,8 +400,12 @@ export interface PageWatchDeps {
   fire: (routineId: string, dueAt: number) => boolean;
   /** Without `list` nothing is known of a wake, so none is made. */
   wakes: () => (WakeSinkApi & Partial<Pick<WakeQueue, 'list'>>) | null;
-  /** To the owner, once: it cannot be read, or changes all the time. */
-  tell: (routineId: string, what: { kind: 'unreadable'; why: PageTrouble } | { kind: 'busy' }) => void;
+  /** To the owner, once: it cannot be read; it, or all pages of its bot
+   *  together, changes too often to wake the bot each time; or what was
+   *  remembered of it was lost, and it began anew. */
+  tell: (routineId: string, what: { kind: 'unreadable'; why: PageTrouble } | { kind: 'busy' | 'bot_busy' | 'anew' }) => void;
+  /** False: this computer has no network. */
+  online?: () => boolean;
   /** Whether an address holds a stored secret. */
   secret: (url: string) => boolean;
   /** What `view` says of a routine of this bot changed. */
@@ -371,18 +421,23 @@ function sameSite(a: string, b: string): boolean {
   return x === y || x.endsWith(`.${y}`) || y.endsWith(`.${x}`);
 }
 const SIGN_IN = /(?:^|[/_.-])(?:log[-_]?in|sign[-_]?in|logon|sso|auth)(?:[-_]?(?:form|page))?(?:[/_.-]|$)/i;
+const silent = (why: PageTrouble): boolean => why === 'unreachable' || why === 'timeout';
 const signsIn = (url: string): boolean => SIGN_IN.test(new URL(url).pathname);
 
 export class PageWatch {
   private readonly states = new Map<string, PageState>();
   /** What is kept cannot be read now, or is a newer wmux's: left alone, and read
    *  again at each round. */
-  private readonly shut = new Map<string, 'kept' | 'newer'>();
+  private readonly shut = new Map<string, { why: 'kept' | 'newer'; rounds: number }>();
   private readonly unsaved = new Set<string>();
   private readonly againAt = new Map<string, number>();
   private readonly told = new Map<string, string>();
   /** By site: when it was asked. */
   private readonly asked = new Map<string, number[]>();
+  /** Sites that did not answer when they were last asked. */
+  private readonly unreached = new Set<string>();
+  /** What is kept of routines that are gone is deleted. */
+  private swept = false;
   private readonly now: () => number;
   private timer: NodeJS.Timeout | null = null;
   private running = false;
@@ -419,8 +474,20 @@ export class PageWatch {
    *  watched, or a change of it is on its way already. */
   lookNow(routineId: string): boolean {
     const s = this.states.get(routineId);
-    if (!s || s.change || !this.find(routineId)?.active) return false;
+    if (!s || (s.change && s.change.dueAt > 0) || !this.find(routineId)?.active) return false;
     s.next = Math.min(s.next, this.now());
+    this.unsaved.add(routineId);
+    this.changed();
+    return true;
+  }
+
+  /** The owner takes the page as it is now: the next look remembers it as a
+   *  first one does. */
+  anew(routineId: string): boolean {
+    const s = this.states.get(routineId);
+    if (!s) return false;
+    for (const key of ['base', 'count', 'lookedAt', 'cut', 'failed', 'doubt', 'missed'] as const) delete s[key];
+    s.next = this.now();
     this.unsaved.add(routineId);
     this.changed();
     return true;
@@ -429,17 +496,20 @@ export class PageWatch {
   view(routineId: string): PageView | undefined {
     const s = this.states.get(routineId);
     if (!s) {
-      const why = this.shut.get(routineId);
+      const why = this.shut.get(routineId)?.why;
       return why && { next: 0, trouble: why };
     }
+    const r = this.find(routineId);
+    const held = r && s.change?.dueAt === 0 ? this.held(r, s, s.change) : null;
     return {
       next: s.next,
       ...(s.lookedAt !== undefined ? { lookedAt: s.lookedAt } : {}),
-      ...(s.base?.known ? { lines: s.count ?? 0 } : s.base?.part ? { part: fitting(s.base.part) } : s.base?.word !== undefined ? { word: s.base.word } : {}),
+      ...(s.base?.word !== undefined ? { word: s.base.word } : s.base?.known ? { lines: s.count ?? 0 } : s.base?.part ? { part: fitting(s.base.part) } : {}),
       ...(s.cut ? { cut: true as const } : {}),
       ...(s.failed ? { trouble: s.failed.why } : {}),
       ...(s.busy ? { busy: true as const } : {}),
       ...(s.change ? { waiting: true as const } : {}),
+      ...(held ? { held } : {}),
     };
   }
 
@@ -460,7 +530,7 @@ export class PageWatch {
       this.changed();
     }
     const { fresh, more, before, now } = s.change;
-    return { ok: true, url: s.rule.url, fresh: [...fresh], ...(more ? { more } : {}), ...(before ? { before: [...before] } : {}), ...(now ? { now: [...now] } : {}), ...(s.rule.word !== undefined ? { word: s.rule.word } : {}), ...(s.rule.gone ? { gone: true as const } : {}) };
+    return { ok: true, url: s.rule.url, fresh: [...fresh], ...(more ? { more } : {}), ...(before ? { before: [...before] } : {}), ...(now ? { now: [...now] } : {}), ...(s.rule.word !== undefined ? { word: s.rule.word } : {}), ...(s.rule.gone ? { gone: true as const } : {}), ...(s.rule.word !== undefined && s.base?.word === (s.rule.gone === true) ? { back: true as const } : {}) };
   }
 
   /** The owner cut the turn of the wake `dueAt`: they know of the change. */
@@ -539,7 +609,7 @@ export class PageWatch {
     const allowed = this.deps.allowed(r.botId);
     if (allowed === false) this.deps.pause(id);
     else if (allowed && !(r.quietHours && inQuietHours(r.quietHours, this.now()))) {
-      if (!s.change && this.due(s)) await this.lookAt(id, s);
+      if (!(s.change && s.change.dueAt > 0) && this.due(s)) await this.lookAt(id, s);
       await this.hand(id, s);
     }
   }
@@ -572,6 +642,8 @@ export class PageWatch {
     if (url && !why) {
       if (!this.take(bare(url))) return;
       const got = await (this.deps.fetch ?? fetchWebPage)(url, { text: PAGE_WATCH.TEXT, mayFollow: (next) => sameSite(url, next) && !this.deps.secret(next) });
+      if (!got.ok && silent(got.code)) this.unreached.add(bare(url));
+      else this.unreached.delete(bare(url));
       // Changed, paused or deleted while the site answered.
       if (!this.current(id, s)) return;
       if (!got.ok) why = got.code;
@@ -584,7 +656,8 @@ export class PageWatch {
           if (!seen) why = 'no_part';
           // An empty answer is no page whose words all went.
           else if (seen.lines.length === 0) why = 'scripts';
-          else this.read(id, s, seen.lines, seen.cut);
+          else if (this.another(s, seen.lines)) why = 'replaced';
+          else this.read(s, seen.lines, seen.cut);
         } catch (err) {
           console.warn(`[factory] the watched page of ${id} not understood: ${String(err)}`);
           why = 'not_text';
@@ -596,19 +669,43 @@ export class PageWatch {
     if (why) this.failed(id, s, why);
   }
 
+  /** No line of it is as it was: a page for maintenance, or a new one. */
+  private another(s: PageState, lines: readonly string[]): boolean {
+    const known = s.base?.known;
+    return known !== undefined && (s.count ?? 0) >= PAGE_WATCH.FEW_LINES && !lines.some((l) => known.has(hashOf(lineKey(l))));
+  }
+
+  /** No site that is watched answered when it was last asked. With one site
+   *  only, that says nothing of this computer. */
+  private offline(): boolean {
+    if (this.deps.online?.() === false) return true;
+    const sites = new Set(this.deps.routines().flatMap((r) => (r.active ? webAddress(r.rule.url) ?? [] : [])).map(bare));
+    return sites.size > 1 && [...sites].every((site) => this.unreached.has(site));
+  }
+
   private failed(id: string, s: PageState, why: PageTrouble): void {
     const now = this.now();
-    const f = { why, since: Math.min(s.failed?.since ?? now, now), times: (s.failed?.times ?? 0) + 1, ...(s.failed?.told ? { told: true as const } : {}) };
+    const was = s.failed;
+    const since = Math.min(was?.since ?? now, now);
+    const counts = !(silent(why) && now - since < PAGE_WATCH.OFFLINE_MS && this.offline());
+    const other = why === 'replaced' ? Math.min(was?.other ?? now, now) : was?.other;
+    const f: NonNullable<PageState['failed']> = { ...was, why, since, times: (was?.times ?? 0) + (counts ? 1 : 0), ...(other !== undefined ? { other } : {}) };
     s.failed = f;
     delete s.doubt;
-    s.next = now + Math.min(DAY_MS, PAGE_WATCH.RETRY_MS * 2 ** Math.min(f.times - 1, 10));
-    // At the very first look the owner is still there to mend the address.
-    if (f.told || (s.base && (f.times < PAGE_WATCH.TELL_AFTER || now - f.since < DAY_MS))) return;
-    s.failed = { ...f, told: true };
+    s.next = now + (counts ? Math.min(DAY_MS, PAGE_WATCH.RETRY_MS * 2 ** Math.min(f.times - 1, 10)) : PAGE_WATCH.RETRY_MS);
+    if (!counts) return;
+    if (why === 'replaced') {
+      if (f.otherTold || now - (other ?? now) < DAY_MS) return;
+      f.otherTold = true;
+    } else {
+      // At the very first look the owner is still there to mend the address.
+      if (f.told || (s.base && (f.times < PAGE_WATCH.TELL_AFTER || now - since < DAY_MS))) return;
+      f.told = true;
+    }
     this.deps.tell(id, { kind: 'unreadable', why });
   }
 
-  private read(id: string, s: PageState, lines: string[], cut: boolean): void {
+  private read(s: PageState, lines: string[], cut: boolean): void {
     const now = this.now();
     delete s.failed;
     s.lookedAt = now;
@@ -631,11 +728,10 @@ export class PageWatch {
         delete s.busy;
       }
       // A word that is not there may be past the cut.
-      if (s.rule.word === undefined) s.base = remembered(s.rule, s.base, lines, now);
+      const { word } = s.base;
+      s.base = { ...remembered(s.rule, s.base, lines, now), ...(word !== undefined ? { word } : {}) };
       return;
     }
-    // It changes all the time: what is new is kept for the one wake of a day.
-    if (s.busy && s.wokeAt !== undefined && now >= s.wokeAt && now - s.wokeAt < DAY_MS) return;
     if (!doubt) {
       s.doubt = found;
       s.next = now + Math.min(PAGE_WATCH.CONFIRM_MS, s.rule.everyMs);
@@ -643,23 +739,32 @@ export class PageWatch {
     }
     const sure = agreed(doubt, found);
     if (!sure) {
-      // What came and went is known from now on, as the next advertisement is.
       // What only the second look found may be news: the next look says.
-      if (s.base.known) s.base = remembered(s.rule, s.base, [...doubt.fresh.values()].map((f) => f.line), now);
+      if (s.base.known) s.base = { ...s.base, known: this.passedBy(s, s.base.known, doubt, now) };
       return;
     }
-    if (sure.word !== 'back') s.change = this.changeOf(s, sure, lines);
+    if (sure.word !== 'back') {
+      s.change = together(s.change, this.changeOf(s, sure, lines));
+      s.streak += 1;
+      if (s.streak > PAGE_WATCH.BUSY_LOOKS && s.rule.everyMs < PAGE_WATCH.BUSY_EVERY_MS) s.busy = true;
+    }
     const left: PageDifference = { fresh: new Map([...found.fresh].filter(([key]) => !sure.fresh.has(key))), gone: new Set([...found.gone].filter((l) => !sure.gone.has(l))) };
     s.base = remembered(s.rule, s.base, lines, now, left);
-    if (!s.change) return;
-    s.streak += 1;
-    if (s.streak >= PAGE_WATCH.BUSY_LOOKS && s.rule.everyMs < PAGE_WATCH.BUSY_EVERY_MS) {
-      s.busy = true;
-      if (!s.busyTold) {
-        s.busyTold = true;
-        this.deps.tell(id, { kind: 'busy' });
-      }
+  }
+
+  /** What came and went twice is known from now on, as the next advertisement
+   *  is. Once may have been news, and an older copy of the page after it. */
+  private passedBy(s: PageState, known: ReadonlyMap<string, number>, doubt: PageDifference, now: number): Map<string, number> {
+    const missed = s.missed ??= new Set();
+    const twice: Array<[string, number]> = [];
+    for (const key of doubt.fresh.keys()) {
+      const hash = hashOf(key);
+      if (missed.delete(hash)) twice.push([hash, dayOf(now)]);
+      else missed.add(hash);
     }
+    if (missed.size > PAGE_WATCH.KNOWN) missed.clear();
+    // Before the lines of the last look, which stand at the end.
+    return new Map([...twice, ...known]);
   }
 
   private changeOf(s: PageState, sure: PageDifference, lines: readonly string[]): PageChange {
@@ -687,6 +792,22 @@ export class PageWatch {
     this.unsaved.add(r.id);
   }
 
+  /** Its wakes of the last day. */
+  private woke(s: PageState): number[] {
+    return s.woke.filter((t) => t <= this.now() && this.now() - t < DAY_MS);
+  }
+
+  /** Whether its next wake has to wait, and for what. */
+  private held(r: WatchedPage, s: PageState, change: PageChange): 'page' | 'bot' | null {
+    const own = this.woke(s).length;
+    if (own >= PAGE_WATCH.WAKES_A_DAY || (s.busy && change.dueAt === 0 && own > 0)) return 'page';
+    return this.ofBot(r.botId).reduce((n, x) => n + this.woke(x).length, 0) >= PAGE_WATCH.BOT_WAKES_A_DAY ? 'bot' : null;
+  }
+
+  private ofBot(botId: string): PageState[] {
+    return this.deps.routines().flatMap((r) => (r.botId === botId ? this.states.get(r.id) ?? [] : []));
+  }
+
   /** Hand the change over, unless it is on its way. */
   private async hand(id: string, s: PageState): Promise<void> {
     const r = this.current(id, s);
@@ -695,15 +816,29 @@ export class PageWatch {
     if (wake && (wake.state === 'queued' || wake.state === 'running' || wake.state === 'parked')) return;
     const again = this.againAt.get(id);
     if (again !== undefined && again > this.now() && again <= this.now() + DAY_MS) return;
+    const { given: _given, tries = 0, ...change } = s.change;
+    const held = this.held(r, s, s.change);
+    if (held) {
+      // Looks go on meanwhile, and what they find is added to it.
+      if (change.dueAt > 0) {
+        s.change = { ...change, dueAt: 0, tries };
+        this.unsaved.add(id);
+      }
+      if (held === 'page' ? s.busyTold : this.ofBot(r.botId).some((x) => x.botTold)) return;
+      if (held === 'page') s.busyTold = true;
+      else s.botTold = true;
+      this.unsaved.add(id);
+      this.deps.tell(id, { kind: held === 'page' ? 'busy' : 'bot_busy' });
+      return;
+    }
     // No two of its wakes have one time, also when the clock was set back.
     const dueAt = this.now() + (s.change.dueAt === this.now() ? 1 : 0);
-    const { given: _given, tries = 0, ...change } = s.change;
     s.change = { ...change, dueAt, tries: tries + 1 };
     this.againAt.set(id, this.now() + Math.min(DAY_MS, PAGE_WATCH.AGAIN_MS * 2 ** Math.min(tries, 10)));
     this.unsaved.add(id);
     // On disk first. Nothing waits between the last check and the wake.
     if (!await this.save(id) || !this.current(id, s) || this.deps.allowed(r.botId) !== true || !this.deps.fire(id, dueAt)) return;
-    s.wokeAt = dueAt;
+    s.woke = [...this.woke(s), dueAt];
     this.unsaved.add(id);
   }
 
@@ -716,19 +851,29 @@ export class PageWatch {
   /** Read it once; begun anew when what is watched is another thing now. */
   private async stateOf(r: WatchedPage): Promise<void> {
     let s = this.states.get(r.id) ?? null;
+    let lost = false;
     if (!s) {
       let refused = false;
       const raw = await atomicReadJSON<{ version?: unknown }>(this.file(r.id), { onUnreadable: () => { refused = true; } });
       const why = typeof raw?.version === 'number' && raw.version > VERSION ? 'newer' : !raw && refused ? 'kept' : null;
       if (why) {
-        this.shut.set(r.id, why);
+        const rounds = (this.shut.get(r.id)?.rounds ?? 0) + 1;
+        this.shut.set(r.id, { why, rounds });
+        // Not for a moment's trouble.
+        if (rounds === PAGE_WATCH.TELL_AFTER) this.deps.tell(r.id, { kind: 'unreadable', why });
         return;
       }
       this.shut.delete(r.id);
       s = parseState(raw);
+      // There was something, and nothing to compare the page with comes of it.
+      if (s ? s.lookedAt !== undefined && !s.base : raw !== null || await this.leftOver(r.id)) lost = true;
+      if (lost && s) {
+        delete s.lookedAt;
+        this.unsaved.add(r.id);
+      }
     }
     if (!s || !sameRule(s.rule, r.rule)) {
-      s = { rule: { ...r.rule }, next: this.now(), streak: 0, quiet: 0 };
+      s = { rule: { ...r.rule }, next: this.now(), streak: 0, quiet: 0, woke: s?.woke ?? [], ...(s?.botTold ? { botTold: true as const } : {}) };
       this.unsaved.add(r.id);
     } else if (s.rule.everyMs !== r.rule.everyMs) {
       s.next = Math.min(s.next, (s.lookedAt ?? this.now()) + r.rule.everyMs);
@@ -736,6 +881,12 @@ export class PageWatch {
       this.unsaved.add(r.id);
     }
     this.states.set(r.id, s);
+    if (lost) this.deps.tell(r.id, { kind: 'anew' });
+  }
+
+  private async leftOver(id: string): Promise<boolean> {
+    const there = await Promise.all([this.file(id), `${this.file(id)}.bak`].map((p) => fs.promises.access(p).then(() => true, () => false)));
+    return there.includes(true);
   }
 
   /** False: it is not on disk; tried again at the next round. */
@@ -754,16 +905,23 @@ export class PageWatch {
     }
   }
 
-  /** Routines that are gone take what is kept of their page with them. */
+  /** Routines that are gone take what is kept of their page with them, also the
+   *  copies of a broken file. Gone through at the start, and when one goes. */
   private async forget(ids: ReadonlySet<string>): Promise<void> {
     for (const id of [...this.states.keys(), ...this.shut.keys()]) {
       if (ids.has(id)) continue;
       for (const m of [this.states, this.shut, this.unsaved, this.againAt, this.told]) m.delete(id);
+      this.swept = false;
     }
-    const names = await fs.promises.readdir(this.deps.dir).catch(() => [] as string[]);
-    for (const name of names) {
-      const id = name.split('.')[0];
-      if (ROUTINE_ID_RE.test(id) && !ids.has(id)) await fs.promises.rm(path.join(this.deps.dir, name), { force: true }).catch(() => undefined);
+    if (this.swept) return;
+    const unparsed = this.deps.unparsed();
+    if (!unparsed) return;
+    this.swept = true;
+    for (const dir of [this.deps.dir, path.join(this.deps.dir, 'corrupted')]) {
+      for (const name of await fs.promises.readdir(dir).catch(() => [] as string[])) {
+        const id = name.split('.')[0];
+        if (ROUTINE_ID_RE.test(id) && !ids.has(id) && !unparsed.has(id)) await fs.promises.rm(path.join(dir, name), { force: true }).catch(() => { this.swept = false; });
+      }
     }
   }
 }
