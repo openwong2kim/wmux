@@ -885,6 +885,52 @@ describe('monthly routines', () => {
     expect(r.cards.filter((c) => c.title.startsWith('Routine missed'))).toHaveLength(0);
   });
 
+  it('a bot that cannot run on the day does not lose the month: parked, or not there yet', () => {
+    const r = rig();
+    const made = set(r, A, { schedule: on(1) });
+    if (!made.ok) throw new Error(made.message);
+    // Parked over the slot (a usage limit, say), which pauses the routine.
+    clock = at(2026, 11, 1, 8, 40);
+    onBotLifecycle(r.store, A, 'parked');
+    clock = at(2026, 11, 1, 10);
+    expect(r.store.tick()).toEqual([]);
+    onBotLifecycle(r.store, A, 'resumed');
+    expect(r.store.tick()).toHaveLength(1);
+    expect(r.wakes.at(-1)?.reason).toMatchObject({ dueAt: at(2026, 11, 1) });
+    expect(r.store.get(made.routine.id)?.nextDueAt).toBe(at(2026, 12, 1));
+    // Parked with the run still queued, which takes that back.
+    onBotLifecycle(r.store, A, 'parked');
+    clock += HOUR;
+    onBotLifecycle(r.store, A, 'resumed');
+    expect(r.store.tick()).toHaveLength(1);
+    expect(r.wakes.at(-1)?.reason).toMatchObject({ dueAt: at(2026, 11, 1) });
+    // It cannot run at the slot itself: it waits, looked at once a minute.
+    r.bots[0].parked = { reason: 'error', at: 1 };
+    clock = at(2026, 12, 1);
+    expect(r.store.tick()).toEqual([]);
+    r.bots[0].parked = undefined;
+    clock += HOUR;
+    expect(r.store.tick()).toHaveLength(1);
+    // The owner's own pause is a pause: nothing is caught up.
+    r.store.pause({ kind: 'owner' }, made.routine.id, true);
+    clock = at(2027, 1, 2);
+    r.store.pause({ kind: 'owner' }, made.routine.id, false);
+    expect(r.store.get(made.routine.id)?.nextDueAt).toBe(at(2027, 2, 1));
+  });
+
+  it('a slot that waits for its bot does not keep the timer busy, and is missed in the end', () => {
+    const r = rig();
+    if (!set(r, A, { schedule: on(1) }).ok) throw new Error('set');
+    r.bots[0].enabled = false;
+    clock = at(2026, 11, 1);
+    r.store.start();
+    r.store.tick();
+    expect(r.timers.at(-1)?.ms).toBe(MIN);
+    clock += MONTHLY_GRACE_MS + MIN;
+    r.store.tick();
+    expect(r.cards.at(-1)?.title).toBe('Routine missed: Check PRs');
+  });
+
   it('moved to another time zone: no month runs twice, and a run to come is at the local time', async () => {
     const r = rig();
     const made = set(r, A, { schedule: on(1) });
@@ -1003,6 +1049,7 @@ describe('an older wmux', () => {
     const before = fs.readFileSync(routinesMorePath(dir), 'utf8');
     const r = rig();
     expect(r.store.list().map((x) => x.id)).toEqual(['r-known0001']);
+    expect(r.store.unread()).toBe(true);
     expect(set(r, A, { schedule: monthly })).toMatchObject({ ok: false, code: 'not_started' });
     expect(set(r).ok).toBe(true);
     await r.store.flush();

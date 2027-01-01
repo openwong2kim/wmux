@@ -7270,6 +7270,7 @@ export const en = {
   'schedules.routines.monthlyLast': "Monthly on the last day, {time}",
   'schedules.routines.newerOne': "1 routine needs a newer wmux. It is kept, and does not run here.",
   'schedules.routines.newer': "{count} routines need a newer wmux. They are kept, and do not run here.",
+  'schedules.routines.unread': "Monthly routines could not be read, so none of them runs. Their file is left as it is.",
   'schedules.routines.files': "New files in {folder}",
   'schedules.routines.paused.files': "Paused (its folder cannot be watched)",
   'schedules.routines.paused.files.disconnected': "Paused (folder not connected)",

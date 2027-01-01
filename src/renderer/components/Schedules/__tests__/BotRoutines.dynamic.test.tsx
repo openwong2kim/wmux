@@ -45,14 +45,14 @@ describe('routine text', () => {
 
 describe('Schedules › Bot routines', () => {
   type OwnerResult = { ok: true } | { ok: false; code: string; message: string };
-  async function mount(routines: BotRoutine[], owner: (action: string) => OwnerResult = () => ({ ok: true }), newer = 0) {
+  async function mount(routines: BotRoutine[], owner: (action: string) => OwnerResult = () => ({ ok: true }), kept = { newer: 0, unread: false }) {
     let onEvent: (() => void) | null = null;
     const listRoutines = vi.fn(async () => routines);
     const routineOwner = vi.fn(async (action: string, _botId: string, _routineId: string, _card?: undefined, _app?: string) => owner(action));
     vi.stubGlobal('electronAPI', {
       factory: {
         listRoutines,
-        newerRoutines: async () => newer,
+        keptRoutines: async () => kept,
         listBots: async () => ({ bots: [{ bot: { id: 'bot-0000000a', name: 'Wmux Issue' } }] }),
         onBotEvent: (cb: () => void) => { onEvent = cb; return () => { onEvent = null; }; },
         routineOwner,
@@ -91,7 +91,8 @@ describe('Schedules › Bot routines', () => {
   });
 
   it('says how many routines are from a newer wmux, also when there are no others', async () => {
-    const { container, root } = await mount([], undefined, 1);
+    const { container, root } = await mount([], undefined, { newer: 1, unread: true });
+    expect(container.querySelector('[data-routines-unread]')?.textContent).toBe('Monthly routines could not be read, so none of them runs. Their file is left as it is.');
     expect(container.querySelector('[data-routines-newer]')?.textContent).toBe('1 routine needs a newer wmux. It is kept, and does not run here.');
     act(() => root.unmount());
     container.remove();

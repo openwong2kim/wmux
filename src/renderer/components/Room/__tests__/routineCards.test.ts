@@ -101,9 +101,10 @@ describe('a routine card main writes', () => {
     for (const why of Object.keys(FILES_STOPS) as Array<keyof typeof FILES_STOPS>) store.pauseFiles(set({ kind: 'files', folder: path.resolve('/v/Bills') }), why);
 
     set({ kind: 'monthly', day: 1, hour: 9, minute: 0 });
-    clock = new Date(2027, 0, 20, 9, 0).getTime();
+    // Years on, so that no day here is called today.
+    clock = new Date(2031, 2, 20, 9, 0).getTime();
     store.tick();
-    expect(routineCardText(cards.at(-1)!, t)?.body).toMatch(/1월 1일/);
+    expect(routineCardText(cards.at(-1)!, t)?.body).toMatch(/3월 1일/);
 
     const mail = set({ kind: 'daily', hour: 7, minute: 0 }, { apps: ['gmail'] });
     const gmail = CONNECTOR_SERVICES.find((s) => s.id === 'gmail')!;

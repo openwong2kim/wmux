@@ -191,6 +191,28 @@ describe('a routine that reads apps', () => {
     expect(r.codes().filter((c) => c === APP_ROUTINE_FAILED)).toHaveLength(1);
   });
 
+  it('a monthly report that comes days late is asked for as of the day it was due, also after a quit', async () => {
+    const r = rig();
+    r.set({ schedule: { kind: 'monthly', day: 31, hour: 7, minute: 0 } });
+    const due = r.live.store.list()[0].nextDueAt!;
+    r.state.answer = () => bad('unavailable');
+    r.live.store.dispose(); r.live.runner.dispose(); r.dropTimers();
+    await r.live.store.flush();
+    clock = due + 3 * 24 * HOUR;
+    r.boot();
+    await r.pass(2 * MIN);
+    expect(r.asked).toHaveLength(1);
+    expect(r.asked[0]).toMatchObject({ routine: { due } });
+    // Ended while it waits to try again: the month's report still comes.
+    await r.live.store.flush();
+    r.live.store.dispose(); r.live.runner.dispose(); r.dropTimers();
+    r.state.answer = () => ok();
+    clock += 2 * 24 * HOUR;
+    r.boot();
+    await r.pass(2 * MIN);
+    expect(r.cards.at(-1)!.notice?.code).toBe('app.reportLate');
+  });
+
   it('reports the rest when one app is missing, and names that one first', async () => {
     const r = rig();
     r.set();

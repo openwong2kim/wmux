@@ -1867,7 +1867,8 @@ as always.
   `bot · schedule · next run` line; a paused one dimmed, with why). One that
   runs monthly says its day, and for a day not every month has, that the last
   day stands in for it. Routines a newer wmux made are not listed: one muted
-  line under the rows says how many are kept. As soon as
+  line under the rows says how many are kept. When the file of the monthly ones
+  cannot be read, a red line there says that none of them runs. As soon as
   a bot has a connected folder, a row above them, "When new files come" (the
   New schedule row's look), opens a form in the main pane for a routine that
   new files start: the bot, one of its connected folders, file endings

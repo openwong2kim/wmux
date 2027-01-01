@@ -29,7 +29,7 @@ import { DAILY } from './scheduleModel';
 
 interface RoutineBridge {
   listRoutines?: () => Promise<BotRoutine[]>;
-  newerRoutines?: () => Promise<number>;
+  keptRoutines?: () => Promise<{ newer: number; unread: boolean }>;
   listBots?: (req?: { workspaceId?: string }) => Promise<{ bots: Array<{ bot: { id: string; name: string } }> }>;
   onBotEvent?: (cb: () => void) => () => void;
   routineOwner?: (action: RoutineOwnerAction, botId: string, routineId: string, card?: undefined, app?: string) => Promise<{ ok: true } | { ok: false; code: string; message: string }>;
@@ -95,9 +95,10 @@ export function routineStateText(r: BotRoutine, now = Date.now()): string {
 /** Every routine and the bots' names, or null while unread / without the
  *  factory bridge. Re-read on every bot event (a bot's routines changed is
  *  one of them), at most every 250 ms. `newer`: how many a newer wmux made,
- *  kept and not run here. `failed`: none could be read yet. */
-export function useBotRoutines(): { routines: BotRoutine[]; names: Record<string, string>; newer?: number; failed?: true } | null {
-  const [state, setState] = useState<{ routines: BotRoutine[]; names: Record<string, string>; newer?: number; failed?: true } | null>(null);
+ *  kept and not run here. `unread`: the file of the monthly ones could not be
+ *  read. `failed`: none could be read yet. */
+export function useBotRoutines(): { routines: BotRoutine[]; names: Record<string, string>; newer?: number; unread?: true; failed?: true } | null {
+  const [state, setState] = useState<{ routines: BotRoutine[]; names: Record<string, string>; newer?: number; unread?: true; failed?: true } | null>(null);
   useEffect(() => {
     const b = bridge();
     if (!b?.listRoutines) return undefined;
@@ -108,11 +109,11 @@ export function useBotRoutines(): { routines: BotRoutine[]; names: Record<string
     const load = async () => {
       const mine = ++latest;
       try {
-        const [routines, bots, newer] = await Promise.all([b.listRoutines?.() ?? [], b.listBots?.({}) ?? { bots: [] }, b.newerRoutines?.() ?? 0]);
+        const [routines, bots, kept] = await Promise.all([b.listRoutines?.() ?? [], b.listBots?.({}) ?? { bots: [] }, b.keptRoutines?.() ?? null]);
         if (!alive || mine !== latest) return;
         const names: Record<string, string> = {};
         for (const row of bots.bots ?? []) names[row.bot.id] = row.bot.name;
-        setState({ routines, names, ...(newer > 0 ? { newer } : {}) });
+        setState({ routines, names, ...(kept?.newer ? { newer: kept.newer } : {}), ...(kept?.unread ? { unread: true as const } : {}) });
       } catch {
         if (alive && mine === latest) setState((cur) => cur ?? { routines: [], names: {}, failed: true });
       }
@@ -146,14 +147,14 @@ export function routineMeta(r: BotRoutine, names: Record<string, string>): strin
  *  connected, so the owner may make one that new files start. Not drawn with
  *  neither. */
 export function BotRoutinesSection({ data, selectedId, onSelect, onNewFiles, making = false }: {
-  data: { routines: BotRoutine[]; names: Record<string, string>; newer?: number } | null;
+  data: { routines: BotRoutine[]; names: Record<string, string>; newer?: number; unread?: true } | null;
   selectedId: string | null;
   onSelect: (id: string) => void;
   onNewFiles?: () => void;
   making?: boolean;
 }): React.ReactElement | null {
   const tt = useT();
-  if (!data || (data.routines.length === 0 && !onNewFiles && !data.newer)) return null;
+  if (!data || (data.routines.length === 0 && !onNewFiles && !data.newer && !data.unread)) return null;
   return (
     <section aria-label={tt('schedules.routines.title')} data-bot-routines className="mt-3 flex flex-col gap-0.5">
       <h3 className="px-2.5 pb-1 text-[11px] font-[var(--title-weight,500)] text-[var(--text-muted)]">{tt('schedules.routines.title')}</h3>
@@ -179,6 +180,7 @@ export function BotRoutinesSection({ data, selectedId, onSelect, onNewFiles, mak
           </li>
         ))}
       </ul>
+      {data.unread && <p className="ui-row-error px-2.5" data-routines-unread>{tt('schedules.routines.unread')}</p>}
       {data.newer && <p className="ui-note px-2.5" data-routines-newer>{tt(data.newer === 1 ? 'schedules.routines.newerOne' : 'schedules.routines.newer', { count: data.newer })}</p>}
     </section>
   );

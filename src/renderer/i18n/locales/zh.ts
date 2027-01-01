@@ -6228,6 +6228,7 @@ export const zh = {
   'schedules.routines.monthlyLast': "每月最后一天 {time}",
   'schedules.routines.newerOne': "1 个例行任务需要更新版本的 wmux。它会被保留，但不会在这里运行。",
   'schedules.routines.newer': "{count} 个例行任务需要更新版本的 wmux。它们会被保留，但不会在这里运行。",
+  'schedules.routines.unread': "无法读取每月例行任务，因此它们都不会运行。其文件保持原样。",
   'schedules.routines.files': "{folder} 中有新文件时",
   'schedules.routines.paused.files': "已暂停（无法查看其文件夹）",
   'schedules.routines.paused.files.disconnected': "已暂停（文件夹未连接）",

@@ -7198,6 +7198,7 @@ export const pl = {
   'schedules.routines.monthlyLast': "Co miesiąc, ostatni dzień, {time}",
   'schedules.routines.newerOne': "1 rutyna wymaga nowszego wmux. Jest zachowana, ale tu nie działa.",
   'schedules.routines.newer': "Rutyny wymagające nowszego wmux: {count}. Są zachowane, ale tu nie działają.",
+  'schedules.routines.unread': "Nie udało się odczytać comiesięcznych rutyn, więc żadna nie działa. Ich plik pozostał bez zmian.",
   'schedules.routines.files': "Nowe pliki w {folder}",
   'schedules.routines.paused.files': "Wstrzymana (nie można obserwować folderu)",
   'schedules.routines.paused.files.disconnected': "Wstrzymana (folder odłączony)",

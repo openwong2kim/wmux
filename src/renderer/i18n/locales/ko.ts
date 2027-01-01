@@ -6852,6 +6852,7 @@ export const ko = {
   'schedules.routines.monthlyLast': "매달 말일 {time}",
   'schedules.routines.newerOne': "루틴 1개는 더 새로운 wmux가 필요합니다. 그대로 보관되며 여기서는 실행되지 않습니다.",
   'schedules.routines.newer': "루틴 {count}개는 더 새로운 wmux가 필요합니다. 그대로 보관되며 여기서는 실행되지 않습니다.",
+  'schedules.routines.unread': "매달 실행하는 루틴을 읽지 못해 하나도 실행되지 않습니다. 파일은 그대로 두었습니다.",
   'schedules.routines.files': "{folder}에 새 파일이 오면",
   'schedules.routines.paused.files': "멈춤 (폴더를 확인할 수 없음)",
   'schedules.routines.paused.files.disconnected': "멈춤 (폴더 연결 해제됨)",

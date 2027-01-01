@@ -468,12 +468,15 @@ describe('buildWakePrompt — what the room says now', () => {
     expect(first).toContain('The owner has not written yet: write in Korean');
   });
 
-  it('a routine that runs days after it was due is told so', () => {
-    const due = Date.UTC(2026, 9, 1, 9);
-    const at = (late: number) => buildWakePrompt({ item: { ...item({ kind: 'routine', routineId: 'r-abcdefgh', dueAt: due }), enqueuedAt: due + late }, profile });
-    expect(at(10 * 86_400_000)).toContain('this run comes 10 days late');
-    expect(at(86_400_000)).toContain('this run comes 1 day late');
-    expect(at(3_600_000)).not.toContain('late');
+  it('a monthly routine that runs on a later day is told which day it is for', () => {
+    const due = Date.UTC(2026, 9, 31, 18);
+    const routine = { routineId: 'r-abcdefgh', title: 'Month', prompt: 'Sum up the month.', schedule: 'monthly on the last day at 18:00' };
+    const at = (late: number, monthly = true) => buildWakePrompt({ item: { ...item({ kind: 'routine', routineId: 'r-abcdefgh', dueAt: due }), enqueuedAt: due + late }, profile, routine: { ...routine, ...(monthly ? { monthly: true as const } : {}) } });
+    expect(at(10 * 86_400_000)).toContain('It is for 2026-10-31, not for today');
+    // The next morning is another month.
+    expect(at(15 * 3_600_000)).toContain('It is for 2026-10-31, not for today');
+    expect(at(3_600_000)).not.toContain('not for today');
+    expect(at(10 * 86_400_000, false)).not.toContain('not for today');
   });
 
   it('a routine due time is the owner\'s local time when the clock is known', () => {

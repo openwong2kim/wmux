@@ -26,9 +26,10 @@
 //   A done routine never fires again (a change with a new time re-arms it);
 //   a pause or stop takes back its wake still waiting, and it is dropped
 //   DONE_KEEP_MS after it ended;
-// - a monthly routine's missed slot fires up to MONTHLY_GRACE_MS late; later
-//   than that a card says it was missed. In another time zone a slot still to
-//   come moves to the local time, and no month has two;
+// - a monthly routine's missed slot fires up to MONTHLY_GRACE_MS late, also
+//   when its bot could not run or was parked; later than that a card says it
+//   was missed. In another time zone a slot still to come moves to the local
+//   time, and no month has two;
 // - an interval routine's slot is skipped when it, or the moment it would
 //   fire, falls inside the routine's quiet hours. Daily, monthly and one-time
 //   routines run at the time chosen for them;
@@ -39,7 +40,8 @@
 //   owner resumes the bot from its rest; stop_my_work, or a stop from turning
 //   the bots off, until it or the owner resumes each; parking it, switching it off or
 //   switching "Run bots" off pauses them too, and lifting that resumes them.
-//   A resumed routine counts from the moment it resumes, with no catch-up;
+//   A resumed routine counts from the moment it resumes, with no catch-up (but
+//   for a monthly one after a park: its month would be gone);
 // - creating, changing, pausing or resuming one posts a `routine` card in the
 //   bot's room (a park or an off switch does not: the Schedules page shows it),
 //   and so does a one-time routine that was missed.
@@ -567,9 +569,9 @@ export class RoutineStore {
     };
     const moved = [...this.leaving];
     await write();
-    const settled = moved.filter(([id, l]) => this.leaving.get(id) === l);
-    for (const [id] of settled) this.leaving.delete(id);
-    if (settled.length > 0) await write();
+    if (moved.length === 0) return;
+    for (const [id, l] of moved) if (this.leaving.get(id) === l) this.leaving.delete(id);
+    await write();
   }
 
   /** A monthly slot still to come is at the local time here, also when it was
@@ -599,8 +601,14 @@ export class RoutineStore {
       const slot = r.openRun;
       if (slot === undefined || runner.isRunning(r.id)) continue;
       const bot = this.botOf(r.botId);
-      if (r.state === 'paused' || this.now() - slot > OPEN_RUN_MS || !bot || !this.canRun(bot) || !runner.run(publicCopy(r), slot, false)) {
+      const most = r.schedule.kind === 'monthly' ? MONTHLY_GRACE_MS : OPEN_RUN_MS;
+      if (r.state === 'paused' || this.now() - slot > most || !bot || !this.canRun(bot) || !runner.run(publicCopy(r), slot, false)) {
         delete r.openRun;
+        // The next one is a month away.
+        if (r.schedule.kind === 'monthly') {
+          this.card(r, { kind: 'system' }, 'Routine missed');
+          this.changed([r.botId]);
+        }
         // Its one run is gone, and no later slot brings it.
         if (r.state === 'done') {
           r.done = { reason: 'missed', at: this.now() };
@@ -694,6 +702,19 @@ export class RoutineStore {
    *  know: kept, neither run nor listed. */
   newer(botId?: string): number {
     return this.unknown.filter((u) => botId === undefined || u.raw.botId === botId).length;
+  }
+
+  /** routines-more.json could not be read: the routines there do not run. */
+  unread(): boolean {
+    return this.moreOff !== null;
+  }
+
+  /** The words of every routine kept of a bot, also of those it does not know.
+   *  Throws while some cannot be read: none may be taken for gone then. */
+  textsOf(botId: string): string[] {
+    if (this.moreOff !== null) throw new Error(`${ROUTINES_MORE_FILENAME} is not read`);
+    const all: Array<{ title?: unknown; prompt?: unknown }> = [...this.routines.filter((r) => r.botId === botId), ...this.unknown.flatMap((u) => (u.raw.botId === botId ? [u.raw] : []))];
+    return all.flatMap((r) => [r.title, r.prompt]).filter((x): x is string => typeof x === 'string');
   }
 
   /** The bot's routines made in these wakes, or by approving these requests. */
@@ -1072,7 +1093,9 @@ export class RoutineStore {
     r.paused = { reason, at: now, ...(reason === 'stop' && stays ? { stays: true as const } : {}) };
     r.updatedAt = now;
     delete r.nextDueAt;
-    this.dropQueued(r);
+    const taken = this.dropQueued(r);
+    // This month's run, taken back by a park: it counts from before it again.
+    if (taken > 0 && reason === 'park' && r.schedule.kind === 'monthly') r.paused.at = latestSlot(r.schedule, 0, now) - 1;
   }
 
   /** A paused routine runs no more: its wake still waiting in the queue or
@@ -1108,6 +1131,7 @@ export class RoutineStore {
    *  routine whose time passed while paused is done as missed. */
   private resumeOne(r: StoredRoutine): void {
     const now = this.now();
+    const from = r.schedule.kind === 'monthly' && r.paused?.reason === 'park' ? Math.min(r.paused.at, now) : now;
     delete r.paused;
     r.updatedAt = now;
     if (r.schedule.kind === 'once' && r.schedule.at <= now) {
@@ -1118,7 +1142,7 @@ export class RoutineStore {
       return;
     }
     r.state = 'active';
-    Object.assign(r, dueAfter(r.schedule, now));
+    Object.assign(r, dueAfter(r.schedule, from));
   }
 
   /** Pause every active routine of one bot (or of every bot) for `reason`.
@@ -1168,12 +1192,19 @@ export class RoutineStore {
 
   // ── firing ──
 
+  /** Its month's slot came and its bot cannot run now: it waits for it. */
+  private held(r: StoredRoutine): boolean {
+    if (r.schedule.kind !== 'monthly' || r.nextDueAt === undefined || r.nextDueAt > this.now()) return false;
+    const bot = this.botOf(r.botId);
+    return !bot || !this.canRun(bot);
+  }
+
   private arm(): void {
     if (!this.running) return;
     if (this.timer !== null) this.clearTimer(this.timer);
     this.timer = null;
     // A done routine is due too: it is pruned DONE_KEEP_MS after it ended.
-    const due = this.routines.flatMap((r) => r.state === 'active' && r.nextDueAt !== undefined ? [r.apps && !this.deps.apps?.() ? this.now() + TICK_MAX_MS : r.nextDueAt]
+    const due = this.routines.flatMap((r) => r.state === 'active' && r.nextDueAt !== undefined ? [(r.apps && !this.deps.apps?.()) || this.held(r) ? this.now() + TICK_MAX_MS : r.nextDueAt]
       : r.done ? [r.done.at + DONE_KEEP_MS + 1] : []);
     if (due.length === 0) return;
     const wait = Math.min(TICK_MAX_MS, Math.max(TICK_MIN_MS, Math.min(...due) - this.now()));
@@ -1234,12 +1265,16 @@ export class RoutineStore {
       // after it (after now, on the routine's own grid).
       const dueAt = latestSlot(r.schedule, r.nextDueAt, now);
       r.nextDueAt = nextSlot(r.schedule, r.schedule.kind === 'monthly' ? nearestMonthly(r.schedule, dueAt) : dueAt);
-      if (!runner) continue;
+      if (r.schedule.kind === 'monthly' && !runner && now - dueAt <= MONTHLY_GRACE_MS) {
+        r.nextDueAt = dueAt;
+        continue;
+      }
       if (r.schedule.kind === 'monthly' && now - dueAt > MONTHLY_GRACE_MS) {
         const why = `It was due on ${dayAndTime(dueAt)}, more than ${MONTHLY_GRACE_MS / 86_400_000} days ago, so it did not run.`;
         this.card(r, { kind: 'system' }, 'Routine missed', { why });
         continue;
       }
+      if (!runner) continue;
       if (r.quietHours && r.schedule.kind === 'interval' && (inQuietHours(r.quietHours, dueAt) || inQuietHours(r.quietHours, now))) continue;
       if (this.fire(r, runner, dueAt)) {
         r.lastFiredAt = now;
