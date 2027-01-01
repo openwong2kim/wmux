@@ -82,7 +82,7 @@ import { randomBytes } from 'node:crypto';
 import { atomicReadJSONSync, atomicWriteTextSync } from '../../daemon/util/atomicWrite';
 import { readFileRetryingSync, rollbackBakSync } from '../../daemon/util/atomicWrite/core';
 import { keepCopyOrMoveSync, moveAsideSync } from '../../daemon/util/atomicWrite/quarantine';
-import { answerWithoutQuestion, cardMarkNews, cardMarksOf, noteWordsShown, signedInStaysOut } from './conversationMarks';
+import { answerWithoutQuestion, cardMarkNews, cardMarksOf, conversationClean, noteWordsShown, signedInStaysOut } from './conversationMarks';
 import { redactStoredSecretsDeep } from './secretRedaction';
 import { BOT_ID_RE, BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, delegatesFromConversation, isBotRole, isCoordinatorBot, type BotBinding, type BotProfile } from '../../shared/bot';
 import { SHARED_SURFACE, type BotToolName } from '../../shared/botSurface';
@@ -351,6 +351,7 @@ export function parseHandoff(raw: unknown): Handoff | null {
     ...(h.kind === 'ask_person' && typeof h.turnHop === 'string' && ID_RE.test(h.turnHop) ? { turnHop: h.turnHop } : {}),
     ...(typeof h.guestSourced === 'boolean' ? { guestSourced: h.guestSourced } : {}),
     ...(marks ? { marks } : {}),
+    ...(h.clean === true ? { clean: true as const } : {}),
     ...(h.kind === 'dispatch' ? relayNext(h.next) : {}),
     ...(h.kind === 'dispatch' && h.relay === true ? { relay: true as const } : {}),
     ...(typeof h.relayStopped === 'string' && oneLine(h.relayStopped, 300) ? { relayStopped: oneLine(h.relayStopped, 300) } : {}),
@@ -1745,6 +1746,7 @@ export class HandoffRouter {
         guestSourced: askingGuest,
         ...(marks ? { marks } : {}),
         askedAt: asking?.askedAt ?? this.now(),
+        ...(conversationClean(sender.botId) ? { clean: true as const } : {}),
         createdAt: this.now(),
         updatedAt: this.now(),
       };
@@ -1886,6 +1888,7 @@ export class HandoffRouter {
       ...(h.intro ? { greeting: true as const } : {}),
       ...(h.notice ? { notice: h.notice } : {}),
       marks: h.marks ?? null,
+      ...(h.clean ? { clean: true } : {}),
       ...(this.guestOf(h) ? { origin: 'guest' as const } : {}),
     }, replyTo ? { replyTo } : undefined);
     return { decision };

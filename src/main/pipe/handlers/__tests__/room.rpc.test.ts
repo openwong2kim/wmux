@@ -1829,6 +1829,95 @@ describe('room.search', () => {
     expect(r.hits[1].snippet).toContain('blue Database');
   });
 
+  it('gives a bot the words of a hit only when they are known clean; it asks for the others, and is marked on disk first', async () => {
+    const [a, b] = [bot('ws1', 'lead'), bot('ws1', 'lead')];
+    const s = setup([a, b]);
+    const clean = { tainted: false, signedIn: false };
+    const say = async (by: BotProfile, title: string) => expect(await handleRoomPost({ kind: 'status', title, threadId: 'general', clean: true }, asBot(by), s.deps)).toMatchObject({ ok: true });
+    const find = (by: BotProfile, more = {}) => handleRoomSearch({ query: 'plum', ...more }, asBot(by), s.deps);
+    const words = (r: unknown) => (r as { hits: Array<{ title?: string; snippet?: string; outside?: true }> }).hits.map((h) => [h.title, h.snippet !== undefined, h.outside === true]);
+    let disk = true;
+    const saved: string[] = [];
+    setConversationMarkSaver(async (id) => { if (!disk) throw new Error('disk'); saved.push(id); });
+    try {
+      // No conversation of it is known: nobody can tell what it holds.
+      await say(a, 'plum unknown');
+      startConversation(a.id, clean, { fresh: true });
+      await say(a, 'plum own words');
+      markConversation(a.id, 'tainted');
+      await say(a, 'plum from a page');
+      s.writer.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title: 'plum by the owner' });
+      s.writer.append({ workspaceId: 'ws1', kind: 'fact', actor: { kind: 'system' }, title: 'plum pull request', notice: { code: 'pr.merged' } });
+      s.writer.append({ workspaceId: 'ws1', kind: 'fact', actor: { kind: 'system' }, title: 'plum workers', notice: { code: 'workers.off' } });
+      s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title: 'plum from before' });
+      startConversation(b.id, clean, { fresh: true });
+      const plain = [[undefined, false, true], ['plum workers', true, false], [undefined, false, true], ['plum by the owner', true, false], [undefined, false, true], ['plum own words', true, false], [undefined, false, true]];
+      const got = await find(b);
+      expect(words(got)).toEqual(plain);
+      // Each says when, by whom and where; nothing of main's marks goes along.
+      expect((got as { hits: object[] }).hits.every((h) => 'at' in h && 'actor' in h && 'threadId' in h && 'cardId' in h && !('marks' in h) && !('clean' in h))).toBe(true);
+      expect(JSON.stringify(got)).not.toMatch(/from a page|unknown|pull request|from before/);
+      expect([conversationMarks(b.id), saved]).toEqual([clean, []]);
+      // Asked for: not before the mark is on disk.
+      disk = false;
+      const refused = await find(b, { outside: true });
+      expect(refused).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('hold text from outside') });
+      expect(JSON.stringify(refused)).not.toContain('plum');
+      disk = true;
+      expect(words(await find(b, { outside: true })).map(([title]) => title)).toEqual(['plum from before', 'plum workers', 'plum pull request', 'plum by the owner', 'plum from a page', 'plum own words', 'plum unknown']);
+      expect([conversationMarks(b.id)?.tainted, saved]).toEqual([true, [b.id]]);
+      // A page with none of them marks nobody.
+      startConversation(b.id, clean, { fresh: true });
+      expect(words(await handleRoomSearch({ query: 'own words', outside: true }, asBot(b), s.deps))).toEqual([['plum own words', true, false]]);
+      expect(conversationMarks(b.id)).toEqual(clean);
+      // The stamp is on disk, and shown to no bot.
+      const again = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), log: () => undefined });
+      expect(again.read('ws1', { threadId: 'general' }).cards.filter((c) => c.clean).map((c) => c.title)).toEqual(['plum own words']);
+      expect(JSON.stringify(handleRoomRead({ threadId: 'general' }, asBot(b), s.deps))).not.toContain('"clean"');
+      // The owner's own search is as it was.
+      expect(words(handleRoomSearch({ query: 'plum page', workspaceId: 'ws1' }, OPERATOR, s.deps))).toEqual([['plum from a page', true, false]]);
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('a card written in a guest\'s turn, or after a conversation took something in, is not stamped clean', async () => {
+    const a = bot('ws1', 'lead');
+    const s = setup([a]);
+    const clean = { tainted: false, signedIn: false };
+    const stamped = async (title: string, deps = s.deps) => s.writer.get('ws1', (await handleRoomPost({ kind: 'status', title, threadId: 'general' }, asBot(a), deps) as { card: RoomCard }).card.id)?.clean === true;
+    try {
+      startConversation(a.id, clean, { fresh: true });
+      expect(await stamped('one')).toBe(true);
+      holdSignedInForWake(a.id);
+      expect(await stamped('two')).toBe(false);
+      // Released, it still may hold some.
+      releaseWakeHold(a.id);
+      expect(await stamped('three')).toBe(false);
+      startConversation(a.id, clean, { fresh: true });
+      expect(await stamped('four')).toBe(true);
+    } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('says when cards may be missing: a line of the chat file that cannot be read, or the whole file', () => {
+    const a = bot('ws1', 'lead');
+    const s = setup([a]);
+    const file = path.join(dir, 'factory', 'rooms', 'ws1.jsonl');
+    s.writer.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title: 'plum' });
+    const find = () => handleRoomSearch({ query: 'plum' }, asBot(a), s.deps);
+    expect(find()).not.toHaveProperty('incomplete');
+    fs.appendFileSync(file, '{"torn\n');
+    s.writer.unload();
+    expect(find()).toMatchObject({ hits: [{ title: 'plum' }], incomplete: { upTo: expect.any(Number) } });
+    fs.renameSync(file, `${file}.away`);
+    fs.mkdirSync(file);
+    s.writer.unload();
+    expect(find()).toMatchObject({ hits: [], incomplete: {} });
+  });
+
   it('caps a page and pages older hits with before', () => {
     const lead = bot('ws1', 'lead');
     const s = setup([lead]);

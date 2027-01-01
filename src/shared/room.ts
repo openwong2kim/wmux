@@ -293,6 +293,10 @@ export interface RoomCard {
    *  kept, which reads as unmarked. Never set by a room.post param and never
    *  shown to a bot (cardForBot) or a phone. */
   marks?: CardMarks;
+  /** Main-written, a bot's own words only: the conversation they come from is
+   *  known to have taken in nothing from outside (conversationClean). Absent:
+   *  it had, or nobody knows (every card from before this). */
+  clean?: true;
   /** Main-written, on a card in a work thread (`task:`, `handoff:`), and on
    *  one of a handoff in General: what its store had of that work then, which the store forgets before the card
    *  goes. Never shown to a bot (cardForBot). */
@@ -399,6 +403,7 @@ export function isRerunCard(c: Pick<RoomCard, 'actor' | 'notice' | 'refs'>): boo
 export function cardForBot(card: RoomCard): RoomCard {
   const out = { ...card };
   delete out.marks;
+  delete out.clean;
   delete out.work;
   delete out.sources;
   delete out.routineRun;
@@ -533,6 +538,9 @@ export interface RoomSearchParams {
   before?: number;
   /** Default ROOM_LIMITS.SEARCH_DEFAULT, at most ROOM_LIMITS.SEARCH_MAX. */
   limit?: number;
+  /** A bot only: also the words of hits marked `outside`. They then count as
+   *  outside text its conversation took in. */
+  outside?: boolean;
   /** The operator only: the room to search (a bot searches its own). */
   workspaceId?: string;
 }
@@ -549,16 +557,25 @@ export interface RoomSearchHit {
   snippet: string;
   /** RoomCard.marks; taken off before a bot gets the hit. */
   marks?: CardMarks;
+  /** To a bot: not known to hold no outside text (roomWriter.ts knownClean). */
+  outside?: true;
 }
+
+/** A hit as a caller gets it: to a bot, one marked `outside` has its words
+ *  only when it asked for them (RoomSearchParams.outside). */
+export type RoomSearchAnswerHit = Omit<RoomSearchHit, 'marks' | 'title' | 'snippet'> & Partial<Pick<RoomSearchHit, 'title' | 'snippet'>>;
 
 export interface RoomSearchResult {
   ok: true;
   workspaceId: string;
-  hits: RoomSearchHit[];
+  hits: RoomSearchAnswerHit[];
   /** Pass back as `before` for older hits. */
   nextBefore: number;
   /** More hits are older than this page. */
   hasMore: boolean;
+  /** The chat file could not be read, or not all of it: cards of up to then
+   *  (absent: of any time) may be missing. Absent: nothing is known missing. */
+  incomplete?: { upTo?: number };
 }
 
 export interface RoomThreadsParams { workspaceId?: string; }

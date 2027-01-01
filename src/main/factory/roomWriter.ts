@@ -644,6 +644,7 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
     ...(typeof c.changedSeq === 'number' && Number.isSafeInteger(c.changedSeq) && c.changedSeq > c.seq ? { changedSeq: c.changedSeq } : {}),
     ...(c.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
     ...(marks ? { marks } : {}),
+    ...(c.clean === true && actor.kind === 'bot' ? { clean: true as const } : {}),
     ...(work ? { work } : {}),
     ...(routineRun ? { routineRun } : {}),
   };
@@ -724,6 +725,8 @@ export interface RoomCardInput {
   /** RoomCard.marks of the bot's words this card repeats, or null when they
    *  had none. Absent on a bot's card: its live conversation's. */
   marks?: CardMarks | null;
+  /** RoomCard.clean: the caller decided it. Only for the bot's own words. */
+  clean?: boolean;
   /** RoomCard.routineRun as it was when the post began, or null when there
    *  was none. Absent on a bot's card: its running turn's. */
   routineRun?: CardRoutineRun | null;
@@ -795,6 +798,14 @@ const WORK_THREAD_RE = /^(?:task|handoff|plan|report):/;
 
 export function isWorkThread(threadId: ThreadId): boolean {
   return WORK_THREAD_RE.test(threadId);
+}
+
+/** Whether a card is known to hold no outside text: the owner's own message, a
+ *  bot's words stamped so, or a line of wmux's with nobody's words in it. */
+export function knownClean(c: Pick<RoomCard, 'kind' | 'actor' | 'notice' | 'clean' | 'origin' | 'marks'>): boolean {
+  if (isGuestSourcedCard(c)) return false;
+  if (c.actor.kind === 'human') return c.kind === 'human' && !c.marks;
+  return c.actor.kind === 'bot' ? c.clean === true : WORDLESS_NOTICES.has(c.notice?.code ?? '');
 }
 
 function cardId(): string {
@@ -1077,6 +1088,7 @@ export class RoomWriter {
       ...(fromGuestTurn ? { origin: 'guest' as const } : {}),
       ...(input.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
       ...(marks ? { marks } : {}),
+      ...(input.clean === true && actor.kind === 'bot' ? { clean: true as const } : {}),
       ...(work ? { work } : {}),
       ...(routineRun ? { routineRun } : {}),
       ...(extra?.replyTo ? { replyTo: extra.replyTo } : {}),
@@ -1553,7 +1565,7 @@ export class RoomWriter {
    *  when given. Matched on the redacted text, so a stored bot secret is
    *  never found by its value. Guest cards are left out unless `guests` is
    *  set, as in `read`, and so are the cards `dmReader` does not read there. */
-  search(workspaceId: string, terms: readonly string[], opts: { before?: number; limit?: number; guests?: boolean; dmReader?: string; turnThread?: ThreadId | null; owner?: boolean } = {}): { hits: RoomSearchHit[]; nextBefore: number; hasMore: boolean } {
+  search(workspaceId: string, terms: readonly string[], opts: { before?: number; limit?: number; guests?: boolean; dmReader?: string; turnThread?: ThreadId | null; owner?: boolean } = {}): { hits: RoomSearchHit[]; nextBefore: number; hasMore: boolean; incomplete?: { upTo?: number } } {
     const state = this.room(workspaceId);
     const before = typeof opts.before === 'number' && Number.isFinite(opts.before) ? opts.before : Infinity;
     if (!state || terms.length === 0) return { hits: [], nextBefore: 0, hasMore: false };
@@ -1575,9 +1587,10 @@ export class RoomWriter {
         hasMore = true;
         break;
       }
-      hits.push({ seq: c.seq, cardId: c.id, threadId: c.threadId, kind: c.kind, at: c.at, actor: c.actor, title, snippet, ...(c.marks ? { marks: c.marks } : {}) });
+      hits.push({ seq: c.seq, cardId: c.id, threadId: c.threadId, kind: c.kind, at: c.at, actor: c.actor, title, snippet, ...(c.marks ? { marks: c.marks } : {}), ...(opts.dmReader && !knownClean(c) ? { outside: true as const } : {}) });
     }
-    return { hits, nextBefore: hits[hits.length - 1]?.seq ?? 0, hasMore };
+    const lost = state.unreadable ? { incomplete: {} } : state.lostUpTo > 0 ? { incomplete: { upTo: state.lostUpTo } } : {};
+    return { hits, nextBefore: hits[hits.length - 1]?.seq ?? 0, hasMore, ...lost };
   }
 
   summary(workspaceId: string, threadId: ThreadId): ThreadSummary {

@@ -78,6 +78,8 @@ export interface Handoff {
   /** Main-written: the marks of the bot's conversation when it wrote this (an
    *  answer: its question's), for the cards that repeat its title later. */
   marks?: CardMarks;
+  /** A question's: RoomCard.clean of its words. */
+  clean?: true;
   /** dispatch: the bots that take the work after the addressee, in order
    *  (a relay). Named by a coordinator only; see HandoffSendParams.next. */
   next?: string[];
