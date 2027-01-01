@@ -8898,11 +8898,13 @@ export class WebTerminalServer {
     return this.json(res, 200, {
       pending: listed.pending.filter(visible).map((r) => {
         const withheld = this.textWithheld(r);
-        return approvalWire(withheld ? { ...withoutAnswer(r), viewOnly: true } : this.deviceView(principal, r), caps, otherMaxCells(r), {
+        // One that could be answered here takes a deny still; any other stays as it is.
+        const denyOnly = withheld && r.channel === 'native-rpc';
+        return approvalWire(denyOnly ? { ...withoutAnswer(r), viewOnly: true } : this.deviceView(principal, r), caps, otherMaxCells(r), {
           text: withheld ? undefined : approvals.nativeRequestText?.(r.id),
           mayDeny: this.mayInput(principal),
           // Shown in full, this one could be allowed here.
-          needsAccess: withheld && !r.viewOnly,
+          needsAccess: denyOnly,
         });
       }),
       recentlyResolved: listed.recentlyResolved.filter(visible).filter(answeredHere).map((r) => approvalWire(this.deviceView(principal, r), caps)),

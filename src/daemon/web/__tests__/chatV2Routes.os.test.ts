@@ -353,6 +353,11 @@ describe('phone chat routes for a chat-v2 record', () => {
     // The grant would show it, but not make it one to allow here.
     approvals[0] = { ...approvals[0], channel: 'none', viewOnly: true };
     expect((await look(false)).row).toMatchObject({ reason: 'Answer this at the computer, or deny it here.' });
+    // With phone decisions off nothing is taken here, a deny neither.
+    delete approvals[0].viewOnly;
+    const off = (await look(false)).row;
+    expect(off).toMatchObject({ summary: 'short…' });
+    expect(off).not.toHaveProperty('reason');
   });
 
   it('ignores a claude approval of another conversation or an earlier load', async () => {
