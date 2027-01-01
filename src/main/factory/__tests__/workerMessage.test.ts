@@ -145,8 +145,12 @@ describe('worker_message', () => {
     it('a bot that answers a waiting worker of a listed task without the line is told of it; others hear nothing', async () => {
       expect((await send(listed({ filesAdded: [{ files: ['docs'], at: 1 }] }), 'go ahead')).result.note).toMatch(/src, docs.*"add files: path, path"/);
       const read = (await send(listed({ filesShown: true }), 'go ahead')).result.note;
-      expect(read).toMatch(/cannot add to it by yourself.*Create PR/);
-      expect(read).not.toContain('add files:');
+      expect(read).toMatch(/"add files: path, path".*they are asked first/);
+      expect(read).not.toContain('Create PR');
+      // No card comes from a turn with outside text.
+      const outside = (await send(listed({ filesShown: true }), 'go ahead', { senderTainted: () => true })).result.note;
+      expect(outside).toMatch(/cannot add to it by yourself.*Create PR/);
+      expect(outside).not.toContain('add files:');
       expect((await send(row({ status: 'working', dispatch: { ...BASE, files: ['src'] } }), 'go ahead')).result.note).toBeUndefined();
       expect((await send(row(), 'go ahead')).result.note).toBeUndefined();
     });

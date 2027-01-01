@@ -983,6 +983,18 @@ describe('a research task (scratch folder, no worktree)', () => {
     deliver = false;
     expect(await resume()).not.toHaveProperty('note');
     expect(addFiles).toHaveBeenCalledTimes(1);
+    // A list the owner read: they are asked about the files, and their yes adds them.
+    deliver = true;
+    tainted = false;
+    Object.assign(listed.dispatch, { filesShown: true });
+    const askWords = vi.fn((): { why: string } | { permit: string } => ({ why: 'the owner is asked' }));
+    Object.assign(ports, { askWords });
+    expect(await resume()).toMatchObject({ ok: false, code: 'not_now', message: 'the owner is asked' });
+    expect(askWords).toHaveBeenCalledWith(BOT, TASK, 'go on\nadd files: docs', { files: ['docs'], clean: true, taskTainted: true });
+    askWords.mockReturnValue({ permit: grantKeyPermit({ botId: BOT, items: [{ kind: 'files', id: '[]' }], fingerprint: 'f' }) });
+    expect(await resume()).toMatchObject({ ok: true, note: expect.stringContaining('Added') });
+    expect(addFiles).toHaveBeenCalledTimes(2);
+    __resetKeyPermitsForTesting();
     await settled(store);
   });
 

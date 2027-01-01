@@ -251,6 +251,12 @@ describe('a key that asks first', () => {
     }
   });
 
+  it('says which files a message adds to what its task may change', async () => {
+    setApprovalsApiForTests(fakeApi([asked({ tainted: false, keyUse: { ...use, keys: [], also: undefined, connections: [], tool: 'worker_message', above: [{ code: 'addsFiles', names: ['docs/a.md', 'lib/*.ts'] }] } })]));
+    await render(createElement(ApprovalAnswers, { card: card(), t }));
+    expect(container.querySelector('[data-key-use-above="addsFiles"]')?.textContent).toBe('room.approval.keyUse.addsFiles(files=docs/a.md, lib/*.ts)');
+  });
+
   it('shows the keys, where the connections lead and each task\'s whole text as plain text; Allow once echoes what was shown', async () => {
     const api = fakeApi([asked()]);
     setApprovalsApiForTests(api);

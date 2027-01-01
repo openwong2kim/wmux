@@ -5362,7 +5362,7 @@ bot-authored), checked before anything else; no input grant. Every answer is
 
 #### Room card notice codes
 
-A system card's `notice.code`, an approval card's (`key.ask`, `start.ask`, `message.ask`, `resume.ask`) and a question card's (`gate.stopped`) is one of these. The desktop words the card's
+A system card's `notice.code`, an approval card's (`key.ask`, `start.ask`, `message.ask`, `resume.ask`, `files.ask`) and a question card's (`gate.stopped`) is one of these. The desktop words the card's
 title from the code with the English template below, `{name}` being the
 card's arg of that name; it carries the same templates in every language it
 ships. A card's `body` is served as written: show it as is. A code a later
@@ -5423,6 +5423,7 @@ worded (the values listed); a value not listed means the English `title`.
 | `start.ask` | `bot` string | `Let {bot} start this task?` | The same card for a start from a conversation that read both outside text and the owner's connected folders. Answered on the computer only. |
 | `message.ask` | `bot` string | `Let {bot} send this to its worker?` | As `start.ask`, for a message to a running worker. |
 | `resume.ask` | `bot` string | `Let {bot} resume its worker with this?` | As `start.ask`, for resuming a stopped worker with words. |
+| `files.ask` | `bot` string | `Let {bot} add files to what this task may change?` | The same card for a message to a task's worker that adds files to the list agreed before the task started. Answered on the computer only. |
 | `approval.onCard` | `count` number | `Not approved yet: this request started from outside text and is approved on its card`<br>`Nothing approved yet: {count} of these requests started from outside text and are approved on their cards` | Under the owner's typed approval that approved nothing. The second title with `count` above 1. `replyTo`: the (first) request's card. |
 | `budget.held` | `bot` string, `until` number | `Queued: {bot} is out of turns` | `until`: when it has turns again. |
 | `bot.usageLimit` | `bot` string, `until` number | `{bot} hit its usage limit; it picks up again at {time}` | `{time}` is `until`. |

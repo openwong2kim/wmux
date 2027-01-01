@@ -16,8 +16,9 @@
 //
 // Why a start is asked about is its caller's (AskReason): what it is about, the
 // lines right above the buttons, what the permit is for, and when the question
-// has no answer any more. There are two: a key that asks before each use
-// (keyReason), and a conversation that holds both outside text and what the bot
+// has no answer any more. There are three: a key that asks before each use
+// (keyReason), a message that adds files to a task whose list the owner read
+// (filesReason), and a conversation that holds both outside text and what the bot
 // read in the owner's connected folders (leaveReason): the task's text could
 // carry the one out because the other said so.
 //
@@ -32,6 +33,7 @@ import path from 'node:path';
 import type { BotBinding } from '../../shared/bot';
 import type { ApprovalKeyUse, KeyUseClosed } from '../../shared/botApproval';
 import type { Connector } from '../../shared/botConnector';
+import { ADD_FILES_PREFIX, shownPath } from '../../shared/agreedFiles';
 import { hasHiddenText } from '../../shared/botTextScan';
 import { UNKNOWN_FOLDER, parseThreadId, type CardNotice, type ThreadId } from '../../shared/room';
 import type { HeldFanoutArgs } from '../../shared/wake';
@@ -47,6 +49,7 @@ import type { SecretUseLog } from './vaultLog';
 import { homeShortPath } from './botCreate';
 import { conversationRemembers, foldersOfWords } from './conversationMarks';
 import { ownRepoOfTask } from './ownRepo';
+import type { AddsFiles } from './taskFiles';
 import { conversationHoldsBoth, routineHoldsBoth } from './wakeTaint';
 
 export const KEY_ASKS_FILENAME = 'key-asks.json';
@@ -164,6 +167,20 @@ export function leaveReason(a: { bot: { name: string }; folders: readonly string
   };
 }
 
+/** A message of the bot's adds files to what a task may change, and the owner
+ *  read that task's list on a card (taskFiles.ts). */
+export function filesReason(a: { bot: { name: string }; files: readonly string[] }): AskReason {
+  return {
+    items: [{ kind: 'files', id: JSON.stringify(a.files) }],
+    subject: 'a message that adds to the files a task may change, when they read its list on a card',
+    title: `Let ${a.bot.name} add files to what this task may change?`,
+    notice: { code: 'files.ask', args: { bot: a.bot.name } },
+    keys: [],
+    above: [{ code: 'addsFiles', names: a.files.map(shownPath) }],
+    closedNow: () => null,
+  };
+}
+
 /** Several reasons to ask about one start: one question, whose yes is for all
  *  of them. The first gives the title; a line two of them bring stands once;
  *  it ends when any of them has no answer any more. */
@@ -241,23 +258,27 @@ export class KeyAsks {
 
   /** Words of the bot to a worker of its: null, they go as they are; `permit`,
    *  the owner's yes to exactly these, to be taken when they go; `why`, they do
-   *  not go now (the owner is asked). */
-  words(botId: string, w: WorkerWords, task: WordsTask): { permit: string } | { why: string } | null {
+   *  not go now (the owner is asked). `adds`: they add files only with a yes. */
+  words(botId: string, w: WorkerWords, task: WordsTask, adds?: AddsFiles): { permit: string } | { why: string } | null {
     const ownRepo = ownRepoOfTask(botId, task);
     const refused = routineHoldsBoth(botId, ownRepo);
     if (refused) return { why: refused };
     const both = conversationHoldsBoth(botId, ownRepo);
-    if (!both) return null;
+    if (!both && !adds) return null;
     const bot = this.ports.bot?.(botId) ?? null;
-    if (!bot) return { why: 'wmux cannot ask the owner about these words now' };
+    if (!bot) return both ? { why: 'wmux cannot ask the owner about these words now' } : null;
+    const from = foldersOfWords(botId) ?? (both ? [UNKNOWN_FOLDER] : null);
     const a: KeyAskInput = {
-      bot: bot.binding, words: w, from: foldersOfWords(botId) ?? [UNKNOWN_FOLDER], connectors: [], reason: leaveReason({ bot, folders: both.folders, remembered: conversationRemembers(botId), tool: w.tool }),
-      request: { args: { titles: [task.title], preset: task.preset ?? '' }, tainted: true, guest: false },
+      bot: bot.binding, words: w, ...(from ? { from } : {}), connectors: [],
+      reason: both ? leaveReason({ bot, folders: both.folders, remembered: conversationRemembers(botId), tool: w.tool }) : filesReason({ bot, files: adds?.files ?? [] }),
+      request: { args: { titles: [task.title], preset: task.preset ?? '' }, tainted: both !== null || adds?.taskTainted !== false, guest: false },
       ...(task.repoKey ? { repo: task.repoKey } : {}),
       tasks: [{ title: task.title, text: w.text.trim() }],
     };
     const permit = this.permitFor(a);
-    return permit ? { permit } : { why: this.ask(a) };
+    if (permit) return { permit };
+    if (both) return { why: this.ask(a) };
+    return adds?.clean ? { why: `${this.ask(a)}. Without its "${ADD_FILES_PREFIX.trim()}" line a message goes at once` } : null;
   }
 
   /** Put the question to the owner. What the bot is told: its fan-out did
@@ -328,10 +349,13 @@ export class KeyAsks {
     if (a.words) {
       // The conversation that hears of it may be another one (a new one, a
       // routine's own): it gets the words, and where they come from.
-      const inline = Buffer.byteLength(JSON.stringify(a.words.text)) <= NOTICE_WORDS_BYTES;
+      // A notice that carries them counts as outside text, and a task started
+      // from clean input takes no message from such a turn: from a clean one
+      // they are named, not repeated.
+      const inline = a.request.tainted && Buffer.byteLength(JSON.stringify(a.words.text)) <= NOTICE_WORDS_BYTES;
       this.tell(a, r.requestId, 'allowed', `The owner allowed your words to the worker of ${titles(a.tasks.map((t) => t.title))}, once.`,
         `Send them now with ${a.words.tool}, task ${a.words.taskId}, and exactly ${inline ? 'the text below' : 'the text you gave before'}; other words are a new question to them.`,
-        { ...(inline ? { detail: a.words.text.trim() } : {}), taskId: a.words.taskId, readFolders: foldersInNotice(a.from ?? []) });
+        { ...(inline ? { detail: a.words.text.trim() } : {}), taskId: a.words.taskId, ...(a.from ? { readFolders: foldersInNotice(a.from) } : {}) });
       return { ok: true, held: true };
     }
     try {
@@ -478,8 +502,8 @@ export function setKeyAsks(next: KeyAsks | null): void {
 }
 
 /** KeyAsks.words where the questions run; where they do not, words that would
- *  need one do not go. */
-export function askWorkerWords(botId: string, w: WorkerWords, task: WordsTask): { permit: string } | { why: string } | null {
-  if (current) return current.words(botId, w, task);
+ *  need one do not go (those that only add files go, and add none). */
+export function askWorkerWords(botId: string, w: WorkerWords, task: WordsTask, adds?: AddsFiles): { permit: string } | { why: string } | null {
+  if (current) return current.words(botId, w, task, adds);
   return conversationHoldsBoth(botId, ownRepoOfTask(botId, task)) ? { why: 'wmux cannot ask the owner about these words now' } : null;
 }

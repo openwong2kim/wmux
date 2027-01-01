@@ -133,6 +133,8 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'start.ask': bodied('start.ask', { bot: 'string' }),
   'message.ask': bodied('message.ask', { bot: 'string' }),
   'resume.ask': bodied('resume.ask', { bot: 'string' }),
+  // A bot's message adds files to a task whose list the owner read.
+  'files.ask': bodied('files.ask', { bot: 'string' }),
   // The owner's typed words reached a request that is approved on its card only
   // (approvals.ts); the card answers the first one's (`replyTo`).
   'approval.onCard': { args: { count: 'number' }, titles: [k('approval.onCard'), `${k('approval.onCard')}.many`] },

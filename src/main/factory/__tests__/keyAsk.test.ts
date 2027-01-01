@@ -9,7 +9,7 @@ import type { BotBinding, BotProfile } from '../../../shared/bot';
 import type { Connector } from '../../../shared/botConnector';
 import type { LedgerEntry } from '../../../shared/ledger';
 import { ApprovalService, KEY_ASKS_PER_BOT, type ApprovalWake } from '../approvals';
-import type { BotNoticeInput } from '../botNotices';
+import { botNoticeDraft, type BotNoticeInput } from '../botNotices';
 import { setConnectorStore, type ConnectorStore } from '../connectorStore';
 import { __resetConversationMarksForTesting, noteConversationSaved, noteFoldersShown, setConversationMarkSaver, setSavedTextFolders, startConversation } from '../conversationMarks';
 import { KeyAsks, joinReasons, keyAskFingerprint, keyReason, setKeyAsks, type KeyAskInput } from '../keyAsk';
@@ -605,6 +605,69 @@ describe('a key that asks first', () => {
       expect(await say(text.replace('docs/a.md', 'docs/b.md'))).toMatchObject({ ok: false, code: 'not_now' });
       expect(await say(text)).toMatchObject({ ok: true, note: expect.stringContaining('docs/a.md, lib/*.ts') });
       expect(addFiles).toHaveBeenCalledExactlyOnceWith('wtask-1', ['docs/a.md', 'lib/*.ts']);
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('a clean turn\'s message for a list the owner read raises a card naming the files it adds; their yes, in a clean turn, adds them once', async () => {
+    const r = rig();
+    const { svc, asks } = r.start();
+    setConversationMarkSaver(async () => undefined);
+    let tainted = false;
+    let origin: Record<string, unknown> = { kind: 'bot', botId: BOT.botId, tainted: false };
+    const addFiles = vi.fn(async () => null);
+    const submit = vi.fn(async () => true);
+    const say = (text: string) => deliverWorkerMessage({
+      row: () => ({ id: 'wtask-1', taskWorkspaceId: 'ws-t', title: 'Fix', status: 'input_required', dispatch: { origin, files: ['src'], filesShown: true } }) as unknown as LedgerEntry,
+      livePane: async () => 'pty-1', submit, botName: () => 'Desk', addFiles, senderTainted: () => tainted, senderConversationTainted: () => tainted,
+      senderSignedIn: () => false, senderWakeId: () => 'w-1', guestOfWake: () => false, noteFolders: async () => true, askWords: (...a) => asks.words(...a),
+    }, new WorkerMessageLimiter(), BOT.botId, { taskId: 'wtask-1', text });
+    const allow = (): void => {
+      const [card] = pending(svc);
+      svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop');
+    };
+    try {
+      startConversation(BOT.botId, { tainted: false, signedIn: false }, { fresh: true });
+      const text = 'Yes, go on.\nadd files: docs/a.md, lib/*.ts';
+      expect(await say(text)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('Without its "add files:" line a message goes at once') });
+      expect(await say(text)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('already') });
+      expect(submit).not.toHaveBeenCalled();
+      expect(pending(svc)).toHaveLength(1);
+      const [card] = pending(svc);
+      expect(card.keyUse).toMatchObject({ keys: [], tool: 'worker_message', tasks: [{ title: 'Fix', text }], above: [{ code: 'addsFiles', names: ['docs/a.md', 'lib/*.ts'] }] });
+      expect(r.rooms.get(WS, card.cardId as string)?.notice).toEqual({ code: 'files.ask', args: { bot: 'Desk' } });
+      // Other words of the bot's need no yes.
+      expect(await say('Wait for the owner.')).toMatchObject({ ok: true });
+      allow();
+      // The turn it wakes stays clean: a task started from clean input takes
+      // its message from no other.
+      const told = r.notices.at(-1) as BotNoticeInput;
+      expect(told.body).toContain('exactly the text you gave before');
+      expect(told).not.toHaveProperty('readFolders');
+      expect(botNoticeDraft(told, 1)?.payload).not.toHaveProperty('tainted');
+      expect(await say(text.replace('docs/a.md', 'docs/b.md'))).toMatchObject({ ok: false, code: 'not_now' });
+      expect(await say(text)).toMatchObject({ ok: true, note: expect.stringContaining('Added') });
+      expect(addFiles).toHaveBeenCalledExactlyOnceWith('wtask-1', ['docs/a.md', 'lib/*.ts']);
+      // The yes was for one time.
+      expect(await say(text)).toMatchObject({ ok: false, code: 'not_now' });
+
+      // A task started from outside text: its title may be outside text, so
+      // the notice is marked, and the yes still counts in the turn it wakes.
+      svc.decide({ requestId: pending(svc)[0].requestId, decision: 'deny' }, 'desktop');
+      svc.decide({ requestId: pending(svc)[0].requestId, decision: 'deny' }, 'desktop');
+      origin = { ...origin, tainted: true };
+      const more = 'add files: docs/c.md';
+      expect(await say(more)).toMatchObject({ ok: false, code: 'not_now' });
+      allow();
+      expect(botNoticeDraft(r.notices.at(-1) as BotNoticeInput, 1)?.payload).toMatchObject({ tainted: true, detail: more });
+      tainted = true;
+      expect(await say(more)).toMatchObject({ ok: true, note: expect.stringContaining('docs/c.md') });
+      // Outside text raises no card of its own.
+      expect(await say('add files: docs/d.md')).toMatchObject({ ok: true, note: expect.stringMatching(/added nothing: .*outside text/) });
+      expect(pending(svc)).toHaveLength(0);
+      expect(addFiles).toHaveBeenCalledTimes(2);
     } finally {
       setConversationMarkSaver(null);
       __resetConversationMarksForTesting();

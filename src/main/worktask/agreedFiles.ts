@@ -172,9 +172,8 @@ function outsideFilesText(input: AgreedFilesInput, paths: readonly string[], cou
     : `set your ledger row to input_required and name the paths and why. The bot can allow them with worker_message and a line of its own in the message: "${ADD_FILES_PREFIX}path, path". Then run task_push again`;
   return `not pushed: this task may change only ${listed(input.files)}, and the branch also changes ${paths.join(', ')}${more}. `
     + `Take those changes out: a new commit that puts the files back as they are in ${restore} is enough, then run task_push again. `
-    + (input.ownerRead
-      ? `The owner read that list before the task started, so neither you nor the bot can add to it. If the job needs those changes, ${input.ended ? 'say so in your last reply' : 'set your ledger row to input_required and say so'}, for the bot to tell the owner: ${OWNER_BUTTON}.`
-      : `If the job needs them, ask the bot that started this task: ${ask}. If the bot answers that it cannot add them, do not ask again: ${OWNER_BUTTON}.`);
+    + (input.ownerRead ? 'The owner read that list before the task started, so wmux asks them before it adds to it. ' : '')
+    + `If the job needs them, ask the bot that started this task: ${ask}. If the bot answers that it cannot add them, do not ask again: ${OWNER_BUTTON}.`;
 }
 
 function listed(files: readonly string[]): string {
