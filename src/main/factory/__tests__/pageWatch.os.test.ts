@@ -1101,6 +1101,34 @@ describe('PageWatch', () => {
     expect([r.said, r.w.view(ID)?.stuck]).toEqual([['stuck'], true]);
   });
 
+  it('what could not be said is said the next time', async () => {
+    const said: string[] = [];
+    let up = false;
+    const tell: PageWatchDeps['tell'] = (_id, what) => { if (!up) throw new Error('no room'); said.push(what.kind); };
+    const r = rig(whole, { tell });
+    r.state.page = down('status');
+    await r.w.look();
+    up = true;
+    await r.after(HOUR);
+    await r.after(HOUR);
+    expect(said).toEqual(['unreadable']);
+    another();
+    said.length = 0;
+    const often = rig(whole, { tell });
+    await often.w.look();
+    for (let i = 0; i < PAGE_WATCH.WAKES_A_DAY; i++) {
+      await often.after(HOUR);
+      await often.turn(`A\nB\nNews ${'abcdef'[i]}`);
+      await often.end();
+    }
+    up = false;
+    await often.turn('A\nB\nNews g');
+    up = true;
+    await often.after(MIN);
+    await often.after(MIN);
+    expect(said).toEqual(['busy']);
+  });
+
   it('that a page is too long is said also after it could not be read for another reason', async () => {
     const r = rig({ ...whole, word: 'Sold out', gone: true });
     r.state.page = down('status');
