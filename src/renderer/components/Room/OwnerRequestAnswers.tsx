@@ -14,7 +14,7 @@
 // terminal sign-in and checks it, a website opens its login page in a
 // browser pane for the owner (nothing is filled in). Main closes the card
 // and tells the bot once the owner is signed in.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { RoomCard } from '../../../shared/room';
 import type { LoginService } from '../../../shared/botSecret';
 import { BOT_SECRET_LIMITS } from '../../../shared/botSecret';
@@ -90,57 +90,49 @@ function useAskedKey(card: RoomCard, port: BotSecretPort): AskedKey {
   return key;
 }
 
-export function SecretRequestDialog({ card, t, onClose, onDecline, port = getBotSecretPort() }: {
-  card: RoomCard;
+/** Where the owner enters a key: what it is (`children`), its value, and what
+ *  `save` refused. */
+export function KeyDialog({ title, description, children, t, save: store, onDecline, onClose }: {
+  title: string;
+  description: string;
+  children: ReactNode;
   t: T;
-  onClose: () => void;
+  /** Null once it is stored, else why not. */
+  save: (value: string) => Promise<string | null>;
   /** I don't have this key: null once it is done, else why not. Absent when
    *  it is not offered. */
   onDecline?: () => Promise<string | null>;
-  port?: BotSecretPort;
+  onClose: () => void;
 }): React.ReactElement {
-  const botName = useBotName(card, t);
-  const name = card.refs?.secretName ?? '';
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const tooShort = value.length < BOT_SECRET_LIMITS.VALUE_MIN;
-  const save = async () => {
-    if (busy || tooShort) return;
-    const sent = value;
+  const run = async (act: () => Promise<string | null>) => {
     // The value leaves the renderer here and is not kept.
     setValue('');
     setBusy(true);
     setError(null);
+    let failed: string | null;
     try {
-      const r = await port.set({ name, value: sent, workspaceId: card.workspaceId, cardId: card.id });
-      if (r.ok) onClose();
-      else setError(secretErrorText(r, t));
+      failed = await act();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
+      failed = err instanceof Error ? err.message : String(err);
     }
-  };
-  const decline = async () => {
-    if (busy || !onDecline) return;
-    setValue('');
-    setBusy(true);
-    setError(null);
-    const failed = await onDecline();
     setBusy(false);
     if (failed === null) onClose();
     else setError(failed);
   };
+  const save = async () => {
+    if (!busy && !tooShort) await run(() => store(value));
+  };
   return (
     <Dialog onClose={() => { setValue(''); onClose(); }} width={460} initialFocusRef={inputRef} data-testid="secret-request-dialog">
-      <DialogHeader title={t('botSecret.dialogTitle')} description={t('botSecret.dialogDesc', { bot: botName })} closeLabel={t('botSecret.close')} />
+      <DialogHeader title={title} description={description} closeLabel={t('botSecret.close')} />
       <DialogBody>
         <div className="flex flex-col gap-3">
-          <Detail label={t('botSecret.what')}>{card.title}</Detail>
-          {card.body && <Detail label={t('botSecret.why')}>{card.body}</Detail>}
-          <Detail label={t('botSecret.envName')} mono>{name}</Detail>
+          {children}
           <Field label={t('botSecret.value')} description={t('botSecret.valueHint', { min: BOT_SECRET_LIMITS.VALUE_MIN })} layout="stacked">
             <KeyInput
               ref={inputRef}
@@ -163,10 +155,32 @@ export function SecretRequestDialog({ card, t, onClose, onDecline, port = getBot
       </DialogBody>
       <DialogFooter>
         <Button variant="ghost" size="md" disabled={busy} onClick={() => { setValue(''); onClose(); }}>{t('botSecret.cancel')}</Button>
-        {onDecline && <Button variant="secondary" size="md" disabled={busy} data-testid="secret-request-decline-dialog" onClick={() => void decline()}>{t('botSecret.decline')}</Button>}
+        {onDecline && <Button variant="secondary" size="md" disabled={busy} data-testid="secret-request-decline-dialog" onClick={() => void run(onDecline)}>{t('botSecret.decline')}</Button>}
         <Button variant="primary" size="md" disabled={busy || tooShort} data-testid="secret-request-save" onClick={() => void save()}>{t('botSecret.save')}</Button>
       </DialogFooter>
     </Dialog>
+  );
+}
+
+export function SecretRequestDialog({ card, t, onClose, onDecline, port = getBotSecretPort() }: {
+  card: RoomCard;
+  t: T;
+  onClose: () => void;
+  onDecline?: () => Promise<string | null>;
+  port?: BotSecretPort;
+}): React.ReactElement {
+  const botName = useBotName(card, t);
+  const name = card.refs?.secretName ?? '';
+  const save = async (value: string) => {
+    const r = await port.set({ name, value, workspaceId: card.workspaceId, cardId: card.id });
+    return r.ok ? null : secretErrorText(r, t);
+  };
+  return (
+    <KeyDialog title={t('botSecret.dialogTitle')} description={t('botSecret.dialogDesc', { bot: botName })} t={t} save={save} onDecline={onDecline} onClose={onClose}>
+      <Detail label={t('botSecret.what')}>{card.title}</Detail>
+      {card.body && <Detail label={t('botSecret.why')}>{card.body}</Detail>}
+      <Detail label={t('botSecret.envName')} mono>{name}</Detail>
+    </KeyDialog>
   );
 }
 

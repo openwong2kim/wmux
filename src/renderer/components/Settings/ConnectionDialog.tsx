@@ -132,11 +132,13 @@ export function draftOf(f: Form, id?: string): ConnectorDraft {
   };
 }
 
-export function ConnectionDialog({ t, bots, editing, initialDraft, presetBotId, onClose, port = getBotConnectorPort() }: {
+export function ConnectionDialog({ t, bots, editing, replaceKey, initialDraft, presetBotId, onClose, port = getBotConnectorPort() }: {
   t: T;
   bots: readonly FactoryBotRow[];
   /** The connection to edit; absent to add one. */
   editing?: ConnectorView;
+  /** Opens with the field of this key of it, to enter it again. */
+  replaceKey?: string;
   initialDraft?: ConnectorDraft;
   /** Add from a bot's profile: the scope starts as that bot. */
   presetBotId?: string;
@@ -144,7 +146,10 @@ export function ConnectionDialog({ t, bots, editing, initialDraft, presetBotId, 
   port?: BotConnectorPort;
 }): React.ReactElement {
   const start = (): Form => {
-    if (editing) return formOf(editing, editing.preset ?? 'custom');
+    if (editing) {
+      const f = formOf(editing, editing.preset ?? 'custom');
+      return { ...f, keys: f.keys.map((k) => (k.secret === replaceKey ? { ...k, replacing: true } : k)) };
+    }
     const f = formOf(initialDraft ?? customConnectorDraft(), initialDraft?.preset ?? 'custom');
     return presetBotId ? { ...f, scope: 'bots', botIds: [presetBotId] } : f;
   };
@@ -152,6 +157,7 @@ export function ConnectionDialog({ t, bots, editing, initialDraft, presetBotId, 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const keyRef = useRef<HTMLInputElement>(null);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((cur) => ({ ...cur, [k]: v }));
   const stored = useMemo(() => new Set(editing ? editing.secrets.map((s) => s.secret).filter((n) => !editing.missingKeys.includes(n)) : []), [editing]);
   const usedBy = editing ? (editing.scope.kind === 'all' ? bots.filter((b) => !editing.offFor.includes(b.bot.id)).length : editing.scope.botIds.length) : 0;
@@ -257,7 +263,7 @@ export function ConnectionDialog({ t, bots, editing, initialDraft, presetBotId, 
   const area = `w-full rounded-[6px] border border-[var(--line)] focus:border-[var(--line-strong)] bg-transparent px-2 py-1.5 font-mono text-[12px] text-[var(--text-main)] outline-none ${FOCUS_RING}`;
 
   return (
-    <Dialog onClose={close} width={460} initialFocusRef={nameRef} data-testid="connection-dialog">
+    <Dialog onClose={close} width={460} initialFocusRef={replaceKey ? keyRef : nameRef} data-testid="connection-dialog">
       <DialogHeader
         title={t(editing ? 'settings.factory.connections.editTitle' : 'settings.factory.connections.addTitle')}
         description={t('settings.factory.connections.dialogDesc')}
@@ -376,6 +382,7 @@ export function ConnectionDialog({ t, bots, editing, initialDraft, presetBotId, 
                     </span>
                   ) : (
                     <KeyInput
+                      ref={k.secret === replaceKey ? keyRef : undefined}
                       t={t}
                       aria-label={t('settings.factory.connections.keyValue')}
                       placeholder={t('settings.factory.connections.keyValue')}

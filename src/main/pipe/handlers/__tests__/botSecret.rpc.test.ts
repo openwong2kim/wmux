@@ -391,6 +391,17 @@ describe('a second bot asks for a key stored for the first', () => {
     }
   });
 
+  it('entered again in Settings, a key keeps its bots, Ask me before each use, what it is for and its last use', () => {
+    expect(ownerSetSecretRule({ name: 'NPM_TOKEN', ask: true }, ownerDeps())).toMatchObject({ ok: true });
+    store.markUsed(['NPM_TOKEN'], BOT.botId);
+    const { updatedAt: _at, ...before } = store.list().find((e) => e.name === 'NPM_TOKEN')!;
+    expect(before).toMatchObject({ ask: true, lastUsed: { botId: BOT.botId } });
+    expect(ownerSetSecret({ name: 'NPM_TOKEN', value: 'renewed-walnut-58' }, ownerDeps())).toMatchObject({ ok: true });
+    expect(store.list().find((e) => e.name === 'NPM_TOKEN')).toMatchObject(before);
+    const given = store.release({ names: ['NPM_TOKEN'] }, { actor: 'owner', purpose: 'terminal' });
+    expect(given).toMatchObject({ ok: true, env: { NPM_TOKEN: 'renewed-walnut-58' } });
+  });
+
   it('Settings opens it to every bot; an ended key is not shared from a card', () => {
     const a = ask();
     expect(ownerSetSecretRule({ name: 'NPM_TOKEN', endsAt: 1 }, ownerDeps())).toMatchObject({ ok: true });

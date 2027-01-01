@@ -3403,7 +3403,9 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
   stays hidden: the field shows dots and is not edited in place, one line
   under it says "Key of N lines" with an underlined Clear, and a paste replaces it.
   A stored key file that lost its line breaks says so on its row, in
-  `--text-sub`, in place of "Stored" in its connection.
+  `--text-sub`, in place of "Stored" in its connection. Every key's row has
+  Enter again (secondary), which opens the same dialog, or the connection at
+  that key's field.
 - **Controls:** a 30×18 switch (12px knob) with a 36×24 hit area, a select
   at least 140px wide with a 6px radius; buttons keep their shared sizes
   (26px `sm`, 32px `md`). These sizes apply only to the page's own rows,
