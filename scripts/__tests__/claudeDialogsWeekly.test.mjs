@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import * as askPicker from '../../src/daemon/approvals/askPicker';
 import * as terminalPrompt from '../../src/daemon/approvals/terminalPromptParse';
 import { claudeQuestionsForm } from '../../src/daemon/approvals/askUserQuestion';
-import { ISSUE_TITLE, judgeAll, judgeRun, render, report } from '../lib/claude-dialogs-weekly.mjs';
+import { ISSUE_TITLE, casesToRepeat, judgeAll, judgeRun, render, report } from '../lib/claude-dialogs-weekly.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DIR = path.join(ROOT, 'src/daemon/approvals/__tests__/fixtures/claude-dialogs/2.1.358');
@@ -68,6 +68,18 @@ describe('judging a version', () => {
     }
     expect(judgeAll('2.1.400', [], readers)).toMatchObject({ state: 'not-started' });
     expect(judgeAll('2.1.400', [run('read-show-60x40'), failed('start')], readers)).toMatchObject({ state: 'read' });
+  });
+
+  it('draws again what did not read, also when the first time was cut short', () => {
+    const unfinished = (name) => ({ case: name, run: 'show', cols: 120, calls: [], failed: 'unfinished', screen: [] });
+    const unknown = { ...redrawn('bash-short-down-60x40', (r) => r.replace('tab to amend', 'a to amend')) };
+    const read = run('read-show-60x40');
+    expect(casesToRepeat([read, unknown], readers)).toEqual(['bash-short']);
+    expect(casesToRepeat([read, unknown, unfinished('read'), unfinished('bash-short')], readers)).toEqual(['bash-short']);
+    expect(casesToRepeat([unknown, unknown], readers)).toEqual(['bash-short']);
+    expect(casesToRepeat([read, { ...unfinished('plan'), failed: 'key' }], readers)).toEqual(['plan']);
+    expect(casesToRepeat([read, unfinished('plan')], readers)).toEqual([]);
+    expect(casesToRepeat([unfinished('read'), { ...unfinished('plan'), failed: 'start' }], readers)).toEqual([]);
   });
 
   it('notices a version that redraws every dialog', () => {

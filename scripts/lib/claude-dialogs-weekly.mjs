@@ -71,6 +71,17 @@ export function judgeRun(run, readers) {
 }
 
 /**
+ * The cases to draw once more before they count, since a slow runner can spoil
+ * a screen: every one with a run that did not read. Not one the check was cut
+ * short before, and none at all when nothing was drawn.
+ */
+export function casesToRepeat(runs, readers) {
+  const judged = runs.map((run) => ({ run, state: judgeRun(run, readers).state }));
+  if (judged.every(({ state }) => state === 'not-drawn')) return [];
+  return [...new Set(judged.filter(({ run, state }) => state !== 'read' && run.failed !== 'unfinished').map(({ run }) => run.case))];
+}
+
+/**
  * The whole set. With no dialog at all the program did not work with the
  * stand-in, which says nothing about its dialogs: `not-started`.
  */

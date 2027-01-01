@@ -22,7 +22,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { judgeAll, judgeRun, render, report } from './lib/claude-dialogs-weekly.mjs';
+import { casesToRepeat, judgeAll, judgeRun, render, report } from './lib/claude-dialogs-weekly.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SIZES = '44x40,60x40,120x40';
@@ -86,9 +86,8 @@ async function check(out, wanted) {
       return { version: err.version ?? wanted ?? '', state: 'not-started', reason: err.message, runs: [] };
     }
     const runs = draw(claude, path.join(out, 'screens'));
-    // A slow runner can spoil a screen: what was not read is drawn again.
-    const again = [...new Set([...runs.values()].filter((run) => judgeRun(run, readers).state !== 'read').map((run) => run.case))];
-    if (again.length > 0 && again.length < new Set([...runs.values()].map((run) => run.case)).size) {
+    const again = casesToRepeat([...runs.values()], readers);
+    if (again.length > 0) {
       for (const [name, run] of draw(claude, path.join(out, 'screens-again'), again)) {
         if (judgeRun(runs.get(name), readers).state !== 'read') runs.set(name, run);
       }
