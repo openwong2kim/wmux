@@ -845,6 +845,7 @@ describe('a daily routine when the time zone changes', () => {
   });
 
   it('a slot kept by an older build in the same zone stays where it is, as far east and west as there are zones', async () => {
+    fs.mkdirSync(path.dirname(routinesPath(dir)), { recursive: true });
     for (const zone of ['Pacific/Kiritimati', 'Pacific/Pago_Pago', 'Pacific/Honolulu', 'Pacific/Auckland', 'UTC']) {
       process.env.TZ = zone;
       clock = new Date(2027, 0, 3, 8).getTime();
