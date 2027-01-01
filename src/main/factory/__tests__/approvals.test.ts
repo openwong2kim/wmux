@@ -921,6 +921,30 @@ describe('a request that started from outside text is approved on its card', () 
     expect(lines()[1]).toMatchObject({ replyTo: one.cardId, notice: { args: { count: 2 } } });
   });
 
+  it.each(['승인', '승인해 줘', 'Zatwierdź', '批准'])('the button\'s own word approves no outside request and says where it is approved; a refusal or a question approves nothing: %s', async (word) => {
+    const r = rig();
+    from(r, { tainted: true });
+    const outside = await r.ask(DEV, { action: 'merge', prNumber: 1, reason: 'x' });
+    r.ownerSays(word);
+    expect(state(r, outside)).toBe('pending');
+    expect(r.writer.read(WS, { limit: 50 }).cards.filter((c) => c.notice?.code === 'approval.onCard')).toHaveLength(1);
+    r.ownerSays('wait, what about the tests?');
+    from(r, { tainted: false });
+    const own = await r.ask(DEV, { action: 'merge', prNumber: 2, reason: 'y' });
+    for (const no of ['승인?', '승인 안 해', '승인하지 마', '승인은 나중에', '승인 전에 테스트 먼저']) {
+      r.ownerSays(no);
+      expect(state(r, own), no).toBe('pending');
+    }
+  });
+
+  it('a clean request above the button\'s word is approved by it', async () => {
+    const r = rig();
+    from(r, { tainted: false });
+    const own = await r.ask(DEV, { action: 'merge', prNumber: 1, reason: 'x' });
+    r.ownerSays('승인');
+    expect(state(r, own)).toBe('approved');
+  });
+
   it('words that approve, or that approve nothing at all, get no such line', async () => {
     const r = rig();
     from(r, { tainted: false });
