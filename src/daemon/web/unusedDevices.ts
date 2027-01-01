@@ -45,7 +45,13 @@ export function unusedWarningDue(state: UnusedState): boolean {
   return state.unusedWarnedAt === undefined && (state.unusedDays ?? 0) >= UNUSED_DAYS_LIMIT + 1 - UNUSED_WARNING_DAYS;
 }
 
-function localDate(ms: number): string {
+/** A warning may ring: only between 9 and 21 o'clock by this computer. A date is counted soon after midnight. */
+export function warningHour(ms: number): boolean {
+  const hour = new Date(ms).getHours();
+  return hour >= 9 && hour < 21;
+}
+
+export function localDate(ms: number): string {
   const d = new Date(ms);
   const two = (n: number): string => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;

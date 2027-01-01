@@ -11,7 +11,7 @@ import { buildUnusedWarningPayload, sendUnusedWarning } from '../unusedPushWarni
 const DAY = 24 * 60 * 60_000;
 let dir: string;
 let clock: number;
-beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-unused-push-')); clock = Date.UTC(2027, 0, 1, 12); });
+beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-unused-push-')); clock = new Date(2027, 0, 1, 12).getTime(); });
 afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
 const apple = (status: number, stage = 'apns') => (): Response => new Response('{}', { status, headers: { 'x-wmux-relay-stage': stage } });
@@ -67,7 +67,8 @@ describe('the warning before an unused phone ends', () => {
     expect(p.sent).toHaveLength(0);
     expect(await p.days(14)).toEqual([]);
     expect(p.sent).toHaveLength(1);
-    expect(p.sent[0]).toMatchObject({ apnsDeviceToken: 'a'.repeat(64), collapseId: 'unused' });
+    expect(p.sent[0]).toMatchObject({ apnsDeviceToken: 'a'.repeat(64), collapseId: expect.stringMatching(/^unused-[0-9a-f]{16}$/) });
+    expect(p.sent[0].collapseId).not.toContain(p.id.slice(0, 8));
     const opened = openPushEnvelope({
       devicePrivateKey: p.keys.privateKey.export({ type: 'pkcs8', format: 'der' }).subarray(-32),
       deviceId: p.id,

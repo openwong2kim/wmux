@@ -292,8 +292,9 @@ describe('DeviceStore: unused devices', () => {
       expect(disk().devices[0].unusedPushAt).toBeUndefined();
     });
 
-    it('★ is to be warned from 14 counted days before its end, each counted day until that is noted', async () => {
+    it('★ is to be warned from 14 counted days before its end, once a day until that is noted', async () => {
       pushEnabled = true;
+      clock = new Date(2027, 0, 1, 12).getTime();
       const asked: Array<[string, number]> = [];
       const s = new DeviceStore({ wmuxDir: dir, now: () => clock, pushEnabled: () => pushEnabled, warnUnused: (id, n) => { asked.push([id, n]); } });
       const phone = await s.mint({ name: 'Phone' });
@@ -318,7 +319,27 @@ describe('DeviceStore: unused devices', () => {
       expect(asked.slice(3)).toEqual([[phone.deviceId, 77]]);
     });
 
+    it('★ is warned by day, though its day is counted soon after midnight', async () => {
+      pushEnabled = true;
+      const warnUnused = vi.fn();
+      const s = new DeviceStore({ wmuxDir: dir, now: () => clock, pushEnabled: () => pushEnabled, warnUnused });
+      const d = await s.mint({ name: 'Phone' });
+      s.registerPush(d.deviceId, PUSH);
+      clock = new Date(2027, 0, 1, 0, 30).getTime();
+      days(s, 77);
+      for (const hour of [1, 8, 21, 23]) {
+        clock = new Date(clock).setHours(hour, 0);
+        s.checkUnused(NONE, null);
+      }
+      expect(warnUnused).not.toHaveBeenCalled();
+      clock = new Date(clock).setHours(9, 0);
+      s.checkUnused(NONE, null);
+      s.checkUnused(NONE, null);
+      expect(warnUnused).toHaveBeenCalledExactlyOnceWith(d.deviceId, 77);
+    });
+
     it('is not to be warned while push is off or a stream is open', async () => {
+      clock = new Date(2027, 0, 1, 12).getTime();
       const warnUnused = vi.fn();
       const s = new DeviceStore({ wmuxDir: dir, now: () => clock, pushEnabled: () => pushEnabled, warnUnused });
       const d = await s.mint({ name: 'Phone' });

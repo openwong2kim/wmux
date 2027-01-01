@@ -3,11 +3,15 @@
  * (web/unusedDevices.ts). A plain banner: nothing in it can be answered, and
  * the app needs to know nothing about it.
  */
+import { createHash } from 'node:crypto';
 import type { PushPayload } from '../../shared/push/pushEnvelope';
 import type { PushSender } from './PushSender';
 
-/** One banner at a time. The same for every phone: the relay and Apple can read it. */
-const COLLAPSE_ID = 'unused';
+/**
+ * Each computer knows a phone by an id of its own, so two computers' banners do
+ * not replace each other. Hashed: the relay and Apple can read a collapse id.
+ */
+const collapseId = (deviceId: string): string => `unused-${createHash('sha256').update(deviceId).digest('hex').slice(0, 16)}`;
 
 export function buildUnusedWarningPayload(computer: string, unusedDays: number): PushPayload {
   return {
@@ -27,14 +31,14 @@ export interface UnusedWarningDeps {
 
 /**
  * Noted only when Apple accepted it, since the phone may end 14 days after.
- * Otherwise the store asks again on the next counted day; until then the phone
+ * Otherwise the store asks again the next day; until then the phone
  * stays. Never rejects.
  */
 export async function sendUnusedWarning(deps: UnusedWarningDeps, deviceId: string, unusedDays: number): Promise<void> {
   try {
     const results = await deps.sender.deliver(buildUnusedWarningPayload(deps.computer(), unusedDays), {
       deviceIds: [deviceId],
-      collapseId: COLLAPSE_ID,
+      collapseId: collapseId(deviceId),
       once: true,
     });
     if (results?.some((r) => r.deviceId === deviceId && r.result === 'delivered') && deps.note(deviceId)) {

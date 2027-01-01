@@ -6764,8 +6764,8 @@ A device that nobody uses for 90 days ends by itself: the same end as a revoke
 - **A device that gets pushes** is warned by one 14 counted days before its
   end: an ordinary push of `kind: "unused_warning"` with a title and a body, and
   nothing to answer. It ends no earlier than 14 counted days after Apple accepted
-  that push. Until one is accepted it is sent again on each counted day, and the
-  device does not end.
+  that push. It is sent between 9 and 21 o'clock by this computer. Until one is
+  accepted it is sent again each day, and the device does not end.
 - **A device that stops getting pushes** (its registration is gone, or push was
   turned off) before it was warned has 14 counted days from then.
 
