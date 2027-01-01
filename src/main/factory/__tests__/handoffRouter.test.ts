@@ -271,6 +271,21 @@ describe('handoff.send — addressee, attribution, delivery', () => {
     expect(again.get(d.handoffId)?.askedAt).toBe(1_234);
   });
 
+  it('a question\'s card is stamped clean as the bot\'s conversation was when it asked', async () => {
+    const lead = bot('ws1', 'lead');
+    const h = await harness([lead]);
+    try {
+      for (const tainted of [false, true]) {
+        startConversation(lead.id, { tainted, signedIn: false }, { fresh: true });
+        const ask = await h.router.askPerson(binding(lead), { title: `Which ${tainted}?`, body: '', threadId: `task:t-${tainted}` });
+        expect(ask).toMatchObject({ ok: true });
+      }
+      expect(h.rooms.read('ws1').cards.filter((c) => c.kind === 'question').map((c) => c.clean === true)).toEqual([true, false]);
+    } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
   it('the owner\'s late answer counts as of when its question\'s turn was asked, and so does its wake', async () => {
     const lead = bot('ws1', 'lead');
     const h = await harness([lead]);

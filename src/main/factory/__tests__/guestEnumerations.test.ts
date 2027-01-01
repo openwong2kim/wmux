@@ -4,7 +4,7 @@
 //   - Every caller in src/main of a bot list (BotDirectoryApi.listEnabled,
 //     listEnabledIncludingGuest / enabledBotsIncludingGuest, a bot store's
 //     list or listRemoved) and of a room read (RoomWriter read, find, get,
-//     threads, summary) is in one of the two tables below, keyed by
+//     threads, summary, search) is in one of the two tables below, keyed by
 //     `file#enclosingFunction`, with why it keeps the island. A new caller,
 //     or a table entry no caller has any more, fails here.
 //   - One test per derived path a chokepoint closes: the gardener's
@@ -167,6 +167,7 @@ const ROOM_READ_CALLERS: Record<string, Why> = {
   'src/main/ipc/handlers/room.handler.ts#ownerOf': { kind: 'owner', why: 'the owner\'s Bots list search: which conversation a matching thread is, main window only' },
   'src/main/ipc/handlers/room.handler.ts#registerRoomIpcHandlers': { kind: 'owner', why: 'the owner\'s room view' },
   'src/main/ipc/handlers/room.handler.ts#roomPhoto': { kind: 'owner', why: 'the owner\'s room view' },
+  'src/main/ipc/handlers/room.handler.ts#searchConversations': { kind: 'owner', why: 'the owner\'s Bots list search, main window only' },
   'src/main/ipc/handlers/room.handler.ts#run': { kind: 'owner', why: 'the owner\'s room view' },
   'src/main/phone/PhoneFactory.ts#conversationWork': { kind: 'owner', why: 'the owner\'s phone' },
   'src/main/phone/PhoneFactory.ts#handlePhoneRoomCommand': { kind: 'owner', why: 'the owner\'s phone; a guest\'s read goes through handleGuestCards, flag checked' },
@@ -183,6 +184,7 @@ const ROOM_READ_CALLERS: Record<string, Why> = {
   'src/main/pipe/handlers/room.rpc.ts#handleRoomPost': { kind: 'one-workspace', why: 'the poster\'s own room' },
   'src/main/pipe/handlers/room.rpc.ts#handleRoomRead': { kind: 'guest-skip', why: 'readableWorkspace: a Coordinator never reads a guest workspace\'s room' },
   'src/main/pipe/handlers/room.rpc.ts#handleRoomResolve': { kind: 'owner', why: 'the operator\'s resolve' },
+  'src/main/pipe/handlers/room.rpc.ts#handleRoomSearch': { kind: 'one-workspace', why: 'a bot searches its own room only, and never gets a guest\'s cards from it' },
   'src/main/pipe/handlers/room.rpc.ts#handleRoomThreads': { kind: 'owner', why: 'operator only' },
   'src/main/pipe/handlers/room.rpc.ts#postTurnText': { kind: 'one-workspace', why: 'the bot\'s own room' },
   'src/main/pipe/handlers/room.rpc.ts#groupRoundRefusal': { kind: 'one-workspace', why: 'the poster\'s own room: its group chat\'s thread' },
@@ -194,7 +196,7 @@ const ROOM_READ_CALLERS: Record<string, Why> = {
 const ROOT = path.resolve(__dirname, '../../../..');
 const BOT_ALWAYS = new Set(['listEnabled', 'listEnabledIncludingGuest']);
 const BOT_LIST = new Set(['list', 'listRemoved']);
-const ROOM_READS = new Set(['read', 'find', 'get', 'threads', 'summary', 'openCards']);
+const ROOM_READS = new Set(['read', 'find', 'get', 'threads', 'summary', 'openCards', 'search']);
 
 function sources(dir: string, out: string[] = []): string[] {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
