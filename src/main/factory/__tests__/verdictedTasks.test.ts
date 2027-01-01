@@ -53,8 +53,6 @@ function verdict(taskId: string, v: 'pass' | 'fail', headSha = HEAD, botId: stri
   };
 }
 
-const settle = () => new Promise((r) => setTimeout(r, 20));
-
 describe('closeVerifyTask', () => {
   it('closes a PASS on a green gate as completed, unforced; a red gate is closed with the forced reason', async () => {
     const ledger = new TaskLedger({ dir });
@@ -124,7 +122,7 @@ describe('installVerifyTaskClose', () => {
     const off = installVerifyTaskClose({ ledger, verdicted, onRecorded: h.onRecorded });
     h.record(verdict('wtask-pass', 'pass'));
     h.record(verdict('wtask-fail', 'fail'));
-    await settle();
+    await ledger.flush();
     expect(ledger.get('wtask-pass')?.status).toBe('completed');
     expect(ledger.get('wtask-fail')?.status).toBe('completed');
     expect(verdicted.has('wtask-pass') && verdicted.has('wtask-fail')).toBe(true);
@@ -142,7 +140,7 @@ describe('installVerifyTaskClose', () => {
     // The PR moved on to NEXT after this verdict at HEAD: its task still closes.
     h.record(verdict('wtask-stale', 'pass', HEAD));
     h.record(verdict('wtask-human', 'pass', NEXT, null));
-    await settle();
+    await ledger.flush();
     expect(ledger.get('wtask-stale')?.status).toBe('completed');
     expect(ledger.get('wtask-human')?.status).toBe('review_requested');
     expect(verdicted.has('wtask-human')).toBe(false);
@@ -158,11 +156,11 @@ describe('installVerifyTaskClose', () => {
     const h = hook();
     const off = installVerifyTaskClose({ ledger, verdicted, onRecorded: h.onRecorded, onTransition: (fn) => ledger.onTransition(fn) });
     h.record(verdict('wtask-back', 'pass'));
-    await settle();
+    await ledger.flush();
     expect(ledger.get('wtask-back')?.status).toBe('working');
     const again = await ledger.update({ id: 'wtask-back', status: 'review_requested', actor: { kind: 'worker', workspaceId: 'wtask-back-ws' }, expectedRev: ledger.get('wtask-back')?.rev ?? -1 });
     expect(again.ok).toBe(true);
-    await settle();
+    await ledger.flush();
     expect(ledger.get('wtask-back')?.status).toBe('completed');
     off();
   });
@@ -175,7 +173,7 @@ describe('installVerifyTaskClose', () => {
     verdicted.load();
     verdicted.add('wtask-done');
     installVerifyTaskClose({ ledger, verdicted, onRecorded: hook().onRecorded });
-    await settle();
+    await ledger.flush();
     expect(ledger.get('wtask-done')?.status).toBe('completed');
     expect(ledger.get('wtask-waiting')?.status).toBe('review_requested');
   });
