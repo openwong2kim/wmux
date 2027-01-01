@@ -315,6 +315,22 @@ describe('APNs status passthrough', () => {
     expect(auth[1]).not.toBe(auth[0]);
   });
 
+  it('★ states another time in the retry, or Apple would refuse it again', async () => {
+    const now = 1_800_001_234_000;
+    vi.useFakeTimers({ toFake: ['Date'], now });
+    try {
+      const calls = stubApns([{ status: 403, body: JSON.stringify({ reason: 'InvalidProviderToken' }) }, { status: 200 }]);
+      expect((await push(validBody())).status).toBe(200);
+      const iat = calls.map((c) => {
+        const jwt = (c.init.headers as Record<string, string>).authorization.replace('bearer ', '');
+        return (JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString()) as { iat: number }).iat;
+      });
+      expect(iat).toEqual([1_800_000_000, now / 1000]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not retry a 403 for an unrelated reason', async () => {
     const calls = stubApns([{ status: 403, body: JSON.stringify({ reason: 'BadCollapseId' }) }]);
     const res = await push(validBody());

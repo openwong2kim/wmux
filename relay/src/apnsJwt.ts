@@ -5,15 +5,24 @@
  * Apple's provider tokens are ES256 JWTs signed with the .p8 key downloaded
  * from the developer portal. Apple accepts a token for one hour and rate-limits
  * issuing new ones, so we cache the signed string and the imported CryptoKey in
- * module memory. That cache is the relay's ONLY state — it holds no device
- * tokens and no payloads, and losing it (isolate recycling) costs one re-sign.
+ * module memory. That cache holds no device tokens and no payloads, and losing
+ * it (isolate recycling) costs one re-sign.
  */
 
-/** Apple accepts a provider token for 60 minutes; refresh early to stay clear of the edge. */
-export const TOKEN_MAX_AGE_MS = 50 * 60 * 1000;
+/**
+ * A provider token is issued "at" the start of its half hour. Apple accepts one
+ * for 60 minutes and wants a new one no more than every 20, and many isolates
+ * sign for one key: on the clock they all change over together, where each
+ * counting from its own start would show Apple a new time every few minutes.
+ * The signature is random, so the tokens themselves still differ.
+ */
+export const TOKEN_SLOT_MS = 30 * 60 * 1000;
 
-/** Apple rejects tokens issued less than ~20 minutes apart as a rate-limit signal. */
-export const TOKEN_MIN_REFRESH_MS = 20 * 60 * 1000;
+/** How far ahead of the clock a cached token may be dated. Apple refuses one
+ *  from the future, so this only covers a clock corrected by a moment. */
+const CLOCK_SLACK_MS = 5_000;
+
+const slotOf = (now: number): number => Math.floor(now / TOKEN_SLOT_MS) * TOKEN_SLOT_MS;
 
 export interface ApnsSigningConfig {
   /** Contents of the .p8 file, PEM with the PKCS#8 header/footer. */
@@ -27,8 +36,12 @@ export interface ApnsSigningConfig {
 export interface ApnsTokenProvider {
   /** Returns a cached token when one is fresh, otherwise signs a new one. */
   getToken(now?: number): Promise<string>;
-  /** Drops the cached token so the next call re-signs (used after a 403 from APNs). */
-  invalidate(): void;
+  /**
+   * Apple refused this token: the next call signs a new one, dated now rather
+   * than to the half hour, which would state the refused time again. Without a
+   * token, whichever is cached. One that was replaced already is left alone.
+   */
+  invalidate(token?: string): void;
 }
 
 function base64UrlEncode(bytes: ArrayBuffer | Uint8Array): string {
@@ -114,8 +127,9 @@ export function createApnsTokenProvider(config: ApnsSigningConfig): ApnsTokenPro
   let keyPromise: Promise<CryptoKey> | null = null;
   let cached: { token: string; issuedAtMs: number } | null = null;
   let inFlight: Promise<string> | null = null;
+  let dateNow = false;
 
-  async function sign(now: number): Promise<string> {
+  async function sign(issuedAtMs: number): Promise<string> {
     if (keyPromise === null) {
       keyPromise = importApnsKey(config.keyP8);
       // A bad .p8 must not poison the isolate forever — let the next request retry.
@@ -124,26 +138,30 @@ export function createApnsTokenProvider(config: ApnsSigningConfig): ApnsTokenPro
       });
     }
     const key = await keyPromise;
-    const token = await signApnsJwt(key, config, now);
-    cached = { token, issuedAtMs: now };
+    const token = await signApnsJwt(key, config, issuedAtMs);
+    cached = { token, issuedAtMs };
+    dateNow = false;
     return token;
   }
 
   return {
     async getToken(now = Date.now()): Promise<string> {
-      if (cached !== null && now - cached.issuedAtMs < TOKEN_MAX_AGE_MS && now >= cached.issuedAtMs) {
+      const ahead = cached === null ? 0 : cached.issuedAtMs - now;
+      if (cached !== null && ahead <= CLOCK_SLACK_MS && (ahead > 0 || slotOf(cached.issuedAtMs) === slotOf(now))) {
         return cached.token;
       }
       // Collapse a thundering herd of concurrent requests onto one signature.
       if (inFlight === null) {
-        inFlight = sign(now).finally(() => {
+        inFlight = sign(dateNow ? now : slotOf(now)).finally(() => {
           inFlight = null;
         });
       }
       return inFlight;
     },
-    invalidate(): void {
+    invalidate(token?: string): void {
+      if (token !== undefined && cached?.token !== token) return;
       cached = null;
+      dateNow = true;
     },
   };
 }
