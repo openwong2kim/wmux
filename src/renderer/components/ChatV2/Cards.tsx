@@ -240,7 +240,7 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
   // A press allows only when the button said Allow as it began: one held over the change is for what was there before.
   const allowsNow = useRef(false);
   allowsNow.current = allowed && !disabled;
-  const pressBegan = useRef<boolean>();
+  const pressBegan = useRef<boolean | undefined>(undefined);
   useEffect(() => {
     let over: ReturnType<typeof setTimeout> | undefined;
     const began = (event: Event) => {
