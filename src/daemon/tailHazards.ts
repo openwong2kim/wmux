@@ -90,7 +90,7 @@ const TAIL_RE = /\x1b(?:\[\?([0-9;]*)([hl])|\[([su])|([78]))/g;
 /** State checkpoints are kept this far apart. */
 const CHECKPOINT_BYTES = 64 * 1024;
 /** Bytes re-read before an incremental scan's start, so a sequence cut by the previous read's end still matches. */
-const OVERLAP_BYTES = 64;
+export const OVERLAP_BYTES = 64;
 /** A blocked read rescans from the ring's start once this much has dropped since the scan began. */
 const REBASE_BYTES = 1024 * 1024;
 

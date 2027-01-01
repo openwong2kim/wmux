@@ -32,7 +32,7 @@ import type { ReplayGeometry } from './RingBuffer';
 import type { OutputModes } from './OutputInterpreter';
 import { enqueueSnapshotJob, generateSnapshotUnqueued } from './HeadlessSnapshot';
 import { UNKNOWN_CELL, withUnknownCells } from './sessionTextReplay';
-import { cursorSaveOpen, restoresEarlierCursor, savesCursor, TailHazardScan } from './tailHazards';
+import { cursorSaveOpen, restoresEarlierCursor, OVERLAP_BYTES, savesCursor, TailHazardScan } from './tailHazards';
 
 /** What a checkpoint needs of a ring (RingBuffer). */
 export interface CheckpointRing {
@@ -254,8 +254,8 @@ export async function takeScreenCheckpoint(
     counters.failed++;
     return false;
   }
-  // Bytes the ring dropped may have saved one; the last checkpoint knows of those before it.
-  const since = Math.max(0, (chainedFrom?.offset ?? 0) - (read.writtenAt - read.data.length));
+  // Bytes the ring dropped may have saved one; the last checkpoint knows of those before it, but for a sequence it cut.
+  const since = Math.max(0, (chainedFrom?.offset ?? 0) - OVERLAP_BYTES - (read.writtenAt - read.data.length));
   const saved = read.rebuilt || chainedFrom?.saved === true || savesCursor(read.data.toString('latin1', since));
   const outcome = await generateSnapshotUnqueued({
     cols: at.cols,
