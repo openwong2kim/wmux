@@ -24,7 +24,7 @@ export const WEB_PAGE_LIMITS = {
 } as const;
 
 export interface WebLink { text: string; url: string }
-/** `scripted`: almost no words, and scripts that may bring them in a browser. */
+/** `scripted`: it has its words from scripts, in a browser only. */
 export interface WebPage { url: string; title: string; text: string; cut: boolean; links: WebLink[]; scripted?: true }
 /** Why a page was not read, for what acts on it (pageWatch.ts); `reason` says it
  *  in words. */
@@ -62,8 +62,14 @@ function decode(s: string): string {
   });
 }
 
-/** A page of scripts with fewer characters of text than this is `scripted`. */
+/** A page with scripts is `scripted` when it has no text, or has less than this
+ *  and an empty place for an app, or says that it needs JavaScript. Every run is
+ *  bounded: the page may be made to be slow to read. */
 const SCRIPTED_TEXT = 200;
+const SCRIPT = /<script\b/i;
+const APP_SHELL = /<(?:div|main|section)\b[^>]{0,300}\bid\s{0,5}=\s{0,5}["']?(?:root|app|main|mount|__next|__nuxt|___gatsby)\b[^>]{0,300}>\s{0,200}<(?:\/|noscript|script)/i;
+const NEEDS_SCRIPTS = /<noscript\b[^<]{0,300}(?:<[^<]{0,300}){0,10}?(?:javascript|자바스크립트)/i;
+const scripted = (raw: string, text: string): boolean => text.length < SCRIPTED_TEXT && SCRIPT.test(raw) && (text === '' || APP_SHELL.test(raw) || NEEDS_SCRIPTS.test(raw));
 
 /** Elements whose content is not text to read. */
 const DROPPED = new Set(['script', 'style', 'noscript', 'template', 'svg', 'iframe', 'object', 'textarea', 'select']);
@@ -94,9 +100,9 @@ function hrefOf(tag: string): string | null {
   return m ? decode(m[1].replace(/^["']|["']$/g, '')).trim() : null;
 }
 
-/** The start of a text that fits WEB_PAGE_LIMITS.TEXT. */
-function fitted(text: string): string {
-  let left: number = WEB_PAGE_LIMITS.TEXT;
+/** The start of a text that fits `most` (as WEB_PAGE_LIMITS.TEXT counts). */
+function fitted(text: string, most: number): string {
+  let left = most;
   let at = 0;
   while (at < text.length && (left -= text.charCodeAt(at) < 128 ? 1 : 2) >= 0) at += 1;
   return text.slice(0, at);
@@ -175,6 +181,9 @@ const UNPACK: Readonly<Record<string, () => NodeJS.ReadWriteStream>> = { gzip: c
 export interface WebPageDeps {
   /** Asked for each redirect's address (webAddress gave it). */
   mayFollow?: (url: string) => boolean;
+  /** Characters of text kept, for a reader that is no model
+   *  (WEB_PAGE_LIMITS.TEXT). */
+  text?: number;
   /** Tests: the name lookup, and the request. */
   resolve?: Parameters<typeof oauthLookup>[1];
   request?: typeof request;
@@ -247,8 +256,8 @@ export async function fetchWebPage(start: string, deps: WebPageDeps = {}): Promi
       if (!html && !/^(text\/|application\/(json|xml)$|application\/[\w.-]+\+(json|xml)$)/.test(kind)) return { ok: false, code: 'not_text', reason: `it is no page of text (${kind.slice(0, 60)})` };
       const raw = decoder(r.type, r.body).decode(r.body);
       const read = html ? readHtml(raw, url, kind === 'application/xhtml+xml') : { title: '', text: seen(raw).trim(), links: [] };
-      const text = fitted(read.text);
-      return { ok: true, page: { url, title: read.title, text, cut: r.cut || text.length < read.text.length, links: read.links, ...(html && read.text.length < SCRIPTED_TEXT && /<script\b/i.test(raw) ? { scripted: true as const } : {}) } };
+      const text = fitted(read.text, deps.text ?? WEB_PAGE_LIMITS.TEXT);
+      return { ok: true, page: { url, title: read.title, text, cut: r.cut || text.length < read.text.length, links: read.links, ...(html && scripted(raw, read.text) ? { scripted: true as const } : {}) } };
     }
   } catch (err) {
     if (signal.aborted) return { ok: false, code: 'timeout', reason: 'the site did not answer in time (wmux reads pages directly, without a proxy)' };

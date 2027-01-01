@@ -27,21 +27,28 @@ describe('what counts as the same line', () => {
     ['2 January 2027', '11 February 2027'],
     ['조회 1,234', '조회 1,240'],
     ['Seats left: 12', 'Seats left: 3'],
+    ['1월 2일(금)', '1월 3일(토)'],
+    ['Fri, Jan 2', 'Sat, Jan 3'],
+    ['2027-01-02 Saturday', '2027-01-03 Sunday'],
+    ['어제 올라옴', '오늘 올라옴'],
+    ['Posted yesterday', 'Posted today'],
   ])('%s = %s', (a, b) => { expect(lineKey(a)).toBe(lineKey(b)); });
 
   it.each([
     ['₩39,000', '₩35,000'], ['39,000원', '35,000원'], ['$1299.99', '$1199.99'], ['2099.99 USD', '1999.99 USD'], ['20% off', '30% off'], ['1 299,00 zł', '1 199,00 zł'],
     ['Sold out', 'In stock'], ['January sale', 'February sale'], ['May 2027 was good', 'Maybe 2027 was good'], ['Market 5 opens', 'Decks 5 opens'],
+    ['램프 39만원', '램프 35만원'], ['3万円', '2万円'], ['CHF 39', 'CHF 35'], ['1 299 kr', '1 199 kr'], ['Price $15 may change', 'Price $20 may change'], ['May 10% off', 'May 20% off'], ['$12.99 may vary', '$12.49 may vary'],
+    ['Sunday market', 'Monday market'],
   ])('%s is not %s', (a, b) => { expect(lineKey(a)).not.toBe(lineKey(b)); });
 });
 
 describe('what is new on a page', () => {
-  const see = (rule: PageRule, before: string, after: string) => {
-    const was = linesOf(rule, before);
-    const is = linesOf(rule, after);
+  const see = (rule: PageRule, before: string, after: string, cut = false) => {
+    const was = linesOf(rule, before, cut);
+    const is = linesOf(rule, after, cut);
     if (!was || !is) throw new Error('no part');
-    const d = difference(rule, remembered(rule, undefined, was, 0), is);
-    return d && { fresh: [...d.fresh.values()], gone: [...d.gone], ...(d.word ? { word: true } : {}) };
+    const d = difference(rule, remembered(rule, undefined, was.lines, 0), is.lines, is.cut);
+    return d && { fresh: [...d.fresh.values()].map((f) => f.line), gone: [...d.gone], ...(d.word ? { word: d.word } : {}) };
   };
 
   it('the whole page: a line that was not there; not one that only went, moved or counts on', () => {
@@ -57,21 +64,47 @@ describe('what is new on a page', () => {
     expect(see(rule, 'News\nDeadline\nJan 5', 'Other news\nDeadline\nJan 5')).toBeNull();
     expect(see(rule, 'Deadline\nJan 5\nBring a pen', 'Deadline\nJan 5')).toEqual({ fresh: [], gone: ['Bring a pen'] });
     expect(linesOf(rule, 'News only')).toBeNull();
-    expect(linesOf(rule, `Deadline\n${Array.from({ length: 50 }, (_, i) => `line ${i}`).join('\n')}`)).toHaveLength(PAGE_WATCH.PART_LINES);
+    expect(linesOf(rule, `Deadline\n${Array.from({ length: 50 }, (_, i) => `line ${i}`).join('\n')}`)?.lines).toHaveLength(PAGE_WATCH.PART_LINES);
+    // One of two lines that differ in a number went, or one of two that are the same.
+    expect(see(rule, 'Deadline\nJan 5\nJan 9', 'Deadline\nJan 5')).toEqual({ fresh: [], gone: ['Jan 9'] });
+    expect(see(rule, 'Deadline\nSold out\nSold out', 'Deadline\nSold out')).toEqual({ fresh: [], gone: ['Sold out'] });
+  });
+
+  it('a long line is compared whole, and told by the sentence that changed', () => {
+    const long = (day: string) => `Deadline ${'Some words that stay as they are. '.repeat(25)}It ends on Jan ${day}. ${'More of the same. '.repeat(10)}`;
+    expect(see({ ...whole, part: 'deadline' }, long('5'), long('9'))?.fresh).toEqual(['It ends on Jan 9.']);
+    const data = (price: number) => JSON.stringify({ items: Array.from({ length: 60 }, (_, i) => ({ name: `lamp ${'abcdefgh'[i % 8]}${i}`, price: i === 40 ? `$${price}` : '$5' })) });
+    expect(see(whole, data(39), data(35))?.fresh).toEqual(['"price":"$35"}']);
+  });
+
+  it('of a page that is cut: neither its last line, nor what moved in from past the cut, nor a word that may be there', () => {
+    const text = (from: number, extra = '') => `${extra}${Array.from({ length: 20 }, (_, i) => `Notice ${'abcdefghijklmnopqrstuvwxyz'[from + i]}`).join('\n')}\nhalf a li`;
+    expect(see(whole, text(0), text(0).slice(0, -3), true)).toBeNull();
+    // A line went above, so the page shows one more at its end.
+    expect(see(whole, text(0), text(1), true)).toBeNull();
+    expect(see(whole, text(0), text(0, 'Brand new\n'), true)?.fresh).toEqual(['Brand new']);
+    expect(see({ ...whole, word: 'Notice a', gone: true }, text(0), text(1), true)).toBeNull();
+    expect(see({ ...whole, word: 'Notice a', gone: true }, text(0), text(1))).toMatchObject({ word: 'awaited' });
   });
 
   it('a word: when it comes, or when it goes, never the other way', () => {
     const comes: PageRule = { ...whole, word: 'In  Stock' };
     const goes: PageRule = { ...comes, gone: true };
-    expect(see(comes, 'Sold out', 'now in stock!')).toMatchObject({ word: true });
-    expect(see(comes, 'in stock', 'Sold out')).toBeNull();
-    expect(see(goes, 'in stock', 'Sold out')).toMatchObject({ word: true });
-    expect(see(goes, 'Sold out', 'in stock')).toBeNull();
+    expect(see(comes, 'Sold out', 'now in stock!')).toMatchObject({ word: 'awaited' });
+    expect(see(comes, 'in stock', 'Sold out')).toMatchObject({ word: 'back' });
+    expect(see(goes, 'in stock', 'Sold out')).toMatchObject({ word: 'awaited' });
+    expect(see(goes, 'Sold out', 'in stock')).toMatchObject({ word: 'back' });
+    expect(see(comes, 'Sold out', 'Sold out!')).toBeNull();
+    // Not in the end of a longer word; what comes after it may be anything.
+    const free: PageRule = { ...whole, word: 'available' };
+    expect(see(free, 'Currently unavailable', 'Available now')).toMatchObject({ word: 'awaited' });
+    expect(see({ ...whole, word: 'ticket' }, 'None', 'Tickets!')).toMatchObject({ word: 'awaited' });
+    expect(see({ ...whole, word: '품절' }, '판매 중', '현재품절입니다')).toMatchObject({ word: 'awaited' });
   });
 
   it('two looks agree on what both found', () => {
     const d = (...lines: string[]) => difference(whole, { known: new Map() }, lines)!;
-    expect([...agreed(d('Ad one', 'News'), d('Ad two', 'News'))!.fresh.values()]).toEqual(['News']);
+    expect([...agreed(d('Ad one', 'News'), d('Ad two', 'News'))!.fresh.keys()]).toEqual(['News']);
     expect(agreed(d('Ad one'), d('Ad two'))).toBeNull();
     // A counter in a part is another number at each look.
     const part: PageRule = { ...whole, part: 'Seats' };
@@ -140,10 +173,12 @@ describe('PageWatch', () => {
     const after = async (ms: number, watch = w) => { clock += ms; await watch.look(); };
     /** One whole look: the regular one, and the second when there is one. */
     const turn = async (text: string) => { state.page = page(text); await after(HOUR); await after(PAGE_WATCH.CONFIRM_MS); };
-    const end = async (to: WakeState = 'done') => {
+    const end = async (to: WakeState = 'done', cut = false) => {
       const wake = wakes.at(-1)!;
-      const told = w.forWake(ID, (wake.reason as { dueAt: number }).dueAt);
+      const { dueAt } = wake.reason as { dueAt: number };
+      const told = w.forWake(ID, dueAt);
       wake.state = to;
+      if (cut) w.cut(ID, dueAt);
       await w.look();
       return told;
     };
@@ -194,6 +229,40 @@ describe('PageWatch', () => {
     expect(r.wakes).toHaveLength(0);
   });
 
+  it('news that only the second look found is not lost to what both found', async () => {
+    const r = rig();
+    await r.w.look();
+    r.state.page = page('A\nB\nNotice X');
+    await r.after(HOUR);
+    r.state.page = page('A\nB\nNotice X\nNotice Y');
+    await r.after(PAGE_WATCH.CONFIRM_MS);
+    expect(await r.end()).toMatchObject({ fresh: ['Notice X'] });
+    await r.after(HOUR);
+    await r.after(PAGE_WATCH.CONFIRM_MS);
+    expect(await r.end()).toMatchObject({ fresh: ['Notice Y'] });
+  });
+
+  it('one odd look does not flip a word, and an empty answer is no page', async () => {
+    const r = rig({ ...whole, word: 'in stock' });
+    r.state.page = page('Lamp in stock');
+    await r.w.look();
+    r.state.page = page('Down for maintenance');
+    await r.after(HOUR);
+    await r.turn('Lamp in stock');
+    await r.turn('Lamp in stock');
+    expect([r.wakes.length, r.w.view(ID)?.word]).toEqual([0, true]);
+    // It went for good, and comes back: that is told.
+    await r.turn('Lamp');
+    expect([r.wakes.length, r.w.view(ID)?.word]).toEqual([0, false]);
+    await r.turn('Lamp in stock');
+    expect(r.wakes).toHaveLength(1);
+    another();
+    const empty = rig();
+    empty.state.page = page('');
+    await empty.w.look();
+    expect([empty.said, empty.w.view(ID)?.lines]).toEqual([['scripts'], undefined]);
+  });
+
   it('a part tells what it said before and says now; a word tells its line', async () => {
     const part = rig({ ...whole, part: 'Deadline' });
     part.state.page = page('Deadline\nJan 5');
@@ -224,6 +293,13 @@ describe('PageWatch', () => {
     expect(r.wakes).toHaveLength(6);
     expect(r.said).toEqual(['busy']);
     await r.end();
+    // Quiet now and then is not quiet.
+    for (let i = 0; i < 4; i++) {
+      r.state.page = page(`A\nB\nStory ${i % 2 ? 'z' : 'w'.repeat(i + 1)}`);
+      await r.after(HOUR);
+    }
+    expect(r.w.view(ID)?.busy).toBe(true);
+    r.state.page = page('A\nB\nStory z');
     for (let i = 0; i < 3; i++) await r.after(HOUR);
     expect(r.w.view(ID)?.busy).toBeUndefined();
   });
@@ -262,6 +338,8 @@ describe('PageWatch', () => {
   it.each([
     ['says nothing without scripts', page('', { scripted: true }), 'scripts'],
     ['lands on a sign-in page', page('Sign in', { url: 'https://example.com/login?next=x' }), 'sign_in'],
+    ['lands on one of another name', page('Sign in', { url: 'https://example.com/users/sign_in' }), 'sign_in'],
+    ['lands on a form', page('Sign in', { url: 'https://example.com/member/loginForm.do' }), 'sign_in'],
   ])('a page that %s counts as not readable', async (_what, got, why) => {
     const r = rig();
     r.state.page = got;
@@ -301,6 +379,13 @@ describe('PageWatch', () => {
     for (let i = 1; i < times.length; i++) expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(PAGE_WATCH.HOST_GAP_MS);
   });
 
+  it('with more pages than a site answers in an hour, each gets its turn', async () => {
+    const r = rig({ ...whole, everyMs: 30 * MIN });
+    for (let i = 10; i < 30; i++) r.rows.push({ id: `r-page000${i}`, botId: BOT, rule: { ...whole, everyMs: 30 * MIN, url: `https://example.com/${i}` }, active: true });
+    for (let i = 0; i < 6 * 60; i++) await r.after(MIN);
+    expect(new Set(r.asked.map((a) => a.url)).size).toBe(21);
+  });
+
   it('no look in quiet hours, none for a paused routine, and it rests when the bot\'s web is off', async () => {
     const r = rig();
     r.rows[0].quietHours = { start: '12:00', end: '14:00' };
@@ -332,6 +417,20 @@ describe('PageWatch', () => {
     answer(page('A'));
     await round;
     expect(w.view(ID)?.lookedAt).toBeUndefined();
+  });
+
+  it('an address mended while the old one was asked: nothing is said of the old one', async () => {
+    const r = rig();
+    let answer!: (p: Page) => void;
+    const w = r.make();
+    (w as unknown as { deps: PageWatchDeps }).deps.fetch = (() => new Promise((ok) => { answer = ok; })) as never;
+    const round = w.look();
+    await expect.poll(() => typeof answer).toBe('function');
+    r.rows[0].rule = { ...whole, url: 'https://example.net/' };
+    answer(down('missing'));
+    await round;
+    expect(r.said).toEqual([]);
+    r.rows[0].active = false;
   });
 
   it('after a quit the page is compared with what was remembered: one wake, however long it was off', async () => {
@@ -385,12 +484,63 @@ describe('PageWatch', () => {
     expect(r.wakes).toHaveLength(0);
     await r.after(PAGE_WATCH.AGAIN_MS);
     expect(r.wakes).toHaveLength(1);
-    r.wakes[0].state = 'dropped';
-    await r.after(MIN);
-    expect(r.wakes).toHaveLength(2);
-    expect(await r.end('interrupted')).toMatchObject({ ok: true });
+    // Ended untold, again and again: later each time.
+    const waits: number[] = [];
+    while (waits.length < 4) {
+      r.wakes.at(-1)!.state = waits.length % 2 ? 'done' : 'dropped';
+      const from = clock;
+      const n = r.wakes.length;
+      while (r.wakes.length === n) await r.after(MIN);
+      waits.push((clock - from) / MIN);
+    }
+    expect(waits).toEqual([10, 20, 40, 80]);
+    const n = r.wakes.length;
+    expect(await r.end('interrupted', true)).toMatchObject({ ok: true });
     await r.after(HOUR);
+    expect(r.wakes).toHaveLength(n);
+  });
+
+  it('a turn cut by the off switch and not by the owner is told again; one that was told is not, however late that is seen', async () => {
+    const r = rig();
+    await r.w.look();
+    await r.turn('A\nB\nNews');
+    await r.end('interrupted');
+    await r.after(PAGE_WATCH.AGAIN_MS);
     expect(r.wakes).toHaveLength(2);
+    // The turn ends while the routine is paused, and the queue forgets its wake.
+    r.w.forWake(ID, (r.wakes[1].reason as { dueAt: number }).dueAt);
+    r.wakes[1].state = 'done';
+    r.rows[0].active = false;
+    await r.w.look();
+    r.wakes.length = 0;
+    clock += 8 * DAY;
+    r.rows[0].active = true;
+    await r.after(HOUR);
+    expect(r.wakes).toHaveLength(0);
+  });
+
+  it('a clock that was days ahead and is right again does not hold up the looks', async () => {
+    const r = rig();
+    clock += 10 * DAY;
+    await r.w.look();
+    clock -= 10 * DAY;
+    await r.w.look();
+    expect(r.asked).toHaveLength(2);
+  });
+
+  it('a file that cannot be read now is left alone and read later; a broken one gives way to its backup', async () => {
+    const r = rig();
+    await r.w.look();
+    await r.turn('A\nB\nNews');
+    fs.writeFileSync(file(), '{"version":1,');
+    const again = r.make();
+    await again.look();
+    expect(again.view(ID)?.lines).toBeGreaterThan(0);
+    another();
+    fs.mkdirSync(file());
+    const shut = r.make();
+    await shut.look();
+    expect([shut.view(ID)?.trouble, fs.statSync(file()).isDirectory()]).toEqual(['kept', true]);
   });
 
   it('a turn that has no such change, or whose bot may not use the web now, gets nothing', async () => {

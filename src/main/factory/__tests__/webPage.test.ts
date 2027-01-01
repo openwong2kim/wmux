@@ -100,14 +100,23 @@ describe('fetchWebPage', () => {
     expect(await fetchWebPage('https://a.example/', site({ 'https://a.example/': { headers: { 'content-encoding': 'gzip' }, body: 'not packed' } }, {}).deps)).toMatchObject({ ok: false });
   });
 
+  const readBody = (body: string) => fetchWebPage('https://slow.example/', site({ 'https://slow.example/': { body: `<script></script>${body}` } }, {}).deps);
   it('tells a page that has its words from scripts, and no short page without them', async () => {
     const s = site({
       'https://app.example/': { body: '<title>Shop</title><div id="root"></div><noscript>Turn on scripts</noscript><script src="/app.js"></script>' },
       'https://short.example/': { body: '<p>Sold out</p>' },
+      'https://count.example/': { body: '<p>Lamp</p><p>Sold out</p><script async src="https://stats.example/a.js"></script>' },
+      'https://needs.example/': { body: '<p>Loading</p><noscript><p>Please enable JavaScript.</p></noscript><script src="/app.js"></script>' },
       'https://long.example/': { body: `<script>x()</script><p>${'word '.repeat(60)}</p>` },
     }, {});
     const scripted = async (url: string) => { const r = await fetchWebPage(url, s.deps); return r.ok && r.page.scripted; };
     expect([await scripted('https://app.example/'), await scripted('https://short.example/'), await scripted('https://long.example/')]).toEqual([true, undefined, undefined]);
+    expect([await scripted('https://count.example/'), await scripted('https://needs.example/')]).toEqual([undefined, true]);
+    // A page made to be slow to read is not.
+    const slow = Date.now();
+    await readBody('<div '.repeat(200_000));
+    await readBody(`<noscript>${'<'.repeat(900_000)}`);
+    expect(Date.now() - slow).toBeLessThan(5_000);
   });
 
   it('stops at its limits', async () => {
@@ -123,6 +132,8 @@ describe('fetchWebPage', () => {
     await fetchWebPage('https://a.example/gz', s.deps);
     expect(unpacked).toHaveBeenCalled();
     unpacked.mockRestore();
+    const more = await fetchWebPage('https://a.example/', { ...s.deps, text: 100_000 });
+    expect(more.ok && more.page.text.length).toBe(100_000);
     const ko = await fetchWebPage('https://ko.example/', site({ 'https://ko.example/': { body: '\uAC00'.repeat(40_000) } }, {}).deps);
     expect(ko.ok && ko.page.text.length).toBe(WEB_PAGE_LIMITS.TEXT / 2);
   });
