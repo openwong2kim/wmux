@@ -3059,7 +3059,10 @@ names (`^[A-Za-z][A-Za-z0-9_]{0,63}$`) are dropped rather than refused, and
 names this daemon does not know are kept.
 
 A `410` from Apple makes the daemon forget your registration, so a reinstalled
-app must register again before it hears anything.
+app must register again before it hears anything. A token Apple refuses as
+invalid (`BadDeviceToken`, `DeviceTokenNotForTopic`) keeps its registration, but
+nothing more is sent to it until you register again, with the same token or a
+new one.
 
 ---
 

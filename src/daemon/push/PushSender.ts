@@ -15,7 +15,7 @@
 // The queue, the one retry, the timeout and the log-on-change rule all live in
 // `RelayTransport`, which a second sender (LiveActivityPusher) shares. What is
 // left here is the part that is about NOTIFICATIONS: sealing per device, and
-// what a 410 means for a push registration.
+// what Apple's word on a device token means for a push registration.
 
 import {
   PushEnvelopeError,
@@ -38,6 +38,8 @@ export interface PushTarget {
   push: {
     apnsToken: string;
     publicKey: string;
+    /** When the device registered this. A newer one is a new registration. */
+    registeredAt?: number;
     /**
      * Which Apple host this token belongs to, as the device reported at
      * registration. Forwarded verbatim; absent stays absent, and the relay then
@@ -76,28 +78,50 @@ export const PUSH_RETRY_JITTER_MS = RELAY_RETRY_JITTER_MS;
 /** APNs priorities the relay accepts. 10 = deliver now. */
 const PRIORITY_IMMEDIATE = 10;
 
-interface QueuedPush {
-  payload: PushPayload;
+/**
+ * Apple's reasons for a 400 that mean "this token will never work", as opposed
+ * to a fault in the request. Sending to it again cannot succeed; only the phone
+ * can fix it, by registering.
+ */
+const REFUSED_TOKEN_REASONS: ReadonlySet<string> = new Set(['BadDeviceToken', 'DeviceTokenNotForTopic']);
+
+export interface PushSendOptions {
   collapseId?: string;
   requires?: string;
   deviceIds?: readonly string[];
+  yields?: boolean;
 }
 
-export interface PushSendOutcome {
-  attempted: number;
-  delivered: number;
-  /** Devices whose token Apple reported dead; already forgotten. */
-  pruned: string[];
-  /** Neither delivered nor pruned — a relay or transport problem. */
-  failed: number;
-  /** The last terminal status seen, or null when the relay never answered. */
-  lastStatus: number | null;
+/**
+ * What became of one notification for one device:
+ *   - delivered   Apple accepted it (not that the phone showed it)
+ *   - forgotten   Apple says the token is gone; the registration was dropped
+ *   - refused     Apple refused the token; nothing more is sent to this
+ *                 registration
+ *   - waiting     not sent: the token was refused before, and the phone has not
+ *                 registered since
+ *   - unsealable  not sent: the registered key cannot be sealed to
+ *   - failed      the relay, Apple or the network failed it for another reason
+ */
+export interface PushDeviceResult {
+  deviceId: string;
+  result: 'delivered' | 'forgotten' | 'refused' | 'waiting' | 'unsealable' | 'failed';
+  /** With `forgotten`, `refused` and `failed`: null when nothing answered. */
+  status?: number | null;
+  /** Who refused, and the reason they gave, when the answer said. */
+  stage?: 'relay' | 'apns';
+  reason?: string;
 }
 
 export class PushSender {
   private readonly deps: PushSenderDeps;
   private readonly now: () => number;
   private readonly transport: RelayTransport;
+  /**
+   * The registration, per device, whose token Apple refused. In memory only: a
+   * restart costs one more refused send.
+   */
+  private readonly refused = new Map<string, { apnsToken: string; registeredAt: number | undefined }>();
 
   constructor(deps: PushSenderDeps) {
     this.deps = deps;
@@ -141,15 +165,31 @@ export class PushSender {
    * `yields` marks a push that must never cost another one its place in the
    * queue (RELAY_YIELDING_CAP).
    */
-  notify(payload: PushPayload, opts: { collapseId?: string; requires?: string; deviceIds?: readonly string[]; yields?: boolean } = {}): void {
-    if (!this.enabled) return;
-    const item: QueuedPush = {
-      payload,
-      ...(opts.collapseId ? { collapseId: opts.collapseId } : {}),
-      ...(opts.requires ? { requires: opts.requires } : {}),
-      ...(opts.deviceIds ? { deviceIds: opts.deviceIds } : {}),
-    };
-    this.transport.enqueue(() => this.send(item).then(() => undefined), { yields: opts.yields === true });
+  notify(payload: PushPayload, opts: PushSendOptions = {}): void {
+    void this.deliver(payload, opts);
+  }
+
+  /**
+   * `notify`, for a caller that wants to know what became of it: one result per
+   * device it was for, once the queue got to it. Null when nothing was tried:
+   * push is off, a full queue dropped it, or the send itself failed (logged).
+   * Never rejects.
+   */
+  deliver(payload: PushPayload, opts: PushSendOptions = {}): Promise<PushDeviceResult[] | null> {
+    if (!this.enabled) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      this.transport.enqueue(
+        async () => {
+          try {
+            resolve(await this.send(payload, opts));
+          } catch (err) {
+            resolve(null);
+            throw err; // The queue logs it and goes on.
+          }
+        },
+        { yields: opts.yields === true, onDropped: () => resolve(null) },
+      );
+    });
   }
 
   /** Test seam: wait for the queue to empty. */
@@ -157,16 +197,22 @@ export class PushSender {
     await this.transport.flush();
   }
 
-  private async send(item: QueuedPush): Promise<PushSendOutcome> {
-    const outcome: PushSendOutcome = {
-      attempted: 0,
-      delivered: 0,
-      pruned: [],
-      failed: 0,
-      lastStatus: null,
-    };
-    const requires = item.requires;
-    const only = item.deviceIds ? new Set(item.deviceIds) : null;
+  /** Did Apple refuse the token of this very registration? */
+  private isRefused(target: PushTarget): boolean {
+    const held = this.refused.get(target.deviceId);
+    if (!held) return false;
+    if (held.apnsToken === target.push.apnsToken && held.registeredAt === target.push.registeredAt) return true;
+    this.refused.delete(target.deviceId);
+    return false;
+  }
+
+  private async send(payload: PushPayload, opts: PushSendOptions): Promise<PushDeviceResult[]> {
+    const results: PushDeviceResult[] = [];
+    let attempted = 0;
+    let failed = 0;
+    let lastStatus: number | null = null;
+    const requires = opts.requires;
+    const only = opts.deviceIds ? new Set(opts.deviceIds) : null;
     const targets = this.deps
       .targets()
       .filter((t) => requires === undefined || (t.push.capabilities?.includes(requires) ?? false))
@@ -174,14 +220,19 @@ export class PushSender {
     const ts = this.now();
 
     for (const target of targets) {
-      outcome.attempted += 1;
+      const { deviceId } = target;
+      if (this.isRefused(target)) {
+        results.push({ deviceId, result: 'waiting' });
+        continue;
+      }
+      attempted += 1;
       let blob: string;
       try {
         blob = encodePushEnvelopeForRelay(
           sealPushEnvelope({
             devicePublicKey: Buffer.from(target.push.publicKey, 'base64'),
             deviceId: target.deviceId,
-            payload: item.payload,
+            payload,
             ts,
           }),
         );
@@ -190,6 +241,7 @@ export class PushSender {
         // one. Say which device, never what we were trying to send.
         const code = err instanceof PushEnvelopeError ? err.code : 'unknown';
         this.deps.log?.('warn', `[push] could not seal for ${target.deviceId} (${code})`);
+        results.push({ deviceId, result: 'unsealable' });
         continue;
       }
 
@@ -197,7 +249,7 @@ export class PushSender {
         apnsDeviceToken: target.push.apnsToken,
         ciphertext: blob,
         priority: PRIORITY_IMMEDIATE,
-        ...(item.collapseId ? { collapseId: item.collapseId } : {}),
+        ...(opts.collapseId ? { collapseId: opts.collapseId } : {}),
         // Per device, so two builds of this app on one tailnet stop routing
         // each other's tokens to the wrong Apple host. Omitted when the device
         // could not name its own stage — the relay must not have one guessed
@@ -208,13 +260,24 @@ export class PushSender {
       });
 
       if (status === 200) {
-        outcome.delivered += 1;
+        results.push({ deviceId, result: 'delivered' });
         this.transport.noteDelivered();
-      } else if (status === 410) {
+        continue;
+      }
+      const answer = this.transport.answerFor(status);
+      const detail = {
+        status,
+        ...(answer?.stage ? { stage: answer.stage } : {}),
+        ...(answer?.reason ? { reason: answer.reason } : {}),
+      };
+      // Only Apple's own answer says anything about the token. A 410 or a 400
+      // from the relay, or from something in front of it, says nothing.
+      const fromApple = answer?.stage === 'apns';
+      if (status === 410 && fromApple) {
         // Apple's word that this token is gone. Continuing to send to it is
         // exactly the traffic that gets a provider throttled.
-        this.deps.forgetPush(target.deviceId);
-        outcome.pruned.push(target.deviceId);
+        this.deps.forgetPush(deviceId);
+        results.push({ deviceId, result: 'forgotten', ...detail });
       } else {
         // EVERY other terminal outcome is reported. Handling only 200 and 410
         // left a misconfigured relay secret, a persistent 5xx, or a network
@@ -222,18 +285,26 @@ export class PushSender {
         // would be a user noticing notifications that never arrive, which is
         // the least debuggable signal there is. The status is a number from the
         // relay; the payload is never mentioned.
-        outcome.failed += 1;
-        outcome.lastStatus = status;
-        this.transport.noteFailure(target.deviceId, status);
+        failed += 1;
+        lastStatus = status;
+        this.transport.noteFailure(deviceId, status);
+        const refused = status === 400 && fromApple && REFUSED_TOKEN_REASONS.has(answer?.reason ?? '');
+        if (refused) {
+          // Kept, not forgotten: the registration may be fine and the relay on
+          // the wrong Apple host. The phone registers each time it is opened.
+          this.refused.set(deviceId, { apnsToken: target.push.apnsToken, registeredAt: target.push.registeredAt });
+          this.deps.log?.('warn', `[push] nothing more is sent until ${deviceId} registers again`);
+        }
+        results.push({ deviceId, result: refused ? 'refused' : 'failed', ...detail });
       }
     }
-    if (outcome.failed > 0) {
+    if (failed > 0) {
       this.deps.log?.(
         'warn',
-        `[push] ${outcome.failed}/${outcome.attempted} notification(s) were not delivered` +
-          `${outcome.lastStatus === null ? ' (no response)' : ` (last status ${outcome.lastStatus})`}`,
+        `[push] ${failed}/${attempted} notification(s) were not delivered` +
+          `${lastStatus === null ? ' (no response)' : ` (last status ${lastStatus})`}`,
       );
     }
-    return outcome;
+    return results;
   }
 }

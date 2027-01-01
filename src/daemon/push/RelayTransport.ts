@@ -71,7 +71,7 @@ export class RelayTransport {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly tag: string;
   private readonly noun: string;
-  private readonly queue: Array<{ run: () => Promise<void>; yields: boolean }> = [];
+  private readonly queue: Array<{ run: () => Promise<void>; yields: boolean; onDropped?: () => void }> = [];
   /**
    * The in-flight drain, or null. A boolean flag was not enough: `flush()`
    * would see "already draining" and return immediately, so it awaited nothing
@@ -87,7 +87,7 @@ export class RelayTransport {
    * What the relay said alongside the status `post` last returned. A side
    * channel rather than a wider return type, so callers keep comparing a plain
    * status. The queue is serial, so `post` and the `noteFailure` that follows
-   * it never interleave with another send; `noteFailure` still checks the
+   * it never interleave with another send; `answerFor` still checks the
    * status matches before trusting it.
    */
   private lastAnswer: RelayAnswer | null = null;
@@ -120,25 +120,31 @@ export class RelayTransport {
   /**
    * Queue one unit of work and return immediately — no caller of this is
    * allowed to wait on a network round trip, least of all the hook path.
+   *
+   * `onDropped` is called instead of `run` when a full queue gives this entry
+   * up, so a caller that reports a result always has one.
    */
-  enqueue(run: () => Promise<void>, opts: { yields?: boolean } = {}): void {
+  enqueue(run: () => Promise<void>, opts: { yields?: boolean; onDropped?: () => void } = {}): void {
     const yields = opts.yields === true;
     const yielding = this.queue.filter((item) => item.yields).length;
     if ((yields && yielding >= RELAY_YIELDING_CAP) || this.queue.length >= RELAY_QUEUE_CAP) {
       // A yielding entry goes first; a yielding newcomer never pushes out
       // anything else.
       const victim = this.queue.findIndex((item) => item.yields);
-      if (victim >= 0) this.queue.splice(victim, 1);
-      else if (!yields) this.queue.shift();
+      const evicted = victim >= 0 ? this.queue.splice(victim, 1)[0] : yields ? undefined : this.queue.shift();
+      evicted?.onDropped?.();
       this.dropped += 1;
       // One line per burst, not per drop: a relay outage would otherwise write
       // the log it is preventing us from delivering.
       if (this.dropped === 1 || this.dropped % 25 === 0) {
         this.deps.log?.('warn', `${this.tag} queue full, dropped ${this.dropped} ${this.noun}(s)`);
       }
-      if (victim < 0 && yields) return;
+      if (victim < 0 && yields) {
+        opts.onDropped?.();
+        return;
+      }
     }
-    this.queue.push({ run, yields });
+    this.queue.push({ run, yields, ...(opts.onDropped ? { onDropped: opts.onDropped } : {}) });
     void this.drain();
   }
 
@@ -183,6 +189,14 @@ export class RelayTransport {
   }
 
   /**
+   * What came with the status `post` just returned: who refused (the relay or
+   * Apple) and why. Null when there was no answer, or nothing readable in it.
+   */
+  answerFor(status: number | null): RelayAnswer | null {
+    return status !== null && this.lastAnswer?.status === status ? this.lastAnswer : null;
+  }
+
+  /**
    * Remember the last terminal failure, and log a distinct one only when its
    * status or reason CHANGES.
    *
@@ -192,7 +206,7 @@ export class RelayTransport {
    * for an expired provider token.
    */
   noteFailure(subject: string, status: number | null): void {
-    const answer = status !== null && this.lastAnswer?.status === status ? this.lastAnswer : null;
+    const answer = this.answerFor(status);
     const reason = answer?.reason;
     // A missing reason on a repeat status is not news: a body that could not be
     // read must not make a steady outage log once per send.
@@ -267,7 +281,7 @@ const RELAY_ANSWER_MAX_BYTES = 1024;
 const SAFE_REASON = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const HEX_RUN = /^[0-9A-Fa-f]{16,}$/;
 
-interface RelayAnswer {
+export interface RelayAnswer {
   status: number;
   reason?: string;
   stage?: 'relay' | 'apns';

@@ -484,10 +484,9 @@ describe('PushSender — the result of a send', () => {
     h.sender.notify(payload); // in flight, so the rest wait
     const oldest = h.sender.deliver(payload);
     for (let i = 0; i < PUSH_QUEUE_CAP; i++) h.sender.notify(payload);
+    const yielding = h.sender.deliver(payload, { yields: true }); // refused: the queue is full
     expect(await oldest).toBeNull();
-
-    const refused = h.sender.deliver(payload, { yields: true });
-    expect(await refused).toBeNull();
+    expect(await yielding).toBeNull();
     await h.sender.flush();
   });
 
