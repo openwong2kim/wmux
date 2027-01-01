@@ -157,6 +157,7 @@ beforeEach(async () => {
   const stop: GateStopPorts = {
     ledger: () => ({
       get: (id) => ledger.get(id),
+      list: (filter) => ledger.list(filter),
       changeSameFailure: (id, change) => ledger.changeSameFailure(id, (kept) => {
         const to = change(kept);
         if (to?.stopped) openAtStop.push(openQuestions().length);

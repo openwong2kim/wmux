@@ -32,9 +32,10 @@ const SHOWN_CHARS = 1_500;
 export interface GateStopPorts {
   ledger: () => {
     get(id: string): LedgerEntry | null;
+    list(filter: { openOnly: true }): LedgerEntry[];
     changeSameFailure(id: string, change: (kept: LedgerSameFailure) => LedgerSameFailure | null | undefined): Promise<boolean>;
   };
-  questions: () => Pick<HandoffRouter, 'askAboutStop' | 'closeStopQuestion' | 'get'> | null;
+  questions: () => Pick<HandoffRouter, 'askAboutStop' | 'closeStopQuestion' | 'get' | 'askedAbout'> | null;
   bot: (botId: string) => Pick<BotProfile, 'id' | 'workspaceId' | 'role'> | null;
   items: () => BotWorkItemStore | null;
   log: (msg: string) => void;
@@ -98,34 +99,47 @@ function marksOf(row: LedgerEntry, botId: string): CardMarks | undefined {
   return tainted || read ? { botId, conversation: `task:${row.id}`, ...(tainted ? { tainted: true as const } : {}), ...(read ? { connectedRead: read } : {}) } : undefined;
 }
 
-/** A task's gate ran (or the task was taken up again): ask the owner and stop
- *  the task when its failure is the same again, and close a question the row
- *  is no longer stopped on. Never throws. */
+/** A task's gate ran (or the task was taken up again, or the app started): ask
+ *  the owner and stop the task when its failure is the same again, and close a
+ *  question the row is no longer stopped on. What an earlier call left half
+ *  done is finished; where nothing was, nothing is written. Never throws. */
 export async function stopOnSameFailure(taskId: string, ports: GateStopPorts = LIVE): Promise<void> {
   try {
     const row = ports.ledger().get(taskId);
     const f = row?.sameFailure;
     const questions = ports.questions();
-    if (!row || isOver(row)) return;
+    if (!row) return;
+    if (isOver(row)) {
+      await questions?.closeStopQuestion(taskId);
+      return;
+    }
+    const botId = row.dispatch?.origin.botId ?? '';
     if (f?.stopped) {
-      const asked = questions?.get(f.askId ?? '')?.status;
-      // Answered, but a quit kept the row from saying so: this is the first
-      // failure since.
-      if (asked === 'answered') await ports.ledger().changeSameFailure(taskId, ({ key, headSha, at }) => ({ key, headSha, times: 1, at }));
+      if (!questions) return;
+      const ask = questions.get(f.askId ?? '');
+      if (ask?.status === 'answered') {
+        // A quit or a failed write kept the row from saying so. Only a failure
+        // since the answer (the ask's last write) counts.
+        const lifted = await ports.ledger().changeSameFailure(taskId, ({ key, headSha, at, askId }) => (askId !== ask.id ? undefined : at > ask.updatedAt ? { key, headSha, times: 1, at } : null));
+        if (lifted) ports.changed?.(botId);
+        return;
+      }
+      if (ask?.status === 'queued' || ask?.status === 'delivered') {
+        await itemWaits(botId, taskId, ask.id, ports);
+        return;
+      }
       // Stopped with no question open (it closed when the task ended): ask again.
-      if (!questions || asked === 'answered' || asked === 'queued' || asked === 'delivered') return;
     }
     if (!f || f.times < STOP_AFTER) {
       await questions?.closeStopQuestion(taskId);
       return;
     }
-    const profile = ports.bot(row.dispatch?.origin.botId ?? '');
+    const profile = ports.bot(botId);
     const bot: BotBinding | null = profile ? { workspaceId: profile.workspaceId, botId: profile.id, role: profile.role } : null;
-    const store = ports.items();
     const askId = bot && questions ? await questions.askAboutStop(bot, {
       key: `gate-stop:${taskId}:${f.at}${f.askId ? `:${f.askId}` : ''}`, taskId, guest: taskGuest(row) !== false, marks: marksOf(row, bot.botId),
       options: [TRY_AGAIN],
-      ...gateStopQuestion(row, itemOfTask(store?.read(bot.botId) ?? null, taskId)?.n ?? null),
+      ...gateStopQuestion(row, itemOfTask(ports.items()?.read(bot.botId) ?? null, taskId)?.n ?? null),
     }) : null;
     if (!bot || !questions || !askId) {
       ports.log(`[factory] task ${taskId} failed the same way ${f.times} times and is not stopped: the owner could not be asked`);
@@ -147,17 +161,39 @@ export async function stopOnSameFailure(taskId: string, ports: GateStopPorts = L
     ports.changed?.(bot.botId);
     // Answered while the row was written.
     if (questions.get(askId)?.status === 'answered') await liftGateStop(taskId, askId, ports);
-    else if (store) await waitOnStopQuestion(store, bot.botId, taskId, askId);
+    else await itemWaits(bot.botId, taskId, askId, ports);
   } catch (err) {
     ports.log(`[factory] same failure of task ${taskId} not settled: ${String(err)}`);
   }
 }
 
+/** The stopped task's work item waits on the question. The store is read only
+ *  now: it may come up while the owner is asked (settleGateStops). */
+async function itemWaits(botId: string, taskId: string, askId: string, ports: GateStopPorts): Promise<void> {
+  const store = ports.items();
+  const open = (id: string): boolean => { const s = ports.questions()?.get(id)?.status; return s === 'queued' || s === 'delivered'; };
+  if (store) await waitOnStopQuestion(store, botId, taskId, askId, open);
+}
+
+/** At start: finish what a quit left half done between a task's row, the
+ *  question about its stop and its work item. Called at the end of both the
+ *  handoffs' and the work items' start, as either may come last; the earlier
+ *  call does what it can. Never throws. */
+export async function settleGateStops(ports: GateStopPorts = LIVE): Promise<void> {
+  try {
+    const stopped = ports.ledger().list({ openOnly: true }).filter((r) => r.sameFailure?.stopped).map((r) => r.id);
+    for (const taskId of new Set([...stopped, ...(ports.questions()?.askedAbout() ?? [])])) await stopOnSameFailure(taskId, ports);
+  } catch (err) {
+    ports.log(`[factory] stopped tasks not settled at start: ${String(err)}`);
+  }
+}
+
 /** The owner answered `askId`, or (without one) sent the worker on or saw the
- *  task end: the count starts again. Never throws. */
+ *  task end: the count starts again, also on a row that a quit or a failed
+ *  write kept from being stopped on that question. Never throws. */
 export async function liftGateStop(taskId: string, askId?: string, ports: GateStopPorts = LIVE): Promise<void> {
   try {
-    const lifted = await ports.ledger().changeSameFailure(taskId, (kept) => (askId === undefined || kept.askId === askId ? null : undefined));
+    const lifted = await ports.ledger().changeSameFailure(taskId, (kept) => (askId === undefined || !kept.stopped || kept.askId === askId ? null : undefined));
     if (lifted) ports.changed?.(ports.ledger().get(taskId)?.dispatch?.origin.botId);
     if (askId === undefined) await ports.questions()?.closeStopQuestion(taskId);
   } catch (err) {

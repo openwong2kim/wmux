@@ -21,7 +21,7 @@
 //     reclaim records is handled only once it recorded it. A close counts
 //     (and is logged) only once it shows: its sessions gone from the daemon
 //     and its panes from the tree. Folders are left to taskFolderCleanup.ts.
-//   - Task open (review_requested, working) whose worker pane is a shell
+//   - Task open (review_requested, working, input_required) whose worker pane is a shell
 //     respawned at the restart, or whose agent was seen to exit: the worker's
 //     resume record is written (workerReclaim.ts, the same record the idle
 //     reclaim writes: the conversation, its permission mode, the pane), so it
@@ -170,7 +170,7 @@ const CLOSE_CONFIRM_MS = 10_000;
 const CLOSE_CONFIRM_STEP_MS = 1_000;
 
 const ENDED: ReadonlySet<string> = new Set(['completed', 'cancelled', 'failed']);
-const OPEN: ReadonlySet<string> = new Set(['review_requested', 'working']);
+const OPEN: ReadonlySet<string> = new Set(['review_requested', 'working', 'input_required']);
 
 export function createDeadPaneSweep(ports: DeadPaneSweepPorts): DeadPaneSweep {
   const now = ports.now ?? Date.now;

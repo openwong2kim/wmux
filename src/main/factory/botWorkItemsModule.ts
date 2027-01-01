@@ -32,6 +32,7 @@ import { getSavedFrom, savingFromConversation } from './savedFrom';
 import { getTaskLedger } from '../deck/taskLedgerHost';
 import { getBotWorkflowStore } from './botWorkflow';
 import { getHandoffRouter } from './handoffRouter';
+import { settleGateStops } from './gateStop';
 import { isWakeStoppedByOwner } from './factoryStop';
 import { getWakeQueue, onWakeDropped, wakeItemById } from './wakeQueue';
 import { checkbackDropped, startCheckbacks } from './workItemCheckback';
@@ -372,7 +373,7 @@ registerFactoryRpcModule('work-items', (router, deps) => {
   let offDropped: (() => void) | null = null;
   const halt = () => { stopCheckbacks?.(); stopCheckbacks = null; offDropped?.(); offDropped = null; };
   return {
-    start() {
+    async start() {
       active = true;
       setBotWorkItemStore(store);
       halt();
@@ -388,6 +389,7 @@ registerFactoryRpcModule('work-items', (router, deps) => {
       offDropped = onWakeDropped((wake) => {
         void checkbackDropped(active ? store : null, wake).catch((err) => console.warn(`[factory] work items: check-back not undone: ${String(err)}`));
       });
+      await settleGateStops();
     },
     stop() { active = false; halt(); },
     async dispose() { active = false; halt(); await store.flush(); setBotWorkItemStore(null); },

@@ -33,7 +33,7 @@ import {
 } from '../../factory/handoffRouter';
 import { getRoomWriter, resolveRoomPorts, type FactoryRoomPorts } from '../../factory/roomWriter';
 import { getWakeTaint } from '../../factory/wakeTaint';
-import { liftGateStop } from '../../factory/gateStop';
+import { liftGateStop, settleGateStops } from '../../factory/gateStop';
 import { conversationSignedIn, signedInRefusal } from '../../factory/conversationMarks';
 import { factoryCaller, refusal } from './room.rpc';
 
@@ -154,6 +154,7 @@ export function createHandoffModule(
       });
       setHandoffRouter(router);
       await router.start();
+      await settleGateStops();
     },
     dispose() {
       router?.dispose();

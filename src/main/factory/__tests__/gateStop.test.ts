@@ -11,8 +11,8 @@ import type { FactDraft } from '../../../shared/facts';
 import type { LedgerDispatch, LedgerEntry, LedgerGateResult } from '../../../shared/ledger';
 import type { WakeItem } from '../../../shared/wake';
 import { raiseThreadDecisionIfFree, resolveThreadDecision } from '../../deck/deckDecisionStore';
-import { BotWorkItemStore, botAdd, botLink, itemOfTask, reconcileAsks } from '../botWorkItems';
-import { TRY_AGAIN, gateStopQuestion, gateStopRefusal, liftGateStop, stopOnSameFailure, type GateStopPorts } from '../gateStop';
+import { BotWorkItemStore, botAdd, botLink, botUpdate, itemOfTask, reconcileAsks } from '../botWorkItems';
+import { TRY_AGAIN, gateStopQuestion, gateStopRefusal, liftGateStop, settleGateStops, stopOnSameFailure, type GateStopPorts } from '../gateStop';
 import { HANDOFF_STORE_LIMITS, HandoffRouter, deckDecisionPort, setHandoffRouter } from '../handoffRouter';
 import { RoomWriter } from '../roomWriter';
 import { installTaskGate } from '../taskGate';
@@ -64,7 +64,7 @@ let commit = 0;
 /** The worker reports a new commit, and its gate fails with `tail`. */
 async function fails(tail: string, over: Partial<LedgerGateResult> = {}): Promise<void> {
   commit += 1;
-  next = { exitCode: 1, tail, at: 1_000 + commit, command: 'npm test', headSha: commit.toString(16).padStart(40, '0'), ...over };
+  next = { exitCode: 1, tail, at: ++now, command: 'npm test', headSha: commit.toString(16).padStart(40, '0'), ...over };
   if (row().status !== 'working') await move('working');
   const before = gated();
   await move('review_requested');
@@ -92,15 +92,20 @@ beforeEach(async () => {
   logs = [];
   told = [];
   facts = [];
+  await boot();
+});
+/** What main does at a start, in its order, on the files that are there. */
+async function boot(): Promise<void> {
   ledger = new TaskLedger({ dir: path.join(dir, 'ledger') });
   rooms = new RoomWriter({ dir: path.join(dir, 'rooms'), now: () => ++now, log: () => undefined });
-  items = new BotWorkItemStore(dir);
   router = newRouter();
   setHandoffRouter(router);
+  items = new BotWorkItemStore(dir);
   ports = { ledger: () => ledger, questions: () => router, bot: (id) => (id === BOT ? profile : null), items: () => items, log: (m) => logs.push(m), changed: (botId) => told.push(botId) };
   await router.start();
+  await settleGateStops(ports);
   off = installTaskGate({
-    onTransition: (fn) => ledger.onTransition(fn), ledgerRow: (id) => ledger.get(id), bot: () => profile,
+    openRows: () => ledger.list({ openOnly: true }), onTransition: (fn) => ledger.onTransition(fn), ledgerRow: (id) => ledger.get(id), bot: () => profile,
     worktreeOf: async () => '/wt', baseRef: async () => 'origin/main', complete: async () => ({ entry: null, why: 'not here' }),
     runGate: async ({ taskId }) => {
       const recorded = (await ledger.recordGate(taskId, next, system)).ok;
@@ -108,7 +113,26 @@ beforeEach(async () => {
     },
     wake: (w) => wakes.push(w as unknown as WakeItem), stopRepeated: (id) => stopOnSameFailure(id, ports),
   });
-});
+}
+/** The app quits and starts again: new instances of every store on the same
+ *  files. What a test made the old ones fail at is what the quit lost. */
+async function restart(): Promise<void> {
+  off();
+  router.dispose();
+  const before = gated();
+  await boot();
+  // A report found open wakes its bot again, after what was left is settled.
+  if (row().status === 'review_requested') await eventually(() => expect(gated()).toBe(before + 1));
+}
+const quit = () => new Error('quit');
+const askOpen = (id: string): boolean => ['queued', 'delivered'].includes(router.get(id)?.status ?? '');
+/** A work item linked to the task. */
+async function linked(): Promise<void> {
+  await items.mutate(BOT, 'bot', (f, at) => botAdd(f, { title: 'README work' }, 'working', at));
+  await items.mutate(BOT, 'bot', (f, at) => botLink(f, 1, { kind: 'task', id: TASK }, at));
+}
+const item = () => itemOfTask(items.read(BOT), TASK);
+const closeDone = () => items.mutate(BOT, 'bot', (f, at) => botUpdate(f, 1, {}, 'done', askOpen, at));
 afterEach(async () => {
   off();
   router.dispose();
@@ -213,7 +237,7 @@ describe('the same gate failure twice', () => {
       await move('failed');
       return id;
     };
-    await stopOnSameFailure(TASK, { ...live, questions: () => ({ askAboutStop: ask, closeStopQuestion: (...a) => router.closeStopQuestion(...a), get: (id) => router.get(id) }) });
+    await stopOnSameFailure(TASK, { ...live, questions: () => ({ askAboutStop: ask, closeStopQuestion: (...a) => router.closeStopQuestion(...a), get: (id) => router.get(id), askedAbout: () => router.askedAbout() }) });
     expect(open()).toHaveLength(0);
     expect(row().sameFailure?.stopped).toBeUndefined();
     await stopOnSameFailure(TASK, live);
@@ -240,7 +264,7 @@ describe('the same gate failure twice', () => {
       await fails('x');
       return old;
     };
-    await stopOnSameFailure(TASK, { ...live, questions: () => ({ askAboutStop: ask, closeStopQuestion: closed, get: (id) => router.get(id) }) });
+    await stopOnSameFailure(TASK, { ...live, questions: () => ({ askAboutStop: ask, closeStopQuestion: closed, get: (id) => router.get(id), askedAbout: () => router.askedAbout() }) });
     expect(closed).toHaveBeenCalledWith(TASK, old);
     expect(open()).toHaveLength(1);
     expect(row().sameFailure).toMatchObject({ times: 3, stopped: true, askId: open()[0].refs?.handoffId });
@@ -429,6 +453,198 @@ describe('the same gate failure twice', () => {
     const card = rooms.find('ws-1', (c) => c.kind === 'question', { guests: true });
     expect(card?.body).toContain('`npm test`');
     expect(`${card?.title}${card?.body}`).not.toContain('secret figure');
+  });
+});
+
+describe('a quit and a new start', () => {
+  it('while the question waits: one question, the same stop, and an item that cannot be closed', async () => {
+    await start();
+    await linked();
+    await fails('x');
+    await fails('x');
+    const askId = row().sameFailure?.askId;
+    const before = item();
+    await restart();
+    expect(open().map((c) => c.refs?.handoffId)).toEqual([askId]);
+    expect(questions()).toHaveLength(1);
+    expect(row().sameFailure).toMatchObject({ times: 2, stopped: true, askId });
+    expect(item()).toEqual(before);
+    expect(await closeDone()).toMatchObject({ ok: false, code: 'open_question' });
+    expect(await sendOn()).toMatchObject({ ok: false, code: 'not_now' });
+    await router.answer(askId ?? '', 'use the other parser');
+    await lifted();
+    expect(answers()).toHaveLength(1);
+    expect(await closeDone()).toMatchObject({ ok: true });
+  });
+
+  it.each(['review_requested', 'working'] as const)('between the stop and its work item (%s): the item waits on the question, once', async (status) => {
+    await start();
+    await linked();
+    await fails('x');
+    vi.spyOn(items, 'mutate').mockRejectedValue(quit());
+    await fails('x');
+    expect(row().sameFailure?.stopped).toBe(true);
+    expect(item()).toMatchObject({ status: 'working' });
+    if (status === 'working') await move('working');
+    await restart();
+    expect(item()).toMatchObject({ status: 'needs_you', links: [{ kind: 'task', id: TASK }, { kind: 'ask', id: row().sameFailure?.askId }] });
+    expect(await closeDone()).toMatchObject({ ok: false, code: 'open_question' });
+    // The next failure of a stopped task writes the item no second time.
+    const revision = item()?.revision;
+    await fails('x');
+    expect(item()?.revision).toBe(revision);
+  });
+
+  it('a work items file that cannot be read is said, and the item follows at a later start', async () => {
+    await start();
+    await linked();
+    await fails('x');
+    vi.spyOn(items, 'read').mockReturnValue(null);
+    await fails('x');
+    expect(logs.join('\n')).toContain('work items file cannot be read');
+    await restart();
+    expect(item()).toMatchObject({ status: 'needs_you' });
+  });
+
+  it('after the first failure, and after the second before the owner is asked', async () => {
+    await start();
+    await fails('x');
+    await restart();
+    expect(row().sameFailure).toMatchObject({ times: 1 });
+    expect(questions()).toHaveLength(0);
+    ports = { ...ports, questions: () => null };
+    await fails('x');
+    expect(row().sameFailure?.stopped).toBeUndefined();
+    await restart();
+    expect(open()).toHaveLength(1);
+    expect(row().sameFailure).toMatchObject({ times: 2, stopped: true, askId: open()[0].refs?.handoffId });
+  });
+
+  it.each(['review_requested', 'working'] as const)('after the question, before the stop (%s): stopped on that question', async (status) => {
+    await start();
+    await linked();
+    await fails('x');
+    vi.spyOn(ledger, 'changeSameFailure').mockRejectedValue(quit());
+    vi.spyOn(router, 'closeStopQuestion').mockRejectedValue(quit());
+    await fails('x');
+    expect(open()).toHaveLength(1);
+    expect(row().sameFailure?.stopped).toBeUndefined();
+    if (status === 'working') await move('working');
+    await restart();
+    expect(questions()).toHaveLength(1);
+    expect(row().sameFailure).toMatchObject({ stopped: true, askId: open()[0].refs?.handoffId });
+    expect(item()).toMatchObject({ status: 'needs_you' });
+  });
+
+  it('after the answer to a question whose stop was never written: the count starts again', async () => {
+    await start();
+    await fails('x');
+    vi.spyOn(ledger, 'changeSameFailure').mockRejectedValue(quit());
+    vi.spyOn(router, 'closeStopQuestion').mockRejectedValue(quit());
+    await fails('x');
+    await move('working');
+    // Answered on disk, not taken in yet.
+    router.dispose();
+    await resolveThreadDecision('ws-1', deckDecisionPort(dir).inThread('ws-1', `task:${TASK}`)?.id ?? '', 'go on', { resolvedBy: 'human' }, dir);
+    await restart();
+    await lifted();
+    expect(answers()).toHaveLength(1);
+    await fails('x');
+    expect(open()).toHaveLength(0);
+  });
+
+  it('a full work item keeps the open question it has, and one that is closed gives way', async () => {
+    await start();
+    await linked();
+    for (let i = 0; i < 6; i += 1) await items.mutate(BOT, 'bot', (f, at) => botLink(f, 1, { kind: 'task', id: `wtask-${i}` }, at));
+    const other = await router.askPerson(binding, { title: 'Which parser?', body: '', threadId: `dm:${BOT}` });
+    if (!other.ok) throw new Error('ask failed');
+    await items.mutate(BOT, 'bot', (f, at) => botLink(f, 1, { kind: 'ask', id: other.handoffId }, at));
+    await fails('x');
+    await fails('x');
+    const asks = () => item()?.links.filter((l) => l.kind === 'ask').map((l) => l.id);
+    expect(asks()).toEqual([other.handoffId]);
+    await router.answer(other.handoffId, 'the second');
+    await restart();
+    expect(asks()).toEqual([row().sameFailure?.askId]);
+    expect(item()).toMatchObject({ status: 'needs_you' });
+  });
+
+  it.each(['review_requested', 'working'] as const)('after the answer, before the row says so (%s): the count starts again from none', async (status) => {
+    await start();
+    await linked();
+    await fails('x');
+    await fails('x');
+    vi.spyOn(ledger, 'changeSameFailure').mockRejectedValue(quit());
+    await router.answer(row().sameFailure?.askId ?? '', 'go on');
+    await eventually(() => expect(logs.join('\n')).toContain('not lifted'));
+    if (status === 'working') await move('working');
+    await restart();
+    expect(row().sameFailure).toBeUndefined();
+    expect(answers()).toHaveLength(1);
+    expect(await sendOn()).toMatchObject({ ok: true });
+    await fails('x');
+    expect(open()).toHaveLength(0);
+    await fails('x');
+    expect(open()).toHaveLength(1);
+  });
+
+  it('a failed task taken up again after a lost answer is not stopped by one more failure', async () => {
+    await start();
+    await fails('x');
+    await fails('x');
+    vi.spyOn(ledger, 'changeSameFailure').mockRejectedValue(quit());
+    await router.answer(row().sameFailure?.askId ?? '', 'go on');
+    await eventually(() => expect(logs.join('\n')).toContain('not lifted'));
+    await move('failed');
+    await restart();
+    // As factoryWiring.ts does when the task is taken up again.
+    await move('working');
+    await stopOnSameFailure(TASK, ports);
+    expect(row().sameFailure).toBeUndefined();
+    await fails('x');
+    expect(open()).toHaveLength(0);
+  });
+
+  it('between the owner\'s words in the thread and the closing of the question: they answer it once', async () => {
+    await start();
+    await fails('x');
+    await fails('x');
+    const askId = row().sameFailure?.askId ?? '';
+    const own = router as unknown as { put: (h: { id: string }) => boolean };
+    const put = own.put.bind(router);
+    vi.spyOn(own, 'put').mockImplementation((h) => h.id !== askId && put(h));
+    await router.closeAnsweredInChat(BOT, { reason: { kind: 'human', messageId: 'm', text: 'use the other parser' }, threadId: `task:${TASK}`, workspaceId: 'ws-1', enqueuedAt: now + 10 } as unknown as WakeItem);
+    expect(router.get(askId)?.status).toBe('delivered');
+    await restart();
+    expect(router.get(askId)?.status).toBe('answered');
+    await lifted();
+    expect(open()).toHaveLength(0);
+    expect(deckDecisionPort(dir).inThread('ws-1', `task:${TASK}`)).toBeNull();
+    expect(answers()).toHaveLength(1);
+    expect(router.get((answers()[0].reason as { handoffId: string }).handoffId)?.payload.body).toBe('use the other parser');
+  });
+
+  it.each([
+    ['the task ended', () => move('failed')],
+    ['the owner resumed the worker', async () => { await move('working'); await ledger.changeSameFailure(TASK, () => null); }],
+  ] as Array<[string, () => Promise<unknown>]>)('after %s, before its question closed: closed at the start', async (_what, end) => {
+    await start();
+    await fails('x');
+    await fails('x');
+    await end();
+    expect(open()).toHaveLength(1);
+    await restart();
+    expect(open()).toHaveLength(0);
+    expect(answers()).toHaveLength(0);
+  });
+
+  it('a question whose task is not in the ledger stays open', async () => {
+    await start();
+    await fails('x');
+    await fails('x');
+    await settleGateStops({ ...ports, ledger: () => ({ get: () => null, list: () => [], changeSameFailure: async () => false }) });
+    expect(open()).toHaveLength(1);
   });
 });
 
