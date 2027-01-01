@@ -123,7 +123,7 @@ export interface FactoryRoomPorts {
   currentWake?: (botId: string) => RunningWake | null;
   /** The owner's group chats (groupStore.ts): the live group a thread of a
    *  room is. Missing: no group thread takes a post. */
-  groups?: { byThread(workspaceId: string, threadId: ThreadId | null | undefined): BotGroup | null };
+  groups?: { byThread(workspaceId: string, threadId: ThreadId | null | undefined): BotGroup | null; hadRoomGroup?(workspaceId: string): boolean };
 }
 
 /** `handoffId`: the handoff the wake delivers (a handoff or a mention), or
@@ -385,9 +385,8 @@ export function runningWakeThread(ports: Partial<FactoryRoomPorts>, botId: strin
 }
 
 /** A thread the bot may not name, besides another bot's 1:1: a live group it
- *  is not in, or work another conversation started that it has no part in
- *  (RoomWriter.threadHidden), unless its running wake is in that thread (a
- *  bot asked there answers there). */
+ *  is not in, or work it has no part in (RoomWriter.threadHidden), unless
+ *  its running wake is in that thread (a bot asked there answers there). */
 export function namesOthersThread(ports: Partial<FactoryRoomPorts>, bot: { workspaceId: string; botId: string }, threadId: ThreadId | null | undefined, writer: RoomWriter | null = getRoomWriter()): boolean {
   if (!threadId || threadId === runningWakeThread(ports, bot.botId)) return false;
   if (!groupThreadGroup(threadId)) return writer?.threadHidden(bot.workspaceId, threadId, bot.botId) === 'work';
@@ -403,7 +402,7 @@ export const OTHERS_THREAD_REFUSAL = 'a bot posts in a group chat it is in and i
 /** Why a bot may not name this thread for what it posts, the routines it sets
  *  or the workers it starts, or null: another bot's 1:1 is named only from
  *  the wake running in it; so is a group chat's thread by a bot that is no
- *  member, and work another conversation started by one with no part in it. */
+ *  member, and work by one with no part in it. */
 export function botThreadRefusal(ports: Partial<FactoryRoomPorts>, bot: { workspaceId: string; botId: string }, threadId: ThreadId | undefined, writer: RoomWriter | null = getRoomWriter()): string | null {
   const dmOf = dmThreadBot(threadId);
   if (dmOf && dmOf !== bot.botId && threadId !== runningWakeThread(ports, bot.botId)) return 'a bot posts in its own 1:1 thread only';
@@ -761,16 +760,25 @@ export interface RoomWriterOptions {
   now?: () => number;
   emit?: (payload: RoomEventPayload) => void;
   log?: (msg: string, err?: unknown) => void;
-  /** Whether the bot reads a group chat living in this thread (`group:<id>`,
-   *  or `general` when a group lives there; true for a `general` that is no
-   *  group's). Missing: no group chat is read, `general` is. */
+  /** Whether the bot reads the group chat living in this thread (`group:<id>`,
+   *  or `general` when a group lives there; true for a `general` that never
+   *  was a group's). Missing: no group chat is read, `general` is. */
   readsGroup?: (workspaceId: string, threadId: ThreadId, botId: string) => boolean;
+  /** Whether the bot reads every room (a Coordinator). Missing: no. */
+  readsEveryRoom?: (botId: string) => boolean;
+  /** What is on record of a piece of work, by its thread (`task:`, `handoff:`),
+   *  null when nothing is. */
+  workOf?: (threadId: ThreadId) => WorkRecord | null;
   /** Tests: smaller ROOM_STORE_LIMITS. */
   limits?: { maxCards?: number; compactSlack?: number };
 }
 
+/** A piece of work as its own store has it: the bots it is between, the 1:1 or
+ *  group chat it was asked for in, or that the owner started it (the room's). */
+export interface WorkRecord { bots: string[]; from?: ThreadId; owners?: true }
+
 /** Whose thread it is, when a bot does not read it: another bot's 1:1, a
- *  group chat it is not in, or work one of those started and it has no part in. */
+ *  group chat it is not in, or work it has no part in. */
 export type HiddenThread = 'dm' | 'group' | 'work';
 
 /** A thread opened for one piece of work. A PR's or an issue's is the room's,
@@ -803,9 +811,18 @@ function ownerOnlyHidden(card: Pick<RoomCard, 'kind'>, owner: boolean | undefine
   return owner !== true && isOwnerOnlyCard(card);
 }
 
-/** The bot wrote the card, or the card names it. Pure. */
-function cardInvolves(c: Pick<RoomCard, 'actor' | 'refs'>, botId: string): boolean {
+/** The bot wrote the card, or the card names it. A refusal makes nobody part
+ *  of what was refused. Pure. */
+function cardInvolves(c: Pick<RoomCard, 'actor' | 'refs' | 'kind'>, botId: string): boolean {
+  if (c.kind === 'refusal') return false;
   return (c.actor.kind === 'bot' && c.actor.botId === botId) || c.refs?.botId === botId || c.refs?.botIds?.includes(botId) === true;
+}
+
+/** One of main's cards that repeats words of a conversation or of work: a
+ *  handoff's title, the owner's answer, what a worker reported. Pure. */
+function repeatsWords(c: Pick<RoomCard, 'refs'>): boolean {
+  const r = c.refs;
+  return !!(r?.handoffId || r?.taskId || r?.decisionId || r?.threadId || r?.requestCardId);
 }
 
 export class RoomWriter {
@@ -1214,7 +1231,7 @@ export class RoomWriter {
    *  does not read (see `read`). */
   find(workspaceId: string, match: (c: RoomCard) => boolean, opts: { guests?: boolean; owner?: boolean; dmReader?: string; turnThread?: ThreadId | null } = {}): RoomCard | null {
     const cards = this.room(workspaceId)?.cards ?? [];
-    const hidden = this.hiddenFrom(workspaceId, cards, opts.dmReader, opts.turnThread);
+    const hidden = this.hiddenFrom(workspaceId, opts.dmReader, opts.turnThread);
     for (let i = cards.length - 1; i >= 0; i -= 1) {
       if (isGuestSourcedCard(cards[i]) && opts.guests !== true) continue;
       if (ownerOnlyHidden(cards[i], opts.owner)) continue;
@@ -1226,11 +1243,26 @@ export class RoomWriter {
   /** Why a bot does not read a thread, or null when it does. `turnThread`:
    *  the thread its running turn is in. */
   threadHidden(workspaceId: string, threadId: ThreadId, botId: string, turnThread?: ThreadId | null): HiddenThread | null {
-    const dm = dmThreadBot(threadId);
-    if (dm) return dm === botId ? null : 'dm';
-    if (groupThreadGroup(threadId)) return this.readsGroup(workspaceId, threadId, botId) ? null : 'group';
-    if (!WORK_THREAD_RE.test(threadId) || threadId === turnThread) return null;
-    return this.othersWork(workspaceId, this.room(workspaceId)?.cards ?? [], botId).has(threadId) ? 'work' : null;
+    return this.threadReader(workspaceId, botId, turnThread)(threadId);
+  }
+
+  /** threadHidden for many threads of one room: the room is gone through once. */
+  threadReader(workspaceId: string, botId: string, turnThread?: ThreadId | null): (threadId: ThreadId) => HiddenThread | null {
+    const known = new Map<ThreadId, HiddenThread | null>();
+    let readsWork: ((t: ThreadId) => boolean) | null = null;
+    const look = (t: ThreadId): HiddenThread | null => {
+      const dm = dmThreadBot(t);
+      if (dm) return dm === botId ? null : 'dm';
+      if (groupThreadGroup(t)) return this.readsGroup(workspaceId, t, botId) ? null : 'group';
+      if (!WORK_THREAD_RE.test(t) || t === turnThread) return null;
+      readsWork ??= this.workReader(workspaceId, botId);
+      return readsWork(t) ? null : 'work';
+    };
+    return (t) => {
+      let hidden = known.get(t);
+      if (hidden === undefined) known.set(t, hidden = look(t));
+      return hidden;
+    };
   }
 
   private readsGroup(workspaceId: string, threadId: ThreadId, botId: string): boolean {
@@ -1241,53 +1273,66 @@ export class RoomWriter {
     }
   }
 
-  /** The work threads another bot's 1:1, or a group chat `botId` does not
-   *  read, started (as threadLinked reads it) and that no card of `botId`'s,
-   *  or naming it, is in. One pass over the room. */
-  private othersWork(workspaceId: string, cards: readonly RoomCard[], botId: string): Set<ThreadId> {
-    const from = { dm: new Map<ThreadId, ThreadId>(), group: new Map<ThreadId, ThreadId>() };
+  /** Which work a bot reads: what a card of its own or one naming it is in,
+   *  what its record says it is between, what its own 1:1 or a group chat it
+   *  reads started, and the owner's own tasks. Whatever cannot be told is not
+   *  read. A Coordinator reads all but what another bot's 1:1 started. */
+  private workReader(workspaceId: string, botId: string): (threadId: ThreadId) => boolean {
     const part = new Set<ThreadId>();
-    const tie = (thread: ThreadId, to: ThreadId | undefined): void => {
-      if (!to || !WORK_THREAD_RE.test(thread)) return;
-      const of = dmThreadBot(to) ? from.dm : groupThreadGroup(to) ? from.group : null;
-      if (of && !of.has(thread)) of.set(thread, to);
+    const from = new Map<ThreadId, Set<ThreadId>>();
+    const tie = (thread: ThreadId, to: ThreadId): void => {
+      if (!WORK_THREAD_RE.test(thread) || !(dmThreadBot(to) || groupThreadGroup(to))) return;
+      from.set(thread, (from.get(thread) ?? new Set()).add(to));
     };
-    for (const c of cards) {
+    for (const c of this.room(workspaceId)?.cards ?? []) {
       if (cardInvolves(c, botId)) part.add(c.threadId);
+      // As threadLinked ties a thread to a conversation.
       const linked = c.refs?.threadId;
       if (c.actor.kind !== 'system' || !linked || c.refs?.pointer === 'askedIn') continue;
       tie(c.threadId, linked);
       if (linked.startsWith('handoff:')) tie(linked, c.threadId);
     }
-    const reads = new Map<ThreadId, boolean>();
-    const out = new Set<ThreadId>();
-    for (const thread of new Set([...from.dm.keys(), ...from.group.keys()])) {
-      if (part.has(thread)) continue;
-      const to = from.dm.get(thread) ?? from.group.get(thread) as ThreadId;
-      const dm = dmThreadBot(to);
-      if (!dm && !reads.has(to)) reads.set(to, this.readsGroup(workspaceId, to, botId));
-      if (dm ? dm !== botId : !reads.get(to)) out.add(thread);
+    let everyRoom = false;
+    try {
+      everyRoom = this.opts.readsEveryRoom?.(botId) === true;
+    } catch {
+      /* not known: no */
     }
-    return out;
+    const reads = (t: ThreadId, seen: readonly ThreadId[] = []): boolean => {
+      if (part.has(t)) return true;
+      let work: WorkRecord | null = null;
+      try {
+        work = this.opts.workOf?.(t) ?? null;
+      } catch {
+        /* nothing on record */
+      }
+      if (work?.owners || work?.bots.includes(botId)) return true;
+      // A task started in a piece of work is as that work is.
+      const started = [...(from.get(t) ?? []), ...(work?.from ? [work.from] : [])].map((f) => {
+        const dm = dmThreadBot(f);
+        if (dm) return { closed: dm !== botId, read: dm === botId };
+        if (WORK_THREAD_RE.test(f)) {
+          const read = f !== t && !seen.includes(f) && reads(f, [...seen, t]);
+          return { closed: !read, read };
+        }
+        return { closed: false, read: this.readsGroup(workspaceId, f, botId) };
+      });
+      return started.some((x) => x.read) || (everyRoom && !started.some((x) => x.closed));
+    };
+    return (t) => reads(t);
   }
 
   /** Which cards a bot does not read (none: no reader, nothing hidden). In a
-   *  `general` that is a group chat it is not in, it reads main's own cards,
-   *  its own, and those that name it. */
-  private hiddenFrom(workspaceId: string, cards: readonly RoomCard[], botId: string | undefined, turnThread: ThreadId | null | undefined): (c: RoomCard) => boolean {
+   *  `general` that is or was a group chat, a bot that does not read it gets
+   *  its own cards, those that name it, and main's that repeat nobody's words. */
+  private hiddenFrom(workspaceId: string, botId: string | undefined, turnThread: ThreadId | null | undefined): (c: RoomCard) => boolean {
     if (botId === undefined) return () => false;
-    const conversations = new Map<ThreadId, boolean>();
-    let work: Set<ThreadId> | null = null;
+    const hidden = this.threadReader(workspaceId, botId, turnThread);
+    let general: boolean | null = null;
     return (c) => {
-      const t = c.threadId;
-      if (WORK_THREAD_RE.test(t)) return t !== turnThread && (work ??= this.othersWork(workspaceId, cards, botId)).has(t);
-      if (t === GENERAL_THREAD && (c.actor.kind === 'system' || cardInvolves(c, botId))) return false;
-      let hidden = conversations.get(t);
-      if (hidden === undefined) {
-        hidden = t === GENERAL_THREAD ? !this.readsGroup(workspaceId, t, botId) : this.threadHidden(workspaceId, t, botId) !== null;
-        conversations.set(t, hidden);
-      }
-      return hidden;
+      if (c.threadId !== GENERAL_THREAD) return hidden(c.threadId) !== null;
+      if (general ??= this.readsGroup(workspaceId, GENERAL_THREAD, botId)) return false;
+      return !cardInvolves(c, botId) && (c.actor.kind !== 'system' || repeatsWords(c));
     };
   }
 
@@ -1303,15 +1348,15 @@ export class RoomWriter {
    *  the guest's own (tainted) wake ask for them, so a bot never reads a
    *  guest's words by accident in a turn whose work may merge. */
   /** `dmReader`: a bot reading; another bot's 1:1, a group chat it is not in
-   *  and work those started without it are left out (threadHidden), but for
-   *  the work thread its running turn is in (`turnThread`).
+   *  and work it has no part in are left out (threadHidden), but for the
+   *  work thread its running turn is in (`turnThread`).
    *  `owner`: the owner's view; owner-only cards (OWNER_ONLY_CARD_KINDS)
    *  are left out of every other read. */
   read(workspaceId: string, opts: { threadId?: ThreadId; sinceSeq?: number; limit?: number; guests?: boolean; dmReader?: string; turnThread?: ThreadId | null; changes?: boolean; owner?: boolean } = {}): { cards: RoomCard[]; nextSinceSeq: number; hasMore: boolean } {
     const state = this.room(workspaceId);
     if (!state) return { cards: [], nextSinceSeq: 0, hasMore: false };
     const limit = Math.max(1, Math.min(ROOM_LIMITS.PAGE, Math.floor(opts.limit ?? ROOM_LIMITS.PAGE)));
-    const hidden = this.hiddenFrom(workspaceId, state.cards, opts.dmReader, opts.turnThread);
+    const hidden = this.hiddenFrom(workspaceId, opts.dmReader, opts.turnThread);
     const inThread = opts.threadId === undefined ? state.cards : state.cards.filter((c) => c.threadId === opts.threadId);
     const scoped = inThread.filter((c) => (opts.guests === true || !isGuestSourcedCard(c)) && !hidden(c) && !ownerOnlyHidden(c, opts.owner));
     const since = typeof opts.sinceSeq === 'number' && Number.isFinite(opts.sinceSeq) ? opts.sinceSeq : null;
@@ -1343,7 +1388,7 @@ export class RoomWriter {
     const before = typeof opts.before === 'number' && Number.isFinite(opts.before) ? opts.before : Infinity;
     if (!state || terms.length === 0) return { hits: [], nextBefore: 0, hasMore: false };
     const limit = Math.max(1, Math.min(ROOM_LIMITS.SEARCH_MAX, Math.floor(opts.limit ?? ROOM_LIMITS.SEARCH_DEFAULT)));
-    const hidden = this.hiddenFrom(workspaceId, state.cards, opts.dmReader, opts.turnThread);
+    const hidden = this.hiddenFrom(workspaceId, opts.dmReader, opts.turnThread);
     const hits: RoomSearchHit[] = [];
     let hasMore = false;
     for (let i = state.cards.length - 1; i >= 0; i -= 1) {

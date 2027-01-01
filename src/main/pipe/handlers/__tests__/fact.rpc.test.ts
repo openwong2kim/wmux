@@ -111,12 +111,15 @@ describe('fact.poll', () => {
     const DEV: BotBinding = { workspaceId: 'ws-a', botId: 'bot-0000000d', role: 'lead' };
     const OUT: BotBinding = { workspaceId: 'ws-a', botId: 'bot-0000000e', role: 'lead' };
     const coordinator = (id: string) => id === MOA.botId;
-    const writer = new RoomWriter({ dir: path.join(dir, 'rooms'), readsGroup: (_ws, _t, id) => id === LEAD.botId || id === MOA.botId });
+    const writer = new RoomWriter({ dir: path.join(dir, 'rooms'), readsGroup: (_ws, _t, id) => id === LEAD.botId || id === MOA.botId, readsEveryRoom: coordinator, workOf: (t) => (t === 'task:t-owner' ? { bots: [], owners: true } : null) });
     const of = (threadId: string): FactDraft => ({ ...draft(`t-${threadId}`, 'ws-a'), ref: { taskId: `t-${threadId}`, botId: DEV.botId }, payload: { title: 'the figures', threadId } });
     log.append(of('group:grp-0000aaaa'));
     log.append(of('pr:github.com/o/r#1'));
+    // Without a conversation: another bot's own, and the owner's.
+    log.append({ ...draft('t-dev', 'ws-a'), ref: { taskId: 't-dev', botId: DEV.botId } });
+    log.append(draft('t-owner', 'ws-a'));
     const ids = async (b: BotBinding) => ((await handleFactPoll(log, { sinceSeq: 0 }, bot(b), () => null, coordinator, () => () => true, () => writer)) as { facts: { seq: number }[] }).facts.map((f) => f.seq);
-    expect([await ids(LEAD), await ids(DEV), await ids(MOA), await ids(OUT)]).toEqual([[1, 2], [1, 2], [1, 2], [2]]);
+    expect([await ids(LEAD), await ids(DEV), await ids(MOA), await ids(OUT)]).toEqual([[1, 2, 4], [1, 2, 3, 4], [1, 2, 3, 4], [2, 4]]);
   });
 
   it('a directed fact reaches only its bot: no other bot in its workspace and no Coordinator reads it; the operator does', async () => {

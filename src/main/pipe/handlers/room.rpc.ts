@@ -19,8 +19,8 @@
 //                 only in its own 1:1, and mentions no bot.
 //   room.read     a bot: its own room (a Coordinator-template bot, by its live
 //                 profile: any room), never another bot's 1:1, a group chat
-//                 it is not in (a Coordinator reads every one) or work those
-//                 started without it (RoomWriter.threadHidden); the operator:
+//                 it is not in (a Coordinator reads every one) or work it has
+//                 no part in (RoomWriter.threadHidden); the operator:
 //                 any room, and may record its read position (markThroughSeq).
 //   room.search   a bot: its own room only (no Coordinator extension), never
 //                 a guest's cards or what room.read leaves out; the operator: any room.
@@ -54,6 +54,7 @@ import {
   ROOM_RPC,
   isGuestSourcedCard,
   parseThreadId,
+  taskOriginThread,
   type CardKind,
   type RoomCard,
   type RoomPostParams,
@@ -68,6 +69,8 @@ import {
 } from '../../../shared/room';
 import type { RpcContext } from '../../../shared/rpc';
 import type { WakeItem } from '../../../shared/wake';
+import type { Handoff } from '../../../shared/handoff';
+import type { LedgerEntry } from '../../../shared/ledger';
 import { GROUP_ROUND_LIMITS, silentAckEmoji, splitReaction } from '../../../shared/botGroupProtocol';
 import { resolveThreadDecision } from '../../deck/deckDecisionStore';
 import { botCwd, setBotRuntimePorts } from '../../factory/BotRuntime';
@@ -100,6 +103,7 @@ import {
   writeFactCards,
   writeBotHookCard,
   type HiddenThread,
+  type WorkRecord,
   wakeOrdinals,
   emitHumanCorrection,
   type FactoryRoomPorts,
@@ -154,12 +158,28 @@ export function botReadsEveryRoom(ports: Partial<FactoryRoomPorts>, botId: strin
 
 /** Whether a bot reads the group chat living in a thread of a room: one of
  *  its members now, or a Coordinator, which reads every room. A `general`
- *  that is no group's is read by every bot of the room; a group chat that was
- *  deleted by none. */
+ *  that never was a group's is read by every bot of the room; a group chat
+ *  that was deleted by none. */
 export function readsGroupChat(ports: Partial<FactoryRoomPorts>, workspaceId: string, threadId: ThreadId, botId: string): boolean {
   const group = ports.groups?.byThread(workspaceId, threadId);
-  if (!group) return threadId === GENERAL_THREAD;
+  if (!group) return threadId === GENERAL_THREAD && ports.groups?.hadRoomGroup?.(workspaceId) !== true;
   return group.memberIds.includes(botId) || botReadsEveryRoom(ports, botId);
+}
+
+/** A piece of work as the task ledger or the handoff router has it. */
+export function workRecord(threadId: ThreadId, ports: { task: (id: string) => Pick<LedgerEntry, 'dispatch'> | null | undefined; handoff: (id: string) => Pick<Handoff, 'from' | 'to' | 'openedIn'> | null | undefined }): WorkRecord | null {
+  const id = threadId.slice(threadId.indexOf(':') + 1);
+  if (threadId.startsWith('task:')) {
+    const row = ports.task(id);
+    if (!row) return null;
+    const origin = row.dispatch?.origin;
+    if (origin?.kind !== 'bot') return { bots: [], owners: true };
+    const from = taskOriginThread(row.dispatch?.threadId);
+    return { bots: [origin.botId], ...(from ? { from } : {}) };
+  }
+  const h = threadId.startsWith('handoff:') ? ports.handoff(id) : null;
+  if (!h) return null;
+  return { bots: [h.from, h.to].flatMap((p) => (p.kind === 'bot' ? [p.botId] : [])), ...(h.openedIn ? { from: h.openedIn } : {}) };
 }
 
 function params(raw: unknown): Record<string, unknown> {
@@ -782,7 +802,7 @@ function readableWorkspace(
 const NOT_YOURS: Readonly<Record<HiddenThread, string>> = {
   dm: 'another bot\'s 1:1 with the owner is read only by that bot',
   group: 'a group chat is read only by the bots in it',
-  work: 'work another bot\'s 1:1 or a group chat started is read only by the bots that take part in it',
+  work: 'work is read only by the bots that take part in it',
 };
 
 export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: RoomHandlerDeps): unknown {
@@ -1021,6 +1041,8 @@ export function createRoomModule(
       const writer = new RoomWriter({
         dir: path.join(deps.wmuxDir(), 'factory', ROOMS_DIRNAME),
         readsGroup: (workspaceId, threadId, botId) => readsGroupChat(resolve(), workspaceId, threadId, botId),
+        readsEveryRoom: (botId) => botReadsEveryRoom(resolve(), botId),
+        workOf: (threadId) => workRecord(threadId, { task: (id) => getTaskLedger().get(id), handoff: (id) => getHandoffRouter()?.get(id) }),
         emit: (payload: RoomEventPayload) => {
           const win = deps.getMainWindow();
           if (win && !win.isDestroyed()) win.webContents.send(ROOM_EVENT, payload);

@@ -25,7 +25,7 @@ import { conversationHoldsBoth, expectWakeTaint } from '../wakeTaint';
 import { runFactoryMigrations } from '../migrate';
 import { RoomWriter, writeFactCards, type FactoryRoomPorts } from '../roomWriter';
 import { TriggerEngine, botSeesFact } from '../triggerEngine';
-import { handleRoomPost, readsGroupChat } from '../../pipe/handlers/room.rpc';
+import { botReadsEveryRoom, handleRoomPost, readsGroupChat, workRecord } from '../../pipe/handlers/room.rpc';
 import type { RpcContext } from '../../../shared/rpc';
 import { __resetConversationMarksForTesting, noteConversationSaved, setConversationMarkSaver, setSignedInStaysOut, startConversation } from '../conversationMarks';
 import { defaultTriggers } from '../roleDefaults';
@@ -76,7 +76,7 @@ interface Harness {
 async function harness(bots: BotProfile[], opts: { noFactLog?: boolean; wakes?: FactoryRoomPorts['wakes']; taint?: HandoffTaintPort } = {}): Promise<Harness> {
   const facts: Fact[] = [];
   const subs = new Set<(f: Fact) => void>();
-  const rooms = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), now: () => now, log: () => undefined, readsGroup: (ws, t, id) => readsGroupChat(ports, ws, t, id) });
+  const rooms = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), now: () => now, log: () => undefined, readsGroup: (ws, t, id) => readsGroupChat(ports, ws, t, id), readsEveryRoom: (id) => botReadsEveryRoom(ports, id), workOf: (t) => workRecord(t, { task: () => null, handoff: (id) => router.get(id) }) });
   const factLog = {
     append(d: FactDraft): Fact | null {
       const key = factDedupeKey(d);

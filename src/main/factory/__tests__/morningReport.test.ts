@@ -41,7 +41,7 @@ function rig(over: Partial<MorningPorts> = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wp6-morning-'));
   const log = createFactLog(path.join(dir, 'factory'), { now: () => NOW });
   log.start();
-  const writer = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), now: () => NOW });
+  const writer = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), now: () => NOW, readsEveryRoom: (id) => id === 'bot-00000001' });
   const add = (d: Omit<FactDraft, 'at'> & { at?: number }) => log.append({ at: NOW - HOUR, ...d } as FactDraft);
   const trust = vi.fn(async (_p: string, since: number, now: number) => ({
     ok: true as const, ref: 'origin/main', unattributedCommits: 0,

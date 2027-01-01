@@ -46,8 +46,8 @@ import { sanitizeConversationFolders } from '../../../shared/room';
 import { onPrVerdictRecorded } from '../../github/prVerdictStore';
 import { factVisibleToBot } from '../../factory/wakeTaint';
 import { factInIsland } from '../../factory/guestWorkspaces';
-import { inAnotherBotsDm, parseThreadId } from '../../../shared/room';
-import { getRoomWriter, type RoomWriter } from '../../factory/roomWriter';
+import { inAnotherBotsDm } from '../../../shared/room';
+import { factThreadId, getRoomWriter, type RoomWriter } from '../../factory/roomWriter';
 import { isFencedBotWorkerSession } from '../../agents/botWorkerMergeGuard';
 import { toolRefusalOf } from '../../agents/toolRefusals';
 import { refusalStopLine } from '../../../shared/toolRefusal';
@@ -91,18 +91,16 @@ export function ofAnothersDm(f: Pick<Fact, 'payload'>, botId: string): boolean {
   return inAnotherBotsDm(f.payload?.threadId, botId);
 }
 
-/** Which facts are of a thread `botId` does not read (RoomWriter.threadHidden)
- *  and not about the bot itself: a task a group chat it is not in started. */
-function ofOthersThreads(botId: string, writer: Pick<RoomWriter, 'threadHidden'> | null): (f: Fact) => boolean {
-  const known = new Map<string, boolean>();
+/** Which facts are of a thread `botId` does not read (RoomWriter.threadReader),
+ *  as their room card would be, and do not name the bot itself. */
+function ofOthersThreads(botId: string, writer: Pick<RoomWriter, 'threadReader'> | null): (f: Fact) => boolean {
+  const rooms = new Map<string, ReturnType<RoomWriter['threadReader']>>();
   return (f) => {
     if (ofAnothersDm(f, botId)) return true;
-    const threadId = parseThreadId(f.payload?.threadId);
-    if (!threadId || !f.workspaceId || !writer || f.ref?.botId === botId) return false;
-    const key = `${f.workspaceId} ${threadId}`;
-    let hidden = known.get(key);
-    if (hidden === undefined) known.set(key, hidden = writer.threadHidden(f.workspaceId, threadId, botId) !== null);
-    return hidden;
+    if (!f.workspaceId || !writer || f.ref?.botId === botId) return false;
+    let hidden = rooms.get(f.workspaceId);
+    if (!hidden) rooms.set(f.workspaceId, hidden = writer.threadReader(f.workspaceId, botId));
+    return hidden(factThreadId(f)) !== null;
   };
 }
 
@@ -113,7 +111,7 @@ export async function handleFactPoll(
   repoOfBot: (botId: string) => string | null = botRepoKey,
   readsEverywhere: (botId: string) => boolean = botReadsEverywhere,
   visibleToBot: (botId: string) => (f: Fact) => boolean = factVisibleToBot,
-  rooms: () => Pick<RoomWriter, 'threadHidden'> | null = getRoomWriter,
+  rooms: () => Pick<RoomWriter, 'threadReader'> | null = getRoomWriter,
 ): Promise<FactPollResult | FactoryRefusal> {
   if (!ctx?.bot && ctx?.operator !== true) return refuse('forbidden', 'fact.poll is for bots and the operator');
   if (!log) return refuse('unavailable', 'the fact log is not running');
@@ -145,7 +143,7 @@ export async function handleFactPoll(
     || (!!ownWorkspace && f.workspaceId === ownWorkspace)
     || (ownRepo !== null && f.repoKey !== undefined && normalizeRepoKey(f.repoKey) === ownRepo)
   ) && (!ownWorkspace || factInIsland(ownWorkspace, f)) && (!kinds || kinds.has(f.kind)) && visible(f)
-    && (!ctx.bot || (!others(f) && (factAddressee(f) ?? ctx.bot.botId) === ctx.bot.botId));
+    && (!ctx.bot || ((factAddressee(f) ?? ctx.bot.botId) === ctx.bot.botId && !others(f)));
 
   let r = log.readWhere(since, match, limit);
   if (r.facts.length === 0 && blockMs > 0 && !ctx.signal?.aborted) {
