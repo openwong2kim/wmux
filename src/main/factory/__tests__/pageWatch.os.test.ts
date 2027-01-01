@@ -83,6 +83,7 @@ describe('what is new on a page', () => {
     // A line went above, so the page shows one more at its end.
     expect(see(whole, text(0), text(1), true)).toBeNull();
     expect(see(whole, text(0), text(0, 'Brand new\n'), true)?.fresh).toEqual(['Brand new']);
+    expect(linesOf(whole, `${'One whole sentence of it. '.repeat(30)}and hal`, true)?.lines).toEqual(['One whole sentence of it.']);
     expect(see({ ...whole, word: 'Notice a', gone: true }, text(0), text(1), true)).toBeNull();
     expect(see({ ...whole, word: 'Notice a', gone: true }, text(0), text(1))).toMatchObject({ word: 'awaited' });
   });
@@ -353,7 +354,7 @@ describe('PageWatch', () => {
     expect(r.said).toEqual(['no_part']);
     another();
     const cut = rig();
-    cut.state.page = page('A', { cut: true });
+    cut.state.page = page('A\nB', { cut: true });
     await cut.w.look();
     expect(cut.w.view(ID)?.cut).toBe(true);
     another();

@@ -126,10 +126,9 @@ function pieces(line: string): string[] {
 /** The lines of a page a rule looks at, and whether there is more that it does
  *  not. Null: the part is not there. `cut`: the text ends in the middle. */
 export function linesOf(rule: PageRule, text: string, cut = false): { lines: string[]; cut: boolean } | null {
-  const raw = text.split('\n');
-  // Its last line is cut too, and another one after each change above it.
-  if (cut) raw.pop();
-  const all = raw.map((l) => tidy(l.replace(/^- /, ''))).filter((l) => l !== '' && l !== '-');
+  const all = text.split('\n').map((l) => tidy(l.replace(/^- /, ''))).filter((l) => l !== '' && l !== '-');
+  // Its end is cut in the middle, at another place after each change above it.
+  if (cut) all.push(...pieces(all.pop() ?? '').slice(0, -1));
   if (rule.part === undefined) {
     const lines = [...new Set(all.flatMap(pieces))];
     return { lines: lines.slice(0, PAGE_WATCH.LINES), cut: cut || lines.length > PAGE_WATCH.LINES };
