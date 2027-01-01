@@ -919,13 +919,15 @@ describe('a request that started from outside text is approved on its card', () 
     r.ownerSays('merge them');
     expect(lines()).toHaveLength(2);
     expect(lines()[1]).toMatchObject({ replyTo: one.cardId, notice: { args: { count: 2 } } });
-    // Requests of the owner's own, and words that approve nothing at all.
-    r.ownerSays('wait, what about the tests?');
-    from(r, { tainted: false });
-    const own = await r.ask(DEV, { action: 'merge', prNumber: 3, reason: 'z' });
-    r.ownerSays('merge it');
-    expect(state(r, own)).toBe('approved');
-    expect(lines()).toHaveLength(2);
+    // Requests of the owner's own, and words that approve nothing at all (the
+    // second rig writes to the same room).
+    const own = rig();
+    from(own, { tainted: false });
+    own.ownerSays('wait, what about the tests?');
+    const mine = await own.ask(DEV, { action: 'merge', prNumber: 1, reason: 'z' });
+    own.ownerSays('merge it');
+    expect(state(own, mine)).toBe('approved');
+    expect(own.writer.read(WS, { limit: 50 }).cards.filter((c) => c.notice?.code === 'approval.onCard')).toHaveLength(2);
   });
 
   it.each([['above', true], ['below', false]])('words that reach it approve no other request: the other one %s it', async (_where, ownFirst) => {
