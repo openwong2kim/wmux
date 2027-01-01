@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import worker, { resetRelayStateForTests, type RelayEnv } from '../src/index';
-import { BAD_TOKENS_PER_ADDRESS, PAUSE_MS, senderOf, type RateLimiter } from '../src/limits';
+import { BAD_TOKENS_PER_ADDRESS, BAD_TOKEN_WINDOW_MS, BadTokenPause, PAUSE_MS, senderOf, type RateLimiter } from '../src/limits';
 import { RECEIPT_RENEW_SECONDS, RECEIPT_TTL_SECONDS, signReceipt } from '../src/receipt';
 
 const RECEIPT_SECRET = 'receipt-secret-for-tests-0123456789ab';
@@ -236,6 +236,25 @@ describe('limits', () => {
     const env = publicEnv({ TOKEN_LIMIT: broken, ADDRESS_LIMIT: broken, TOTAL_LIMIT: broken });
     expect((await send(env)).status).toBe(429);
     expect((await send(env, { receipt: await signReceipt(RECEIPT_SECRET, token(1), START) })).status).toBe(200);
+  });
+});
+
+describe('BadTokenPause', () => {
+  const a = senderOf('203.0.113.7');
+
+  it('a refusal that comes in after the window does not end a running pause', () => {
+    const pause = new BadTokenPause();
+    for (let n = 1; n < BAD_TOKENS_PER_ADDRESS; n++) pause.note(a, START);
+    pause.note(a, START + BAD_TOKEN_WINDOW_MS - 1);
+    pause.note(a, START + BAD_TOKEN_WINDOW_MS);
+    expect(pause.secondsLeft(a, START + BAD_TOKEN_WINDOW_MS)).toBe(PAUSE_MS / 1000);
+  });
+
+  it('forgets senders that are not paused before one that is', () => {
+    const pause = new BadTokenPause();
+    for (let n = 0; n < BAD_TOKENS_PER_ADDRESS; n++) pause.note(a, START);
+    for (let n = 0; n < 1500; n++) pause.note(senderOf(`2001:db8:${n.toString(16)}::1`), START + 1);
+    expect(pause.secondsLeft(a, START + 1)).toBeGreaterThan(0);
   });
 });
 

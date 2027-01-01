@@ -130,6 +130,13 @@ describe('createApnsTokenProvider — reuse window', () => {
     expect(await p.getToken(SLOT + TOKEN_SLOT_MS)).not.toBe(t0);
   });
 
+  it('a request from just before the change does not bring the old token back', async () => {
+    const p = provider();
+    const next = await p.getToken(SLOT + TOKEN_SLOT_MS);
+    expect(await p.getToken(SLOT + TOKEN_SLOT_MS - 1)).toBe(next);
+    expect(await p.getToken(SLOT + TOKEN_SLOT_MS + 1)).toBe(next);
+  });
+
   it('★ isolates that start at different times state the same issue time', async () => {
     const iat = async (now: number) => decodeJwtPart((await provider().getToken(now)).split('.')[1]).iat;
     expect(await iat(SLOT)).toBe(SLOT / 1000);

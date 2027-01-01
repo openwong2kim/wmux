@@ -17,10 +17,12 @@
  * around (it is why its ACL hardening can be deferred at all).
  *
  * So the phone generates an X25519 key pair, keeps the private half in the
- * Keychain, and registers only the public half. The daemon stores a public key,
- * which is not a secret, and the roster stays worthless to anyone who reads it.
- * Each notification also gets a fresh ephemeral sender key, so compromising the
- * daemon later does not decrypt notifications captured earlier.
+ * Keychain, and registers only the public half. The daemon stores nothing that
+ * opens a notification. The roster is still private: an envelope is not signed
+ * by its sender, so the APNs token, device id and public key in it are enough to
+ * write a notification the phone shows. Each notification also gets a fresh
+ * ephemeral sender key, so compromising the daemon later does not decrypt
+ * notifications captured earlier.
  *
  * ── WIRE FORMAT ────────────────────────────────────────────────────────────
  *

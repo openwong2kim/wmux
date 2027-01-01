@@ -98,7 +98,9 @@ export class BadTokenPause {
   note(sender: Sender, now: number): void {
     for (const [key, max] of this.keys(sender)) {
       const kept = this.seen.get(key);
-      const entry = kept && now - kept.since < BAD_TOKEN_WINDOW_MS ? kept : { since: now, count: 0, until: 0 };
+      // A new window keeps a pause that is still running: the refusal noted now
+      // may belong to a request that was let in before it began.
+      const entry = kept && now - kept.since < BAD_TOKEN_WINDOW_MS ? kept : { since: now, count: 0, until: kept?.until ?? 0 };
       entry.count += 1;
       if (entry.count >= max) {
         entry.until = now + PAUSE_MS;
@@ -108,9 +110,12 @@ export class BadTokenPause {
       this.seen.delete(key);
       this.seen.set(key, entry);
     }
-    for (const key of this.seen.keys()) {
-      if (this.seen.size <= TRACKED_MAX) break;
-      this.seen.delete(key);
+    // The oldest go first, those that are paused last.
+    for (const pausedToo of [false, true]) {
+      for (const [key, entry] of this.seen) {
+        if (this.seen.size <= TRACKED_MAX) return;
+        if (pausedToo || entry.until <= now) this.seen.delete(key);
+      }
     }
   }
 

@@ -137,7 +137,9 @@ export function createApnsTokenProvider(config: ApnsSigningConfig): ApnsTokenPro
   return {
     async getToken(now = Date.now()): Promise<string> {
       const slot = slotOf(now);
-      if (cached !== null && cached.issuedAtMs === slot) return cached.token;
+      // One half hour newer is fine too: a request that took its time before the
+      // change, and asks after it, must not bring the old token back.
+      if (cached !== null && (cached.issuedAtMs === slot || cached.issuedAtMs === slot + TOKEN_SLOT_MS)) return cached.token;
       // Collapse a thundering herd of concurrent requests onto one signature.
       if (inFlight === null) {
         inFlight = sign(slot).finally(() => {
