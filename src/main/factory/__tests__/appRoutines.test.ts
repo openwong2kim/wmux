@@ -203,13 +203,19 @@ describe('a routine that reads apps', () => {
     await r.pass(2 * MIN);
     expect(r.asked).toHaveLength(1);
     expect(r.asked[0]).toMatchObject({ routine: { due } });
-    // Ended while it waits to try again: the month's report still comes.
+    // Ended while it waits to try again: the month's report still comes, once
+    // its bot can run.
     await r.live.store.flush();
     r.live.store.dispose(); r.live.runner.dispose(); r.dropTimers();
     r.state.answer = () => ok();
+    r.state.enabled = false;
     clock += 2 * 24 * HOUR;
     r.boot();
-    await r.pass(2 * MIN);
+    await r.pass(3 * MIN);
+    expect(r.asked).toHaveLength(1);
+    expect(r.cards.filter((c) => c.title.startsWith('Routine missed'))).toHaveLength(0);
+    r.state.enabled = true;
+    await r.pass(3 * MIN);
     expect(r.cards.at(-1)!.notice?.code).toBe('app.reportLate');
   });
 

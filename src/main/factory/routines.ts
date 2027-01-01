@@ -602,6 +602,8 @@ export class RoutineStore {
       if (slot === undefined || runner.isRunning(r.id)) continue;
       const bot = this.botOf(r.botId);
       const most = r.schedule.kind === 'monthly' ? MONTHLY_GRACE_MS : OPEN_RUN_MS;
+      // Its month's run waits for its bot, as a slot does (held).
+      if (r.schedule.kind === 'monthly' && r.state === 'active' && this.now() - slot <= most && !(bot && this.canRun(bot))) continue;
       if (r.state === 'paused' || this.now() - slot > most || !bot || !this.canRun(bot) || !runner.run(publicCopy(r), slot, false)) {
         delete r.openRun;
         // The next one is a month away.
@@ -1093,9 +1095,10 @@ export class RoutineStore {
     r.paused = { reason, at: now, ...(reason === 'stop' && stays ? { stays: true as const } : {}) };
     r.updatedAt = now;
     delete r.nextDueAt;
-    const taken = this.dropQueued(r);
+    const open = r.openRun !== undefined;
+    const taken = this.dropQueued(r) > 0 || open;
     // This month's run, taken back by a park: it counts from before it again.
-    if (taken > 0 && reason === 'park' && r.schedule.kind === 'monthly') r.paused.at = latestSlot(r.schedule, 0, now) - 1;
+    if (taken && reason === 'park' && r.schedule.kind === 'monthly') r.paused.at = latestSlot(r.schedule, 0, now) - 1;
   }
 
   /** A paused routine runs no more: its wake still waiting in the queue or
