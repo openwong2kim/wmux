@@ -143,8 +143,8 @@ export interface ParsedTerminalPrompt {
    */
   commandBoxed?: true;
   /**
-   * With the top rule off the screen and no title read: rows above the command
-   * that look like a title this version does not know. One may be the call's
+   * With the top rule off the screen: rows above the title, or above the command
+   * when none was read, that look like a title this version does not know. One may be the call's
    * own description instead, which only the call can tell (dialogMatchesToolCall).
    */
   titleLikeRows?: string[];
@@ -587,7 +587,7 @@ function parseBoxedPrompt(
   let titleLikeRows: string[] = [];
   if (!topRuleFound) {
     const t = head.findIndex((line) => toolFromDialogTitle(normalizePromptText(line)) !== undefined);
-    if (t < 0) titleLikeRows = titleLike(head);
+    titleLikeRows = titleLike(t < 0 ? head : head.slice(0, t));
     head = t >= 0 ? head.slice(t) : [];
   }
   const commandRows = nonBlank(box.upper + 1, box.lower).map((line) => normalizePromptText(line.trim().replace(GUTTER, '')));
@@ -1235,8 +1235,9 @@ export function dialogMatchesToolCall(
     if (parsed.topRuleFound) return false;
     if (parsed.title !== undefined && toolFromDialogTitle(parsed.title) !== call.name) return false;
     // A title wmux does not know may say where the command runs.
+    // Above a row read as the title, it is the title and that row the description.
     const [row, ...more] = parsed.titleLikeRows ?? [];
-    if (row !== undefined && (more.length > 0 || !normalizePromptText(call.description ?? '').startsWith(row))) return false;
+    if (row !== undefined && (more.length > 0 || parsed.title !== undefined || !normalizePromptText(call.description ?? '').startsWith(row))) return false;
   } else if (!parsed.topRuleFound || toolFromDialogTitle(parsed.title) !== call.name) {
     return false;
   }

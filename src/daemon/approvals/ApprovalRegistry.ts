@@ -180,13 +180,16 @@ function questionProof(rows: readonly string[], record: ApprovalRequest, cancel 
   const picker = parseAskPicker(rows);
   if (!picker && (parseTerminalPrompt(rows)?.active || parsePlanPrompt(rows)?.active)) return 'absent';
   // A question one key cannot answer can only be cancelled (`needs-v2`).
-  if (shown === 'match' && (cancel || record.questionShape) && questionDrawnLast(rows, record)) return 'match';
+  if (shown === 'match' && !picker && (cancel || record.questionShape) && questionDrawnLast(rows, record)) return 'match';
   if (shown !== 'match' || picker?.view !== 'question') return 'changed';
-  // The record's question may be cut for the card, and the pane may wrap it inside a word.
-  const asked = (record.question ?? '').replace(/…$/, '').replace(/\s+/g, '');
-  const same = picker.question.replace(/\s+/g, '').startsWith(asked)
+  const same = picker.question.replace(/\s+/g, '').startsWith(askedText(record))
     && (record.choices ?? []).every((c) => picker.options.some((o) => o.key === c.key));
   return same ? 'match' : 'changed';
+}
+
+/** The record's question, which may be cut for the card, without the spaces a pane wraps it at. */
+function askedText(record: ApprovalRequest): string {
+  return (record.question ?? '').replace(/…$/, '').replace(/\s+/g, '');
 }
 
 const OPTION_KEY = /^\s*(?:❯\s*)?(\d{1,2})\.\s/;
@@ -194,9 +197,10 @@ const FREE_TEXT_OPTION = /^\s*(?:❯\s*)?\d{1,2}\.\s+(?:\[[^\]]*\]\s*)?Type some
 const PICKER_HINT = /enter to select|to navigate|esc to cancel/i;
 
 /**
- * Is a question's option block the last one on the grid? Its free-text row, not
- * behind the gutter of a shown command, has the picker's key hint under it and
- * no row that starts another list of options.
+ * Are the question and its options the last ones on the grid? The free-text row,
+ * not behind the gutter of a shown command, has the picker's key hint under it
+ * and no row that starts another list of options; above option 1 is the
+ * record's whole question, which another one may share its first row with.
  */
 function questionDrawnLast(rows: readonly string[], record: ApprovalRequest): boolean {
   let at = rows.length - 1;
@@ -204,7 +208,15 @@ function questionDrawnLast(rows: readonly string[], record: ApprovalRequest): bo
   if (at < 0) return false;
   const last = Number(OPTION_KEY.exec(rows[at]!)![1]);
   const below = rows.slice(at + 1);
-  return last > (record.choices?.length ?? 0)
+  let first = at;
+  while (first >= 0 && OPTION_KEY.exec(rows[first]!)?.[1] !== '1') first--;
+  let end = first;
+  while (end > 0 && !rows[end - 1]!.trim()) end--;
+  let start = end;
+  while (start > 0 && rows[start - 1]!.trim()) start--;
+  const drawn = rows.slice(Math.max(start, 0), Math.max(end, 0)).map((row) => row.replace(/^\s*│/, '')).join('').replace(/\s+/g, '');
+  return drawn.includes(askedText(record))
+    && last > (record.choices?.length ?? 0)
     && !below.some((row) => Number(OPTION_KEY.exec(row)?.[1] ?? Infinity) <= last)
     && below.some((row) => PICKER_HINT.test(row));
 }

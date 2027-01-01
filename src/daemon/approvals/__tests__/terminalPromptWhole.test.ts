@@ -121,6 +121,9 @@ describe('a dialog whose title scrolled off', () => {
     const twice = [' Bash command · runs on build-box', ...boxed(' Bash command · runs on build-box')];
     const input = { command: COMMAND.slice(0, 20).join('\n'), description: 'Bash command · runs on build-box' };
     expect(await ask(make({ rows: twice }, { id: 'toolu_01', name: 'Bash', input, unanswered: 1 }), 'Bash', input)).not.toHaveProperty('choices');
+    // A description in the very words of a title wmux knows is not the title.
+    const known = { ...input, description: 'Bash command' };
+    expect(await ask(make({ rows: [' Bash command · runs on build-box', ...boxed(' Bash command').filter((row) => row !== ' Count the steps')] }, { id: 'toolu_01', name: 'Bash', input: known, unanswered: 1 }), 'Bash', known)).not.toHaveProperty('choices');
   });
 });
 
@@ -386,12 +389,23 @@ describe('an older question still pending under a permission dialog', () => {
   };
 
   it.each([
-    ['a row under its key hint', [...ASKED.filter((row) => row.trim()), '  something new']],
+    ['a row under its key hint', [...ASKED.slice(0, ASKED.findIndex((row) => row.startsWith('Enter to select')) + 1), '  something new']],
     ['an unseen cell in its key hint', ASKED.map((row) => row.replace('Esc to cancel', 'Esc to  ancel'))],
   ])('can be cancelled, but not answered, with %s', async (_what, rows) => {
     expect(parseAskPicker(rows)).toBeNull();
     expect((await answerOver(rows, 'approve')).writes).toEqual([]);
     expect(await answerOver(rows, 'deny')).toMatchObject({ result: { ok: true }, writes: ['\x1b'] });
+  });
+
+  it('is not cancelled by another question that starts with the same row', async () => {
+    const asks = (place: string, foot: string[]): string[] => [
+      '─'.repeat(COLS), ' ☐ Clean up', '', 'Should I delete the old build output that is still lying on', `${place}?`, '',
+      '❯ 1. Yes', '  2. No', '  3. Type something.', '─'.repeat(COLS), '  4. Chat about this', '', 'Enter to select · ↑/↓ to navigate · Esc to cancel', ...foot];
+    const card = { question: 'Should I delete the old build output that is still lying on staging?', choices: [{ key: '1', label: 'Yes' }, { key: '2', label: 'No' }] };
+    for (const foot of [[], ['  something new']]) {
+      expect(await answerOver(asks('production', foot), 'deny', card)).toMatchObject({ result: { ok: false, reason: 'prompt-changed' }, writes: [] });
+      expect(await answerOver(asks('staging', foot), 'deny', card)).toMatchObject({ result: { ok: true }, writes: ['\x1b'] });
+    }
   });
 
   it('is found by the keys of its options, one of which may have no label on the card', async () => {

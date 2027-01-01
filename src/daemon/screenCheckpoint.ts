@@ -19,9 +19,10 @@
  * every later checkpoint until the TUI writes it.
  *
  * The grid and the modes are all a checkpoint keeps. None is taken while other
- * state is on that the bytes after it would need (a line-drawing character set,
- * an origin or insert mode: tailHazards.ts), and one is not used when those
- * bytes restore a cursor saved before it: the ring alone is read then.
+ * state is on that the bytes after it land by (a line-drawing character set, an
+ * origin or insert mode: tailHazards.ts) or between a cursor's save and its
+ * restore, and one is not used when those bytes restore a cursor saved, or
+ * shift in a character set designated, before it: the ring alone is read then.
  *
  * Only on the alternate screen: a shell's normal screen keeps its rows in
  * scrollback, and its reads keep replaying the ring as before.
@@ -31,7 +32,7 @@ import type { ReplayGeometry } from './RingBuffer';
 import type { OutputModes } from './OutputInterpreter';
 import { enqueueSnapshotJob, generateSnapshotUnqueued } from './HeadlessSnapshot';
 import { UNKNOWN_CELL, withUnknownCells } from './sessionTextReplay';
-import { restoresEarlierCursor, TailHazardScan } from './tailHazards';
+import { cursorSaveOpen, restoresEarlierCursor, TailHazardScan } from './tailHazards';
 
 /** What a checkpoint needs of a ring (RingBuffer). */
 export interface CheckpointRing {
@@ -55,6 +56,8 @@ interface ScreenCheckpoint {
   rows: number;
   /** The grid as ANSI (its modes, its alternate screen, its cursor). */
   payload: Buffer;
+  /** A character set other than ASCII was designated, though not in use. */
+  designated: boolean;
   /** Shared by the checkpoints chained from one rebuilt from a wrapped ring: whether that chain asked for a redraw yet. */
   lineage: ScreenRepairLineage;
 }
@@ -133,6 +136,14 @@ export function onUnseenScreenCheckpoint(handler: UnseenHandler | null): void {
   unseenHandler = handler;
 }
 
+/** How far back an open cursor save counts: one a TUI never restores must not stop every checkpoint. */
+const OPEN_SAVE_BYTES = 64 * 1024;
+// eslint-disable-next-line no-control-regex
+const SHIFT_RE = /\x0e|\x1b[no]/;
+
+/** Do the bytes after a checkpoint use state from before it that it does not keep? */
+const needsEarlierState = (tail: string, designated: boolean): boolean => restoresEarlierCursor(tail) || (designated && SHIFT_RE.test(tail));
+
 /** The replay of a screen read, and the ring's byte count at the read. */
 export interface ScreenReplay {
   /** The ring's own bytes, up to `writtenAt`. */
@@ -168,7 +179,7 @@ export function screenReplay(
   if (checkpoint && modes?.altScreen && checkpoint.generation === ring.clearGeneration && checkpoint.offset >= start && checkpoint.offset <= writtenAt
     && checkpoint.cols === size.cols && checkpoint.rows === size.rows
     && !(geometry?.changes ?? []).some((change) => start + change.offset >= checkpoint.offset)
-    && !restoresEarlierCursor(data.toString('latin1', checkpoint.offset - start))) {
+    && !needsEarlierState(data.toString('latin1', checkpoint.offset - start), checkpoint.designated)) {
     // The payload enters the alternate screen and sets its modes itself: no preamble before it.
     const replay = Buffer.concat([checkpoint.payload, data.subarray(checkpoint.offset - start)]);
     return { data, replay, geometry: undefined, writtenAt, marked: checkpoint.payload.includes(UNKNOWN_CELL), rebuilt: false };
@@ -219,13 +230,6 @@ export function noteScreenOutput(ring: CheckpointRing, modes: CheckpointModes | 
     .finally(() => running.delete(ring));
 }
 
-/** A failure the same bytes would repeat: the next try waits longer (STRUCTURAL_FAILURES). */
-function backOff(ring: CheckpointRing): void {
-  const inARow = (structural.get(ring) ?? 0) + 1;
-  structural.set(ring, inARow);
-  attempts.set(ring, { at: ring.totalBytesWritten, share: Math.min(1, REFRESH_SHARE * 2 ** (inARow - 1)) });
-}
-
 /** Replay the grid and keep it as the ring's checkpoint. True when one was kept. */
 export async function takeScreenCheckpoint(
   ring: CheckpointRing,
@@ -242,9 +246,9 @@ export async function takeScreenCheckpoint(
   if (ring.isHibernated) return false;
   let scan = hazards.get(ring);
   if (!scan) hazards.set(ring, (scan = new TailHazardScan()));
-  if (scan.check(read.data, read.writtenAt, read.writtenAt, at.rows).hazard) {
+  const left = scan.atEnd(read.data, read.writtenAt);
+  if (left.on || cursorSaveOpen(read.data.toString('latin1', Math.max(0, read.data.length - OPEN_SAVE_BYTES)))) {
     counters.failed++;
-    backOff(ring);
     return false;
   }
   const outcome = await generateSnapshotUnqueued({
@@ -260,13 +264,17 @@ export async function takeScreenCheckpoint(
   if (!outcome.ok || outcome.payload.length > SCREEN_CHECKPOINT_MAX_BYTES
     || !modes.altScreen || !now || now.cols !== at.cols || now.rows !== at.rows || ring.clearGeneration !== generation) {
     counters.failed++;
-    if (!outcome.ok && STRUCTURAL_FAILURES.has(outcome.reason)) backOff(ring);
+    if (!outcome.ok && STRUCTURAL_FAILURES.has(outcome.reason)) {
+      const inARow = (structural.get(ring) ?? 0) + 1;
+      structural.set(ring, inARow);
+      attempts.set(ring, { at: ring.totalBytesWritten, share: Math.min(1, REFRESH_SHARE * 2 ** (inARow - 1)) });
+    }
     return false;
   }
   structural.delete(ring);
   // A checkpoint chained from the last one keeps its chain; one rebuilt from the ring starts a new chain.
   const lineage = !read.rebuilt && chainedFrom && read.marked ? chainedFrom.lineage : { nudged: false };
-  checkpoints.set(ring, { offset: read.writtenAt, generation, cols: at.cols, rows: at.rows, payload: outcome.payload, lineage });
+  checkpoints.set(ring, { offset: read.writtenAt, generation, cols: at.cols, rows: at.rows, payload: outcome.payload, designated: left.designated, lineage });
   counters.taken++;
   if (read.rebuilt) counters.rebuiltFromWrappedRing++;
   // Once per chain: the handler waits for the pane to come to rest itself.

@@ -178,6 +178,18 @@ export function restoresEarlierCursor(tail: string): boolean {
   return false;
 }
 
+/** Is the last cursor save in `text` not restored yet? */
+export function cursorSaveOpen(text: string): boolean {
+  let open = false;
+  TAIL_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = TAIL_RE.exec(text)) !== null) {
+    if (m[1] !== undefined && !m[1].split(';').includes('1048')) continue;
+    open = m[2] === 'h' || m[3] === 's' || m[4] === '7';
+  }
+  return open;
+}
+
 export class TailHazardScan {
   /** Lifetime offset the scan began at, with every hazard at its default. */
   private origin = -1;
@@ -194,11 +206,7 @@ export class TailHazardScan {
    */
   check(data: Buffer, writtenAt: number, cut: number, rows: number): { hazard: TailHazard | null; scanned: number } {
     const ringStart = writtenAt - data.length;
-    let scanned = 0;
-    // A read of a ring that failed to wake sees only its newest bytes; the
-    // next read sees older ones again, so a start that moved back restarts.
-    if (this.origin < 0 || ringStart < this.origin || this.scannedTo < ringStart || this.scannedTo > writtenAt) this.restart(ringStart);
-    scanned += this.advance(data, ringStart, writtenAt);
+    let scanned = this.sync(data, writtenAt);
     const inTail = tailChange(data.toString('latin1', cut - ringStart));
     if (inTail) return { hazard: inTail, scanned };
     let hazard = this.stateHazard(data, ringStart, cut, rows);
@@ -209,6 +217,26 @@ export class TailHazardScan {
       hazard = this.stateHazard(data, ringStart, cut, rows);
     }
     return { hazard, scanned };
+  }
+
+  /**
+   * What a grid taken at the stream's end does not say about the bytes after
+   * it. `on`: state they land by now (margins are the serializer's own check).
+   * `designated`: a character set they only have to shift in.
+   */
+  atEnd(data: Buffer, writtenAt: number): { on: boolean; designated: boolean } {
+    this.sync(data, writtenAt);
+    const s = this.state;
+    return { on: s.origin || s.lrMargins || s.insert || s.newline || s.sets[s.gl] !== 'B', designated: s.sets !== 'BBBB' };
+  }
+
+  /** Scan up to `writtenAt`. Returns the bytes scanned. */
+  private sync(data: Buffer, writtenAt: number): number {
+    const ringStart = writtenAt - data.length;
+    // A read of a ring that failed to wake sees only its newest bytes; the
+    // next read sees older ones again, so a start that moved back restarts.
+    if (this.origin < 0 || ringStart < this.origin || this.scannedTo < ringStart || this.scannedTo > writtenAt) this.restart(ringStart);
+    return this.advance(data, ringStart, writtenAt);
   }
 
   private restart(ringStart: number): void {

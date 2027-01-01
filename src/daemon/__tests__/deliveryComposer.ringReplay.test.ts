@@ -293,32 +293,52 @@ describe('state a checkpoint does not keep', () => {
   };
   const take = (p: Pane) => takeScreenCheckpoint(p.ring, p.modes, () => p.meta);
 
-  it('is not read over a cursor restored from before it', async () => {
+  /** A wrapped ring whose checkpoint still knows the rule drawn on row 3; `first` comes before everything. */
+  const longSession = async (first = '') => {
+    const p = pane(4096, true);
+    await p.feed(`${first}\x1b[?1049h\x1b[2J${at(3, 1, RULE)}`);
+    for (let i = 0; i < 400; i++) await p.feed(at(1, 1, `line ${i}`.padEnd(40)));
+    return p;
+  };
+
+  it('is not taken between a cursor\'s save and its restore, and the last one stays good', async () => {
+    const p = await longSession();
+    await p.feed(at(5, 10, '\x1b7'));
+    expect(await take(p)).toBe(false);
+    await p.feed('\x1b[1;1H\x1b8here');
+    const rows = await screen(p);
+    expect([rows[2], rows[4]]).toEqual([RULE, '         here']);
+    expect(await take(p)).toBe(true);
+    expect((await screen(p))[2]).toBe(RULE);
+  });
+
+  it('is not read over a cursor saved long before it', async () => {
     const p = pane(1 << 20, false);
     await p.feed(`\x1b[?1049h\x1b[2J${at(5, 10, '\x1b7')}`);
+    for (let i = 0; i < 2000; i++) await p.feed(at(1, 1, `line ${i}`.padEnd(40)));
     expect(await take(p)).toBe(true);
     await p.feed('\x1b[1;1H\x1b8here');
     expect((await screen(p))[4]).toBe('         here');
-    // Saved and restored after it: read as ever.
-    const q = pane(4096, false);
-    await q.feed('\x1b[?1049h\x1b[2J');
-    await q.feed(at(3, 1, RULE));
-    for (let i = 0; i < 20; i++) await q.feed(at(1, 1, `line ${i}`.padEnd(40)));
-    expect(await take(q)).toBe(true);
-    for (let i = 0; i < 70; i++) await q.feed(at(1, 1, `line ${i}`.padEnd(40)));
-    await q.feed(`${at(5, 10, '\x1b7')}\x1b[1;1H\x1b8here`);
-    const rows = await screen(q);
-    expect(rows[2]).toBe(RULE);
-    expect(rows[4]).toBe('         here');
   });
 
-  it('is not kept while a line-drawing character set is on', async () => {
+  it('is not taken while a line-drawing character set is on, nor read once one is shifted in', async () => {
     const p = pane(1 << 20, false);
     await p.feed('\x1b[?1049h\x1b[2J\x1b(0');
     expect(await take(p)).toBe(false);
     await p.feed(at(3, 1, 'qqq'));
     expect((await screen(p))[2]).toBe('───');
-    await p.feed('\x1b(B');
+    await p.feed('\x1b(B\x1b)0');
+    expect(await take(p)).toBe(true);
+    await p.feed(`${at(4, 1, '\x0eqqq\x0f')}`);
+    expect((await screen(p))[3]).toBe('───');
+  });
+
+  it('is taken after another program left margins of a smaller pane, tab stops or an unused character set', async () => {
+    const p = pane(1 << 20, false);
+    p.ring.noteGeometry(COLS, 5);
+    await p.feed('\x1b[1;5r\x1bH\x1b)0');
+    p.ring.noteGeometry(COLS, ROWS);
+    await p.feed('\x1b[?1049h\x1b[2J');
     expect(await take(p)).toBe(true);
   });
 });
