@@ -95,6 +95,8 @@ export interface PushSendOptions {
   requires?: string;
   deviceIds?: readonly string[];
   yields?: boolean;
+  /** No second try when the relay is busy: the caller sends it again itself. */
+  once?: boolean;
   /**
    * The person's own test. It is tried even where a send would wait: for a
    * token Apple refused today, or a relay that said its service has ended. And
@@ -377,7 +379,7 @@ export class PushSender {
         // The relay is busy, not broken: once more, while the notification is
         // still worth reading.
         const wait = answer?.retryAfterMs ?? RATE_LIMIT_WAIT_MS;
-        const retrying = !isSecondTry && !opts.test && status === 429 && answer?.stage === 'relay' && this.now() - ts + wait < PUSH_MAX_AGE_MS;
+        const retrying = !isSecondTry && !opts.test && !opts.once && status === 429 && answer?.stage === 'relay' && this.now() - ts + wait < PUSH_MAX_AGE_MS;
         if (retrying) {
           busy.add(deviceId);
           busyFor = Math.max(busyFor, wait);

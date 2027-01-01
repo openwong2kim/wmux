@@ -6761,8 +6761,13 @@ A device that nobody uses for 90 days ends by itself: the same end as a revoke
 - **Days are counted, not read from the calendar.** A date counts once this
   computer has served for 30 minutes on it. Days when it is off or asleep count
   nothing. Every use starts the count again.
-- **A device that gets pushes** ends no earlier than 14 counted days after a
-  push warning was tried. A daemon that sends no such warning never ends it.
+- **A device that gets pushes** is warned by one 14 counted days before its
+  end: an ordinary push of `kind: "unused_warning"` with a title and a body, and
+  nothing to answer. It ends no earlier than 14 counted days after Apple accepted
+  that push. Until one is accepted it is sent again on each counted day, and the
+  device does not end.
+- **A device that stops getting pushes** (its registration is gone, or push was
+  turned off) before it was warned has 14 counted days from then.
 
 ### Responses
 
