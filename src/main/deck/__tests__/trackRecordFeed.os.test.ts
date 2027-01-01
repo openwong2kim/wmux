@@ -361,6 +361,29 @@ describe('track record store', () => {
     expect(ok.retro.card?.suggestions).toEqual(['precedent']);
   });
 
+  it('joins a week that an older build kept twice, once per time zone', () => {
+    const monday = weekStartOf(NOW);
+    const row = (agent: string, done: number) => ({ workspaceId: 'ws-a', agent, delegations: 0, done, doneMs: done, nudges: 0, decisions: 0, approvalsLane: 0, approvalsHuman: 0, stalls: 0 });
+    const item = (ref: string, ms: number) => ({ workspaceId: 'ws-a', agent: 'claude', ref, ms });
+    const week = (weekStart: number, rows: unknown[], ref: string, ms: number) => ({
+      weekStart, rows, interruptions: { decisions: 1, approvals: 2 }, slowest: [item(ref, ms)], missedStalls: [{ ...item(ref, ms), state: 'blocked' }],
+      questions: [{ workspaceId: 'ws-a', at: ms, print: [] }], doneTouches: [ms],
+    });
+    const data = parseTrackRecord({ version: 1, weeks: [
+      week(monday + 14 * H, [row('claude', 50), row('codex', 3)], 'b', 9),
+      week(monday, [row('claude', 1)], 'a', 5),
+      week(addWeeks(monday, -1), [row('claude', 7)], 'c', 1),
+      week(addWeeks(monday, -1) + 14 * H, [row('claude', 4)], 'd', 2),
+    ] });
+    expect(data.weeks.map((w) => w.weekStart)).toEqual([addWeeks(monday, -1), monday]);
+    expect(data.weeks[1]).toEqual({
+      weekStart: monday, rows: [row('claude', 51), row('codex', 3)], interruptions: { decisions: 2, approvals: 4 }, slowest: [item('b', 9), item('a', 5)],
+      missedStalls: [{ ...item('b', 9), state: 'blocked' }, { ...item('a', 5), state: 'blocked' }],
+      questions: [{ workspaceId: 'ws-a', at: 5, print: [] }, { workspaceId: 'ws-a', at: 9, print: [] }], doneTouches: [5, 9],
+    });
+    expect(buildRetro(data, monday, NOW)).toMatchObject({ done: 54, interruptions: { total: 6, prevTotal: 6 } });
+  });
+
   it('loads an unreadable or foreign file as empty', () => {
     fs.writeFileSync(getTrackRecordPath(dir), '{"version":2,"weeks":"x"}');
     expect(new TrackRecordStore(dir).read().weeks).toEqual([]);

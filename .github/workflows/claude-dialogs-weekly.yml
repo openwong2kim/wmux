@@ -1,0 +1,102 @@
+name: Claude dialogs weekly
+
+# Does wmux still read the dialogs of the newest Claude Code? An answer from the
+# phone is typed only into a dialog the daemon knows. When Claude Code redrew its
+# dialogs in 2.1.339, nobody noticed for three weeks. This draws the dialogs of
+# the newest public version (scripts/claude-dialog-screens.mjs: the real program,
+# no login, no model, made-up words) and runs the daemon's own readers on them.
+#
+# A dialog they do not know opens or rewrites ONE issue, "Claude Code draws a
+# dialog wmux does not read"; a later version read whole closes it. The run stays
+# green either way: the finding is about Claude Code, not about main. A version
+# that cannot be fetched or started is said in the run and opens nothing. It runs:
+#
+# - every Tuesday;
+# - on demand, for the newest version or for one you name (a named one, or a run
+#   on another branch, is only shown in the run, never in the issue);
+# - on a pull request that touches the check itself, without the issue.
+#
+# Two jobs, one after the other: the one that runs the downloaded program has a
+# read-only token and keeps no credentials; only the second may write issues.
+on:
+  schedule:
+    # 01:37 UTC Tuesday = 10:37 KST. Off the hour: scheduled runs on :00 queue longest.
+    - cron: '37 1 * * 2'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Claude Code version (empty: the newest)'
+        required: false
+        default: ''
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/claude-dialogs-weekly.yml'
+      - 'scripts/claude-dialog-screens.mjs'
+      - 'scripts/claude-dialogs-weekly.mjs'
+      - 'scripts/lib/claude-dialogs-weekly.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: claude-dialogs-weekly-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  draw:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # Same pins as validate in ci.yml.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '>=24.21.0 <25'
+          cache: npm
+
+      - run: npm ci
+
+      # The package goes into a temp folder with an npm cache of its own, so it
+      # never reaches the cache above.
+      - name: Draw the dialogs and read them
+        env:
+          CLAUDE_VERSION: ${{ inputs.version }}
+        run: node scripts/claude-dialogs-weekly.mjs --out "$RUNNER_TEMP/claude-dialogs" --version "$CLAUDE_VERSION"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: claude-dialogs
+          path: ${{ runner.temp }}/claude-dialogs
+          retention-days: 30
+
+  issue:
+    needs: draw
+    # Only main's readers decide about the issue.
+    if: github.event_name != 'pull_request' && !inputs.version && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '>=24.21.0 <25'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: claude-dialogs
+          path: claude-dialogs
+
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: node scripts/claude-dialogs-weekly.mjs --issue claude-dialogs/result.json

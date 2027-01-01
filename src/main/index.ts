@@ -220,6 +220,7 @@ import { onAutonomyWritten } from './deck/deckAutonomyStore';
 import { registerDeckHandler } from './ipc/handlers/deck.handler';
 import { registerWorkspaceMirrorHandler } from './ipc/handlers/workspaceMirror.handler';
 import { getWorkspaceMirror } from './workspace/WorkspaceMirror';
+import { followTimeZone } from './timeZone';
 import { registerUiPluginRpc } from './pipe/handlers/uiPlugin.rpc';
 import { registerMcpPluginRpc } from './pipe/handlers/mcp.rpc';
 import { getPluginTrustStore } from './mcp/PluginTrustStore';
@@ -967,6 +968,7 @@ function sweepPromotedSkills(): void {
 }
 
 void app.whenReady().then(() => {
+  followTimeZone();
   sweepPromotedSkills();
   const timer = setInterval(sweepPromotedSkills, PROMOTED_SWEEP_INTERVAL_MS);
   // Housekeeping must never be the reason the process stays alive.

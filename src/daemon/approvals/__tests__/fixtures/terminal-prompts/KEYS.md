@@ -88,6 +88,8 @@ the tool refuses the field. The screens, key by key, are in
     node scripts/claude-dialog-screens.mjs --claude package/claude --out <dir> --size 60x40
 
 It needs no login and no model: a stand-in on loopback answers Claude Code.
+`.github/workflows/claude-dialogs-weekly.yml` does it every week for the newest
+version and opens an issue when the readers do not know what it draws.
 
 The permission dialogs changed in the same version, and only in their key row:
 `tab to amend · esc to cancel` (`esc to cancel` with the cursor on a standing
@@ -97,8 +99,9 @@ is set. The countdown reads `⚠ Claude Code will automatically block this
 request in 1:59, to avoid holding up an unattended session` (2.1.337 already).
 
 The plan shown is the plan file's text, whatever `plan` the call itself carries
-(measured on 2.1.358 with another text and with none). The PermissionRequest
-hook and the transcript's `tool_use` both carry the file's text, with its path.
+(measured on 2.1.283, 2.1.311, 2.1.339 and 2.1.358 with another text and with
+none). The PermissionRequest hook and the transcript's `tool_use` both carry the
+file's text, with its path.
 
 The screens are in `claude-2.1.311/`, beside one synthetic screen (marked so
 in its `note`) of the shape a 57-column phone-sized pane logged with the box

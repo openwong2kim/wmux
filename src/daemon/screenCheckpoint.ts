@@ -32,7 +32,7 @@ import type { ReplayGeometry } from './RingBuffer';
 import type { OutputModes } from './OutputInterpreter';
 import { enqueueSnapshotJob, generateSnapshotUnqueued } from './HeadlessSnapshot';
 import { UNKNOWN_CELL, withUnknownCells } from './sessionTextReplay';
-import { cursorSaveOpen, restoresEarlierCursor, savesCursor, TailHazardScan } from './tailHazards';
+import { cursorSaveOpen, restoresEarlierCursor, OVERLAP_BYTES, savesCursor, TailHazardScan } from './tailHazards';
 
 /** What a checkpoint needs of a ring (RingBuffer). */
 export interface CheckpointRing {
@@ -144,8 +144,11 @@ const OPEN_SAVE_BYTES = 64 * 1024;
 const SHIFT_RE = /\x0e|\x1b[no]/;
 
 /** Do the bytes after a checkpoint use state from before it that it does not keep? */
-const needsEarlierState = (tail: string, { saved, designated }: Pick<ScreenCheckpoint, 'saved' | 'designated'>): boolean =>
-  (saved && restoresEarlierCursor(tail)) || (designated && SHIFT_RE.test(tail));
+const needsEarlierState = (data: Buffer, offset: number, { saved, designated }: Pick<ScreenCheckpoint, 'saved' | 'designated'>): boolean => {
+  const from = Math.max(0, offset - OVERLAP_BYTES);
+  return (saved && restoresEarlierCursor(data.toString('latin1', from), offset - from))
+    || (designated && SHIFT_RE.test(data.toString('latin1', Math.max(0, offset - 1))));
+};
 
 /** The replay of a screen read, and the ring's byte count at the read. */
 export interface ScreenReplay {
@@ -182,7 +185,7 @@ export function screenReplay(
   if (checkpoint && modes?.altScreen && checkpoint.generation === ring.clearGeneration && checkpoint.offset >= start && checkpoint.offset <= writtenAt
     && checkpoint.cols === size.cols && checkpoint.rows === size.rows
     && !(geometry?.changes ?? []).some((change) => start + change.offset >= checkpoint.offset)
-    && !needsEarlierState(data.toString('latin1', checkpoint.offset - start), checkpoint)) {
+    && !needsEarlierState(data, checkpoint.offset - start, checkpoint)) {
     // The payload enters the alternate screen and sets its modes itself: no preamble before it.
     const replay = Buffer.concat([checkpoint.payload, data.subarray(checkpoint.offset - start)]);
     return { data, replay, geometry: undefined, writtenAt, marked: checkpoint.payload.includes(UNKNOWN_CELL), rebuilt: false };
@@ -254,8 +257,8 @@ export async function takeScreenCheckpoint(
     counters.failed++;
     return false;
   }
-  // Bytes the ring dropped may have saved one; the last checkpoint knows of those before it.
-  const since = Math.max(0, (chainedFrom?.offset ?? 0) - (read.writtenAt - read.data.length));
+  // Bytes the ring dropped may have saved one; the last checkpoint knows of those before it, but for a sequence it cut.
+  const since = Math.max(0, (chainedFrom?.offset ?? 0) - OVERLAP_BYTES - (read.writtenAt - read.data.length));
   const saved = read.rebuilt || chainedFrom?.saved === true || savesCursor(read.data.toString('latin1', since));
   const outcome = await generateSnapshotUnqueued({
     cols: at.cols,

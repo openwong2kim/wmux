@@ -106,6 +106,10 @@ describe('morning report', () => {
     expect(payload.morning.trust).toHaveLength(1);
     expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThanOrEqual(FACT_LIMITS.PAYLOAD_MAX_BYTES);
     expect(await fireMorningReport('morning', r.ports)).toMatchObject({ ok: false, code: 'duplicate' });
+    // By the day it is for, wherever the computer was by then.
+    expect(await fireMorningReport('morning', r.ports, '2026-10-13')).toMatchObject({ ok: true, fact: { payload: { day: '2026-10-13' } } });
+    expect(await fireMorningReport('morning', r.ports, '2026-10-13')).toMatchObject({ ok: false, code: 'duplicate' });
+    expect(await fireMorningReport('morning', r.ports, '2026-10-14')).toMatchObject({ ok: true });
   });
 
   it('reads the whole retained window: recent facts behind many older ones are found', () => {

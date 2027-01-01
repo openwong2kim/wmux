@@ -96,7 +96,7 @@ import { phoneBot } from './phoneBot';
 import { redactStoredSecrets } from './secretRedaction';
 import { splitRepoKey } from '../github/GhIssueService';
 import { isGitlabRepoKey } from '../github/hostLane';
-import { MORNING_SCHEDULE_FILENAME, MORNING_SCHEDULE_ID, MorningSchedule, localDay } from './morningSchedule';
+import { MORNING_SCHEDULE_FILENAME, MORNING_SCHEDULE_ID, MorningSchedule, reportDay } from './morningSchedule';
 import { fireMorningReport } from './morningReport';
 import { VERDICTED_TASKS_FILENAME, VerdictedTasks, installVerifyTaskClose, setVerdictedTasks } from './verdictedTasks';
 import { getTaskLedger } from '../deck/taskLedgerHost';
@@ -999,8 +999,8 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
     settings,
     // The roles module (loaded with every factory module) holds the live
     // ports; read when the schedule fires, after every module started.
-    fire: async (scheduleId) => fireMorningReport(scheduleId, (await import('./roles')).morningReportPorts(deps.wmuxDir())),
-    reportedOn: (day) => resolveFactsWhere(getFactLog(), (f) => f.kind === 'schedule.fired' && f.ref?.scheduleId === MORNING_SCHEDULE_ID && localDay(f.at) === day).length > 0,
+    fire: async (scheduleId, day) => fireMorningReport(scheduleId, (await import('./roles')).morningReportPorts(deps.wmuxDir()), day),
+    reportedOn: (day) => resolveFactsWhere(getFactLog(), (f) => f.kind === 'schedule.fired' && f.ref?.scheduleId === MORNING_SCHEDULE_ID && reportDay(f) === day).length > 0,
   });
 
   let offVerdicts: (() => void) | null = null;

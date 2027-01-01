@@ -90,7 +90,7 @@ const TAIL_RE = /\x1b(?:\[\?([0-9;]*)([hl])|\[([su])|([78]))/g;
 /** State checkpoints are kept this far apart. */
 const CHECKPOINT_BYTES = 64 * 1024;
 /** Bytes re-read before an incremental scan's start, so a sequence cut by the previous read's end still matches. */
-const OVERLAP_BYTES = 64;
+export const OVERLAP_BYTES = 64;
 /** A blocked read rescans from the ring's start once this much has dropped since the scan began. */
 const REBASE_BYTES = 1024 * 1024;
 
@@ -163,14 +163,16 @@ function tailChange(text: string): TailHazard | null {
 }
 
 /**
- * Does `tail` restore a cursor (with its character sets and colours) saved
- * before it began? A replay that starts at the tail restores another one.
+ * Do the bytes of `text` from `from` on restore a cursor (with its character
+ * sets and colours) saved before them? A replay that starts there restores
+ * another one. The bytes before `from` only complete a sequence cut there.
  */
-export function restoresEarlierCursor(tail: string): boolean {
+export function restoresEarlierCursor(text: string, from = 0): boolean {
   let saved = false;
   TAIL_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
-  while ((m = TAIL_RE.exec(tail)) !== null) {
+  while ((m = TAIL_RE.exec(text)) !== null) {
+    if (m.index + m[0].length <= from) continue;
     if (m[1] !== undefined && !m[1].split(';').includes('1048')) continue;
     if (m[2] === 'h' || m[3] === 's' || m[4] === '7') saved = true;
     else if (!saved) return true;

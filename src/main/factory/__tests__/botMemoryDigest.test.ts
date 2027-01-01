@@ -291,6 +291,8 @@ describe('the night', () => {
     expect(digestDue(new Date(2027, 0, 2, 5, 59), undefined)).toBeNull();
     expect(digestDue(new Date(2027, 0, 2, 23, 0), '2027-01-01')).toBe('2027-01-02');
     expect(digestDue(new Date(2027, 0, 2, 23, 0), '2027-01-02')).toBeNull();
+    // Further west the date goes back: that night was done.
+    expect(digestDue(new Date(2027, 0, 1, 23, 0), '2027-01-02')).toBeNull();
   });
 
   it('a message cannot close its fence', () => {
