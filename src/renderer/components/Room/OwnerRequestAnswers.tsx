@@ -22,7 +22,7 @@ import { GH_DEVICE_URL, type GhLoginEvent } from '../../../shared/ghDeviceLogin'
 import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
 import Button from '../ui/Button';
 import Field from '../ui/Field';
-import Input from '../ui/Input';
+import KeyInput from '../ui/KeyInput';
 import { openUrlInBrowserPane } from '../../utils/browserPaneActions';
 import { getFactoryBotPort } from './factoryPorts';
 import { useFactoryBots } from './useFactoryBots';
@@ -142,16 +142,13 @@ export function SecretRequestDialog({ card, t, onClose, onDecline, port = getBot
           {card.body && <Detail label={t('botSecret.why')}>{card.body}</Detail>}
           <Detail label={t('botSecret.envName')} mono>{name}</Detail>
           <Field label={t('botSecret.value')} description={t('botSecret.valueHint', { min: BOT_SECRET_LIMITS.VALUE_MIN })} layout="stacked">
-            <Input
+            <KeyInput
               ref={inputRef}
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              maxLength={BOT_SECRET_LIMITS.VALUE_MAX}
+              t={t}
               value={value}
               disabled={busy}
               data-testid="secret-request-value"
-              onChange={(e) => setValue(e.target.value)}
+              onValueChange={setValue}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                   e.preventDefault();

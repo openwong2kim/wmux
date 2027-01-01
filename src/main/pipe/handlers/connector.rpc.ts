@@ -38,7 +38,7 @@ import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandl
 import { ConnectorStore, connectorsFilePath, getConnectorStore, holdsStoredKeyValue, setConnectorStore } from '../../factory/connectorStore';
 import { resolveConnectorCommand, type ResolveCommandDeps } from '../../factory/connectorCommand';
 import { getSecretStore, type SecretStore } from '../../factory/secretStore';
-import { secretForms } from '../../factory/secretRedaction';
+import { respelledForms, secretForms } from '../../factory/secretRedaction';
 import { getBotStore } from '../../factory/botStore';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
 import { pruneWorkerLaunchFiles } from '../../agents/botWorkerMergeGuard';
@@ -59,7 +59,8 @@ function params(raw: unknown): Record<string, unknown> {
 const NOT_STARTED = { ok: false as const, code: 'not_started', message: 'Connections are not running yet.' };
 
 function viewOf(c: Connector, secrets: SecretStore | null): ConnectorView {
-  return { ...c, missingKeys: c.secrets.map((s) => s.secret).filter((n) => !secrets?.has(n)) };
+  const cutKeys = c.secrets.map((s) => s.secret).filter((n) => secrets?.looksCut(n));
+  return { ...c, missingKeys: c.secrets.map((s) => s.secret).filter((n) => !secrets?.has(n)), ...(cutKeys.length > 0 ? { cutKeys } : {}) };
 }
 
 export function listConnectors(deps: ConnectorIpcDeps): ConnectorListResult {
@@ -132,6 +133,9 @@ export async function saveConnector(raw: unknown, deps: ConnectorIpcDeps): Promi
     if (typeof v !== 'string' || v.length < BOT_SECRET_LIMITS.VALUE_MIN || v.length > BOT_SECRET_LIMITS.VALUE_MAX || v.includes('\0')) {
       return { ok: false, code: 'invalid', field: 'secrets', message: `${k}: the value must be ${BOT_SECRET_LIMITS.VALUE_MIN} to ${BOT_SECRET_LIMITS.VALUE_MAX} characters.` };
     }
+    if (/[\r\n]/.test(v) && c.secrets.some((s) => s.secret === k && s.as === 'header')) {
+      return { ok: false, code: 'invalid', field: 'secrets', message: `${k} is sent in a header, which holds one line: this key has several.` };
+    }
     keyValues[k] = v;
   }
   if (Object.keys(keyValues).length > 0) {
@@ -153,7 +157,7 @@ export async function saveConnector(raw: unknown, deps: ConnectorIpcDeps): Promi
   }
 
   // No text the owner wrote may hold a key value (stored, or typed now).
-  const typed = Object.values(keyValues).flatMap((v) => secretForms(v));
+  const typed = Object.values(keyValues).flatMap((v) => [...secretForms(v), ...respelledForms(v)]);
   const holds = deps.holdsStoredValue ?? holdsStoredKeyValue;
   for (const text of connectorTexts(c)) {
     if (holds(text) || typed.some((f) => text.includes(f))) {

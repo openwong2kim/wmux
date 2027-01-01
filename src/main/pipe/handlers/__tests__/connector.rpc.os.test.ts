@@ -195,6 +195,29 @@ describe('saving a connection', () => {
     expect(isConnectionKey('GH_MCP_TOKEN', { connectors: () => store, secretMarked: (n) => secrets.isConnectorKey(n) })).toBe(true);
   });
 
+  const KEY_FILE = ['-----BEGIN MADE UP-----', 'd2FsbnV0LWdhcmRlbi01OA', '-----END MADE UP-----', ''];
+  const env = (over: Partial<ConnectorDraft> = {}) => draft({ transport: 'stdio', remote: undefined, stdio: { command: '/usr/bin/true', args: [], env: {} }, secrets: [{ secret: 'GH_MCP_TOKEN', as: 'env' }], ...over });
+
+  it('keeps a key file with its line breaks, and refuses one for a header', async () => {
+    const value = KEY_FILE.join('\n');
+    expect(await saveConnector({ connector: draft(), keyValues: { GH_MCP_TOKEN: value } }, deps)).toMatchObject({ ok: false, field: 'secrets', message: 'GH_MCP_TOKEN is sent in a header, which holds one line: this key has several.' });
+    expect(secrets.has('GH_MCP_TOKEN')).toBe(false);
+    // Nor may another field hold it, with its breaks or as a one-line field shows it.
+    expect(await saveConnector({ connector: env({ purpose: KEY_FILE.join('') }), keyValues: { GH_MCP_TOKEN: value } }, deps)).toMatchObject({ ok: false, message: expect.stringContaining('A field holds a key') });
+    const r = await saveConnector({ connector: env(), keyValues: { GH_MCP_TOKEN: value } }, deps);
+    expect(r.ok && [r.connector.missingKeys, r.connector.cutKeys]).toEqual([[], undefined]);
+    expect(secrets.release({ names: ['GH_MCP_TOKEN'] }, { actor: 'owner', purpose: 'terminal' })).toMatchObject({ ok: true, env: { GH_MCP_TOKEN: value } });
+  });
+
+  it('marks a key file stored without its line breaks as cut, and no other key', async () => {
+    const r = await saveConnector({ connector: env(), keyValues: { GH_MCP_TOKEN: KEY_FILE.join('') } }, deps);
+    expect(r.ok && r.connector.cutKeys).toEqual(['GH_MCP_TOKEN']);
+    for (const ok of [TOKEN, KEY_FILE.join('\n'), KEY_FILE.join('\r\n'), KEY_FILE.join('\\n'), KEY_FILE.join(' '), '-----BEGIN MADE UP-----']) {
+      expect(secrets.set('OTHER_TOKEN', ok).ok).toBe(true);
+      expect(secrets.looksCut('OTHER_TOKEN')).toBe(false);
+    }
+  });
+
   it('a connection without its key saved yet reads Key missing', async () => {
     const r = await saveConnector({ connector: draft() }, deps);
     expect(r.ok && r.connector.missingKeys).toEqual(['GH_MCP_TOKEN']);

@@ -8,6 +8,8 @@ import type { BotSecretEntry, KeyHoldersStopped, KeysLock, LoginService } from '
 export interface SecretRow extends BotSecretEntry {
   /** Decrypted on this computer (false: enter it again to use it). */
   usable: boolean;
+  /** A key file stored without its line breaks: it does not work. */
+  cut?: true;
 }
 
 export type SecretListResult =

@@ -40,7 +40,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { safeStorage } from 'electron';
-import { BOT_SECRET_LIMITS, isBotSecretName, type BotSecretEntry } from '../../shared/botSecret';
+import { BOT_SECRET_LIMITS, isBotSecretName, keyLooksCut, type BotSecretEntry } from '../../shared/botSecret';
 import { CONNECTOR_ID_RE } from '../../shared/botConnector';
 import { isRedactableSecretValue, secretForms, setRedactedSecrets } from './secretRedaction';
 import { parseSecretRule, RULE_BOTS_MAX, ruleRefusal, type SecretRefusal, type SecretRefusalCode, type SecretRule } from './vaultAccess';
@@ -428,6 +428,11 @@ export class SecretStore {
   /** Stored and usable (decrypted) here. */
   has(name: string): boolean {
     return this.held.get(name)?.value != null;
+  }
+
+  /** Stored without the line breaks its key file had: it does not work. */
+  looksCut(name: string): boolean {
+    return keyLooksCut(this.held.get(name)?.value ?? '');
   }
 
   /** Store (or replace) one value. */

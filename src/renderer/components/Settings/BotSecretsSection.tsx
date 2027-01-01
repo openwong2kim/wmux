@@ -179,6 +179,7 @@ export function BotSecretsSection({ t, port = getBotSecretPort(), now }: { t: T;
                     ? t('settings.factory.keyUsed', { bot: botName(row.lastUsed.botId), when: formatCardTime(row.lastUsed.at, now) })
                     : t('settings.factory.keyNeverUsed')}
               </span>
+              {row.cut && <span className="text-[11px] text-[var(--text-sub)]" data-testid={`factory-key-cut-${row.name}`}>{t(row.connections?.length ? 'botSecret.keyCut' : 'settings.factory.keyCut')}</span>}
               {row.bots && (
                 <span className="text-[11px] text-[var(--text-sub)]" data-testid={`factory-key-bots-${row.name}`}>
                   {row.bots.length > 0 ? t('settings.factory.keyBots', { bots: row.bots.map(botName).join(', ') }) : t('settings.factory.keyNoBots')}

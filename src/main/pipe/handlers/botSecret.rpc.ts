@@ -752,7 +752,7 @@ export function registerSecretIpc(getWindow: () => BrowserWindow | null, deps: O
       ok: true as const,
       secrets: store.list().map((e) => {
         const connections = lib.filter((c) => c.secrets.some((s) => s.secret === e.name)).map((c) => c.name);
-        return { ...e, usable: store.has(e.name), ...(connections.length > 0 ? { connections } : {}) };
+        return { ...e, usable: store.has(e.name), ...(store.looksCut(e.name) ? { cut: true as const } : {}), ...(connections.length > 0 ? { connections } : {}) };
       }),
       ...(refusalNow ? { cannotStore: { code: refusalNow.code, message: refusalNow.message } } : {}),
       ...(store.locked ? { locked: { ...store.locked, holders: (deps.holders?.() ?? []).length } } : {}),

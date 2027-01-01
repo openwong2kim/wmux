@@ -111,6 +111,15 @@ describe('redactStoredSecrets', () => {
     }
   });
 
+  it('masks a key file stored with its breaks written out also as a tool reads it, and no other value', () => {
+    const lines = ['-----BEGIN MADE UP-----', 'd2FsbnV0LWdhcmRlbi01OA', '-----END MADE UP-----'];
+    for (const written of ['\\n', '\\r\\n']) {
+      setRedactedSecrets([{ name: 'PEM', value: lines.join(written) }]);
+      for (const br of [written, '\n', '\r\n', '']) expect(redactStoredSecrets(`a ${lines.join(br)} z`)).toBe('a [secret:PEM] z');
+    }
+    expect(respelledForms('walnut\\ngarden\\n58')).toEqual([]);
+  });
+
   it('gives a value of one line, and short lines, no other spelling', () => {
     expect(respelledForms('walnut-garden-58')).toEqual([]);
     // Breaks only at its ends: one line.
