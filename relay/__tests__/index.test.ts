@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 
 import worker, { resetRelayStateForTests, type RelayEnv } from '../src/index';
+import { MAX_CIPHERTEXT_CHARS } from '../src/validate';
 
 const TOKEN = 'a'.repeat(64);
 /** The one deployment-wide secret every wmux daemon presents. */
@@ -313,6 +314,44 @@ describe('APNs status passthrough', () => {
     expect(calls).toHaveLength(2);
     const auth = calls.map((c) => (c.init.headers as Record<string, string>).authorization);
     expect(auth[1]).not.toBe(auth[0]);
+  });
+
+  it.each([
+    ['/push', () => validBody()],
+    ['/live', () => ({ apnsToken: TOKEN, event: 'update', contentState: {}, timestamp: 1_800_000_000 })],
+  ])('%s dates the retry to the time of the retry', async (route, body) => {
+    const start = 1_800_000_000_000;
+    let now = start;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const issued: number[] = [];
+      vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+        const jwt = (init.headers as Record<string, string>).authorization.replace(/^bearer /i, '');
+        issued.push((JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString()) as { iat: number }).iat);
+        now += 5_000; // Apple took five seconds to answer
+        return issued.length === 1
+          ? new Response(JSON.stringify({ reason: 'ExpiredProviderToken' }), { status: 403 })
+          : new Response('', { status: 200 });
+      }));
+      const res = await worker.fetch(
+        new Request(`https://relay.example${route}`, {
+          method: 'POST',
+          body: JSON.stringify(body()),
+          headers: { authorization: `Bearer ${SHARED_SECRET}` },
+        }),
+        env,
+      );
+      expect(res.status).toBe(200);
+      expect(issued).toEqual([start / 1000, start / 1000 + 5]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('fills exactly the 4096 bytes Apple takes with the largest ciphertext', async () => {
+    const calls = stubApns([{ status: 200 }]);
+    expect((await push(validBody({ ciphertext: 'A'.repeat(MAX_CIPHERTEXT_CHARS) }))).status).toBe(200);
+    expect(Buffer.byteLength(String(calls[0].init.body))).toBe(4096);
   });
 
   it('does not retry a 403 for an unrelated reason', async () => {
