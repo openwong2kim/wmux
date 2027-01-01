@@ -263,24 +263,25 @@ export type MorningFireResult =
 
 /**
  * The morning schedule fired: build the data and append it as the HQ
- * workspace's `schedule.fired` fact (deduplicated per schedule per day).
+ * workspace's `schedule.fired` fact (deduplicated per schedule per day: the
+ * local day `day` it is for).
  * The port the DeckScheduler wiring calls.
  */
-export async function fireMorningReport(scheduleId: string, ports: MorningPorts): Promise<MorningFireResult> {
+export async function fireMorningReport(scheduleId: string, ports: MorningPorts, day?: string): Promise<MorningFireResult> {
   const hq = hqBot(ports.bots());
   if (!hq) return { ok: false, code: 'no_hq_bot', message: 'no HQ (moa) bot is enabled' };
   const log = ports.factLog();
   if (!log) return { ok: false, code: 'no_fact_log', message: 'the fact log is not running' };
   const data = await buildMorningData(ports);
-  // Room for the `trimmed` flag next to the data.
-  const { morning, trimmed } = boundMorningPayload(data, FACT_LIMITS.PAYLOAD_MAX_BYTES - 32);
+  // Room for the day and the `trimmed` flag next to the data.
+  const { morning, trimmed } = boundMorningPayload(data, FACT_LIMITS.PAYLOAD_MAX_BYTES - 64);
   const draft: FactDraft<'schedule.fired'> = {
     kind: 'schedule.fired',
     at: data.at,
     workspaceId: hq.workspaceId,
     ref: { scheduleId, botId: hq.id },
     actor: { kind: 'system' },
-    payload: { morning, ...(trimmed ? { trimmed: true } : {}) },
+    payload: { morning, ...(day ? { day } : {}), ...(trimmed ? { trimmed: true } : {}) },
   };
   const fact = log.append(draft);
   if (!fact) return { ok: false, code: 'duplicate', message: 'this morning\'s report fact was already written' };

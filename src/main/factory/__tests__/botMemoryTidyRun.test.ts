@@ -245,6 +245,8 @@ describe('the nightly pass', () => {
     expect(calls).toBe(1);
     expect(tidyDue(BOT, new Date(2026, 11, 7, 14, 0), '2026-12-06')).toBe('2026-12-07');
     expect(tidyDue(BOT, new Date(2026, 11, 7, 2, 0), '2026-12-06')).toBeNull();
+    // Further west the date goes back: that night was done.
+    expect(tidyDue(BOT, new Date(2026, 11, 6, 14, 0), '2026-12-07')).toBeNull();
   });
 });
 

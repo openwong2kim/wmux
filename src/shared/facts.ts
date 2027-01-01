@@ -244,7 +244,7 @@ function payloadPart(v: unknown): string[] {
  *                              (<reason> / <scope> left out when the payload has none)
  *   bot.error                  bot.error:<botId>:<epochMinute>
  *   bot.notice                 bot.notice:<botId>:<messageId>
- *   schedule.fired             schedule.fired:<scheduleId>:<epochDay>
+ *   schedule.fired             schedule.fired:<scheduleId>:<its local day, payload.day, else epochDay>
  *   mail.received              mail.received:<botId>:<account>:<messageId>
  *   calendar.starting_soon     calendar.starting_soon:<botId>:<account>:<calendarId>:<eventId>:<startMs>:<minutesBefore>
  *   mention.received           mention.received:<repoKey>:<commentId>:<botId>
@@ -306,8 +306,10 @@ export function factDedupeKey(draft: Pick<FactDraft, 'kind' | 'at' | 'repoKey' |
       return join(kind, ref.botId, minute);
     case 'bot.notice':
       return join(kind, ref.botId, ref.messageId);
-    case 'schedule.fired':
-      return join(kind, ref.scheduleId, Math.floor(at / DAY_MS));
+    case 'schedule.fired': {
+      const day = draft.payload?.day;
+      return join(kind, ref.scheduleId, typeof day === 'string' && /^\d{4}-\d\d-\d\d$/.test(day) ? day : Math.floor(at / DAY_MS));
+    }
     case 'mail.received':
       return join(kind, ref.botId, keyPart(draft.payload?.account), keyPart(draft.payload?.messageId));
     case 'calendar.starting_soon':

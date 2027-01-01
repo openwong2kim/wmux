@@ -22,6 +22,7 @@ import type { WakeItem } from '../../shared/wake';
 import { loadable, prepareEntry } from './botMemory';
 import { digestSources, entryHash, readDigestState, skipHash, writeDigestState, type WaitingLine } from './botMemoryDigest';
 import { TIDY_SKIP_BACKOFF_MS, localNight } from './botMemoryTidy';
+import { dayToDo } from './morningSchedule';
 import { TidySkip, callBase, unfenced, type TidyRunDeps } from './botMemoryTidyRun';
 
 /** The digest's fixed system prompt. */
@@ -96,7 +97,7 @@ export interface DigestRunDeps extends Pick<TidyRunDeps, 'wmuxDir' | 'bots' | 'f
  *  once; a missed one at the next chance. Pure. */
 export function digestDue(at: Date, lastNight: string | undefined): string | null {
   const night = localNight(at);
-  return lastNight !== night && at.getHours() >= MEMORY_TIDY_LIMITS.WINDOW_END_HOUR ? night : null;
+  return dayToDo(night, lastNight, at.getTime()) && at.getHours() >= MEMORY_TIDY_LIMITS.WINDOW_END_HOUR ? night : null;
 }
 
 export class DigestRunner {

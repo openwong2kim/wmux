@@ -514,10 +514,10 @@ describe('a routine that reads apps', () => {
     r.live.store.dispose(); r.live.runner.dispose(); r.dropTimers();
     const file = routinesPath(dir);
     const text = fs.readFileSync(file, 'utf8');
+    clock += HOUR;
     for (const apps of [['gmail', 'notion'], [7], 'gmail']) {
       const raw = JSON.parse(text);
       raw.routines[0].apps = apps;
-      raw.routines[0].nextDueAt = clock + MIN;
       delete raw.routines[0].trouble;
       fs.writeFileSync(file, JSON.stringify(raw));
       r.boot();
