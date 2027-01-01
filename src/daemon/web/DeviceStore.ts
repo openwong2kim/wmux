@@ -20,9 +20,15 @@ import { UNUSED_HINT_DAYS, unusedEndsAt } from './unusedDevices';
  *
  * ── What is on disk, and what is not ───────────────────────────────────────
  * The secret is NEVER persisted. Each record carries a per-device salt and the
- * scrypt output for that secret, so the file is not a credential: an attacker
- * who reads it gains nothing usable, which is what lets the ACL hardening below
- * be deferred instead of blocking the write.
+ * scrypt output for that secret, so nobody can sign in as a device with what the
+ * file holds. That is what lets the ACL hardening below be deferred instead of
+ * blocking the write.
+ *
+ * It does hold the roster (names, times, grants) and each phone's push
+ * registration: its APNs and Live Activity tokens and its public key. They are
+ * not credentials for this server, but they are the phone's push addresses, so
+ * the file is kept readable by the owner's account only: mode 0600, and on
+ * Windows an owner-only ACL that is set again shortly after each rewrite.
  *
  * ── Hashing parameters, and why they are deliberately modest ───────────────
  * scrypt, N=4096 (2^12), r=8, p=1, 32-byte key, 16-byte per-device salt,
@@ -241,8 +247,8 @@ export const UNNAMED_DEVICE = 'Unnamed device';
  *
  * The APNs token is a routing handle Apple hands out and rotates; the public key
  * is the public half of a pair whose private half never leaves the phone's
- * Keychain. So adding these keeps the header's claim intact — someone who reads
- * `devices.json` still gains nothing usable, and the deferred ACL hardening
+ * Keychain. So adding these keeps the header's claim intact — nobody can sign in
+ * as a device with what `devices.json` holds, and the deferred ACL hardening
  * stays defensible. Storing a shared push secret here instead would have voided
  * both.
  */
@@ -1337,7 +1343,8 @@ export class DeviceStore {
    * The deferred window is acceptable here in a way it would not be for a token
    * file: this file holds no secret. Salts and scrypt outputs are useless
    * without a 256-bit secret that is never written down, so a reader who wins
-   * the race between rename and re-harden learns the roster, not a credential.
+   * the race between rename and re-harden learns the roster and the push
+   * registrations, not a credential.
    *
    * Returns false instead of throwing; every caller decides for itself whether
    * a failed write is fatal (`mint` and `revoke` say yes, `touch` says no).
