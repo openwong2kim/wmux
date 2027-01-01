@@ -842,13 +842,14 @@ function listDirSafe(dir: string): string[] {
 }
 
 /** What in wmux's data folder holds a secret, relative to it: the daemon's
- *  and the relay's tokens, the track-record signing key, the paired phones,
+ *  and the relay's tokens, the track-record signing key, the paired phones
+ *  and the push relay's receipts for them,
  *  the principals, the secret hook, the account folders, the cross-PC (A2A)
  *  keys and peers, the LAN link keys, the remote hosts, the bots' secret
  *  store with its rules and use log, what each task was asked, Claude API key and fan-out keys, the task push relay, and every
  *  worker's launch settings (they carry the owner's user env). */
 export const WORKER_FENCE_DATA_DIR_SECRETS: readonly string[] = [
-  'daemon-auth-token', 'relay-shared-secret.txt', 'track-record.key', 'devices.json', 'principals.json', 'secret-hook.json',
+  'daemon-auth-token', 'relay-shared-secret.txt', 'track-record.key', 'devices.json', 'push-relay-state.json', 'principals.json', 'secret-hook.json',
   'accounts', 'a2a', 'lanlink', 'remote-hosts.json',
   'factory/secrets.json', 'factory/secret-rules.json', 'factory/secret-uses', 'factory/claude-api-key.json', 'factory/bot-fanout-keys.json', 'factory/git-relay', 'factory/worker-settings',
   'factory/bot-files.json', 'factory/bot-file-copies', 'factory/task-asks',

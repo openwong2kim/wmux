@@ -345,8 +345,9 @@ import { admitCodexCapture, gateCodexStop } from './transcript/codexCapture';
 import { TURN_TEXT_READERS, turnIdOf } from './transcript/codexTurnText';
 import { CodexCwdBinder, codexLiveFor, describeCodexPane, readProcessStartMs, type CodexPaneFacts } from './transcript/codexRolloutByCwd';
 import { claudeLaunchedInBypass, commandLineBinding, paneRunsBypassClaude, settleStoppedBinding, withCaptureTsNotAhead, type AgentLaunchFact } from './transcript/agentCommandLineBinding';
+import { PushRelayState } from './push/PushRelayState';
 import { PushSender } from './push/PushSender';
-import { RelayTransport } from './push/RelayTransport';
+import { RelayTransport, relayFromEnv } from './push/RelayTransport';
 import { LiveActivityPusher, type LiveActivityCounts } from './push/LiveActivityPusher';
 import {
   approvalPushCollapseId,
@@ -11231,9 +11232,14 @@ async function main(): Promise<void> {
   // Subscribed to the registry rather than called from the hook path: the
   // bridge runs on a 2s budget inside the agent's process and must never wait
   // on us, and `notify` is fire-and-forget by construction.
+  const pushRelayState = new PushRelayState({ dir: getWmuxDir(), log: (level, msg) => log(level, msg) });
   const pushSender = new PushSender({
-    ...(process.env.WMUX_PUSH_RELAY_URL ? { relayUrl: process.env.WMUX_PUSH_RELAY_URL } : {}),
-    ...(process.env.WMUX_PUSH_RELAY_SECRET ? { relaySecret: process.env.WMUX_PUSH_RELAY_SECRET } : {}),
+    ...relayFromEnv(process.env),
+    state: pushRelayState,
+    // Most approvals end without a push that says so. By the pane too: a record
+    // replaced within its episode is pushed once, under the first one's id.
+    stillWanted: (payload) => typeof payload.approvalId !== 'string'
+      || approvalRegistry?.list().pending.some((r) => r.id === payload.approvalId || r.sessionId === payload.sessionId) === true,
     targets: () => getDeviceStore().pushTargets(),
     forgetPush: (deviceId) => getDeviceStore().forgetPush(deviceId),
     log: (level, msg) => log(level, msg),
@@ -11346,10 +11352,8 @@ async function main(): Promise<void> {
   // decrypt one. Inert on the same terms push is.
   liveActivityPusher = new LiveActivityPusher({
     transport: new RelayTransport({
-      ...(process.env.WMUX_PUSH_RELAY_URL ? { relayUrl: process.env.WMUX_PUSH_RELAY_URL } : {}),
-      ...(process.env.WMUX_PUSH_RELAY_SECRET
-        ? { relaySecret: process.env.WMUX_PUSH_RELAY_SECRET }
-        : {}),
+      ...relayFromEnv(process.env),
+      state: pushRelayState,
       log: (level, msg) => log(level, msg),
       tag: '[live-activity]',
       noun: 'update',
