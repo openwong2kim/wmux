@@ -14,10 +14,15 @@
 // drawn is from the cases below, so the files hold nobody's words. The screens
 // in src/daemon/approvals/__tests__/fixtures/claude-dialogs are its output.
 //
-// A case: { questions, runs: { <run>: [key, …] } }, or { calls:
+// A case: { questions, runs: { <run>: [key, …] }, answers: { <run>: what those
+// keys answer, as askPicker's AskAnswer[] }, minCols }, or { calls:
 // [{ tool, input }, …], files, args, env, runs } for other tools, files in its
 // folder, Claude's own arguments and its environment. Each run is a fresh
-// Claude and one file: `frames` is the dialog as drawn, then after each key.
+// Claude and one file: `frames` is the dialog as drawn, then after each key. A
+// run that failed has no frames but `failed`: `unfinished` (the script ended
+// before it), `start` (no input box), `dialog` (none appeared; `called` when the
+// stand-in had sent the tool call, `answered` when Claude went on without
+// asking) or `key` (the screen did not settle after one).
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -129,17 +134,20 @@ const CASES = {
       other: ['4', paste('extra large, please'), ENTER],
       cancel: [ESC],
     },
+    answers: { digit: [{ keys: ['2'] }], other: [{ keys: [], other: 'extra large, please' }] },
   },
-  korean: { questions: [korean], runs: { digit: ['1'] } },
-  plain: { questions: [plain], runs: { digit: ['2'] } },
+  korean: { questions: [korean], runs: { digit: ['1'] }, answers: { digit: [{ keys: ['1'] }] } },
+  plain: { questions: [plain], runs: { digit: ['2'] }, answers: { digit: [{ keys: ['2'] }] } },
   multi: {
     questions: [notify],
     runs: {
       other: ['1', '4', DOWN, DOWN, DOWN, paste(typed), DOWN, ENTER],
     },
+    answers: { other: [{ keys: ['1'], other: typed }] },
   },
   /** Typed text as wide as the daemon takes at 60 columns (askOtherMaxWidth): one row, just. */
-  wide: { questions: [notify], runs: { other: ['4', DOWN, DOWN, DOWN, paste('only what 급한 일 is about and never after six'), DOWN, ENTER] } },
+  wide: { minCols: 60, questions: [notify], runs: { other: ['4', DOWN, DOWN, DOWN, paste('only what 급한 일 is about and never after six'), DOWN, ENTER] },
+    answers: { other: [{ keys: [], other: 'only what 급한 일 is about and never after six' }] } },
   several: {
     questions: [exported, notify, size, license],
     runs: {
@@ -148,10 +156,12 @@ const CASES = {
         paste(typed), DOWN, ENTER, '2', '2', '1',
       ],
     },
+    answers: { all: [{ keys: ['1'] }, { keys: ['1', '3'], other: typed }, { keys: ['2'] }, { keys: ['2'] }] },
   },
-  two: { questions: [size, license], runs: { all: ['2', '1', '1'] } },
+  two: { questions: [size, license], runs: { all: ['2', '1', '1'] }, answers: { all: [{ keys: ['2'] }, { keys: ['1'] }] } },
   /** A header Claude cuts in the tab bar; on a narrow pane its review puts every answer under its header. */
-  header: { questions: [{ ...license, header: 'A rather long header for one tab' }, size], runs: { all: ['1', '2', '1'] } },
+  header: { questions: [{ ...license, header: 'A rather long header for one tab' }, size],
+    runs: { all: ['1', '2', '1'] }, answers: { all: [{ keys: ['1'] }, { keys: ['2'] }] } },
   named: { questions: [size], args: ['--name', 'my-session'], runs: { show: [] } },
 
   // Permission dialogs and the plan. Nothing here runs: no key says yes to a command.
@@ -192,8 +202,11 @@ function sse(res, model, blocks) {
   res.end();
 }
 
-/** The stand-in for the API, on loopback only. `seen` collects the answers Claude reports back. */
-function startStandIn(cases, seen) {
+/**
+ * The stand-in for the API, on loopback only. `seen` collects the answers Claude
+ * reports back; `talk` says how far this run came (see `failed` above).
+ */
+function startStandIn(cases, seen, talk) {
   const server = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (chunk) => { raw += chunk; });
@@ -216,6 +229,8 @@ function startStandIn(cases, seen) {
       const { questions, calls = [{ tool: 'AskUserQuestion', input: { questions } }] } = cases[name] ?? {};
       const call = calls[results.length];
       const asks = name && call && body.tools?.length > 0; // the request for a title has no tools
+      if (asks && results.length === calls.length - 1) talk.called = true;
+      if (name && results.length >= calls.length) talk.answered = true;
       // `<plan file>`: the path Claude names when it finds no plan to show.
       const plan = results.map((text) => /no file at (\S+\.md)/.exec(text)?.[1]).find(Boolean);
       const input = JSON.parse(JSON.stringify(call?.input ?? null).replaceAll('<plan file>', plan ?? ''));
@@ -285,7 +300,7 @@ async function withClaude({ claude, args, env, files, port, cols, rows }, act) {
         changedAt = Date.now();
       }
       if (Date.now() - changedAt >= quiet && until(screen)) return screen;
-      if (exited || Date.now() > end) throw new Error(`${exited ? 'Claude ended' : 'the screen never showed it'}:\n${screen.join('\n')}`);
+      if (exited || Date.now() > end) throw Object.assign(new Error(`${exited ? 'Claude ended' : 'the screen never showed it'}:\n${screen.join('\n')}`), { screen, exited });
     }
   };
   try {
@@ -302,33 +317,44 @@ async function withClaude({ claude, args, env, files, port, cols, rows }, act) {
 async function captureScreens({ claude, version, out, cases, sizes }) {
   fs.mkdirSync(out, { recursive: true });
   const seen = [];
-  const server = await startStandIn(cases, seen);
+  const talk = {};
+  const server = await startStandIn(cases, seen, talk);
   const failed = [];
+  const todo = sizes.flatMap(([cols, rows]) => Object.entries(cases).flatMap(([name, { runs, answers, minCols = 0, args, env, files, ...call }]) =>
+    cols < minCols ? [] : Object.entries(runs).map(([run, keys]) => ({
+      cols, rows, name, run, keys, call, args, env, files,
+      file: path.join(out, `claude-${call.calls ? '' : 'ask-'}${name}-${run}-${cols}x${rows}.json`),
+      about: { version: `Claude Code ${version}`, cols, rows, case: name, run, ...call, ...(answers?.[run] ? { answers: answers[run] } : {}) },
+    }))));
+  for (const { file, about } of todo) fs.writeFileSync(file, `${JSON.stringify({ ...about, failed: 'unfinished', screen: [] }, null, 1)}\n`);
   try {
-    for (const [cols, rows] of sizes) {
-      for (const [name, { runs, args, env, files, ...call }] of Object.entries(cases)) {
-        for (const [run, keys] of Object.entries(runs)) {
-          const done = await withClaude({ claude, args, env, files, port: server.address().port, cols, rows }, async (tui) => {
-            await tui.settled((s) => s.some((row) => /^[❯>]/.test(row)));
-            tui.write(`case ${name}`);
-            await tui.settled((s) => s.some((row) => row.includes(`case ${name}`)));
-            const before = seen.length;
-            tui.write(ENTER);
-            // The dialog is up once its first option or its key hint is drawn.
-            const drawn = await tui.settled((s) => s.some((row) => /❯ 1\. |esc to cancel/i.test(row)));
-            const frames = [{ screen: drawn }];
-            for (const key of keys) {
-              tui.write(key);
-              frames.push({ key, screen: await tui.settled() });
-            }
-            const file = `claude-${call.calls ? '' : 'ask-'}${name}-${run}-${cols}x${rows}.json`;
-            const reported = seen[before];
-            fs.writeFileSync(path.join(out, file), `${JSON.stringify({ version: `Claude Code ${version}`, cols, rows, buffer: tui.buffer(), case: name, ...call, ...(reported && !call.calls ? { reported } : {}), frames }, null, 1)}\n`);
-            return 'ok';
-          }).catch((err) => { failed.push(`${name}/${run}`); return err.message; });
-          console.log(`${version} ${cols}x${rows} ${name}/${run}: ${done}`);
+    for (const { cols, rows, name, run, keys, call, args, env, files, file, about } of todo) {
+      Object.assign(talk, { called: false, answered: false });
+      let stage = 'start';
+      const done = await withClaude({ claude, args, env, files, port: server.address().port, cols, rows }, async (tui) => {
+        await tui.settled((s) => s.some((row) => /^[❯>]/.test(row)));
+        tui.write(`case ${name}`);
+        await tui.settled((s) => s.some((row) => row.includes(`case ${name}`)));
+        const before = seen.length;
+        tui.write(ENTER);
+        stage = 'dialog';
+        // The dialog is up once its first option or its key hint is drawn.
+        const drawn = await tui.settled((s) => s.some((row) => /❯ 1\. |esc to cancel/i.test(row)));
+        const frames = [{ screen: drawn }];
+        stage = 'key';
+        for (const key of keys) {
+          tui.write(key);
+          frames.push({ key, screen: await tui.settled() });
         }
-      }
+        const reported = seen[before];
+        fs.writeFileSync(file, `${JSON.stringify({ ...about, buffer: tui.buffer(), ...(reported && !call.calls ? { reported } : {}), frames }, null, 1)}\n`);
+        return 'ok';
+      }).catch((err) => {
+        failed.push(`${name}/${run}`);
+        fs.writeFileSync(file, `${JSON.stringify({ ...about, failed: stage, ...talk, exited: err.exited === true, screen: err.screen ?? [] }, null, 1)}\n`);
+        return err.message;
+      });
+      console.log(`${version} ${cols}x${rows} ${name}/${run}: ${done}`);
     }
   } finally {
     server.close();

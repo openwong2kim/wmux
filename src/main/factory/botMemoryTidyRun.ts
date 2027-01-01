@@ -41,6 +41,8 @@ import { commitTidy, entriesUsage, prepareEntry, readTidyInput, serializeEntries
 import { getSavedFrom } from './savedFrom';
 import { approvedKeys, localNight, notesHash, recordTidyOutcome, setTidyRunner, tidyEnabledFor, tidyScheduleState } from './botMemoryTidy';
 import { isProtectedEntry } from '../../shared/botMemoryTidy';
+import { dayToDo } from './morningSchedule';
+import { readTimeZone } from '../timeZone';
 
 export const TIDY_MODEL = 'haiku';
 export const TIDY_TICK_MS = 5 * 60_000;
@@ -187,7 +189,7 @@ export function tidyNightOf(at: Date): { night: string; startsAt: number } {
 /** Whether a bot is due tonight (or for a missed night's catch-up). Pure. */
 export function tidyDue(botId: string, at: Date, lastNight: string | undefined): string | null {
   const { night, startsAt } = tidyNightOf(at);
-  if (lastNight === night) return null;
+  if (!dayToDo(night, lastNight, at.getTime())) return null;
   return at.getTime() >= startsAt + tidyOffsetMinutes(botId) * 60_000 ? night : null;
 }
 
@@ -212,7 +214,10 @@ export class TidyRunner {
 
   start(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => void this.tick(), TIDY_TICK_MS);
+    this.timer = setInterval(() => {
+      readTimeZone();
+      void this.tick();
+    }, TIDY_TICK_MS);
     this.timer.unref?.();
     setTidyRunner({ run: (botId) => this.runNow(botId), running: (botId) => this.running(botId) });
   }

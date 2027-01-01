@@ -23,6 +23,7 @@ import {
   MAX_SEEN_IDS,
   TRACK_COUNTER_KEYS,
   emptyTrackRecord,
+  joinWeeks,
   questionWords,
   toPrint,
   type RetroCard,
@@ -149,8 +150,7 @@ function parseOpen(v: unknown): Record<string, TrackOpenItem> {
 export function parseTrackRecord(raw: unknown): TrackRecordData {
   const data = emptyTrackRecord();
   if (!isObj(raw) || raw.version !== 1) return data;
-  data.weeks = Array.isArray(raw.weeks) ? raw.weeks.map(parseWeek).filter((w): w is TrackWeek => w !== null) : [];
-  data.weeks.sort((a, b) => a.weekStart - b.weekStart);
+  data.weeks = joinWeeks(Array.isArray(raw.weeks) ? raw.weeks.map(parseWeek).filter((w): w is TrackWeek => w !== null) : []);
   data.open = parseOpen(raw.open);
   const seen = isObj(raw.seen) ? raw.seen : {};
   data.seen = {

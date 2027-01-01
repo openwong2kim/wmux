@@ -203,6 +203,10 @@ export function weekStartOf(ms: number): number {
   return d.getTime();
 }
 
+/** Local Monday 00:00 of one week in two time zones is at most this far apart. */
+const ZONES_MS = 26 * 3_600_000;
+const sameWeek = (a: number, b: number): boolean => Math.abs(a - b) <= ZONES_MS;
+
 /** The local Monday `n` weeks after (negative: before) `weekStart`. */
 export function addWeeks(weekStart: number, n: number): number {
   const d = new Date(weekStart);
@@ -212,13 +216,38 @@ export function addWeeks(weekStart: number, n: number): number {
 
 function weekFor(data: TrackRecordData, at: number): TrackWeek {
   const ws = weekStartOf(at);
-  let week = data.weeks.find((w) => w.weekStart === ws);
+  let week = data.weeks.find((w) => sameWeek(w.weekStart, ws));
   if (!week) {
     week = { weekStart: ws, rows: [], interruptions: { decisions: 0, approvals: 0 }, slowest: [], missedStalls: [], questions: [] };
     data.weeks.push(week);
     data.weeks.sort((a, b) => a.weekStart - b.weekStart);
   }
   return week;
+}
+
+/** `all` in order, with one week where there are two of it: an older build began
+ *  another one after a change of the time zone. */
+export function joinWeeks(all: readonly TrackWeek[]): TrackWeek[] {
+  const out: TrackWeek[] = [];
+  for (const w of [...all].sort((a, b) => a.weekStart - b.weekStart)) {
+    const into = out[out.length - 1];
+    if (!into || !sameWeek(into.weekStart, w.weekStart)) {
+      out.push(w);
+      continue;
+    }
+    for (const r of w.rows) {
+      const row = into.rows.find((x) => x.workspaceId === r.workspaceId && x.agent === r.agent);
+      if (row) for (const k of TRACK_COUNTER_KEYS) row[k] += r[k];
+      else if (into.rows.length < MAX_ROWS_PER_WEEK) into.rows.push(r);
+    }
+    into.interruptions.decisions += w.interruptions.decisions;
+    into.interruptions.approvals += w.interruptions.approvals;
+    into.slowest = [...into.slowest, ...w.slowest].sort((a, b) => b.ms - a.ms).slice(0, MAX_SLOWEST);
+    into.missedStalls = [...into.missedStalls, ...w.missedStalls].sort((a, b) => b.ms - a.ms).slice(0, MAX_MISSED);
+    into.questions = [...into.questions, ...w.questions].sort((a, b) => a.at - b.at).slice(-MAX_QUESTIONS);
+    if (w.doneTouches) into.doneTouches = [...(into.doneTouches ?? []), ...w.doneTouches].slice(-MAX_DONE_TOUCHES);
+  }
+  return out;
 }
 
 /** Add to one workspace-and-agent row of the week holding `at`. */
@@ -242,7 +271,7 @@ export function bumpRow(
 /** Drop weeks past retention, and open items older than the oldest week kept. */
 export function pruneTrackRecord(data: TrackRecordData, now: number): void {
   const floor = addWeeks(weekStartOf(now), -(TRACK_RETENTION_WEEKS - 1));
-  data.weeks = data.weeks.filter((w) => w.weekStart >= floor);
+  data.weeks = data.weeks.filter((w) => w.weekStart >= floor - ZONES_MS);
   for (const [key, item] of Object.entries(data.open)) if (item.createdAt < floor) delete data.open[key];
 }
 
@@ -443,7 +472,7 @@ export function retroDueWeek(schedule: RetroSchedule, lastRunWeek: number | unde
   if (!schedule.enabled) return null;
   const thisWeek = weekStartOf(now);
   const slotWeek = now >= retroRunAt(schedule, thisWeek) ? thisWeek : addWeeks(thisWeek, -1);
-  if (lastRunWeek !== undefined && lastRunWeek >= slotWeek) return null;
+  if (lastRunWeek !== undefined && lastRunWeek >= slotWeek - ZONES_MS) return null;
   return slotWeek;
 }
 
@@ -461,9 +490,9 @@ function hasActivity(week: TrackWeek | undefined): boolean {
 
 /** The retro for the week starting `weekStart`, or null when nothing happened that week. */
 export function buildRetro(data: TrackRecordData, weekStart: number, now: number): RetroCard | null {
-  const week = data.weeks.find((w) => w.weekStart === weekStart);
+  const week = data.weeks.find((w) => sameWeek(w.weekStart, weekStart));
   if (!hasActivity(week) || !week) return null;
-  const prev = data.weeks.find((w) => w.weekStart === addWeeks(weekStart, -1));
+  const prev = data.weeks.find((w) => sameWeek(w.weekStart, addWeeks(weekStart, -1)));
   const totals = sumRows(week);
   const total = week.interruptions.decisions + week.interruptions.approvals;
   const repeated = repeatedQuestions(week.questions);
@@ -500,7 +529,7 @@ export function rollupRows(data: TrackRecordData, now: number, weeks: number): T
   const floor = addWeeks(weekStartOf(now), -(weeks - 1));
   const merged = new Map<string, TrackRow>();
   for (const w of data.weeks) {
-    if (w.weekStart < floor) continue;
+    if (w.weekStart < floor - ZONES_MS) continue;
     for (const r of w.rows) {
       const key = `${r.workspaceId}\u0000${r.agent}`;
       const into = merged.get(key) ?? { workspaceId: r.workspaceId, agent: r.agent, ...ZERO };

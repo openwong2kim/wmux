@@ -28,6 +28,7 @@ import { foldersRead } from '../../factory/lookReads';
 import { noticeBot } from '../../factory/botNotices';
 import { currentWakeId, getWakeQueue } from '../../factory/wakeQueue';
 import { lookGate } from '../../factory/wakeTaint';
+import { readTimeZone } from '../../timeZone';
 import { registerFactoryRpcModule, type FactoryRouter } from '../../factory/factoryHost';
 
 /** How often the schedule looks for a due slot. */
@@ -181,6 +182,7 @@ registerFactoryRpcModule('look', (router, deps) => {
       });
       offRemoved = onBotRemoved((botId) => store?.forget(botId));
       const tick = (): void => {
+        readTimeZone();
         const cur = store;
         if (cur) tickLooks(cur, (id) => getBotDirectory()?.get(id) ?? null, (bot, slot) => queueLook(bot, slot), () => getFactorySettings().enabled);
       };
