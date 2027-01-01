@@ -78,6 +78,18 @@ describe('registerFactoryRpc', () => {
     expect(calls).toEqual(['start rooms', 'start facts', 'dispose facts', 'dispose rooms']);
   });
 
+  it('a module registered as first starts before those already there, and is disposed last', async () => {
+    const calls: string[] = [];
+    const calling = (name: string) => () => ({ start: () => { calls.push(`start ${name}`); }, dispose: () => { calls.push(`dispose ${name}`); } });
+    registerFactoryRpcModule('a', calling('a'));
+    registerFactoryRpcModule('secrets', calling('secrets'), { first: true });
+    registerFactoryRpcModule('b', calling('b'));
+    const host = registerFactoryRpc(new RpcRouter(), deps());
+    await host.start();
+    await host.dispose();
+    expect(calls).toEqual(['start secrets', 'start a', 'start b', 'dispose b', 'dispose a', 'dispose secrets']);
+  });
+
   it('a module that throws while registering is skipped; its methods stay not_implemented', async () => {
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     registerFactoryRpcModule('broken', () => {
