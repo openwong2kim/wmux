@@ -947,7 +947,30 @@ describe('a handoffs file that cannot be read', () => {
     expect(kept()).toHaveLength(1);
   });
 
-  it('that can be neither moved nor copied is never rewritten', async () => {
+  it('that is only in use stays in its place, and is read at the next start with what was added', async () => {
+    const lead = bot('ws1', 'lead');
+    const h = await harness([lead]);
+    const id = await ask(h, lead, 'q1');
+    h.router.dispose();
+    const read = nodeFs.readFileSync;
+    const busy = vi.spyOn(nodeFs, 'readFileSync').mockImplementation(((p: string, ...a: never[]) => {
+      if (p === file()) throw Object.assign(new Error('too many open files'), { code: 'EMFILE' });
+      return (read as (...x: unknown[]) => unknown)(p, ...a);
+    }) as never);
+    const h2 = await harness([lead]);
+    busy.mockRestore();
+    expect(h2.router.get(id)).toBeNull();
+    const added = await ask(h2, lead, 'q2');
+    h2.router.dispose();
+    expect(fs.existsSync(path.join(dir, 'factory', 'corrupted'))).toBe(false);
+    const h3 = await harness([lead]);
+    expect([h3.router.get(id), h3.router.get(added)]).toEqual([expect.objectContaining({ id }), expect.objectContaining({ id: added })]);
+  });
+
+  it.each([
+    ['neither moved nor copied', 'renameSync'],
+    ['moved, but not written anew,', 'writeFileSync'],
+  ] as const)('that can be %s is as it was', async (_what, broken) => {
     const lead = bot('ws1', 'lead');
     const h = await harness([lead]);
     await ask(h, lead, 'q1');
@@ -956,7 +979,7 @@ describe('a handoffs file that cannot be read', () => {
     const before = `not json\n${`${last}\n`.repeat(HANDOFF_STORE_LIMITS.COMPACT_SLACK + 2)}`;
     fs.writeFileSync(file(), before);
     vi.spyOn(nodeFs, 'copyFileSync').mockImplementation(() => { throw new Error('disk full'); });
-    vi.spyOn(nodeFs, 'renameSync').mockImplementation(() => { throw new Error('busy'); });
+    vi.spyOn(nodeFs, broken).mockImplementation(() => { throw new Error('disk full'); });
     try {
       await harness([lead]);
     } finally {

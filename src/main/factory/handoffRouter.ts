@@ -80,6 +80,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { atomicReadJSONSync, atomicWriteTextSync } from '../../daemon/util/atomicWrite';
+import { readFileRetryingSync, rollbackBakSync } from '../../daemon/util/atomicWrite/core';
 import { keepCopyOrMoveSync, moveAsideSync } from '../../daemon/util/atomicWrite/quarantine';
 import { answerWithoutQuestion, cardMarkNews, cardMarksOf, noteWordsShown, signedInStaysOut } from './conversationMarks';
 import { redactStoredSecretsDeep } from './secretRedaction';
@@ -464,9 +465,12 @@ function callerRefs(value: unknown): ReturnType<typeof sanitizeRefs> {
 export class HandoffRouter {
   private readonly records = new Map<string, Handoff>();
   private lines = 0;
-  /** What the file holds and `records` does not: lines that could not be read,
-   *  or the whole file. Kept aside before a rewrite drops it. */
+  /** Lines of the file that could not be read: kept in a copy before a
+   *  rewrite drops them. */
   private unread = 0;
+  /** The whole file could not be read and is still in its place: lines are
+   *  added to it, but it is not rewritten before the next start. */
+  private unreadFile = false;
   private chain: Promise<unknown> = Promise.resolve();
   private offDecisions: (() => void) | null = null;
   /** Handoffs delivered per turn (`<wakeId>#<attempt>`). */
@@ -526,11 +530,12 @@ export class HandoffRouter {
     this.records.clear();
     this.lines = 0;
     this.unread = 0;
+    this.unreadFile = false;
     let text = '';
     try {
-      text = fs.readFileSync(this.opts.file, 'utf8');
+      text = readFileRetryingSync(this.opts.file) ?? '';
     } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') this.keepUnreadable(err);
+      this.keepUnreadable(err);
     }
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
@@ -552,12 +557,18 @@ export class HandoffRouter {
   }
 
   /** The file is there but cannot be read: moved aside, so that what is
-   *  written from now on neither fails on it nor replaces it. */
+   *  written from now on neither fails on it nor replaces it. One that is only
+   *  in use, or no file could be opened at all, stays for the next start. */
   private keepUnreadable(err: unknown): void {
+    if (['EBUSY', 'EMFILE', 'ENFILE', 'EAGAIN'].includes((err as NodeJS.ErrnoException)?.code ?? '')) {
+      this.unreadFile = true;
+      this.log('handoffs cannot be read now; starting empty, and the file is left as it is until the next start', err);
+      return;
+    }
     try {
       this.log(`handoffs unreadable; moved to ${moveAsideSync(this.opts.file, `unreadable: ${String(err)}`)}, starting empty`, err);
     } catch (moveErr) {
-      this.unread = 1;
+      this.unreadFile = true;
       this.log(`handoffs unreadable and not moved aside (${String(moveErr)}); starting empty, and the file is not rewritten`, err);
     }
   }
@@ -577,18 +588,21 @@ export class HandoffRouter {
   }
 
   private compact(): void {
+    if (this.unreadFile) return;
+    let movedTo: string | undefined;
     try {
       fs.mkdirSync(path.dirname(this.opts.file), { recursive: true });
       if (this.unread > 0) {
         // Throws when it cannot be kept: the file then stays as it is.
-        keepCopyOrMoveSync(this.opts.file, `${this.unread} part(s) could not be read`);
-        this.log('handoffs: a copy with the lines that could not be read is kept in corrupted/');
-        this.unread = 0;
+        movedTo = keepCopyOrMoveSync(this.opts.file, `${this.unread} line(s) could not be read`);
+        this.log(`handoffs: ${this.unread} line(s) could not be read; the file as it was is kept ${movedTo ? `as ${movedTo}` : 'in corrupted/'}`);
       }
       const text = [...this.records.values()].map((h) => JSON.stringify(h)).join('\n');
       atomicWriteTextSync(this.opts.file, text ? `${text}\n` : '');
       this.lines = this.records.size;
+      this.unread = 0;
     } catch (err) {
+      if (movedTo) rollbackBakSync(movedTo, this.opts.file);
       this.log('handoffs not compacted', err);
     }
   }
