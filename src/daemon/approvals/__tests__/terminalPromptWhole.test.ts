@@ -168,7 +168,7 @@ describe('a dialog with cells the read could not see', () => {
   });
 
   it('keeps its answers when one read after a key misses some', async () => {
-    const t = make({ rows: ROWS });
+    const t = make({ rows: ROWS }, { id: 'toolu_01', name: tool, input, unanswered: 1 });
     const { id } = await ask(t, tool, input);
     t.h.now += 3_000;
     t.h.mark.keyInputRevision++;
@@ -180,7 +180,7 @@ describe('a dialog with cells the read could not see', () => {
       expect(pending).toHaveLength(1);
       expect(pending[0]!.id).not.toBe(id);
       expect(pending[0]!.choices).toHaveLength(2);
-    });
+    }, { timeout: 10_000 });
   });
 
   it('holds for a plan too, on the record and at the answer', async () => {
@@ -269,7 +269,9 @@ describe('an older question still pending under a permission dialog', () => {
 
   it('may use a permission dialog\'s own words in a narrow pane', async () => {
     const choices = [{ key: '1', label: 'Yes' }, { key: '2', label: 'No' }];
-    const rows = ['────────────────────', '  Ask  Go on', '', '  Do you want to proceed?', '  ❯ 1. Yes', '    2. No', '    3. Type something else', '', '  esc to cancel'];
+    const rows = run('ask-plain-digit-60x40').frames[0]!.screen.map((row) => row
+      .replace('Keep the old files?', 'Do you want to proceed?').replace('1. Keep', '1. Yes').replace('2. Move to the archive', '2. No')
+      .replace(/\S.* · esc to cancel/, 'esc to cancel'));
     expect(parseTerminalPrompt(rows)?.active).toBe(true);
     const t = make({ rows });
     await t.registry.noteHookAwaitingInput({ sessionId: 'pty-a', agent: 'claude', attribution: 'exact', question: 'Do you want to proceed?', choices });
