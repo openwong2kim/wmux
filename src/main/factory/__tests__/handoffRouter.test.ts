@@ -25,7 +25,7 @@ import { conversationHoldsBoth, expectWakeTaint } from '../wakeTaint';
 import { runFactoryMigrations } from '../migrate';
 import { RoomWriter, writeFactCards, type FactoryRoomPorts } from '../roomWriter';
 import { TriggerEngine, botSeesFact } from '../triggerEngine';
-import { handleRoomPost } from '../../pipe/handlers/room.rpc';
+import { botReadsEveryRoom, handleRoomPost, readsGroupChat, workRecord } from '../../pipe/handlers/room.rpc';
 import type { RpcContext } from '../../../shared/rpc';
 import { __resetConversationMarksForTesting, noteConversationSaved, setConversationMarkSaver, setSignedInStaysOut, startConversation } from '../conversationMarks';
 import { defaultTriggers } from '../roleDefaults';
@@ -76,7 +76,7 @@ interface Harness {
 async function harness(bots: BotProfile[], opts: { noFactLog?: boolean; wakes?: FactoryRoomPorts['wakes']; taint?: HandoffTaintPort } = {}): Promise<Harness> {
   const facts: Fact[] = [];
   const subs = new Set<(f: Fact) => void>();
-  const rooms = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), now: () => now, log: () => undefined });
+  const rooms: RoomWriter = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), now: () => now, log: () => undefined, readsGroup: (ws, t, id, at) => readsGroupChat(ports, ws, t, id, at), readsEveryRoom: (id) => botReadsEveryRoom(ports, id), workOf: (t) => workRecord(t, { task: () => null, handoff: (id) => router.get(id) }) });
   const factLog = {
     append(d: FactDraft): Fact | null {
       const key = factDedupeKey(d);
@@ -254,6 +254,21 @@ describe('handoff.send — addressee, attribution, delivery', () => {
     expect(h.router.get(res.handoffId)).toMatchObject({ depth: 1, hopsInRun: 2, runId: h.router.get(d.handoffId)!.runId, attribution: { chain: [d.handoffId] } });
     expect(h.router.send(binding(lead), { kind: 'result', replyTo: d.handoffId, title: 'again', body: '' })).toMatchObject({ ok: false, code: 'duplicate_result' });
     expect(h.router.send(binding(lead), { kind: 'refusal', replyTo: d.handoffId, title: 'nope', body: '' })).toMatchObject({ ok: false, code: 'duplicate_result' });
+  });
+
+  it('keeps when what its turn answers was said, across a reload', async () => {
+    const moa = bot('hq', 'moa');
+    const lead = bot('ws1', 'lead');
+    const h = await harness([moa, lead]);
+    h.wake.id = { wakeId: 'w-1', attempt: 1, askedAt: 1_234 } as never;
+    const d = h.router.send(binding(moa), { kind: 'dispatch', toWorkspaceId: 'ws1', title: 'x', body: '' });
+    if (!d.ok) throw new Error('dispatch failed');
+    expect(h.router.get(d.handoffId)?.askedAt).toBe(1_234);
+    h.router.dispose();
+    const again = new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => h.ports, rooms: () => h.rooms, now: () => now, log: () => undefined });
+    routers.push(again);
+    await again.start();
+    expect(again.get(d.handoffId)?.askedAt).toBe(1_234);
   });
 
   it('only the addressee of a handoff may reply to it; an unknown replyTo has no addressee', async () => {

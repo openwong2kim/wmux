@@ -41,7 +41,7 @@ function rig(over: Partial<MorningPorts> = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wp6-morning-'));
   const log = createFactLog(path.join(dir, 'factory'), { now: () => NOW });
   log.start();
-  const writer = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), now: () => NOW });
+  const writer = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), now: () => NOW, readsEveryRoom: (id) => id === 'bot-00000001' });
   const add = (d: Omit<FactDraft, 'at'> & { at?: number }) => log.append({ at: NOW - HOUR, ...d } as FactDraft);
   const trust = vi.fn(async (_p: string, since: number, now: number) => ({
     ok: true as const, ref: 'origin/main', unattributedCommits: 0,
@@ -96,6 +96,15 @@ describe('morning report', () => {
     expect(JSON.stringify(d)).not.toContain('Q3 revenue');
     expect(d.rooms.find((x) => x.workspaceId === 'ws-hq')).toMatchObject({ openThreads: 1, newest: [] });
     expect(JSON.stringify(d)).not.toContain('plan the week');
+  });
+
+  it('work another bot\'s 1:1 started counts as open, and its title is not listed; the Coordinator\'s own is', async () => {
+    const r = rig();
+    r.writer.append({ workspaceId: 'ws-a', threadId: 'handoff:h-1', kind: 'fact', actor: { kind: 'system' }, title: 'dispatch: Q3 figures', refs: { threadId: 'dm:bot-00000002' } });
+    r.writer.append({ workspaceId: 'ws-a', threadId: 'handoff:h-2', kind: 'fact', actor: { kind: 'system' }, title: 'dispatch: the release', refs: { threadId: 'dm:bot-00000001' } });
+    const d = await buildMorningData(r.ports);
+    expect(d.rooms.find((x) => x.workspaceId === 'ws-a')).toMatchObject({ openThreads: 2, newest: [{ threadId: 'handoff:h-2', title: 'dispatch: the release' }] });
+    expect(JSON.stringify(d)).not.toContain('Q3 figures');
   });
 
   it('fires ONE schedule.fired fact for the HQ workspace per schedule per day', async () => {

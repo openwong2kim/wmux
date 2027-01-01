@@ -41,6 +41,11 @@ describe('wakeContext', () => {
     expect(wakeGroup(ports(old, { group }), me, wake({ kind: 'human', text: 'x', source: 'desktop' }, G))?.spoke).toBe(true);
     expect(wakeGroup(ports(fresh, { group }), me, wake({ kind: 'human', text: 'x', source: 'desktop' }, 'general'))).toBeNull();
     expect(wakeGroup(ports(fresh), me, wake({ kind: 'human', text: 'x', source: 'desktop' }, G))).toBeNull();
+    // Called into one it is not in.
+    const others = () => ({ ...group('ws1', G)!, memberIds: ['bot-0000000b'] });
+    expect(wakeGroup(ports(fresh, { group: others }), me, wake({ kind: 'mention', cardId: 'c-1', handoffId: 'h-1', fromBotId: 'bot-0000000b' }, G))).toMatchObject({ memberIds: ['bot-0000000b'], called: true });
+    // A Coordinator reads it all.
+    expect(wakeGroup(ports(fresh, { group: others }), { ...me, role: 'moa', template: 'coordinator' }, wake({ kind: 'mention', cardId: 'c-1', handoffId: 'h-1', fromBotId: 'bot-0000000b' }, G))).not.toHaveProperty('called');
   });
 
   it('the owner\'s words in another bot\'s 1:1 never reach this bot\'s wake: no sample, no language from them', () => {
@@ -103,6 +108,16 @@ describe('wakeContext', () => {
   it('a bot added after the owner wrote to the other bots follows the owner, not the UI language', () => {
     const cards = [owner('머지할거 머지해', { refs: { botIds: ['bot-0000000b', 'bot-0000000c'] } })];
     expect(wakeLanguage(ports(cards, { uiLocale: () => 'en' }), me, wake({ kind: 'intro' }))).toEqual({ name: 'Korean', source: 'owner', earlier: true });
+  });
+
+  it('takes the language\'s name, and no word, from what the owner wrote where the bot does not read', () => {
+    const intro = wake({ kind: 'intro' });
+    const at = (words: string, locale: string, cards: RoomCard[] = []) => wakeLanguage(ports(cards, { uiLocale: () => locale, ownerWordsElsewhere: () => words }), me, intro);
+    expect(at('분기 실적 정리해줘', 'en')).toEqual({ name: 'Korean', source: 'owner', earlier: true });
+    expect(at('sum up the quarter', 'en')).toEqual({ name: 'English', source: 'owner', earlier: true });
+    // No name for it: the UI language, and still no sample.
+    expect(at('sum up the quarter', 'ko')).toEqual({ name: 'Korean', source: 'ui' });
+    expect(at('분기 실적 정리해줘', 'en', [owner('Hello there')])).toEqual({ name: 'English', source: 'owner', sample: 'Hello there', earlier: true });
   });
 
   it('names the language of Latin-script words from the UI language when it could be theirs; the owner\'s script always wins', () => {

@@ -262,6 +262,8 @@ export interface WakeGroup {
   memberIds: readonly string[];
   /** The bot has posted in it before. */
   spoke: boolean;
+  /** The bot is not in it: it was called into it. */
+  called?: true;
 }
 
 /** One connection as a wake shows it: its name and the owner's purpose. */
@@ -587,7 +589,9 @@ export function buildWakePrompt(input: WakePromptInput): string {
   const r = item.reason;
   const group = input.group ?? null;
   if (group) {
-    lines.push('', `This thread is the owner's group chat${group.name ? ` "${oneLineName(group.name)}"` : ''}; you are one of its bots.`);
+    lines.push('', `This thread is the owner's group chat${group.name ? ` "${oneLineName(group.name)}"` : ''}${group.called
+      ? '. You are not one of its bots: you were called into it. Of it you see only what called you and your own earlier messages. If you need more to answer, ask the bot that called you (mention it), or the owner with ask_person: an answer the owner writes there does not reach you.'
+      : '; you are one of its bots.'}`);
     if (r.kind === 'human' || r.kind === 'mention') lines.push(groupTurnMoves(isCoordinatorBot(profile)));
   }
   switch (r.kind) {

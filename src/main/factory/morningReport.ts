@@ -28,7 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isCoordinatorBot, type BotProfile } from '../../shared/bot';
 import { FACT_LIMITS, type Fact, type FactDraft } from '../../shared/facts';
-import { GENERAL_THREAD, dmThreadBot, isGuestSourcedCard, type RoomCard, type ThreadId } from '../../shared/room';
+import { GENERAL_THREAD, dmThreadBot, isGuestSourcedCard, type RoomCard, type ThreadId, type ThreadSummary } from '../../shared/room';
 import type { WakeReason } from '../../shared/wake';
 import type { FactLog, FactLogApi } from './factLog';
 import type { BotDirectoryApi } from './botStore';
@@ -177,8 +177,9 @@ export async function buildMorningData(ports: MorningPorts): Promise<MorningData
 
   // Rooms of the workspaces that have bots. A 1:1 with the owner counts as
   // open, but its title (the owner's first words there) is never listed: the
-  // report is a fact, and a fact is read beyond its addressee.
-  const titled = (threadId: string): boolean => dmThreadBot(threadId) === null;
+  // report is a fact, and a fact is read beyond its addressee. Nor is that of
+  // work the Coordinator it is for does not read.
+  const hq = hqBot(bots)?.id;
   const writer = ports.rooms();
   const workspaces = [...new Set(all.map((b) => b.workspaceId))].slice(0, L.WORKSPACES);
   const rooms: MorningData['rooms'] = [];
@@ -186,11 +187,13 @@ export async function buildMorningData(ports: MorningPorts): Promise<MorningData
     try {
       const threads = writer?.threads(ws) ?? [];
       const open = threads.filter((t) => t.status === 'open' && t.threadId !== GENERAL_THREAD);
+      const hidden = hq ? writer?.threadReader(ws, hq) : undefined;
+      const titled = (t: ThreadSummary): boolean => dmThreadBot(t.threadId) === null && (hidden ? hidden(t.threadId) === null : !t.dmBotId);
       rooms.push({
         workspaceId: ws,
         openThreads: open.length,
         openQuestions: threads.reduce((n, t) => n + t.openQuestions, 0),
-        newest: open.filter((t) => titled(t.threadId)).sort((a, b) => b.lastSeq - a.lastSeq).slice(0, L.THREAD_TITLES)
+        newest: open.filter(titled).sort((a, b) => b.lastSeq - a.lastSeq).slice(0, L.THREAD_TITLES)
           .map((t) => ({ threadId: t.threadId, title: t.title.slice(0, 80) })),
       });
     } catch {

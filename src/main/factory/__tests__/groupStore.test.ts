@@ -117,12 +117,16 @@ describe('GroupStore', () => {
 
   it('a room becomes a group once per workspace, in General with no name of its own; never again after a delete', async () => {
     const r = rig();
+    expect(r.store.roomGroupUntil('ws1')).toBeNull();
     const g = r.store.adoptRoom('ws1', [A, B, C]);
     expect(g).toMatchObject({ workspaceId: 'ws1', name: '', threadId: 'general', memberIds: [A, B, C] });
     expect(r.store.byThread('ws1', 'general')?.id).toBe(g?.id);
     expect(r.store.adoptRoom('ws1', [A, B])).toBeNull();
+    expect(r.store.roomGroupUntil('ws1')).toBeNull();
     r.store.remove(g!.id);
     expect(r.store.adoptRoom('ws1', [A, B])).toBeNull();
+    expect(r.store.roomGroupUntil('ws1')).toBeGreaterThan(0);
+    expect(r.store.roomGroupUntil('ws2')).toBeNull();
     expect(r.store.hadRoomGroup('ws1')).toBe(true);
     expect(r.store.isMigrated()).toBe(false);
     r.store.markMigrated();
@@ -140,6 +144,8 @@ describe('GroupStore', () => {
     const bad = r.make();
     bad.load();
     expect(bad.writeRefusal()).toMatch(/cannot be read/);
+    // Which Generals were group chats is not known: each may have been.
+    expect(bad.roomGroupUntil('ws1')).toBe(Infinity);
     expect(bad.create({ workspaceId: 'ws1', name: 'X', memberIds: [A, B] })).toMatchObject({ ok: false, code: 'store_unreadable' });
     expect(bad.adoptRoom('ws1', [A, B])).toBeNull();
     expect(JSON.parse(fs.readFileSync(r.file, 'utf8')).version).toBe(2);

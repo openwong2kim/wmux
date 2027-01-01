@@ -196,6 +196,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         ...(isHeldWakeKind(r.wakeKind) ? { wakeKind: r.wakeKind } : {}),
         ...(boundedId(r.askedBy) ? { askedBy: r.askedBy } : {}),
         ...(Number.isSafeInteger(r.allowedAt) ? { allowedAt: r.allowedAt as number } : {}),
+        ...(Number.isSafeInteger(r.askedAt) ? { askedAt: r.askedAt as number } : {}),
         ...(sanitizeConversationFolders(r.readFolders) ? { readFolders: sanitizeConversationFolders(r.readFolders) } : {}),
         ...(sanitizeRoutineRun(r.routineRun) ? { routineRun: sanitizeRoutineRun(r.routineRun) } : {}),
       };

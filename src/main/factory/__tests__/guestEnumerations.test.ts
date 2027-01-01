@@ -121,6 +121,7 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
 };
 
 const ROOM_READ_CALLERS: Record<string, Why> = {
+  'src/main/factory/roomWriter.ts#ofOthersThreads': { kind: 'not-bots', why: 'a map of thread readers by workspace; no card is read, only which threads the bot reads (who hands it the facts holds the island)' },
   'src/main/pipe/handlers/memory.rpc.ts#createDigestCard': { kind: 'owner', why: 'main closes its own cards by id; no text leaves the room' },
   'src/main/pipe/handlers/skill.rpc.ts#closeSkillLine': { kind: 'owner', why: 'main closes its own line by id; no text leaves the room' },
   'src/main/factory/appAsks.ts#AppAsks.run': { kind: 'one-workspace', why: 'whether the asking bot\'s own line about an app stands already' },

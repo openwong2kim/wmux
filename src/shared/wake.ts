@@ -80,7 +80,7 @@ export type WakeReason =
    *  guest provenance (wakeTaint.ts); absent reads as unknown unless clean.
    *  `wakeKind`: a signed-in request's (fanout.rpc.ts), the reason kind of
    *  the wake that asked for it. */
-  | { kind: 'held_fanout'; heldId: string; heldAt: number; titles: string[]; args?: HeldFanoutArgs; /** With no args. */ workItem?: number; doneMeans?: true; fingerprint?: string; tainted: boolean; guest?: boolean; handoffId?: string; wakeKind?: HeldWakeKind; askedBy?: string; allowedAt?: number; routineRun?: RoutineRun; readFolders?: string[] }
+  | { kind: 'held_fanout'; heldId: string; heldAt: number; /** When what the asking wake answered was said. */ askedAt?: number; titles: string[]; args?: HeldFanoutArgs; /** With no args. */ workItem?: number; doneMeans?: true; fingerprint?: string; tainted: boolean; guest?: boolean; handoffId?: string; wakeKind?: HeldWakeKind; askedBy?: string; allowedAt?: number; routineRun?: RoutineRun; readFolders?: string[] }
   /** An outside agent's message named this bot (shared/guestBots.ts):
    *  `cardId` is its `guest` card, `text` what it said (redacted). Always
    *  tainted (wakeTaint.ts): nothing this wake starts merges without the
@@ -137,6 +137,12 @@ export function wakeReasonDedupeKey(r: WakeReason): string | null {
 }
 
 export type WakeState = 'queued' | 'running' | 'done' | 'dropped' | 'parked' | 'interrupted';
+
+/** When what a wake answers was said: when it was queued; a held request's,
+ *  when it was first asked for. Pure. */
+export function wakeAskedAt(item: Pick<WakeItem, 'reason' | 'enqueuedAt'>): number {
+  return item.reason.kind === 'held_fanout' ? item.reason.askedAt ?? item.reason.heldAt : item.enqueuedAt;
+}
 
 export interface WakeItem {
   id: string;

@@ -18,10 +18,12 @@
 //                 data from a signed-in task (conversationMarks.ts) posts
 //                 only in its own 1:1, and mentions no bot.
 //   room.read     a bot: its own room (a Coordinator-template bot, by its live
-//                 profile: any room), never another bot's 1:1; the operator:
+//                 profile: any room), never another bot's 1:1, a group chat
+//                 it is not in (a Coordinator reads every one) or work those
+//                 started without it (RoomWriter.threadHidden); the operator:
 //                 any room, and may record its read position (markThroughSeq).
 //   room.search   a bot: its own room only (no Coordinator extension), never
-//                 a guest's cards or another bot's 1:1; the operator: any room.
+//                 a guest's cards or what room.read leaves out; the operator: any room.
 //   room.threads  the operator.
 //   room.resolve  the operator: answers a question card (through its
 //                 decision, which the handoff router turns into the answer)
@@ -46,13 +48,13 @@ import { GUEST_TURN_SURFACE_REFUSAL, SHARED_SURFACE, type BotToolName, type Fact
 import {
   BOT_POSTABLE_CARD_KINDS,
   GENERAL_THREAD,
-  dmThreadBot,
   dmThreadId,
   ROOM_EVENT,
   ROOM_LIMITS,
   ROOM_RPC,
   isGuestSourcedCard,
   parseThreadId,
+  taskOriginThread,
   type CardKind,
   type RoomCard,
   type RoomPostParams,
@@ -63,10 +65,13 @@ import {
   type RoomSearchResult,
   type RoomThreadsParams,
   type ThreadId,
+  type WorkRecord,
   cardForBot,
 } from '../../../shared/room';
 import type { RpcContext } from '../../../shared/rpc';
 import type { WakeItem } from '../../../shared/wake';
+import type { Handoff } from '../../../shared/handoff';
+import type { LedgerEntry } from '../../../shared/ledger';
 import { GROUP_ROUND_LIMITS, silentAckEmoji, splitReaction } from '../../../shared/botGroupProtocol';
 import { resolveThreadDecision } from '../../deck/deckDecisionStore';
 import { botCwd, setBotRuntimePorts } from '../../factory/BotRuntime';
@@ -98,6 +103,7 @@ import {
   readBackKey,
   writeFactCards,
   writeBotHookCard,
+  type HiddenThread,
   wakeOrdinals,
   emitHumanCorrection,
   type FactoryRoomPorts,
@@ -148,6 +154,46 @@ export function botReadsEveryRoom(ports: Partial<FactoryRoomPorts>, botId: strin
   } catch {
     return false;
   }
+}
+
+/** Whether a bot reads the group chat living in a thread of a room: one of
+ *  its members now, or a Coordinator, which reads every room. A group chat
+ *  that was deleted is read by none, in `general` what was said up to then
+ *  (`at`, default now); a `general` that never was one by every bot. */
+export function readsGroupChat(ports: Partial<FactoryRoomPorts>, workspaceId: string, threadId: ThreadId, botId: string, at = Infinity): boolean {
+  const group = ports.groups?.byThread(workspaceId, threadId);
+  if (!group) return threadId === GENERAL_THREAD && at > (ports.groups?.roomGroupUntil?.(workspaceId) ?? -Infinity);
+  return group.memberIds.includes(botId) || botReadsEveryRoom(ports, botId);
+}
+
+type HopRecord = Pick<Handoff, 'from' | 'to' | 'status' | 'opensThread' | 'openedIn' | 'threadId' | 'replyTo' | 'askedAt'>;
+
+/** A bot's task or a handoff as the task ledger or the handoff router has it.
+ *  Null where they have none, or not all it takes to tell. */
+export function workRecord(threadId: ThreadId, ports: { task: (id: string) => Pick<LedgerEntry, 'dispatch' | 'ownerWorkspaceId'> | null | undefined; handoff: (id: string) => HopRecord | null | undefined }): WorkRecord | null {
+  const id = threadId.slice(threadId.indexOf(':') + 1);
+  if (threadId.startsWith('task:')) {
+    const row = ports.task(id);
+    const d = row?.dispatch;
+    if (!row || d?.origin.kind !== 'bot') return null;
+    // A row names no thread for one started in General.
+    return { bots: d.origin.botId ? [d.origin.botId] : [], from: taskOriginThread(d.threadId) ?? GENERAL_THREAD, ws: row.ownerWorkspaceId, ...(d.askedAt !== undefined ? { at: d.askedAt } : {}) };
+  }
+  const h = threadId.startsWith('handoff:') ? ports.handoff(id) : null;
+  if (!h) return null;
+  // A refused one never reached its addressee.
+  const bots = (h.status === 'refused' ? [h.from] : [h.from, h.to]).flatMap((p) => (p.kind === 'bot' ? [p.botId] : []));
+  // An answer in General is of the conversation its first hop was said in.
+  let root: HopRecord = h;
+  for (let n = 0; root.replyTo; n += 1) {
+    const before = n < 32 ? ports.handoff(root.replyTo) : null;
+    if (!before) return h.threadId === GENERAL_THREAD ? null : { bots };
+    root = before;
+  }
+  // One that opened its thread from no 1:1 and no group chat was said in General.
+  const from = h.openedIn ?? (h.opensThread === true || h.threadId === GENERAL_THREAD ? GENERAL_THREAD : undefined);
+  if (!from || root.from.kind !== 'bot') return { bots };
+  return { bots, from, ws: root.from.workspaceId, ...(root.askedAt !== undefined ? { at: root.askedAt } : {}) };
 }
 
 function params(raw: unknown): Record<string, unknown> {
@@ -377,7 +423,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
   const refs = sanitizeRefs(p.refs);
   // Whom a card is for is main's to settle (mentions below), never a ref;
   // nor is the request a thread answers (main links it on the opening hop).
-  if (refs) { delete refs.botIds; delete refs.requestCardId; }
+  if (refs) { delete refs.botIds; delete refs.botId; delete refs.requestCardId; }
   const mentions = p.mentions === undefined ? undefined : parseMentions(p.mentions);
   if (mentions === null) return refusal('invalid', `mentions must be at most ${ROOM_LIMITS.MENTIONS_MAX} bot ids`);
 
@@ -405,7 +451,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     // dispatch was said in posts in the opened thread (postThread).
     const wakeThread = runningWakeThread(ports, bot.botId);
     const pinned = getHandoffRouter()?.postThread(bot.botId, namedThread) ?? namedThread;
-    const threadRefused = botThreadRefusal(ports, bot, pinned);
+    const threadRefused = botThreadRefusal(ports, bot, pinned, writer);
     if (threadRefused) return refusal('invalid', threadRefused);
     const threadId = pinned ?? wakeThread ?? GENERAL_THREAD;
     const wake = runningWake(ports, bot.botId);
@@ -766,6 +812,13 @@ function readableWorkspace(
   return requested;
 }
 
+/** Why a bot does not read a thread it names (RoomWriter.threadHidden). */
+const NOT_YOURS: Readonly<Record<HiddenThread, string>> = {
+  dm: 'another bot\'s 1:1 with the owner is read only by that bot',
+  group: 'a group chat is read only by the bots in it',
+  work: 'work another bot\'s 1:1 or a group chat started is read only by the bots that take part in it',
+};
+
 export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: RoomHandlerDeps): unknown {
   const caller = factoryCaller(ctx);
   if ('ok' in caller) return caller;
@@ -776,10 +829,11 @@ export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: 
   if (typeof ws !== 'string') return ws;
   const threadId = p.threadId === undefined ? null : parseThreadId(p.threadId);
   if (p.threadId !== undefined && !threadId) return refusal('invalid', 'threadId is not a thread id');
-  // Another bot's 1:1 with the owner is theirs: a bot reads only its own.
+  const turnThread = caller.kind === 'bot' && ws === caller.bot.workspaceId ? runningWakeThread(deps.ports(), caller.bot.botId) : null;
   if (caller.kind === 'bot' && threadId) {
-    const dmOf = dmThreadBot(threadId);
-    if (dmOf !== null && dmOf !== caller.bot.botId) return refusal('not_yours', 'another bot\'s 1:1 with the owner is read only by that bot');
+    const hidden = writer.threadHidden(ws, threadId, caller.bot.botId, turnThread);
+    // Its own cards it reads anywhere, and what called it into a group chat.
+    if (hidden && writer.find(ws, (c) => c.threadId === threadId, { dmReader: caller.bot.botId, turnThread }) === null) return refusal('not_yours', NOT_YOURS[hidden]);
   }
   if (p.markThroughSeq !== undefined) {
     if (caller.kind !== 'operator') return refusal('operator_only', 'only the owner records a read position');
@@ -804,7 +858,7 @@ export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: 
     guests,
     // Owner-only cards (access requests): the owner's views only.
     owner: caller.kind === 'operator',
-    ...(caller.kind === 'bot' ? { dmReader: caller.bot.botId } : {}),
+    ...(caller.kind === 'bot' ? { dmReader: caller.bot.botId, turnThread } : {}),
   });
   const brought = caller.kind === 'bot' && page.cards.some((c) => routineWords(caller.bot.botId, c.marks));
   if (caller.kind === 'bot') page.cards = markReader(caller.bot.botId, page.cards).map(cardForBot);
@@ -877,7 +931,7 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
     // An external guest's cards: the owner's views only (see handleRoomRead).
     guests: caller.kind === 'operator',
     owner: caller.kind === 'operator',
-    ...(caller.kind === 'bot' ? { dmReader: caller.bot.botId } : {}),
+    ...(caller.kind === 'bot' ? { dmReader: caller.bot.botId, turnThread: runningWakeThread(deps.ports(), caller.bot.botId) } : {}),
   });
   const brought = caller.kind === 'bot' && page.hits.some((h) => routineWords(caller.bot.botId, h.marks));
   if (caller.kind === 'bot') page.hits = markReader(caller.bot.botId, page.hits).map((h) => { const out = { ...h }; delete out.marks; return out; });
@@ -964,7 +1018,8 @@ export async function handleRoomResolve(raw: unknown, ctx: RpcContext | undefine
     actor: { kind: 'human' },
     title: `Resolved: ${card.title}`,
     body: resolution,
-    refs: { ...(card.refs?.handoffId ? { handoffId: card.refs.handoffId } : {}) },
+    // The bot whose card it answers reads it wherever that card is.
+    refs: { ...(card.refs?.handoffId ? { handoffId: card.refs.handoffId } : {}), ...(card.actor.kind === 'bot' ? { botId: card.actor.botId } : {}) },
     // It repeats the card's title: as guest-sourced as that card.
     ...(isGuestSourcedCard(card) ? { origin: 'guest' as const } : {}),
     ...(card.marks ? { marks: card.marks } : {}),
@@ -1001,6 +1056,9 @@ export function createRoomModule(
       if (getRoomWriter()) return;
       const writer = new RoomWriter({
         dir: path.join(deps.wmuxDir(), 'factory', ROOMS_DIRNAME),
+        readsGroup: (workspaceId, threadId, botId, at) => readsGroupChat(resolve(), workspaceId, threadId, botId, at),
+        readsEveryRoom: (botId) => botReadsEveryRoom(resolve(), botId),
+        workOf: (threadId) => workRecord(threadId, { task: (id) => getTaskLedger().get(id), handoff: (id) => getHandoffRouter()?.get(id) }),
         emit: (payload: RoomEventPayload) => {
           const win = deps.getMainWindow();
           if (win && !win.isDestroyed()) win.webContents.send(ROOM_EVENT, payload);
