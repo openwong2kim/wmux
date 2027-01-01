@@ -554,7 +554,7 @@ describe('LiveActivityPusher — a relay that is not there', () => {
 
   it('is inert without a relay configured', async () => {
     const pusher = new LiveActivityPusher({
-      transport: new RelayTransport({}),
+      transport: new RelayTransport({ relay: () => null }),
       targets: () => [withActivity()],
       counts: () => counts({ pendingApprovals: 1 }),
       forgetLiveActivityToken: () => undefined,
