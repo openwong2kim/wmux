@@ -3052,6 +3052,7 @@ export const ko = {
   'bots.memoryDigest.leftOut': "항목이 그사이 바뀐 {count}개는 뺐어요.",
   'bots.memoryDigest.none': "기다리는 제안이 없어요.",
   'bots.memoryDigest.failed': "처리하지 못했어요. 쓰신 내용은 그대로 있으니 다시 시도해 주세요.",
+  'bots.memoryDigest.switchFailed': "설정을 저장하지 못했어요. 스위치는 wmux를 다시 시작할 때까지 적용되는 상태예요.",
   'bots.memoryDigest.skip': "건너뛰기",
   'bots.memoryDigest.apply': "적용",
   'bots.memoryHistory.title': "기록",

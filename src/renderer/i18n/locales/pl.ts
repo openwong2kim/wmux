@@ -3614,6 +3614,7 @@ export const pl = {
   'bots.memoryDigest.leftOut': "Pominięto, bo wpis się zmienił: {count}.",
   'bots.memoryDigest.none': "Nic nie czeka.",
   'bots.memoryDigest.failed': "Nie udało się. Twój tekst nadal tu jest; spróbuj ponownie.",
+  'bots.memoryDigest.switchFailed': "Nie udało się zapisać ustawienia. Przełącznik pokazuje stan obowiązujący do ponownego uruchomienia wmux.",
   'bots.memoryDigest.skip': "Pomiń",
   'bots.memoryDigest.apply': "Zastosuj",
   'bots.memoryHistory.title': "Historia",

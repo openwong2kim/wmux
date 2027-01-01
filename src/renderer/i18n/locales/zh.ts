@@ -3671,6 +3671,7 @@ export const zh = {
   'bots.memoryDigest.leftOut': "因条目有改动而略去 {count} 条。",
   'bots.memoryDigest.none': "没有等待处理的建议。",
   'bots.memoryDigest.failed': "未能完成。你写的内容还在，请重试。",
+  'bots.memoryDigest.switchFailed': "无法保存设置。开关显示的是 wmux 重新启动之前生效的状态。",
   'bots.memoryDigest.skip': "跳过",
   'bots.memoryDigest.apply': "应用",
   'bots.memoryHistory.title': "历史",

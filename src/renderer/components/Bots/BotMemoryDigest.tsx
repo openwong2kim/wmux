@@ -59,6 +59,8 @@ export function setBotMemoryDigestPort(next: BotMemoryDigestPort | null): void {
   port = next;
 }
 
+const STILL_OPEN_MS = 10 * 60_000;
+
 type Left = Extract<DigestAnswerResult, { ok: true }>['left'][number];
 
 /** The lines by the list they are for: the shared lists first, then each bot's notes. */
@@ -132,7 +134,10 @@ export function BotMemoryDigest({ t, onClose, port: p = getBotMemoryDigestPort()
   }, () => setError(t('bots.memoryDigest.failed'))), [p, t]);
   useEffect(() => {
     void load();
-    return getFactoryBotPort().subscribe(() => void load());
+    const off = getFactoryBotPort().subscribe(() => void load());
+    // Main lets no card run out that is still being read.
+    const reading = setInterval(() => void load(), STILL_OPEN_MS);
+    return () => { clearInterval(reading); off(); };
   }, [load]);
   useEffect(() => {
     let live = true;
@@ -167,7 +172,11 @@ export function BotMemoryDigest({ t, onClose, port: p = getBotMemoryDigestPort()
   };
   const setSwitch = (next: boolean) => {
     setOn(next);
-    sp.set({ memoryDigest: next }).then((s) => { if (s) setOn(memoryDigestOn(s)); else setOn(!next); }, () => setOn(!next));
+    sp.set({ memoryDigest: next }).then((s) => { if (s) setOn(memoryDigestOn(s)); else setOn(!next); }, () => {
+      // A change that did not reach the disk may hold until wmux ends: shown as it is.
+      setError(t('bots.memoryDigest.switchFailed'));
+      sp.get().then((s) => { if (s) setOn(memoryDigestOn(s)); }, () => setOn(!next));
+    });
   };
   return (
     <Dialog width={560} onClose={onClose} data-testid="bot-memory-digest">

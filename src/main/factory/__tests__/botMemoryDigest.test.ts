@@ -209,6 +209,15 @@ describe('the night', () => {
     expect(state().waiting).toMatchObject({ lines: [{ botId: OTHER }] });
   });
 
+  it('says whose notes it is reading, until the lines wait', async () => {
+    let during: boolean[] = [];
+    const n = night({ ask: async () => { during = [runner.reading(BOT), runner.reading(OTHER)]; return ADD; } });
+    const runner = new DigestRunner(n.deps);
+    await runner.tick();
+    expect(during).toEqual([true, false]);
+    expect(runner.reading(BOT)).toBe(false);
+  });
+
   it('a bot moved to another engine meanwhile is not read', async () => {
     let bots = [profile()];
     const n = night({ bots: () => bots, launch: async () => { bots = [profile(BOT, { engine: { kind: 'hermes' } } as unknown as Partial<BotProfile>)]; return { kind: 'run', env: {}, accountId: 'a' }; } });

@@ -3669,6 +3669,7 @@ export const en = {
   'bots.memoryDigest.leftOut': "Left out because the entry changed: {count}.",
   'bots.memoryDigest.none': "Nothing is waiting.",
   'bots.memoryDigest.failed': "That didn't work. Nothing you wrote here is lost; try again.",
+  'bots.memoryDigest.switchFailed': "The setting could not be saved. The switch shows what holds until wmux is started again.",
   'bots.memoryDigest.skip': "Skip",
   'bots.memoryDigest.apply': "Apply",
   'bots.memoryHistory.title': "History",

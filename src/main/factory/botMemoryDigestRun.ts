@@ -101,6 +101,8 @@ export function digestDue(at: Date, lastNight: string | undefined): string | nul
 
 export class DigestRunner {
   private running = false;
+  /** Bots whose notes tonight's calls have read, until their lines wait. */
+  private readonly read = new Set<string>();
 
   constructor(private readonly deps: DigestRunDeps) {}
 
@@ -119,7 +121,12 @@ export class DigestRunner {
       console.warn(`[factory] memory digest: the night stopped: ${String(err)}`);
     } finally {
       this.running = false;
+      this.read.clear();
     }
+  }
+
+  reading(botId: string): boolean {
+    return this.read.has(botId);
   }
 
   private async night(dir: string, night: string, now: number): Promise<void> {
@@ -192,6 +199,7 @@ export class DigestRunner {
     // A while may have passed: the calls before, the sign-in.
     if (!this.on() || this.deps.busy(bot.id) || !this.stillTakes(bot.id)) return null;
     onCall();
+    this.read.add(bot.id);
     const stores = Object.fromEntries(MEMORY_TARGETS.map((t) => [t, loadable(dir, t, bot.id)])) as unknown as DigestStores;
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), this.deps.timeoutMs ?? MEMORY_TIDY_LIMITS.TIMEOUT_MS);

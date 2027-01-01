@@ -105,5 +105,23 @@ describe('BotMemoryDigest', () => {
     await press(sw);
     expect(set).toHaveBeenCalledWith({ memoryDigest: true });
     expect($(sw)!.getAttribute('aria-checked')).toBe('true');
+    // Not written, but in force: the switch says so.
+    set.mockRejectedValueOnce(new Error('disk'));
+    await press(sw);
+    expect($(sw)!.getAttribute('aria-checked')).toBe('false');
+    expect($('[role="alert"]')!.textContent).toBe('bots.memoryDigest.switchFailed');
+  });
+
+  it('reads on while it is open, so that main keeps the card', async () => {
+    vi.useFakeTimers();
+    try {
+      const read = vi.fn(async () => ({ ok: true as const, at: 7, lines: LINES }));
+      const sp = { available: false } as unknown as FactorySettingsPort;
+      await act(async () => root.render(<BotMemoryDigest t={t} onClose={() => undefined} port={{ available: true, read, answer: vi.fn() }} settingsPort={sp} />));
+      await act(async () => { await vi.advanceTimersByTimeAsync(30 * 60_000); });
+      expect(read.mock.calls.length).toBeGreaterThanOrEqual(4);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

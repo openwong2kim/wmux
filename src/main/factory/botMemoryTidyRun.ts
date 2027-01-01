@@ -152,8 +152,8 @@ export interface TidyRunDeps {
   changed: (botId: string) => void;
   now: () => number;
   timeoutMs?: number;
-  /** Lines about the bot's notes wait for the owner (botMemoryDigestCard.ts):
-   *  the notes they speak of are not tidied meanwhile. */
+  /** Lines about the bot's notes wait for the owner (botMemoryDigestCard.ts) or
+   *  are being made: the notes they speak of are not tidied meanwhile. */
   held?: (botId: string) => boolean;
   /** After every bot's turn in a tick, before the next tick may start. */
   after?: () => Promise<void>;
@@ -230,6 +230,17 @@ export class TidyRunner {
     if (!dir) return;
     this.ticking = true;
     try {
+      await this.pass(dir);
+      await this.deps.after?.();
+    } catch (err) {
+      console.warn(`[factory] memory tidy-up: what follows the nightly pass stopped: ${String(err)}`);
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  private async pass(dir: string): Promise<void> {
+    try {
       const auth = this.deps.authMode();
       const at = new Date(this.deps.now());
       for (const bot of this.deps.bots()) {
@@ -249,13 +260,6 @@ export class TidyRunner {
     } catch (err) {
       console.warn(`[factory] memory tidy-up: the nightly pass stopped: ${String(err)}`);
     }
-    try {
-      await this.deps.after?.();
-    } catch (err) {
-      console.warn(`[factory] memory tidy-up: what follows the nightly pass stopped: ${String(err)}`);
-    } finally {
-      this.ticking = false;
-    }
   }
 
   /** Tidy now: the same run, at once. */
@@ -266,7 +270,7 @@ export class TidyRunner {
     if (!bot) return { ok: false, error: 'That bot no longer exists.' };
     if (bot.engine.kind !== 'claude-sdk') return { ok: false, error: 'Only a Claude bot tidies its notes here.' };
     if (this.deps.busy(botId)) return { ok: false, error: 'The bot is working; try again when it is done.' };
-    if (this.deps.held?.(botId)) return { ok: false, error: 'Suggestions about these notes wait for you in a bot\'s chat; answer them first.' };
+    if (this.deps.held?.(botId)) return { ok: false, error: 'Suggestions about these notes are being made or wait for you in a bot\'s chat; try again once they are answered.' };
     const res = await this.run(botId, tidyNightOf(new Date(this.deps.now())).night, true);
     if (!res.ok) return res;
     return res.outcome === 'skipped' ? { ok: false, error: 'The tidy-up could not sign in or is over its usage limit; it tries again later.' }

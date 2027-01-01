@@ -640,7 +640,7 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
       digest = card;
       const night = createDigestRunner(() => state.dir, (botId) => tidy?.running(botId) ?? false);
       tidy = createTidyRunner(() => state.dir, emit, {
-        held: (botId) => card.holds(botId),
+        held: (botId) => night.reading(botId) || card.holds(botId),
         after: async () => {
           card.refresh();
           await night.tick();

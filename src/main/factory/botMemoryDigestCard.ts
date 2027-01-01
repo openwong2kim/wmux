@@ -64,8 +64,8 @@ function remembered(state: DigestState, skipped: readonly WaitingLine[], now: nu
 /** Drops first and adds last, so a full list has its room. */
 const ORDER = { drop: 0, replace: 1, add: 2 } as const;
 
-/** A dialog reads the lines when it opens and on every bot event: this long
- *  after the last read none is open any more. */
+/** An open dialog reads the lines every few minutes (BotMemoryDigest.tsx): this
+ *  long after the last read none is open any more. */
 const LOOKED_AT_MS = 60 * 60_000;
 
 export class DigestCard {
@@ -206,7 +206,7 @@ export class DigestCard {
     const lines = waiting?.lines.filter((l) => l.botId !== botId) ?? [];
     const { waiting: _w, ...rest } = state;
     const card = waiting?.card && lines.length > 0 && waiting.card.botId !== botId ? { card: waiting.card } : {};
-    this.store(dir, { ...rest, readTo, ...(waiting && lines.length > 0 ? { waiting: { at: waiting.at, lines, ...card } } : {}) });
+    this.store(dir, { ...rest, readTo, ...(waiting && lines.length > 0 ? { waiting: { at: waiting.at, lines, ...card, ...(waiting.saved ? { saved: true as const } : {}) } } : {}) });
     if (waiting?.card && !('card' in card)) this.deps.close(waiting.card);
     this.refresh();
   }

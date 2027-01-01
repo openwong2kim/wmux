@@ -1001,6 +1001,8 @@ export function FactoryTab({ settingsPort, botPort, pickFolder, claudeAuthPort }
       if (p.enabled === false) toastStoppedWork(next, t, useStore.getState(), botsStopPort(bPort));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      // Main may hold the change though it did not reach the disk: show what is so.
+      void sPort.get().then((s) => { if (s) setSettings(s); }, () => undefined);
     }
     if ('enabled' in p) void refreshRoomStatus();
   };

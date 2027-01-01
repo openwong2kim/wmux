@@ -220,6 +220,9 @@ describe('how often it asks', () => {
     write('people', ['x'.repeat(MEMORY_LIMITS.PEOPLE_CHARS - 20)]);
     const { c } = card([...one(), line('2', 'add', 'people', { text: 'Park: a designer we work with.' })]);
     answer(c, { id: '1' }, { id: '2' });
+    // Another bot is deleted meanwhile.
+    writeDigestState(dir, { ...state(), readTo: { [OTHER]: 1 } });
+    c.botRemoved(OTHER);
     expect(answer(c)).toEqual({ ok: true, saved: 0, left: [] });
     expect(state().skips).toBeUndefined();
   });
