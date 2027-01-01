@@ -133,9 +133,6 @@ export async function saveConnector(raw: unknown, deps: ConnectorIpcDeps): Promi
     if (typeof v !== 'string' || v.length < BOT_SECRET_LIMITS.VALUE_MIN || v.length > BOT_SECRET_LIMITS.VALUE_MAX || v.includes('\0')) {
       return { ok: false, code: 'invalid', field: 'secrets', message: `${k}: the value must be ${BOT_SECRET_LIMITS.VALUE_MIN} to ${BOT_SECRET_LIMITS.VALUE_MAX} characters.` };
     }
-    if (/[\r\n]/.test(v) && c.secrets.some((s) => s.secret === k && s.as === 'header')) {
-      return { ok: false, code: 'invalid', field: 'secrets', message: `${k} is sent in a header, which holds one line: this key has several.` };
-    }
     keyValues[k] = v;
   }
   if (Object.keys(keyValues).length > 0) {
@@ -146,6 +143,15 @@ export async function saveConnector(raw: unknown, deps: ConnectorIpcDeps): Promi
 
   // A key name bots already use as a plain secret stays theirs.
   const lib = store.list();
+  // A header holds one line: here, and in another connection that uses a key
+  // typed here.
+  const inHeader = (x: Pick<Connector, 'secrets'>, n: string): boolean => x.secrets.some((s) => s.secret === n && s.as === 'header');
+  for (const n of names) {
+    const typedLines = /[\r\n]/.test(keyValues[n] ?? '');
+    const lines = keyValues[n] === undefined ? secrets?.hasLines(n) === true : typedLines;
+    const at = lines && inHeader(c, n) ? '' : typedLines ? lib.find((x) => x.id !== c.id && inHeader(x, n))?.name : undefined;
+    if (at !== undefined) return { ok: false, code: 'invalid', field: 'secrets', message: `${n} is sent in a header${at && ` by the connection ${at}`}, which holds one line: this key has several.` };
+  }
   const ownNames = new Set(prior?.secrets.map((s) => s.secret) ?? []);
   for (const n of names) {
     // Possibly a bot's key whose rule cannot be read now.

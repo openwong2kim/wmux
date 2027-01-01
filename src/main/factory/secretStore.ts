@@ -435,6 +435,11 @@ export class SecretStore {
     return keyLooksCut(this.held.get(name)?.value ?? '');
   }
 
+  /** Stored with line breaks: no header can hold it. */
+  hasLines(name: string): boolean {
+    return /[\r\n]/.test(this.held.get(name)?.value ?? '');
+  }
+
   /** Store (or replace) one value. */
   set(name: unknown, value: unknown, meta: { label?: string; requestedBy?: string; connectorId?: string } = {}): SecretSetResult {
     if (!this.loaded) return { ok: false, code: 'not_loaded', message: 'The key store is not running yet.' };
