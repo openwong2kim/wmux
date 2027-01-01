@@ -1,9 +1,10 @@
-// Files that run, or decide what runs, without anyone starting them: git hooks,
+// Files that run, or decide what runs, without anyone starting them: git hooks and config,
 // an agent's own settings and connectors, CI workflows. A change to one is
 // marked like a destructive command (`criticalPatterns.ts`), by its path alone.
 
 const SELF_RUNNING = new RegExp([
   String.raw`\.git/(?:.+/)?hooks/.`,
+  String.raw`\.git/(?:.+/)?config(?:\.worktree)?$`,
   String.raw`\.(?:githooks|husky)/.`,
   String.raw`\.github/workflows/.`,
   String.raw`\.claude/settings[^/]*\.json$`,

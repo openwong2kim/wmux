@@ -326,7 +326,7 @@ and a Codex file change that asks for a whole folder. Without
 `--allow-transcript` a phone is sent at most 200 characters, and a longer
 request can only be denied there. The destructive mark looks at commands, connector calls and
 paths, not at the content the agent writes into a file. A file that runs by
-itself is marked by its path: git hooks, `.claude/settings*.json`, `.mcp.json`
+itself is marked by its path: git hooks and git's config, `.claude/settings*.json`, `.mcp.json`
 and CI workflows.
 
 The driver loads your user, project and local Claude Code settings, as `claude`
