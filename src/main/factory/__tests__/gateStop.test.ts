@@ -195,6 +195,77 @@ describe('the same gate failure twice', () => {
     expect(facts.filter((f) => f.kind === 'human.correction')).toEqual([]);
   });
 
+  it('a task that is over, also since it was asked about, gets no question and no stop', async () => {
+    await start();
+    const live = ports;
+    ports = { ...live, questions: () => null };
+    await fails('x');
+    await fails('x');
+    // Cancelled while the owner is being asked.
+    const ask = async (...a: Parameters<HandoffRouter['askAboutStop']>): Promise<string | null> => {
+      const id = await router.askAboutStop(...a);
+      expect(open()).toHaveLength(1);
+      await move('cancelled');
+      return id;
+    };
+    await stopOnSameFailure(TASK, { ...live, questions: () => ({ askAboutStop: ask, closeStopQuestion: (...a) => router.closeStopQuestion(...a), get: (id) => router.get(id) }) });
+    expect(open()).toHaveLength(0);
+    expect(row().sameFailure?.stopped).toBeUndefined();
+    await stopOnSameFailure(TASK, live);
+    expect(questions()).toHaveLength(1);
+    expect(row().sameFailure?.stopped).toBeUndefined();
+  });
+
+  it('a stop overtaken by a newer failure closes its own question only', async () => {
+    await start();
+    const live = ports;
+    ports = { ...live, questions: () => null };
+    await fails('x');
+    await fails('x');
+    const closed = vi.fn((...a: Parameters<HandoffRouter['closeStopQuestion']>) => router.closeStopQuestion(...a));
+    let old: string | null = null;
+    const ask = async (...a: Parameters<HandoffRouter['askAboutStop']>): Promise<string | null> => {
+      old = await router.askAboutStop(...a);
+      ports = live;
+      await fails('x');
+      return old;
+    };
+    await stopOnSameFailure(TASK, { ...live, questions: () => ({ askAboutStop: ask, closeStopQuestion: closed, get: (id) => router.get(id) }) });
+    expect(closed).toHaveBeenCalledWith(TASK, old);
+    expect(open()).toHaveLength(1);
+    expect(row().sameFailure).toMatchObject({ times: 3, stopped: true, askId: open()[0].refs?.handoffId });
+    expect(row().sameFailure?.askId).not.toBe(old);
+  });
+
+  it('no card, no stop: the bot goes on, and the next failure asks again', async () => {
+    await start();
+    await fails('x');
+    const append = vi.spyOn(rooms, 'append').mockReturnValue(null);
+    await fails('x');
+    append.mockRestore();
+    expect(questions()).toHaveLength(0);
+    expect(deckDecisionPort(dir).inThread('ws-1', `task:${TASK}`)).toBeNull();
+    expect(row().sameFailure?.stopped).toBeUndefined();
+    expect(await sendOn()).toMatchObject({ ok: true });
+    await fails('x');
+    expect(open()).toHaveLength(1);
+    expect(row().sameFailure?.stopped).toBe(true);
+  });
+
+  it('a question a quit left without its card gets one before the task is stopped on it', async () => {
+    await start();
+    await fails('x');
+    // The quit: stored, never raised.
+    const raise = vi.spyOn(router as unknown as { tryRaise: () => Promise<unknown> }, 'tryRaise').mockRejectedValueOnce(new Error('quit'));
+    await fails('x');
+    raise.mockRestore();
+    expect(questions()).toHaveLength(0);
+    expect(row().sameFailure?.stopped).toBeUndefined();
+    await stopOnSameFailure(TASK, ports);
+    expect(open()).toHaveLength(1);
+    expect(row().sameFailure).toMatchObject({ stopped: true, askId: open()[0].refs?.handoffId });
+  });
+
   it('a dismissed question counts as an answer', async () => {
     await start();
     await fails('x');

@@ -2073,11 +2073,12 @@ async function respawnOnce(
     await stopRelaunched(ports, rec.taskId, r.sessionId);
     return refuse('not_reopened', 'the task could not be moved to the worker\'s new pane; try again');
   }
-  if (stopped()) {
+  const waits = by.kind === 'bot' ? ports.gateStopped?.(rec.taskId) ?? null : null;
+  if (stopped() || waits) {
     // The pane opened with the line as its launch after the stop ran: its
     // agent is stopped here once it is up.
     await stopRelaunched(ports, rec.taskId, r.sessionId);
-    return refuse('not_now', 'the bot\'s work was stopped while this resume was under way');
+    return refuse('not_now', waits ?? 'the bot\'s work was stopped while this resume was under way');
   }
   return launched(ports, rec, r.sessionId, pane.resumeSessionId, r.workspaceId, by, message, onLaunched, 'newPane', stillOk);
 }

@@ -1683,7 +1683,7 @@ export class HandoffRouter {
     return this.serial(async () => {
       const all = [...this.records.values()];
       const prior = all.find((h) => h.taskStop && h.clientHandoffId === q.key && h.from.kind === 'bot' && h.from.botId === bot.botId && (isOpenAsk(h) || h.status === 'answered'));
-      if (prior) return prior.id;
+      if (prior) return this.withCard(prior);
       const threadId = `task:${q.taskId}` as ThreadId;
       // Like a newer question of the bot's own: it takes the place of the
       // open one in the thread.
@@ -1702,17 +1702,26 @@ export class HandoffRouter {
       };
       if (!this.put(h)) return null;
       for (const old of replaced) await this.closeQuietly(old);
-      if ((await this.tryRaise(h)).decision) return h.id;
-      await this.closeQuietly(this.records.get(h.id) ?? h);
-      return null;
+      return this.withCard(h);
     });
   }
 
+  /** A stopped task's question, its card put up if it has none: its id, or
+   *  null when there is no card to answer, and then it is closed. Inside serial. */
+  private async withCard(h: Handoff): Promise<string | null> {
+    const answered = h.status === 'answered' || (this.decisionOf(h)?.status ?? 'pending') !== 'pending';
+    if (!answered && !this.questionCardId(h)) await this.tryRaise(h);
+    if (answered || this.questionCardId(h)) return h.id;
+    await this.closeQuietly(this.records.get(h.id) ?? h);
+    return null;
+  }
+
   /** The task's stop is over without an answer (it ended, its worker was
-   *  resumed by the owner, or it now fails another way): close its question. */
-  closeStopQuestion(taskId: string): Promise<void> {
+   *  resumed by the owner, or it now fails another way): close its question.
+   *  `askId`: that one only. */
+  closeStopQuestion(taskId: string, askId?: string): Promise<void> {
     return this.serial(async () => {
-      for (const h of [...this.records.values()]) if (h.taskStop && isOpenAsk(h) && h.payload.refs?.taskId === taskId) await this.closeQuietly(h);
+      for (const h of [...this.records.values()]) if (h.taskStop && isOpenAsk(h) && h.payload.refs?.taskId === taskId && (askId === undefined || h.id === askId)) await this.closeQuietly(h);
     });
   }
 

@@ -996,6 +996,29 @@ describe('a research task (scratch folder, no worktree)', () => {
     expect(typeLine).not.toHaveBeenCalled();
     await settled(store);
   });
+
+  it('a stop that lands while the worker\'s new pane opens ends that worker; the owner\'s resume goes on', async () => {
+    for (const by of [{ kind: 'bot' as const, botId: BOT }, { kind: 'owner' as const }]) {
+      const store = ReclaimedWorkers.at(path.join(dir, by.kind));
+      await reclaimWorker(reclaimPorts(store, [session()], { row: () => row('review_requested'), turnEnded: () => true }).ports, row('review_requested'), 'reported');
+      let stopped: string | null = null;
+      const stopAgent = vi.fn(async () => ({ ok: true, stopped: true }));
+      const ports: WorkerResumePorts = {
+        store, listSessions: async () => [], typeLine: vi.fn(() => true), now: () => 9_000, gatewayTask: () => false, senderSignedIn: () => false, folderExists: () => true,
+        respawn: async () => { stopped = 'the owner is asked'; return { ok: true as const, workspaceId: 'ws-new', sessionId: 'daemon-9' }; },
+        agentAlive: async () => true, stopAgent, gateStopped: () => stopped,
+      };
+      const r = await resumeWorker(ports, 'wtask-abc-12345678', by);
+      if (by.kind === 'bot') {
+        expect(r).toMatchObject({ ok: false, code: 'not_now', message: 'the owner is asked' });
+        expect(stopAgent).toHaveBeenCalledWith('daemon-9');
+      } else {
+        expect(r).toMatchObject({ ok: true });
+        expect(stopAgent).not.toHaveBeenCalled();
+      }
+      await settled(store);
+    }
+  });
 });
 
 describe('worker lifecycle cards stay out of the conversation that started the task', () => {
