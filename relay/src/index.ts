@@ -450,7 +450,8 @@ async function handleLive(req: Request, env: RelayEnv, startedAt: number): Promi
     result = await forwardLiveToApns(env, await tokenProvider.getToken(now), validated.value, now);
     if (result.status === 403 && result.reason !== undefined && TOKEN_RETRY_REASONS.has(result.reason)) {
       tokenProvider.invalidate();
-      result = await forwardLiveToApns(env, await tokenProvider.getToken(now), validated.value, now);
+      // The time of this try, not of the request: the first try took a while.
+      result = await forwardLiveToApns(env, await tokenProvider.getToken(), validated.value, now);
     }
   } catch (err) {
     const reason = err instanceof Error && err.name === 'TimeoutError' ? 'apns-timeout' : 'apns-unreachable';
@@ -508,7 +509,8 @@ async function handlePush(req: Request, env: RelayEnv, startedAt: number): Promi
     // isolate recycles.
     if (result.status === 403 && result.reason !== undefined && TOKEN_RETRY_REASONS.has(result.reason)) {
       tokenProvider.invalidate();
-      result = await forwardToApns(env, await tokenProvider.getToken(now), validated.value, now);
+      // The time of this try, not of the request: the first try took a while.
+      result = await forwardToApns(env, await tokenProvider.getToken(), validated.value, now);
     }
   } catch (err) {
     const reason = err instanceof Error && err.name === 'TimeoutError' ? 'apns-timeout' : 'apns-unreachable';

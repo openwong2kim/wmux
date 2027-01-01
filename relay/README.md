@@ -116,7 +116,7 @@ Apple host. Anything other than `sandbox` means production.
 ```json
 {
   "apnsDeviceToken": "<64-200 hex chars>",
-  "ciphertext": "<base64 push envelope, ≤ 4000 chars>",
+  "ciphertext": "<base64 push envelope, ≤ 3992 chars>",
   "priority": 10,
   "collapseId": "ap_1234"
 }
