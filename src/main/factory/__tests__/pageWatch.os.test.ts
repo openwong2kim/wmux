@@ -253,7 +253,8 @@ describe('PageWatch', () => {
         },
         wakes: () => ({ enqueue: () => null, list: () => wakes }) as never,
         unparsed: () => new Set(), posted: () => false,
-        tell: (_id, what) => said.push(what.kind === 'unreadable' ? what.why : what.kind),
+        // The first look has tests of its own (pageRoutine.os.test.ts).
+        tell: (_id, what) => { if (what.kind !== 'first') said.push(what.kind === 'unreadable' ? what.why : what.kind); },
         secret: (url) => url.includes('hunter2'),
         fetch: (async (url: string, d: { mayFollow: (u: string) => boolean }) => { asked.push({ url, at: clock, mayFollow: d.mayFollow }); return state.page; }) as never,
         now: () => clock, ...over,
@@ -1104,7 +1105,7 @@ describe('PageWatch', () => {
   it('what could not be said is said the next time', async () => {
     const said: string[] = [];
     let up = false;
-    const tell: PageWatchDeps['tell'] = (_id, what) => { if (!up) throw new Error('no room'); said.push(what.kind); };
+    const tell: PageWatchDeps['tell'] = (_id, what) => { if (what.kind === 'first') return; if (!up) throw new Error('no room'); said.push(what.kind); };
     const r = rig(whole, { tell });
     r.state.page = down('status');
     await r.w.look();
