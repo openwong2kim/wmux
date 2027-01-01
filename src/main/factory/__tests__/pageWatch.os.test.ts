@@ -374,6 +374,7 @@ describe('PageWatch', () => {
       }
       await r.w.look();
     }
+    await r.make().look();
     expect([r.wakes.length, r.said]).toEqual([PAGE_WATCH.BOT_WAKES_A_DAY, ['bot_busy']]);
     expect(r.rows.filter((row) => r.w.view(row.id)?.held === 'bot')).toHaveLength(5);
     for (let i = 0; i < 9; i++) await r.after(HOUR);
@@ -384,13 +385,13 @@ describe('PageWatch', () => {
     const word = rig({ ...whole, word: 'in stock' });
     word.state.page = page('Lamp');
     await word.w.look();
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 6; i++) {
       await word.turn('Lamp in stock');
-      if (i < 6) await word.end();
+      if (i < 5) await word.end();
       await word.turn('Lamp');
     }
-    expect(word.wakes).toHaveLength(6);
-    while (word.wakes.length < 7 && clock < new Date(2027, 0, 7).getTime()) await word.after(HOUR);
+    expect(word.wakes).toHaveLength(5);
+    while (word.wakes.length < 6 && clock < new Date(2027, 0, 7).getTime()) await word.after(HOUR);
     expect(await word.end()).toMatchObject({ ok: true, word: 'in stock', fresh: ['Lamp in stock'], back: true });
     another();
     const part = rig({ ...whole, part: 'Deadline' });
@@ -430,6 +431,7 @@ describe('PageWatch', () => {
     await r.after(DAY);
     expect(r.said).toEqual(['unreachable']);
     for (let i = 0; i < 3; i++) await r.after(DAY);
+    await r.after(DAY, r.make());
     expect([r.said, r.wakes.length]).toEqual([['unreachable', 'replaced'], 0]);
     expect(r.w.anew(ID)).toBe(true);
     await r.after(MIN);
