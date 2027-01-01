@@ -114,7 +114,7 @@ describe('MorningSchedule', () => {
     const s = new MorningSchedule({ file, settings: () => on, fire, now: () => now });
     expect(await s.tick()).toBe('retry');
     expect(await s.tick()).toBe('fired');
-    expect(fire).toHaveBeenCalledWith('morning');
+    expect(fire).toHaveBeenCalledWith('morning', '2026-10-12');
     expect(await s.tick()).toBe('idle');
     // A restart the same day: the file says it already fired.
     const again = new MorningSchedule({ file, settings: () => on, fire, now: () => now });
