@@ -20,7 +20,9 @@
 // Two kinds of file go with the work without being listed, because a
 // repository's own rules ask for them and parallel tasks may not both list
 // them: a lockfile beside a manifest the task changed within its list, and a
-// new file in a changelog fragment folder the default branch already has.
+// new file in a changelog fragment folder the default branch already has (new
+// as the default branch sees it: one the task's own start branch brought in is
+// still new there).
 
 import { FANOUT_SCOPE_MAX_ENTRIES, normalizeScopeEntry } from './fanoutTaskGraph';
 import type { LedgerDispatch } from './ledger';
@@ -252,6 +254,8 @@ export function parseAddFiles(text: string): { files: string[] } | { error: stri
   const files: string[] = [];
   for (const raw of splitPaths(line.slice(ADD_FILES_PREFIX.length))) {
     if (/[\s`'"<>]|\p{C}/u.test(raw)) return { error: `${shownPath(raw)} is not a plain path; separate paths with commas, with no quotes or spaces in them` };
+    // A comma inside `[a,b]` was read as one between paths.
+    if (/\[[^\]]*$|^[^[]*\]/.test(raw)) return { error: `the brackets in ${shownPath(raw)} do not close; write {a,b} for a choice` };
     const n = normalizeScopeEntry(raw);
     if ('error' in n) return n;
     const unread = unreadEntry(n.scope);

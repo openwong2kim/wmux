@@ -92,13 +92,14 @@ describe('parseAddFiles', () => {
   it('reads the one line, exactly as spelled', () => {
     expect(parseAddFiles('Go on.\nadd files: src/a.ts, docs\\*.md, lib/{a,b}.ts\r\nThanks')).toEqual({ files: ['src/a.ts', 'docs/*.md', 'lib/{a,b}.ts'] });
     expect(parseAddFiles('go on, change what you need')).toBeNull();
+    expect(parseAddFiles('add files: app/[id]/page.tsx, src/[ab].ts')).toEqual({ files: ['app/[id]/page.tsx', 'src/[ab].ts'] });
   });
 
   it('anything unclear adds nothing and says so', () => {
     for (const text of [
       'Add files: src/a.ts', ' add files: a', '- add files: a', '> add files: a', 'you may add files: src/a.ts', 'add file: a', 'add files:a', 'add files: ',
       'add files: a\nadd files: b', 'add files: a,', 'add files: a, , b', 'add files: src/a.ts and src/b.ts', 'add files: `src/a.ts`', 'add files: "a"',
-      'add files: /etc/passwd', 'add files: C:\\x', 'add files: ../x', 'add files: a/../../b', `add files: ${'x'.repeat(300)}`, 'add files: a\u202eb',
+      'add files: src/[a,b].ts', 'add files: a]', 'add files: /etc/passwd', 'add files: C:\\x', 'add files: ../x', 'add files: a/../../b', `add files: ${'x'.repeat(300)}`, 'add files: a\u202eb',
       `add files: ${Array.from({ length: 33 }, (_, i) => `f${i}`).join(',')}`,
     ]) expect(parseAddFiles(text), text).toHaveProperty('error');
   });

@@ -654,7 +654,9 @@ export class TaskLedger {
         // gets the dispatch once; a recorded dispatch is never replaced,
         // except the reconciler's own (origin only) by the full one.
         if (input.dispatch && (!existing.dispatch || (existing.dispatch.reconciled === true && input.dispatch.reconciled !== true))) {
-          const entry: LedgerEntry = this.redact({ ...existing, dispatch: copyDispatch(input.dispatch) });
+          // What the bot added to its list meanwhile stays.
+          const added = existing.dispatch?.filesAdded;
+          const entry: LedgerEntry = this.redact({ ...existing, dispatch: copyDispatch({ ...input.dispatch, ...(added ? { filesAdded: added } : {}) }) });
           await this.append({ op: 'entry', entry });
           this.entries.set(entry.id, entry);
           return entry;

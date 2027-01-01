@@ -57,8 +57,8 @@ const lines = (s: string): string[] => s.split('\n').map((l) => l.trim()).filter
 
 type Run = (args: string[], timeoutMs?: number) => Promise<{ code: number; stdout: string; stderr: string }>;
 
-/** The paths `sha` changes outside the list, and the commit to put them back
- *  from. Throws an Error saying what could not be read. */
+/** The paths `sha` changes outside the list, and in words the commit to put
+ *  them back from. Throws an Error saying what could not be read. */
 async function outsidePaths(run: Run, url: string, input: AgreedFilesInput & { defaultBranch: string }, inWslDistro: boolean): Promise<{ outside: ChangedPath[]; restore: string }> {
   const need = async (args: string[], what: string, timeoutMs?: number): Promise<string> => {
     const r = await run(args, timeoutMs);
@@ -98,11 +98,22 @@ async function outsidePaths(run: Run, url: string, input: AgreedFilesInput & { d
     for (const b of bases) for (const c of await diff(b, input.sha)) since.set(c.path, (since.get(c.path) ?? 0) + (c.added ? 1 : 0));
     changed = (await diff(tip, input.sha)).filter((c) => since.has(c.path)).map((c) => ({ path: c.path, added: c.added && since.get(c.path) === bases.length }));
   }
-  // Exit 1: the commit it started at is not on the default branch.
-  const elsewhere = changed.length > 0 && input.baseOid !== undefined && (await run(['merge-base', '--is-ancestor', input.baseOid, tip])).code === 1 ? input.baseOid : null;
+  let elsewhere: string | null = null;
+  if (changed.length > 0 && input.baseOid !== undefined) {
+    const r = await run(['merge-base', '--is-ancestor', input.baseOid, tip]);
+    if (r.code !== 0 && r.code !== 1) throw new Error(`the commit the task started at could not be read: ${r.stderr.trim().slice(0, 300) || `git exited ${r.code}`}`);
+    // Exit 1: the commit it started at is not on the default branch.
+    if (r.code === 1) elsewhere = input.baseOid;
+  }
   if (elsewhere) {
+    // What that commit had changed already, and the task left as it was, is
+    // not the task's. A file that came from the default branch later is not
+    // among these, so undoing it still counts.
+    const fork = lines((await run(['merge-base', tip, elsewhere])).stdout)[0];
+    if (!fork) throw new Error('the commit the task started at and the default branch have no commit in common');
+    const had = new Set((await diff(fork, elsewhere)).map((c) => c.path));
     const since = new Set((await diff(elsewhere, input.sha)).map((c) => c.path));
-    changed = changed.filter((c) => since.has(c.path));
+    changed = changed.filter((c) => since.has(c.path) || !had.has(c.path));
   }
   if (changed.length === 0) return { outside: [], restore: '' };
   // Whether the file system ignores case, as git found it when main made the
@@ -117,7 +128,8 @@ async function outsidePaths(run: Run, url: string, input: AgreedFilesInput & { d
   }
   // Where the worker finds the files as they were: with more than one merge
   // base only the default branch's tip is right for every file.
-  return { outside, restore: elsewhere ?? (bases.length === 1 ? bases[0] : tip) };
+  const onDefault = (bases.length === 1 ? bases[0] : tip).slice(0, 12);
+  return { outside, restore: elsewhere ? `${elsewhere.slice(0, 12)}, where this task started (in ${onDefault} for a file that came in from the default branch since),` : onDefault };
 }
 
 /** Why main does not push `input.sha`, or null when all it changes is in the
@@ -159,7 +171,7 @@ function outsideFilesText(input: AgreedFilesInput, paths: readonly string[], cou
     ? `say in your last reply which paths and why, and end the turn. The bot can allow them once you were stopped, when it resumes you with worker_resume and a line of its own in the message: "${ADD_FILES_PREFIX}path, path"`
     : `set your ledger row to input_required and name the paths and why. The bot can allow them with worker_message and a line of its own in the message: "${ADD_FILES_PREFIX}path, path". Then run task_push again`;
   return `not pushed: this task may change only ${listed(input.files)}, and the branch also changes ${paths.join(', ')}${more}. `
-    + `Take those changes out: a new commit that puts the files back as they are in ${restore.slice(0, 12)} is enough, then run task_push again. `
+    + `Take those changes out: a new commit that puts the files back as they are in ${restore} is enough, then run task_push again. `
     + (input.ownerRead
       ? `The owner read that list before the task started, so neither you nor the bot can add to it. If the job needs those changes, ${input.ended ? 'say so in your last reply' : 'set your ledger row to input_required and say so'}, for the bot to tell the owner: ${OWNER_BUTTON}.`
       : `If the job needs them, ask the bot that started this task: ${ask}. If the bot answers that it cannot add them, do not ask again: ${OWNER_BUTTON}.`);

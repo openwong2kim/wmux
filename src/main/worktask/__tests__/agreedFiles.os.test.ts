@@ -245,7 +245,20 @@ describe.each([['this git', defaultGit], ['a git with no merge-tree --write-tree
     put(work, { 'lib/d.ts': 'D\n' });
     const r = await push(['src'], { baseOid: develop });
     expect(r).toMatchObject(refusedFor('lib/d.ts'));
-    expect((r as { error: string }).error).toContain(develop.slice(0, 12));
+    expect((r as { error: string }).error).toContain(`${develop.slice(0, 12)}, where this task started`);
+    // What main brought in since is not the start branch's: undoing it counts.
+    git(work, 'reset', '-q', '--hard', 'HEAD~1');
+    onMain({ 'docs/m.md': 'm\n' });
+    mergeMain();
+    expect(await push(['src'], { baseOid: develop })).toMatchObject({ ok: true });
+    git(work, 'rm', '-q', 'docs/m.md');
+    git(work, 'commit', '-qm', 'undo');
+    expect(await push(['src'], { baseOid: develop })).toMatchObject(refusedFor('docs/m.md'));
+  });
+
+  it('a start commit that cannot be read refuses, rather than passing for one on the default branch', async () => {
+    put(work, { 'src/a.ts': 'A\n' });
+    expect(await push(['src'], { baseOid: 'd'.repeat(40) })).toMatchObject({ ok: false, reason: 'files-unchecked', error: expect.stringContaining('the commit the task started at') });
   });
 
   it('a rename needs both names, a deletion and a new file count, whatever diff.renames says', async () => {
