@@ -1869,11 +1869,10 @@ describe('BotRuntime', () => {
       expect(r.adapters[0].prompts[0]).toContain('SAID ABOUT THIS BOT');
       expect(r.adapters[0].prompts[0]).toContain('SAID IN THE ROOM');
       // A turn that runs in that work is told what was said there.
-      r.adapters[0].end();
+      const there = rig();
+      there.queue.enqueue({ botId: createBot(there), workspaceId: 'ws-1', threadId: 'handoff:h-1', reason: { kind: 'facts', factIds: ['f-a'], trigger: { kind: 'human.correction' } }, priority: 2 });
       await settle();
-      r.queue.enqueue({ botId: id, workspaceId: 'ws-1', threadId: 'handoff:h-1', reason: { kind: 'facts', factIds: ['f-a'], trigger: { kind: 'human.correction' } }, priority: 2 });
-      await settle();
-      expect(r.adapters.flatMap((a) => a.prompts).at(-1)).toContain('SAID ABOUT THE WORK OF A');
+      expect(there.adapters[0].prompts[0]).toContain('SAID ABOUT THE WORK OF A');
     } finally {
       setRoomWriter(null);
       fs.rmSync(dir, { recursive: true, force: true });
