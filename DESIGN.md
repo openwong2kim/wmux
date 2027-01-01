@@ -3372,6 +3372,12 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
   included) for a bug report. The default login, which has no
   row, gets the same line as a section note. No colour: it is a record,
   not a warning, and it never names a cause. Shown for 7 days.
+- **Remote & phone: Phone notifications.** Without a relay, one quiet row, "No relay is set", with Steps (ghost) and Enter a relay… (secondary):
+  nobody is asked for one anywhere else. With one: the switch, the relay's
+  address with Remove and Change…, and Send a test, whose result is one note
+  per iPhone under the row, `danger` when it was not sent. The secret is a
+  password field in the dialog only, and is never shown again. Who a relay
+  can reach is said in that dialog and on the steps page, not on the tab.
 - **Controls:** a 30×18 switch (12px knob) with a 36×24 hit area, a select
   at least 140px wide with a 6px radius; buttons keep their shared sizes
   (26px `sm`, 32px `md`). These sizes apply only to the page's own rows,

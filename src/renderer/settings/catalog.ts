@@ -257,6 +257,7 @@ export const SETTINGS_CATALOG: SettingsCatalogEntry[] = [
   { id: 'siteguides', tab: 'browser', labelKey: 'settings.siteGuides', descKey: 'settings.siteGuidesDesc', synonyms: 'browser site guides notes chrome agent' },
 
   { id: 'paireddevices', tab: 'remote', labelKey: 'web.devicesTitle', descKey: 'web.devicesSubtitle', synonyms: 'phone mobile device paired revoke remote web 휴대폰 기기' },
+  { id: 'pushrelay', tab: 'remote', labelKey: 'settings.push.title', descKey: 'settings.push.switch', synonyms: 'push notification iphone phone relay cloudflare apple lock screen secret test 푸시 알림 아이폰 릴레이 잠금 화면' },
   { id: 'quickcommands', tab: 'remote', labelKey: 'settings.quickCommands', synonyms: 'quick command snippet phone reusable instruction 빠른 명령' },
 
   { id: 'lanenable', tab: 'lanlink', labelKey: 'settings.lanlinkEnable', descKey: 'settings.lanlinkEnableDesc', synonyms: 'lan link network peer remote pair' },
