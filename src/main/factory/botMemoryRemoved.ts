@@ -8,14 +8,16 @@
 //   - the bot's own memory_update remove or replace (the text it replaced),
 // recorded by main itself from a write it made, so only text the notes held
 // is ever in it, never anything a caller sends; or
-//   - the owner's own edit of a note (`by` owner): the words it replaced,
-//     for the owner's Undo in the notes history. No bot ever reads those.
+//   - the owner's own edit of an entry, or in a shared store a replacement they
+//     approved on a card (`by` owner): the words it replaced, for the owner's Undo in the
+//     history. No bot ever reads those, and the shared stores' records
+//     (`owner`, `people`) hold nothing else.
 // The notes only ever hold
 // text a clean turn saved or the owner approved on a card, so this record
 // holds nothing else either.
 //
 // The owner's choices are never recorded and always win:
-//   - the owner's Remove, a removal or replacement they approved on a card,
+//   - the owner's Remove, a removal (in the notes also a replacement) they approved on a card,
 //     and one the bot makes in a wake on the owner's own words, purge the
 //     record of that text and of every note that became it
 //     (`into`, followed through chains of merges); `into` holds a hash of
@@ -34,14 +36,23 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { BOT_ID_RE } from '../../shared/bot';
-import { REMOVED_NOTES_LIMITS, type RemovedNote } from '../../shared/botMemory';
+import { REMOVED_NOTES_LIMITS, type MemoryTarget, type RemovedNote } from '../../shared/botMemory';
 import { assertNotLiveWmuxPath } from '../../shared/constants';
 import { secretValueKind } from '../../shared/secretGuard';
 import { memoryTextThreat } from './memoryGuard';
 import { redactStoredSecrets } from './secretRedaction';
 
 export const REMOVED_NOTES_SUFFIX = '.removed.json';
+
+/** Whose record a file is, here and in the history: a bot's id for its
+ *  notes, or the shared store's own name. The modules' `botId` is this. */
+const KEY_RE = /^(?:bot-[0-9a-f]{8}|owner|people)$/;
+export function isMemoryKey(key: string): boolean {
+  return KEY_RE.test(key);
+}
+export function memoryKey(target: MemoryTarget, botId: string): string {
+  return target === 'user' ? 'owner' : target === 'people' ? 'people' : botId;
+}
 
 /** A note's identity in `into` links: never its text. Pure. */
 export function noteHash(text: string): string {
@@ -76,7 +87,7 @@ export interface LeavingNote {
 
 /** The record's file, or null for a bot id that is not one. */
 export function removedNotesFile(wmuxDir: string, botId: string): string | null {
-  return BOT_ID_RE.test(botId) ? path.join(wmuxDir, 'factory', 'bot-memory', `${botId}${REMOVED_NOTES_SUFFIX}`) : null;
+  return isMemoryKey(botId) ? path.join(wmuxDir, 'factory', 'bot-memory', `${botId}${REMOVED_NOTES_SUFFIX}`) : null;
 }
 
 function isStoredNote(v: unknown): v is StoredNote {

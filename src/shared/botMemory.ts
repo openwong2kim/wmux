@@ -33,10 +33,11 @@
 // remove or replace is kept for a while in its removed notes
 // (main/factory/botMemoryRemoved.ts), which the bot reads with the
 // read-only `removed` action; what the owner removes or clears is never kept.
-// The words an owner's edit replaced are kept there for its Undo only: no bot
-// reads them, and they go when the owner removes the note.
+// The words replaced by an owner's edit, or in a shared store by a change they
+// approved on a card, are kept there for its Undo only: no bot reads them, and
+// they go when the owner removes the entry.
 //
-// Every change to a bot's notes is a row of its notes history
+// Every change to a store is a row of its history
 // (main/factory/botMemoryHistory.ts), which names notes by hash only; the
 // owner reads it and undoes a row over BOT_MEMORY_IPC, and a bot never can.
 
@@ -56,7 +57,7 @@ export const BOT_MEMORY_IPC = {
   save: 'factory:memory:save',
   /** Clear one store (MemoryClearRequest → MemorySimpleResult). */
   clear: 'factory:memory:clear',
-  /** One bot's notes history (MemoryHistoryRequest → MemoryHistoryResult). */
+  /** One store's history (MemoryHistoryRequest → MemoryHistoryResult). */
   history: 'factory:memory:history',
   /** Undo one change of it (MemoryHistoryUndoRequest → MemoryHistoryUndoResult). */
   historyUndo: 'factory:memory:historyUndo',
@@ -155,10 +156,11 @@ export interface MemoryHistoryRowView {
   why?: MemoryHistoryBlock;
 }
 
-export interface MemoryHistoryRequest { botId: string; }
+/** `target`: whose history; absent: the bot's notes. */
+export interface MemoryHistoryRequest { botId: string; target?: MemoryTarget; }
 /** Newest first. */
 export type MemoryHistoryResult = { ok: true; rows: MemoryHistoryRowView[] } | { ok: false; error: string };
-export interface MemoryHistoryUndoRequest { botId: string; id: string; }
+export interface MemoryHistoryUndoRequest { botId: string; id: string; target?: MemoryTarget; }
 export type MemoryHistoryUndoResult = { ok: true } | { ok: false; error: string; why?: MemoryHistoryBlock };
 
 /** A removed note as the bot reads it: when it left (ISO time), and whether

@@ -7,8 +7,8 @@
 // empty editor under the list, Edit one in the entry's place; every entry has
 // Remove, which acts at once, and a store with entries has Clear, which asks
 // in place (the profile and the people are every bot's, and the confirm says
-// so). The bot writes them with memory_update. The notes list has History,
-// which opens the notes history and its Undo (BotMemoryHistory.tsx).
+// so). The bot writes them with memory_update. Each has History,
+// which opens its history and its Undo (BotMemoryHistory.tsx).
 //
 // What was typed is lost only by Cancel: a refusal says why under it, and an
 // entry a bot changed meanwhile leaves the words there, to add as a new one.
@@ -164,7 +164,7 @@ function MemoryStore({ botId, store, title, clearText, t, busy, canAdd = true, o
   onDraft: (target: MemoryTarget, waits: boolean) => void;
   onRemove: (index: number, text: string) => void;
   onClear: () => Promise<boolean>;
-  /** The notes list only: opens the notes history. */
+  /** Opens the list's history. */
   onHistory?: () => void;
 }): React.ReactElement {
   const [confirming, setConfirming] = useState(false);
@@ -273,7 +273,7 @@ export function BotMemory({ row, t, port: p = getBotMemoryPort(), historyPort = 
   const botId = row.bot.id;
   const stores = useBotMemory(botId, p);
   const [error, setError] = useState<string | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyOf, setHistoryOf] = useState<MemoryTarget | null>(null);
   const [busy, setBusy] = useState(false);
   // One request at a time (the ref holds it between a click and the next render).
   const inFlight = useRef(false);
@@ -306,6 +306,8 @@ export function BotMemory({ row, t, port: p = getBotMemoryPort(), historyPort = 
     void act(() => p.remove({ botId, target, index, text }), t('bots.memory.removeFailed'));
   };
   const clear = (target: MemoryTarget) => () => act(() => p.clear({ botId, target }), t('bots.memory.clearFailed'));
+  const history = (target: MemoryTarget) => (historyPort.available ? () => setHistoryOf(target) : undefined);
+  const names: Record<MemoryTarget, string> = { memory: t('bots.memory.notes'), user: t('bots.memory.user'), people: t('bots.memory.people') };
   // Only a Claude bot's session loads them (main/deck/ClaudeSdkAdapter.ts).
   const loads = row.bot.engine.kind === 'claude-sdk';
   const notes = stores.memory.entries.length + stores.user.entries.length + stores.people.entries.length;
@@ -313,16 +315,16 @@ export function BotMemory({ row, t, port: p = getBotMemoryPort(), historyPort = 
     <>
     <SettingRow id="memory" name={t('bots.memory.label')} value={notes > 0 ? t('botsPage.settings.count', { count: notes }) : t('botsPage.settings.none')}>
       <div className="space-y-3 text-[12px]" data-bots-profile-memory>
-        <MemoryStore botId={botId} store={stores.memory} title={t('bots.memory.notes')} clearText={t('bots.memory.clearConfirm', { name: row.bot.name })} t={t} busy={busy} canAdd={loads} onSave={save('memory')} onDraft={onDraft} onRemove={remove('memory')} onClear={clear('memory')} onHistory={historyPort.available ? () => setHistoryOpen(true) : undefined} />
-        <MemoryStore botId={botId} store={stores.user} title={t('bots.memory.user')} clearText={t('bots.memory.userClearConfirm')} t={t} busy={busy} onSave={save('user')} onDraft={onDraft} onRemove={remove('user')} onClear={clear('user')} />
-        <MemoryStore botId={botId} store={stores.people} title={t('bots.memory.people')} clearText={t('bots.memory.peopleClearConfirm')} t={t} busy={busy} onSave={save('people')} onDraft={onDraft} onRemove={remove('people')} onClear={clear('people')} />
+        <MemoryStore botId={botId} store={stores.memory} title={names.memory} clearText={t('bots.memory.clearConfirm', { name: row.bot.name })} t={t} busy={busy} canAdd={loads} onSave={save('memory')} onDraft={onDraft} onRemove={remove('memory')} onClear={clear('memory')} onHistory={history('memory')} />
+        <MemoryStore botId={botId} store={stores.user} title={names.user} clearText={t('bots.memory.userClearConfirm')} t={t} busy={busy} onSave={save('user')} onDraft={onDraft} onRemove={remove('user')} onClear={clear('user')} onHistory={history('user')} />
+        <MemoryStore botId={botId} store={stores.people} title={names.people} clearText={t('bots.memory.peopleClearConfirm')} t={t} busy={busy} onSave={save('people')} onDraft={onDraft} onRemove={remove('people')} onClear={clear('people')} onHistory={history('people')} />
         <SavedElsewhereList botId={botId} t={t} disabled={busy} />
         <p className="text-[11px] text-[var(--text-muted)]">{loads ? t('bots.memory.hint') : t('bots.memory.hintNotLoaded', { name: row.bot.name })}</p>
         {error && <p role="alert" className="text-[var(--accent-red)]">{error}</p>}
       </div>
     </SettingRow>
     <MemoryUpkeep botId={botId} t={t} />
-    {historyOpen && <BotMemoryHistory botId={botId} t={t} port={historyPort} onClose={() => setHistoryOpen(false)} />}
+    {historyOf && <BotMemoryHistory botId={botId} target={historyOf} list={names[historyOf]} t={t} port={historyPort} onClose={() => setHistoryOf(null)} />}
     </>
   );
 }

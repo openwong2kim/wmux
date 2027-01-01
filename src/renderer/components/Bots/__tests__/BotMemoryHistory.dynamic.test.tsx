@@ -70,7 +70,7 @@ describe('BotMemoryHistory', () => {
   });
 
   it('shows the empty state', async () => {
-    await act(async () => root.render(<BotMemoryHistory botId={BOT} t={t} port={fakePort([])} onClose={() => undefined} />));
+    await act(async () => root.render(<BotMemoryHistory botId={BOT} target="memory" list="Its notes" t={t} port={fakePort([])} onClose={() => undefined} />));
     expect($('[data-testid="bot-memory-history-empty"]')).not.toBeNull();
     expect(($('[data-testid="bot-memory-history-undo"]') as HTMLButtonElement).disabled).toBe(true);
   });
@@ -80,7 +80,7 @@ describe('BotMemoryHistory', () => {
       view('r1', { added: ['Deploys on Monday.'], removed: ['Deploys on Friday.'] }),
       view('r2', { added: ['v2'], undoable: false, why: 'changed' }),
     ]);
-    await act(async () => root.render(<BotMemoryHistory botId={BOT} t={t} port={port} onClose={() => undefined} />));
+    await act(async () => root.render(<BotMemoryHistory botId={BOT} target="memory" list="Its notes" t={t} port={port} onClose={() => undefined} />));
     const undo = $('[data-testid="bot-memory-history-undo"]') as HTMLButtonElement;
     expect(undo.disabled).toBe(true);
     expect(document.activeElement).toBe($('[data-testid="bot-memory-history-done"]'));
@@ -92,11 +92,13 @@ describe('BotMemoryHistory', () => {
     expect($('[data-testid="bot-memory-history-why"]')).toBeNull();
     expect(undo.disabled).toBe(false);
     await act(async () => undo.click());
-    expect(port.historyUndo).toHaveBeenCalledWith({ botId: BOT, id: 'r1' });
+    expect(port.historyUndo).toHaveBeenCalledWith({ botId: BOT, target: 'memory', id: 'r1' });
     expect($('[data-testid="bot-memory-history-result"]')!.textContent).toBe('bots.memoryHistory.undone');
   });
 
-  it("opens from the notes list's History", async () => {
+  it("opens from each list's History", async () => {
+    const historyPort = fakePort([]);
+    const history = vi.spyOn(historyPort, 'history');
     const memory: BotMemoryPort = {
       available: true,
       read: async () => ({ ok: true, memory: { target: 'memory', entries: [], used: 0, limit: 2200 }, user: { target: 'user', entries: [], used: 0, limit: 1400 }, people: { target: 'people', entries: [], used: 0, limit: 1400 } }),
@@ -104,9 +106,13 @@ describe('BotMemoryHistory', () => {
       clear: async () => ({ ok: true }),
     };
     const row = { bot: { id: BOT, name: 'Dev', engine: { kind: 'claude-sdk' } } } as unknown as FactoryBotRow;
-    await act(async () => root.render(<BotMemory row={row} t={t} port={memory} historyPort={fakePort([])} />));
-    expect($('[data-testid="bot-memory-history-user"]')).toBeNull();
+    await act(async () => root.render(<BotMemory row={row} t={t} port={memory} historyPort={historyPort} />));
     await act(async () => $('[data-testid="bot-memory-history-memory"]')!.click());
     expect($('[data-testid="bot-memory-history"]')).not.toBeNull();
+    expect(history).toHaveBeenLastCalledWith({ botId: BOT, target: 'memory' });
+    await act(async () => $('[data-testid="bot-memory-history-done"]')!.click());
+    await act(async () => $('[data-testid="bot-memory-history-people"]')!.click());
+    expect(history).toHaveBeenLastCalledWith({ botId: BOT, target: 'people' });
+    expect($('[data-testid="bot-memory-history"]')!.textContent).toContain('bots.memory.people');
   });
 });

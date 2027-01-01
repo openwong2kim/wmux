@@ -476,15 +476,15 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
     }
     changed(botId);
   };
-  // The notes history (factory/botMemoryHistory.ts) and the owner's Undo.
+  // A store's history (factory/botMemoryHistory.ts) and the owner's Undo.
   ipcMain.handle(BOT_MEMORY_IPC.history, async (e, req: unknown) => {
     if (!isMainWindowSender(e, getWindow())) return denied;
     const dir = deps.wmuxDir();
     if (!dir) return notRunning;
-    const botId = obj(req).botId;
-    if (typeof botId !== 'string') return { ok: false, error: 'botId is required' };
+    const { botId, target = 'memory' } = obj(req);
+    if (typeof botId !== 'string' || !isTarget(target)) return { ok: false, error: 'botId is required' };
     try {
-      return { ok: true, rows: readHistoryView(dir, botId) };
+      return { ok: true, rows: readHistoryView(dir, botId, target) };
     } catch {
       return { ok: false, error: 'The history could not be read.' };
     }
@@ -493,11 +493,15 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
     if (!isMainWindowSender(e, getWindow())) return denied;
     const dir = deps.wmuxDir();
     if (!dir) return notRunning;
-    const p = obj(req);
-    if (typeof p.botId !== 'string' || typeof p.id !== 'string' || p.id.length > 64) return { ok: false, error: 'botId and id are required' };
+    const p = { target: 'memory', ...obj(req) } as Record<string, unknown>;
+    if (typeof p.botId !== 'string' || !isTarget(p.target) || typeof p.id !== 'string' || p.id.length > 64) return { ok: false, error: 'botId and id are required' };
     try {
-      const res = undoHistoryRow(dir, p.botId, p.id);
+      const res = undoHistoryRow(dir, p.botId, p.id, p.target);
       if (!res.ok) return res;
+      if (p.target !== 'memory') {
+        changed(p.botId);
+        return { ok: true };
+      }
       afterUndo(dir, p.botId, res.takenOut);
       for (const back of res.ownersBack ?? []) keepFromTidy(dir, p.botId, back);
       return { ok: true };
