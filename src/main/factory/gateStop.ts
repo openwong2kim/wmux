@@ -12,7 +12,7 @@ import { withoutHiddenText } from '../../shared/botTextScan';
 import type { HandoffStatus } from '../../shared/handoff';
 import { taskSignedIn, type LedgerEntry, type LedgerSameFailure } from '../../shared/ledger';
 import { redactSecrets } from '../../shared/redactSecrets';
-import type { CardMarks } from '../../shared/room';
+import type { CardMarks, CardNotice } from '../../shared/room';
 import { getTaskLedger } from '../deck/taskLedgerHost';
 import { getBotDirectory } from './botStore';
 import { getBotWorkItemStore, itemOfTask, waitOnStopQuestion, type BotWorkItemStore } from './botWorkItems';
@@ -54,20 +54,26 @@ function shownTail(tail: string): string {
   return `${fence}\n${text}\n${fence}`;
 }
 
-/** The owner's question about a stopped task. `item`: the number alone, as its
- *  title may come from what the bot read since. Pure. */
-export function gateStopQuestion(row: LedgerEntry, item: number | null): { title: string; body: string } {
+/** The owner's question about a stopped task: its English words and the notice
+ *  the app words it from (roomFormat.ts noticeText), which keeps the output
+ *  block of the body. `item`: the number alone, as its title may come from
+ *  what the bot read since. Pure. */
+export function gateStopQuestion(row: LedgerEntry, item: number | null): { title: string; body: string; notice: CardNotice } {
   const name = row.title.replace(/\s+/g, ' ').trim().slice(0, 120) || row.id;
   const g = row.gate;
   const signedIn = taskSignedIn(row) || row.dispatch?.browser?.signedIn === true;
   const tail = signedIn ? '' : shownTail(g?.tail ?? '');
+  const command = g?.command ?? 'gate';
+  const times = row.sameFailure?.times ?? STOP_AFTER;
+  const exit = g?.exitCode ?? 1;
   return {
     title: `Same failure twice, stopped: ${name}`,
     body: [
-      `\`${g?.command ?? 'The gate'}\` failed the same way on ${row.sameFailure?.times ?? STOP_AFTER} commits in a row (exit ${g?.exitCode ?? '?'}), so the worker of the task "${name}"${item ? ` (work item #${item})` : ''} is not sent on by itself.`,
+      `\`${command}\` failed the same way on ${times} commits in a row (exit ${exit}), so the worker of the task "${name}"${item ? ` (work item #${item})` : ''} is not sent on by itself.`,
       'Answer, and the bot may try again. It passes on what you write here.',
       ...(tail ? [`The end of the output:\n${tail}`] : signedIn ? ['The output is not shown: this task is signed in to an app or a site of yours.'] : []),
     ].join('\n\n'),
+    notice: { code: 'gate.stopped', args: { title: name, command, times, exit, ...(item ? { item } : {}), ...(signedIn ? { signedIn: 1 } : {}) } },
   };
 }
 

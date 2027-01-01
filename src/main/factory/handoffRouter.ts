@@ -97,7 +97,7 @@ import {
   type HandoffStatus,
   type Party,
 } from '../../shared/handoff';
-import { GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, groupThreadGroup, parseThreadId, type CardMarks, type RoomCard, type ThreadId } from '../../shared/room';
+import { GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, groupThreadGroup, parseThreadId, type CardMarks, type CardNotice, type RoomCard, type ThreadId } from '../../shared/room';
 import { GROUP_ROUND_LIMITS } from '../../shared/botGroupProtocol';
 import { humanCardIdOfRun } from './humanMessage';
 import { untrackedGuest, type GuestProvenance, type TaintMark } from './wakeTaint';
@@ -115,6 +115,7 @@ import {
 } from '../deck/deckDecisionStore';
 import {
   sanitizeCardMarks,
+  sanitizeNotice,
   appendJsonLines,
   capBody,
   emitHumanCorrection,
@@ -315,6 +316,7 @@ export function parseHandoff(raw: unknown): Handoff | null {
   const refs = sanitizeRefs(p?.refs);
   const options = sanitizeOptions(p?.options);
   const marks = sanitizeCardMarks(h.marks);
+  const notice = sanitizeNotice(h.notice);
   const r = h.refusal as Record<string, unknown> | undefined;
   const refusal = r && oneOf(REFUSAL_CODES, r.code) ? { code: r.code, detail: oneLine(r.detail, 500) } : undefined;
   return {
@@ -340,7 +342,7 @@ export function parseHandoff(raw: unknown): Handoff | null {
     ...(refusal ? { refusal } : {}),
     ...(isClientId(h.clientHandoffId) ? { clientHandoffId: h.clientHandoffId } : {}),
     ...(h.intro === true && h.kind === 'ask_person' ? { intro: true as const } : {}),
-    ...(h.taskStop === true && h.kind === 'ask_person' ? { taskStop: true as const } : {}),
+    ...(h.taskStop === true && h.kind === 'ask_person' ? { taskStop: true as const, ...(notice ? { notice } : {}) } : {}),
     ...(h.kind === 'ask_person' && typeof h.ownerCardId === 'string' && ID_RE.test(h.ownerCardId) ? { ownerCardId: h.ownerCardId } : {}),
     ...(h.kind === 'ask_person' && typeof h.forHop === 'string' && ID_RE.test(h.forHop) ? { forHop: h.forHop } : {}),
     ...(typeof h.guestSourced === 'boolean' ? { guestSourced: h.guestSourced } : {}),
@@ -1677,7 +1679,7 @@ export class HandoffRouter {
    *  is one), or null when its card could not be put up. It goes to the task's
    *  own thread: in the 1:1 or the group the task came from it would hold up
    *  that conversation's other questions, and any word there would answer it. */
-  askAboutStop(bot: BotBinding, q: { key: string; taskId: string; title: string; body: string; guest: boolean; marks?: CardMarks }): Promise<string | null> {
+  askAboutStop(bot: BotBinding, q: { key: string; taskId: string; title: string; body: string; notice: CardNotice; guest: boolean; marks?: CardMarks }): Promise<string | null> {
     return this.serial(async () => {
       const all = [...this.records.values()];
       const prior = all.find((h) => h.taskStop && h.clientHandoffId === q.key && h.from.kind === 'bot' && h.from.botId === bot.botId && (isOpenAsk(h) || h.status === 'answered'));
@@ -1692,7 +1694,7 @@ export class HandoffRouter {
       const from = botParty(bot);
       const h: Handoff = {
         version: 1, id: newId('h'), runId: newId('run'), threadId, depth: 0, hopsInRun: 1,
-        from, to: { kind: 'human' }, kind: 'ask_person', taskStop: true,
+        from, to: { kind: 'human' }, kind: 'ask_person', taskStop: true, notice: q.notice,
         attribution: { originator: from, chain: [] }, landing: 'room+phone',
         payload: { title, body: capBody(q.body, HANDOFF_STORE_LIMITS.BODY_MAX), refs: { taskId: q.taskId } },
         status: 'queued', clientHandoffId: q.key, guestSourced: q.guest, ...(q.marks ? { marks: q.marks } : {}),
@@ -1766,6 +1768,7 @@ export class HandoffRouter {
       refs: { ...(h.payload.refs ?? {}), handoffId: h.id, decisionId: decision.id },
       state: 'open',
       ...(h.intro ? { greeting: true as const } : {}),
+      ...(h.notice ? { notice: h.notice } : {}),
       marks: h.marks ?? null,
       ...(this.guestOf(h) ? { origin: 'guest' as const } : {}),
     }, replyTo ? { replyTo } : undefined);

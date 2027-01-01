@@ -236,7 +236,7 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['worker.resumed', true], ['worker.waiting', true],
   ['worker.noReport', true], ['worker.stillNoReport', true],
   ['gate.checked', false], ['gate.passedNotCompleted', false],
-  ['gate.passed', false], ['gate.killed', false], ['gate.failed', false],
+  ['gate.passed', false], ['gate.killed', false], ['gate.failed', false], ['gate.stopped', true],
   ['gate.skipped', false], ['gate.busy', true], ['gate.noBase', true], ['gate.refused', false],
   ['gate.notRunNoBot', true], ['gate.notRunNoWorktree', true], ['gate.notRunNoBaseRef', true],
   ['research.completed', true], ['research.unverified', true], ['research.notCompleted', false], ['task.merged', true],
@@ -377,8 +377,8 @@ function budgetNoticeKeys(code: string, args: Readonly<Record<string, string | n
  *  (RoomCard.notice); null for a card with none or a code this build does
  *  not know (its English title and body are shown). Pure over `t`. */
 export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & Partial<Pick<RoomCard, 'kind'>>, t: T, now: number = Date.now()): { title: string; body: string } | null {
-  // Main writes the notice: on its own cards, and on an approval card.
-  const notice = card.actor.kind === 'system' || card.kind === 'approval' ? card.notice : undefined;
+  // Main writes the notice: on its own cards, and on an approval or a question card.
+  const notice = card.actor.kind === 'system' || card.kind === 'approval' || card.kind === 'question' ? card.notice : undefined;
   const wordedBody = notice ? NOTICE_CODES.get(notice.code) : undefined;
   if (!notice || wordedBody === undefined) return null;
   const args = notice.args ?? {};
@@ -416,6 +416,14 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
   if (budget) return { title: t(budget.title, vars), body: t(budget.body, vars) };
   // Its body sends the phone's reader to the computer, where this is.
   if (/^(key|start|message|resume)\.ask$/.test(notice.code)) return { title: t(`room.notice.${notice.code}`, vars), body: t('room.approval.keyUse.once') };
+  // The question about a stopped task: main's words, then the output block as it is.
+  if (notice.code === 'gate.stopped') {
+    const key = 'room.notice.gate.stopped';
+    const at = (card.body ?? '').search(/^`{3,}$/m);
+    const output = at >= 0 ? `${t(`${key}.output`)}\n${(card.body ?? '').slice(at)}` : args.signedIn === 1 ? t(`${key}.signedIn`) : '';
+    const body = t(`${key}.body`, { ...vars, item: typeof args.item === 'number' ? t(`${key}.item`, { item: args.item }) : '' });
+    return { title: t(key, vars), body: output ? `${body}\n\n${output}` : body };
+  }
   // One title per whose slots are full.
   if (notice.code === 'workers.full') {
     if (args.scope === undefined) return null;

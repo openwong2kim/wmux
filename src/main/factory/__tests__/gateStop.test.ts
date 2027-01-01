@@ -126,6 +126,7 @@ describe('the same gate failure twice', () => {
     const card = open()[0];
     expect(card).toMatchObject({ actor: { kind: 'bot', botId: BOT }, refs: { taskId: TASK } });
     expect(card.title).toContain('Fix the README');
+    expect(card.notice).toEqual({ code: 'gate.stopped', args: { title: 'Fix the README', command: 'npm test', times: 2, exit: 1, item: 1 } });
     expect(card.body).toContain('`npm test`');
     expect(card.body).toContain('expected 3 to be 4');
     expect(card.body).toContain('work item #1)');
