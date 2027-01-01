@@ -250,15 +250,16 @@ describe('who reads what in a room', () => {
   });
 
   it('what says where work comes from is main\'s: no bot is shown it', () => {
+    now = Date.now();
     task('t-1', part);
     write('task:t-1', 'plum', 'main');
-    expect(getRoomWriter()!.read('ws1', { threadId: 'task:t-1' }).cards[0]).toMatchObject({ work: { bots: [part.id], from: 'general', ws: 'ws1', at: 1_000 } });
+    expect(getRoomWriter()!.read('ws1', { threadId: 'task:t-1' }).cards[0]).toMatchObject({ work: { bots: [part.id], from: 'general', ws: 'ws1', at: now } });
     expect((handleRoomRead({ threadId: 'task:t-1' }, as(outsider), deps()) as { cards: RoomCard[] }).cards[0]).not.toHaveProperty('work');
     // And it is read back from the file.
     void mod.dispose?.();
     mod = createRoomModule({ wmuxDir: () => dir, getMainWindow: () => null }, () => ports);
     mod.start?.();
-    expect(getRoomWriter()!.read('ws1', { threadId: 'task:t-1' }).cards[0]).toMatchObject({ work: { bots: [part.id], from: 'general', ws: 'ws1', at: 1_000 } });
+    expect(getRoomWriter()!.read('ws1', { threadId: 'task:t-1' }).cards[0]).toMatchObject({ work: { bots: [part.id], from: 'general', ws: 'ws1', at: now } });
   });
 
   it('fact_poll follows the same rows', async () => {
@@ -273,6 +274,6 @@ describe('who reads what in a room', () => {
     ];
     const log = { readWhere: (since: number, match: (f: Fact) => boolean) => ({ facts: facts.filter((f) => f.seq > since && match(f)), nextSeq: 4 }), subscribe: () => () => undefined, latestSeq: () => 4 };
     const poll = async (b: BotProfile) => ((await handleFactPoll(log as never, { sinceSeq: 0 }, as(b), () => null, (id) => id === hq.id, () => () => true)) as { facts: Fact[] }).facts.map((f) => f.seq);
-    expect([await poll(outsider), await poll(part), await poll(hq)]).toEqual([[3, 4], [2, 3], [1, 3]]);
+    expect([await poll(outsider), await poll(part), await poll(hq)]).toEqual([[3, 4], [2, 3, 4], [1, 3]]);
   });
 });

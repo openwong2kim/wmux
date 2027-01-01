@@ -41,6 +41,9 @@ describe('wakeContext', () => {
     expect(wakeGroup(ports(old, { group }), me, wake({ kind: 'human', text: 'x', source: 'desktop' }, G))?.spoke).toBe(true);
     expect(wakeGroup(ports(fresh, { group }), me, wake({ kind: 'human', text: 'x', source: 'desktop' }, 'general'))).toBeNull();
     expect(wakeGroup(ports(fresh), me, wake({ kind: 'human', text: 'x', source: 'desktop' }, G))).toBeNull();
+    // Called into one it is not in.
+    const others = () => ({ ...group('ws1', G)!, memberIds: ['bot-0000000b'] });
+    expect(wakeGroup(ports(fresh, { group: others }), me, wake({ kind: 'mention', handoffId: 'h-1' }, G))).toMatchObject({ memberIds: ['bot-0000000b'], called: true });
   });
 
   it('the owner\'s words in another bot\'s 1:1 never reach this bot\'s wake: no sample, no language from them', () => {
