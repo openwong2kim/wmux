@@ -3,13 +3,13 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardKind, RoomCard } from '../../../../shared/room';
 import { SKILL_CARD_LINES } from '../../../../shared/botSkill';
-import { PAGE_TROUBLES, routineTexts, type BotRoutine, type RoutineSchedule } from '../../../../shared/botRoutine';
+import { PAGE_CARD_WORDS, PAGE_TROUBLES, routineTexts, type BotRoutine, type RoutineSchedule } from '../../../../shared/botRoutine';
 import { FILES_MAY, FILES_STOPS, PAGE_MAY, scheduleLabel } from '../../../../main/factory/routines';
 import { tellOfPage } from '../../../../main/factory/pageCards';
-import { routineCardLines } from '../../../../main/factory/approvals';
+import { ownerAskedLines, routineCardLines } from '../../../../main/factory/approvals';
 import { routineStateText } from '../../Schedules/BotRoutines';
 import { loadLocale, setLocale, t as i18nT } from '../../../i18n';
-import { actorLabel, cardApplyTaskId, cardResumeTaskId, kindLabel, formatCardTime, formatNoticeTime, noticeText, onceText, ownerCardText, requestTitles, routineCardBody, routineCardText, threadLabel, withoutInternalIds, withoutReasonCodes, withoutRoleTags } from '../roomFormat';
+import { actorLabel, cardApplyTaskId, cardResumeTaskId, kindLabel, formatCardTime, formatNoticeTime, noticeText, onceText, ownerCardText, requestTitles, routineCardBody, routineCardText, savingCardText, threadLabel, withoutInternalIds, withoutReasonCodes, withoutRoleTags } from '../roomFormat';
 
 // Tables other than English load on demand; the tests below read Korean, Polish and Chinese synchronously.
 beforeAll(() => Promise.all((['ko', 'pl', 'zh'] as const).map(loadLocale)));
@@ -113,6 +113,17 @@ describe('owner text', () => {
       expect([lines[i - 1], lines[i + 1]]).toEqual(shown === word ? ['````text', '````'] : ['```text', '```']);
     }
     expect(lines.filter((l) => l.includes('good.example'))).toEqual([word]);
+    // wmux's own lines around them in the reader's language; no claim of outside text for an address alone.
+    const body = [`Dev asks: Set up this routine you asked for.`, ...ownerAskedLines('watch it', null, true), ...lines].join('\n');
+    expect(body).not.toContain('read outside text (');
+    for (const locale of ['ko', 'pl', 'zh'] as const) {
+      setLocale(locale);
+      const said = savingCardText({ kind: 'approval', title: 'Save this routine?', body }, i18nT)!.body;
+      for (const line of [SKILL_CARD_LINES.address, PAGE_MAY, PAGE_CARD_WORDS.page, PAGE_CARD_WORDS.gone]) expect(said.split('\n'), line).not.toContain(line);
+      expect(said).not.toMatch(/room\.|schedules\./);
+      expect(said).toContain(`\`\`\`\`text\n${word}\n\`\`\`\``);
+    }
+    setLocale('en');
     expect(routineTexts({ title: 'T', prompt: 'P', schedule: { kind: 'page', url: 'https://e.example/', everyMs: 1, part: 'Q' } })).toEqual(['T', 'P', 'Q']);
   });
 
