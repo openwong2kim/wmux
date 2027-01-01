@@ -61,12 +61,12 @@ function Label({ children }: { children: React.ReactNode }) {
 
 /** Somebody else's words: folded, two lines of them run together; open, whole,
  *  their paragraphs apart. */
-function Said({ text, label, open }: { text: string; label: string; open: boolean }) {
+function Said({ text, label, open }: { text: string; /** Absent: nobody is named. */ label?: string; open: boolean }) {
   const shown = plain(text);
-  if (!open) return <div data-report-says dir="auto" className="wmux-bots-report-said is-cut"><Label>{label}</Label> {shown.replace(/\s*\n\s*/g, ' ')}</div>;
+  if (!open) return <div data-report-says dir="auto" className="wmux-bots-report-said is-cut">{label && <><Label>{label}</Label> </>}{shown.replace(/\s*\n\s*/g, ' ')}</div>;
   return (
     <div data-report-says dir="auto" className="wmux-bots-report-said">
-      <Label>{label}</Label>
+      {label && <Label>{label}</Label>}
       {shown.split(/\n{2,}/).map((para, i) => <p key={i}>{para}</p>)}
     </div>
   );
@@ -179,7 +179,7 @@ export default function BotsReportCard({ report, task, t, now = Date.now(), prCh
   const label = t(says?.by === 'bot' ? 'botsPage.report.botSays' : says?.by === 'agent' ? 'botsPage.report.agentSays' : asking && !v.signedIn ? 'botsPage.report.workerAsks' : 'botsPage.report.workerSays');
   const worker = (words || says || evidence) && (
     <div className="wmux-bots-report-part" data-report-part="worker">
-      {says ? <Said text={says.text} label={label} open={open} /> : <Label>{label}</Label>}
+      {says ? <Said text={says.text} {...(says.by ? { label } : {})} open={open} /> : <Label>{label}</Label>}
       {words && <span data-report-signed-in className="text-[var(--text-muted)]"> {words}</span>}
       {evidence}
     </div>

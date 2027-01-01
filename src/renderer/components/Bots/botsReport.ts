@@ -199,6 +199,9 @@ const MARK: Readonly<Record<ReportHead, WorkState>> = {
   failed: 'failed', cancelled: 'cancelled', stoppedByOwner: 'cancelled',
 };
 
+/** Somebody's words, and whose they are where that is known. */
+export interface ReportWords { text: string; by?: BotTaskWords['by'] }
+
 export interface ReportView {
   head: ReportHead;
   mark: WorkState;
@@ -208,7 +211,9 @@ export interface ReportView {
   /** Told from the stored lines: main holds the task no more. */
   stored: boolean;
   check: ReportCheck;
-  says: BotTaskWords | null;
+  /** `by` is absent where nothing says who wrote it: a stored line of an ended
+   *  task, other than its report. */
+  says: ReportWords | null;
   /** It was completed without a passed check: the reason given. */
   forced: { reason?: string } | null;
   /** A sentence of wmux's about why it waits (whyKey). */
@@ -239,7 +244,7 @@ const GATE_EXIT = /(?:^|\n\n)gate exit -?\d+(?: at [0-9a-f]{7})?$/;
 /** taskGate.ts mergedMark. */
 const MERGED = /^\[merged: PR #\d+\]\s*/;
 
-function ofCards(report: TaskReport, check: ReportCheck): { head: ReportHead; says: BotTaskWords | null; forced: ReportView['forced']; why: ReportView['why'] } {
+function ofCards(report: TaskReport, check: ReportCheck): { head: ReportHead; says: ReportWords | null; forced: ReportView['forced']; why: ReportView['why'] } {
   const last = [...report.cards].reverse().find((c) => c.notice?.code.startsWith('task.') && c.notice.code !== 'task.merged');
   const code = last?.notice?.code;
   const args = last?.notice?.args ?? {};
@@ -255,7 +260,9 @@ function ofCards(report: TaskReport, check: ReportCheck): { head: ReportHead; sa
   const reported = code === 'task.done' ? [...report.cards].reverse().find((c) => c.notice?.code === 'task.reported')?.body : undefined;
   const text = reported !== undefined ? reported.replace(GATE_EXIT, '').trim() : code === 'task.done' ? split.words.replace(MERGED, '') : body;
   const forced = split.reason !== undefined && !merged ? { reason: split.reason } : null;
-  const says = text ? { text, by: 'worker' as const } : null;
+  // Only a report is surely the worker's: its bot, another agent or main may
+  // have written any other line, which does not say who did.
+  const says: ReportWords | null = text ? { text, ...(code === 'task.reported' || reported !== undefined ? { by: 'worker' as const } : {}) } : null;
   const has = (c: string): boolean => report.cards.some((x) => x.notice?.code === c);
   let head: ReportHead;
   if (has('task.merged')) head = 'merged';

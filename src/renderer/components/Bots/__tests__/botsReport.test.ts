@@ -171,12 +171,20 @@ describe('reportView', () => {
   it('without the task, a done line\'s marks are not the worker\'s words', () => {
     const view = (...cards: RoomCard[]) => reportView(report(cards), undefined);
     const merged = line('task.done', { body: '[merged: PR #7] Fixed it. [forced: merged]\n\ngate exit 1 at abcdef0' });
-    expect(view(merged, line('task.merged'))).toMatchObject({ head: 'merged', says: { text: 'Fixed it.', by: 'worker' }, forced: null });
+    expect(view(merged, line('task.merged'))).toMatchObject({ head: 'merged', says: { text: 'Fixed it.' }, forced: null });
     const forced = line('task.done', { body: 'Fixed it. [forced: waived]' });
     expect(view(forced)).toMatchObject({ says: { text: 'Fixed it.' }, forced: { reason: 'waived' } });
     expect(view(line('task.done', { body: '[forced: waived]' }))).toMatchObject({ says: null, forced: { reason: 'waived' } });
     // What the worker reported, not what whoever completed it wrote.
-    expect(view(line('task.reported', { body: 'My words.' }), line('task.done', { body: 'Somebody else. [forced: waived]' }))).toMatchObject({ says: { text: 'My words.' }, forced: { reason: 'waived' } });
+    expect(view(line('task.reported', { body: 'My words.' }), line('task.done', { body: 'Somebody else. [forced: waived]' }))).toMatchObject({ says: { text: 'My words.', by: 'worker' }, forced: { reason: 'waived' } });
+  });
+
+  it('without the task, only its report is surely the worker\'s words', () => {
+    const says = (...cards: RoomCard[]) => reportView(report(cards), undefined).says;
+    const reported = line('task.reported', { body: 'I did it.' });
+    expect(says(reported)).toEqual({ text: 'I did it.', by: 'worker' });
+    for (const code of ['task.failed', 'task.cancelled', 'task.inputRequired']) expect(says(reported, line(code, { body: 'Not needed.' })), code).toEqual({ text: 'Not needed.' });
+    expect(says(line('task.done', { body: 'Settled.' }))).toEqual({ text: 'Settled.' });
   });
 
   it('without the task, its stored lines, and nothing the worker wrote as a check', () => {

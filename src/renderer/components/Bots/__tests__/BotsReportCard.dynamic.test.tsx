@@ -187,6 +187,14 @@ it('a report main could not complete has a next step, and the reason in Details'
   expect(el.querySelector('[data-report-not-run]')!.textContent).toContain('the ledger could not be written');
 });
 
+it('a stored line that does not say who wrote it names nobody', () => {
+  const el = draw(null, {}, { notice: { code: 'task.cancelled', args: { title: 'Fix login' } }, body: 'Not needed.\n\nAnother task did it.' });
+  expect(el.querySelector('[data-report-says]')!.textContent).toBe('Not needed. Another task did it.');
+  unfold(el);
+  expect(el.querySelector('[data-report-says]')!.textContent).toBe('Not needed.Another task did it.');
+  expect(el.textContent).not.toMatch(/says|asks/);
+});
+
 it('a completion without a passed check has a line of its own, in nobody\'s mouth', () => {
   const done: Partial<BotTaskView> = { stage: 'closed', status: 'completed', gate: { exitCode: 1, at: 1, headSha: SHA, command: 'npm test' } };
   const el = draw({ ...done, says: { text: 'done', by: 'worker' }, forced: { reason: 'waived\u202e' } });
