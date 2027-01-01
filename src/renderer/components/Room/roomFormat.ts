@@ -510,6 +510,11 @@ const NOTICE_LINES: ReadonlyMap<string, readonly string[]> = new Map([
   ['wake.apart', ['bot']], ['routine.workersDropped', ['bot']],
   ['budget.turns', ['bot', 'time']], ['budget.hours', ['bot', 'time']], ['budget.heldAt', ['bot', 'time']], ['budget.heldManual', ['bot']],
   ['app.declinedKept', ['app']], ['turn.unsettled', []],
+  ['page.first.lines', ['routine', 'count']], ['page.first.part', ['routine']],
+  ['page.first.comes', ['routine', 'word']], ['page.first.comesThere', ['routine', 'word']],
+  ['page.first.goes', ['routine', 'word']], ['page.first.goesMissing', ['routine', 'word']],
+  ['page.unreadable', ['routine', 'reason']],
+  ['page.busy', ['routine']], ['page.busyAll', ['bot']], ['page.anew', ['routine']], ['page.stuck', ['routine']],
   ['wake.refused.routineBotWritten', []], ['wake.refused.routineOutsideDm', []], ['wake.refused.routineCleanUnknown', []],
   ['wake.refused.routineTainted', []], ['wake.refused.roomDirtyPaused', []], ['wake.refused.notOwnerMessage', []],
   ['wake.refused.outsideDm', []], ['wake.refused.notAttended', []], ['wake.refused.roomUnreadable', []], ['wake.refused.roomDirty', []],
@@ -524,9 +529,19 @@ function noticeLineKey(code: string, args: Readonly<Record<string, string | numb
       return args.limit === 'turns_hour' || args.limit === 'turns_day' ? 'budget.turns' : args.limit === 'worker_hours_day' ? 'budget.hours' : '';
     case 'budget.held': return timed ? 'budget.heldAt' : 'budget.heldManual';
     case 'wake.refused': return `wake.refused.${args.refusal}`;
+    case 'page.first': return `page.first.${args.what}`;
     case 'task.inputRequired': return args.why === 'launchFailed' ? 'task.notLaunched' : INPUT_REQUIRED_WHY.has(String(args.why)) ? 'task.asks' : '';
     default: return code;
   }
+}
+
+/** Why a page cannot be read, as the end of a sentence: the first one of what
+ *  its card says. What to do about it is behind Details. */
+function pageReason(code: string, why: unknown, t: T): { reason?: string } {
+  if (code !== 'page.unreadable' || !(PAGE_TROUBLES as readonly unknown[]).includes(why)) return {};
+  const said = t(`room.notice.page.why.${String(why)}`);
+  const first = /^.*?(?:。|\.(?=\s|$))/.exec(said)?.[0] ?? said;
+  return { reason: first.charAt(0).toLowerCase() + first.slice(1) };
 }
 
 /** A notice as the one plain sentence a chat shows (DESIGN.md › Bots ›
@@ -536,7 +551,7 @@ export function noticeLine(card: Pick<RoomCard, 'actor' | 'notice'>, t: T, now: 
   if (!notice) return null;
   const args = notice.args ?? {};
   const key = noticeLineKey(notice.code, args);
-  const vars: Record<string, string | number> = { ...args, ...(typeof args.until === 'number' ? { time: formatNoticeTime(args.until, now) } : {}) };
+  const vars: Record<string, string | number> = { ...args, ...(typeof args.until === 'number' ? { time: formatNoticeTime(args.until, now) } : {}), ...pageReason(notice.code, args.why, t) };
   // A card written before it named its subject keeps its title.
   return NOTICE_LINES.get(key)?.every((name) => vars[name] !== undefined) ? t(`botsPage.notice.${key}`, vars) : null;
 }

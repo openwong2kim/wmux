@@ -22,13 +22,13 @@ export const PAGE_WHY: Readonly<Record<RoutinePageTrouble, string>> = {
   timeout: 'The site did not answer in time.',
   private: 'The address is in a private network, which wmux does not open.',
   unreachable: 'The site cannot be reached.',
-  scripts: 'Its words come from scripts, which only a browser runs, so there is nothing to compare.',
+  scripts: 'Its words come from scripts, which only a browser runs. So there is nothing to compare.',
   no_part: 'The phrase the watched part begins with is not on it.',
   replaced: 'Another page stands at this address. Delete the routine and make it anew if the new page is the right one.',
   long: 'It is too long to see whether a word is gone from it. Name a part of the page instead.',
   address: 'Its address holds a saved key, or wmux does not open such an address.',
   kept: 'What is remembered of it here cannot be read.',
-  newer: 'What is remembered of it is from a newer wmux, and this one does not write over it.',
+  newer: 'What is remembered of it is from a newer wmux. This one does not write over it.',
 };
 
 type First = (typeof PAGE_FIRSTS)[number];

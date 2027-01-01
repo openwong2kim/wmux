@@ -219,7 +219,8 @@ export function fullTime(at: number, locale: string = getLocale()): string {
   return new Date(at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-const EVENT_WEIGHT = (c: RoomCard): number => (c.kind === 'refusal' ? 3 : c.notice?.code === 'task.inputRequired' || c.notice?.code === 'worker.waiting' ? 2 : c.kind === 'budget' ? 1 : 0);
+const ON_OWNER: ReadonlySet<string> = new Set(['task.inputRequired', 'worker.waiting', 'page.unreadable', 'page.stuck']);
+const EVENT_WEIGHT = (c: RoomCard): number => (c.kind === 'refusal' ? 3 : ON_OWNER.has(c.notice?.code ?? '') ? 2 : c.kind === 'budget' ? 1 : 0);
 
 /** Of a folded run of wmux's events, the one its line says whole: a refusal,
  *  what waits on the owner, a spent limit, else the newest. Pure. */
