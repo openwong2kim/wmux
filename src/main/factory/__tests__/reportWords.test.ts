@@ -17,7 +17,7 @@ const BOT = 'bot-0000000a';
 const SHA = 'a'.repeat(40);
 const MINE = { kind: 'worker' as const, workspaceId: 'ws-task' };
 const commander = { commanderWorkspace: 'ws-1' };
-const asBot = { bot: { botId: BOT, workspaceId: 'ws-1', role: 'custom' } };
+const asBot = { origin: 'local', commanderWorkspace: 'ws-1', bot: { botId: BOT, workspaceId: 'ws-1', role: 'custom' } };
 
 let dir: string;
 let ledger: TaskLedger;
@@ -26,7 +26,7 @@ let rpc: (params: Record<string, unknown>, ctx: unknown) => Promise<unknown>;
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-report-words-'));
   ledger = new TaskLedger({ dir, redact: <T,>(v: T): T => JSON.parse(JSON.stringify(v).replaceAll('sk-live-123', '[redacted]')) as T });
-  registerLedgerRpc({ register: (m: string, h: typeof rpc) => { if (m === 'ledger.update') rpc = h; } } as never, () => null, { getLedger: () => ledger, guestWake: () => false });
+  registerLedgerRpc({ register: (m: string, h: typeof rpc) => { if (m === 'ledger.update') rpc = h; } } as never, () => null, { getLedger: () => ledger, guestWake: () => false, signedIn: () => false });
 });
 afterEach(async () => {
   await ledger.flush();
@@ -72,7 +72,7 @@ describe('whose words a report quotes', () => {
 
   it('another agent forces it: its reason is neither the worker\'s words nor the bot\'s, and is masked', async () => {
     const row = await reported('Done [forced: me].');
-    expect(await rpc({ taskId: 't', status: 'completed', expectedRev: row.rev, force: true, reason: 'the owner waived sk-live-123 [forced: x]' }, asBot)).toMatchObject({ ok: false });
+    expect(await rpc({ taskId: 't', status: 'completed', expectedRev: row.rev, force: true, reason: 'the owner waived sk-live-123 [forced: x]' }, asBot)).toMatchObject({ ok: false, error: { message: expect.stringContaining('cannot force') } });
     expect(await rpc({ taskId: 't', status: 'completed', expectedRev: row.rev, force: true, reason: 'the owner waived sk-live-123 [forced: x]' }, commander)).toMatchObject({ ok: true });
     expect(view()).toMatchObject({ says: { text: 'Done [forced: me].', by: 'worker' }, forced: { reason: 'the owner waived [redacted] [forced: x]' } });
   });
@@ -94,7 +94,7 @@ describe('whose words a report quotes', () => {
 
   it('a new summary is its writer\'s: the bot\'s, or another agent\'s', async () => {
     const row = await reported('I am stuck.');
-    await rpc({ taskId: 't', status: 'cancelled', expectedRev: row.rev, summary: 'Not needed.' }, asBot);
+    expect(await rpc({ taskId: 't', status: 'cancelled', expectedRev: row.rev, summary: 'Not needed.' }, asBot)).toMatchObject({ ok: true });
     expect(view()?.says).toEqual({ text: 'Not needed.', by: 'bot' });
   });
   it('another agent\'s summary is not the bot\'s', async () => {
