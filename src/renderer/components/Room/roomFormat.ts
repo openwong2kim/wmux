@@ -1,5 +1,6 @@
 // Pure display helpers for rooms and bot chats: labels, times and the one
 // state word a card may colour.
+import { PAGE_FIRSTS, PAGE_TROUBLES } from '../../../shared/botRoutine';
 import { BOT_ROLES, botTemplate, type BotRole, type BotTemplate } from '../../../shared/bot';
 import type { Party } from '../../../shared/handoff';
 import type { CardKind, RoomCard, ThreadId, ThreadSummary } from '../../../shared/room';
@@ -112,6 +113,12 @@ function routineScheduleLine(line: string, t: T): string | null {
   const once = /^once on (\d{4})-(\d\d)-(\d\d) at (\d\d):(\d\d)$/.exec(m[1]);
   const monthly = /^monthly on (?:the last day|day (\d+)(?: \(or the last day\))?) at (\d\d:\d\d)$/.exec(m[1]);
   const files = /^when new (?:([a-z0-9]{1,12}(?:, [a-z0-9]{1,12})*) )?files come into (.+)$/.exec(m[1]);
+  const page = /^when (?:something new is on|(the part from|) ?("(?:[^"\\]|\\.)*") (on changes on|comes on|is gone from)) (\S+), looked at (every \d+ (?:min|h))$/.exec(m[1]);
+  if (page) {
+    const words = page[2] ? String(JSON.parse(page[2])) : '';
+    const key = !page[2] ? 'page' : page[1] ? 'pagePart' : page[3] === 'comes on' ? 'pageWord' : 'pageGone';
+    return `${t(`schedules.routines.${key}`, { page: page[4], words })} · ${routineScheduleLine(page[5], t)}${m[2] ? ` · ${t('room.routine.card.quiet', { from: m[2], to: m[3] })}` : ''}`;
+  }
   const said = files ? t(files[1] ? 'schedules.routines.filesOf' : 'schedules.routines.files', { folder: files[2], endings: files[1] ?? '' })
     : monthly ? describeMonthly(Number(monthly[1] ?? 31), monthly[2])
     : every ? t(every[2] === 'h' ? 'schedules.routines.everyHours' : 'schedules.routines.everyMinutes', { count: Number(every[1]) })
@@ -139,7 +146,9 @@ export function routineCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>,
     if (late) return t('room.routine.card.why.late', { when: formatWhen(new Date(+late[1], +late[2] - 1, +late[3], +late[4], +late[5]).getTime()), days: Number(late[6]) });
     const stop = key === 'paused' && i === 0 ? ROUTINE_FILES_STOPS.find(([start]) => line.startsWith(start)) : undefined;
     if (stop) return t(`schedules.routines.paused.files.${stop[1]}`);
+    if (key === 'paused' && i === 0 && line.startsWith('The bot may not use the web any more')) return t('schedules.routines.paused.web');
     if (i > 0 && line.startsWith(ROUTINE_FILES_MAY)) return t('schedules.newFiles.may');
+    if (i > 0 && line.startsWith('wmux opens the page by itself, ')) return t('schedules.routines.pageMay');
     const apps = i > 0 ? /^Reads: (.+)$/.exec(line) : null;
     if (apps) return t('room.routine.card.reads', { apps: apps[1] });
     return (i === 0 ? routineScheduleLine(line, t) : null) ?? line;
@@ -248,6 +257,7 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['budget.exhausted', true], ['budget.held', true], ['bot.usageLimit', false], ['workers.full', true], ['workers.off', true], ['key.ask', true], ['start.ask', true], ['message.ask', true], ['resume.ask', true], ['files.ask', true],
   ['task.done', false], ['task.reported', false], ['task.failed', false], ['task.cancelled', false],
   ['task.apart', false], ['task.apartEmpty', false], ['task.apartWaiting', false], ['task.apartUnknown', false], ['wake.apart', false], ['routine.workersDropped', false],
+  ['page.first', false], ['page.unreadable', false], ['page.busy', true], ['page.busyAll', true], ['page.anew', true], ['page.stuck', true],
   ['task.stoppedByOwner', false], ['task.inputRequired', false], ['task.keptFolderCleaned', true],
   ['verify.passed', false], ['verify.killed', false], ['verify.failed', false], ['verify.skipped', false],
   ['verify.busy', true], ['verify.refused', false],
@@ -448,6 +458,15 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
     // Its card has the sign-in: "over" is all there is to say.
     const why = args.why === 'sign_in' ? 'room.notice.app.routineFailed.signIn' : `room.notice.app.notAnswered.${args.why}`;
     return { title: t('room.notice.app.routineFailed', vars), body: APP_NOT_ANSWERED.includes(String(args.why)) ? t(why, vars) : (card.body ?? '') };
+  }
+  // A watched page (main/factory/pageCards.ts); a reason this build does not
+  // know stays as written.
+  if (notice.code === 'page.unreadable') {
+    return { title: t('room.notice.page.unreadable', vars), body: (PAGE_TROUBLES as readonly string[]).includes(String(args.why)) ? t(`room.notice.page.why.${args.why}`) : (card.body ?? '') };
+  }
+  if (notice.code === 'page.first' && (PAGE_FIRSTS as readonly string[]).includes(String(args.what))) {
+    const lines = (card.body ?? '').indexOf('\n\n');
+    return { title: t('room.notice.page.first', vars), body: `${t(`room.notice.page.first.${args.what}`, vars)}${args.cut === 1 ? ` ${t('room.notice.page.first.cut')}` : ''}${lines < 0 ? '' : (card.body ?? '').slice(lines)}` };
   }
   // A hop says what it carried: one template per kind, forwarded by wmux
   // for a coordinator's relay.

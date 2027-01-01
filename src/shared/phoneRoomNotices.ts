@@ -10,6 +10,8 @@
 // English templates (renderer/i18n/locales/en.ts `room.notice.*`) in step:
 // a code the desktop words but this table lacks fails it.
 
+import { PAGE_FIRSTS, PAGE_TROUBLES } from './botRoutine';
+
 export type PhoneNoticeArgType = 'string' | 'number';
 
 export interface PhoneNoticeCode {
@@ -158,6 +160,14 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'wake.apart': titled('wake.apart', { bot: 'string' }),
   // Workers that waited for a slot, of a routine paused or removed since (routineRuns.ts).
   'routine.workersDropped': titled('routine.workersDropped', { bot: 'string' }),
+  // A page a routine watches (pageCards.ts): what its first look remembers (its
+  // lines follow in the body), why it cannot be read, and how the watch stands.
+  'page.first': titled('page.first', { routine: 'string', what: 'string', count: 'number', word: 'string', cut: 'number' }, [...PAGE_FIRSTS, 'cut'].map((w) => `room.notice.page.first.${w}`)),
+  'page.unreadable': titled('page.unreadable', { routine: 'string', why: 'string' }, PAGE_TROUBLES.map((w) => `room.notice.page.why.${w}`)),
+  'page.busy': bodied('page.busy', { routine: 'string' }),
+  'page.busyAll': bodied('page.busyAll', { bot: 'string' }),
+  'page.anew': bodied('page.anew', { routine: 'string' }),
+  'page.stuck': bodied('page.stuck', { routine: 'string' }),
   'task.failed': titled('task.failed', { title: 'string' }),
   'task.cancelled': titled('task.cancelled', { title: 'string' }),
   'task.stoppedByOwner': titled('task.stoppedByOwner', { title: 'string' }),

@@ -51,7 +51,7 @@ export async function routineOwnerAct(action: RoutineOwnerAction, r: BotRoutine,
       useStore.getState().pushToast({ level: 'error', message: t('schedules.routines.error', { error: res.message }) });
       return false;
     }
-    if (action === 'run') useStore.getState().pushToast({ level: 'info', message: t(r.schedule.kind === 'files' ? 'schedules.newFiles.started' : 'schedules.routines.runStarted') });
+    if (action === 'run') useStore.getState().pushToast({ level: 'info', message: t(r.schedule.kind === 'files' ? 'schedules.newFiles.started' : r.schedule.kind === 'page' ? 'schedules.routines.pageLooks' : 'schedules.routines.runStarted') });
     return true;
   } catch (err) {
     useStore.getState().pushToast({ level: 'error', message: t('schedules.routines.error', { error: err instanceof Error ? err.message : String(err) }) });
@@ -70,6 +70,10 @@ function bridge(): RoutineBridge | null {
  *  "Monthly on day 1, 09:00", "Once Tomorrow 09:00". */
 export function routineScheduleText(s: RoutineSchedule, now = Date.now()): string {
   if (s.kind === 'once') return t('schedules.routines.once', { when: formatWhen(s.at, now) });
+  if (s.kind === 'page') {
+    const page = s.url.replace(/^https:\/\/(?:www\.)?/, '').replace(/\/$/, '');
+    return t(`schedules.routines.${s.part !== undefined ? 'pagePart' : s.word === undefined ? 'page' : s.gone ? 'pageGone' : 'pageWord'}`, { page, words: s.part ?? s.word ?? '' });
+  }
   if (s.kind === 'interval') {
     const min = Math.round(s.everyMs / 60_000);
     return min >= 60 && min % 60 === 0 ? t('schedules.routines.everyHours', { count: min / 60 }) : t('schedules.routines.everyMinutes', { count: min });
@@ -89,6 +93,7 @@ export function routineStateText(r: BotRoutine, now = Date.now()): string {
   if (r.state === 'paused') return t(r.paused?.files ? `schedules.routines.paused.files.${r.paused.files}` : `schedules.routines.paused.${r.paused?.reason ?? 'owner'}`);
   if (r.state === 'done') return t(`schedules.routines.done.${r.done?.reason ?? 'missed'}`);
   if (r.files?.trouble) return t('schedules.newFiles.trouble.short');
+  if (r.page) return r.page.trouble ? t(`room.notice.page.why.${r.page.trouble}`) : formatWhen(r.page.next, now);
   return r.nextDueAt !== undefined && r.schedule.kind !== 'once' ? formatWhen(r.nextDueAt, now) : t('schedules.routines.active');
 }
 
@@ -259,7 +264,7 @@ export function RoutineDetail({ routine: r, names, onEdit }: {
         <h3 className="wmux-schedule-section-title">{tt(r.apps ? 'schedules.routines.asks' : 'schedules.routines.prompt')}</h3>
         <p className="ui-note whitespace-pre-wrap" data-routine-prompt>{r.prompt}</p>
         <SavedFromLine botId={r.botId} texts={[r.title, r.prompt]} t={tt} />
-        <p className="ui-note">{tt(r.apps ? 'schedules.routines.appsNote' : r.schedule.kind === 'files' ? 'schedules.newFiles.ownerNote' : 'schedules.routines.ownerNote')}</p>
+        <p className="ui-note">{tt(r.apps ? 'schedules.routines.appsNote' : r.schedule.kind === 'files' ? 'schedules.newFiles.ownerNote' : r.schedule.kind === 'page' ? 'schedules.routines.pageNote' : 'schedules.routines.ownerNote')}</p>
       </section>
 
       {confirmDelete && createPortal(

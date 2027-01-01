@@ -12,7 +12,7 @@ import { takePage } from './budget';
 import { conversationId, conversationTainted } from './conversationMarks';
 import { registerFactoryRpcModule, type FactoryRouter } from './factoryHost';
 import { isWakeStoppedByOwner } from './factoryStop';
-import { redactStoredSecrets } from './secretRedaction';
+import { holdsSecret } from './secretRedaction';
 import { mayFollow, mayOpen, noteCutPage, notePageAddresses } from './webAddresses';
 import { conversationHoldsBoth } from './wakeTaint';
 import { fetchWebPage, webAddress, type WebLink } from './webPage';
@@ -40,13 +40,6 @@ export interface WebReadDeps {
 const refuse = (code: string, message: string): { ok: false; code: string; message: string } => ({ ok: false, code, message: `web_read: ${message}` });
 
 const OWN_ADDRESS_REFUSAL = 'this conversation has read outside text and one of the owner\'s connected folders, so it opens no address it put together itself: only one the owner wrote in full, one a search found, or a link on a page it opened that way. The owner can paste the full address in the chat';
-
-/** Whether an address holds a stored secret: as written, or with each valid
- *  percent-code read (one bad code hides no other), `+` as itself or a space. */
-function holdsSecret(url: string): boolean {
-  const plain = url.replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replace(/%/g, ''), 'hex').toString('utf8'));
-  return [url, plain, plain.replace(/\+/g, ' ')].some((t) => redactStoredSecrets(t) !== t);
-}
 
 export function registerWebReadRpc(router: Pick<FactoryRouter, 'register'>, deps: WebReadDeps): void {
   /** Pages of each bot's running turn. */

@@ -304,7 +304,7 @@ function sanitizeRoutineRun(value: unknown): CardRoutineRun | undefined {
   const v = value && typeof value === 'object' ? (value as Partial<CardRoutineRun>) : {};
   const title = oneLine(v.title, ROOM_LIMITS.TITLE_MAX);
   if (typeof v.routineId !== 'string' || !v.routineId || v.routineId.length > 80 || typeof v.wakeId !== 'string' || !v.wakeId || v.wakeId.length > 200 || !title) return undefined;
-  return { routineId: v.routineId, wakeId: v.wakeId, title };
+  return { routineId: v.routineId, wakeId: v.wakeId, title, ...(Number.isSafeInteger(v.dueAt) ? { dueAt: v.dueAt } : {}) };
 }
 
 /** Whether a fact is not known clean of a guest's words (wakeTaint.ts

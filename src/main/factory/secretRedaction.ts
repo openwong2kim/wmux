@@ -262,3 +262,10 @@ export function __resetRedactedSecretsForTesting(): void {
   needles = [];
   starts = { flat: null, broken: null };
 }
+
+/** Whether an address holds a stored secret: as written, or with each valid
+ *  percent-code read (one bad code hides no other), `+` as itself or a space. */
+export function holdsSecret(url: string): boolean {
+  const plain = url.replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replace(/%/g, ''), 'hex').toString('utf8'));
+  return [url, plain, plain.replace(/\+/g, ' ')].some((t) => redactStoredSecrets(t) !== t);
+}

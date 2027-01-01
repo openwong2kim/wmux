@@ -57,9 +57,9 @@
 // bots" switch.
 
 import path from 'node:path';
-import { powerMonitor } from 'electron';
+import { net, powerMonitor } from 'electron';
 import { BOT_EVENT, BOT_RPC, BOT_ID_RE, isOwnHermesEngine, type BotBinding, type BotEventPayload, type BotProfile } from '../../../shared/bot';
-import { ROUTINE_RPC, ROUTINE_LIMITS, type BotRoutine, type RoutineOwnerSetParams, type RoutineResult, type RoutineSetParams } from '../../../shared/botRoutine';
+import { ROUTINE_RPC, ROUTINE_LIMITS, type BotRoutine, type RoutineSchedule, type RoutineOwnerSetParams, type RoutineResult, type RoutineSetParams } from '../../../shared/botRoutine';
 import { dmThreadId, parseThreadId } from '../../../shared/room';
 import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } from '../../factory/factoryHost';
@@ -73,6 +73,10 @@ import { TICK_MIN_MS, RoutineStore, getRoutineStore, routinesPath, scheduleLabel
 import { getBotDirectory, getBotStore } from '../../factory/botStore';
 import { botCommandsEnabled } from '../../factory/botCommandRules';
 import { FileWatch, setFileWatch, type FileWatchDeps, type WatchedFolder } from '../../factory/fileWatch';
+import { PageWatch, setPageWatch } from '../../factory/pageWatch';
+import { tellOfPage } from '../../factory/pageCards';
+import { holdsSecret } from '../../factory/secretRedaction';
+import { webAddress } from '../../factory/webPage';
 import { getFolderChanges, onFolderClosed } from '../../factory/folderChanges';
 import { getWakeQueue, onWakeDropped } from '../../factory/wakeQueue';
 import { getFactLog } from '../../factory/factLog';
@@ -102,6 +106,10 @@ export const ROUTINE_PENDING = 'Waiting for the owner: this conversation has rea
 
 /** Why a routine is not changed from a conversation that took in outside text. */
 export const ROUTINE_CHANGE_REFUSED = 'this conversation has taken in outside text or may hold something from a signed-in app (or, for a routine that reads apps, has read a connected folder), so it changes no routine, even on the owner\'s words (it may only propose a new one for the owner to approve); ask the owner to start a new conversation with you (New conversation, on your profile in the Bots page) and to ask for it again there';
+
+/** What a bot hears when the address of a page is not one the owner wrote. */
+export const ROUTINE_ADDRESS_PENDING = 'Waiting for the owner: they did not write this address themselves, so the routine is on an approval card that shows it whole, and only their Approve saves it. Tell them it is there.';
+export const ROUTINE_ADDRESS_REFUSED = 'the owner did not write this address, and wmux would open it again and again: ask them for the full address of the page, and set the routine when they answer';
 
 /** Why a routine from such a conversation does not run in that thread. */
 export const ROUTINE_THREAD_REFUSED = 'a routine proposed from a conversation that has read outside text or may hold something from a signed-in app runs in your 1:1 or in the thread the owner asked in; leave thread_id out (it runs where the owner asked) or name your 1:1';
@@ -178,6 +186,8 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     // Its text goes to the apps' search each time, and may hold what the bot
     // read in the owner's folders: they see it whole first.
     if (readsApps(store, p) && (deps.readFolder ?? ((id: string) => conversationNoted(id, 'connectedRead')))(bot.botId)) return proposeRoutine(bot, store, p, deps);
+    // One put together by the bot could carry out what it knows, at each look.
+    if (newAddress(bot.botId, store, p, (deps.ownerSaid ?? runningOwnerWords)(bot.botId))) return proposeRoutine(bot, store, p, deps, true);
     const before = (deps.askedBefore ?? sameRequestBefore)(bot.botId, 'routine');
     if (before) return refuse('not_authorized', `routine_set: ${before}`);
     const key = p.clientRoutineId ?? deps.defaultKey?.(bot.botId);
@@ -217,8 +227,9 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
 
   router.register(ROUTINE_RPC.ownerSet, async (raw, ctx?: RpcContext) => {
     const p = obj(raw);
-    // New files start one for any bot that has the folder connected.
-    const who = ownerRoutineBot(p, ctx, deps, obj(p.schedule).kind === 'files');
+    // New files start one for any bot that has the folder connected, and a page
+    // for any that may use the web (RoutineStore fields).
+    const who = ownerRoutineBot(p, ctx, deps, ['files', 'page'].includes(String(obj(p.schedule).kind)));
     if (!who.ok) return who;
     const store = deps.store();
     if (!store) return NOT_STARTED;
@@ -293,10 +304,27 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
 /** A routine as its bot sees it: not how the last run ended, since "nothing to
  *  report" or a report says something of the owner's apps (a mail came). */
 function forBot(r: BotRoutine): BotRoutine {
-  const { lastRun: _lastRun, ...rest } = r;
-  return rest;
+  const { lastRun: _lastRun, page, ...rest } = r;
+  // What the page says is somebody else's words.
+  const { part: _part, ...stands } = page ?? { next: 0 };
+  return { ...rest, ...(page ? { page: stands } : {}) };
 }
 const answerBot = (r: RoutineResult): RoutineResult => (r.ok ? { ...r, routine: forBot(r.routine) } : r);
+
+/** Whether a page is to be watched whose address the owner did not write
+ *  exactly so, here or earlier in the conversation, nor approved before. */
+function newAddress(botId: string, store: RoutineStore, p: Partial<RoutineSetParams>, said: string): boolean {
+  const url = watchedUrl(p.schedule);
+  if (url === null) return false;
+  const had = typeof p.routineId === 'string' ? store.get(p.routineId) : null;
+  if (had?.botId === botId && watchedUrl(had.schedule) === url) return false;
+  const wrote = routineAddresses(botId, url, said);
+  return !wrote || 'tooMany' in wrote || !wrote.urls.includes(url);
+}
+function watchedUrl(s: unknown): string | null {
+  const { kind, url } = obj(s);
+  return kind === 'page' ? webAddress(url) : null;
+}
 
 /** Whether the routine reads apps, before or after this change. */
 function readsApps(store: RoutineStore, p: Partial<RoutineSetParams>): boolean {
@@ -306,12 +334,13 @@ function readsApps(store: RoutineStore, p: Partial<RoutineSetParams>): boolean {
 
 /** routine.set from a conversation that saves nothing by itself: a new
  *  routine the owner's own card asked for goes to their approval card;
- *  anything else is refused as before. Fails closed. */
-function proposeRoutine(bot: BotBinding, store: RoutineStore, p: Partial<RoutineSetParams>, deps: RoutineHandlerDeps): unknown {
-  const refused = refuse('not_authorized', TAINTED_CONVERSATION_SAVES_NOTHING);
+ *  anything else is refused as before. `address`: nothing but the address of
+ *  its page is in the way. Fails closed. */
+function proposeRoutine(bot: BotBinding, store: RoutineStore, p: Partial<RoutineSetParams>, deps: RoutineHandlerDeps, address = false): unknown {
+  const refused = refuse('not_authorized', address ? ROUTINE_ADDRESS_REFUSED : TAINTED_CONVERSATION_SAVES_NOTHING);
   // Refused by what the conversation holds (freshRun.ts).
   const heldBack = <R>(answer: R, by: 'tainted' | 'signedIn' | 'maybeSignedIn' = savesHeldBy(bot.botId, deps.conversationTainted ?? conversationTainted) ?? 'tainted'): R => {
-    noteMarkRefusal(bot.botId, by);
+    if (!address) noteMarkRefusal(bot.botId, by);
     return answer;
   };
   try {
@@ -323,11 +352,11 @@ function proposeRoutine(bot: BotBinding, store: RoutineStore, p: Partial<Routine
     const proof = (deps.ownerCard ?? runningOwnerCardProof)(bot.botId);
     if (!proof) return heldBack(refused);
     // Rewriting a routine the owner already trusts is not proposed.
-    if (p.routineId !== undefined) return heldBack(refuse('not_authorized', ROUTINE_CHANGE_REFUSED));
+    if (p.routineId !== undefined) return heldBack(address ? refused : refuse('not_authorized', ROUTINE_CHANGE_REFUSED));
     // Left out, it runs where the owner asked, written into the routine so
     // the card and what is saved name the same thread. One that reads apps
     // reports in the 1:1 whatever is named (RoutineStore fields).
-    const thread = readsApps(store, p) ? dmThreadId(bot.botId) : p.threadId === undefined ? proof.threadId : parseThreadId(p.threadId);
+    const thread = readsApps(store, p) || watchedUrl(p.schedule) !== null ? dmThreadId(bot.botId) : p.threadId === undefined ? proof.threadId : parseThreadId(p.threadId);
     if (thread !== null && thread !== dmThreadId(bot.botId) && thread !== proof.threadId) return heldBack(refuse('not_authorized', ROUTINE_THREAD_REFUSED));
     const checked = store.check(bot, { ...p, threadId: thread ?? p.threadId } as RoutineSetParams);
     if (!checked.ok) return checked;
@@ -335,7 +364,7 @@ function proposeRoutine(bot: BotBinding, store: RoutineStore, p: Partial<Routine
     if (!service) return refuse('not_started', 'approvals are not running yet, so this routine cannot be put to the owner; ask again later');
     const asked = service.proposeOwnerAsked(bot, { action: 'routine', routine: checked.fields }, proof);
     if (!asked.ok) return { ok: false, code: asked.code === 'invalid' ? 'invalid_argument' : asked.code === 'too_many' || asked.code === 'not_started' ? asked.code : 'not_authorized', message: asked.message };
-    return { ok: true, pending: true, approvalId: asked.request.requestId, message: ROUTINE_PENDING };
+    return { ok: true, pending: true, approvalId: asked.request.requestId, message: address ? ROUTINE_ADDRESS_PENDING : ROUTINE_PENDING };
   } catch {
     return refused;
   }
@@ -414,11 +443,37 @@ export function filesFolderRefusal(botId: string, folder: string, at: (botId: st
   return `${JSON.stringify(folder)} is not a folder connected to this bot; give the whole path of one that is`;
 }
 
+/** Whether the bot may be woken for a page: one on Claude with the web on; null
+ *  while the bots are not loaded. */
+export function mayWatchPages(botId: string, bots: () => { get: (id: string) => BotProfile | null } | null = getBotStore): boolean | null {
+  const b = bots()?.get(botId);
+  return b ? b.engine.kind === 'claude-sdk' && b.web === true : null;
+}
+
+/** Why this page cannot start a routine of the bot, or null. */
+export function pageRefusal(botId: string, s: Extract<RoutineSchedule, { kind: 'page' }>, isCut: (url: string) => boolean, allowed: (botId: string) => boolean | null = mayWatchPages): string | null {
+  if (allowed(botId) !== true) return 'a page is watched only for a bot on Claude whose owner switched "Search the web" on (its profile, on the Bots page)';
+  if (holdsSecret(s.url)) return 'the address holds a stored secret';
+  if (s.gone && isCut(s.url)) return 'that page is too long to see whether a word is gone from it: name a part of it instead';
+  return null;
+}
+
 const watchedRoutines = (of: () => RoutineStore): FileWatchDeps['routines'] => ({
   list: (botId) => of().list(botId),
   fireFiles: (id, dueAt) => of().fireFiles(id, dueAt),
   pauseFiles: (id, why) => of().pauseFiles(id, why),
 });
+
+/** Whether the bot posted anything in the run of one of the wakes `dueAts`, or
+ *  in what that run started. Main's own cards say nothing of that. Throws while
+ *  the cards are not known: "not posted" would have it told again. */
+export function pageToldBy(writer: Pick<RoomWriter, 'ownerCards'> | null, r: BotRoutine | null, dueAts: readonly number[]): boolean {
+  if (!r) return false;
+  if (!writer) throw new Error('the rooms are not up');
+  const { cards, whole } = writer.ownerCards(r.workspaceId, (c) => c.actor.kind === 'bot' && c.routineRun?.routineId === r.id && c.routineRun.dueAt !== undefined && dueAts.includes(c.routineRun.dueAt));
+  if (cards.length === 0 && !whole) throw new Error('the room\'s cards cannot be read');
+  return cards.length > 0;
+}
 
 export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMainWindow'>): { start(): void; dispose(): void } {
   let off: (() => void) | null = null;
@@ -433,10 +488,30 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
         changes: getFolderChanges,
         counted: (botId) => store.filesCounted(botId),
       });
+      const page: PageWatch = new PageWatch({
+        dir: path.join(path.dirname(routinesPath(deps.wmuxDir())), 'page-watch'),
+        routines: () => store.pages(),
+        unparsed: () => store.newerIds(),
+        allowed: mayWatchPages,
+        pause: (id) => store.pausePage(id),
+        fire: (id, dueAt) => store.firePage(id, dueAt),
+        wakes: getWakeQueue,
+        posted: (id, dueAts) => pageToldBy(getRoomWriter(), store.get(id), dueAts),
+        tell: (id, what) => {
+          const r = store.get(id);
+          if (r) tellOfPage(getRoomWriter(), r, getBotDirectory()?.get(r.botId)?.name ?? r.botId, what);
+        },
+        online: () => net.isOnline(),
+        secret: holdsSecret,
+        counted: (botId) => store.filesCounted(botId),
+        ready: () => getRoomWriter() !== null && getBotStore() !== null,
+      });
       const store: RoutineStore = new RoutineStore({
         file: routinesPath(deps.wmuxDir()),
         watch: { changed: () => files.changed(), counts: (id) => files.counts(id), startMissed: (id) => files.startMissed(id) },
         filesFolder: filesFolderRefusal,
+        page,
+        pageRefusal: (botId, s) => pageRefusal(botId, s, (url) => page.isCut(url)),
         minIntervalMs: routineMinIntervalMs(),
         bots: getBotDirectory,
         wakes: getWakeQueue,
@@ -463,6 +538,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
       }
       setRoutineStore(store);
       setFileWatch(files);
+      setPageWatch(page);
       setBotRuntimePorts({
         resolveRoutine: (routineId) => {
           const r = getRoutineStore()?.get(routineId);
@@ -478,12 +554,15 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
                 workspaceId: r.workspaceId,
                 ...(r.author ? { author: r.author } : {}),
                 ...(r.threadId ? { threadId: r.threadId } : {}),
-                ...(r.web ? { web: r.web } : {}),
+                // Its runs may open the page itself, whoever gave the address.
+                ...(r.schedule.kind === 'page' ? { web: { hosts: r.web?.hosts ?? [], urls: [...new Set([...(r.web?.urls ?? []), r.schedule.url])] } } : r.web ? { web: r.web } : {}),
               }
             : null;
         },
         routineFiles: (routineId, dueAt) => files.forWake(routineId, dueAt),
         routineFilesCut: (routineId, dueAt) => files.cut(routineId, dueAt),
+        routinePage: (routineId, dueAt) => page.forWake(routineId, dueAt),
+        routinePageCut: (routineId, dueAt) => page.cut(routineId, dueAt),
         onBotLifecycle: (botId, event) => onBotLifecycle(getRoutineStore(), botId, event),
         pauseRefusedRoutine: (botId, routineId) => getRoutineStore()?.pauseRefused(botId, routineId) ?? false,
       });
@@ -500,6 +579,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
           if (started) {
             store.dispose();
             files.dispose();
+            page.dispose();
           }
           started = false;
           return;
@@ -509,6 +589,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
         if (starting) {
           store.start();
           files.start();
+          page.start();
         }
         if (!getFactorySettings().enabled) store.pauseFor(undefined, 'off');
         // At the start the rooms are not up yet, and a one-time routine whose
@@ -522,7 +603,10 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
       const offDropped = onWakeDropped((item) => getRoutineStore()?.couldNotStart(item));
       const offClosed = onFolderClosed(() => files.changed());
       const sleep = (): void => files.sleep(true);
-      const wake = (): void => files.sleep(false);
+      const wake = (): void => {
+        files.sleep(false);
+        page.changed();
+      };
       powerMonitor.on('suspend', sleep);
       powerMonitor.on('resume', wake);
       off = () => {
@@ -533,6 +617,8 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
         powerMonitor.off('resume', wake);
         files.dispose();
         setFileWatch(null);
+        page.dispose();
+        setPageWatch(null);
         if (firstResume) clearTimeout(firstResume);
       };
     },

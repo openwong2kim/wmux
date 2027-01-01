@@ -53,7 +53,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, botWebApart, isOwnHermesEngine, type BotBinding, type BotProfile, type BotQuota, type BotStatus, type BotStatusUsage, type BotTrigger } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
-import { sanitizeConversationFolders, dmThreadId, inAnotherBotsDm, type RoomCard, type ThreadId } from '../../shared/room';
+import { sanitizeConversationFolders, dmThreadId, inAnotherBotsDm, type CardRoutineRun, type RoomCard, type ThreadId } from '../../shared/room';
 import { RUN_NOTES, WAKE_LIMITS, type RoutineRun, type WakeItem, type WakeReason } from '../../shared/wake';
 import type { BrainAdapter, BrainEvent, BrainImage } from '../deck/BrainAdapter';
 import { USAGE_LIMIT_UNKNOWN_HOLD_MS, findClaudeUsageLimitNotice, parseUsageLimitReset, usageLimitHoldEndsAt } from '../../shared/usageLimit';
@@ -92,6 +92,7 @@ import { WEB_ADDRESS_LIMITS, cutPages, noteCutPage, noteOwnerAddresses, noteOwne
 import { clearSources } from './botWeb';
 import { bringsFolders, readNoSearch, noteFoldersShown, saveConversationNotes, savedConversationFolders, answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, markConversationSaved, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
 import type { FilesForWake } from './fileWatch';
+import type { PageForWake } from './pageWatch';
 import { isAppAnswer } from './appAnswerCard';
 import { botHalted } from './botHalts';
 
@@ -403,6 +404,12 @@ export interface BotRuntimePorts {
   routineFiles?: (routineId: string, dueAt: number) => FilesForWake;
   /** The owner cut that turn: its files are not handed over again. */
   routineFilesCut?: (routineId: string, dueAt: number) => void;
+  /** What is new on the page of a `page` routine's wake `dueAt`
+   *  (pageWatch.ts): asked when nothing but the turn itself is left, as it then
+   *  counts as told once the turn ends. */
+  routinePage?: (routineId: string, dueAt: number) => PageForWake;
+  /** The owner cut that turn: the change is not handed over again. */
+  routinePageCut?: (routineId: string, dueAt: number) => void;
   /** The handoff a task wake answers (the one its tasks were started
    *  for), or null. */
   taskHandoff?: (item: WakeItem) => string | null;
@@ -1712,7 +1719,7 @@ export class BotRuntime {
    *  for any other. */
   private runOfWake(item: WakeItem): RoutineRun | null {
     const r = item.reason;
-    if (r.kind === 'routine') return { routineId: r.routineId, wakeId: item.id };
+    if (r.kind === 'routine') return { routineId: r.routineId, wakeId: item.id, ...(r.page ? { dueAt: r.dueAt } : {}) };
     if (r.kind === 'held_fanout') return r.routineRun ?? null;
     // The owner's answer to a question about a worker of such a run.
     if (r.kind === 'handoff') return ports.runOfAnswer?.(r.handoffId) ?? null;
@@ -1720,10 +1727,10 @@ export class BotRuntime {
   }
 
   /** The routine's run a wake belongs to, for its cards (RoomCard.routineRun). */
-  cardRoutineRun(item: WakeItem): { routineId: string; wakeId: string; title: string } | null {
+  cardRoutineRun(item: WakeItem): CardRoutineRun | null {
     const run = this.runOfWake(item);
     const title = run && ports.resolveRoutine?.(run.routineId)?.title;
-    return run && title ? { routineId: run.routineId, wakeId: run.wakeId, title } : null;
+    return run && title ? { routineId: run.routineId, wakeId: run.wakeId, title, ...(run.dueAt !== undefined ? { dueAt: run.dueAt } : {}) } : null;
   }
 
   /** The routine run whose own conversation the bot's turn is, with what that
@@ -1732,7 +1739,7 @@ export class BotRuntime {
     const run = this.running.get(botId)?.routineRun;
     if (!run) return null;
     const notes = RUN_NOTES.filter((n) => (n === 'noSearch' ? readNoSearch(botId) : conversationNoted(botId, n)));
-    return { routineId: run.routineId, wakeId: run.wakeId, ...(notes.length > 0 ? { notes } : {}) };
+    return { routineId: run.routineId, wakeId: run.wakeId, ...(run.dueAt !== undefined ? { dueAt: run.dueAt } : {}), ...(notes.length > 0 ? { notes } : {}) };
   }
 
   /** What else the run of a wake started, for a wake that is not the run
@@ -1754,7 +1761,7 @@ export class BotRuntime {
     }
   }
 
-  private prompt(profile: BotProfile, item: WakeItem, taskFiles: ReadonlyMap<string, WakeTaskFiles> = new Map(), files: Extract<FilesForWake, { ok: true }> | null = null): string {
+  private prompt(profile: BotProfile, item: WakeItem, taskFiles: ReadonlyMap<string, WakeTaskFiles> = new Map(), files: Extract<FilesForWake, { ok: true }> | null = null, page: Extract<PageForWake, { ok: true }> | null = null): string {
     const r = item.reason;
     let facts: Fact[] = [];
     let tasks: WakeTaskSummary[] = [];
@@ -1852,7 +1859,7 @@ export class BotRuntime {
       }
     }
     const runTasks = this.otherRunTasks(profile.id, item);
-    const prompt = buildWakePrompt({ ...extras, ...(runTasks ? { runTasks } : {}), ...(runTasks && this.wakeSignedIn(item) !== false ? { runSignedIn: true as const } : {}), item, profile, facts, tasks, handoff, taskParent, thread, routine, ...(files ? { routineFiles: files } : {}), roster, guestCards: this.wakeGuest(item) === true, ...(look !== undefined ? { look } : {}) });
+    const prompt = buildWakePrompt({ ...extras, ...(runTasks ? { runTasks } : {}), ...(runTasks && this.wakeSignedIn(item) !== false ? { runSignedIn: true as const } : {}), item, profile, facts, tasks, handoff, taskParent, thread, routine, ...(files ? { routineFiles: files } : {}), ...(page ? { routinePage: page } : {}), roster, guestCards: this.wakeGuest(item) === true, ...(look !== undefined ? { look } : {}) });
     // The other bots' jobs, where it tells of them, may be from a folder.
     for (const b of roster) {
       const from = b.job && prompt.includes(b.job) ? ports.jobFolders?.(b.botId) : null;
@@ -1881,9 +1888,11 @@ export class BotRuntime {
     // Also one started by new files, whatever the bot may do: their names are
     // somebody else's words.
     const files: FilesForWake | null = item.reason.kind === 'routine' && item.reason.files ? ports.routineFiles?.(item.reason.routineId, item.reason.dueAt) ?? { ok: false } : null;
+    // And one that a changed page started: what is new there is, too.
+    const ofPage = item.reason.kind === 'routine' && item.reason.page === true ? item.reason : null;
     // So does the result of a worker such a run started.
     const routineRun = this.runOfWake(item);
-    const cleanOwn = routineRun !== null && (((profile.web === true || files !== null) && profile.engine.kind === 'claude-sdk') || botWebApart(profile)) && !guestWake;
+    const cleanOwn = routineRun !== null && (((profile.web === true || files !== null || ofPage !== null) && profile.engine.kind === 'claude-sdk') || botWebApart(profile)) && !guestWake;
     const ownConversation = guestWake || this.googleWake(item) || look || cleanOwn;
     const own = isOwnHermesEngine(profile.engine);
     let ephemeral: LiveSession | null = null;
@@ -1918,8 +1927,8 @@ export class BotRuntime {
         return;
       }
       // Its folder was let go of, or its files were set aside, while it waited.
-      if (files && (!files.ok || !cleanOwn)) {
-        console.warn(`[factory] ${item.id} not run: its new files are not there any more`);
+      if ((files && (!files.ok || !cleanOwn)) || (ofPage && !cleanOwn)) {
+        console.warn(`[factory] ${item.id} not run: ${files ? 'its new files are not there any more' : 'its bot cannot be told of a page now'}`);
         if (run && this.deps.store.get(botId)) this.deps.store.mutateUsage(botId, (u) => { unrecordTurn(u, run.startedAt); });
         outcome = 'done';
         return;
@@ -2062,6 +2071,27 @@ export class BotRuntime {
         markConversation(botId, 'tainted');
         await noteConversationSaved(botId, ['connectedRead', ...(files.noSearch ? ['noSearch' as const] : [])], [files.folder]);
       }
+      // The same for what is new on a page: marked before it is asked for.
+      let page: Extract<PageForWake, { ok: true }> | null = null;
+      if (ofPage) {
+        if (!s.live.ephemeral) throw new Error('a changed page runs in a conversation of its own');
+        markConversation(botId, 'tainted');
+        await noteConversationSaved(botId, []);
+        const got: PageForWake = run?.interrupted ? { ok: false } : ports.routinePage?.(ofPage.routineId, ofPage.dueAt) ?? { ok: false };
+        if (run?.interrupted) {
+          outcome = 'interrupted';
+          return;
+        }
+        // Told meanwhile, or the bot may not use the web any more.
+        if (!got.ok) {
+          console.warn(`[factory] ${item.id} not run: nothing of its page is left to tell`);
+          giveBack();
+          unread = true;
+          outcome = 'done';
+          return;
+        }
+        page = got;
+      }
       // What a signed-in task's worker read reaches this conversation now,
       // a guest's conversation of its own included (a wake of unknown
       // provenance runs there; its marks are never saved). A wake that
@@ -2071,7 +2101,7 @@ export class BotRuntime {
       // My Hermes is not shown photos: the adapter says one was sent.
       const photos = this.wakePhotos(profile, item);
       const noted = maybeBefore && !this.unsavedMaybe.has(botId);
-      const prompt = ownPrompt ?? this.prompt(profile, item, await this.wakeTaskFiles(profile.id, item), files?.ok ? files : null) + photos.note;
+      const prompt = ownPrompt ?? this.prompt(profile, item, await this.wakeTaskFiles(profile.id, item), files?.ok ? files : null, page) + photos.note;
       // On disk before the words reach the engine.
       if (!noted && maybeSignedInNoted(botId)) await this.saveMaybe(botId);
       await saveConversationNotes(botId);
@@ -2380,6 +2410,8 @@ export class BotRuntime {
     } else if (outcome === 'interrupted') {
       this.deps.queue.interrupt(item.id);
       if (item.reason.kind === 'routine' && item.reason.files) ports.routineFilesCut?.(item.reason.routineId, item.reason.dueAt);
+      // Not when the off switch cut it: nobody saw that change then.
+      if (item.reason.kind === 'routine' && item.reason.page && !offSwitch) ports.routinePageCut?.(item.reason.routineId, item.reason.dueAt);
       // Cut by the off switch: reported like a turn a quit cut (R8).
       if (offSwitch) {
         emitBotHook({

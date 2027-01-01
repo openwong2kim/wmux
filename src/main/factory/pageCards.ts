@@ -1,0 +1,86 @@
+// ─── What the owner is told of a watched page (pageWatch.ts) ───────────────
+//
+// A card in the 1:1 with the bot, written by main: no bot is woken for it. The
+// one about the first look shows lines of the page, which are somebody else's
+// words: they stand fenced, and the card's mark makes a conversation that reads
+// it count as having read outside text. The notices are worded for the desktop
+// in roomFormat.ts.
+
+import type { BotRoutine, PAGE_FIRSTS, RoutinePageTrouble } from '../../shared/botRoutine';
+import { dmThreadId, type RoomCard } from '../../shared/room';
+import type { PageTold } from './pageWatch';
+import type { RoomWriter } from './roomWriter';
+import { fenceData } from './wakePrompt';
+
+export const PAGE_WHY: Readonly<Record<RoutinePageTrouble, string>> = {
+  elsewhere: 'It leads to another site now. Give the routine the new address if it is the right one.',
+  redirects: 'It leads from one address to the next without an end.',
+  sign_in: 'It asks for a sign-in, and wmux opens it without one.',
+  missing: 'There is no page at this address.',
+  status: 'The site answers with an error.',
+  not_text: 'It is no page of text.',
+  timeout: 'The site did not answer in time.',
+  private: 'The address is in a private network, which wmux does not open.',
+  unreachable: 'The site cannot be reached.',
+  scripts: 'Its words come from scripts, which only a browser runs, so there is nothing to compare.',
+  no_part: 'The phrase the watched part begins with is not on it.',
+  replaced: 'Another page stands at this address. Delete the routine and make it anew if the new page is the right one.',
+  long: 'It is too long to see whether a word is gone from it. Name a part of the page instead.',
+  address: 'Its address holds a saved key, or wmux does not open such an address.',
+  kept: 'What is remembered of it here cannot be read.',
+  newer: 'What is remembered of it is from a newer wmux, and this one does not write over it.',
+};
+
+type First = (typeof PAGE_FIRSTS)[number];
+/** What the first look found, as its card's `what`. */
+export const PAGE_FIRST: Readonly<Record<First, string>> = {
+  lines: '{count} lines are remembered. The bot is woken when a new one comes. Some of them:',
+  part: 'The part is remembered as it stands below. The bot is woken when it changes.',
+  comes: '"{word}" is not on it now. The bot is woken when it comes.',
+  comesThere: '"{word}" is on it already. The bot is woken only once it has gone and comes again.',
+  goes: '"{word}" is on it now. The bot is woken when it is gone.',
+  goesMissing: '"{word}" is not on it, so it cannot go. Check the word; the bot is woken once it has come and is gone again.',
+};
+export const PAGE_FIRST_CUT = 'The page is long: only its first part is read.';
+
+function firstOf(r: BotRoutine, word: boolean | undefined): First {
+  if (r.schedule.kind !== 'page' || word === undefined) return r.schedule.kind === 'page' && r.schedule.part !== undefined ? 'part' : 'lines';
+  return r.schedule.gone ? (word ? 'goes' : 'goesMissing') : word ? 'comesThere' : 'comes';
+}
+
+/** Throws when the card was not written: it is told again later. */
+export function tellOfPage(writer: Pick<RoomWriter, 'post'> | null, r: BotRoutine, bot: string, what: PageTold): void {
+  if (!writer) throw new Error('the rooms are not up');
+  const routine = r.title;
+  const said = ((): Pick<RoomCard, 'title' | 'body' | 'notice'> => {
+    switch (what.kind) {
+      case 'unreadable': return { title: `The page cannot be read: ${routine}`, body: PAGE_WHY[what.why], notice: { code: 'page.unreadable', args: { routine, why: what.why } } };
+      case 'busy': return { title: `The page changes often: ${routine}`, body: 'It woke the bot often enough for today. What else is new is kept and told with the next wake. Name a part of the page or a word to hear of less.', notice: { code: 'page.busy', args: { routine } } };
+      case 'bot_busy': return { title: `The pages of ${bot} change often`, body: 'Together they woke the bot often enough for today. What else is new is kept and told with the next wakes.', notice: { code: 'page.busyAll', args: { bot } } };
+      case 'anew': return { title: `The page is watched from now on: ${routine}`, body: 'What was remembered of it was lost. What changed on it before now is not told.', notice: { code: 'page.anew', args: { routine } } };
+      case 'stuck': return { title: `The page is not watched now: ${routine}`, body: 'wmux could not save or hand over what it found, several times in a row. Look for free space on the disk; it tries on by itself.', notice: { code: 'page.stuck', args: { routine } } };
+      case 'first': {
+        const first = firstOf(r, what.word);
+        const word = r.schedule.kind === 'page' ? r.schedule.word ?? '' : '';
+        const line = PAGE_FIRST[first].replace('{count}', String(what.count)).replace('{word}', () => word);
+        return {
+          title: `The page is watched: ${routine}`,
+          body: `${line}${what.cut ? ` ${PAGE_FIRST_CUT}` : ''}${what.some.length > 0 ? `\n\n${fenceData(what.some.join('\n'), '')}` : ''}`,
+          notice: { code: 'page.first', args: { routine, what: first, count: what.count, word, cut: what.cut ? 1 : 0 } },
+        };
+      }
+    }
+  })();
+  const res = writer.post({
+    workspaceId: r.workspaceId,
+    threadId: dmThreadId(r.botId),
+    kind: 'status',
+    actor: { kind: 'system' },
+    ...said,
+    refs: { routineId: r.id, botId: r.botId },
+    ...(what.kind === 'first' ? { marks: { botId: r.botId, conversation: `page:${r.id}`, tainted: true as const } } : {}),
+    // The same card again after a quit is no second one.
+    clientPostId: `page:${r.id}:${what.kind}:${what.at}`,
+  });
+  if (!res.ok) throw new Error(res.message);
+}

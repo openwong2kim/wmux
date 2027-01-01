@@ -159,8 +159,8 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
     case 'manual':
       return r.by === 'human' ? { kind: 'manual', by: 'human' } : null;
     case 'routine':
-      if (r.files !== undefined && r.files !== true) return null;
-      return boundedId(r.routineId) && Number.isSafeInteger(r.dueAt) ? { kind: 'routine', routineId: r.routineId, dueAt: r.dueAt as number, ...(r.files === true ? { files: true as const } : {}) } : null;
+      if ((r.files !== undefined && r.files !== true) || (r.page !== undefined && r.page !== true)) return null;
+      return boundedId(r.routineId) && Number.isSafeInteger(r.dueAt) ? { kind: 'routine', routineId: r.routineId, dueAt: r.dueAt as number, ...(r.files === true ? { files: true as const } : {}), ...(r.page === true ? { page: true as const } : {}) } : null;
     case 'mention':
       return boundedId(r.cardId) && boundedId(r.handoffId) && typeof r.fromBotId === 'string' && BOT_ID_RE.test(r.fromBotId)
         ? { kind: 'mention', cardId: r.cardId, handoffId: r.handoffId, fromBotId: r.fromBotId }
@@ -291,7 +291,7 @@ export function runOfFacts(factIds: readonly string[], of: (factId: string) => R
   const first = runs[0];
   if (!first || !runs.every((r) => r?.routineId === first.routineId && r.wakeId === first.wakeId)) return null;
   const notes = RUN_NOTES.filter((n) => runs.some((r) => r?.notes?.includes(n)));
-  return { routineId: first.routineId, wakeId: first.wakeId, ...(notes.length > 0 ? { notes } : {}) };
+  return { routineId: first.routineId, wakeId: first.wakeId, ...(first.dueAt !== undefined ? { dueAt: first.dueAt } : {}), ...(notes.length > 0 ? { notes } : {}) };
 }
 
 export function wakeQueuePath(wmuxDir: string): string {

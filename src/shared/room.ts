@@ -300,7 +300,8 @@ export interface RoomCard {
   routineRun?: CardRoutineRun;
 }
 
-export interface CardRoutineRun { routineId: string; wakeId: string; title: string }
+/** `dueAt`: of a run that a changed page started (RoutineRun.dueAt). */
+export interface CardRoutineRun { routineId: string; wakeId: string; title: string; dueAt?: number }
 
 export interface RoomSource { url: string; title: string }
 

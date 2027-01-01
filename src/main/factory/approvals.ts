@@ -139,7 +139,7 @@ import type { BotDirectoryApi } from './triggerEngine';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRecord } from './wakeTaint';
 import { guestSide } from './guestWorkspaces';
 import { CONTEXT_FENCE_INFO, PAYLOAD_FENCE_INFO, UNSHOWABLE, actContentKey, actTextProblem, bodyWithMarker, fencedLines, hidesText, normalizeActText, payloadHashOf } from './actPayload';
-import { FILES_MAY, nextSlot, routineAppNames, scheduleLabel } from './routines';
+import { FILES_MAY, PAGE_MAY, nextSlot, routineAppNames, scheduleLabel } from './routines';
 import type { OwnerCardProof } from './ownerAsked';
 import { actEffectId, actRowClaimed, draftUndecided, type ActEffect, type ActEffectStatus } from './actEffectStore';
 import type { IssueFacts, PullFacts } from './actExecutor';
@@ -723,8 +723,8 @@ function hhmm(at: number): string {
  *  title and the whole prompt, each fenced. Pure. */
 export function routineCardLines(r: ApprovalRoutine, o: { botId: string; botName: string; now: number; timeZone: string }): string[] {
   const s = r.schedule;
-  const next = s.kind === 'interval' ? `first run ${scheduleLabel(s).replace(/^every /, '')} after you approve` : s.kind === 'files' ? 'from now on' : `next run ${hhmm(nextSlot(s, o.now))}`;
-  const thread = s.kind === 'files' ? `your 1:1 with ${o.botName}` : !r.threadId || r.threadId === GENERAL_THREAD ? 'General' : r.threadId === dmThreadId(o.botId) ? `your 1:1 with ${o.botName}` : r.threadId;
+  const next = s.kind === 'interval' ? `first run ${scheduleLabel(s).replace(/^every /, '')} after you approve` : s.kind === 'files' || s.kind === 'page' ? 'from now on' : `next run ${hhmm(nextSlot(s, o.now))}`;
+  const thread = s.kind === 'files' || s.kind === 'page' ? `your 1:1 with ${o.botName}` : !r.threadId || r.threadId === GENERAL_THREAD ? 'General' : r.threadId === dmThreadId(o.botId) ? `your 1:1 with ${o.botName}` : r.threadId;
   return [
     '',
     r.apps?.length
@@ -732,9 +732,9 @@ export function routineCardLines(r: ApprovalRoutine, o: { botId: string; botName
       : `Approve to save this routine; Deny drops it. Each run wakes ${o.botName} afresh, with the prompt below as its instructions.`,
     '',
     `Schedule: ${scheduleLabel(s)} (${o.timeZone} time); ${next}`,
-    `Quiet hours: ${r.quietHours ? `${r.quietHours.start}–${r.quietHours.end} ${s.kind === 'files' ? '(new files wait until they end)' : '(runs inside it are skipped)'}` : 'none'}`,
+    `Quiet hours: ${r.quietHours ? `${r.quietHours.start}–${r.quietHours.end} ${s.kind === 'files' ? '(new files wait until they end)' : s.kind === 'page' ? '(the page is not looked at inside them)' : '(runs inside it are skipped)'}` : 'none'}`,
     `Runs in: ${thread}`,
-    ...(s.kind === 'files' ? [FILES_MAY] : []),
+    ...(s.kind === 'files' ? [FILES_MAY] : s.kind === 'page' ? [PAGE_MAY] : []),
     ...(r.apps?.length ? [`Reads: ${routineAppNames(r.apps)}`] : []),
     '',
     'Title:',
