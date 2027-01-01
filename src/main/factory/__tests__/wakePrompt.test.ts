@@ -471,9 +471,9 @@ describe('buildWakePrompt — what the room says now', () => {
   it('a monthly routine that runs on a later day is told which day it is for', () => {
     const due = Date.UTC(2026, 9, 31, 18);
     const routine = { routineId: 'r-abcdefgh', title: 'Month', prompt: 'Sum up the month.', schedule: 'monthly on the last day at 18:00' };
-    const at = (late: number, monthly = true) => buildWakePrompt({ item: { ...item({ kind: 'routine', routineId: 'r-abcdefgh', dueAt: due }), enqueuedAt: due + late }, profile, routine: { ...routine, ...(monthly ? { monthly: true as const } : {}) } });
+    const at = (late: number, monthly = true) => buildWakePrompt({ item: { ...item({ kind: 'routine', routineId: 'r-abcdefgh', dueAt: due }), enqueuedAt: due }, now: due + late, profile, routine: { ...routine, ...(monthly ? { monthly: true as const } : {}) } });
     expect(at(10 * 86_400_000)).toContain('It is for 2026-10-31, not for today');
-    // The next morning is another month.
+    // The next morning is another month, also for a wake that was queued in time.
     expect(at(15 * 3_600_000)).toContain('It is for 2026-10-31, not for today');
     expect(at(3_600_000)).not.toContain('not for today');
     expect(at(10 * 86_400_000, false)).not.toContain('not for today');

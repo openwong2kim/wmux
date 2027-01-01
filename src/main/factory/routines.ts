@@ -374,7 +374,7 @@ function parseStored(raw: unknown): StoredRoutine | null {
     createdAt: r.createdAt as number,
     updatedAt: r.updatedAt as number,
     ...(Number.isSafeInteger(r.lastFiredAt) ? { lastFiredAt: r.lastFiredAt as number } : {}),
-    ...(r.state === 'active' && schedule.kind !== 'files' && Number.isSafeInteger(r.nextDueAt) ? { nextDueAt: r.nextDueAt as number } : {}),
+    ...((r.state === 'active' ? schedule.kind !== 'files' : schedule.kind === 'monthly' && paused?.reason === 'park') && Number.isSafeInteger(r.nextDueAt) ? { nextDueAt: r.nextDueAt as number } : {}),
     ...(isClientId(r.clientRoutineId) ? { clientRoutineId: r.clientRoutineId } : {}),
     ...(r.author === 'owner' ? { author: 'owner' as const } : {}),
     ...(web ? { web } : {}),
@@ -857,7 +857,7 @@ export class RoutineStore {
       delete r.lastRun;
     }
     delete r.trouble;
-    r.updatedAt = now;
+    r.updatedAt = Math.max(now, r.updatedAt);
     this.dropQueued(r);
     if (r.state === 'done') {
       r.state = 'active';
@@ -1018,7 +1018,7 @@ export class RoutineStore {
     if (r.schedule.kind === 'once') {
       r.state = 'done';
       r.done = { reason: 'fired', at: now };
-      r.updatedAt = now;
+      r.updatedAt = Math.max(now, r.updatedAt);
       delete r.nextDueAt;
     }
     this.changed([r.botId]);
@@ -1074,7 +1074,7 @@ export class RoutineStore {
       // the owner's pause takes it over, so only the owner resumes it.
       const now = this.now();
       r.paused = { reason: 'owner', at: now };
-      r.updatedAt = now;
+      r.updatedAt = Math.max(now, r.updatedAt);
       this.card(r, party, 'Routine paused');
       this.changed([r.botId]);
     } else if (paused && r.state === 'done' && this.cancelDone(r)) {
@@ -1093,12 +1093,13 @@ export class RoutineStore {
     const now = this.now();
     r.state = 'paused';
     r.paused = { reason, at: now, ...(reason === 'stop' && stays ? { stays: true as const } : {}) };
-    r.updatedAt = now;
-    delete r.nextDueAt;
+    r.updatedAt = Math.max(now, r.updatedAt);
     const open = r.openRun !== undefined;
     const taken = this.dropQueued(r) > 0 || open;
-    // This month's run, taken back by a park: it counts from before it again.
-    if (taken && reason === 'park' && r.schedule.kind === 'monthly') r.paused.at = latestSlot(r.schedule, 0, now) - 1;
+    // A parked monthly one keeps its slot, this month's again when the park took
+    // its run back.
+    if (reason !== 'park' || r.schedule.kind !== 'monthly') delete r.nextDueAt;
+    else if (taken) r.nextDueAt = latestSlot(r.schedule, 0, now);
   }
 
   /** A paused routine runs no more: its wake still waiting in the queue or
@@ -1126,7 +1127,7 @@ export class RoutineStore {
     if (r.done?.reason !== 'fired' || this.dropQueued(r) === 0) return false;
     const now = this.now();
     r.done = { reason: 'missed', at: now };
-    r.updatedAt = now;
+    r.updatedAt = Math.max(now, r.updatedAt);
     return true;
   }
 
@@ -1134,9 +1135,9 @@ export class RoutineStore {
    *  routine whose time passed while paused is done as missed. */
   private resumeOne(r: StoredRoutine): void {
     const now = this.now();
-    const from = r.schedule.kind === 'monthly' && r.paused?.reason === 'park' ? Math.min(r.paused.at, now) : now;
+    const slot = r.schedule.kind === 'monthly' && r.paused?.reason === 'park' ? r.nextDueAt : undefined;
     delete r.paused;
-    r.updatedAt = now;
+    r.updatedAt = Math.max(now, r.updatedAt);
     if (r.schedule.kind === 'once' && r.schedule.at <= now) {
       r.state = 'done';
       r.done = { reason: 'missed', at: now };
@@ -1145,7 +1146,8 @@ export class RoutineStore {
       return;
     }
     r.state = 'active';
-    Object.assign(r, dueAfter(r.schedule, from));
+    Object.assign(r, slot === undefined ? dueAfter(r.schedule, now) : { nextDueAt: slot });
+    this.toLocal(r);
   }
 
   /** Pause every active routine of one bot (or of every bot) for `reason`.
@@ -1254,7 +1256,7 @@ export class RoutineStore {
         }
         r.state = 'done';
         r.done = { reason: ok ? 'fired' : 'missed', at: now };
-        r.updatedAt = now;
+        r.updatedAt = Math.max(now, r.updatedAt);
         delete r.nextDueAt;
         if (ok) {
           r.lastFiredAt = now;

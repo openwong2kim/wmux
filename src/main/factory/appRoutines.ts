@@ -160,7 +160,7 @@ export class AppRoutines implements AppRoutineRunner {
     // Taken from the bot, or its connection is switched off for a while.
     const away: Lost[] = r.apps.filter((id) => !apps.some((a) => a.id === id)).map((id) => ({ id, name: this.service(id)?.name ?? id, code: 'no_app' }));
     job.reading = true;
-    const out = await reader.read({ botId: job.botId, apps, question: r.prompt, routine: { quiet: r.schedule.kind === 'interval' && !job.manual, ...(r.schedule.kind === 'monthly' && this.now() - job.dueAt > LATE_MS ? { due: job.dueAt } : {}) } });
+    const out = await reader.read({ botId: job.botId, apps, question: r.prompt, routine: { quiet: r.schedule.kind === 'interval' && !job.manual, ...(r.schedule.kind === 'monthly' && (this.now() - job.dueAt > LATE_MS || new Date(this.now()).getDate() !== new Date(job.dueAt).getDate()) ? { due: job.dueAt } : {}) } });
     delete job.reading;
     // Used up also when it was stopped or brought nothing.
     if (out.costUsd !== undefined && this.deps.bot(job.botId)) {

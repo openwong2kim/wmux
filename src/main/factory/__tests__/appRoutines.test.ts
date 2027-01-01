@@ -219,6 +219,18 @@ describe('a routine that reads apps', () => {
     expect(r.cards.at(-1)!.notice?.code).toBe('app.reportLate');
   });
 
+  it('a monthly report that is read after midnight is for the month before', async () => {
+    const r = rig();
+    r.set({ schedule: { kind: 'monthly', day: 31, hour: 23, minute: 59 } });
+    const due = r.live.store.list()[0].nextDueAt!;
+    clock = due - MIN;
+    r.state.question = true;
+    await r.pass(MIN);
+    r.state.question = false;
+    await r.pass(5 * MIN);
+    expect(r.asked.at(-1)).toMatchObject({ routine: { due } });
+  });
+
   it('reports the rest when one app is missing, and names that one first', async () => {
     const r = rig();
     r.set();

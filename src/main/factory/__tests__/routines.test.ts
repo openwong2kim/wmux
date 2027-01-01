@@ -918,6 +918,28 @@ describe('monthly routines', () => {
     expect(r.store.get(made.routine.id)?.nextDueAt).toBe(at(2027, 2, 1));
   });
 
+  it('a park keeps the slot: one nobody had looked at yet, one over a restart, and none twice in another time zone', async () => {
+    const r = rig();
+    const made = set(r, A, { schedule: on(1) });
+    if (!made.ok) throw new Error(made.message);
+    // Due while the computer slept, parked before the first look.
+    clock = at(2026, 11, 1, 9, 1);
+    onBotLifecycle(r.store, A, 'parked');
+    await r.store.flush();
+    const again = r.make();
+    again.load();
+    clock = at(2026, 11, 1, 10);
+    onBotLifecycle(again, A, 'resumed');
+    expect(again.tick()).toHaveLength(1);
+    expect(again.get(made.routine.id)?.nextDueAt).toBe(at(2026, 12, 1));
+    // It ran, and the computer is 17 hours further west: November comes again there.
+    r.queued.at(-1)!.state = 'done';
+    clock = at(2026, 11, 1, 8);
+    onBotLifecycle(again, A, 'parked');
+    onBotLifecycle(again, A, 'resumed');
+    expect(again.get(made.routine.id)?.nextDueAt).toBe(at(2026, 12, 1));
+  });
+
   it('a slot that waits for its bot does not keep the timer busy, and is missed in the end', () => {
     const r = rig();
     if (!set(r, A, { schedule: on(1) }).ok) throw new Error('set');
@@ -1012,6 +1034,22 @@ describe('an older wmux', () => {
     expect(again.set({ botId: A, workspaceId: 'ws-1' }, { routineId: made.routine.id, title: 'x', prompt: 'y', schedule: hourly }).ok).toBe(true);
     await again.flush();
     expect([kinds(routinesPath(dir)), read(routinesMorePath(dir))]).toEqual([['interval'], []]);
+  });
+
+  it('two changes in one moment: the one that moved it still counts', async () => {
+    const r = rig();
+    const made = set(r);
+    if (!made.ok) throw new Error(made.message);
+    await r.store.flush();
+    const before = read(routinesPath(dir));
+    set(r, A, { routineId: made.routine.id, schedule: monthly });
+    set(r, A, { routineId: made.routine.id, schedule: monthly, title: 'Rent' });
+    r.store.pause({ kind: 'owner' }, made.routine.id, true);
+    await r.store.flush();
+    put(routinesPath(dir), before);
+    const again = r.make();
+    again.load();
+    expect(again.list()).toMatchObject([{ title: 'Rent', schedule: monthly, state: 'paused' }]);
   });
 
   it('while the new place cannot be written, the old one keeps the routine', async () => {
