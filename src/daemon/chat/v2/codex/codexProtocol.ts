@@ -12,7 +12,6 @@ import { utf8Bytes } from '../../../../shared/chatv2/limits';
 import type { ToolPreview, ToolPreviewLine } from '../../../../shared/chatv2/session';
 import { MAX_LINE_CHARS, MAX_PREVIEW_LINES } from '../../../../shared/chatv2/preview';
 import type { UserQuestion } from '../../../../shared/chatv2/userQuestion';
-import { TERMINAL_PROMPT_SUMMARY_MAX } from '../../../approvals/terminalPrompt';
 import { canBeShown, fieldLine, type ApprovalText } from '../approvalRequest';
 import type { PhoneFileEdit } from '../phoneRequest';
 import { asRecord } from '../claude/claudeProtocol';
@@ -192,17 +191,6 @@ export function changeSummary(changes: CodexFileChange[], cwd = ''): string {
     const path = change.movePath ? `${shownPath(change.path, cwd)} → ${shownPath(change.movePath, cwd)}` : shownPath(change.path, cwd);
     return `${path} +${additions} −${deletions}`;
   }).join(', ');
-}
-
-/**
- * The file-change card's line. Approve applies every change, so the line
- * lists every file (and a move's destination); a set whose line would be cut
- * on the card is refused rather than approved partly unseen.
- */
-export function fileChangeCard(changes: CodexFileChange[], cwd: string): { ok: true; summary: string } | { ok: false; reason: string } {
-  const summary = changeSummary(changes, cwd);
-  if (summary.length > TERMINAL_PROMPT_SUMMARY_MAX) return { ok: false, reason: `Codex asked to change ${changes.length} files at once, more than one card can list` };
-  return { ok: true, summary };
 }
 
 /** A content fingerprint of a change set: a card shown for one diff must not approve another. */
@@ -439,9 +427,9 @@ function stringList(value: unknown): string[] | null {
 
 /**
  * The card for `item/permissions/requestApproval`: only keys this driver can
- * show are granted, an unknown key refuses the request, and a profile whose
- * line would be cut on the card is refused, since the human must see every
- * path before allowing it.
+ * show are granted, and an unknown key refuses the request. `lines` is what
+ * the human sees, every path of it; `summary` is the one-line form, cut short
+ * where it is shown.
  */
 export function permissionsCard(permissions: unknown): PermissionsCard {
   const profile = asRecord(permissions);
@@ -487,9 +475,7 @@ export function permissionsCard(permissions: unknown): PermissionsCard {
     grant.network = { enabled: network.enabled };
   }
   if (!parts.length) return { ok: false, reason: 'empty permission profile' };
-  const summary = parts.join('; ');
-  if (summary.length > TERMINAL_PROMPT_SUMMARY_MAX) return { ok: false, reason: 'permission profile too long to show in full' };
-  return { ok: true, summary, lines, grant };
+  return { ok: true, summary: parts.join('; '), lines, grant };
 }
 
 // --- request_user_input ---------------------------------------------------

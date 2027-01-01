@@ -80,6 +80,7 @@ const KNOWN: ReadonlySet<string> = new Set<keyof ApprovalRequest>(['tool', 'text
 export function requestNotes(request: ApprovalRequest): string[] {
   const said = new Map<string, string>([
     ['loading', S.requestLoading], ['missing', S.requestMissing], ['unknown-field', S.requestUnknownField], ['may-carry-permissions', S.requestMayCarry], ['too-long', S.requestTooLong],
+    ['links-unchecked', S.requestLinksUnchecked],
   ]);
   const notes = (request.complete ? [] : request.incomplete ?? ['']).map((why) => said.get(why) ?? S.partOfRequest);
   if (Object.keys(request).some((key) => !KNOWN.has(key))) notes.push(S.partOfRequest);
@@ -110,7 +111,7 @@ export function endMatters(request: ApprovalRequest, text: string): boolean {
   const { tool, complete, incomplete, commandChars } = request;
   // What a connector sends cannot be taken back.
   if (tool === 'Permissions' || tool.startsWith('mcp__')) return true;
-  if (!complete && (incomplete ?? ['missing']).some((why) => why !== 'may-carry-permissions')) return true;
+  if (!complete && (incomplete ?? ['missing']).some((why) => why !== 'may-carry-permissions' && why !== 'links-unchecked')) return true;
   if (Object.keys(request).some((key) => !KNOWN.has(key))) return true;
   if (commandChars !== undefined && !text.slice(commandChars + 1).split('\n').every((line) => PLAIN_OPTION.test(line))) return true;
   const fields = requestFields(tool, text);

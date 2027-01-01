@@ -69,6 +69,26 @@ describe('boundEvent on an approval', () => {
     expect(new Set([plain, led('/w/b.md'), led('/w/c.md')].map((request) => request.digest)).size).toBe(3);
     expect(withLinks(plain, [])).toBe(plain);
   });
+
+  it('says when where the files lead was not known in time', () => {
+    const plain = approvalRequest({ tool: 'Write', text: '/w/a.md', incomplete: [] }, { requestId: '3' });
+    const late = withLinks(plain, [], true);
+    expect(late).toEqual({ ...plain, complete: false, incomplete: ['links-unchecked'], digest: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(late.digest).not.toBe(plain.digest);
+  });
+
+  it('cuts very many links, says so, and keeps the files that run by themselves', () => {
+    const plain = approvalRequest({ tool: 'Edit', text: 'Edit /w/0', incomplete: ['unknown-field'] }, { requestId: '3' });
+    const links = Array.from({ length: 1_000 }, (_, i) => ({ path: `/w/${i}`, leadsTo: `/srv/${i}` }));
+    const last = { path: '/w/last', leadsTo: '/srv/.git/hooks/pre-commit' };
+    const cut = withLinks(plain, [...links, last]);
+    expect(cut).toMatchObject({ complete: false, incomplete: ['unknown-field', 'missing'] });
+    expect(cut.links?.slice(0, 2)).toEqual([last, links[0]]);
+    expect(utf8Bytes(JSON.stringify(cut.links))).toBeLessThan(CHATV2_APPROVAL_REQUEST_BYTES + 1_000);
+    // The digest is of all of them.
+    expect(withLinks(plain, [...links, { ...last, path: '/w/other' }]).digest).not.toBe(cut.digest);
+    expect(withLinks(plain, [...links.slice(0, -1), { path: '/w/999', leadsTo: '/srv/x' }, last]).digest).not.toBe(cut.digest);
+  });
 });
 
 describe('a request too long to show', () => {

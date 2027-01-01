@@ -64,13 +64,13 @@ async function realPath(target: string, links = 0): Promise<{ path: string; exis
 /** `shown`: relative to the chat's folder when inside it, and with the file a link leads to. `paths`: as written, and really. `leadsTo`: the real one, through a link. `late`: the disk did not say in time. */
 interface Place { inside: boolean; exists: boolean | undefined; shown: string; paths: string[]; leadsTo?: string; late?: boolean }
 
-async function placeOf(file: string, cwd: string): Promise<Place> {
+async function placeOf(file: string, cwd: string, chat: Promise<string>): Promise<Place> {
   const target = path.resolve(cwd, file);
   const unknown: Place = { inside: false, exists: undefined, shown: pathText(file), paths: [file, target] };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), PATH_CHECK_MS); });
   try {
-    const found = await Promise.race([Promise.all([realPath(target), fs.realpath(cwd)]), late]);
+    const found = await Promise.race([Promise.all([realPath(target), chat]), late]);
     if (!found) return { ...unknown, late: true };
     if (!found[0]) return unknown;
     const [real, root] = [found[0], found[1]];
@@ -92,8 +92,8 @@ async function placeOf(file: string, cwd: string): Promise<Place> {
 type Links = NonNullable<ApprovalRequest['links']>;
 
 /** One file as one line: `Edit src/a.ts, +3 −1`, `Write src/a.ts, 40 lines, replaces the file`. */
-async function fileLine(edit: PhoneFileEdit, cwd: string): Promise<{ line: string; inside: boolean; paths: string[]; links: Links; late: boolean }> {
-  const [from, to] = await Promise.all([placeOf(edit.path, cwd), edit.movePath === undefined ? undefined : placeOf(edit.movePath, cwd)]);
+async function fileLine(edit: PhoneFileEdit, cwd: string, chat: Promise<string>): Promise<{ line: string; inside: boolean; paths: string[]; links: Links; late: boolean }> {
+  const [from, to] = await Promise.all([placeOf(edit.path, cwd, chat), edit.movePath === undefined ? undefined : placeOf(edit.movePath, cwd, chat)]);
   if (edit.unclear) Object.assign(from, { inside: false, exists: undefined, leadsTo: undefined });
   const verb = edit.kind === 'write' ? 'Write' : edit.kind === 'delete' ? 'Delete' : to ? 'Move' : 'Edit';
   const { added, removed } = edit;
@@ -124,11 +124,14 @@ export async function phoneRequest(
   cwd: string,
 ): Promise<PhoneRequest> {
   const { request, files } = decision;
-  const named = files ? await Promise.all(files.edits.map((edit) => fileLine(edit, cwd))) : [];
+  // The chat's folder, looked up once for all files. Each of them takes a failure for itself.
+  const chat = fs.realpath(cwd);
+  chat.catch(() => undefined);
+  const named = files ? await Promise.all(files.edits.map((edit) => fileLine(edit, cwd, chat))) : [];
   const asked = files ? [...named.map((file) => file.line), ...files.rest].join('\n') : request.text;
   const { text, whole } = nativeText(asked);
   const paths = named.flatMap((file) => file.paths);
-  const away = named.some((file) => !file.inside) || (decision.folder !== undefined && !(await placeOf(decision.folder, cwd)).inside);
+  const away = named.some((file) => !file.inside) || (decision.folder !== undefined && !(await placeOf(decision.folder, cwd, chat)).inside);
   return {
     // One line: a break is a mark there, not nothing.
     summary: (files ? asked : decision.summary).slice(0, 1_000).trim().replace(/\n/g, ' ↵ ').replace(/\t/g, ' '),

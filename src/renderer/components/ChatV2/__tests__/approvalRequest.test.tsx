@@ -584,6 +584,14 @@ describe('what the card shows', () => {
     expect([q('[data-destructive]'), q('[data-leads-to]')]).toEqual([null, null]);
   });
 
+  it('says when where linked files lead could not be checked, and may be allowed as before', async () => {
+    const request = asks(JSON.stringify({ file_path: '/repo/notes.md', content: 'x' }, null, 2), { tool: 'Write', complete: false, incomplete: ['links-unchecked'] });
+    await show(request);
+    expect(notes()).toEqual(['Where linked files lead could not be checked.']);
+    expect(endMatters(request, request.text)).toBe(false);
+    expect(step()).toBe('allow');
+  });
+
   it('looks for a destructive command in all of the text once it is there', async () => {
     const long = `${'echo a\n'.repeat(60)}rm -rf build`;
     onReadBody.mockResolvedValueOnce({ text: long });
