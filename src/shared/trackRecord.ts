@@ -225,6 +225,31 @@ function weekFor(data: TrackRecordData, at: number): TrackWeek {
   return week;
 }
 
+/** `all` in order, with one week where there are two of it: an older build began
+ *  another one after a change of the time zone. */
+export function joinWeeks(all: readonly TrackWeek[]): TrackWeek[] {
+  const out: TrackWeek[] = [];
+  for (const w of [...all].sort((a, b) => a.weekStart - b.weekStart)) {
+    const into = out[out.length - 1];
+    if (!into || !sameWeek(into.weekStart, w.weekStart)) {
+      out.push(w);
+      continue;
+    }
+    for (const r of w.rows) {
+      const row = into.rows.find((x) => x.workspaceId === r.workspaceId && x.agent === r.agent);
+      if (row) for (const k of TRACK_COUNTER_KEYS) row[k] += r[k];
+      else if (into.rows.length < MAX_ROWS_PER_WEEK) into.rows.push(r);
+    }
+    into.interruptions.decisions += w.interruptions.decisions;
+    into.interruptions.approvals += w.interruptions.approvals;
+    into.slowest = [...into.slowest, ...w.slowest].sort((a, b) => b.ms - a.ms).slice(0, MAX_SLOWEST);
+    into.missedStalls = [...into.missedStalls, ...w.missedStalls].sort((a, b) => b.ms - a.ms).slice(0, MAX_MISSED);
+    into.questions = [...into.questions, ...w.questions].sort((a, b) => a.at - b.at).slice(-MAX_QUESTIONS);
+    if (w.doneTouches) into.doneTouches = [...(into.doneTouches ?? []), ...w.doneTouches].slice(-MAX_DONE_TOUCHES);
+  }
+  return out;
+}
+
 /** Add to one workspace-and-agent row of the week holding `at`. */
 export function bumpRow(
   data: TrackRecordData,

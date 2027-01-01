@@ -385,7 +385,7 @@ function parseStored(raw: unknown): StoredRoutine | null {
     createdAt: r.createdAt as number,
     updatedAt: r.updatedAt as number,
     ...(Number.isSafeInteger(r.lastFiredAt) ? { lastFiredAt: r.lastFiredAt as number } : {}),
-    ...((r.state === 'active' ? schedule.kind !== 'files' : schedule.kind === 'monthly' && paused?.reason === 'park') && Number.isSafeInteger(r.nextDueAt) ? { ...(isTimed(schedule) ? dueOn(schedule, r.nextDueAt as number) : {}), ...(schedule.kind === 'daily' && typeof r.dueDay === 'string' && /^\d{4}-\d\d-\d\d$/.test(r.dueDay) ? { dueDay: r.dueDay } : {}) } : {}),
+    ...((r.state === 'active' ? schedule.kind !== 'files' : schedule.kind === 'monthly' && paused?.reason === 'park') && Number.isSafeInteger(r.nextDueAt) ? { ...(isTimed(schedule) ? { nextDueAt: r.nextDueAt as number } : {}), ...(schedule.kind === 'daily' && typeof r.dueDay === 'string' && /^\d{4}-\d\d-\d\d$/.test(r.dueDay) ? { dueDay: r.dueDay } : {}) } : {}),
     ...(isClientId(r.clientRoutineId) ? { clientRoutineId: r.clientRoutineId } : {}),
     ...(r.author === 'owner' ? { author: 'owner' as const } : {}),
     ...(web ? { web } : {}),
@@ -590,7 +590,8 @@ export class RoutineStore {
 
   /** The next slot of a daily one, and of a monthly one that is still to come, is
    *  at the local time here, also when it was worked out in another time zone.
-   *  Returns whether it moved. */
+   *  A daily slot without its day is from an older build and stays where it is:
+   *  the day it was meant for cannot be told here. Returns whether it moved. */
   private toLocal(r: StoredRoutine): boolean {
     const { schedule } = r;
     if (r.nextDueAt === undefined) return false;
