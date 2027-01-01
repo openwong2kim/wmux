@@ -86,6 +86,12 @@ describe('the wiring\'s wake context', () => {
       expect(tail(group, B.id)).toEqual({ cards: [], truncated: false, hiddenGuestCards: 0 });
       expect(tail(group, A)).toMatchObject({ cards: [{ title: '분기 실적 정리해줘' }], truncated: true });
       expect(tail(work, B.id)).toMatchObject({ cards: [{ title: 'Q3 work opened' }] });
+      // Called in: what called it and its own words there, and nothing else.
+      writer.append({ workspaceId: 'ws-1', threadId: group, kind: 'status', actor: { kind: 'bot', workspaceId: 'ws-1', botId: A }, title: 'B, CHECK THE TOTAL', refs: { botIds: [B.id] } });
+      writer.append({ workspaceId: 'ws-1', threadId: group, kind: 'status', actor: { kind: 'bot', workspaceId: 'ws-1', botId: B.id }, title: 'WHICH TOTAL?' });
+      writer.append({ workspaceId: 'ws-1', threadId: group, kind: 'status', actor: { kind: 'bot', workspaceId: 'ws-1', botId: A }, title: 'A AGAIN' });
+      expect(readThreadTail!('ws-1', group, 10, { dmReader: B.id })!.cards.map((c) => c.title)).toEqual(['B, CHECK THE TOTAL', 'WHICH TOTAL?']);
+      expect(JSON.stringify(wakeContext!(B, items[1]))).not.toMatch(/Q3|A AGAIN/);
       members.push(B.id);
       expect(JSON.stringify(wakeContext!(B, items[1]))).toContain('A REPLY ABOUT Q3');
     } finally {

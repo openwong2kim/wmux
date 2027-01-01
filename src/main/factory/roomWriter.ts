@@ -820,11 +820,12 @@ function cardInvolves(c: Pick<RoomCard, 'actor' | 'refs' | 'kind'>, botId: strin
   return (c.actor.kind === 'bot' && c.actor.botId === botId) || c.refs?.botId === botId || c.refs?.botIds?.includes(botId) === true;
 }
 
-/** One of main's cards that repeats words of a conversation or of work: a
- *  handoff's title, the owner's answer, what a worker reported. Pure. */
+/** What main's own notices are about. A card about anything else (a handoff, a
+ *  task, a routine, an approval) repeats words of the conversation it is in. */
+const NOTICE_REFS: ReadonlySet<string> = new Set(['pr', 'issue', 'headSha', 'url', 'check', 'factId', 'botId', 'botIds']);
+
 function repeatsWords(c: Pick<RoomCard, 'refs'>): boolean {
-  const r = c.refs;
-  return !!(r?.handoffId || r?.taskId || r?.decisionId || r?.threadId || r?.requestCardId);
+  return Object.keys(c.refs ?? {}).some((k) => !NOTICE_REFS.has(k));
 }
 
 export class RoomWriter {
@@ -1323,6 +1324,8 @@ export class RoomWriter {
           const read = f !== t && !seen.includes(f) && reads(f, [...seen, t]);
           return { closed: !read, read };
         }
+        // A PR's or an issue's thread is the room's.
+        if (f !== GENERAL_THREAD && !groupThreadGroup(f)) return { closed: false, read: true };
         return { closed: false, read: this.readsGroup(workspaceId, f, botId, f === work?.from ? work.at : undefined) };
       });
       return started.length === 0 || started.some((x) => x.read) || (everyRoom && !started.some((x) => x.closed));
@@ -1330,7 +1333,9 @@ export class RoomWriter {
     return (t) => reads(t);
   }
 
-  /** Which cards a bot does not read (none: no reader, nothing hidden). In a
+  /** Which cards a bot does not read (none: no reader, nothing hidden). Called
+   *  into a group chat it is not in, it gets there, while that turn runs, what
+   *  called it and its own cards. In a
    *  `general` that is or was a group chat, a bot that does not read it gets
    *  its own cards, those that name it, and main's that repeat nobody's words. */
   private hiddenFrom(workspaceId: string, botId: string | undefined, turnThread: ThreadId | null | undefined): (c: RoomCard) => boolean {
@@ -1340,7 +1345,10 @@ export class RoomWriter {
     const always = this.readsGeneral(workspaceId, botId, 0);
     const since = always || this.readsGeneral(workspaceId, botId, Infinity);
     return (c) => {
-      if (c.threadId !== GENERAL_THREAD) return hidden(c.threadId) !== null;
+      if (c.threadId !== GENERAL_THREAD) {
+        const why = hidden(c.threadId);
+        return why !== null && !(why === 'group' && c.threadId === turnThread && cardInvolves(c, botId));
+      }
       if (always || (since && this.readsGeneral(workspaceId, botId, c.at))) return false;
       return !cardInvolves(c, botId) && (c.actor.kind !== 'system' || isGuestSourcedCard(c) || repeatsWords(c));
     };
@@ -1359,7 +1367,8 @@ export class RoomWriter {
    *  guest's words by accident in a turn whose work may merge. */
   /** `dmReader`: a bot reading; another bot's 1:1, a group chat it is not in
    *  and work those started without it are left out (threadHidden), but for
-   *  the work thread its running turn is in (`turnThread`).
+   *  the work thread its running turn is in (`turnThread`), or what names it
+   *  and its own in the group chat that turn is in.
    *  `owner`: the owner's view; owner-only cards (OWNER_ONLY_CARD_KINDS)
    *  are left out of every other read. */
   read(workspaceId: string, opts: { threadId?: ThreadId; sinceSeq?: number; limit?: number; guests?: boolean; dmReader?: string; turnThread?: ThreadId | null; changes?: boolean; owner?: boolean } = {}): { cards: RoomCard[]; nextSinceSeq: number; hasMore: boolean } {

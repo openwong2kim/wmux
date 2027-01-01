@@ -1623,12 +1623,37 @@ describe('whose thread a bot reads', () => {
     expect(titles(handleRoomRead({ workspaceId: 'ws1' }, OPERATOR, r.s.deps))).toEqual(whole);
   });
 
-  it('a running turn in a group chat does not make its bot a reader of it', () => {
+  it('a bot called into a group chat it is not in reads there what called it and its own cards, while that turn runs', () => {
     const r = rooms();
+    const closed = { code: 'not_yours', message: 'a group chat is read only by the bots in it' };
     r.say(GROUP, 'plum for the group');
     r.s.wake.thread = GROUP;
-    expect(r.read(r.out, GROUP)).toMatchObject({ code: 'not_yours', message: 'a group chat is read only by the bots in it' });
+    expect(r.read(r.out, GROUP)).toMatchObject(closed);
     expect(r.all(r.out)).toEqual([]);
+    r.say(GROUP, 'plum for the third to check', r.one, { botIds: [r.out.id] });
+    r.say(GROUP, 'plum asks the third', r.out);
+    r.say(GROUP, 'plum says two', r.two);
+    const own = ['plum for the third to check', 'plum asks the third'];
+    expect([titles(r.read(r.out, GROUP)), r.all(r.out), r.find(r.out)]).toEqual([own, own, own]);
+    r.s.wake.thread = null;
+    expect(r.read(r.out, GROUP)).toMatchObject(closed);
+    expect([r.all(r.out), r.find(r.out)]).toEqual([[], []]);
+  });
+
+  it('whom a card is for is main\'s to settle: a ref in a bot\'s post makes no bot a reader', async () => {
+    const r = rooms();
+    r.main(WORK, 'plum opened', { threadId: `dm:${r.one.id}` });
+    for (const refs of [{ botId: r.out.id }, { botIds: [r.out.id] }]) {
+      expect(await handleRoomPost({ kind: 'status', title: 'plum', threadId: WORK, refs }, asBot(r.one), r.s.deps)).toMatchObject({ ok: true });
+    }
+    expect(r.read(r.out, WORK)).toMatchObject({ code: 'not_yours', message: 'work another bot\'s 1:1 or a group chat started is read only by the bots that take part in it' });
+  });
+
+  it('a bot reads the owner\'s answer to its proposal in a General group chat it is not in', async () => {
+    const r = rooms('general');
+    const card = r.s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'proposal', actor: as(r.out), title: 'plum the report', state: 'open' })!;
+    expect(await handleRoomResolve({ workspaceId: 'ws1', cardId: card.id, resolution: 'decline' }, OPERATOR, r.s.deps)).toMatchObject({ ok: true });
+    expect(r.all(r.out)).toEqual(['plum the report', 'Resolved: plum the report']);
   });
 
   it('in a General that is a group chat, a bot that is not in it reads main\'s cards, its own and those to it', () => {
@@ -1638,9 +1663,11 @@ describe('whose thread a bot reads', () => {
     r.say('general', 'plum to the third', null, { botIds: [r.out.id] });
     r.say('general', 'plum says the third', r.out);
     r.main('general', 'plum from wmux', { pr: 3 });
+    r.main('general', 'Routine missed: plum the invoice', { routineId: 'r-1', botId: r.one.id });
+    r.main('general', 'Approved: plum', { approvalId: 'a-1', pr: 3 });
     const own = ['plum to the third', 'plum says the third', 'plum from wmux'];
     expect([r.all(r.out), r.find(r.out), titles(r.read(r.out, 'general'))]).toEqual([own, own, own]);
-    expect(r.all(r.two)).toHaveLength(5);
+    expect(r.all(r.two)).toHaveLength(7);
   });
 
   it('work a 1:1 or a group chat started is read by the bots that take part in it', () => {
@@ -1711,7 +1738,11 @@ describe('whose thread a bot reads', () => {
     on(handoff({}), task());
     for (const t of [WORK, 'task:t-1'] as ThreadId[]) expect(reads(r.out, t)).toMatchObject({ ok: true });
     r.s.ports.groups = { byThread: (_ws, t) => (t === 'general' ? { ...r.group, threadId: 'general' } : null) };
-    for (const t of [WORK, 'task:t-1'] as ThreadId[]) expect(reads(r.out, t)).toMatchObject({ code: 'not_yours', message: why });
+    expect(reads(r.out, WORK)).toMatchObject({ code: 'not_yours', message: why });
+    // A row does not tell a task of General from one of no thread; one of a PR is the room's.
+    expect(reads(r.out, 'task:t-1')).toMatchObject({ ok: true });
+    on(handoff({}), task('pr:github.com/acme/app#12'));
+    expect(reads(r.out, 'task:t-1')).toMatchObject({ ok: true });
     r.s.ports.groups = { byThread: () => null, roomGroupUntil: () => 50 };
     expect(reads(r.out, WORK)).toMatchObject({ code: 'not_yours', message: why });
     r.s.ports.groups = { byThread: () => null, roomGroupUntil: () => 49 };

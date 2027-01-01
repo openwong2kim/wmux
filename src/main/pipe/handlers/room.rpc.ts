@@ -172,8 +172,10 @@ export function workRecord(threadId: ThreadId, ports: { task: (id: string) => Pi
   if (threadId.startsWith('task:')) {
     const d = ports.task(id)?.dispatch;
     if (d?.origin.kind !== 'bot') return null;
-    // A row names no thread for one started in General.
-    return { bots: d.origin.botId ? [d.origin.botId] : [], from: taskOriginThread(d.threadId) ?? GENERAL_THREAD };
+    // A row names no thread for one started in General: that is not told from
+    // one started in none.
+    const from = taskOriginThread(d.threadId);
+    return { bots: d.origin.botId ? [d.origin.botId] : [], ...(from ? { from } : {}) };
   }
   const h = threadId.startsWith('handoff:') ? ports.handoff(id) : null;
   if (!h) return null;
@@ -411,7 +413,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
   const refs = sanitizeRefs(p.refs);
   // Whom a card is for is main's to settle (mentions below), never a ref;
   // nor is the request a thread answers (main links it on the opening hop).
-  if (refs) { delete refs.botIds; delete refs.requestCardId; }
+  if (refs) { delete refs.botIds; delete refs.botId; delete refs.requestCardId; }
   const mentions = p.mentions === undefined ? undefined : parseMentions(p.mentions);
   if (mentions === null) return refusal('invalid', `mentions must be at most ${ROOM_LIMITS.MENTIONS_MAX} bot ids`);
 
@@ -820,7 +822,9 @@ export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: 
   const turnThread = caller.kind === 'bot' && ws === caller.bot.workspaceId ? runningWakeThread(deps.ports(), caller.bot.botId) : null;
   if (caller.kind === 'bot' && threadId) {
     const hidden = writer.threadHidden(ws, threadId, caller.bot.botId, turnThread);
-    if (hidden) return refusal('not_yours', NOT_YOURS[hidden]);
+    // Called into a group chat it is not in: what called it and its own cards.
+    const called = hidden === 'group' && writer.find(ws, (c) => c.threadId === threadId, { dmReader: caller.bot.botId, turnThread }) !== null;
+    if (hidden && !called) return refusal('not_yours', NOT_YOURS[hidden]);
   }
   if (p.markThroughSeq !== undefined) {
     if (caller.kind !== 'operator') return refusal('operator_only', 'only the owner records a read position');
@@ -1005,7 +1009,8 @@ export async function handleRoomResolve(raw: unknown, ctx: RpcContext | undefine
     actor: { kind: 'human' },
     title: `Resolved: ${card.title}`,
     body: resolution,
-    refs: { ...(card.refs?.handoffId ? { handoffId: card.refs.handoffId } : {}) },
+    // The bot whose card it answers reads it wherever that card is.
+    refs: { ...(card.refs?.handoffId ? { handoffId: card.refs.handoffId } : {}), ...(card.actor.kind === 'bot' ? { botId: card.actor.botId } : {}) },
     // It repeats the card's title: as guest-sourced as that card.
     ...(isGuestSourcedCard(card) ? { origin: 'guest' as const } : {}),
     ...(card.marks ? { marks: card.marks } : {}),

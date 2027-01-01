@@ -402,8 +402,8 @@ export function threadTail(writer: RoomWriter | null, workspaceId: string, threa
   // dispatch said there) reads none of its cards.
   const dmOf = opts.dmReader === undefined ? null : dmThreadBot(threadId);
   if (dmOf !== null && dmOf !== opts.dmReader) return { cards: [], truncated: false, hiddenGuestCards: 0 };
-  // The same goes for a group chat the bot is not in (RoomWriter.read); work
-  // it is woken in it reads.
+  // Of a group chat the bot is not in it reads what called it and its own
+  // cards (RoomWriter.read); work it is woken in it reads.
   const as = opts.dmReader === undefined ? {} : { dmReader: opts.dmReader, turnThread: threadId };
   const page = writer.read(workspaceId, { threadId, limit: n, guests, ...as });
   // Older cards exist when the page is full and one came before it (guest
@@ -888,9 +888,9 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
   });
   setFactoryRoomPorts(roomPorts);
 
-  const contextPorts = (dmReader: string): WakeContextPorts => ({
+  const contextPorts = (dmReader: string, turnThread?: ThreadId): WakeContextPorts => ({
     cards: (workspaceId, threadId, limit, sinceSeq) => wakeRoomCards(getRoomWriter(), workspaceId, threadId, limit, sinceSeq, dmReader),
-    findCard: (workspaceId, match) => getRoomWriter()?.find(workspaceId, match, { dmReader }) ?? null,
+    findCard: (workspaceId, match) => getRoomWriter()?.find(workspaceId, match, { dmReader, turnThread }) ?? null,
     // Another bot's 1:1 stays out of this too.
     ownerWordsElsewhere: (workspaceId) => {
       const c = getRoomWriter()?.find(workspaceId, (x) => x.kind === 'human' && x.actor.kind === 'human' && !inAnotherBotsDm(x.threadId, dmReader));
@@ -913,7 +913,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
     taskHandoff: (item) => taskWakeHandoff(item.reason, (id) => getTaskLedger().get(id)),
     readThreadTail: (workspaceId, threadId, n, opts) => threadTail(getRoomWriter(), workspaceId, threadId, n, opts),
     wakeGuest: (item) => getWakeTaint()?.wakeGuest(item) ?? 'unknown',
-    wakeContext: (profile, item, renewedAt) => ({ ...wakeContext(contextPorts(profile.id), profile, item, renewedAt), startedBefore: startedBefore(item) }),
+    wakeContext: (profile, item, renewedAt) => ({ ...wakeContext(contextPorts(profile.id, item.threadId), profile, item, renewedAt), startedBefore: startedBefore(item) }),
     wakeImages: (profile, item) => wakeImagesOf(getRoomWriter(), getRoomAttachmentStore(), profile, item),
     offerFreshRun: (profile, item, conversation) => offerFreshRun(getRoomWriter(), profile, item, conversation),
     ownerWords: (item) => ownerWordsOf(item, getRoomWriter(), (id) => getHandoffRouter()?.get(id), getWakeQueue()?.list?.() ?? []),

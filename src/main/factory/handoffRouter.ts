@@ -458,7 +458,8 @@ export interface HandoffRouterOptions {
  *  request a thread answers). */
 function callerRefs(value: unknown): ReturnType<typeof sanitizeRefs> {
   const refs = sanitizeRefs(value);
-  if (refs) delete refs.requestCardId;
+  // Nor whom a card is for: that is main's to settle.
+  if (refs) { delete refs.requestCardId; delete refs.botId; delete refs.botIds; }
   return refs && Object.keys(refs).length > 0 ? refs : undefined;
 }
 
