@@ -70,6 +70,7 @@ and no paid plan: the free plan takes 100,000 requests a day.
 | The relay lacks one of its own secrets | `npx wrangler secret list` shows the names it has. Set the missing one. |
 | The key and the app do not match | The relay holds a sandbox key and the app is a production one, or the other way round; or `APNS_TOPIC` is another app's. See step 3 above. |
 | Apple did not accept the relay's key | `APNS_KEY_P8`, `APNS_KEY_ID` and `APNS_TEAM_ID` do not belong together. |
+| The relay could not reach Apple | Set `APNS_KEY_P8` again from the whole `.p8` file. If it was right, Apple did not answer: try later. |
 | The iPhone has to register again | Open wmux on it once. |
 
 ## Good to know
@@ -81,7 +82,8 @@ and no paid plan: the free plan takes 100,000 requests a day.
   It is sent to the address you entered it for and nowhere else, so another
   address asks for it again.
 - **What others see:** the text of a notification is encrypted for your iPhone.
-  The relay and Apple see the phone's push address, the time and the size. What
+  The relay and Apple see the phone's push address, the time, the size, and a
+  short id that says what kind it is and which pane or request it belongs to. What
   the lock screen shows while agents run, counts and this computer's name, is
   readable to both.
 - **Off for a while:** the switch **Notify a locked iPhone**. **For good:**

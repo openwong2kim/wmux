@@ -30,10 +30,16 @@ describe('the push relay\'s calls through main', () => {
       ['daemon.push.relaySave', { relayUrl: 'https://mine.example', relaySecret: SECRET }, {}],
       ['daemon.push.relaySave', { relayUrl: 'https://mine.example' }, {}],
       ['daemon.push.relaySetOn', { on: false }, {}],
-      ['daemon.push.relayTest', {}, { timeoutMs: 60_000 }],
+      ['daemon.push.relayTest', {}, { timeoutMs: 120_000 }],
     ]);
     stop();
     expect(handlers.size).toBe(0);
+  });
+
+  it('tells an older daemon from one that does not answer', async () => {
+    registerPushRelayHandlers(() => client());
+    rpc.mockRejectedValueOnce(new Error('Unknown method: daemon.push.relayStatus'));
+    expect(await handlers.get(IPC.PUSH_RELAY_STATUS)!({})).toBe('older-daemon');
   });
 
   it('★ a save that fails logs no secret', async () => {

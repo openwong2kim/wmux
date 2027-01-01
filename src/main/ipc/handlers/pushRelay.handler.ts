@@ -4,8 +4,8 @@ import { PUSH_RELAY_RPC } from '../../../shared/pushRelay';
 import type { DaemonClient } from '../../DaemonClient';
 import { wrapHandler } from '../wrapHandler';
 
-/** Each phone is waited for in turn, up to about 11 seconds. */
-const TEST_TIMEOUT_MS = 60_000;
+/** One send may be ahead of the test, and each phone is waited for in turn (up to 12 seconds). */
+const TEST_TIMEOUT_MS = 120_000;
 
 /**
  * Settings › Remote & phone › Phone notifications: passes each call to the
@@ -19,7 +19,13 @@ export function registerPushRelayHandlers(getDaemonClient: () => DaemonClient | 
       const client = getDaemonClient();
       if (!client?.isConnected) throw new Error('the background service is not connected');
       const args = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
-      return client.rpc(method, pick(args), timeoutMs === undefined ? {} : { timeoutMs });
+      try {
+        return await client.rpc(method, pick(args), timeoutMs === undefined ? {} : { timeoutMs });
+      } catch (err) {
+        // An older daemon, kept while panes run in it, does not know the calls.
+        if (channel === IPC.PUSH_RELAY_STATUS && err instanceof Error && /Unknown method/.test(err.message)) return 'older-daemon';
+        throw err;
+      }
     }));
     return channel;
   };

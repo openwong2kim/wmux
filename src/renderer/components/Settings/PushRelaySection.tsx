@@ -30,7 +30,7 @@ const sameAddress = (a: string, b: string): boolean => {
 export function PushRelaySection() {
   const t = useT();
   const locale = useStore((s) => s.locale);
-  const [status, setStatus] = useState<PushRelayStatus | 'loading' | 'unreachable'>('loading');
+  const [status, setStatus] = useState<PushRelayStatus | 'older-daemon' | 'loading' | 'unreachable'>('loading');
   const [open, setOpen] = useState<'edit' | 'remove' | null>(null);
   const [refused, setRefused] = useState<Refusal | null>(null);
   const [test, setTest] = useState<PushTestAnswer | 'sending' | 'unreachable' | null>(null);
@@ -41,9 +41,13 @@ export function PushRelaySection() {
   const latest = useRef(0);
   const read = useCallback(async () => {
     const mine = ++latest.current;
-    let next: PushRelayStatus | 'unreachable' = 'unreachable';
-    try { next = await window.electronAPI.pushRelay.status(); } catch { /* said below */ }
-    if (mine === latest.current) setStatus(next);
+    try {
+      const next = await window.electronAPI.pushRelay.status();
+      if (mine === latest.current) setStatus(next);
+    } catch {
+      // What was known stays: a dialog may be open on it, half filled in.
+      if (mine === latest.current) setStatus((was) => (typeof was === 'object' ? was : 'unreachable'));
+    }
   }, []);
   useEffect(() => {
     void read();
@@ -52,6 +56,8 @@ export function PushRelaySection() {
     return () => { latest.current = -1; window.removeEventListener('focus', again); };
   }, [read]);
 
+  // A test asks the relay there was when it began.
+  const testRun = useRef(0);
   const change = async (call: () => Promise<PushRelayChange>): Promise<Refusal | null> => {
     setBusy(true);
     latest.current++;
@@ -59,12 +65,15 @@ export function PushRelaySection() {
     setBusy(false);
     if (!answer.ok) return answer.reason;
     setStatus(answer.status);
+    testRun.current++;
     setTest(null);
     return null;
   };
   const sendTest = async (): Promise<void> => {
+    const mine = ++testRun.current;
     setTest('sending');
-    setTest(await window.electronAPI.pushRelay.test().catch(() => 'unreachable' as const));
+    const answer = await window.electronAPI.pushRelay.test().catch(() => 'unreachable' as const);
+    if (mine === testRun.current) setTest(answer);
   };
 
   const known = typeof status === 'object' ? status : null;
@@ -77,10 +86,11 @@ export function PushRelaySection() {
     <SettingsSection id="pushrelay" title={t('settings.push.title')} data-testid="push-relay">
       {status === 'loading' && <SettingNote>{t('settings.push.loading')}</SettingNote>}
       {status === 'unreachable' && <SettingNote>{t('settings.push.unreachable')}</SettingNote>}
+      {status === 'older-daemon' && <SettingNote>{t('settings.push.olderService')}</SettingNote>}
       {known && !relay && (
         <SettingRow
           label={t(known.off === 'unreadable' ? 'settings.push.unreadable' : 'settings.push.none')}
-          description={known.off === 'unreadable' ? t('settings.push.unreadableDesc') : undefined}
+          description={known.killSwitch ? t('settings.push.killSwitch') : known.off === 'unreadable' ? t('settings.push.unreadableDesc') : undefined}
         >
           <span className="flex items-center gap-1.5">
             {known.off === 'unreadable' ? remove : steps}
@@ -90,11 +100,11 @@ export function PushRelaySection() {
       )}
       {known && relay && (
         <>
-          <SettingRow label={t('settings.push.switch')} description={t(known.off === 'kill-switch' ? 'settings.push.killSwitch' : 'settings.push.switchDesc')}>
+          <SettingRow label={t('settings.push.switch')} description={t(known.killSwitch ? 'settings.push.killSwitch' : 'settings.push.switchDesc')}>
             <Switch
               data-testid="push-relay-switch"
-              checked={known.on && known.off !== 'kill-switch'}
-              disabled={busy || known.off === 'kill-switch'}
+              checked={known.on && !known.killSwitch}
+              disabled={busy || known.killSwitch}
               onCheckedChange={(on) => { void change(() => window.electronAPI.pushRelay.setOn(on)).then(setRefused); }}
             />
           </SettingRow>
@@ -106,7 +116,7 @@ export function PushRelaySection() {
             </span>
           </SettingRow>
           <SettingRow label={t('settings.push.test')} description={t('settings.push.testDesc')}>
-            <Button variant="secondary" size="md" data-testid="push-relay-test" disabled={known.off !== null || busy || test === 'sending'} onClick={() => void sendTest()}>
+            <Button variant="secondary" size="md" data-testid="push-relay-test" disabled={known.killSwitch || known.off !== null || busy || test === 'sending'} onClick={() => void sendTest()}>
               {t(test === 'sending' ? 'settings.push.test.sending' : 'settings.push.test.send')}
             </Button>
           </SettingRow>

@@ -16,6 +16,8 @@ import type { RelayAddress } from './RelaySettings';
 
 /** Give up on the relay rather than hold a slot indefinitely. */
 export const RELAY_TIMEOUT_MS = 5_000;
+/** A person's test waits longer than the relay itself waits for Apple (10 s), to hear which of the two is silent. */
+export const RELAY_TEST_TIMEOUT_MS = 12_000;
 
 /** One retry, jittered, for a transport blip or a 5xx. Never more. */
 export const RELAY_RETRY_BASE_MS = 400;
@@ -120,8 +122,14 @@ export class RelayTransport {
    * `onDropped` is called instead of `run` when a full queue gives this entry
    * up, so a caller that reports a result always has one. `spare` marks an
    * entry older than it looks (a second try): it never costs another its place.
+   * `first` is a person's own test: next in line, and never given up.
    */
-  enqueue(run: () => Promise<void>, opts: { yields?: boolean; spare?: boolean; onDropped?: () => void } = {}): void {
+  enqueue(run: () => Promise<void>, opts: { yields?: boolean; spare?: boolean; first?: boolean; onDropped?: () => void } = {}): void {
+    if (opts.first) {
+      this.queue.unshift({ run, yields: false });
+      void this.drain();
+      return;
+    }
     const yields = opts.yields === true;
     const yielding = this.queue.filter((item) => item.yields).length;
     if (opts.spare && (this.queue.length >= RELAY_QUEUE_CAP || (yields && yielding >= RELAY_YIELDING_CAP))) {
@@ -244,7 +252,7 @@ export class RelayTransport {
     const relay = this.relay();
     if (!relay || !(opts.test || this.mayAsk)) return null;
     this.state.noteAsked(relay.relayUrl);
-    let status = await this.postOnce(relay, routePath, body);
+    let status = await this.postOnce(relay, routePath, body, opts.test ? RELAY_TEST_TIMEOUT_MS : RELAY_TIMEOUT_MS);
     if (!opts.test && (status === null || status >= 500)) {
       await this.sleep(
         RELAY_RETRY_BASE_MS + Math.floor(jitterSeed(this.now()) * RELAY_RETRY_JITTER_MS),
@@ -293,6 +301,7 @@ export class RelayTransport {
     relay: RelayAddress,
     routePath: string,
     body: Record<string, unknown>,
+    timeoutMs = RELAY_TIMEOUT_MS,
   ): Promise<number | null> {
     const url = `${relay.relayUrl.replace(/\/+$/, '')}${routePath}`;
     this.lastAnswer = null;
@@ -306,7 +315,7 @@ export class RelayTransport {
         body: JSON.stringify(body),
         // A redirect off the pinned host would carry the bearer secret with it.
         redirect: 'manual',
-        signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       this.lastAnswer = await readAnswer(res);
       return res.status;

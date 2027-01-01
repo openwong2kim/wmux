@@ -451,7 +451,8 @@ declare global {
       };
       /** The push relay of one's own (shared/pushRelay.ts). Rejects when the daemon does not answer. */
       pushRelay: {
-        status: () => Promise<PushRelayStatus>;
+        /** `older-daemon`: one from before this setting still runs the panes. */
+        status: () => Promise<PushRelayStatus | 'older-daemon'>;
         /** Without a secret the saved one stays, if the address does. */
         save: (relayUrl: string, relaySecret?: string) => Promise<PushRelayChange>;
         setOn: (on: boolean) => Promise<PushRelayChange>;

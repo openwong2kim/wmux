@@ -3218,7 +3218,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // The push relay of one's own (Settings › Remote & phone). The secret goes out with `save` only.
 (electronAPI as Record<string, unknown>).pushRelay = {
-  status: () => ipcRenderer.invoke(IPC.PUSH_RELAY_STATUS) as Promise<PushRelayStatus>,
+  status: () => ipcRenderer.invoke(IPC.PUSH_RELAY_STATUS) as Promise<PushRelayStatus | 'older-daemon'>,
   save: (relayUrl: string, relaySecret?: string) =>
     ipcRenderer.invoke(IPC.PUSH_RELAY_SAVE, { relayUrl, relaySecret }) as Promise<PushRelayChange>,
   setOn: (on: boolean) => ipcRenderer.invoke(IPC.PUSH_RELAY_SET_ON, { on }) as Promise<PushRelayChange>,

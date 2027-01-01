@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PUSH_RELAY_RPC, type PushRelayChange, type PushRelayStatus, type PushTestAnswer } from '../../../shared/pushRelay';
 import { PushRelayState } from '../PushRelayState';
-import { PushSender, type PushTarget } from '../PushSender';
+import { PUSH_QUEUE_CAP, PushSender, type PushTarget } from '../PushSender';
 import { RelaySettings } from '../RelaySettings';
 import { registerPushRelayRpc } from '../pushRelayRpc';
 
@@ -93,7 +93,7 @@ describe('the app\'s calls about the push relay', () => {
 
   it('a saved relay is used at once, and a switch off holds at once', async () => {
     const d = daemon([answer(200, 'apns')]);
-    expect(await d.call<PushRelayStatus>(PUSH_RELAY_RPC.status)).toEqual({ off: 'no-relay', source: null, relayUrl: null, on: true });
+    expect(await d.call<PushRelayStatus>(PUSH_RELAY_RPC.status)).toEqual({ off: 'no-relay', source: null, relayUrl: null, on: true, killSwitch: false });
     expect(await d.test()).toMatchObject({ results: null });
     expect(await d.save({ relayUrl: MINE, relaySecret: SECRET })).toMatchObject({ ok: true, status: { off: null, source: 'settings', relayUrl: MINE } });
     expect(await d.sender.deliver({ title: 't', body: 'b' })).toEqual([{ deviceId: 'mina', result: 'delivered' }]);
@@ -112,7 +112,7 @@ describe('the app\'s calls about the push relay', () => {
     const d = daemon([answer(200, 'apns')]);
     await d.save({ relayUrl: MINE, relaySecret: SECRET });
     vi.stubEnv('WMUX_PUSH', '0');
-    expect(await d.call<PushRelayStatus>(PUSH_RELAY_RPC.status)).toMatchObject({ off: 'kill-switch' });
+    expect(await d.call<PushRelayStatus>(PUSH_RELAY_RPC.status)).toMatchObject({ killSwitch: true });
     expect(await d.test()).toMatchObject({ results: null });
     expect(d.sent).toHaveLength(0);
   });
@@ -190,6 +190,19 @@ describe('the test', () => {
     await d.save({ relayUrl: MINE, relaySecret: SECRET });
     expect((await d.test()).results).toEqual([{ deviceId: 'mina', name: "mina's iPhone", result: 'failed', status: null }]);
     expect(d.sent).toHaveLength(1);
+  });
+
+  it('★ goes before what waits, and a full queue does not cost it its place', async () => {
+    const d = daemon([answer(200, 'apns')]);
+    await d.save({ relayUrl: MINE, relaySecret: SECRET });
+    const go = d.hold();
+    const order: string[] = [];
+    const inFlight = d.sender.deliver({ title: 't', body: 'b' }).then(() => order.push('in flight'));
+    const waiting = Array.from({ length: PUSH_QUEUE_CAP + 2 }, () => d.sender.deliver({ title: 't', body: 'b' }).then((r) => { if (r) order.push('waiting'); }));
+    const test = d.test().then(({ results }) => order.push(`test ${results?.[0].result}`));
+    go();
+    await Promise.all([inFlight, test, ...waiting]);
+    expect(order.slice(0, 3)).toEqual(['in flight', 'test delivered', 'waiting']);
   });
 
   it('is empty with no phone registered', async () => {

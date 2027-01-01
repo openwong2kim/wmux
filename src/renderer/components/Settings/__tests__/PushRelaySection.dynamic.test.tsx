@@ -7,15 +7,15 @@ import { en } from '../../../i18n/locales/en';
 import { PushRelaySection } from '../PushRelaySection';
 
 const MINE = 'https://mine.example';
-const NONE: PushRelayStatus = { off: 'no-relay', source: null, relayUrl: null, on: true };
-const SET: PushRelayStatus = { off: null, source: 'settings', relayUrl: MINE, on: true };
+const NONE: PushRelayStatus = { off: 'no-relay', source: null, relayUrl: null, on: true, killSwitch: false };
+const SET: PushRelayStatus = { off: null, source: 'settings', relayUrl: MINE, on: true, killSwitch: false };
 const words = en as Record<string, string>;
 const say = (key: string): string => words[`settings.push.${key}`];
 
 let container: HTMLDivElement;
 let root: Root;
 const api = {
-  status: vi.fn<() => Promise<PushRelayStatus>>(),
+  status: vi.fn<() => Promise<PushRelayStatus | 'older-daemon'>>(),
   save: vi.fn<(url: string, secret?: string) => Promise<PushRelayChange>>(),
   setOn: vi.fn<(on: boolean) => Promise<PushRelayChange>>(),
   remove: vi.fn<() => Promise<PushRelayChange>>(),
@@ -32,7 +32,7 @@ const type = async (id: string, value: string): Promise<void> => {
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
 };
-const show = async (status: PushRelayStatus | Error): Promise<void> => {
+const show = async (status: PushRelayStatus | 'older-daemon' | Error): Promise<void> => {
   if (status instanceof Error) api.status.mockRejectedValue(status);
   else api.status.mockResolvedValue(status);
   await act(async () => root.render(<PushRelaySection />));
@@ -97,7 +97,7 @@ describe('Settings › Remote & phone › Phone notifications', () => {
   });
 
   it('a relay from the environment can be switched off or replaced, not removed', async () => {
-    await show({ off: null, source: 'environment', relayUrl: 'https://env.example', on: true });
+    await show({ off: null, source: 'environment', relayUrl: 'https://env.example', on: true, killSwitch: false });
     expect(container.textContent).toContain(say('fromEnvironment').replace('{url}', 'https://env.example'));
     expect(at('remove')).toBeNull();
     await click('edit');
@@ -111,7 +111,7 @@ describe('Settings › Remote & phone › Phone notifications', () => {
     expect(api.setOn).toHaveBeenCalledExactlyOnceWith(false);
     expect(at<HTMLButtonElement>('test')!.disabled).toBe(true);
     await act(async () => root.render(null));
-    await show({ ...SET, off: 'kill-switch' });
+    await show({ ...SET, killSwitch: true });
     expect(at<HTMLButtonElement>('switch')!.disabled).toBe(true);
     expect(at('switch')!.getAttribute('aria-checked')).toBe('false');
     expect(container.textContent).toContain(say('killSwitch'));
@@ -151,7 +151,7 @@ describe('Settings › Remote & phone › Phone notifications', () => {
   });
 
   it('a saved relay that cannot be read can be entered anew or removed', async () => {
-    await show({ off: 'unreadable', source: null, relayUrl: null, on: false });
+    await show({ off: 'unreadable', source: null, relayUrl: null, on: false, killSwitch: false });
     expect(container.textContent).toContain(say('unreadable'));
     await click('remove');
     api.remove.mockResolvedValue({ ok: true, status: NONE });
@@ -166,5 +166,40 @@ describe('Settings › Remote & phone › Phone notifications', () => {
     api.status.mockResolvedValue(SET);
     await act(async () => { window.dispatchEvent(new Event('focus')); });
     expect(container.textContent).toContain(MINE);
+  });
+
+  it('★ a read that fails while the dialog is open leaves it, and what was typed', async () => {
+    await show(NONE);
+    await click('edit');
+    await type('url', MINE);
+    await type('secret', 'half');
+    api.status.mockRejectedValue(new Error('RPC timeout'));
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(at<HTMLInputElement>('url')!.value).toBe(MINE);
+    expect(at<HTMLInputElement>('secret')!.value).toBe('half');
+  });
+
+  it('★ an answer to a test of the relay before the change is not shown', async () => {
+    await show(SET);
+    let answer: (a: PushTestAnswer) => void = () => undefined;
+    api.test.mockReturnValueOnce(new Promise((r) => { answer = r; }));
+    await click('test');
+    expect(at<HTMLButtonElement>('test')!.disabled).toBe(true);
+    api.save.mockResolvedValue({ ok: true, status: { ...SET, relayUrl: 'https://other.example' } });
+    await click('edit');
+    await type('url', 'https://other.example');
+    await type('secret', 'other');
+    await click('save');
+    await act(async () => { answer({ at: Date.now(), results: [{ deviceId: 'a', name: 'Mina', result: 'failed', status: null }] }); });
+    expect(at('results')!.textContent).toBe('');
+    expect(at<HTMLButtonElement>('test')!.disabled).toBe(false);
+  });
+
+  it('WMUX_PUSH=0 is said before anybody enters a relay, and an older service is named', async () => {
+    await show({ ...NONE, killSwitch: true });
+    expect(container.textContent).toContain(say('killSwitch'));
+    await act(async () => root.render(null));
+    await show('older-daemon');
+    expect(container.textContent).toContain(say('olderService'));
   });
 });

@@ -214,7 +214,7 @@ export class PushSender {
             throw err; // The queue logs it and goes on.
           }
         },
-        { yields: opts.yields === true, onDropped: () => resolve(null) },
+        { yields: opts.yields === true, first: opts.test === true, onDropped: () => resolve(null) },
       );
     });
   }
