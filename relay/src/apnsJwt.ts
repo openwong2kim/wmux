@@ -18,6 +18,10 @@
  */
 export const TOKEN_SLOT_MS = 30 * 60 * 1000;
 
+/** How far ahead of the clock a cached token may be dated. Apple refuses one
+ *  from the future, so this only covers a clock corrected by a moment. */
+const CLOCK_SLACK_MS = 5_000;
+
 const slotOf = (now: number): number => Math.floor(now / TOKEN_SLOT_MS) * TOKEN_SLOT_MS;
 
 export interface ApnsSigningConfig {
@@ -32,8 +36,12 @@ export interface ApnsSigningConfig {
 export interface ApnsTokenProvider {
   /** Returns a cached token when one is fresh, otherwise signs a new one. */
   getToken(now?: number): Promise<string>;
-  /** Drops the cached token so the next call re-signs (used after a 403 from APNs). */
-  invalidate(): void;
+  /**
+   * Apple refused this token: the next call signs a new one, dated now rather
+   * than to the half hour, which would state the refused time again. Without a
+   * token, whichever is cached. One that was replaced already is left alone.
+   */
+  invalidate(token?: string): void;
 }
 
 function base64UrlEncode(bytes: ArrayBuffer | Uint8Array): string {
@@ -119,6 +127,7 @@ export function createApnsTokenProvider(config: ApnsSigningConfig): ApnsTokenPro
   let keyPromise: Promise<CryptoKey> | null = null;
   let cached: { token: string; issuedAtMs: number } | null = null;
   let inFlight: Promise<string> | null = null;
+  let dateNow = false;
 
   async function sign(issuedAtMs: number): Promise<string> {
     if (keyPromise === null) {
@@ -131,25 +140,28 @@ export function createApnsTokenProvider(config: ApnsSigningConfig): ApnsTokenPro
     const key = await keyPromise;
     const token = await signApnsJwt(key, config, issuedAtMs);
     cached = { token, issuedAtMs };
+    dateNow = false;
     return token;
   }
 
   return {
     async getToken(now = Date.now()): Promise<string> {
-      const slot = slotOf(now);
-      // One half hour newer is fine too: a request that took its time before the
-      // change, and asks after it, must not bring the old token back.
-      if (cached !== null && (cached.issuedAtMs === slot || cached.issuedAtMs === slot + TOKEN_SLOT_MS)) return cached.token;
+      const ahead = cached === null ? 0 : cached.issuedAtMs - now;
+      if (cached !== null && ahead <= CLOCK_SLACK_MS && (ahead > 0 || slotOf(cached.issuedAtMs) === slotOf(now))) {
+        return cached.token;
+      }
       // Collapse a thundering herd of concurrent requests onto one signature.
       if (inFlight === null) {
-        inFlight = sign(slot).finally(() => {
+        inFlight = sign(dateNow ? now : slotOf(now)).finally(() => {
           inFlight = null;
         });
       }
       return inFlight;
     },
-    invalidate(): void {
+    invalidate(token?: string): void {
+      if (token !== undefined && cached?.token !== token) return;
       cached = null;
+      dateNow = true;
     },
   };
 }

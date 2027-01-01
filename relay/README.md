@@ -122,8 +122,8 @@ also when `RELAY_SHARED_SECRET` is set: whoever set that meant the relay to be
 private.
 
 To end the service, `wrangler deploy --env public --var RELAY_ACCESS:ended`.
-Every request then gets `403 service-ended`, and daemons stop sending and ask
-again once a day.
+Every `/push` and `/live` then gets `403 service-ended`, whatever it contains, and
+daemons stop sending and ask again once a day. `/health` still answers 200.
 
 Verify:
 
@@ -205,7 +205,7 @@ Returns `{"ok":true}`. Says nothing about configuration or traffic.
 **Provider-token caching.** Apple accepts a token for one hour and rate-limits
 issuing new ones, so the signed JWT is cached in isolate memory and dated to the
 start of its half hour (`TOKEN_SLOT_MS`): all isolates then state the same time
-and change over together. Isolate recycling costs one re-sign. A 403 with
+and change over together. The one signed after a refusal is dated to the moment. Isolate recycling costs one re-sign. A 403 with
 `ExpiredProviderToken` or `InvalidProviderToken` drops the cache and retries the
 push exactly once, so a clock jump degrades one request rather than every
 request until the isolate recycles.
@@ -221,13 +221,18 @@ approximate:
 
 | Counted | Limit | Without a receipt only |
 | --- | --- | --- |
-| one device token | 30 | |
+| one device token | 30 with a receipt, and 30 more without | |
 | one sender address (an IPv6 /64 counts as one) | 20 | yes |
 | one IPv6 /48 | 60 | yes |
 | everyone together | 600 | yes |
 
-A sender whose device tokens Apple keeps refusing is paused for ten minutes. A
-410 does not count toward that: the token was good once.
+The shared allowance is asked last, so what another limit refuses does not use it
+up. A sender whose device tokens Apple keeps refusing is paused for ten minutes.
+A 410 does not count toward that: the token was good once.
+
+The sender's address is the `cf-connecting-ip` header, which Cloudflare sets and a
+caller cannot. Run the public mode on Cloudflare only. The limits are applied
+after the body is read, because the receipt is in it; the body is at most 8 KiB.
 
 **What a notification's reader can rely on.** The envelope is sealed to the
 phone's public key, and is not signed by the sender. Whoever knows a phone's

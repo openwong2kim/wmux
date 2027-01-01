@@ -130,11 +130,35 @@ describe('createApnsTokenProvider — reuse window', () => {
     expect(await p.getToken(SLOT + TOKEN_SLOT_MS)).not.toBe(t0);
   });
 
-  it('a request from just before the change does not bring the old token back', async () => {
+  it('★ after a refusal the next token is dated now, not to the same half hour', async () => {
     const p = provider();
-    const next = await p.getToken(SLOT + TOKEN_SLOT_MS);
+    const now = SLOT + 1_234_000;
+    const refused = await p.getToken(now);
+    p.invalidate(refused);
+    const next = await p.getToken(now);
+    expect(decodeJwtPart(next.split('.')[1]).iat).toBe(now / 1000);
+    // Kept to the end of the half hour, and then back to the common time.
     expect(await p.getToken(SLOT + TOKEN_SLOT_MS - 1)).toBe(next);
-    expect(await p.getToken(SLOT + TOKEN_SLOT_MS + 1)).toBe(next);
+    const after = await p.getToken(SLOT + TOKEN_SLOT_MS + 5000);
+    expect(decodeJwtPart(after.split('.')[1]).iat).toBe((SLOT + TOKEN_SLOT_MS) / 1000);
+  });
+
+  it('a refusal of a token that was replaced already changes nothing', async () => {
+    const p = provider();
+    const refused = await p.getToken(SLOT);
+    p.invalidate(refused);
+    const next = await p.getToken(SLOT + 1000);
+    p.invalidate(refused);
+    expect(await p.getToken(SLOT + 2000)).toBe(next);
+  });
+
+  it('★ a token dated ahead of the clock is kept for a few seconds only', async () => {
+    const p = provider();
+    const t0 = await p.getToken(SLOT);
+    expect(await p.getToken(SLOT - 5_000)).toBe(t0);
+    const t1 = await p.getToken(SLOT - 5_001);
+    expect(t1).not.toBe(t0);
+    expect(decodeJwtPart(t1.split('.')[1]).iat).toBe((SLOT - TOKEN_SLOT_MS) / 1000);
   });
 
   it('★ isolates that start at different times state the same issue time', async () => {

@@ -443,12 +443,6 @@ async function authorizeAndParse(
     return { ok: false, res: json(413, { ok: false, reason: 'body-too-large' }, 'relay') };
   }
 
-  if (env.RELAY_ACCESS === 'ended') {
-    // Not a 410: older daemons read any 410 as Apple's word on the token.
-    logEvent({ event: 'reject', status: 403, reason: 'service-ended' });
-    return { ok: false, res: json(403, { ok: false, reason: 'service-ended' }, 'relay') };
-  }
-
   // Configuration is checked BEFORE the caller is judged: an unconfigured relay
   // has no secret to compare against, and answering 401 there would tell a
   // prober that the deployment exists but is unfinished.
@@ -499,10 +493,11 @@ async function handleLive(req: Request, env: RelayEnv, startedAt: number): Promi
 
   let result: { status: number; reason?: string; apnsId?: string };
   try {
-    result = await forwardLiveToApns(env, await tokenProvider.getToken(now), validated.value, now);
+    const token = await tokenProvider.getToken();
+    result = await forwardLiveToApns(env, token, validated.value, now);
     if (result.status === 403 && result.reason !== undefined && TOKEN_RETRY_REASONS.has(result.reason)) {
-      tokenProvider.invalidate();
-      result = await forwardLiveToApns(env, await tokenProvider.getToken(now), validated.value, now);
+      tokenProvider.invalidate(token);
+      result = await forwardLiveToApns(env, await tokenProvider.getToken(), validated.value, now);
     }
   } catch (err) {
     const reason = err instanceof Error && err.name === 'TimeoutError' ? 'apns-timeout' : 'apns-unreachable';
@@ -561,17 +556,20 @@ async function admit(
   if (!known) {
     const paused = badTokens.secondsLeft(sender, now);
     if (paused > 0) return { ok: false, res: tooMany('paused', paused) };
-    // The narrowest first: a request one limit refuses does not count toward
-    // the next.
-    const fits = await allowed(env.ADDRESS_LIMIT, sender.address, false)
-      && (sender.network === undefined || await allowed(env.NETWORK_LIMIT, sender.network, false))
-      && await allowed(env.TOTAL_LIMIT, 'all', false);
-    if (!fits) return { ok: false, res: tooMany('rate-limited', LIMIT_RETRY_SECONDS) };
+    if (!(await allowed(env.ADDRESS_LIMIT, sender.address, false))
+      || (sender.network !== undefined && !(await allowed(env.NETWORK_LIMIT, sender.network, false)))) {
+      return { ok: false, res: tooMany('rate-limited', LIMIT_RETRY_SECONDS) };
+    }
   }
   // Counted apart, so that requests without a receipt never use up the
   // allowance of the daemon that has one.
   const key = `${known ? 'known' : 'new'}:${await tokenKey(push.apnsDeviceToken)}`;
-  if (!(await allowed(env.TOKEN_LIMIT, key, known))) return { ok: false, res: tooMany('rate-limited', LIMIT_RETRY_SECONDS) };
+  // The shared allowance is asked last, by requests every other limit let
+  // through. A refused request counts toward no later limit, so neither one
+  // sender nor many requests for one phone can use up what all new senders share.
+  if (!(await allowed(env.TOKEN_LIMIT, key, known)) || !(known || await allowed(env.TOTAL_LIMIT, 'all', false))) {
+    return { ok: false, res: tooMany('rate-limited', LIMIT_RETRY_SECONDS) };
+  }
   return { ok: true, sender, receiptLeft };
 }
 
@@ -602,14 +600,15 @@ async function handlePush(req: Request, env: RelayEnv, startedAt: number): Promi
 
   let result: { status: number; reason?: string; apnsId?: string };
   try {
-    result = await forwardToApns(env, await tokenProvider.getToken(now), validated.value, now);
+    const token = await tokenProvider.getToken();
+    result = await forwardToApns(env, token, validated.value, now);
 
     // A cached token can outlive its welcome if Apple rotates or the isolate's
     // clock drifted. Re-sign once rather than failing every push until the
     // isolate recycles.
     if (result.status === 403 && result.reason !== undefined && TOKEN_RETRY_REASONS.has(result.reason)) {
-      tokenProvider.invalidate();
-      result = await forwardToApns(env, await tokenProvider.getToken(now), validated.value, now);
+      tokenProvider.invalidate(token);
+      result = await forwardToApns(env, await tokenProvider.getToken(), validated.value, now);
     }
   } catch (err) {
     const reason = err instanceof Error && err.name === 'TimeoutError' ? 'apns-timeout' : 'apns-unreachable';
@@ -667,6 +666,13 @@ export default {
     }
     if (req.method !== 'POST') {
       return json(405, { ok: false, reason: 'method-not-allowed' }, 'relay');
+    }
+
+    // Before anything about the request is looked at: whoever asks is told.
+    if (env.RELAY_ACCESS === 'ended') {
+      // Not a 410: older daemons read any 410 as Apple's word on the token.
+      logEvent({ event: 'reject', status: 403, reason: 'service-ended' });
+      return json(403, { ok: false, reason: 'service-ended' }, 'relay');
     }
 
     try {

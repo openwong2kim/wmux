@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import worker, { resetRelayStateForTests, type RelayEnv } from '../src/index';
-import { BAD_TOKENS_PER_ADDRESS, BAD_TOKEN_WINDOW_MS, BadTokenPause, PAUSE_MS, senderOf, type RateLimiter } from '../src/limits';
+import { BAD_TOKENS_PER_ADDRESS, BAD_TOKEN_WINDOW_MS, BadTokenPause, LIMITER_NAMES, PAUSE_MS, senderOf, type RateLimiter } from '../src/limits';
 import { RECEIPT_RENEW_SECONDS, RECEIPT_TTL_SECONDS, signReceipt } from '../src/receipt';
 
 const RECEIPT_SECRET = 'receipt-secret-for-tests-0123456789ab';
@@ -92,6 +92,18 @@ async function send(
   };
 }
 
+/** wrangler.toml by section, without comments; repeated ones are joined. */
+function wranglerSections(): Map<string, string> {
+  const sections = new Map<string, string>([['', '']]);
+  let name = '';
+  for (const line of fs.readFileSync(path.join(__dirname, '..', 'wrangler.toml'), 'utf8').split(/\r?\n/)) {
+    if (line.trim().startsWith('#')) continue;
+    name = /^\[\[?([\w.]+)\]?\]$/.exec(line.trim())?.[1] ?? name;
+    sections.set(name, `${sections.get(name) ?? ''}${line.trim()}\n`);
+  }
+  return sections;
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: START });
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -104,16 +116,21 @@ afterEach(() => {
 });
 
 describe('who may send', () => {
-  it('★ the default configuration is private, and only [env.public] is public', () => {
-    const text = fs.readFileSync(path.join(__dirname, '..', 'wrangler.toml'), 'utf8')
-      .split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
-    const [, ...rest] = text.split('[env.public]');
-    expect(rest).toHaveLength(1);
-    expect(text.split('[env.public]')[0]).not.toMatch(/RELAY_ACCESS|ratelimits/);
-    expect(rest[0]).toContain('RELAY_ACCESS = "public"');
-    for (const name of ['TOKEN_LIMIT', 'ADDRESS_LIMIT', 'NETWORK_LIMIT', 'TOTAL_LIMIT']) expect(rest[0]).toContain(`name = "${name}"`);
-    // Every variant turns Cloudflare's request log off.
-    expect(text.match(/invocation_logs = false/g)).toHaveLength(3);
+  it('★ only [env.public] is public, and every environment keeps the request log off', () => {
+    const sections = wranglerSections();
+    const environments = new Set([...sections.keys()].map((name) => /^env\.[^.]+/.exec(name)?.[0] ?? ''));
+    expect([...environments].sort()).toEqual(['', 'env.public', 'env.sandbox']);
+    for (const env of environments) {
+      const at = (name: string): string => sections.get(env ? `${env}.${name}` : name) ?? '';
+      // Neither is inherited, so each environment has to state both.
+      expect(at('observability.logs'), env).toContain('invocation_logs = false');
+      expect(at('vars'), env).toMatch(/^APNS_ENV = "(production|sandbox)"$/m);
+      expect(at('vars').includes('RELAY_ACCESS'), env).toBe(env === 'env.public');
+      expect([...at('ratelimits').matchAll(/^name = "(\w+)"$/gm)].map((m) => m[1]), env)
+        .toEqual(env === 'env.public' ? ['TOKEN_LIMIT', 'ADDRESS_LIMIT', 'NETWORK_LIMIT', 'TOTAL_LIMIT'] : []);
+    }
+    expect(sections.get('env.public.vars')).toContain('RELAY_ACCESS = "public"');
+    expect(sections.get('env.public')).toContain('workers_dev = false');
   });
 
   it('serves without a secret when public', async () => {
@@ -162,9 +179,11 @@ describe('who may send', () => {
   it('★ an ended relay says so on both routes, without any key, and never as a 410', async () => {
     const reached = stubApns();
     for (const route of ['/push', '/live']) {
-      expect(await send({ RELAY_ACCESS: 'ended' } as RelayEnv, {}, { route })).toEqual({
-        status: 403, stage: 'relay', retryAfter: null, body: { ok: false, reason: 'service-ended' },
-      });
+      for (const body of [{}, { pad: 'x'.repeat(20_000) }]) {
+        expect(await send({ RELAY_ACCESS: 'ended' } as RelayEnv, body, { route })).toEqual({
+          status: 403, stage: 'relay', retryAfter: null, body: { ok: false, reason: 'service-ended' },
+        });
+      }
     }
     expect(reached).toEqual([]);
   });
@@ -207,6 +226,29 @@ describe('limits', () => {
     expect(reached).toHaveLength(40);
   });
 
+  it('★ many /64 of one /48 share its allowance, with tokens Apple takes too', async () => {
+    const reached = stubApns();
+    const env = publicEnv();
+    const statuses = new Set<number>();
+    for (let n = 0; n < 70; n++) {
+      statuses.add((await send(env, { apnsDeviceToken: token(n) }, { ip: `2001:db8:1:${n.toString(16)}::1` })).status);
+    }
+    expect(reached).toHaveLength(60);
+    expect([...statuses]).toEqual([200, 429]);
+    expect((await send(env, { apnsDeviceToken: token(99) }, { ip: '2001:db8:2::1' })).status).toBe(200);
+  });
+
+  it('★ what one limit refuses is not taken from the allowance all new senders share', async () => {
+    const reached = stubApns();
+    const env = publicEnv({ TOTAL_LIMIT: limiter(5) });
+    // Many senders, one phone: its own 30 would use up the 5.
+    const one = publicEnv({ TOKEN_LIMIT: limiter(2), TOTAL_LIMIT: env.TOTAL_LIMIT });
+    for (let n = 0; n < 20; n++) await send(one, {}, { ip: `203.0.113.${n}` });
+    expect(reached).toHaveLength(2);
+    for (let n = 0; n < 20; n++) await send(env, { apnsDeviceToken: token(n + 50) }, { ip: `198.51.100.${n}` });
+    expect(reached).toHaveLength(5);
+  });
+
   it('pauses a sender whose tokens Apple keeps refusing, for ten minutes', async () => {
     const reached = stubApns((t) => (t === token(99) ? { status: 200 } : badToken()));
     const env = publicEnv();
@@ -230,12 +272,19 @@ describe('limits', () => {
     }
   });
 
-  it('a limiter that fails refuses a new sender and lets a known one through', async () => {
-    stubApns();
+  it('★ each limiter that fails refuses a new sender, and lets a known one through', async () => {
+    const reached = stubApns();
     const broken: RateLimiter = { limit: async () => { throw new Error('down'); } };
-    const env = publicEnv({ TOKEN_LIMIT: broken, ADDRESS_LIMIT: broken, TOTAL_LIMIT: broken });
-    expect((await send(env)).status).toBe(429);
-    expect((await send(env, { receipt: await signReceipt(RECEIPT_SECRET, token(1), START) })).status).toBe(200);
+    const receipt = await signReceipt(RECEIPT_SECRET, token(1), START);
+    // From an IPv6 address, or the network limit would not be asked.
+    const from = { ip: '2001:db8::1' };
+    for (const name of LIMITER_NAMES) {
+      const env = publicEnv({ [name]: broken });
+      expect((await send(env, {}, from)).status, name).toBe(429);
+      expect(reached, name).toHaveLength(0);
+      expect((await send(env, { receipt }, from)).status, name).toBe(200);
+      reached.length = 0;
+    }
   });
 });
 
@@ -255,6 +304,22 @@ describe('BadTokenPause', () => {
     for (let n = 0; n < BAD_TOKENS_PER_ADDRESS; n++) pause.note(a, START);
     for (let n = 0; n < 1500; n++) pause.note(senderOf(`2001:db8:${n.toString(16)}::1`), START + 1);
     expect(pause.secondsLeft(a, START + 1)).toBeGreaterThan(0);
+  });
+});
+
+describe('BadTokenPause — memory', () => {
+  it('forgets the oldest sender once it tracks too many', () => {
+    const counted = (others: number): number => {
+      const pause = new BadTokenPause();
+      const old = senderOf('203.0.113.7');
+      for (let n = 1; n < BAD_TOKENS_PER_ADDRESS; n++) pause.note(old, START);
+      // Each is two entries: its /64 and its /48.
+      for (let n = 0; n < others; n++) pause.note(senderOf(`2001:db8:${n.toString(16)}::1`), START);
+      pause.note(old, START);
+      return pause.secondsLeft(old, START);
+    };
+    expect(counted(900)).toBe(PAUSE_MS / 1000);
+    expect(counted(1100)).toBe(0);
   });
 });
 
@@ -346,7 +411,10 @@ describe('what reaches the log', () => {
     const text = JSON.stringify(log.mock.calls);
     expect(text).toContain('paused');
     expect(text).toContain('public-with-RELAY_SHARED_SECRET');
-    for (const secret of [token(1), '203.0.113.7', String(receipt).slice(14), CIPHERTEXT, RECEIPT_SECRET, 'mine"']) expect(text).not.toContain(secret);
+    const mac = String(receipt).split('.')[2];
+    expect(mac).toHaveLength(43);
+    const tokens = [1, ...Array.from({ length: 8 }, (_, n) => n + 10)].map(token);
+    for (const secret of [...tokens, '203.0.113.7', String(receipt), mac, CIPHERTEXT, RECEIPT_SECRET, 'mine']) expect(text).not.toContain(secret);
   });
 });
 
