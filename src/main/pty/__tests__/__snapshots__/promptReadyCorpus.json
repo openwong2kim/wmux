@@ -4678,6 +4678,58 @@
    "reads": 2
   }
  },
+ "claude-dialogs/2.1.358/claude-ask-header-all-44x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "claude-dialogs/2.1.358/claude-ask-header-all-60x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
  "claude-dialogs/2.1.358/claude-ask-korean-digit-60x40.json": {
   "lines": {
    "aider": [],
@@ -4946,6 +4998,38 @@
    "opencode": [],
    "copilot": [],
    "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "claude-dialogs/2.1.358/claude-bash-blank-show-44x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
    "qwen": []
   },
   "deliver": {
@@ -5330,6 +5414,32 @@
      "message": "Approval requested"
     }
    ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "claude-dialogs/2.1.358/claude-plan-editor-feedback-44x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
    "qwen": []
   },
   "deliver": {

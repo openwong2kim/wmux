@@ -1,0 +1,63 @@
+{
+ "version": "Claude Code 2.1.358",
+ "cols": 44,
+ "rows": 40,
+ "case": "bash-blank",
+ "run": "show",
+ "calls": [
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "set -e\n\necho \"first part\"\n\n\necho \"second part\"\nnpm publish --dry-run",
+    "description": "Try the publish step"
+   }
+  }
+ ],
+ "buffer": "alternate",
+ "frames": [
+  {
+   "screen": [
+    " ▐▛███▛█   Claude Code v2.1.358",
+    "▝▜██████▀  Opus 5.6 · API Usage Billing",
+    " ▝▝   ▝▝   ~/proj",
+    "",
+    "",
+    "❯ case bash-blank                           ",
+    "",
+    "● One moment.",
+    "",
+    "● Trying the publish step",
+    "  ⎿  $ set -e",
+    "     echo \"first part\"",
+    "     echo \"second part\"",
+    "     npm publish --dry-run",
+    "",
+    "────────────────────────────────────────────",
+    " Bash command",
+    " Try the publish step",
+    "",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    " │ set -e",
+    " │",
+    " │ echo \"first part\"",
+    " │",
+    " │",
+    " │ echo \"second part\"",
+    " │ npm publish --dry-run",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "",
+    " Do you want to proceed?",
+    " ❯ 1. Yes",
+    "   2. Yes, and don't ask again for set -e",
+    "      and npm publish * commands in",
+    "      /tmp/tmp.H5QVjslr7j/claude-screens-ga",
+    "      4R73/proj",
+    "   3. Yes, and switch to auto mode · auto ",
+    "      mode handles these prompts for you",
+    "   4. No",
+    "",
+    " tab to amend · esc to cancel"
+   ]
+  }
+ ]
+}

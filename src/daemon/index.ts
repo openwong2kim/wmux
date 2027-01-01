@@ -1039,11 +1039,12 @@ async function readPromptScreenOf(
   const keyInputRevision = managed.bridge.getKeyInputRevision();
   const incarnation = managed.meta.incarnationId ?? null;
   const cols = managed.ptyProcess.cols ?? managed.meta.cols;
+  const geometry = managed.ringBuffer.geometryGeneration;
   const frame = await renderSeenPaneScreen(() => sessionManager.getSession(sessionId), generateTextSnapshot, { reuse: true });
   if (!frame) return null;
   return {
     rows: frame.rows,
-    mark: { bytes: frame.mark, keyInputRevision, incarnation },
+    mark: { bytes: frame.mark, geometry, keyInputRevision, incarnation },
     ...(typeof cols === 'number' ? { cols } : {}),
     ...(frame.unknown ? { unknown: frame.unknown } : {}),
   };
@@ -1055,6 +1056,7 @@ function promptScreenMarkOf(sessionManager: DaemonSessionManager, sessionId: str
   if (!managed) return null;
   return {
     bytes: managed.ringBuffer.totalBytesWritten,
+    geometry: managed.ringBuffer.geometryGeneration,
     keyInputRevision: managed.bridge.getKeyInputRevision(),
     incarnation: managed.meta.incarnationId ?? null,
   };

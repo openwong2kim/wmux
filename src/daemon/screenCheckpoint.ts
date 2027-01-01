@@ -18,6 +18,12 @@
  * that had already dropped bytes) keeps UNKNOWN_CELL, so it stays unknown in
  * every later checkpoint until the TUI writes it.
  *
+ * The grid and the modes are all a checkpoint keeps. None is taken while other
+ * state is on that the bytes after it land by (a line-drawing character set, an
+ * origin or insert mode: tailHazards.ts) or between a cursor's save and its
+ * restore, and one is not used when those bytes restore a cursor saved, or
+ * shift in a character set designated, before it: the ring alone is read then.
+ *
  * Only on the alternate screen: a shell's normal screen keeps its rows in
  * scrollback, and its reads keep replaying the ring as before.
  */
@@ -26,6 +32,7 @@ import type { ReplayGeometry } from './RingBuffer';
 import type { OutputModes } from './OutputInterpreter';
 import { enqueueSnapshotJob, generateSnapshotUnqueued } from './HeadlessSnapshot';
 import { UNKNOWN_CELL, withUnknownCells } from './sessionTextReplay';
+import { cursorSaveOpen, restoresEarlierCursor, savesCursor, TailHazardScan } from './tailHazards';
 
 /** What a checkpoint needs of a ring (RingBuffer). */
 export interface CheckpointRing {
@@ -49,6 +56,10 @@ interface ScreenCheckpoint {
   rows: number;
   /** The grid as ANSI (its modes, its alternate screen, its cursor). */
   payload: Buffer;
+  /** A cursor may be saved: with none, a restore goes home from the checkpoint too. */
+  saved: boolean;
+  /** A character set other than ASCII was designated, though not in use. */
+  designated: boolean;
   /** Shared by the checkpoints chained from one rebuilt from a wrapped ring: whether that chain asked for a redraw yet. */
   lineage: ScreenRepairLineage;
 }
@@ -101,6 +112,8 @@ const attempts = new WeakMap<CheckpointRing, { at: number; share: number }>();
 /** Structural failures in a row, per ring (STRUCTURAL_FAILURES). */
 const structural = new WeakMap<CheckpointRing, number>();
 const running = new WeakSet<CheckpointRing>();
+/** Per ring, the state its bytes since the last clear() left on that a checkpoint cannot keep. */
+const hazards = new WeakMap<CheckpointRing, { generation: number; scan: TailHazardScan }>();
 /** Rings whose checkpoints wait while a repair resizes the pane and back. */
 const paused = new WeakSet<CheckpointRing>();
 
@@ -125,8 +138,19 @@ export function onUnseenScreenCheckpoint(handler: UnseenHandler | null): void {
   unseenHandler = handler;
 }
 
+/** How far back an open cursor save counts: one a TUI never restores must not stop every checkpoint. */
+const OPEN_SAVE_BYTES = 64 * 1024;
+// eslint-disable-next-line no-control-regex
+const SHIFT_RE = /\x0e|\x1b[no]/;
+
+/** Do the bytes after a checkpoint use state from before it that it does not keep? */
+const needsEarlierState = (tail: string, { saved, designated }: Pick<ScreenCheckpoint, 'saved' | 'designated'>): boolean =>
+  (saved && restoresEarlierCursor(tail)) || (designated && SHIFT_RE.test(tail));
+
 /** The replay of a screen read, and the ring's byte count at the read. */
 export interface ScreenReplay {
+  /** The ring's own bytes, up to `writtenAt`. */
+  data: Buffer;
   replay: Buffer;
   geometry: ReplayGeometry | undefined;
   writtenAt: number;
@@ -157,10 +181,11 @@ export function screenReplay(
   const checkpoint = checkpoints.get(ring);
   if (checkpoint && modes?.altScreen && checkpoint.generation === ring.clearGeneration && checkpoint.offset >= start && checkpoint.offset <= writtenAt
     && checkpoint.cols === size.cols && checkpoint.rows === size.rows
-    && !(geometry?.changes ?? []).some((change) => start + change.offset >= checkpoint.offset)) {
+    && !(geometry?.changes ?? []).some((change) => start + change.offset >= checkpoint.offset)
+    && !needsEarlierState(data.toString('latin1', checkpoint.offset - start), checkpoint)) {
     // The payload enters the alternate screen and sets its modes itself: no preamble before it.
     const replay = Buffer.concat([checkpoint.payload, data.subarray(checkpoint.offset - start)]);
-    return { replay, geometry: undefined, writtenAt, marked: checkpoint.payload.includes(UNKNOWN_CELL), rebuilt: false };
+    return { data, replay, geometry: undefined, writtenAt, marked: checkpoint.payload.includes(UNKNOWN_CELL), rebuilt: false };
   }
   const preamble = modes?.preamble(start) ?? '';
   const lead = Buffer.from(preamble, 'utf8');
@@ -171,10 +196,10 @@ export function screenReplay(
     writtenAt,
   };
   if (opts.geometry === false) read.geometry = undefined;
-  if (!opts.markUnknown) return { replay: read.replay, geometry: read.geometry, writtenAt, marked: false, rebuilt: start > 0 };
+  if (!opts.markUnknown) return { data, replay: read.replay, geometry: read.geometry, writtenAt, marked: false, rebuilt: start > 0 };
   // The fill is drawn at the size the first stretch is parsed at: its recorded one, or `size` without geometry.
   const marked = withUnknownCells(read, size);
-  return { replay: marked.replay, geometry: marked.geometry, writtenAt, marked: marked.marked, rebuilt: marked.marked };
+  return { data, replay: marked.replay, geometry: marked.geometry, writtenAt, marked: marked.marked, rebuilt: marked.marked };
 }
 
 /**
@@ -222,6 +247,16 @@ export async function takeScreenCheckpoint(
   const read = screenReplay(ring, modes, at, { markUnknown: true });
   // A ring that failed to wake read only its newest bytes.
   if (ring.isHibernated) return false;
+  let hazard = hazards.get(ring);
+  if (hazard?.generation !== generation) hazards.set(ring, (hazard = { generation, scan: new TailHazardScan() }));
+  const left = hazard.scan.atEnd(read.data, read.writtenAt);
+  if (left.on || cursorSaveOpen(read.data.toString('latin1', Math.max(0, read.data.length - OPEN_SAVE_BYTES)))) {
+    counters.failed++;
+    return false;
+  }
+  // Bytes the ring dropped may have saved one; the last checkpoint knows of those before it.
+  const since = Math.max(0, (chainedFrom?.offset ?? 0) - (read.writtenAt - read.data.length));
+  const saved = read.rebuilt || chainedFrom?.saved === true || savesCursor(read.data.toString('latin1', since));
   const outcome = await generateSnapshotUnqueued({
     cols: at.cols,
     rows: at.rows,
@@ -245,7 +280,7 @@ export async function takeScreenCheckpoint(
   structural.delete(ring);
   // A checkpoint chained from the last one keeps its chain; one rebuilt from the ring starts a new chain.
   const lineage = !read.rebuilt && chainedFrom && read.marked ? chainedFrom.lineage : { nudged: false };
-  checkpoints.set(ring, { offset: read.writtenAt, generation, cols: at.cols, rows: at.rows, payload: outcome.payload, lineage });
+  checkpoints.set(ring, { offset: read.writtenAt, generation, cols: at.cols, rows: at.rows, payload: outcome.payload, saved, designated: left.designated, lineage });
   counters.taken++;
   if (read.rebuilt) counters.rebuiltFromWrappedRing++;
   // Once per chain: the handler waits for the pane to come to rest itself.

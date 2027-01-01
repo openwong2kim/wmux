@@ -2124,6 +2124,32 @@
    "gemini": []
   }
  },
+ "claude-dialogs/2.1.358/claude-ask-header-all-44x40.json": {
+  "gate": {
+   "claudeRunning": false,
+   "codexRunning": false,
+   "claudeEnding": false
+  },
+  "waitEnders": [],
+  "lines": {
+   "qwen": [],
+   "agy": [],
+   "gemini": []
+  }
+ },
+ "claude-dialogs/2.1.358/claude-ask-header-all-60x40.json": {
+  "gate": {
+   "claudeRunning": false,
+   "codexRunning": false,
+   "claudeEnding": false
+  },
+  "waitEnders": [],
+  "lines": {
+   "qwen": [],
+   "agy": [],
+   "gemini": []
+  }
+ },
  "claude-dialogs/2.1.358/claude-ask-korean-digit-60x40.json": {
   "gate": {
    "claudeRunning": false,
@@ -2255,6 +2281,19 @@
   }
  },
  "claude-dialogs/2.1.358/claude-ask-wide-other-60x40.json": {
+  "gate": {
+   "claudeRunning": false,
+   "codexRunning": false,
+   "claudeEnding": false
+  },
+  "waitEnders": [],
+  "lines": {
+   "qwen": [],
+   "agy": [],
+   "gemini": []
+  }
+ },
+ "claude-dialogs/2.1.358/claude-bash-blank-show-44x40.json": {
   "gate": {
    "claudeRunning": false,
    "codexRunning": false,
@@ -2420,6 +2459,25 @@
   "lines": {
    "qwen": [],
    "agy": [],
+   "gemini": []
+  }
+ },
+ "claude-dialogs/2.1.358/claude-plan-editor-feedback-44x40.json": {
+  "gate": {
+   "claudeRunning": false,
+   "codexRunning": false,
+   "claudeEnding": false
+  },
+  "waitEnders": [],
+  "lines": {
+   "qwen": [],
+   "agy": [
+    {
+     "agent": "Antigravity CLI",
+     "status": "running",
+     "message": "Working"
+    }
+   ],
    "gemini": []
   }
  },

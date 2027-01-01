@@ -128,7 +128,7 @@ import {
   TERMINAL_PROMPT_WEB_ANSWER,
   TERMINAL_PROMPT_WEB_DECLINE,
 } from './types';
-import type { QuestionShape } from './askUserQuestion';
+import { MAX_QUESTION_CHARS, type QuestionShape } from './askUserQuestion';
 import {
   answerLabels,
   answerListMatches,
@@ -169,27 +169,74 @@ const SHOWN_COMMAND_INPUTS: ReadonlySet<string> = new Set(['command', 'descripti
  * options. A permission or plan dialog there instead: `absent`, whatever rows
  * its command or plan shows. Anything else under rows that read like the
  * question: `changed`.
+ *
+ * `cancel`: for the Esc of a deny, a picker read less strictly (a row under its
+ * key hint, a cell of it unseen) is enough, as long as it is the last one drawn.
  */
-function questionProof(rows: readonly string[], record: ApprovalRequest): QuestionScreenProof {
+function questionProof(rows: readonly string[], record: ApprovalRequest, cancel = false): QuestionScreenProof {
   const shown = questionOnScreen(rows, record);
   if (shown === 'unprovable' || shown === 'absent') return shown;
   // The picker first: a question may use a permission dialog's own words.
   const picker = parseAskPicker(rows);
   if (!picker && (parseTerminalPrompt(rows)?.active || parsePlanPrompt(rows)?.active)) return 'absent';
-  // One of several questions whose tab bar a short pane scrolled off is not
-  // read as a picker. It can only be cancelled (`needs-v2`).
-  if (shown === 'match' && !picker && record.questionShape === 'multi-question' && askPickerOnScreen(rows)) return 'match';
+  // A question one key cannot answer can only be cancelled (`needs-v2`).
+  if (shown === 'match' && !picker && (cancel || record.questionShape) && questionDrawnLast(rows, record)) return 'match';
   if (shown !== 'match' || picker?.view !== 'question') return 'changed';
-  // The record's question may be cut for the card, and the pane may wrap it inside a word.
-  const asked = (record.question ?? '').replace(/…$/, '').replace(/\s+/g, '');
-  const same = picker.question.replace(/\s+/g, '').startsWith(asked)
-    && (record.choices ?? []).every((c, i) => picker.options[i]?.key === c.key);
+  const same = picker.question.replace(/\s+/g, '').startsWith(askedText(record))
+    && (record.choices ?? []).every((c) => picker.options.some((o) => o.key === c.key));
   return same ? 'match' : 'changed';
+}
+
+/** The record's question, which may be cut for the card, without the spaces a pane wraps it at. */
+function askedText(record: ApprovalRequest): string {
+  return (record.question ?? '').replace(/…$/, '').replace(/\s+/g, '');
+}
+
+const OPTION_KEY = /^\s*(?:❯\s*)?(\d{1,2})\.\s/;
+const FREE_TEXT_OPTION = /^\s*(?:❯\s*)?\d{1,2}\.\s+(?:\[[^\]]*\]\s*)?Type something(?:\.| else)?\s*$/;
+/** A row that starts as the picker's key hint does. */
+const PICKER_HINT = /^\s*(?:enter to (?:select|submit|confirm) · |↑\/↓ to navigate · |←\/→ to switch · |space to toggle · |esc to cancel\s*$)/i;
+/** Under the free-text row: a multi-select's Submit row, the rule, the chat row, then the hint. */
+const HINT_WITHIN_ROWS = 4;
+/** The picker's top rule, some of it perhaps unseen. */
+const PICKER_RULE = /^(?=(?: *─){10})[─ ]+$/;
+/** The picker's tab bar or `Ask` header. */
+const PICKER_HEAD = /^(?:←? *[☐☒] | {2}Ask(?: · | {2}))/;
+
+/**
+ * Are the question and its options the last ones on the grid? The free-text row,
+ * not behind the gutter of a shown command, has the picker's key hint close
+ * under it and no row that starts another list of options; above option 1, up to
+ * the picker's header, is the record's whole question and nothing else.
+ */
+function questionDrawnLast(rows: readonly string[], record: ApprovalRequest): boolean {
+  let at = rows.length - 1;
+  while (at >= 0 && !FREE_TEXT_OPTION.test(rows[at]!)) at--;
+  let first = at;
+  while (first >= 0 && OPTION_KEY.exec(rows[first]!)?.[1] !== '1') first--;
+  if (first < 0) return false;
+  const last = Number(OPTION_KEY.exec(rows[at]!)![1]);
+  const below = rows.slice(at + 1);
+  if (last <= (record.choices?.length ?? 0)
+    || below.some((row) => Number(OPTION_KEY.exec(row)?.[1] ?? Infinity) <= last)
+    || !below.filter((row) => row.trim()).slice(0, HINT_WITHIN_ROWS).some((row) => PICKER_HINT.test(row))) return false;
+  let start = first;
+  while (start > 0 && !PICKER_RULE.test(rows[start - 1]!)) start--;
+  let question = rows.slice(start, first);
+  // Under the rule comes the header, then a blank row. With the rule off the
+  // screen, the first row may be either: only one that looks like a header is.
+  if (start > 0 || PICKER_HEAD.test(question[0] ?? '')) question = question.slice(Math.max(1, question.findIndex((row) => !row.trim())));
+  const drawn = question.map((row) => row.replace(/^\s*│/, '')).join('').replace(/\s+/g, '').replace(/…$/, '');
+  const asked = askedText(record);
+  // A card's question is cut at MAX_QUESTION_CHARS.
+  return (record.question ?? '').length >= MAX_QUESTION_CHARS ? drawn.startsWith(asked) : drawn === asked;
 }
 
 /** The pane's state at one instant: output bytes, key-carrying input, the PTY incarnation. */
 export interface PromptScreenMark {
   bytes: number;
+  /** The ring's geometryGeneration: a resize moves rows before the agent has drawn a byte. */
+  geometry?: number;
   keyInputRevision: number;
   incarnation: string | null;
 }
@@ -197,13 +244,16 @@ export interface PromptScreenMark {
 /**
  * The pane's state now, against the read a key is about to be typed over:
  * `moved` (another PTY incarnation, or a key typed since the read), `retry`
- * (only output since: read again before writing), or `same`. Checked in the
+ * (only output or a resize since: read again before writing), or `same`. Checked in the
  * same synchronous block as the write.
  */
-export function markSince(now: PromptScreenMark | null, revision: number, incarnation: string | null, bytes: number): 'moved' | 'retry' | 'same' {
+export function markSince(now: PromptScreenMark | null, revision: number, incarnation: string | null, read: PromptScreenMark): 'moved' | 'retry' | 'same' {
   if (!now || (now.incarnation ?? '') !== (incarnation ?? '') || now.keyInputRevision !== revision) return 'moved';
-  return now.bytes !== bytes ? 'retry' : 'same';
+  return redrawn(now, read) ? 'retry' : 'same';
 }
+
+/** Output or a resize since the read: what it saw may be somewhere else now. */
+const redrawn = (now: PromptScreenMark, read: PromptScreenMark): boolean => now.bytes !== read.bytes || now.geometry !== read.geometry;
 
 /**
  * After the key that may close an AskUserQuestion picker: does the screen
@@ -340,6 +390,9 @@ export const TERMINAL_PROMPT_REFRESH_SETTLE_MS = 600;
 /** At most one refresh per record this often: key auto-repeat must not flood SSE. */
 export const TERMINAL_PROMPT_REFRESH_MIN_GAP_MS = 2_000;
 
+/** A transcript's ExitPlanMode call with no input at all: only the hook has its plan. */
+const planLeftOut = (call: PendingToolUse): boolean => call.name === 'ExitPlanMode' && Object.keys(call.input).length === 0;
+
 /** One screen read (ApprovalRegistryDeps.readPromptScreen). */
 interface PromptScreen { rows: readonly string[]; mark: PromptScreenMark; cols?: number; unknown?: readonly string[] }
 
@@ -374,6 +427,8 @@ interface ToolCallBinding {
   unanswered?: number;
   /** Hook bindings: the hook's `prompt_id`, an extra discriminator. */
   promptId?: string;
+  /** Hook bindings of a plan: the transcript's pending call that holds no input (planLeftOut). */
+  leftOutId?: string;
   /** A note's own input with no evidence behind it: summary and label only. */
   unbindable?: boolean;
 }
@@ -431,7 +486,7 @@ interface TerminalPromptIdentity {
    * The tool call the record was bound to, with its whole input's hash: by
    * its transcript id, or (no id) by the PermissionRequest hook's evidence.
    */
-  call?: { id?: string; name: string; command: string; description?: string; unsandboxed?: true; inputHash: string; promptId?: string; inputKeys?: string[] };
+  call?: { id?: string; name: string; command: string; description?: string; unsandboxed?: true; inputHash: string; promptId?: string; leftOutId?: string; inputKeys?: string[] };
   /** The dialog read at creation spelled exactly that call's command. */
   matched: boolean;
   /** Matched with its top scrolled off (see buildTerminalPrompt). */
@@ -1732,7 +1787,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     if (pending && note.toolName && pending.name !== note.toolName) {
       return { name: note.toolName, input: note.toolInput ?? {}, unbindable: true };
     }
-    if (pending) {
+    const evidence = this.soleEvidence(sessionId);
+    if (pending && !(planLeftOut(pending) && evidence?.name === 'ExitPlanMode')) {
       return {
         id: pending.id,
         name: pending.name,
@@ -1740,9 +1796,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         ...(pending.unanswered !== undefined ? { unanswered: pending.unanswered } : {}),
       };
     }
-    const evidence = this.soleEvidence(sessionId);
     if (evidence) {
-      return { name: evidence.name, input: evidence.input, ...(evidence.promptId ? { promptId: evidence.promptId } : {}) };
+      return { name: evidence.name, input: evidence.input, ...(evidence.promptId ? { promptId: evidence.promptId } : {}), ...(pending ? { leftOutId: pending.id } : {}) };
     }
     if (note.toolInput && note.toolName) return { name: note.toolName, input: note.toolInput, unbindable: true };
     return null;
@@ -2087,6 +2142,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
               command: planText ?? '',
               ...(binding.id ? { id: binding.id } : {}),
               ...(binding.promptId ? { promptId: binding.promptId } : {}),
+              ...(binding.leftOutId ? { leftOutId: binding.leftOutId } : {}),
               inputHash,
               inputKeys: Object.keys(binding.input),
             },
@@ -2463,6 +2519,9 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
           };
         }
         choiceDigit = match.key;
+      } else if (params.decision === 'approve' && !record.questionShape && record.choices?.length && record.choices[0]!.key !== keys.approve) {
+        // The default press is option 1, which this card does not show.
+        return { result: { ok: false, reason: 'invalid-choice-key', request: copyRequest(record) } as ApprovalResolveResult };
       }
 
       // ── Prove the key lands on THIS question, or write nothing ────────────
@@ -2498,7 +2557,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         // there a digit only fills the key row: the person answers it.
         if (read && showsScreenReaderKeyRow(rows)) return { result: this.answerInTerminal(record, 'unsupported-shape') };
 
-        const proof = read && rows.length > 0 ? questionProof(rows, record) : 'absent';
+        const proof = read && rows.length > 0 ? questionProof(rows, record, params.decision === 'deny') : 'absent';
         if (!read || proof !== 'match' && proof !== 'changed') {
           // Whatever the pane is showing now, it is not this question: expire,
           // so the card stops inviting the same refusal.
@@ -2533,7 +2592,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
           this.deps.log?.('info', `[approvals] refused ${record.id} on ${record.sessionId}: the pane took input since the read`);
           return { result: { ok: false, reason: 'prompt-changed', request: copyRequest(record) } };
         }
-        if (now.bytes !== read.mark.bytes) {
+        if (redrawn(now, read.mark)) {
           if (attempt < TERMINAL_PROMPT_ANSWER_ATTEMPTS) continue;
           this.deps.log?.('info', `[approvals] refused ${record.id} on ${record.sessionId}: the pane kept drawing`);
           return { result: { ok: false, reason: 'prompt-changed', request: copyRequest(record) } };
@@ -2650,7 +2709,10 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       const evidence = this.soleEvidence(record.sessionId);
       if (!evidence || !sameCall(evidence)) return 'call';
       if (call.promptId && evidence.promptId && evidence.promptId !== call.promptId) return 'call';
-      if (pending && !sameCall(pending)) return 'call';
+      // A plan's transcript call may hold no input: then the first one seen with
+      // this hook's plan pending, and only that very one from then on.
+      if (!call.leftOutId && call.name === 'ExitPlanMode' && pending && planLeftOut(pending)) call.leftOutId = pending.id;
+      if (call.leftOutId ? pending?.id !== call.leftOutId : pending && !sameCall(pending)) return 'call';
     }
     if (live.mark.incarnation !== identity.mark.incarnation || live.mark.keyInputRevision !== identity.mark.keyInputRevision) {
       return 'input';
@@ -2771,7 +2833,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
           keyMoved = !!now && now.incarnation === live.mark.incarnation;
           return { result: { ok: false, reason: 'prompt-changed', request: copyRequest(record) } };
         }
-        if (now.bytes !== live.mark.bytes) return { result: 'retry' };
+        if (redrawn(now, live.mark)) return { result: 'retry' };
         const refusedNow = this.authorizedNow(params, record);
         if (refusedNow) return { result: refusedNow };
         // The CAS: one write per record, ever.
@@ -2924,7 +2986,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         if (!now || now.incarnation !== live.mark.incarnation || now.keyInputRevision !== live.mark.keyInputRevision) {
           return { result: { ok: false, reason: 'prompt-changed', request: copyRequest(record) } };
         }
-        if (now.bytes !== live.mark.bytes) return { result: 'retry' };
+        if (redrawn(now, live.mark)) return { result: 'retry' };
         const refusedNow = this.authorizedNow(params, record);
         if (refusedNow) return { result: refusedNow };
         record.pressedAt = this.now();
@@ -3280,7 +3342,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         if (!now || now.incarnation !== live.mark.incarnation || now.keyInputRevision !== live.mark.keyInputRevision) {
           return { result: { ok: false, reason: 'prompt-changed', request: copyRequest(record) } };
         }
-        if (now.bytes !== live.mark.bytes) return { result: 'retry' };
+        if (redrawn(now, live.mark)) return { result: 'retry' };
         const refusedNow = this.authorizedNow(params, record);
         if (refusedNow) return { result: refusedNow };
         record.pressedAt = this.now();
@@ -3479,7 +3541,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         const now = this.deps.promptScreenMark?.(sessionId) ?? null;
         const revision = at === 0 ? read.mark.keyInputRevision : step!.expectedRevision;
         const incarnation = at === 0 ? read.mark.incarnation : step!.incarnation;
-        const since = markSince(now, revision, incarnation, read.mark.bytes);
+        const since = markSince(now, revision, incarnation, read.mark);
         if (!now) return { result: 'moved' };
         if (since !== 'same') return { result: since };
         let written: number | null = null;
@@ -3954,7 +4016,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         const now = this.deps.promptScreenMark?.(sessionId) ?? null;
         const revision = at === 0 ? read.mark.keyInputRevision : step!.expectedRevision;
         const incarnation = at === 0 ? read.mark.incarnation : step!.incarnation;
-        const since = markSince(now, revision, incarnation, read.mark.bytes);
+        const since = markSince(now, revision, incarnation, read.mark);
         if (!now) return { result: 'moved' };
         if (since !== 'same') return { result: since };
         let written: number | null = null;
