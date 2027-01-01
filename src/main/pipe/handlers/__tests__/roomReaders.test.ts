@@ -115,7 +115,8 @@ describe('who reads what in a room', () => {
     expect(reads(outsider, g.threadId)).toEqual(['plum which one']);
     turn.set(outsider.id, g.threadId);
     expect(reads(outsider, g.threadId)).toEqual(['plum for you', 'plum which one']);
-    write(g.threadId, 'plum the second', member, { replyTo: getRoomWriter()!.read('ws1', { threadId: g.threadId }).cards[2].id });
+    const asked = getRoomWriter()!.find('ws1', (c) => c.title === 'plum which one')!.id;
+    getRoomWriter()!.append({ workspaceId: 'ws1', threadId: g.threadId, kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: member.id }, title: 'plum the second', at: now }, { replyTo: asked });
     expect(reads(outsider, g.threadId)).toEqual(['plum for you', 'plum which one', 'plum the second']);
     turn.clear();
     expect(reads(outsider, g.threadId)).toEqual(['plum which one']);
