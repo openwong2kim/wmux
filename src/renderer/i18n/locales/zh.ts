@@ -7661,6 +7661,7 @@ export const zh = {
   'chat2.approvePermissions': "允许在本轮使用这些权限？",
   'chat2.approveUnsandboxed': "将在沙盒之外运行。",
   'chat2.approveDestructiveText': "其中包含可能删除文件或历史记录的命令。",
+  'chat2.approveSelfRunning': "此文件可以让命令自动运行。",
   'chat2.requestText': "完整请求",
   'chat2.requestLoading': "更改内容尚未到达。",
   'chat2.requestMissing': "此请求缺少应有的部分。",

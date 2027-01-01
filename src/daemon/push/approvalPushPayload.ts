@@ -101,7 +101,7 @@ function bodyFor(request: ApprovalRequest, offersAffirmative: boolean): string {
 function terminalPromptBody(request: ApprovalRequest): string {
   const tool = request.toolName?.trim();
   const summary = request.summary?.trim();
-  const lead = request.choices?.length ? 'Permission needed' : 'Answer in Terminal';
+  const lead = request.choices?.length ? 'Permission needed' : request.viewOnly ? 'Answer at the computer' : 'Answer in Terminal';
   if (tool && summary) return `${lead}: ${tool} — ${summary}`;
   if (tool || summary) return `${lead}: ${tool || summary}`;
   return request.choices?.length ? `${lead}: a pane is waiting on a prompt.` : TERMINAL_PROMPT_PUSH_FALLBACK_BODY;

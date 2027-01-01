@@ -9,7 +9,7 @@ import { useT } from '../../hooks/useT';
 import { S } from './strings';
 import { toolFamily } from './rows';
 import { relativeToCwd } from './format';
-import { endMatters, isDestructive, isShell, Marked, requestNotes, RequestText, requestTitle, textEndsAt, useLinesOf, useSeenEnd, useWholeRequest, windowsLineEnds, type ReadBody } from './approvalRequest';
+import { endMatters, isDestructive, isShell, Marked, requestNotes, RequestText, requestTitle, runsByItself, textEndsAt, useLinesOf, useSeenEnd, useWholeRequest, windowsLineEnds, type ReadBody } from './approvalRequest';
 import { IconCheck, IconWarning, IconX } from '../icons';
 
 // When this renderer first saw each request, by request id. The arm counts
@@ -193,6 +193,7 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
     return { title: requestTitle(request.tool), subject: read.text, destructive: isDestructive(request.tool, read.text), partial: false };
   }, [block, cwd, request, read.text]);
   const destroys = asked.destructive;
+  const selfRunning = useMemo(() => !!request && runsByItself(request.tool, read.text), [request, read.text]);
   const windowsEnds = useMemo(() => !!request && windowsLineEnds(request.tool, read.text), [request, read.text]);
   const ask = { ...asked, destructive: destroys || !!request?.unsandboxed };
   // Which texts have to be seen to their end: a part of one is no answer, a red one has no second chance, and some are made so that the end counts.
@@ -351,7 +352,7 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
         {windowsEnds && <p className="wmux-chatv2-card-note" data-chatv2-line-ends>{S.windowsLineEnds}</p>}
         {(request ? requestNotes(request) : ask.partial ? [S.partOfRequest] : []).map((note) => <p key={note} className="wmux-chatv2-card-note" data-chatv2-partial>{note}</p>)}
         {request?.unsandboxed && <p className="wmux-chatv2-card-warning" data-chatv2-unsandboxed><IconWarning size={16} />{S.approveUnsandboxed}</p>}
-        {destroys && <p className="wmux-chatv2-card-warning"><IconWarning size={16} />{request && !isShell(request.tool) ? S.approveDestructiveText : S.approveDestructive}</p>}
+        {destroys && <p className="wmux-chatv2-card-warning"><IconWarning size={16} />{selfRunning ? S.approveSelfRunning : request && !isShell(request.tool) ? S.approveDestructiveText : S.approveDestructive}</p>}
         {/* Only with the whole text: what it says below can still come. */}
         {read.whole && <div ref={notesEndRef} className="wmux-chatv2-card-end" data-chatv2-notes-end />}
         {details && (

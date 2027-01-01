@@ -69,6 +69,7 @@ import type { DaemonSessionManager, ManagedSession } from '../DaemonSessionManag
 // a CONSUMER: it lists, it resolves, it republishes lifecycle events. It never
 // constructs a request, and it never decides what bytes a decision means.
 import type { ApprovalEvent, ApprovalRegistryApi, ApprovalRequest, ApprovalResolveResult, DecisionFormKind } from '../approvals/types';
+import { TERMINAL_PROMPT_SUMMARY_MAX } from '../approvals/terminalPrompt';
 import {
   DECISION_V2_WEB_ANSWER,
   TERMINAL_PROMPT_WEB_ANSWER,
@@ -8877,7 +8878,7 @@ export class WebTerminalServer {
     // A native decision is answered through the agent's server, with no
     // `pressedAt`: resolved is the answer.
     const answeredHere = (r: ApprovalRequest): boolean => r.kind !== 'terminal_prompt' || r.pressedAt !== undefined
-      || (r.channel === 'native-rpc' && r.state === 'resolved')
+      || ((r.channel === 'native-rpc' || r.viewOnly) && r.state === 'resolved')
       // A plan answered with feedback (stepwise keys, no `pressedAt`).
       || (r.step?.status === 'done' && r.state === 'resolved')
       // Answered by a key typed into the pane: only for a client that reads it.
@@ -8895,7 +8896,17 @@ export class WebTerminalServer {
       if (this.isBrainApproval(r.sessionId) && this.moaSession(r.sessionId)) this.rememberMoaCard(r.id);
     }
     return this.json(res, 200, {
-      pending: listed.pending.filter(visible).map((r) => approvalWire(this.deviceView(principal, r), caps, otherMaxCells(r))),
+      pending: listed.pending.filter(visible).map((r) => {
+        const withheld = this.textWithheld(r);
+        // One that could be answered here takes a deny still; any other stays as it is.
+        const denyOnly = withheld && r.channel === 'native-rpc';
+        return approvalWire(denyOnly ? { ...withoutAnswer(r), viewOnly: true } : this.deviceView(principal, r), caps, otherMaxCells(r), {
+          text: withheld ? undefined : approvals.nativeRequestText?.(r.id),
+          mayDeny: this.mayInput(principal),
+          // Shown in full, this one could be allowed here.
+          needsAccess: denyOnly,
+        });
+      }),
       recentlyResolved: listed.recentlyResolved.filter(visible).filter(answeredHere).map((r) => approvalWire(this.deviceView(principal, r), caps)),
     });
   }
@@ -8933,15 +8944,17 @@ export class WebTerminalServer {
    * plan mode included — rather than buttons that always fail.
    */
   private deviceView(principal: WebPrincipal, r: ApprovalRequest): ApprovalRequest {
-    if (!this.devicePressBarred(principal, r)) return r;
-    const view: Partial<ApprovalRequest> = { ...r };
-    delete view.choices;
-    delete view.promptFingerprint;
-    delete view.question;
-    delete view.reason;
-    delete view.form;
-    delete view.formFingerprint;
-    return view as ApprovalRequest;
+    return this.devicePressBarred(principal, r) ? withoutAnswer(r) : r;
+  }
+
+  /**
+   * A chat request longer than the short line, on a server without
+   * `--allow-transcript`: its text is transcript content (as at `/detail`), so
+   * it is not sent, and what was not shown in full can only be denied.
+   */
+  private textWithheld(r: ApprovalRequest): boolean {
+    return this.opts?.allowTranscript !== true
+      && (this.deps.approvals?.nativeRequestText?.(r.id)?.length ?? 0) > TERMINAL_PROMPT_SUMMARY_MAX;
   }
 
   /** A device's `authorize` verdict on the record's pane, re-read at call time. */
@@ -9018,8 +9031,8 @@ export class WebTerminalServer {
     if (record && principal.kind === 'device' && this.deviceBarredApproval(record.sessionId)) {
       return this.json(res, 404, { error: 'not-found' });
     }
-    // Moa's own prompt: the same 501 as a record nobody can answer remotely.
-    if (record && this.devicePressBarred(principal, record)) {
+    // Moa's own prompt, or a request this server does not show in full: the same 501 as a record nobody can answer remotely.
+    if (record && (this.devicePressBarred(principal, record) || this.textWithheld(record))) {
       return this.json(res, 501, { error: 'answer-in-terminal', reason: 'unsupported-shape' });
     }
     // The agent's own terminal dialog is answerable only by a client that
@@ -9518,8 +9531,8 @@ export class WebTerminalServer {
     if (record && principal.kind === 'device' && this.deviceBarredApproval(record.sessionId)) {
       return this.json(res, 404, { error: 'not-found' });
     }
-    // Moa's own prompt (an ExitPlanMode form included): never from a device.
-    if (record && this.devicePressBarred(principal, record)) {
+    // Moa's own prompt (an ExitPlanMode form included): never from a device. Nor a request this server does not show in full.
+    if (record && (this.devicePressBarred(principal, record) || this.textWithheld(record))) {
       return this.json(res, 501, { error: 'answer-in-terminal', reason: 'unsupported-shape' });
     }
     if (!clientCaps(req).decisionV2) {
@@ -11518,7 +11531,31 @@ function decisionV2Wire(r: ApprovalRequest, caps: ClientCaps, otherMaxCells?: nu
   };
 }
 
-function approvalWire(r: ApprovalRequest, caps: ClientCaps = { terminalPromptAnswer: false }, otherMaxCells?: number): Record<string, unknown> {
+/** A record as a caller sees it that has nothing to answer it with. */
+function withoutAnswer(r: ApprovalRequest): ApprovalRequest {
+  const view: Partial<ApprovalRequest> = { ...r };
+  delete view.choices;
+  delete view.promptFingerprint;
+  delete view.question;
+  delete view.reason;
+  delete view.form;
+  delete view.formFingerprint;
+  return view as ApprovalRequest;
+}
+
+/** The line a card shows that a device can only look at, or only deny. */
+const VIEW_ONLY = 'Answer this at the computer.';
+const VIEW_ONLY_MAY_DENY = 'Answer this at the computer, or deny it here.';
+/** `web.allowTranscript`'s label in the app. */
+const NEEDS_ACCESS = 'To see the whole request here, turn on “Conversation access” for phones at the computer.';
+
+/** `card`: what a pending card alone shows — a chat request's whole text, whether this caller may decline it, and whether a grant would show it whole. */
+function approvalWire(
+  r: ApprovalRequest,
+  caps: ClientCaps = { terminalPromptAnswer: false },
+  otherMaxCells?: number,
+  card?: { text: string | undefined; mayDeny: boolean; needsAccess: boolean },
+): Record<string, unknown> {
   // The agent's own terminal dialog, projected per caller. An older client (no
   // capability) gets the informational card only — kind, tool, summary — so it
   // can never render controls for a dialog it cannot answer. A capable client
@@ -11528,6 +11565,10 @@ function approvalWire(r: ApprovalRequest, caps: ClientCaps = { terminalPromptAns
     // Once the one answer is in (`pressedAt`), or the record is settled, the
     // dialog stays readable but there is nothing left to press.
     const answerable = parsed && r.pressedAt === undefined && r.state === 'pending';
+    // Only a client that draws the card's controls gets the long text; the rest keep the short line.
+    const draws = caps.terminalPromptAnswer || caps.decisionV2 === true;
+    const summary = (draws ? card?.text : undefined) ?? r.summary;
+    const viewOnly = draws && r.viewOnly && r.state === 'pending';
     return {
       id: r.id,
       sessionId: r.sessionId,
@@ -11537,7 +11578,10 @@ function approvalWire(r: ApprovalRequest, caps: ClientCaps = { terminalPromptAns
       createdAt: r.createdAt,
       ...(r.workspaceId ? { workspaceId: r.workspaceId } : {}),
       ...(r.toolName ? { toolName: r.toolName } : {}),
-      ...(r.summary ? { summary: r.summary } : {}),
+      ...(summary ? { summary } : {}),
+      ...(viewOnly
+        ? { reason: `${card?.needsAccess ? `${NEEDS_ACCESS} ` : ''}${card?.mayDeny && (caps.terminalPromptDecline || caps.decisionV2) ? VIEW_ONLY_MAY_DENY : VIEW_ONLY}` }
+        : {}),
       // Packages the command installs that the project lacks: one quiet line,
       // informational only (see ApprovalRequest.newPackages).
       ...(r.newPackages ? { newPackages: r.newPackages } : {}),

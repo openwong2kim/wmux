@@ -82,6 +82,7 @@ export const S = {
   get approvePermissions() { return t('chat2.approvePermissions'); },
   get approveUnsandboxed() { return t('chat2.approveUnsandboxed'); },
   get approveDestructiveText() { return t('chat2.approveDestructiveText'); },
+  get approveSelfRunning() { return t('chat2.approveSelfRunning'); },
   get requestText() { return t('chat2.requestText'); },
   get requestLoading() { return t('chat2.requestLoading'); },
   get requestMissing() { return t('chat2.requestMissing'); },

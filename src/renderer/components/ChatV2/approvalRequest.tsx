@@ -7,6 +7,7 @@ import type { ApprovalRequest } from '../../../shared/chatv2/session';
 import { utf8Bytes } from '../../../shared/chatv2/limits';
 import { splitHiddenCharacters } from '../../../shared/companyFile';
 import { hasCriticalRisk, hasCriticalRiskIn } from '../../../shared/criticalPatterns';
+import { isSelfRunningPath } from '../../../shared/selfRunningPaths';
 import type { BodyRead } from './controller';
 import { S } from './strings';
 
@@ -32,14 +33,28 @@ const CARD_ONLY = /\brm\s+(?:-\w*[rf]|--recursive|--force)|\bchmod\s+-R\b|\bsudo
 /**
  * Whether the request names something that can destroy data or history: Deny
  * becomes the default. It never blocks. Of the agent's own file tools only the
- * path is read: a document that mentions `rm -rf` runs nothing.
+ * path is read: a document that mentions `rm -rf` runs nothing, and a git hook
+ * or an agent's settings run by themselves.
  */
 export function isDestructive(tool: string, text: string): boolean {
   const fields = requestFields(tool, text);
-  if (FILE_TOOLS.has(tool)) return hasCriticalRisk(...strings(fields?.filter(([name]) => name.endsWith('_path')).map(([, value]) => value)));
+  if (FILE_TOOLS.has(tool)) return hasCriticalRisk(...changedPaths(tool, text)) || runsByItself(tool, text);
   // The values as they are too: JSON writes a line break or a quote inside one as two characters.
   const texts = [text, ...strings(fields?.map(([, value]) => value))];
   return hasCriticalRiskIn(tool === 'PowerShell' ? 'powershell' : 'any', ...texts) || texts.some((each) => CARD_ONLY.test(each));
+}
+
+/** Whether a file the request changes runs by itself, or decides what does. */
+export function runsByItself(tool: string, text: string): boolean {
+  return FILE_TOOLS.has(tool) && changedPaths(tool, text).some(isSelfRunningPath);
+}
+
+/** The files a file tool's request names: in its path field, or each on a line of its own (`fileChangeRequest` in codexProtocol.ts). */
+function changedPaths(tool: string, text: string): string[] {
+  const fields = requestFields(tool, text);
+  if (fields) return strings(fields.filter(([name]) => name.endsWith('_path')).map(([, value]) => value));
+  return [...text.matchAll(/^(?:Create or replace|Delete|Edit) (.+)$/gm)]
+    .flatMap(([, named]) => named.replace(/ \(created or replaced\)$/, '').split(' → ').map((path) => path.replace(/^"|"$/g, '')));
 }
 
 /** Every string inside a value; `names`: what its fields are called as well. */

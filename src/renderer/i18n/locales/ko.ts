@@ -522,6 +522,7 @@ export const ko = {
   'chat2.approvePermissions': "이번 차례에 이 권한을 허용할까요?",
   'chat2.approveUnsandboxed': "샌드박스 밖에서 실행돼요.",
   'chat2.approveDestructiveText': "파일이나 기록을 지울 수 있는 명령이 들어 있어요.",
+  'chat2.approveSelfRunning': "명령이 저절로 실행되게 할 수 있는 파일이에요.",
   'chat2.requestText': "요청 전체",
   'chat2.requestLoading': "바뀔 내용이 아직 오지 않았어요.",
   'chat2.requestMissing': "이 요청에 있어야 할 내용이 빠져 있어요.",

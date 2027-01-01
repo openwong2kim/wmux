@@ -516,6 +516,7 @@ export const en = {
   'chat2.approvePermissions': "Allow these permissions for this turn?",
   'chat2.approveUnsandboxed': "Runs outside the sandbox.",
   'chat2.approveDestructiveText': "Names a command that can delete files or history.",
+  'chat2.approveSelfRunning': "This file can make commands run on their own.",
   'chat2.requestText': "The whole request",
   'chat2.requestLoading': "The change has not arrived yet.",
   'chat2.requestMissing': "A part this request should have is missing.",

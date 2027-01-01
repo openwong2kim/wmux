@@ -867,6 +867,7 @@ export const ja = {
   'chat2.approvePermissions': "このターンでこれらの権限を許可しますか？",
   'chat2.approveUnsandboxed': "サンドボックスの外で実行されます。",
   'chat2.approveDestructiveText': "ファイルや履歴を削除できるコマンドが含まれています。",
+  'chat2.approveSelfRunning': "コマンドを自動で実行させることができるファイルです。",
   'chat2.requestText': "リクエスト全体",
   'chat2.requestLoading': "変更内容がまだ届いていません。",
   'chat2.requestMissing': "このリクエストに必要な部分がありません。",

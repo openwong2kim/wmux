@@ -3180,7 +3180,8 @@ flat fill, one control (owner decision 2026-12-31). Sizes and gaps are the
   the notes and warnings always have to be on the screen. A failed load is one
   line above the buttons and "Try again" on the button. Deny never moves. A request that
   may not be complete says why. Details holds the folder and the keys. Orange is
-  never a border. A destructive command, or one that runs outside the sandbox,
+  never a border. A destructive command, one that runs outside the sandbox, or a change to a
+  file that runs by itself (a git hook, an agent's settings, a CI workflow)
   warns in red, its Allow is red on a light red fill, and Deny is the solid
   default. The composer stays under it: from the card, the transcript or an
   empty composer Esc denies and Cmd/Ctrl+Enter does what the right button does,

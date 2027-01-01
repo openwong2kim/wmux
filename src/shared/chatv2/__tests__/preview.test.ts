@@ -7,6 +7,7 @@ import {
   extractSkillName,
   extractToolPreview,
   isWeakToolTitle,
+  lineCounts,
   MAX_PREVIEW_LINES,
   mergeToolPreview,
   titleFromToolInput,
@@ -248,5 +249,20 @@ describe("shell previews keep the command", () => {
       expect(() => titleFromToolInput("Read", "read", rawInput)).not.toThrow();
     }
     expect(extractShellCommand({ args: [{ input: { command: "ls" } }] })).toBe("ls");
+  });
+
+  it("counts the fewest lines an edit adds and removes", () => {
+    const many = Array.from({ length: 12 }, (_, i) => `line ${i}`).join("\n");
+    expect(lineCounts("foo();", `${many}\nfoo();`)).toEqual({ additions: 12, deletions: 0, exact: true });
+    expect(lineCounts(`a\nkept\nb`, `${many}\nkept\nc`)).toEqual({ additions: 13, deletions: 2, exact: true });
+    expect(lineCounts("a\r\nb\n", "a\nb\n")).toEqual({ additions: 0, deletions: 0, exact: true });
+    expect(lineCounts("", "x\n")).toEqual({ additions: 1, deletions: 0, exact: true });
+    const long = (word: string) => Array.from({ length: 2_000 }, (_, i) => `${word} ${i}`).join("\n");
+    expect(lineCounts(`same\n${long("a")}`, `same\n${long("b")}`)).toEqual({ additions: 2_000, deletions: 2_000, exact: false });
+    // One budget for every edit of a request.
+    const budget = { pairs: 5 };
+    expect(lineCounts("a\nb", "c\nd", budget).exact).toBe(true);
+    expect(lineCounts("a", "c", budget).exact).toBe(true);
+    expect(lineCounts("a", "c", budget)).toEqual({ additions: 1, deletions: 1, exact: false });
   });
 });

@@ -248,6 +248,8 @@ const ASK_SHAPE_LOG_ROWS = 24;
 const nativeKey = (native: NativeDecisionRef): string => `${native.adapter}|${native.requestId}`
   + (native.relayId !== undefined ? `|r:${native.relayId}` : '')
   + (native.threadId !== undefined ? `|t:${native.threadId}` : '');
+/** What a device's decline of a `viewOnly` permission answers. */
+const VIEW_ONLY_FORM: DecisionForm = { v: 1, kind: 'permission', actions: [{ id: 'deny', label: 'No' }] };
 /**
  * The stepwise driver (feedback on the plan dialog): the longest one step
  * waits for the screen to show what its key should have drawn, how often it
@@ -642,6 +644,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
   private readonly newId: () => string;
   private requests: ApprovalRequest[];
   private readonly listeners = new Set<(event: ApprovalEvent) => void>();
+  /** `nativeRequestText`, by record id, while it is pending. */
+  private readonly phoneTexts = new Map<string, string>();
   /**
    * The single mutation chain. Every mutator appends to it, so mutations run
    * one at a time in call order even though each one awaits I/O. Kept alive
@@ -822,6 +826,11 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         ? { call: { name: identity.call.name, command: identity.call.command, ...(identity.call.inputKeys ? { inputKeys: [...identity.call.inputKeys] } : {}) } }
         : {}),
     };
+  }
+
+  /** The whole text of a pending native request, for the device that opens its card. Never on the record: lists, events, pushes and the disk have `summary`. */
+  nativeRequestText(id: string): string | undefined {
+    return this.phoneTexts.get(id);
   }
 
   /** Count only — skips the copy+sort `list()` does for callers that just need a number. */
@@ -1066,6 +1075,10 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     summary?: string;
     /** The caller's verdict on the whole request, which `summary` is a cut line of. */
     critical?: boolean;
+    /** The request as a device that can answer it is sent it (`nativeText`): kept beside the record, which has the short `summary`. */
+    phoneText?: string;
+    /** A device may see this card and deny it, never allow it: it goes on the `none` channel. */
+    viewOnly?: boolean;
   }): Promise<string | null> {
     const bounded = boundDecisionForm(input.form);
     const snapshot = {
@@ -1094,13 +1107,16 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       const formFingerprint = crypto.createHash('sha256')
         .update(`${nativeKey(native)}|${native.digest ?? ''}|${canonicalJson({
           form, question, toolName: snapshot.toolName ?? null, summary: snapshot.summary ?? null,
+          ...(snapshot.phoneText !== undefined ? { phoneText: snapshot.phoneText } : {}),
+          ...(snapshot.viewOnly ? { viewOnly: true } : {}),
         })}`)
         .digest('hex')
         .slice(0, 32);
       const existing = this.requests.find((r) => r.state === 'pending' && r.sessionId === snapshot.sessionId
         && r.native !== undefined && nativeKey(r.native) === nativeKey(native));
       if (existing && existing.formFingerprint === formFingerprint) return { result: existing.id };
-      const enabled = this.decisionChannels().native;
+      const switchedOn = this.decisionChannels().native;
+      const enabled = switchedOn && !snapshot.viewOnly;
       if (!existing && this.requests.filter(
         (r) => r.state === 'pending' && r.sessionId === snapshot.sessionId && r.native !== undefined,
       ).length >= NATIVE_DECISIONS_PER_SESSION_MAX) {
@@ -1139,7 +1155,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
                   ? { choices: form.questions![0]!.options.map((o) => ({ ...o })) }
                   : { ...(shape ? { questionShape: shape } : {}) }),
             }
-          : { channel: 'none' as const }),
+          : { channel: 'none' as const, ...(switchedOn ? { viewOnly: true as const } : {}) }),
         createdAt: this.now(),
         state: 'pending',
       };
@@ -1151,7 +1167,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       }
       // Codex's PermissionRequest hook runs before its server asks: the
       // question-less card it left for this same prompt is replaced.
-      if (native.adapter === 'codex' && created.channel === 'native-rpc') {
+      if (native.adapter === 'codex' && switchedOn) {
         for (const r of this.requests) {
           if (r.state !== 'pending' || r.sessionId !== snapshot.sessionId || !this.isCodexHookCard(r)) continue;
           r.state = 'superseded';
@@ -1160,6 +1176,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         }
       }
       this.requests.push(created);
+      if (snapshot.phoneText !== undefined) this.phoneTexts.set(created.id, snapshot.phoneText);
       events.push({ type: 'create', request: copyRequest(created), ...(existing ? { replaces: existing.id } : {}) });
       return { events, result: created.id };
     });
@@ -1184,7 +1201,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
   /** A Codex hook card here would duplicate a pending native Codex decision. */
   private shadowsCodexDecision(sessionId: string, agent: string): boolean {
     return agent === 'codex' && this.requests.some((r) => r.state === 'pending' && r.sessionId === sessionId
-      && r.native?.adapter === 'codex' && r.channel === 'native-rpc');
+      && r.native?.adapter === 'codex' && (r.channel === 'native-rpc' || r.viewOnly));
   }
 
   /**
@@ -2084,6 +2101,27 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
   }
 
   /**
+   * The desktop answered a card on the `none` channel, straight to the agent
+   * (chat v2's `answerDesktopOnly`). A `viewOnly` one is resolved by the
+   * desktop, as `answerNativeFromDesktop` leaves any other; one made while
+   * native decisions were off expires.
+   */
+  settleFromDesktop(sessionId: string, native: NativeDecisionRef, decision: ApprovalDecision): Promise<void> {
+    const key = nativeKey(native);
+    const record = this.requests.find((r) => r.state === 'pending' && r.viewOnly && r.sessionId === sessionId && r.native && nativeKey(r.native) === key);
+    if (!record) return this.expireNative(sessionId, native, 'answered-locally');
+    return this.mutate(() => {
+      if (record.state !== 'pending') return [];
+      record.state = 'resolved';
+      record.decision = decision;
+      record.resolvedBy = 'desktop';
+      record.resolvedAt = this.now();
+      this.deps.log?.('info', `[approvals] native answer outcome=answered record=${record.id} session=${sessionId} adapter=${native.adapter} via=desktop by="desktop" fp=${(record.formFingerprint ?? '').slice(0, 8) || '-'}`);
+      return [{ type: 'resolve', request: copyRequest(record) }];
+    });
+  }
+
+  /**
    * The agent's own server reports that one native request is settled — it
    * was answered somewhere other than through this registry, its turn ended,
    * or the channel to it is gone. The one path that expires a native record
@@ -2858,7 +2896,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    *      markers (the pipe RPC and MCP `approval_press` cannot carry any) →
    *      else `answer-in-terminal` / `no-capability`; the `native` kill switch
    *      off or no adapter wired → `answer-in-terminal`
-   *   3. what: a decline is a deny; a v1 answer names Yes or No of a
+   *   3. what: a decline is a deny, and all a `viewOnly` record takes; a v1 answer names Yes or No of a
    *      permission and echoes the form's fingerprint; a v2 answer waits for
    *      the form producers (`unsupported-shape`)
    *   4. when: not within TERMINAL_PROMPT_MIN_ANSWER_AGE_MS of creation
@@ -2911,8 +2949,9 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     const native = record.native;
     const answerNative = this.deps.answerNative;
     // `none`: made while the switch was off — informational for good.
-    const form = record.form;
-    if (!native || !form || record.channel !== 'native-rpc' || !this.decisionChannels().native) {
+    // A `viewOnly` one is made without a form, and takes a decline only.
+    const form = record.form ?? (record.viewOnly && via === 'decline' ? VIEW_ONLY_FORM : undefined);
+    if (!native || !form || (record.channel !== 'native-rpc' && form !== VIEW_ONLY_FORM) || !this.decisionChannels().native) {
       return inTerminal('unsupported-shape');
     }
     if (!answerNative) return inTerminal('unsupported-agent');
@@ -2993,6 +3032,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
           answerNative({ ...native }, {
             decision,
             formKind: form.kind,
+            ...(origin === 'desktop' ? { atDesktop: true as const } : {}),
             // A permission's Yes/No is the decision itself; a question names its option.
             ...(choiceKey && form.kind === 'questions' ? { choiceKey } : {}),
             ...(answers && decision === 'approve' && form.kind === 'questions'
@@ -4266,6 +4306,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
   }
 
   private emit(event: ApprovalEvent): void {
+    if (event.request.state !== 'pending') this.phoneTexts.delete(event.request.id);
     for (const listener of this.listeners) {
       try {
         listener(event);

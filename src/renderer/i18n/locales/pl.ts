@@ -523,6 +523,7 @@ export const pl = {
   'chat2.approvePermissions': "Zezwolić na te uprawnienia w tej turze?",
   'chat2.approveUnsandboxed': "Działa poza piaskownicą.",
   'chat2.approveDestructiveText': "Zawiera polecenie, które może usunąć pliki lub historię.",
+  'chat2.approveSelfRunning': "Ten plik może sprawić, że polecenia uruchomią się same.",
   'chat2.requestText': "Całe żądanie",
   'chat2.requestLoading': "Zmiana jeszcze nie dotarła.",
   'chat2.requestMissing': "Brakuje części, którą to żądanie powinno mieć.",

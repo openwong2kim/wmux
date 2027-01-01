@@ -551,6 +551,22 @@ describe('what the card shows', () => {
     expect(onAnswer).not.toHaveBeenCalled();
   });
 
+  it('gives an edit of a file that runs by itself the red grammar, and asks to read it to the end', async () => {
+    await act(async () => startsOutOfView(TEXT));
+    const write = (file_path: string) => asks(JSON.stringify({ file_path, content: 'x' }, null, 2), { tool: 'Write' });
+    const sizes = { scrollHeight: 440, clientHeight: 220 };
+    for (const [name, value] of Object.entries(sizes)) Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get: () => value });
+    try {
+      await show(write('/repo/.claude/settings.json'));
+      expect(q('[data-destructive]')).not.toBeNull();
+      expect(q('.wmux-chatv2-card-warning')!.textContent).toBe('This file can make commands run on their own.');
+      expect(step()).toBe('read');
+      await show(write('/repo/notes.md'));
+      expect(q('[data-destructive]')).toBeNull();
+      expect(step()).toBe('allow');
+    } finally { for (const name of Object.keys(sizes)) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name]; }
+  });
+
   it('looks for a destructive command in all of the text once it is there', async () => {
     const long = `${'echo a\n'.repeat(60)}rm -rf build`;
     onReadBody.mockResolvedValueOnce({ text: long });
@@ -578,6 +594,14 @@ describe('isDestructive', () => {
     // Only what runs is judged: a file that mentions a command is a file.
     expect(isDestructive('Write', json({ file_path: 'a.sh', content: 'rm -rf /srv' }))).toBe(false);
     expect(isDestructive('Edit', 'Edit a.md\n+rm -rf /srv')).toBe(false);
+  });
+
+  it('marks a file that runs by itself by its path, from either agent', () => {
+    const write = (file_path: string, content = 'x') => isDestructive('Write', JSON.stringify({ file_path, content }, null, 2));
+    expect(['/r/.git/hooks/pre-commit', '/r/.git/config', '/r/.mcp.json', '/r/.github/workflows/ci.yml'].map((path) => write(path))).toEqual([true, true, true, true]);
+    expect(write('/r/a.md', 'see .git/hooks/pre-commit')).toBe(false);
+    for (const red of ['Create or replace /r/.husky/pre-commit\n+x', 'Edit /r/a.md\n+x\nDelete /r/.git/config\n-x', 'Edit /r/a → /r/.mcp.json (created or replaced)', 'Edit "/r/b\\n/.claude/settings.json"']) expect(isDestructive('Edit', red), red).toBe(true);
+    expect(isDestructive('Edit', 'Edit /r/a.md\n+Edit /r/.mcp.json\n Edit /r/.git/config')).toBe(false);
   });
 
   it('takes time in step with the length of the text', () => {

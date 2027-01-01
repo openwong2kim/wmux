@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { HarnessEvent } from '../../../../shared/chatv2/harnessEvents';
 import { CHATV2_APPROVAL_REQUEST_MAX_BYTES } from '../../../../shared/chatv2/limits';
 import { CodexDriver } from '../codex/codexDriver';
-import { codexVersionFromUserAgent, codexVersionSupported, fileChangeRequest, permissionsCard } from '../codex/codexProtocol';
+import { changeLines, codexVersionFromUserAgent, codexVersionSupported, fileChangeRequest, permissionsCard } from '../codex/codexProtocol';
 import type { ChatV2DriverDecision, ChatV2DriverSink, ChatV2DriverStart } from '../types';
 import { FakeCodex, THREAD_ID } from './fakeCodex';
 import { tick, until } from './fakeClaude';
@@ -429,6 +429,14 @@ describe('CodexDriver', () => {
     };
     expect(line({ type: 'path', path: '/srv/*' })).toEqual(['write /srv/*']);
     expect(line({ type: 'glob_pattern', pattern: '/srv/*' })).toEqual(['write paths matching /srv/*']);
+  });
+
+  it('counts a removed line that starts like a diff header', () => {
+    const counts = (diff: string) => {
+      const { additions, deletions, lines } = changeLines({ path: '/w/q.sql', kind: 'update', diff });
+      return [additions, deletions, lines.map((line) => line.text)];
+    };
+    expect(counts('--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1,2 @@\n--- guard\n+++ count\n keep\n\\ No newline at end of file\n')).toEqual([1, 1, ['-- guard', '++ count', 'keep']]);
   });
 
   it('writes out a deleted file of very many lines', () => {
