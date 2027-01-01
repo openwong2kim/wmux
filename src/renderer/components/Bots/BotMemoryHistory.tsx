@@ -16,6 +16,7 @@ import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
 import Button from '../ui/Button';
 import { FOCUS_RING } from '../focusRing';
 import { getFactoryBotPort } from '../Room/factoryPorts';
+import { getLocale } from '../../i18n';
 import type { MemoryHistoryResult, MemoryHistoryRequest, MemoryHistoryRowView, MemoryHistoryUndoRequest, MemoryHistoryUndoResult, MemoryTarget } from '../../../shared/botMemory';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -57,11 +58,11 @@ export function dayLabel(t: T, at: number, now: Date): string {
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime();
   if (at >= today) return t('bots.memoryHistory.today');
   if (at >= yesterday) return t('bots.memoryHistory.yesterday');
-  return new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return new Date(at).toLocaleDateString(getLocale(), { month: 'short', day: 'numeric' });
 }
 
 function clock(at: number): string {
-  return new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return new Date(at).toLocaleTimeString(getLocale(), { hour: 'numeric', minute: '2-digit' });
 }
 
 /** What changed, in a few words. */

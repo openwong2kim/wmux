@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setFactoryBotPort, type FactoryBotPort, type FactoryBotRow } from '../../Room/factoryPorts';
 import type { MemoryHistoryRowView } from '../../../../shared/botMemory';
+import { setLocale } from '../../../i18n';
 import { BotMemoryHistory, dayLabel, historySummary, type BotMemoryHistoryPort } from '../BotMemoryHistory';
 import { BotMemory, type BotMemoryPort } from '../BotMemory';
 
@@ -51,6 +52,15 @@ describe('BotMemoryHistory', () => {
 
   it('counts a change whose notes are partly no longer kept, rather than misname it', () => {
     expect(historySummary(t, view('e', { added: ['B'], unresolved: 1 }))).toBe('bots.memoryHistory.changedMany:{"count":2}');
+  });
+
+  it('writes an older day in the language of the app, not of the system', () => {
+    setLocale('ko');
+    try {
+      expect(dayLabel(t, new Date(2026, 11, 30, 9).getTime(), new Date(2027, 0, 5))).toBe('12월 30일');
+    } finally {
+      setLocale('en');
+    }
   });
 
   it('starts Yesterday at the previous local midnight, across a clock change', () => {
