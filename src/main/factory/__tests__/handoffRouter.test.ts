@@ -377,7 +377,7 @@ describe('handoff.send — addressee, attribution, delivery', () => {
     // The next turn starts anew.
     h.wake.id = { wakeId: 'w-2', attempt: 1 } as never;
     for (let i = 0; i < 40; i += 1) await h.router.askPerson(binding(lead), { title: `q${i}`, body: '' });
-    expect(h.router.list()).toHaveLength(2 * (HANDOFF_LIMITS.MAX_PER_RUN + 1));
+    expect(h.router.list({ limit: 200 })).toHaveLength(2 * (HANDOFF_LIMITS.MAX_PER_RUN + 1));
   });
 
   it('a wake the queue does not take is a failed hop: refused, not left delivered', async () => {
