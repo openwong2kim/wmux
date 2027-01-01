@@ -18,8 +18,8 @@ export function keyLines(value: string): number {
 
 /**
  * A password field that also takes a key of several lines (a key file). A
- * one-line field drops the line breaks of what is pasted, and such a key does
- * not work without them: here it is held exactly as pasted or dropped. It
+ * one-line field makes a space of each line break that is pasted, and such a
+ * key does not work so: here it is held exactly as pasted or dropped. It
  * stays as hidden as any password, so it is not edited in place: a line says
  * how many lines it has, a paste replaces it, Backspace or Clear empties it.
  * One line with a break at its end is one line, as in any field.

@@ -161,10 +161,11 @@ export interface BotSecretEntry {
   ask?: true;
 }
 
-/** A key file (PEM) whose line breaks were lost when it was entered: its first
- *  line runs straight into the next, which no key file has. Pure. */
+/** A key file (PEM) whose line breaks were lost when it was entered: a one-line
+ *  field makes each a space, so its first line runs on into the next, which no
+ *  key file's does. Pure. */
 export function keyLooksCut(value: string): boolean {
-  return /^\s*-----BEGIN [A-Z0-9 ]+-----[A-Za-z0-9+/]/.test(value) && !/[\r\n]/.test(value.trim());
+  return /^\s*-----BEGIN [A-Z0-9 ]+----- ?[A-Za-z0-9+/]/.test(value) && !/[\r\n]/.test(value.trim());
 }
 
 /** `app`: an app of wmux's list (shared/connectApp.ts). */
