@@ -3401,7 +3401,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 - **Key fields (a bot's key request, a connection's keys):** a password field
   that also takes a key of several lines. Such a key is held as pasted and
   stays hidden: the field shows dots and is not edited in place, one line
-  under it says "Key of N lines" with Clear (ghost), and a paste replaces it.
+  under it says "Key of N lines" with an underlined Clear, and a paste replaces it.
   A stored key file that lost its line breaks says so on its row, in
   `--text-sub`, in place of "Stored" in its connection.
 - **Controls:** a 30×18 switch (12px knob) with a 36×24 hit area, a select

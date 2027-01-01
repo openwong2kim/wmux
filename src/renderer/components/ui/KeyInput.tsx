@@ -1,6 +1,6 @@
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import type { InputHTMLAttributes } from 'react';
-import Button from './Button';
+import { FOCUS_RING } from '../focusRing';
 import Input from './Input';
 import { BOT_SECRET_LIMITS } from '../../../shared/botSecret';
 
@@ -73,9 +73,9 @@ const KeyInput = forwardRef<HTMLInputElement, KeyInputProps>(function KeyInput(
         className="w-full"
       />
       {lines > 0 && (
-        <span className="flex items-center gap-1.5 text-[12px] text-[var(--text-sub)]">
+        <span className="flex items-center gap-2 text-[12px] text-[var(--text-sub)]">
           <span role="status" data-key-lines>{t('botSecret.keyLines', { lines })}</span>
-          <Button size="sm" variant="ghost" disabled={disabled} data-key-clear onClick={() => { change(''); input.current?.focus(); }}>{t('botSecret.keyClear')}</Button>
+          <button type="button" disabled={disabled} data-key-clear onClick={() => { change(''); input.current?.focus(); }} className={`rounded underline underline-offset-2 hover:text-[var(--text-main)] ${FOCUS_RING}`}>{t('botSecret.keyClear')}</button>
         </span>
       )}
       {tooLong && <span role="alert" className="text-[12px] text-[var(--accent-red)]">{t('botSecret.keyTooLong', { max: BOT_SECRET_LIMITS.VALUE_MAX })}</span>}
