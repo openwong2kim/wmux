@@ -6,7 +6,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WakeItem, WakeState } from '../../../shared/wake';
-import { PAGE_WATCH, PageWatch, agreed, difference, lineKey, linesOf, remembered, type PageRule, type PageWatchDeps, type WatchedPage } from '../pageWatch';
+import { PAGE_WATCH, PageWatch, agreed, applied, difference, lineKey, linesOf, remembered, type PageRule, type PageWatchDeps, type WatchedPage } from '../pageWatch';
 import { WakeQueue, wakeQueuePath } from '../wakeQueue';
 import type { fetchWebPage } from '../webPage';
 
@@ -55,7 +55,7 @@ describe('what is new on a page', () => {
     const is = linesOf(rule, after, cut);
     if (!was || !is) throw new Error('no part');
     const d = difference(rule, remembered(rule, undefined, was.lines, 0), is.lines, is.cut);
-    return d && { fresh: [...d.fresh.values()].map((f) => f.line), gone: [...d.gone], ...(d.word ? { word: d.word } : {}) };
+    return d && { fresh: [...d.fresh.values()].map((f) => f.line), gone: [...d.gone.values()], ...(d.word ? { word: d.word } : {}) };
   };
 
   it('the whole page: a line that was not there; not one that only went, moved or counts on', () => {
@@ -134,6 +134,36 @@ describe('what is new on a page', () => {
     const base = { part: ['Seats', 'left: 12'] };
     expect(agreed(difference(part, base, ['Seats', 'left: 9'])!, difference(part, base, ['Seats', 'left: 8'])!)).toBeNull();
     expect(agreed(difference(part, base, ['Seats', 'left: 0'])!, difference(part, base, ['Seats', 'left: 0'])!)?.fresh.size).toBe(1);
+  });
+
+  it('of a part the order counts: two prices that change places are a change', () => {
+    const rule: PageRule = { ...whole, part: 'Prices' };
+    expect(see(rule, 'Prices\nLamp\n$39\nChair\n$59', 'Prices\nLamp\n$59\nChair\n$39')).toEqual({ fresh: ['$59', '$39'], gone: [] });
+    expect(see(rule, 'Prices\nLamp\nChair', 'Prices\nChair\nLamp')).not.toBeNull();
+  });
+
+  it('of a part, what is remembered and every change found give what the page says now', () => {
+    const rule: PageRule = { ...whole, part: 'P' };
+    const words = ['P', 'a', 'b', 'left: 1', 'left: 2', 'left: 3', '$5', '$6', 'a'];
+    let seed = 7;
+    const some = () => ['P', ...Array.from({ length: 12 }, () => { seed = (seed * 48271) % 2147483647; return words[seed % words.length]; })].slice(0, 3 + (seed % 10));
+    for (let i = 0; i < 2_000; i++) {
+      const [was, is] = [some(), some()];
+      const d = difference(rule, { part: was }, is);
+      if (d) expect(applied(was, d)).toEqual(is);
+      else expect(is).toEqual(was);
+    }
+    const long = (w: string) => ['P', ...Array.from({ length: 9_000 }, (_, i) => `${w}${i}`)];
+    const from = performance.now();
+    expect(applied(long('a'), difference(rule, { part: long('a') }, long('b'))!)).toEqual(long('b'));
+    expect(performance.now() - from).toBeLessThan(2_000);
+  });
+
+  it('a new line of a part must say the same at both looks, its numbers too', () => {
+    const rule: PageRule = { ...whole, part: 'Prices' };
+    const look = (...lines: string[]) => difference(rule, { part: ['Prices'] }, ['Prices', ...lines])!;
+    expect(agreed(look('Seats left: 9'), look('Seats left: 8'))).toBeNull();
+    expect(agreed(look('Seats left: 8'), look('Seats left: 8'))?.fresh.size).toBe(1);
   });
 
   it('a line is forgotten 30 days after it was last there', () => {
@@ -441,6 +471,97 @@ describe('PageWatch', () => {
     expect([r.w.view(ID)?.trouble, r.wakes.length]).toEqual([undefined, 0]);
   });
 
+  it('a line that was gone for 30 days is news when it comes back, also when wmux was closed meanwhile; what was there last is not', async () => {
+    const r = rig();
+    await r.w.look();
+    r.state.page = page('A');
+    await r.after(HOUR);
+    r.state.page = page('A\nB');
+    const again = r.make();
+    await r.after(40 * DAY, again);
+    await r.after(PAGE_WATCH.CONFIRM_MS, again);
+    expect(r.wakes).toHaveLength(1);
+    expect(again.forWake(ID, (r.wakes[0].reason as { dueAt: number }).dueAt)).toMatchObject({ fresh: ['B'] });
+  });
+
+  it('two numbers of a part change, and one of them is another one at the second look: it is told once it stays', async () => {
+    const r = rig({ ...whole, part: 'Prices' });
+    r.state.page = page('Prices\nSeats left: 12\nBudget $100');
+    await r.w.look();
+    r.state.page = page('Prices\nSeats left: 9\nBudget $90');
+    await r.after(HOUR);
+    r.state.page = page('Prices\nSeats left: 8\nBudget $90');
+    await r.after(PAGE_WATCH.CONFIRM_MS);
+    expect(await r.end()).toMatchObject({ fresh: ['Budget $90'] });
+    expect(r.w.view(ID)?.part).toEqual(['Prices', 'Seats left: 12', 'Budget $90']);
+    await r.after(HOUR);
+    await r.after(PAGE_WATCH.CONFIRM_MS);
+    expect(await r.end()).toMatchObject({ fresh: ['Seats left: 8'], before: ['Prices', 'Seats left: 12', 'Budget $90'] });
+  });
+
+  it('a redirect is a request too: it waits its minute and is then followed, and one without an end is said', async () => {
+    const r = rig();
+    const sent: Array<{ url: string; at: number }> = [];
+    let to: (url: string) => string | null = (url) => (url === URL_ ? `${URL_}/` : null);
+    const w = r.make();
+    (w as unknown as { deps: PageWatchDeps }).deps.fetch = (async (start: string, d: { mayFollow: (u: string) => boolean }) => {
+      for (let url = start; ;) {
+        sent.push({ url, at: clock });
+        const next = to(url);
+        if (next === null) return r.state.page;
+        if (!d.mayFollow(next)) return down('elsewhere');
+        url = next;
+      }
+    }) as never;
+    await w.look();
+    expect([sent.map((x) => x.url), r.said, w.view(ID)?.trouble]).toEqual([[URL_], [], undefined]);
+    await r.after(30_000, w);
+    expect(sent).toHaveLength(1);
+    await r.after(30_000, w);
+    expect([sent.map((x) => x.url), r.said, w.view(ID)?.lines]).toEqual([[URL_, `${URL_}/`], [], 2]);
+    // Another host of the same site has a minute of its own.
+    to = (url) => (url === URL_ ? 'https://news.example.com/' : null);
+    sent.length = 0;
+    await r.after(HOUR, w);
+    expect([sent.map((x) => x.url), w.view(ID)?.lookedAt]).toEqual([[URL_, 'https://news.example.com/'], clock]);
+    to = (url) => `${url}x`;
+    sent.length = 0;
+    for (let i = 0; i < 3 * 24 * 12; i++) await r.after(5 * MIN, w);
+    expect(r.said).toEqual(['redirects']);
+    for (let i = 1; i < sent.length; i++) expect(sent[i].at - sent[i - 1].at).toBeGreaterThanOrEqual(PAGE_WATCH.HOST_GAP_MS);
+  });
+
+  it('a look the owner asks for is no second look before its two minutes', async () => {
+    const r = rig();
+    await r.w.look();
+    r.state.page = page('A\nB\nNews');
+    await r.after(HOUR);
+    clock += MIN;
+    expect(r.w.lookNow(ID)).toBe(true);
+    await r.w.look();
+    expect([r.asked.length, r.wakes.length]).toEqual([3, 0]);
+    await r.after(MIN);
+    expect([r.asked.length, r.wakes.length]).toEqual([4, 1]);
+  });
+
+  it('a wake counts from before it is queued, so that a quit right after does not lose the count; a refused one does not', async () => {
+    let atFire = '';
+    const r = rig();
+    const fire = (r.w as unknown as { deps: PageWatchDeps }).deps.fire;
+    (r.w as unknown as { deps: PageWatchDeps }).deps.fire = (id, dueAt) => { atFire = fs.readFileSync(file(), 'utf8'); return fire(id, dueAt); };
+    await r.w.look();
+    r.state.fires = false;
+    await r.turn('A\nB\nNews');
+    const woke = () => (JSON.parse(fs.readFileSync(file(), 'utf8')) as { woke: number[] }).woke;
+    expect(woke()).toEqual([]);
+    r.state.fires = true;
+    await r.after(PAGE_WATCH.AGAIN_MS);
+    expect(r.wakes).toHaveLength(1);
+    fs.writeFileSync(file(), atFire);
+    await r.make().look();
+    expect([r.wakes.length, woke()]).toEqual([1, [(r.wakes[0].reason as { dueAt: number }).dueAt]]);
+  });
+
   it('a word does not go with the page it stood on, when only a line or two of that are left', async () => {
     const r = rig({ ...whole, word: 'in stock', gone: true });
     r.state.page = page(`${MENU}\nLamp in stock`);
@@ -587,6 +708,7 @@ describe('PageWatch', () => {
     const r = rig();
     await r.w.look();
     const may = r.asked[0].mayFollow;
+    clock += MIN;
     expect(['https://www.example.com/x', 'https://news.example.com/', 'https://accounts.example.org/', 'https://badexample.com/', 'https://example.com/?t=hunter2'].map(may)).toEqual([true, true, false, false, false]);
   });
 
