@@ -30,6 +30,22 @@ let tmpDir: string;
 beforeEach(() => { tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-prompt-whole-')); });
 afterEach(() => { fs.rmSync(tmpDir, { recursive: true, force: true }); });
 
+/** What the registry made last logged: a refusal is tested for its reason, not only for being one. */
+let logs: string[] = [];
+const logged = (text: RegExp) => vi.waitFor(() => { expect(logs.join('\n')).toMatch(text); }, { timeout: 10_000 });
+/**
+ * A card without an answer, for the reason the registry gives: `not-bound` (the
+ * screen is not this call's), `not-offered` (it is, but no Yes may be offered)
+ * or `unseen` (the same, as the dialog was not read whole).
+ */
+const informational = async (card: Promise<ApprovalRequest>, why: 'not-bound' | 'not-offered' | 'unseen') => {
+  const record = await card;
+  expect(record).not.toHaveProperty('choices');
+  expect(record).not.toHaveProperty('form');
+  await logged(why === 'unseen' ? /screen shape outcome=not-offered .* cut=true/ : new RegExp(`screen shape outcome=${why} .* cut=false`));
+  return record;
+};
+
 type Pending = { id: string; name: string; input: Record<string, unknown>; unanswered: number } | null;
 function make(screen: { rows: readonly string[]; unknown?: readonly string[]; cols?: number }, pending: Pending = null) {
   const h = {
@@ -39,6 +55,7 @@ function make(screen: { rows: readonly string[]; unknown?: readonly string[]; co
     onRead: (() => undefined) as () => void,
   };
   let next = 1;
+  logs = [];
   const registry = new ApprovalRegistry({
     wmuxDir: tmpDir,
     readScreenTail: async () => [...h.screen.rows],
@@ -53,6 +70,7 @@ function make(screen: { rows: readonly string[]; unknown?: readonly string[]; co
     agentSessionId: () => 'session-1',
     promptReadDelay: async () => undefined,
     schedule: (fn) => { void fn(); return () => undefined; },
+    log: (_level, message) => { logs.push(message); },
     now: () => h.now,
     newId: () => `req-${next++}`,
   });
@@ -100,8 +118,7 @@ describe('a dialog whose title scrolled off', () => {
 
   it('can only be declined for a call with an input nothing shows', async () => {
     const { t, record: created } = asked(tall(), { somewhere: 'another place' });
-    const { id, ...rest } = await created;
-    expect(rest).not.toHaveProperty('choices');
+    const { id } = await informational(created, 'not-offered');
     t.h.now += 3_000;
     expect(await t.registry.resolve({ id, decision: 'deny', resolvedBy: 'phone', terminalPromptDecline: TERMINAL_PROMPT_WEB_DECLINE })).toMatchObject({ ok: true });
     expect(t.h.writes).toEqual(['\x1b']);
@@ -118,20 +135,20 @@ describe('a dialog whose title scrolled off', () => {
       return ask(make({ rows: boxed(title) }, { id: 'toolu_01', name: 'Bash', input, unanswered: 1 }), 'Bash', input);
     };
     expect((await of(' Bash command')).choices).toHaveLength(2);
-    expect(await of(' Bash command · runs on build-box')).not.toHaveProperty('choices');
-    expect(await of(' Bash command (runs on build-box)')).not.toHaveProperty('choices');
+    await informational(of(' Bash command · runs on build-box'), 'not-bound');
+    await informational(of(' Bash command (runs on build-box)'), 'not-bound');
     // The call's own description may read like one, where its title is off the screen.
     expect((await of(' Run command (dry run)', 'Run command (dry run) Count the steps')).choices).toHaveLength(2);
-    expect(await of(' Run command (dry run)', 'Something else')).not.toHaveProperty('choices');
+    await informational(of(' Run command (dry run)', 'Something else'), 'not-bound');
     const twice = [' Bash command · runs on build-box', ...boxed(' Bash command · runs on build-box')];
     const input = { command: COMMAND.slice(0, 20).join('\n'), description: 'Bash command · runs on build-box' };
-    expect(await ask(make({ rows: twice }, { id: 'toolu_01', name: 'Bash', input, unanswered: 1 }), 'Bash', input)).not.toHaveProperty('choices');
+    await informational(ask(make({ rows: twice }, { id: 'toolu_01', name: 'Bash', input, unanswered: 1 }), 'Bash', input), 'not-bound');
     // Nor are a title and the description under it one description with a line break.
     const broken = { ...input, description: 'Bash command · runs on build-box\nand nothing else' };
-    expect(await ask(make({ rows: boxed(' Bash command · runs on build-box') }, { id: 'toolu_01', name: 'Bash', input: broken, unanswered: 1 }), 'Bash', broken)).not.toHaveProperty('choices');
+    await informational(ask(make({ rows: boxed(' Bash command · runs on build-box') }, { id: 'toolu_01', name: 'Bash', input: broken, unanswered: 1 }), 'Bash', broken), 'not-bound');
     // A description in the very words of a title wmux knows is not the title.
     const known = { ...input, description: 'Bash command' };
-    expect(await ask(make({ rows: [' Bash command · runs on build-box', ...boxed(' Bash command').filter((row) => row !== ' Count the steps')] }, { id: 'toolu_01', name: 'Bash', input: known, unanswered: 1 }), 'Bash', known)).not.toHaveProperty('choices');
+    await informational(ask(make({ rows: [' Bash command · runs on build-box', ...boxed(' Bash command').filter((row) => row !== ' Count the steps')] }, { id: 'toolu_01', name: 'Bash', input: known, unanswered: 1 }), 'Bash', known), 'not-bound');
   });
 });
 
@@ -143,15 +160,15 @@ describe('a dialog in a small pane', () => {
     const of = (row: string, call: Record<string, unknown> = input) =>
       ask(make({ rows: ['', EDGE, ` ${row}`, EDGE, '', ...FOOT] }, { id: 'toolu_01', name: 'Bash', input: call, unanswered: 1 }), 'Bash', call);
     expect((await of('npm publish --dry-run')).choices).toHaveLength(2);
-    expect(await of('publish --dry-run')).not.toHaveProperty('choices');
-    expect(await of('npm publish --dry-run', { ...input, somewhere: 'another place' })).not.toHaveProperty('choices');
+    await informational(of('publish --dry-run'), 'not-bound');
+    await informational(of('npm publish --dry-run', { ...input, somewhere: 'another place' }), 'not-offered');
   });
 
   it('binds a command with empty lines in it', async () => {
     const { calls, frames, cols } = run('bash-blank-show-44x40');
     const { tool, input } = calls[0]!;
     expect((await ask(make({ rows: frames[0]!.screen, cols }), tool, input)).choices?.map((c) => c.key)).toEqual(['1', '4']);
-    expect(await ask(make({ rows: frames[0]!.screen, cols }), tool, { ...input, command: input.command!.replace('\n\n', '\necho\n') })).not.toHaveProperty('choices');
+    await informational(ask(make({ rows: frames[0]!.screen, cols }), tool, { ...input, command: input.command!.replace('\n\n', '\necho\n') }), 'not-bound');
   });
 
   it('reads the whole plan dialog at 44 columns', () => {
@@ -182,7 +199,7 @@ describe('a dialog in a small pane', () => {
       id: record.id, decision: 'approve', choiceKey: '1', promptFingerprint: record.promptFingerprint,
       resolvedBy: 'device Test phone (dev-1)', terminalPromptAnswer: TERMINAL_PROMPT_WEB_ANSWER,
     });
-    expect(await press()).toMatchObject({ ok: false });
+    expect(await press()).toMatchObject({ ok: false, reason: 'prompt-changed' });
     expect(t.h.writes).toEqual([]);
     expect(await press()).toMatchObject({ ok: true });
   });
@@ -206,6 +223,7 @@ describe('a plan the transcript wrote without its text', () => {
     t.h.now += 3_000;
     t.h.pending = { id: 'toolu_02', name: 'ExitPlanMode', input, unanswered: 1 };
     expect(await approvePlan(t, record)).toMatchObject({ ok: false, reason: 'prompt-changed' });
+    await logged(/outcome=prompt-changed:call/);
     expect(t.h.writes).toEqual([]);
   });
 
@@ -239,13 +257,13 @@ describe('a dialog with cells the read could not see', () => {
     ['its key row', 'tab to amend', ''],
   ])('is offered no answer when they are in %s', async (_where, at, text) => {
     expect((await ask(make({ rows: ROWS }), tool, input)).choices).toHaveLength(2);
-    expect(await ask(make(unseen(at, text)), tool, input)).not.toHaveProperty('choices');
+    await informational(ask(make(unseen(at, text)), tool, input), 'unseen');
   });
 
   it('is offered no answer when they are under its key row', async () => {
     const rows = [...ROWS.slice(1), ''];
     expect((await ask(make({ rows }), tool, input)).choices).toHaveLength(2);
-    expect(await ask(make({ rows, unknown: [...ROWS.slice(1), UNKNOWN_CELL] }), tool, input)).not.toHaveProperty('choices');
+    await informational(ask(make({ rows, unknown: [...ROWS.slice(1), UNKNOWN_CELL] }), tool, input), 'unseen');
   });
 
   it('may have them above it: that is not the dialog', async () => {
@@ -262,7 +280,7 @@ describe('a dialog with cells the read could not see', () => {
     });
     t.h.now += 3_000;
     t.h.screen = { rows: ROWS, unknown: unseen('1. Yes', '').unknown };
-    expect(await press()).toMatchObject({ ok: false });
+    expect(await press()).toMatchObject({ ok: false, reason: 'prompt-changed' });
     expect(t.h.writes).toEqual([]);
     t.h.screen = { rows: ROWS };
     expect(await press()).toMatchObject({ ok: true });
@@ -291,12 +309,13 @@ describe('a dialog with cells the read could not see', () => {
     const unknown = rows.map((row) => (row.includes('manually approve') ? `${row.trimEnd()} ${UNKNOWN_CELL}` : row));
     expect(unknown).not.toEqual(rows);
     const plan = { plan: r.calls[1]!.input.content! };
-    expect(await ask(make({ rows, unknown }), 'ExitPlanMode', plan)).not.toHaveProperty('form');
+    await informational(ask(make({ rows, unknown }), 'ExitPlanMode', plan), 'unseen');
     const t = make({ rows });
     const record = await ask(t, 'ExitPlanMode', plan);
     t.h.now += 3_000;
     t.h.screen = { rows, unknown };
-    expect(await approvePlan(t, record)).toMatchObject({ ok: false });
+    expect(await approvePlan(t, record)).toMatchObject({ ok: false, reason: 'prompt-changed' });
+    expect(logs.join('\n')).not.toContain('prompt-changed:');
     expect(t.h.writes).toEqual([]);
     t.h.screen = { rows };
     expect(await approvePlan(t, record)).toMatchObject({ ok: true });
@@ -461,8 +480,8 @@ describe('an older question still pending under a permission dialog', () => {
     const rows = [...ASKED.slice(0, at), 'Which size?', '', 'Small is the default.', ...ASKED.slice(at + 1, ASKED.findIndex((row) => row.startsWith('Enter to select')) + 1), 'something new'];
     expect(parseAskPicker(rows)).toBeNull();
     expect(await answerOver(rows, 'deny', { question: 'Which size? Small is the default.' })).toMatchObject({ result: { ok: true }, writes: ['\x1b'] });
-    expect(await answerOver(rows, 'deny', { question: 'Which size? Large is the default.' })).toMatchObject({ result: { ok: false }, writes: [] });
-    expect(await answerOver(rows, 'deny')).toMatchObject({ result: { ok: false }, writes: [] });
+    expect(await answerOver(rows, 'deny', { question: 'Which size? Large is the default.' })).toMatchObject({ result: { ok: false, reason: 'prompt-changed' }, writes: [] });
+    expect(await answerOver(rows, 'deny')).toMatchObject({ result: { ok: false, reason: 'prompt-changed' }, writes: [] });
   });
 
   it('is not cancelled over another dialog by a row the review screen also has', async () => {

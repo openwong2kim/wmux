@@ -3,7 +3,7 @@
 // to cancel`), the plan's may be `esc to cancel` alone, and the countdown says
 // "block … to avoid holding up". None of them read as active before, so the
 // phone was offered no Yes. Real screens (fixtures/claude-dialogs).
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -185,6 +185,7 @@ describe('the reworded countdown', () => {
       });
       return { ...h, h, registry };
     };
+    const logged = (t: ReturnType<typeof make>, text: RegExp) => vi.waitFor(() => { expect(t.logs.join('\n')).toMatch(text); }, { timeout: 10_000 });
     const create = async (t: ReturnType<typeof make>, { tool, input }: Run['calls'][number] = DANGER.calls[0]!) => {
       await t.registry.noteTerminalPrompt({ sessionId: 'pty-a', agent: 'claude', source: 'hook', toolName: tool, toolInput: input, hookSessionId: 'session-1' });
       return t.registry.list().pending[0]!;
@@ -204,7 +205,8 @@ describe('the reworded countdown', () => {
           resolvedBy: 'device Test phone (dev-1)', terminalPromptAnswer: TERMINAL_PROMPT_WEB_ANSWER,
         });
       };
-      expect(await answer(DANGER.frames[0]!.screen.map((row) => row.replace('rm -rf "$STAGE"/*', 'rm -rf "$OTHER"/*')))).toMatchObject({ ok: false });
+      expect(await answer(DANGER.frames[0]!.screen.map((row) => row.replace('rm -rf "$STAGE"/*', 'rm -rf "$OTHER"/*')))).toMatchObject({ ok: false, reason: 'prompt-changed' });
+      expect(t.logs.join('\n')).toContain('outcome=prompt-changed:screen');
       expect(t.writes).toEqual([]);
     });
 
@@ -232,7 +234,9 @@ describe('the reworded countdown', () => {
       expect(record.choices).toEqual([{ key: '1', label: 'Yes' }, { key: '2', label: 'No' }]);
       expect(t.registry.terminalPromptDetail(record.id)).toMatchObject({ command: input.command });
       for (const pending of [null, { ...call, unanswered: 2 }, { ...call, input: { ...input, command: `${input.command} x` } }]) {
-        expect((await answerable(pending)).record).not.toHaveProperty('choices');
+        const { t: other, record: card } = await answerable(pending);
+        expect(card).not.toHaveProperty('choices');
+        await logged(other, /outcome=not-bound .* top=false .* cut=false/);
       }
     });
 
@@ -243,7 +247,9 @@ describe('the reworded countdown', () => {
       const record = await create(t, { tool: 'ExitPlanMode', input: { plan } });
       expect(record.form).toMatchObject({ kind: 'plan', actions: [{ id: 'approve-manual' }, { needsText: true }] });
       expect(t.registry.terminalPromptDetail(record.id)).toMatchObject({ command: plan });
-      expect(await create(make(r.frames[0]!.screen), { tool: 'ExitPlanMode', input: {} })).not.toHaveProperty('form');
+      const bare = make(r.frames[0]!.screen);
+      expect(await create(bare, { tool: 'ExitPlanMode', input: {} })).not.toHaveProperty('form');
+      await logged(bare, /outcome=not-offered .* plan=true .* cut=false/);
     });
 
     it('logs why a dialog cannot be answered, as shapes only', async () => {
