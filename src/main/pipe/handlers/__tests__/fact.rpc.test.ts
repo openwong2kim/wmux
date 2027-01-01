@@ -136,13 +136,13 @@ describe('fact.poll', () => {
     expect(ids(await handleFactPoll(log, { sinceSeq: 0 }, OPERATOR))).toEqual([...kinds]);
   });
 
-  it('a handoff to a person or a workspace names no bot: its workspace still reads it, and a bot handoff\'s room card stays readable in its thread', async () => {
+  it('a handoff to a person or a workspace names no bot: its workspace still reads it, and the room card of a bot handoff said in General stays readable in its thread', async () => {
     const DEV: BotBinding = { workspaceId: 'ws-a', botId: 'bot-0000000d', role: 'lead' };
     const toWorkspace = log.append({ kind: 'handoff.received', at: Date.now(), workspaceId: 'ws-a', ref: { handoffId: 'h-ws' }, actor: { kind: 'bot', id: LEAD.botId }, payload: { handoffKind: 'dispatch', title: 'for the room', threadId: 'handoff:h-ws', toWorkspaceId: 'ws-a' } });
     const toLead = log.append({ kind: 'handoff.received', at: Date.now(), workspaceId: 'ws-a', ref: { handoffId: 'h-lead', botId: LEAD.botId }, actor: { kind: 'system' }, payload: { handoffKind: 'dispatch', title: 'for the lead', threadId: 'handoff:h-lead', toWorkspaceId: 'ws-a' } });
     const polled = await handleFactPoll(log, { sinceSeq: 0 }, bot(DEV), () => null, () => false, () => () => true) as { facts: { id: string }[] };
     expect(polled.facts.map((f) => f.id)).toEqual([toWorkspace?.id]);
-    const writer = new RoomWriter({ dir: path.join(dir, 'rooms') });
+    const writer = new RoomWriter({ dir: path.join(dir, 'rooms'), workOf: () => ({ bots: [LEAD.botId], from: 'general' }) });
     if (toLead) writeFactCards(writer, toLead);
     expect(writer.read('ws-a', { threadId: 'handoff:h-lead', dmReader: DEV.botId }).cards.map((c) => c.title).join(' ')).toContain('for the lead');
   });

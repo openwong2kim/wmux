@@ -167,7 +167,7 @@ export function readsGroupChat(ports: Partial<FactoryRoomPorts>, workspaceId: st
 }
 
 /** A piece of work as the task ledger or the handoff router has it. */
-export function workRecord(threadId: ThreadId, ports: { task: (id: string) => Pick<LedgerEntry, 'dispatch'> | null | undefined; handoff: (id: string) => Pick<Handoff, 'from' | 'to' | 'openedIn'> | null | undefined }): WorkRecord | null {
+export function workRecord(threadId: ThreadId, ports: { task: (id: string) => Pick<LedgerEntry, 'dispatch'> | null | undefined; handoff: (id: string) => Pick<Handoff, 'from' | 'to' | 'opensThread' | 'openedIn'> | null | undefined }): WorkRecord | null {
   const id = threadId.slice(threadId.indexOf(':') + 1);
   if (threadId.startsWith('task:')) {
     const row = ports.task(id);
@@ -179,7 +179,9 @@ export function workRecord(threadId: ThreadId, ports: { task: (id: string) => Pi
   }
   const h = threadId.startsWith('handoff:') ? ports.handoff(id) : null;
   if (!h) return null;
-  return { bots: [h.from, h.to].flatMap((p) => (p.kind === 'bot' ? [p.botId] : [])), ...(h.openedIn ? { from: h.openedIn } : {}) };
+  // One that opened its thread from no 1:1 and no group chat was said in General.
+  const from = h.openedIn ?? (h.opensThread === true ? GENERAL_THREAD : undefined);
+  return { bots: [h.from, h.to].flatMap((p) => (p.kind === 'bot' ? [p.botId] : [])), ...(from ? { from } : {}) };
 }
 
 function params(raw: unknown): Record<string, unknown> {

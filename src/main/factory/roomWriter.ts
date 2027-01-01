@@ -774,8 +774,9 @@ export interface RoomWriterOptions {
   limits?: { maxCards?: number; compactSlack?: number };
 }
 
-/** A piece of work as its own store has it: the bots it is between, the 1:1 or
- *  group chat it was asked for in, or that the owner started it (the room's). */
+/** A piece of work as its own store has it: the bots it is between, the thread
+ *  it was asked for in where that is known, or that the owner started it (the
+ *  room's). */
 export interface WorkRecord { bots: string[]; from?: ThreadId; owners?: true }
 
 /** Whose thread it is, when a bot does not read it: another bot's 1:1, a
@@ -1285,9 +1286,9 @@ export class RoomWriter {
   }
 
   /** Which work a bot reads: what a card of its own or one naming it is in,
-   *  what its record says it is between, what its own 1:1 or a group chat it
-   *  reads started, and the owner's own tasks. Whatever cannot be told is not
-   *  read. A Coordinator reads all but what another bot's 1:1 started. */
+   *  what its record says it is between, what its own 1:1, a group chat it
+   *  reads or the room's General started, and the owner's own tasks. Whatever
+   *  cannot be told is not read. A Coordinator reads all but what another bot's 1:1 started. */
   private workReader(workspaceId: string, botId: string): (threadId: ThreadId) => boolean {
     const part = new Set<ThreadId>();
     const from = new Map<ThreadId, Set<ThreadId>>();

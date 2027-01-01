@@ -1563,6 +1563,7 @@ describe('room.read / room.threads', () => {
   it('the operator records a read position; a bot cannot', () => {
     const lead = bot('ws1', 'lead');
     const s = setup([lead]);
+    s.work.set('task:t', { bots: [], owners: true });
     s.writer.append({ workspaceId: 'ws1', threadId: 'task:t', kind: 'status', actor: { kind: 'system' }, title: 'a' });
     expect(handleRoomRead({ markThroughSeq: 1, threadId: 'task:t' }, asBot(lead), s.deps)).toMatchObject({ ok: false, code: 'operator_only' });
     expect(handleRoomRead({ workspaceId: 'ws1', markThroughSeq: 1 }, OPERATOR, s.deps)).toMatchObject({ ok: false, code: 'invalid' });
@@ -1690,6 +1691,12 @@ describe('whose thread a bot reads', () => {
     expect(titles(r.read(r.out, 'task:t-2'))).toEqual(['plum stopped']);
     expect(titles(r.read(r.one, 'handoff:h-9'))).toEqual(['plum report']);
     expect(r.read(r.out, 'handoff:h-9')).toMatchObject({ code: 'not_yours' });
+    // Said in General, it is the room's, and so is a task of it; unless a group chat lives there.
+    r.s.work.set('handoff:h-9', { bots: [r.two.id], from: 'general' });
+    r.s.work.set('task:t-2', { bots: [r.two.id], from: 'handoff:h-9' });
+    expect([titles(r.read(r.out, 'handoff:h-9')), titles(r.read(r.out, 'task:t-2'))]).toEqual([['plum report'], ['plum stopped']]);
+    r.s.ports.groups = { byThread: (_ws, t) => (t === 'general' ? { ...r.group, threadId: 'general' } : null) };
+    for (const t of ['handoff:h-9', 'task:t-2'] as ThreadId[]) expect(r.read(r.out, t)).toMatchObject({ code: 'not_yours', message: 'work is read only by the bots that take part in it' });
   });
 
   it('a refusal makes no bot part of the work it was refused in', () => {
@@ -1714,11 +1721,13 @@ describe('whose thread a bot reads', () => {
     const bots = { kind: 'bot', workspaceId: 'ws1', role: 'lead' } as const;
     const ports = {
       task: (id: string) => (id === 'mine' ? { dispatch: { origin: { kind: 'bot', botId: 'bot-0000000a' }, threadId: GROUP } } : id === 'owner' ? {} : null) as never,
-      handoff: (id: string) => (id === 'h' ? { from: { ...bots, botId: 'bot-0000000a' }, to: { ...bots, botId: 'bot-0000000b' }, openedIn: 'dm:bot-0000000a' } : null) as never,
+      handoff: (id: string) => (id === 'h' ? { from: { ...bots, botId: 'bot-0000000a' }, to: { ...bots, botId: 'bot-0000000b' }, openedIn: 'dm:bot-0000000a', opensThread: true } : id === 'g' ? { from: bots, to: { kind: 'human' }, opensThread: true } : id === 'n' ? { from: { kind: 'system' }, to: { kind: 'human' } } : null) as never,
     };
     expect(workRecord('task:mine', ports)).toEqual({ bots: ['bot-0000000a'], from: GROUP });
     expect(workRecord('task:owner', ports)).toEqual({ bots: [], owners: true });
     expect(workRecord('handoff:h', ports)).toEqual({ bots: ['bot-0000000a', 'bot-0000000b'], from: 'dm:bot-0000000a' });
+    expect(workRecord('handoff:g', ports)).toMatchObject({ from: 'general' });
+    expect(workRecord('handoff:n', ports)).toEqual({ bots: [] });
     for (const t of ['task:gone', 'handoff:gone', 'plan:h'] as ThreadId[]) expect(workRecord(t, ports)).toBeNull();
   });
 
@@ -1764,6 +1773,7 @@ describe('room.search', () => {
   it('matches every term case-insensitively in title or body, newest first, with a snippet', () => {
     const lead = bot('ws1', 'lead');
     const s = setup([lead]);
+    s.work.set('task:t', { bots: [], owners: true });
     s.writer.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title: 'Deploy the staging server', body: 'use the blue Database' });
     s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'system' }, title: 'unrelated' });
     s.writer.append({ workspaceId: 'ws1', threadId: 'task:t', kind: 'human', actor: { kind: 'human' }, title: 'the DATABASE password rotates', body: 'staging only' });
