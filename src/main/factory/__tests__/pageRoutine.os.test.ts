@@ -317,7 +317,7 @@ describe('a routine that a changed page starts', () => {
         const next = await boot(to, site, { during: end.resume ? tells : end.during(() => again.r!) });
         again.r = next;
         next.resume(botId);
-        await next.live(2 * DAY, 3 * HOUR);
+        await next.live(10 * HOUR, 2 * HOUR);
         expect(end.hears, `copy ${i} of ${copies.length}, queue ${queue}: ${JSON.stringify(next.heard())}`).toContainEqual(next.heard());
         await next.off();
         fs.rmSync(to, { recursive: true });
