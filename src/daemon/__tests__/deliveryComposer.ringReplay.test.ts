@@ -339,6 +339,16 @@ describe('state a checkpoint does not keep', () => {
     expect((await screen(p))[4]).toBe('         here');
   });
 
+  it('is not read over a restore it cut in two', async () => {
+    const p = pane(1 << 20, false);
+    await p.feed(`\x1b[?1049h\x1b[2J${at(5, 10, '\x1b7')}`);
+    for (let i = 0; i < 2000; i++) await p.feed(at(1, 1, `line ${i}`.padEnd(40)));
+    await p.feed('\x1b[1;1H\x1b');
+    expect(await take(p)).toBe(true);
+    await p.feed('8here');
+    expect((await screen(p))[4]).toBe('         here');
+  });
+
   it('is not taken while a line-drawing character set is on, nor read once one is shifted in', async () => {
     const p = pane(1 << 20, false);
     await p.feed('\x1b[?1049h\x1b[2J\x1b(0');
