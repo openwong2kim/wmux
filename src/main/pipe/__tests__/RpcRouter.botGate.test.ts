@@ -400,8 +400,9 @@ describe('the look gate: a look around reaches only LOOK_SAFE_RPC', () => {
 
     it('nor may a wake that comes from such a run; one of another routine may', async () => {
       router.register('task.fanout.start' as RpcMethod, async () => ({ ok: true }));
-      const facts = item({ kind: 'facts', factIds: ['task.completed:t-1'], trigger: {} } as never);
-      const runningWake = () => ({ item: facts, startedAt: 1 });
+      // One that is clean by itself, so that only the run it comes from holds it.
+      const later = item({ kind: 'manual', text: 'x' } as never);
+      const runningWake = () => ({ item: later, startedAt: 1 });
       const taint = new WakeTaint({ facts: () => [], handoff: () => null, taskRow: () => null, runningWake });
       const token = mintBotToken(VERIFIER);
       try {

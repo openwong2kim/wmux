@@ -243,6 +243,7 @@ describe('PageWatch', () => {
     const said: string[] = [];
     const paused: string[] = [];
     const asked: Array<{ url: string; at: number; mayFollow: (u: string) => boolean }> = [];
+    const given = new Set<number>();
     const make = () => {
       const w = new PageWatch({
         dir, routines: () => rows, allowed: () => state.allowed, pause: (id) => { paused.push(id); rows[0].active = false; },
@@ -252,7 +253,9 @@ describe('PageWatch', () => {
           return true;
         },
         wakes: () => ({ enqueue: () => null, list: () => wakes }) as never,
-        unparsed: () => new Set(), posted: () => false,
+        unparsed: () => new Set(),
+        // A turn that had the words and ended told its owner (pageRoutine.os.test.ts has the others).
+        posted: (_id, dueAts) => wakes.some((x) => x.state === 'done' && given.has((x.reason as { dueAt: number }).dueAt) && dueAts.includes((x.reason as { dueAt: number }).dueAt)),
         // The first look has tests of its own (pageRoutine.os.test.ts).
         tell: (_id, what) => { if (what.kind !== 'first') said.push(what.kind === 'unreadable' ? what.why : what.kind); },
         secret: (url) => url.includes('hunter2'),
@@ -261,6 +264,8 @@ describe('PageWatch', () => {
       });
       // Rounds are run by hand here, so its own timer never starts.
       all.push(w);
+      const words = w.forWake.bind(w);
+      w.forWake = (id, dueAt) => { const told = words(id, dueAt); if (told.ok) given.add(dueAt); return told; };
       return w;
     };
     const w = make();
@@ -1049,7 +1054,7 @@ describe('PageWatch', () => {
   });
 
   it('a watch that cannot go on is said after three rounds, once: what is kept cannot be written, or what it asks fails', async () => {
-    const stuck = (r: ReturnType<typeof rig>) => [r.said, (r.w.view(ID) as { stuck?: true }).stuck];
+    const stuck = (r: ReturnType<typeof rig>) => [r.said, (r.w.view(ID) as { stuck?: string }).stuck !== undefined];
     const r = rig();
     const full = vi.spyOn(fsp, 'mkdir').mockRejectedValue(new Error('no space left'));
     try {
@@ -1082,7 +1087,7 @@ describe('PageWatch', () => {
       await r.w.look();
       await r.turn('A\nB\nNews');
       for (let i = 0; i < 30; i++) await r.after(MIN);
-      expect([r.said, r.w.view(ID)?.stuck]).toEqual([['stuck'], true]);
+      expect([r.said, r.w.view(ID)?.stuck !== undefined]).toEqual([['stuck'], true]);
       another();
     }
     const late = rig();
@@ -1145,7 +1150,7 @@ describe('PageWatch', () => {
     const r = rig(whole, { secret: (url) => { if (url.endsWith('/next')) throw new Error('locked'); return false; } });
     (r.w as unknown as { deps: PageWatchDeps }).deps.fetch = (async (_url: string, d: { mayFollow: (u: string) => boolean }) => { d.mayFollow('https://example.com/next'); return r.state.page; }) as never;
     for (let i = 0; i < 12; i++) await r.after(PAGE_WATCH.TICK_MS);
-    expect([r.said, r.w.view(ID)?.stuck]).toEqual([['stuck'], true]);
+    expect([r.said, r.w.view(ID)?.stuck !== undefined]).toEqual([['stuck'], true]);
   });
 
   it('what is kept of a routine deleted just before a quit is swept after it, also with no routine left', async () => {
@@ -1189,7 +1194,7 @@ describe('PageWatch', () => {
     for (let i = 0; i < 6; i++) await r.w.look();
     expect([r.said, r.w.view(ID)?.stuck]).toEqual([[], undefined]);
     await r.after(MIN);
-    expect([r.said, r.w.view(ID)?.stuck]).toEqual([['stuck'], true]);
+    expect([r.said, r.w.view(ID)?.stuck !== undefined]).toEqual([['stuck'], true]);
   });
 
   it('what could not be said is said the next time', async () => {

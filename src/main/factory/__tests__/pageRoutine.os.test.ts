@@ -161,7 +161,7 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
     for (const r of routines.list(botId)) if (r.state === 'paused') routines.pause({ kind: 'owner' }, r.id, false);
   };
   /** All the owner hears of a change: the bot's own cards, and main's that it was not told. */
-  const heard = (): string[] => cards().flatMap((c) => (c.notice?.code === 'page.untold' ? [`untold:${c.notice.args?.why}`] : c.actor.kind === 'bot' ? [c.title] : []));
+  const heard = (): string[] => cards().flatMap((c) => (c.notice?.code === 'page.untold' ? [`untold:${c.notice.args?.why}`] : c.actor.kind === 'bot' && c.kind !== 'routine' ? [c.title] : []));
   return { bots, queue, rooms, routines, runtime, watch, prompts, settings, turns: () => turns, flush, off, begins, round, live, cards, told, notices, stop, resume, heard };
 }
 type Wmux = Awaited<ReturnType<typeof boot>>;
