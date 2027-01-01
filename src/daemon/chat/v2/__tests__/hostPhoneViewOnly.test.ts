@@ -1,6 +1,7 @@
 // What a phone is shown of a chat's permission requests, and which of them it
 // may allow. The rest it can deny, and they are allowed at the computer.
 import fs from 'node:fs';
+import fsPromises from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -200,13 +201,17 @@ describe('a chat permission on the phone', () => {
     ['a file in another folder', 'Write', { file_path: '/srv/other/a.ts', content: 'x' }, 'Write /srv/other/a.ts, 1 line, new file', true],
     ['a way out of the folder', 'Edit', { file_path: '<dir>/../a.ts', old_string: 'a', new_string: 'b' }, 'Edit <dir>/../a.ts, +1 −1', true],
     ['a link out of the folder', 'Write', { file_path: '<dir>/out/a.ts', content: 'x' }, 'Write <dir>/out/a.ts → <tmp>/a.ts, 1 line, new file', true],
-    ['a link that leads nowhere', 'Write', { file_path: '<dir>/gone', content: 'x' }, 'Write <dir>/gone, 1 line, may replace a file', true],
+    ['a link to a file that is not there', 'Write', { file_path: '<dir>/gone', content: 'x' }, 'Write gone → nowhere, 1 line, new file', false],
+    ['such a link out of the folder', 'Write', { file_path: '<dir>/away', content: 'x' }, 'Write <dir>/away → /nowhere/a, 1 line, new file', true],
+    ['a link to itself', 'Write', { file_path: '<dir>/loop', content: 'x' }, 'Write <dir>/loop, 1 line, may replace a file', true],
   ])('tells %s by file and size', async (_name, tool, input, text, viewOnly) => {
     fs.mkdirSync(path.join(dir, 'src'));
     fs.writeFileSync(path.join(dir, 'src/a.ts'), 'a\n');
     fs.symlinkSync(os.tmpdir(), path.join(dir, 'out'));
     fs.symlinkSync(path.join(dir, 'src/a.ts'), path.join(dir, 'notes.md'));
     fs.symlinkSync(path.join(dir, 'nowhere'), path.join(dir, 'gone'));
+    fs.symlinkSync('/nowhere/a', path.join(dir, 'away'));
+    fs.symlinkSync('loop', path.join(dir, 'loop'));
     const real = JSON.parse(JSON.stringify(input).replaceAll('<dir>', dir)) as Record<string, unknown>;
     const fake = new FakeClaude();
     const t = await chat(new ClaudeDriver({ settingSources: 'project', command: 'claude', backend: fake.backend() }));
@@ -285,6 +290,52 @@ describe('a chat permission on the phone', () => {
     fake.canUseTool('req-3', 'Write', { file_path: 'notes.md', content: 'x' }, 'toolu_3');
     await until(() => !!asked(2));
     for (const index of [1, 2]) expect(asked(index)).not.toHaveProperty('links');
+  });
+
+  it.each([['inside the folder', true], ['out of it, which only the desktop may allow', false]])('asks the desktop again when a link that leads %s has changed', async (_name, inside) => {
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), 'chatv2-other-'));
+    try {
+      const at = (name: string) => path.join(inside ? dir : other, name);
+      const link = path.join(dir, 'notes.md');
+      fs.writeFileSync(at('a.md'), 'x');
+      fs.symlinkSync(at('a.md'), link);
+      const fake = new FakeClaude();
+      const t = await chat(new ClaudeDriver({ settingSources: 'project', command: 'claude', backend: fake.backend() }));
+      fake.canUseTool('req-1', 'Write', { file_path: link, content: 'x' }, 'toolu_1');
+      await until(() => !!t.card());
+      expect(t.record()?.channel).toBe(inside ? 'native-rpc' : 'none');
+      const first = t.card()?.request?.digest;
+      fs.unlinkSync(link);
+      // The file it leads to now is not there yet.
+      fs.symlinkSync(at('new.md'), link);
+      t.clock.now += 2_000;
+      expect(await t.desktop('req-1', 'allow')).toMatchObject({ ok: false, error: { code: 'approval-refused', message: 'prompt-changed' } });
+      expect(fake.responses('req-1')).toEqual([]);
+      await until(() => t.card()?.request?.digest !== first);
+      expect(t.sessionCards()).toHaveLength(1);
+      expect(t.registry.list().pending).toHaveLength(1);
+      expect(t.card()?.request?.links).toEqual([{ path: link, leadsTo: path.join(fs.realpathSync(path.dirname(at('a.md'))), 'new.md') }]);
+      // The same again, or a file made meanwhile, is no change.
+      fs.writeFileSync(at('new.md'), 'x');
+      t.clock.now += 2_000;
+      expect(await t.desktop('req-1', 'allow')).toEqual({ ok: true });
+      await until(() => fake.responses('req-1').length === 1);
+    } finally { fs.rmSync(other, { recursive: true, force: true }); }
+  });
+
+  it('does not hold a desktop allow up when the disk does not answer in time', async () => {
+    const fake = new FakeClaude();
+    const t = await chat(new ClaudeDriver({ settingSources: 'project', command: 'claude', backend: fake.backend() }));
+    fake.canUseTool('req-1', 'Write', { file_path: path.join(dir, 'a.md'), content: 'x' }, 'toolu_1');
+    await until(() => !!t.card());
+    t.clock.now += 2_000;
+    const stuck = vi.spyOn(fsPromises, 'realpath').mockImplementation(() => new Promise(() => undefined));
+    try {
+      const started = Date.now();
+      expect(await t.desktop('req-1', 'allow')).toEqual({ ok: true });
+      expect(Date.now() - started).toBeLessThan(3_000);
+      expect(stuck).toHaveBeenCalled();
+    } finally { stuck.mockRestore(); }
   });
 
   it('takes the allow away when the same line now leads out of the folder', async () => {

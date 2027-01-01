@@ -1191,6 +1191,9 @@ class Host implements ChatV2Host {
     if (!driver) return chatV2Error('approval-not-found', 'That request is no longer waiting.');
     held.answering = true;
     try {
+      if (p.decision === 'allow' && !(await this.stillAsShown(live, held, true))) {
+        return live.decisions.has(held.requestId) ? chatV2Error('approval-refused', 'prompt-changed') : chatV2Error('approval-not-found', 'That request is no longer waiting.');
+      }
       const reply: NativeDecisionReply = {
         decision: p.decision === 'allow' ? 'approve' : 'deny',
         formKind: held.kind,
@@ -1606,7 +1609,7 @@ class Host implements ChatV2Host {
     // The desktop's own answer to such a card does not pass the registry's claim.
     if (held.answering) return 'unavailable';
     const { atDesktop, ...answer } = reply;
-    if (answer.decision === 'approve' && !atDesktop && !(await this.stillAsShown(live, held))) return 'changed';
+    if (answer.decision === 'approve' && !(await this.stillAsShown(live, held, atDesktop === true))) return 'changed';
     held.answering = held.desktopOnly;
     try {
       return await this.settleAnswer(live, held, driver, { ...answer, ...(held.revision !== undefined ? { revision: held.revision } : {}) });
@@ -1616,16 +1619,21 @@ class Host implements ChatV2Host {
   }
 
   /**
-   * Whether a phone's card still tells where its request leads: a link or a
-   * file may have changed on disk since. If not, the request gets a new card.
+   * Whether the card still tells where its request leads: a link or a file may
+   * have changed on disk since. If not, the request gets a new card. The
+   * desktop's card tells only the links of a file edit, and a disk that does
+   * not say in time does not hold its allow up.
    */
-  private async stillAsShown(live: Live, held: HeldDecision): Promise<boolean> {
+  private async stillAsShown(live: Live, held: HeldDecision, atDesktop: boolean): Promise<boolean> {
     const { asked, phone: shown } = held;
-    if (asked.kind !== 'permission' || (!asked.files && asked.folder === undefined)) return true;
+    if (asked.kind !== 'permission' || (!asked.files && (atDesktop || asked.folder === undefined))) return true;
     const driver = live.driver;
     const now = await phoneRequest(asked, live.record.session.cwd);
     if (live.decisions.get(held.requestId) !== held || live.driver !== driver || !driver) return false;
-    if (shown && !now.viewOnly && now.phoneText === shown.phoneText) return true;
+    const same = atDesktop
+      ? now.late || JSON.stringify(now.links) === JSON.stringify(shown?.links ?? [])
+      : shown && !now.viewOnly && now.phoneText === shown.phoneText;
+    if (same) return true;
     this.enqueue(live, { kind: 'decision', driver, decision: asked, again: held });
     return false;
   }
