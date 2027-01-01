@@ -37,15 +37,16 @@ describe('the push relay\'s calls through main', () => {
   });
 
   it('★ a save that fails logs no secret', async () => {
-    const out = (['log', 'warn', 'error'] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => undefined));
+    // wrapHandler writes its line for a failed call there.
+    const out = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     registerPushRelayHandlers(() => client());
     rpc.mockRejectedValue(new Error('RPC timeout: daemon.push.relaySave (15000ms)'));
     await expect(handlers.get(IPC.PUSH_RELAY_SAVE)!({}, { relayUrl: 'https://mine.example', relaySecret: SECRET })).rejects.toThrow('RPC timeout');
     registerPushRelayHandlers(() => client(false));
     await expect(handlers.get(IPC.PUSH_RELAY_SAVE)!({}, { relayUrl: 'https://mine.example', relaySecret: SECRET })).rejects.toThrow('not connected');
-    const said = JSON.stringify(out.map((spy) => spy.mock.calls));
+    const said = JSON.stringify(out.mock.calls);
+    out.mockRestore();
     expect(said).toContain(IPC.PUSH_RELAY_SAVE);
     expect(said).not.toContain(SECRET);
-    for (const spy of out) spy.mockRestore();
   });
 });
