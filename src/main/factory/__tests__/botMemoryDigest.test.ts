@@ -197,6 +197,26 @@ describe('the night', () => {
     expect(state().readTo![BOT]).toBeLessThan(n.cards.get(BOT)![0].at);
   });
 
+  it('bots that cannot be called take no place of one that can', async () => {
+    const ids = ['bot-0000000a', 'bot-0000000c', 'bot-0000000d', 'bot-0000000e', 'bot-0000000f', OTHER];
+    const own = new Map(ids.map((id) => [id, Array.from({ length: id === OTHER ? 3 : 6 }, (_, i) => card(i === 0 ? 'I prefer short answers.' : `${i}`, { threadId: `dm:${id}` as RoomCard['threadId'] }))]));
+    const n = night({
+      bots: () => ids.map((id) => profile(id, { workspaceId: id === OTHER ? 'ws-2' : 'ws-1' } as Partial<BotProfile>)),
+      cards: (b) => own.get(b.id)!,
+      wakes: () => [...own].flatMap(([id, cs]) => cs.map((c) => wake(c, {}, id))),
+      launch: async (ws) => (ws === 'ws-1' ? { kind: 'hold' } as never : { kind: 'run', env: {}, accountId: 'b' }),
+    });
+    await n.run();
+    expect(state().waiting).toMatchObject({ lines: [{ botId: OTHER }] });
+  });
+
+  it('a bot moved to another engine meanwhile is not read', async () => {
+    let bots = [profile()];
+    const n = night({ bots: () => bots, launch: async () => { bots = [profile(BOT, { engine: { kind: 'hermes' } } as unknown as Partial<BotProfile>)]; return { kind: 'run', env: {}, accountId: 'a' }; } });
+    await n.run();
+    expect(n.asked).toEqual([]);
+  });
+
   it('the bot that waited longest comes first, however little it has', async () => {
     const ids = [BOT, OTHER, 'bot-0000000c', 'bot-0000000d', 'bot-0000000e', 'bot-0000000f'];
     writeDigestState(dir, { version: 1, readTo: { ...Object.fromEntries(ids.map((id) => [id, NOW - 3_600_000])), [OTHER]: NOW - 2 * 24 * 3_600_000 } });
@@ -225,6 +245,16 @@ describe('the night', () => {
     await n.run();
     expect(n.asked).toHaveLength(2);
     expect(state().waiting!.lines).toHaveLength(1);
+    // The same words as an addition and in place of an entry are one line too.
+    const f = memoryFile(dir, 'user', BOT)!;
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, serializeEntries(['Prefers coffee.']));
+    writeDigestState(dir, { version: 1 });
+    let k = 0;
+    await night({ ...both, ask: async () => ((k += 1) === 1 ? ADD : ADD.replace('"op":"add"', '"op":"replace","entry":"A1"')) }).run();
+    expect(k).toBe(2);
+    expect(state().waiting!.lines).toHaveLength(1);
+    fs.rmSync(f);
     writeDigestState(dir, { version: 1, skipped: [{ h: skipHash({ op: 'add', target: 'user', text: 'prefers SHORT answers' }), at: NOW }] });
     await night(both).run();
     expect(state().waiting).toBeUndefined();

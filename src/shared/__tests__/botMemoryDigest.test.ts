@@ -61,6 +61,17 @@ describe('planDigest', () => {
     expect(add('The server moves to port 8080 on 2027-01-08.')).toHaveLength(1);
   });
 
+  it('tells a whole link and a number below zero from what is only like them', () => {
+    const add = (from: string, text: string) => plan([{ op: 'add', list: 'notes', text, from: 'M1' }], [said(from)]).length;
+    expect(add('문서는 https://example.com/문서 에 있어', '문서는 https://example.com/다른문서 에 있다.')).toBe(0);
+    expect(add('문서는 https://example.com/문서 에 있어', '문서는 https://example.com/ 에 있다.')).toBe(0);
+    expect(add('문서는 https://example.com/문서 에 있어', '문서는 https://example.com/문서 에 둔다.')).toBe(1);
+    expect(add('https://x.com/docs에서 봐', '문서는 https://x.com/docs 이다.')).toBe(1);
+    expect(add('The freezer is set to -18 C.', 'The freezer is set to 18 C.')).toBe(0);
+    expect(add('The freezer is set to -18 C.', 'The freezer runs at -18 C.')).toBe(1);
+    expect(add('Open 9-18 on weekdays.', 'The shop opens 9-18 on weekdays.')).toBe(1);
+  });
+
   it('leaves out a time that only holds on the day it was said', () => {
     const src: DigestSource[] = [{ ...said('from this week 10 to 20, 이번 주부터'), at: new Date(2027, 0, 5, 9).getTime() }];
     const add = (text: string) => plan([{ op: 'add', list: 'about', text, from: 'M1' }], src);

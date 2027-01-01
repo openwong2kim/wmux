@@ -139,15 +139,17 @@ export class DigestRunner {
       const sources = digestSources(bot, this.deps.cards(bot, since), wakes, this.deps.items(bot.id), since, (texts) => this.deps.fromFolder(bot.id, texts));
       return sources ? [{ bot, sources, since }] : [];
       // The one that waited longest first, so a quiet bot has its turn too.
-    }).sort((a, b) => a.since - b.since || b.sources.length - a.sources.length).slice(0, L.BOTS_MAX);
+    }).sort((a, b) => a.since - b.since || b.sources.length - a.sources.length);
     const found: Array<{ bot: BotProfile; lines: DigestLine[] }> = [];
     // A usage limit or sign-in trouble is the same for the workspace's others.
     const held = new Set<string>();
+    let calls = 0;
     for (const { bot, sources } of due) {
       if (!this.on()) return;
+      if (calls >= L.BOTS_MAX) break;
       if (held.has(bot.workspaceId)) continue;
       try {
-        const lines = await this.ask(dir, bot, sources, (key) => skipped.has(key));
+        const lines = await this.ask(dir, bot, sources, (key) => skipped.has(key), () => { calls += 1; });
         if (!lines) continue;
         found.push({ bot, lines });
         readTo[bot.id] = sources[sources.length - 1].at;
@@ -175,19 +177,20 @@ export class DigestRunner {
     return this.deps.factoryOn() && this.deps.enabled();
   }
 
-  /** The bot is still there, on, and no guest's. */
+  /** The bot is still there, on, a Claude bot and no guest's. */
   private stillTakes(botId: string): boolean {
     const bot = this.deps.bots().find((b) => b.id === botId);
-    return !!bot && botTakesTurns(bot) && this.deps.guest(bot.workspaceId) === false;
+    return !!bot && bot.engine.kind === 'claude-sdk' && botTakesTurns(bot) && this.deps.guest(bot.workspaceId) === false;
   }
 
   /** One bot's call: the lines of its answer that hold. Null: it may not be
    *  read just now. */
-  private async ask(dir: string, bot: BotProfile, sources: readonly DigestSource[], isSkipped: (hash: string) => boolean): Promise<DigestLine[] | null> {
+  private async ask(dir: string, bot: BotProfile, sources: readonly DigestSource[], isSkipped: (hash: string) => boolean, onCall: () => void): Promise<DigestLine[] | null> {
     const base = await callBase(this.deps, dir, bot.workspaceId);
     if (!base) throw new TidySkip('no sign-in');
     // A while may have passed: the calls before, the sign-in.
     if (!this.on() || this.deps.busy(bot.id) || !this.stillTakes(bot.id)) return null;
+    onCall();
     const stores = Object.fromEntries(MEMORY_TARGETS.map((t) => [t, loadable(dir, t, bot.id)])) as unknown as DigestStores;
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), this.deps.timeoutMs ?? MEMORY_TIDY_LIMITS.TIMEOUT_MS);
@@ -217,10 +220,11 @@ function merged(found: ReadonlyArray<{ bot: BotProfile; lines: DigestLine[] }>):
     for (const { bot, lines } of found) {
       const l = lines[i];
       if (!l || out.length >= MEMORY_DIGEST_LIMITS.LINES_MAX) continue;
-      const key = l.entry !== undefined && l.target !== 'memory' ? `${l.target} ${l.entry}` : lineKey(l);
+      // Once for the entry it changes, and once for what it says.
       if (l.target !== 'memory') {
-        if (shared.has(key)) continue;
-        shared.add(key);
+        const keys = [...(l.entry !== undefined ? [`${l.target} ${l.entry}`] : []), lineKey(l)];
+        if (keys.some((k) => shared.has(k))) continue;
+        for (const k of keys) shared.add(k);
       }
       out.push({
         botId: bot.id, op: l.op, target: l.target,

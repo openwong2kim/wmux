@@ -131,10 +131,17 @@ function workedOutDate(token: string, sentAt: number): boolean {
   return at.getMonth() === mo - 1 && at.getDate() === d && days > -32 && days < 400;
 }
 
-/** The numbers, paths, links and names a text holds, without the code marks,
- *  the closing punctuation and the word ending written against them. */
+/** The numbers, paths, links and names a text holds, without the code marks and
+ *  the closing punctuation; a number below zero keeps its sign. */
 function exactParts(text: string): string[] {
-  return exactTokens(text.replace(/`/g, '')).map((t) => t.replace(/[^\x21-\x7e][\s\S]*$/, '').replace(/[.,;:!?'")\]]+$/, '')).filter(Boolean);
+  return exactTokens(text.replace(/`/g, '').replace(/(^|[\s(~])[-\u2212](?=\d)/g, '$1neg')).map((t) => t.replace(/[.,;:!?'")\]]+$/, '')).filter(Boolean);
+}
+
+/** The same part, or one with a short word ending written against it, as Korean
+ *  does ("https://x.com/docs에"). */
+function samePart(a: string, b: string): boolean {
+  const ending = (long: string, short: string) => long.startsWith(short) && /\w$/.test(short) && /^[^\x00-\x7f]{1,5}$/.test(long.slice(short.length));
+  return a === b || ending(a, b) || ending(b, a);
 }
 
 interface RawLine { op: DigestOp; list: string; entry?: string; text?: string; from: string }
@@ -185,8 +192,8 @@ export function planDigest(
       // correction can be shorter.
       const own = `${target}:${index}`;
       if (words(text).length === 0 || have.some((h) => (h.at === own ? words(h.entry).join(' ') === words(text).join(' ') : says(h.entry, text)))) continue;
-      const from = new Set(exactParts(`${source.text}\n${entry ?? ''}`));
-      if (exactParts(text).some((t) => !from.has(t) && !workedOutDate(t, source.at))) continue;
+      const from = exactParts(`${source.text}\n${entry ?? ''}`);
+      if (exactParts(text).some((t) => !from.some((f) => samePart(f, t)) && !workedOutDate(t, source.at))) continue;
       line.text = text;
     }
     const key = lineKey(line);
