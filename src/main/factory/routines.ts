@@ -99,6 +99,8 @@ export const ONCE_GRACE_MS = 6 * 3_600_000;
 export const MONTHLY_GRACE_MS = 14 * 24 * 3_600_000;
 /** A done one-time routine is dropped on load this long after it ended. */
 const DONE_KEEP_MS = 7 * 24 * 3_600_000;
+/** The same local time in two time zones is at most this far apart. */
+const ZONES_MS = 26 * 3_600_000;
 /** The timer looks at the routines at least this often. */
 const TICK_MAX_MS = 60_000;
 export const TICK_MIN_MS = 250;
@@ -119,6 +121,9 @@ interface StoredRoutine extends BotRoutine {
   clientRoutineId?: string;
   /** The slot of a run that has begun and not ended: a quit cut it short. */
   openRun?: number;
+  /** The slot of a monthly one whose run could not start or brought nothing:
+   *  the owner's next run is for it. */
+  owed?: number;
   /** The owner was told that no report came, and none has come since. */
   trouble?: true;
 }
@@ -381,6 +386,7 @@ function parseStored(raw: unknown): StoredRoutine | null {
     ...(apps?.length ? { apps } : {}),
     ...(last && Number.isSafeInteger(last.at) && (last.ended === 'report' || last.ended === 'nothing' || last.ended === 'failed') ? { lastRun: { at: last.at as number, ended: last.ended } } : {}),
     ...(Number.isSafeInteger(r.openRun) ? { openRun: r.openRun as number } : {}),
+    ...(Number.isSafeInteger(r.owed) ? { owed: r.owed as number } : {}),
     ...(r.trouble === true ? { trouble: true as const } : {}),
   };
 }
@@ -398,6 +404,7 @@ function publicCopy(r: StoredRoutine): BotRoutine {
   };
   delete out.clientRoutineId;
   delete out.openRun;
+  delete out.owed;
   delete out.trouble;
   return out;
 }
@@ -601,13 +608,14 @@ export class RoutineStore {
       const slot = r.openRun;
       if (slot === undefined || runner.isRunning(r.id)) continue;
       const bot = this.botOf(r.botId);
-      const most = r.schedule.kind === 'monthly' ? MONTHLY_GRACE_MS : OPEN_RUN_MS;
+      const monthly = this.slotOf(r, slot) !== undefined;
+      const most = monthly ? MONTHLY_GRACE_MS : OPEN_RUN_MS;
       // Its month's run waits for its bot, as a slot does (held).
-      if (r.schedule.kind === 'monthly' && r.state === 'active' && this.now() - slot <= most && !(bot && this.canRun(bot))) continue;
+      if (monthly && r.state === 'active' && this.now() - slot <= most && !(bot && this.canRun(bot))) continue;
       if (r.state === 'paused' || this.now() - slot > most || !bot || !this.canRun(bot) || !runner.run(publicCopy(r), slot, false)) {
         delete r.openRun;
         // The next one is a month away.
-        if (r.schedule.kind === 'monthly') {
+        if (monthly) {
           this.card(r, { kind: 'system' }, 'Routine missed');
           this.changed([r.botId]);
         }
@@ -626,6 +634,8 @@ export class RoutineStore {
   appRunEnded(routineId: string, ended: AppRunEnd): boolean {
     const r = this.routines.find((x) => x.id === routineId);
     if (!r) return false;
+    const slot = this.slotOf(r, r.openRun);
+    if (ended === 'failed' && slot !== undefined) r.owed = slot;
     delete r.openRun;
     const tell = ended === 'failed' && !r.trouble;
     if (ended !== 'stopped') {
@@ -857,6 +867,7 @@ export class RoutineStore {
       delete r.lastRun;
     }
     delete r.trouble;
+    delete r.owed;
     r.updatedAt = Math.max(now, r.updatedAt);
     this.dropQueued(r);
     if (r.state === 'done') {
@@ -1012,7 +1023,11 @@ export class RoutineStore {
     const bot = this.botOf(r.botId);
     if (!bot || !this.canRun(bot)) return { ok: false, code: 'not_authorized', message: 'the bot cannot run now (it is off or parked, or bots are off)' };
     const now = this.now();
-    if (!this.fire(r, bot, now, true)) return { ok: false, code: 'not_authorized', message: RUN_NOT_QUEUED };
+    // The month's own run is still to come, or did not: this one is for it.
+    const slot = this.slotOf(r, r.openRun) ?? this.slotOf(r, r.owed);
+    const dueAt = slot !== undefined && slot <= now && now - slot <= MONTHLY_GRACE_MS ? slot : now;
+    if (!this.fire(r, bot, dueAt, true)) return { ok: false, code: 'not_authorized', message: RUN_NOT_QUEUED };
+    delete r.owed;
     r.lastFiredAt = now;
     // A one-time routine run now has used its one run: its slot must not fire it again later.
     if (r.schedule.kind === 'once') {
@@ -1089,6 +1104,15 @@ export class RoutineStore {
     return { ok: true, routine: publicCopy(r) };
   }
 
+  /** The slot of a monthly routine that a run due `dueAt` is of, also when that
+   *  was worked out in another time zone. None: the owner started it, and it is
+   *  due when it was started. */
+  private slotOf(r: StoredRoutine, dueAt: number | undefined): number | undefined {
+    if (r.schedule.kind !== 'monthly' || dueAt === undefined) return undefined;
+    const slot = nearestMonthly(r.schedule, dueAt);
+    return slot === dueAt || (dueAt !== r.lastFiredAt && Math.abs(slot - dueAt) <= ZONES_MS) ? slot : undefined;
+  }
+
   private pauseOne(r: StoredRoutine, reason: RoutinePauseReason, stays = false): void {
     const now = this.now();
     r.state = 'paused';
@@ -1097,10 +1121,9 @@ export class RoutineStore {
     const taken = r.openRun !== undefined ? [r.openRun] : [];
     this.dropQueued(r, taken);
     // A parked monthly one keeps its slot, this month's again when the park took
-    // its run back. One the owner started is of no slot.
-    const { schedule } = r;
-    if (reason !== 'park' || schedule.kind !== 'monthly') delete r.nextDueAt;
-    else r.nextDueAt = taken.find((dueAt) => latestSlot(schedule, 0, dueAt) === dueAt) ?? r.nextDueAt;
+    // that one's run back.
+    if (reason !== 'park' || r.schedule.kind !== 'monthly') delete r.nextDueAt;
+    else r.nextDueAt = taken.map((dueAt) => this.slotOf(r, dueAt)).find((slot) => slot !== undefined) ?? r.nextDueAt;
   }
 
   /** A paused routine runs no more: its wake still waiting in the queue or
@@ -1282,6 +1305,7 @@ export class RoutineStore {
       }
       if (!runner) continue;
       if (r.quietHours && r.schedule.kind === 'interval' && (inQuietHours(r.quietHours, dueAt) || inQuietHours(r.quietHours, now))) continue;
+      delete r.owed;
       if (this.fire(r, runner, dueAt)) {
         r.lastFiredAt = now;
         fired.push(r.id);
@@ -1365,6 +1389,11 @@ export class RoutineStore {
     const r = this.routines.find((x) => x.id === routineId && x.botId === item.botId);
     // Its files wait, and are handed over again (fileWatch.ts).
     if (r?.schedule.kind === 'files') return;
+    const slot = r && this.slotOf(r, item.reason.dueAt);
+    if (r && slot !== undefined) {
+      r.owed = slot;
+      if (code === 'expired') this.changed([r.botId]);
+    }
     // Only the scheduled slot this tick is firing stands in for its "Routine missed".
     if (code === 'queue_full' && r && this.firing === r.id) this.notStarted.add(r.id);
     // A wake whose earlier try started (and failed) may have done part of it.
