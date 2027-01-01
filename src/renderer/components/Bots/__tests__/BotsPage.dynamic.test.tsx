@@ -1642,6 +1642,19 @@ describe('Bots page', () => {
     expect(q<HTMLButtonElement>('[data-testid="bots-composer-send"]')!.disabled).toBe(true);
   });
 
+  it('says which rooms are closed to bots because the list of group chats is damaged, and what to do', async () => {
+    seedRooms();
+    await render(<BotsPage groupPort={groupPort} />);
+    expect(q('[data-bots-groups-damaged]')).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(container);
+    await render(<BotsPage groupPort={{ ...groupPort, list: async () => ({ ok: true, groups, closedRooms: ['w1', 'w-unknown'] }) }} />);
+    const line = q('[data-bots-groups-damaged]')!.textContent!;
+    expect(line).toContain('w-unknown');
+    expect(line).not.toContain('w1,');
+    expect(line).toContain('factory/groups.json');
+  });
+
   it('"+" New group chat: a name and bots of one workspace; one with fewer than two bots says so; the group made opens', async () => {
     seedRooms();
     await render(<BotsPage groupPort={groupPort} />);

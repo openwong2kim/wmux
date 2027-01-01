@@ -363,6 +363,23 @@ describe('handoff.send — addressee, attribution, delivery', () => {
     expect(over).toMatchObject({ ok: false, code: 'max_per_run' });
   });
 
+  it('refused sends and questions of a turn count too: past the limit nothing more of it is put on record', async () => {
+    const lead = bot('ws1', 'lead');
+    const h = await harness([lead]);
+    h.wake.id = { wakeId: 'w-1', attempt: 1 } as never;
+    const send = () => h.router.send(binding(lead), { kind: 'result', replyTo: 'h-made-up', title: 'r', body: '' });
+    const answers = Array.from({ length: 100 }, send);
+    expect(answers[0]).toMatchObject({ ok: false, code: 'no_addressee' });
+    expect(answers.at(-1)).toEqual({ ok: false, code: 'max_per_run', message: 'one turn sends at most 32 handoffs and questions' });
+    expect(h.router.list()).toHaveLength(HANDOFF_LIMITS.MAX_PER_RUN + 1);
+    expect(await h.router.askPerson(binding(lead), { title: 'q', body: '' })).toMatchObject({ ok: false, code: 'max_per_run' });
+    expect(h.router.list()).toHaveLength(HANDOFF_LIMITS.MAX_PER_RUN + 1);
+    // The next turn starts anew.
+    h.wake.id = { wakeId: 'w-2', attempt: 1 } as never;
+    for (let i = 0; i < 40; i += 1) await h.router.askPerson(binding(lead), { title: `q${i}`, body: '' });
+    expect(h.router.list()).toHaveLength(2 * (HANDOFF_LIMITS.MAX_PER_RUN + 1));
+  });
+
   it('a wake the queue does not take is a failed hop: refused, not left delivered', async () => {
     const moa = bot('hq', 'moa');
     const lead = bot('ws1', 'lead');

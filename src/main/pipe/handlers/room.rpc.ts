@@ -172,15 +172,16 @@ type HopRecord = Pick<Handoff, 'from' | 'to' | 'status' | 'opensThread' | 'opene
 type WorkPorts = { task: (id: string) => Pick<LedgerEntry, 'dispatch' | 'ownerWorkspaceId'> | null | undefined; handoff: (id: string) => HopRecord | null | undefined };
 
 /** Which conversation a hop said in General is of: its first hop's, over what
- *  each answers, or was sent in a turn on without naming it. A hop that came in
- *  another thread is no such one: naming General then was the bot's own choice.
- *  Null when a hop on the way is gone. */
+ *  each answers, or was sent in a turn on without naming it. That one may have
+ *  been said in a thread of its own (a PR's, a group chat's). A hop that only
+ *  came in another thread is no such one: naming General in its turn was the
+ *  bot's own choice. Null when a hop on the way is gone. */
 function generalOrigin(h: HopRecord, ports: WorkPorts): WorkOrigin | null {
   let hop = h;
   for (let n = 0; n < 32; n += 1) {
     const chain = hop.attribution?.chain ?? [];
     const before = hop.replyTo ?? hop.turnHop ?? hop.forHop ?? chain[chain.length - 1];
-    if (!before) return hop.from.kind === 'bot' ? { from: hop.openedIn ?? GENERAL_THREAD, ws: hop.from.workspaceId, ...(hop.askedAt !== undefined ? { at: hop.askedAt } : {}) } : null;
+    if (!before) return hop.from.kind === 'bot' ? { from: hop.openedIn ?? (hop.opensThread === true ? GENERAL_THREAD : hop.threadId), ws: hop.from.workspaceId, ...(hop.askedAt !== undefined ? { at: hop.askedAt } : {}) } : null;
     const prior = ports.handoff(before);
     if (!prior) return null;
     if (!hop.replyTo && prior.threadId !== GENERAL_THREAD) return hop.from.kind === 'bot' ? { from: GENERAL_THREAD, ws: hop.from.workspaceId, ...(hop.askedAt !== undefined ? { at: hop.askedAt } : {}) } : null;
@@ -202,10 +203,12 @@ export function workRecord(threadId: ThreadId, ports: WorkPorts): WorkRecord | n
     const thread = taskOriginThread(d.threadId);
     const hop = !thread && d.handoffId ? ports.handoff(d.handoffId) ?? null : undefined;
     const said = hop?.threadId === GENERAL_THREAD ? generalOrigin(hop, ports) : undefined;
-    const bots = d.origin.botId ? [d.origin.botId] : [];
-    // A hop on the way is gone: its cards still say, this row does not.
-    if (hop === null || said === null) return { bots };
-    return { bots, ...(said ?? { from: thread ?? GENERAL_THREAD, ws: row.ownerWorkspaceId, ...(d.askedAt !== undefined ? { at: d.askedAt } : {}) }) };
+    return {
+      bots: d.origin.botId ? [d.origin.botId] : [],
+      ...(said ?? { from: thread ?? GENERAL_THREAD, ws: row.ownerWorkspaceId, ...(d.askedAt !== undefined ? { at: d.askedAt } : {}) }),
+      // A hop on the way is gone: what its cards say counts before this.
+      ...(hop === null || said === null ? { unsure: true as const } : {}),
+    };
   }
   const h = threadId.startsWith('handoff:') ? ports.handoff(id) : null;
   if (!h) return null;

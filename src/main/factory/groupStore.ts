@@ -165,6 +165,12 @@ export class GroupStore {
     return this.groups.some((g) => g.workspaceId === workspaceId && g.threadId === GENERAL_THREAD) || this.lostGeneral(workspaceId);
   }
 
+  /** Of these rooms, those whose `general` no bot reads in full because the
+   *  file, or an entry of it that may be theirs, cannot be read. */
+  closedRooms(workspaceIds: readonly string[]): string[] {
+    return workspaceIds.filter((ws) => this.unreadable !== null || (this.lostGeneral(ws) && !this.groups.some((g) => g.workspaceId === ws && g.threadId === GENERAL_THREAD)));
+  }
+
   /** Whether an entry that could not be read may be this room's `general`. */
   private lostGeneral(workspaceId: string): boolean {
     return this.lost.some((entry) => {

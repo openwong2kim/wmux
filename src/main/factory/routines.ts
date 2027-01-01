@@ -131,7 +131,17 @@ interface StoredRoutine extends BotRoutine {
   owed?: number;
   /** The owner was told that no report came, and none has come since. */
   trouble?: true;
+  /** The thread it was set in and no longer runs in: the owner was told. */
+  movedFrom?: ThreadId;
 }
+
+/** Why a routine reports in the 1:1 from now on (renderer/components/Room/
+ *  roomFormat.ts words it). */
+export const ROUTINE_MOVED = {
+  left: 'Its bot is no longer in the group chat it was set in.',
+  deleted: 'The group chat it was set in was deleted.',
+  other: 'Its bot can no longer post where it was set.',
+} as const;
 
 /** How a run of one ended. `part`: a report, with an app of it missing. */
 export type AppRunEnd = 'report' | 'part' | 'nothing' | 'failed' | 'stopped';
@@ -403,6 +413,7 @@ function parseStored(raw: unknown): StoredRoutine | null {
     ...(Number.isSafeInteger(r.openRun) ? { openRun: r.openRun as number } : {}),
     ...(Number.isSafeInteger(r.owed) ? { owed: r.owed as number } : {}),
     ...(r.trouble === true ? { trouble: true as const } : {}),
+    ...(parseThreadId(r.movedFrom) ? { movedFrom: r.movedFrom as ThreadId } : {}),
   };
 }
 
@@ -422,6 +433,7 @@ function publicCopy(r: StoredRoutine): BotRoutine {
   delete out.dueDay;
   delete out.owed;
   delete out.trouble;
+  delete out.movedFrom;
   return out;
 }
 
@@ -452,8 +464,10 @@ export interface RoutineStoreDeps {
    *  running wake is about, when in that room and thread (wakeReplyTo).
    *  Missing: none. */
   replyTo?: (botId: string, workspaceId: string, threadId: ThreadId) => string | undefined;
-  /** Whether the bot may post in this thread now (botThreadRefusal). Missing: yes. */
-  mayPost?: (bot: Pick<BotProfile, 'id' | 'workspaceId'>, threadId: ThreadId) => boolean;
+  /** Why the bot may not post in this thread now (botThreadRefusal): it is not
+   *  in that group chat, the group chat was deleted, or else. Null, or
+   *  missing: it may. */
+  closedThread?: (bot: Pick<BotProfile, 'id' | 'workspaceId'>, threadId: ThreadId) => 'left' | 'deleted' | 'other' | null;
   /** The connected folders a routine's words come from (rememberedTexts.ts). */
   foldersOf?: (r: Pick<BotRoutine, 'botId' | 'title' | 'prompt'>) => string[] | null;
   /** "Run bots" is on. */
@@ -1349,6 +1363,7 @@ export class RoutineStore {
       else r.openRun = before;
       return false;
     }
+    this.tellMoved(r);
     const draft: FactDraft = {
       kind: 'schedule.fired',
       at: this.now(),
@@ -1381,9 +1396,24 @@ export class RoutineStore {
    *  the owner alone; so does one whose thread is no longer the bot's to post
    *  in. */
   private threadOf(r: StoredRoutine): ThreadId {
-    const thread = (r.threadId ?? GENERAL_THREAD) as ThreadId;
-    const closed = r.threadId !== undefined && this.deps.mayPost?.({ id: r.botId, workspaceId: r.workspaceId }, thread) === false;
-    return r.schedule.kind === 'files' || closed ? dmThreadId(r.botId) : thread;
+    return r.schedule.kind === 'files' || this.closedTo(r) ? dmThreadId(r.botId) : r.threadId ?? GENERAL_THREAD;
+  }
+
+  private closedTo(r: StoredRoutine): 'left' | 'deleted' | 'other' | null {
+    return r.threadId === undefined || r.threadId === dmThreadId(r.botId) ? null : this.deps.closedThread?.({ id: r.botId, workspaceId: r.workspaceId }, r.threadId as ThreadId) ?? null;
+  }
+
+  /** Say once in the 1:1 that a routine set elsewhere reports there from now
+   *  on, and why. */
+  private tellMoved(r: StoredRoutine): void {
+    const why = r.schedule.kind === 'files' ? null : this.closedTo(r);
+    if (!why) {
+      delete r.movedFrom;
+      return;
+    }
+    if (r.movedFrom === r.threadId) return;
+    r.movedFrom = r.threadId as ThreadId;
+    this.card(r, { kind: 'system' }, 'Routine reports here now', { why: ROUTINE_MOVED[why] });
   }
 
   /** Whether a routine of `bot` fires now: it is on, not parked by the

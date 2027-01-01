@@ -834,7 +834,7 @@ export function buildWakePrompt(input: WakePromptInput): string {
   if (approvals.length > 0) {
     lines.push(
       '',
-      'Approval requests in this workspace as they stand now (this is current; older cards may say otherwise). '
+      'Approval requests in this workspace that you can see here, as they stand now (this is current; older cards may say otherwise). '
         + 'Never ask the owner to approve one that is approved, executed or denied:',
       ...approvals.map((a) => `- ${a.what}: ${approvalStateText(a)}${a.refusal ? ` (${a.refusal})` : ''}; asked by ${oneLineName(a.askedBy)}, ${ago(a.at, input.now ?? Date.now())}`),
     );

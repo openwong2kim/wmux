@@ -46,7 +46,7 @@ function track(s: RoutineStore): RoutineStore {
   return s;
 }
 
-function rig(over: { files?: boolean; foldersOf?: () => string[] | null; bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: string, workspaceId: string, threadId: string) => string | undefined; mayPost?: () => boolean } = {}) {
+function rig(over: { files?: boolean; foldersOf?: () => string[] | null; bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: string, workspaceId: string, threadId: string) => string | undefined; closedThread?: () => 'left' | 'deleted' | 'other' | null } = {}) {
   const bots = over.bots ?? [profile(A), profile(B)];
   const facts: FactDraft[] = [];
   const wakes: WakeEnqueueInput[] = [];
@@ -68,7 +68,7 @@ function rig(over: { files?: boolean; foldersOf?: () => string[] | null; bots?: 
     factLog: () => ({ append: (d) => { facts.push(d); return null; } }),
     rooms: () => ({ append: (c, extra) => { cards.push(extra?.replyTo ? { ...c, replyTo: extra.replyTo } as RoomCardInput : c); return null; } }),
     ...(over.replyTo ? { replyTo: over.replyTo } : {}),
-    ...(over.mayPost ? { mayPost: over.mayPost } : {}),
+    ...(over.closedThread ? { closedThread: over.closedThread } : {}),
     ...(over.foldersOf ? { foldersOf: over.foldersOf } : {}),
     factoryEnabled: () => state.enabled,
     ...(over.files ? {
@@ -275,13 +275,27 @@ describe('RoutineStore', () => {
     expect(set(r, B, { routineId: made.routine.id })).toMatchObject({ ok: false, code: 'not_found' });
   });
 
-  it('runs in the bot\'s 1:1 once its thread is no longer the bot\'s to post in', () => {
-    let may = true;
-    const r = rig({ mayPost: () => may });
+  it('runs in the bot\'s 1:1 once its thread is no longer the bot\'s to post in', async () => {
+    let closed: 'left' | 'deleted' | null = null;
+    const r = rig({ closedThread: () => closed });
     const made = set(r, A, { threadId: 'group:grp-0000aaaa' });
     if (!made.ok) throw new Error('create');
-    for (const now of [true, false]) { may = now; clock += HOUR; r.store.tick(); }
-    expect(r.wakes.map((w) => w.threadId)).toEqual(['group:grp-0000aaaa', `dm:${A}`]);
+    for (const now of [null, 'left', 'left'] as const) { closed = now; clock += HOUR; r.store.tick(); }
+    expect(r.wakes.map((w) => w.threadId)).toEqual(['group:grp-0000aaaa', `dm:${A}`, `dm:${A}`]);
+    // Said there once, with why, and not again after a restart.
+    const said = () => r.cards.filter((c) => c.title.startsWith('Routine reports here now')).map((c) => [c.threadId, c.body?.split('\n')[0]]);
+    const once = [`dm:${A}`, 'Its bot is no longer in the group chat it was set in.'];
+    expect(said()).toEqual([once]);
+    await r.store.flush();
+    const again = r.make();
+    again.load();
+    clock += HOUR;
+    again.tick();
+    expect(said()).toEqual([once]);
+    // Back in, and then the chat is deleted: said again.
+    for (const now of [null, 'deleted'] as const) { closed = now; clock += HOUR; again.tick(); }
+    expect(said()).toEqual([once, [`dm:${A}`, 'The group chat it was set in was deleted.']]);
+    r.cards.length = 1;
     // And is told of there: a run that did not start, and a change.
     r.store.couldNotStart({ id: 'w', botId: A, workspaceId: 'ws-1', reason: { kind: 'routine', routineId: made.routine.id, dueAt: clock }, priority: 2, enqueuedAt: 1, attempts: 0, state: 'dropped', dropped: { code: 'queue_full' } });
     r.store.pause({ kind: 'owner' }, made.routine.id, true);

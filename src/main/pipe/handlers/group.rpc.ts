@@ -39,6 +39,8 @@ export interface GroupIpcDeps {
   /** Resolves once the store is loaded, or after `timeoutMs` (absent: a list
    *  before the store answers `not_started` at once). */
   ready?: (timeoutMs: number) => Promise<void>;
+  /** The bots that exist, for the rooms a damaged file closes. */
+  bots?: () => readonly GroupBotRef[] | null;
 }
 
 /** How long a list made before the factory started waits for the store. */
@@ -58,7 +60,8 @@ export function listGroups(raw: unknown, deps: GroupIpcDeps): BotGroupListResult
   const store = deps.store();
   if (!store) return NOT_STARTED;
   const p = params(raw);
-  return { ok: true, groups: store.list(typeof p.workspaceId === 'string' ? p.workspaceId : undefined) };
+  const closedRooms = store.closedRooms([...new Set((deps.bots?.() ?? []).map((b) => b.workspaceId))]);
+  return { ok: true, groups: store.list(typeof p.workspaceId === 'string' ? p.workspaceId : undefined), ...(closedRooms.length > 0 ? { closedRooms } : {}) };
 }
 
 export function createGroup(raw: unknown, deps: GroupIpcDeps): BotGroupResult {
@@ -184,7 +187,7 @@ export function createGroupModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
     waiters.push(done);
   });
   // Registered now, before the factory starts (see the header).
-  let offIpc: (() => void) | null = registerGroupIpc(deps.getMainWindow, { store: getGroupStore, ready }, opts);
+  let offIpc: (() => void) | null = registerGroupIpc(deps.getMainWindow, { store: getGroupStore, ready, bots: botRefs }, opts);
   const notify = (): void => {
     const win = deps.getMainWindow();
     if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, { type: 'groups-changed' });

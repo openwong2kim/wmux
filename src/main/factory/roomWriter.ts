@@ -854,7 +854,7 @@ function sanitizeWork(value: unknown): WorkRecord | undefined {
   const v = value && typeof value === 'object' ? (value as Partial<WorkRecord>) : {};
   if (!Array.isArray(v.bots)) return undefined;
   const root = v.root && typeof v.root === 'object' ? sanitizeOrigin(v.root) : {};
-  return { bots: v.bots.filter((id) => typeof id === 'string' && BOT_ID_RE.test(id)).slice(0, 2), ...sanitizeOrigin(v), ...(root.from ? { root } : {}) };
+  return { bots: v.bots.filter((id) => typeof id === 'string' && BOT_ID_RE.test(id)).slice(0, 2), ...sanitizeOrigin(v), ...(root.from ? { root } : {}), ...(v.unsure === true ? { unsure: true as const } : {}) };
 }
 
 export class RoomWriter {
@@ -1047,7 +1047,7 @@ export class RoomWriter {
     // of it kept, here or in the room it came from.
     const workId = workIdOf({ threadId, actor, refs });
     const onRecord = workId ? this.workOn(workId) : null;
-    const work = workId ? sanitizeWork(onRecord?.from ? onRecord : (input.work && this.rooted(input.work)) ?? this.keptWork(workId) ?? onRecord) : undefined;
+    const work = workId ? sanitizeWork(onRecord?.from && !onRecord.unsure ? onRecord : (input.work && this.rooted(input.work)) ?? this.keptWork(workId) ?? onRecord) : undefined;
     // A fact delivered twice (a re-subscribe, a replay) writes one card.
     const factKey = refs?.factId ? factCardKey({ refs, threadId, kind: input.kind }) : null;
     if (factKey && state.seenFacts.has(factKey)) return null;
@@ -1343,7 +1343,7 @@ export class RoomWriter {
         if (!id) return c;
         if (!known.has(id)) known.set(id, sanitizeWork(this.workOn(id)));
         const work = known.get(id);
-        if (!work) return c;
+        if (!work || work.unsure) return c;
         here += 1;
         return { ...c, work };
       });
@@ -1361,7 +1361,7 @@ export class RoomWriter {
     for (const state of this.rooms.values()) {
       for (let i = state.cards.length - 1; i >= 0; i -= 1) {
         const c = state.cards[i];
-        if (c.work && workIdOf(c) === threadId) return c.work;
+        if (c.work && !c.work.unsure && workIdOf(c) === threadId) return c.work;
       }
     }
     return undefined;
@@ -1411,6 +1411,7 @@ export class RoomWriter {
     type Origin = WorkOrigin & { from: ThreadId };
     const part = new Set<ThreadId>();
     const origins = new Map<ThreadId, Map<string, Origin>>();
+    const unsure = new Map<ThreadId, Origin>();
     const add = (thread: ThreadId, o: Origin): void => {
       let of = origins.get(thread);
       if (!of) origins.set(thread, of = new Map());
@@ -1421,7 +1422,8 @@ export class RoomWriter {
     };
     const note = (thread: ThreadId, w: WorkRecord | null | undefined): void => {
       if (w?.bots.includes(botId)) part.add(thread);
-      if (w?.from) add(thread, { ...w, from: w.from });
+      if (w?.from && w.unsure) unsure.set(thread, { ...w, from: w.from });
+      else if (w?.from) add(thread, { ...w, from: w.from });
       // Known of the work it is from too, whose own cards and record may be gone.
       if (w?.from && w.root?.from) add(w.from, { ...w.root, from: w.root.from });
     };
@@ -1444,7 +1446,8 @@ export class RoomWriter {
     const reads = (t: ThreadId, seen: readonly ThreadId[] = []): boolean => {
       note(t, this.workOn(t));
       if (part.has(t)) return true;
-      const started = [...(origins.get(t)?.values() ?? [])].map((o) => {
+      const last = unsure.get(t);
+      const started = [...(origins.get(t)?.values() ?? (last ? [last] : []))].map((o) => {
         const f = o.from;
         const dm = dmThreadBot(f);
         if (dm) return { closed: dm !== botId, read: dm === botId };
@@ -1469,8 +1472,8 @@ export class RoomWriter {
   /** Which cards a bot does not read (none: no reader, nothing hidden). Called
    *  into a group chat it is not in, it gets there, while that turn runs, what
    *  called it. Its own cards it reads anywhere, and in General what answers
-   *  them. A handoff from another room told of in General is read there by
-   *  those who read the conversation it was said in. In a
+   *  them. A handoff told of in General is read there by those who read the
+   *  conversation it comes from. In a
    *  `general` that is or was a group chat, a bot that does not read it gets
    *  its own cards, those that name it, and main's notices that hold no words. */
   private hiddenFrom(workspaceId: string, botId: string | undefined, turnThread: ThreadId | null | undefined): (c: RoomCard) => boolean {
@@ -1488,7 +1491,8 @@ export class RoomWriter {
         const why = hidden(c.threadId);
         return why !== null && !(why === 'group' && c.threadId === turnThread && named(c));
       }
-      if (c.work?.ws && c.work.ws !== workspaceId && !c.work.bots.includes(botId) && !this.readsGroup(c.work.ws, c.work.from ?? GENERAL_THREAD, botId, c.work.at ?? 0)) return !named(c);
+      const hop = c.work?.from ? workIdOf(c) : null;
+      if (hop && hidden(hop) !== null) return !named(c);
       if (always || (since && this.readsGeneral(workspaceId, botId, c.at))) return false;
       return !named(c) && !(c.actor.kind === 'system' && WORDLESS_NOTICES.has(c.notice?.code ?? ''));
     };

@@ -84,6 +84,24 @@ describe('migrateRoomsToGroups', () => {
 });
 
 describe('group IPC', () => {
+  it('a list names the rooms whose shared chat is closed because the file is damaged', () => {
+    const at = (groups: unknown) => {
+      fs.mkdirSync(path.join(dir, 'factory'), { recursive: true });
+      fs.writeFileSync(groupsFilePath(dir), JSON.stringify({ version: 1, migrated: true, groups }));
+      const { store } = rig();
+      const r = listGroups({}, { store: () => store, bots: () => BOTS });
+      return r.ok ? r.closedRooms : r;
+    };
+    const whole = { id: 'grp-0000cafe', workspaceId: 'talked', name: '', memberIds: [A, B], threadId: 'general', createdAt: 1, updatedAt: 1 };
+    expect(at([whole])).toBeUndefined();
+    expect(at([{ id: 'broken', workspaceId: 'quiet' }])).toEqual(['quiet']);
+    // One that names no room may be any room's that has no other.
+    expect(at([whole, { id: 'broken' }])).toEqual(['quiet', 'solo']);
+    // A group chat of its own thread closes nothing.
+    expect(at([{ id: 'broken', workspaceId: 'quiet', threadId: 'group:grp-0000beef' }])).toBeUndefined();
+    expect(at('none')).toEqual(['talked', 'quiet', 'solo']);
+  });
+
   it('create, list, update and remove, refusing a malformed request', () => {
     const { store } = rig();
     const deps = { store: () => store };

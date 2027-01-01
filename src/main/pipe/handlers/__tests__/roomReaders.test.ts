@@ -332,6 +332,49 @@ describe('who reads what in a room', () => {
     }
   });
 
+  it('14: a task whose handoff is gone counts as from its own General at the time, but only where no card says otherwise', () => {
+    const [near, next] = [bot(7, 'ws2'), bot(8, 'ws2')];
+    all.push(near, next);
+    const started = (id: string) => { task(id, abroad); Object.assign((records.tasks.get(id) as { dispatch: object }).dispatch, { handoffId: 'h-gone' }); };
+    try {
+      // The worker reports for the first time once the handoff is gone.
+      started('t-1');
+      write('task:t-1', 'plum late', 'main', {}, 'ws2');
+      expect(reads(near, 'task:t-1', 'ws2')).toEqual(['plum late']);
+      generalGroup('ws2', [abroad, next]);
+      expect(reads(near, 'task:t-1', 'ws2')).toBe(WORK_REASON);
+      for (const b of [abroad, next]) expect(reads(b, 'task:t-1', 'ws2')).toEqual(['plum late']);
+      // A card that names another room outweighs it, also for the bots of this General.
+      const from = generalGroup('ws1', [member, other]);
+      handoff('h-gone', member, abroad, undefined, { opensThread: undefined, threadId: from.threadId });
+      started('t-2');
+      write('task:t-2', 'plum early', 'main', {}, 'ws2');
+      records.handoffs.clear();
+      write('task:t-2', 'plum late', 'main', {}, 'ws2');
+      for (const b of [near, next]) expect(reads(b, 'task:t-2', 'ws2')).toBe(WORK_REASON);
+    } finally {
+      all.splice(-2);
+    }
+  });
+
+  it('15 and 16: an answer that names General is of the thread its first hop was said in', () => {
+    generalGroup('ws1', [member, other]);
+    const chat = group('ws1', [member, other]);
+    const near = bot(7, 'ws2');
+    all.push(near);
+    try {
+      for (const [id, threadId] of [['pr', 'pr:github.com/acme/app#7'], ['chat', chat.threadId]]) {
+        handoff(`h-${id}`, member, abroad, undefined, { opensThread: undefined, threadId });
+        handoff(`h-${id}2`, abroad, member, undefined, { opensThread: undefined, threadId: 'general', replyTo: `h-${id}` });
+        write('general', `plum ${id}`, 'main', { refs: { handoffId: `h-${id}2` } }, 'ws2');
+      }
+      expect(reads(near, 'general', 'ws2')).toEqual(['plum pr']);
+      for (const b of [abroad, hq]) expect(reads(b, 'general', 'ws2')).toEqual(['plum pr', 'plum chat']);
+    } finally {
+      all.pop();
+    }
+  });
+
   it('a guest workspace\'s room is its own bots\', by the same rows, and a Coordinator reads its own room by them too', () => {
     const [inside, second] = [bot(8, 'ws-guest'), bot(9, 'ws-guest')];
     all.push(inside, second);

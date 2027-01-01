@@ -93,7 +93,7 @@ export function useBots(port?: FactoryBotPort, groupPort?: BotGroupPort, folderP
   const firstQuestion = useStore(useShallow(selectBotFirstQuestions));
   const names = useStore(useShallow(selectWorkspaceIdName));
   const on = !!status?.enabled;
-  const { groups, listed: groupsListed } = useBotGroups(groupPort);
+  const { groups, listed: groupsListed, closedRooms } = useBotGroups(groupPort);
   const { folders, reload: reloadFolders } = useBotFolders(folderPort);
   const actors = useStore((s) => s.roomActors);
   const removed = useMemo(() => removedBotRefs(actors), [actors]);
@@ -118,7 +118,7 @@ export function useBots(port?: FactoryBotPort, groupPort?: BotGroupPort, folderP
       workflows,
     });
   }, [status, on, bots, groups, timelines, previews, threads, botTaskOf, taskIdOf, workerClass, firstQuestion, names, removed, workflows]);
-  return { status, bots, model, on, listed, groups, groupsListed, folders, reloadFolders };
+  return { status, bots, model, on, listed, groups, groupsListed, closedRooms, folders, reloadFolders };
 }
 
 /** Read one thread from its first card, page by page (CATCH_UP_MAX_PAGES
