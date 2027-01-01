@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Block, ToolPreviewLine } from '../../../shared/chatv2/session';
 import { answersFromReply, type FormAnswers } from '../../../shared/chatv2/questions';
 import { isOtherOption, type UserQuestionPrompt, type UserQuestionReply } from '../../../shared/chatv2/userQuestion';
@@ -9,7 +9,7 @@ import { useT } from '../../hooks/useT';
 import { S } from './strings';
 import { toolFamily } from './rows';
 import { relativeToCwd } from './format';
-import { isDestructive, isShell, requestNotes, RequestText, requestTitle, sizeText, textEndsAt, useSeenEnd, useWholeRequest, windowsLineEnds, type ReadBody } from './approvalRequest';
+import { endMatters, isDestructive, isShell, requestNotes, RequestText, requestTitle, textEndsAt, useLinesBelow, useSeenEnd, useWholeRequest, windowsLineEnds, type ReadBody } from './approvalRequest';
 import { IconCheck, IconWarning, IconX } from '../icons';
 
 // When this renderer first saw each request, by request id. The arm counts
@@ -149,10 +149,13 @@ function inTextWithDraft(target: Element | null): boolean {
  * A destructive request, or one that runs outside the agent's sandbox, keeps
  * its red wording and defaults to Deny.
  *
- * Allow works once the end of the whole text was on the screen, whichever way
- * it is pressed (`answer`), and names that text by its digest. A request the
- * block holds only a part of is read when the reader asks for it. Deny and Esc
- * always work. The caller keys the card on `approvalKey`: a request raised
+ * A short request, or an ordinary one with lines still below, is allowed at
+ * once. Where the end counts (a request the block holds only a part of, a red
+ * one, or one made so that its end matters: `endMatters`), the same button
+ * first reads on: it fetches the rest and goes to the end, and turns into Allow
+ * when the end was on the screen, with the press delay again. However it is
+ * pressed, `answer` holds the rule, and the answer names the text by its
+ * digest. Deny and Esc always work. The caller keys the card on `approvalKey`: a request raised
  * again with another text, or another request with the same text, starts over,
  * press delay included.
  *
@@ -162,9 +165,9 @@ function inTextWithDraft(target: Element | null): boolean {
  * and never from nowhere (a background pane's card would take it). From the
  * card, the composer or the transcript, Esc denies and Cmd/Ctrl+Enter allows,
  * so the card can be answered from the composer; neither key answers while a
- * draft is typed there (Cmd/Ctrl+Enter is its send). A destructive call, or a
- * request that was cut, has no allow key: it takes a click, or Enter on the
- * Allow button. An answer
+ * draft is typed there (Cmd/Ctrl+Enter is its send). Cmd/Ctrl+Enter reads on
+ * first, as the button does. A destructive call has no allow key: it takes a
+ * click, or Enter on the Allow button. An answer
  * given from inside the card hands focus to the composer, so it never drops
  * out of the chat and the next card can be answered from the keyboard too.
  */
@@ -181,7 +184,6 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
   const [endRef, textSeen] = useSeenEnd(textEndsAt);
   // The notes and warnings under the text too: in a short pane they scroll away with the card's body.
   const [notesEndRef, notesSeen] = useSeenEnd();
-  const seen = textSeen && notesSeen;
   const asked = useMemo(() => {
     if (!request) return approvalAsk(block, cwd);
     return { title: requestTitle(request.tool), subject: read.text, destructive: isDestructive(request.tool, read.text), partial: false };
@@ -189,27 +191,49 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
   const destroys = asked.destructive;
   const windowsEnds = useMemo(() => !!request && windowsLineEnds(request.tool, read.text), [request, read.text]);
   const ask = { ...asked, destructive: destroys || !!request?.unsandboxed };
-  // Not to its end yet, or there is no change to read yet.
-  const unread = !read.whole || !seen;
-  const blocked = unread || !!request?.incomplete?.includes('loading');
-  const noAllowKey = ask.destructive || read.cut;
-  // It did not fit at first: say when it was read, in the place that asked for it.
-  const [scrolled, setScrolled] = useState(false);
-  useEffect(() => { if (textSeen === false || notesSeen === false) setScrolled(true); }, [textSeen, notesSeen]);
-  const readId = useId();
+  // Which texts have to be seen to their end: a part of one is no answer, a red one has no second chance, and some are made so that the end counts.
+  const shape = useMemo(() => (request ? !read.cut && endMatters(request, read.text) : asked.partial), [request, read.cut, read.text, asked.partial]);
+  const mustSee = read.cut || ask.destructive || shape;
+  const ready = read.whole && (!mustSee || !!textSeen) && !!notesSeen;
+  const unread = !read.whole || (mustSee && textSeen === false) || notesSeen === false;
+  // Once the button offered to read on, its turn to Allow waits like the card did when it came.
+  const [offered, setOffered] = useState(false);
+  useEffect(() => { if (unread) setOffered(true); }, [unread]);
+  const [turned, setTurned] = useState(false);
+  useEffect(() => {
+    if (!ready || !offered) return;
+    const timer = setTimeout(() => setTurned(true), CHATV2_ANSWER_ARM_MS);
+    return () => clearTimeout(timer);
+  }, [ready, offered]);
+  const waitsForChange = !!request?.incomplete?.includes('loading');
+  const allowed = ready && (!offered || turned) && !waitsForChange;
+  const readsOn = !ready && (unread || offered);
   const cardRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
-  // The button that asked for the text goes when it arrives: the keyboard goes on in the text.
-  const toText = useRef(false);
+  const below = useLinesBelow(textRef, read.text);
+  const [wasBelow, setWasBelow] = useState(false);
+  useEffect(() => { if (below > 0) setWasBelow(true); }, [below]);
+  // One press goes on until nothing is left: the rest of the text, its end, the notes under it.
+  const going = useRef(false);
+  const goOn = () => {
+    if (!read.whole) { if (read.state !== 'loading') read.load(); return; }
+    const text = textRef.current;
+    if (mustSee && !textSeen && text) {
+      text.scrollTop = text.scrollHeight;
+      text.querySelector('[data-chatv2-end]')?.scrollIntoView?.({ block: 'nearest' });
+    } else if (!notesSeen) cardRef.current?.querySelector('[data-chatv2-notes-end]')?.scrollIntoView?.({ block: 'nearest' });
+  };
+  const readOn = () => { going.current = true; goOn(); };
   useEffect(() => {
-    if (!toText.current || read.state === 'loading') return;
-    toText.current = false;
-    if (read.whole) textRef.current?.focus();
-  }, [read.state, read.whole]);
-  const load = () => { toText.current = true; read.load(); };
+    if (!going.current || read.state === 'loading') return;
+    if (ready || read.state === 'failed') { going.current = false; return; }
+    goOn();
+  }, [read.state, read.whole, textSeen, notesSeen]);
+  // The rest of a text can turn the request red: the focus goes to the default answer again.
+  useEffect(() => { if (ask.destructive && document.activeElement === allowRef.current) denyRef.current?.focus(); }, [ask.destructive]);
   const disabled = !armed || sending;
   const answer = async (decision: 'allow' | 'deny') => {
-    if (decision === 'allow' && blocked) return;
+    if (decision === 'allow' && !allowed) return;
     // Taken before the answer goes: the decided session can remove this card before the answer resolves.
     const chat = cardRef.current?.closest('.wmux-chatv2');
     const fromCard = !!cardRef.current?.contains(document.activeElement);
@@ -231,7 +255,7 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
     if (!chat || !focused || !chat.contains(focused) || inTextField(focused)) return;
     // Already on the card (its Details open before the buttons arm): the next Enter is still Details'.
     if (cardRef.current?.contains(focused)) return;
-    if (!ask.destructive && blocked) return;
+    if (!ask.destructive && !allowed && !readsOn) return;
     (ask.destructive ? denyRef : allowRef).current?.focus();
   }, [armed, active, approval.requestId]);
   // The keys work from anywhere in this chat, the composer included: taken before the composer sees them.
@@ -254,12 +278,12 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
       || cardRef.current?.closest('.wmux-chatv2')?.querySelector('.wmux-chatv2-composer [aria-expanded="true"]')) return;
     // A draft (typed text, or a file staged in the composer) keeps both keys: Esc and Cmd/Ctrl+Enter are the composer's own there.
     if (inTextWithDraft(target)) return;
-    const allow = !noAllowKey && event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;
+    const allow = (readsOn || !ask.destructive) && event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;
     const deny = event.key === 'Escape';
     if (!allow && !deny) return;
     event.preventDefault();
     event.stopPropagation();
-    void answer(allow ? 'allow' : 'deny');
+    if (allow && readsOn) readOn(); else void answer(allow ? 'allow' : 'deny');
   };
   useEffect(() => {
     const chat = cardRef.current?.closest('.wmux-chatv2');
@@ -282,7 +306,7 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
   // The request itself was cut, so whether it replaces every match is not known here.
   const unsure = EDIT_REQUEST.test(detail) && !WHOLE_REQUEST.test(detail);
   return (
-    <div ref={cardRef} className="wmux-chatv2-card" data-pinned role="group" aria-label={ask.title} data-chatv2-approval={approval.requestId} data-destructive={ask.destructive || undefined}>
+    <div ref={cardRef} className="wmux-chatv2-card" data-pinned role="group" aria-label={ask.title} data-chatv2-approval={approval.requestId} data-destructive={ask.destructive || undefined} data-chatv2-offered={offered || undefined}>
       <div className="wmux-chatv2-card-body">
         <div className="wmux-chatv2-card-head">
           <span data-needs-you>{S.needsYou}</span>
@@ -292,16 +316,21 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
           </span>
         </div>
         <p className="wmux-chatv2-card-title">{ask.title}</p>
-        <div ref={textRef} className="wmux-chatv2-card-subject" data-mono dir="ltr" {...(scrolled || read.cut ? { role: 'region', 'aria-label': S.requestText, tabIndex: 0 } : {})}>
+        <div ref={textRef} className="wmux-chatv2-card-subject" data-mono dir="ltr" {...(wasBelow || read.cut ? { role: 'region', 'aria-label': S.requestText, tabIndex: 0 } : {})}>
           {request ? <RequestText tool={request.tool} text={read.text} commandChars={request.commandChars} plainLineEnds={windowsEnds} /> : ask.subject}
-          {read.whole && <div ref={endRef} className="wmux-chatv2-card-end" />}
+          {read.whole && <div ref={endRef} className="wmux-chatv2-card-end" data-chatv2-end />}
         </div>
+        {/* Keeps its place once it was there, so nothing moves under the pointer at the end. */}
+        {wasBelow && !mustSee && (
+          <button type="button" className="wmux-chatv2-quiet wmux-chatv2-card-below" data-chatv2-below={below} style={below ? undefined : { visibility: 'hidden' }}
+            onClick={() => { const el = textRef.current; if (!el) return; el.scrollTop += el.clientHeight - 24; el.focus({ preventScroll: true }); }}>{S.linesBelow(below)}</button>
+        )}
         {windowsEnds && <p className="wmux-chatv2-card-note" data-chatv2-line-ends>{S.windowsLineEnds}</p>}
         {(request ? requestNotes(request) : ask.partial ? [S.partOfRequest] : []).map((note) => <p key={note} className="wmux-chatv2-card-note" data-chatv2-partial>{note}</p>)}
         {request?.unsandboxed && <p className="wmux-chatv2-card-warning" data-chatv2-unsandboxed><IconWarning size={16} />{S.approveUnsandboxed}</p>}
         {destroys && <p className="wmux-chatv2-card-warning"><IconWarning size={16} />{request && !isShell(request.tool) ? S.approveDestructiveText : S.approveDestructive}</p>}
         {/* Only with the whole text: what it says below can still come. */}
-        {read.whole && <div ref={notesEndRef} className="wmux-chatv2-card-end" />}
+        {read.whole && <div ref={notesEndRef} className="wmux-chatv2-card-end" data-chatv2-notes-end />}
         {details && (
           <div className="wmux-chatv2-card-details" data-chatv2-approval-details>
             {/* With the whole request above, the preview has nothing to add. */}
@@ -310,27 +339,23 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
             {/* The count is of the one place shown, so what may lie beyond it is said as well. */}
             {!request && ((cut && more <= 0) || elsewhere) ? <p>{S.partOfChange}</p> : !request && unsure && <p>{S.partOfRequest}</p>}
             {cwd && <p>{S.runsIn(cwd)}</p>}
-            <p className="wmux-chatv2-card-hint">{noAllowKey ? S.approveDenyKeyHint : S.approveKeysHint(MOD_KEY)}</p>
+            <p className="wmux-chatv2-card-hint">{ask.destructive ? S.approveDenyKeyHint : S.approveKeysHint(MOD_KEY)}</p>
           </div>
         )}
       </div>
-      {(read.cut || scrolled) && (
-        <div id={readId} className="wmux-chatv2-card-read" data-chatv2-read={unread ? read.state : 'done'}>
-          {read.state === 'failed' && <span role="alert">{S.requestFailed}</span>}
-          {!read.whole && (
-            <button type="button" className="wmux-chatv2-link" data-chatv2-read-all disabled={read.state === 'loading'} onClick={load}>
-              {read.state === 'loading' ? S.loadingFull : read.state === 'failed' ? S.tryAgain : read.state === 'rest' ? S.showRest : S.showRequest(sizeText(request?.bytes ?? 0))}
-            </button>
-          )}
-          {read.state !== 'failed' && <span role="status">{unread ? S.readToAllow : S.readToEnd}</span>}
-        </div>
-      )}
+      {read.state === 'failed' && <p className="wmux-chatv2-card-note wmux-chatv2-card-failed" role="alert">{S.requestFailed}</p>}
       {/* The refusal on the left, the go-ahead on the right, as on the Bots page: destructive commands too. */}
       <div className="wmux-chatv2-card-actions">
         <button ref={denyRef} type="button" className="wmux-chatv2-btn" data-variant={ask.destructive ? 'primary' : undefined} disabled={disabled}
           title={S.approveDenyKeyHint} aria-keyshortcuts="Escape" onClick={() => void answer('deny')}>{S.deny}</button>
-        <button ref={allowRef} type="button" className="wmux-chatv2-btn" data-variant={ask.destructive ? 'destructive' : 'primary'} disabled={disabled || blocked} aria-describedby={unread ? readId : undefined}
-          title={unread ? S.readToAllow : noAllowKey ? undefined : S.approveKeysHint(MOD_KEY)} aria-keyshortcuts={noAllowKey ? undefined : 'Meta+Enter Control+Enter'} onClick={() => void answer('allow')}>{S.allow}</button>
+        {/* One button, two steps: it reads on while something is left to see, then it allows. */}
+        <button ref={allowRef} type="button" className="wmux-chatv2-btn" data-chatv2-step={readsOn ? 'read' : 'allow'}
+          data-variant={!ask.destructive ? 'primary' : readsOn ? undefined : 'destructive'}
+          disabled={disabled || (!readsOn && (!ready || waitsForChange))} aria-disabled={(!readsOn && !allowed) || read.state === 'loading' || undefined}
+          title={ask.destructive ? undefined : S.approveKeysHint(MOD_KEY)} aria-keyshortcuts={ask.destructive ? undefined : 'Meta+Enter Control+Enter'}
+          onClick={() => { if (readsOn) readOn(); else void answer('allow'); }}>
+          <span aria-live="polite">{waitsForChange || read.state === 'loading' ? S.loadingFull : !readsOn ? S.allow : read.state === 'failed' ? S.tryAgain : S.readOn}</span>
+        </button>
       </div>
     </div>
   );

@@ -2,7 +2,7 @@
 // (`ApprovalRequest`), read whole when the block holds a part of it, drawn so
 // that every character of it can be seen, and followed to its end.
 import type React from 'react';
-import { Fragment, memo, useCallback, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ApprovalRequest } from '../../../shared/chatv2/session';
 import { utf8Bytes } from '../../../shared/chatv2/limits';
 import { splitHiddenCharacters } from '../../../shared/companyFile';
@@ -65,6 +65,33 @@ export function requestNotes(request: ApprovalRequest): string[] {
   const notes = (request.complete ? [] : request.incomplete ?? ['']).map((why) => said.get(why) ?? S.partOfRequest);
   if (Object.keys(request).some((key) => !KNOWN.has(key))) notes.push(S.partOfRequest);
   return [...new Set(notes)];
+}
+
+/** Ten empty lines, or as many blanks in a row: they push what follows out of view. */
+const WIDE_GAP = /\n(?:[ \t\r]*\n){10}|[ \t]{200}/;
+
+/** What a shell call may carry without a second look. */
+const PLAIN_OPTION = /^(?:timeout|run_in_background): [\w.]+$/;
+
+/**
+ * Whether a whole request that is not red has to be seen to its end, because of
+ * how it is made: several things are asked one after the other, a part is
+ * missing or not known, or the text hides something. Any other may be allowed
+ * with lines still below.
+ */
+export function endMatters(request: ApprovalRequest, text: string): boolean {
+  const { tool, complete, incomplete, commandChars } = request;
+  // What a connector sends cannot be taken back.
+  if (tool === 'Permissions' || tool.startsWith('mcp__')) return true;
+  if (!complete && (incomplete ?? ['missing']).some((why) => why !== 'may-carry-permissions')) return true;
+  if (Object.keys(request).some((key) => !KNOWN.has(key))) return true;
+  if (commandChars !== undefined && !text.slice(commandChars + 1).split('\n').every((line) => PLAIN_OPTION.test(line))) return true;
+  const fields = requestFields(tool, text);
+  // A change written out as a text names each file on a line of its own; a line of a diff starts with its mark.
+  if (FILE_TOOLS.has(tool) && !fields && (text.match(/^(?:Create or replace|Delete|Edit) /gm)?.length ?? 0) > 1) return true;
+  const plain = windowsLineEnds(tool, text);
+  const values = fields ? strings(fields.map(([, value]) => value)) : [text];
+  return values.some((value) => WIDE_GAP.test(value) || piecesOf(plain ? value.replaceAll('\r\n', '\n') : value).some((piece) => piece.kind === 'mark'));
 }
 
 // --- reading it whole ------------------------------------------------------
@@ -250,6 +277,16 @@ const SHORT_JSON = 80;
 /** The fields of a file tool that are a file's text. */
 const FILE_TEXTS: ReadonlySet<string> = new Set(['old_string', 'new_string', 'content']);
 
+/** A value up to this long stands above the longer ones. */
+const SHORT_VALUE = 200;
+
+/** Where a field stands: a file's path, then what is short, then the long ones, the longest last. A file's own texts keep their order. */
+function fieldRank(tool: string, [name, value]: [string, unknown]): number {
+  if (FILE_TOOLS.has(tool)) return name.endsWith('_path') ? 0 : FILE_TEXTS.has(name) ? Infinity : 1;
+  const shown = typeof value === 'string' ? value : JSON.stringify(value);
+  return shown.length > SHORT_VALUE || shown.includes('\n') ? shown.length : 0;
+}
+
 /** A string as it is, unless its quotes say something: that it is empty, ends in a space or has quotes of its own, or (`string` unknown) that it is no number, list or flag. */
 function fieldText(value: unknown, string: boolean, indent: boolean): string {
   if (typeof value !== 'string') {
@@ -294,11 +331,13 @@ export const RequestText = memo(function RequestText({ tool, text, commandChars,
     );
   }
   if (!fields) return <Marked text={text} breaks={SHELLS.has(tool)} />;
+  // The agent chooses the order of its fields. What a long text is for, or goes to, stands above it.
+  const ordered = fields.map((field) => ({ field, at: fieldRank(tool, field) })).sort((a, b) => a.at - b.at).map(({ field }) => field);
   // A map: a field can have any name, `constructor` too, and one named like a label here (`File`) keeps its quotes.
   const known = FILE_TOOLS.has(tool) ? fileFields() : new Map<string, FieldName>();
   return (
     <>
-      {fields.map(([name, given]) => {
+      {ordered.map(([name, given]) => {
         const value = plainLineEnds && typeof given === 'string' && FILE_TEXTS.has(name) ? given.replaceAll('\r\n', '\n') : given;
         const [label, kind] = known.get(name) ?? [];
         const shown = fieldText(value, !!label, text.startsWith('{\n'));
@@ -322,7 +361,23 @@ const fileFields = (): Map<string, FieldName> => new Map<string, FieldName>([
   ['file_path', [S.fieldFile]], ['notebook_path', [S.fieldFile]], ['old_string', [S.fieldBefore, 'del']], ['new_string', [S.fieldAfter, 'add']], ['content', [S.fieldContent]],
 ]);
 
-export function sizeText(bytes: number): string {
-  const kb = Math.max(1, Math.round(bytes / 1024));
-  return kb < 1024 ? `${kb} KB` : `${(kb / 1024).toFixed(1)} MB`;
+/** Lines of a box still below what it shows, as its lines are high. */
+export function useLinesBelow(box: React.RefObject<HTMLElement | null>, text: string): number {
+  const [below, setBelow] = useState(0);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const measure = () => {
+      const { lineHeight, paddingBottom } = getComputedStyle(el);
+      const rest = el.scrollHeight - el.clientHeight - el.scrollTop - (parseFloat(paddingBottom) || 0);
+      // A line counts once more than a sliver of it is hidden.
+      setBelow(Math.max(0, Math.ceil((rest - 4) / (parseFloat(lineHeight) || 22))));
+    };
+    measure();
+    el.addEventListener('scroll', measure, { passive: true });
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(el);
+    return () => { el.removeEventListener('scroll', measure); observer?.disconnect(); };
+  }, [box, text]);
+  return below;
 }

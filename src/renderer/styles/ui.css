@@ -920,7 +920,7 @@ details[open] > .wmux-chatv2-tool-line .wmux-chatv2-chevron { transform: rotate(
 .wmux-chatv2-card-head [data-needs-you] { color: var(--attention-text); font-weight: 600; }
 .wmux-chatv2-card-title { display: block; margin: 0; color: var(--text-main); font-size: var(--cv2-ui); font-weight: 600; line-height: 22px; }
 .wmux-chatv2-card-label { display: block; color: var(--text-muted); font-size: 13px; font-weight: 400; line-height: 20px; }
-.wmux-chatv2-card-subject { max-height: min(218px, 30cqh); overflow: auto; margin: 10px 0 0; padding: 12px 16px; border-radius: 14px; background: var(--bg-base); color: var(--text-main); font-size: 14px; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wmux-chatv2-card-subject { max-height: min(420px, 50cqh, max(66px, 100cqh - 330px)); overflow: auto; margin: 10px 0 0; padding: 12px 16px; border-radius: 14px; background: var(--bg-base); color: var(--text-main); font-size: 14px; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Its last line: a box of its own, so it is on screen only when the text's end is (useSeenEnd). */
 .wmux-chatv2-card-end { height: 1px; }
 .wmux-chatv2-card-subject [data-hidden-char] { color: var(--cv2-danger); }
@@ -935,7 +935,8 @@ details[open] > .wmux-chatv2-tool-line .wmux-chatv2-chevron { transform: rotate(
 .wmux-chatv2-field-value[data-kind="add"] { background: color-mix(in srgb, var(--accent-green) 8%, transparent); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent-green) 50%, transparent); }
 .wmux-chatv2-field-value[data-kind="del"] { background: color-mix(in srgb, var(--accent-red) 8%, transparent); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent-red) 50%, transparent); }
 .wmux-chatv2-card-subject:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent-blue); }
-.wmux-chatv2-card-read { display: flex; flex-shrink: 0; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 12px; color: var(--text-sub); font-size: var(--cv2-small); line-height: 20px; }
+.wmux-chatv2-card-below { display: block; margin-top: 6px; color: var(--text-main); font-size: var(--cv2-small); }
+.wmux-chatv2-card-failed { flex-shrink: 0; }
 .wmux-chatv2-card-warning { display: flex; align-items: flex-start; gap: 7px; margin-top: 10px; color: var(--cv2-danger); font-size: var(--cv2-small); line-height: 20px; }
 .wmux-chatv2-card-warning > svg { flex-shrink: 0; margin-top: 2px; }
 .wmux-chatv2-card-details { display: flex; flex-direction: column; gap: 6px; max-height: 30cqh; overflow-y: auto; margin-top: 12px; color: var(--text-sub); font-size: var(--cv2-small); line-height: 21px; overflow-wrap: anywhere; }
@@ -946,13 +947,12 @@ details[open] > .wmux-chatv2-tool-line .wmux-chatv2-chevron { transform: rotate(
 /* The approval that waits sits right on the composer, in its fill. The dock is never taller
    than the pane, and of its parts only the card gives way: what it says scrolls, its buttons stay in view. */
 .wmux-chatv2-card[data-pinned] { flex: 0 1 auto; min-height: 88px; margin: 0; }
-/* With text left to read, room for its line and a few lines of the text: the composer gives way first. */
-.wmux-chatv2-card[data-pinned]:has(> .wmux-chatv2-card-read) { min-height: min(200px, calc(100cqh - 16px)); }
-/* Lower still, the buttons come first; the line stays only for its link, without which a long request could not be read. */
+/* With text left to read, room for a few lines of it: the composer gives way first. */
+.wmux-chatv2-card[data-pinned][data-chatv2-offered] { min-height: min(200px, calc(100cqh - 16px)); }
+/* Lower still, the buttons come first. */
 @container (max-height: 160px) {
   .wmux-chatv2-card[data-pinned] { min-height: min(88px, calc(100cqh - 16px)); padding: 8px 16px; }
-  .wmux-chatv2-card[data-pinned] > .wmux-chatv2-card-read { margin-top: 4px; }
-  .wmux-chatv2-card[data-pinned] > .wmux-chatv2-card-read:not(:has([data-chatv2-read-all])), .wmux-chatv2-card[data-pinned] > .wmux-chatv2-card-read > [role="status"] { display: none; }
+  .wmux-chatv2-card[data-pinned] > .wmux-chatv2-card-failed { display: none; }
   .wmux-chatv2-card[data-pinned] > .wmux-chatv2-card-actions { margin-top: 6px; }
 }
 .wmux-chatv2-card-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
@@ -981,7 +981,7 @@ details[open] > .wmux-chatv2-tool-line .wmux-chatv2-chevron { transform: rotate(
 .wmux-chatv2-btn[data-variant="destructive"]:hover:not(:disabled) { background: color-mix(in srgb, var(--accent-red) 18%, transparent); }
 .wmux-chatv2-btn[data-variant="primary"], .wmux-chatv2-send { background: var(--primary-fill); color: var(--primary-ink); }
 .wmux-chatv2-btn[data-variant="primary"]:hover:not(:disabled) { background: var(--primary-fill); opacity: .88; }
-.wmux-chatv2-btn:disabled { opacity: .4; cursor: not-allowed; }
+.wmux-chatv2-btn:is(:disabled, [aria-disabled="true"]) { opacity: .4; cursor: not-allowed; }
 .wmux-chatv2-link { color: var(--text-sub); font-size: 13px; text-decoration: underline; text-underline-offset: 2px; }
 .wmux-chatv2-link:hover { color: var(--accent-blue); }
 .wmux-chatv2-earlier { align-self: center; margin-bottom: 6px; }

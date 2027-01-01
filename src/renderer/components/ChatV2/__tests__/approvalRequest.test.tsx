@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalRequest, Block } from '../../../../shared/chatv2/session';
 import { utf8Bytes } from '../../../../shared/chatv2/limits';
 import { approvalKey, PinnedApproval } from '../Cards';
-import { isDestructive, requestFields } from '../approvalRequest';
+import { endMatters, isDestructive, requestFields } from '../approvalRequest';
 import type { BodyRead } from '../controller';
-import { endOnScreen, textEndsBelow } from './seenEnd';
+import { endOnScreen, startsOutOfView, textEndsBelow } from './seenEnd';
 
 let host: HTMLDivElement;
 let root: Root;
@@ -27,7 +27,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
-  await act(async () => endOnScreen(true));
+  await act(async () => { startsOutOfView(); endOnScreen(true); });
   textEndsBelow(0);
   vi.useRealTimers();
 });
@@ -52,49 +52,78 @@ const allow = () => q<HTMLButtonElement>('.wmux-chatv2-card-actions button:last-
 const text = () => q('.wmux-chatv2-card-subject')!.textContent;
 const notes = () => [...host.querySelectorAll('[data-chatv2-partial]')].map((p) => p.textContent);
 const key = async (init: KeyboardEventInit) => { await act(async () => { q('[data-log]')!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })); }); };
+/** What the right button does now: reads on, allows, or waits out the press delay. */
+const step = () => (allow().dataset.chatv2Step === 'read' ? 'read' : allow().disabled || allow().getAttribute('aria-disabled') ? 'wait' : 'allow');
+const wait = async (ms = 1_600) => { await act(async () => { vi.advanceTimersByTime(ms); }); };
+const TEXT = '.wmux-chatv2-card-subject';
 const press = async (button: HTMLElement) => { await act(async () => { button.click(); }); };
 
 describe('allowing what an approval asks', () => {
-  it('takes no click, Enter on Allow or Cmd/Ctrl+Enter until the end of the text was on screen; Deny and Esc work', async () => {
-    await act(async () => endOnScreen(false));
-    const request = asks('one\ntwo');
+  it('reads a red request to its end first, by every way to press; Deny and Esc work all along', async () => {
+    await act(async () => startsOutOfView(TEXT));
+    const request = asks('sudo one\ntwo');
     await show(request);
-    q('[data-log]')!.focus();
-    expect(allow().disabled).toBe(true);
-    expect(allow().getAttribute('aria-describedby')).toBe(q('[data-chatv2-read]')!.id);
-    expect(q('[data-chatv2-read]')!.textContent).toBe('Scroll to the end to allow it.');
+    expect([step(), allow().textContent, allow().disabled, deny().disabled]).toEqual(['read', 'Read to the end', false, false]);
     await press(allow());
-    // The attribute is not the lock: the answer itself is refused.
-    allow().disabled = false;
     await press(allow());
     await key({ key: 'Enter', ctrlKey: true });
     await key({ key: 'Enter', metaKey: true });
     expect(onAnswer).not.toHaveBeenCalled();
-    expect(document.activeElement).not.toBe(allow());
-    await act(async () => endOnScreen(true));
-    expect(q('[data-chatv2-read]')!.dataset.chatv2Read).toBe('done');
-    // Read once is read: scrolling back takes nothing away.
+    // The end came: the same button, and the press delay again, so a second press of a double one answers nothing.
+    await act(async () => startsOutOfView());
+    expect([step(), allow().textContent, allow().disabled]).toEqual(['wait', 'Allow', false]);
+    await press(allow());
+    await wait(1_400);
+    await press(allow());
+    expect(onAnswer).not.toHaveBeenCalled();
+    await wait(200);
+    // Read once is read: scrolling back takes nothing away. A red request has no allow key.
     await act(async () => endOnScreen(false));
     await key({ key: 'Enter', ctrlKey: true });
+    expect(onAnswer).not.toHaveBeenCalled();
+    await press(allow());
     expect(onAnswer.mock.calls).toEqual([['r1', 'allow', undefined, request.digest]]);
 
-    await show(asks('three\nfour'));
+    await show(asks('sudo three\nfour'));
     await key({ key: 'Escape' });
     expect(onAnswer).toHaveBeenLastCalledWith('r1', 'deny', undefined, expect.any(String));
-    await show(asks('five\nsix'));
+    await show(asks('sudo five\nsix'));
     await press(deny());
     expect(onAnswer).toHaveBeenCalledTimes(3);
+  });
+
+  it('allows an ordinary request at once with lines still below, and says how many', async () => {
+    await act(async () => startsOutOfView(TEXT));
+    const sizes = { scrollHeight: 440, clientHeight: 220 };
+    for (const [name, value] of Object.entries(sizes)) Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get: () => value });
+    try {
+      const request = asks('npm test\nnpm run build');
+      await show(request);
+      expect(step()).toBe('allow');
+      const line = q('[data-chatv2-below]')!;
+      expect(line.textContent).toBe('10 more lines below');
+      await press(line);
+      expect(q(TEXT)!.scrollTop).toBe(196);
+      expect(document.activeElement).toBe(q(TEXT));
+      await act(async () => { q(TEXT)!.dispatchEvent(new Event('scroll')); });
+      expect(line.textContent).toBe('1 more line below');
+      await key({ key: 'Enter', ctrlKey: true });
+      expect(onAnswer.mock.calls).toEqual([['r1', 'allow', undefined, request.digest]]);
+      // Where the end counts the button says it.
+      await show(asks('sudo ls'));
+      expect([step(), q('[data-chatv2-below]')]).toEqual(['read', null]);
+    } finally { for (const name of Object.keys(sizes)) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name]; }
   });
 
   it('counts the notes and warnings under the text as something to see', async () => {
     await act(async () => endOnScreen(false));
     await show(asks('ls', { tool: 'Shell', complete: false, incomplete: ['may-carry-permissions'] }));
     // The text's own end came into view, the note's did not.
-    await act(async () => endOnScreen(true, '.wmux-chatv2-card-subject'));
-    expect(allow().disabled).toBe(true);
-    expect(q('[data-chatv2-read]')!.textContent).toBe('Scroll to the end to allow it.');
+    await act(async () => endOnScreen(true, TEXT));
+    expect(step()).toBe('read');
     await act(async () => endOnScreen(true));
-    expect(allow().disabled).toBe(false);
+    await wait();
+    expect(step()).toBe('allow');
   });
 
   it('starts over when the request is raised again with another text: unread, and the press delay again', async () => {
@@ -114,28 +143,31 @@ describe('allowing what an approval asks', () => {
     const same = cutOf('a long request, the same twice');
     onReadBody.mockResolvedValue({ text: 'a long request, the same twice' });
     await show(same, true, 'twin-1');
-    await press(q('[data-chatv2-read-all]')!);
-    expect(allow().disabled).toBe(false);
+    await press(allow());
+    await wait();
+    expect(step()).toBe('allow');
     await show(same, false, 'twin-2');
     expect(text()).toBe('a long request, the s'.slice(0, 20));
     expect([deny().disabled, allow().disabled]).toEqual([true, true]);
     await act(async () => { vi.advanceTimersByTime(1_600); });
-    expect([deny().disabled, allow().disabled]).toEqual([false, true]);
-    await press(q('[data-chatv2-read-all]')!);
+    expect([deny().disabled, step()]).toEqual([false, 'read']);
+    await press(allow());
+    await wait();
     await press(allow());
     expect(onAnswer.mock.calls).toEqual([['twin-2', 'allow', undefined, same.digest]]);
   });
 
   it('takes the end marker for the end only where the text is laid out down to it', async () => {
     textEndsBelow(20);
-    await show(asks('a text the engine stopped laying out'));
-    expect(allow().disabled).toBe(true);
-    await act(async () => { vi.advanceTimersByTime(1_000); });
-    expect(allow().disabled).toBe(true);
+    await show(asks('sudo a text the engine stopped laying out'));
+    await wait();
+    expect(step()).toBe('read');
     // A wider pane laid it out again.
     textEndsBelow(0);
-    await act(async () => { vi.advanceTimersByTime(1_000); });
-    expect(allow().disabled).toBe(false);
+    await wait(400);
+    expect(step()).toBe('wait');
+    await wait();
+    expect(step()).toBe('allow');
   });
 
   it('does not count the notes as seen while only a part of the text is there', async () => {
@@ -143,12 +175,16 @@ describe('allowing what an approval asks', () => {
     onReadBody.mockResolvedValueOnce({ text: long });
     await show(cutOf(long));
     await act(async () => endOnScreen(false));
-    await press(q('[data-chatv2-read-all]')!);
-    await act(async () => endOnScreen(true, '.wmux-chatv2-card-subject'));
+    allow().focus();
+    await press(allow());
+    await act(async () => endOnScreen(true, TEXT));
     expect(q('.wmux-chatv2-card-warning')).not.toBeNull();
-    expect(allow().disabled).toBe(true);
+    // The rest turned it red: the next Enter is for the default answer again.
+    expect(document.activeElement).toBe(deny());
+    expect(step()).toBe('read');
     await act(async () => endOnScreen(true));
-    expect(allow().disabled).toBe(false);
+    await wait();
+    expect(step()).toBe('allow');
   });
 
   it('takes no answer from a key that is held down: not the allow key, not Esc, not Enter or Space on a button', async () => {
@@ -175,7 +211,7 @@ describe('allowing what an approval asks', () => {
 
   it('allows nothing while the change has not arrived', async () => {
     await show(asks('The changes have not arrived yet', { tool: 'Edit', complete: false, incomplete: ['loading'] }));
-    expect(allow().disabled).toBe(true);
+    expect([allow().disabled, allow().textContent, deny().disabled]).toEqual([true, 'Loading\u2026', false]);
     await key({ key: 'Enter', ctrlKey: true });
     expect(onAnswer).not.toHaveBeenCalled();
     expect(notes()).toEqual(['The change has not arrived yet.']);
@@ -184,27 +220,31 @@ describe('allowing what an approval asks', () => {
 
 describe('a request the block holds a part of', () => {
   const whole = `echo start\n${'x'.repeat(40)}\necho end`;
-  const load = () => press(q('[data-chatv2-read-all]')!);
+  const load = () => press(allow());
 
-  it('is read when asked for, then to its end, and has no allow key', async () => {
+  it('is read with one press, to its end, and then allowed with the key too', async () => {
     const request = cutOf(whole);
     onReadBody.mockResolvedValueOnce({ text: whole });
     await show(request);
     expect(text()).toBe(whole.slice(0, 20));
     // Its end is on screen, but it is the end of a part.
-    expect(allow().disabled).toBe(true);
-    await act(async () => endOnScreen(false));
-    q('[data-chatv2-read-all]')!.focus();
-    await load();
-    expect(onReadBody).toHaveBeenCalledWith('1.1', 'request', 0, request.digest);
-    expect(text()).toBe(whole);
-    expect(document.activeElement).toBe(q('.wmux-chatv2-card-subject'));
-    expect(allow().disabled).toBe(true);
-    await act(async () => endOnScreen(true));
-    expect(allow().disabled).toBe(false);
+    expect(step()).toBe('read');
+    await act(async () => startsOutOfView(TEXT));
+    const scrolled = vi.fn();
+    (Element.prototype as unknown as Record<string, unknown>).scrollIntoView = scrolled;
+    try {
+      await key({ key: 'Enter', ctrlKey: true });
+      expect(onReadBody).toHaveBeenCalledWith('1.1', 'request', 0, request.digest);
+      expect(text()).toBe(whole);
+      // The same press went on to the end.
+      expect(scrolled).toHaveBeenCalled();
+    } finally { delete (Element.prototype as unknown as Record<string, unknown>).scrollIntoView; }
+    expect(step()).toBe('read');
+    await act(async () => startsOutOfView());
     await key({ key: 'Enter', ctrlKey: true });
     expect(onAnswer).not.toHaveBeenCalled();
-    await press(allow());
+    await wait();
+    await key({ key: 'Enter', ctrlKey: true });
     expect(onAnswer).toHaveBeenCalledWith('r1', 'allow', undefined, request.digest);
   });
 
@@ -218,34 +258,37 @@ describe('a request the block holds a part of', () => {
     for (let i = 0; i < 3; i++) {
       await load();
       expect(q('[role="alert"]')!.textContent).toBe('The whole request could not be loaded.');
-      expect(q('[data-chatv2-read-all]')!.textContent).toBe('Try again');
-      expect([deny().disabled, allow().disabled]).toEqual([false, true]);
+      expect([deny().disabled, allow().disabled, step(), allow().textContent]).toEqual([false, false, 'read', 'Try again']);
+      // It waits for the next press.
+      await wait();
+      expect(onReadBody).toHaveBeenCalledTimes(i + 1);
     }
     await load();
     expect(onReadBody.mock.calls.map((call) => call[2])).toEqual([0, 0, 0, 30]);
     expect(text()).toBe(whole);
-    expect(allow().disabled).toBe(false);
+    await wait();
+    expect(step()).toBe('allow');
   });
 
   it('takes no text of another size than announced, and starts it over', async () => {
     onReadBody.mockResolvedValueOnce({ text: whole.slice(0, -1) }).mockResolvedValueOnce({ text: whole });
     await show(cutOf(whole));
     await load();
-    expect(q('[data-chatv2-read]')!.dataset.chatv2Read).toBe('failed');
-    expect(allow().disabled).toBe(true);
+    expect(allow().textContent).toBe('Try again');
     await load();
     expect(onReadBody.mock.calls.map((call) => call[2])).toEqual([0, 0]);
-    expect(allow().disabled).toBe(false);
+    await wait();
+    expect(step()).toBe('allow');
   });
 
-  it('goes on past the part one reading takes, and is whole only at its end', async () => {
+  it('goes on past the part one reading takes with the same press', async () => {
     onReadBody.mockResolvedValueOnce({ text: whole.slice(0, 30), nextOffset: 30, stopped: 'limit' }).mockResolvedValueOnce({ text: whole.slice(30) });
     await show(cutOf(whole));
     await load();
-    expect(q('[data-chatv2-read-all]')!.textContent).toBe('Show the rest');
-    expect(allow().disabled).toBe(true);
-    await load();
-    expect(allow().disabled).toBe(false);
+    expect(onReadBody.mock.calls.map((call) => call[2])).toEqual([0, 30]);
+    expect(text()).toBe(whole);
+    await wait();
+    expect(step()).toBe('allow');
   });
 
   it('drops what arrives for a text that was replaced meanwhile', async () => {
@@ -256,7 +299,46 @@ describe('a request the block holds a part of', () => {
     await show(cutOf(`${whole} && more`));
     await act(async () => arrive({ text: whole }));
     expect(text()).toBe(whole.slice(0, 20));
-    expect(allow().disabled).toBe(true);
+    expect(step()).toBe('read');
+  });
+});
+
+describe('when the end of a whole request counts', () => {
+  const input = (value: object, tool = 'Write') => endMatters(asks('', { tool }), JSON.stringify(value, null, 2));
+  const plain = (value: string, over: Partial<ApprovalRequest> = {}) => endMatters(asks(value, over), value);
+
+  it('not for an ordinary one', () => {
+    expect(plain('a\n\n\nb')).toBe(false);
+    expect(plain('ls\ntimeout: 5000\nrun_in_background: true', { commandChars: 2 })).toBe(false);
+    expect(plain('ls', { tool: 'Shell', complete: false, incomplete: ['may-carry-permissions'] })).toBe(false);
+    expect(plain('Edit a.ts\n-Delete x\n+Edit y', { tool: 'Edit' })).toBe(false);
+    expect(input({ file_path: 'a', content: 'a\r\nb\r\n' })).toBe(false);
+    expect(input({ url: 'https://a.example' }, 'WebFetch')).toBe(false);
+  });
+
+  it('for a connector call, permissions, several files, more than the command, a part not known, and a text that hides something', () => {
+    expect(input({ to: 'a' }, 'mcp__mail__send')).toBe(true);
+    expect(plain('network: on', { tool: 'Permissions' })).toBe(true);
+    expect(plain('Edit a.ts\n+x\nDelete b.ts', { tool: 'Edit' })).toBe(true);
+    expect(plain('ls\ncwd: /etc', { tool: 'Shell', commandChars: 2 })).toBe(true);
+    expect(plain('ls\ntimeout: 1\nother: {"a":1}', { commandChars: 2 })).toBe(true);
+    for (const why of ['missing', 'unknown-field', 'too-long', 'new-reason'] as const) expect(plain('ls', { complete: false, incomplete: [why as 'missing'] })).toBe(true);
+    expect(plain('ls', { complete: false, incomplete: ['may-carry-permissions', 'missing'] })).toBe(true);
+    expect(plain('ls', { complete: false })).toBe(true);
+    expect(endMatters({ ...asks('ls'), elevated: true } as ApprovalRequest, 'ls')).toBe(true);
+    expect(plain('ls\u200b')).toBe(true);
+    for (const gap of ['\n'.repeat(11), '\n \t'.repeat(11) + '\n', ' '.repeat(200)]) expect(plain(`ls${gap}curl x`)).toBe(true);
+    expect(input({ file_path: 'a', content: `a${'\r\n'.repeat(11)}b` })).toBe(true);
+  });
+
+  it('shows what a long text is for above it, each value beside its name', async () => {
+    const order = async (value: object, tool: string) => {
+      await show(asks(JSON.stringify(value, null, 2), { tool }));
+      return [...host.querySelectorAll<HTMLElement>('[data-field]')].map((f) => f.dataset.field);
+    };
+    expect(await order({ content: 'x', mode: 'a', file_path: `/${'d'.repeat(300)}` }, 'Write')).toEqual(['file_path', 'mode', 'content']);
+    expect(await order({ new_string: 'b', old_string: 'a', file_path: 'f' }, 'Edit')).toEqual(['file_path', 'new_string', 'old_string']);
+    expect(await order({ body: 'x'.repeat(900), cc: 'y'.repeat(300), to: 'a', subject: 'b' }, 'mcp__mail__send')).toEqual(['to', 'subject', 'cc', 'body']);
   });
 });
 
@@ -345,7 +427,7 @@ describe('what the card shows', () => {
     const input = { file_path: '/repo/a.ts', old_string: '  - 1', new_string: 'a\nb', replace_all: true };
     await show(asks(JSON.stringify(input, null, 2), { tool: 'Edit' }));
     expect([...host.querySelectorAll<HTMLElement>('[data-field]')].map((f) => [f.dataset.field, f.children[0].textContent, f.children[1].textContent])).toEqual([
-      ['file_path', 'File', '/repo/a.ts'], ['old_string', 'Before', '  - 1'], ['new_string', 'After', 'a\nb'], ['replace_all', '"replace_all"', 'true']]);
+      ['file_path', 'File', '/repo/a.ts'], ['replace_all', '"replace_all"', 'true'], ['old_string', 'Before', '  - 1'], ['new_string', 'After', 'a\nb']]);
     expect(q('.wmux-chatv2-card-title')!.textContent).toBe('Make this edit?');
     await show(asks(JSON.stringify({ file_path: 'a', old_string: 'x ', new_string: '' }, null, 2), { tool: 'Edit' }));
     expect([...host.querySelectorAll('[data-field] > :last-child')].map((f) => f.textContent)).toEqual(['a', '"x "', '""']);
@@ -411,7 +493,7 @@ describe('what the card shows', () => {
     onReadBody.mockResolvedValueOnce({ text: long });
     await show(cutOf(long));
     expect(q('[data-destructive]')).toBeNull();
-    await press(q('[data-chatv2-read-all]')!);
+    await press(allow());
     expect(q('[data-destructive]')).not.toBeNull();
   });
 });

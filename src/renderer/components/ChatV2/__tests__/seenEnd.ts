@@ -1,6 +1,7 @@
 // jsdom lays nothing out, so it has no IntersectionObserver: whether the end of
 // an approval's text is on the screen is what the test says.
 let visible = true;
+let outOfView: string | undefined;
 const watching = new Map<StandInObserver, Element>();
 
 class StandInObserver {
@@ -9,7 +10,7 @@ class StandInObserver {
   disconnect(): void { watching.delete(this); }
   look(within?: string): void {
     const el = watching.get(this);
-    if (el && (!within || el.closest(within))) this.callback([{ isIntersecting: visible }]);
+    if (el && (!within || el.closest(within))) this.callback([{ isIntersecting: visible && !(outOfView && el.closest(outOfView)) }]);
   }
 }
 (globalThis as Record<string, unknown>).IntersectionObserver = StandInObserver;
@@ -23,4 +24,10 @@ export function textEndsBelow(px: number): void { textBottom = px; }
 export function endOnScreen(yes: boolean, within?: string): void {
   visible = yes;
   for (const observer of [...watching.keys()]) observer.look(within);
+}
+
+/** What is inside `selector` is out of view from the start, until it is called without one. */
+export function startsOutOfView(selector?: string): void {
+  outOfView = selector;
+  for (const observer of [...watching.keys()]) observer.look();
 }

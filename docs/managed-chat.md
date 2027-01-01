@@ -313,7 +313,9 @@ input. A long one is cut to 8 KiB on the block and read in full through `bodies`
 (field `request`) while it waits; it is not saved with the record. The desktop's
 answer names the text it was given for by its `digest`: an allow for a text that
 has been replaced is refused, and so is one that names no text for a request that
-was cut. The card allows only after the end of the whole text was on the screen.
+was cut. The card allows such a request, and any other whose end counts
+(`endMatters` in `ChatV2/approvalRequest.tsx`), only after its end was on the
+screen.
 
 The driver loads your user, project and local Claude Code settings, as `claude`
 in a terminal does. A tool call your `permissions.allow` rules (or the session's

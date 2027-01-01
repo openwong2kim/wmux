@@ -3165,17 +3165,25 @@ flat fill, one control (owner decision 2026-12-31). Sizes and gaps are the
   the width. The request is shown as it will run: a command apart from what it
   runs with, an input by its fields under small muted names, a character nobody
   would see as its code point, a line end of a command as a small muted ↵ (a
-  wrapped line has none). Allow is off until the end of the text was on the
-  screen; when the text does not fit, a line above the buttons says so. One too
-  long for the card shows its first part and a "Show the whole request (212 KB)"
-  link; if it cannot be loaded the line says so with "Try again". A request that
+  wrapped line has none). A file's path and the short fields stand above the
+  long ones. The text takes up to half the pane (420px at most), then scrolls.
+  **The right button is never a dead end.** An ordinary request can be allowed
+  with lines still below; "12 more lines below" under the text says so, in the
+  main text colour, and scrolls when pressed. Where the end counts the button
+  says "Read to the end": one press loads the rest and goes there, then the same
+  button is Allow, after the press delay again. The end counts for a request too
+  long for the card, a red one, a connector call, a permissions request, a
+  change of several files, a command with more than its usual options, one that
+  is not known to be complete, and a text with hidden characters or a wide gap;
+  the notes and warnings always have to be on the screen. A failed load is one
+  line above the buttons and "Try again" on the button. Deny never moves. A request that
   may not be complete says why. Details holds the folder and the keys. Orange is
   never a border. A destructive command, or one that runs outside the sandbox,
   warns in red, its Allow is red on a light red fill, and Deny is the solid
   default. The composer stays under it: from the card, the transcript or an
-  empty composer Esc denies and Cmd/Ctrl+Enter allows, except that a destructive
-  call and a request too long for the card have no allow key. Buttons wait a
-  moment before they take a press, and a key held down is none; an answer leaves
+  empty composer Esc denies and Cmd/Ctrl+Enter does what the right button does,
+  except that a red request has no allow key. Buttons wait a moment before they
+  take a press, and a key held down is none; an answer leaves
   a muted receipt on its row. A question from the agent has the same grammar in
   the transcript, its options as filled rows.
 - **An error** is one readable line with a red cross, the raw text behind
