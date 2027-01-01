@@ -15,9 +15,10 @@ import { sendRpc } from './wmux-client';
 import type { RpcMethod } from '../shared/rpc';
 
 /** Mirrors main's TASK_PUSH_TIMEOUT_MS (worktask/taskPush.ts) plus headroom for
- *  the reads before it; restated, not imported (this file is bundled into the
+ *  the reads before it, and AGREED_FILES_FETCH_MS (worktask/agreedFiles.ts), the
+ *  fetch a task with a list of files is compared by; restated, not imported (this file is bundled into the
  *  MCP server). */
-const TASK_PUSH_RPC_TIMEOUT_MS = 150_000;
+const TASK_PUSH_RPC_TIMEOUT_MS = 195_000;
 
 export interface TaskPushToolDeps {
   /** The server's OWN verified senderPtyId (PID-map walk hit, '' on miss). */

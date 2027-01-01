@@ -48,6 +48,7 @@ registerFactoryRpcModule('worker-message', (router) => {
     ports: () => ({
       row: (taskId) => getTaskLedger().get(taskId),
       noteFolders: (taskId, folders) => getTaskLedger().recordReadFolders(taskId, folders),
+      addFiles: (taskId, files) => getTaskLedger().addFiles(taskId, files, Date.now()),
       livePane: workerLivePane,
       submit: submitToWorkerPane,
       botName: (botId) => getBotStore()?.get(botId)?.name || 'the bot',

@@ -47,6 +47,7 @@ import { fetchTaskRefs } from '../../worktask/taskFetch';
 import { reclaimedWorkerOfPane } from '../../factory/workerReclaim';
 import type { ReclaimedWorker } from '../../factory/workerReclaim';
 import type { LedgerEntry } from '../../../shared/ledger';
+import { allowedFilesOf, ownerReadFiles } from '../../../shared/agreedFiles';
 import { getFanOutGuards, nestingInEffect, taskLevelOf, type FanOutGuards } from '../../worktask/fanoutGuards';
 
 type GetWindow = () => BrowserWindow | null;
@@ -244,6 +245,11 @@ export function registerTaskPushRpc(router: RpcRouter, deps: TaskPushRpcDeps): v
       if (now?.status === 'completed' && now.gate?.skipped === 'no_changes' && noChangesReceiptCurrent(now) && now.completion?.source !== 'merge') {
         return deny('FAILED_PRECONDITION', 'task.push: this task was completed as making no changes; commits made since are not published from it (start a new task for them)');
       }
+      // The files a bot's task may change, read now: the bot may have added
+      // some since the last push. Another task's worker pushes by itself too,
+      // so its list stays what keeps parallel tasks apart.
+      const dispatch = (now ?? r.row).dispatch;
+      const files = dispatch?.origin.kind === 'bot' ? allowedFilesOf(dispatch) : [];
       const result: TaskPushResult = await push({
         worktreePath: r.task.worktreePath,
         branch: r.task.branch,
@@ -258,6 +264,7 @@ export function registerTaskPushRpc(router: RpcRouter, deps: TaskPushRpcDeps): v
         // Every task, bot or not: the repository's own default branch too (a
         // task branch can be named by a person), read by the pushed-to key.
         repoDefaultBranch: deps.repoDefaultBranch ?? ((key: string) => readRepoDefaultBranchByKey(key)),
+        ...(files.length > 0 ? { agreedFiles: { files, ...(dispatch?.baseOid ? { baseOid: dispatch.baseOid } : {}), ...(now && !isOpenLedgerStatus(now.status) ? { ended: true } : {}), ...(ownerReadFiles(dispatch) ? { ownerRead: true } : {}) } } : {}),
       }, ...(deps.git ? [deps.git] : []));
       if (result.ok) record.record(r.row.id, result.head);
       return { ...result, taskId: r.row.id };

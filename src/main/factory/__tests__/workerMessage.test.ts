@@ -87,6 +87,71 @@ describe('worker_message', () => {
     }
   });
 
+  describe('the `add files:` line', () => {
+    const BASE = { origin: { kind: 'bot' as const, botId: BOT, tainted: true } };
+    const listed = (over: Record<string, unknown> = {}) => row({ dispatch: { ...BASE, files: ['src'], ...over } });
+    const send = async (task: LedgerEntry, text: string, over: Partial<WorkerMessagePorts> = {}) => {
+      const addFiles = vi.fn(async (): Promise<string | null> => null);
+      const r = rig({ addFiles, ...over });
+      r.rows.set('wtask-a1', task);
+      const result = await r.send('wtask-a1', text) as { ok: boolean; note?: string };
+      return { result, addFiles, submit: r.submit };
+    };
+
+    it('adds its paths to the task once the message is delivered, and says so', async () => {
+      const { result, addFiles } = await send(listed(), 'Yes.\nadd files: docs/a.md, lib/*.ts');
+      expect(addFiles).toHaveBeenCalledWith('wtask-a1', ['docs/a.md', 'lib/*.ts']);
+      expect(result).toEqual({ ok: true, status: 'delivered', taskId: 'wtask-a1', note: expect.stringContaining('docs/a.md, lib/*.ts') });
+      const held = await send(listed(), 'add files: docs', { submit: async () => false });
+      expect(held.result).toMatchObject({ ok: false, code: 'held' });
+      expect(held.addFiles).not.toHaveBeenCalled();
+    });
+
+    it('from a turn or a conversation with outside text, or one not known, the message goes and nothing is added', async () => {
+      for (const over of [{ senderTainted: () => true }, { senderConversationTainted: () => true }, { senderConversationTainted: () => { throw new Error('x'); } }] as Partial<WorkerMessagePorts>[]) {
+        const { result, addFiles, submit } = await send(listed(), 'add files: docs', over);
+        expect(result).toMatchObject({ ok: true, note: expect.stringMatching(/added nothing: .*outside text/) });
+        expect(submit).toHaveBeenCalledTimes(1);
+        expect(addFiles).not.toHaveBeenCalled();
+      }
+    });
+
+    it('a list the owner read on a card, or one not known to be unread, takes more only with their yes to this message', async () => {
+      for (const task of [listed({ filesShown: true }), listed({ reconciled: true })]) {
+        const no = await send(task, 'add files: docs');
+        expect(no.result).toMatchObject({ ok: true, note: expect.stringContaining('the owner read this task\'s list on a card') });
+        expect(no.addFiles).not.toHaveBeenCalled();
+        const permit = grantKeyPermit({ botId: BOT, items: [{ kind: 'leave', id: '[]' }], fingerprint: 'g' });
+        const yes = await send(task, 'add files: docs', { askWords: () => ({ permit }), senderConversationTainted: () => true });
+        expect(yes.result).toMatchObject({ ok: true, note: expect.stringContaining('Added') });
+        expect(yes.addFiles).toHaveBeenCalledTimes(1);
+      }
+      __resetKeyPermitsForTesting();
+    });
+
+    it('an unclear line, a task with no list and a row that refuses add nothing, and the bot is told why', async () => {
+      for (const [task, text, why] of [
+        [listed(), 'please add files: docs', 'a line of its own'], [listed(), 'add files: ../x', 'leaves the repository'], [listed(), 'add files: **', 'whole repository'],
+        [row(), 'add files: docs', 'no list of files'],
+      ] as const) {
+        const { result, addFiles } = await send(task, text);
+        expect(result).toMatchObject({ ok: true, note: expect.stringContaining(why) });
+        expect(addFiles).not.toHaveBeenCalled();
+      }
+      expect((await send(listed(), 'add files: docs', { addFiles: async () => 'full' })).result.note).toContain('added nothing: full');
+      expect((await send(listed(), 'add files: docs', { addFiles: async () => { throw new Error('disk'); } })).result.note).toContain('added nothing');
+    });
+
+    it('a bot that answers a waiting worker of a listed task without the line is told of it; others hear nothing', async () => {
+      expect((await send(listed({ filesAdded: [{ files: ['docs'], at: 1 }] }), 'go ahead')).result.note).toMatch(/src, docs.*"add files: path, path"/);
+      const read = (await send(listed({ filesShown: true }), 'go ahead')).result.note;
+      expect(read).toMatch(/cannot add to it by yourself.*Create PR/);
+      expect(read).not.toContain('add files:');
+      expect((await send(row({ status: 'working', dispatch: { ...BASE, files: ['src'] } }), 'go ahead')).result.note).toBeUndefined();
+      expect((await send(row(), 'go ahead')).result.note).toBeUndefined();
+    });
+  });
+
   it('refuses another bot\'s task, an unknown or malformed one, and an ended task', async () => {
     const r = rig();
     expect(await r.send('wtask-b2', 'x')).toMatchObject({ ok: false, code: 'not_found' });

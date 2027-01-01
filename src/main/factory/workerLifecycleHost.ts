@@ -746,6 +746,8 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
       senderSignedIn: conversationSignedIn,
       senderTainted: runningWakeTainted,
       noteFolders: (taskId, folders) => ledger.recordReadFolders(taskId, folders),
+      row: (taskId) => ledger.get(taskId),
+      addFiles: (taskId, files) => ledger.addFiles(taskId, files, Date.now()),
       askWords: (botId, taskId, text) => askWorkerWords(botId, { tool: 'worker_resume', taskId, text }, wordsTask(ledger.get(taskId))),
       gateStopped: (taskId) => gateStopRefusal(ledger.get(taskId)),
       ownerResumed: (taskId) => { if (ledger.get(taskId)?.sameFailure?.stopped) void liftGateStop(taskId); },
