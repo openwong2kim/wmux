@@ -119,7 +119,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
       return { kind: 'facts', factIds: [...new Set(r.factIds as string[])], trigger: triggers[0] };
     }
     case 'handoff':
-      return boundedId(r.handoffId) ? { kind: 'handoff', handoffId: r.handoffId } : null;
+      return boundedId(r.handoffId) ? { kind: 'handoff', handoffId: r.handoffId, ...(Number.isSafeInteger(r.askedAt) ? { askedAt: r.askedAt as number } : {}) } : null;
     case 'human': {
       if (typeof r.text !== 'string' || r.text.trim().length === 0 || r.text.length > HUMAN_TEXT_MAX) return null;
       if (r.source !== 'desktop' && r.source !== 'phone') return null;

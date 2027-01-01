@@ -687,6 +687,10 @@ export async function handlePlanPropose(raw: unknown, ctx: RpcContext | undefine
   if (!writer) return refusal('not_started', 'rooms are not running yet');
   const threadId = `plan:p-${(deps.now ?? Date.now)().toString(36)}${randomBytes(3).toString('hex')}` as ThreadId;
   const clientPostId = deps.postKey(bot.botId);
+  const wake = runningWake(resolveRoomPorts(), bot.botId);
+  const at = wake?.askedAt ?? (deps.now ?? Date.now)();
+  const from = runningWakeThread(resolveRoomPorts(), bot.botId) ?? GENERAL_THREAD;
+  const work = from === GENERAL_THREAD ? writer.originInGeneral(bot, at, wake?.handoffId) : { bots: [bot.botId], from, ws: bot.workspaceId, at };
   const r = writer.post({
     workspaceId: bot.workspaceId,
     threadId,
@@ -696,7 +700,7 @@ export async function handlePlanPropose(raw: unknown, ctx: RpcContext | undefine
     body: renderPlanBody(items, notes),
     state: 'open',
     // Where the turn that proposes it runs: who reads the plan follows.
-    work: { bots: [bot.botId], from: runningWakeThread(resolveRoomPorts(), bot.botId) ?? GENERAL_THREAD, ws: bot.workspaceId, at: runningWake(resolveRoomPorts(), bot.botId)?.askedAt ?? (deps.now ?? Date.now)() },
+    work,
     ...(clientPostId ? { clientPostId } : {}),
   });
   if (!r.ok) return refusal('invalid', r.message);

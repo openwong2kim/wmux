@@ -1371,6 +1371,13 @@ export class RoomWriter {
     return this.room(workspaceId)?.cards.some((c) => c.threadId === threadId) === true || this.workOn(threadId) !== null;
   }
 
+  /** Where the work a bot starts in General comes from: with a handoff its turn
+   *  is on, the conversation that was said in. */
+  originInGeneral(bot: { botId: string; workspaceId: string }, at: number, handoffId: string | undefined): WorkRecord {
+    const said = handoffId ? this.workOn(`handoff:${handoffId}`) : null;
+    return { ...(said?.from ? said : { from: GENERAL_THREAD, ws: bot.workspaceId, at }), bots: [bot.botId] };
+  }
+
   /** What is on record of a piece of work now, and of the work it is from. */
   private workOn(threadId: ThreadId): WorkRecord | null {
     try {
@@ -1409,7 +1416,8 @@ export class RoomWriter {
     };
     for (const c of this.room(workspaceId)?.cards ?? []) {
       if (cardInvolves(c, botId)) part.add(c.threadId);
-      note(c.threadId, c.work);
+      // A handoff told of in General keeps it on that card.
+      note(workIdOf(c) ?? c.threadId, c.work);
       // As threadLinked ties a thread to a conversation.
       const linked = c.refs?.threadId;
       if (c.actor.kind !== 'system' || !linked || c.refs?.pointer === 'askedIn') continue;
@@ -2021,15 +2029,19 @@ export function ofOthersThreads(botId: string, writer: Pick<RoomWriter, 'threadR
     if (inAnotherBotsDm(f.payload?.threadId, botId)) return true;
     if (!f.workspaceId || !writer || f.ref?.botId === botId) return false;
     const thread = factThreadId(f);
+    const closed = (t: ThreadId): boolean => {
+      let hidden = rooms.get(f.workspaceId);
+      if (!hidden) rooms.set(f.workspaceId, hidden = writer.threadReader(f.workspaceId, botId, turn?.workspaceId === f.workspaceId ? turn.threadId : null));
+      return hidden(t) !== null;
+    };
     // In General only these repeat what somebody said.
     if (thread === GENERAL_THREAD) {
       if (!/^(?:handoff|human)\./.test(f.kind)) return false;
       const said = f.payload?.fromWorkspaceId;
-      return !writer.readsGeneral(f.workspaceId, botId, f.at) || (isRoomWorkspaceId(said) && !writer.readsGeneral(said, botId, f.at));
+      return !writer.readsGeneral(f.workspaceId, botId, f.at) || (isRoomWorkspaceId(said) && !writer.readsGeneral(said, botId, f.at))
+        || (!!f.ref?.handoffId && closed(`handoff:${f.ref.handoffId}`));
     }
-    let hidden = rooms.get(f.workspaceId);
-    if (!hidden) rooms.set(f.workspaceId, hidden = writer.threadReader(f.workspaceId, botId, turn?.workspaceId === f.workspaceId ? turn.threadId : null));
-    return hidden(thread) !== null;
+    return closed(thread);
   };
 }
 

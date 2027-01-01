@@ -265,7 +265,7 @@ describe('who reads what in a room', () => {
     try {
       const told = (payload: Record<string, unknown>): Fact => ({ id: 'f', seq: 1, kind: 'handoff.received', at: now, dedupeKey: 'k', workspaceId: 'ws2', ref: { handoffId: 'h-1' }, payload: { threadId: 'general', title: 'plum', ...payload } });
       const hidden = ofOthersThreads(near.id);
-      expect([hidden(told({ fromWorkspaceId: 'ws1' })), hidden(told({ fromWorkspaceId: 'ws2' })), hidden(told({}))]).toEqual([true, false, false]);
+      expect([told({ fromWorkspaceId: 'ws1' }), told({ fromWorkspaceId: 'ws2' }), told({}), { ...told({}), ref: {} }].map(hidden)).toEqual([true, true, true, false]);
       for (const pruned of [false, true]) {
         if (pruned) prune();
         expect(reads(near, 'general', 'ws2')).toEqual(['plum here']);
@@ -273,6 +273,48 @@ describe('who reads what in a room', () => {
       }
     } finally {
       all.pop();
+    }
+  });
+
+  it('15 and 17: what a bot starts or sends on in a turn on a handoff said in General is as the conversation that came from', () => {
+    generalGroup('ws1', [member, other]);
+    const [near, next] = [bot(7, 'ws2'), bot(8, 'ws2')];
+    all.push(near, next);
+    const plain = { opensThread: undefined, threadId: 'general' };
+    const started = (id: string, handoffId: string, by = abroad) => { task(id, by); Object.assign(records.tasks.get(id)!.dispatch, { handoffId }); };
+    try {
+      handoff('h-1', member, abroad, undefined, plain);
+      started('t-1', 'h-1');
+      // Sent on without naming it: only the chain says so. And once more.
+      handoff('h-2', abroad, next, undefined, { ...plain, attribution: { originator: party(member), chain: ['h-1'] } });
+      started('t-2', 'h-2', next);
+      // A question asked in that turn, and the owner's answer to it.
+      handoff('h-3', abroad, abroad, undefined, { ...plain, kind: 'ask_person', to: { kind: 'human' }, forHop: 'h-1' });
+      handoff('h-4', abroad, abroad, undefined, { ...plain, kind: 'answer', from: { kind: 'human' }, replyTo: 'h-3' });
+      started('t-3', 'h-4');
+      // One that came in a PR's thread: what its turn says in General is the room's.
+      handoff('h-5', member, abroad, undefined, { opensThread: undefined, threadId: 'pr:github.com/acme/app#7' });
+      handoff('h-6', abroad, next, undefined, { ...plain, attribution: { originator: party(member), chain: ['h-5'] } });
+      started('t-4', 'h-6', next);
+      for (const id of ['t-1', 't-2', 't-3', 't-4']) write(`task:${id}` as ThreadId, `plum ${id}`, 'main', {}, 'ws2');
+      for (const id of ['h-2', 'h-6']) write('general', `plum ${id}`, 'main', { refs: { handoffId: id } }, 'ws2');
+      const told = (id: string): Fact => ({ id: 'f', seq: 1, kind: 'handoff.received', at: now, dedupeKey: 'k', workspaceId: 'ws2', ref: { handoffId: id }, payload: { threadId: 'general', title: 'plum', fromWorkspaceId: 'ws2' } });
+      // A plan proposed in such a turn, and in any other.
+      const plan = (id?: string) => getRoomWriter()!.originInGeneral({ botId: next.id, workspaceId: 'ws2' }, 5, id);
+      expect(plan('h-2')).toMatchObject({ bots: [next.id], from: 'general', ws: 'ws1', at: now });
+      for (const id of [undefined, 'h-gone']) expect(plan(id)).toEqual({ bots: [next.id], from: 'general', ws: 'ws2', at: 5 });
+      for (const pruned of [false, true]) {
+        if (pruned) prune();
+        for (const id of ['t-1', 't-2', 't-3']) expect(reads(near, `task:${id}` as ThreadId, 'ws2'), id).toBe(WORK_REASON);
+        expect(reads(near, 'task:t-4', 'ws2')).toEqual(['plum t-4']);
+        expect(reads(near, 'general', 'ws2')).toEqual(['plum h-6']);
+        expect(['h-2', 'h-6'].map((id) => ofOthersThreads(near.id)(told(id)))).toEqual([true, false]);
+        // Who takes part reads it, and a Coordinator of every room.
+        for (const b of [abroad, hq]) expect(reads(b, 'task:t-1', 'ws2')).toEqual(['plum t-1']);
+        expect(reads(next, 'task:t-2', 'ws2')).toEqual(['plum t-2']);
+      }
+    } finally {
+      all.splice(-2);
     }
   });
 

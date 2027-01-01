@@ -1478,7 +1478,7 @@ export class HandoffRouter {
         ? h.payload.refs?.messageId : undefined;
       const reason: WakeReason = cardId && h.from.kind === 'bot'
         ? { kind: 'mention', cardId, handoffId: h.id, fromBotId: h.from.botId }
-        : { kind: 'handoff', handoffId: h.id };
+        : { kind: 'handoff', handoffId: h.id, ...(h.kind === 'answer' && h.askedAt !== undefined ? { askedAt: h.askedAt } : {}) };
       wakeId = wakes?.enqueue({
         botId: bot.id, workspaceId: bot.workspaceId, reason, priority: 1, threadId: h.threadId,
         ...(h.kind === 'answer' ? { overCap: true as const } : {}),
@@ -1544,8 +1544,7 @@ export class HandoffRouter {
     if ([h.to, h.from].some((p) => p.kind === 'bot' && p.botId === bot.botId)) return true;
     const rooms = this.opts.rooms();
     if (!rooms) return true;
-    if (h.threadId === GENERAL_THREAD) return rooms.readsGeneral(partyWorkspace(h.from) ?? bot.workspaceId, bot.botId, h.askedAt ?? 0);
-    return rooms.threadHidden(bot.workspaceId, h.threadId, bot.botId, runningWakeThread(this.opts.ports(), bot.botId)) === null;
+    return rooms.threadHidden(bot.workspaceId, h.threadId === GENERAL_THREAD ? `handoff:${h.id}` : h.threadId, bot.botId, runningWakeThread(this.opts.ports(), bot.botId)) === null;
   }
 
   private refuse(draft: Handoff, code: HandoffRefusalCode, detail: string): HandoffResult {
@@ -1714,6 +1713,7 @@ export class HandoffRouter {
         // Always said: an answer to it inherits it (wakeTaint.ts).
         guestSourced: askingGuest,
         ...(marks ? { marks } : {}),
+        askedAt: asking?.askedAt ?? this.now(),
         createdAt: this.now(),
         updatedAt: this.now(),
       };
@@ -2206,6 +2206,8 @@ export class HandoffRouter {
       // As guest-sourced as its question; a question that does not say is
       // treated as one.
       guestSourced: ask.guestSourced !== false,
+      // What is done on a late answer is still about what was asked then.
+      ...(ask.askedAt !== undefined ? { askedAt: ask.askedAt } : {}),
       ...(ask.marks ? { marks: { ...ask.marks, ...(picked >= 0 ? { option: picked + 1 } : {}) } } : {}),
       status: 'queued',
       createdAt: this.now(),

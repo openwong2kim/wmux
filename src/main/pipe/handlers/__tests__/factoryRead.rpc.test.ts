@@ -492,8 +492,9 @@ describe('GitLab host gate', () => {
 describe('plan.propose', () => {
   it('keeps which conversation a plan was proposed in, and tells no bot', async () => {
     const d = { ...deps(), postKey: () => undefined };
+    const inGeneral = vi.spyOn(d.rooms()!, 'originInGeneral');
     for (const [thread, from] of [[`dm:${MOA.id}`, `dm:${MOA.id}`], [null, 'general']] as const) {
-      setFactoryRoomPorts(() => ({ currentWakeThread: () => thread as never, currentWake: () => ({ wakeId: 'w-1', attempt: 1, askedAt: 7 }) }));
+      setFactoryRoomPorts(() => ({ currentWakeThread: () => thread as never, currentWake: () => ({ wakeId: 'w-1', attempt: 1, askedAt: 7, handoffId: 'h-1' }) }));
       try {
         const r = await handlePlanPropose({ title: 'Plan', items: [{ workspaceId: 'ws-b', title: 'x', size: 'S', why: 'y' }] }, ctxOf(MOA), d) as { card: { id: string } };
         expect(r.card).not.toHaveProperty('work');
@@ -502,6 +503,7 @@ describe('plan.propose', () => {
         setFactoryRoomPorts(() => ({}));
       }
     }
+    expect(inGeneral.mock.calls).toEqual([[expect.objectContaining({ botId: MOA.id }), 7, 'h-1']]);
   });
 
   const ITEM = { workspaceId: 'ws-b', title: 'Fix the flaky test', size: 'S', why: 'it fails one run in five' };
