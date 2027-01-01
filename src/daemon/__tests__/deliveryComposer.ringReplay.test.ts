@@ -282,3 +282,43 @@ describe('a repair that gave up', () => {
     }
   });
 });
+
+describe('state a checkpoint does not keep', () => {
+  /** The screen's rows, and whether the checkpoint was read for them. */
+  const screen = async (p: Pane) => {
+    const session = { meta: p.meta, ringBuffer: p.ring, bridge: { outputModes: p.modes } };
+    const outcome = await queuedScreenText({ getSession: () => session }, 'pane', true, { keepUnknown: true });
+    if (!outcome?.ok) throw new Error('screen read failed');
+    return outcome.rows.map((row) => row.text);
+  };
+  const take = (p: Pane) => takeScreenCheckpoint(p.ring, p.modes, () => p.meta);
+
+  it('is not read over a cursor restored from before it', async () => {
+    const p = pane(1 << 20, false);
+    await p.feed(`\x1b[?1049h\x1b[2J${at(5, 10, '\x1b7')}`);
+    expect(await take(p)).toBe(true);
+    await p.feed('\x1b[1;1H\x1b8here');
+    expect((await screen(p))[4]).toBe('         here');
+    // Saved and restored after it: read as ever.
+    const q = pane(4096, false);
+    await q.feed('\x1b[?1049h\x1b[2J');
+    await q.feed(at(3, 1, RULE));
+    for (let i = 0; i < 20; i++) await q.feed(at(1, 1, `line ${i}`.padEnd(40)));
+    expect(await take(q)).toBe(true);
+    for (let i = 0; i < 70; i++) await q.feed(at(1, 1, `line ${i}`.padEnd(40)));
+    await q.feed(`${at(5, 10, '\x1b7')}\x1b[1;1H\x1b8here`);
+    const rows = await screen(q);
+    expect(rows[2]).toBe(RULE);
+    expect(rows[4]).toBe('         here');
+  });
+
+  it('is not kept while a line-drawing character set is on', async () => {
+    const p = pane(1 << 20, false);
+    await p.feed('\x1b[?1049h\x1b[2J\x1b(0');
+    expect(await take(p)).toBe(false);
+    await p.feed(at(3, 1, 'qqq'));
+    expect((await screen(p))[2]).toBe('───');
+    await p.feed('\x1b(B');
+    expect(await take(p)).toBe(true);
+  });
+});

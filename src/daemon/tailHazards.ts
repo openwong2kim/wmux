@@ -162,6 +162,22 @@ function tailChange(text: string): TailHazard | null {
   return null;
 }
 
+/**
+ * Does `tail` restore a cursor (and its character sets) saved before it began?
+ * A replay that starts at the tail puts it somewhere else.
+ */
+export function restoresEarlierCursor(tail: string): boolean {
+  let saved = false;
+  TAIL_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = TAIL_RE.exec(tail)) !== null) {
+    if (m[1] !== undefined && !m[1].split(';').includes('1048')) continue;
+    if (m[2] === 'h' || m[3] === 's' || m[4] === '7') saved = true;
+    else if (!saved) return true;
+  }
+  return false;
+}
+
 export class TailHazardScan {
   /** Lifetime offset the scan began at, with every hazard at its default. */
   private origin = -1;

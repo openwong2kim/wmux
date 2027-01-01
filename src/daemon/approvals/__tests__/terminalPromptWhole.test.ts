@@ -31,7 +31,7 @@ beforeEach(() => { tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-prompt-w
 afterEach(() => { fs.rmSync(tmpDir, { recursive: true, force: true }); });
 
 type Pending = { id: string; name: string; input: Record<string, unknown>; unanswered: number } | null;
-function make(screen: { rows: readonly string[]; unknown?: readonly string[] }, pending: Pending = null) {
+function make(screen: { rows: readonly string[]; unknown?: readonly string[]; cols?: number }, pending: Pending = null) {
   const h = {
     screen, pending, now: 1_800_000_000_000, writes: [] as string[],
     mark: { bytes: 1, keyInputRevision: 3, incarnation: 'inc-1' } as PromptScreenMark,
@@ -44,7 +44,7 @@ function make(screen: { rows: readonly string[]; unknown?: readonly string[] }, 
     readScreenTail: async () => [...h.screen.rows],
     writeToSession: (_id, data) => { h.writes.push(data); return true; },
     readPromptScreen: async () => {
-      const read = { ...h.screen, cols: COLS, mark: { ...h.mark } };
+      const read = { cols: COLS, ...h.screen, mark: { ...h.mark } };
       h.onRead();
       return read;
     },
@@ -108,11 +108,93 @@ describe('a dialog whose title scrolled off', () => {
         ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' tab to amend · esc to cancel'];
       return rows;
     };
-    const input = { command: COMMAND.slice(0, 20).join('\n'), description: 'Count the steps' };
-    const of = (title: string) => ask(make({ rows: boxed(title) }, { id: 'toolu_01', name: 'Bash', input, unanswered: 1 }), 'Bash', input);
+    const of = (title: string, description = 'Count the steps') => {
+      const input = { command: COMMAND.slice(0, 20).join('\n'), description };
+      return ask(make({ rows: boxed(title) }, { id: 'toolu_01', name: 'Bash', input, unanswered: 1 }), 'Bash', input);
+    };
     expect((await of(' Bash command')).choices).toHaveLength(2);
     expect(await of(' Bash command · runs on build-box')).not.toHaveProperty('choices');
     expect(await of(' Bash command (runs on build-box)')).not.toHaveProperty('choices');
+    // The call's own description may read like one, where its title is off the screen.
+    expect((await of(' Run command (dry run)', 'Run command (dry run) Count the steps')).choices).toHaveLength(2);
+    expect(await of(' Run command (dry run)', 'Something else')).not.toHaveProperty('choices');
+    const twice = [' Bash command · runs on build-box', ...boxed(' Bash command · runs on build-box')];
+    const input = { command: COMMAND.slice(0, 20).join('\n'), description: 'Bash command · runs on build-box' };
+    expect(await ask(make({ rows: twice }, { id: 'toolu_01', name: 'Bash', input, unanswered: 1 }), 'Bash', input)).not.toHaveProperty('choices');
+  });
+});
+
+describe('a dialog in a small pane', () => {
+  const FOOT = [' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', ' ↑ 4 more lines', ' tab to amend · esc to cancel'];
+
+  it('binds a short command by its whole box when the title is off the screen', async () => {
+    const input = { command: 'npm publish --dry-run', description: 'Try the publish step' };
+    const of = (row: string, call: Record<string, unknown> = input) =>
+      ask(make({ rows: ['', EDGE, ` ${row}`, EDGE, '', ...FOOT] }, { id: 'toolu_01', name: 'Bash', input: call, unanswered: 1 }), 'Bash', call);
+    expect((await of('npm publish --dry-run')).choices).toHaveLength(2);
+    expect(await of('publish --dry-run')).not.toHaveProperty('choices');
+    expect(await of('npm publish --dry-run', { ...input, somewhere: 'another place' })).not.toHaveProperty('choices');
+  });
+
+  it('binds a command with empty lines in it', async () => {
+    const { calls, frames, cols } = run('bash-blank-show-44x40');
+    const { tool, input } = calls[0]!;
+    expect((await ask(make({ rows: frames[0]!.screen, cols }), tool, input)).choices?.map((c) => c.key)).toEqual(['1', '4']);
+    expect(await ask(make({ rows: frames[0]!.screen, cols }), tool, { ...input, command: input.command!.replace('\n\n', '\necho\n') })).not.toHaveProperty('choices');
+  });
+
+  it('reads the whole plan dialog at 44 columns', () => {
+    for (const { screen } of run('plan-editor-feedback-44x40').frames) {
+      expect(parsePlanPrompt(screen)).toMatchObject({ active: true, cut: false, plan: { approve: { key: '2' }, feedback: { key: '3' }, bypass: false } });
+    }
+  });
+
+  it('reads the plan over a wrapped key row, and over nothing else', () => {
+    const rows = run('plan-editor-feedback-60x40').frames[0]!.screen;
+    const at = rows.findIndex((row) => row.includes('ctrl+g to edit'));
+    const active = (...foot: string[]) => parsePlanPrompt([...rows.slice(0, at), ...foot])!.active;
+    expect(active('   ctrl+g to edit in Vim · …eedy-token.md ·', '   esc to cancel')).toBe(true);
+    expect(active('   ctrl+g to edit in Vim ·', '   …eedy-token.md · esc to', '   cancel')).toBe(true);
+    expect(active('   ctrl+g to edit in Vim · …eedy-token.md ·', '   esc to cancel', '❯ ')).toBe(false);
+    expect(active('   ctrl+g to edit in Vim · …eedy-token.md ·', '   esc to leave')).toBe(false);
+  });
+
+  it('is not answered after a resize until it is read again', async () => {
+    const { calls, frames } = run('bash-short-down-60x40');
+    const t = make({ rows: frames[0]!.screen });
+    t.h.mark.geometry = 1;
+    const record = await ask(t, calls[0]!.tool, calls[0]!.input);
+    t.h.now += 3_000;
+    let reads = 0;
+    t.h.onRead = () => { if (++reads <= 2) t.h.mark.geometry!++; };
+    const press = () => t.registry.resolve({
+      id: record.id, decision: 'approve', choiceKey: '1', promptFingerprint: record.promptFingerprint,
+      resolvedBy: 'device Test phone (dev-1)', terminalPromptAnswer: TERMINAL_PROMPT_WEB_ANSWER,
+    });
+    expect(await press()).toMatchObject({ ok: false });
+    expect(t.h.writes).toEqual([]);
+    expect(await press()).toMatchObject({ ok: true });
+  });
+});
+
+describe('a plan the transcript wrote without its text', () => {
+  const r = run('plan-feedback-60x40');
+  const rows = r.frames[0]!.screen;
+  const plan = r.calls[1]!.input.content!;
+
+  it('is shown from the hook and answered for it', async () => {
+    const t = make({ rows }, { id: 'toolu_01', name: 'ExitPlanMode', input: {}, unanswered: 1 });
+    const record = await ask(t, 'ExitPlanMode', { plan });
+    expect(record.form).toMatchObject({ kind: 'plan' });
+    expect(t.registry.terminalPromptDetail(record.id)).toMatchObject({ command: plan });
+    const answer = () => t.registry.resolve({
+      id: record.id, decision: 'approve', resolvedBy: 'device Test phone (dev-1)',
+      decisionV2: { ticket: DECISION_V2_WEB_ANSWER, requestId: '01J00000000000000000000000', formFingerprint: record.formFingerprint!, action: 'approve-manual' },
+    } as Parameters<typeof t.registry.resolve>[0]);
+    t.h.now += 3_000;
+    t.h.pending = { id: 'toolu_02', name: 'ExitPlanMode', input: { plan: `${plan}\n3. One more` }, unanswered: 1 };
+    expect(await answer()).toMatchObject({ ok: false });
+    expect(t.h.writes).toEqual([]);
   });
 });
 
@@ -230,6 +312,13 @@ describe('a dialog with cells the read could not see', () => {
     expect((await ask(make({ rows: seen.rows, ...(seen.unknown ? { unknown: seen.unknown } : {}) }), tool, input)).choices?.length).toBe(choices);
   });
 
+  it('may have an option cut that says it is a lasting one, with either apostrophe', () => {
+    for (const mark of ["'", '’']) {
+      const rows = ROWS.map((row) => row.replace(/2\. Yes, and.*/, `2. Yes, and don${mark}t ask again for: npm…`));
+      expect(terminalPromptAnswerability(parseTerminalPrompt(rows, { cols: COLS })!).choices.map((c) => c.key)).toEqual(['1', '4']);
+    }
+  });
+
   it('is not answerable with two plain Yes', () => {
     const rows = ROWS.map((row) => row.replace(/2\. Yes, and.*/, '2. Yes'));
     const parsed = parseTerminalPrompt(rows, { cols: COLS })!;
@@ -246,9 +335,9 @@ describe('an older question still pending under a permission dialog', () => {
     ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', foot,
   ];
   const ASKED = (JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'terminal-prompts', 'claude-ask-multi-01-q1.json'), 'utf8')) as { screen: string[] }).screen;
-  const asked = async () => {
+  const asked = async (card: Partial<typeof QUESTION> & { questionShape?: 'multi-question' } = {}) => {
     const t = make({ rows: ASKED });
-    await t.registry.noteHookAwaitingInput({ sessionId: 'pty-a', agent: 'claude', attribution: 'exact', ...QUESTION });
+    await t.registry.noteHookAwaitingInput({ sessionId: 'pty-a', agent: 'claude', attribution: 'exact', ...QUESTION, ...card });
     return { t, id: t.registry.list().pending[0]!.id };
   };
 
@@ -288,6 +377,33 @@ describe('an older question still pending under a permission dialog', () => {
     expect(t.h.writes).toEqual([]);
     expect(await t.registry.resolve({ id, decision: 'deny', resolvedBy: 'phone' })).toMatchObject({ ok: true });
     expect(t.h.writes).toEqual(['\x1b']);
+  });
+
+  const answerOver = async (rows: string[], decision: 'approve' | 'deny', card: Partial<typeof QUESTION> & { questionShape?: 'multi-question' } = {}) => {
+    const { t, id } = await asked(card);
+    t.h.screen = { rows };
+    return { result: await t.registry.resolve({ id, decision, ...(decision === 'approve' ? { choiceKey: '1' } : {}), resolvedBy: 'phone' }), writes: t.h.writes };
+  };
+
+  it.each([
+    ['a row under its key hint', [...ASKED.filter((row) => row.trim()), '  something new']],
+    ['an unseen cell in its key hint', ASKED.map((row) => row.replace('Esc to cancel', 'Esc to  ancel'))],
+  ])('can be cancelled, but not answered, with %s', async (_what, rows) => {
+    expect(parseAskPicker(rows)).toBeNull();
+    expect((await answerOver(rows, 'approve')).writes).toEqual([]);
+    expect(await answerOver(rows, 'deny')).toMatchObject({ result: { ok: true }, writes: ['\x1b'] });
+  });
+
+  it('is found by the keys of its options, one of which may have no label on the card', async () => {
+    const choices = QUESTION.choices.filter((c) => c.key !== '2');
+    expect(await answerOver(ASKED, 'approve', { choices })).toMatchObject({ result: { ok: true }, writes: ['1'] });
+  });
+
+  it('is not cancelled over another dialog by a row the review screen also has', async () => {
+    const rows = ['Review your answers', ...dialog(' q to quit')];
+    for (const card of [{}, { questionShape: 'multi-question' as const }]) {
+      expect(await answerOver(rows, 'deny', card)).toMatchObject({ result: { ok: false, reason: 'prompt-changed' }, writes: [] });
+    }
   });
 
   it.each([['approve', '1'], ['deny', undefined]] as const)('takes no %s over a dialog this version does not know, and stays', async (decision, choiceKey) => {

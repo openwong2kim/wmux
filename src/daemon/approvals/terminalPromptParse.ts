@@ -142,6 +142,12 @@ export interface ParsedTerminalPrompt {
    * there even when the dialog's top is cut: it binds whole, never as a tail.
    */
   commandBoxed?: true;
+  /**
+   * With the top rule off the screen and no title read: rows above the command
+   * that look like a title this version does not know. One may be the call's
+   * own description instead, which only the call can tell (dialogMatchesToolCall).
+   */
+  titleLikeRows?: string[];
   /** Set only by `parsePlanPrompt`: the ExitPlanMode dialog's own rows. */
   plan?: PlanDialogRows;
   /**
@@ -405,7 +411,7 @@ export function parseTerminalPrompt(
       fullTitle === undefined && fullCommand.length === 0 && reasonParts.length === 0
       // With the top rule cut off, the first prose row is still the title
       // when it reads like one ("Bash command"): never folded into the reason.
-      && (topRuleFound || readsAsTitle(line))
+      && (topRuleFound || toolFromDialogTitle(normalizePromptText(line)) !== undefined)
     ) {
       fullTitle = normalizePromptText(line);
     } else {
@@ -413,6 +419,8 @@ export function parseTerminalPrompt(
     }
   }
   const gutterDrawn = gutterRows.length > 0;
+  const firstCommand = body.findIndex((line) => indentOf(line) > minIndent);
+  const titleLikeRows = topRuleFound || fullTitle !== undefined ? [] : titleLike(body.slice(0, firstCommand < 0 ? body.length : firstCommand));
   const fullReason = reasonParts.length > 0 ? reasonParts.join(' ') : undefined;
 
   // The hash takes the FULL text. Caps below are for display only; hashing a
@@ -446,6 +454,7 @@ export function parseTerminalPrompt(
     cut,
     bodyCut,
     active: isActive(activity, fullTitle),
+    ...(titleLikeRows.length > 0 ? { titleLikeRows } : {}),
   };
 }
 
@@ -548,7 +557,9 @@ function boxedCommand(
   // title still on screen above the box says it holds a command.
   // The dialog then starts at the screen's top, so that title is its first row.
   const first = lines.slice(0, upper).find((l) => l.trim().length > 0);
-  return gutter === 0 && first !== undefined && toolFromDialogTitle(normalizePromptText(first)) !== undefined
+  // In a `scrolled` dialog the title is off too: the box then has to hold the
+  // call's whole command (dialogMatchesToolCall), which an Edit's diff never is.
+  return gutter === 0 && (scrolled || (first !== undefined && toolFromDialogTitle(normalizePromptText(first)) !== undefined))
     ? { top: -1, upper, lower }
     : null;
 }
@@ -573,8 +584,10 @@ function parseBoxedPrompt(
   // shows: only a "<Tool> command" row there reads as the title, and only the
   // rows after it as the description.
   let head = box.upper < 0 ? [] : nonBlank(box.top + 1, box.upper);
+  let titleLikeRows: string[] = [];
   if (!topRuleFound) {
-    const t = head.findIndex(readsAsTitle);
+    const t = head.findIndex((line) => toolFromDialogTitle(normalizePromptText(line)) !== undefined);
+    if (t < 0) titleLikeRows = titleLike(head);
     head = t >= 0 ? head.slice(t) : [];
   }
   const commandRows = nonBlank(box.upper + 1, box.lower).map((line) => normalizePromptText(line.trim().replace(GUTTER, '')));
@@ -625,6 +638,7 @@ function parseBoxedPrompt(
     bodyCut,
     active: isActive(activity, fullTitle),
     ...(box.upper >= 0 ? { commandBoxed: true as const } : {}),
+    ...(titleLikeRows.length > 0 ? { titleLikeRows } : {}),
   };
 }
 
@@ -773,6 +787,9 @@ const PLAN_FEEDBACK_HINT = /^shift\+tab to approve with this feedback$/i;
 const PLAN_FOOTER = /^ctrl\+g to edit\b/i;
 /** The whole footer from 2.1.339 when no editor is set; with one it ends `… · esc to cancel`. */
 const PLAN_CANCEL_FOOTER = /^esc to cancel$/i;
+/** From 2.1.339 with an editor set, over as many rows as a narrow pane needs. */
+const PLAN_WRAPPED_FOOTER = /^ctrl\+g to edit\b.* · esc to cancel$/i;
+const PLAN_FOOTER_MAX_ROWS = 3;
 const PLAN_APPROVE = /\bmanually approve\b/i;
 const PLAN_BYPASS = /\bbypass permissions\b/i;
 /** Options that change the session's permission mode: display only. */
@@ -841,7 +858,10 @@ export function parsePlanPrompt(
     }
     const last = fullOptions[fullOptions.length - 1];
     if (!last || !text) break;
-    if (PLAN_FEEDBACK_HINT.test(text)) {
+    // A narrow pane wraps the hint onto a second row.
+    const wrappedHint = PLAN_FEEDBACK_HINT.test(normalizePromptText(`${text} ${lines[after + 1] ?? ''}`));
+    if (wrappedHint || PLAN_FEEDBACK_HINT.test(text)) {
+      if (wrappedHint) after++;
       if (feedbackIndex >= 0) return null;
       feedbackIndex = fullOptions.length - 1;
       continue;
@@ -860,6 +880,7 @@ export function parsePlanPrompt(
   const tail = lines.slice(after).filter((line) => line.trim());
   // A footer the TUI wrapped ends its plan path on the next row.
   const tailClean = tail.length === 0 || (tail.length === 1 && PLAN_CANCEL_FOOTER.test(tail[0]!.trim()))
+    || (tail.length <= PLAN_FOOTER_MAX_ROWS && PLAN_WRAPPED_FOOTER.test(normalizePromptText(tail.join(' '))))
     || (PLAN_FOOTER.test(tail[0]!.trim()) && (tail.length === 1
       || (tail.length === 2 && !PLAN_FOOTER_END.test(tail[0]!) && PLAN_FOOTER_END.test(tail[1]!))));
   const active = selectedCount === 1 && tailClean;
@@ -923,7 +944,7 @@ const PLAIN_YES = /^yes$/i;
 /** A plain No: `No`, or `No, …` ("No, and tell Claude what to do differently"). */
 const PLAIN_NO = /^no(?:,|$)/i;
 /** Never answerable, whatever else the label says: these write a lasting rule. */
-const LASTING_RULE = /don'?t ask again|\balways\b|for this session/i;
+const LASTING_RULE = /don['’]?t ask again|\balways\b|for this session/i;
 /** The label as drawn already says it is display-only (a lasting rule or a mode switch). */
 const saysLastingOrModeSwitch = (label: string): boolean => LASTING_RULE.test(label) || PLAN_MODE_SWITCH.test(label);
 
@@ -1030,14 +1051,9 @@ export function toolFromDialogTitle(title: string | undefined): string | undefin
   return m ? m[1] : TITLED_TOOLS.get(toolTitle(title));
 }
 
-/** Any "<Tool> command" title, one with words this version does not know after it included: that one names no tool. */
+/** A "<Tool> command" title with words after it, which this version may not know. */
 const COMMAND_TITLE_START = /^\w[\w-]* command(?: ·| \()/i;
-
-/** With the dialog's top rule off the screen, is this row still its title? */
-const readsAsTitle = (row: string): boolean => {
-  const text = normalizePromptText(row);
-  return toolFromDialogTitle(text) !== undefined || COMMAND_TITLE_START.test(text);
-};
+const titleLike = (rows: readonly string[]): string[] => rows.map(normalizePromptText).filter((row) => COMMAND_TITLE_START.test(row));
 
 /** The title says Claude runs this call outside its sandbox ("Bash command (unsandboxed)" or "Bash command · unsandboxed"). */
 export function titleSaysUnsandboxed(title: string | undefined): boolean {
@@ -1218,6 +1234,9 @@ export function dialogMatchesToolCall(
   if (topCut) {
     if (parsed.topRuleFound) return false;
     if (parsed.title !== undefined && toolFromDialogTitle(parsed.title) !== call.name) return false;
+    // A title wmux does not know may say where the command runs.
+    const [row, ...more] = parsed.titleLikeRows ?? [];
+    if (row !== undefined && (more.length > 0 || !normalizePromptText(call.description ?? '').startsWith(row))) return false;
   } else if (!parsed.topRuleFound || toolFromDialogTitle(parsed.title) !== call.name) {
     return false;
   }
