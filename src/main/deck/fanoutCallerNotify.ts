@@ -379,7 +379,8 @@ export const BOT_TASK_WAKE_RECOVER_MS = 3_600_000;
  * never into a pane: the ledger row's `dispatch.origin` (written by main when
  * the task was registered) names the bot, and every move of the row to
  * review_requested, failed, cancelled or input_required queues one wake for
- * it. The wake names the task by a `task.<status>:<taskId>@<rev>` id; the bot reads
+ * it, except the bot's own cancel and the owner's stop. The wake names the
+ * task by a `task.<status>:<taskId>@<rev>` id; the bot reads
  * the row itself. It runs in the thread the task was started from (an issue
  * or PR thread stays one conversation), else the task's own thread.
  * Independent of whether the owner workspace has a brain.
@@ -392,6 +393,8 @@ export function installBotFanoutWake(ports: BotFanoutWakePorts, instance?: TaskL
     if (!trigger || ports.wokenElsewhere?.(t) === true) return;
     if (isTaskGateReport(t.entry, t.to)) return;
     if (t.to === 'cancelled' && stoppedByOwner.has(t.entry.id)) return;
+    // Its own cancel tells the bot nothing new.
+    if (t.to === 'cancelled' && t.entry.updatedBy.botId === botId) return;
     // The rev makes each transition its own wake: a task that asks for
     // input twice wakes its bot twice.
     const factId = `task.${t.to}:${t.entry.id}@${t.entry.rev}`;

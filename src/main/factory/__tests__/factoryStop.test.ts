@@ -349,6 +349,26 @@ describe('stopFactoryWork', () => {
     off();
   });
 
+  it.each([
+    ['the bot itself', { botId: LEAD }, 0],
+    ['another bot', { botId: TRIAGE }, 1],
+    ['another agent of the workspace', {}, 1],
+  ] as const)('a task cancelled by %s wakes its bot only when that is news to it, at once and after a restart alike; worker-hours end', async (_who, by, wakes) => {
+    await task('t-1', LEAD);
+    const enqueue = vi.fn();
+    const ended = vi.fn();
+    const off = installBotFanoutWake({ enqueue, onWorkerEnded: ended }, ledger);
+    const row = ledger.get('t-1') as LedgerEntry;
+    await ledger.update({ id: 't-1', status: 'cancelled', actor: { kind: 'brain', workspaceId: 'ws-1', ...by }, expectedRev: row.rev });
+    off();
+    expect(enqueue).toHaveBeenCalledTimes(wakes);
+    expect(ended).toHaveBeenCalledTimes(1);
+    // The app quit before the wake was written.
+    const again = vi.fn();
+    installBotFanoutWake({ enqueue: again, wakeKnown: () => false }, new TaskLedger({ dir }))();
+    expect(again).toHaveBeenCalledTimes(wakes);
+  });
+
   it('a stop whose cancel did not land leaves the task\'s later cancel waking its bot', async () => {
     await task('t-1', LEAD);
     const enqueue = vi.fn();

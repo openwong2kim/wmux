@@ -43,6 +43,10 @@ export type LedgerAuthor = LedgerActorKind | 'agent';
 export interface LedgerActor {
   kind: LedgerActorKind;
   workspaceId: string;
+  /** The factory bot that made the write, from its token (ledger.rpc.ts).
+   *  Absent for another agent of the workspace, and on rows from before this
+   *  was kept. */
+  botId?: string;
 }
 
 /** Result of one gate run, recorded by the gate runner. `command` is the

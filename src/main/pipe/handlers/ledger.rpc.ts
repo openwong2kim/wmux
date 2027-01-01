@@ -225,7 +225,7 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
     const res = await ledgerOf().update({
       id: taskId,
       status,
-      actor,
+      actor: ctx?.bot ? { ...actor, botId: ctx.bot.botId } : actor,
       expectedRev: params.expectedRev,
       ...(text(params.summary) ? { summary: text(params.summary), ...(actor.kind === 'brain' && !ctx?.bot ? { summaryBy: 'agent' as const } : {}) } : {}),
       ...(params.force === true ? { force: true } : {}),
