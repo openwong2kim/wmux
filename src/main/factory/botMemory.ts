@@ -264,16 +264,17 @@ function ownerChanged(botId: string): void {
   ownerChanges.set(botId, (ownerChanges.get(botId) ?? 0) + 1);
 }
 
-/** Notes the owner wrote by hand that a bot's running session has not been
- *  shown: its words on them come from before the owner's. A replace or
+/** Notes the owner wrote by hand or approved that a bot's running session has
+ *  not been shown: its words on them come from before the owner's. A replace or
  *  remove that finds one is refused once, with the notes as they stand
  *  (updateMemory). By hash; what wmux knew of it before it was started again
- *  is gone, so then it is every note the history has as the owner's. */
+ *  is gone, so then it is every note the history has as the owner's or
+ *  approved on a card. */
 const unseenByBot = new Map<string, Set<string>>();
 
 function unseenOf(wmuxDir: string, botId: string): Set<string> {
   const key = path.join(wmuxDir, botId);
-  const had = unseenByBot.get(key) ?? new Set(readHistory(wmuxDir, botId, Date.now()).filter((r) => r.by.kind === 'owner').flatMap((r) => r.added));
+  const had = unseenByBot.get(key) ?? new Set(readHistory(wmuxDir, botId, Date.now()).filter((r) => r.by.kind === 'owner' || r.by.kind === 'card').flatMap((r) => r.added));
   unseenByBot.set(key, had);
   return had;
 }
@@ -338,8 +339,9 @@ type PlanBy = 'bot' | 'owner-words' | 'card' | 'owner';
  *  replaced or removed goes to its removed notes, and so do the words
  *  replaced by the owner's edit, or in a shared list by a card they approved,
  *  for its Undo; one the owner asked to change, or approved removing, is
- *  purged. */
-function commitPlan(wmuxDir: string, target: MemoryTarget, botId: string, plan: MemoryPlan, by: PlanBy, record?: RecordSaved): MemoryUpdateResult {
+ *  purged. `keep`: a digest's line, a bot's idea whatever it does, so what it
+ *  takes out is kept for the Undo too. */
+function commitPlan(wmuxDir: string, target: MemoryTarget, botId: string, plan: MemoryPlan, by: PlanBy, record?: RecordSaved, keep = false): MemoryUpdateResult {
   const action = plan.change.action;
   if (plan.unchanged) return { ok: true, action, unchanged: true, message: plan.unchanged, ...view(target, plan.entries) };
   const file = memoryFile(wmuxDir, target, botId);
@@ -361,7 +363,7 @@ function commitPlan(wmuxDir: string, target: MemoryTarget, botId: string, plan: 
   // back; one for a bot's notes is what the owner asked for (bot_memory).
   // Words that would not pass the checks now are not kept: no Undo could
   // bring them back.
-  const keptBy = by === 'bot' ? by : (by === 'owner' || (by === 'card' && target !== 'memory')) && action === 'replace' && old !== undefined && acceptable(old) ? 'owner' : null;
+  const keptBy = by === 'bot' ? by : (keep || ((by === 'owner' || (by === 'card' && target !== 'memory')) && action === 'replace')) && old !== undefined && acceptable(old) ? 'owner' : null;
   if (left) {
     if (keptBy) recordLeaving(wmuxDir, key, [{ text: old, by: keptBy, ...(plan.change.action === 'replace' && plan.change.text ? { into: plan.change.text } : {}) }]);
     else {
@@ -410,6 +412,24 @@ const SAVE_BLOCK: Partial<Record<Refusal['code'], MemorySaveBlock>> = { over_lim
  *  checks and the limit are everyone's; characters nobody sees are left out
  *  first. An entry that no longer reads as `old` is not written over. */
 export function saveOwnerEntry(wmuxDir: string, target: MemoryTarget, botId: string, text: unknown, old: string | undefined, record?: RecordSaved): MemorySaveResult {
+  return saveWords(wmuxDir, target, botId, text, old, 'owner', record);
+}
+
+/** A line of a digest the owner ticked, in the words they read or wrote: added,
+ *  or in place of `old`; without `text`, `old` goes. All of it can be undone. */
+export function saveDigestLine(wmuxDir: string, target: MemoryTarget, botId: string, text: string | undefined, old: string | undefined, record?: RecordSaved): MemorySaveResult {
+  if (text !== undefined) return saveWords(wmuxDir, target, botId, text, old, 'card', record);
+  const file = memoryFile(wmuxDir, target, botId);
+  if (!file) return { ok: false, error: 'not a bot' };
+  const entries = readStored(file);
+  const at = entries.indexOf(old ?? '');
+  if (at < 0) return { ok: false, error: 'That entry changed since.', why: 'changed' };
+  const plan = planAt(target, entries, 'remove', at, undefined);
+  const res = plan.ok ? commitPlan(wmuxDir, target, botId, plan, 'card', undefined, true) : plan;
+  return res.ok ? { ok: true, text: '' } : { ok: false, error: res.message, why: 'failed' };
+}
+
+function saveWords(wmuxDir: string, target: MemoryTarget, botId: string, text: unknown, old: string | undefined, by: 'owner' | 'card', record?: RecordSaved): MemorySaveResult {
   const file = memoryFile(wmuxDir, target, botId);
   if (!file) return { ok: false, error: 'not a bot' };
   const entries = readStored(file);
@@ -427,7 +447,7 @@ export function saveOwnerEntry(wmuxDir: string, target: MemoryTarget, botId: str
   if (redactStoredSecrets(words) !== words) return { ok: false, error: 'The text holds a stored secret.', why: 'key' };
   const plan = planAt(target, entries, old === undefined ? 'add' : 'replace', at, prep.text);
   if (!plan.ok) return blocked(plan, plan.code === 'over_limit' ? usageWith(entries, prep.text, old) - memoryLimit(target) : undefined);
-  const res = commitPlan(wmuxDir, target, botId, plan, 'owner', record);
+  const res = commitPlan(wmuxDir, target, botId, plan, by, record, by === 'card');
   if (!res.ok) return blocked(res);
   if (target === 'memory' && !plan.unchanged) unseenOf(wmuxDir, botId).add(noteHash(prep.text));
   return { ok: true, text: prep.text };
@@ -738,7 +758,8 @@ export function readHistoryView(wmuxDir: string, botId: string, target: MemoryTa
  *  written, the tidy-up's undo row gone, a tidy-up in flight refused);
  *  `takenOut` names them so their approvals go too. The latest tidy-up still undoable goes through its own
  *  Undo. `ownersBack`: what it put back in a bot's notes that is the
- *  owner's: words they wrote, or those their own edit replaced. */
+ *  owner's: words they wrote, or those their own edit or a line of a digest
+ *  replaced, which they put back by hand now. */
 export function undoHistoryRow(wmuxDir: string, botId: string, id: string, target: MemoryTarget = 'memory'): { ok: true; takenOut: string[]; ownersBack?: string[] } | { ok: false; error: string; why?: MemoryHistoryBlock } {
   const file = memoryFile(wmuxDir, target, botId);
   if (!file) return { ok: false, error: 'not a bot' };
@@ -775,9 +796,16 @@ export function undoHistoryRow(wmuxDir: string, botId: string, id: string, targe
   appendHistory(wmuxDir, key, { by: { kind: 'undo', of: id }, added: plan.restored, removedCount: plan.takenOut.length }, now);
   if (target !== 'memory') return { ok: true, takenOut: plan.takenOut };
   const owners = new Set(rows.filter((r) => r.by.kind === 'owner').flatMap((r) => r.added));
-  const ownersBack = plan.restored.filter((t) => row.by.kind === 'owner' || owners.has(noteHash(t)));
+  // A card's row of the notes is a digest's line (any other keeps no text).
+  const ownersBack = plan.restored.filter((t) => row.by.kind === 'owner' || row.by.kind === 'card' || owners.has(noteHash(t)));
   for (const back of ownersBack) unseenOf(wmuxDir, botId).add(noteHash(back));
   return { ok: true, takenOut: plan.takenOut, ...(ownersBack.length > 0 ? { ownersBack } : {}) };
+}
+
+/** An entry as a session and the digest see it: no hidden characters, stored
+ *  secrets masked. */
+export function shownEntry(entry: string): string {
+  return redactStoredSecrets(withoutHiddenText(entry));
 }
 
 /** The entries a session loads: each one checked again and masked for the

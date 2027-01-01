@@ -220,24 +220,44 @@ describe('DeviceStore: unused devices', () => {
   });
 
   describe('a device that gets pushes', () => {
-    it('does not end unwarned, and ends 14 counted days after a warning', async () => {
+    const hint = (store: DeviceStore, id: string) => store.list().find((d) => d.deviceId === id)?.unused;
+
+    it('ends 14 counted days after the first accepted warning; a repeat does not put that off', async () => {
       pushEnabled = true;
       const s = open();
       const d = await s.mint({ name: 'Phone' });
       expect(s.registerPush(d.deviceId, PUSH)).toEqual({ ok: true });
-      expect(days(s, 120)).toEqual([]);
-      expect(s.list()[0].unused).toBeUndefined();
+      days(s, 80);
+      expect(hint(s, d.deviceId)).toBeUndefined();
       expect(s.noteUnusedWarning(d.deviceId)).toBe(true);
-      expect(s.list()[0].unused).toEqual({ days: 120, daysLeft: 13 });
+      expect(hint(s, d.deviceId)).toEqual({ days: 80, daysLeft: 13 });
       const again = open();
       expect(days(again, 5)).toEqual([]);
-      // A second warning does not put the end off.
       expect(again.noteUnusedWarning(d.deviceId)).toBe(true);
       expect(days(again, 8)).toEqual([]);
       expect(days(again, 1)).toEqual([d.deviceId]);
     });
 
-    it('needs a new warning after a use', async () => {
+    it('★ unwarned by day 90, it is shown on the Remote page and ends 14 counted days later', async () => {
+      pushEnabled = true;
+      const s = open();
+      const d = await s.mint({ name: 'Phone' });
+      s.registerPush(d.deviceId, PUSH);
+      days(s, 89);
+      expect(hint(s, d.deviceId)).toBeUndefined();
+      days(s, 1);
+      expect(hint(s, d.deviceId)).toEqual({ days: 90, daysLeft: 13 });
+      days(s, 5);
+      // Accepted now, or the registration gone: the end stays.
+      s.noteUnusedWarning(d.deviceId);
+      expect(hint(s, d.deviceId)).toEqual({ days: 95, daysLeft: 8 });
+      s.forgetPush(d.deviceId);
+      expect(hint(s, d.deviceId)).toEqual({ days: 95, daysLeft: 8 });
+      expect(days(open(), 8)).toEqual([]);
+      expect(days(open(), 1)).toEqual([d.deviceId]);
+    });
+
+    it('needs new warnings after a use', async () => {
       pushEnabled = true;
       const s = open();
       const d = await s.mint({ name: 'Phone' });
@@ -245,20 +265,134 @@ describe('DeviceStore: unused devices', () => {
       days(s, 80);
       s.noteUnusedWarning(d.deviceId);
       s.touch(d.deviceId);
-      expect(days(s, 120)).toEqual([]);
+      expect(days(s, 103)).toEqual([]);
+      expect(days(s, 1)).toEqual([d.deviceId]);
     });
 
-    it('follows the ordinary rule once its registration is dropped, or while no push is sent', async () => {
+    it('★ one kept only by its registration has 14 fresh days, with the hint, once that is gone or push is off', async () => {
       pushEnabled = true;
       const s = open();
       const dropped = await s.mint({ name: 'Dropped' });
+      clock += 1;
       const other = await s.mint({ name: 'Other' });
       for (const d of [dropped, other]) s.registerPush(d.deviceId, PUSH);
-      expect(days(s, 95)).toEqual([]);
+      days(s, 86);
       s.forgetPush(dropped.deviceId);
-      expect(days(s, 1)).toEqual([dropped.deviceId]);
+      expect(hint(s, dropped.deviceId)).toEqual({ days: 86, daysLeft: 13 });
+      expect(hint(s, other.deviceId)).toBeUndefined();
+      // The days are on disk: a restart gives no more and no fewer.
+      const again = open();
+      expect(days(again, 3)).toEqual([]);
       pushEnabled = false;
-      expect(days(s, 1)).toEqual([other.deviceId]);
+      expect(hint(again, other.deviceId)).toEqual({ days: 89, daysLeft: 13 });
+      expect(days(again, 10)).toEqual([]);
+      expect(days(again, 1)).toEqual([dropped.deviceId]);
+      expect(days(again, 2)).toEqual([]);
+      expect(days(again, 1)).toEqual([other.deviceId]);
+    });
+
+    it('one that loses its registration early ends like any other', async () => {
+      pushEnabled = true;
+      const s = open();
+      const d = await s.mint({ name: 'Phone' });
+      s.registerPush(d.deviceId, PUSH);
+      days(s, 20);
+      s.forgetPush(d.deviceId);
+      expect(days(s, 70)).toEqual([]);
+      expect(days(s, 1)).toEqual([d.deviceId]);
+    });
+
+    it('a use clears the fresh days too', async () => {
+      pushEnabled = true;
+      const s = open();
+      const d = await s.mint({ name: 'Phone' });
+      s.registerPush(d.deviceId, PUSH);
+      days(s, 95);
+      s.touch(d.deviceId);
+      expect(disk().devices[0].unusedPushAt).toBeUndefined();
+    });
+
+    it('★ is to be warned from 14 counted days before its end, once a day until that is noted', async () => {
+      pushEnabled = true;
+      clock = new Date(2027, 0, 1, 12).getTime();
+      const asked: Array<[string, number]> = [];
+      const s = new DeviceStore({ wmuxDir: dir, now: () => clock, pushEnabled: () => pushEnabled, warnUnused: (id, n) => { asked.push([id, n]); } });
+      const phone = await s.mint({ name: 'Phone' });
+      await s.mint({ name: 'No pushes' });
+      s.registerPush(phone.deviceId, PUSH);
+      days(s, 76);
+      expect(asked).toEqual([]);
+      days(s, 1);
+      expect(asked).toEqual([[phone.deviceId, 77]]);
+      // The other checks of that day ask nothing.
+      s.checkUnused(NONE, today());
+      s.checkUnused(NONE, null);
+      expect(asked).toHaveLength(1);
+      days(s, 2);
+      expect(asked.map(([, n]) => n)).toEqual([77, 78, 79]);
+      s.noteUnusedWarning(phone.deviceId); // accepted on day 79, so it ends on day 93
+      days(s, 6);
+      expect(asked).toHaveLength(3);
+      days(s, 2);
+      expect(asked.slice(3).map(([, n]) => n)).toEqual([86, 87]);
+      s.noteUnusedWarning(phone.deviceId); // the second one; there is no third
+      expect(days(s, 5)).not.toContain(phone.deviceId);
+      expect(asked.splice(3)).toHaveLength(2);
+      // Used, then not again: the next round has its own warning.
+      s.touch(phone.deviceId);
+      days(s, 77);
+      expect(asked.slice(3)).toEqual([[phone.deviceId, 77]]);
+    });
+
+    it('★ is warned by day, though its day is counted soon after midnight', async () => {
+      pushEnabled = true;
+      const warnUnused = vi.fn();
+      const s = new DeviceStore({ wmuxDir: dir, now: () => clock, pushEnabled: () => pushEnabled, warnUnused });
+      const d = await s.mint({ name: 'Phone' });
+      s.registerPush(d.deviceId, PUSH);
+      clock = new Date(2027, 0, 1, 0, 30).getTime();
+      days(s, 77);
+      for (const hour of [1, 8, 21, 23]) {
+        clock = new Date(clock).setHours(hour, 0);
+        s.checkUnused(NONE, null);
+      }
+      expect(warnUnused).not.toHaveBeenCalled();
+      clock = new Date(clock).setHours(9, 0);
+      s.checkUnused(NONE, null);
+      s.checkUnused(NONE, null);
+      expect(warnUnused).toHaveBeenCalledExactlyOnceWith(d.deviceId, 77);
+    });
+
+    it('★ a phone paired again is not warned about its older pairing, which ends as shown on the Remote page', async () => {
+      pushEnabled = true;
+      clock = new Date(2027, 0, 1, 12).getTime();
+      const warnUnused = vi.fn();
+      const s = new DeviceStore({ wmuxDir: dir, now: () => clock, pushEnabled: () => pushEnabled, warnUnused });
+      const old = await s.mint({ name: 'Phone' });
+      s.registerPush(old.deviceId, PUSH);
+      clock += 1000;
+      const again = await s.mint({ name: 'Phone' });
+      s.registerPush(again.deviceId, PUSH);
+      const used = new Set([again.deviceId]);
+      expect(days(s, 90, used)).toEqual([]);
+      expect(warnUnused).not.toHaveBeenCalled();
+      expect(hint(s, old.deviceId)).toEqual({ days: 90, daysLeft: 13 });
+      expect(days(s, 14, used)).toEqual([old.deviceId]);
+      // Without the older one, the phone is warned like any other.
+      days(s, 77);
+      expect(warnUnused).toHaveBeenCalledExactlyOnceWith(again.deviceId, 77);
+    });
+
+    it('is not to be warned while push is off or a stream is open', async () => {
+      clock = new Date(2027, 0, 1, 12).getTime();
+      const warnUnused = vi.fn();
+      const s = new DeviceStore({ wmuxDir: dir, now: () => clock, pushEnabled: () => pushEnabled, warnUnused });
+      const d = await s.mint({ name: 'Phone' });
+      s.registerPush(d.deviceId, PUSH);
+      days(s, 80);
+      pushEnabled = true;
+      days(s, 1, new Set([d.deviceId]));
+      expect(warnUnused).not.toHaveBeenCalled();
     });
   });
 

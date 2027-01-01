@@ -1747,7 +1747,7 @@ ignores `reason` behaves exactly as before; one that reads it can say why.
 | `reason` | Emitted when |
 | --- | --- |
 | `no-capability` | The caller cannot answer this kind remotely: no `terminal-prompt-answer` capability header, or an automated resolver |
-| `unsupported-shape` | The dialog was not bound and parsed whole (no fingerprint or choices), or an `AskUserQuestion` request carries no question text or choices to identify it by |
+| `unsupported-shape` | The dialog was not bound and parsed whole (no fingerprint or choices), or an `AskUserQuestion` request carries no question text or choices to identify it by, or its question is drawn in a dialog the daemon does not know |
 | `needs-v2` | The prompt needs more than one keystroke (multi-select, several questions) |
 | `unsupported-agent` | No keystroke map for this agent |
 | `screen-unreadable` | The daemon cannot read the pane together with its state, so it cannot prove where a key would land |
@@ -1759,13 +1759,14 @@ Only the Claude Code family (`claude`, `openclaude`) is mapped today.
 
 **Every key is proven first — approve, `choiceKey` and deny alike.** Before
 writing, the daemon reads the pane and requires the request's OWN dialog: the
-question row, each option row in key order, and Claude's `Type something` row
-below them. It reads the pane's state (output, key input, PTY) at that moment
-and checks it again, synchronously, right before the write. A request whose
-question has gone (Esc sends no hook, so a card can outlive its question) is
-never pressed into whatever dialog came next: it answers 410 and expires.
-Anything short of the proof answers 409 or 501 and types nothing. Approve sends `1` (the first offered option),
-deny sends ESC. Neither is followed by a carriage return: on a select, the digit
+question row, each option row in key order, and Claude's `Type something`
+(from 2.1.339 `Type something else`) row below them. It reads the pane's state
+(output, key input, PTY) at that moment and checks it again, synchronously,
+right before the write. A request whose question has gone (Esc sends no hook,
+so a card can outlive its question) is never pressed into whatever dialog came
+next: it answers 410 and expires. Anything short of the proof answers 409 or
+501 and types nothing. Approve sends `1` (the first offered option), deny
+sends ESC. Neither is followed by a carriage return: on a select, the digit
 both moves and confirms, and a stray CR would press whatever the TUI renders
 next.
 
@@ -2031,7 +2032,7 @@ gets the whole prompt as a form:
       { "id": "q1", "header": "Toppings", "text": "Which toppings?", "multiSelect": true,
         "allowOther": true, "options": [{ "key": "1", "label": "Cheese" }, { "key": "2", "label": "Olives" }] } ],
     "actions": [{ "id": "submit", "label": "Submit" }, { "id": "deny", "label": "Cancel" }],
-    "otherMaxCells": 68 },
+    "otherMaxCells": 66 },
   "formFingerprint": "<32 hex>" }
 ```
 
@@ -2044,7 +2045,7 @@ beside a box holding the focused option's preview, with no "Type something"
 row, so offer no free-text field for it (an `other` there is 400
 `invalid-choice` with nothing typed). Its options keep their `description`,
 which Claude does not draw in that layout. `otherMaxCells`
-is the widest `other` the pane can take now (`cols - 12` cells, a wide
+is the widest `other` the pane can take now (`cols - 14` cells, a wide
 character counting two); the pane can be resized, so the answer checks the
 width again (`invalid-text` / `too-wide`). A prompt the daemon could not
 match on screen exactly as written gets no form (more than 4 questions or 8
@@ -2056,12 +2057,18 @@ card above.
 The daemon reads the picker as Claude draws it: each option by its whole
 label then its whole description (a long label wraps onto the next row), the
 "Type something" row last, and under the picker's bottom rule only Claude's
-`Chat about this` row and its key hint. A `preview: true` question is read
+`Chat about this` row and its key hint. Claude Code 2.1.339 and later draw the
+dialog under an `Ask` header with a blank row in place of that rule and no
+chat row; it is read as strictly. A `preview: true` question is read
 from the left column only (every row from option 1 to the bottom rule cut at
 the preview box's column, a wide character counting two): each option by its
 whole label, no free-text row. A picker drawn any other way (a label
 cut short, another menu or an input prompt under it) is not the question the
-form describes: the answer is 409 `prompt-changed` with nothing typed.
+form describes: the answer is 409 `prompt-changed` with nothing typed. When
+the question's text is on screen but the dialog around it is none the daemon
+knows, on two looks, the answer is 501 `answer-in-terminal` /
+`unsupported-shape` with nothing typed: sent again it would fail the same way,
+so offer the terminal. The record stays pending.
 
 - `{answers: [...]}` (no `action`, or `submit`) — one entry per question, as for
   OpenCode questions: the chosen `keys`, plus `other` for typed text; a
@@ -2070,19 +2077,21 @@ form describes: the answer is 409 `prompt-changed` with nothing typed.
   as checked live on 2.1.288: a single-select option's digit; a
   multi-select's option digits (each toggles its box), then `↓` onto the
   in-question Submit row (labelled `Next` when another question follows) and
-  Enter; on a `preview: true` question (measured on 2.1.311, where a digit
-  only moves the cursor) the option's digit, then Enter, or Enter alone for
-  option 1; typed text as
+  Enter (2.1.339 and later answer one multi-select question at once there,
+  with no review); on a `preview: true` question (measured on 2.1.311, where a
+  digit only moves the cursor) the option's digit, then Enter, or Enter alone
+  for option 1; typed text as
   the "Type something" row's digit, `↓` onto it where needed, one bracketed
   paste and Enter / `↓`. Several questions end on Claude's review screen,
-  where the daemon checks that every question lists exactly the answer given
-  before it presses `1` (Submit answers). Every key waits until the screen
-  shows what the key before it should have drawn.
-- `other` must fit one row of the pane: at most `cols - 12` columns (a wide
+  where the daemon checks that every question (from 2.1.339 its header) lists
+  exactly the answer given before it presses `1` (Submit answers). Every key
+  waits until the screen shows what the key before it should have drawn.
+- `other` must fit one row of the pane: at most `cols - 14` columns (a wide
   character counts two), else 400 `{error: 'invalid-text', reason:
-  'too-wide'}` with nothing typed. An `other` that reads "Type something" once
-  spaces are removed (it could not be told apart from the empty row) is
-  `reason: 'matches-placeholder'`; one that starts like a checkbox (`[ ] `,
+  'too-wide'}` with nothing typed. An `other` that reads "Type something" or
+  "Type something else" once spaces are removed (it could not be told apart
+  from the empty row) is `reason: 'matches-placeholder'`; one that starts like
+  a checkbox (`[ ] `,
   `[✔] `) is `reason: 'unsafe-text'`.
 - `{action: 'deny'}` — Cancel: one Esc, as a v1 deny. 200 `{state:
   'resolved'}`.
@@ -5459,6 +5468,7 @@ worded (the values listed); a value not listed means the English `title`.
 | `thread.stopped` | `title` string | `Stopped: {title}` | — |
 | `skill.archived` | `skill` string | `Skill archived: {skill}` | `skill`: the skill's name. |
 | `skill.toRead` | `skill` string, `version` string | `A skill waits for you to read it: {skill} {version}` | A skill too long for an approval card. It is read and approved in wmux on the computer; the phone shows the notice only. |
+| `memory.digest` | `count` number | `Worth remembering from your messages: {count}` | `count`: how many lines wait. What the bots propose to remember from the owner's messages; it is answered in wmux on the computer, the phone shows the notice only. |
 | `memory.tidied` | `count` number | `Tidied its notes · {count} changes` | `count`: how many changes the bot's nightly memory tidy-up applied. |
 | `memory.tidyOff` | — | `Stopped tidying its notes after several failed runs; turn it on again in Memory upkeep.` | — |
 | `secret.deleted` | `name` string | `Key deleted: {name}` | `name`: the key's name (never its value). |
@@ -6761,8 +6771,21 @@ A device that nobody uses for 90 days ends by itself: the same end as a revoke
 - **Days are counted, not read from the calendar.** A date counts once this
   computer has served for 30 minutes on it. Days when it is off or asleep count
   nothing. Every use starts the count again.
-- **A device that gets pushes** ends no earlier than 14 counted days after a
-  push warning was tried. A daemon that sends no such warning never ends it.
+- **No device ends without a warning that a person could see**, on the phone or
+  on the computer's Remote page, 14 counted days before its end:
+  - A device that gets no pushes is shown on the Remote page for its last 14
+    days.
+  - A device that gets pushes is sent one 14 counted days before its end, and a
+    second one 7 days before it: ordinary pushes of `kind: "unused_warning"`
+    with a title and a body, and nothing to answer. They go out between 9 and 21
+    o'clock by the computer. One that Apple does not accept is sent again the
+    next day. The device ends 14 counted days after the first accepted one. An
+    accepted push can still go unseen: a phone that is off for the next 5 minutes
+    does not show it. The Remote page shows the device from then on in any case.
+    A phone that was paired again is not warned about its older pairing.
+  - When none was accepted by day 90, or the device stopped getting pushes
+    before one was, the Remote page shows it from then on, and it ends 14
+    counted days later. A push accepted after that does not move the end.
 
 ### Responses
 

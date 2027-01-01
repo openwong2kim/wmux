@@ -73,19 +73,19 @@
    "nearMissRejects": 1
   },
   "claude.onScreen.boxRule": {
-   "captureHits": 188,
+   "captureHits": 203,
    "synthHits": 4,
    "negativeHits": 15,
    "nearMissRejects": 2
   },
   "claude.onScreen.boxPrompt": {
-   "captureHits": 244,
+   "captureHits": 273,
    "synthHits": 6,
    "negativeHits": 9,
    "nearMissRejects": 2
   },
   "claude.onScreen.choiceRow": {
-   "captureHits": 321,
+   "captureHits": 361,
    "synthHits": 14,
    "negativeHits": 6,
    "nearMissRejects": 2
@@ -13380,6 +13380,1673 @@
    },
    "headless": {
     "refused": "no-picker"
+   },
+   "detector": {}
+  },
+  "claude-dialogs/2.1.339/claude-ask-multi-other-44x50.json": {
+   "prompt": null,
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": false
+   },
+   "askPicker": {
+    "onScreen": true,
+    "parsed": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "알림 종류",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "어떤 알림을 받을까요?",
+     "options": [
+      {
+       "key": "1",
+       "label": "빌드가 끝났을 때 결과와 걸린",
+       "cursor": true,
+       "checked": false,
+       "more": [
+        "시간을 함께 알려 주기",
+        "성공과 실패를 모두 보냅니다"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "질문이 왔을 때",
+       "cursor": false,
+       "checked": false,
+       "more": [
+        "답을 기다리는 동안 한 번만",
+        "보냅니다"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "하루 요약",
+       "cursor": false,
+       "checked": false,
+       "more": [
+        "저녁에 한 번 보냅니다"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false,
+       "checked": false
+      }
+     ],
+     "multiSelect": true,
+     "submitRow": {
+      "cursor": false,
+      "next": false
+     }
+    }
+   },
+   "headless": {
+    "refused": "not-single-select"
+   },
+   "detector": {}
+  },
+  "claude-dialogs/2.1.339/claude-ask-several-all-44x50.json": {
+   "prompt": null,
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": true,
+    "parsed": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "Export",
+       "answered": false
+      },
+      {
+       "label": "알림 종류",
+       "answered": false
+      },
+      {
+       "label": "Size",
+       "answered": false
+      },
+      {
+       "label": "License",
+       "answered": false
+      }
+     ],
+     "submitTab": true,
+     "askHeader": true,
+     "question": "How should the nightly export handle a file that is already there, now that two machines write into the same shared folder at about the same time?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Keep both files and add the name of",
+       "cursor": true,
+       "more": [
+        "the machine to the newer one",
+        "Nothing is lost, and the folder",
+        "grows by one file a night until",
+        "somebody tidies it up by hand"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "Overwrite",
+       "cursor": false,
+       "more": [
+        "The newer file wins"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "headless": {
+    "refused": "not-single-select"
+   },
+   "detector": {}
+  },
+  "claude-dialogs/2.1.339/claude-ask-single-digit-60x40.json": {
+   "prompt": null,
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": true,
+    "parsed": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "Size",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "Which size?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "cursor": true,
+       "more": [
+        "Small size"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "cursor": false,
+       "more": [
+        "Medium size"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "cursor": false,
+       "more": [
+        "Large size"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "headless": {
+    "pickerId": "83e19026301810ae",
+    "optionCount": 3,
+    "question": {
+     "id": "q0",
+     "header": "Size",
+     "text": "Which size?",
+     "multiSelect": false,
+     "allowOther": true,
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "description": "Small size"
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "description": "Medium size"
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "description": "Large size"
+      }
+     ]
+    },
+    "screen": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "Size",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "Which size?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "cursor": true,
+       "more": [
+        "Small size"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "cursor": false,
+       "more": [
+        "Medium size"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "cursor": false,
+       "more": [
+        "Large size"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "detector": {}
+  },
+  "claude-dialogs/2.1.339/claude-ask-single-other-60x40.json": {
+   "prompt": null,
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": true,
+    "parsed": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "Size",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "Which size?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "cursor": true,
+       "more": [
+        "Small size"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "cursor": false,
+       "more": [
+        "Medium size"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "cursor": false,
+       "more": [
+        "Large size"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "headless": {
+    "pickerId": "83e19026301810ae",
+    "optionCount": 3,
+    "question": {
+     "id": "q0",
+     "header": "Size",
+     "text": "Which size?",
+     "multiSelect": false,
+     "allowOther": true,
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "description": "Small size"
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "description": "Medium size"
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "description": "Large size"
+      }
+     ]
+    },
+    "screen": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "Size",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "Which size?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "cursor": true,
+       "more": [
+        "Small size"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "cursor": false,
+       "more": [
+        "Medium size"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "cursor": false,
+       "more": [
+        "Large size"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "detector": {}
+  },
+  "claude-dialogs/2.1.358/claude-ask-korean-digit-60x40.json": {
+   "prompt": null,
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": false
+   },
+   "askPicker": {
+    "onScreen": true,
+    "parsed": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "확인 알림",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "지금 보낸 test 알림이 휴대폰 화면에 잘 왔나요? 이 질문은 phone 에서 답하면 이 창의 pages 가 바로 닫히고 또 답이 logs 에 남습니다. 셋 중 하나를 골라 주세요.",
+     "options": [
+      {
+       "key": "1",
+       "label": "바로 왔고 잘 열렸습니다",
+       "cursor": true,
+       "more": [
+        "알림이 소리와 함께 왔고 눌렀을 때 페이지가 바로",
+        "열렸고 글도 읽혔습니다"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "알림은 왔지만 page 가 늦게 열림",
+       "cursor": false,
+       "more": [
+        "알림은 왔지만 test page 가 안 열려 한 번 더 눌러야",
+        "했고 또 느렸어요"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "알림이 오지 않았어요",
+       "cursor": false,
+       "more": [
+        "몇 분을 기다려도 알림이 오지 않아서 앱을 직접 열어",
+        "혼자 글을 읽었어요"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "headless": {
+    "pickerId": "b60a8bb2c836d57a",
+    "optionCount": 3,
+    "question": {
+     "id": "q0",
+     "header": "확인 알림",
+     "text": "지금 보낸 test 알림이 휴대폰 화면에 잘 왔나요? 이 질문은 phone 에서 답하면 이 창의 pages 가 바로 닫히고 또 답이 logs 에 남습니다. 셋 중 하나를 골라 주세요.",
+     "multiSelect": false,
+     "allowOther": true,
+     "options": [
+      {
+       "key": "1",
+       "label": "바로 왔고 잘 열렸습니다",
+       "description": "알림이 소리와 함께 왔고 눌렀을 때 페이지가 바로 열렸고 글도 읽혔습니다"
+      },
+      {
+       "key": "2",
+       "label": "알림은 왔지만 page 가 늦게 열림",
+       "description": "알림은 왔지만 test page 가 안 열려 한 번 더 눌러야 했고 또 느렸어요"
+      },
+      {
+       "key": "3",
+       "label": "알림이 오지 않았어요",
+       "description": "몇 분을 기다려도 알림이 오지 않아서 앱을 직접 열어 혼자 글을 읽었어요"
+      }
+     ]
+    },
+    "screen": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "확인 알림",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "지금 보낸 test 알림이 휴대폰 화면에 잘 왔나요? 이 질문은 phone 에서 답하면 이 창의 pages 가 바로 닫히고 또 답이 logs 에 남습니다. 셋 중 하나를 골라 주세요.",
+     "options": [
+      {
+       "key": "1",
+       "label": "바로 왔고 잘 열렸습니다",
+       "cursor": true,
+       "more": [
+        "알림이 소리와 함께 왔고 눌렀을 때 페이지가 바로",
+        "열렸고 글도 읽혔습니다"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "알림은 왔지만 page 가 늦게 열림",
+       "cursor": false,
+       "more": [
+        "알림은 왔지만 test page 가 안 열려 한 번 더 눌러야",
+        "했고 또 느렸어요"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "알림이 오지 않았어요",
+       "cursor": false,
+       "more": [
+        "몇 분을 기다려도 알림이 오지 않아서 앱을 직접 열어",
+        "혼자 글을 읽었어요"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "detector": {}
+  },
+  "claude-dialogs/2.1.358/claude-ask-multi-other-44x50.json": {
+   "prompt": null,
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": false
+   },
+   "askPicker": {
+    "onScreen": true,
+    "parsed": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "알림 종류",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "어떤 알림을 받을까요?",
+     "options": [
+      {
+       "key": "1",
+       "label": "빌드가 끝났을 때 결과와 걸린",
+       "cursor": true,
+       "checked": false,
+       "more": [
+        "시간을 함께 알려 주기",
+        "성공과 실패를 모두 보냅니다"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "질문이 왔을 때",
+       "cursor": false,
+       "checked": false,
+       "more": [
+        "답을 기다리는 동안 한 번만",
+        "보냅니다"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "하루 요약",
+       "cursor": false,
+       "checked": false,
+       "more": [
+        "저녁에 한 번 보냅니다"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false,
+       "checked": false
+      }
+     ],
+     "multiSelect": true,
+     "submitRow": {
+      "cursor": false,
+      "next": false
+     }
+    }
+   },
+   "headless": {
+    "refused": "not-single-select"
+   },
+   "detector": {}
+  },
+  "claude-dialogs/2.1.358/claude-ask-named-show-44x15.json": {
+   "prompt": null,
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": false,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": true,
+    "parsed": null
+   },
+   "headless": {
+    "refused": "no-picker"
+   },
+   "detector": {}
+  },
+  "claude-dialogs/2.1.358/claude-ask-named-show-60x40.json": {
+   "prompt": null,
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": false,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": true,
+    "parsed": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "Size",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "Which size?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "cursor": true,
+       "more": [
+        "Small size"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "cursor": false,
+       "more": [
+        "Medium size"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "cursor": false,
+       "more": [
+        "Large size"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "headless": {
+    "pickerId": "83e19026301810ae",
+    "optionCount": 3,
+    "question": {
+     "id": "q0",
+     "header": "Size",
+     "text": "Which size?",
+     "multiSelect": false,
+     "allowOther": true,
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "description": "Small size"
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "description": "Medium size"
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "description": "Large size"
+      }
+     ]
+    },
+    "screen": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "Size",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "Which size?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "cursor": true,
+       "more": [
+        "Small size"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "cursor": false,
+       "more": [
+        "Medium size"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "cursor": false,
+       "more": [
+        "Large size"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "detector": {}
+  },
+  "claude-dialogs/2.1.358/claude-ask-plain-digit-60x40.json": {
+   "prompt": null,
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": true,
+    "parsed": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "Files",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "Keep the old files?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Keep",
+       "cursor": true
+      },
+      {
+       "key": "2",
+       "label": "Move to the archive",
+       "cursor": false
+      },
+      {
+       "key": "3",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "headless": {
+    "pickerId": "eb2a4a9c8e8a6ee5",
+    "optionCount": 2,
+    "question": {
+     "id": "q0",
+     "header": "Files",
+     "text": "Keep the old files?",
+     "multiSelect": false,
+     "allowOther": true,
+     "options": [
+      {
+       "key": "1",
+       "label": "Keep"
+      },
+      {
+       "key": "2",
+       "label": "Move to the archive"
+      }
+     ]
+    },
+    "screen": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "Files",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "Keep the old files?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Keep",
+       "cursor": true
+      },
+      {
+       "key": "2",
+       "label": "Move to the archive",
+       "cursor": false
+      },
+      {
+       "key": "3",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "detector": {}
+  },
+  "claude-dialogs/2.1.358/claude-ask-several-all-44x50.json": {
+   "prompt": null,
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": true,
+    "parsed": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "Export",
+       "answered": false
+      },
+      {
+       "label": "알림 종류",
+       "answered": false
+      },
+      {
+       "label": "Size",
+       "answered": false
+      },
+      {
+       "label": "License",
+       "answered": false
+      }
+     ],
+     "submitTab": true,
+     "askHeader": true,
+     "question": "How should the nightly export handle a file that is already there, now that two machines write into the same shared folder at about the same time?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Keep both files and add the name of",
+       "cursor": true,
+       "more": [
+        "the machine to the newer one",
+        "Nothing is lost, and the folder",
+        "grows by one file a night until",
+        "somebody tidies it up by hand"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "Overwrite",
+       "cursor": false,
+       "more": [
+        "The newer file wins"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "headless": {
+    "refused": "not-single-select"
+   },
+   "detector": {}
+  },
+  "claude-dialogs/2.1.358/claude-ask-single-cancel-60x40.json": {
+   "prompt": null,
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": true,
+    "parsed": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "Size",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "Which size?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "cursor": true,
+       "more": [
+        "Small size"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "cursor": false,
+       "more": [
+        "Medium size"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "cursor": false,
+       "more": [
+        "Large size"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "headless": {
+    "pickerId": "83e19026301810ae",
+    "optionCount": 3,
+    "question": {
+     "id": "q0",
+     "header": "Size",
+     "text": "Which size?",
+     "multiSelect": false,
+     "allowOther": true,
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "description": "Small size"
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "description": "Medium size"
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "description": "Large size"
+      }
+     ]
+    },
+    "screen": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "Size",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "Which size?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "cursor": true,
+       "more": [
+        "Small size"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "cursor": false,
+       "more": [
+        "Medium size"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "cursor": false,
+       "more": [
+        "Large size"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "detector": {}
+  },
+  "claude-dialogs/2.1.358/claude-ask-single-digit-60x40.json": {
+   "prompt": null,
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": true,
+    "parsed": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "Size",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "Which size?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "cursor": true,
+       "more": [
+        "Small size"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "cursor": false,
+       "more": [
+        "Medium size"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "cursor": false,
+       "more": [
+        "Large size"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "headless": {
+    "pickerId": "83e19026301810ae",
+    "optionCount": 3,
+    "question": {
+     "id": "q0",
+     "header": "Size",
+     "text": "Which size?",
+     "multiSelect": false,
+     "allowOther": true,
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "description": "Small size"
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "description": "Medium size"
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "description": "Large size"
+      }
+     ]
+    },
+    "screen": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "Size",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "Which size?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "cursor": true,
+       "more": [
+        "Small size"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "cursor": false,
+       "more": [
+        "Medium size"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "cursor": false,
+       "more": [
+        "Large size"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "detector": {}
+  },
+  "claude-dialogs/2.1.358/claude-ask-single-other-60x40.json": {
+   "prompt": null,
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": true,
+    "parsed": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "Size",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "Which size?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "cursor": true,
+       "more": [
+        "Small size"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "cursor": false,
+       "more": [
+        "Medium size"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "cursor": false,
+       "more": [
+        "Large size"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "headless": {
+    "pickerId": "83e19026301810ae",
+    "optionCount": 3,
+    "question": {
+     "id": "q0",
+     "header": "Size",
+     "text": "Which size?",
+     "multiSelect": false,
+     "allowOther": true,
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "description": "Small size"
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "description": "Medium size"
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "description": "Large size"
+      }
+     ]
+    },
+    "screen": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "Size",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "Which size?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "cursor": true,
+       "more": [
+        "Small size"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "cursor": false,
+       "more": [
+        "Medium size"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "cursor": false,
+       "more": [
+        "Large size"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "detector": {}
+  },
+  "claude-dialogs/2.1.358/claude-ask-two-all-118x43.json": {
+   "prompt": null,
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": true,
+    "parsed": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "Size",
+       "answered": false
+      },
+      {
+       "label": "License",
+       "answered": false
+      }
+     ],
+     "submitTab": true,
+     "askHeader": true,
+     "question": "Which size?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "cursor": true,
+       "more": [
+        "Small size"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "cursor": false,
+       "more": [
+        "Medium size"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "cursor": false,
+       "more": [
+        "Large size"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "headless": {
+    "refused": "not-single-select"
+   },
+   "detector": {}
+  },
+  "claude-dialogs/2.1.358/claude-ask-wide-other-60x40.json": {
+   "prompt": null,
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": true,
+    "parsed": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "알림 종류",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "어떤 알림을 받을까요?",
+     "options": [
+      {
+       "key": "1",
+       "label": "빌드가 끝났을 때 결과와 걸린 시간을 함께 알려",
+       "cursor": true,
+       "checked": false,
+       "more": [
+        "주기",
+        "성공과 실패를 모두 보냅니다"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "질문이 왔을 때",
+       "cursor": false,
+       "checked": false,
+       "more": [
+        "답을 기다리는 동안 한 번만 보냅니다"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "하루 요약",
+       "cursor": false,
+       "checked": false,
+       "more": [
+        "저녁에 한 번 보냅니다"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false,
+       "checked": false
+      }
+     ],
+     "multiSelect": true,
+     "submitRow": {
+      "cursor": false,
+      "next": false
+     }
+    }
+   },
+   "headless": {
+    "refused": "not-single-select"
    },
    "detector": {}
   },

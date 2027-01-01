@@ -55,6 +55,28 @@
 // cut at the box's column, so nothing of the preview reaches a label. There a
 // digit only moves the cursor; Enter selects.
 //
+// Claude Code 2.1.339 redrew the dialog (measured on 2.1.358, KEYS.md). Every
+// row is set in by two columns, the header carries no box, nothing stands
+// between the question and its options, and a blank row, not a rule and a chat
+// row, ends them. The hint shows what fits the pane and the row under the cursor:
+//
+//    ────────────────────────────────────────────
+//      Ask · Size                                 one question
+//      Ask  Size ✔   Toppings   Submit            several (wraps on a narrow pane)
+//
+//      Which size?
+//      ❯ 1. Small
+//           Small size
+//        2. Type something else                   the free-text row
+//
+//      ↑/↓ to navigate · enter to select · esc to cancel
+//
+// Its review lists each question's HEADER with the answer (`  Size:  Small`),
+// then `1. Submit answers` / `2. Cancel`; one multi-select question draws no
+// Submit tab and no review. A short pane keeps the header and the question and
+// scrolls the options (`↓ 3.`, `+1 more option`), which never reads as the
+// picker. Option previews are gone. The keys are the same.
+//
 // Measured key effects (KEYS.md): on a single-select question a digit selects
 // and moves to the next tab (or, alone, submits); on a multi-select question a
 // digit only toggles its row and the cursor stays put; the free-text row of a
@@ -89,6 +111,8 @@ interface AskPickerTabs {
   tabs: Array<{ label: string; answered: boolean }>;
   /** The trailing `✔ Submit` tab (drawn for several questions, or one multi-select). */
   submitTab: boolean;
+  /** Drawn by Claude Code 2.1.339 or later (an `Ask` header, rows set in by two columns). */
+  askHeader?: true;
   /**
    * The tab bar scrolled off the top of a short pane: `tabs` is empty and
    * nothing is known of the header or which tabs are answered (see tabsMatch).
@@ -118,7 +142,10 @@ export interface AskPickerQuestionView extends AskPickerTabs {
 
 export interface AskPickerReviewView extends AskPickerTabs {
   view: 'review';
-  /** `● question` / `→ answer` pairs, wrapped rows joined with one space. */
+  /**
+   * `● question` / `→ answer` pairs, wrapped rows joined with one space. With
+   * `askHeader`, `question` is the question's header: the screen shows no more.
+   */
   entries: Array<{ question: string; answer: string }>;
   /** `1. Submit answers`, `2. Cancel`. */
   rows: AskPickerRow[];
@@ -155,7 +182,19 @@ const CHECKBOX = /^\[( |✔)\] ?(.*)$/;
 const QUESTION_GUTTER = /^│ ?/;
 const REVIEW_GUTTER = /^│\s*/;
 const SUBMIT_ROW = /^(❯| ) {4}(Submit|Next)$/;
-const FREE_TEXT_PLACEHOLDER = /^Type something\.?$/;
+const FREE_TEXT_PLACEHOLDER = /^Type something(?:\.| else)?$/;
+/** How far 2.1.339 sets every row of the dialog in. */
+const ASK_INDENT = '  ';
+const ASK_ONE_HEADER = /^ {2}Ask · (\S.*)$/;
+const ASK_TABS_HEADER = /^ {2}Ask {2}(\S.*)$/;
+/** A further row of a tab bar that a narrow pane wraps (between two tabs). */
+const ASK_TABS_MORE = /^ {3}(\S.*)$/;
+/** `Size:       Medium`: a question's header and its answer on the review. */
+const ASK_REVIEW_ENTRY = /^(\S.*?): {2,}(\S.*)$/;
+/** The key hint of that dialog, whole: only key names a pane was seen to draw (2.1.339 in capitals, `Enter to select`). */
+const ASK_HINT = /^(?:(?:↑\/↓ to navigate|←\/→ to switch|enter to (?:select|submit|confirm)|space to toggle|ctrl\+g to edit in [^·❯]+) · )*esc to cancel$/i;
+/** Its end, where the words alone say that a question is up (a permission dialog ends otherwise). */
+const ASK_HINT_END = /(?:^|· )(?:enter to (?:select|submit)|space to toggle) · esc to cancel$/i;
 /**
  * The header of Claude's answered report, after its reply marker: `User
  * answered Claude's questions:` (2.1.296) and `Answered Claude's questions:`
@@ -197,7 +236,7 @@ export const ASK_KEY_ENTER = '\r';
 /** The review screen's "Submit answers" row (measured: `1`). */
 export const ASK_KEY_REVIEW_SUBMIT = '1';
 /** The other-text width allowed when the pane's width is unknown (fits one row of an 80-column pane). */
-export const ASK_OTHER_FALLBACK_WIDTH = 68;
+export const ASK_OTHER_FALLBACK_WIDTH = 66;
 /** Bound on the answer-list matcher's work: labels are agent-authored. */
 const LIST_MATCH_BUDGET = 10_000;
 
@@ -207,11 +246,12 @@ const compact = (text: string): string => text.replace(/\s+/g, '');
 /**
  * The widest free text the "Other" row can show on one row of a `cols`-wide
  * pane (a wide character counts two), so the driver can read it back whole
- * before it moves on: the grid less the row's `❯ N. [✔] ` prefix and a margin.
+ * before it moves on: the grid less the row's `  ❯ N. [✔] ` prefix (2.1.339) and a margin
+ * for the cursor. Any wider and that dialog wraps it (measured: 47 columns of 60).
  */
 export function askOtherMaxWidth(cols: number | undefined): number {
   if (!cols) return ASK_OTHER_FALLBACK_WIDTH;
-  return Math.min(2000, Math.max(0, cols - 12));
+  return Math.min(2000, Math.max(0, cols - 14));
 }
 
 /**
@@ -220,7 +260,7 @@ export function askOtherMaxWidth(cols: number | undefined): number {
  * as the placeholder too.
  */
 export function isFreeTextPlaceholder(text: string): boolean {
-  return /^Typesomething\.?$/.test(compact(text));
+  return /^Typesomething(?:\.|else)?$/.test(compact(text));
 }
 
 /**
@@ -315,13 +355,52 @@ function parseTabBar(row: string): AskPickerTabs | null {
   return tabs.length > 0 ? { tabs, submitTab } : null;
 }
 
+/**
+ * The `Ask` header of Claude Code 2.1.339 at row `at`, and the row after it (a
+ * blank one), or null. Tabs stand three spaces apart, an answered one ends in `✔`.
+ */
+function parseAskHeader(rows: readonly string[], at: number): { tabs: AskPickerTabs; end: number } | null {
+  const one = ASK_ONE_HEADER.exec(rows[at]!);
+  if (one) {
+    if (rows[at + 1]?.trim() !== '') return null;
+    return { tabs: { tabs: [{ label: normalize(one[1]!), answered: false }], submitTab: false, askHeader: true }, end: at + 1 };
+  }
+  const first = ASK_TABS_HEADER.exec(rows[at]!);
+  if (!first) return null;
+  const parts = first[1]!.split('   ');
+  let end = at + 1;
+  for (; end < rows.length && rows[end]!.trim(); end++) {
+    const more = ASK_TABS_MORE.exec(rows[end]!);
+    if (!more) return null;
+    parts.push(...more[1]!.split('   '));
+  }
+  if (end >= rows.length || parts.pop()?.trim() !== 'Submit' || parts.length === 0) return null;
+  const tabs = parts.map((part) => ({ label: normalize(part.replace(/ ✔$/, '')), answered: part.endsWith(' ✔') }));
+  return tabs.every((tab) => tab.label) ? { tabs: { tabs, submitTab: true, askHeader: true }, end } : null;
+}
+
+/** `rows` from `start` on without the indent of 2.1.339's dialog (the same row numbers), or null when one lacks it. */
+function withoutAskIndent(rows: readonly string[], start: number): readonly string[] | null {
+  if (rows.some((row, i) => i >= start && row && !row.startsWith(ASK_INDENT))) return null;
+  return rows.map((row, i) => (i >= start ? row.slice(ASK_INDENT.length) : row));
+}
+
+/** The key hint of 2.1.339's dialog from row `from` on, when nothing else is there, or null. */
+function askHintBelow(rows: readonly string[], from: number): string | null {
+  const text = normalize(rows.slice(from).join(' '));
+  return ASK_HINT.test(text) ? text : null;
+}
+
 /** `seen.hint` receives the key hint under the view, its rows joined. */
 function parseQuestionView(
-  rows: readonly string[],
+  grid: readonly string[],
   start: number,
   bar: AskPickerTabs,
   seen: { hint?: string } = {},
 ): AskPickerQuestionView | null {
+  const ask = bar.askHeader === true;
+  const rows = ask ? withoutAskIndent(grid, start) : grid;
+  if (!rows) return null;
   const text: string[] = [];
   const textAt: number[] = [];
   let i = start;
@@ -341,13 +420,13 @@ function parseQuestionView(
   if (question.length === 0) return null;
   // The preview layout: from option 1's row to the bottom rule, only what is
   // left of the box's column is the picker's.
-  const cut = i < rows.length ? previewColumn(rows[i]!) : null;
+  const cut = i < rows.length && !ask ? previewColumn(rows[i]!) : null;
   const options: AskPickerRow[] = [];
   let multiSelect: boolean | undefined;
   let submitRow: { cursor: boolean; next: boolean } | undefined;
   let lastOption = -1;
   for (; i < rows.length; i++) {
-    if (RULE.test(rows[i]!.trim())) break;
+    if (ask ? !rows[i]!.trim() : RULE.test(rows[i]!.trim())) break;
     const row = cut === null ? rows[i]! : leftOfColumn(rows[i]!, cut);
     if (row === null) return null;
     const m = OPTION_ROW.exec(row);
@@ -365,7 +444,7 @@ function parseQuestionView(
       });
       optionAt.set(options[options.length - 1]!, {
         row: i,
-        col: row.length - (box ? box[2]! : m[3]!).length,
+        col: row.length - (box ? box[2]! : m[3]!).length + (ask ? ASK_INDENT.length : 0),
         more: [],
         ...(cut !== null ? { cut } : {}),
       });
@@ -388,9 +467,9 @@ function parseQuestionView(
       optionAt.get(option)!.more.push(i);
     }
   }
-  // No bottom rule: not a whole picker.
+  // No bottom rule (2.1.339: no blank row): not a whole picker.
   if (i >= rows.length || options.length === 0) return null;
-  const hint = hintBelow(rows, i + 1, cut === null ? String(options.length + 1) : null);
+  const hint = ask ? askHintBelow(rows, i + 1) : hintBelow(rows, i + 1, cut === null ? String(options.length + 1) : null);
   if (hint === null) return null;
   seen.hint = hint;
   if (options.filter((o) => o.cursor).length + (submitRow?.cursor ? 1 : 0) > 1) return null;
@@ -478,6 +557,38 @@ function parseReviewView(rows: readonly string[], start: number, bar: AskPickerT
 }
 
 /**
+ * The review of 2.1.339's dialog from row `start` on, or null: each question's
+ * header and answer, every answer (and the rows it wraps onto) from one column,
+ * then exactly `1. Submit answers` / `2. Cancel` and the key hint. A question
+ * view always has its free-text row, so it never reads as one.
+ */
+function parseAskReview(grid: readonly string[], start: number, bar: AskPickerTabs): AskPickerReviewView | null {
+  const rows = withoutAskIndent(grid, start);
+  if (!rows) return null;
+  const entries: AskPickerReviewView['entries'] = [];
+  let column: number | undefined;
+  let i = start;
+  for (; i < rows.length && rows[i]!.trim(); i++) {
+    const row = rows[i]!;
+    const entry = ASK_REVIEW_ENTRY.exec(row);
+    const answer = entry ? entry[2]! : row.trimStart();
+    const at = columnsOf(row.slice(0, row.length - answer.length));
+    if (at !== (column ??= at)) return null;
+    if (entry) entries.push({ question: normalize(entry[1]!), answer: normalize(answer) });
+    else if (entries.length > 0) entries[entries.length - 1]!.answer += ` ${normalize(answer)}`;
+    else return null;
+  }
+  const choices: AskPickerRow[] = [];
+  for (i++; i < rows.length && rows[i]!.trim(); i++) {
+    const m = OPTION_ROW.exec(rows[i]!);
+    if (!m) return null;
+    choices.push({ key: m[2]!, label: normalize(m[3]!), cursor: m[1] === '❯ ' });
+  }
+  if (entries.length === 0 || choices.map((row) => `${row.key}. ${row.label}`).join() !== '1. Submit answers,2. Cancel') return null;
+  return askHintBelow(rows, i) === null ? null : { view: 'review', ...bar, entries, rows: choices };
+}
+
+/**
  * The rows without the rule Claude draws under the picker in a NAMED session
  * (`/rename`, measured on 2.1.296: `───…─ workspace-identity-card-plan ─` as
  * the grid's last row, under the hint). Only that exact shape is dropped: the
@@ -496,15 +607,19 @@ function withoutSessionName(rows: readonly string[]): readonly string[] {
 }
 
 /**
- * The row of the LAST tab bar drawn right under a `────` rule, or -1. A tab
- * bar on row 0 counts too: its rule scrolled off the top of a short pane.
- * Rows are right-trimmed.
+ * The LAST tab bar drawn right under a `────` rule: its row, its tabs and the
+ * row after it, or null. A tab bar on row 0 counts too: its rule scrolled off
+ * the top of a short pane. Rows are right-trimmed.
  */
-function lastTabBar(rows: readonly string[]): number {
-  for (let bar = rows.length - 1; bar >= 0; bar--) {
-    if ((bar === 0 || RULE.test(rows[bar - 1]!.trim())) && parseTabBar(rows[bar]!)) return bar;
+function lastTabBar(rows: readonly string[]): { at: number; tabs: AskPickerTabs; end: number } | null {
+  for (let at = rows.length - 1; at >= 0; at--) {
+    if (at > 0 && !RULE.test(rows[at - 1]!.trim())) continue;
+    const tabs = parseTabBar(rows[at]!);
+    if (tabs) return { at, tabs, end: at + 1 };
+    const ask = parseAskHeader(rows, at);
+    if (ask) return { at, ...ask };
   }
-  return -1;
+  return null;
 }
 
 /**
@@ -523,14 +638,16 @@ function lastTabBar(rows: readonly string[]): number {
 export function parseAskPicker(rawRows: readonly string[]): AskPickerScreen | null {
   const rows = withoutSessionName(rawRows.map((row) => row.replace(/\s+$/, '')));
   const bar = lastTabBar(rows);
-  if (bar >= 0) {
-    const tabs = parseTabBar(rows[bar]!)!;
-    let i = bar + 1;
+  if (bar) {
+    const { tabs } = bar;
+    let i = bar.end;
     while (i < rows.length && !rows[i]!.trim()) i++;
     if (i >= rows.length) return null;
     if (rows[i]!.trim() === 'Review your answers') return parseReviewView(rows, i + 1, tabs);
+    const review = tabs.askHeader && tabs.submitTab ? parseAskReview(rows, i, tabs) : null;
+    if (review) return review;
     const view = parseQuestionView(rows, i, tabs);
-    if (view) barAt.set(view, bar);
+    if (view) barAt.set(view, bar.at);
     return view;
   }
   const first = rows.findIndex((row) => row.trim().length > 0);
@@ -544,10 +661,11 @@ export function parseAskPicker(rawRows: readonly string[]): AskPickerScreen | nu
 /**
  * Some AskUserQuestion picker is still up, even when too little of it is drawn
  * to read (a short pane scrolls its rows): Claude's key hint (`Enter to select
- * · … · Esc to cancel`, however many rows a narrow pane wraps it over) among
- * the grid's last rows, a picker the parse reads, a review screen's own rows,
- * or the key row of Claude Code's screen-reader layout, which draws none of
- * them. Biased to "up": a record is never retired on a live picker.
+ * · … · Esc to cancel`, or 2.1.339's, which ends `… · esc to cancel`, however
+ * many rows a narrow pane wraps it over) among the grid's last rows, a picker
+ * the parse reads, a review screen's own rows, or the key row of Claude Code's
+ * screen-reader layout, which draws none of them. Biased to "up": a record is
+ * never retired on a live picker.
  */
 export function askPickerOnScreen(rawRows: readonly string[]): boolean {
   if (parseAskPicker(rawRows) || showsScreenReaderKeyRow(rawRows)) return true;
@@ -556,9 +674,14 @@ export function askPickerOnScreen(rawRows: readonly string[]): boolean {
   if (rows.some((row) => REVIEW_ROWS.has(row))) return true;
   const tail = rows.slice(-HINT_MAX_ROWS);
   for (let i = 0; i < tail.length; i++) {
-    if (HINT.test(tail.slice(i).join(' '))) return true;
+    const text = tail.slice(i).join(' ');
+    if (HINT.test(text) || ASK_HINT_END.test(text)) return true;
   }
-  return false;
+  // The whole hint may be `enter to confirm · esc to cancel`, or its end alone
+  // on a very narrow pane, as under other dialogs: with the `Ask` header on
+  // screen it is the question's.
+  return /(?:^|· )esc to cancel$/i.test(tail[tail.length - 1] ?? '')
+    && lastTabBar(withoutSessionName(rawRows.map((row) => row.replace(/\s+$/, ''))))?.tabs.askHeader === true;
 }
 
 /** Leading characters a shape names as themselves: picker rules, marks and gutters, never text. */
@@ -629,7 +752,7 @@ export interface AskConfirmBaseline {
 export function askConfirmBaseline(rawRows: readonly string[]): AskConfirmBaseline {
   const rows = rawRows.map((row) => row.replace(/\s+$/, ''));
   const bar = lastTabBar(rows);
-  const above = bar > 0 ? rows.slice(0, bar - 1).filter((row) => row.trim()) : [];
+  const above = bar && bar.at > 0 ? rows.slice(0, bar.at - 1).filter((row) => row.trim()) : [];
   return { anchor: above.slice(-3), blocks: countAnsweredBlocks(rows) };
 }
 
@@ -672,24 +795,29 @@ export function lastAnsweredBlock(rows: readonly string[]): string[] | null {
  * Whether `text` lists exactly `labels`, each once, joined by commas, in any
  * order (Claude lists a multi-select answer in an order not measured apart
  * from sorted). Compared with every space removed, so a row that wrapped
- * reads the same. Null-safe against pathological labels by a work budget.
+ * reads the same. In a list Claude quotes an answer that holds a comma or a
+ * quote (`Cheese, "plums, \"ripe\""`, measured on 2.1.358), so such a label is
+ * also taken in quotes. Null-safe against pathological labels by a work budget.
  */
 export function answerListMatches(text: string, labels: readonly string[]): boolean {
   const target = compact(text);
-  const wanted = labels.map(compact);
-  if (wanted.length === 0 || wanted.some((label) => !label)) return false;
+  const wanted = labels.map((label) => (/[",\\]/.test(label) ? [label, JSON.stringify(label)] : [label]).map(compact));
+  if (wanted.length === 0 || wanted.some(([label]) => !label)) return false;
   const used = wanted.map(() => false);
   let budget = LIST_MATCH_BUDGET;
   const match = (pos: number, left: number): boolean => {
     if (--budget < 0) return false;
     if (left === 0) return pos === target.length;
     for (let k = 0; k < wanted.length; k++) {
-      if (used[k] || !target.startsWith(wanted[k]!, pos)) continue;
-      const end = pos + wanted[k]!.length;
-      if (left > 1 ? target[end] !== ',' : end !== target.length) continue;
-      used[k] = true;
-      if (match(left > 1 ? end + 1 : end, left - 1)) return true;
-      used[k] = false;
+      if (used[k]) continue;
+      for (const label of wanted[k]!) {
+        if (!target.startsWith(label, pos)) continue;
+        const end = pos + label.length;
+        if (left > 1 ? target[end] !== ',' : end !== target.length) continue;
+        used[k] = true;
+        if (match(left > 1 ? end + 1 : end, left - 1)) return true;
+        used[k] = false;
+      }
     }
     return false;
   };
@@ -798,8 +926,10 @@ function tabsMatch(screen: AskPickerScreen, questions: readonly AskFormQuestion[
   if (screen.topCut) return questions.length === 1 && questions[0]!.multiSelect !== true;
   // A read with unknown cells: the bar's labels as drawn, split at its marks.
   const bar = unknown && screen.view === 'question' ? barAt.get(screen) : undefined;
-  const drawn = bar === undefined ? null : (unknown![bar] ?? '').split(/([☐☒✔])/);
-  const drawnTab = (j: number): string => (drawn?.[2 * j + 2] ?? '').replace(/→\s*$/, '');
+  // (2.1.339's tabs have no marks to split at: only its one header is read so.)
+  const ask = screen.askHeader === true;
+  const drawn = bar === undefined || (ask && screen.tabs.length > 1) ? null : (unknown![bar] ?? '').split(/([☐☒✔])/);
+  const drawnTab = (j: number): string => (ask ? unknown![bar!]!.slice('  Ask · '.length) : (drawn?.[2 * j + 2] ?? '').replace(/→\s*$/, ''));
   return screen.tabs.length === questions.length
     && screen.tabs.every((tab, j) => tab.label === normalize(questions[j]!.header ?? '')
       || (drawn !== null && drawnMatches(drawnTab(j), questions[j]!.header ?? '')))
@@ -863,7 +993,7 @@ function askScreenRead(
       || cancel?.key !== '2' || cancel.label !== 'Cancel') {
       return no;
     }
-    return questions.every((q, j) => sameQuestionText(screen.entries[j]!.question, q.text)
+    return questions.every((q, j) => sameQuestionText(screen.entries[j]!.question, screen.askHeader ? q.header ?? '' : q.text)
       && answerListMatches(screen.entries[j]!.answer, answerLabels(q, answers[j]!))) ? 'meets' : no;
   }
   if (expect.view !== 'question' || screen.view !== 'question') return no;
@@ -912,7 +1042,7 @@ function askScreenRead(
   const drawnFree = unknown ? drawnOptionRows(free, unknown)?.[0] : undefined;
   const freeShows = (text: string) => compact(free.label) === compact(text) || (drawnFree !== undefined && drawnMatches(drawnFree, text));
   if (expect.other === null
-    ? !FREE_TEXT_PLACEHOLDER.test(free.label) && !freeShows('Type something.') && !freeShows('Type something')
+    ? !FREE_TEXT_PLACEHOLDER.test(free.label) && !['Type something.', 'Type something', 'Type something else'].some(freeShows)
     : !freeShows(expect.other)) {
     return no;
   }
