@@ -1094,25 +1094,26 @@ export class RoutineStore {
     r.state = 'paused';
     r.paused = { reason, at: now, ...(reason === 'stop' && stays ? { stays: true as const } : {}) };
     r.updatedAt = Math.max(now, r.updatedAt);
-    const open = r.openRun !== undefined;
-    const taken = this.dropQueued(r) > 0 || open;
+    const taken = r.openRun !== undefined ? [r.openRun] : [];
+    this.dropQueued(r, taken);
     // A parked monthly one keeps its slot, this month's again when the park took
-    // its run back.
-    if (reason !== 'park' || r.schedule.kind !== 'monthly') delete r.nextDueAt;
-    else if (taken) r.nextDueAt = latestSlot(r.schedule, 0, now);
+    // its run back. One the owner started is of no slot.
+    const { schedule } = r;
+    if (reason !== 'park' || schedule.kind !== 'monthly') delete r.nextDueAt;
+    else r.nextDueAt = taken.find((dueAt) => latestSlot(schedule, 0, dueAt) === dueAt) ?? r.nextDueAt;
   }
 
   /** A paused routine runs no more: its wake still waiting in the queue or
    *  parked with its bot is taken back (one already running goes on to its
-   *  end). */
-  private dropQueued(r: StoredRoutine): number {
+   *  end). `taken` gets when each was due. */
+  private dropQueued(r: StoredRoutine, taken: number[] = []): number {
     let n = this.deps.apps?.()?.stop(r.id) ? 1 : 0;
     delete r.openRun;
     try {
       const q = this.deps.wakes();
       if (!q?.list || !q.drop) return n;
       for (const w of q.list({ botId: r.botId, states: ['queued', 'parked'] })) {
-        if (w.reason.kind === 'routine' && w.reason.routineId === r.id && q.drop(w.id, 'withdrawn')) n++;
+        if (w.reason.kind === 'routine' && w.reason.routineId === r.id && q.drop(w.id, 'withdrawn')) { n++; taken.push(w.reason.dueAt); }
       }
     } catch (err) {
       this.log(`routine ${r.id}: queued wake not dropped: ${String(err)}`);
