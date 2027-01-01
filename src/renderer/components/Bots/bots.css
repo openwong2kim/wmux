@@ -630,6 +630,7 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
 .wmux-bots-report-facts.is-open { flex-direction: column; }
 .wmux-bots-report-facts > li { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .wmux-bots-report-sign { flex: none; font-weight: 600; }
+.wmux-bots-report-facts.is-open .wmux-bots-report-sign { width: 12px; text-align: center; }
 .wmux-bots-report-output { max-height: 240px; margin: 4px 0 0; padding: 10px 12px; overflow: auto; border-radius: 12px; background: var(--bots-raise); font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; line-height: 18px; white-space: pre-wrap; }
 .wmux-bots-report-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-height: 24px; margin-top: 8px; }
 .wmux-bots-report-foot [data-bots-work-actions] { margin-top: 0; }
