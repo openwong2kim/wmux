@@ -1855,6 +1855,25 @@ describe('BotRuntime', () => {
     expect(r.adapters[0].prompts[0]).toContain('SAID TO THIS BOT');
   });
 
+  it('a facts wake shows no words of work another bot\'s 1:1 started, and its own facts there still', async () => {
+    const r = rig();
+    const id = createBot(r);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-wake-facts-'));
+    setRoomWriter(new RoomWriter({ dir, workOf: (t) => (t === 'handoff:h-1' ? { bots: ['bot-0000aaaa'], from: 'dm:bot-0000aaaa' } : null) }));
+    try {
+      const fact = (fid: string, threadId: string, note: string, botId = 'bot-0000aaaa') => ({ id: fid, seq: 1, kind: 'human.correction' as const, at: 0, dedupeKey: fid, workspaceId: 'ws-1', ref: { botId }, payload: { category: 'question-override', threadId, note } });
+      setBotRuntimePorts({ resolveFacts: () => [fact('f-a', 'handoff:h-1', 'SAID ABOUT THE WORK OF A'), fact('f-me', 'handoff:h-1', 'SAID ABOUT THIS BOT', id), fact('f-b', 'handoff:h-2', 'SAID IN THE ROOM')] });
+      r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'facts', factIds: ['f-a', 'f-me', 'f-b'], trigger: { kind: 'human.correction' } }, priority: 2 });
+      await settle();
+      expect(r.adapters[0].prompts[0]).not.toContain('SAID ABOUT THE WORK OF A');
+      expect(r.adapters[0].prompts[0]).toContain('SAID ABOUT THIS BOT');
+      expect(r.adapters[0].prompts[0]).toContain('SAID IN THE ROOM');
+    } finally {
+      setRoomWriter(null);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('offers the owner\'s message again when what the conversation held refused something, and runs it in a new one', async () => {
     setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false, offerFreshRun: (_p, item) => { offered.push(item.id); } });
     const offered: string[] = [];

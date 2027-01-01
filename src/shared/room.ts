@@ -293,6 +293,10 @@ export interface RoomCard {
    *  kept, which reads as unmarked. Never set by a room.post param and never
    *  shown to a bot (cardForBot) or a phone. */
   marks?: CardMarks;
+  /** Main-written, on a card in a work thread (`task:`, `handoff:`): what its
+   *  store had of that work then, which the store forgets before the card
+   *  goes. Never shown to a bot (cardForBot). */
+  work?: WorkRecord;
   /** Main-written, on a bot's card and on the report of a routine that reads
    *  apps (appRoutines.ts): written in a routine's run (or on what a
    *  task of that run brought back), with the routine's title then. From the
@@ -372,6 +376,10 @@ export interface CardMarks {
   option?: number;
 }
 
+/** A piece of work: the bots it is between and, where that is known, the
+ *  thread it was asked for in, whose room that is, and when. */
+export interface WorkRecord { bots: string[]; from?: ThreadId; ws?: string; at?: number }
+
 /** RoomCard.notice code of the card that offers the owner's message again in
  *  a new conversation (main/factory/freshRun.ts); `resolved` once used. */
 export const RERUN_NOTICE = 'conversation.refused';
@@ -384,6 +392,7 @@ export function isRerunCard(c: Pick<RoomCard, 'actor' | 'notice' | 'refs'>): boo
 export function cardForBot(card: RoomCard): RoomCard {
   const out = { ...card };
   delete out.marks;
+  delete out.work;
   delete out.sources;
   delete out.routineRun;
   return out;

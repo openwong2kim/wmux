@@ -1,0 +1,278 @@
+// Who reads what in a room: one test per row of the rule, through the room
+// module as main starts it (createRoomModule), with a real group store. What
+// the task ledger and the handoff router hold is given, and can be pruned.
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { BotBinding, BotProfile } from '../../../../shared/bot';
+import { DEFAULT_BOT_BUDGETS } from '../../../../shared/bot';
+import type { Fact } from '../../../../shared/facts';
+import type { RoomCard, ThreadId } from '../../../../shared/room';
+import type { RpcContext } from '../../../../shared/rpc';
+import type { TaskLedger } from '../../../../daemon/ledger/TaskLedger';
+import { setTaskLedgerForTests } from '../../../deck/taskLedgerHost';
+import { GroupStore, groupsFilePath } from '../../../factory/groupStore';
+import { setHandoffRouter, type HandoffRouter } from '../../../factory/handoffRouter';
+import { getRoomWriter, setFactoryRoomPorts, type FactoryRoomPorts } from '../../../factory/roomWriter';
+import { handleFactPoll } from '../fact.rpc';
+import { createRoomModule, handleRoomRead, handleRoomSearch } from '../room.rpc';
+
+const GROUP_REASON = 'a group chat is read only by the bots in it';
+const WORK_REASON = 'work another bot\'s 1:1 or a group chat started is read only by the bots that take part in it';
+
+const bot = (n: number, workspaceId: string, template: BotProfile['template'] = 'developer'): BotProfile => ({
+  version: 1, id: `bot-${String(n).padStart(8, '0')}`, workspaceId, role: template === 'coordinator' ? 'moa' : 'lead', template, name: `Bot ${n}`,
+  engine: { kind: 'claude-sdk' }, triggers: [], budget: { ...DEFAULT_BOT_BUDGETS.lead }, enabled: true, createdAt: n, updatedAt: n,
+});
+const [member, other, outsider, part] = [bot(1, 'ws1'), bot(2, 'ws1'), bot(3, 'ws1'), bot(4, 'ws1')];
+const [abroad, hq] = [bot(5, 'ws2'), bot(6, 'hq', 'coordinator')];
+const all = [member, other, outsider, part, abroad, hq];
+
+let dir = '';
+let now = 0;
+let groups: GroupStore;
+let ports: Partial<FactoryRoomPorts>;
+let turn: Map<string, ThreadId>;
+let records: { tasks: Map<string, unknown>; handoffs: Map<string, unknown> };
+let mod: ReturnType<typeof createRoomModule>;
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-room-readers-'));
+  now = 1_000;
+  turn = new Map();
+  records = { tasks: new Map(), handoffs: new Map() };
+  groups = new GroupStore(groupsFilePath(dir), { now: () => now, bots: () => all.map((b) => ({ id: b.id, workspaceId: b.workspaceId, createdAt: b.createdAt })), log: () => undefined });
+  groups.load();
+  ports = {
+    groups,
+    bots: { listEnabled: () => all, get: (id) => all.find((b) => b.id === id) ?? null },
+    currentWakeThread: (id) => turn.get(id) ?? null,
+  };
+  setFactoryRoomPorts(() => ports);
+  setTaskLedgerForTests({ get: (id: string) => records.tasks.get(id) ?? null } as unknown as TaskLedger);
+  setHandoffRouter({ get: (id: string) => records.handoffs.get(id) ?? null } as unknown as HandoffRouter);
+  mod = createRoomModule({ wmuxDir: () => dir, getMainWindow: () => null }, () => ports);
+  mod.start?.();
+});
+
+afterEach(async () => {
+  void mod.dispose?.();
+  setHandoffRouter(null);
+  setTaskLedgerForTests(null);
+  setFactoryRoomPorts(() => ({}));
+  await groups.flush().catch(() => undefined);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const as = (b: BotProfile): RpcContext => ({ origin: 'local', bot: { workspaceId: b.workspaceId, botId: b.id, role: b.role } as BotBinding });
+const deps = () => ({ writer: getRoomWriter, ports: () => ports, wmuxDir: () => dir, signedIn: () => false });
+const write = (threadId: ThreadId, title: string, by: BotProfile | 'owner' | 'main' = 'owner', more: Partial<RoomCard> = {}, workspaceId = 'ws1') => getRoomWriter()!.append({
+  workspaceId, threadId, title, at: now, kind: by === 'owner' ? 'human' : by === 'main' ? 'fact' : 'status',
+  actor: by === 'owner' ? { kind: 'human' } : by === 'main' ? { kind: 'system' } : { kind: 'bot', workspaceId: by.workspaceId, botId: by.id }, ...more,
+})!;
+/** What the bot gets of one thread, or why it does not; and that the whole
+ *  room and a search give it the same. */
+function reads(b: BotProfile, threadId: ThreadId, ws = 'ws1'): string[] | string {
+  const params = b.workspaceId === ws ? {} : { workspaceId: ws };
+  const r = handleRoomRead({ ...params, threadId }, as(b), deps()) as { ok: boolean; message?: string; cards?: RoomCard[] };
+  const whole = (handleRoomRead(params, as(b), deps()) as { cards: RoomCard[] }).cards.filter((c) => c.threadId === threadId).map((c) => c.title);
+  const titles = r.ok ? r.cards!.map((c) => c.title) : [];
+  expect(whole, 'the whole room').toEqual(titles);
+  // A search is of the bot's own room only.
+  if (b.workspaceId === ws) {
+    const found = (handleRoomSearch({ query: 'plum', limit: 50 }, as(b), deps()) as { hits: Array<{ title: string; threadId: string }> }).hits.filter((h) => h.threadId === threadId).map((h) => h.title).reverse();
+    expect(found, 'a search').toEqual(titles.filter((t) => t.includes('plum')));
+  }
+  return r.ok ? titles : r.message!;
+}
+const group = (ws = 'ws1', members = [member, other]) => { const g = groups.create({ workspaceId: ws, name: 'Ship', memberIds: members.map((b) => b.id) }); if (!g.ok) throw new Error(g.message); return g.group; };
+const generalGroup = (ws = 'ws1', members = [member, other]) => groups.adoptRoom(ws, members.map((b) => b.id))!;
+const party = (b: BotProfile) => ({ kind: 'bot', workspaceId: b.workspaceId, botId: b.id, role: b.role });
+const task = (id: string, by: BotProfile, threadId?: ThreadId, askedAt: number | null = now) => records.tasks.set(id, { id, ownerWorkspaceId: by.workspaceId, dispatch: { origin: { kind: 'bot', botId: by.id }, ...(threadId ? { threadId } : {}), ...(askedAt !== null ? { askedAt } : {}) } });
+const handoff = (id: string, from: BotProfile, to: BotProfile, openedIn?: ThreadId, more = {}) => records.handoffs.set(id, { id, from: party(from), to: party(to), status: 'delivered', createdAt: now, opensThread: true, ...(openedIn ? { openedIn } : {}), ...more });
+const prune = () => { records.tasks.clear(); records.handoffs.clear(); };
+
+describe('who reads what in a room', () => {
+  it('1: a 1:1 is its bot\'s', () => {
+    const dm = `dm:${member.id}` as ThreadId;
+    write(dm, 'plum');
+    expect(reads(member, dm)).toEqual(['plum']);
+    for (const b of [other, hq]) expect(reads(b, dm)).toBe('another bot\'s 1:1 with the owner is read only by that bot');
+  });
+
+  it('2 to 4: a group chat is its members\' and a Coordinator\'s, what called a bot in is that bot\'s while its turn runs, and a deleted one is nobody\'s', () => {
+    const g = group();
+    write(g.threadId, 'plum one');
+    expect([reads(member, g.threadId), reads(hq, g.threadId)]).toEqual([['plum one'], ['plum one']]);
+    expect(reads(outsider, g.threadId)).toBe(GROUP_REASON);
+    write(g.threadId, 'plum for you', member, { refs: { botIds: [outsider.id] } });
+    write(g.threadId, 'plum which one', outsider);
+    write(g.threadId, 'plum two');
+    expect(reads(outsider, g.threadId)).toBe(GROUP_REASON);
+    turn.set(outsider.id, g.threadId);
+    expect(reads(outsider, g.threadId)).toEqual(['plum for you', 'plum which one']);
+    turn.clear();
+    groups.remove(g.id);
+    for (const b of [member, outsider, hq]) expect(reads(b, g.threadId)).toBe(GROUP_REASON);
+  });
+
+  it('5 to 8: General is the room\'s, but for what is said while it is a group chat', () => {
+    write('general', 'plum before');
+    expect([reads(outsider, 'general'), reads(hq, 'general')]).toEqual([['plum before'], ['plum before']]);
+    const g = generalGroup();
+    write('general', 'plum two', other);
+    write('general', 'plum to you', member, { refs: { botIds: [outsider.id] } });
+    write('general', 'plum mine', outsider);
+    // Main's notices that hold nobody's words, and its cards that do.
+    write('general', 'Bot 1 has no workers', 'main', { notice: { code: 'workers.off', args: { bot: 'Bot 1' } }, refs: { botId: member.id } });
+    write('general', 'Routine missed: plum the invoice', 'main', { refs: { routineId: 'r-1', botId: member.id } });
+    write('general', 'Worker for plum could not start', 'main', { notice: { code: 'worker.startFailed', args: { title: 'plum' } }, refs: { factId: 'f-1', botId: member.id } });
+    write('general', 'What the turn was told: plum', 'main');
+    const own = ['plum to you', 'plum mine', 'Bot 1 has no workers'];
+    expect(reads(outsider, 'general')).toEqual(own);
+    expect([reads(member, 'general'), reads(hq, 'general')].map((x) => x.length)).toEqual([8, 8]);
+    now = 2_000;
+    groups.remove(g.id);
+    now = 3_000;
+    write('general', 'plum after');
+    expect(reads(outsider, 'general')).toEqual([...own, 'plum after']);
+    expect(reads(hq, 'general')).toEqual(['Bot 1 has no workers', 'plum after']);
+  });
+
+  it('9: while the group chats cannot be read, every General is as a group chat to all', () => {
+    write('general', 'plum');
+    fs.mkdirSync(path.join(dir, 'factory'), { recursive: true });
+    fs.writeFileSync(groupsFilePath(dir), 'not json');
+    groups.load();
+    for (const b of [member, outsider, hq]) expect(reads(b, 'general')).toEqual([]);
+  });
+
+  it('10 and 16: a PR\'s thread is the room\'s, and so is work asked for there', () => {
+    const pr = 'pr:github.com/acme/app#12' as ThreadId;
+    write(pr, 'plum', 'main', { refs: { threadId: `dm:${member.id}` } });
+    task('t-1', member, pr);
+    write('task:t-1', 'plum stopped', 'main');
+    for (const b of [outsider, hq]) expect([reads(b, pr), reads(b, 'task:t-1')]).toEqual([['plum'], ['plum stopped']]);
+  });
+
+  it('11 and 19: work from a 1:1 is its bot\'s and those\' that take part, also once its record is gone', () => {
+    handoff('h-1', member, part, `dm:${member.id}`);
+    task('t-1', part, 'handoff:h-1');
+    write('handoff:h-1', 'plum report', part);
+    write('task:t-1', 'plum stopped', 'main');
+    for (const pruned of [false, true]) {
+      if (pruned) prune();
+      for (const t of ['handoff:h-1', 'task:t-1'] as ThreadId[]) {
+        for (const b of [outsider, hq]) expect(reads(b, t), `${t} ${pruned}`).toBe(WORK_REASON);
+        for (const b of [member, part]) expect(reads(b, t), `${t} ${pruned}`).toHaveLength(1);
+      }
+    }
+    // A refusal makes nobody part, on a card or in the record.
+    handoff('h-2', member, outsider, `dm:${member.id}`, { status: 'refused' });
+    write('handoff:h-2', 'plum refused', 'main', { kind: 'refusal', refs: { botId: outsider.id } });
+    expect(reads(outsider, 'handoff:h-2')).toBe(WORK_REASON);
+  });
+
+  it('12, 13 and 19: work from a group chat is its members\', those\' that take part and a Coordinator\'s; of a deleted one only theirs that take part', () => {
+    const g = group();
+    task('t-1', part, g.threadId);
+    write('task:t-1', 'plum stopped', 'main');
+    for (const pruned of [false, true]) {
+      if (pruned) prune();
+      for (const b of [member, part, hq]) expect(reads(b, 'task:t-1'), b.name).toEqual(['plum stopped']);
+      expect(reads(outsider, 'task:t-1')).toBe(WORK_REASON);
+    }
+    groups.remove(g.id);
+    for (const b of [member, outsider]) expect(reads(b, 'task:t-1')).toBe(WORK_REASON);
+    expect(reads(part, 'task:t-1')).toEqual(['plum stopped']);
+  });
+
+  it('14 and 19: work from General is as General was when it was asked for, also once its record is gone', () => {
+    task('t-0', part);
+    write('task:t-0', 'plum zero', 'main');
+    for (const b of [outsider, hq]) expect(reads(b, 'task:t-0')).toEqual(['plum zero']);
+    const g = generalGroup();
+    handoff('h-1', member, part);
+    task('t-1', part);
+    task('t-2', part, undefined, null);
+    for (const t of ['handoff:h-1', 'task:t-1', 'task:t-2'] as ThreadId[]) write(t, 'plum', 'main');
+    const closed = (when: string) => { for (const t of ['handoff:h-1', 'task:t-1', 'task:t-2'] as ThreadId[]) { expect(reads(outsider, t), `${t} ${when}`).toBe(WORK_REASON); expect(reads(part, t), `${t} ${when}`).toEqual(['plum']); } };
+    closed('live');
+    expect(reads(member, 'task:t-1')).toEqual(['plum']);
+    now = 2_000;
+    groups.remove(g.id);
+    closed('deleted');
+    now = 3_000;
+    task('t-3', part);
+    write('task:t-3', 'plum after', 'main');
+    prune();
+    closed('deleted and pruned');
+    expect(reads(outsider, 'task:t-3')).toEqual(['plum after']);
+  });
+
+  it('15: work from another room is as the conversation there', () => {
+    const g = generalGroup('ws1', [member, other]);
+    handoff('h-1', member, abroad);
+    write('handoff:h-1', 'plum', 'main', {}, 'ws2');
+    const near = bot(7, 'ws2');
+    all.push(near);
+    try {
+      expect(reads(near, 'handoff:h-1', 'ws2')).toBe(WORK_REASON);
+      expect(reads(abroad, 'handoff:h-1', 'ws2')).toEqual(['plum']);
+      prune();
+      expect(reads(near, 'handoff:h-1', 'ws2')).toBe(WORK_REASON);
+      expect(reads(hq, 'handoff:h-1', 'ws2')).toEqual(['plum']);
+      expect(groups.get(g.id)).not.toBeNull();
+    } finally {
+      all.pop();
+    }
+  });
+
+  it('17 and 18: work from other work is as that work, and work nothing is known of is the room\'s', () => {
+    handoff('h-1', member, part, `dm:${member.id}`);
+    task('t-1', other, 'handoff:h-1');
+    write('task:t-1', 'plum inner', 'main');
+    expect(reads(outsider, 'task:t-1')).toBe(WORK_REASON);
+    expect(reads(member, 'task:t-1')).toEqual(['plum inner']);
+    for (const t of ['plan:p-1', 'report:r-1', 'handoff:h-9', 'task:t-9'] as ThreadId[]) {
+      write(t, 'plum', member);
+      expect(reads(outsider, t)).toEqual(['plum']);
+    }
+  });
+
+  it('20: a guest\'s card in a General that is a group chat is no notice', () => {
+    generalGroup();
+    write('general', 'plum guest', 'main', { kind: 'guest', guest: { guestId: '0b5f6a7e-1c2d-4e3f-8a9b-0c1d2e3f4a5b', name: 'G' } });
+    const guests = (b: BotProfile) => getRoomWriter()!.read('ws1', { dmReader: b.id, guests: true }).cards.length;
+    expect([guests(member), guests(outsider)]).toEqual([1, 0]);
+  });
+
+  it('what says where work comes from is main\'s: no bot is shown it', () => {
+    task('t-1', part);
+    write('task:t-1', 'plum', 'main');
+    expect(getRoomWriter()!.read('ws1', { threadId: 'task:t-1' }).cards[0]).toMatchObject({ work: { bots: [part.id], from: 'general', ws: 'ws1', at: 1_000 } });
+    expect((handleRoomRead({ threadId: 'task:t-1' }, as(outsider), deps()) as { cards: RoomCard[] }).cards[0]).not.toHaveProperty('work');
+    // And it is read back from the file.
+    void mod.dispose?.();
+    mod = createRoomModule({ wmuxDir: () => dir, getMainWindow: () => null }, () => ports);
+    mod.start?.();
+    expect(getRoomWriter()!.read('ws1', { threadId: 'task:t-1' }).cards[0]).toMatchObject({ work: { bots: [part.id], from: 'general', ws: 'ws1', at: 1_000 } });
+  });
+
+  it('fact_poll follows the same rows', async () => {
+    generalGroup();
+    handoff('h-1', member, part, `dm:${member.id}`);
+    const fact = (seq: number, kind: Fact['kind'], payload: Record<string, unknown>, ref: Fact['ref'] = {}): Fact => ({ id: `f-${seq}`, seq, kind, at: now, dedupeKey: `k${seq}`, workspaceId: 'ws1', ref, payload });
+    const facts = [
+      fact(1, 'human.correction', { threadId: 'general', note: 'plum' }),
+      fact(2, 'human.correction', { threadId: 'handoff:h-1', note: 'plum' }),
+      fact(3, 'human.correction', { threadId: 'pr:github.com/acme/app#12', note: 'plum' }),
+      fact(4, 'human.correction', { threadId: 'handoff:h-1', note: 'plum' }, { botId: outsider.id }),
+    ];
+    const log = { readWhere: (since: number, match: (f: Fact) => boolean) => ({ facts: facts.filter((f) => f.seq > since && match(f)), nextSeq: 4 }), subscribe: () => () => undefined, latestSeq: () => 4 };
+    const poll = async (b: BotProfile) => ((await handleFactPoll(log as never, { sinceSeq: 0 }, as(b), () => null, (id) => id === hq.id, () => () => true)) as { facts: Fact[] }).facts.map((f) => f.seq);
+    expect([await poll(outsider), await poll(part), await poll(hq)]).toEqual([[3, 4], [2, 3], [1, 3]]);
+  });
+});

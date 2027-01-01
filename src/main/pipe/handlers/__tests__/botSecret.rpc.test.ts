@@ -13,7 +13,7 @@ vi.mock('electron', () => ({
   },
 }));
 
-import { RoomWriter } from '../../../factory/roomWriter';
+import { RoomWriter, setRoomWriter } from '../../../factory/roomWriter';
 import { setConnectorStore, type ConnectorStore } from '../../../factory/connectorStore';
 import { SecretStore, type SecretCrypto } from '../../../factory/secretStore';
 import { __resetRedactedSecretsForTesting } from '../../../factory/secretRedaction';
@@ -112,6 +112,18 @@ describe('secret_request', () => {
       expect(handleSecretRequest({ name: 'NPM_TOKEN', ...p }, botCtx, deps)).toMatchObject({ ok: false, code: 'invalid', message: expect.stringContaining('do not show') });
     }
     expect(handleLoginRequest({ service: 'github', why: 'a\u{e0101}b' }, botCtx, deps)).toMatchObject({ ok: false, code: 'invalid', message: expect.stringContaining('do not show') });
+  });
+
+  it('no bot places a key or login card in work it has no part in', () => {
+    const rooms = new RoomWriter({ dir: path.join(dir, 'rooms-work'), workOf: () => ({ bots: [], from: 'dm:bot-ffffffff' }) });
+    setRoomWriter(rooms);
+    try {
+      const why = { ok: false, code: 'invalid', message: 'a bot posts in a group chat it is in and in work it takes part in' };
+      expect(handleSecretRequest({ name: 'NPM_TOKEN', label: 'l', why: 'w', threadId: 'handoff:h-1' }, botCtx, deps)).toEqual(why);
+      expect(handleLoginRequest({ service: 'github', why: 'w', threadId: 'handoff:h-1' }, botCtx, deps)).toEqual(why);
+    } finally {
+      setRoomWriter(null);
+    }
   });
 
   it('no bot places a key or login card in another bot\'s 1:1; a signed-in conversation\'s login page is only the bare address of a host its connections use', () => {

@@ -29,7 +29,8 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { isCoordinatorBot, type BotProfile } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
-import { inAnotherBotsDm, type ThreadId } from '../../shared/room';
+import type { ThreadId } from '../../shared/room';
+import { ofOthersThreads } from './roomWriter';
 import type { WakeReason } from '../../shared/wake';
 import type { FactLogApi } from './factLog';
 import type { BotDirectoryApi } from './botStore';
@@ -102,10 +103,11 @@ export function correctionGroups(facts: readonly Fact[], bots: BotDirectoryApi |
     if (ws) g.ws.set(ws, (g.ws.get(ws) ?? 0) + 1);
     groups.set(key, g);
   }
+  const hidden = reader === undefined ? null : ofOthersThreads(reader);
   return [...groups]
     .filter(([, g]) => g.facts.length >= threshold)
     .map(([key, g]) => {
-      const shown = reader === undefined ? g.facts : g.facts.filter((f) => !inAnotherBotsDm(f.payload.threadId, reader));
+      const shown = hidden ? g.facts.filter((f) => !hidden(f)) : g.facts;
       return {
         key,
         count: g.facts.length,

@@ -15,13 +15,13 @@ import type { WakeItem } from '../../../../shared/wake';
 import { RoomFileStore } from '../../../factory/roomFiles';
 import { __setBotCommandRulesStoreForTesting } from '../../../factory/botCommandRules';
 import { noteFilesTurn, WakeTaint, setWakeTaint } from '../../../factory/wakeTaint';
-import { ROOM_LIMITS, type RoomCard, type ThreadId } from '../../../../shared/room';
+import { ROOM_LIMITS, type RoomCard, type ThreadId, type WorkRecord } from '../../../../shared/room';
 
 const ROOM_TITLE_MAX = ROOM_LIMITS.TITLE_MAX;
 const ROOM_BODY_MAX = ROOM_LIMITS.CARD_BODY_MAX;
 import { loadThreadDecision } from '../../../deck/deckDecisionStore';
 import { HANDOFFS_FILENAME, HandoffRouter, deckDecisionPort, invitesFreeText, setHandoffRouter } from '../../../factory/handoffRouter';
-import { RoomWriter, type FactoryRoomPorts, type RunningWake, type WorkRecord } from '../../../factory/roomWriter';
+import { RoomWriter, type FactoryRoomPorts, type RunningWake } from '../../../factory/roomWriter';
 import { humanAddressees, humanCardIdOfRun, humanRunId, postHumanMessage } from '../../../factory/humanMessage';
 import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationFolders, conversationMarks, endConversation, noteConversationSaved, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, setSignedInStaysOut, startConversation, takeMarkRefusals } from '../../../factory/conversationMarks';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../../../factory/guestWorkspaces';
@@ -1662,7 +1662,7 @@ describe('whose thread a bot reads', () => {
     r.say('general', 'plum says one', r.one);
     r.say('general', 'plum to the third', null, { botIds: [r.out.id] });
     r.say('general', 'plum says the third', r.out);
-    r.main('general', 'plum from wmux', { pr: 3 });
+    r.s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'fact', actor: { kind: 'system' }, title: 'plum from wmux', notice: { code: 'workers.off' } });
     r.main('general', 'Routine missed: plum the invoice', { routineId: 'r-1', botId: r.one.id });
     r.main('general', 'Approved: plum', { approvalId: 'a-1', pr: 3 });
     const own = ['plum to the third', 'plum says the third', 'plum from wmux'];
@@ -1739,8 +1739,8 @@ describe('whose thread a bot reads', () => {
     for (const t of [WORK, 'task:t-1'] as ThreadId[]) expect(reads(r.out, t)).toMatchObject({ ok: true });
     r.s.ports.groups = { byThread: (_ws, t) => (t === 'general' ? { ...r.group, threadId: 'general' } : null) };
     expect(reads(r.out, WORK)).toMatchObject({ code: 'not_yours', message: why });
-    // A row does not tell a task of General from one of no thread; one of a PR is the room's.
-    expect(reads(r.out, 'task:t-1')).toMatchObject({ ok: true });
+    expect(reads(r.out, 'task:t-1')).toMatchObject({ code: 'not_yours', message: why });
+    // One of a PR is the room's.
     on(handoff({}), task('pr:github.com/acme/app#12'));
     expect(reads(r.out, 'task:t-1')).toMatchObject({ ok: true });
     r.s.ports.groups = { byThread: () => null, roomGroupUntil: () => 50 };
@@ -1764,7 +1764,7 @@ describe('whose thread a bot reads', () => {
     at(10, 'plum for the group', {});
     at(11, 'Answered: plum', { kind: 'fact', actor: { kind: 'system' }, body: 'the owner\'s words', refs: { handoffId: 'h-5' } });
     at(12, 'plum from a guest', { kind: 'guest', actor: { kind: 'system' }, guest: { guestId: '0b5f6a7e-1c2d-4e3f-8a9b-0c1d2e3f4a5b', name: 'G' } });
-    at(13, 'plum from wmux', { kind: 'fact', actor: { kind: 'system' }, refs: { pr: 3 } });
+    at(13, 'plum from wmux', { kind: 'fact', actor: { kind: 'system' }, notice: { code: 'workers.off' } });
     at(21, 'plum for the room', {});
     const guests = (b: BotProfile) => r.s.writer.read('ws1', { dmReader: b.id, guests: true }).cards.map((c) => c.title);
     expect(guests(r.one)).toHaveLength(5);

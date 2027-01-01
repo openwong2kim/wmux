@@ -363,7 +363,7 @@ export function wakeGroup(ports: WakeContextPorts, profile: BotProfile, item: Wa
     const g = ports.group(item.workspaceId, threadId);
     if (!g) return null;
     const spoke = ports.findCard(item.workspaceId, (c) => c.threadId === threadId && c.actor.kind === 'bot' && c.actor.botId === profile.id) !== null;
-    return { name: g.name, memberIds: [...g.memberIds], spoke };
+    return { name: g.name, memberIds: [...g.memberIds], spoke, ...(g.memberIds.includes(profile.id) ? {} : { called: true as const }) };
   } catch {
     return null;
   }

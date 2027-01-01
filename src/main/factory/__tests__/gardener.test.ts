@@ -6,7 +6,8 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_BOT_BUDGETS, type BotProfile, type BotRole } from '../../../shared/bot';
 import type { Fact, FactDraft } from '../../../shared/facts';
-import type { RoomCard } from '../../../shared/room';
+import type { RoomCard, ThreadId } from '../../../shared/room';
+import { RoomWriter, setRoomWriter } from '../roomWriter';
 import { createFactLog } from '../factLog';
 import { correctionGroups, correctionKey, Gardener, GARDENER_FILENAME, GARDENER_THREAD_PREFIX } from '../gardener';
 import { deliberateSleep } from '../../../test-utils/waitFor';
@@ -100,6 +101,21 @@ describe('gardener wakes', () => {
     expect(JSON.stringify(r.note.mock.calls)).not.toContain('OWNER WORDS');
     const [group] = r.g.groups();
     expect(group).toMatchObject({ key: 'lead:question-override', count: 3, factIds: [general?.id], notes: ['said in general'] });
+  });
+
+  it('carries no words of work that another bot\'s 1:1 started, and those of other work still', () => {
+    const r = rig();
+    const writer = new RoomWriter({ dir: path.join(r.dir, 'rooms'), readsEveryRoom: (id) => id === MOA.id, workOf: (t) => (t === 'handoff:h-1' ? { bots: [LEAD.id], from: `dm:${LEAD.id}` as ThreadId } : null) });
+    setRoomWriter(writer);
+    try {
+      r.g.start();
+      for (const note of ['OWNER WORDS ONE', 'OWNER WORDS TWO']) r.log.append(correction({ category: 'question-override', threadId: 'handoff:h-1', note }));
+      const open = r.log.append(correction({ category: 'question-override', threadId: 'handoff:h-2', note: 'said elsewhere' }));
+      expect(r.wake.mock.calls[0][0].reason.factIds).toEqual([open?.id]);
+      expect(JSON.stringify(r.note.mock.calls)).not.toContain('OWNER WORDS');
+    } finally {
+      setRoomWriter(null);
+    }
   });
 
   it('a proposal survives a restart: the same pattern is not proposed again', async () => {

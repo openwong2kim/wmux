@@ -12,7 +12,7 @@ import type { BotBinding, BotProfile } from '../../../../shared/bot';
 import type { RpcContext } from '../../../../shared/rpc';
 import type { WakeItem } from '../../../../shared/wake';
 import { RoutineStore, TICK_MIN_MS, getRoutineStore, routinesPath, setRoutineStore } from '../../../factory/routines';
-import { setFactoryRoomPorts, setRoomWriter } from '../../../factory/roomWriter';
+import { RoomWriter, setFactoryRoomPorts, setRoomWriter } from '../../../factory/roomWriter';
 import { setBotStore, type BotStore } from '../../../factory/botStore';
 import { setFactorySettingsStore, type FactorySettingsStore } from '../../../factory/factorySettings';
 import { getWmuxDir } from '../../../../daemon/config';
@@ -101,6 +101,14 @@ describe('the thread a bot\'s routine runs in', () => {
       expect(await r.call(ROUTINE_RPC.set, { ...params, threadId: 'group:grp-0000beef' }, bot)).toMatchObject({ code: 'not_authorized', message: expect.stringContaining('a group chat it is in') });
     } finally {
       setFactoryRoomPorts(() => ({}));
+    }
+    const rooms = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-routine-rooms-'));
+    setRoomWriter(new RoomWriter({ dir: rooms, workOf: () => ({ bots: [], from: 'dm:bot-0000beef' }) }));
+    try {
+      expect(await r.call(ROUTINE_RPC.set, { ...params, threadId: 'handoff:h-1' }, bot)).toEqual({ ok: false, code: 'not_authorized', message: 'threadId: a bot posts in a group chat it is in and in work it takes part in' });
+    } finally {
+      setRoomWriter(null);
+      fs.rmSync(rooms, { recursive: true, force: true });
     }
     expect(r.store.list(A)).toEqual([]);
     expect(await r.call(ROUTINE_RPC.set, { ...params, threadId: `dm:${A}` }, bot)).toMatchObject({ ok: true, routine: { threadId: `dm:${A}` } });

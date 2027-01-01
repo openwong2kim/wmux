@@ -65,6 +65,7 @@ import {
   type RoomSearchResult,
   type RoomThreadsParams,
   type ThreadId,
+  type WorkRecord,
   cardForBot,
 } from '../../../shared/room';
 import type { RpcContext } from '../../../shared/rpc';
@@ -103,7 +104,6 @@ import {
   writeFactCards,
   writeBotHookCard,
   type HiddenThread,
-  type WorkRecord,
   wakeOrdinals,
   emitHumanCorrection,
   type FactoryRoomPorts,
@@ -167,15 +167,14 @@ export function readsGroupChat(ports: Partial<FactoryRoomPorts>, workspaceId: st
 }
 
 /** A bot's task or a handoff as the task ledger or the handoff router has it. */
-export function workRecord(threadId: ThreadId, ports: { task: (id: string) => Pick<LedgerEntry, 'dispatch'> | null | undefined; handoff: (id: string) => Pick<Handoff, 'from' | 'to' | 'status' | 'opensThread' | 'openedIn' | 'createdAt'> | null | undefined }): WorkRecord | null {
+export function workRecord(threadId: ThreadId, ports: { task: (id: string) => Pick<LedgerEntry, 'dispatch' | 'ownerWorkspaceId'> | null | undefined; handoff: (id: string) => Pick<Handoff, 'from' | 'to' | 'status' | 'opensThread' | 'openedIn' | 'createdAt'> | null | undefined }): WorkRecord | null {
   const id = threadId.slice(threadId.indexOf(':') + 1);
   if (threadId.startsWith('task:')) {
-    const d = ports.task(id)?.dispatch;
-    if (d?.origin.kind !== 'bot') return null;
-    // A row names no thread for one started in General: that is not told from
-    // one started in none.
-    const from = taskOriginThread(d.threadId);
-    return { bots: d.origin.botId ? [d.origin.botId] : [], ...(from ? { from } : {}) };
+    const row = ports.task(id);
+    const d = row?.dispatch;
+    if (!row || d?.origin.kind !== 'bot') return null;
+    // A row names no thread for one started in General.
+    return { bots: d.origin.botId ? [d.origin.botId] : [], from: taskOriginThread(d.threadId) ?? GENERAL_THREAD, ws: row.ownerWorkspaceId, ...(d.askedAt !== undefined ? { at: d.askedAt } : {}) };
   }
   const h = threadId.startsWith('handoff:') ? ports.handoff(id) : null;
   if (!h) return null;
@@ -183,7 +182,7 @@ export function workRecord(threadId: ThreadId, ports: { task: (id: string) => Pi
   const from = h.openedIn ?? (h.opensThread === true ? GENERAL_THREAD : undefined);
   // A refused one never reached its addressee.
   const ends = h.status === 'refused' ? [h.from] : [h.from, h.to];
-  return { bots: ends.flatMap((p) => (p.kind === 'bot' ? [p.botId] : [])), ...(from ? { from, at: h.createdAt } : {}) };
+  return { bots: ends.flatMap((p) => (p.kind === 'bot' ? [p.botId] : [])), ...(from ? { from, at: h.createdAt } : {}), ...(from && h.from.kind === 'bot' ? { ws: h.from.workspaceId } : {}) };
 }
 
 function params(raw: unknown): Record<string, unknown> {

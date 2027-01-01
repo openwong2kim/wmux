@@ -833,6 +833,9 @@ export interface FanOutBotPort {
    *  fan-out's wake names the one that asked for it (when it was kept).
    *  Absent: not known. */
   currentWakeKind?(botId: string): HeldWakeKind | null;
+  /** When what the bot's running wake answers was said: the time it was
+   *  queued, a held request's the time it was held. Null: no such wake. */
+  currentWakeAskedAt?(botId: string): number | null;
   /** The routine run whose own conversation the bot's turn is, or null: what
    *  it starts reports back into such a one (LedgerDispatch.routineRun). */
   currentRoutineRun?(botId: string): RoutineRun | null;
@@ -1025,6 +1028,11 @@ function defaultBotPort(): FanOutBotPort | null {
       const item = currentWakeItem(botId);
       if (!item || item.id !== runtime.currentTurn(botId)?.wakeId) return null;
       return item.reason.kind === 'held_fanout' ? item.reason.wakeKind ?? null : item.reason.kind;
+    },
+    currentWakeAskedAt: (botId) => {
+      const item = currentWakeItem(botId);
+      if (!item || item.id !== runtime.currentTurn(botId)?.wakeId) return null;
+      return item.reason.kind === 'held_fanout' ? item.reason.heldAt : item.enqueuedAt;
     },
     currentRoutineRun: (botId) => runtime.currentRoutineRun(botId),
     routineRunRefusal: (botId, run, wakeId, n) => routineRunRefusal(botId, run, wakeId, n, openBotWorkers(botId).botStarting ?? 0),
@@ -1743,6 +1751,7 @@ export function registerFanOutRpc(
     let botWakeOwnTainted = false;
     // The reason kind of that wake (a held fan-out's: the asking one's).
     let botWakeKind: HeldWakeKind | null = null;
+    let botAskedAt: number | null = null;
     let botRoutineRun: RoutineRun | undefined;
     // The handoff that wake delivers: its tasks' wakes answer it.
     let botWakeHandoff: string | undefined;
@@ -1806,6 +1815,7 @@ export function registerFanOutRpc(
       botWakeTainted = botWakeOwnTainted || (deps.conversationTainted ?? conversationTainted)(bot.botId) !== false;
       botReadOutside = botWakeTainted;
       botWakeKind = botPort.currentWakeKind?.(bot.botId) ?? null;
+      botAskedAt = botPort.currentWakeAskedAt?.(bot.botId) ?? null;
       botWakeHandoff = botPort.currentWakeHandoff?.(bot.botId) ?? undefined;
       botRoutineRun = botPort.currentRoutineRun?.(bot.botId) ?? undefined;
       const ordinal = /^wake:.+:([1-9][0-9]*)$/.exec(callerKey)?.[1];
@@ -2542,6 +2552,7 @@ export function registerFanOutRpc(
         : selection.kind === 'preset' ? { preset: selection.preset.name } : {}),
       ...(checkout ? { checkout } : {}),
       ...(bot && botWakeThread ? { threadId: botWakeThread } : {}),
+      ...(bot && botAskedAt !== null ? { askedAt: botAskedAt } : {}),
       ...(bot && botWakeHandoff ? { handoffId: botWakeHandoff } : {}),
       // A workflow goes on in the bot's own conversation, step after step.
       ...(bot && botRoutineRun && !workflow ? { routineRun: botRoutineRun } : {}),

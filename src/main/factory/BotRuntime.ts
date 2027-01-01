@@ -53,7 +53,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, botWebApart, isOwnHermesEngine, type BotBinding, type BotProfile, type BotQuota, type BotStatus, type BotStatusUsage, type BotTrigger } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
-import { sanitizeConversationFolders, dmThreadId, inAnotherBotsDm, type RoomCard, type ThreadId } from '../../shared/room';
+import { sanitizeConversationFolders, dmThreadId, type RoomCard, type ThreadId } from '../../shared/room';
 import { RUN_NOTES, WAKE_LIMITS, type RoutineRun, type WakeItem, type WakeReason } from '../../shared/wake';
 import type { BrainAdapter, BrainEvent, BrainImage } from '../deck/BrainAdapter';
 import { USAGE_LIMIT_UNKNOWN_HOLD_MS, findClaudeUsageLimitNotice, parseUsageLimitReset, usageLimitHoldEndsAt } from '../../shared/usageLimit';
@@ -83,6 +83,7 @@ import {
   type RunTask, type WakeTaskSummary,
   learnSkillLines,
 } from './wakePrompt';
+import { ofOthersThreads } from './roomWriter';
 import { runOfFacts, type WakeQueue } from './wakeQueue';
 import { redactStoredSecrets } from './secretRedaction';
 import { noteFilesTurn, ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from './wakeTaint';
@@ -1794,11 +1795,13 @@ export class BotRuntime {
         if (tail) thread = { threadId: item.threadId, cards: shown, truncated: tail.truncated, ...(leftOut > 0 ? { leftOut } : {}), ...(answers.some((c) => !c.refs?.routineId) ? { appAnswers: answers.filter((c) => !c.refs?.routineId).map((c) => String(c.notice?.args?.app ?? 'an app')) } : {}), ...(shown.some(isBare) ? { titleOnly: shown.filter(isBare).map((c) => c.seq) } : {}), ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };
       }
       if (r.kind === 'facts') {
-        // What the owner said in another bot's 1:1 reaches no other bot's
-        // prompt, whichever path queued the wake (a trigger, the gardener).
+        // What was said in a thread the bot does not read, or in work from
+        // there, reaches its prompt by no path (a trigger, the gardener),
+        // but for what names the bot itself.
         // A Google fact whose rule was removed or moved while it waited is
         // left out, and so is one whose author may no longer ask the bot.
-        facts = ((this.deps.resolveFacts ?? ports.resolveFacts)?.(r.factIds) ?? []).filter((f) => !inAnotherBotsDm(f.payload?.threadId, profile.id)
+        const others = ofOthersThreads(profile.id);
+        facts = ((this.deps.resolveFacts ?? ports.resolveFacts)?.(r.factIds) ?? []).filter((f) => !others(f)
           && (!isGoogleFactKind(f.kind) || heldGoogleRule(profile.googleRules, f) !== null)
           && !this.factRefused(profile, r.trigger, f));
         const taskIds = r.factIds.map(taskIdOfFactId).filter((t): t is string => t !== null);
@@ -1977,7 +1980,8 @@ export class BotRuntime {
           for (const by of heldBack(botId)) if (by === 'signedIn' || by === 'maybeSignedIn') noteMarkRefusal(botId, by);
           // Nothing is lost unsaid: the owner sees what it was, and a bot that
           // asked is told no.
-          const facts = item.reason.kind === 'facts' ? ((this.deps.resolveFacts ?? ports.resolveFacts)?.(item.reason.factIds) ?? []).filter((f) => !inAnotherBotsDm(f.payload?.threadId, botId)) : [];
+          const hidden = ofOthersThreads(botId);
+          const facts = item.reason.kind === 'facts' ? ((this.deps.resolveFacts ?? ports.resolveFacts)?.(item.reason.factIds) ?? []).filter((f) => !hidden(f)) : [];
           ports.noteWebApart?.(profile, item, conversationId(botId) ?? item.id, facts);
           giveBack();
           unread = true;

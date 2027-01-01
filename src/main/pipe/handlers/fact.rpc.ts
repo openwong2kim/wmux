@@ -46,8 +46,8 @@ import { sanitizeConversationFolders } from '../../../shared/room';
 import { onPrVerdictRecorded } from '../../github/prVerdictStore';
 import { factVisibleToBot } from '../../factory/wakeTaint';
 import { factInIsland } from '../../factory/guestWorkspaces';
-import { GENERAL_THREAD, inAnotherBotsDm } from '../../../shared/room';
-import { factThreadId, getRoomWriter, type RoomWriter } from '../../factory/roomWriter';
+import { inAnotherBotsDm } from '../../../shared/room';
+import { getRoomWriter, ofOthersThreads, type RoomWriter } from '../../factory/roomWriter';
 import { isFencedBotWorkerSession } from '../../agents/botWorkerMergeGuard';
 import { toolRefusalOf } from '../../agents/toolRefusals';
 import { refusalStopLine } from '../../../shared/toolRefusal';
@@ -89,22 +89,6 @@ export function botReadsEverywhere(botId: string): boolean {
  *  Pure. */
 export function ofAnothersDm(f: Pick<Fact, 'payload'>, botId: string): boolean {
   return inAnotherBotsDm(f.payload?.threadId, botId);
-}
-
-/** Which facts are of a thread `botId` does not read, as their room card
- *  would be (RoomWriter), and do not name the bot itself. */
-function ofOthersThreads(botId: string, writer: Pick<RoomWriter, 'threadReader' | 'readsGeneral'> | null): (f: Fact) => boolean {
-  const rooms = new Map<string, ReturnType<RoomWriter['threadReader']>>();
-  return (f) => {
-    if (ofAnothersDm(f, botId)) return true;
-    if (!f.workspaceId || !writer || f.ref?.botId === botId) return false;
-    const thread = factThreadId(f);
-    // In General only these repeat what somebody said.
-    if (thread === GENERAL_THREAD) return /^(?:handoff|human)\./.test(f.kind) && !writer.readsGeneral(f.workspaceId, botId, f.at);
-    let hidden = rooms.get(f.workspaceId);
-    if (!hidden) rooms.set(f.workspaceId, hidden = writer.threadReader(f.workspaceId, botId));
-    return hidden(thread) !== null;
-  };
 }
 
 export async function handleFactPoll(

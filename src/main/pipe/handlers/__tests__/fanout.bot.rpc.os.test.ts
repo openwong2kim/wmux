@@ -38,7 +38,7 @@ import type { ThreadId } from '../../../../shared/room';
 import type { HeldWakeKind, WakeReason } from '../../../../shared/wake';
 import { WakeTaint } from '../../../factory/wakeTaint';
 import type { BotGroup } from '../../../../shared/botGroup';
-import { setFactoryRoomPorts } from '../../../factory/roomWriter';
+import { RoomWriter, setFactoryRoomPorts, setRoomWriter } from '../../../factory/roomWriter';
 import { BOT_FANOUT_PRESETS, composeBotWorkerPrompt } from '../../../worktask/botFanoutPresets';
 import { FANOUT_PROMPT_MAX_BYTES } from '../../../../shared/workTask';
 import { BotWorkItemStore, botAdd, linkStartedTask, ownerStatus, taskItemRefusal } from '../../../factory/botWorkItems';
@@ -1323,6 +1323,24 @@ describe('task.fanout.start — bot origin', () => {
       await r.flush();
       expect(r.start.mock.calls[0][0] as FanOutRequest).not.toHaveProperty('threadId');
     }
+  });
+
+  it('records when the wake\'s words were said, and starts nothing in work the bot has no part in', async () => {
+    const r = rig('verifier');
+    r.port.currentWakeAskedAt = () => 1_234;
+    const args = { idempotencyKey: 'wake:w-1:1', titles: ['verify'], preset: 'verify', checkout: { sha: SHA } };
+    const rooms = fs.mkdtempSync(nodePath.join(os.tmpdir(), 'wmux-fanout-rooms-'));
+    setRoomWriter(new RoomWriter({ dir: rooms, workOf: () => ({ bots: [], from: 'dm:bot-0000beef' }) }));
+    try {
+      expect(await r.call({ ...args, threadId: 'handoff:h-9' }, botCtx('verifier'))).toMatchObject({ error: { code: 'INVALID_ARGUMENT', message: expect.stringContaining('a bot posts in a group chat it is in and in work it takes part in') } });
+    } finally {
+      setRoomWriter(null);
+      fs.rmSync(rooms, { recursive: true, force: true });
+    }
+    expect(r.start).not.toHaveBeenCalled();
+    expect((await r.call(args, botCtx('verifier'))).status).toBe('accepted');
+    await r.flush();
+    expect((r.start.mock.calls[0][0] as FanOutRequest).askedAt).toBe(1_234);
   });
 
   it('records the thread the bot names over its wake\'s: a wake about one PR starting the next', async () => {

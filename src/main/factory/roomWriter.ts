@@ -58,6 +58,7 @@ import {
   sanitizeConversationFolders,
   sanitizeRoomSources,
   type RoomSource,
+  type WorkRecord,
 } from '../../shared/room';
 import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
@@ -607,6 +608,7 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
   if (c.kind === 'guest' && !guest) return null;
   const reactions = sanitizeReactions(c.reactions, (id) => BOT_ID_RE.test(id));
   const marks = sanitizeCardMarks(c.marks);
+  const work = WORK_THREAD_RE.test(threadId) ? sanitizeWork(c.work) : undefined;
   const routineRun = actor.kind === 'bot' || actor.kind === 'system' ? sanitizeRoutineRun(c.routineRun) : undefined;
   return {
     version: 1,
@@ -637,6 +639,7 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
     ...(typeof c.changedSeq === 'number' && Number.isSafeInteger(c.changedSeq) && c.changedSeq > c.seq ? { changedSeq: c.changedSeq } : {}),
     ...(c.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
     ...(marks ? { marks } : {}),
+    ...(work ? { work } : {}),
     ...(routineRun ? { routineRun } : {}),
   };
 }
@@ -775,10 +778,6 @@ export interface RoomWriterOptions {
   limits?: { maxCards?: number; compactSlack?: number };
 }
 
-/** A piece of work as its own store has it: the bots it is between, and the
- *  thread it was asked for in, and when, where that is known. */
-export interface WorkRecord { bots: string[]; from?: ThreadId; at?: number }
-
 /** Whose thread it is, when a bot does not read it: another bot's 1:1, a
  *  group chat it is not in, or work those started without it. */
 export type HiddenThread = 'dm' | 'group' | 'work';
@@ -820,12 +819,20 @@ function cardInvolves(c: Pick<RoomCard, 'actor' | 'refs' | 'kind'>, botId: strin
   return (c.actor.kind === 'bot' && c.actor.botId === botId) || c.refs?.botId === botId || c.refs?.botIds?.includes(botId) === true;
 }
 
-/** What main's own notices are about. A card about anything else (a handoff, a
- *  task, a routine, an approval) repeats words of the conversation it is in. */
-const NOTICE_REFS: ReadonlySet<string> = new Set(['pr', 'issue', 'headSha', 'url', 'check', 'factId', 'botId', 'botIds']);
+/** Main's notices that hold nobody's words: a bot's name, a number, a time. */
+const WORDLESS_NOTICES: ReadonlySet<string> = new Set(['bot.signedOut', 'bot.usageLimit', 'budget.exhausted', 'budget.held', 'workers.full', 'workers.off']);
 
-function repeatsWords(c: Pick<RoomCard, 'refs'>): boolean {
-  return Object.keys(c.refs ?? {}).some((k) => !NOTICE_REFS.has(k));
+/** RoomCard.work, or undefined. */
+function sanitizeWork(value: unknown): WorkRecord | undefined {
+  const v = value && typeof value === 'object' ? (value as Partial<WorkRecord>) : {};
+  if (!Array.isArray(v.bots)) return undefined;
+  const from = parseThreadId(v.from);
+  return {
+    bots: v.bots.filter((id) => typeof id === 'string' && BOT_ID_RE.test(id)).slice(0, 2),
+    ...(from ? { from } : {}),
+    ...(isRoomWorkspaceId(v.ws) ? { ws: v.ws } : {}),
+    ...(typeof v.at === 'number' && Number.isFinite(v.at) ? { at: v.at } : {}),
+  };
 }
 
 export class RoomWriter {
@@ -1014,6 +1021,7 @@ export class RoomWriter {
     const marks = input.marks !== undefined ? input.marks : actor.kind === 'bot' ? cardMarksOf(actor.botId) : undefined;
     // A system card's only when main names it: the report of a routine that reads apps.
     const routineRun = actor.kind === 'system' ? sanitizeRoutineRun(redactStoredSecretsDeep(input.routineRun)) : actor.kind !== 'bot' ? undefined : input.routineRun !== undefined ? sanitizeRoutineRun(input.routineRun) : routineRunNow(actor.botId);
+    const work = WORK_THREAD_RE.test(threadId) ? sanitizeWork(this.workOn(threadId)) : undefined;
     // A fact delivered twice (a re-subscribe, a replay) writes one card.
     const factKey = refs?.factId ? factCardKey({ refs, threadId, kind: input.kind }) : null;
     if (factKey && state.seenFacts.has(factKey)) return null;
@@ -1042,6 +1050,7 @@ export class RoomWriter {
       ...(fromGuestTurn ? { origin: 'guest' as const } : {}),
       ...(input.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
       ...(marks ? { marks } : {}),
+      ...(work ? { work } : {}),
       ...(routineRun ? { routineRun } : {}),
       ...(extra?.replyTo ? { replyTo: extra.replyTo } : {}),
       ...(extra?.clientPostId ? { clientPostId: extra.clientPostId } : {}),
@@ -1281,20 +1290,40 @@ export class RoomWriter {
     }
   }
 
-  /** Which work a bot reads: all but what is known (by a card that ties it or
-   *  by its record) to come from another bot's 1:1 or a group chat the bot
-   *  does not read, and that too where it takes part (a card of its own or one
-   *  naming it, or the record says so). A Coordinator reads what any group
-   *  chat started. */
+  /** What is on record of a piece of work now. */
+  private workOn(threadId: ThreadId): WorkRecord | null {
+    try {
+      return this.opts.workOf?.(threadId) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Which work a bot reads: all but what is known to come from another bot's
+   *  1:1 or a group chat the bot does not read, and that too where it takes
+   *  part (a card of its own or one naming it, or the work is its own). Where
+   *  work comes from is told by its cards (RoomCard.work, and those that link
+   *  its thread) and its record. A Coordinator reads what any group chat
+   *  started. */
   private workReader(workspaceId: string, botId: string): (threadId: ThreadId) => boolean {
+    type Origin = Omit<WorkRecord, 'bots'> & { from: ThreadId };
     const part = new Set<ThreadId>();
-    const from = new Map<ThreadId, Set<ThreadId>>();
+    const origins = new Map<ThreadId, Map<string, Origin>>();
+    const add = (thread: ThreadId, o: Origin): void => {
+      let of = origins.get(thread);
+      if (!of) origins.set(thread, of = new Map());
+      of.set(`${o.from} ${o.ws ?? ''} ${o.at ?? ''}`, o);
+    };
     const tie = (thread: ThreadId, to: ThreadId): void => {
-      if (!WORK_THREAD_RE.test(thread) || !(dmThreadBot(to) || groupThreadGroup(to))) return;
-      from.set(thread, (from.get(thread) ?? new Set()).add(to));
+      if (WORK_THREAD_RE.test(thread) && (dmThreadBot(to) || groupThreadGroup(to))) add(thread, { from: to });
+    };
+    const note = (thread: ThreadId, w: WorkRecord | null | undefined): void => {
+      if (w?.bots.includes(botId)) part.add(thread);
+      if (w?.from) add(thread, { from: w.from, ...(w.ws ? { ws: w.ws } : {}), ...(w.at !== undefined ? { at: w.at } : {}) });
     };
     for (const c of this.room(workspaceId)?.cards ?? []) {
       if (cardInvolves(c, botId)) part.add(c.threadId);
+      note(c.threadId, c.work);
       // As threadLinked ties a thread to a conversation.
       const linked = c.refs?.threadId;
       if (c.actor.kind !== 'system' || !linked || c.refs?.pointer === 'askedIn') continue;
@@ -1308,25 +1337,21 @@ export class RoomWriter {
       /* not known: no */
     }
     const reads = (t: ThreadId, seen: readonly ThreadId[] = []): boolean => {
+      note(t, this.workOn(t));
       if (part.has(t)) return true;
-      let work: WorkRecord | null = null;
-      try {
-        work = this.opts.workOf?.(t) ?? null;
-      } catch {
-        /* nothing on record */
-      }
-      if (work?.bots.includes(botId)) return true;
-      // A task started in a piece of work is as that work is.
-      const started = [...(from.get(t) ?? []), ...(work?.from ? [work.from] : [])].map((f) => {
+      const started = [...(origins.get(t)?.values() ?? [])].map((o) => {
+        const f = o.from;
         const dm = dmThreadBot(f);
         if (dm) return { closed: dm !== botId, read: dm === botId };
+        // A task started in a piece of work is as that work is.
         if (WORK_THREAD_RE.test(f)) {
           const read = f !== t && !seen.includes(f) && reads(f, [...seen, t]);
           return { closed: !read, read };
         }
         // A PR's or an issue's thread is the room's.
         if (f !== GENERAL_THREAD && !groupThreadGroup(f)) return { closed: false, read: true };
-        return { closed: false, read: this.readsGroup(workspaceId, f, botId, f === work?.from ? work.at : undefined) };
+        // Asked for at a time nobody noted: as if a group chat was there then.
+        return { closed: false, read: this.readsGroup(o.ws ?? workspaceId, f, botId, o.at ?? 0) };
       });
       return started.length === 0 || started.some((x) => x.read) || (everyRoom && !started.some((x) => x.closed));
     };
@@ -1337,7 +1362,7 @@ export class RoomWriter {
    *  into a group chat it is not in, it gets there, while that turn runs, what
    *  called it and its own cards. In a
    *  `general` that is or was a group chat, a bot that does not read it gets
-   *  its own cards, those that name it, and main's that repeat nobody's words. */
+   *  its own cards, those that name it, and main's notices that hold no words. */
   private hiddenFrom(workspaceId: string, botId: string | undefined, turnThread: ThreadId | null | undefined): (c: RoomCard) => boolean {
     if (botId === undefined) return () => false;
     const hidden = this.threadReader(workspaceId, botId, turnThread);
@@ -1350,7 +1375,7 @@ export class RoomWriter {
         return why !== null && !(why === 'group' && c.threadId === turnThread && cardInvolves(c, botId));
       }
       if (always || (since && this.readsGeneral(workspaceId, botId, c.at))) return false;
-      return !cardInvolves(c, botId) && (c.actor.kind !== 'system' || isGuestSourcedCard(c) || repeatsWords(c));
+      return !cardInvolves(c, botId) && !(c.actor.kind === 'system' && WORDLESS_NOTICES.has(c.notice?.code ?? ''));
     };
   }
 
@@ -1889,6 +1914,23 @@ export function systemCardForFact(fact: Fact, bots?: BotDirectoryApi): SystemCar
 }
 
 const HANDOFF_CARD_FACTS: ReadonlySet<string> = new Set(['handoff.received', 'handoff.refused']);
+
+/** Which facts are of a thread `botId` does not read, as their room card
+ *  would be (RoomWriter), and do not name the bot itself. For every way a
+ *  fact's words reach a bot: fact.poll, a wake's prompt, the gardener's. */
+export function ofOthersThreads(botId: string, writer: Pick<RoomWriter, 'threadReader' | 'readsGeneral'> | null = getRoomWriter()): (f: Fact) => boolean {
+  const rooms = new Map<string, ReturnType<RoomWriter['threadReader']>>();
+  return (f) => {
+    if (inAnotherBotsDm(f.payload?.threadId, botId)) return true;
+    if (!f.workspaceId || !writer || f.ref?.botId === botId) return false;
+    const thread = factThreadId(f);
+    // In General only these repeat what somebody said.
+    if (thread === GENERAL_THREAD) return /^(?:handoff|human)\./.test(f.kind) && !writer.readsGeneral(f.workspaceId, botId, f.at);
+    let hidden = rooms.get(f.workspaceId);
+    if (!hidden) rooms.set(f.workspaceId, hidden = writer.threadReader(f.workspaceId, botId));
+    return hidden(thread) !== null;
+  };
+}
 
 /** Write the system cards of one fact. Never throws. `handoffOf`:
  *  the handoff a fact names. */
