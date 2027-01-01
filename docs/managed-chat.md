@@ -331,7 +331,9 @@ request can only be denied there. The destructive mark, there and on the
 desktop's card, looks at commands, connector calls and paths, not at the content
 the agent writes into a file. A file that runs by itself is marked by its path:
 git hooks and git's config, `.claude/settings*.json`, `.mcp.json` and CI
-workflows.
+workflows. A path that leads through a link is shown with the file it leads to,
+and both count. If such a link changes while the card waits, an allow does not
+run the edit: the card comes again.
 
 The driver loads your user, project and local Claude Code settings, as `claude`
 in a terminal does. A tool call your `permissions.allow` rules (or the session's

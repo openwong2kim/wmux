@@ -36,25 +36,28 @@ const CARD_ONLY = /\brm\s+(?:-\w*[rf]|--recursive|--force)|\bchmod\s+-R\b|\bsudo
  * path is read: a document that mentions `rm -rf` runs nothing, and a git hook
  * or an agent's settings run by themselves.
  */
-export function isDestructive(tool: string, text: string): boolean {
+export function isDestructive(tool: string, text: string, links?: Links): boolean {
   const fields = requestFields(tool, text);
-  if (FILE_TOOLS.has(tool)) return hasCriticalRisk(...changedPaths(tool, text)) || runsByItself(tool, text);
+  if (FILE_TOOLS.has(tool)) return hasCriticalRisk(...changedPaths(tool, text, links)) || runsByItself(tool, text, links);
   // The values as they are too: JSON writes a line break or a quote inside one as two characters.
   const texts = [text, ...strings(fields?.map(([, value]) => value))];
   return hasCriticalRiskIn(tool === 'PowerShell' ? 'powershell' : 'any', ...texts) || texts.some((each) => CARD_ONLY.test(each));
 }
 
+type Links = NonNullable<ApprovalRequest['links']>;
+
 /** Whether a file the request changes runs by itself, or decides what does. */
-export function runsByItself(tool: string, text: string): boolean {
-  return FILE_TOOLS.has(tool) && changedPaths(tool, text).some(isSelfRunningPath);
+export function runsByItself(tool: string, text: string, links?: Links): boolean {
+  return FILE_TOOLS.has(tool) && changedPaths(tool, text, links).some(isSelfRunningPath);
 }
 
-/** The files a file tool's request names: in its path field, or each on a line of its own (`fileChangeRequest` in codexProtocol.ts). */
-function changedPaths(tool: string, text: string): string[] {
+/** The files a file tool's request names: in its path field, or each on a line of its own (`fileChangeRequest` in codexProtocol.ts). And where a link leads. */
+function changedPaths(tool: string, text: string, links: Links = []): string[] {
   const fields = requestFields(tool, text);
-  if (fields) return strings(fields.filter(([name]) => name.endsWith('_path')).map(([, value]) => value));
-  return [...text.matchAll(/^(?:Create or replace|Delete|Edit) (.+)$/gm)]
-    .flatMap(([, named]) => named.replace(/ \(created or replaced\)$/, '').split(' → ').map((path) => path.replace(/^"|"$/g, '')));
+  const real = links.map((link) => link.leadsTo);
+  if (fields) return real.concat(strings(fields.filter(([name]) => name.endsWith('_path')).map(([, value]) => value)));
+  return real.concat([...text.matchAll(/^(?:Create or replace|Delete|Edit) (.+)$/gm)]
+    .flatMap(([, named]) => named.replace(/ \(created or replaced\)$/, '').split(' → ').map((path) => path.replace(/^"|"$/g, ''))));
 }
 
 /** Every string inside a value; `names`: what its fields are called as well. */
@@ -71,7 +74,7 @@ function strings(value: unknown, names = false): string[] {
 
 // --- what is said about it -------------------------------------------------
 
-const KNOWN: ReadonlySet<string> = new Set<keyof ApprovalRequest>(['tool', 'text', 'complete', 'incomplete', 'unsandboxed', 'commandChars', 'bytes', 'digest']);
+const KNOWN: ReadonlySet<string> = new Set<keyof ApprovalRequest>(['tool', 'text', 'complete', 'incomplete', 'unsandboxed', 'commandChars', 'links', 'bytes', 'digest']);
 
 /** Why the text may not be all of it, a sentence each. A reason or a field this window does not know counts as one. */
 export function requestNotes(request: ApprovalRequest): string[] {
@@ -332,6 +335,9 @@ function Field({ name, label, kind, children }: { name: string; label: React.Rea
   );
 }
 
+/** The file a link leads to, after the path as it is written. */
+const LeadsTo = ({ path }: { path: string }) => <span data-leads-to>{' → '}<Marked text={path} /></span>;
+
 /**
  * Whether an edit's texts have Windows line ends and no other: the card says so
  * once instead of marking every line. Texts that differ in their line ends keep
@@ -345,7 +351,7 @@ export function windowsLineEnds(tool: string, text: string): boolean {
 }
 
 /** Memoized: the card draws again for its timer and its buttons, a long text does not. */
-export const RequestText = memo(function RequestText({ tool, text, commandChars, plainLineEnds = false }: { tool: string; text: string; commandChars?: number; plainLineEnds?: boolean }) {
+export const RequestText = memo(function RequestText({ tool, text, commandChars, links, plainLineEnds = false }: { tool: string; text: string; commandChars?: number; links?: Links; plainLineEnds?: boolean }) {
   const fields = useMemo(() => requestFields(tool, text), [tool, text]);
   // The command, then what goes with it, apart: a line of a command can read like a field.
   if (commandChars !== undefined) {
@@ -356,7 +362,14 @@ export const RequestText = memo(function RequestText({ tool, text, commandChars,
       </>
     );
   }
-  if (!fields) return <Marked text={text} breaks={SHELLS.has(tool)} />;
+  if (!fields) {
+    return (
+      <>
+        {links?.map(({ path, leadsTo }) => <Field key={path} name="link" label={S.fieldFile}><Marked text={path} /><LeadsTo path={leadsTo} /></Field>)}
+        <Marked text={text} breaks={SHELLS.has(tool)} />
+      </>
+    );
+  }
   // The agent chooses the order of its fields. What a long text is for, or goes to, stands above it.
   const ordered = fields.map((field) => ({ field, at: fieldRank(tool, field) })).sort((a, b) => a.at - b.at).map(({ field }) => field);
   // A map: a field can have any name, `constructor` too, and one named like a label here (`File`) keeps its quotes.
@@ -373,6 +386,7 @@ export const RequestText = memo(function RequestText({ tool, text, commandChars,
           <Field key={name} name={name} kind={kind} label={label ?? <Marked text={known.size === 0 && /^[\w.-]+$/.test(name) ? name : JSON.stringify(name)} />}>
             <Marked text={ended ? shown.slice(0, -1) : shown} breaks={typeof given === 'string' && !FILE_TOOLS.has(tool)} />
             {ended && <span data-hidden-char>{'\u21b5'}</span>}
+            {name.endsWith('_path') && links?.filter((link) => link.path === given).map((link) => <LeadsTo key={link.path} path={link.leadsTo} />)}
           </Field>
         );
       })}
