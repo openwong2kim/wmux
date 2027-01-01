@@ -169,6 +169,43 @@ describe('what is new on a page', () => {
     expect(agreed(look('Seats left: 8'), look('Seats left: 8'))?.fresh.size).toBe(1);
   });
 
+  it('of a part two looks agree on a new line wherever it stood, and on a line that only moved when it moved to one place', () => {
+    const rule: PageRule = { ...whole, part: 'P' };
+    const both = (was: string[], a: string[], b: string[]) => {
+      const sure = agreed(difference(rule, { part: was }, a)!, difference(rule, { part: was }, b)!);
+      return sure && { fresh: [...sure.fresh.values()].map((f) => f.line), now: applied(was, sure) };
+    };
+    // Below an advertisement that comes and goes.
+    expect(both(['P', 'ad one', 'X'], ['P', 'News', 'ad two', 'X'], ['P', 'News', 'ad one', 'X'])).toEqual({ fresh: ['News'], now: ['P', 'News', 'ad one', 'X'] });
+    expect(both(['P', 'A', 'B', 'C', 'D'], ['P', 'B', 'C', 'D', 'A'], ['P', 'B', 'C', 'A', 'D'])).toBeNull();
+    expect(both(['P', 'A', 'B', 'C', 'D'], ['P', 'B', 'C', 'D', 'A'], ['P', 'B', 'C', 'D', 'A'])).toEqual({ fresh: ['A'], now: ['P', 'B', 'C', 'D', 'A'] });
+    // It took the place of a line that one look still found.
+    expect(both(['P', 'left: 1'], ['P', 'left: 1', 'left: 2'], ['P', 'left: 2'])).toEqual({ fresh: ['left: 2'], now: ['P', 'left: 1', 'left: 2'] });
+    const words = ['a', 'b', 'c', 'left: 1', 'left: 2', 'left: 3', '$5', '$6'];
+    let seed = 11;
+    const some = () => ['P', ...Array.from({ length: 9 }, () => { seed = (seed * 48271) % 2147483647; return words[seed % words.length]; })].slice(0, 3 + (seed % 8));
+    for (let i = 0; i < 3_000; i++) {
+      const [was, a, b] = [some(), some(), some()];
+      const [da, db] = [difference(rule, { part: was }, a), difference(rule, { part: was }, b)];
+      if (!da || !db) continue;
+      const sure = agreed(da, db);
+      const now = sure ? applied(was, sure) : was;
+      for (const line of a) if (b.includes(line) && (was.includes(line) || sure)) expect(now, JSON.stringify([was, a, b])).toContain(line);
+      for (const line of now) expect([...was, ...b]).toContain(line);
+      const same = agreed(db, db);
+      expect(applied(was, same!)).toEqual(b);
+    }
+  });
+
+  it('of a long part, a line that did not change is not new', () => {
+    const rule: PageRule = { ...whole, part: 'P' };
+    const at = (n: number) => ['P', `first ${n}`, ...Array.from({ length: 3_000 }, (_, i) => `${i}`), `last ${n}`];
+    const look = (n: number) => difference(rule, { part: at(1) }, at(n))!;
+    expect([...look(2).fresh.values()].map((f) => f.line)).toEqual(['first 2', 'last 2']);
+    expect(agreed(look(2), look(3))).toBeNull();
+    expect(applied(at(1), look(2))).toEqual(at(2));
+  });
+
   it('a line is forgotten 30 days after it was last there', () => {
     const one = remembered(whole, undefined, ['A', 'B'], 0);
     const month = remembered(whole, one, ['A'], 30 * DAY);
@@ -534,6 +571,42 @@ describe('PageWatch', () => {
     for (let i = 1; i < sent.length; i++) expect(sent[i].at - sent[i - 1].at).toBeGreaterThanOrEqual(PAGE_WATCH.HOST_GAP_MS);
   });
 
+  it('where a redirect led an hour ago is not where it leads now', async () => {
+    const r = rig();
+    const sent: string[] = [];
+    const w = r.make();
+    let day = 1;
+    (w as unknown as { deps: PageWatchDeps }).deps.fetch = (async (start: string, d: { mayFollow: (u: string) => boolean }) => {
+      sent.push(start);
+      return start !== URL_ || d.mayFollow(`${URL_}/day-${day}`) ? r.state.page : down('elsewhere');
+    }) as never;
+    await w.look();
+    day = 2;
+    await r.after(8 * HOUR, w);
+    await r.after(MIN, w);
+    expect([sent, w.view(ID)?.lines]).toEqual([[URL_, URL_, `${URL_}/day-2`], 2]);
+  });
+
+  it('a change that waits for the next day is over when a turn it was handed to posts late', async () => {
+    const told: number[] = [];
+    const r = rig(whole, { posted: (_id, dueAts) => dueAts.some((t) => told.includes(t)) });
+    await r.w.look();
+    for (let i = 0; i < PAGE_WATCH.WAKES_A_DAY; i++) {
+      await r.after(HOUR);
+      await r.turn(`A\nB\nNews ${'abcdef'[i]}`);
+      await r.end(i < PAGE_WATCH.WAKES_A_DAY - 1 ? 'done' : 'interrupted');
+    }
+    expect(r.wakes).toHaveLength(PAGE_WATCH.WAKES_A_DAY);
+    await r.after(PAGE_WATCH.AGAIN_MS);
+    await r.after(PAGE_WATCH.AGAIN_MS);
+    expect([r.said, r.w.view(ID)?.waiting]).toEqual([['busy'], true]);
+    told.push((r.wakes.at(-1)!.reason as { dueAt: number }).dueAt);
+    await r.after(MIN);
+    expect(r.w.view(ID)?.waiting).toBeUndefined();
+    await r.after(DAY);
+    expect(r.wakes).toHaveLength(PAGE_WATCH.WAKES_A_DAY);
+  });
+
   it('a look the owner asks for is no second look before its two minutes', async () => {
     const r = rig();
     await r.w.look();
@@ -577,6 +650,19 @@ describe('PageWatch', () => {
     await r.after(DAY, again);
     await r.after(PAGE_WATCH.CONFIRM_MS, again);
     expect([r.wakes.length, again.view(ID)?.word]).toEqual([1, false]);
+  });
+
+  it('a word that is waited for may go with the news it stood in, and is told when it comes again', async () => {
+    const r = rig({ ...whole, word: 'earthquake' });
+    const news = (w: string) => `${MENU}\n${[...'abcdefghijkl'].map((c) => `${w} ${c}`).join('\n')}`;
+    r.state.page = page(news('Monday'));
+    await r.w.look();
+    await r.turn(`${news('Tuesday')}\nAn earthquake`);
+    await r.end();
+    await r.turn(news('Wednesday'));
+    expect([r.wakes.length, r.w.view(ID)?.trouble, r.w.view(ID)?.word]).toEqual([1, undefined, false]);
+    await r.turn(`${news('Thursday')}\nAnother earthquake`);
+    expect(r.wakes).toHaveLength(2);
   });
 
   it('news on a page whose list is all new, below the same menu, is still news', async () => {
