@@ -67,6 +67,7 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
   const rooms = new RoomWriter({ dir: path.join(home, 'factory', 'rooms'), now: () => clock, log: () => undefined });
   const prompts: string[] = [];
   let turns = 0;
+  let writing = 0;
   const adapter = (botId: string): BrainAdapter => {
     let stop = (): void => undefined;
     return {
@@ -75,6 +76,9 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
       async *send(text: string): AsyncIterable<BrainEvent> {
         prompts.push(text);
         turns += 1;
+        // No turn is as short as a write.
+        writing += 1;
+        await queue.flush().finally(() => { writing -= 1; });
         const say = (title: string): void => {
           opts.onPost?.();
           const r = rooms.post({ workspaceId: 'ws-1', threadId: dmThreadId(botId), kind: 'report', actor: { kind: 'bot', workspaceId: 'ws-1', botId }, title });
@@ -126,7 +130,7 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
   const flush = async (): Promise<void> => { await bots.flush(); await routines.flush(); if (queue.list().length > 0) await queue.flush(); };
   const off = async (): Promise<void> => { runtime.dispose(); watch.dispose(); routines.dispose(); await ticks(); await flush(); await sessions.flush(); };
   offs.push(off);
-  const begins = async (): Promise<void> => { for (let i = 0; i < 4; i++) { for (const fn of held.splice(0)) fn(); await ticks(); } };
+  const begins = async (): Promise<void> => { for (let i = 0; i < 4; i++) { for (const fn of held.splice(0)) fn(); do await ticks(); while (writing > 0); } };
   const round = async (): Promise<void> => {
     await watch.look();
     await flush();
