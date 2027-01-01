@@ -16,6 +16,7 @@ import type { BundleOffer, BundleSend } from '../../../daemon/a2aRemote/bundleOu
 import { headlessTreeId } from '../../../daemon/a2aRemote/headlessStarter';
 import type { HeadlessStartRecordV1 } from '../../../daemon/a2aRemote/headlessStartStore';
 import { BUNDLE_IMPORT_GIT_FLOOR, importBundle } from '../bundleImport';
+import { gitMissing, skipWithout } from '../../../test-utils/missingTool';
 import { trackedTempDir } from '../../../test-utils/trackedTempDir';
 
 const ASKER = '0f1e2d3c-4b5a-4968-8776-655443322110' as HostId;
@@ -23,11 +24,11 @@ const BOX = '1f1e2d3c-4b5a-4968-8776-655443322111' as HostId;
 const SPAWN = 'sp-11111111-2222-4333-8444-555555555555';
 const ORIGIN = 'github.com/o/r';
 
-/** The import as shipped; a runner whose git is below its floor fails here, by that name. */
+/** The import as shipped; a git below its floor skips the test here, by that name (and fails it on GitHub Actions). */
 async function importOnRunner(input: Parameters<typeof importBundle>[0]): ReturnType<typeof importBundle> {
   const res = await importBundle(input);
   if (!res.ok && res.reason === 'git-too-old') {
-    throw new Error(`below floor: this runner's ${execFileSync('git', ['--version'], { encoding: 'utf8' }).trim()} is older than the bundle import's floor ${BUNDLE_IMPORT_GIT_FLOOR.join('.')}`);
+    skipWithout(gitMissing(BUNDLE_IMPORT_GIT_FLOOR));
   }
   return res;
 }

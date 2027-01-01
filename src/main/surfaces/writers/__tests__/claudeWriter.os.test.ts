@@ -8,6 +8,7 @@ import { readInventory } from '../../inventory';
 import { ConfigChangedError, SurfacesStore } from '../../safeWrite';
 import type { WriterDeps } from '../types';
 import type { SurfaceItem } from '../../../../shared/tokenUsage/surfaceTypes';
+import { ignoresFileModes, skipWithout } from '../../../../test-utils/missingTool';
 
 // Real files on disk, several applies per test: slow Windows runners need more than vitest's 5 s.
 vi.setConfig({ testTimeout: 30_000 });
@@ -19,6 +20,7 @@ vi.setConfig({ testTimeout: 30_000 });
  * Returns the function that undoes both.
  */
 function makeUnwritable(file: string): () => void {
+  skipWithout(ignoresFileModes());
   const dir = path.dirname(file);
   fs.chmodSync(file, 0o444);
   if (process.platform !== 'win32') fs.chmodSync(dir, 0o555);

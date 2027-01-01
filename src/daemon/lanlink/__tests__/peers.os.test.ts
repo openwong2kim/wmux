@@ -6,6 +6,7 @@ import path from 'node:path';
 import { PeerStore, isPeerFile, IDLE_KEY_HARDEN_DELAY_MS, LOAD_RETRY_MS, PEER_BURN_THRESHOLD, PEER_CAP, type PeerRecord, type PeerStoreOptions } from '../peers';
 import type { PairResult } from '../pairing';
 import type { HardenOutcome } from '../../../shared/security';
+import { ignoresFileModes, skipWithout } from '../../../test-utils/missingTool';
 import { deliberateSleep } from '../../../test-utils/waitFor';
 
 // Test seam: skip the win32 owner-DACL rewrite.
@@ -102,6 +103,7 @@ describe('peers — per-peer store', () => {
     // — a failed atomic write, which leaves no primary file at all because the
     // previous one was already renamed to .bak.
     it.skipIf(process.platform === 'win32')('keeps no peer when the atomic write itself throws', () => {
+      skipWithout(ignoresFileModes());
       const s = store();
       const peerDir = path.join(dir, 'lanlink');
       fs.chmodSync(peerDir, 0o500); // r-x: no temp file can be created

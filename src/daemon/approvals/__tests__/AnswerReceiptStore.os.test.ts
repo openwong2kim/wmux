@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AnswerReceiptStore, ANSWER_RECEIPT_RETENTION_MS, receiptHash } from '../AnswerReceiptStore';
+import { ignoresFileModes, skipWithout } from '../../../test-utils/missingTool';
 
 let dir: string;
 const BODY = receiptHash(['ap-1', { action: 'approve' }]);
@@ -52,6 +53,7 @@ describe('AnswerReceiptStore', () => {
 
   it('a final result that cannot reach disk reads back as uncertain, never done', async () => {
     if (process.platform === 'win32') return;
+    skipWithout(ignoresFileModes());
     const store = new AnswerReceiptStore(dir);
     await store.begin('device:d1', 'answer-0000000001', 'ap-1', BODY);
     fs.chmodSync(dir, 0o500);

@@ -80,9 +80,12 @@ export type Mode = (typeof MODES)[number];
  * skipped while the job stayed green. The GitHub Windows and macOS runners
  * ship Chrome and a display, so both modes must run there; the Linux runner
  * has Chrome but no display, so only headless is required.
+ *
+ * GITHUB_ACTIONS, not CI: coding agents and containers set CI=1 on machines
+ * that were never promised a Chrome, and 152 tests failed on one of them.
  */
 export function requiredOnThisRunner(mode: Mode): boolean {
-  if (!process.env.CI) return false;
+  if (process.env.GITHUB_ACTIONS !== 'true') return false;
   if (process.platform === 'win32' || process.platform === 'darwin') return true;
   return mode.headless;
 }

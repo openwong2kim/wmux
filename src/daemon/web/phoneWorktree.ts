@@ -50,7 +50,7 @@ const KILL_GRACE_MS = 2_000;
 /** Worktree creations running at once (their own budget, not the shared read slots). */
 export const PHONE_WORKTREE_MAX_JOBS = 2;
 /** `check-attr --source` needs git 2.40. */
-const MIN_GIT: readonly [number, number] = [2, 40];
+export const MIN_GIT: readonly [number, number] = [2, 40];
 const OID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const IN_PROGRESS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer'];
 /** Under `wmuxDir`: an empty hooks directory and an empty attributes file. */

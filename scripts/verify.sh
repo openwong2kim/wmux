@@ -80,7 +80,9 @@ fi
 # exported for the test stages below. The check compares mtimes: the core's
 # binary against the newest Rust input. A named core that is missing or stale,
 # or a stale one found here, stops the gate. No core at all only warns: just
-# the real-PTY suites need one, and they fail on their own without it.
+# the real-PTY suites need one, and they fail on their own without it: some skip
+# elsewhere (src/test-utils/missingTool.ts), but not under WMUX_REQUIRE_TEST_TOOLS.
+export WMUX_REQUIRE_TEST_TOOLS=1
 echo "verify: terminal core"
 terminal_core="$(node -e '
 const fs = require("fs");

@@ -51,6 +51,7 @@ vi.mock('../../../../shared/ShellDetector', () => ({
 import * as electron from 'electron';
 import { registerShellHandlers } from '../shell.handler';
 import { IPC } from '../../../../shared/constants';
+import { ignoresFileModes, skipWithout } from '../../../../test-utils/missingTool';
 
 const handlers = (electron as unknown as { __handlers: Map<string, (...a: unknown[]) => unknown> }).__handlers;
 const openPath = (electron as unknown as { __openPath: ReturnType<typeof vi.fn> }).__openPath;
@@ -273,6 +274,7 @@ describe('shell.handler — SHELL_OPEN_PATH', () => {
 
     // A folder the user cannot search: realpath fails with EACCES, not ENOENT.
     it.skipIf(process.platform === 'win32')('refuses when the real path cannot be resolved for a reason other than a missing file', async () => {
+      skipWithout(ignoresFileModes());
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'openpath-locked-'));
       const locked = path.join(dir, 'locked');
       try {

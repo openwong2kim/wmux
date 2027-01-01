@@ -16,6 +16,7 @@ import { captureProcessTree, matchesRecordedStart, recordedStartOf, treeKillRefu
 import { buildWebPaneEnv } from '../../web/webPaneEnv';
 import { isCredentialEnvKey } from '../../../shared/envFilter';
 import { toResumeCommand } from '../../../shared/agentResume';
+import { coreMissing, skipWithout } from '../../../test-utils/missingTool';
 import { waitFor } from '../../../test-utils/waitFor';
 import { snapshotTree } from '../headlessProcs';
 import { createHeadlessSessions, HEADLESS_REPLAY_LINE } from '../headlessSessions';
@@ -122,6 +123,7 @@ describe.skipIf(!posix)('the headless pane port, for real', () => {
   }
 
   async function start(p: HeadlessSessionPort): Promise<{ id: string; uuid: string; rootPid: number; rootStart: string; child: number }> {
+    skipWithout(coreMissing());
     const uuid = crypto.randomUUID();
     const id = `hl-${uuid}`;
     const agentBin = await p.resolveAgent('claude');

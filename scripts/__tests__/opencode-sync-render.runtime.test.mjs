@@ -13,6 +13,7 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import http from 'http';
 import { expect, it } from 'vitest';
+import { chromeForRuntimeSuite } from '../../src/test-utils/runtimeChrome.ts';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright-core');
@@ -115,7 +116,12 @@ const pageHtml = `<!doctype html>
   };
 <\/script>`;
 
-it('paints completed synchronized frames while OpenCode-style output remains active', async () => {
+// Windows is wmux's supported contributor platform and ships Edge, so a fresh
+// clone does not need a separate Playwright browser download. Elsewhere it is
+// the Chrome of the other runtime suites, and the test skips without one.
+const installed = process.platform === 'win32' ? { channel: 'msedge' } : { executablePath: chromeForRuntimeSuite() };
+
+it.skipIf(!installed.channel && !installed.executablePath)('paints completed synchronized frames while OpenCode-style output remains active', async () => {
   const server = http.createServer((_request, response) => {
     response.setHeader('Content-Type', 'text/html');
     response.end(pageHtml);
@@ -124,13 +130,8 @@ it('paints completed synchronized frames while OpenCode-style output remains act
   try {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
-    // Windows is wmux's supported contributor platform and ships Edge, so a
-    // fresh clone does not need a separate Playwright browser download.
-    const channel = process.platform === 'win32'
-      ? 'msedge'
-      : process.env.CI ? 'chrome' : undefined;
     browser = await chromium.launch({
-      channel,
+      ...installed,
       args: ['--enable-unsafe-swiftshader'],
       // Bound the one unbounded step. Everything after this — the probe's
       // waits — is capped at 10 s, so a hung launch should fail here with a
