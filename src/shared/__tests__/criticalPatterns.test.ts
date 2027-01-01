@@ -219,13 +219,38 @@ describe('git push -f, git branch -D, git clean and writes to a disk', () => {
   });
 });
 
+describe('deletes in cloud storage, and a grouped -f of git push', () => {
+  it('count as destructive', () => {
+    for (const cmd of [
+      'aws s3 sync build/ s3://shop-releases/ --delete', 'aws s3 sync --delete . s3://b', 'aws --profile prod --region=eu-west-1 s3 sync a s3://b --delete', 'aws s3 sync a s3://b \\\n  --exclude "*.map" \\\r\n  --delete',
+      'aws s3 rm s3://b/old --recursive', 'aws s3 rm --recursive s3://b', 'aws s3 rm s3://b --recursive # not a --dryrun',
+      'gsutil -m rm -r gs://b/old', 'gsutil rm -rf gs://b', 'gsutil -m rm -af -R gs://b', 'gsutil -o "a=b" -m rm -r gs://b', 'cd x && gsutil rm gs://b/** -r',
+      'rclone sync ./build r:site', 'rclone delete r:old', 'rclone purge "r:old"', 'rclone --config x.conf -v sync /a /b', 'rclone purge $REMOTE', 'rclone purge r:old --dry-run=false', 'rclone purge r:old # --dry-run',
+      'git push -uf origin main', 'git push origin main -fu', 'git push -qfu', 'git clean -fdx # no -n',
+    ]) {
+      expect(hasCriticalRisk(cmd), cmd).toBe(true);
+    }
+  });
+
+  it('leave the harmless neighbours alone', () => {
+    for (const cmd of [
+      'aws s3 sync build/ s3://b', 'aws s3 sync a s3://b --delete --dryrun', 'aws s3 cp a s3://b --recursive', 'aws s3 rm s3://b/one.txt', 'aws s3 ls s3://b --recursive', 'aws s3 sync a s3://b; git branch --delete x', 'aws s3 rm s3://b/a && ls --recursive', 'aws s3 sync a s3://b --delete-marker', 'aws s3 rm s3://b --recursive --dryrun',
+      'gsutil rm gs://b/one', 'gsutil cp -r a gs://b', 'gsutil ls -r gs://b', 'gsutil rm gs://b/one | grep -r x',
+      'rclone copy a r:b', 'rclone ls r:b', 'rclone sync a r:b --dry-run', 'rclone sync a r:b -n', 'rclone purge r:b -vn', 'rclone deletefile r:a', 'rclone sync makes two places the same', 'rclone bisync a r:b', 'rclone sync --help',
+      'git push -u origin main', 'git push -of origin main', 'git push -uq origin main', 'git push -u origin x-uf',
+    ]) {
+      expect(hasCriticalRisk(cmd), cmd).toBe(false);
+    }
+  });
+});
+
 describe('the rows that look for flags later on the line', () => {
-  const COMMAND_END = '(?:[;|\\n\\r\\u2028\\u2029]|(?<!>)&(?!>))';
+  const COMMAND_END = '(?:[;|\\u2028\\u2029]|(?<!\\\\\\r?)[\\n\\r]|(?<!>)&(?!>))';
   // Each row as one regex: the same matches are the contract.
   const AS_REGEX: Record<string, RegExp> = {
     'git push --force': /git\s+push\s+(?:.*--force|-f)\b/i,
     // Up to where the command ends: a separator or a line end, not the `&` of `2>&1`.
-    'git push -f': new RegExp('git(?:(?!END)\\s)+push(?=\\s)(?:(?!END)[^])*(?!END)\\s-f\\b'.replaceAll('END', COMMAND_END), 'i'),
+    'git push -f': new RegExp('git(?:(?!END)\\s)+push(?=\\s)(?:(?!END)[^])*(?!END)\\s-[dnquv46]*f[dnquv46]*\\b'.replaceAll('END', COMMAND_END), 'i'),
     'git clean -f': new RegExp('git(?:(?!END)\\s)+clean(?=\\s)(?:(?!END)[^])*(?!END)\\s(?:-[a-dg-z]*f|--force\\b)'.replaceAll('END', COMMAND_END), 'i'),
     'rm -rf': /\brm\s+(?:.*-r.*-f|-f.*-r|-rf|-fr)\s+/i,
   };
@@ -265,7 +290,7 @@ describe('the rows that look for flags later on the line', () => {
   }, 60_000);
 
   it('match what the regex matched, for long mixed texts', () => {
-    const parts = ['rm ', 'RM\t', 'arm ', 'git push ', 'Git  clean ', 'rm', 'git', 'push', 'clean', '-r', '-R', '-f', '-F', '-rf', '-fr', '--force', '--forced', '--force-with-lease',
+    const parts = ['rm ', 'RM\t', 'arm ', 'git push ', 'Git  clean ', 'rm', 'git', 'push', 'clean', '-r', '-R', '-f', '-F', '-rf', '-fr', '-uf', '-fu', '-of', '\\', '--force', '--forced', '--force-with-lease',
       '-', 'r', 'f', 'x', '_', 'é', ' ', ' ', ' ', ' ', '\t', '\u00a0', '\n', '\r', '\r\n', '\u2028', '\u2029', ';', '&', '|', '>&1', '"', '/'];
     // A fixed sequence, so a failure repeats.
     let seed = 20_270_101;
@@ -295,6 +320,8 @@ describe('the rows that look for flags later on the line', () => {
       'git '.repeat(100_000), `git${' '.repeat(400_000)}`, 'DROP '.repeat(100_000), 'DELETE '.repeat(50_000), 'TRUNCATE '.repeat(50_000),
       'npm '.repeat(100_000), 'terraform '.repeat(40_000), 'kubectl '.repeat(50_000), 'remove-item '.repeat(30_000), `ri ${'-'.repeat(400_000)}`, 'cmd /c '.repeat(1_000),
       `git push ${'x '.repeat(300_000)}`, 'git push x;'.repeat(50_000), 'git branch '.repeat(50_000), 'mkfs '.repeat(100_000), `mkfs${' '.repeat(400_000)}`, `mkfs.${'mkfs-'.repeat(100_000)}`,
+      'aws '.repeat(100_000), 'aws --a '.repeat(50_000), 'aws --a x-aws '.repeat(50_000), `aws --a=${'x-aws'.repeat(80_000)}`, `aws${' '.repeat(400_000)}`, 'aws s3 sync '.repeat(40_000), `aws s3 sync ${'--deleted '.repeat(50_000)}`, `aws s3 rm ${'# '.repeat(200_000)}--recursive --dryrun`,
+      'gsutil -m '.repeat(50_000), `gsutil rm ${'-af '.repeat(100_000)}`, `gsutil rm -${'a'.repeat(400_000)}`, 'rclone -v x '.repeat(40_000), 'rclone sync '.repeat(40_000), `rclone sync ${'x-'.repeat(200_000)}`, `rclone sync a: -${'v'.repeat(400_000)}`, `git push -${'u'.repeat(400_000)}`, '\\\n'.repeat(200_000),
       'dd '.repeat(200_000), `dd ${'of=/dev/null '.repeat(50_000)}`, '> '.repeat(300_000), `>${' '.repeat(400_000)}`, '&'.repeat(400_000),
     ];
     for (const text of long) {
