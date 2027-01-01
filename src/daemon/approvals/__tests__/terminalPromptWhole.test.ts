@@ -100,7 +100,7 @@ describe('a dialog with cells the read could not see', () => {
   const { tool, input } = SHORT.calls[0]!;
   /** The screen with `text` in the row holding `at` unseen. */
   const unseen = (at: string, text: string) => {
-    const i = ROWS.findIndex((row) => row.includes(at));
+    const i = ROWS.findLastIndex((row) => row.includes(at));
     expect(i).toBeGreaterThanOrEqual(0);
     const marked = ROWS.map((row, j) => (j !== i ? row : text && row.includes(text) ? row.replace(text, UNKNOWN_CELL.repeat(text.length)) : `${row.padEnd(50)}${UNKNOWN_CELL}`));
     return { rows: marked.map((row) => row.split(UNKNOWN_CELL).join(' ').trimEnd()), unknown: marked };
@@ -214,13 +214,14 @@ describe('every recorded question', () => {
   const files = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true })
     .flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : e.name.endsWith('.json') ? [path.join(dir, e.name)] : []));
 
-  it('is no permission dialog and no plan, so its own card is never ended by one', () => {
+  it('reads as a question, never as a permission dialog or a plan, so its card stays answerable', () => {
     let seen = 0;
     for (const file of files(path.join(__dirname, 'fixtures'))) {
       const d = JSON.parse(fs.readFileSync(file, 'utf8')) as { cols?: number; screen?: string[]; frames?: Array<{ screen: string[] }> };
       for (const rows of [d.screen, ...(d.frames ?? []).map((f) => f.screen)]) {
-        if (!rows || !Array.isArray(rows) || parseAskPicker(rows) === null) continue;
+        if (!rows || !Array.isArray(rows) || !rows.some((row) => /^ *(?:❯ *)?\d+\. +(?:\[.\] )?Type something/.test(row))) continue;
         seen++;
+        expect(parseAskPicker(rows)?.view, file).toBe('question');
         const opts = d.cols ? { cols: d.cols } : {};
         expect(parseTerminalPrompt(rows, opts)?.active ?? false, file).toBe(false);
         expect(parsePlanPrompt(rows, opts)?.active ?? false, file).toBe(false);
