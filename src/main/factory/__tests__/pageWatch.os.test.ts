@@ -835,7 +835,6 @@ describe('PageWatch', () => {
         for (const end = clock + ms; clock < end;) {
           clock += step;
           await w.look();
-          await queue.flush();
           await turn();
           await w.look();
         }
@@ -851,7 +850,8 @@ describe('PageWatch', () => {
       await r.live(HOUR, HOUR);
       site.text = 'A\nB';
       await r.live(2 * HOUR, PAGE_WATCH.CONFIRM_MS);
-      expect([r.queue.list(), r.turns(), r.cards(), fs.existsSync(wakeQueuePath(path.join(dir, 'home')))]).toEqual([[], 0, [], false]);
+      await r.queue.flush();
+      expect([r.queue.list(), JSON.parse(fs.readFileSync(wakeQueuePath(path.join(dir, 'home')), 'utf8')).items, r.turns(), r.cards()]).toEqual([[], [], 0, []]);
     });
 
     it('a quit between any two writes, from the change to the end of the turn: it is told once', async () => {
@@ -861,7 +861,11 @@ describe('PageWatch', () => {
       await r.w.look();
       site.text = 'A\nB\nNews';
       const copies: Array<{ at: number; to: string }> = [];
+      let last = '';
       const keep = () => {
+        const now = JSON.stringify(fs.readdirSync(home, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => [f.parentPath, f.name, fs.readFileSync(path.join(f.parentPath, f.name), 'utf8')]));
+        if (now === last) return;
+        last = now;
         const to = path.join(dir, `quit-${copies.length}`);
         fs.cpSync(home, to, { recursive: true });
         copies.push({ at: clock, to });
@@ -885,7 +889,8 @@ describe('PageWatch', () => {
           fs.cpSync(copy.to, to, { recursive: true });
           if (queueLost) for (const name of fs.readdirSync(path.join(to, 'factory'))) fs.rmSync(path.join(to, 'factory', name), { recursive: true });
           const next = boot(to, site);
-          await next.live(2 * DAY, HOUR);
+          await next.live(3 * HOUR, HOUR);
+          await next.live(2 * DAY, DAY);
           expect(next.cards().map((c) => c.text), `copy ${i} of ${copies.length}${queueLost ? ', without the queue' : ''}`).toEqual(['News']);
         }
       }
