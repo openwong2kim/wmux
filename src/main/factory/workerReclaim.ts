@@ -60,6 +60,7 @@
 // stopped again the same way (createResumedIdleSweep), resumable once more.
 
 import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from './keyPermits';
+import { planAddFiles, runAddFiles } from './taskFiles';
 import { holderInputsChanged } from './holderInputs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1597,6 +1598,8 @@ export type WorkerResumeResult =
        *  was cleared). */
       workspaceId: string;
       messageDelivered?: boolean;
+      /** What the message's `add files:` line did (taskFiles.ts). */
+      note?: string;
     }
   | { ok: false; code: WorkerResumeCode; message: string; /** no_slot: the agent cap in force. */ cap?: number };
 
@@ -1709,6 +1712,11 @@ export interface WorkerResumePorts {
    *  bot's message from such a wake goes only to a task recorded as started
    *  from outside text. */
   senderTainted?: (botId: string) => boolean;
+  /** The task's ledger row, for the files it may change. */
+  row?: (taskId: string) => LedgerEntry | null;
+  /** Let the task change these files too (TaskLedger.addFiles); why not, or
+   *  null. */
+  addFiles?: (taskId: string, files: readonly string[]) => Promise<string | null>;
   /** The owner's yes a bot's words need (keyAsk.ts askWorkerWords). Absent: none. */
   noteFolders?: (taskId: string, folders: readonly string[]) => Promise<boolean>;
   askWords?: (botId: string, taskId: string, text: string) => { permit: string } | { why: string } | null;
@@ -1720,6 +1728,11 @@ export interface WorkerResumePorts {
   /** Whether the owner stopped this task (Stop, or bots switched off): a
    *  bot does not start its worker again. Absent: never. */
   stoppedByOwner?: (taskId: string) => boolean;
+  /** Why the task waits for the owner's answer (gateStop.ts gateStopRefusal),
+   *  or null: a bot does not start its worker again. Absent: never. */
+  gateStopped?: (taskId: string) => string | null;
+  /** The owner resumed the worker: that answers such a stop. */
+  ownerResumed?: (taskId: string) => void;
 }
 
 /** Tasks whose resume is being typed now, or whose workspace is being
@@ -1774,6 +1787,10 @@ export async function resumeWorker(
 ): Promise<WorkerResumeResult> {
   if (resuming.has(taskId)) return refuse('busy', 'this worker is being resumed already');
   if (clearing.has(taskId)) return refuse('busy', 'this worker\'s pane is being closed; try again in a moment');
+  // Judged with the wake that asks: another may run once the worker is up.
+  const plan = by.kind === 'bot' && message
+    ? planAddFiles(ports.row?.(taskId) ?? null, message, ports.senderTainted?.(by.botId) === false && ports.senderConversationTainted?.(by.botId) === false)
+    : null;
   resuming.add(taskId);
   // The task's folder is held for the resume: a cleanup cannot remove it
   // between the checks below and the worker's pane opening in it.
@@ -1807,7 +1824,8 @@ export async function resumeWorker(
     // Spent by the words, not by the start: those that did not get in may go as
     // a message under the same yes.
     if (r.ok && r.messageDelivered === true) spendKeyPermit(yes.permit);
-    return r;
+    if (!plan || !r.ok || r.messageDelivered !== true) return r;
+    return { ...r, note: await runAddFiles(plan, yes.permit !== null, ports.addFiles && ((files) => ports.addFiles!(taskId, files))) };
   } finally {
     giveBackKeyPermit(yes.permit);
     unbook();
@@ -1864,12 +1882,19 @@ async function resumeOnce(
   stillOk: (() => string | null) | undefined,
   yes: { permit: string | null },
 ): Promise<WorkerResumeResult> {
+  if (by.kind === 'bot' && ports.gateStopped) {
+    // Asked again at the launch and at the message: its gate may end meanwhile.
+    const ok = stillOk;
+    stillOk = () => ports.gateStopped?.(taskId) ?? ok?.() ?? null;
+  }
   const rec = ports.store.get(taskId);
   if (!rec) return refuse('not_reclaimed', 'this task\'s worker was not stopped by wmux, so there is nothing to resume');
   if (by.kind === 'bot' && rec.botId !== by.botId) return refuse('not_yours', 'a bot resumes only the workers of tasks it started');
   if (by.kind === 'bot' && ports.stoppedByOwner?.(taskId) === true) {
     return refuse('not_now', 'the owner stopped this task; its worker is not started again by a bot');
   }
+  const waits = by.kind === 'bot' ? ports.gateStopped?.(taskId) ?? null : null;
+  if (waits) return refuse('not_now', waits);
   if (rec.state === 'resumed') return refuse('already_running', 'this worker was resumed already');
   if (rec.state === 'stopping') return refuse('busy', 'this worker is still being stopped; try again in a moment');
   // Read in the same tick as the request: a stop of resumed workers from
@@ -2122,6 +2147,7 @@ async function launched(
     /* best effort: the folder stays kept */
   }
   onLaunched?.();
+  if (by.kind === 'owner') ports.ownerResumed?.(rec.taskId);
   try {
     const task = lifecycleCardTask(rec.title, rec.taskId);
     ports.note?.(rec.ownerWorkspaceId, recLifecycleThread(rec), `Worker resumed: ${task}`, `${by.kind === 'owner' ? 'The owner' : 'The bot'} resumed the same conversation ${where === 'folder' ? 'in the task folder' : 'in a new pane in the task worktree'}.`, { code: 'worker.resumed', args: { by: by.kind, where, title: task } }, rec.taskId, recLifecycleLink(rec));

@@ -97,7 +97,7 @@ import {
   type HandoffStatus,
   type Party,
 } from '../../shared/handoff';
-import { GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, groupThreadGroup, parseThreadId, type CardMarks, type RoomCard, type ThreadId } from '../../shared/room';
+import { GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, groupThreadGroup, parseThreadId, type CardMarks, type CardNotice, type RoomCard, type ThreadId } from '../../shared/room';
 import { GROUP_ROUND_LIMITS } from '../../shared/botGroupProtocol';
 import { humanCardIdOfRun } from './humanMessage';
 import { untrackedGuest, type GuestProvenance, type TaintMark } from './wakeTaint';
@@ -115,6 +115,7 @@ import {
 } from '../deck/deckDecisionStore';
 import {
   sanitizeCardMarks,
+  sanitizeNotice,
   appendJsonLines,
   capBody,
   emitHumanCorrection,
@@ -315,6 +316,7 @@ export function parseHandoff(raw: unknown): Handoff | null {
   const refs = sanitizeRefs(p?.refs);
   const options = sanitizeOptions(p?.options);
   const marks = sanitizeCardMarks(h.marks);
+  const notice = sanitizeNotice(h.notice);
   const r = h.refusal as Record<string, unknown> | undefined;
   const refusal = r && oneOf(REFUSAL_CODES, r.code) ? { code: r.code, detail: oneLine(r.detail, 500) } : undefined;
   return {
@@ -340,6 +342,7 @@ export function parseHandoff(raw: unknown): Handoff | null {
     ...(refusal ? { refusal } : {}),
     ...(isClientId(h.clientHandoffId) ? { clientHandoffId: h.clientHandoffId } : {}),
     ...(h.intro === true && h.kind === 'ask_person' ? { intro: true as const } : {}),
+    ...(h.taskStop === true && h.kind === 'ask_person' ? { taskStop: true as const, ...(notice ? { notice } : {}) } : {}),
     ...(h.kind === 'ask_person' && typeof h.ownerCardId === 'string' && ID_RE.test(h.ownerCardId) ? { ownerCardId: h.ownerCardId } : {}),
     ...(h.kind === 'ask_person' && typeof h.forHop === 'string' && ID_RE.test(h.forHop) ? { forHop: h.forHop } : {}),
     ...(typeof h.guestSourced === 'boolean' ? { guestSourced: h.guestSourced } : {}),
@@ -442,6 +445,9 @@ export interface HandoffRouterOptions {
   /** The taint tracker (wakeTaint.ts), when it runs: sends are marked as
    *  they are made, and a relay's dispatch before it is stored. */
   taint?: () => HandoffTaintPort | null;
+  /** The owner answered a question main asked about a stopped task
+   *  (gateStop.ts), before its bot is woken with the answer. */
+  stopAnswered?: (taskId: string, askId: string) => void;
   now?: () => number;
   log?: (msg: string, err?: unknown) => void;
 }
@@ -1643,7 +1649,7 @@ export class HandoffRouter {
         updatedAt: this.now(),
       };
       if (!surfaceAllows(sender, 'ask_person')) return this.refuse(h, 'surface', 'the bot surface has no ask_person');
-      const replaced = [...this.records.values()].filter((old) => isOpenAsk(old) && old.from.kind === 'bot' && old.from.botId === sender.botId && old.threadId === h.threadId);
+      const replaced = [...this.records.values()].filter((old) => isOpenAsk(old) && !old.taskStop && old.from.kind === 'bot' && old.from.botId === sender.botId && old.threadId === h.threadId);
       const open = [...this.records.values()].filter((r) => isOpenAsk(r) && partyWorkspace(r.from) === sender.workspaceId).length;
       if (open - replaced.length >= HANDOFF_STORE_LIMITS.OPEN_ASKS_PER_WORKSPACE) {
         return this.refuse(h, 'budget', `the workspace already has ${open} open questions`);
@@ -1664,6 +1670,49 @@ export class HandoffRouter {
         threadId: h.threadId,
         ...(raised.busyWith ? { queuedBehind: raised.busyWith } : {}),
       };
+    });
+  }
+
+  /** Main asks the owner for a bot about its stopped task (gateStop.ts):
+   *  nothing of it comes from the wake the bot may be running. Resolves with
+   *  the question's id (the open or answered one with the same `key`, if there
+   *  is one), or null when its card could not be put up. It goes to the task's
+   *  own thread: in the 1:1 or the group the task came from it would hold up
+   *  that conversation's other questions, and any word there would answer it. */
+  askAboutStop(bot: BotBinding, q: { key: string; taskId: string; title: string; body: string; notice: CardNotice; guest: boolean; marks?: CardMarks }): Promise<string | null> {
+    return this.serial(async () => {
+      const all = [...this.records.values()];
+      const prior = all.find((h) => h.taskStop && h.clientHandoffId === q.key && h.from.kind === 'bot' && h.from.botId === bot.botId && (isOpenAsk(h) || h.status === 'answered'));
+      if (prior) return prior.id;
+      const threadId = `task:${q.taskId}` as ThreadId;
+      // Like a newer question of the bot's own: it takes the place of the
+      // open one in the thread.
+      const replaced = all.filter((old) => isOpenAsk(old) && old.from.kind === 'bot' && old.from.botId === bot.botId && old.threadId === threadId);
+      const open = all.filter((r) => isOpenAsk(r) && partyWorkspace(r.from) === bot.workspaceId).length - replaced.length;
+      const title = oneLine(q.title, HANDOFF_STORE_LIMITS.TITLE_MAX);
+      if (!title || open >= HANDOFF_STORE_LIMITS.OPEN_ASKS_PER_WORKSPACE) return null;
+      const from = botParty(bot);
+      const h: Handoff = {
+        version: 1, id: newId('h'), runId: newId('run'), threadId, depth: 0, hopsInRun: 1,
+        from, to: { kind: 'human' }, kind: 'ask_person', taskStop: true, notice: q.notice,
+        attribution: { originator: from, chain: [] }, landing: 'room+phone',
+        payload: { title, body: capBody(q.body, HANDOFF_STORE_LIMITS.BODY_MAX), refs: { taskId: q.taskId } },
+        status: 'queued', clientHandoffId: q.key, guestSourced: q.guest, ...(q.marks ? { marks: q.marks } : {}),
+        createdAt: this.now(), updatedAt: this.now(),
+      };
+      if (!this.put(h)) return null;
+      for (const old of replaced) await this.closeQuietly(old);
+      if ((await this.tryRaise(h)).decision) return h.id;
+      await this.closeQuietly(this.records.get(h.id) ?? h);
+      return null;
+    });
+  }
+
+  /** The task's stop is over without an answer (it ended, its worker was
+   *  resumed by the owner, or it now fails another way): close its question. */
+  closeStopQuestion(taskId: string): Promise<void> {
+    return this.serial(async () => {
+      for (const h of [...this.records.values()]) if (h.taskStop && isOpenAsk(h) && h.payload.refs?.taskId === taskId) await this.closeQuietly(h);
     });
   }
 
@@ -1719,6 +1768,7 @@ export class HandoffRouter {
       refs: { ...(h.payload.refs ?? {}), handoffId: h.id, decisionId: decision.id },
       state: 'open',
       ...(h.intro ? { greeting: true as const } : {}),
+      ...(h.notice ? { notice: h.notice } : {}),
       marks: h.marks ?? null,
       ...(this.guestOf(h) ? { origin: 'guest' as const } : {}),
     }, replyTo ? { replyTo } : undefined);
@@ -1747,7 +1797,7 @@ export class HandoffRouter {
   private async closeWhere(match: (h: Handoff) => boolean): Promise<string[]> {
     const closed: string[] = [];
     for (const h of [...this.records.values()]) {
-      if (isOpenAsk(h) && match(h) && (await this.closeQuietly(h))) closed.push(h.id);
+      if (isOpenAsk(h) && !h.taskStop && match(h) && (await this.closeQuietly(h))) closed.push(h.id);
     }
     return closed;
   }
@@ -1790,6 +1840,15 @@ export class HandoffRouter {
         if (option && d && (d.status ?? 'pending') === 'pending') picks.push({ h, option });
       }
       if (picks.length === 1 && (await this.answerFromChat(picks[0].h, picks[0].option))) answered.push(picks[0].h.id);
+      // Words in the thread of a stopped task answer the question there. The
+      // turn that read them could not send the worker on yet: the answer
+      // wakes the bot again.
+      const stop = [...this.records.values()].find((h) => h.taskStop && h.status === 'delivered' && before(h) && h.threadId === said);
+      const d = stop && text.trim() ? this.decisionOf(stop) : null;
+      if (stop && d && (d.status ?? 'pending') === 'pending' && this.finalizeAnswer(stop, text.trim(), false)) {
+        answered.push(stop.id);
+        await this.opts.decisions.clear(item.workspaceId, stop.threadId, d.id).catch(() => false);
+      }
       // The greeting ("what should I do?") is moot once the owner says
       // anything to the bot, wherever and however addressed: words that are
       // one of its choices answered it above; any other words are the job.
@@ -1824,6 +1883,7 @@ export class HandoffRouter {
       if (!card || !h || !isOpenAsk(h) || h.from.kind !== 'bot' || h.from.botId !== bot.botId || partyWorkspace(h.from) !== bot.workspaceId) {
         return { ok: false as const, code: 'not_found' as const, message: 'no open question of yours has this card id' };
       }
+      if (h.taskStop) return { ok: false as const, code: 'invalid' as const, message: 'wmux asked this one about a stopped task: only the owner answers it' };
       if (!(await this.closeQuietly(h))) return { ok: false as const, code: 'not_found' as const, message: 'the question could not be closed' };
       return { ok: true as const, handoffId: h.id };
     });
@@ -1890,7 +1950,8 @@ export class HandoffRouter {
         }
       } else if (!d) {
         this.expire(h, 'the question was closed without an answer');
-      } else if (now - h.createdAt > HANDOFF_LIMITS.ASK_PERSON_TTL_MS) {
+      } else if (now - h.createdAt > HANDOFF_LIMITS.ASK_PERSON_TTL_MS && !(h.taskStop && h.from.kind === 'bot' && safeGet(this.opts.ports().bots, h.from.botId))) {
+        // (A stopped task's question stays as long as the task is stopped.)
         await this.opts.decisions.clear(ws, h.threadId, d.id).catch(() => false);
         this.expire(h, 'no answer within the question\'s time limit');
       }
@@ -2002,6 +2063,7 @@ export class HandoffRouter {
     if (!stored && !this.put(reply)) return false;
     if (!this.put({ ...ask, status: 'answered' })) return false;
     this.closeQuestionCard(ask);
+    if (ask.taskStop && ask.payload.refs?.taskId) this.opts.stopAnswered?.(ask.payload.refs.taskId, ask.id);
     if (!dismissed) this.noteOverride(ask, text);
     if (reply.status !== 'queued') return true;
     const bot = ask.from.kind === 'bot' ? safeGet(this.opts.ports().bots, ask.from.botId) : null;

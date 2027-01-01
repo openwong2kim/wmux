@@ -34,6 +34,9 @@
                     ],
                     "prompt": "Read one thing through the probe connection.",
                     "preset": "default",
+                    "done_means": [
+                      "The task's file is committed"
+                    ],
                     "connectors": [
                       "probe"
                     ]

@@ -31,7 +31,10 @@
                       "feat: add widget"
                     ],
                     "prompt": "Look up how widgets are added and add a widget file to the repository.",
-                    "preset": "default"
+                    "preset": "default",
+                    "done_means": [
+                      "The task's file is committed"
+                    ]
                   }
                 }
               ]

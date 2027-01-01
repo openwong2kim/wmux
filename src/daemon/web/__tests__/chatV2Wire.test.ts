@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { applyHarnessEvent } from '../../../shared/chatv2/apply';
 import type { HarnessEvent, HarnessEventType } from '../../../shared/chatv2/harnessEvents';
-import { newChatSession, type Session } from '../../../shared/chatv2/session';
+import { newChatSession, type ApprovalRequest, type Session } from '../../../shared/chatv2/session';
 import type { ChatV2Binding } from '../../../shared/chatv2/ipc';
 import {
   ChatV2Cancels,
@@ -177,6 +177,12 @@ describe('chat v2 → phone rows', () => {
     expect(out[1]).toMatchObject({ kind: 'tool_use', input: { bytes: 5000, truncated: true } });
     expect((out[1] as { input: { inline: string } }).input.inline.length).toBe(4096);
     expect(out[2]).toMatchObject({ kind: 'tool_result', ok: false, bytes: 0 });
+  });
+
+  it('adds nothing to the phone rows for what an approval asks', () => {
+    const asks = (request?: ApprovalRequest) => rows([user(), { type: 'tool.started', callId: 't1', title: 'Bash', kind: 'shell' },
+      { type: 'approval.requested', requestId: 'r1', title: 'Bash', callId: 't1', ...(request ? { request } : {}) }]);
+    expect(asks({ tool: 'Bash', text: 'only-in-the-request', complete: true, bytes: 19, digest: 'd' })).toEqual(asks());
   });
 
   it('keeps the approval row id when it settles, so the phone updates one row', () => {

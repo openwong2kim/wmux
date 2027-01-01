@@ -11,6 +11,7 @@
 // `turn.ended` (the turn's outcome).
 import type {
   AgentStepKind,
+  ApprovalRequest,
   Attachment,
   InterjectionMeta,
   TaskListItem,
@@ -136,6 +137,8 @@ export type HarnessEvent =
        */
       callId?: string;
       preview?: ToolPreview;
+      /** What it asks, whole. Asked again under the same id: this replaces it. */
+      request?: ApprovalRequest;
     }
   | {
       type: "approval.resolved";

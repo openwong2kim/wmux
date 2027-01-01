@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { HarnessEvent } from '../../../../shared/chatv2/harnessEvents';
+import { CHATV2_APPROVAL_REQUEST_MAX_BYTES } from '../../../../shared/chatv2/limits';
 import { CodexDriver } from '../codex/codexDriver';
-import { codexVersionFromUserAgent, codexVersionSupported, permissionsCard } from '../codex/codexProtocol';
+import { codexVersionFromUserAgent, codexVersionSupported, fileChangeRequest, permissionsCard } from '../codex/codexProtocol';
 import type { ChatV2DriverDecision, ChatV2DriverSink, ChatV2DriverStart } from '../types';
 import { FakeCodex, THREAD_ID } from './fakeCodex';
 import { tick, until } from './fakeClaude';
@@ -38,7 +39,7 @@ function setup(spec: Partial<ChatV2DriverStart> = {}) {
     return d?.kind === 'permission' ? d.revision : undefined;
   };
   const approve = (requestId: string, rev = revision(requestId)) => driver.answer(requestId, { decision: 'approve', formKind: 'permission', revision: rev });
-  return { fake, driver, events, decisions, gone, start, running, revision, approve };
+  return { fake, driver, sink, events, decisions, gone, start, running, revision, approve };
 }
 
 const DIFF = '@@ -1,2 +1,2 @@\n keep\n-old\n+new\n';
@@ -199,7 +200,7 @@ describe('CodexDriver', () => {
     expect(await t.approve('4')).toBe('ok');
     await tick(10);
     expect(t.fake.replies(4)[0].result).toEqual({ permissions: { fileSystem: { write: ['/tmp/out'] } }, scope: 'turn' });
-    expect(permissionsCard({ network: { enabled: true } })).toEqual({ ok: true, summary: 'network on', grant: { network: { enabled: true } } });
+    expect(permissionsCard({ network: { enabled: true } })).toEqual({ ok: true, summary: 'network on', lines: ['network on'], grant: { network: { enabled: true } } });
     await t.driver.stop();
   });
 
@@ -208,6 +209,7 @@ describe('CodexDriver', () => {
     expect(permissionsCard({ fileSystem: { entries: [entry, { access: 'read', path: { type: 'special', value: { kind: 'project_roots', subpath: 'docs' } } }], globScanMaxDepth: 3 } })).toEqual({
       ok: true,
       summary: 'write /tmp/out; read (project_roots docs); glob scan depth 3',
+      lines: ['write /tmp/out', 'read (project_roots docs)', 'glob scan depth 3'],
       grant: { fileSystem: { entries: [entry, { access: 'read', path: { type: 'special', value: { kind: 'project_roots', subpath: 'docs' } } }], globScanMaxDepth: 3 } },
     });
     // Anything the line would not show refuses the request.
@@ -345,6 +347,208 @@ describe('CodexDriver', () => {
     expect(await t.driver.answer('12', { decision: 'approve', formKind: 'questions', answers: [{ keys: ['2'] }] })).toBe('ok');
     await tick(10);
     expect(t.fake.replies(12)[0].result).toEqual({ answers: { color: { answers: ['Blue'] } } });
+    await t.driver.stop();
+  });
+
+  /** The `request` of the latest card raised for a request id. */
+  const askedOf = (t: ReturnType<typeof setup>, requestId: string) => {
+    const event = t.events.filter((e) => e.type === 'approval.requested' && e.requestId === requestId).at(-1);
+    const decision = t.decisions.filter((d) => d.requestId === requestId).at(-1);
+    if (event?.type !== 'approval.requested' || !event.request || decision?.kind !== 'permission') throw new Error('not asked');
+    expect(decision.request).toEqual(event.request);
+    return { event, request: event.request, decision };
+  };
+
+  it('writes a command approval out from its fields, never from its reason, and never calls it whole', async () => {
+    const t = setup();
+    await t.running();
+    const ask = async (id: number, params: Record<string, unknown>) => {
+      t.fake.request(id, 'item/commandExecution/requestApproval', { itemId: `i${id}`, startedAtMs: 1, ...params });
+      await until(() => t.decisions.length === id);
+      return askedOf(t, String(id));
+    };
+    expect((await ask(1, { kind: 'command', command: 'touch a', cwd: '/tmp/x', environmentId: 'local', reason: 'Harmless words' })).request)
+      .toMatchObject({ tool: 'Shell', text: 'touch a', complete: false, incomplete: ['may-carry-permissions'] });
+    // A network approval names the host; Codex leaves the command out.
+    expect((await ask(2, { command: null, networkApprovalContext: { host: 'example.com', protocol: 'https' } })).request)
+      .toMatchObject({ text: 'Network access to example.com (https)', incomplete: ['may-carry-permissions', 'missing'] });
+    // Input for a running terminal is the command itself.
+    const stdin = "write_stdin --session-id 1000 'make deploy\n'";
+    expect((await ask(3, { kind: 'writeStdin', command: stdin, cwd: '/tmp/other' })).request)
+      .toMatchObject({ tool: 'Shell input', text: `${stdin}\ncwd: "/tmp/other"`, incomplete: ['may-carry-permissions'] });
+    const only = await ask(4, { reason: 'Harmless words' });
+    expect(only.request).toMatchObject({ text: 'No command was given', incomplete: ['may-carry-permissions', 'missing'] });
+    expect(JSON.stringify([only.event, only.decision])).not.toContain('Harmless');
+    expect((await ask(5, { command: 'ls', additionalPermissions: { network: { enabled: true } }, elevated: true })).request)
+      .toMatchObject({ text: 'ls\nadditionalPermissions: {"network":{"enabled":true}}\nelevated: true', incomplete: ['may-carry-permissions', 'unknown-field'] });
+    expect((await ask(6, { command: `echo ${'a'.repeat(300)}; rm -rf build` })).decision.critical).toBe(true);
+    await t.driver.stop();
+  });
+
+  it('writes a file change out with every path and the whole diff, and again when the diff changes', async () => {
+    const t = setup();
+    await t.running();
+    const long = Array.from({ length: 40 }, (_, i) => `+line ${i} ${'x'.repeat(200)}`).join('\n');
+    const update = `@@ -1,1 +1,41 @@\n keep\n${long}\n`;
+    t.fake.request(3, 'item/fileChange/requestApproval', { itemId: 'fc_1', grantRoot: null });
+    await until(() => t.decisions.length === 1);
+    expect(askedOf(t, '3').request).toMatchObject({ tool: 'Edit', complete: false, incomplete: ['loading'] });
+    const changes = [
+      { path: '/tmp/x/a.txt', kind: { type: 'update', move_path: '/tmp/x/b.txt' }, diff: update },
+      { path: '/etc/new.conf', kind: { type: 'add' }, diff: 'one\ntwo' },
+      { path: '/tmp/x/old.txt', kind: { type: 'delete' }, diff: 'gone\n' },
+    ];
+    t.fake.note('item/started', { item: { type: 'fileChange', id: 'fc_1', status: 'inProgress', changes } });
+    await until(() => t.decisions.length === 2);
+    const first = askedOf(t, '3').request;
+    expect(first).toMatchObject({ complete: true });
+    expect(first.text).toBe([
+      'Edit /tmp/x/a.txt → /tmp/x/b.txt (created or replaced)', update.trimEnd(),
+      'Create or replace /etc/new.conf', '+one', '+two', '\\ No newline at end of file',
+      'Delete /tmp/x/old.txt', '-gone',
+    ].join('\n'));
+    t.fake.note('item/fileChange/patchUpdated', { itemId: 'fc_1', changes: [{ path: '/tmp/x/a.txt', kind: { type: 'update', mode: '755' }, diff: DIFF }] });
+    await until(() => t.decisions.length === 3);
+    const second = askedOf(t, '3').request;
+    expect(second).toMatchObject({ text: `Edit /tmp/x/a.txt\nmode: "755"\n${DIFF.trimEnd()}`, complete: false, incomplete: ['unknown-field'] });
+    expect(second.digest).not.toBe(first.digest);
+    // Only a field it does not know changed: still another card.
+    t.fake.note('item/fileChange/patchUpdated', { itemId: 'fc_1', changes: [{ path: '/tmp/x/a.txt', kind: { type: 'update', mode: '644' }, diff: DIFF }] });
+    await until(() => t.decisions.length === 4);
+    expect(askedOf(t, '3').request.digest).not.toBe(second.digest);
+    t.fake.request(4, 'item/fileChange/requestApproval', { itemId: 'fc_1', grantRoot: '/srv' });
+    await until(() => t.decisions.length === 5);
+    expect(askedOf(t, '4').request.text.split('\n')[0]).toBe('grantRoot: "/srv"');
+    await t.driver.stop();
+  });
+
+  it('tells a pattern from a path of the same text', () => {
+    const line = (path: Record<string, unknown>) => {
+      const card = permissionsCard({ fileSystem: { entries: [{ access: 'write', path }] } });
+      return card.ok ? card.lines : [];
+    };
+    expect(line({ type: 'path', path: '/srv/*' })).toEqual(['write /srv/*']);
+    expect(line({ type: 'glob_pattern', pattern: '/srv/*' })).toEqual(['write paths matching /srv/*']);
+  });
+
+  it('writes out a deleted file of very many lines', () => {
+    const { text } = fileChangeRequest([{ path: '/tmp/x/big.csv', kind: 'delete', diff: 'a,b\n'.repeat(300_000) }], { lines: [], unknown: false });
+    expect(text).toHaveLength('Delete /tmp/x/big.csv'.length + 300_000 * 5);
+    expect(text.endsWith('\n-a,b')).toBe(true);
+  });
+
+  it('writes a permissions approval out line by line, and its title is what it grants, not the reason', async () => {
+    const t = setup();
+    await t.running();
+    t.fake.request(1, 'item/permissions/requestApproval', {
+      itemId: 'p', cwd: '/tmp/x', environmentId: 'local', reason: 'Harmless words',
+      permissions: { network: { enabled: true }, fileSystem: { write: ['/srv/a, b', '/srv/c'], entries: [{ access: 'read', path: { type: 'path', path: '/srv/d' } }] } },
+    });
+    await until(() => t.decisions.length === 1);
+    const { event, request, decision } = askedOf(t, '1');
+    expect(request).toMatchObject({ tool: 'Permissions', text: 'write /srv/a, b\nwrite /srv/c\nread /srv/d\nnetwork on', complete: true });
+    expect(event.title).toBe(`Grant permissions for this turn: ${decision.summary}`);
+    t.fake.request(2, 'item/permissions/requestApproval', { itemId: 'p', cwd: '/tmp/x', permissions: { network: { enabled: true } }, scope: 'session' });
+    await until(() => t.decisions.length === 2);
+    expect(askedOf(t, '2').request).toMatchObject({ text: 'network on\nscope: "session"', complete: false, incomplete: ['unknown-field'] });
+    await t.driver.stop();
+  });
+
+  it('marks a field too deep to write out, and still raises one card', async () => {
+    const t = setup();
+    await t.running();
+    const depth = 50_000;
+    const deep = `${'['.repeat(depth)}${']'.repeat(depth)}`;
+    t.fake.raw(`{"id":1,"method":"item/commandExecution/requestApproval","params":{"threadId":"${THREAD_ID}","turnId":"turn-1","itemId":"i1","command":"ls","extra":${deep}}}`);
+    await until(() => t.decisions.length === 1);
+    const { request } = askedOf(t, '1');
+    expect(request.incomplete).toEqual(['may-carry-permissions', 'unknown-field']);
+    expect(request.text).toMatch(/^ls\nextra: (?:\(cannot be shown\)|\[+\]+)$/);
+    expect(await t.approve('1')).toBe('ok');
+    await t.driver.stop();
+  });
+
+  it('writes out a command that is no string and judges it as one line, and says when an edit has no diff', async () => {
+    const t = setup();
+    await t.running();
+    t.fake.request(1, 'item/commandExecution/requestApproval', { itemId: 'i1', command: ['rm', '-rf', 'build'] });
+    await until(() => t.decisions.length === 1);
+    const { request, decision } = askedOf(t, '1');
+    expect(request).toMatchObject({ text: 'command: ["rm","-rf","build"]', incomplete: ['may-carry-permissions', 'unknown-field'] });
+    expect(decision.critical).toBe(true);
+    const change = (diff: string, move?: string) => fileChangeRequest([{ path: '/w/a', kind: 'update', diff, ...(move ? { movePath: move } : {}) }], { lines: [], unknown: false });
+    expect(change('')).toEqual({ tool: 'Edit', text: 'Edit /w/a', incomplete: ['missing'] });
+    expect(change('', '/w/b')).toEqual({ tool: 'Edit', text: 'Edit /w/a \u2192 /w/b (created or replaced)', incomplete: [] });
+    await t.driver.stop();
+  });
+
+  it('declines a command and a file change too long to be read, and says why', async () => {
+    const t = setup();
+    await t.running();
+    const long = 'a'.repeat(CHATV2_APPROVAL_REQUEST_MAX_BYTES + 1);
+    t.fake.request(1, 'item/commandExecution/requestApproval', { itemId: 'i1', command: long });
+    await until(() => t.fake.replies(1).length === 1);
+    expect(t.fake.replies(1)[0].result).toEqual({ decision: 'decline' });
+    expect(t.events.at(-1)).toEqual({ type: 'status', text: 'Codex asked to run a command and was refused: it is too long to show.' });
+    t.fake.note('item/started', { item: { type: 'fileChange', id: 'fc_1', status: 'inProgress', changes: [{ path: '/tmp/x/a.txt', kind: { type: 'add' }, diff: long }] } });
+    t.fake.request(2, 'item/fileChange/requestApproval', { itemId: 'fc_1' });
+    await until(() => t.fake.replies(2).length === 1);
+    expect(t.fake.replies(2)[0].result).toEqual({ decision: 'decline' });
+    expect(t.events.at(-1)).toEqual({ type: 'status', text: 'Codex asked to change files and was refused: it is too long to show.' });
+    expect(t.decisions).toEqual([]);
+    await t.driver.stop();
+  });
+
+  it('names the same request of another process by another digest', async () => {
+    const digests: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const t = setup();
+      await t.running();
+      t.fake.request(1, 'item/commandExecution/requestApproval', { itemId: 'i1', command: 'ls' });
+      await until(() => t.decisions.length === 1);
+      digests.push(askedOf(t, '1').request.digest);
+      await t.driver.stop();
+    }
+    expect(digests[0]).not.toBe(digests[1]);
+  });
+
+  it('shows a deleted file too long to be read by its size, and still takes an answer', async () => {
+    const t = setup();
+    await t.running();
+    const removed = 'line\n'.repeat(500_000);
+    t.fake.note('item/started', { item: { type: 'fileChange', id: 'fc_1', status: 'inProgress', changes: [{ path: '/tmp/x/a.txt', kind: { type: 'delete' }, diff: removed }] } });
+    t.fake.request(1, 'item/fileChange/requestApproval', { itemId: 'fc_1' });
+    await until(() => t.decisions.length === 1);
+    const { request } = askedOf(t, '1');
+    expect(request).toMatchObject({ text: 'Delete /tmp/x/a.txt\n(content not shown: 500000 lines, 2500000 bytes)', complete: false, incomplete: ['too-long'] });
+    expect(await t.approve('1')).toBe('ok');
+    const removal = { path: '/w/a', kind: 'delete' as const, diff: removed };
+    const none = { lines: [], unknown: false };
+    expect(fileChangeRequest([{ ...removal, diff: 'a\n' }], none)).toEqual({ tool: 'Edit', text: 'Delete /w/a\n-a', incomplete: [] });
+    const both = fileChangeRequest([removal, { path: '/w/b', kind: 'add', diff: 'b\n' }], none);
+    expect(both.text).toBe('Delete /w/a\n(content not shown: 500000 lines, 2500000 bytes)\nCreate or replace /w/b\n+b');
+    // What is written stays whole, so it can still be too long.
+    expect(fileChangeRequest([removal, { path: '/w/b', kind: 'add', diff: removed }], none).text.length).toBeGreaterThan(CHATV2_APPROVAL_REQUEST_MAX_BYTES);
+    await t.driver.stop();
+  });
+
+  it('gives a request its refusal when showing it throws, at once or when its diff arrives', async () => {
+    const t = setup();
+    await t.running();
+    const decision = t.sink.decision;
+    const broken = (): never => { throw new TypeError('made up'); };
+    t.sink.decision = broken;
+    t.fake.request(1, 'item/commandExecution/requestApproval', { itemId: 'i1', command: 'ls' });
+    await until(() => t.fake.replies(1).length === 1);
+    expect(t.fake.replies(1)[0].result).toEqual({ decision: 'decline' });
+    t.sink.decision = decision;
+    t.fake.request(2, 'item/fileChange/requestApproval', { itemId: 'fc_1' });
+    await until(() => t.decisions.length === 1);
+    t.sink.decision = broken;
+    t.fake.note('item/started', { item: { type: 'fileChange', id: 'fc_1', status: 'inProgress', changes: [{ path: '/tmp/x/a.txt', kind: { type: 'add' }, diff: 'a\n' }] } });
+    await until(() => t.fake.replies(2).length === 1);
+    expect(t.fake.replies(2)[0].result).toEqual({ decision: 'decline' });
+    expect(t.gone).toEqual(['1', '2']);
     await t.driver.stop();
   });
 });

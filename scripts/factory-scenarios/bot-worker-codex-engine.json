@@ -32,6 +32,9 @@
                     ],
                     "prompt": "Make the small change named in the title.",
                     "preset": "default",
+                    "done_means": [
+                      "The task's file is committed"
+                    ],
                     "files": [
                       [
                         "a.txt"

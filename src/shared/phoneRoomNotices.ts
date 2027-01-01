@@ -84,6 +84,9 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'gate.killed': titled('gate.killed'),
   'gate.failed': titled('gate.failed', { exit: 'number' }),
   'gate.skipped': { args: { reason: 'string', title: 'string' }, titles: [k('gate.skipped'), `${k('gate.skipped')}.titled`], more: GATE_REASONS },
+  // The owner's question about a task whose gate failed the same way twice
+  // (gateStop.ts), on a `question` card of its bot.
+  'gate.stopped': bodied('gate.stopped', { title: 'string', command: 'string', times: 'number', exit: 'number', item: 'number', signedIn: 'number' }, ['item', 'output', 'signedIn'].map((w) => `${k('gate.stopped')}.${w}`)),
   'gate.busy': bodied('gate.busy'),
   'gate.noBase': bodied('gate.noBase', { detail: 'string' }),
   'gate.refused': titled('gate.refused'),

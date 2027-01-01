@@ -5,6 +5,7 @@ import type { Party } from '../../../shared/handoff';
 import type { CardKind, RoomCard, ThreadId, ThreadSummary } from '../../../shared/room';
 import { MEMORY_CARD_WORDS, SKILL_CARD_LINES } from '../../../shared/botSkill';
 import type { FactoryBotRow } from './factoryPorts';
+import { approvalLine, approvalTitle } from './approvalWords';
 import { getLocale } from '../../i18n';
 import { closesFence, fenceOpenLength } from '../../../shared/markdownFence';
 import { APP_NOT_ANSWERED, RESUMABLE_NOTICE_CODES } from '../../../shared/phoneRoomNotices';
@@ -236,7 +237,7 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['worker.resumed', true], ['worker.waiting', true],
   ['worker.noReport', true], ['worker.stillNoReport', true],
   ['gate.checked', false], ['gate.passedNotCompleted', false],
-  ['gate.passed', false], ['gate.killed', false], ['gate.failed', false],
+  ['gate.passed', false], ['gate.killed', false], ['gate.failed', false], ['gate.stopped', true],
   ['gate.skipped', false], ['gate.busy', true], ['gate.noBase', true], ['gate.refused', false],
   ['gate.notRunNoBot', true], ['gate.notRunNoWorktree', true], ['gate.notRunNoBaseRef', true],
   ['research.completed', true], ['research.unverified', true], ['research.notCompleted', false], ['task.merged', true],
@@ -377,8 +378,8 @@ function budgetNoticeKeys(code: string, args: Readonly<Record<string, string | n
  *  (RoomCard.notice); null for a card with none or a code this build does
  *  not know (its English title and body are shown). Pure over `t`. */
 export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & Partial<Pick<RoomCard, 'kind'>>, t: T, now: number = Date.now()): { title: string; body: string } | null {
-  // Main writes the notice: on its own cards, and on an approval card.
-  const notice = card.actor.kind === 'system' || card.kind === 'approval' ? card.notice : undefined;
+  // Main writes the notice: on its own cards, and on an approval or a question card.
+  const notice = card.actor.kind === 'system' || card.kind === 'approval' || card.kind === 'question' ? card.notice : undefined;
   const wordedBody = notice ? NOTICE_CODES.get(notice.code) : undefined;
   if (!notice || wordedBody === undefined) return null;
   const args = notice.args ?? {};
@@ -416,6 +417,14 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
   if (budget) return { title: t(budget.title, vars), body: t(budget.body, vars) };
   // Its body sends the phone's reader to the computer, where this is.
   if (/^(key|start|message|resume)\.ask$/.test(notice.code)) return { title: t(`room.notice.${notice.code}`, vars), body: t('room.approval.keyUse.once') };
+  // The question about a stopped task: main's words, then the output block as it is.
+  if (notice.code === 'gate.stopped') {
+    const key = 'room.notice.gate.stopped';
+    const at = (card.body ?? '').search(/^`{3,}$/m);
+    const output = at >= 0 ? `${t(`${key}.output`)}\n${(card.body ?? '').slice(at)}` : args.signedIn === 1 ? t(`${key}.signedIn`) : '';
+    const body = t(`${key}.body`, { ...vars, item: typeof args.item === 'number' ? t(`${key}.item`, { item: args.item }) : '' });
+    return { title: t(key, vars), body: output ? `${body}\n\n${output}` : body };
+  }
   // One title per whose slots are full.
   if (notice.code === 'workers.full') {
     if (args.scope === undefined) return null;
@@ -440,6 +449,9 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
   // for a coordinator's relay.
   if (notice.code === 'handoff.sent') {
     if (args.hop === undefined) return null;
+    // An answer names its question: one main words itself, in the same words.
+    const stopped = args.hop === 'answer' ? /^Same failure twice, stopped: (.+)$/.exec(String(args.title)) : null;
+    if (stopped) vars.title = t('room.notice.gate.stopped', { title: stopped[1] });
     const hop = t(`room.notice.handoff.${args.hop}`, vars);
     return { title: args.relay ? t('room.notice.handoff.forwarded', { hop }) : hop, body: card.body ?? '' };
   }
@@ -549,12 +561,12 @@ export const ASKED_WHY: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** A card's first line, "<bot> asks: <why>", in the app's language: a why of
- *  the bot's own stays as it wrote it. */
-function askedLine(line: string, t: T): string {
+ *  the bot's own stays as it wrote it (`own`: this card's always is). */
+function askedLine(line: string, t: T, own = false): string {
   const at = line.indexOf(' asks: ');
   if (at <= 0) return line;
   const why = line.slice(at + ' asks: '.length);
-  const key = ASKED_WHY.get(why);
+  const key = own ? undefined : ASKED_WHY.get(why);
   return t('room.approval.skill.asks', { name: line.slice(0, at), reason: key ? t(key) : why });
 }
 
@@ -585,6 +597,27 @@ export function savingCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, 
   return { title: savingLine(card.title, t) ?? card.title, body: lines.join('\n') };
 }
 
+/** An approval card of an act (a merge, a release, a comment…) with main's
+ *  title, "<bot> asks:" and main's own sentences in the app's language, each
+ *  only when it is exactly one main writes (approvalWords.ts); the blocks and
+ *  the bot's reason stay. A title that is not known leaves the whole card as
+ *  it is: null. Pure over `t`. */
+export function actCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: T): { title: string; body: string } | null {
+  const title = card.kind === 'approval' ? approvalTitle(card.title, t) : null;
+  if (title === null) return null;
+  let fence = 0;
+  const lines = (card.body ?? '').split('\n').map((line, i) => {
+    if (fence > 0) {
+      if (closesFence(line, fence)) fence = 0;
+      return line;
+    }
+    fence = fenceOpenLength(line);
+    if (fence > 0) return line;
+    return i === 0 ? askedLine(line, t, true) : approvalLine(line, t) ?? line;
+  });
+  return { title, body: lines.join('\n') };
+}
+
 /** The card of a bot that asks for an app: main's title (botSecret.rpc.ts
  *  requestApp) in the reader's language, the bot's reason as it wrote it. */
 export function appCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: T): { title: string; body: string } | null {
@@ -592,9 +625,11 @@ export function appCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: 
   return m ? { title: t('appRequest.card', { app: m[1] }), body: card.body ?? '' } : null;
 }
 
-/** A card main words itself, in the reader's language; null for any other. */
+/** A card main words itself, in the reader's language; null for any other. An
+ *  act's comes before the ones known by a line of their body: the text it
+ *  publishes may hold such a line. */
 export function wordedCard(card: Pick<RoomCard, 'kind' | 'title' | 'body' | 'actor' | 'notice'>, t: T): { title: string; body: string } | null {
-  return noticeText(card, t) ?? skillCardText(card, t) ?? savingCardText(card, t) ?? appCardText(card, t) ?? routineCardText(card, t);
+  return noticeText(card, t) ?? actCardText(card, t) ?? skillCardText(card, t) ?? savingCardText(card, t) ?? appCardText(card, t) ?? routineCardText(card, t);
 }
 
 /** A card's title and body as the owner reads them: a factory system card

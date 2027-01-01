@@ -98,7 +98,12 @@ export class FakeClaude {
   }
 
   out(record: Record<string, unknown>): void {
-    this.child?.stdout.write(`${JSON.stringify(record)}\n`);
+    this.raw(JSON.stringify(record));
+  }
+
+  /** One stdout line as it is. */
+  raw(line: string): void {
+    this.child?.stdout.write(`${line}\n`);
   }
 
   exit(code: number | null, signal: string | null): void {

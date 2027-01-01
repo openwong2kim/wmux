@@ -32,6 +32,8 @@ export interface WakeTaskSummary {
   status: string;
   summary?: string;
   gate?: { exitCode: number | null; headSha?: string; skipped?: string };
+  /** Why its worker may not be sent on now (gateStop.ts). */
+  stopped?: string;
   /** A done task of the woken bot that it has not settled yet: the files
    *  its report hands the owner, found in the task's own folder
    *  (bot.rpc.ts wakeTaskFiles); how many more files the report named than
@@ -695,7 +697,7 @@ export function buildWakePrompt(input: WakePromptInput): string {
           `When the work is still wanted, start it now with fanout_start, these arguments and idempotency_key "${key}". When it was done or overtaken meanwhile, end the turn without starting it.`,
         );
       } else {
-        lines.push(`Its arguments were too long to keep: rebuild them from this thread, and start it with fanout_start and idempotency_key "${key}" when the work is still wanted.${r.workItem !== undefined ? ` It was for work_item ${r.workItem}.` : ''}`);
+        lines.push(`Its arguments were too long to keep: rebuild them from this thread${r.doneMeans ? ', done_means included' : ''}, and start it with fanout_start and idempotency_key "${key}" when the work is still wanted.${r.workItem !== undefined ? ` It was for work_item ${r.workItem}.` : ''}`);
       }
       break;
     }

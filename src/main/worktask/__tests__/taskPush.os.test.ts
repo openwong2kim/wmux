@@ -661,6 +661,23 @@ describe('task.push RPC', () => {
     }
   });
 
+  it('hands the push a bot task\'s files, those added since too; a task with no list, or not a bot\'s, none', async () => {
+    const base = { id: 'wtask-1', ownerWorkspaceId: 'ws-owner', taskWorkspaceId: 'ws-task', status: 'working' };
+    const dispatch = { origin: { kind: 'bot', botId: 'bot-1' }, repoKey: 'github.com/acme/app', gitCommonDir: '/r/.git', baseOid: 'b'.repeat(40) };
+    const given = async (d: Record<string, unknown>): Promise<unknown> => {
+      const s = setup({ row: { ...base, dispatch: d } });
+      expect(await s.call({ senderPtyId: 'pty-1' }, local)).toMatchObject({ ok: true });
+      return (s.push.mock.calls[0][0] as { agreedFiles?: unknown }).agreedFiles;
+    };
+    expect(await given({ ...dispatch, files: ['src'], filesAdded: [{ files: ['docs'], at: 1 }] })).toEqual({ files: ['src', 'docs'], baseOid: 'b'.repeat(40) });
+    expect(await given(dispatch)).toBeUndefined();
+    expect(await given({ ...dispatch, files: ['src'], filesShown: true })).toMatchObject({ files: ['src'], ownerRead: true });
+    const ended = setup({ row: { ...base, status: 'completed', dispatch: { ...dispatch, files: ['src'] } } });
+    await ended.call({ senderPtyId: 'pty-1' }, local);
+    expect(ended.push.mock.calls[0][0]).toMatchObject({ agreedFiles: { ended: true } });
+    expect(await given({ ...dispatch, origin: { kind: 'pane' }, files: ['src'] })).toBeUndefined();
+  });
+
   it('a resumed worker of a task completed as making no changes cannot push; one of a task completed on a passing gate still can', async () => {
     const ended = (gate: Record<string, unknown>) => ({
       id: 'wtask-1', ownerWorkspaceId: 'ws-owner', taskWorkspaceId: 'ws-task', status: 'completed',

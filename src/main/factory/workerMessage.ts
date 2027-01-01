@@ -26,11 +26,13 @@
 import { neutralName } from '../../shared/typedLineName';
 import { BOT_WORKER_MESSAGE_LIMITS, type BotWorkerMessageResult } from '../../shared/bot';
 import { isRemoteTask, type LedgerEntry } from '../../shared/ledger';
+import { gateStopRefusal } from './gateStop';
 import { getWorkerResumePorts, resumeLineFor } from './workerReclaim';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, runningWakeTainted, type GuestProvenance } from './wakeTaint';
 import { askWorkerWords, type WordsTask } from './keyAsk';
 import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from './keyPermits';
 import { currentWakeId } from './wakeQueue';
+import { agreedFilesHint, planAddFiles, runAddFiles } from './taskFiles';
 import { FOLDERS_NOT_WRITTEN, conversationMarks, conversationSignedIn, foldersOfWords, noteMarkRefusal, signedInRefusal, wroteFolders } from './conversationMarks';
 
 export const WORKER_MESSAGE_TASK_RE = /^wtask-[A-Za-z0-9_-]{1,80}$/;
@@ -67,6 +69,9 @@ export interface WorkerMessagePorts {
   /** Write the connected folders the words come from to the task's row, whose
    *  result then brings them back (TaskLedger.recordReadFolders). */
   noteFolders?: (taskId: string, folders: readonly string[]) => Promise<boolean>;
+  /** Let the task change these files too (TaskLedger.addFiles); why not, or
+   *  null. */
+  addFiles?: (taskId: string, files: readonly string[]) => Promise<string | null>;
   now?: () => number;
 }
 
@@ -136,6 +141,8 @@ export async function deliverWorkerMessage(
   if (row.status !== 'working' && row.status !== 'input_required') {
     return refuse('not_running', `the task is ${row.status}: its worker is not taking messages (worker_resume restarts the stopped worker of an ended or reported task)`);
   }
+  const stopped = gateStopRefusal(row);
+  if (stopped) return refuse('not_now', stopped);
   // Read in the same tick as the task: the wake that sends is the one
   // asking. A guest-sourced wake (or one of unknown provenance) writes to no
   // worker, whatever the task.
@@ -182,6 +189,15 @@ export async function deliverWorkerMessage(
       return refuse('not_now', 'this task was started from clean input, and this wake or its conversation carried outside text: it takes messages only from a clean wake and conversation');
     }
   }
+  // Judged with the wake that asks, like the rules above.
+  let clean = false;
+  try {
+    clean = (ports.senderTainted ?? runningWakeTainted)(botId) === false
+      && (ports.senderConversationTainted ?? ((id: string) => conversationMarks(id)?.tainted !== false))(botId) === false;
+  } catch {
+    clean = false;
+  }
+  const plan = planAddFiles(row, text, clean);
   // What the bot read in the owner's folders could go out in these words.
   const asked = (ports.askWords ?? askWorkerWords)(botId, { tool: 'worker_message', taskId, text }, wordsTask(row));
   if (asked && 'why' in asked) return refuse('not_now', asked.why);
@@ -213,12 +229,15 @@ export async function deliverWorkerMessage(
       }
       const o = now?.dispatch?.origin;
       if (!now || o?.kind !== 'bot' || o.botId !== botId || (now.status !== 'working' && now.status !== 'input_required')) return 'the task is no longer open';
-      return guestRefusal() ?? ports.refusal?.(botId) ?? null;
+      return gateStopRefusal(now) ?? guestRefusal() ?? ports.refusal?.(botId) ?? null;
     };
     const typed = await ports.submit(pane, workerMessageText(ports.botName(botId), taskId, text), stillOk).catch(() => false);
     if (asked && typed) spendKeyPermit(asked.permit);
+    const note = !typed ? undefined
+      : plan ? await runAddFiles(plan, asked !== null, ports.addFiles && ((files) => ports.addFiles!(taskId, files)))
+        : agreedFilesHint(row);
     return typed
-      ? { ok: true, status: 'delivered', taskId }
+      ? { ok: true, status: 'delivered', taskId, ...(note ? { note } : {}) }
       : refuse('held', 'the worker\'s pane stayed busy (someone typing, or a prompt open); nothing was typed — try again later');
   } finally {
     limiter.done(taskId);

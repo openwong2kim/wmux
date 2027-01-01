@@ -85,7 +85,10 @@
                       "feat: add widget"
                     ],
                     "prompt": "Add a widget file to the repository.",
-                    "preset": "default"
+                    "preset": "default",
+                    "done_means": [
+                      "The task's file is committed"
+                    ]
                   }
                 }
               ]

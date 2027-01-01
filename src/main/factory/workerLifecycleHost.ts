@@ -96,6 +96,7 @@ import { getWorkerSlots, launchPaneOwner, setReclaimedPaneSource, taskOfPane } f
 import { holderInputsRevision, onHolderInputsChanged } from './holderInputs';
 import { holderChangeNotice, holderCounts, liveHolders, setHolderSource, type HolderSnapshot, type WorkerHolder } from './workerHolders';
 import { getVerdictedTasks } from './verdictedTasks';
+import { gateStopRefusal, liftGateStop } from './gateStop';
 import { verdictedTaskIds } from './openBotWorkers';
 import type { FanOutService } from '../worktask/FanOutService';
 import { sendToRenderer } from '../pipe/handlers/_bridge';
@@ -745,7 +746,11 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
       senderSignedIn: conversationSignedIn,
       senderTainted: runningWakeTainted,
       noteFolders: (taskId, folders) => ledger.recordReadFolders(taskId, folders),
+      row: (taskId) => ledger.get(taskId),
+      addFiles: (taskId, files) => ledger.addFiles(taskId, files, Date.now()),
       askWords: (botId, taskId, text) => askWorkerWords(botId, { tool: 'worker_resume', taskId, text }, wordsTask(ledger.get(taskId))),
+      gateStopped: (taskId) => gateStopRefusal(ledger.get(taskId)),
+      ownerResumed: (taskId) => { if (ledger.get(taskId)?.sameFailure?.stopped) void liftGateStop(taskId); },
       stoppedByOwner: (taskId) => {
         const row = ledger.get(taskId);
         return !!row && row.status === 'cancelled' && row.summary === STOPPED_BY_OWNER && row.updatedBy.kind === 'system';

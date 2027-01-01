@@ -35,6 +35,8 @@
 //     (main/master, every default branch main recorded, and the repository's
 //     own), never for a task on a detached checkout (the verify preset grades
 //     a commit; it has no branch to publish).
+//   - WHAT: a bot's task that was started with a list of files is refused
+//     when its branch changed any other (agreedFiles.ts).
 //   - main's git runs with no fsmonitor and the worktree's own hooks do not
 //     run (`core.hooksPath` pointed at an empty folder, `--no-verify`).
 //   - IN WHICH git: on Windows, a task whose recorded repository lives inside
@@ -72,10 +74,14 @@ import { originUrlRepoKey, urlNamedRemoteRefusal, workerGitEnv, workerGitPreflig
 import { scanCommits, secretRefusal, spawnLines, type GitLines } from '../git/secretScan';
 import { secretGuardEnabled } from '../git/secretGuardSetting';
 import type { SecretFinding } from '../../shared/secretGuard';
+import { agreedFilesRefusal, type AgreedFilesRefusal } from './agreedFiles';
 
 const execFileP = promisify(execFile);
 
 export const TASK_PUSH_TIMEOUT_MS = 120_000;
+
+/** The most output one git call may print: a list of some 200,000 files. */
+const GIT_OUTPUT_MAX = 16 * 1024 * 1024;
 
 type GitOut = { code: number; stdout: string; stderr: string };
 
@@ -143,11 +149,15 @@ export interface TaskPushInput extends TaskGitRepoInput, TaskOriginPinInput {
   /** The repository's own default branch, read by its key (never from the
    *  worktree). */
   repoDefaultBranch?: (repoKey: string) => Promise<string | null>;
+  /** The files a bot's task may change (agreedFiles.ts), and the commit its
+   *  branch was created from. Absent: it was given no list. */
+  agreedFiles?: { files: readonly string[]; baseOid?: string; ended?: boolean; ownerRead?: boolean };
 }
 
 export type TaskPushResult =
   | { ok: true; branch: string; remote: 'origin'; head: string; output: string }
   | { ok: false; reason: 'branch-refused' | 'no-origin' | 'remote-refused' | 'config-refused' | 'rejected' | 'git-failed'; error: string }
+  | AgreedFilesRefusal
   /** The same check, and the same words, as the Git page's push (`secretRefusal`). */
   | { ok: false; reason: 'secrets'; error: string; secrets?: SecretFinding[]; secretScanFailed?: true };
 
@@ -160,7 +170,7 @@ export async function defaultGit(args: string[], cwd: string, extra?: Record<str
   const env = hostGitEnv(extra);
   try {
     const timeout = Math.max(1, Math.min(opts?.timeoutMs ?? TASK_PUSH_TIMEOUT_MS, TASK_PUSH_TIMEOUT_MS));
-    const { stdout, stderr } = await execFileP('git', args, { cwd, env, timeout, windowsHide: true, maxBuffer: 1024 * 1024 });
+    const { stdout, stderr } = await execFileP('git', args, { cwd, env, timeout, windowsHide: true, maxBuffer: GIT_OUTPUT_MAX });
     return { code: 0, stdout: String(stdout), stderr: String(stderr) };
   } catch (err) {
     const e = err as { code?: unknown; stdout?: unknown; stderr?: unknown; message?: string };
@@ -228,7 +238,7 @@ export function taskGitDirTarget(dir: string, platform: NodeJS.Platform = proces
 export type TaskPushExec = (file: string, args: string[], env: NodeJS.ProcessEnv) => Promise<GitOut>;
 
 async function defaultWslExec(file: string, args: string[], env: NodeJS.ProcessEnv): Promise<GitOut> {
-  const opts = { cwd: os.homedir(), env, timeout: TASK_PUSH_TIMEOUT_MS, windowsHide: true, maxBuffer: 1024 * 1024, encoding: 'buffer' as const };
+  const opts = { cwd: os.homedir(), env, timeout: TASK_PUSH_TIMEOUT_MS, windowsHide: true, maxBuffer: GIT_OUTPUT_MAX, encoding: 'buffer' as const };
   try {
     const { stdout, stderr } = await execFileP(file, args, opts);
     return { code: 0, stdout: stdout.toString('utf8'), stderr: decodeWslOutput(stderr) };
@@ -307,8 +317,9 @@ export interface TaskGitRepo {
    *  recorded no worktree git dir. */
   headOid: () => Promise<{ ok: true; oid: string } | { ok: false; error: string }>;
   /** `fn` runs git in the task's relay (origin set to `url`, objects borrowed
-   *  from the recorded repository). Never throws. */
-  inRelay: <T>(url: string, fn: (run: (args: string[]) => Promise<GitOut>) => Promise<T>) => Promise<{ ok: true; value: T } | { ok: false; error: string }>;
+   *  from the recorded repository); a call may be given less time than
+   *  TASK_PUSH_TIMEOUT_MS. Never throws. */
+  inRelay: <T>(url: string, fn: (run: (args: string[], timeoutMs?: number) => Promise<GitOut>) => Promise<T>) => Promise<{ ok: true; value: T } | { ok: false; error: string }>;
   /** The relay path the worker's shell reads it by (a Linux path in WSL). */
   relayShellPath: string;
   /** The platform whose shell runs the fetch line (a WSL distro is 'linux'). */
@@ -528,7 +539,7 @@ export async function openTaskGitRepo(input: TaskGitRepoInput, git: TaskPushGit 
 
   // run(args, env): git on the right target, env added. Called only through
   // exec below, so every call runs with taskGitEnv.
-  let run: (args: string[], env: Record<string, string>) => Promise<GitOut>;
+  let run: (args: string[], env: Record<string, string>, timeoutMs?: number) => Promise<GitOut>;
   // The same git and env as `run`, its stdout streamed (the secret scan).
   let stream: (args: string[], env: Record<string, string>, onLine: (line: string) => void) => Promise<boolean>;
   let common: string; // the recorded common git dir, in the serving git's spelling
@@ -536,7 +547,7 @@ export async function openTaskGitRepo(input: TaskGitRepoInput, git: TaskPushGit 
   if (target.kind === 'wsl') {
     common = target.gitDir;
     const wslExe = wslExePath(process.env.SystemRoot);
-    run = (args, env) => wslExec(wslExe, ['-d', target.distro, '--cd', '/', '--exec', 'git', ...args], wslEnv(env));
+    run = (args, env, timeoutMs) => wslExec(wslExe, ['-d', target.distro, '--cd', '/', '--exec', ...(timeoutMs === undefined ? [] : wslTimeoutArgv(timeoutMs)), 'git', ...args], wslEnv(env));
     stream = (args, env, onLine) => lines(wslExe, ['-d', target.distro, '--cd', '/', '--exec', 'git', ...args], { cwd: os.homedir(), env: wslEnv(env) }, onLine);
     toLinux = deps.toWslPath
       ? async (p) => deps.toWslPath!(p)
@@ -551,10 +562,10 @@ export async function openTaskGitRepo(input: TaskGitRepoInput, git: TaskPushGit 
     const same = real !== null && (platform === 'win32' ? real.toLowerCase() === input.gitCommonDir.toLowerCase() : real === input.gitCommonDir);
     if (!same) return fail(`the task's repository ${input.gitCommonDir} no longer resolves to itself`);
     common = input.gitCommonDir;
-    run = (args, env) => git(args, hostCwd, env);
+    run = (args, env, timeoutMs) => (timeoutMs === undefined ? git(args, hostCwd, env) : git(args, hostCwd, env, { timeoutMs }));
     stream = (args, env, onLine) => lines('git', args, { cwd: hostCwd, env: hostGitEnv(env) }, onLine);
   }
-  const exec = (args: string[], env: Record<string, string>) => run(args, taskGitEnv(env));
+  const exec = (args: string[], env: Record<string, string>, timeoutMs?: number) => run(args, taskGitEnv(env), timeoutMs);
 
   // The capability check: every call sets GIT_NO_LAZY_FETCH, so git must
   // honour it. A version known to is taken as is; any other is checked once
@@ -697,7 +708,7 @@ export async function openTaskGitRepo(input: TaskGitRepoInput, git: TaskPushGit 
       if (!relayShellPath) return { ok: false as const, error: `main's relay folder ${relayHostPath} has no path inside WSL` };
       const linuxObjects = target.kind === 'wsl' ? path.posix.join(common, 'objects') : path.join(common, 'objects');
       const relayArg = `--git-dir=${relayShellPath}`;
-      const relayGit = (args: string[]) => exec([relayArg, ...args], {});
+      const relayGit = (args: string[], timeoutMs?: number) => exec([relayArg, ...args], {}, timeoutMs);
       // Create once; refresh the borrowed objects, origin and shallow each time
       // (the worker can change them between calls).
       const fresh = !fs.existsSync(path.join(relayHostPath, 'HEAD'));
@@ -719,7 +730,7 @@ export async function openTaskGitRepo(input: TaskGitRepoInput, git: TaskPushGit 
       const replayable = !ownerStateInclude && (!ownerHasConfigInclude || remoteUrls.every((u) => u === url));
       const replay = !replayable ? [] : transportConfigReplay(context, parseRawGitConfigList(relayList.stdout)).flatMap((kv) => ['-c', kv]);
       const relayArgs = relayGitConfigArgs(safe, protocols);
-      const run = (args: string[]) => relayGit([...relayArgs, ...replay, ...args]);
+      const run = (args: string[], timeoutMs?: number) => relayGit([...relayArgs, ...replay, ...args], timeoutMs);
       return { ok: true as const, value: await fn(run) };
     } catch (err) {
       return { ok: false as const, error: `main's relay git dir failed: ${err instanceof Error ? err.message : String(err)}` };
@@ -817,6 +828,10 @@ export async function pushTaskBranch(input: TaskPushInput, git: TaskPushGit = de
     // Git page's push check.
     const refused = secretRefusal(await scanCommits(repo.scanLines, [sha, '--not', '--remotes=origin']), 'pushed');
     if (refused) return { ok: false, reason: 'secrets', ...refused };
+  }
+  if (input.agreedFiles) {
+    const refused = await agreedFilesRefusal(repo, url, { ...input.agreedFiles, sha, defaultBranch: remoteHead ?? byKey });
+    if (refused) return refused;
   }
   const pushed = await repo.inRelay(url, (run) => run(taskPushArgs(input.branch, url, sha)));
   if (!pushed.ok) return { ok: false, reason: 'git-failed', error: pushed.error };

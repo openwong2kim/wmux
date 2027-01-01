@@ -3747,6 +3747,33 @@ describe('Bots page', () => {
     expect(q('[data-bots-thread-panel="handoff:h-1"]')).not.toBeNull();
   });
 
+  it.each([
+    ['in the bot\'s 1:1 too', 'group:grp-000000a1', `bot:${LEAD}`],
+    ['in the group that holds the room\'s other threads', 'general', 'group:grp-000000a1'],
+  ] as const)('the question about a stopped task, in the task\'s own thread, is on the badge and in the home, and opens that thread: %s', async (_where, groupThread, conversation) => {
+    groups = [{ ...groups[0], threadId: groupThread }];
+    const said = card({ workspaceId: 'w1', actor: { kind: 'human' }, kind: 'human', threadId: `dm:${LEAD}`, refs: { botId: LEAD }, title: 'Fix the README', at: 3_100 });
+    const question = card({
+      workspaceId: 'w1', actor: by('w1', LEAD), kind: 'question', state: 'open', threadId: 'task:wtask-a1', refs: { taskId: 'wtask-a1' }, at: 3_200,
+      title: 'stored English', notice: { code: 'gate.stopped', args: { title: 'Fix the README', command: 'npm test', times: 2, exit: 1 } },
+    });
+    cards = [cards[0], said, question];
+    seedRooms();
+    await render(<BotsPage />);
+    expect(q(`[data-bots-row="bot:${LEAD}"] [data-bots-needs]`)?.textContent).toBe('1');
+    expect(q('[data-bots-home] [data-bots-needs]')?.textContent).toBe('1');
+    await act(async () => q('[data-bots-home]')!.click());
+    expect(q(`[data-bots-needs-card="${question.id}"]`)!.textContent).toContain('Same failure twice, stopped: Fix the README');
+    await act(async () => q('[data-bots-needs-where]')!.click());
+    expect(q('[data-bots-chat]')!.getAttribute('data-bots-chat')).toBe(conversation);
+    expect(q('[data-bots-thread-panel="task:wtask-a1"]')).not.toBeNull();
+    // The bot's own row leads to the question as well.
+    await act(async () => q('[data-bots-home]')!.click());
+    await act(async () => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    expect(q('[data-bots-chat]')!.getAttribute('data-bots-chat')).toBe(conversation);
+    expect(q(`[data-room-card-id="${question.id}"]`)!.textContent).toContain('Same failure twice, stopped: Fix the README');
+  });
+
   it('a plan answered in the home leaves it, the counts drop, and the chat shows it answered', async () => {
     const plan = card({ workspaceId: 'w1', actor: by('w1', LEAD), kind: 'plan', state: 'open', threadId: `dm:${LEAD}`, title: 'Release plan', body: 'Ship it', at: 3_200 });
     const other = card({ workspaceId: 'w1', actor: by('w1', VERIFIER), kind: 'proposal', state: 'open', threadId: `dm:${VERIFIER}`, title: 'Bump deps', at: 3_300 });

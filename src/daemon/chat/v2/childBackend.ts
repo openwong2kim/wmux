@@ -83,16 +83,24 @@ export class ChildBackend {
     const decoder = new StringDecoder('utf8');
     let buffer = '';
     let dropping = false;
+    // One line that cannot be handled takes no other line with it. Never logged: it holds the conversation.
+    const handle = (line: string): void => {
+      try {
+        handlers.line(line);
+      } catch (error) {
+        console.error(`[chat] an agent line was not handled: ${error instanceof Error ? error.name : typeof error}`);
+      }
+    };
     const flushLines = (final: boolean): void => {
       let index: number;
       while ((index = buffer.indexOf('\n')) >= 0) {
         const line = buffer.slice(0, index);
         buffer = buffer.slice(index + 1);
         if (dropping) { dropping = false; continue; }
-        if (line.trim()) handlers.line(line);
+        if (line.trim()) handle(line);
       }
       if (buffer.length > CHILD_MAX_LINE_BYTES) { buffer = ''; dropping = true; }
-      if (final && buffer.trim() && !dropping) { handlers.line(buffer); buffer = ''; }
+      if (final && buffer.trim() && !dropping) { handle(buffer); buffer = ''; }
     };
     child.stdout.on('data', (chunk: Buffer) => { buffer += decoder.write(chunk); flushLines(false); });
     child.stderr.on('data', (chunk: Buffer) => handlers.stderr?.(chunk.toString('utf8')));

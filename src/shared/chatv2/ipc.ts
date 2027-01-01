@@ -95,7 +95,9 @@
  * value from the daemon's uncapped shadow fold (or the persisted overflow
  * store) while it is kept; otherwise `body-gone`. A long value comes in pages
  * that each stay far below the pipe's frame limit: a result with `nextOffset`
- * is continued by calling again with `offset: nextOffset`.
+ * is continued by calling again with `offset: nextOffset`. What an approval
+ * asks (`request`) is kept in memory only, while it waits: it is not in the
+ * persisted record or its overflow store.
  *
  * ## Restore
  * - Records are keyed by `paneId`. After a daemon restart a record is
@@ -131,6 +133,11 @@
  *   the `none` channel (native phone decisions switched off) stays a
  *   view-only card for the phone; the desktop still answers it through
  *   `answer`, with the same arming delay.
+ * - The event carries the whole request (`ApprovalRequest`), and `answer` names
+ *   the text it was given for by its `digest`. A request raised again under the
+ *   same id has a new digest, so an allow given for the earlier text is
+ *   refused. An answer without a digest (a window that does not send one) is
+ *   taken for the card that waits.
  * - Question keys follow questions.ts: question ids `q0…`, option ids = form
  *   keys, free text as `other`.
  * - v1 permission replies are allow/deny; edited tool input and lasting rules
@@ -232,6 +239,8 @@ export const CHATV2_PROVIDER_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-
 /** Model ids: first character alphanumeric. Drivers pass it as one `--model=<id>` argument. */
 export const CHATV2_MODEL = /^[A-Za-z0-9][A-Za-z0-9_.:[\]/-]{0,127}$/;
 export const CHATV2_CLIENT_MESSAGE_ID = /^[A-Za-z0-9_-]{8,64}$/;
+/** `ApprovalRequest.digest`. */
+export const CHATV2_APPROVAL_DIGEST = /^[0-9a-f]{64}$/;
 export const CHATV2_BLOCK_ID = /^[0-9]{1,15}\.[0-9]{1,6}$/;
 
 // --- shared shapes ------------------------------------------------------
@@ -503,12 +512,22 @@ export interface ChatV2AnswerParams extends ChatV2SessionParams {
   decision: 'allow' | 'deny';
   /** Questions only: one entry per question in order (`answersFromReply`). */
   answers?: Array<{ keys: string[]; other?: string }>;
+  /**
+   * Permissions: `Block.approval.request.digest` of the text the answer was
+   * given for. An allow whose digest is not the waiting card's is refused
+   * (`approval-refused`, message `prompt-changed`). A deny is not compared: it
+   * answers whatever waits under the request id, once that can be answered.
+   */
+  digest?: string;
 }
 
 export interface ChatV2BodiesParams extends ChatV2SessionParams {
   epoch: string;
   blockId: string;
-  field: 'text' | 'detail' | 'output';
+  /** `request` needs `digest`, and is served only while that request waits. */
+  field: 'text' | 'detail' | 'output' | 'request';
+  /** `request` only: the digest of the text to read, so no page comes from the text that replaced it. */
+  digest?: string;
   /** Continue a long value from here: the previous page's `nextOffset` (UTF-16 index). */
   offset?: number;
 }
@@ -735,18 +754,21 @@ export function parseChatV2Params<M extends ChatV2Method>(method: M, value: unkn
       if (!session || !id(o.requestId)) return null;
       if (o.decision !== 'allow' && o.decision !== 'deny') return null;
       if (o.answers !== undefined && !answers(o.answers)) return null;
+      if (o.digest !== undefined && !matches(o.digest, CHATV2_APPROVAL_DIGEST)) return null;
       parsed = {
         ...session,
         requestId: o.requestId,
         decision: o.decision,
         ...(o.answers ? { answers: o.answers.map((a) => ({ keys: [...a.keys], ...(a.other !== undefined ? { other: a.other } : {}) })) } : {}),
+        ...(o.digest !== undefined ? { digest: o.digest } : {}),
       };
       break;
     case 'bodies':
       if (!session || !matches(o.epoch, CHATV2_EPOCH) || !matches(o.blockId, CHATV2_BLOCK_ID)) return null;
-      if (o.field !== 'text' && o.field !== 'detail' && o.field !== 'output') return null;
+      if (o.field !== 'text' && o.field !== 'detail' && o.field !== 'output' && o.field !== 'request') return null;
+      if (o.field === 'request' && !matches(o.digest, CHATV2_APPROVAL_DIGEST)) return null;
       if (o.offset !== undefined && (!Number.isSafeInteger(o.offset) || (o.offset as number) < 0)) return null;
-      parsed = { ...session, epoch: o.epoch, blockId: o.blockId, field: o.field, ...(o.offset !== undefined ? { offset: o.offset as number } : {}) };
+      parsed = { ...session, epoch: o.epoch, blockId: o.blockId, field: o.field, ...(o.field === 'request' ? { digest: o.digest as string } : {}), ...(o.offset !== undefined ? { offset: o.offset as number } : {}) };
       break;
     default:
       return null;

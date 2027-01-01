@@ -92,6 +92,9 @@ export interface BotFanoutPreset {
   worktree: boolean;
   /** Most tasks one fan-out of this preset may start. */
   maxTasks: number;
+  /** A preset that changes code: when its task counts as done, for a call
+   *  that carries no done_means of its own (factory/doneMeans.ts). */
+  criteria?: readonly string[];
 }
 
 const UNATTENDED: FanoutWorkerPermissionMode = 'bypassPermissions';
@@ -244,6 +247,11 @@ export const BOT_FANOUT_PRESETS: Readonly<Record<BotFanoutPresetName, BotFanoutP
     checkout: 'none',
     worktree: true,
     maxTasks: 1,
+    criteria: [
+      'A test that fails because of the issue is pushed, or the summary starts with no-repro and lists what was tried',
+      'The summary gives the steps that reproduce the issue',
+      'Any fix makes that test pass',
+    ],
   },
   maintain: {
     name: 'maintain',
@@ -254,6 +262,10 @@ export const BOT_FANOUT_PRESETS: Readonly<Record<BotFanoutPresetName, BotFanoutP
     checkout: 'none',
     worktree: true,
     maxTasks: 1,
+    criteria: [
+      'Every feature entry the named changes touch matches the code, or the summary says no-drift',
+      'Each affected recipe ran once, or the summary says why it could not',
+    ],
   },
   default: {
     name: 'default',
@@ -264,6 +276,10 @@ export const BOT_FANOUT_PRESETS: Readonly<Record<BotFanoutPresetName, BotFanoutP
     checkout: 'none',
     worktree: true,
     maxTasks: FANOUT_MAX_TASKS,
+    criteria: [
+      'What the task asks for is done, or its question is answered with a link to each source',
+      'The repository gate passes on any change',
+    ],
   },
   research: {
     name: 'research',

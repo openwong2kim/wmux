@@ -14,6 +14,7 @@
 import type {
   AgentRunMeta,
   AgentStep,
+  ApprovalRequest,
   Block,
   Session,
   TaskListItem,
@@ -32,12 +33,14 @@ import {
   CHATV2_AGENT_STEP_DETAIL_BYTES,
   CHATV2_AGENT_STEP_TEXT_BYTES,
   CHATV2_AGENT_STEPS_MAX,
+  CHATV2_APPROVAL_REQUEST_BYTES,
   CHATV2_BLOCK_TEXT_BYTES,
   CHATV2_PREVIEW_OUTPUT_BYTES,
   CHATV2_TASK_ITEM_BYTES,
   CHATV2_TASK_ITEMS_MAX,
   CHATV2_TOOL_DETAIL_BYTES,
   truncateUtf8,
+  utf8Bytes,
 } from "./limits";
 import { taskListText } from "./taskList";
 import type { HarnessEvent, StampedHarnessEvent } from "./harnessEvents";
@@ -167,10 +170,7 @@ export function applyHarnessEvent(
       // A request settles once: a late answer cannot overwrite `cancelled`.
       const blocks = session.blocks.map((block) =>
         block.approval?.requestId === event.requestId && !block.approval.decided
-          ? {
-              ...block,
-              approval: { ...block.approval, decided: event.decision },
-            }
+          ? decideApproval(block, event.decision)
           : block,
       );
       return { ...session, blocks };
@@ -563,6 +563,25 @@ export function stopStreaming(session: Session, endedAt: number): Session {
   };
 }
 
+/** `block` without what its approval asks, which is kept only while it waits. */
+export function withoutApprovalRequest(block: Block): Block {
+  const { approval, overflow, ...rest } = block;
+  if (!approval) return block;
+  const { request: _asked, ...kept } = approval;
+  return { ...rest, approval: kept, ...overflowWithoutRequest(overflow) };
+}
+
+function overflowWithoutRequest(overflow: Block["overflow"]): Pick<Block, "overflow"> {
+  const { request: _cut, ...cut } = overflow ?? {};
+  return Object.keys(cut).length ? { overflow: cut } : {};
+}
+
+/** Settle a waiting approval. */
+function decideApproval(block: Block, decided: "allow" | "deny" | "cancelled"): Block {
+  const settled = withoutApprovalRequest(block);
+  return settled.approval ? { ...settled, approval: { ...settled.approval, decided } } : settled;
+}
+
 /**
  * Approval request ids are live only for the turn that produced them. Once
  * that turn has stopped (or a later turn is about to start), leaving one
@@ -585,12 +604,11 @@ function settlePendingApprovals(session: Session): Session {
       status === "canceled";
     return [
       {
-        ...block,
+        ...decideApproval(block, "cancelled"),
         streaming: false,
         ...(block.tool && !toolFinished
           ? { tool: { ...block.tool, status: "cancelled" } }
           : {}),
-        approval: { ...block.approval, decided: "cancelled" as const },
       },
     ];
   });
@@ -623,13 +641,10 @@ function failStreaming(session: Session, endedAt: number): Session {
       const pendingApproval = !!block.approval && !block.approval.decided;
       if (!open && !pendingApproval) return block;
       return {
-        ...block,
+        ...(pendingApproval ? decideApproval(block, "cancelled") : block),
         streaming: false,
         ...(block.tool && open
           ? { tool: { ...block.tool, status: "failed" } }
-          : {}),
-        ...(block.approval && !block.approval.decided
-          ? { approval: { ...block.approval, decided: "cancelled" as const } }
           : {}),
       };
     }),
@@ -777,6 +792,32 @@ function patchStreaming(
   return { ...session, blocks };
 }
 
+/** What the event asks, for the block it lands on: replaces what the block held, cut mark included. */
+function askedNow(
+  fold: Fold,
+  event: Extract<HarnessEvent, { type: "approval.requested" }>,
+  overflow?: Block["overflow"],
+): Required<Pick<Block, "approval">> & Pick<Block, "overflow"> {
+  const kept = overflowWithoutRequest(overflow).overflow;
+  if (!event.request) {
+    return {
+      approval: { requestId: event.requestId, requestedAt: fold.at },
+      ...(kept ? { overflow: kept } : {}),
+    };
+  }
+  const { text } = capBytes(fold, event.request.text, CHATV2_APPROVAL_REQUEST_BYTES);
+  const request: ApprovalRequest = { ...event.request, text };
+  // By size, not by what this fold cut: a long event arrives cut already (boundEvent).
+  const over = {
+    ...kept,
+    ...(utf8Bytes(text) !== request.bytes ? { request: true as const } : {}),
+  };
+  return {
+    approval: { requestId: event.requestId, requestedAt: fold.at, request },
+    ...(Object.keys(over).length ? { overflow: over } : {}),
+  };
+}
+
 function attachApproval(
   session: Session,
   event: Extract<HarnessEvent, { type: "approval.requested" }>,
@@ -794,8 +835,9 @@ function attachApproval(
         preferLabel(event.title, prev.tool?.title, prev.text),
         preview,
       ) || prev.text;
+    const { overflow, ...rest } = prev;
     blocks[index] = {
-      ...prev,
+      ...rest,
       text: label || prev.text,
       tool: prev.tool
         ? {
@@ -812,7 +854,7 @@ function attachApproval(
               ...(preview ? { preview } : {}),
             }
           : prev.tool,
-      approval: { requestId: event.requestId, requestedAt: fold.at },
+      ...askedNow(fold, event, overflow),
     };
     return { ...session, blocks };
   }
@@ -830,7 +872,7 @@ function attachApproval(
       kind: event.kind,
       ...(preview ? { preview } : {}),
     },
-    approval: { requestId: event.requestId, requestedAt: fold.at },
+    ...askedNow(fold, event),
   });
 }
 

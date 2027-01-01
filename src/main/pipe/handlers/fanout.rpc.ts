@@ -130,6 +130,7 @@ import {
   type FanoutPreset,
 } from '../../../shared/fanoutPreset';
 import { childScopeWithin, validateFanoutTaskGraph, type FanoutTaskGraph } from '../../../shared/fanoutTaskGraph';
+import { unreadEntry } from '../../../shared/agreedFiles';
 import { agentRow } from '../../../shared/agentIdentity';
 import { machineHealthSpawnGate, type SpawnGateVerdict } from '../../health/spawnGate';
 import { noteUsageReserveHeld, usageReserveHoldForAccount, usageReserveHoldForWorkspace, usageReserveRefusalText, type UsageReserveHold } from '../../usage/usageReserve';
@@ -142,6 +143,7 @@ import { LOOK_TURN_SURFACE_REFUSAL, SHARED_SURFACE } from '../../../shared/botSu
 import { WAKE_LIMITS, botFanoutIdempotencyKey, type HeldFanoutArgs, type HeldWakeKind, type WakeItem } from '../../../shared/wake';
 import { getBotStore } from '../../factory/botStore';
 import { OWNER_CANCELLED_ITEM, getBotWorkItemStore, linkStartedTask, taskItemRefusal } from '../../factory/botWorkItems';
+import { askedWords, doneMeansMissing, parseDoneMeans, withDoneMeans } from '../../factory/doneMeans';
 import { withBotWorkerAgent } from '../../../shared/botWorkerAgent';
 import { keysAskedAbout, parseSecretNames, secretNamesRefusal } from '../../factory/secretGrants';
 import { getSecretStore } from '../../factory/secretStore';
@@ -887,7 +889,7 @@ export interface FanOutBotPort {
 /** What a fan-out the owner is asked about may carry: its key and caller,
  *  what its card shows (heldFanoutArgs), and the bot's own work item, which
  *  changes nothing its workers read or do. */
-const KEY_ASK_PARAMS: ReadonlySet<string> = new Set(['idempotencyKey', 'senderPtyId', 'titles', 'prompt', 'taskPrompts', 'preset', 'files', 'checkout', 'secretNames', 'connectors', 'threadId', 'workItem']);
+const KEY_ASK_PARAMS: ReadonlySet<string> = new Set(['idempotencyKey', 'senderPtyId', 'titles', 'prompt', 'taskPrompts', 'preset', 'files', 'checkout', 'secretNames', 'connectors', 'threadId', 'workItem', 'doneMeans']);
 
 /** A fan-out held for a worker slot: the bot's arguments, and where its
  *  wake runs. */
@@ -922,6 +924,7 @@ export function heldFanoutArgs(params: Record<string, unknown>): HeldFanoutArgs 
     ...(Array.isArray(params['connectors']) ? { connectors: params['connectors'] as string[] } : {}),
     ...(typeof params['threadId'] === 'string' ? { thread_id: params['threadId'] } : {}),
     ...(typeof params['workItem'] === 'number' ? { work_item: params['workItem'] } : {}),
+    ...(Array.isArray(params['doneMeans']) ? { done_means: params['doneMeans'] as string[] } : {}),
   };
 }
 
@@ -1999,6 +2002,10 @@ export function registerFanOutRpc(
     if ('error' in parsed) return deny('INVALID_ARGUMENT', parsed.error);
     const graph = validateFanoutTaskGraph(params['files'], params['dependsOn'], parsed.titles.length);
     if ('error' in graph) return deny('INVALID_ARGUMENT', graph.error);
+    // A bot task's push is held to its files (worktask/agreedFiles.ts): one
+    // main could not read then is refused now.
+    const unread = bot ? graph.files.flatMap((files, k) => files.map((f) => ({ k, why: unreadEntry(f) }))).find((u) => u.why) : undefined;
+    if (unread) return deny('INVALID_ARGUMENT', `files[${unread.k}]: ${unread.why}`);
     // A task fanning out again gives each child only a part of its own write
     // scope (#3021). Reached only once the depth check allowed the call.
     if (nested) {
@@ -2040,6 +2047,12 @@ export function registerFanOutRpc(
     let botPresetName: string | undefined;
     /** The preset's worker prompt + the bot's prompt (bot callers only). */
     let botWorkerPrompt: string | undefined;
+    /** A bot's code tasks: when each counts as done (factory/doneMeans.ts). */
+    let criteria: string[][] | undefined;
+    /** Those the bot gave itself. */
+    let givenCriteria: string[][] | undefined;
+    /** Each task's own prompt as its worker reads it, with those lines. */
+    let workerTaskPrompts = parsed.taskPrompts;
     /** A bot's research task: no repository, no worktree (botFanoutPresets.ts). */
     let botResearch = false;
     if (bot && selection.kind !== 'preset') {
@@ -2055,6 +2068,9 @@ export function registerFanOutRpc(
       const why = agentChoices.flatMap((a) => connectors!.map((c) => CONNECTOR_AGENT_REFUSAL[a.agent]?.(c) ?? null)).find((r) => r !== null);
       if (why) return deny('FAILED_PRECONDITION', `${why}; start the task without that connection`);
     }
+    // null: a bot's tool that lists done_means, and the bot gave none.
+    const doneMeans = params['doneMeans'];
+    if (doneMeans !== undefined && !bot) return deny('INVALID_ARGUMENT', 'task.fanout.start accepts doneMeans only from a factory bot');
     if (bot && botPreset !== undefined) {
       const allowed = SHARED_SURFACE.fanoutPresets;
       botPresetName = allowed.find((p) => fanoutPresetKey(p) === fanoutPresetKey(botPreset));
@@ -2083,9 +2099,16 @@ export function registerFanOutRpc(
       // The preset's worker prompt goes ahead of the bot's own, and every
       // task's effective prompt must still fit the cap.
       const composed = composeBotWorkerPrompt(botPresetName, sharedPrompt, checkout, botProfile?.repo?.repoKey, botPresetName === VERIFY_PRESET ? verifyGate : undefined);
-      const tooLong = parsed.taskPrompts.some((own) =>
+      if (doneMeans !== undefined && doneMeans !== null) {
+        if (!botFanoutPreset(botPresetName)?.criteria) return deny('INVALID_ARGUMENT', `the ${botPresetName} preset takes no done_means: it is for default, repro and maintain. Send the call without it`);
+        const given = parseDoneMeans(doneMeans, parsed.titles.length);
+        if ('error' in given) return deny('INVALID_ARGUMENT', given.error);
+        criteria = givenCriteria = given.criteria;
+        workerTaskPrompts = withDoneMeans(composed, parsed.taskPrompts, criteria);
+      }
+      const tooLong = workerTaskPrompts.some((own) =>
         Buffer.byteLength(own ? `${composed}\n\n${own}` : composed, 'utf8') > FANOUT_PROMPT_MAX_BYTES);
-      if (tooLong) return deny('INVALID_ARGUMENT', `a task prompt with the ${botPresetName} preset's worker prompt exceeds ${FANOUT_PROMPT_MAX_BYTES} bytes`);
+      if (tooLong) return deny('INVALID_ARGUMENT', `a task prompt with the ${botPresetName} preset's worker prompt${criteria ? ' and its done_means' : ''} exceeds ${FANOUT_PROMPT_MAX_BYTES} bytes`);
       botWorkerPrompt = composed;
       if (checkout && (params['files'] !== undefined || params['dependsOn'] !== undefined)) {
         return deny('INVALID_ARGUMENT', 'checkout cannot be combined with files or dependsOn');
@@ -2139,6 +2162,20 @@ export function registerFanOutRpc(
     const requested = bot ? heldFanoutFingerprint(heldFanoutArgs(params)) : undefined;
     const before = bot && requested ? botPort?.fanoutBefore?.(bot.botId, requested) ?? null : null;
     if (before) return deny('FAILED_PRECONDITION', `task.fanout.start: ${before}`);
+    // A code task without done_means: asked for when the bot itself starts it
+    // with a tool that has it, else the preset's own lines. After the check
+    // above, so work that runs already is not asked for again; before the
+    // slots, so what is held is whole.
+    const presetCriteria = botPresetName && !criteria ? botFanoutPreset(botPresetName)?.criteria : undefined;
+    if (bot && botPresetName && presetCriteria) {
+      const wake = currentWakeItem(bot.botId);
+      const held = wake?.id === botWakeId && wake.reason.kind === 'held_fanout' ? wake.reason : null;
+      // A request held without one comes back as it was kept.
+      const asKept = !!held && (held.args ? held.fingerprint === requested && !held.args.done_means : !held.doneMeans);
+      if (doneMeans === null && !workflow && !asKept) return deny('INVALID_ARGUMENT', `task.fanout.start: ${doneMeansMissing(botPresetName, parsed.titles.length)}`);
+      criteria = parsed.titles.map(() => [...presetCriteria]);
+      workerTaskPrompts = withDoneMeans(botWorkerPrompt ?? sharedPrompt, parsed.taskPrompts, criteria, true);
+    }
     // After the check above: work that runs already is not refused for the
     // links it took itself. Before the slots, so nothing refused is held.
     if (bot && workItem !== undefined) {
@@ -2235,7 +2272,7 @@ export function registerFanOutRpc(
           ...(!botResearch && botProfile.repo ? { repo: botProfile.repo.repoKey } : {}),
           connectors: connectors ?? [],
           tasks: parsed.titles.map((title, k) => ({
-            title, text: [sharedPrompt, parsed.taskPrompts[k]].filter((p) => p.length > 0).join('\n\n'),
+            title, text: [sharedPrompt, workerTaskPrompts[k]].filter((p) => p.length > 0).join('\n\n'),
             ...(graph.files[k]?.length ? { files: [...graph.files[k]] } : {}),
           })),
         };
@@ -2460,7 +2497,8 @@ export function registerFanOutRpc(
       idempotencyKey: key,
       prompt: botWorkerPrompt ?? sharedPrompt,
       titles: parsed.titles,
-      taskPrompts: parsed.taskPrompts,
+      taskPrompts: workerTaskPrompts,
+      ...(criteria ? { criteria } : {}),
       repoPath: callerRepoRoot,
       agentCmd: FANOUT_WIRE_AGENT_CMD,
       // Roles ride along where agentCmd cannot: the caller names a role, never
@@ -2581,7 +2619,7 @@ export function registerFanOutRpc(
               // What a claude worker's line gets appended, so an approval covers
               // the permission mode and tool rules, not just the prompt.
               promptPreview:
-                buildFanOutPreview(sharedPrompt, parsed.titles, parsed.taskPrompts, parsed.roles, agentLabels, graph) +
+                buildFanOutPreview(sharedPrompt, parsed.titles, workerTaskPrompts, parsed.roles, agentLabels, graph) +
                 (worktree ? '' : researchRoot
                   ? `\n\nno worktree: a research task; each task works in its own scratch folder under ${researchRoot}`
                   : '\n\nno worktree: each task writes into its own folder under the wmux outputs directory') +
@@ -2776,7 +2814,7 @@ export function registerFanOutRpc(
             roleCommands: Array.isArray(verdict.roleCommands)
               ? verdict.roleCommands.filter((c): c is string => typeof c === 'string')
               : [],
-            promptSha256: parsed.taskPrompts.map((own) =>
+            promptSha256: workerTaskPrompts.map((own) =>
               promptDigest([sharedPrompt, own].filter((p) => p.length > 0).join('\n\n')),
             ),
             approvedBy: verdict.outcome === 'auto' ? 'auto' : 'human',
@@ -2864,7 +2902,7 @@ export function registerFanOutRpc(
                 ?? reserveAtTaskLaunch(task?.index, task?.accountId, task?.wslPlace);
               if (!refusal) launchPassed = true;
               // The bot's own words, for the owner's window (factory/taskAsks.ts).
-              if (!refusal && bot && task?.taskId) getTaskAsks()?.keep(task.taskId, [sharedPrompt, parsed.taskPrompts[task.index] ?? ''].filter((p) => p.length > 0).join('\n\n'));
+              if (!refusal && bot && task?.taskId) getTaskAsks()?.keep(task.taskId, askedWords([sharedPrompt, parsed.taskPrompts[task.index] ?? ''].filter((p) => p.length > 0).join('\n\n'), givenCriteria?.[task.index]));
               if (!refusal && task && fallbackTasks.has(task.index)) notePoolCallerFallback();
               // A pool worker whose pane turns out WSL is checked on the
               // caller's account at its create: held there as it would be here.

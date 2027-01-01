@@ -88,6 +88,7 @@ export function registerDeckHandler(getWindow: GetWindow, opts: RegisterDeckHand
       return client.rpc('task.mission.list', params);
     },
     originOf: (taskWorkspaceId) => getFanOutGuards().lineageFor([taskWorkspaceId])[taskWorkspaceId]?.origin ?? null,
+    filesOf: (taskWorkspaceId) => getFanOutGuards().lineageFieldsOf(taskWorkspaceId)?.files,
   });
   // Every ledger transition is posted to the task's mission channel as the
   // owner workspace, so the channel transcript and the ledger never disagree.

@@ -60,6 +60,43 @@ beforeEach(() => {
 });
 afterEach(() => errSpy.mockRestore());
 
+describe('--bot fanout_start arguments it does not list', () => {
+  it('reach main, which refuses them; any other unlisted name goes nowhere', async () => {
+    const client = await connect({ botRole: 'lead', token: 'tok' });
+    try {
+      const tool = (await client.listTools()).tools.find((t) => t.name === 'fanout_start')!;
+      const listed = Object.keys(tool.inputSchema.properties ?? {});
+      for (const name of ['roles', 'agents', 'depends_on', 'cancel_pending', 'pc', 'root']) expect(listed).not.toContain(name);
+      expect(listed).toEqual(expect.arrayContaining(['done_means', 'work_item', 'files']));
+      const refusal = { ok: false, error: { code: 'INVALID_ARGUMENT', message: 'a bot fan-out cannot use dependsOn: start the next step from a later wake' } };
+      mockSendRpc.mockResolvedValue(refusal);
+      const res = await client.callTool({ name: 'fanout_start', arguments: {
+        idempotency_key: 'wake:w:1', titles: ['a', 'b'], preset: 'default', roles: ['Builder'], agents: [{ agent: 'codex' }], depends_on: [[], [0]], pc: 'any', root: 'r',
+        repo_path: '/x', repoPath: '/x', agentCmd: 'sh', invented: true,
+      } });
+      expect(res.isError).toBe(true);
+      expect(JSON.stringify(res.content)).toContain('a bot fan-out cannot use dependsOn');
+      const sent = mockSendRpc.mock.calls.filter((c) => c[0] === 'task.fanout.start');
+      expect(sent).toHaveLength(1);
+      expect(sent[0][1]).toEqual({
+        idempotencyKey: 'wake:w:1', titles: ['a', 'b'], preset: 'default', doneMeans: null,
+        roles: ['Builder'], agents: [{ agent: 'codex' }], dependsOn: [[], [0]], pc: 'any', root: 'r',
+      });
+      // A cancel stays a cancel, however it is written: it never becomes a start.
+      for (const cancel_pending of [true, 'true']) {
+        await client.callTool({ name: 'fanout_start', arguments: { idempotency_key: 'wake:w:1', titles: ['a'], cancel_pending } });
+        expect(mockSendRpc.mock.lastCall![1]).toMatchObject({ cancelPending: true });
+      }
+      mockSendRpc.mockClear();
+      // What it lists is still checked before it is sent.
+      expect((await client.callTool({ name: 'fanout_start', arguments: { idempotency_key: 'wake:w:1', titles: ['a'], done_means: 'x' } })).isError).toBe(true);
+      expect(mockSendRpc.mock.calls.filter((c) => c[0] === 'task.fanout.start')).toHaveLength(0);
+    } finally {
+      await client.close();
+    }
+  });
+});
+
 describe('--bot surface', () => {
   it.each(BOT_ROLES)('%s lists exactly the shared bot surface', async (role) => {
     const names = await listNames({ botRole: role, token: 'tok' });
