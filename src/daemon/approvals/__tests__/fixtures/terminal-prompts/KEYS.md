@@ -97,8 +97,9 @@ is set. The countdown reads `⚠ Claude Code will automatically block this
 request in 1:59, to avoid holding up an unattended session` (2.1.337 already).
 
 The plan shown is the plan file's text, whatever `plan` the call itself carries
-(measured on 2.1.358 with another text and with none). The PermissionRequest
-hook and the transcript's `tool_use` both carry the file's text, with its path.
+(measured on 2.1.283, 2.1.311, 2.1.339 and 2.1.358 with another text and with
+none). The PermissionRequest hook and the transcript's `tool_use` both carry the
+file's text, with its path.
 
 The screens are in `claude-2.1.311/`, beside one synthetic screen (marked so
 in its `note`) of the shape a 57-column phone-sized pane logged with the box

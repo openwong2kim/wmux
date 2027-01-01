@@ -390,9 +390,6 @@ export const TERMINAL_PROMPT_REFRESH_SETTLE_MS = 600;
 /** At most one refresh per record this often: key auto-repeat must not flood SSE. */
 export const TERMINAL_PROMPT_REFRESH_MIN_GAP_MS = 2_000;
 
-/** A transcript's ExitPlanMode call with no input at all: only the hook has its plan. */
-const planLeftOut = (call: PendingToolUse): boolean => call.name === 'ExitPlanMode' && Object.keys(call.input).length === 0;
-
 /** One screen read (ApprovalRegistryDeps.readPromptScreen). */
 interface PromptScreen { rows: readonly string[]; mark: PromptScreenMark; cols?: number; unknown?: readonly string[] }
 
@@ -427,8 +424,6 @@ interface ToolCallBinding {
   unanswered?: number;
   /** Hook bindings: the hook's `prompt_id`, an extra discriminator. */
   promptId?: string;
-  /** Hook bindings of a plan: the transcript's pending call that holds no input (planLeftOut). */
-  leftOutId?: string;
   /** A note's own input with no evidence behind it: summary and label only. */
   unbindable?: boolean;
 }
@@ -486,7 +481,7 @@ interface TerminalPromptIdentity {
    * The tool call the record was bound to, with its whole input's hash: by
    * its transcript id, or (no id) by the PermissionRequest hook's evidence.
    */
-  call?: { id?: string; name: string; command: string; description?: string; unsandboxed?: true; inputHash: string; promptId?: string; leftOutId?: string; inputKeys?: string[] };
+  call?: { id?: string; name: string; command: string; description?: string; unsandboxed?: true; inputHash: string; promptId?: string; inputKeys?: string[] };
   /** The dialog read at creation spelled exactly that call's command. */
   matched: boolean;
   /** Matched with its top scrolled off (see buildTerminalPrompt). */
@@ -1787,8 +1782,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     if (pending && note.toolName && pending.name !== note.toolName) {
       return { name: note.toolName, input: note.toolInput ?? {}, unbindable: true };
     }
-    const evidence = this.soleEvidence(sessionId);
-    if (pending && !(planLeftOut(pending) && evidence?.name === 'ExitPlanMode')) {
+    if (pending) {
       return {
         id: pending.id,
         name: pending.name,
@@ -1796,8 +1790,9 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         ...(pending.unanswered !== undefined ? { unanswered: pending.unanswered } : {}),
       };
     }
+    const evidence = this.soleEvidence(sessionId);
     if (evidence) {
-      return { name: evidence.name, input: evidence.input, ...(evidence.promptId ? { promptId: evidence.promptId } : {}), ...(pending ? { leftOutId: pending.id } : {}) };
+      return { name: evidence.name, input: evidence.input, ...(evidence.promptId ? { promptId: evidence.promptId } : {}) };
     }
     if (note.toolInput && note.toolName) return { name: note.toolName, input: note.toolInput, unbindable: true };
     return null;
@@ -2142,7 +2137,6 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
               command: planText ?? '',
               ...(binding.id ? { id: binding.id } : {}),
               ...(binding.promptId ? { promptId: binding.promptId } : {}),
-              ...(binding.leftOutId ? { leftOutId: binding.leftOutId } : {}),
               inputHash,
               inputKeys: Object.keys(binding.input),
             },
@@ -2709,10 +2703,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       const evidence = this.soleEvidence(record.sessionId);
       if (!evidence || !sameCall(evidence)) return 'call';
       if (call.promptId && evidence.promptId && evidence.promptId !== call.promptId) return 'call';
-      // A plan's transcript call may hold no input: then the first one seen with
-      // this hook's plan pending, and only that very one from then on.
-      if (!call.leftOutId && call.name === 'ExitPlanMode' && pending && planLeftOut(pending)) call.leftOutId = pending.id;
-      if (call.leftOutId ? pending?.id !== call.leftOutId : pending && !sameCall(pending)) return 'call';
+      if (pending && !sameCall(pending)) return 'call';
     }
     if (live.mark.incarnation !== identity.mark.incarnation || live.mark.keyInputRevision !== identity.mark.keyInputRevision) {
       return 'input';
