@@ -1628,7 +1628,7 @@ class Host implements ChatV2Host {
     const { asked, phone: shown } = held;
     if (asked.kind !== 'permission' || (!asked.files && (atDesktop || asked.folder === undefined))) return true;
     const driver = live.driver;
-    const now = await phoneRequest(asked, live.record.session.cwd);
+    const now = await phoneRequest(asked, live.record.session.cwd, this.deps.pathCheckMs);
     if (live.decisions.get(held.requestId) !== held || live.driver !== driver || !driver) return false;
     const same = atDesktop
       ? now.late || JSON.stringify(now.links) === JSON.stringify(shown?.links ?? [])
@@ -2106,7 +2106,7 @@ class Host implements ChatV2Host {
     const registry = this.deps.approvals();
     let id: string | null = null;
     const phone = registry && !live.closed && decision.kind === 'permission'
-      ? await phoneRequest(decision, record.session.cwd) : undefined;
+      ? await phoneRequest(decision, record.session.cwd, this.deps.pathCheckMs) : undefined;
     held.phone = phone;
     if (phone && decision.kind === 'permission') {
       held.request = withLinks(decision.request, phone.links, phone.late);
