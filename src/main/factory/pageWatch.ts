@@ -94,15 +94,15 @@ const DATES_AND_TIMES: readonly RegExp[] = [
   /\d{1,2}\s?[월月]\s?\d{1,2}\s?[일日]/g,
   /(?:오전|오후|上午|下午)?\s?\d{1,2}:\d\d(?::\d\d)?(?:\s?[ap]\.?m\b\.?)?/gi,
   /(?:오전|오후)?\s?\d{1,2}시(?:\s?\d{1,2}분)?(?!간)/g,
-  /\d+\s?(?:초|분|시간|일|주|개월|달|년)\s?전|방금(?:\s?전)?/g,
-  /\b(?:\d+|an?)\s+(?:second|minute|min|hour|day|week|month|year)s?\s+ago\b|\bjust now\b|\b(?:today|yesterday)\b/gi,
+  /\d{1,4}\s?(?:초|분|시간|일|주|개월|달|년)\s?전|방금(?:\s?전)?/g,
+  /\b(?:\d{1,4}|an?)\s+(?:second|minute|min|hour|day|week|month|year)s?\s+ago\b|\bjust now\b|\b(?:today|yesterday)\b/gi,
   /오늘|어제|今天|昨天/g,
 ];
 const DAY = '(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|[월화수목금토일]요일|(?:周|星期)[一二三四五六日天])';
 /** A day of the week beside a date. */
 const DAY_OF_DATE: readonly RegExp[] = [new RegExp(`\\b${DAY}[,.]?\\s*~`, 'gi'), new RegExp(`~\\s*(?:[(（]\\s*(?:${DAY}|[월화수목금토일一二三四五六日])\\s*[)）]|,?\\s*${DAY})`, 'gi')];
 const CODES = 'usd|eur|krw|pln|jpy|cny|gbp|chf|cad|aud|nzd|sek|nok|dkk|czk|huf|inr|hkd|twd|sgd|brl|try|uah|rub|kr|won';
-const PRICE = new RegExp(`[\\p{Sc}%‰]|\\d\\s?(?:[십백천만억十百千万萬億亿]\\s?)*(?:원|円|元|zł|percent\\b|퍼센트|(?:${CODES})\\b)|\\b(?:${CODES})\\s?\\d`, 'iu');
+const PRICE = new RegExp(`[\\p{Sc}%‰]|\\d\\s?(?:[십백천만억十百千万萬億亿]\\s?){0,6}(?:원|円|元|zł|percent\\b|퍼센트|(?:${CODES})\\b)|\\b(?:${CODES})\\s?\\d`, 'iu');
 
 /** A line as it is compared: its dates and times, and its numbers when it
  *  names no price or percentage, are all the same. */
@@ -117,11 +117,13 @@ const tidy = (s: string): string => withoutHiddenText(s).normalize('NFC').replac
 const folded = (s: string): string => tidy(s).toLowerCase();
 
 /** A long line by its sentences, or data by its values, so that one that
- *  changed is told and not the start of them all. */
+ *  changed is told and not the start of them all. None is longer than PIECE:
+ *  a page made to be slow to compare is not. */
 function pieces(line: string): string[] {
   if (line.length <= PAGE_WATCH.LINE_CHARS) return [line];
-  return line.split(/^[[{]/.test(line) ? /(?<=[,}\]])/ : /(?<=[.!?。！？;])\s+/).map((p) => p.trim()).filter(Boolean);
+  return line.split(/^[[{]/.test(line) ? /(?<=[,}\]])/ : /(?<=[.!?。！？;])\s+/).flatMap((p) => p.match(PIECE) ?? []).map((p) => p.trim()).filter(Boolean);
 }
+const PIECE = /[^]{1,2000}/g;
 
 /** The lines of a page a rule looks at, and whether there is more that it does
  *  not. Null: the part is not there. `cut`: the text ends in the middle. */
@@ -171,7 +173,7 @@ const hashOf = (key: string): string => createHash('sha256').update(key).digest(
  *  ("unavailable"); what follows it may be an ending or a particle. */
 function says(text: string, word: string): boolean {
   const latin = /^[\p{Script=Latin}\p{N}]/u.test(word);
-  for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1)) if (!latin || !/[\p{Script=Latin}\p{N}]$/u.test(text.slice(0, at).slice(-2))) return true;
+  for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1)) if (!latin || !/[\p{Script=Latin}\p{N}]$/u.test(text.slice(Math.max(0, at - 2), at))) return true;
   return false;
 }
 const hasWord = (rule: PageRule, lines: readonly string[]): boolean => says(folded(lines.join(' ')), folded(rule.word ?? ''));

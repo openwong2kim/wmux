@@ -77,6 +77,15 @@ describe('what is new on a page', () => {
     expect(see(whole, data(39), data(35))?.fresh).toEqual(['"price":"$35"}']);
   });
 
+  it('a page made to be slow to compare is not', () => {
+    const from = Date.now();
+    for (const text of ['1'.repeat(200_000), '1만'.repeat(66_000), 'a '.repeat(100_000), 'jan '.repeat(50_000), '(~'.repeat(100_000), '2027-'.repeat(40_000)]) {
+      see(whole, 'A', text);
+      see({ ...whole, word: 'a' }, 'B', text);
+    }
+    expect(Date.now() - from).toBeLessThan(5_000);
+  });
+
   it('of a page that is cut: neither its last line, nor what moved in from past the cut, nor a word that may be there', () => {
     const text = (from: number, extra = '') => `${extra}${Array.from({ length: 20 }, (_, i) => `Notice ${'abcdefghijklmnopqrstuvwxyz'[from + i]}`).join('\n')}\nhalf a li`;
     expect(see(whole, text(0), text(0).slice(0, -3), true)).toBeNull();
