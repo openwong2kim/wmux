@@ -1094,6 +1094,60 @@ describe('PageWatch', () => {
     expect([late.said, late.wakes.length, late.w.view(ID)?.stuck]).toEqual([[], 1, undefined]);
   });
 
+  it('a card that is written although telling it throws has one key, also after a quit, and is not written for each round', async () => {
+    const keys: string[] = [];
+    let throws = 4;
+    const tell: PageWatchDeps['tell'] = (_id, what) => { keys.push(`${what.kind}:${what.at}`); if (throws-- > 0) throw new Error('after the card'); };
+    const r = rig({ ...whole, part: 'P' }, { tell });
+    r.state.page = down('missing');
+    await r.w.look();
+    await r.after(MIN);
+    // The third round is another wmux on the same folder.
+    const again = r.make();
+    for (let i = 0; i < 5; i++) await r.after(MIN, again);
+    expect(keys.filter((k) => k.startsWith('unreadable'))).toHaveLength(5);
+    expect(new Set(keys.filter((k) => k.startsWith('unreadable'))).size).toBe(1);
+  });
+
+  it('what is kept and cannot be read, and that a page began anew, are said also when the first try fails', async () => {
+    const first = rig();
+    await first.w.look();
+    for (const [text, want] of [[JSON.stringify({ version: 2 }), 'newer'], ['{"version":1,"rule":', 'anew']] as const) {
+      fs.writeFileSync(file(), text);
+      fs.rmSync(`${file()}.bak`, { force: true });
+      const said: string[] = [];
+      let fails = 1;
+      const r = rig(whole, { tell: (_id, what) => {
+        if (what.kind === 'first') return;
+        if (fails-- > 0) throw new Error('no room yet');
+        said.push(what.kind === 'unreadable' ? what.why : what.kind);
+      } });
+      for (let i = 0; i < 8; i++) await r.after(MIN);
+      expect(said).toEqual([want]);
+    }
+  });
+
+  it('a bot that cannot run now is no refusal: nothing is counted or put off, and its change goes out when it can', async () => {
+    let runs = false;
+    const r = rig(whole, { mayRun: () => runs } as Partial<PageWatchDeps>);
+    r.state.fires = false;
+    await r.w.look();
+    await r.turn('A\nB\nNews');
+    for (let i = 0; i < 60; i++) await r.after(2 * MIN);
+    expect([r.said, r.w.view(ID)?.stuck, r.w.view(ID)?.waiting, (JSON.parse(fs.readFileSync(file(), 'utf8')) as { woke: number[] }).woke]).toEqual([[], undefined, true, []]);
+    runs = true;
+    r.state.fires = true;
+    await r.after(MIN);
+    expect(r.wakes).toHaveLength(1);
+  });
+
+  it('a round that only waits for the site is no better one: what fails after each request is said', async () => {
+    const r = rig(whole, { secret: (url) => { if (url.endsWith('/next')) throw new Error('locked'); return false; } });
+    (r.w as unknown as { deps: PageWatchDeps }).deps.fetch = (async (_url: string, d: { mayFollow: (u: string) => boolean }) => { d.mayFollow('https://example.com/next'); return r.state.page; }) as never;
+    for (let i = 0; i < 12; i++) await r.after(PAGE_WATCH.TICK_MS);
+    expect([r.said, r.w.view(ID)?.stuck]).toEqual([['stuck'], true]);
+  });
+
   it('rounds that follow each other at once are a moment, not three rounds', async () => {
     const r = rig(whole, { secret: () => { throw new Error('locked'); } });
     for (let i = 0; i < 6; i++) await r.w.look();

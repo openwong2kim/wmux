@@ -410,6 +410,19 @@ describe('a routine that a changed page starts', () => {
     expect(r.told()).toEqual(['News']);
   });
 
+  it('bots that are switched off are no trouble of the watch: nothing is said, and the change is told when they are on again', async () => {
+    const site: Site = { text: 'A\nB' };
+    const r = await boot(path.join(dir, 'home'), site);
+    await begin(r);
+    r.settings.enabled = false;
+    site.text = 'A\nB\nNews';
+    await r.live(6 * HOUR, 10 * MIN);
+    expect([r.notices(), r.told()]).toEqual([['page.first'], []]);
+    r.settings.enabled = true;
+    await r.live(2 * MIN, MIN);
+    expect([r.notices(), r.told()]).toEqual([['page.first'], ['News']]);
+  });
+
   it('Run now looks now and starts no turn by itself', async () => {
     const site: Site = { text: 'A\nB' };
     const r = await boot(path.join(dir, 'home'), site);
