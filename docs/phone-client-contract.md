@@ -1386,7 +1386,8 @@ this holds when it is created:
   look-alike dialog), it is provably the ONLY unanswered call (no parallel
   calls, and the transcript window read shows where the batch starts), at
   least one command row is still on screen and is the tail of that
-  call's command, and the question row and every option row down to the footer
+  call's command (the whole command when both edges of its box are on screen),
+  no row above it reads as a title the daemon does not know, and the question row and every option row down to the footer
   are on screen. The call's input may then hold nothing but `command`,
   `description`, `timeout`, `run_in_background` and `dangerouslyDisableSandbox`;
   the last one makes the record `risk: "critical"`, as the title does when it is
@@ -1440,8 +1441,8 @@ hide anything a key would press.
 
 `choices` then holds only the plain `Yes` and a plain `No` (`No`, or `No, …`
 such as "No, and tell Claude what to do differently"). An option that writes a
-lasting rule — "Yes, and don't ask again for … commands", anything with
-"always" or "for this session" — is never a choice. A record that is not
+lasting rule — "Yes, and don't ask again for … commands", "No, and don't ask
+again", anything with "always" or "for this session" — is never a choice. A record that is not
 answerable carries none of the four fields for anyone; show it as "answer on
 the computer".
 
@@ -1742,7 +1743,7 @@ there before writing.
 | 409 | `{error: 'already-resolved', resolvedBy}` | Another surface won. `resolvedBy` names it (`operator`, or `device <name> (<id>)`) |
 | 409 | `{error: 'prompt-changed'}` | The question is on screen but its options do not all read back, or it is not the dialog that is up, or the pane took a key, a click or a new PTY between the daemon's screen read and its write (or kept drawing through two reads). Nothing typed; still pending — ask again |
 | 410 | `{error: 'expired' \| 'prompt-gone', state?}` | The request outlived its usefulness, or its question left the screen (including a different dialog in its place). Stop showing it |
-| 422 | `{error: 'invalid-choice-key'}` | The `choiceKey` does not belong to this request's choices, or the option is not visible on screen. The request is still pending — retry with a valid key or omit `choiceKey` |
+| 422 | `{error: 'invalid-choice-key'}` | The `choiceKey` does not belong to this request's choices, or the option is not visible on screen; or an approve without `choiceKey` on a request whose `choices` do not start with key `1`. The request is still pending — retry with a valid key or omit `choiceKey` |
 | 501 | `{error: 'unsupported-agent', reason: 'unsupported-agent'}` | No keystroke map for this agent. Still answerable at the desktop — do not expire it locally |
 | 501 | `{error: 'answer-in-terminal', reason: 'needs-v2'}` | A multi-select or multi-question `AskUserQuestion`: one key cannot answer it, so nothing was typed. Still pending — answer it with a `decision-v2` `/answer` when the record carries a `form` (see "Claude AskUserQuestion" under Decision forms), at the desktop, or deny |
 | 409 | `{error: 'already-answered'}` | A `decision-v2` answer to this `AskUserQuestion` has started typing its keys. Nothing typed; re-read the list |
@@ -1776,7 +1777,10 @@ question row, each option row in key order, and Claude's `Type something`
 right before the write. A request whose question has gone (Esc sends no hook,
 so a card can outlive its question) is never pressed into whatever dialog came
 next: it answers 410 and expires. Anything short of the proof answers 409 or
-501 and types nothing. Approve sends `1` (the first offered option), deny
+501 and types nothing. Deny needs less of the picker, since Esc picks no
+option: a row under the key hint or a cell the daemon could not see does not
+stop it, as long as the request's whole question and its options are the last
+ones on the screen with the key hint close under them. Approve sends `1` (the first offered option), deny
 sends ESC. Neither is followed by a carriage return: on a select, the digit
 both moves and confirms, and a stray CR would press whatever the TUI renders
 next.
@@ -2000,7 +2004,9 @@ plan, `decision-v2` alone opens it), and:
 Labels are the dialog's own, read off the screen. The rows that switch the
 session's permission mode ("Yes, and use auto mode") are never actions, and a
 dialog that offers bypass permissions (Claude started with
-`--allow-dangerously-skip-permissions`) gets no form at all.
+`--allow-dangerously-skip-permissions`) gets no form at all. In a narrow pane
+the dialog's hint may take two rows and its key row three. The plan is the text
+of Claude's plan file, which is also what the dialog shows.
 
 - `{action: 'approve-manual'}` — one key, the row's own number. 200
   `{state: 'pending', effect: 'complete'}`; the record resolves when the dialog
@@ -2070,7 +2076,10 @@ label then its whole description (a long label wraps onto the next row), the
 "Type something" row last, and under the picker's bottom rule only Claude's
 `Chat about this` row and its key hint. Claude Code 2.1.339 and later draw the
 dialog under an `Ask` header with a blank row in place of that rule and no
-chat row; it is read as strictly. A `preview: true` question is read
+chat row; it is read as strictly. It cuts a header past 24 columns in the tab
+bar (`A rather long header fo…`): such a tab counts for the header it starts,
+if the review has room for the whole one, and in a narrow pane the review puts
+each answer under its header. A `preview: true` question is read
 from the left column only (every row from option 1 to the bottom rule cut at
 the preview box's column, a wide character counting two): each option by its
 whole label, no free-text row. A picker drawn any other way (a label

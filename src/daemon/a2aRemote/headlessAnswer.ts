@@ -142,7 +142,7 @@ async function typeAnswer(deps: HeadlessAnswerDeps, sessionId: string, answer: A
     // ── Synchronous from here to the write: nothing can move in between. ──
     const refused = deps.stillAllowed?.() ?? null;
     if (refused) return no(refused);
-    const since = markSince(deps.promptScreenMark(sessionId), read.mark.keyInputRevision, read.mark.incarnation, read.mark.bytes);
+    const since = markSince(deps.promptScreenMark(sessionId), read.mark.keyInputRevision, read.mark.incarnation, read.mark);
     if (since === 'moved') return no('typed-meanwhile');
     if (since === 'retry') {
       await delay(STEP_POLL_MS);
