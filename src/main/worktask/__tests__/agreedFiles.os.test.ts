@@ -129,20 +129,20 @@ describe.each([['this git', defaultGit], ['a git with no merge-tree --write-tree
 
   it('tells what the branch changed against main: with the check, refused or not, and after the push without one', async () => {
     onMain({ 'main-only.ts': 'x\n' });
-    const sha = put(work, { 'src/a.ts': 'a\n', 'other.ts': 'o\n' });
+    const sha = put(work, { 'src/new-a.ts': 'a\n', 'other.ts': 'o\n' });
     expect(await push(['src'], { tell: true })).toMatchObject(refusedFor('other.ts'));
-    const both = { headSha: sha, count: 2, paths: ['other.ts', 'src/a.ts'] };
+    const both = { headSha: sha, count: 2, paths: ['other.ts', 'src/new-a.ts'] };
     expect(found).toEqual([{ ...both, outsideCount: 1, outside: ['other.ts'] }]);
     expect(await push(['src', 'other.ts'], { tell: true })).toMatchObject({ ok: true });
     expect(found[1]).toEqual({ ...both, outsideCount: 0, outside: [] });
-    const next = put(work, { 'src/b.ts': 'b\n' });
+    const next = put(work, { 'src/new-b.ts': 'b\n' });
     expect(await push(null, { tell: true })).toMatchObject({ ok: true });
     await vi.waitFor(() => expect(found).toHaveLength(3), 10_000);
-    expect(found[2]).toEqual({ headSha: next, count: 3, paths: ['other.ts', 'src/a.ts', 'src/b.ts'], outsideCount: 0, outside: [] });
+    expect(found[2]).toEqual({ headSha: next, count: 3, paths: ['other.ts', 'src/new-a.ts', 'src/new-b.ts'], outsideCount: 0, outside: [] });
   });
 
   it('without a list, a comparison that fails records nothing, and the push goes', async () => {
-    put(work, { 'src/a.ts': 'a\n' });
+    put(work, { 'src/new-a.ts': 'a\n' });
     let tried = 0;
     const failing: TaskPushGit = (args, ...rest) => {
       if (!args.includes('diff-tree')) return gitHere(args, ...rest);
