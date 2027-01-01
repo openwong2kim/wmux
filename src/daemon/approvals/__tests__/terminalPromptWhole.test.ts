@@ -122,7 +122,7 @@ describe('a dialog with cells the read could not see', () => {
   const { tool, input } = SHORT.calls[0]!;
   /** The screen with `text` in the row holding `at` unseen. */
   const unseen = (at: string, text: string) => {
-    const i = ROWS.findLastIndex((row) => row.includes(at));
+    const i = ROWS.map((row) => row.includes(at)).lastIndexOf(true);
     expect(i).toBeGreaterThanOrEqual(0);
     const marked = ROWS.map((row, j) => (j !== i ? row : text && row.includes(text) ? row.replace(text, UNKNOWN_CELL.repeat(text.length)) : `${row.padEnd(50)}${UNKNOWN_CELL}`));
     return { rows: marked.map((row) => row.split(UNKNOWN_CELL).join(' ').trimEnd()), unknown: marked };
