@@ -726,8 +726,8 @@ describe('askAnswerSteps', () => {
 
 describe('free-text limits', () => {
   it('fits one row of the pane', () => {
-    expect(askOtherMaxWidth(100)).toBe(88);
-    expect(askOtherMaxWidth(undefined)).toBe(68);
+    expect(askOtherMaxWidth(100)).toBe(86);
+    expect(askOtherMaxWidth(undefined)).toBe(66);
   });
 
   it('knows the free-text row placeholder, read with its spaces removed as the echo check does', () => {
@@ -736,7 +736,8 @@ describe('free-text limits', () => {
     expect(isFreeTextPlaceholder('Type some thing')).toBe(true);
     expect(isFreeTextPlaceholder('Typesomething')).toBe(true);
     expect(isFreeTextPlaceholder('Type some thing.')).toBe(true);
-    expect(isFreeTextPlaceholder('Type something else')).toBe(false);
+    expect(isFreeTextPlaceholder('Type something else')).toBe(true); // 2.1.339
+    expect(isFreeTextPlaceholder('Type something else now')).toBe(false);
     expect(isFreeTextPlaceholder('type something')).toBe(false);
   });
 });

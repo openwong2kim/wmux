@@ -3504,7 +3504,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    *      answered, the cursor on option 1, nothing ticked, the free-text row
    *      empty (askPickerUntouched) → else `prompt-changed`; a question gone
    *      from the screen expires the record (`prompt-gone`), as a v1 answer
-   *      does
+   *      does; a question in a dialog this version cannot read, twice →
+   *      `answer-in-terminal` / `unsupported-shape`
    *
    * `deny` (Cancel) is the v1 path's one Esc, behind its own screen proof and
    * fence. An answer runs the stepwise driver (see driveQuestions).
@@ -3585,7 +3586,14 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       audit(refusedEarly.ok ? 'ok' : refusedEarly.reason);
       return refusedEarly;
     }
-    const first = await this.readQuestionScreen(record.sessionId);
+    // The question is on screen, in a dialog this version does not know.
+    const unknownDialog = (rows: readonly string[]): boolean => !askPickerOnScreen(rows) && questionOnScreen(rows, record) !== 'absent';
+    let first = await this.readQuestionScreen(record.sessionId);
+    if (first && unknownDialog(first.rows)) {
+      // Perhaps a frame still being drawn: look once more.
+      await (this.deps.promptReadDelay ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms).unref?.(); })))(TERMINAL_PROMPT_CREATE_READ_GAP_MS);
+      first = await this.readQuestionScreen(record.sessionId);
+    }
     if (!first) {
       audit('prompt-changed:unreadable');
       return { ok: false, reason: 'prompt-changed', request: copyRequest(record) };
@@ -3610,7 +3618,6 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       // `unknown`: the picker matches, but the label of an option the answer
       // chooses holds a cell the read could not see.
       const outcome = picker && untouched === 'differs' ? 'picker-differs' : picker || hint ? 'picker-unreadable' : 'no-picker';
-      audit(`prompt-changed:${outcome}`);
       if (!picker) {
         // What the read saw, as shapes only, so the next refusal of a picker
         // that looked up can be told apart from a screen that really changed.
@@ -3620,6 +3627,11 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
             + `cols=${first.cols ?? '-'} tail=[${askScreenShape(first.rows, ASK_SHAPE_LOG_ROWS)}]`,
         );
       }
+      // Sent again, the answer would fail the same way (Claude Code redrew its
+      // dialog): say where it can be answered. Nothing is typed either way.
+      // (A read with cells it could not see may be whole the next time.)
+      if (outcome === 'no-picker' && !first.unknown) return inTerminal('unsupported-shape');
+      audit(`prompt-changed:${outcome}`);
       return { ok: false, reason: 'prompt-changed', request: copyRequest(record) };
     }
     // The echo check reads the whole text back off its row.
@@ -3788,6 +3800,9 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       const paste = step.key.startsWith('\x1b[200~') ? step.key.slice(6, -6) : undefined;
       const wait = STEP_RENDER_WAIT_MS + (paste !== undefined ? Math.ceil(textWidth(paste) / 100) * STEP_RENDER_WAIT_PER_100_MS : 0);
       const until = Math.min(this.now() + wait, deadline);
+      // From 2.1.339 this key submits ONE multi-select question with no review:
+      // once the picker is gone, the report gets the time any last key gives it.
+      const confirmUntil = this.now() + ASK_CONFIRM_WAIT_MS;
       let lastLook = false;
       // A review of this prompt listing other answers, seen twice in a row
       // (once could be a frame still being drawn): nothing has been submitted.
@@ -3813,8 +3828,9 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
           reviewMismatch = 0;
         }
         if (lastLook) return 'timeout';
+        const closed = step.expect.view === 'review-or-closed' && !askPickerOnScreen(screen.rows);
         // Out of time: one more look after a last pause, then give up.
-        if (this.now() >= until) lastLook = true;
+        if (this.now() >= (closed ? confirmUntil : until)) lastLook = true;
         await delay(STEP_POLL_MS);
       }
     };

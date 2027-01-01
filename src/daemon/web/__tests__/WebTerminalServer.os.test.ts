@@ -5920,7 +5920,7 @@ describe('WebTerminalServer', () => {
       const listed = await (await fetch(`${base()}/api/approvals`, { headers: { ...bearer(info.token as string), ...V2 } })).json();
       const byId = (id: string) => listed.pending.find((r: { id: string }) => r.id === id);
       // s1 is 80 columns: one row of its "Other" field holds 68.
-      expect(byId('ap-ask').form).toMatchObject({ kind: 'questions', otherMaxCells: 68, questions: [{ options: [{ key: '1', label: 'Small', description: 'Small size' }] }] });
+      expect(byId('ap-ask').form).toMatchObject({ kind: 'questions', otherMaxCells: 66, questions: [{ options: [{ key: '1', label: 'Small', description: 'Small size' }] }] });
       expect(byId('ap-native-q').form.otherMaxCells).toBeUndefined();
     });
 
