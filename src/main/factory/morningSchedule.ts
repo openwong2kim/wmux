@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { atomicReadJSONSync, atomicWriteJSONSync } from '../../daemon/util/atomicWrite';
 import type { FactorySettings } from '../../shared/factorySettings';
+import type { Fact } from '../../shared/facts';
 import { readTimeZone } from '../timeZone';
 import type { MorningFireResult } from './morningReport';
 
@@ -30,6 +31,12 @@ export function localDay(t: number): string {
   const d = new Date(t);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** The local day a report's fact is for; one of an older wmux does not say. */
+export function reportDay(f: Pick<Fact, 'at' | 'payload'>): string {
+  const day = (f.payload as { day?: unknown } | undefined)?.day;
+  return typeof day === 'string' ? day : localDay(f.at);
 }
 
 /** Whether the local day `day` is still to be done after the last one that was.
@@ -84,7 +91,8 @@ export interface MorningScheduleOptions {
   /** `<wmuxDir>/factory/morning-schedule.json` */
   file: string;
   settings: () => FactorySettings;
-  fire: (scheduleId: string) => Promise<MorningFireResult>;
+  /** `day`: the local day it is for. */
+  fire: (scheduleId: string, day: string) => Promise<MorningFireResult>;
   /** Whether the log holds this local day's report: a `duplicate` answer
    *  counts as fired only when it does (a write that failed reads the same). */
   reportedOn?: (day: string) => boolean;
@@ -130,7 +138,7 @@ export class MorningSchedule {
     }
     this.busy = true;
     try {
-      const r = await this.opts.fire(MORNING_SCHEDULE_ID);
+      const r = await this.opts.fire(MORNING_SCHEDULE_ID, day);
       if (!r.ok && (r.code !== 'duplicate' || this.opts.reportedOn?.(day) === false)) return 'retry';
       fs.mkdirSync(path.dirname(this.opts.file), { recursive: true });
       atomicWriteJSONSync(this.opts.file, { version: 1, lastDay: day });
