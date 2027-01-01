@@ -254,8 +254,7 @@ describe('RoomCard', () => {
     await render(createElement(RoomCard, { card: q, workspaceId: WS, t, bots: [] }));
     await act(async () => { await Promise.resolve(); });
     const words = container.querySelector('[data-deck-decision] [data-card-words]')!;
-    expect(words.textContent).toContain('Same failure twice, stopped: Fix the README');
-    expect(words.textContent).toContain('Answer, and the bot may try again.');
+    expect(words.textContent).toMatch(/^room\.notice\.gate\.stopped\(title=Fix the README.*room\.notice\.gate\.stopped\.body\(/);
     expect(words.querySelector('pre')!.textContent).toContain('line one\nline two');
     expect(container.textContent).not.toMatch(/stored|```/);
     expect(container.querySelector('[data-decision-answer]')).not.toBeNull();
