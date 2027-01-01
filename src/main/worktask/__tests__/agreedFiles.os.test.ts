@@ -103,7 +103,7 @@ describe.each([['this git', defaultGit], ['a git with no merge-tree --write-tree
     // A list the owner read: the line is not offered, the ways that work are.
     for (const over of [{ ownerRead: true }, { ownerRead: true, ended: true }]) {
       const read = (await push(['src'], over)) as { error: string };
-      expect(read.error).toMatch(/Take those changes out.*neither you nor the bot can add to it.*Create PR/);
+      expect(read.error).toMatch(/Take those changes out.*wmux asks them before it adds to it.*"add files: path, path".*Create PR/);
       expect(read.error).not.toContain('add files:');
     }
     // Allowed since, or with no list: the same commit goes.
