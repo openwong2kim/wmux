@@ -22,6 +22,7 @@
 import { ADD_FILES_PREFIX, FRAGMENT_FOLDERS, fragmentFolderOf, parseNameStatusZ, pathsOutsideAgreed, shownPath, type ChangedPath } from '../../shared/agreedFiles';
 import { parseMergeTreeOutput, supportsMergeTreeWriteTree } from '../git/siblingCollision';
 import type { TaskGitRepo } from './taskPush';
+import { LEDGER_CHANGED_PATHS_MAX, type LedgerChangedFiles } from '../../shared/ledger';
 
 export interface AgreedFilesInput {
   /** What the task may change, as main recorded it (allowedFilesOf). */
@@ -36,6 +37,8 @@ export interface AgreedFilesInput {
   ended?: boolean;
   /** The owner read the list on a card: its bot does not add to it alone. */
   ownerRead?: boolean;
+  /** Gets what the comparison found, whether or not it refuses. */
+  onCompared?: (changed: LedgerChangedFiles) => void;
 }
 
 export type AgreedFilesRefusal =
@@ -55,11 +58,17 @@ export const AGREED_FILES_FETCH_MS = 45_000;
 
 const lines = (s: string): string[] => s.split('\n').map((l) => l.trim()).filter(Boolean);
 
+interface Compared { changed: ChangedPath[]; outside: ChangedPath[]; restore: string }
+
+/** No list, or one for the whole repository: nothing can lie outside. */
+const wholeRepository = (files: readonly string[]): boolean => files.length === 0 || files.includes('.') || files.includes('**');
+
 type Run = (args: string[], timeoutMs?: number) => Promise<{ code: number; stdout: string; stderr: string }>;
 
-/** The paths `sha` changes outside the list, and in words the commit to put
- *  them back from. Throws an Error saying what could not be read. */
-async function outsidePaths(run: Run, url: string, input: AgreedFilesInput & { defaultBranch: string }, inWslDistro: boolean): Promise<{ outside: ChangedPath[]; restore: string }> {
+/** The paths `sha` changes, those outside the list (none without one), and in
+ *  words the commit to put these back from. Throws an Error saying what could
+ *  not be read. */
+async function comparePaths(run: Run, url: string, input: AgreedFilesInput & { defaultBranch: string }, inWslDistro: boolean): Promise<Compared> {
   const need = async (args: string[], what: string, timeoutMs?: number): Promise<string> => {
     const r = await run(args, timeoutMs);
     if (r.code !== 0) throw new Error(`${what}: ${r.stderr.trim().slice(0, 300) || `git exited ${r.code}`}`);
@@ -115,7 +124,7 @@ async function outsidePaths(run: Run, url: string, input: AgreedFilesInput & { d
     const since = new Set((await diff(elsewhere, input.sha)).map((c) => c.path));
     changed = changed.filter((c) => since.has(c.path) || !had.has(c.path));
   }
-  if (changed.length === 0) return { outside: [], restore: '' };
+  if (changed.length === 0 || wholeRepository(input.files)) return { changed, outside: [], restore: '' };
   // Whether the file system ignores case, as git found it when main made the
   // relay (the worker's own repository says it too, but the worker can write
   // that). A WSL distro's relay lies on the Windows drive, its repository not.
@@ -129,7 +138,7 @@ async function outsidePaths(run: Run, url: string, input: AgreedFilesInput & { d
   // Where the worker finds the files as they were: with more than one merge
   // base only the default branch's tip is right for every file.
   const onDefault = (bases.length === 1 ? bases[0] : tip).slice(0, 12);
-  return { outside, restore: elsewhere ? `${elsewhere.slice(0, 12)}, where this task started (in ${onDefault} for a file that came in from the default branch since),` : onDefault };
+  return { changed, outside, restore: elsewhere ? `${elsewhere.slice(0, 12)}, where this task started (in ${onDefault} for a file that came in from the default branch since),` : onDefault };
 }
 
 /** Why main does not push `input.sha`, or null when all it changes is in the
@@ -141,13 +150,12 @@ export async function agreedFilesRefusal(repo: Pick<TaskGitRepo, 'inRelay' | 'in
     error: `not pushed: this task may change only ${listed(input.files)}, and what the branch changed could not be compared with that (${why}). `
       + `Your commits are safe. Run task_push again; if it fails the same way, report this message to the bot that started the task: ${OWNER_BUTTON}`,
   });
-  // No list, or one for the whole repository: nothing to compare.
-  if (input.files.length === 0 || input.files.includes('.') || input.files.includes('**')) return null;
+  if (wholeRepository(input.files)) return null;
   const { defaultBranch } = input;
   if (!defaultBranch) return unchecked('origin\'s default branch could not be read');
   const r = await repo.inRelay(url, async (run) => {
     try {
-      return await outsidePaths(run, url, { ...input, defaultBranch }, repo.inWslDistro);
+      return await comparePaths(run, url, { ...input, defaultBranch }, repo.inWslDistro);
     } catch (err) {
       return err instanceof Error ? err.message : String(err);
     }
@@ -155,9 +163,28 @@ export async function agreedFilesRefusal(repo: Pick<TaskGitRepo, 'inRelay' | 'in
   if (!r.ok) return unchecked(r.error);
   if (typeof r.value === 'string') return unchecked(r.value);
   const { outside, restore } = r.value;
+  input.onCompared?.(changedRecord(input.sha, r.value));
   if (outside.length === 0) return null;
   const paths = outside.slice(0, SHOWN).map((c) => shownPath(c.path));
   return { ok: false, reason: 'outside-files', error: outsideFilesText(input, paths, outside.length, restore), outsideFiles: paths };
+}
+
+function changedRecord(sha: string, c: Compared): LedgerChangedFiles {
+  const shown = (paths: readonly ChangedPath[]): string[] => paths.slice(0, LEDGER_CHANGED_PATHS_MAX).map((p) => shownPath(p.path));
+  return { headSha: sha, count: c.changed.length, paths: shown(c.changed), outsideCount: c.outside.length, outside: shown(c.outside) };
+}
+
+/** What `sha` changes, for a task whose push is held to no list: the same
+ *  comparison. Null when it could not be made. Never throws. */
+export async function changedFilesOf(repo: Pick<TaskGitRepo, 'inRelay' | 'inWslDistro'>, url: string, input: { sha: string; defaultBranch: string | null; baseOid?: string }): Promise<LedgerChangedFiles | null> {
+  const { defaultBranch } = input;
+  if (!defaultBranch) return null;
+  try {
+    const r = await repo.inRelay(url, (run) => comparePaths(run, url, { ...input, files: [], defaultBranch }, repo.inWslDistro));
+    return r.ok ? changedRecord(input.sha, r.value) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** What stays open when nothing else does. */

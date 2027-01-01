@@ -218,6 +218,39 @@ describe('what a task\'s report shows', () => {
     expect(gate('review_requested', { skipped: 'no_gate_command', command: 'none' })).not.toHaveProperty('command');
   });
 
+  it('the files its branch changed: of the commit it stands on, or not compared', () => {
+    const [A, B] = ['a'.repeat(40), 'b'.repeat(40)];
+    const changed = { headSha: A, count: 2, paths: ['src/a', 'x'], outsideCount: 1, outside: ['x'] };
+    const shown = (status: LedgerEntry['status'], over: Partial<LedgerEntry>) => botTaskView(row('t', status, { ...report, changed, ...over }), null)?.changed;
+    const graded = (headSha: string, reportRev = 4) => ({ gate: { ...PASS, headSha, reportRev } });
+    expect(shown('completed', graded(A))).toEqual({ count: 2, paths: ['src/a', 'x'], outsideCount: 1, outside: ['x'] });
+    expect(shown('completed', graded(B))).toBeUndefined();
+    // Not graded yet: the last push, unless an earlier report was graded on it.
+    expect(shown('review_requested', {})).toMatchObject({ count: 2 });
+    expect(shown('input_required', graded(B, 2))).toMatchObject({ outsideCount: 1 });
+    expect(shown('review_requested', graded(A, 2))).toBeUndefined();
+    expect(shown('completed', { ...graded(A), changed: undefined })).toBeUndefined();
+  });
+
+  it('files its bot added, and a stop after the same failure with its question', () => {
+    const dispatch = { origin: { kind: 'bot' as const, botId: BOT }, files: ['src'], filesAdded: [{ files: ['docs'], at: 7 }] };
+    const sameFailure = { key: 'c'.repeat(32), headSha: 'a'.repeat(40), times: 2, at: 1 };
+    const v = botTaskView(row('t', 'review_requested', { ...report, dispatch, sameFailure: { ...sameFailure, stopped: true, askId: 'hnd-1' } }), null);
+    expect(v).toMatchObject({ files: ['src'], filesAdded: [{ files: ['docs'], at: 7 }], sameFailure: { askId: 'hnd-1' } });
+    expect(JSON.stringify(v)).not.toContain(sameFailure.key);
+    // Once is no stop.
+    expect(botTaskView(row('t', 'review_requested', { ...report, dispatch, sameFailure: { ...sameFailure, times: 1 } }), null)).not.toHaveProperty('sameFailure');
+  });
+
+  it('a signed-in task\'s changed files are counts', () => {
+    const v = botTaskView(row('t', 'input_required', {
+      ...report, changed: { headSha: 'a'.repeat(40), count: 2, paths: ['src/a', 'x'], outsideCount: 1, outside: ['x'] },
+      dispatch: { origin: { kind: 'bot', botId: BOT }, gatewayConnectors: ['Mail'], files: ['src'], filesAdded: [{ files: ['docs'], at: 7 }] },
+    }), null);
+    expect(v?.changed).toEqual({ count: 2, paths: [], outsideCount: 1, outside: [] });
+    expect(v).not.toHaveProperty('filesAdded');
+  });
+
   it('a signed-in task\'s view carries counts and status', () => {
     const v = botTaskView(row('t', 'input_required', {
       ...report, summary: 'Which invoice?', gate: { ...PASS, exitCode: 1, tail: 'boom', reportRev: 4 },

@@ -61,7 +61,9 @@ import {
   canTransition,
   isLedgerStatus,
   isResearchDispatch,
+  LEDGER_CHANGED_PATHS_MAX,
   type LedgerActor,
+  type LedgerChangedFiles,
   type LedgerCompletion,
   type LedgerConnectorCalls,
   LEDGER_PR_GRADES_MAX,
@@ -534,6 +536,20 @@ function withCheckedPrGrades(e: LedgerEntry): LedgerEntry {
 /** The same for its `sameFailure`. */
 function withCheckedSameFailure(e: LedgerEntry): LedgerEntry {
   return e.sameFailure === undefined ? e : { ...e, sameFailure: copySameFailure(e.sameFailure) };
+}
+
+/** A record of changed files as it may be stored, or undefined. */
+function copyChanged(v: unknown): LedgerChangedFiles | undefined {
+  const o = v && typeof v === 'object' ? (v as Partial<LedgerChangedFiles>) : {};
+  const paths = (p: unknown): p is string[] => Array.isArray(p) && p.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 1_000);
+  const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+  if (typeof o.headSha !== 'string' || !/^[0-9a-f]{40,64}$/.test(o.headSha) || !count(o.count) || !count(o.outsideCount) || !paths(o.paths) || !paths(o.outside)) return undefined;
+  return { headSha: o.headSha, count: o.count, paths: o.paths.slice(0, LEDGER_CHANGED_PATHS_MAX), outsideCount: o.outsideCount, outside: o.outside.slice(0, LEDGER_CHANGED_PATHS_MAX) };
+}
+
+/** The same for its `changed`. */
+function withCheckedChanged(e: LedgerEntry): LedgerEntry {
+  return e.changed === undefined ? e : { ...e, changed: copyChanged(e.changed) };
 }
 
 function isOrphanShape(v: unknown): v is OrphanedEvent {
@@ -1158,6 +1174,22 @@ export class TaskLedger {
     });
   }
 
+  /** What main found the task's branch to change (LedgerEntry.changed), in
+   *  place of the record before. No status change, no rev bump, no transition
+   *  event. Resolves with whether the row holds it now. */
+  recordChanged(id: string, changed: LedgerChangedFiles): Promise<boolean> {
+    return this.serialize(async () => {
+      const entry = this.entries.get(id);
+      // Names from a worker's commit: redacted before they are kept.
+      const next = copyChanged({ ...changed, paths: this.redact(changed.paths), outside: this.redact(changed.outside) });
+      if (!entry || !next) return false;
+      const updated: LedgerEntry = { ...entry, changed: next };
+      await this.append({ op: 'entry', entry: updated });
+      this.entries.set(id, updated);
+      return true;
+    });
+  }
+
   /** Change the row's sameFailure in place: `change` gets the kept one and
    *  gives the new one, null for none, or undefined for no change. No status
    *  change, no rev bump, no transition event. Resolves with whether it
@@ -1400,14 +1432,14 @@ export class TaskLedger {
     switch (line.op) {
       case 'entry': {
         const e = (line as { entry?: unknown }).entry;
-        if (isEntryShape(e)) this.entries.set(e.id, withCheckedSameFailure(withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e)))));
+        if (isEntryShape(e)) this.entries.set(e.id, withCheckedChanged(withCheckedSameFailure(withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e))))));
         return;
       }
       case 'snapshot': {
         const s = line as { entries?: unknown; orphans?: unknown };
         this.entries.clear();
         if (Array.isArray(s.entries)) {
-          for (const e of s.entries) if (isEntryShape(e)) this.entries.set(e.id, withCheckedSameFailure(withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e)))));
+          for (const e of s.entries) if (isEntryShape(e)) this.entries.set(e.id, withCheckedChanged(withCheckedSameFailure(withCheckedPrGrades(withCheckedCalls(withCheckedRemote(e))))));
         }
         this.orphans = Array.isArray(s.orphans) ? s.orphans.filter(isOrphanShape) : [];
         const lost = (line as { lostUpTo?: unknown }).lostUpTo;

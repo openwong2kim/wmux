@@ -74,7 +74,8 @@ import { originUrlRepoKey, urlNamedRemoteRefusal, workerGitEnv, workerGitPreflig
 import { scanCommits, secretRefusal, spawnLines, type GitLines } from '../git/secretScan';
 import { secretGuardEnabled } from '../git/secretGuardSetting';
 import type { SecretFinding } from '../../shared/secretGuard';
-import { agreedFilesRefusal, type AgreedFilesRefusal } from './agreedFiles';
+import { agreedFilesRefusal, changedFilesOf, type AgreedFilesRefusal } from './agreedFiles';
+import type { LedgerChangedFiles } from '../../shared/ledger';
 
 const execFileP = promisify(execFile);
 
@@ -152,6 +153,10 @@ export interface TaskPushInput extends TaskGitRepoInput, TaskOriginPinInput {
   /** The files a bot's task may change (agreedFiles.ts), and the commit its
    *  branch was created from. Absent: it was given no list. */
   agreedFiles?: { files: readonly string[]; baseOid?: string; ended?: boolean; ownerRead?: boolean };
+  /** Gets what the branch changes, for the task's report: from the check
+   *  against the list, else from a comparison after the push, which the push
+   *  does not wait for. Not called when it could not be compared. */
+  changedFiles?: { baseOid?: string; record: (changed: LedgerChangedFiles) => void };
 }
 
 export type TaskPushResult =
@@ -829,8 +834,14 @@ export async function pushTaskBranch(input: TaskPushInput, git: TaskPushGit = de
     const refused = secretRefusal(await scanCommits(repo.scanLines, [sha, '--not', '--remotes=origin']), 'pushed');
     if (refused) return { ok: false, reason: 'secrets', ...refused };
   }
+  const { changedFiles } = input;
+  const defaultBranch = remoteHead ?? byKey;
+  let compared = false;
   if (input.agreedFiles) {
-    const refused = await agreedFilesRefusal(repo, url, { ...input.agreedFiles, sha, defaultBranch: remoteHead ?? byKey });
+    const refused = await agreedFilesRefusal(repo, url, {
+      ...input.agreedFiles, sha, defaultBranch,
+      onCompared: (found) => { compared = true; changedFiles?.record(found); },
+    });
     if (refused) return refused;
   }
   const pushed = await repo.inRelay(url, (run) => run(taskPushArgs(input.branch, url, sha)));
@@ -840,6 +851,10 @@ export async function pushTaskBranch(input: TaskPushInput, git: TaskPushGit = de
   if (res.code !== 0) {
     const rejected = /^!\t/m.test(res.stdout);
     return { ok: false, reason: rejected ? 'rejected' : 'git-failed', error: output || `git push exited ${res.code}` };
+  }
+  if (changedFiles && !compared) {
+    void changedFilesOf(repo, url, { sha, defaultBranch, ...(changedFiles.baseOid ? { baseOid: changedFiles.baseOid } : {}) })
+      .then((found) => { if (found) changedFiles.record(found); });
   }
   return { ok: true, branch: input.branch, remote: 'origin', head: sha, output };
 }

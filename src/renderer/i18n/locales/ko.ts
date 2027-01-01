@@ -7496,6 +7496,7 @@ export const ko = {
   'botsPage.report.changed.one': "파일 1개 변경",
   'botsPage.report.changed.count': "파일 {count}개 변경",
   'botsPage.report.changed.outside': "합의한 파일 밖: {files}",
+  'botsPage.report.changed.outsideCount': "합의한 파일 밖: {count}개",
   'botsPage.report.changed.notCompared': "변경된 파일: 비교하지 않음",
   'botsPage.report.changed.list': "변경된 파일",
   'botsPage.report.prIs.open': "열림",

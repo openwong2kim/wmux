@@ -76,9 +76,9 @@ export interface BotTaskView {
   /** What its bot added to them later, each time with when (epoch ms). */
   filesAdded?: { files: string[]; at: number }[];
   /** What its branch changed, as main compared it for its current report:
-   *  the count, the first paths, and which lie outside its agreed files.
-   *  Absent: not compared. */
-  changed?: { count: number; paths: string[]; outside: string[] };
+   *  how many, how many lie outside its agreed files, and the first paths of
+   *  each (none on a signed-in task). Absent: not compared. */
+  changed?: { count: number; paths: string[]; outsideCount: number; outside: string[] };
   /** The same check failed twice the same way, so its worker is not sent back
    *  until the owner answers; `askId`: the handoff of that question. */
   sameFailure?: { askId?: string };

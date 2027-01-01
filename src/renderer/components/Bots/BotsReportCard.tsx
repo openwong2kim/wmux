@@ -103,9 +103,9 @@ export function checkText(check: ReportCheck, t: T, stored = false): { text: str
   return check.earlier ? { text: t('botsPage.report.check.earlier', { result: said.text }), tone: said.tone === 'bad' ? 'bad' : 'warn' } : said;
 }
 
-function pathList(paths: readonly string[], all: boolean, t: T): string {
+function pathList(paths: readonly string[], all: boolean, t: T, total = paths.length): string {
   const shown = all ? paths : paths.slice(0, FILES_SHOWN);
-  const more = paths.length - shown.length;
+  const more = total - shown.length;
   return `${shown.map(plain).join(', ')}${more > 0 ? ` ${t('botsPage.report.files.more', { count: more })}` : ''}`;
 }
 
@@ -164,7 +164,7 @@ export default function BotsReportCard({ report, task, t, now = Date.now(), prCh
   // Nothing checked while it asks: a quiet word beside the action, no box for it.
   const quiet = asking && v.check.state === 'none' && !open;
   const changed = task?.changed;
-  const outside = changed?.outside ?? [];
+  const outside = changed?.outsideCount ?? 0;
   const files = task?.files ?? [];
   const added = task?.filesAdded ?? [];
   const calls = task ? connectorCallsLabel(task.connectorCalls, t) : null;
@@ -190,7 +190,7 @@ export default function BotsReportCard({ report, task, t, now = Date.now(), prCh
   if (!quiet && (open || v.check.state !== 'notForKind')) fact(check.tone, 'check', check.text);
   if (v.head === 'sameFailure') fact('bad', 'same-failure', t('botsPage.report.sameFailure'));
   if (changed) {
-    fact(outside.length > 0 ? 'bad' : 'plain', 'changed', `${changed.count === 1 ? t('botsPage.report.changed.one') : t('botsPage.report.changed.count', { count: changed.count })}${outside.length > 0 ? `. ${t('botsPage.report.changed.outside', { files: pathList(outside, open, t) })}` : ''}`);
+    fact(outside > 0 ? 'bad' : 'plain', 'changed', `${changed.count === 1 ? t('botsPage.report.changed.one') : t('botsPage.report.changed.count', { count: changed.count })}${outside > 0 ? `. ${changed.outside.length > 0 ? t('botsPage.report.changed.outside', { files: pathList(changed.outside, open, t, outside) }) : t('botsPage.report.changed.outsideCount', { count: outside })}` : ''}`);
   } else if (open && v.code && !v.stored) fact('plain', 'changed', t('botsPage.report.changed.notCompared'));
   if (pr) {
     const state = prState(pr, v, now, t);
@@ -209,7 +209,7 @@ export default function BotsReportCard({ report, task, t, now = Date.now(), prCh
 
   const notRun = v.check.card && v.check.state === 'notRun' ? ownerCardText(v.check.card, [], undefined, t).body : '';
   const criteria = task?.criteria ?? [];
-  const agreedShown = files.length > 0 && (open || added.length > 0 || outside.length > 0);
+  const agreedShown = files.length > 0 && (open || added.length > 0 || outside > 0);
   const terminal = paneOpen && onTerminal && (asking || v.mark === 'working') ? <Button size="sm" variant="secondary" data-report-terminal onClick={() => onTerminal(pane)}>{t('botsPage.report.openTerminal')}</Button> : null;
   const question = onQuestion && (asking || v.head === 'sameFailure') ? <Button size="sm" variant="secondary" data-report-question onClick={onQuestion}>{t('botsPage.report.seeQuestion')}</Button> : null;
   const asks = onAsk ? ASK[v.head] : undefined;

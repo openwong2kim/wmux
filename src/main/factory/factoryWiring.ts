@@ -1055,7 +1055,12 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
       const gateTimer = setImmediate(() => {
         if (disposed) return;
         offTasks.push(installTaskGate({
-          stopRepeated: (taskId) => stopOnSameFailure(taskId),
+          stopRepeated: async (taskId) => {
+            await stopOnSameFailure(taskId);
+            // No transition says so: the report card shows the stop.
+            const row = ledger.get(taskId);
+            if (row?.sameFailure?.stopped) pushBotsChanged(row.dispatch?.origin.botId);
+          },
           onTransition: (fn) => ledger.onTransition(fn),
           ledgerRow: (id) => ledger.get(id),
           openRows: () => ledger.list({ openOnly: true }),

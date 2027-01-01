@@ -82,6 +82,17 @@ function gateIsEarlier(row: LedgerEntry): boolean {
   return row.gate?.reportRev !== row.reportedAtRev || row.status === 'working' || row.status === 'input_required';
 }
 
+/** What its branch changed, when that was compared for the commit it stands
+ *  on: the one its gate ran on. Without a gate on this report it is the last
+ *  commit its worker pushed, unless an earlier report was graded on that. */
+function changedOf(row: LedgerEntry, signedIn: boolean): BotTaskView['changed'] {
+  const c = row.changed;
+  if (!c) return undefined;
+  const graded = row.gate?.headSha;
+  if (graded && (graded === c.headSha) === gateIsEarlier(row)) return undefined;
+  return { count: c.count, outsideCount: c.outsideCount, ...(signedIn ? { paths: [], outside: [] } : { paths: [...c.paths], outside: [...c.outside] }) };
+}
+
 /** One task as the Bots page shows it. Pure. */
 export function botTaskView(row: LedgerEntry, pr: BotTaskPr | null): BotTaskView | null {
   // Bot tasks only.
@@ -109,6 +120,7 @@ export function botTaskView(row: LedgerEntry, pr: BotTaskPr | null): BotTaskView
         total,
       }
     : undefined;
+  const changed = changedOf(row, signedIn);
   const connectorCalls = Object.values(row.connectorCalls ?? {})
     .map((c) => ({ name: c.name, calls: c.calls, limit: c.limit, ...(c.reached ? { reached: true as const } : {}) }));
   const prGrades = Object.values(row.prGrades ?? {})
@@ -132,6 +144,9 @@ export function botTaskView(row: LedgerEntry, pr: BotTaskPr | null): BotTaskView
     ...(says ? { says } : {}),
     ...(criteria?.length ? { criteria: [...criteria] } : {}),
     ...(row.dispatch?.files?.length ? { files: [...row.dispatch.files] } : {}),
+    ...(row.dispatch?.files?.length && row.dispatch.filesAdded?.length && !signedIn ? { filesAdded: row.dispatch.filesAdded.map((a) => ({ files: [...a.files], at: a.at })) } : {}),
+    ...(changed ? { changed } : {}),
+    ...(row.sameFailure?.stopped ? { sameFailure: row.sameFailure.askId ? { askId: row.sameFailure.askId } : {} } : {}),
     ...(verification ? { verification } : {}),
     ...(connectorCalls.length > 0 ? { connectorCalls } : {}),
     ...(prGrades.length > 0 ? { prGrades } : {}),

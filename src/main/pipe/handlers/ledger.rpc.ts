@@ -31,8 +31,8 @@ type GetWindow = () => BrowserWindow | null;
 
 /** A row without what its worker wrote. */
 function withoutReport(row: LedgerEntry): LedgerEntry {
-  const { summary: _summary, evidence: _evidence, prGrades: _prGrades, gate, ...rest } = row;
-  return { ...rest, ...(gate ? { gate: { ...gate, tail: '' } } : {}) };
+  const { summary: _summary, evidence: _evidence, prGrades: _prGrades, gate, changed, ...rest } = row;
+  return { ...rest, ...(gate ? { gate: { ...gate, tail: '' } } : {}), ...(changed ? { changed: { ...changed, paths: [], outside: [] } } : {}) };
 }
 
 export interface LedgerRpcDeps {

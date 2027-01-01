@@ -146,7 +146,25 @@ export interface LedgerEntry {
   /** The gate failure the task had last, when it can come back
    *  (daemon/ledger/sameFailure.ts). Absent after a pass or an answer. */
   sameFailure?: LedgerSameFailure;
+  /** What a bot's code task changed, as main compared its branch with the
+   *  default branch when it pushed (or refused to push) it
+   *  (main/worktask/agreedFiles.ts). Absent: not compared. */
+  changed?: LedgerChangedFiles;
 }
+
+/** The files one commit changes against the default branch. */
+export interface LedgerChangedFiles {
+  headSha: string;
+  count: number;
+  /** The first LEDGER_CHANGED_PATHS_MAX of them. */
+  paths: string[];
+  /** How many lie outside the files the task may change, and the first
+   *  LEDGER_CHANGED_PATHS_MAX of those. */
+  outsideCount: number;
+  outside: string[];
+}
+
+export const LEDGER_CHANGED_PATHS_MAX = 20;
 
 /** A gate failure and on how many commits in a row it was the same. */
 export interface LedgerSameFailure {

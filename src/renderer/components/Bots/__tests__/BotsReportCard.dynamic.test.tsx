@@ -73,7 +73,7 @@ it('has one fold: Details opens the whole report and the rest', () => {
 });
 
 it('folded, never hides a skipped check, files outside or added, or the same failure twice', () => {
-  const el = draw({ gate: { exitCode: 0, at: 1, skipped: 'no_gate_command' }, files: ['src/a'], filesAdded: [{ files: ['src/b'], at: 5 }], changed: { count: 2, paths: ['src/a', 'x'], outside: ['x'] }, sameFailure: {} });
+  const el = draw({ gate: { exitCode: 0, at: 1, skipped: 'no_gate_command' }, files: ['src/a'], filesAdded: [{ files: ['src/b'], at: 5 }], changed: { count: 2, paths: ['src/a', 'x'], outsideCount: 1, outside: ['x'] }, sameFailure: {} });
   const folded = el.textContent!;
   for (const words of ['Not checked: this repository has no check command', 'Outside the agreed files: x', 'src/b', 'The same check failed twice']) expect(folded).toContain(words);
 });
@@ -134,10 +134,13 @@ it('a task main holds no more is told from its stored line, as of its date', () 
 });
 
 it('the agreed files, and what was added later apart with its time', () => {
-  const el = draw({ files: ['src/login'], filesAdded: [{ files: ['src/routes.ts'], at: 5 }], changed: { count: 3, paths: ['src/login/a.ts'], outside: ['README.md'] } });
+  const el = draw({ files: ['src/login'], filesAdded: [{ files: ['src/routes.ts'], at: 5 }], changed: { count: 3, paths: ['src/login/a.ts'], outsideCount: 1, outside: ['README.md'] } });
   expect(el.querySelector('[data-report-files="agreed"]')!.textContent).toBe('Agreed files At the start: src/login');
   expect(el.querySelector('[data-report-files="added"]')!.textContent).toContain('src/routes.ts');
   expect(el.querySelector('[data-report-fact="changed"]')!.textContent).toContain('3 files changed. Outside the agreed files: README.md');
+  act(() => root!.unmount());
+  // A signed-in task's are counts.
+  expect(draw({ signedIn: true, changed: { count: 1, paths: [], outsideCount: 1, outside: [] } }).querySelector('[data-report-fact="changed"]')!.textContent).toContain('1 file changed. Outside the agreed files: 1');
 });
 
 it('offers the worker\'s terminal only while its pane is open', () => {

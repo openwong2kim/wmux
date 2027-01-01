@@ -531,6 +531,27 @@ describe('TaskLedger — transition matrix', () => {
     expect(reloaded?.prGrades).toEqual({ [url]: { prNumber: 42, headSha: sha, grade: 'red', failing: ['lint', 'unit'], at: 7 } });
   });
 
+  it('keeps the changed files main compared, bounded and redacted, with no rev bump, across a reload; a broken record is dropped on load', async () => {
+    const a = open({ redact: <T,>(v: T): T => JSON.parse(JSON.stringify(v).replaceAll('sk-live-123', '[redacted]')) as T });
+    await seed(a);
+    const rev = a.get('wtask-1')!.rev;
+    const headSha = 'a'.repeat(40);
+    const paths = ['sk-live-123.ts', ...Array.from({ length: 30 }, (_, i) => `src/${i}.ts`)];
+    expect(await a.recordChanged('wtask-1', { headSha, count: 31, paths, outsideCount: 1, outside: ['x'] })).toBe(true);
+    expect(await a.recordChanged('wtask-missing', { headSha, count: 0, paths: [], outsideCount: 0, outside: [] })).toBe(false);
+    expect(await a.recordChanged('wtask-1', { headSha: 'HEAD', count: 1, paths: [], outsideCount: 0, outside: [] })).toBe(false);
+    expect(a.get('wtask-1')?.rev).toBe(rev);
+    const kept = open().get('wtask-1')?.changed;
+    expect(kept).toMatchObject({ headSha, count: 31, outsideCount: 1, outside: ['x'] });
+    expect(kept?.paths).toHaveLength(20);
+    expect(kept?.paths[0]).toBe('[redacted].ts');
+    const file = getTaskLedgerPath(dir);
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replaceAll('"count":31', '"count":-1'));
+    const broken = open().get('wtask-1');
+    expect(broken).toMatchObject({ id: 'wtask-1' });
+    expect(broken?.changed).toBeUndefined();
+  });
+
   it('a PR grade passes the ledger\'s secret redactor before it is kept', async () => {
     const a = open({ redact: <T,>(v: T): T => JSON.parse(JSON.stringify(v).replaceAll('sk-live-123', '[redacted]')) as T });
     await seed(a);

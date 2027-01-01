@@ -6899,6 +6899,7 @@ export const zh = {
   'botsPage.report.changed.one': "更改了 1 个文件",
   'botsPage.report.changed.count': "更改了 {count} 个文件",
   'botsPage.report.changed.outside': "超出约定文件：{files}",
+  'botsPage.report.changed.outsideCount': "超出约定文件：{count} 个",
   'botsPage.report.changed.notCompared': "更改的文件：未比较",
   'botsPage.report.changed.list': "更改的文件",
   'botsPage.report.prIs.open': "开放",

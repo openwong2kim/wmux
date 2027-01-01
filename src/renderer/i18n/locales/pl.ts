@@ -7842,6 +7842,7 @@ export const pl = {
   'botsPage.report.changed.one': "Zmieniony 1 plik",
   'botsPage.report.changed.count': "Zmienione pliki: {count}",
   'botsPage.report.changed.outside': "Poza uzgodnionymi plikami: {files}",
+  'botsPage.report.changed.outsideCount': "Poza uzgodnionymi plikami: {count}",
   'botsPage.report.changed.notCompared': "Zmienione pliki: nieporównane",
   'botsPage.report.changed.list': "Zmienione pliki",
   'botsPage.report.prIs.open': "otwarty",

@@ -7914,6 +7914,7 @@ export const en = {
   'botsPage.report.changed.one': "1 file changed",
   'botsPage.report.changed.count': "{count} files changed",
   'botsPage.report.changed.outside': "Outside the agreed files: {files}",
+  'botsPage.report.changed.outsideCount': "Outside the agreed files: {count}",
   'botsPage.report.changed.notCompared': "Changed files: not compared",
   'botsPage.report.changed.list': "Changed files",
   'botsPage.report.prIs.open': "open",
