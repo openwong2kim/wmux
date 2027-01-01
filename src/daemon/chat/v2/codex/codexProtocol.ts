@@ -132,10 +132,12 @@ export function changeLines(change: CodexFileChange): { lines: ToolPreviewLine[]
   let additions = 0;
   let deletions = 0;
   let next = 0;
+  let inHunk = false;
   for (const line of textLines(change.diff)) {
     const header = /^@@\s+-\d+(?:,\d+)?\s+\+(\d+)/.exec(line);
-    if (header) { next = Number(header[1]); continue; }
-    if (/^(diff |index |--- |\+\+\+ |\\)/.test(line)) continue;
+    if (header) { next = Number(header[1]); inHunk = true; continue; }
+    // Inside a hunk, `--- x` is a removed line `-- x`.
+    if (line.startsWith('\\') || (!inHunk && /^(diff |index |--- |\+\+\+ )/.test(line))) continue;
     if (line.startsWith('+')) { additions += 1; lines.push({ number: next, kind: 'add', text: line.slice(1) }); next += 1; }
     else if (line.startsWith('-')) { deletions += 1; lines.push({ number: next, kind: 'del', text: line.slice(1) }); }
     else { lines.push({ number: next, kind: 'context', text: line.startsWith(' ') ? line.slice(1) : line }); next += 1; }
@@ -252,7 +254,7 @@ const COMMAND_PARAMS = [...REQUEST_PARAMS, 'approvalId', 'commandActions', 'prop
 /** A path on one line, as it is unless it would break the line. */
 export function pathText(path: string): string {
   // eslint-disable-next-line no-control-regex -- finding them is the point
-  return /[\x00-\x1f\x7f\u2028\u2029]/.test(path) ? JSON.stringify(path) : path;
+  return /^\s|\s$|[\x00-\x1f\x7f\u2028\u2029]/.test(path) ? JSON.stringify(path) : path;
 }
 
 /** One line for each field not in `known`, which this driver has not shown and does not know. */

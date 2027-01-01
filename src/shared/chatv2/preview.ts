@@ -783,11 +783,15 @@ function parseGitPatch(text: string): {
   };
 }
 
-/** The most line pairs `lineCounts` compares; past it, what lies between the common ends counts as replaced. */
-const LINE_PAIRS_MAX = 1_000_000;
+/** The most line pairs `lineCounts` compares, for all edits of one request together. */
+export const LINE_PAIRS_MAX = 1_000_000;
 
-/** How many lines a change from one text to another adds and removes, at the least. */
-export function lineCounts(oldText: string, newText: string): { additions: number; deletions: number } {
+/**
+ * How many lines a change from one text to another adds and removes, at the
+ * least. Not `exact` once the budget is used up: then all that lies between
+ * the common ends counts as replaced.
+ */
+export function lineCounts(oldText: string, newText: string, budget = { pairs: LINE_PAIRS_MAX }): { additions: number; deletions: number; exact: boolean } {
   let from = textLines(oldText);
   let to = textLines(newText);
   let start = 0;
@@ -798,7 +802,10 @@ export function lineCounts(oldText: string, newText: string): { additions: numbe
   to = to.slice(start, to.length - end);
   // The longest common subsequence, a row at a time.
   let kept = new Uint32Array(to.length + 1);
-  if (from.length * to.length <= LINE_PAIRS_MAX) {
+  const pairs = from.length * to.length;
+  const exact = pairs <= budget.pairs;
+  if (exact) {
+    budget.pairs -= pairs;
     for (const line of from) {
       const row = new Uint32Array(to.length + 1);
       for (let j = 0; j < to.length; j += 1) row[j + 1] = line === to[j] ? kept[j] + 1 : Math.max(kept[j + 1], row[j]);
@@ -806,7 +813,7 @@ export function lineCounts(oldText: string, newText: string): { additions: numbe
     }
   }
   const same = kept[to.length];
-  return { additions: to.length - same, deletions: from.length - same };
+  return { additions: to.length - same, deletions: from.length - same, exact };
 }
 
 function compactDiff(

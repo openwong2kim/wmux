@@ -7357,7 +7357,8 @@ only**, and every rule above for a `managed` binding applies:
   characters or 100 lines, then `…`, with real line breaks and tabs. Draw it as
   plain text over as many lines as it needs. For the agent's own file tools it
   names each file and its size, one per line (`Edit src/a.ts, +3 −1`,
-  `Write src/a.ts, 40 lines, replaces the file`). A character that plain text
+  `Write src/a.ts, 40 lines, replaces the file`); `notes.md → docs/a.md` is a link
+  and the file it leads to. A character that plain text
   cannot show is written as `[U+202E]`. Everywhere else (a push, a settled
   record, any other client) `summary` is the short line, at most 200
   characters and `…`.

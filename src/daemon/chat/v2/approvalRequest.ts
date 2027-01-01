@@ -49,6 +49,9 @@ export function approvalRequest(written: ApprovalText, card: { requestId: string
   return { tool, text, ...flags, bytes, digest };
 }
 
+/** Stands for a value that could not be written out. */
+export const UNWRITTEN = '(cannot be shown)';
+
 /**
  * An input field on one line of its own. Throws on a value too deep to write;
  * given `incomplete`, a fixed marker stands for it there.
@@ -60,7 +63,7 @@ export function fieldLine(name: string, value: unknown, incomplete?: ApprovalInc
   } catch (error) {
     if (!incomplete) throw error;
     incomplete.push('unknown-field');
-    return `${label}: (cannot be shown)`;
+    return `${label}: ${UNWRITTEN}`;
   }
 }
 

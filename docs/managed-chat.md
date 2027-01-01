@@ -325,7 +325,9 @@ named, runs outside the chat's folder or brings more permissions of its own,
 and a Codex file change that asks for a whole folder. Without
 `--allow-transcript` a phone is sent at most 200 characters, and a longer
 request can only be denied there. The destructive mark looks at commands, connector calls and
-paths, not at the content the agent writes into a file.
+paths, not at the content the agent writes into a file. A file that runs by
+itself is marked by its path: git hooks, `.claude/settings*.json`, `.mcp.json`
+and CI workflows.
 
 The driver loads your user, project and local Claude Code settings, as `claude`
 in a terminal does. A tool call your `permissions.allow` rules (or the session's

@@ -76,12 +76,14 @@ const NEEDED_JOINER = new RegExp([
  * `whole`: nothing was cut or written differently.
  */
 export function nativeText(raw: string): { text: string; whole: boolean } {
-  const needed = new Set([...raw.matchAll(NEEDED_JOINER)].map((match) => match.index));
-  const shown = raw.replace(UNSHOWN, (char, at: number) => (needed.has(at) ? char
+  // No more than can be kept, and what decides its last character.
+  const head = raw.slice(0, NATIVE_TEXT_MAX + 2);
+  const needed = new Set([...head.matchAll(NEEDED_JOINER)].map((match) => match.index));
+  const shown = head.replace(UNSHOWN, (char, at: number) => (needed.has(at) ? char
     : `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`));
   let text = shown.split('\n', NATIVE_TEXT_MAX_LINES).join('\n');
   // Never half of a character.
   if (text.length > NATIVE_TEXT_MAX) text = text.slice(0, NATIVE_TEXT_MAX).replace(/[\ud800-\udbff]$/, '');
-  if (text !== shown) text += '…';
+  if (text !== shown || head !== raw) text += '…';
   return { text, whole: text === raw && raw.trim() !== '' };
 }

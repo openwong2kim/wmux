@@ -1108,6 +1108,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         .update(`${nativeKey(native)}|${native.digest ?? ''}|${canonicalJson({
           form, question, toolName: snapshot.toolName ?? null, summary: snapshot.summary ?? null,
           ...(snapshot.phoneText !== undefined ? { phoneText: snapshot.phoneText } : {}),
+          ...(snapshot.viewOnly ? { viewOnly: true } : {}),
         })}`)
         .digest('hex')
         .slice(0, 32);

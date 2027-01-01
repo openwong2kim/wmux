@@ -2093,8 +2093,8 @@ class Host implements ChatV2Host {
                 form: { v: 1, kind: 'permission', actions: decision.denyLabel ? [PERMISSION_ACTIONS[0], { ...PERMISSION_ACTIONS[1], label: decision.denyLabel }] : PERMISSION_ACTIONS },
                 question: decision.question,
                 toolName: decision.toolName,
-                critical: decision.critical,
                 ...phone,
+                critical: decision.critical || phone?.critical === true,
               }
             : { form: { v: 1, kind: 'questions', questions: decision.questions, actions: QUESTION_ACTIONS } }),
         });
