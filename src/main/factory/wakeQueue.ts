@@ -190,7 +190,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
       if (r.fingerprint !== undefined && (typeof r.fingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(r.fingerprint))) return null;
       return {
         kind: 'held_fanout', heldId: r.heldId, heldAt: r.heldAt as number, titles: [...(r.titles as string[])],
-        ...(args ? { args } : {}), ...(isWorkItemNumber(r.workItem) ? { workItem: r.workItem } : {}), ...(r.fingerprint !== undefined ? { fingerprint: r.fingerprint as string } : {}), tainted: r.tainted,
+        ...(args ? { args } : {}), ...(isWorkItemNumber(r.workItem) ? { workItem: r.workItem } : {}), ...(r.doneMeans === true ? { doneMeans: true as const } : {}), ...(r.fingerprint !== undefined ? { fingerprint: r.fingerprint as string } : {}), tainted: r.tainted,
         ...(typeof r.guest === 'boolean' ? { guest: r.guest } : {}),
         ...(r.handoffId !== undefined ? { handoffId: r.handoffId as string } : {}),
         ...(isHeldWakeKind(r.wakeKind) ? { wakeKind: r.wakeKind } : {}),

@@ -33,6 +33,9 @@
                     ],
                     "prompt": "Work on the change named in the title.",
                     "preset": "default",
+                    "done_means": [
+                      "The task's file is committed"
+                    ],
                     "files": [
                       [
                         "lead.txt"
@@ -105,6 +108,9 @@
                     ],
                     "prompt": "Work on the change named in the title.",
                     "preset": "default",
+                    "done_means": [
+                      "The task's file is committed"
+                    ],
                     "files": [
                       [
                         "triage.txt"

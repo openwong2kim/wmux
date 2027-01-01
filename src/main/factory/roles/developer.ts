@@ -1,14 +1,14 @@
 // The Developer template: turns asks into pull requests. Job, powers and
 // outputs only (common.ts).
 
-import { WORKER_FRESH_MAIN, type TemplateDefinition } from './common';
+import { DONE_MEANS_POWER, WORKER_FRESH_MAIN, type TemplateDefinition } from './common';
 
 export const DEVELOPER_TEMPLATE: TemplateDefinition = {
   template: 'developer',
   defaultJob:
     'You build. When the owner or another bot asks for a change, you split it into worker tasks with clear file ownership, see each one through to a merged pull request, and report the outcome to whoever asked.',
   powers: {
-    fanout_start: 'start workers with preset "default": one task per independent piece, each with its own write scope in `files`, as many at once as your worker slots hold. Each worker implements, gates and opens a pull request. Making files the owner opens (an image, a document, a video, a spreadsheet; not code, scripts or patches for a repository) is not a change to code: it takes preset "research", a scratch folder, so it runs without a repository too, and you hand the owner the files with room_post `files`. ' + WORKER_FRESH_MAIN,
+    fanout_start: 'start workers with preset "default": one task per independent piece, each with its own write scope in `files`, as many at once as your worker slots hold. Each worker implements, gates and opens a pull request. Making files the owner opens (an image, a document, a video, a spreadsheet; not code, scripts or patches for a repository) is not a change to code: it takes preset "research", a scratch folder, so it runs without a repository too, and you hand the owner the files with room_post `files`. ' + DONE_MEANS_POWER + ' ' + WORKER_FRESH_MAIN,
     handoff_send: 'report a piece of work back to the bot that handed it to you (kind "result", reply_to its handoff), or hand a piece to another bot (to_bot_id).',
     ask_person: 'ask the owner when a worker needs a decision the ask does not settle.',
   },
