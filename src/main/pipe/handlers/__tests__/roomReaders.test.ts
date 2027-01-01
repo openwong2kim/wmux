@@ -286,7 +286,7 @@ describe('who reads what in a room', () => {
     const [near, next] = [bot(7, 'ws2'), bot(8, 'ws2')];
     all.push(near, next);
     const plain = { opensThread: undefined, threadId: 'general' };
-    const started = (id: string, handoffId: string, by = abroad) => { task(id, by); Object.assign(records.tasks.get(id)!.dispatch, { handoffId }); };
+    const started = (id: string, handoffId: string, by = abroad) => { task(id, by); Object.assign((records.tasks.get(id) as { dispatch: object }).dispatch, { handoffId }); };
     try {
       handoff('h-1', member, abroad, undefined, plain);
       started('t-1', 'h-1');
