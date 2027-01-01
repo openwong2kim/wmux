@@ -9,9 +9,10 @@
  *
  * THE BLINDNESS CLAIM — verifiable by reading this file
  * The operator of this relay cannot read anyone's notification contents:
- *   1. `ciphertext` arrives already sealed by the daemon (AES-256-GCM, key
- *      derived from a per-device pairing secret the relay never sees — see
- *      src/shared/push/pushEnvelope.ts). The relay has no key material for it.
+ *   1. `ciphertext` arrives already sealed by the daemon (AES-256-GCM, under a
+ *      key agreed with the phone's own key pair, whose private half never
+ *      leaves it — see src/shared/push/pushEnvelope.ts). The relay has no key
+ *      material for it.
  *   2. It is treated as an opaque string: validated for length and base64
  *      charset in validate.ts, then copied verbatim into the APNs payload.
  *      There is no `atob`, no `JSON.parse`, no substring of it anywhere in this
@@ -20,6 +21,11 @@
  *      ciphertext or the device token — and it is the only logging path.
  * The visible alert the relay sends is a fixed placeholder; the iOS Notification
  * Service Extension decrypts and rewrites it on-device.
+ *
+ * What is NOT sealed, so that nobody reads more into the claim: the envelope
+ * states the phone's device id and the time beside the ciphertext, and the
+ * request names the APNs token, the collapse id and the sender's address. This
+ * file does not look at the first two; it could.
  *
  * THE ONE EXCEPTION, AND IT IS NOT A NOTIFICATION BODY
  * `POST /live` carries Live Activity content-state, which CANNOT be sealed: a
@@ -33,21 +39,40 @@
  * for every notification BODY; on this route the relay can read a set of
  * counters and that one name.
  *
+ * WHO MAY SEND (`RELAY_ACCESS`)
+ *   unset     private: callers present RELAY_SHARED_SECRET. The default.
+ *   `public`  anyone, within the limits of limits.ts; `/push` only, for the
+ *             production stage only. Senders that have reached a phone before
+ *             show it with a receipt (receipt.ts).
+ *   `ended`   nobody: every request is told that the service has ended.
+ *
  * STATE
- * One cached APNs provider JWT per isolate (apnsJwt.ts). No KV, no D1, no
- * database, no accounts, no queue.
+ * One cached APNs provider JWT per isolate (apnsJwt.ts) and, on a public relay,
+ * which senders are paused (limits.ts). No KV, no D1, no database, no accounts,
+ * no queue. Cloudflare counts requests for the limits.
  */
 
 import { createApnsTokenProvider, type ApnsTokenProvider } from './apnsJwt';
+import {
+  allowed,
+  BadTokenPause,
+  LIMITER_NAMES,
+  LIMIT_RETRY_SECONDS,
+  senderOf,
+  type RelayLimiters,
+  type Sender,
+} from './limits';
+import { RECEIPT_RENEW_SECONDS, RECEIPT_SECRET_MIN_CHARS, receiptSecondsLeft, signReceipt } from './receipt';
 import {
   exceedsDeclaredBodyLimit,
   MAX_BODY_BYTES,
   validateLiveRequest,
   validatePushRequest,
   type LiveActivityRequest,
+  type PushRequest,
 } from './validate';
 
-export interface RelayEnv {
+export interface RelayEnv extends RelayLimiters {
   /** Contents of the AuthKey_XXXXXXXXXX.p8 file (secret). */
   APNS_KEY_P8: string;
   /** 10-character Key ID matching the .p8 (secret). */
@@ -57,21 +82,21 @@ export interface RelayEnv {
   /** The iOS app's bundle identifier — APNs calls this the topic (secret). */
   APNS_TOPIC: string;
   /**
-   * The shared secret every wmux daemon presents as `Authorization: Bearer …`.
+   * The secret the callers of a private relay present as
+   * `Authorization: Bearer …`: one value for the whole deployment, set with
+   * `wrangler secret put` and given to each daemon by its operator. It is not
+   * an account and needs no storage. Without it nobody but those daemons can
+   * use the provider key.
    *
-   * This is NOT an account, and it does not reintroduce the user database the
-   * "no storage" rule exists to avoid: it is ONE value for the whole
-   * deployment, set with `wrangler secret put` and shipped in the daemon's
-   * config. Without it `/push` is an open proxy to Apple holding the project's
-   * provider key — a stranger cannot read anyone's notification, but they can
-   * spend our APNs quota and hand Apple a stream of bad-token traffic from our
-   * Team ID, and Apple answers that by throttling and revoking keys. Every
-   * user's push rides on this one deployment, so that is everyone's outage.
-   *
-   * Required, deliberately: an unconfigured relay refuses rather than serving
-   * openly (see `missingConfig`).
+   * Required on a private relay, deliberately: an unconfigured one refuses
+   * rather than serving openly. Refused on a public one, where it would protect
+   * nothing: whoever set it meant the relay to be private.
    */
-  RELAY_SHARED_SECRET: string;
+  RELAY_SHARED_SECRET?: string;
+  /** Who may send; see the file header. Not a secret. */
+  RELAY_ACCESS?: string;
+  /** Signs the receipts of a public relay (secret). Any random value. */
+  RELAY_RECEIPT_SECRET?: string;
   /** 'sandbox' routes to Apple's sandbox host. Anything else means production. */
   APNS_ENV?: string;
 }
@@ -130,6 +155,7 @@ function logEvent(fields: {
 
 let provider: ApnsTokenProvider | null = null;
 let providerKeyId: string | null = null;
+let badTokens = new BadTokenPause();
 
 function getProvider(env: RelayEnv): ApnsTokenProvider {
   if (provider === null || providerKeyId !== env.APNS_KEY_ID) {
@@ -147,9 +173,15 @@ function getProvider(env: RelayEnv): ApnsTokenProvider {
 export function resetRelayStateForTests(): void {
   provider = null;
   providerKeyId = null;
+  badTokens = new BadTokenPause();
 }
 
-function json(status: number, body: Record<string, unknown>, stage: 'relay' | 'apns'): Response {
+function json(
+  status: number,
+  body: Record<string, unknown>,
+  stage: 'relay' | 'apns',
+  headers: Record<string, string> = {},
+): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
@@ -158,6 +190,7 @@ function json(status: number, body: Record<string, unknown>, stage: 'relay' | 'a
       // guessing from the status code.
       'x-wmux-relay-stage': stage,
       'cache-control': 'no-store',
+      ...headers,
     },
   });
 }
@@ -223,12 +256,20 @@ async function readBoundedBody(req: Request, limit: number): Promise<Uint8Array 
   return out;
 }
 
-function missingConfig(env: RelayEnv): string | null {
-  for (const key of ['APNS_KEY_P8', 'APNS_KEY_ID', 'APNS_TEAM_ID', 'APNS_TOPIC', 'RELAY_SHARED_SECRET'] as const) {
-    const value = env[key];
-    if (typeof value !== 'string' || value.length === 0) return key;
+const isSet = (value: unknown): boolean => typeof value === 'string' && value.length > 0;
+
+/** What keeps this relay from serving, for the operator's log, or null. */
+function configProblem(env: RelayEnv): string | null {
+  for (const key of ['APNS_KEY_P8', 'APNS_KEY_ID', 'APNS_TEAM_ID', 'APNS_TOPIC'] as const) {
+    if (!isSet(env[key])) return `missing-${key}`;
   }
-  return null;
+  if (!isSet(env.RELAY_ACCESS)) return isSet(env.RELAY_SHARED_SECRET) ? null : 'missing-RELAY_SHARED_SECRET';
+  if (env.RELAY_ACCESS !== 'public') return 'unknown-RELAY_ACCESS';
+  if (isSet(env.RELAY_SHARED_SECRET)) return 'public-with-RELAY_SHARED_SECRET';
+  if (apnsHost(undefined, env.APNS_ENV) !== APNS_HOST_PRODUCTION) return 'public-with-sandbox';
+  if ((env.RELAY_RECEIPT_SECRET ?? '').length < RECEIPT_SECRET_MIN_CHARS) return 'missing-RELAY_RECEIPT_SECRET';
+  const limiter = LIMITER_NAMES.find((name) => typeof env[name]?.limit !== 'function');
+  return limiter ? `missing-${limiter}` : null;
 }
 
 /** APNs error bodies are `{"reason":"BadDeviceToken"}` — a closed Apple enum, safe to surface. */
@@ -402,17 +443,23 @@ async function authorizeAndParse(
     return { ok: false, res: json(413, { ok: false, reason: 'body-too-large' }, 'relay') };
   }
 
+  if (env.RELAY_ACCESS === 'ended') {
+    // Not a 410: older daemons read any 410 as Apple's word on the token.
+    logEvent({ event: 'reject', status: 403, reason: 'service-ended' });
+    return { ok: false, res: json(403, { ok: false, reason: 'service-ended' }, 'relay') };
+  }
+
   // Configuration is checked BEFORE the caller is judged: an unconfigured relay
   // has no secret to compare against, and answering 401 there would tell a
   // prober that the deployment exists but is unfinished.
-  const missing = missingConfig(env);
-  if (missing !== null) {
+  const problem = configProblem(env);
+  if (problem !== null) {
     // Name the variable in the log for the operator, never in the response.
-    logEvent({ event: 'error', status: 500, reason: `missing-${missing}` });
+    logEvent({ event: 'error', status: 500, reason: problem });
     return { ok: false, res: json(500, { ok: false, reason: 'relay-misconfigured' }, 'relay') };
   }
 
-  if (!(await secretsMatch(bearer(req), env.RELAY_SHARED_SECRET))) {
+  if (env.RELAY_ACCESS !== 'public' && !(await secretsMatch(bearer(req), env.RELAY_SHARED_SECRET ?? ''))) {
     logEvent({ event: 'reject', status: 401, reason: 'unauthorized' });
     return { ok: false, res: json(401, { ok: false, reason: 'unauthorized' }, 'relay') };
   }
@@ -432,6 +479,11 @@ async function authorizeAndParse(
 }
 
 async function handleLive(req: Request, env: RelayEnv, startedAt: number): Promise<Response> {
+  if (env.RELAY_ACCESS === 'public') {
+    // What it carries is not sealed, which is for a relay of one's own.
+    logEvent({ event: 'reject', status: 403, reason: 'live-not-offered' });
+    return json(403, { ok: false, reason: 'live-not-offered' }, 'relay');
+  }
   const gate = await authorizeAndParse(req, env);
   if (!gate.ok) return gate.res;
 
@@ -481,6 +533,52 @@ async function handleLive(req: Request, env: RelayEnv, startedAt: number): Promi
   );
 }
 
+function tooMany(reason: 'rate-limited' | 'paused', seconds: number): Response {
+  logEvent({ event: 'reject', status: 429, reason });
+  return json(429, { ok: false, reason }, 'relay', { 'retry-after': String(seconds) });
+}
+
+/** A limiter key for a token that is not the token. */
+async function tokenKey(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token.toLowerCase()));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** What a public relay knows of this request's sender, or why it is refused. */
+async function admit(
+  req: Request,
+  env: RelayEnv,
+  push: PushRequest,
+  now: number,
+): Promise<{ ok: true; sender: Sender; receiptLeft: number } | { ok: false; res: Response }> {
+  if (push.apnsEnvironment === 'development') {
+    logEvent({ event: 'reject', status: 400, reason: 'stage-not-offered' });
+    return { ok: false, res: json(400, { ok: false, reason: 'stage-not-offered' }, 'relay') };
+  }
+  const sender = senderOf(req.headers.get('cf-connecting-ip'));
+  const receiptLeft = await receiptSecondsLeft(env.RELAY_RECEIPT_SECRET ?? '', push.apnsDeviceToken, push.receipt, now);
+  const known = receiptLeft > 0;
+  if (!known) {
+    const paused = badTokens.secondsLeft(sender, now);
+    if (paused > 0) return { ok: false, res: tooMany('paused', paused) };
+    // The narrowest first: a request one limit refuses does not count toward
+    // the next.
+    const fits = await allowed(env.ADDRESS_LIMIT, sender.address, false)
+      && (sender.network === undefined || await allowed(env.NETWORK_LIMIT, sender.network, false))
+      && await allowed(env.TOTAL_LIMIT, 'all', false);
+    if (!fits) return { ok: false, res: tooMany('rate-limited', LIMIT_RETRY_SECONDS) };
+  }
+  // Counted apart, so that requests without a receipt never use up the
+  // allowance of the daemon that has one.
+  const key = `${known ? 'known' : 'new'}:${await tokenKey(push.apnsDeviceToken)}`;
+  if (!(await allowed(env.TOKEN_LIMIT, key, known))) return { ok: false, res: tooMany('rate-limited', LIMIT_RETRY_SECONDS) };
+  return { ok: true, sender, receiptLeft };
+}
+
+/** Apple's 400s about the token itself. A 410 is not one: Apple does not count
+ *  it as an error, and the token was good once. */
+const BAD_TOKEN_REASONS = new Set(['BadDeviceToken', 'DeviceTokenNotForTopic']);
+
 async function handlePush(req: Request, env: RelayEnv, startedAt: number): Promise<Response> {
   // Size cap, configuration, bearer, bounded read, parse — shared with /live,
   // and the ordering is the point: a stranger must not be able to make the
@@ -496,8 +594,11 @@ async function handlePush(req: Request, env: RelayEnv, startedAt: number): Promi
     return json(validated.error.status, { ok: false, reason: validated.error.reason }, 'relay');
   }
 
-  const tokenProvider = getProvider(env);
   const now = Date.now();
+  const admitted = env.RELAY_ACCESS === 'public' ? await admit(req, env, validated.value, now) : null;
+  if (admitted && !admitted.ok) return admitted.res;
+
+  const tokenProvider = getProvider(env);
 
   let result: { status: number; reason?: string; apnsId?: string };
   try {
@@ -524,6 +625,15 @@ async function handlePush(req: Request, env: RelayEnv, startedAt: number): Promi
     ms: Date.now() - startedAt,
   });
 
+  let receipt: string | undefined;
+  if (admitted) {
+    if (result.status === 200 && admitted.receiptLeft < RECEIPT_RENEW_SECONDS) {
+      receipt = await signReceipt(env.RELAY_RECEIPT_SECRET ?? '', validated.value.apnsDeviceToken, now);
+    } else if (admitted.receiptLeft === 0 && result.status === 400 && BAD_TOKEN_REASONS.has(result.reason ?? '')) {
+      badTokens.note(admitted.sender, now);
+    }
+  }
+
   // Pass Apple's status through untouched. 410 in particular is load-bearing:
   // it is how the daemon learns to prune a dead device token.
   return json(
@@ -533,6 +643,7 @@ async function handlePush(req: Request, env: RelayEnv, startedAt: number): Promi
       apnsStatus: result.status,
       ...(result.reason !== undefined ? { reason: result.reason } : {}),
       ...(result.apnsId !== undefined ? { apnsId: result.apnsId } : {}),
+      ...(receipt !== undefined ? { receipt } : {}),
     },
     'apns',
   );

@@ -2,9 +2,13 @@ name = "wmux-push-relay"
 main = "src/index.ts"
 compatibility_date = "2026-07-25"
 
-# No KV, no D1, no R2, no Durable Objects, no queues. The relay's only state is
-# the cached APNs provider JWT held in isolate memory. If you find yourself
-# adding a binding here, re-read the blindness claim in src/index.ts first.
+# This default configuration is a PRIVATE relay: it serves only daemons that
+# hold RELAY_SHARED_SECRET. The public one is `[env.public]` below.
+#
+# No KV, no D1, no R2, no Durable Objects, no queues. The relay keeps the cached
+# APNs provider JWT in isolate memory, and a public one also which senders are
+# paused. If you find yourself adding a binding here, re-read the blindness
+# claim in src/index.ts first.
 
 [vars]
 # Not a secret — it only selects which Apple host to talk to.
@@ -13,14 +17,20 @@ APNS_ENV = "production"
 [observability]
 enabled = true
 
+# Cloudflare's own line per request would hold its headers, the sender's address
+# among them. The relay's log lines (logEvent in src/index.ts) are all there is.
+[observability.logs]
+enabled = true
+invocation_logs = false
+
 # Secrets (never in this file — set with `wrangler secret put <NAME>`):
 #   APNS_KEY_P8    contents of AuthKey_XXXXXXXXXX.p8
 #   APNS_KEY_ID    the 10-character Key ID
 #   APNS_TEAM_ID   the 10-character Team ID
 #   APNS_TOPIC     the iOS app's bundle identifier
-#   RELAY_SHARED_SECRET  the one value every wmux daemon presents as a Bearer
-#                        token. Required — without it the relay refuses to
-#                        serve rather than becoming an open proxy to Apple.
+#   RELAY_SHARED_SECRET  the one value the daemons of this relay present as a
+#                        Bearer token. Required: without it the relay refuses to
+#                        serve.
 
 # `wrangler deploy --env sandbox` publishes a second worker that talks to
 # Apple's sandbox host, for builds installed straight from Xcode — the ones
@@ -41,3 +51,58 @@ APNS_ENV = "sandbox"
 
 [env.sandbox.observability]
 enabled = true
+
+[env.sandbox.observability.logs]
+enabled = true
+invocation_logs = false
+
+# `npm run deploy:public` publishes the relay that wmux installs without one of
+# their own use. Anyone may send through it, within the limits below; it serves
+# `/push` only, for the production stage only. It is a Worker of its own, so
+# nothing deployed from the configuration above ever becomes public.
+#
+# Secrets (`wrangler secret put <NAME> --env public`): the four APNS_* ones and
+#   RELAY_RECEIPT_SECRET  signs receipts (src/receipt.ts). Any random value of 32
+#                         characters or more: openssl rand -base64 32
+# RELAY_SHARED_SECRET must NOT be set here; the relay refuses to serve with it.
+#
+# To end the service, deploy with `--var RELAY_ACCESS:ended`: every daemon is
+# told so and stops sending.
+[env.public]
+name = "wmux-push-relay-public"
+# Reached through its own domain only, where a firewall rule can stand before it.
+workers_dev = false
+preview_urls = false
+
+[env.public.vars]
+RELAY_ACCESS = "public"
+APNS_ENV = "production"
+
+[env.public.observability]
+enabled = true
+
+[env.public.observability.logs]
+enabled = true
+invocation_logs = false
+
+# Requests per minute and Cloudflare location. What each one counts:
+# src/limits.ts. `namespace_id` only has to be unique within the account.
+[[env.public.ratelimits]]
+name = "TOKEN_LIMIT"
+namespace_id = "7301"
+simple = { limit = 30, period = 60 }
+
+[[env.public.ratelimits]]
+name = "ADDRESS_LIMIT"
+namespace_id = "7302"
+simple = { limit = 20, period = 60 }
+
+[[env.public.ratelimits]]
+name = "NETWORK_LIMIT"
+namespace_id = "7303"
+simple = { limit = 60, period = 60 }
+
+[[env.public.ratelimits]]
+name = "TOTAL_LIMIT"
+namespace_id = "7304"
+simple = { limit = 600, period = 60 }

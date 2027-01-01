@@ -2643,9 +2643,9 @@ the route; it is sent only on a `start`, never on an update.
 
 **The app owns the key.** At registration the phone generates an X25519 key
 pair, keeps the private half in the Keychain, and registers only the 32-byte
-public half. The daemon stores a public key and nothing secret, so the device
-roster stays worthless to anyone who reads it — which is the property the whole
-credential design rests on. Each notification also carries a fresh ephemeral
+public half. The daemon stores nothing that opens a notification or signs in as
+the phone. The roster is still private: with the APNs token, the device id and
+the public key in it, a notification can be written that the phone shows. Each notification also carries a fresh ephemeral
 sender key, so a daemon compromised later cannot decrypt notifications captured
 earlier.
 

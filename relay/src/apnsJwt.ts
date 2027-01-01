@@ -5,15 +5,20 @@
  * Apple's provider tokens are ES256 JWTs signed with the .p8 key downloaded
  * from the developer portal. Apple accepts a token for one hour and rate-limits
  * issuing new ones, so we cache the signed string and the imported CryptoKey in
- * module memory. That cache is the relay's ONLY state — it holds no device
- * tokens and no payloads, and losing it (isolate recycling) costs one re-sign.
+ * module memory. That cache holds no device tokens and no payloads, and losing
+ * it (isolate recycling) costs one re-sign.
  */
 
-/** Apple accepts a provider token for 60 minutes; refresh early to stay clear of the edge. */
-export const TOKEN_MAX_AGE_MS = 50 * 60 * 1000;
+/**
+ * A provider token is issued "at" the start of its half hour. Apple accepts one
+ * for 60 minutes and wants a new one no more than every 20, and many isolates
+ * sign for one key: on the clock they all change over together, where each
+ * counting from its own start would show Apple a new time every few minutes.
+ * The signature is random, so the tokens themselves still differ.
+ */
+export const TOKEN_SLOT_MS = 30 * 60 * 1000;
 
-/** Apple rejects tokens issued less than ~20 minutes apart as a rate-limit signal. */
-export const TOKEN_MIN_REFRESH_MS = 20 * 60 * 1000;
+const slotOf = (now: number): number => Math.floor(now / TOKEN_SLOT_MS) * TOKEN_SLOT_MS;
 
 export interface ApnsSigningConfig {
   /** Contents of the .p8 file, PEM with the PKCS#8 header/footer. */
@@ -115,7 +120,7 @@ export function createApnsTokenProvider(config: ApnsSigningConfig): ApnsTokenPro
   let cached: { token: string; issuedAtMs: number } | null = null;
   let inFlight: Promise<string> | null = null;
 
-  async function sign(now: number): Promise<string> {
+  async function sign(issuedAtMs: number): Promise<string> {
     if (keyPromise === null) {
       keyPromise = importApnsKey(config.keyP8);
       // A bad .p8 must not poison the isolate forever — let the next request retry.
@@ -124,19 +129,18 @@ export function createApnsTokenProvider(config: ApnsSigningConfig): ApnsTokenPro
       });
     }
     const key = await keyPromise;
-    const token = await signApnsJwt(key, config, now);
-    cached = { token, issuedAtMs: now };
+    const token = await signApnsJwt(key, config, issuedAtMs);
+    cached = { token, issuedAtMs };
     return token;
   }
 
   return {
     async getToken(now = Date.now()): Promise<string> {
-      if (cached !== null && now - cached.issuedAtMs < TOKEN_MAX_AGE_MS && now >= cached.issuedAtMs) {
-        return cached.token;
-      }
+      const slot = slotOf(now);
+      if (cached !== null && cached.issuedAtMs === slot) return cached.token;
       // Collapse a thundering herd of concurrent requests onto one signature.
       if (inFlight === null) {
-        inFlight = sign(now).finally(() => {
+        inFlight = sign(slot).finally(() => {
           inFlight = null;
         });
       }

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 
 import {
-  TOKEN_MAX_AGE_MS,
+  TOKEN_SLOT_MS,
   createApnsTokenProvider,
   decodeP8ToPkcs8,
   importApnsKey,
@@ -121,18 +121,20 @@ describe('createApnsTokenProvider — reuse window', () => {
     return createApnsTokenProvider({ keyP8: testKeyP8, keyId: KEY_ID, teamId: TEAM_ID });
   }
 
-  it('reuses the token inside the window', async () => {
+  const SLOT = 1000 * TOKEN_SLOT_MS;
+
+  it('reuses the token until the half hour is over', async () => {
     const p = provider();
-    const t0 = await p.getToken(1_000_000);
-    expect(await p.getToken(1_000_000 + TOKEN_MAX_AGE_MS - 1)).toBe(t0);
+    const t0 = await p.getToken(SLOT);
+    expect(await p.getToken(SLOT + TOKEN_SLOT_MS - 1)).toBe(t0);
+    expect(await p.getToken(SLOT + TOKEN_SLOT_MS)).not.toBe(t0);
   });
 
-  it('re-signs once the window closes', async () => {
-    const p = provider();
-    const t0 = await p.getToken(1_000_000);
-    const t1 = await p.getToken(1_000_000 + TOKEN_MAX_AGE_MS + 1);
-    expect(t1).not.toBe(t0);
-    expect(decodeJwtPart(t1.split('.')[1]).iat).toBe(Math.floor((1_000_000 + TOKEN_MAX_AGE_MS + 1) / 1000));
+  it('★ isolates that start at different times state the same issue time', async () => {
+    const iat = async (now: number) => decodeJwtPart((await provider().getToken(now)).split('.')[1]).iat;
+    expect(await iat(SLOT)).toBe(SLOT / 1000);
+    expect(await iat(SLOT + 1_234_567)).toBe(SLOT / 1000);
+    expect(await iat(SLOT + TOKEN_SLOT_MS)).toBe((SLOT + TOKEN_SLOT_MS) / 1000);
   });
 
   it('re-signs when the clock jumps backwards', async () => {

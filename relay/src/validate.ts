@@ -57,6 +57,9 @@ export interface PushRequest {
    * between two compiled-in constants; nothing a caller sends reaches `fetch`.
    */
   apnsEnvironment?: ApnsEnvironment;
+  /** What a public relay gave with an earlier push. Checked in receipt.ts; one
+   *  of the wrong shape is the same as none. */
+  receipt?: string;
 }
 
 export type ValidationFailure = {
@@ -133,7 +136,14 @@ export function validatePushRequest(body: unknown): ValidationResult {
 
   return {
     ok: true,
-    value: { apnsDeviceToken: token, ciphertext, priority, collapseId, apnsEnvironment },
+    value: {
+      apnsDeviceToken: token,
+      ciphertext,
+      priority,
+      collapseId,
+      apnsEnvironment,
+      ...(typeof raw.receipt === 'string' ? { receipt: raw.receipt } : {}),
+    },
   };
 }
 
