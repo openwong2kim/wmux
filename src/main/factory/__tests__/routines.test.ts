@@ -806,42 +806,38 @@ describe('a daily routine when the time zone changes', () => {
     else process.env.TZ = before;
   });
   // Each zone change at a time in UTC, January 2027.
-  it.each([
+  const moves = [
     ['west after its run', 'Asia/Seoul', 'America/New_York', Date.UTC(2027, 0, 2, 23)],
     ['west before its run', 'Asia/Seoul', 'America/New_York', Date.UTC(2027, 0, 2, 21, 30)],
     ['east after its run', 'America/New_York', 'Asia/Seoul', Date.UTC(2027, 0, 3, 21)],
     ['east past the local time of its run', 'America/New_York', 'Asia/Seoul', Date.UTC(2027, 0, 3, 1)],
-  ])('%s: each day runs once, at the local time, also when wmux was closed meanwhile', async (_what, from, to, moved) => {
-    for (const closed of [false, true]) {
-      process.env.TZ = from;
-      clock = new Date(2027, 0, 2, 12).getTime();
-      const r = rig();
-      const made = set(r, A, { schedule: { kind: 'daily', hour: 7, minute: 0 } });
-      if (!made.ok) throw new Error(made.message);
-      let store = r.store;
-      const ran: string[] = [];
-      for (; clock < Date.UTC(2027, 0, 5, 13); clock += 10 * MIN) {
-        if (clock === moved) {
-          await store.flush();
-          process.env.TZ = to;
-          if (closed) {
-            store = r.make();
-            store.load();
-          }
-        }
-        // Closed for three hours.
-        if (closed && clock >= moved - 90 * MIN && clock < moved) continue;
-        const n = r.wakes.length;
-        store.tick();
-        for (const w of r.wakes.slice(n)) {
-          const due = new Date((w.reason as { dueAt: number }).dueAt);
-          ran.push(`${due.getDate()} at ${due.getHours()}`);
+  ] as const;
+  it.each(moves.flatMap((m) => [[...m, false] as const, [`${m[0]}, closed meanwhile`, m[1], m[2], m[3], true] as const]))('%s: each day runs once, at the local time', async (_what, from, to, moved, closed) => {
+    process.env.TZ = from;
+    clock = new Date(2027, 0, 2, 12).getTime();
+    const r = rig();
+    const made = set(r, A, { schedule: { kind: 'daily', hour: 7, minute: 0 } });
+    if (!made.ok) throw new Error(made.message);
+    let store = r.store;
+    const ran: string[] = [];
+    for (; clock < Date.UTC(2027, 0, 5, 13); clock += 10 * MIN) {
+      if (closed && clock >= moved - 90 * MIN && clock < moved) continue;
+      if (clock === moved) {
+        await store.flush();
+        process.env.TZ = to;
+        if (closed) {
+          store = r.make();
+          store.load();
         }
       }
-      expect(ran, closed ? 'closed' : 'open').toEqual(['3 at 7', '4 at 7', '5 at 7']);
-      await store.flush();
-      fs.rmSync(routinesPath(dir));
+      const n = r.wakes.length;
+      store.tick();
+      for (const w of r.wakes.slice(n)) {
+        const due = new Date((w.reason as { dueAt: number }).dueAt);
+        ran.push(`${due.getDate()} at ${due.getHours()}`);
+      }
     }
+    expect(ran).toEqual(['3 at 7', '4 at 7', '5 at 7']);
   });
 });
 
