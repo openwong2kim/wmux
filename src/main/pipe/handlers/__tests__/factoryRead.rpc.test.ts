@@ -493,11 +493,11 @@ describe('plan.propose', () => {
   it('keeps which conversation a plan was proposed in, and tells no bot', async () => {
     const d = { ...deps(), postKey: () => undefined };
     for (const [thread, from] of [[`dm:${MOA.id}`, `dm:${MOA.id}`], [null, 'general']] as const) {
-      setFactoryRoomPorts(() => ({ currentWakeThread: () => thread as never }));
+      setFactoryRoomPorts(() => ({ currentWakeThread: () => thread as never, currentWake: () => ({ wakeId: 'w-1', attempt: 1, askedAt: 7 }) }));
       try {
         const r = await handlePlanPropose({ title: 'Plan', items: [{ workspaceId: 'ws-b', title: 'x', size: 'S', why: 'y' }] }, ctxOf(MOA), d) as { card: { id: string } };
         expect(r.card).not.toHaveProperty('work');
-        expect(d.rooms()!.get('ws-hq', r.card.id)?.work).toMatchObject({ bots: [MOA.id], from, ws: 'ws-hq' });
+        expect(d.rooms()!.get('ws-hq', r.card.id)?.work).toMatchObject({ bots: [MOA.id], from, ws: 'ws-hq', at: 7 });
       } finally {
         setFactoryRoomPorts(() => ({}));
       }
