@@ -131,4 +131,16 @@ describe('ids', () => {
   it('gives the phone a distinct history epoch', () => {
     expect(chatV2HistoryEpoch('c2-abc', epoch)).toBe(`c2:c2-abc:${epoch}`);
   });
+
+  it('keeps the digest an answer names, and wants one to read a request', () => {
+    const digest = 'a1'.repeat(32);
+    const answer = { ...session, requestId: 'r1', decision: 'allow' };
+    expect(parseChatV2Params('answer', { ...answer, digest })).toEqual({ ...answer, digest });
+    expect(parseChatV2Params('answer', answer)).toEqual(answer);
+    for (const bad of ['', 'a1', digest.toUpperCase(), 7, null]) expect(parseChatV2Params('answer', { ...answer, digest: bad })).toBeNull();
+    const bodies = { ...session, epoch, blockId: '3.1', field: 'request' };
+    expect(parseChatV2Params('bodies', { ...bodies, digest, offset: 4 })).toEqual({ ...bodies, digest, offset: 4 });
+    expect(parseChatV2Params('bodies', bodies)).toBeNull();
+    expect(parseChatV2Params('bodies', { ...bodies, field: 'detail', digest })).toEqual({ ...bodies, field: 'detail' });
+  });
 });

@@ -3,7 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import { applyHarnessEvent, applyHarnessEvents, blockChangeFrom } from '../apply';
 import type { HarnessEvent, StampedHarnessEvent } from '../harnessEvents';
-import { newChatSession, type Session } from '../session';
+import { CHATV2_APPROVAL_REQUEST_BYTES, utf8Bytes } from '../limits';
+import { newChatSession, type ApprovalRequest, type Session } from '../session';
 
 const base = (): Session => newChatSession({ id: 'c1', harness: 'claude', cwd: '/repo', model: 'opus' });
 
@@ -253,5 +254,48 @@ describe('byte caps', () => {
     expect(block.overflow).toEqual({ output: true, detail: true });
     expect(block.tool!.detail!.length).toBe(8 * 1024);
     expect(block.tool!.preview!.output!.length).toBe(4 * 1024);
+  });
+});
+
+describe('what an approval asks', () => {
+  const request = (text: string, over: Partial<ApprovalRequest> = {}): ApprovalRequest =>
+    ({ tool: 'Bash', text, complete: true, bytes: utf8Bytes(text), digest: `d-${text.length}`, ...over });
+  const asks = (text: string): HarnessEvent => ({ type: 'approval.requested', requestId: 'r1', title: 'Bash', kind: 'execute', callId: 't1', request: request(text) });
+  const started: HarnessEvent[] = [
+    { type: 'user.message', text: 'go', clientMessageId: 'client-0001' },
+    { type: 'tool.started', callId: 't1', title: 'Bash', kind: 'execute', status: 'pending' },
+  ];
+  const card = (session: Session) => session.blocks.find((b) => b.approval)!;
+
+  it('is cut with a mark, keeps its size, digest and flags, and is replaced when raised again', () => {
+    const long = `${'é'.repeat(20_000)}`;
+    const cut = card(applyHarnessEvents(base(), stampAll([...started, asks(long)])));
+    expect(utf8Bytes(cut.approval!.request!.text)).toBe(CHATV2_APPROVAL_REQUEST_BYTES);
+    expect(cut.approval!.request).toMatchObject({ bytes: 40_000, digest: 'd-20000', complete: true });
+    expect(cut.overflow).toEqual({ request: true });
+    const again = card(applyHarnessEvents(base(), stampAll([...started, { type: 'tool.updated', callId: 't1', detail: 'y'.repeat(9_000) }, asks(long), asks('ls')])));
+    expect(again.approval!.request).toEqual(request('ls'));
+    // The other cut marks stay.
+    expect(again.overflow).toEqual({ detail: true });
+    const without = card(applyHarnessEvents(base(), stampAll([...started, asks(long), { type: 'approval.requested', requestId: 'r1', title: 'Bash', callId: 't1' }])));
+    expect(without.approval).not.toHaveProperty('request');
+    expect(without).not.toHaveProperty('overflow');
+  });
+
+  it('is dropped, with its cut mark, however the request settles', () => {
+    const settles: HarnessEvent[] = [
+      { type: 'approval.resolved', requestId: 'r1', decision: 'allow' },
+      { type: 'approval.resolved', requestId: 'r1', decision: 'cancelled' },
+      { type: 'turn.ended', outcome: 'completed' },
+      { type: 'turn.ended', outcome: 'failed' },
+      { type: 'session.ended', code: null },
+      { type: 'session.error', message: 'gone' },
+      { type: 'user.message', text: 'next', clientMessageId: 'client-0002' },
+    ];
+    for (const settle of settles) {
+      const block = card(applyHarnessEvents(base(), stampAll([...started, asks('é'.repeat(20_000)), settle])));
+      expect(block.approval, settle.type).toEqual({ requestId: 'r1', requestedAt: 1_030, decided: settle.type === 'approval.resolved' ? settle.decision : 'cancelled' });
+      expect(block, settle.type).not.toHaveProperty('overflow');
+    }
   });
 });

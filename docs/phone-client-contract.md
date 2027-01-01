@@ -1695,7 +1695,8 @@ Terminal in a shape the key check does not recognise no longer leaves the pane
 `risk: 'critical'` is set at creation when the question or an option label
 matches the daemon's destructive-action patterns (the same list that raises the
 `critical` attention signal: `rm -rf`, `git push --force`, `DROP TABLE`,
-`terraform destroy`, …). It is also carried on the `approval` SSE payload, so a
+`terraform destroy`, …). For a tool permission a chat-v2 conversation asks for,
+the whole request is matched, also past the end of `summary`. It is also carried on the `approval` SSE payload, so a
 client can pick its alert style without waiting for the round trip.
 
 Use it to **step up**: Face ID, a second tap, a louder colour. Never to step

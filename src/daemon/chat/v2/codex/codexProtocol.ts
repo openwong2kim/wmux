@@ -8,10 +8,12 @@
 //   - the fileChange item carries the diff; its approval request does not;
 //   - `decline` skips the tool and the turn goes on; `cancel` skips it and
 //     interrupts the turn; a reply the server cannot parse skips the tool too.
+import { CHATV2_APPROVAL_REQUEST_MAX_BYTES, utf8Bytes } from '../../../../shared/chatv2/limits';
 import type { ToolPreview, ToolPreviewLine } from '../../../../shared/chatv2/session';
 import { MAX_LINE_CHARS, MAX_PREVIEW_LINES } from '../../../../shared/chatv2/preview';
 import type { UserQuestion } from '../../../../shared/chatv2/userQuestion';
 import { TERMINAL_PROMPT_SUMMARY_MAX } from '../../../approvals/terminalPrompt';
+import { fieldLine, type ApprovalText } from '../approvalRequest';
 import { asRecord } from '../claude/claudeProtocol';
 
 /** The release whose approval semantics were measured. Anything older (or unreadable) is refused. */
@@ -72,6 +74,8 @@ export interface CodexFileChange {
   kind: 'add' | 'delete' | 'update';
   movePath?: string;
   diff: string;
+  /** Fields of the entry this driver does not know, one line each. */
+  unknown?: string[];
 }
 
 /**
@@ -93,7 +97,8 @@ export function fileChangesOf(value: unknown): CodexFileChange[] | null {
     if (type !== 'add' && type !== 'delete' && type !== 'update') return null;
     const move = kind.move_path;
     if (move != null && (type !== 'update' || typeof move !== 'string' || !move)) return null;
-    changes.push({ path, kind: type, ...(typeof move === 'string' ? { movePath: move } : {}), diff: change.diff });
+    const unknown = [...unknownParams(change, ['path', 'kind', 'diff']), ...unknownParams(kind, ['type', 'move_path'])];
+    changes.push({ path, kind: type, ...(typeof move === 'string' ? { movePath: move } : {}), diff: change.diff, ...(unknown.length ? { unknown } : {}) });
   }
   return changes;
 }
@@ -199,7 +204,7 @@ export function fileChangeCard(changes: CodexFileChange[], cwd: string): { ok: t
 
 /** A content fingerprint of a change set: a card shown for one diff must not approve another. */
 export function changesKey(changes: CodexFileChange[]): string {
-  return JSON.stringify(changes.map((c) => [c.path, c.kind, c.movePath ?? '', c.diff]));
+  return JSON.stringify(changes.map((c) => [c.path, c.kind, c.movePath ?? '', c.diff, c.unknown ?? []]));
 }
 
 // --- approvals ----------------------------------------------------------
@@ -222,7 +227,130 @@ export function commandSummary(params: Record<string, unknown>): string {
     return str(params.command) ? `${access}: ${str(params.command)}` : access;
   }
   if (str(params.kind) === 'writeStdin') return `Send input to a running command${str(params.command) ? `: ${str(params.command)}` : ''}`;
-  return str(params.command) || str(params.reason) || 'Run a command';
+  return str(params.command) || 'Run a command';
+}
+
+// --- the whole request ----------------------------------------------------
+
+/** What every approval request names besides what it asks (`reason`: the agent's words). */
+const REQUEST_PARAMS = ['threadId', 'turnId', 'itemId', 'startedAtMs', 'reason'];
+/** The rest of a command approval that `accept` does not act on. */
+const COMMAND_PARAMS = [...REQUEST_PARAMS, 'approvalId', 'commandActions', 'proposedExecpolicyAmendment', 'proposedNetworkPolicyAmendments', 'availableDecisions'];
+
+/** A path on one line, as it is unless it would break the line. */
+function pathText(path: string): string {
+  // eslint-disable-next-line no-control-regex -- finding them is the point
+  return /[\x00-\x1f\x7f\u2028\u2029]/.test(path) ? JSON.stringify(path) : path;
+}
+
+/** One line for each field not in `known`, which this driver has not shown and does not know. */
+function unknownParams(params: Record<string, unknown>, known: readonly string[], incomplete: ApprovalText['incomplete'] = []): string[] {
+  return Object.entries(params).filter(([name, value]) => value != null && !known.includes(name)).map(([name, value]) => fieldLine(name, value, incomplete));
+}
+
+/**
+ * A command approval written out. Input for a running terminal comes as the
+ * command itself (`write_stdin --session-id <id> <input>`, shell-quoted). A
+ * network approval names the host and no command. `complete` stays false: what
+ * Codex sends here says nothing of extra permissions (a field of its
+ * experimental API) or of running outside its sandbox.
+ */
+export function commandRequest(params: Record<string, unknown>, cwd: string): ApprovalText {
+  const incomplete: ApprovalText['incomplete'] = ['may-carry-permissions'];
+  const lines: string[] = [];
+  const command = str(params.command);
+  if (command.trim()) lines.push(command);
+  else if (params.command == null || typeof params.command === 'string') incomplete.push('missing');
+  else {
+    incomplete.push('unknown-field');
+    lines.push(fieldLine('command', params.command, incomplete));
+  }
+  const network = asRecord(params.networkApprovalContext);
+  if (network && str(network.host) && str(network.protocol) && onlyKeys(network, ['host', 'protocol'])) {
+    lines.push(`Network access to ${pathText(str(network.host))} (${pathText(str(network.protocol))})`);
+  } else if (params.networkApprovalContext != null) {
+    incomplete.push('unknown-field');
+    lines.push(fieldLine('networkApprovalContext', params.networkApprovalContext, incomplete));
+  }
+  const input = params.kind === 'writeStdin';
+  const known = [...COMMAND_PARAMS, 'command', 'networkApprovalContext', 'cwd', 'environmentId', 'additionalPermissions'];
+  if (input || params.kind === 'command') known.push('kind');
+  if (params.cwd != null && params.cwd !== cwd) lines.push(fieldLine('cwd', params.cwd, incomplete));
+  if (params.environmentId != null && params.environmentId !== 'local') lines.push(fieldLine('environmentId', params.environmentId, incomplete));
+  if (params.additionalPermissions != null) lines.push(fieldLine('additionalPermissions', params.additionalPermissions, incomplete));
+  const unknown = unknownParams(params, known);
+  if (unknown.length) incomplete.push('unknown-field');
+  return { tool: input ? 'Shell input' : 'Shell', text: [...lines, ...unknown].join('\n') || 'No command was given', incomplete };
+}
+
+/** What a command approval is judged by: its params, and a command that came in parts as one line. */
+export function commandJudged(params: Record<string, unknown>): unknown {
+  return Array.isArray(params.command) ? [params, `${params.command.filter((part) => typeof part === 'string').join(' ')} `] : params;
+}
+
+/** The lines of a file, each behind its mark, as a diff writes a whole file. */
+function markedLines(text: string, mark: '+' | '-'): string {
+  const ended = text.endsWith('\n');
+  const marked = mark + (ended ? text.slice(0, -1) : text).replaceAll('\n', `\n${mark}`);
+  return ended ? marked : `${marked}\n\\ No newline at end of file`;
+}
+
+/** What a file-change approval's own params ask besides its item's changes. */
+export function fileChangeParams(params: Record<string, unknown>): { lines: string[]; unknown: boolean } {
+  const unwritten: ApprovalText['incomplete'] = [];
+  const unknown = unknownParams(params, [...REQUEST_PARAMS, 'grantRoot', 'availableDecisions']);
+  const root = params.grantRoot != null ? [fieldLine('grantRoot', params.grantRoot, unwritten)] : [];
+  return { lines: [...root, ...unknown], unknown: unknown.length > 0 || unwritten.length > 0 };
+}
+
+/**
+ * A file-change approval written out: every path, whole, each with its whole
+ * diff. Codex writes a new file, and a move's destination, over a file that is
+ * there. Empty `changes`: not arrived yet. A text over the limit is written
+ * again with the size of each deleted file in place of its content.
+ */
+export function fileChangeRequest(changes: CodexFileChange[], params: { lines: string[]; unknown: boolean }): ApprovalText {
+  const whole = fileChangeText(changes, params, false);
+  if (utf8Bytes(whole.text) <= CHATV2_APPROVAL_REQUEST_MAX_BYTES || !changes.some((change) => change.kind === 'delete' && change.diff)) return whole;
+  return fileChangeText(changes, params, true);
+}
+
+function fileChangeText(changes: CodexFileChange[], params: { lines: string[]; unknown: boolean }, sizesOfDeleted: boolean): ApprovalText {
+  const incomplete: ApprovalText['incomplete'] = [];
+  if (!changes.length) incomplete.push('loading');
+  if (params.unknown || changes.some((change) => change.unknown)) incomplete.push('unknown-field');
+  const lines = [...params.lines];
+  for (const change of changes) {
+    const verb = change.kind === 'add' ? 'Create or replace' : change.kind === 'delete' ? 'Delete' : 'Edit';
+    lines.push(`${verb} ${pathText(change.path)}${change.movePath ? ` → ${pathText(change.movePath)} (created or replaced)` : ''}`);
+    if (change.kind === 'update' && !change.diff && !change.movePath) incomplete.push('missing');
+    if (change.unknown) lines.push(...change.unknown);
+    if (!change.diff) continue;
+    if (sizesOfDeleted && change.kind === 'delete') {
+      const count = change.diff.split('\n').length - (change.diff.endsWith('\n') ? 1 : 0);
+      incomplete.push('too-long');
+      lines.push(`(content not shown: ${count} lines, ${utf8Bytes(change.diff)} bytes)`);
+    } else if (change.kind === 'update') lines.push(change.diff.replace(/\n$/, ''));
+    else lines.push(markedLines(change.diff, change.kind === 'add' ? '+' : '-'));
+  }
+  return { tool: 'Edit', text: lines.join('\n') || 'The changes have not arrived yet', incomplete };
+}
+
+/** A permissions approval written out: what an approve grants, one line each (`permissionsCard`'s `lines`). */
+export function permissionsRequest(params: Record<string, unknown>, granted: readonly string[], cwd: string): ApprovalText {
+  const incomplete: ApprovalText['incomplete'] = [];
+  const unknown = unknownParams(params, [...REQUEST_PARAMS, 'permissions', 'cwd', 'environmentId'], incomplete);
+  if (unknown.length) incomplete.push('unknown-field');
+  return {
+    tool: 'Permissions',
+    text: [
+      ...granted,
+      ...(params.cwd != null && params.cwd !== cwd ? [fieldLine('cwd', params.cwd, incomplete)] : []),
+      ...(params.environmentId != null && params.environmentId !== 'local' ? [fieldLine('environmentId', params.environmentId, incomplete)] : []),
+      ...unknown,
+    ].join('\n'),
+    incomplete,
+  };
 }
 
 // --- permissions requests -------------------------------------------------
@@ -235,7 +363,7 @@ const ACCESS_MODES = new Set(['read', 'write', 'deny']);
 const SPECIAL_KINDS = new Set(['root', 'minimal', 'project_roots', 'tmpdir', 'slash_tmp']);
 
 export type PermissionsCard =
-  | { ok: true; summary: string; grant: Record<string, unknown> }
+  | { ok: true; summary: string; lines: string[]; grant: Record<string, unknown> }
   | { ok: false; reason: string };
 
 /** Only these keys, ignoring absent (null) ones. */
@@ -246,8 +374,9 @@ function onlyKeys(rec: Record<string, unknown>, allowed: readonly string[]): boo
 /**
  * One sandbox entry, as its card line and the entry granted: rebuilt from
  * the fields the line shows, so the grant holds nothing the card did not.
+ * `whole`: the line in the whole request, where it says more.
  */
-function sandboxEntry(entry: unknown): { line: string; grant: Record<string, unknown> } | null {
+function sandboxEntry(entry: unknown): { line: string; whole?: string; grant: Record<string, unknown> } | null {
   const rec = asRecord(entry);
   const path = asRecord(rec?.path);
   const access = str(rec?.access);
@@ -257,7 +386,7 @@ function sandboxEntry(entry: unknown): { line: string; grant: Record<string, unk
     return { line: `${access} ${str(path.path)}`, grant: { access, path: { type, path: str(path.path) } } };
   }
   if (type === 'glob_pattern' && str(path.pattern) && onlyKeys(path, ['type', 'pattern'])) {
-    return { line: `${access} ${str(path.pattern)}`, grant: { access, path: { type, pattern: str(path.pattern) } } };
+    return { line: `${access} ${str(path.pattern)}`, whole: `${access} paths matching ${pathText(str(path.pattern))}`, grant: { access, path: { type, pattern: str(path.pattern) } } };
   }
   const value = asRecord(path.value);
   const kind = str(value?.kind);
@@ -296,6 +425,7 @@ export function permissionsCard(permissions: unknown): PermissionsCard {
   if (unknown.length) return { ok: false, reason: `unknown permission ${unknown.join(', ')}` };
 
   const parts: string[] = [];
+  const lines: string[] = [];
   const grant: Record<string, unknown> = {};
   if (fileSystem) {
     const read = stringList(fileSystem.read);
@@ -306,11 +436,13 @@ export function permissionsCard(permissions: unknown): PermissionsCard {
     if (depth != null && !(typeof depth === 'number' && Number.isSafeInteger(depth) && depth >= 1)) return { ok: false, reason: 'unreadable glob scan depth' };
     const entries = rawEntries.map(sandboxEntry);
     if (entries.some((e) => e === null)) return { ok: false, reason: 'unreadable file system entry' };
-    const shown = entries as Array<{ line: string; grant: Record<string, unknown> }>;
+    const shown = entries as Array<{ line: string; whole?: string; grant: Record<string, unknown> }>;
     if (write.length) parts.push(`write ${write.join(', ')}`);
     if (read.length) parts.push(`read ${read.join(', ')}`);
     parts.push(...shown.map((e) => e.line));
     if (typeof depth === 'number') parts.push(`glob scan depth ${depth}`);
+    lines.push(...write.map((p) => `write ${pathText(p)}`), ...read.map((p) => `read ${pathText(p)}`), ...shown.map((e) => e.whole ?? pathText(e.line)));
+    if (typeof depth === 'number') lines.push(`glob scan depth ${depth}`);
     const granted: Record<string, unknown> = {};
     if (write.length) granted.write = write;
     if (read.length) granted.read = read;
@@ -319,13 +451,15 @@ export function permissionsCard(permissions: unknown): PermissionsCard {
     if (Object.keys(granted).length) grant.fileSystem = granted;
   }
   if (network && typeof network.enabled === 'boolean') {
-    parts.push(network.enabled ? 'network on' : 'network off');
+    const line = network.enabled ? 'network on' : 'network off';
+    parts.push(line);
+    lines.push(line);
     grant.network = { enabled: network.enabled };
   }
   if (!parts.length) return { ok: false, reason: 'empty permission profile' };
   const summary = parts.join('; ');
   if (summary.length > TERMINAL_PROMPT_SUMMARY_MAX) return { ok: false, reason: 'permission profile too long to show in full' };
-  return { ok: true, summary, grant };
+  return { ok: true, summary, lines, grant };
 }
 
 // --- request_user_input ---------------------------------------------------

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { applyHarnessEvent, blockChangeFrom } from '../../../shared/chatv2/apply';
+import { applyHarnessEvent, blockChangeFrom, withoutApprovalRequest } from '../../../shared/chatv2/apply';
 import type { HarnessEvent, StampedHarnessEvent } from '../../../shared/chatv2/harnessEvents';
 import {
   CHATV2_AGENT_CAPS,
@@ -94,6 +94,8 @@ interface HeldDecision {
   requestId: string;
   /** The permission card's revision as the driver raised it, passed back with its answer. */
   revision?: string;
+  /** The digest of what the permission card asks; an allow that names one must name this. */
+  digest?: string;
   native: NativeDecisionRef;
   /** The registry record, or null when none was made (failed closed). */
   registryId: string | null;
@@ -249,6 +251,13 @@ function tailStart(blocks: readonly Block[], budget: number): number {
     start -= 1;
   }
   return start;
+}
+
+/** The record as it is saved: what an approval asks stays in memory, while it waits. */
+function savedRecord(record: ChatV2StoredRecord): ChatV2StoredRecord {
+  if (!record.session.blocks.some((block) => block.approval?.request)) return record;
+  const blocks = record.session.blocks.map((block) => (block.approval?.request ? withoutApprovalRequest(block) : block));
+  return { ...record, session: { ...record.session, blocks } };
 }
 
 /** The value a capped block field had before the cap. */
@@ -762,7 +771,12 @@ class Host implements ChatV2Host {
     const capped = live.record.session.blocks.find((b) => b.id === p.blockId);
     if (!capped) return chatV2Error('body-gone', 'That text is no longer kept.');
     let full: string | undefined;
-    if (!capped.overflow?.[p.field]) {
+    if (p.field === 'request') {
+      // From the uncapped fold only, and only the text the caller is reading.
+      const waits = capped.approval && !capped.approval.decided && capped.approval.request?.digest === p.digest;
+      const asked = waits ? live.shadow.blocks.find((b) => b.id === p.blockId)?.approval?.request : undefined;
+      if (asked?.digest === p.digest) full = asked?.text;
+    } else if (!capped.overflow?.[p.field]) {
       full = fieldOf(capped, p.field);
     } else {
       // The shadow holds the full value until the turn that wrote it settles;
@@ -1128,6 +1142,11 @@ class Host implements ChatV2Host {
     // or an exit meanwhile drops the decision.
     await live.decisions.get(p.requestId)?.recorded;
     const held = live.decisions.get(p.requestId);
+    // Allowed for another text than the one that waits now. Nothing is awaited
+    // between this and the two answer paths, and both refuse a card replaced later.
+    if (held?.kind === 'permission' && p.decision === 'allow' && p.digest !== undefined && p.digest !== held.digest) {
+      return chatV2Error('approval-refused', 'prompt-changed');
+    }
     if (held?.desktopOnly) return this.answerDesktopOnly(live, p, held);
     const registry = this.deps.approvals();
     if (!held || held.failClosed || !held.registryId || !registry) {
@@ -1999,6 +2018,7 @@ class Host implements ChatV2Host {
       kind: decision.kind,
       requestId: decision.requestId,
       ...(revision !== undefined ? { revision } : {}),
+      ...(decision.kind === 'permission' ? { digest: decision.request.digest } : {}),
       native,
       registryId: null,
       failClosed: false,
@@ -2035,6 +2055,7 @@ class Host implements ChatV2Host {
                 question: decision.question,
                 toolName: decision.toolName,
                 summary: decision.summary,
+                critical: decision.critical,
               }
             : { form: { v: 1, kind: 'questions', questions: decision.questions, actions: QUESTION_ACTIONS } }),
         });
@@ -2176,7 +2197,7 @@ class Host implements ChatV2Host {
       this.harvestBodies(live);
       live.record.savedAt = this.deps.now();
       try {
-        await this.store.save(live.record);
+        await this.store.save(savedRecord(live.record));
         return true;
       } catch (error) {
         this.deps.log('error', `[chatv2] could not save ${live.record.chatSessionId}: ${String(error)}`);

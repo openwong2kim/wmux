@@ -64,4 +64,11 @@ describe("task lists", () => {
       ]),
     ).toBe("1 of 2");
   });
+
+  it("takes a status only from a string", () => {
+    let deep: unknown = "done";
+    for (let i = 0; i < 20_000; i++) deep = [deep];
+    expect(normalizeTaskListStatus(deep)).toBe("pending");
+    expect(normalizeTaskListStatus(undefined)).toBe("pending");
+  });
 });

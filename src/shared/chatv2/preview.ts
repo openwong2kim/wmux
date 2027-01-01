@@ -990,27 +990,31 @@ function parseRecord(value: unknown): Record<string, unknown> {
   return asRecord(value) ?? {};
 }
 
+/** How deep an input is searched; what agents send nests a few levels. */
+const MAX_INPUT_DEPTH = 8;
+
 /** Flatten the nested argument bags ACP agents stuff under args/input/rawInput. */
 function inputRecords(...values: unknown[]): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
   const seen = new Set<object>();
-  const add = (value: unknown) => {
+  const add = (value: unknown, depth: number) => {
+    if (depth > MAX_INPUT_DEPTH) return;
     if (Array.isArray(value)) {
-      for (const item of value) add(item);
+      for (const item of value) add(item, depth + 1);
       return;
     }
     const rec = parseRecord(value);
     if (Object.keys(rec).length === 0 || seen.has(rec)) return;
     seen.add(rec);
     out.push(rec);
-    add(rec.arguments);
-    add(rec.args);
-    add(rec.params);
-    add(rec.input);
-    add(rec.rawInput);
-    add(rec.raw_input);
+    add(rec.arguments, depth + 1);
+    add(rec.args, depth + 1);
+    add(rec.params, depth + 1);
+    add(rec.input, depth + 1);
+    add(rec.rawInput, depth + 1);
+    add(rec.raw_input, depth + 1);
   };
-  for (const value of values) add(value);
+  for (const value of values) add(value, 0);
   return out;
 }
 
@@ -1066,16 +1070,16 @@ function formatSkillName(value: string | undefined): string {
   return text ? `/${text}` : "";
 }
 
-function coerceString(value: unknown): string | undefined {
+function coerceString(value: unknown, depth = 0): string | undefined {
   if (typeof value === "string" && value.trim()) return value.trim();
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   const rec = asRecord(value);
-  if (!rec) return undefined;
+  if (!rec || depth > MAX_INPUT_DEPTH) return undefined;
   return (
-    coerceString(rec.path) ??
-    coerceString(rec.text) ??
-    coerceString(rec.uri) ??
-    coerceString(rec.value)
+    coerceString(rec.path, depth + 1) ??
+    coerceString(rec.text, depth + 1) ??
+    coerceString(rec.uri, depth + 1) ??
+    coerceString(rec.value, depth + 1)
   );
 }
 

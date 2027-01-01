@@ -307,6 +307,13 @@ the registry cannot record, or one made while native decisions are switched off,
 is denied at once. Permission replies are allow or deny; question answers use the
 form's option keys.
 
+`approval.requested` carries the whole request (`ApprovalRequest` in
+`src/shared/chatv2/session.ts`), written out by the daemon from the agent's
+input. A long one is cut to 8 KiB on the block and read in full through `bodies`
+(field `request`) while it waits; it is not saved with the record. The desktop's
+answer can name the text it was given for by its `digest`: an allow for a text
+that has been replaced is refused.
+
 The driver loads your user, project and local Claude Code settings, as `claude`
 in a terminal does. A tool call your `permissions.allow` rules (or the session's
 permission mode) already allow runs without a card, exactly as it would run
