@@ -940,6 +940,21 @@ describe('monthly routines', () => {
     expect(again.get(made.routine.id)?.nextDueAt).toBe(at(2026, 12, 1));
   });
 
+  it('a park that takes back a run the owner started leaves the month as it was', () => {
+    const r = rig();
+    const made = set(r, A, { schedule: on(1) });
+    if (!made.ok) throw new Error(made.message);
+    clock = at(2026, 11, 1);
+    expect(r.store.tick()).toHaveLength(1);
+    r.queued.at(-1)!.state = 'done';
+    clock = at(2026, 11, 10);
+    expect(r.store.runNow(A, made.routine.id).ok).toBe(true);
+    onBotLifecycle(r.store, A, 'parked');
+    onBotLifecycle(r.store, A, 'resumed');
+    expect(r.store.tick()).toEqual([]);
+    expect(r.store.get(made.routine.id)?.nextDueAt).toBe(at(2026, 12, 1));
+  });
+
   it('a slot that waits for its bot does not keep the timer busy, and is missed in the end', () => {
     const r = rig();
     if (!set(r, A, { schedule: on(1) }).ok) throw new Error('set');
