@@ -69,9 +69,9 @@ export function PushRelaySection() {
 
   const known = typeof status === 'object' ? status : null;
   const relay = known?.relayUrl ?? null;
-  const edit = (label: string) => <Button variant="secondary" data-testid="push-relay-edit" onClick={() => setOpen('edit')}>{t(label)}</Button>;
-  const steps = <Button variant="ghost" data-testid="push-relay-steps" onClick={openSteps}>{t('settings.push.steps')}</Button>;
-  const remove = <Button variant="ghost" data-testid="push-relay-remove" onClick={() => setOpen('remove')}>{t('settings.push.remove')}</Button>;
+  const edit = (label: string) => <Button variant="secondary" size="md" data-testid="push-relay-edit" onClick={() => setOpen('edit')}>{t(label)}</Button>;
+  const steps = <Button variant="ghost" size="md" data-testid="push-relay-steps" onClick={openSteps}>{t('settings.push.steps')}</Button>;
+  const remove = <Button variant="ghost" size="md" data-testid="push-relay-remove" onClick={() => setOpen('remove')}>{t('settings.push.remove')}</Button>;
 
   return (
     <SettingsSection id="pushrelay" title={t('settings.push.title')} data-testid="push-relay">
@@ -106,7 +106,7 @@ export function PushRelaySection() {
             </span>
           </SettingRow>
           <SettingRow label={t('settings.push.test')} description={t('settings.push.testDesc')}>
-            <Button variant="secondary" data-testid="push-relay-test" disabled={known.off !== null || busy || test === 'sending'} onClick={() => void sendTest()}>
+            <Button variant="secondary" size="md" data-testid="push-relay-test" disabled={known.off !== null || busy || test === 'sending'} onClick={() => void sendTest()}>
               {t(test === 'sending' ? 'settings.push.test.sending' : 'settings.push.test.send')}
             </Button>
           </SettingRow>
