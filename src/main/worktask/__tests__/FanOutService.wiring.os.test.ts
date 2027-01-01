@@ -179,10 +179,10 @@ describe('#1919 — the fan-out learns when a worker agent never started', () =>
     return probe;
   };
 
-  it('marks the task launchFailed, flips the cached result, warns, and moves the ledger row to input_required', async () => {
+  it.each(['claude', 'kiro-cli'])('reports a failed %s launch in the cached result, warnings and ledger', async (agentCmd) => {
     const probe = probeOf([false]);
     const svc = service(makeDaemon().port, { launchProbe: probe, launchConfirmMs: 0, launchPollMs: 0 });
-    const res = await svc.start(req());
+    const res = await svc.start(req({ agentCmd }));
     await svc.settleLaunchChecks();
 
     const t = res.tasks[0];
@@ -190,7 +190,7 @@ describe('#1919 — the fan-out learns when a worker agent never started', () =>
     expect(t.ok).toBe(false);
     expect(t.error).toContain('pty-1');
     // The line to re-run is named, so the caller can act on it.
-    expect(t.error).toContain('claude');
+    expect(t.error).toContain(agentCmd);
     // The poll answer is this same object: it now says the fan-out did not work.
     expect(svc.statusOf('fo-wiring')).toEqual({ state: 'done', result: res });
     expect(res.ok).toBe(false);
@@ -201,6 +201,16 @@ describe('#1919 — the fan-out learns when a worker agent never started', () =>
     expect(row.summary).toContain('pty-1');
     // Still OPEN, so the owner keeps its T5 read lane into the pane.
     expect(ledger.list({ ownerWorkspaceId: 'ws-owner', openOnly: true })).toHaveLength(1);
+  });
+
+  it('skips the launch check for an unknown command', async () => {
+    const probe = probeOf([false]);
+    const svc = service(makeDaemon().port, { launchProbe: probe, launchConfirmMs: 0, launchPollMs: 0 });
+    const res = await svc.start(req({ agentCmd: 'my-worker' }));
+    await svc.settleLaunchChecks();
+
+    expect(res.tasks[0].ok).toBe(true);
+    expect(probe.calls).toBe(0);
   });
 
   it('confirms a launch the probe sees, even if it was not there at first', async () => {
