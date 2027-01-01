@@ -287,6 +287,8 @@ export interface ChatV2HostDeps {
   wmuxDir: string;
   log: (level: 'info' | 'warn' | 'error', message: string) => void;
   now: () => number;
+  /** How long the disk gets to say where the paths of a request lead (default PATH_CHECK_MS). */
+  pathCheckMs?: number;
   sessionManager: Pick<DaemonSessionManager, 'getSession'>;
   /** Null until the registry exists; a host without it offers no approvals. */
   approvals: () => ApprovalRegistry | null;

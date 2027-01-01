@@ -5,6 +5,7 @@ import type React from 'react';
 import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ApprovalRequest } from '../../../shared/chatv2/session';
 import { utf8Bytes } from '../../../shared/chatv2/limits';
+import { quotePath } from '../../../shared/chatv2/paths';
 import { splitHiddenCharacters } from '../../../shared/companyFile';
 import { hasCriticalRisk, hasCriticalRiskIn } from '../../../shared/criticalPatterns';
 import { isSelfRunningPath } from '../../../shared/selfRunningPaths';
@@ -328,7 +329,7 @@ function fieldText(value: unknown, string: boolean, indent: boolean): string {
 }
 
 /** A file's path as it is, in quotes where its ends would not show. Never as JSON, which doubles a backslash. */
-const pathField = (path: string): string => (/^\s|\s$|^"|^$/.test(path) ? `"${path}"` : path);
+const pathField = (path: string): string => (/^\s|\s$|^"|^$/.test(path) ? quotePath(path) : path);
 
 function Field({ name, label, kind, children }: { name: string; label: React.ReactNode; kind?: 'add' | 'del'; children: React.ReactNode }) {
   return (

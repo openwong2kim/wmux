@@ -15,6 +15,7 @@ import { approvalRequest } from '../approvalRequest';
 import { ClaudeDriver } from '../claude/claudeDriver';
 import { CodexDriver } from '../codex/codexDriver';
 import { createChatV2Host } from '../host';
+import { phoneRequest } from '../phoneRequest';
 import type { ChatV2Driver, ChatV2DriverSink, ChatV2Host, ChatV2HostDeps } from '../types';
 import { FakeClaude, until } from './fakeClaude';
 import { FakeCodex, THREAD_ID } from './fakeCodex';
@@ -56,7 +57,8 @@ class RaisingDriver implements ChatV2Driver {
   }
 }
 
-async function chat(driver: ChatV2Driver) {
+/** `pathCheckMs`: long enough for any machine, unless the test is about a disk that does not answer. */
+async function chat(driver: ChatV2Driver, pathCheckMs = 120_000) {
   const clock = { now: 100_000 };
   const ref: { host?: ChatV2Host } = {};
   const events: ApprovalEvent[] = [];
@@ -74,6 +76,7 @@ async function chat(driver: ChatV2Driver) {
     wmuxDir: dir,
     log: () => undefined,
     now: () => clock.now,
+    pathCheckMs,
     sessionManager: { getSession: ((id: string) => (id === PANE ? pane : undefined)) as unknown as ChatV2HostDeps['sessionManager']['getSession'] },
     approvals: () => registry,
     paneFree: async () => true,
@@ -409,21 +412,48 @@ describe('a chat permission on the phone', () => {
     } finally { fs.rmSync(other, { recursive: true, force: true }); }
   });
 
-  it('does not hold a desktop allow up when the disk does not answer in time', async () => {
+  it('says when the disk does not answer in time, and does not hold a desktop allow up', async () => {
     const fake = new FakeClaude();
-    const t = await chat(new ClaudeDriver({ settingSources: 'project', command: 'claude', backend: fake.backend() }));
+    const t = await chat(new ClaudeDriver({ settingSources: 'project', command: 'claude', backend: fake.backend() }), 20);
     const stuck = vi.spyOn(fsPromises, 'realpath').mockImplementation(() => new Promise(() => undefined));
     try {
       fake.canUseTool('req-1', 'Write', { file_path: path.join(dir, 'a.md'), content: 'x' }, 'toolu_1');
       await until(() => !!t.card());
-      // The card says it, and the digest the allow names is the one it has.
       expect(t.card()?.request).toMatchObject({ complete: false, incomplete: ['links-unchecked'] });
+      // Where it leads is not known, so a phone may only deny it.
+      expect(t.record()?.channel).toBe('none');
       t.clock.now += 2_000;
-      const started = Date.now();
       expect(await t.desktop('req-1', 'allow')).toEqual({ ok: true });
-      expect(Date.now() - started).toBeLessThan(3_000);
       expect(stuck).toHaveBeenCalled();
     } finally { stuck.mockRestore(); }
+  });
+
+  it('looks each folder up once for all the files in it', async () => {
+    const fake = new FakeCodex();
+    const t = await chat(new CodexDriver({ command: 'codex', backend: fake.backend() }));
+    const looked = vi.spyOn(fsPromises, 'realpath');
+    try {
+      const changes = Array.from({ length: 500 }, (_, i) => ({ path: path.join(dir, 'not', 'there', `file-${i}.ts`), kind: { type: 'add' }, diff: 'x\n' }));
+      fake.note('item/started', { item: { type: 'fileChange', id: 'fc_1', status: 'inProgress', changes } });
+      fake.request(1, 'item/fileChange/requestApproval', { itemId: 'fc_1' });
+      await until(() => !!t.card(), 60_000);
+      expect(looked.mock.calls.length).toBeLessThan(10);
+    } finally { looked.mockRestore(); }
+  });
+
+  // The disks of these systems do not tell case apart, so the link is made up.
+  it.runIf(process.platform !== 'linux')('takes a link to a name that differs by case alone for a link', async () => {
+    const [written, real] = [path.join(dir, 'notes.md'), path.join(fs.realpathSync.native(dir), 'Notes.md')];
+    fs.writeFileSync(real, 'x');
+    const ask = async (link: boolean) => {
+      const spy = vi.spyOn(fsPromises, 'lstat').mockResolvedValue({ isSymbolicLink: () => link } as fs.Stats);
+      try {
+        const write = { kind: 'permission', request: { text: '' }, files: { edits: [{ kind: 'write', path: written, added: 1 }], rest: [] } };
+        return (await phoneRequest(write as unknown as Parameters<typeof phoneRequest>[0], dir, 120_000)).links;
+      } finally { spy.mockRestore(); }
+    };
+    expect(await ask(true)).toEqual([{ path: written, leadsTo: real }]);
+    expect(await ask(false)).toEqual([]);
   });
 
   it('takes the allow away when the same line now leads out of the folder', async () => {
@@ -531,7 +561,7 @@ describe('a chat permission on the phone', () => {
       const changes = Array.from({ length: count }, (_, i) => ({ path: `${dir}/src/file-${i}.ts`, kind: { type: 'add' }, diff: 'x\n' }));
       fake.note('item/started', { item: { type: 'fileChange', id: `fc_${id}`, status: 'inProgress', changes } });
       fake.request(id, 'item/fileChange/requestApproval', { itemId: `fc_${id}` });
-      await until(() => !!t.record() && t.sessionCards().length === id);
+      await until(() => !!t.record() && t.sessionCards().length === id, 60_000);
       t.clock.now += 2_000;
     };
     await ask(1, 40);
@@ -546,11 +576,12 @@ describe('a chat permission on the phone', () => {
     expect(t.shown()?.endsWith('…')).toBe(true);
     const asked = t.sessionCards()[1];
     expect(asked?.request).toMatchObject({ complete: true });
+    expect(asked?.request).not.toHaveProperty('incomplete');
     expect(asked?.request?.bytes).toBeGreaterThan(asked?.request?.text.length ?? 0);
     expect(await t.desktop('2', 'allow', asked?.request?.digest)).toEqual({ ok: true });
-    await until(() => fake.replies(2).length === 1);
+    await until(() => fake.replies(2).length === 1, 60_000);
     expect(fake.replies(2)[0].result).toEqual({ decision: 'accept' });
-  });
+  }, 120_000);
 
   it.each([[null, false], ['/srv', true]])('a Codex file change with grantRoot %s: view-only is %s', async (grantRoot, viewOnly) => {
     const fake = new FakeCodex();

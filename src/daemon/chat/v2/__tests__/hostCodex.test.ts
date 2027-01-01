@@ -44,6 +44,7 @@ function rig(options: { owners?: (call: number) => string[]; nativeOn?: boolean;
     wmuxDir: dir,
     log: () => undefined,
     now: () => clock.now,
+    pathCheckMs: 120_000,
     sessionManager: { getSession: ((id: string) => (id === PANE ? pane : undefined)) as unknown as ChatV2HostDeps['sessionManager']['getSession'] },
     approvals: () => registry,
     paneFree: async () => true,

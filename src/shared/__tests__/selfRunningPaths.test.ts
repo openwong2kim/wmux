@@ -12,4 +12,13 @@ describe('isSelfRunningPath', () => {
   it.each([
     '/w/src/hooks/useChat.ts', '/w/.git/HEAD', '/w/.git/config.lock', '/w/.gitconfig.md', '/w/git/config', '/w/.github/ISSUE_TEMPLATE/bug.yml', '/w/.claude/CLAUDE.md', '/w/settings.json', '/w/my.mcp.json', '/w/.mcp.json.md', '/w/x.git/hooks/a', '/w/docs/husky/a', 'C:\\w\\src\\hooks\\a.ts', 'C:\\w\\config',
   ])('not %s', (path) => { expect(isSelfRunningPath(path)).toBe(false); });
+
+  it('takes time in step with the length of the path', () => {
+    for (const part of ['a:', '.git/', '.git/a', '. ', 'a.', '/.', '.claude/settings', 'hooks/']) {
+      const path = `${part.repeat(1_000_000)}/a.ts`;
+      const started = Date.now();
+      isSelfRunningPath(path);
+      expect(Date.now() - started, part).toBeLessThan(5_000);
+    }
+  });
 });

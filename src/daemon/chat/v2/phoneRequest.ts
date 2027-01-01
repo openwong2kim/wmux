@@ -64,37 +64,63 @@ function samePath(a: string, b: string): boolean {
 /** Links to files that are not there, followed one after the other, before it is a loop. */
 const LINKS_MAX = 40;
 
-/** The real path of `target`, through its nearest existing folder and any link to a file that is not there yet; null when it cannot be told. */
-async function realPath(target: string, cwd: string, links = 0): Promise<{ path: string; exists: boolean } | null> {
-  if (otherShare(target, cwd)) return null;
-  const missing: string[] = [];
-  for (let at = target; ; at = path.dirname(at)) {
-    try {
-      return { path: path.join(await fs.realpath(at), ...missing), exists: missing.length === 0 };
-    } catch {
-      if (await fs.lstat(at).then(() => true, () => false)) {
-        const leadsTo = links < LINKS_MAX ? await fs.readlink(at).catch(() => null) : null;
-        if (leadsTo === null) return null;
-        // A relative one starts from the folder the link is really in.
-        const folder = await fs.realpath(path.dirname(at)).catch(() => null);
-        return folder === null ? null : realPath(path.join(path.resolve(folder, leadsTo), ...missing), cwd, links + 1);
-      }
-      if (path.dirname(at) === at) return null;
-      missing.unshift(path.basename(at));
-    }
+/** `renames`: it is itself a link, to a name that differs by case alone. */
+interface Real { path: string; exists: boolean; renames?: boolean }
+
+/** What one request looks up on the disk. `folders`: each folder once, however many of the files are in it. */
+interface Disk { cwd: string; chat: Promise<string>; folders: Map<string, Promise<Real | null>>; waitMs: number }
+
+function realFolder(folder: string, disk: Disk): Promise<Real | null> {
+  let found = disk.folders.get(folder);
+  if (!found) {
+    found = realPath(folder, disk);
+    disk.folders.set(folder, found);
   }
+  return found;
+}
+
+/** The real path of `target`, through its nearest existing folder and any link to a file that is not there yet; null when it cannot be told. */
+async function realPath(target: string, disk: Disk, links = 0): Promise<Real | null> {
+  if (otherShare(target, disk.cwd)) return null;
+  try {
+    return { path: await fs.realpath(target), exists: true };
+  } catch {
+    const parent = path.dirname(target);
+    if (await fs.lstat(target).then(() => true, () => false)) {
+      const leadsTo = links < LINKS_MAX ? await fs.readlink(target).catch(() => null) : null;
+      if (leadsTo === null) return null;
+      // A relative one starts from the folder the link is really in.
+      const folder = await fs.realpath(parent).catch(() => null);
+      return folder === null ? null : realPath(path.resolve(folder, leadsTo), disk, links + 1);
+    }
+    if (parent === target) return null;
+    const folder = await realFolder(parent, disk);
+    return folder && { path: path.join(folder.path, path.basename(target)), exists: false };
+  }
+}
+
+/** The same for a file: in a folder that is not there, it is not there either. */
+async function realFile(target: string, disk: Disk): Promise<Real | null> {
+  const folder = path.dirname(target) === target || otherShare(target, disk.cwd) ? null : await realFolder(path.dirname(target), disk);
+  if (folder && !folder.exists) return { path: path.join(folder.path, path.basename(target)), exists: false };
+  const real = await realPath(target, disk);
+  const [name, realName] = [path.basename(target), path.basename(real?.path ?? target)];
+  if (!real || name.normalize() === realName.normalize() || !samePath(name, realName)) return real;
+  // On a disk that tells case apart these are two files.
+  return { ...real, renames: await fs.lstat(target).then((stat) => stat.isSymbolicLink(), () => false) };
 }
 
 /** `shown`: relative to the chat's folder when inside it, and with the file a link leads to. `paths`: as written, and really. `leadsTo`: the real one, through a link. `late`: the disk did not say in time. */
 interface Place { inside: boolean; exists: boolean | undefined; shown: string; paths: string[]; leadsTo?: string; late?: boolean }
 
-async function placeOf(file: string, cwd: string, chat: Promise<string>): Promise<Place> {
+async function placeOf(file: string, disk: Disk): Promise<Place> {
+  const { cwd, chat } = disk;
   const target = path.resolve(cwd, plain(file));
   const unknown: Place = { inside: false, exists: undefined, shown: pathText(file), paths: [file, target] };
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), PATH_CHECK_MS); });
+  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), disk.waitMs); });
   try {
-    const found = await Promise.race([Promise.all([realPath(target, cwd), chat]), late]);
+    const found = await Promise.race([Promise.all([realFile(target, disk), chat]), late]);
     if (!found) return { ...unknown, late: true };
     if (!found[0]) return unknown;
     const [real, root] = [found[0], found[1]];
@@ -104,7 +130,7 @@ async function placeOf(file: string, cwd: string, chat: Promise<string>): Promis
     const written = inside && !fromChat.startsWith('..') ? fromChat || file : file;
     const leads = inside ? below || real.path : real.path;
     // A link above the chat's folder alone is none of the file's.
-    const linked = !samePath(target, real.path) && !samePath(fromChat, below);
+    const linked = real.renames || (!samePath(target, real.path) && !samePath(fromChat, below));
     return { inside, exists: real.exists, shown: linked ? `${pathText(written)} → ${pathText(leads)}` : pathText(written), paths: [file, target, real.path], ...(linked ? { leadsTo: real.path } : {}) };
   } catch {
     return unknown;
@@ -116,8 +142,8 @@ async function placeOf(file: string, cwd: string, chat: Promise<string>): Promis
 type Links = NonNullable<ApprovalRequest['links']>;
 
 /** One file as one line: `Edit src/a.ts, +3 −1`, `Write src/a.ts, 40 lines, replaces the file`. */
-async function fileLine(edit: PhoneFileEdit, cwd: string, chat: Promise<string>): Promise<{ line: string; inside: boolean; paths: string[]; links: Links; late: boolean }> {
-  const [from, to] = await Promise.all([placeOf(edit.path, cwd, chat), edit.movePath === undefined ? undefined : placeOf(edit.movePath, cwd, chat)]);
+async function fileLine(edit: PhoneFileEdit, disk: Disk): Promise<{ line: string; inside: boolean; paths: string[]; links: Links; late: boolean }> {
+  const [from, to] = await Promise.all([placeOf(edit.path, disk), edit.movePath === undefined ? undefined : placeOf(edit.movePath, disk)]);
   // Shown as it is written, and not as this daemon would read it.
   const unclear = { inside: false, exists: undefined, leadsTo: undefined };
   if (edit.unclear || windowsMayReadOtherwise(edit.path)) Object.assign(from, unclear, { shown: pathText(edit.path) });
@@ -149,16 +175,18 @@ export interface PhoneRequest { summary: string; phoneText: string; viewOnly: bo
 export async function phoneRequest(
   decision: Extract<ChatV2DriverDecision, { kind: 'permission' }>,
   cwd: string,
+  waitMs = PATH_CHECK_MS,
 ): Promise<PhoneRequest> {
   const { request, files } = decision;
   // The chat's folder, looked up once for all files. Each of them takes a failure for itself.
   const chat = fs.realpath(cwd);
   chat.catch(() => undefined);
-  const named = files ? await Promise.all(files.edits.map((edit) => fileLine(edit, cwd, chat))) : [];
+  const disk: Disk = { cwd, chat, folders: new Map(), waitMs };
+  const named = files ? await Promise.all(files.edits.map((edit) => fileLine(edit, disk))) : [];
   const asked = files ? [...named.map((file) => file.line), ...files.rest].join('\n') : request.text;
   const { text, whole } = nativeText(asked);
   const paths = named.flatMap((file) => file.paths);
-  const away = named.some((file) => !file.inside) || (decision.folder !== undefined && (windowsMayReadOtherwise(decision.folder) || !(await placeOf(decision.folder, cwd, chat)).inside));
+  const away = named.some((file) => !file.inside) || (decision.folder !== undefined && (windowsMayReadOtherwise(decision.folder) || !(await placeOf(decision.folder, disk)).inside));
   return {
     // One line: a break is a mark there, not nothing.
     summary: (files ? asked : decision.summary).slice(0, 1_000).trim().replace(/\n/g, ' ↵ ').replace(/\t/g, ' '),

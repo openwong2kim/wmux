@@ -591,6 +591,10 @@ describe('what the card shows', () => {
     expect([shown(), q('[data-destructive]')]).toEqual(['C:\\w\\a.md', null]);
     await show(write('C:\\w\\a.md '));
     expect(shown()).toBe('"C:\\w\\a.md "');
+    for (const [path, as] of [['/w/a\n', '"/w/a[U+000A]"'], ['/w/a\t', '"/w/a[U+0009]"']]) {
+      await show(write(path));
+      expect(shown()).toBe(as);
+    }
     await show(write('C:/w/notes.md', { links: [{ path: 'C:/w/notes.md', leadsTo: 'C:\\w\\.claude\\settings.json' }] }));
     expect(shown()).toBe('C:/w/notes.md → C:\\w\\.claude\\settings.json');
     expect(q('[data-destructive]')).not.toBeNull();
