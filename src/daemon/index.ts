@@ -694,6 +694,10 @@ let readResumeStateForWeb:
 // getDeviceStore() rather than at import time, because the constructor reads
 // devices.json off disk and module init must stay free of IO.
 let deviceStore: DeviceStore | null = null;
+// Whether pushes are sent, for DeviceStore: a device that gets them is warned
+// before it ends unused. True until main() has built the sender, so nothing
+// ends unwarned in the time before.
+let pushSenderEnabled: () => boolean = () => true;
 
 // Pane spawn/close for `wmux web`. Module-scoped for the same reason as the
 // servers above: it is built inside registerRpcHandlers (where the two RPC
@@ -890,7 +894,7 @@ function getGuestBotStore(): GuestBotStore {
 
 function getDeviceStore(): DeviceStore {
   if (!deviceStore) {
-    deviceStore = new DeviceStore({ wmuxDir, log: (level, msg) => log(level, msg) });
+    deviceStore = new DeviceStore({ wmuxDir, log: (level, msg) => log(level, msg), pushEnabled: () => pushSenderEnabled() });
   }
   return deviceStore;
 }
@@ -11238,6 +11242,7 @@ async function main(): Promise<void> {
     forgetPush: (deviceId) => getDeviceStore().forgetPush(deviceId),
     log: (level, msg) => log(level, msg),
   });
+  pushSenderEnabled = () => pushSender.enabled;
   // The phone-less path, alongside push rather than instead of it. Inert until
   // the operator puts a URL in `config.notifySinks`; `WMUX_NOTIFY_SINKS=0`
   // turns it off outright. Outbound only — no new listening surface.

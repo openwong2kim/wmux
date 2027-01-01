@@ -18,7 +18,7 @@ import type { A2aExposureV1, A2aLinkOfferRecordV1, A2aLinkRecordV1 } from '../..
 import type { Workspace } from '../../../shared/types';
 import { getWorkspaceLeafPanes } from '../../../shared/paneUtils';
 import type { A2aRemoteHostStatus, A2aRemoteStatus } from '../../../shared/rpc';
-import { buildRemoteEntries, paneNamesByPty, serverReach, type RemoteEntry, type ServerReach } from './remoteEntries';
+import { buildRemoteEntries, endedDevices, paneNamesByPty, serverReach, type RemoteEntry, type ServerReach } from './remoteEntries';
 import { selectRemoteInbox } from '../../stores/selectors/remoteInbox';
 import { offerWaitsOnYou, selectRemoteNeedsYou } from '../../stores/slices/a2aRemoteSlice';
 import { refreshA2aRemote } from '../../hooks/useA2aRemoteBridge';
@@ -75,7 +75,7 @@ function hostWord(status: RemoteHostStatus | 'unknown'): StatusWord {
 /** One line of the recent-activity list. */
 interface ActivityItem {
   key: string;
-  kind: 'paired' | 'revoked' | 'added' | 'connected' | 'disconnected';
+  kind: 'paired' | 'revoked' | 'ended' | 'added' | 'connected' | 'disconnected';
   name: string;
   at: number;
 }
@@ -373,7 +373,7 @@ export default function RemotePage() {
     ...seen,
     ...(devices ?? []).flatMap((d) => [
       { key: `p:${d.deviceId}`, kind: 'paired' as const, name: d.name, at: d.createdAt },
-      ...(d.revokedAt ? [{ key: `r:${d.deviceId}`, kind: 'revoked' as const, name: d.name, at: d.revokedAt }] : []),
+      ...(d.revokedAt ? [{ key: `r:${d.deviceId}`, kind: d.endedBy === 'unused' ? 'ended' as const : 'revoked' as const, name: d.name, at: d.revokedAt }] : []),
     ]),
     ...(hosts ?? []).map((h) => ({ key: `h:${h.id}`, kind: 'added' as const, name: h.label, at: h.addedAt })),
   ].filter((item) => item.at > 0).sort((a, b) => b.at - a.at).slice(0, 6), [seen, devices, hosts]);
@@ -513,7 +513,8 @@ export default function RemotePage() {
   const livePhones = deviceEntries.filter((e) => e.live).length;
   const livePcs = pcs.filter((p) => p.word === 'connected').length + hostEntries.filter((e) => hostWord(e.status as RemoteHostStatus | 'unknown') === 'connected').length;
   const pcTotal = pcs.length + hostEntries.length;
-  const nothing = loaded && pcTotal === 0 && deviceEntries.length === 0 && peerEntries.length === 0;
+  const ended = endedDevices(devices, now);
+  const nothing = loaded && pcTotal === 0 && deviceEntries.length === 0 && ended.length === 0 && peerEntries.length === 0;
   const summary = [
     pcTotal > 0 ? t('remotePage.sumPcs', { n: livePcs, total: pcTotal }) : '',
     deviceEntries.length > 0 ? t('remotePage.sumPhones', { n: livePhones, total: deviceEntries.length }) : '',
@@ -772,6 +773,7 @@ export default function RemotePage() {
       ].flat() : []),
     ];
   });
+  const pairPhone = () => useStore.getState().setPhonePairOpen(true);
   const phoneRows: ReactNode[] = deviceEntries.map((d) => {
     const meta = [
       d.kind === 'computer' ? t('web.deviceKindComputer') : '',
@@ -812,7 +814,28 @@ export default function RemotePage() {
             {t(info?.allowInput ? 'remotePage.allowTypingAsk' : 'remotePage.allowTypingAskInputOff', { name: d.name || t('web.deviceUnnamed') })}
           </p>
         )}
+        {d.unused && !isConfirming('grant', d.key) && error?.key !== d.key && (
+          <p className="wmux-remote-row-note" data-remote-unused>
+            {t(d.unused.daysLeft <= 1 ? 'remotePage.unusedToday' : 'remotePage.unusedHint', { days: d.unused.days, left: d.unused.daysLeft })}
+          </p>
+        )}
         {rowError(d.key)}
+      </li>
+    );
+  });
+  const endedRows: ReactNode[] = ended.map((d) => {
+    const computer = d.kind === 'computer';
+    return (
+      <li key={`ended:${d.deviceId}`} className="wmux-remote-row" data-remote-ended={d.deviceId}>
+        <span className="wmux-remote-ic" aria-hidden="true">{computer ? <IconComputer size={16} /> : <IconPhone size={16} />}</span>
+        <span className="wmux-remote-nm"><span className="truncate">{d.name || t('web.deviceUnnamed')}</span></span>
+        <span className="wmux-remote-meta">{t(computer ? 'remotePage.endedComputer' : 'remotePage.ended')}</span>
+        {statusCell('disconnected', false, null)}
+        <span className="wmux-remote-acts">
+          <Button size="sm" variant="secondary" onClick={computer ? () => setConnect({ tab: 'invite' }) : pairPhone} data-remote-pair-again={d.deviceId}>{t('remote.pairAgain')}</Button>
+        </span>
+        {/* A device record does not say which A2A PC it is, so the line says "if". */}
+        {computer && pcs.length > 0 && <p className="wmux-remote-row-note">{t('remotePage.endedPcStays')}</p>}
       </li>
     );
   });
@@ -835,7 +858,6 @@ export default function RemotePage() {
     </li>
   ));
 
-  const pairPhone = () => useStore.getState().setPhonePairOpen(true);
   const group = (id: string, title: string, rows: ReactNode[], hint?: string) => rows.length > 0 && [
     <li key={`g:${id}`} className="wmux-remote-grp" data-remote-group={id}>
       <span>{title}</span>
@@ -1085,7 +1107,7 @@ export default function RemotePage() {
       ) : (
         <ul className="wmux-remote-list" aria-label={t('remotePage.connections')} data-remote-list>
           {group('pcs', t('remotePage.groupPcs'), [...pcRows, ...hostRows])}
-          {group('phones', t('remotePage.groupPhones'), phoneRows)}
+          {group('phones', t('remotePage.groupPhones'), [...phoneRows, ...endedRows])}
           {group('messages', t('remotePage.groupMessages'), messageRows, t('remotePage.groupMessagesHint'))}
         </ul>
       )}

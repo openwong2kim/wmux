@@ -345,6 +345,15 @@ export class BrowserStreamRegistry {
     }
   }
 
+  /** Every device with a stream here, one still starting included. */
+  deviceIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const tab of this.tabs.values()) {
+      for (const sub of tab.subs) if (sub.who.deviceId) ids.add(sub.who.deviceId);
+    }
+    return ids;
+  }
+
   /** A device was revoked or lost its grant: its streams close, with no `end`. */
   closeDevice(deviceId: string): number {
     let closed = 0;

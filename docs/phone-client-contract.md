@@ -17,7 +17,9 @@ serve` terminate HTTPS on the tailnet. Operators with their own certificate can
 instead use `--tls-cert <fullchain.pem>` and `--tls-key <privkey.pem>`; the
 daemon then terminates HTTPS itself. Bare `--expose` remains plaintext HTTP.
 
-**A device credential never expires.** That single fact drives most of the rules
+**A device credential has no fixed end.** It ends when the owner revokes it, or
+by itself after 90 days without use ("Unused devices" under Device management);
+one in use lasts without limit. That single fact drives most of the rules
 below: the daemon refuses to mint one over a plaintext non-loopback bind, permits
 minting on its own HTTPS listener, refuses to accept one from a query string,
 and issues short-lived tickets for the one transport that cannot send headers.
@@ -126,7 +128,9 @@ nothing, on any route.
 
 A 401 carries `{error: 'unauthorized', reason}` where `reason` is:
 
-- `'revoked'` — the operator removed this device. Show that; do not retry. Note
+- `'revoked'` — this device's access was ended. Show that; do not retry. An
+  optional `cause: 'unused'` beside it means that nobody removed the device: it
+  was not used for 90 days. Without `cause`, the operator removed it. Note
   that this comes from a device-id lookup alone (the server deliberately does
   not verify the secret before answering, so a revoked phone reconnecting in a
   loop cannot force a key derivation per retry). It means "a credential naming
@@ -771,7 +775,7 @@ reads, reflowed to phone width. It is the alternative to squinting at an
 **The grant is its own flag.** `--allow-transcript`, not `--allow-input` and not
 `--allow-upload`. The transcript is the whole session: thinking blocks, full tool
 inputs, the contents of files the agent read. That is far wider reading than a
-mirror of the visible screen, and a device credential never expires, so a leak
+mirror of the visible screen, and a device credential has no fixed end, so a leak
 here is a category change rather than an increment. Gate the tab on
 `allowTranscript` from `/api/config`, and match the 403 by **prefix** — the prose
 after the colon may be reworded, the `transcript-disabled:` tag may not. A daemon
@@ -6741,6 +6745,23 @@ The operator token may act on any id. A **device may act only on its own id**:
 any other id gets `403 {"error":"not-permitted"}` before the roster is
 consulted, byte-identical whether or not that id exists.
 
+### Unused devices
+
+A device that nobody uses for 90 days ends by itself: the same end as a revoke
+(streams, tickets and queued messages included), answered with
+`401 {reason:"revoked", cause:"unused"}`.
+
+- **Use** is any authenticated request and any open stream. Two requests are
+  not, because the app sends them without anyone opening it:
+  `POST /api/push-registration` and `POST /api/live-activity-registration`. A
+  push that was delivered is not use either.
+- **A computer** with wmux running is in use: its wmux keeps asking this one.
+- **Days are counted, not read from the calendar.** A date counts once this
+  computer has served for 30 minutes on it. Days when it is off or asleep count
+  nothing. Every use starts the count again.
+- **A device that gets pushes** ends no earlier than 14 counted days after a
+  push warning was tried. A daemon that sends no such warning never ends it.
+
 ### Responses
 
 | Status | Body | When |
@@ -6772,7 +6793,8 @@ daemon but could be accepted again after a restart; a phone that has already
 thrown its credential away cannot use it either way.
 
 Every revoke and grant change is recorded in the daemon's device audit log with
-who made it: `desktop`, `operator-web` or `device-self`. A grant change first logged as
+who made it: `desktop`, `operator-web`, `device-self`, or `unused` for a device that ended
+by itself. A grant change first logged as
 `persist-failed` gets a `grant-persisted` line once a later write puts it on disk. That
 pending note lives in memory only: a daemon restart before the next successful write
 drops both the note and the unwritten grant, and the roster on disk stays authoritative.
