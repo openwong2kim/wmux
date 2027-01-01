@@ -2,7 +2,7 @@
 // (`ApprovalRequest`), read whole when the block holds a part of it, drawn so
 // that every character of it can be seen, and followed to its end.
 import type React from 'react';
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ApprovalRequest } from '../../../shared/chatv2/session';
 import { utf8Bytes } from '../../../shared/chatv2/limits';
 import { splitHiddenCharacters } from '../../../shared/companyFile';
@@ -42,13 +42,14 @@ export function isDestructive(tool: string, text: string): boolean {
   return hasCriticalRiskIn(tool === 'PowerShell' ? 'powershell' : 'any', ...texts) || texts.some((each) => CARD_ONLY.test(each));
 }
 
-function strings(value: unknown): string[] {
+/** Every string inside a value; `names`: what its fields are called as well. */
+function strings(value: unknown, names = false): string[] {
   const found: string[] = [];
   const left = [value];
   while (left.length) {
     const next = left.pop();
     if (typeof next === 'string') found.push(next);
-    else if (next && typeof next === 'object') for (const inner of Object.values(next)) left.push(inner);
+    else if (next && typeof next === 'object') for (const [name, inner] of Object.entries(next)) { left.push(inner); if (names && !Array.isArray(next)) found.push(name); }
   }
   return found;
 }
@@ -70,13 +71,21 @@ export function requestNotes(request: ApprovalRequest): string[] {
 /** Ten empty lines, or as many blanks in a row: they push what follows out of view. */
 const WIDE_GAP = /\n(?:[ \t\r]*\n){10}|[ \t]{200}/;
 
+/** The fields of the agent's own file tools. */
+const FILE_TOOL_FIELDS: Record<string, readonly string[]> = {
+  Edit: ['file_path', 'old_string', 'new_string', 'replace_all'],
+  MultiEdit: ['file_path', 'edits'],
+  Write: ['file_path', 'content'],
+  NotebookEdit: ['notebook_path', 'new_source', 'cell_id', 'cell_type', 'edit_mode'],
+};
+
 /** What a shell call may carry without a second look. */
 const PLAIN_OPTION = /^(?:timeout|run_in_background): [\w.]+$/;
 
 /**
  * Whether a whole request that is not red has to be seen to its end, because of
  * how it is made: several things are asked one after the other, a part is
- * missing or not known, or the text hides something. Any other may be allowed
+ * missing or not known, or the text (the name of a field too) hides something. Any other may be allowed
  * with lines still below.
  */
 export function endMatters(request: ApprovalRequest, text: string): boolean {
@@ -89,8 +98,9 @@ export function endMatters(request: ApprovalRequest, text: string): boolean {
   const fields = requestFields(tool, text);
   // A change written out as a text names each file on a line of its own; a line of a diff starts with its mark.
   if (FILE_TOOLS.has(tool) && !fields && (text.match(/^(?:Create or replace|Delete|Edit) /gm)?.length ?? 0) > 1) return true;
+  if (fields && FILE_TOOLS.has(tool) && fields.some(([name]) => !FILE_TOOL_FIELDS[tool]?.includes(name))) return true;
   const plain = windowsLineEnds(tool, text);
-  const values = fields ? strings(fields.map(([, value]) => value)) : [text];
+  const values = fields ? fields.flatMap(([name, value]) => [name, ...strings(value, true)]) : [text];
   return values.some((value) => WIDE_GAP.test(value) || piecesOf(plain ? value.replaceAll('\r\n', '\n') : value).some((piece) => piece.kind === 'mark'));
 }
 
@@ -245,7 +255,7 @@ function piecesOf(text: string, breaks = false): Piece[] {
  * shown as its code point, blanks at a line's end are tinted, and each
  * right-to-left word stands on its own, so two of them do not change places.
  */
-function Marked({ text, breaks }: { text: string; breaks?: boolean }) {
+export function Marked({ text, breaks }: { text: string; breaks?: boolean }) {
   const pieces = piecesOf(text, breaks);
   const rest = pieces.slice(PIECES_STYLED_MAX);
   return (
@@ -282,9 +292,10 @@ const SHORT_VALUE = 200;
 
 /** Where a field stands: a file's path, then what is short, then the long ones, the longest last. A file's own texts keep their order. */
 function fieldRank(tool: string, [name, value]: [string, unknown]): number {
-  if (FILE_TOOLS.has(tool)) return name.endsWith('_path') ? 0 : FILE_TEXTS.has(name) ? Infinity : 1;
+  if (FILE_TOOLS.has(tool) && (name === 'file_path' || name === 'notebook_path')) return 0;
+  if (FILE_TOOLS.has(tool) && FILE_TEXTS.has(name)) return Infinity;
   const shown = typeof value === 'string' ? value : JSON.stringify(value);
-  return shown.length > SHORT_VALUE || shown.includes('\n') ? shown.length : 0;
+  return shown.length > SHORT_VALUE || shown.includes('\n') ? 1 + shown.length : 1;
 }
 
 /** A string as it is, unless its quotes say something: that it is empty, ends in a space or has quotes of its own, or (`string` unknown) that it is no number, list or flag. */
@@ -361,17 +372,29 @@ const fileFields = (): Map<string, FieldName> => new Map<string, FieldName>([
   ['file_path', [S.fieldFile]], ['notebook_path', [S.fieldFile]], ['old_string', [S.fieldBefore, 'del']], ['new_string', [S.fieldAfter, 'add']], ['content', [S.fieldContent]],
 ]);
 
-/** Lines of a box still below what it shows, as its lines are high. */
-export function useLinesBelow(box: React.RefObject<HTMLElement | null>, text: string): number {
-  const [below, setBelow] = useState(0);
-  useEffect(() => {
+export interface LinesOf {
+  /** Lines still below what the box shows. */
+  below: number;
+  /** There were some: what says so keeps its place. */
+  wasBelow: boolean;
+  /** Lines the box has room for. */
+  room: number;
+}
+
+/** What a box shows of its text, as its lines are high. Measured before the first paint, so what depends on it is laid out when the end is first looked for. */
+export function useLinesOf(box: React.RefObject<HTMLElement | null>, text: string): LinesOf {
+  const [lines, setLines] = useState<LinesOf>({ below: 0, wasBelow: false, room: 0 });
+  useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
     const measure = () => {
-      const { lineHeight, paddingBottom } = getComputedStyle(el);
-      const rest = el.scrollHeight - el.clientHeight - el.scrollTop - (parseFloat(paddingBottom) || 0);
+      const style = getComputedStyle(el);
+      const high = parseFloat(style.lineHeight) || 22;
+      const rest = el.scrollHeight - el.clientHeight - el.scrollTop - (parseFloat(style.paddingBottom) || 0);
       // A line counts once more than a sliver of it is hidden.
-      setBelow(Math.max(0, Math.ceil((rest - 4) / (parseFloat(lineHeight) || 22))));
+      const below = Math.max(0, Math.ceil((rest - 4) / high));
+      const room = Math.floor((el.clientHeight - (parseFloat(style.paddingTop) || 0)) / high);
+      setLines((was) => (was.below === below && was.room === room ? was : { below, wasBelow: was.wasBelow || below > 0, room }));
     };
     measure();
     el.addEventListener('scroll', measure, { passive: true });
@@ -379,5 +402,5 @@ export function useLinesBelow(box: React.RefObject<HTMLElement | null>, text: st
     observer?.observe(el);
     return () => { el.removeEventListener('scroll', measure); observer?.disconnect(); };
   }, [box, text]);
-  return below;
+  return lines;
 }

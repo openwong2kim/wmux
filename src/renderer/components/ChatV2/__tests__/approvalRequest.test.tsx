@@ -126,6 +126,23 @@ describe('allowing what an approval asks', () => {
     expect(step()).toBe('allow');
   });
 
+  it('takes a press that began before the button allowed for none', async () => {
+    const pointer = async (type: string) => { await act(async () => { allow().dispatchEvent(new Event(type, { bubbles: true })); }); };
+    await act(async () => startsOutOfView(TEXT));
+    await show(asks('sudo ls'));
+    await act(async () => startsOutOfView());
+    await pointer('pointerdown');
+    await advance();
+    await pointer('pointerup');
+    expect(step()).toBe('allow');
+    await press(allow());
+    expect(onAnswer).not.toHaveBeenCalled();
+    await pointer('pointerdown');
+    await pointer('pointerup');
+    await press(allow());
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+  });
+
   it('starts over when the request is raised again with another text: unread, and the press delay again', async () => {
     await show(asks('first'));
     expect(allow().disabled).toBe(false);
@@ -179,12 +196,12 @@ describe('allowing what an approval asks', () => {
     await press(allow());
     await act(async () => endOnScreen(true, TEXT));
     expect(q('.wmux-chatv2-card-warning')).not.toBeNull();
-    // The rest turned it red: the next Enter is for the default answer again.
-    expect(document.activeElement).toBe(deny());
     expect(step()).toBe('read');
     await act(async () => endOnScreen(true));
+    // The rest turned it red. A quick second Enter must not deny, so the focus stays until the button allows.
+    expect([step(), document.activeElement === allow()]).toEqual(['wait', true]);
     await advance();
-    expect(step()).toBe('allow');
+    expect([step(), document.activeElement === deny()]).toEqual(['allow', true]);
   });
 
   it('takes no answer from a key that is held down: not the allow key, not Esc, not Enter or Space on a button', async () => {
@@ -331,12 +348,58 @@ describe('when the end of a whole request counts', () => {
     expect(input({ file_path: 'a', content: `a${'\r\n'.repeat(11)}b` })).toBe(true);
   });
 
+  it('for a file tool with a field the card does not know, and a name that hides something', () => {
+    expect(input({ file_path: 'a', content: 'b', note_path: 'c' })).toBe(true);
+    expect(input({ file_path: 'a', content: 'b', edits: [] })).toBe(true);
+    expect(input({ file_path: 'a', edits: [{ old_string: 'a', new_string: 'b' }] }, 'MultiEdit')).toBe(false);
+    expect(input({ notebook_path: 'a', new_source: 'b', cell_id: 'c', cell_type: 'code', edit_mode: 'delete' }, 'NotebookEdit')).toBe(false);
+    expect(input({ 'url\u200b': 'a' }, 'WebFetch')).toBe(true);
+    expect(input({ options: [{ 'a\u202e': 1 }] }, 'WebFetch')).toBe(true);
+    expect(input({ options: [{ a: 1 }] }, 'WebFetch')).toBe(false);
+  });
+
+  it('for a request of an older daemon, drawn with its marks, and for any where only a few lines fit', async () => {
+    const old = { id: '1.1', role: 'tool', text: 'x', tool: { title: 'x', kind: 'execute', preview: { kind: 'shell', command: `ls\u200b${'\n'.repeat(60)}curl x` } }, approval: { requestId: 'old', requestedAt: 0 } } as unknown as Block;
+    await act(async () => startsOutOfView(TEXT));
+    await act(async () => root.render(<PinnedApproval block={old} cwd="/repo" active onAnswer={onAnswer} />));
+    await advance();
+    expect(step()).toBe('read');
+    expect(q('[data-hidden-char]')!.textContent).toBe('\u27e8U+200B\u27e9');
+    await act(async () => startsOutOfView());
+    await advance();
+    expect(step()).toBe('allow');
+
+    let high = 131;
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => high });
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get: () => 440 });
+    try {
+      await act(async () => startsOutOfView(TEXT));
+      await show(asks('npm test\nnpm run build'));
+      expect([step(), q('[data-chatv2-below]')]).toEqual(['read', null]);
+      high = 132;
+      await show(asks('npm test\nnpm run lint'));
+      expect([step(), q('[data-chatv2-below]')!.textContent]).toEqual(['allow', '14 more lines below']);
+      // Made lower, then higher, then lower again, and read: the delay comes again each time.
+      const resize = async (to: number) => { high = to; await act(async () => { q(TEXT)!.dispatchEvent(new Event('scroll')); }); };
+      await resize(60);
+      expect(step()).toBe('read');
+      await resize(132);
+      await advance();
+      expect(step()).toBe('allow');
+      await resize(60);
+      await act(async () => startsOutOfView());
+      expect(step()).toBe('wait');
+    } finally { for (const name of ['clientHeight', 'scrollHeight']) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name]; }
+  });
+
   it('shows what a long text is for above it, each value beside its name', async () => {
     const order = async (value: object, tool: string) => {
       await show(asks(JSON.stringify(value, null, 2), { tool }));
       return [...host.querySelectorAll<HTMLElement>('[data-field]')].map((f) => f.dataset.field);
     };
     expect(await order({ content: 'x', mode: 'a', file_path: `/${'d'.repeat(300)}` }, 'Write')).toEqual(['file_path', 'mode', 'content']);
+    expect(await order({ note_path: 'x\n'.repeat(40), content: 'y', file_path: 'f' }, 'Write')).toEqual(['file_path', 'note_path', 'content']);
+    expect(await order({ new_source: 'x\n'.repeat(40), cell_id: 'c', edit_mode: 'delete', notebook_path: 'n' }, 'NotebookEdit')).toEqual(['notebook_path', 'cell_id', 'edit_mode', 'new_source']);
     expect(await order({ new_string: 'b', old_string: 'a', file_path: 'f' }, 'Edit')).toEqual(['file_path', 'new_string', 'old_string']);
     expect(await order({ body: 'x'.repeat(900), cc: 'y'.repeat(300), to: 'a', subject: 'b' }, 'mcp__mail__send')).toEqual(['to', 'subject', 'cc', 'body']);
   });

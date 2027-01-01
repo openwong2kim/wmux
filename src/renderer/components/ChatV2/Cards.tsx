@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Block, ToolPreviewLine } from '../../../shared/chatv2/session';
 import { answersFromReply, type FormAnswers } from '../../../shared/chatv2/questions';
 import { isOtherOption, type UserQuestionPrompt, type UserQuestionReply } from '../../../shared/chatv2/userQuestion';
@@ -9,7 +9,7 @@ import { useT } from '../../hooks/useT';
 import { S } from './strings';
 import { toolFamily } from './rows';
 import { relativeToCwd } from './format';
-import { endMatters, isDestructive, isShell, requestNotes, RequestText, requestTitle, textEndsAt, useLinesBelow, useSeenEnd, useWholeRequest, windowsLineEnds, type ReadBody } from './approvalRequest';
+import { endMatters, isDestructive, isShell, Marked, requestNotes, RequestText, requestTitle, textEndsAt, useLinesOf, useSeenEnd, useWholeRequest, windowsLineEnds, type ReadBody } from './approvalRequest';
 import { IconCheck, IconWarning, IconX } from '../icons';
 
 // When this renderer first saw each request, by request id. The arm counts
@@ -141,6 +141,9 @@ function inTextWithDraft(target: Element | null): boolean {
     || !!target?.closest('.wmux-chatv2-composer')?.querySelector('[data-attachment]'));
 }
 
+/** With room for fewer lines than this, a text that goes on has to be seen to its end. */
+const ROOM_MIN = 6;
+
 /**
  * The approval that waits, pinned at the composer so it is on screen wherever
  * the reader scrolled: a question, the whole request, one line of warning when
@@ -151,7 +154,8 @@ function inTextWithDraft(target: Element | null): boolean {
  *
  * A short request, or an ordinary one with lines still below, is allowed at
  * once. Where the end counts (a request the block holds only a part of, a red
- * one, or one made so that its end matters: `endMatters`), the same button
+ * one, one made so that its end matters: `endMatters`, one of an older daemon, or
+ * any in a pane too low for more than a few lines), the same button
  * first reads on: it fetches the rest and goes to the end, and turns into Allow
  * when the end was on the screen, with the press delay again. However it is
  * pressed, `answer` holds the rule, and the answer names the text by its
@@ -192,8 +196,11 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
   const windowsEnds = useMemo(() => !!request && windowsLineEnds(request.tool, read.text), [request, read.text]);
   const ask = { ...asked, destructive: destroys || !!request?.unsandboxed };
   // Which texts have to be seen to their end: a part of one is no answer, a red one has no second chance, and some are made so that the end counts.
-  const shape = useMemo(() => (request ? !read.cut && endMatters(request, read.text) : asked.partial), [request, read.cut, read.text, asked.partial]);
-  const mustSee = read.cut || ask.destructive || shape;
+  // An older daemon does not say what it left out, so there the end always counts; and where only a few lines fit, they tell too little.
+  const shape = useMemo(() => !request || (!read.cut && endMatters(request, read.text)), [request, read.cut, read.text]);
+  const textRef = useRef<HTMLDivElement>(null);
+  const { below, wasBelow, room } = useLinesOf(textRef, read.text);
+  const mustSee = read.cut || ask.destructive || shape || room < ROOM_MIN;
   const ready = read.whole && (!mustSee || !!textSeen) && !!notesSeen;
   const unread = !read.whole || (mustSee && textSeen === false) || notesSeen === false;
   // Once the button offered to read on, its turn to Allow waits like the card did when it came.
@@ -201,7 +208,8 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
   useEffect(() => { if (unread) setOffered(true); }, [unread]);
   const [turned, setTurned] = useState(false);
   useEffect(() => {
-    if (!ready || !offered) return;
+    // A pane made lower can ask for the end again, and then the delay comes again too.
+    if (!ready || !offered) { setTurned(false); return; }
     const timer = setTimeout(() => setTurned(true), CHATV2_ANSWER_ARM_MS);
     return () => clearTimeout(timer);
   }, [ready, offered]);
@@ -209,10 +217,6 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
   const allowed = ready && (!offered || turned) && !waitsForChange;
   const readsOn = !ready && (unread || offered);
   const cardRef = useRef<HTMLDivElement>(null);
-  const textRef = useRef<HTMLDivElement>(null);
-  const below = useLinesBelow(textRef, read.text);
-  const [wasBelow, setWasBelow] = useState(false);
-  useEffect(() => { if (below > 0) setWasBelow(true); }, [below]);
   // One press goes on until nothing is left: the rest of the text, its end, the notes under it.
   const going = useRef(false);
   const goOn = () => {
@@ -229,9 +233,28 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
     if (ready || read.state === 'failed') { going.current = false; return; }
     goOn();
   }, [read.state, read.whole, textSeen, notesSeen]);
-  // The rest of a text can turn the request red: the focus goes to the default answer again.
-  useEffect(() => { if (ask.destructive && document.activeElement === allowRef.current) denyRef.current?.focus(); }, [ask.destructive]);
   const disabled = !armed || sending;
+  // The rest of a text turned the request red: once the button allows, the focus is on the default answer again. Not before, or a quick second Enter would deny.
+  const cameRed = useRef(ask.destructive);
+  useLayoutEffect(() => { if (allowed && ask.destructive && !cameRed.current && document.activeElement === allowRef.current) denyRef.current?.focus(); }, [allowed]);
+  // A press allows only when the button said Allow as it began: one held over the change is for what was there before.
+  const allowsNow = useRef(false);
+  allowsNow.current = allowed && !disabled;
+  const pressBegan = useRef<boolean>();
+  useEffect(() => {
+    let over: ReturnType<typeof setTimeout> | undefined;
+    const began = (event: Event) => {
+      if (event instanceof KeyboardEvent && (event.repeat || (event.key !== 'Enter' && event.key !== ' '))) return;
+      clearTimeout(over);
+      pressBegan.current = allowsNow.current;
+    };
+    // The click comes after the release, for a touch in a later task. One without a press, from a screen reader, is a press of its own.
+    const ended = () => { clearTimeout(over); over = setTimeout(() => { pressBegan.current = undefined; }, 500); };
+    const starts = ['pointerdown', 'keydown'], ends = ['pointerup', 'pointercancel', 'keyup'];
+    for (const type of starts) window.addEventListener(type, began, true);
+    for (const type of ends) window.addEventListener(type, ended, true);
+    return () => { clearTimeout(over); for (const type of starts) window.removeEventListener(type, began, true); for (const type of ends) window.removeEventListener(type, ended, true); };
+  }, []);
   const answer = async (decision: 'allow' | 'deny') => {
     if (decision === 'allow' && !allowed) return;
     // Taken before the answer goes: the decided session can remove this card before the answer resolves.
@@ -317,7 +340,7 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
         </div>
         <p className="wmux-chatv2-card-title">{ask.title}</p>
         <div ref={textRef} className="wmux-chatv2-card-subject" data-mono dir="ltr" {...(wasBelow || read.cut ? { role: 'region', 'aria-label': S.requestText, tabIndex: 0 } : {})}>
-          {request ? <RequestText tool={request.tool} text={read.text} commandChars={request.commandChars} plainLineEnds={windowsEnds} /> : ask.subject}
+          {request ? <RequestText tool={request.tool} text={read.text} commandChars={request.commandChars} plainLineEnds={windowsEnds} /> : <Marked text={ask.subject} />}
           {read.whole && <div ref={endRef} className="wmux-chatv2-card-end" data-chatv2-end />}
         </div>
         {/* Keeps its place once it was there, so nothing moves under the pointer at the end. */}
@@ -353,7 +376,7 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
           data-variant={!ask.destructive ? 'primary' : readsOn ? undefined : 'destructive'}
           disabled={disabled || (!readsOn && (!ready || waitsForChange))} aria-disabled={(!readsOn && !allowed) || read.state === 'loading' || undefined}
           title={ask.destructive ? undefined : S.approveKeysHint(MOD_KEY)} aria-keyshortcuts={ask.destructive ? undefined : 'Meta+Enter Control+Enter'}
-          onClick={() => { if (readsOn) readOn(); else void answer('allow'); }}>
+          onClick={() => { if (readsOn) readOn(); else if (pressBegan.current !== false) void answer('allow'); }}>
           <span aria-live="polite">{waitsForChange || read.state === 'loading' ? S.loadingFull : !readsOn ? S.allow : read.state === 'failed' ? S.tryAgain : S.readOn}</span>
         </button>
       </div>
