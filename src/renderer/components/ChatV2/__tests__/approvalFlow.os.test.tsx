@@ -155,6 +155,7 @@ describe('an answer is for the text it was given for', () => {
     expect(step()).toBe('read');
     await press();
     await drawn(() => shownText().includes('THE-LAST-LINE'));
+    expect(shownText()).toContain(command);
     // All of it is here, but its end was not on the screen.
     expect(step()).toBe('read');
     expect(t.fake.responses('req-1')).toEqual([]);
