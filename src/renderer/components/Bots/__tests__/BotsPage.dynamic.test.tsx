@@ -2349,6 +2349,25 @@ describe('Bots page', () => {
     expect(report.querySelector('[data-report-rest] [data-bots-card-apply]')).not.toBeNull();
   });
 
+  it('a failed task whose worker cannot resume: its card puts a message to the bot in the box, after what is typed there', async () => {
+    const taskId = 'wtask-fail-00000001';
+    cards.push(card({ workspaceId: 'w1', threadId: `dm:${LEAD}`, actor: { kind: 'system' }, kind: 'fact', title: 'Task failed: Add a flag', refs: { taskId }, notice: { code: 'task.failed', args: { title: 'Add a flag' } }, at: 800 }));
+    seedRooms();
+    bots[1] = { ...bots[1], tasks: [{ taskId, taskWorkspaceId: 't1', ownerWorkspaceId: 'w1', botId: LEAD, title: 'Add a flag', status: 'failed' as const, stage: 'failed' as const, updatedAt: Date.now() }] };
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const box = q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')!;
+    const ask = q(`[data-bots-report="${taskId}"] [data-report-ask="again"]`)!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'my draft');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { ask.click(); });
+    await act(async () => { ask.click(); });
+    // Once, unsent, and the draft is still there.
+    expect(box.value).toBe('my draft\n\nPlease take “Add a flag” up again and tell me how it ends.');
+  });
+
   it('a cleared open task whose folder was kept for uncommitted changes says so in the panel, with no Resume when its worker cannot resume', async () => {
     seedRooms();
     act(() => useStore.setState({ fanoutOrigin: {} } as never));

@@ -150,3 +150,37 @@ it('offers the worker\'s terminal only while its pane is open', () => {
   act(() => el.querySelector<HTMLElement>('[data-report-terminal]')!.click());
   expect(onTerminal).toHaveBeenCalledWith('tw');
 });
+
+it('no state that stands still is without a next step', () => {
+  const gate = { exitCode: 1, at: 1, headSha: SHA, command: 'npm test' };
+  const stuck: Array<[string, Partial<BotTaskView>, string]> = [
+    ['checkFailed', { gate }, 'again'],
+    ['failed', { stage: 'failed', status: 'failed' }, 'again'],
+    ['cancelled', { stage: 'cancelled', status: 'cancelled' }, 'again'],
+    ['needsInput', { stage: 'needs_input', status: 'input_required' }, 'answer'],
+    ['doneUnchecked', { stage: 'closed', status: 'completed', gate: { exitCode: 0, at: 1, skipped: 'no_gate_command' } }, 'check'],
+  ];
+  for (const [head, over, ask] of stuck) {
+    const onAsk = vi.fn();
+    const el = draw(over, { onAsk });
+    expect(el.querySelector('[data-bots-report]')!.getAttribute('data-report-head')).toBe(head);
+    act(() => el.querySelector<HTMLElement>(`[data-report-foot] [data-report-ask="${ask}"]`)!.click());
+    expect(onAsk.mock.calls).toEqual([[expect.stringContaining('“Fix login”')]]);
+    act(() => root!.unmount());
+  }
+  root = null;
+});
+
+it('a stop after the same failure leads to its question; Resume or its bot when that is gone', () => {
+  const over: Partial<BotTaskView> = { gate: { exitCode: 1, at: 1, headSha: SHA, command: 'npm test' }, sameFailure: {} };
+  const resume = <button type="button" data-resume>Resume</button>;
+  const foot = (props: Partial<React.ComponentProps<typeof BotsReportCard>>): string => {
+    const el = draw(over, { onAsk: vi.fn(), ...props });
+    const b = el.querySelector('[data-report-foot] .ml-auto button')!;
+    const name = [...b.attributes].map((a) => a.name).find((x) => x.startsWith('data-re'))!;
+    act(() => root!.unmount());
+    return name;
+  };
+  expect([foot({ onQuestion: vi.fn(), resume }), foot({ resume }), foot({})]).toEqual(['data-report-question', 'data-resume', 'data-report-ask']);
+  root = null;
+});

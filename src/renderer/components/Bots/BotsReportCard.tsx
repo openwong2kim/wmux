@@ -23,7 +23,7 @@ import Button from '../ui/Button';
 import { ownerCardText } from '../Room/roomFormat';
 import { StateMark, stateClass } from './BotsWorkCard';
 import { connectorCallsLabel, prGradesLabel } from './BotsWorkerTree';
-import { reportView, whyKey, type ReportCheck, type ReportView, type TaskReport } from './botsReport';
+import { reportView, whyKey, type ReportCheck, type ReportHead, type ReportView, type TaskReport } from './botsReport';
 import { clockTime, fullTime } from './botsTimeline';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -121,6 +121,8 @@ export interface BotsReportCardProps {
   onQuestion?: () => void;
   /** Opens the worker's terminal beside the chat. */
   onTerminal?: (workspaceId: string) => void;
+  /** Puts words to its bot in the message box, for the owner to send. */
+  onAsk?: (text: string) => void;
   /** Opens the task's own thread. */
   onThread?: () => void;
   /** Apply to my checkout: behind Details beside a failed check. */
@@ -129,6 +131,14 @@ export interface BotsReportCardProps {
   /** The reader opened or folded a part of it, once drawn. */
   onFold?: () => void;
 }
+
+/** What the owner can have the bot do about a task that stands still, so that
+ *  no state is without a next step: the last part of `botsPage.report.ask.*`.
+ *  None while it goes on by itself or is done. */
+const ASK: Readonly<Partial<Record<ReportHead, 'answer' | 'again' | 'check'>>> = {
+  needsInput: 'answer', sameFailure: 'again', checkFailed: 'again', failed: 'again', cancelled: 'again', stoppedByOwner: 'again',
+  notChecked: 'check', doneUnchecked: 'check', waitingUnchecked: 'check', checkedOpen: 'check',
+};
 
 /** A pull request's checks without its number, which its link says. */
 function prState(pr: NonNullable<BotTaskView['pr']>, v: ReportView, at: number, t: T): { text: string; tone: Tone } {
@@ -141,7 +151,7 @@ function prState(pr: NonNullable<BotTaskView['pr']>, v: ReportView, at: number, 
   };
 }
 
-export default function BotsReportCard({ report, task, t, now = Date.now(), prChip, onQuestion, onTerminal, onThread, apply, resume, onFold }: BotsReportCardProps): React.ReactElement {
+export default function BotsReportCard({ report, task, t, now = Date.now(), prChip, onQuestion, onTerminal, onAsk, onThread, apply, resume, onFold }: BotsReportCardProps): React.ReactElement {
   const v: ReportView = reportView(report, task);
   const [open, toggle] = useOpened(`${report.workspaceId}:${report.taskId}`, onFold);
   const pane = task ? task.workerWorkspaceId ?? task.taskWorkspaceId : '';
@@ -200,12 +210,16 @@ export default function BotsReportCard({ report, task, t, now = Date.now(), prCh
   const notRun = v.check.card && v.check.state === 'notRun' ? ownerCardText(v.check.card, [], undefined, t).body : '';
   const criteria = task?.criteria ?? [];
   const agreedShown = files.length > 0 && (open || added.length > 0 || outside.length > 0);
-  const applyBehind = failed || v.head === 'sameFailure';
   const terminal = paneOpen && onTerminal && (asking || v.mark === 'working') ? <Button size="sm" variant="secondary" data-report-terminal onClick={() => onTerminal(pane)}>{t('botsPage.report.openTerminal')}</Button> : null;
   const question = onQuestion && (asking || v.head === 'sameFailure') ? <Button size="sm" variant="secondary" data-report-question onClick={onQuestion}>{t('botsPage.report.seeQuestion')}</Button> : null;
-  // One action on the folded card; the others are in Details.
-  const actions = [question, terminal, applyBehind ? null : apply, resume].filter(Boolean);
-  const rest = [...actions.slice(1), ...(applyBehind && apply ? [apply] : [])];
+  const asks = onAsk ? ASK[v.head] : undefined;
+  const ask = asks && onAsk ? <Button size="sm" variant="secondary" data-report-ask={asks} onClick={() => onAsk(t(`botsPage.report.ask.${asks}.text`, { title }))}>{t(`botsPage.report.ask.${asks}`)}</Button> : null;
+  // One action on the folded card, the nearest to what it needs; the others
+  // are in Details. Its bot is asked when nothing nearer works. Work that
+  // failed or stopped goes on first; it is applied from Details.
+  const again = asks === 'again';
+  const actions = [question, terminal, ...(again ? [resume, ask] : asks === 'answer' ? [ask, resume] : [failed ? null : apply, ask, resume])].filter(Boolean);
+  const rest = [...actions.slice(1), ...((again || failed || asks === 'answer') && apply ? [apply] : [])];
   const more = (!!says && isLong(plain(says.text))) || criteria.length > 0 || !!v.check.tail || !!notRun || !!onThread || rest.length > 0
     || (changed?.paths.length ?? 0) > 0 || (v.code && !v.stored) || v.check.state === 'notForKind' || (files.length > 0 && !agreedShown);
 

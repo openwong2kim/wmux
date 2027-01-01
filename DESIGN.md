@@ -1228,7 +1228,12 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   skipped or has not run, files outside the agreed ones, files added later, and
   a stop after the same failure twice. A question has its action on the card
   (Open terminal, or the bot's open question) and "Not checked yet" as a quiet
-  word beside it, no box. Apply beside a failed check is in Details. A signed-in
+  word beside it, no box. **No state that stands still is without a next
+  step:** the nearest one that works is the card's button: the open question,
+  the terminal, Resume, else the bot itself ("Have the bot take it up", "Answer
+  through the bot", "Have the bot get it checked"), which puts a message in the
+  box after what is typed there, for the owner to send. Apply beside a failed
+  check is in Details. A signed-in
   task shows counts and status only. Apply, Resume, Open terminal and the link
   are main's own; a worker's text never makes a button. The card stands where
   the task's newest result stands and moves on with the task, but not while the
