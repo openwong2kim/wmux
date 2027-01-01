@@ -71,6 +71,9 @@
                     ],
                     "prompt": "Find out how a widget is added and write it down.",
                     "preset": "default",
+                    "done_means": [
+                      "The task's file is committed"
+                    ],
                     "files": [
                       [
                         "notes.md"
@@ -123,6 +126,9 @@
                     ],
                     "prompt": "Add the widget the findings describe.",
                     "preset": "default",
+                    "done_means": [
+                      "The task's file is committed"
+                    ],
                     "files": [
                       [
                         "widgets/a.txt"
