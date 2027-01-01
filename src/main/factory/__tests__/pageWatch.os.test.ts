@@ -1,11 +1,13 @@
 // A watched page: what counts as changed, when a look goes out, what is said of
 // a page that cannot be read, and that a change is neither lost nor told twice.
 import * as fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WakeItem, WakeState } from '../../../shared/wake';
 import { PAGE_WATCH, PageWatch, agreed, difference, lineKey, linesOf, remembered, type PageRule, type PageWatchDeps, type WatchedPage } from '../pageWatch';
+import { WakeQueue, wakeQueuePath } from '../wakeQueue';
 import type { fetchWebPage } from '../webPage';
 
 const MIN = 60_000;
@@ -180,7 +182,7 @@ describe('PageWatch', () => {
           return true;
         },
         wakes: () => ({ enqueue: () => null, list: () => wakes }) as never,
-        unparsed: () => new Set(),
+        unparsed: () => new Set(), posted: () => false,
         tell: (_id, what) => said.push(what.kind === 'unreadable' ? what.why : what.kind),
         secret: (url) => url.includes('hunter2'),
         fetch: (async (url: string, d: { mayFollow: (u: string) => boolean }) => { asked.push({ url, at: clock, mayFollow: d.mayFollow }); return state.page; }) as never,
@@ -794,6 +796,101 @@ describe('PageWatch', () => {
     answer(page('A\nB\nNews'));
     await round;
     expect([asked.length, r.w.view(ID)?.lookedAt, r.wakes.length]).toEqual([1, before, 0]);
+  });
+
+  describe('with the queue and a bot that takes its turns', () => {
+    /** wmux on the folder `home`: what it has on disk there, and nothing else. */
+    const boot = (home: string, site: { text: string }) => {
+      fs.mkdirSync(path.join(home, 'factory'), { recursive: true });
+      const queue = new WakeQueue(wakeQueuePath(home), { now: () => clock });
+      queue.load();
+      const cards = (): Array<{ routineId: string; at: number; text: string }> => {
+        try { return JSON.parse(fs.readFileSync(path.join(home, 'cards.json'), 'utf8')); } catch { return []; }
+      };
+      let turns = 0;
+      const w = new PageWatch({
+        dir: path.join(home, 'page-watch'), routines: () => [{ id: ID, botId: BOT, rule: whole, active: true }], unparsed: () => new Set(),
+        allowed: () => true, pause: () => undefined, tell: () => undefined, secret: () => false, now: () => clock,
+        wakes: () => queue,
+        fire: (routineId, dueAt) => queue.enqueue({ botId: BOT, workspaceId: 'ws-1', reason: { kind: 'routine', routineId, dueAt }, priority: 2 }) !== null,
+        posted: (routineId, since) => cards().some((c) => c.routineId === routineId && c.at >= since),
+        fetch: (async () => page(site.text)) as never,
+      });
+      all.push(w);
+      const turn = async () => {
+        const item = queue.next(BOT);
+        if (!item || item.reason.kind !== 'routine') return;
+        queue.start(item.id);
+        turns += 1;
+        const told = w.forWake(ID, item.reason.dueAt);
+        await w.look();
+        if (told.ok) {
+          fs.writeFileSync(path.join(home, 'cards.json.new'), JSON.stringify([...cards(), { routineId: ID, at: clock, text: told.fresh.join() }]));
+          await fsp.rename(path.join(home, 'cards.json.new'), path.join(home, 'cards.json'));
+        }
+        queue.finish(item.id);
+        await queue.flush();
+      };
+      const live = async (ms: number, step: number) => {
+        for (const end = clock + ms; clock < end;) {
+          clock += step;
+          await w.look();
+          await queue.flush();
+          await turn();
+          await w.look();
+        }
+      };
+      return { w, queue, cards, live, turns: () => turns };
+    };
+
+    it('ten looks without a change, and a change the second look does not confirm, queue nothing and take no turn', async () => {
+      const site = { text: 'A\nB' };
+      const r = boot(path.join(dir, 'home'), site);
+      await r.live(11 * HOUR, HOUR);
+      site.text = 'A\nB\nGone again';
+      await r.live(HOUR, HOUR);
+      site.text = 'A\nB';
+      await r.live(2 * HOUR, PAGE_WATCH.CONFIRM_MS);
+      expect([r.queue.list(), r.turns(), r.cards(), fs.existsSync(wakeQueuePath(path.join(dir, 'home')))]).toEqual([[], 0, [], false]);
+    });
+
+    it('a quit between any two writes, from the change to the end of the turn: it is told once', async () => {
+      const home = path.join(dir, 'home');
+      const site = { text: 'A\nB' };
+      const r = boot(home, site);
+      await r.w.look();
+      site.text = 'A\nB\nNews';
+      const copies: Array<{ at: number; to: string }> = [];
+      const keep = () => {
+        const to = path.join(dir, `quit-${copies.length}`);
+        fs.cpSync(home, to, { recursive: true });
+        copies.push({ at: clock, to });
+      };
+      const real = fsp.rename.bind(fsp);
+      const spy = vi.spyOn(fsp, 'rename').mockImplementation(async (from, to) => { keep(); await real(from, to); keep(); });
+      try {
+        await r.live(HOUR + 2 * PAGE_WATCH.CONFIRM_MS, PAGE_WATCH.CONFIRM_MS);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(r.cards().map((c) => c.text)).toEqual(['News']);
+      // Every step of it is among them.
+      const states = copies.map((c) => { try { return JSON.parse(fs.readFileSync(wakeQueuePath(c.to), 'utf8')).items[0]?.state; } catch { return undefined; } });
+      for (const state of ['queued', 'running', 'done']) expect(states).toContain(state);
+      const end = clock;
+      for (const [i, copy] of copies.entries()) {
+        for (const queueLost of [false, true]) {
+          clock = copy.at + MIN;
+          const to = `${copy.to}-${queueLost ? 'lost' : 'kept'}`;
+          fs.cpSync(copy.to, to, { recursive: true });
+          if (queueLost) for (const name of fs.readdirSync(path.join(to, 'factory'))) fs.rmSync(path.join(to, 'factory', name), { recursive: true });
+          const next = boot(to, site);
+          await next.live(2 * DAY, HOUR);
+          expect(next.cards().map((c) => c.text), `copy ${i} of ${copies.length}${queueLost ? ', without the queue' : ''}`).toEqual(['News']);
+        }
+      }
+      clock = end;
+    });
   });
 
   it('another address is begun anew, another interval is not; a look now waits for no time', async () => {
