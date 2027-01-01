@@ -140,7 +140,7 @@ import { POOL_DEFAULT_ACCOUNT, poolRefusalText } from '../../../shared/fanoutAcc
 import { getAccountStore } from '../../account/accountStore';
 import { botTemplate, type BotBinding, type BotProfile } from '../../../shared/bot';
 import { LOOK_TURN_SURFACE_REFUSAL, SHARED_SURFACE } from '../../../shared/botSurface';
-import { WAKE_LIMITS, botFanoutIdempotencyKey, type HeldFanoutArgs, type HeldWakeKind, type WakeItem } from '../../../shared/wake';
+import { WAKE_LIMITS, botFanoutIdempotencyKey, wakeAskedAt, type HeldFanoutArgs, type HeldWakeKind, type WakeItem } from '../../../shared/wake';
 import { getBotStore } from '../../factory/botStore';
 import { OWNER_CANCELLED_ITEM, getBotWorkItemStore, linkStartedTask, taskItemRefusal } from '../../factory/botWorkItems';
 import { askedWords, doneMeansMissing, parseDoneMeans, withDoneMeans } from '../../factory/doneMeans';
@@ -833,6 +833,10 @@ export interface FanOutBotPort {
    *  fan-out's wake names the one that asked for it (when it was kept).
    *  Absent: not known. */
   currentWakeKind?(botId: string): HeldWakeKind | null;
+  /** When what the bot's running wake answers was said: the time it was
+   *  queued, a held request's the time it was first asked for. Null: no such
+   *  wake. */
+  currentWakeAskedAt?(botId: string): number | null;
   /** The routine run whose own conversation the bot's turn is, or null: what
    *  it starts reports back into such a one (LedgerDispatch.routineRun). */
   currentRoutineRun?(botId: string): RoutineRun | null;
@@ -905,6 +909,8 @@ export interface HeldFanoutRequest {
   wakeKind?: HeldWakeKind;
   /** The asking wake. */
   askedBy?: string;
+  /** When what it answers was said (factory/heldFanouts.ts). */
+  askedAt?: number;
 }
 
 /** The fanout_start arguments a bot sent, as its tool names them (the RPC
@@ -1025,6 +1031,11 @@ function defaultBotPort(): FanOutBotPort | null {
       const item = currentWakeItem(botId);
       if (!item || item.id !== runtime.currentTurn(botId)?.wakeId) return null;
       return item.reason.kind === 'held_fanout' ? item.reason.wakeKind ?? null : item.reason.kind;
+    },
+    currentWakeAskedAt: (botId) => {
+      const item = currentWakeItem(botId);
+      if (!item || item.id !== runtime.currentTurn(botId)?.wakeId) return null;
+      return wakeAskedAt(item);
     },
     currentRoutineRun: (botId) => runtime.currentRoutineRun(botId),
     routineRunRefusal: (botId, run, wakeId, n) => routineRunRefusal(botId, run, wakeId, n, openBotWorkers(botId).botStarting ?? 0),
@@ -1743,6 +1754,7 @@ export function registerFanOutRpc(
     let botWakeOwnTainted = false;
     // The reason kind of that wake (a held fan-out's: the asking one's).
     let botWakeKind: HeldWakeKind | null = null;
+    let botAskedAt: number | null = null;
     let botRoutineRun: RoutineRun | undefined;
     // The handoff that wake delivers: its tasks' wakes answer it.
     let botWakeHandoff: string | undefined;
@@ -1806,6 +1818,7 @@ export function registerFanOutRpc(
       botWakeTainted = botWakeOwnTainted || (deps.conversationTainted ?? conversationTainted)(bot.botId) !== false;
       botReadOutside = botWakeTainted;
       botWakeKind = botPort.currentWakeKind?.(bot.botId) ?? null;
+      botAskedAt = botPort.currentWakeAskedAt?.(bot.botId) ?? null;
       botWakeHandoff = botPort.currentWakeHandoff?.(bot.botId) ?? undefined;
       botRoutineRun = botPort.currentRoutineRun?.(bot.botId) ?? undefined;
       const ordinal = /^wake:.+:([1-9][0-9]*)$/.exec(callerKey)?.[1];
@@ -2151,6 +2164,7 @@ export function registerFanOutRpc(
     const heldRequest: HeldFanoutRequest | undefined = bot && !workflow ? {
       args: heldFanoutArgs(params),
       threadId: botNoticeThread,
+      ...(botAskedAt !== null ? { askedAt: botAskedAt } : {}),
       tainted: gatewayConnectors.length > 0 ? gatewayWakeTainted : botWakeTainted,
       guest: false,
       ...(botWakeHandoff ? { handoffId: botWakeHandoff } : {}),
@@ -2542,6 +2556,7 @@ export function registerFanOutRpc(
         : selection.kind === 'preset' ? { preset: selection.preset.name } : {}),
       ...(checkout ? { checkout } : {}),
       ...(bot && botWakeThread ? { threadId: botWakeThread } : {}),
+      ...(bot && botAskedAt !== null ? { askedAt: botAskedAt } : {}),
       ...(bot && botWakeHandoff ? { handoffId: botWakeHandoff } : {}),
       // A workflow goes on in the bot's own conversation, step after step.
       ...(bot && botRoutineRun && !workflow ? { routineRun: botRoutineRun } : {}),

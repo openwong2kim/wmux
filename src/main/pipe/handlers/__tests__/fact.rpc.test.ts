@@ -107,6 +107,23 @@ describe('fact.poll', () => {
     expect(ids(await handleFactPoll(log, { sinceSeq: 0 }, OPERATOR))).toEqual([1, 2]);
   });
 
+  it('what a task of a group chat came to is read by its members, its own bot and a Coordinator', async () => {
+    const DEV: BotBinding = { workspaceId: 'ws-a', botId: 'bot-0000000d', role: 'lead' };
+    const OUT: BotBinding = { workspaceId: 'ws-a', botId: 'bot-0000000e', role: 'lead' };
+    const coordinator = (id: string) => id === MOA.botId;
+    const writer = new RoomWriter({ dir: path.join(dir, 'rooms'), readsGroup: (_ws, _t, id) => id === LEAD.botId || id === MOA.botId, readsEveryRoom: coordinator, workOf: (t) => (t === 'task:t-dev' ? { bots: [DEV.botId], from: 'group:grp-0000aaaa' } : null) });
+    const of = (threadId: string): FactDraft => ({ ...draft(`t-${threadId}`, 'ws-a'), ref: { taskId: `t-${threadId}`, botId: DEV.botId }, payload: { title: 'the figures', threadId } });
+    log.append(of('group:grp-0000aaaa'));
+    log.append(of('pr:github.com/o/r#1'));
+    // By its record the group's, and one nothing is known of.
+    log.append({ ...draft('t-dev', 'ws-a'), ref: { taskId: 't-dev', botId: DEV.botId } });
+    log.append(draft('t-owner', 'ws-a'));
+    // In a General that is a group chat: the owner's words.
+    log.append({ kind: 'human.correction', at: Date.now(), workspaceId: 'ws-a', ref: { messageId: 'm-1' }, actor: { kind: 'human' }, payload: { threadId: 'general', note: 'use the other figure' } } as FactDraft);
+    const ids = async (b: BotBinding) => ((await handleFactPoll(log, { sinceSeq: 0 }, bot(b), () => null, coordinator, () => () => true, () => writer)) as { facts: { seq: number }[] }).facts.map((f) => f.seq);
+    expect([await ids(LEAD), await ids(DEV), await ids(MOA), await ids(OUT)]).toEqual([[1, 2, 3, 4, 5], [1, 2, 3, 4], [1, 2, 3, 4, 5], [2, 4]]);
+  });
+
   it('a directed fact reaches only its bot: no other bot in its workspace and no Coordinator reads it; the operator does', async () => {
     const DEV: BotBinding = { workspaceId: 'ws-a', botId: 'bot-0000000d', role: 'lead' };
     const coordinator = (id: string) => id === MOA.botId;

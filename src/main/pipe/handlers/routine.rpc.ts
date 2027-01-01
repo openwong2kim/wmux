@@ -76,7 +76,7 @@ import { FileWatch, setFileWatch, type FileWatchDeps, type WatchedFolder } from 
 import { getFolderChanges, onFolderClosed } from '../../factory/folderChanges';
 import { getWakeQueue, onWakeDropped } from '../../factory/wakeQueue';
 import { getFactLog } from '../../factory/factLog';
-import { getRoomWriter, oneLine, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo, type RoomWriter } from '../../factory/roomWriter';
+import { botThreadRefusal, getRoomWriter, oneLine, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo, type RoomWriter } from '../../factory/roomWriter';
 import { cardWords, ownerAddresses, routineAddresses, routineWeb } from '../../factory/webAddresses';
 import { getFactorySettings, getFactorySettingsStore, onFactorySettingsChanged } from '../../factory/factorySettings';
 import { setBotRuntimePorts, type BotLifecycleEvent } from '../../factory/BotRuntime';
@@ -180,6 +180,9 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     if (readsApps(store, p) && (deps.readFolder ?? ((id: string) => conversationNoted(id, 'connectedRead')))(bot.botId)) return proposeRoutine(bot, store, p, deps);
     const before = (deps.askedBefore ?? sameRequestBefore)(bot.botId, 'routine');
     if (before) return refuse('not_authorized', `routine_set: ${before}`);
+    // Its runs post there for good: that this turn runs there is not enough.
+    const named = botThreadRefusal({ ...resolveRoomPorts(), currentWakeThread: undefined }, bot, parseThreadId(p.threadId) ?? undefined);
+    if (named) return refuse('not_authorized', `threadId: ${named}`);
     const key = p.clientRoutineId ?? deps.defaultKey?.(bot.botId);
     // Its runs are given these words again (savedFrom.ts); of a changed one,
     // the words it had may be in them.

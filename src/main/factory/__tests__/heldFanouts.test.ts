@@ -93,7 +93,7 @@ describe('HeldFanouts', () => {
   it('wakes the refused bot with its held request when a slot frees, through AgentSlots.kick()', async () => {
     const r = rig(dir);
     r.open.set(BOT_A, 1);
-    expect(r.held.hold(request(BOT_A, 'verify #7'))).not.toBeNull();
+    expect(r.held.hold({ ...request(BOT_A, 'verify #7'), askedAt: 7 })).not.toBeNull();
     const slots = new AgentSlots({ cap: () => 3, runningBots: () => 0, liveWorkers: () => 0, onKick: releaseHeldFanouts });
     // Still full: a kick wakes nobody and the request stays held.
     slots.kick();
@@ -115,6 +115,7 @@ describe('HeldFanouts', () => {
         args: { titles: ['verify #7'], preset: 'verify', prompt: 'look at verify #7', checkout: { sha: SHA, fetch_ref: 'pull/7/head' } },
         tainted: false,
         handoffId: 'h-dispatch',
+        askedAt: 7,
       },
     });
     // Woken once: the request is no longer held, so a later kick adds nothing.

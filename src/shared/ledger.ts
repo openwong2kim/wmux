@@ -393,6 +393,9 @@ export interface LedgerDispatch {
    *  and cards go there; absent (no thread, `general`, or a row written
    *  before it existed) = the task's own `task:<id>` thread. */
   threadId?: string;
+  /** A bot's task: when what its wake answers was said (the wake's own time;
+   *  a held request's first). Absent on a row written before it existed. */
+  askedAt?: number;
   /** A bot's task: the handoff it belongs to, settled by main at dispatch
    *  (HandoffRouter.taskHandoff): the one the wake that started it
    *  delivered, unless the task's subject (named thread, checked-out PR) is

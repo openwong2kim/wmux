@@ -104,6 +104,9 @@ export interface Handoff {
   /** result / refusal: the card pointing at its thread (in General, or the
    *  1:1 or group it was opened from) is written. Main-written. */
   pointed?: true;
+  /** When what the sending turn answers was said (RunningWake.askedAt; no
+   *  turn: when it was sent). Absent on one from before it was kept. */
+  askedAt?: number;
   createdAt: number;
   updatedAt: number;
 }

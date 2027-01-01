@@ -320,6 +320,7 @@ function copyDispatch(d: LedgerDispatch): LedgerDispatch {
     ...(d.checkout ? { checkout: { sha: d.checkout.sha, detached: true as const } } : {}),
     ...(typeof d.baseOid === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(d.baseOid) ? { baseOid: d.baseOid } : {}),
     ...(d.threadId ? { threadId: d.threadId } : {}),
+    ...(typeof d.askedAt === 'number' && Number.isFinite(d.askedAt) ? { askedAt: d.askedAt } : {}),
     ...(sanitizeConversationFolders(d.readFolders) ? { readFolders: sanitizeConversationFolders(d.readFolders) } : {}),
     ...(sanitizeRoutineRun(d.routineRun) ? { routineRun: sanitizeRoutineRun(d.routineRun) } : {}),
     ...(typeof d.handoffId === 'string' && /^[A-Za-z0-9_.:-]{1,100}$/.test(d.handoffId) ? { handoffId: d.handoffId } : {}),

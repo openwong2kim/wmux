@@ -42,7 +42,8 @@ import {
   getRoomWriter,
   isClientId,
   isRoomWorkspaceId,
-  namesOthersGroup,
+  namesOthersThread,
+  OTHERS_THREAD_REFUSAL,
   oneLine,
   resolveRoomPorts,
   runningWake,
@@ -173,7 +174,7 @@ function botCardPlace(
 ): { threadId: ThreadId; clientPostId?: string; replyTo?: string } | FactoryRefusal<'invalid' | 'not_now'> {
   const named = p.threadId === undefined ? undefined : parseThreadId(p.threadId);
   if (named === null) return refusal('invalid', 'threadId is not a thread id');
-  if (namesOthersGroup(ports, bot, named)) return refusal('invalid', 'a bot posts in a group chat it is in');
+  if (namesOthersThread(ports, bot, named)) return refusal('invalid', OTHERS_THREAD_REFUSAL);
   // Another bot's 1:1 with the owner is that bot's: no card of this one there.
   const dmOf = named === undefined ? null : dmThreadBot(named);
   if (dmOf !== null && dmOf !== bot.botId) return refusal('invalid', 'another bot\'s 1:1 with the owner is not a thread you post in');

@@ -437,6 +437,15 @@ describe('TaskLedger — transition matrix', () => {
     }
   });
 
+  it('keeps when a bot\'s task was asked for, and nothing that is no time', async () => {
+    const a = open();
+    await a.register({ id: 'wtask-asked', taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-owner', title: 'lane', dispatch: { origin: { kind: 'bot', botId: 'b1' }, askedAt: 1_234 } });
+    await a.register({ id: 'wtask-asked-bad', taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-owner', title: 'lane', dispatch: { origin: { kind: 'bot', botId: 'b1' }, askedAt: 'yesterday' as never } });
+    const b = open();
+    expect(b.get('wtask-asked')?.dispatch?.askedAt).toBe(1_234);
+    expect(b.get('wtask-asked-bad')?.dispatch).not.toHaveProperty('askedAt');
+  });
+
   it('a dispatch keeps origin\'s pin, a plain address as written, across a reload', async () => {
     const a = open();
     const pin = 'ssh://git@git.corp.example:2222/Team/App';

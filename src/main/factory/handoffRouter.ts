@@ -125,7 +125,7 @@ import {
   isRoomWorkspaceId,
   oneLine,
   runningWake,
-  namesOthersGroup,
+  namesOthersThread,
   runningWakeThread,
   sanitizeParty,
   sanitizeRefs,
@@ -357,6 +357,7 @@ export function parseHandoff(raw: unknown): Handoff | null {
     ...(h.kind === 'dispatch' && h.opensThread === true ? storedOpenedIn(h.openedIn) : {}),
     ...(h.kind === 'dispatch' && h.opensThread !== true ? storedAskedIn(h.askedIn) : {}),
     ...((h.kind === 'result' || h.kind === 'refusal') && h.pointed === true ? { pointed: true as const } : {}),
+    ...(typeof h.askedAt === 'number' && Number.isFinite(h.askedAt) ? { askedAt: h.askedAt } : {}),
     createdAt: h.createdAt,
     updatedAt: h.updatedAt,
   };
@@ -458,7 +459,8 @@ export interface HandoffRouterOptions {
  *  request a thread answers). */
 function callerRefs(value: unknown): ReturnType<typeof sanitizeRefs> {
   const refs = sanitizeRefs(value);
-  if (refs) delete refs.requestCardId;
+  // Nor whom a card is for: that is main's to settle.
+  if (refs) { delete refs.requestCardId; delete refs.botId; delete refs.botIds; }
   return refs && Object.keys(refs).length > 0 ? refs : undefined;
 }
 
@@ -854,7 +856,7 @@ export class HandoffRouter {
     if (!title) return invalid('title is required');
     const namedThread = params.threadId === undefined ? undefined : parseThreadId(params.threadId);
     if (namedThread === null) return invalid('threadId is not a thread id');
-    if (this.othersDm(sender, namedThread)) return invalid('a bot names its own 1:1 thread, or a group chat it is in, only');
+    if (this.othersDm(sender, namedThread)) return invalid('a bot names its own 1:1 thread, a group chat it is in or work it takes part in, only');
     if (params.toWorkspaceId !== undefined && !isRoomWorkspaceId(params.toWorkspaceId)) return invalid('toWorkspaceId is not a workspace id');
     if (params.toBotId !== undefined && (typeof params.toBotId !== 'string' || !BOT_ID_RE.test(params.toBotId))) return invalid('toBotId is not a bot id');
     if (kind === 'message' && params.toBotId === undefined) return invalid('a message needs toBotId');
@@ -996,6 +998,7 @@ export class HandoffRouter {
       // (markSent below sets it for a sent one).
       ...(marks ? { marks } : {}),
       guestSourced: (spec.guestSource ?? this.runningGuest(sender.botId) !== false) || (!!parent && this.guestOf(parent)),
+      askedAt: wake?.askedAt ?? this.now(),
       createdAt: this.now(),
       updatedAt: this.now(),
     };
@@ -1628,11 +1631,11 @@ export class HandoffRouter {
     return bot ? bot.name || bot.role : p.botId;
   }
 
-  /** A thread a bot may not name: another bot's 1:1, or a group chat it is
-   *  not in, unless its running wake is in it (a bot asked there answers
-   *  there). */
+  /** A thread a bot may not name: another bot's 1:1, a group chat it is not
+   *  in, or work those started without it, unless its running wake is in it
+   *  (a bot asked there answers there). */
   private othersDm(sender: BotBinding, threadId: ThreadId | undefined): boolean {
-    if (namesOthersGroup(this.opts.ports(), sender, threadId)) return true;
+    if (namesOthersThread(this.opts.ports(), sender, threadId, this.opts.rooms())) return true;
     const of = dmThreadBot(threadId);
     return !!of && of !== sender.botId && threadId !== runningWakeThread(this.opts.ports(), sender.botId);
   }
@@ -1656,7 +1659,7 @@ export class HandoffRouter {
       if (!title) return invalid('title is required');
       const namedThread = params.threadId === undefined ? undefined : parseThreadId(params.threadId);
       if (namedThread === null) return invalid('threadId is not a thread id');
-      if (this.othersDm(sender, namedThread)) return invalid('a bot names its own 1:1 thread, or a group chat it is in, only');
+      if (this.othersDm(sender, namedThread)) return invalid('a bot names its own 1:1 thread, a group chat it is in or work it takes part in, only');
       if (params.clientHandoffId !== undefined && (!isClientId(params.clientHandoffId) || params.clientHandoffId.startsWith('mention:') || params.clientHandoffId.startsWith('forward:'))) {
         return invalid('clientHandoffId is not a valid key');
       }

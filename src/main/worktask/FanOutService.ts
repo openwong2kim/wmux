@@ -454,6 +454,8 @@ export interface FanOutRequest {
    *  Recorded on each task's ledger row; see
    *  LedgerDispatch.handoffId. */
   handoffId?: string;
+  /** A bot's fan-out: when what its wake answers was said (LedgerDispatch.askedAt). */
+  askedAt?: number;
   /** A bot's fan-out: the routine run it was started in (LedgerDispatch.routineRun). */
   routineRun?: RoutineRun;
   /** LedgerDispatch.readFolders. */
@@ -1033,6 +1035,7 @@ export class FanOutService {
       ...(req.criteria?.[k]?.length ? { criteria: req.criteria[k] } : {}),
       ...(req.checkout ? { checkout: { sha: req.checkout.sha } } : {}),
       ...(req.threadId ? { threadId: req.threadId } : {}),
+      ...(req.askedAt !== undefined ? { askedAt: req.askedAt } : {}),
       ...(req.handoffId ? { handoffId: req.handoffId } : {}),
       ...(req.routineRun ? { routineRun: req.routineRun } : {}),
       ...(req.readFolders ? { readFolders: req.readFolders } : {}),
@@ -1368,6 +1371,7 @@ export class FanOutService {
         // launch check, agent slot and secrets as on a worktree.
         ...(req.preset ? { preset: req.preset } : {}),
         ...(req.threadId ? { threadId: req.threadId } : {}),
+        ...(req.askedAt !== undefined ? { askedAt: req.askedAt } : {}),
         ...(req.handoffId ? { handoffId: req.handoffId } : {}),
       ...(req.routineRun ? { routineRun: req.routineRun } : {}),
       ...(req.readFolders ? { readFolders: req.readFolders } : {}),
@@ -1553,6 +1557,8 @@ export class FanOutService {
     checkout?: { sha: string };
     /** See FanOutRequest.threadId. */
     threadId?: string;
+    /** See FanOutRequest.askedAt. */
+    askedAt?: number;
     /** See FanOutRequest.handoffId. */
     handoffId?: string;
     /** See FanOutRequest.routineRun. */
@@ -2236,6 +2242,7 @@ export class FanOutService {
                 // its push too.
                 ...(plan && !ctx.checkout && startedAt ? { baseOid: startedAt } : {}),
                 ...(ctx.threadId ? { threadId: ctx.threadId } : {}),
+                ...(ctx.askedAt !== undefined ? { askedAt: ctx.askedAt } : {}),
                 ...(ctx.handoffId ? { handoffId: ctx.handoffId } : {}),
                 ...(ctx.routineRun ? { routineRun: ctx.routineRun } : {}),
                 ...(ctx.readFolders ? { readFolders: ctx.readFolders } : {}),

@@ -159,6 +159,13 @@ export class GroupStore {
     return this.groups.some((g) => g.workspaceId === workspaceId && g.threadId === GENERAL_THREAD);
   }
 
+  /** Until when the room's `general` was a group chat: null when it never was
+   *  or is one now (byThread), Infinity when the file cannot be read. */
+  roomGroupUntil(workspaceId: string): number | null {
+    if (this.unreadable) return Infinity;
+    return this.groups.find((g) => g.workspaceId === workspaceId && g.threadId === GENERAL_THREAD)?.deletedAt ?? null;
+  }
+
   isMigrated(): boolean {
     return this.migratedFlag;
   }

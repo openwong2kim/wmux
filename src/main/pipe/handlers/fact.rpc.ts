@@ -46,7 +46,7 @@ import { sanitizeConversationFolders } from '../../../shared/room';
 import { onPrVerdictRecorded } from '../../github/prVerdictStore';
 import { factVisibleToBot } from '../../factory/wakeTaint';
 import { factInIsland } from '../../factory/guestWorkspaces';
-import { inAnotherBotsDm } from '../../../shared/room';
+import { getRoomWriter, ofOthersThreads, resolveRoomPorts, runningWakeThread, type RoomWriter } from '../../factory/roomWriter';
 import { isFencedBotWorkerSession } from '../../agents/botWorkerMergeGuard';
 import { toolRefusalOf } from '../../agents/toolRefusals';
 import { refusalStopLine } from '../../../shared/toolRefusal';
@@ -83,13 +83,6 @@ export function botReadsEverywhere(botId: string): boolean {
   }
 }
 
-/** A fact of another bot's 1:1 with the owner than `botId`'s (the owner's
- *  message there, a notice or a result card's fact in it): that bot's alone.
- *  Pure. */
-export function ofAnothersDm(f: Pick<Fact, 'payload'>, botId: string): boolean {
-  return inAnotherBotsDm(f.payload?.threadId, botId);
-}
-
 export async function handleFactPoll(
   log: Pick<FactLog, 'readWhere' | 'subscribe' | 'latestSeq'> | null,
   params: Record<string, unknown>,
@@ -97,6 +90,7 @@ export async function handleFactPoll(
   repoOfBot: (botId: string) => string | null = botRepoKey,
   readsEverywhere: (botId: string) => boolean = botReadsEverywhere,
   visibleToBot: (botId: string) => (f: Fact) => boolean = factVisibleToBot,
+  rooms: () => Pick<RoomWriter, 'threadReader' | 'readsGeneral'> | null = getRoomWriter,
 ): Promise<FactPollResult | FactoryRefusal> {
   if (!ctx?.bot && ctx?.operator !== true) return refuse('forbidden', 'fact.poll is for bots and the operator');
   if (!log) return refuse('unavailable', 'the fact log is not running');
@@ -118,6 +112,8 @@ export async function handleFactPoll(
   // A bot outside a guest-sourced wake reads no fact that may carry a
   // guest's words; judged again after a blocking wait, like the scope.
   let visible = ctx.bot ? visibleToBot(ctx.bot.botId) : (): boolean => true;
+  const othersOf = (bot: { botId: string; workspaceId: string }): (f: Fact) => boolean => ofOthersThreads(bot.botId, rooms(), { workspaceId: bot.workspaceId, threadId: runningWakeThread(resolveRoomPorts(), bot.botId) });
+  let others = ctx.bot ? othersOf(ctx.bot) : (): boolean => false;
   const ownWorkspace = ctx.bot?.workspaceId;
   const ownRepo = ctx.bot ? repoOfBot(ctx.bot.botId) : null;
   // The island holds for every bot, the Coordinator's every-workspace read
@@ -127,7 +123,7 @@ export async function handleFactPoll(
     || (!!ownWorkspace && f.workspaceId === ownWorkspace)
     || (ownRepo !== null && f.repoKey !== undefined && normalizeRepoKey(f.repoKey) === ownRepo)
   ) && (!ownWorkspace || factInIsland(ownWorkspace, f)) && (!kinds || kinds.has(f.kind)) && visible(f)
-    && (!ctx.bot || (!ofAnothersDm(f, ctx.bot.botId) && (factAddressee(f) ?? ctx.bot.botId) === ctx.bot.botId));
+    && (!ctx.bot || ((factAddressee(f) ?? ctx.bot.botId) === ctx.bot.botId && !others(f)));
 
   let r = log.readWhere(since, match, limit);
   if (r.facts.length === 0 && blockMs > 0 && !ctx.signal?.aborted) {
@@ -149,6 +145,7 @@ export async function handleFactPoll(
     if (ctx.bot) {
       everything = readsEverywhere(ctx.bot.botId);
       visible = visibleToBot(ctx.bot.botId);
+      others = othersOf(ctx.bot);
     }
     r = log.readWhere(after, match, limit);
   }
