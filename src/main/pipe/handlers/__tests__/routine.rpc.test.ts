@@ -124,6 +124,16 @@ describe('a routine that a changed page starts', () => {
     expect(await earlier.call(ROUTINE_RPC.set, on(PAGE, { clientRoutineId: 'k-2' }), bot)).toMatchObject({ ok: true, routine: { schedule: { url: PAGE } } });
   });
 
+  it('where the words it watches for come from is recorded, also of one that goes on the card', async () => {
+    startConversation(A, { tainted: false, signedIn: false });
+    const from: string[] = [];
+    const r = rig({ said: PAGE, proposed: [], readFolder: false, savingFrom: (_b, text) => { from.push(text); return true; } });
+    const watching = (url: string, words: Record<string, unknown>) => r.call(ROUTINE_RPC.set, { ...on(url), schedule: { ...on(url).schedule, ...words } }, bot);
+    expect(await watching(PAGE, { word: ' In  stock ' })).toMatchObject({ ok: true });
+    expect(await watching('https://example.com/other', { part: 'Prices' })).toMatchObject({ ok: true, pending: true });
+    expect(from).toEqual(['Notices', 'Tell me of each.', 'In stock', 'Notices', 'Tell me of each.', 'Prices']);
+  });
+
   it('a bot\'s list of its routines says how the watch stands, and none of the page\'s words', async () => {
     const r = rig({ said: PAGE, proposed: [], readFolder: false });
     startConversation(A, { tainted: false, signedIn: false });

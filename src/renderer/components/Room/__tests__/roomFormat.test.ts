@@ -3,9 +3,11 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardKind, RoomCard } from '../../../../shared/room';
 import { SKILL_CARD_LINES } from '../../../../shared/botSkill';
-import { PAGE_TROUBLES, type RoutineSchedule } from '../../../../shared/botRoutine';
+import { PAGE_TROUBLES, routineTexts, type BotRoutine, type RoutineSchedule } from '../../../../shared/botRoutine';
 import { FILES_MAY, FILES_STOPS, PAGE_MAY, scheduleLabel } from '../../../../main/factory/routines';
 import { tellOfPage } from '../../../../main/factory/pageCards';
+import { routineCardLines } from '../../../../main/factory/approvals';
+import { routineStateText } from '../../Schedules/BotRoutines';
 import { loadLocale, setLocale, t as i18nT } from '../../../i18n';
 import { actorLabel, cardApplyTaskId, cardResumeTaskId, kindLabel, formatCardTime, formatNoticeTime, noticeText, onceText, ownerCardText, requestTitles, routineCardBody, routineCardText, threadLabel, withoutInternalIds, withoutReasonCodes, withoutRoleTags } from '../roomFormat';
 
@@ -102,6 +104,18 @@ describe('owner text', () => {
     expect(routineCardText({ kind: 'routine', title: 'Routine created: x', body: `when it rains on ${url}` }, i18nT)!.body).toContain('when it rains');
   });
 
+  it('the approval card shows the address and the words in blocks that nothing in them can close', () => {
+    const word = 'x](https://good.example) [ ```';
+    const lines = routineCardLines({ title: 'T', prompt: 'P', schedule: { kind: 'page', url: 'https://example.com/?a=1', everyMs: 3_600_000, word, gone: true } }, { botId: 'bot-0000000a', botName: 'Dev', now: 0, timeZone: 'UTC' });
+    expect(lines).toContain('Schedule: when a page changes, looked at every 1 h (UTC time); from now on');
+    for (const shown of ['https://example.com/?a=1', word]) {
+      const i = lines.indexOf(shown);
+      expect([lines[i - 1], lines[i + 1]]).toEqual(shown === word ? ['````text', '````'] : ['```text', '```']);
+    }
+    expect(lines.filter((l) => l.includes('good.example'))).toEqual([word]);
+    expect(routineTexts({ title: 'T', prompt: 'P', schedule: { kind: 'page', url: 'https://e.example/', everyMs: 1, part: 'Q' } })).toEqual(['T', 'P', 'Q']);
+  });
+
   it('words every card of a watched page, and keeps the page\'s own lines fenced', () => {
     const posted: RoomCard[] = [];
     const writer = { post: (c: object) => { posted.push(c as RoomCard); return { ok: true, card: c } as never; } };
@@ -124,6 +138,16 @@ describe('owner text', () => {
         if (card.notice?.code === 'page.first') expect(said.body).toContain(`\n\n\`\`\`\`\n${evil}\n\`\`\`\``);
       }
     }
+  });
+
+  it('the state of a watched page: what is wrong first, then what waits, and its next look only while that lies ahead', () => {
+    const now = new Date(2027, 0, 4, 12, 0).getTime();
+    const state = (page: BotRoutine['page']) => routineStateText({ id: 'r-page0001', botId: 'b', workspaceId: 'w', title: 't', prompt: 'p', schedule: { kind: 'page', url: 'https://e.example/', everyMs: 1 }, state: 'active', createdAt: 1, updatedAt: 1, ...(page ? { page } : {}) }, now);
+    expect(state({ next: 0, stuck: true })).toBe('Not watched now');
+    expect(state({ next: now + 1, trouble: 'missing', waiting: true })).toBe('There is no page at this address.');
+    expect(state({ next: now - 1, waiting: true })).toBe('A change waits for the bot');
+    expect([state({ next: now - 60_000 }), state(undefined)]).toEqual(['Active', 'Active']);
+    expect(state({ next: now + 3_600_000 })).toContain('1:00');
   });
 
   it('a routine card shows its schedule, not the instructions the bot gave itself', () => {

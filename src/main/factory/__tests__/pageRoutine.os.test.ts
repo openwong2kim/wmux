@@ -45,7 +45,7 @@ afterEach(async () => {
 
 const ticks = async (n = 12): Promise<void> => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
 
-interface Site { text: string; cut?: boolean }
+interface Site { text: string; cut?: boolean; down?: string }
 type During = (o: { prompt: string; say: (title: string) => void; runtime: BotRuntime; botId: string }) => Promise<BrainEvent[] | void> | BrainEvent[] | void;
 /** What a bot does that tells its owner of each new line. */
 const tells: During = ({ prompt, say }) => {
@@ -101,7 +101,7 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
     posted: (id, dueAts) => pageToldBy(rooms, routines.get(id), dueAts),
     tell: (id, what) => { const r = routines.get(id); if (r) tellOfPage(rooms, r, bots.get(r.botId)?.name ?? r.botId, what); },
     secret: (url) => url.includes('hunter2'), now: () => clock,
-    fetch: (async () => ({ ok: true, page: { url: URL_, title: 'T', text: site.text, cut: site.cut === true, links: [] } })) as never as typeof fetchWebPage,
+    fetch: (async () => (site.down ? { ok: false, reason: 'x', code: site.down } : { ok: true, page: { url: URL_, title: 'T', text: site.text, cut: site.cut === true, links: [] } })) as never as typeof fetchWebPage,
   });
   const routines: RoutineStore = new RoutineStore({
     file: routinesPath(home), now: () => clock, bots: () => bots, wakes: () => queue, factLog: () => null, rooms: () => rooms,
@@ -346,6 +346,68 @@ describe('a routine that a changed page starts', () => {
     await r.off();
     const again = await boot(home, { text: 'A' });
     expect(again.routines.get(id)).toMatchObject({ state: 'paused', paused: { reason: 'web' }, schedule: { kind: 'page', url: URL_, word: 'Sold out', gone: true } });
+  });
+
+  it('a second reason it cannot be read is a second card, also right after the first', async () => {
+    const site: Site = { text: 'A\nSold out', down: 'timeout' };
+    const r = await boot(path.join(dir, 'home'), site);
+    await begin(r, { word: 'Sold out', gone: true });
+    delete site.down;
+    site.cut = true;
+    await r.live(2 * HOUR, 20 * MIN);
+    expect(r.cards().flatMap((c) => (c.notice?.code === 'page.unreadable' ? c.notice.args?.why ?? [] : []))).toEqual(['timeout', 'long']);
+  });
+
+  it('what a newer wmux keeps of a page is said once, not after each start', async () => {
+    const home = path.join(dir, 'home');
+    const site: Site = { text: 'A' };
+    const r = await boot(home, site);
+    const { id } = await begin(r);
+    await r.off();
+    fs.writeFileSync(path.join(home, 'factory', 'page-watch', `${id}.json`), JSON.stringify({ version: 2 }));
+    for (let i = 0; i < 3; i++) {
+      const next = await boot(home, site);
+      await next.live(5 * MIN, MIN);
+      expect(next.cards().filter((c) => c.notice?.args?.why === 'newer'), `start ${i}`).toHaveLength(1);
+      await next.off();
+    }
+  });
+
+  it('words that a failed try was given and no turn told are told later, when the next try may not run', async () => {
+    const site: Site = { text: 'A\nB' };
+    let first = true;
+    const r = await boot(path.join(dir, 'home'), site, { during: (o) => {
+      if (!first) return tells(o);
+      first = false;
+      r.bots.update(o.botId, { web: false });
+      return [{ type: 'error', message: 'boom' }];
+    } });
+    const { botId, id } = await begin(r);
+    site.text = 'A\nB\nNews';
+    await r.live(2 * HOUR, PAGE_WATCH.CONFIRM_MS);
+    expect([r.told(), r.routines.get(id)?.paused?.reason]).toEqual([[], 'web']);
+    // Only the owner takes it up again.
+    expect(r.routines.pause({ kind: 'bot', botId, workspaceId: 'ws-1' }, id, false)).toMatchObject({ ok: false, code: 'not_authorized' });
+    r.bots.update(botId, { web: true });
+    expect(r.routines.pause({ kind: 'owner' }, id, false).ok).toBe(true);
+    await r.live(3 * HOUR, 30 * MIN);
+    expect(r.told()).toEqual(['News']);
+  });
+
+  it('cards that cannot be read when its turn begins do not park the bot', async () => {
+    const site: Site = { text: 'A\nB' };
+    const r = await boot(path.join(dir, 'home'), site);
+    const { botId } = await begin(r);
+    site.text = 'A\nB\nNews';
+    await r.live(HOUR, HOUR);
+    const deps = (r.watch as unknown as { deps: { posted: unknown } }).deps;
+    const posted = deps.posted;
+    deps.posted = () => { throw new Error('the room\'s cards cannot be read'); };
+    await r.live(4 * PAGE_WATCH.CONFIRM_MS, PAGE_WATCH.CONFIRM_MS);
+    expect([r.turns(), r.bots.get(botId)?.parked]).toEqual([0, undefined]);
+    deps.posted = posted;
+    await r.live(3 * HOUR, 30 * MIN);
+    expect(r.told()).toEqual(['News']);
   });
 
   it('Run now looks now and starts no turn by itself', async () => {

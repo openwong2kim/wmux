@@ -800,6 +800,32 @@ describe('the owner\'s routines', () => {
   });
 });
 
+describe('a routine that a changed page starts', () => {
+  const page = { id: 'r-page00001', botId: 'bot-00000gone', workspaceId: 'ws-1', title: 'Notices', prompt: 'Tell me.', schedule: { kind: 'page', url: 'https://example.com/a', everyMs: HOUR, word: 'In stock' }, state: 'active', createdAt: 1, updatedAt: 1 };
+  it('goes with its bot, also when an older wmux deleted that and nothing else is due', () => {
+    const r = rig();
+    fs.mkdirSync(path.dirname(routinesPath(dir)), { recursive: true });
+    fs.writeFileSync(routinesMorePath(dir), JSON.stringify({ version: 1, routines: [page] }));
+    const store = r.make();
+    store.load();
+    expect(store.list()).toHaveLength(1);
+    const n = r.timers.length;
+    store.start();
+    expect(r.timers.length).toBe(n + 1);
+    r.timers.at(-1)!.fn();
+    expect(store.list()).toEqual([]);
+  });
+
+  it('the words it watches for count as words of its own, as the title and the prompt do', () => {
+    const r = rig();
+    fs.mkdirSync(path.dirname(routinesPath(dir)), { recursive: true });
+    fs.writeFileSync(routinesMorePath(dir), JSON.stringify({ version: 1, routines: [{ ...page, botId: A }] }));
+    const store = r.make();
+    store.load();
+    expect(store.textsOf(A)).toEqual(['Notices', 'Tell me.', 'In stock']);
+  });
+});
+
 describe('a daily routine when the time zone changes', () => {
   afterEach(restoreTimeZone);
   // Each zone change at a time in UTC, January 2027.
