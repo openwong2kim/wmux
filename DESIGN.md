@@ -3173,8 +3173,10 @@ flat fill, one control (owner decision 2026-12-31). Sizes and gaps are the
   says "Read to the end": one press loads the rest and goes there, then the same
   button is Allow, after the press delay again. The end counts for a request too
   long for the card, a red one, a connector call, a permissions request, a
-  change of several files, a command with more than its usual options, one that
-  is not known to be complete, and a text with hidden characters or a wide gap;
+  change of several files, a command or an edit with more than its usual
+  options, one that is not known to be complete, a text with hidden characters
+  or a wide gap, and any request where the card has room for fewer than six
+  lines;
   the notes and warnings always have to be on the screen. A failed load is one
   line above the buttons and "Try again" on the button. Deny never moves. A request that
   may not be complete says why. Details holds the folder and the keys. Orange is
