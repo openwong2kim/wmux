@@ -166,7 +166,7 @@ describe('CodexDriver', () => {
     await t.driver.stop();
   });
 
-  it('declines file changes it cannot read or list in full, and shows a move\'s destination', async () => {
+  it('asks about many files at once, declines file changes it cannot read, and shows a move\'s destination', async () => {
     const t = setup();
     await t.running();
     const update = (path: string) => ({ path, kind: { type: 'update', move_path: null }, diff: DIFF });
@@ -176,12 +176,16 @@ describe('CodexDriver', () => {
     t.fake.request(20, 'item/fileChange/requestApproval', { itemId: 'many' });
     t.fake.request(21, 'item/fileChange/requestApproval', { itemId: 'odd' });
     t.fake.request(22, 'item/fileChange/requestApproval', { itemId: 'mv' });
-    await until(() => t.fake.replies(20).length > 0 && t.fake.replies(21).length > 0 && t.decisions.some((d) => d.requestId === '22'));
-    expect(t.fake.replies(20)[0].result).toEqual({ decision: 'decline' });
+    await until(() => t.fake.replies(21).length > 0 && t.decisions.some((d) => d.requestId === '22'));
+    const { request } = askedOf(t, '20');
+    expect(request.text.match(/^Edit .*$/gm)).toEqual(Array.from({ length: 12 }, (_, i) => `Edit /tmp/x/src/some/deeper/folder/file-${i}.ts`));
+    expect(request).toMatchObject({ tool: 'Edit', complete: true });
+    expect(await t.approve('20')).toBe('ok');
+    await until(() => t.fake.replies(20).length === 1);
+    expect(t.fake.replies(20)[0].result).toEqual({ decision: 'accept' });
     expect(t.fake.replies(21)[0].result).toEqual({ decision: 'decline' });
     expect(t.decisions.find((d) => d.requestId === '22')).toMatchObject({ summary: 'a.txt → b.txt +1 −1' });
     expect(t.events.filter((e) => e.type === 'status').map((e) => (e as { text: string }).text)).toEqual([
-      expect.stringContaining('change 12 files at once'),
       expect.stringContaining('cannot read'),
     ]);
     await t.driver.stop();
@@ -193,12 +197,23 @@ describe('CodexDriver', () => {
     t.fake.request(4, 'item/permissions/requestApproval', { itemId: 'p', cwd: '/tmp/x', permissions: { fileSystem: { write: ['/tmp/out'], read: null }, network: null } });
     t.fake.request(5, 'item/permissions/requestApproval', { itemId: 'q', cwd: '/tmp/x', permissions: { fileSystem: { write: ['/tmp/out'] }, macos: { accessibility: true } } });
     t.fake.request(6, 'item/permissions/requestApproval', { itemId: 'r', cwd: '/tmp/x', permissions: { fileSystem: { write: [`/${'d'.repeat(250)}`] } } });
-    await until(() => t.fake.replies(5).length > 0 && t.fake.replies(6).length > 0);
-    expect(t.decisions).toEqual([expect.objectContaining({ requestId: '4', toolName: 'Permissions', summary: 'write /tmp/out' })]);
+    t.fake.request(7, 'item/permissions/requestApproval', { itemId: 's', cwd: '/tmp/x', permissions: { fileSystem: { read: Array.from({ length: 300 }, (_, i) => `/${'d'.repeat(8_000)}/${i}`) } } });
+    await until(() => t.fake.replies(5).length > 0 && t.fake.replies(7).length > 0);
+    expect(t.decisions).toEqual([
+      expect.objectContaining({ requestId: '4', toolName: 'Permissions', summary: 'write /tmp/out' }),
+      // A long one is asked as well: the card has all of it, the row's title its beginning.
+      expect.objectContaining({ requestId: '6', request: expect.objectContaining({ text: `write /${'d'.repeat(250)}`, complete: true }) }),
+    ]);
+    const titles = t.events.flatMap((e) => (e.type === 'approval.requested' ? [e.title] : []));
+    expect(titles).toEqual(['Grant permissions for this turn: write /tmp/out', `Grant permissions for this turn: write /${'d'.repeat(193)}…`]);
+    // Past the limit of every request it is refused, and says why.
+    expect(t.fake.replies(7)[0].result).toEqual({ permissions: {}, scope: 'turn' });
+    expect(t.events.at(-1)).toEqual({ type: 'status', text: 'Codex asked for more permissions and was refused (it is too long to show).' });
     expect(t.fake.replies(5)[0].result).toEqual({ permissions: {}, scope: 'turn' });
-    expect(t.fake.replies(6)[0].result).toEqual({ permissions: {}, scope: 'turn' });
     expect(await t.approve('4')).toBe('ok');
+    expect(await t.approve('6')).toBe('ok');
     await tick(10);
+    expect(t.fake.replies(6)[0].result).toEqual({ permissions: { fileSystem: { write: [`/${'d'.repeat(250)}`] } }, scope: 'turn' });
     expect(t.fake.replies(4)[0].result).toEqual({ permissions: { fileSystem: { write: ['/tmp/out'] } }, scope: 'turn' });
     expect(permissionsCard({ network: { enabled: true } })).toEqual({ ok: true, summary: 'network on', lines: ['network on'], grant: { network: { enabled: true } } });
     await t.driver.stop();

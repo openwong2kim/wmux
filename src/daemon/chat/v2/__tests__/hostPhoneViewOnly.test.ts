@@ -92,8 +92,8 @@ async function chat(driver: ChatV2Driver) {
   const record = () => registry.list().pending.find((r) => r.sessionId === PANE);
   const card = () => made.sessionForPane(PANE)?.blocks.find((b) => b.approval)?.approval;
   const sessionCards = () => (made.sessionForPane(PANE)?.blocks ?? []).flatMap((b) => (b.approval ? [b.approval] : []));
-  const desktop = (requestId: string, decision: 'allow' | 'deny') =>
-    made.call('answer', { paneId: PANE, chatSessionId, requestId, decision, digest: card()?.request?.digest }, 'main');
+  const desktop = (requestId: string, decision: 'allow' | 'deny', digest = card()?.request?.digest) =>
+    made.call('answer', { paneId: PANE, chatSessionId, requestId, decision, digest }, 'main');
   const shown = () => registry.nativeRequestText(record()?.id ?? '');
   const decline = () => registry.resolve({ id: record()?.id ?? '', resolvedBy: 'device Phone (d1)', decision: 'deny', terminalPromptDecline: TERMINAL_PROMPT_WEB_DECLINE });
   /** The two ways a phone allows: its Yes and its form. */
@@ -434,6 +434,34 @@ describe('a chat permission on the phone', () => {
     expect(t.shown()).toBe('Write a.txt, 1 line, new file\nMove old.txt to b.txt, +1 −1, replaces the file\nDelete c.txt, 2 lines');
     expect(t.record()).toMatchObject({ channel: 'native-rpc', summary: 'Write a.txt, 1 line, new file ↵ Move old.txt to b.txt, +1 −1, replaces the file ↵ Delete c.txt, 2 lines' });
     expect(t.record()).not.toHaveProperty('risk');
+  });
+
+  it('shows a phone a set of many files, and past its own limit leaves the allow to the desktop', async () => {
+    const fake = new FakeCodex();
+    const t = await chat(new CodexDriver({ command: 'codex', backend: fake.backend() }));
+    const ask = async (id: number, count: number) => {
+      const changes = Array.from({ length: count }, (_, i) => ({ path: `${dir}/src/file-${i}.ts`, kind: { type: 'add' }, diff: 'x\n' }));
+      fake.note('item/started', { item: { type: 'fileChange', id: `fc_${id}`, status: 'inProgress', changes } });
+      fake.request(id, 'item/fileChange/requestApproval', { itemId: `fc_${id}` });
+      await until(() => !!t.record() && t.sessionCards().length === id);
+      t.clock.now += 2_000;
+    };
+    await ask(1, 40);
+    expect(t.shown()?.split('\n')).toEqual(Array.from({ length: 40 }, (_, i) => `Write src/file-${i}.ts, 1 line, new file`));
+    expect(t.record()?.channel).toBe('native-rpc');
+    expect(t.record()?.summary).toHaveLength(201);
+    expect((await t.phone())[0]).toMatchObject({ ok: true });
+    await until(() => !t.record());
+
+    await ask(2, 3_000);
+    expect(t.record()?.channel).toBe('none');
+    expect(t.shown()?.endsWith('…')).toBe(true);
+    const asked = t.sessionCards()[1];
+    expect(asked?.request).toMatchObject({ complete: true });
+    expect(asked?.request?.bytes).toBeGreaterThan(asked?.request?.text.length ?? 0);
+    expect(await t.desktop('2', 'allow', asked?.request?.digest)).toEqual({ ok: true });
+    await until(() => fake.replies(2).length === 1);
+    expect(fake.replies(2)[0].result).toEqual({ decision: 'accept' });
   });
 
   it.each([[null, false], ['/srv', true]])('a Codex file change with grantRoot %s: view-only is %s', async (grantRoot, viewOnly) => {
