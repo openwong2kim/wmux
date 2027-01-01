@@ -198,9 +198,10 @@ const FREE_TEXT_OPTION = /^\s*(?:❯\s*)?\d{1,2}\.\s+(?:\[[^\]]*\]\s*)?Type some
 const PICKER_HINT = /^\s*(?:enter to (?:select|submit|confirm) · |↑\/↓ to navigate · |←\/→ to switch · |space to toggle · |esc to cancel\s*$)/i;
 /** Under the free-text row: a multi-select's Submit row, the rule, the chat row, then the hint. */
 const HINT_WITHIN_ROWS = 4;
-const PICKER_RULE = /^─{10,}\s*$/;
+/** The picker's top rule, some of it perhaps unseen. */
+const PICKER_RULE = /^(?=(?: *─){10})[─ ]+$/;
 /** The picker's tab bar or `Ask` header. */
-const PICKER_HEAD = /^(?:←? *[☐☒] |\s*Ask\b)/;
+const PICKER_HEAD = /^(?:←? *[☐☒] | {2}Ask(?: · | {2}))/;
 
 /**
  * Are the question and its options the last ones on the grid? The free-text row,
@@ -222,8 +223,10 @@ function questionDrawnLast(rows: readonly string[], record: ApprovalRequest): bo
   let start = first;
   while (start > 0 && !PICKER_RULE.test(rows[start - 1]!)) start--;
   let question = rows.slice(start, first);
-  if (PICKER_HEAD.test(question[0] ?? '')) question = question.slice(Math.max(1, question.findIndex((row) => !row.trim())));
-  const drawn = question.map((row) => row.replace(/^\s*│/, '')).join('').replace(/\s+/g, '');
+  // Under the rule comes the header, then a blank row. With the rule off the
+  // screen, the first row may be either: only one that looks like a header is.
+  if (start > 0 || PICKER_HEAD.test(question[0] ?? '')) question = question.slice(Math.max(1, question.findIndex((row) => !row.trim())));
+  const drawn = question.map((row) => row.replace(/^\s*│/, '')).join('').replace(/\s+/g, '').replace(/…$/, '');
   const asked = askedText(record);
   // A card's question is cut at MAX_QUESTION_CHARS.
   return (record.question ?? '').length >= MAX_QUESTION_CHARS ? drawn.startsWith(asked) : drawn === asked;
@@ -2706,7 +2709,9 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       const evidence = this.soleEvidence(record.sessionId);
       if (!evidence || !sameCall(evidence)) return 'call';
       if (call.promptId && evidence.promptId && evidence.promptId !== call.promptId) return 'call';
-      // A plan's transcript call may hold no input: then only that very one.
+      // A plan's transcript call may hold no input: then the first one seen with
+      // this hook's plan pending, and only that very one from then on.
+      if (!call.leftOutId && call.name === 'ExitPlanMode' && pending && planLeftOut(pending)) call.leftOutId = pending.id;
       if (call.leftOutId ? pending?.id !== call.leftOutId : pending && !sameCall(pending)) return 'call';
     }
     if (live.mark.incarnation !== identity.mark.incarnation || live.mark.keyInputRevision !== identity.mark.keyInputRevision) {

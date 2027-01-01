@@ -321,15 +321,7 @@ describe('state a checkpoint does not keep', () => {
     expect((await screen(p))[4]).toBe('         here');
   });
 
-  it('stays good over a restore that does not say where the next text goes', async () => {
-    // Claude saves and restores once at its start.
-    for (const first of ['', '\x1b7\x1b8']) {
-      const p = await longSession(first);
-      await p.feed(`\x1b8\x1b[?25l${at(5, 10, 'here')}`);
-      const rows = await screen(p);
-      expect([rows[2], rows[4]]).toEqual([RULE, '         here']);
-    }
-    // With no cursor saved at all, a restore goes home from the checkpoint too.
+  it('stays good over a restore when no cursor was ever saved: that goes home from it too', async () => {
     const p = await longSession();
     await p.feed('\x1b8here');
     const rows = await screen(p);

@@ -227,10 +227,12 @@ describe('a plan the transcript wrote without its text', () => {
     expect(t.h.writes).toEqual([]);
   });
 
-  it('is answered while that call is the one waiting', async () => {
-    const t = make({ rows }, { id: 'toolu_01', name: 'ExitPlanMode', input: {}, unanswered: 1 });
+  it.each([['from the start', true], ['only once the card is there', false]])('is answered while that call waits, in the transcript %s', async (_when, early) => {
+    const call = { id: 'toolu_01', name: 'ExitPlanMode', input: {}, unanswered: 1 };
+    const t = make({ rows }, early ? call : null);
     const record = await ask(t, 'ExitPlanMode', { plan });
     t.h.now += 3_000;
+    t.h.pending = call;
     expect(await approvePlan(t, record)).toMatchObject({ ok: true });
     expect(t.h.writes).toEqual(['2']);
   });
@@ -433,10 +435,11 @@ describe('an older question still pending under a permission dialog', () => {
 
   it.each([
     ['a row under its key hint', [...ASKED.slice(0, ASKED.findIndex((row) => row.startsWith('Enter to select')) + 1), '  something new']],
+    ['unseen cells in its rule and its header', [...ASKED.map((row, i) => (ASKED[i + 1]?.includes('☐') ? row.replace('─'.repeat(20), ' '.repeat(20)) : row.replace(/☐/g, ' '))), '  something new']],
     ['an unseen cell in its key hint', ASKED.map((row) => row.replace('Esc to cancel', 'Esc to  ancel'))],
   ])('can be cancelled, but not answered, with %s', async (_what, rows) => {
     expect(parseAskPicker(rows)).toBeNull();
-    expect((await answerOver(rows, 'approve')).writes).toEqual([]);
+    expect(await answerOver(rows, 'approve')).toMatchObject({ result: { ok: false, reason: 'prompt-changed' }, writes: [] });
     expect(await answerOver(rows, 'deny')).toMatchObject({ result: { ok: true }, writes: ['\x1b'] });
   });
 
@@ -473,6 +476,13 @@ describe('an older question still pending under a permission dialog', () => {
       [...without, 'Use the arrows to navigate the list, or press Esc to cancel'],
       [...without, 'one', 'two', 'three', ASKED[hint]!, 'four'],
     ]) expect(await answerOver(rows, 'deny')).toMatchObject({ result: { ok: false, reason: 'prompt-changed' }, writes: [] });
+  });
+
+  it.each(['Ask which team first?', 'Which one should I use…'])('is cancelled in a short pane when it reads "%s"', async (question) => {
+    const at = ASKED.findIndex((row) => row === 'Which size?');
+    const rows = [question, ...ASKED.slice(at + 1)];
+    expect(parseAskPicker(rows)).toBeNull();
+    expect(await answerOver(rows, 'deny', { question })).toMatchObject({ result: { ok: true }, writes: ['\x1b'] });
   });
 
   it('is cancelled with an empty line in its question', async () => {
