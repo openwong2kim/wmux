@@ -5,7 +5,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BotProfile } from '../../../shared/bot';
 import { MEMORY_TIDY_LIMITS } from '../../../shared/botMemoryTidy';
 import { clearMemory, forgetMemoryOfRemovedBots, memoryFile, parseEntries, readTidyInput, readTidyRow, removeMemoryEntry, serializeEntries, tidyRowFile, undoTidyRun, updateMemory } from '../botMemory';
@@ -73,6 +73,33 @@ afterEach(() => {
 });
 
 describe('a tidy-up run', () => {
+  it('bots turned off during the pass: the next tick runs again', async () => {
+    writeNotes(NOTES);
+    let on = true;
+    const after = vi.fn(async () => undefined);
+    const two = [profile(), profile({ id: 'bot-0000000b' })];
+    const { r, asked } = runner({ bots: () => two, factoryOn: () => on, after, ask: async () => { on = false; return MERGE; } });
+    await r.tick();
+    on = true;
+    after.mockClear();
+    await r.tick();
+    expect(after).toHaveBeenCalledTimes(1);
+    expect(asked).toHaveLength(0);
+  });
+
+  it('leaves notes a waiting digest speaks of, and runs what follows a tick after every bot, before the next tick', async () => {
+    writeNotes(NOTES);
+    const order: string[] = [];
+    let held = true;
+    const { r, asked } = runner({ held: () => held, after: async () => { order.push(`after ${asked.length}`); } });
+    await r.tick();
+    expect(asked).toHaveLength(0);
+    expect(await r.runNow(BOT)).toMatchObject({ ok: false });
+    held = false;
+    await Promise.all([r.tick(), r.tick()]);
+    expect(order).toEqual(['after 0', 'after 1']);
+  });
+
   it('applies the answer, keeps one undo row, posts the card, and undo gives the notes back', async () => {
     writeNotes(NOTES);
     const { r, posted, asked } = runner();

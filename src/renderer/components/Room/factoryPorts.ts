@@ -207,6 +207,9 @@ export interface FactorySettingsView {
   planConsent?: BotsPlanConsent;
   /** How Claude (SDK) bots sign in (absent: the subscription). */
   claudeAuth?: ClaudeAuthMode;
+  /** The bots propose what to remember at night (absent:
+   *  shared/factorySettings.ts memoryDigestOn's default). */
+  memoryDigest?: boolean;
 }
 
 export interface FactorySettingsPort {

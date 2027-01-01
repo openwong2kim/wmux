@@ -11,11 +11,13 @@
 //   lastNight   the local date of the last night that ran
 //   skipUntil   after a usage limit or sign-in trouble, no try before this
 //   readTo      per bot: messages and items up to here were read
-//   waiting     the lines the owner has not answered, for a day. They name
-//               their message and the entry they change (by hash), and quote
-//               neither: what the owner removes stays nowhere else
+//   waiting     the lines the owner has not answered, for a day, and the card
+//               that asks. They name their message and the entry they change
+//               (by hash), and quote neither: what the owner removes stays
+//               nowhere else (botMemoryDigestCard.ts)
 //   skipped     hashes of lines the owner said no to, for 30 days
-//   pausedUntil no digest before this
+//   skips       cards in a row with nothing saved
+//   pausedUntil after SKIPS of them, no digest before this
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -87,6 +89,9 @@ export function digestSources(bot: Pick<BotProfile, 'id'>, cards: readonly RoomC
 
 /** A waiting line: its entry by hash, its source by name. */
 export interface WaitingLine {
+  id: string;
+  /** skipHash of the line as proposed. */
+  h: string;
   botId: string;
   op: DigestOp;
   target: MemoryTarget;
@@ -96,13 +101,18 @@ export interface WaitingLine {
   at: number;
 }
 
+/** The card that asks, and the bot whose 1:1 it is in. */
+export interface DigestCardRef { workspaceId: string; id: string; botId: string }
+
 export interface DigestState {
   version: 1;
   lastNight?: string;
   skipUntil?: number;
   pausedUntil?: number;
   readTo?: Record<string, number>;
-  waiting?: { at: number; lines: WaitingLine[] };
+  /** `saved`: an answer saved some of its lines already. */
+  waiting?: { at: number; lines: WaitingLine[]; card?: DigestCardRef; saved?: true };
+  skips?: number;
   skipped?: Array<{ h: string; at: number }>;
 }
 
@@ -112,7 +122,7 @@ export const skipHash = (line: Pick<DigestLine, 'op' | 'target' | 'text' | 'entr
 
 const stateFile = (wmuxDir: string): string => path.join(wmuxDir, 'factory', MEMORY_DIGEST_FILENAME);
 
-/** The state, without what is over its time. Missing: none yet. Unreadable or
+/** The state, without the skipped lines over their time. Missing: none yet. Unreadable or
  *  not one: throws, so nothing writes an empty one over it. */
 export function readDigestState(wmuxDir: string, now: number): DigestState {
   let text: string;
@@ -124,11 +134,10 @@ export function readDigestState(wmuxDir: string, now: number): DigestState {
   }
   const raw = JSON.parse(text) as DigestState;
   if (!raw || raw.version !== 1) throw new Error(`${MEMORY_DIGEST_FILENAME} is not a digest state file`);
-  const { waiting, skipped, ...rest } = raw;
+  const { skipped, ...rest } = raw;
   const still = (skipped ?? []).filter((s) => s.at > now - MEMORY_DIGEST_LIMITS.SKIPPED_MS);
   return {
     ...rest,
-    ...(waiting && waiting.at > now - MEMORY_DIGEST_LIMITS.WAIT_MS ? { waiting } : {}),
     ...(still.length > 0 ? { skipped: still } : {}),
   };
 }

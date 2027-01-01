@@ -49,6 +49,8 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
   'src/main/factory/BotRuntime.ts#BotRuntime.sweepLimitParks': { kind: 'one-workspace', why: 'each bot\'s own park; reads nothing of another' },
   'src/main/ipc/handlers/botPackage.handler.ts#createBotPackageHandlers': { kind: 'owner', why: 'main window only: marks the bots found in OpenClaw and Hermes as already brought over or used by a bot here; sends only those bots\' id and name' },
   'src/main/pipe/handlers/memory.rpc.ts#createTidyRunner': { kind: 'one-workspace', why: 'listEnabled leaves out guest workspaces; each bot\'s tidy-up reads only its own notes' },
+  'src/main/pipe/handlers/memory.rpc.ts#createDigestRunner': { kind: 'guest-skip', why: 'listEnabled leaves out guest workspaces, and the run skips one again before each call (botMemoryDigestRun.ts stillTakes); each bot\'s call reads only the owner\'s own messages in its 1:1, never a guest\'s card (digestMessages)' },
+  'src/main/pipe/handlers/memory.rpc.ts#createDigestCard': { kind: 'owner', why: 'the workspaces to look for main\'s own card in, to close one that asks nothing any more; nothing of the list is shown or handed to a bot' },
   'src/main/factory/folderChangeModule.ts#changes': { kind: 'owner', why: 'the owner\'s cards after a start: each change a bot proposed has its open card in that bot\'s 1:1; nothing of the list is shown or handed to a bot' },
   'src/main/pipe/handlers/workFolder.rpc.ts#start': { kind: 'owner', why: 'the owner\'s settings, main window only: where the bots\' work folders are, so that a reset keeps workers out of every one, a guest workspace\'s too; shown to nobody' },
   'src/main/factory/botActivityModule.ts#start': { kind: 'owner', why: 'the owner\'s Activity list, main window only: each bot\'s own tasks and their pull requests, kept with that bot\'s usage; nothing of one bot reaches another' },
@@ -119,6 +121,7 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
 };
 
 const ROOM_READ_CALLERS: Record<string, Why> = {
+  'src/main/pipe/handlers/memory.rpc.ts#createDigestCard': { kind: 'owner', why: 'main closes its own cards by id; no text leaves the room' },
   'src/main/pipe/handlers/skill.rpc.ts#closeSkillLine': { kind: 'owner', why: 'main closes its own line by id; no text leaves the room' },
   'src/main/factory/appAsks.ts#AppAsks.run': { kind: 'one-workspace', why: 'whether the asking bot\'s own line about an app stands already' },
   'src/main/factory/appAsks.ts#AppAsks.earlier': { kind: 'one-workspace', why: 'main\'s own answer cards in the asking bot\'s 1:1, for the closed look-up; not the bot' },
