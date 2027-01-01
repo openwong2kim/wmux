@@ -28,8 +28,9 @@ export type RoutineWeb = OwnerAddresses | { tooMany: string } | undefined;
 
 export const WEB_ADDRESS_LIMITS = { SEEN: 2_000, OWNER: 200, ROUTINE: 20, CUT: 30, CONVERSATIONS: 200 } as const;
 
-/** `near`: same-site links on a page whose path the bot composed. */
-interface Book { hosts: Set<string>; urls: Set<string>; seen: Set<string>; near: Set<string>; cut: Set<string> }
+/** `own`: of `urls`, those in the owner's own words. `near`: same-site links on
+ *  a page whose path the bot composed. */
+interface Book { hosts: Set<string>; urls: Set<string>; own: Set<string>; seen: Set<string>; near: Set<string>; cut: Set<string> }
 const books = new Map<string, Book>();
 
 const bare = (host: string): string => host.replace(/^www\./, '');
@@ -71,7 +72,7 @@ function addressesOf(raw: string, scheme: string): string[] {
 
 /** A message whose words are taken as the owner's own: a short one, naming a
  *  few sites, with nothing quoted. */
-const OWN_WORDS = { CHARS: 500, HOSTS: 3 } as const;
+const OWN_WORDS = { CHARS: 500, HOSTS: 3, LINES: 3 } as const;
 
 /** Every address in a text: its site, and whether it is the site alone. */
 function addressesIn(text: string): { host: string; url: string; front: boolean }[] {
@@ -117,11 +118,34 @@ export function ownerAddresses(text: string): OwnerAddresses {
   return { hosts: own ? [...new Set(addressesIn(text.replace(QUOTED, ' ')).flatMap((a) => (a.front ? [a.host] : [])))] : [], urls: [...new Set(all.map((a) => a.url))] };
 }
 
+/** The head of a mail, or the line above an answered one. */
+const MAIL = /^\s*(?:from|sent|to|cc|subject|date|\ubcf4\ub0b8 ?\uc0ac\ub78c|\ubc1b\ub294 ?\uc0ac\ub78c|\uc81c\ubaa9|\ub0a0\uc9dc|od|do|temat|data|\u53d1\u4ef6\u4eba|\u6536\u4ef6\u4eba|\u4e3b\u9898|\u65e5\u671f)\s*[:\uff1a]|^\s*-{2,}.*(?:original|forwarded|\uc6d0\ubcf8|\uc804\ub2ec)|\bwrote:\s*$/imu;
+
+/** The addresses a message names in the owner's own words: what they quote or
+ *  paste may be somebody else's, who wants it opened. Nothing tells a paste for
+ *  sure, so only a short message of a few lines counts, with no mail in it, and
+ *  of it the first line, or a line that is the address alone. Pure. */
+export function ownAddresses(text: string): string[] {
+  const at = text.split('\n').findIndex((l) => l.trim());
+  if (text.length >= OWN_WORDS.CHARS || text.split('\n').filter((l) => l.trim()).length > OWN_WORDS.LINES || /^\s*[>|]/m.test(text) || MAIL.test(text)) return [];
+  const lines = text.replace(QUOTED, (quoted) => quoted.replace(/[^\n]/g, ' ')).split('\n');
+  return [...new Set(lines.flatMap((l, i) => (i === at || /^\s*\S+\s*$/.test(l) ? addressesIn(l).map((a) => a.url) : [])))];
+}
+
+/** Who wrote an address in the bot's conversation, `message` being what the turn
+ *  runs on: the owner in `own` words, somebody in what they quoted or `pasted`,
+ *  or, as far as is known, the `bot`. */
+export function whoWrote(botId: string, url: string, message: string): 'own' | 'pasted' | 'bot' {
+  const b = book(botId);
+  if (b?.own.has(url) || ownAddresses(message).includes(url)) return 'own';
+  return b?.urls.has(url) || ownerAddresses(message).urls.includes(url) ? 'pasted' : 'bot';
+}
+
 function book(botId: string): Book | null {
   const id = conversationId(botId);
   if (!id) return null;
   const had = books.get(id);
-  const b = had ?? { hosts: new Set(), urls: new Set(), seen: new Set(), near: new Set(), cut: new Set() };
+  const b = had ?? { hosts: new Set(), urls: new Set(), own: new Set(), seen: new Set(), near: new Set(), cut: new Set() };
   // Newest last, so the oldest conversations go first.
   books.delete(id);
   books.set(id, b);
@@ -145,6 +169,7 @@ export function noteOwnerAddresses(botId: string, from: string | OwnerAddresses)
   const a = typeof from === 'string' ? ownerAddresses(from) : from;
   add(b.hosts, a.hosts, WEB_ADDRESS_LIMITS.OWNER);
   add(b.urls, a.urls, WEB_ADDRESS_LIMITS.OWNER);
+  if (typeof from === 'string') add(b.own, ownAddresses(from), WEB_ADDRESS_LIMITS.OWNER);
 }
 
 /** What the wakes of an owner's card say of it: `own` words, or drafted from

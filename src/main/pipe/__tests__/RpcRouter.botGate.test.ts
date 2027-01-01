@@ -5,6 +5,7 @@
 // (the bot lane), whatever clientName the bot's agent host reports. Commander
 // tokens keep their existing behaviour.
 
+import { BOT_TOOL_RPC, PAGE_TURN_TOOLS, SHARED_SURFACE_TOOLS } from '../../../shared/botSurface';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -370,6 +371,50 @@ describe('the look gate: a look around reaches only LOOK_SAFE_RPC', () => {
       off();
       revokeCommanderToken(token);
     }
+  });
+
+  describe('a turn that a changed page started', () => {
+    it('has a decision for each tool there is', () => {
+      expect(Object.keys(PAGE_TURN_TOOLS).sort()).toEqual([...SHARED_SURFACE_TOOLS].sort());
+    });
+    for (const tool of SHARED_SURFACE_TOOLS) {
+      it(`${tool}: ${PAGE_TURN_TOOLS[tool] ? 'allowed' : 'refused'}`, async () => {
+        tracker(() => item({ kind: 'routine', routineId: 'r-1', dueAt: 1, page: true }));
+        const refusals: BotRefusal[] = [];
+        const off = router.onBotRefused((r) => refusals.push(r));
+        const token = mintBotToken(VERIFIER);
+        try {
+          for (const method of BOT_TOOL_RPC[tool]) {
+            router.register(method, async (_params, ctx) => { seen.push({ method, ctx }); return { ok: true }; });
+            const res = await call(method, token);
+            expect(res.ok, method).toBe(PAGE_TURN_TOOLS[tool] === true);
+            if (!res.ok) expect(res.error).toContain('a changed page started this turn');
+          }
+          if (!PAGE_TURN_TOOLS[tool]) expect(refusals.every((r) => r.reason === 'page')).toBe(true);
+        } finally {
+          off();
+          revokeCommanderToken(token);
+        }
+      });
+    }
+
+    it('nor may a wake that comes from such a run; one of another routine may', async () => {
+      router.register('task.fanout.start' as RpcMethod, async () => ({ ok: true }));
+      const facts = item({ kind: 'facts', factIds: ['task.completed:t-1'], trigger: {} } as never);
+      const runningWake = () => ({ item: facts, startedAt: 1 });
+      const taint = new WakeTaint({ facts: () => [], handoff: () => null, taskRow: () => null, runningWake });
+      const token = mintBotToken(VERIFIER);
+      try {
+        for (const [dueAt, ok] of [[7, false], [undefined, true]] as const) {
+          setWakeTaint(taint, runningWake, undefined, () => ({ routineId: 'r-1', wakeId: 'w-run', ...(dueAt === undefined ? {} : { dueAt }) }));
+          expect((await call('task.fanout.start' as RpcMethod, token)).ok, String(dueAt)).toBe(ok);
+        }
+        setWakeTaint(taint, runningWake, undefined, () => { throw new Error('not known'); });
+        expect((await call('task.fanout.start' as RpcMethod, token)).ok).toBe(false);
+      } finally {
+        revokeCommanderToken(token);
+      }
+    });
   });
 
   it('the same bot in an owner turn is not gated by it', async () => {

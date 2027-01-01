@@ -10,7 +10,7 @@
 // English templates (renderer/i18n/locales/en.ts `room.notice.*`) in step:
 // a code the desktop words but this table lacks fails it.
 
-import { PAGE_FIRSTS, PAGE_TROUBLES } from './botRoutine';
+import { PAGE_FIRSTS, PAGE_TROUBLES, PAGE_STUCK, PAGE_UNTOLD } from './botRoutine';
 
 export type PhoneNoticeArgType = 'string' | 'number';
 
@@ -167,7 +167,8 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'page.busy': bodied('page.busy', { routine: 'string' }),
   'page.busyAll': bodied('page.busyAll', { bot: 'string' }),
   'page.anew': bodied('page.anew', { routine: 'string' }),
-  'page.stuck': bodied('page.stuck', { routine: 'string' }),
+  'page.stuck': titled('page.stuck', { routine: 'string', why: 'string' }, PAGE_STUCK.map((w) => `room.notice.page.stuck.${w}`)),
+  'page.untold': titled('page.untold', { routine: 'string', why: 'string' }, PAGE_UNTOLD.map((w) => `room.notice.page.untold.${w}`)),
   'task.failed': titled('task.failed', { title: 'string' }),
   'task.cancelled': titled('task.cancelled', { title: 'string' }),
   'task.stoppedByOwner': titled('task.stoppedByOwner', { title: 'string' }),

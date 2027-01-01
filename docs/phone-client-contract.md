@@ -5480,7 +5480,8 @@ worded (the values listed); a value not listed means the English `title`.
 | `page.busy` | `routine` string | `The page changes often: {routine}` | It woke the bot often enough for that day; what else is new is told with the next wake. |
 | `page.busyAll` | `bot` string | `The pages of {bot} change often` | The same for all pages of a bot together. |
 | `page.anew` | `routine` string | `The page is watched from now on: {routine}` | What was remembered of it was lost. |
-| `page.stuck` | `routine` string | `The page is not watched now: {routine}` | What was found could not be saved or handed over several times in a row. |
+| `page.stuck` | `routine` string, `why` string | `The page is not watched now: {routine}` | `why` in words in `body`, several times in a row: `save` (what was found could not be saved), `queue` (the bot's queue did not take it), `cards` (the room's cards could not be read or written) or `other`. |
+| `page.untold` | `routine` string, `why` string | `Not told by the bot: {routine}` | A change of the page the bot did not tell. `why`: `stopped` (the owner stopped its turn) or `silent` (it said nothing, twice). The address and the new lines follow in `body`, fenced: they are the page's own words. |
 | `task.failed` | `title` string | `Task failed: {title}` | — |
 | `task.cancelled` | `title` string | `Task cancelled: {title}` | — |
 | `task.stoppedByOwner` | `title` string | `Task cancelled · stopped by owner: {title}` | — |

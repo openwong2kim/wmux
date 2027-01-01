@@ -1,12 +1,12 @@
 // ─── What the owner is told of a watched page (pageWatch.ts) ───────────────
 //
 // A card in the 1:1 with the bot, written by main: no bot is woken for it. The
-// one about the first look shows lines of the page, which are somebody else's
+// ones about the first look and about what the bot did not tell show lines of the page, which are somebody else's
 // words: they stand fenced, and the card's mark makes a conversation that reads
 // it count as having read outside text. The notices are worded for the desktop
 // in roomFormat.ts.
 
-import type { BotRoutine, PAGE_FIRSTS, RoutinePageTrouble } from '../../shared/botRoutine';
+import type { BotRoutine, PAGE_FIRSTS, PAGE_UNTOLD, RoutinePageStuck, RoutinePageTrouble } from '../../shared/botRoutine';
 import { dmThreadId, type RoomCard } from '../../shared/room';
 import type { PageTold } from './pageWatch';
 import type { RoomWriter } from './roomWriter';
@@ -29,6 +29,18 @@ export const PAGE_WHY: Readonly<Record<RoutinePageTrouble, string>> = {
   address: 'Its address holds a saved key, or wmux does not open such an address.',
   kept: 'What is remembered of it here cannot be read.',
   newer: 'What is remembered of it is from a newer wmux. This one does not write over it.',
+};
+
+export const PAGE_STUCK_WHY: Readonly<Record<RoutinePageStuck, string>> = {
+  save: 'wmux could not save what it found, several times in a row. Look for free space on the disk; it tries on by itself.',
+  queue: "The bot's queue did not take what is new, several times in a row. It may be full of other work; wmux tries on by itself.",
+  cards: 'The cards of this workspace could not be read or written, several times in a row, so wmux cannot tell what you were told. Look for free space on the disk; it tries on by itself.',
+  other: 'Something went wrong, several times in a row; the wmux log says what. It tries on by itself.',
+};
+/** Above the lines of a change the bot did not tell. */
+export const PAGE_UNTOLD_WHY: Readonly<Record<(typeof PAGE_UNTOLD)[number], string>> = {
+  stopped: 'You stopped the bot before it told you. This is what was new on the page:',
+  silent: 'The bot was woken for it twice and told you nothing. This is what was new on the page:',
 };
 
 type First = (typeof PAGE_FIRSTS)[number];
@@ -61,7 +73,12 @@ export function tellOfPage(writer: Pick<RoomWriter, 'post'> | null, r: BotRoutin
       case 'busy': return { title: `The page changes often: ${routine}`, body: 'It woke the bot often enough for today. What else is new is kept and told with the next wake. Name a part of the page or a word to hear of less.', notice: { code: 'page.busy', args: { routine } } };
       case 'bot_busy': return { title: `The pages of ${bot} change often`, body: 'Together they woke the bot often enough for today. What else is new is kept and told with the next wakes.', notice: { code: 'page.busyAll', args: { bot } } };
       case 'anew': return { title: `The page is watched from now on: ${routine}`, body: 'What was remembered of it was lost. What changed on it before now is not told.', notice: { code: 'page.anew', args: { routine } } };
-      case 'stuck': return { title: `The page is not watched now: ${routine}`, body: 'wmux could not save or hand over what it found, several times in a row. Look for free space on the disk; it tries on by itself.', notice: { code: 'page.stuck', args: { routine } } };
+      case 'stuck': return { title: `The page is not watched now: ${routine}`, body: PAGE_STUCK_WHY[what.why], notice: { code: 'page.stuck', args: { routine, why: what.why } } };
+      case 'untold': return {
+        title: `Not told by the bot: ${routine}`,
+        body: `${PAGE_UNTOLD_WHY[what.why]}\n\n${fenceData([...(r.schedule.kind === 'page' ? [r.schedule.url] : []), '', ...what.some].join('\n'), '')}`,
+        notice: { code: 'page.untold', args: { routine, why: what.why } },
+      };
       case 'first': {
         const first = firstOf(r, what.word);
         const word = r.schedule.kind === 'page' ? r.schedule.word ?? '' : '';
@@ -81,7 +98,7 @@ export function tellOfPage(writer: Pick<RoomWriter, 'post'> | null, r: BotRoutin
     actor: { kind: 'system' },
     ...said,
     refs: { routineId: r.id, botId: r.botId },
-    ...(what.kind === 'first' ? { marks: { botId: r.botId, conversation: `page:${r.id}`, tainted: true as const } } : {}),
+    ...(what.kind === 'first' || what.kind === 'untold' ? { marks: { botId: r.botId, conversation: `page:${r.id}`, tainted: true as const } } : {}),
     // The same card again after a quit is no second one.
     clientPostId: `page:${r.id}:${what.kind}${what.kind === 'unreadable' && LASTING.has(what.why) ? `:${what.why}` : ''}:${what.at}`,
   });

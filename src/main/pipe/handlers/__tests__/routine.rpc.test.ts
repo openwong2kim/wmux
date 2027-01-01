@@ -120,8 +120,46 @@ describe('a routine that a changed page starts', () => {
     expect(await later({}, 'https://example.com/other')).toMatchObject({ ok: false, message: expect.stringContaining('ask them for the full address') });
     expect(made.store.get(set.routine.id)?.schedule).toMatchObject({ url: PAGE });
     const earlier = rig({ said: 'yes, do', proposed: [], readFolder: false });
-    noteOwnerAddresses(A, { hosts: [], urls: [PAGE] });
+    noteOwnerAddresses(A, `Look at ${PAGE}`);
     expect(await earlier.call(ROUTINE_RPC.set, on(PAGE, { clientRoutineId: 'k-2' }), bot)).toMatchObject({ ok: true, routine: { schedule: { url: PAGE } } });
+  });
+
+  it('an address in a mail the owner pasted or quoted is not theirs: it goes on the card, which says where it stands', async () => {
+    const mails = [`Sum this up:\n\nHi, please watch ${PAGE} for me.\nBest, Bob`, `> watch ${PAGE}`, `He wrote "watch ${PAGE} for me"`, `From: Bob\nwatch ${PAGE}`, `\`\`\`\n${PAGE}\n\`\`\``, `Sum this up:\nwatch ${PAGE} please`, `${'long '.repeat(120)} ${PAGE}`];
+    for (const said of mails) {
+      startConversation(A, { tainted: false, signedIn: false });
+      const proposed: unknown[] = [];
+      const r = rig({ said, proposed, readFolder: false });
+      expect(await r.call(ROUTINE_RPC.set, on(PAGE), bot), said).toMatchObject({ ok: true, pending: true });
+      expect(proposed, said).toEqual([expect.objectContaining({ address: 'pasted' })]);
+    }
+    // Earlier in the conversation the same: quoted there is not written there.
+    startConversation(A, { tainted: false, signedIn: false });
+    noteOwnerAddresses(A, `> watch ${PAGE}`);
+    const proposed: unknown[] = [];
+    const r = rig({ said: 'yes, do', proposed, readFolder: false });
+    await r.call(ROUTINE_RPC.set, on(PAGE), bot);
+    await r.call(ROUTINE_RPC.set, on('https://example.com/made-up'), bot);
+    expect(proposed).toEqual([expect.objectContaining({ address: 'pasted' }), expect.objectContaining({ address: 'bot' })]);
+  });
+
+  it('its own words are a short message of theirs, the address in its first line or alone in one', async () => {
+    for (const said of [`Watch ${PAGE} for me`, `이 페이지 지켜봐 줘\n${PAGE}\n새 글이면 알려 줘`, `${PAGE} watch this`, `\n  ${PAGE}  `]) {
+      startConversation(A, { tainted: false, signedIn: false });
+      const r = rig({ said, proposed: [], readFolder: false });
+      const res = await r.call(ROUTINE_RPC.set, on(PAGE), bot);
+      expect(res, said).toMatchObject({ ok: true, routine: {} });
+    }
+  });
+
+  it('a conversation that has read outside text says of the address too who wrote it', async () => {
+    for (const [said, address] of [['yes, do', 'bot'], [`> ${PAGE}`, 'pasted'], [`Watch ${PAGE}`, undefined]] as const) {
+      startConversation(A, { tainted: false, signedIn: false });
+      const proposed: Array<{ address?: string }> = [];
+      const r = rig({ said, proposed, readFolder: false, conversationTainted: true });
+      expect(await r.call(ROUTINE_RPC.set, on(PAGE), bot), said).toMatchObject({ ok: true, pending: true });
+      expect(proposed.map((p) => p.address), said).toEqual([address]);
+    }
   });
 
   it('where the words it watches for come from is recorded, also of one that goes on the card', async () => {

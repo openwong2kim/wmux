@@ -87,6 +87,7 @@ import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
 import type { WakeQueue } from './wakeQueue';
 import { readTimeZone } from '../timeZone';
+import { hidesText } from './actPayload';
 import { ownerAddresses, parseOwnerAddresses, type RoutineWeb, type OwnerAddresses } from './webAddresses';
 import { webAddress } from './webPage';
 import { WAKE_LIMITS, type WakeItem, type WakeState } from '../../shared/wake';
@@ -169,7 +170,7 @@ export const FILES_STOPS: Readonly<Record<RoutineFilesStop, string>> = {
   newer: 'A newer version of wmux keeps the list of its files, and this one does not write over it.',
 };
 export const FILES_MAY = 'In a run it reads only that folder, sees the names in your other connected folders, writes only to you in your 1:1 chat, and changes nothing there without your approval.';
-export const PAGE_MAY = 'wmux opens the page by itself, without signing in, and wakes the bot only when something is new. In such a run the bot has read outside text: it runs no commands, and what it sets up waits for your approval.';
+export const PAGE_MAY = 'wmux opens the page by itself, without signing in, and wakes the bot only when something is new. In such a run the bot has read outside text: it reads the web and its chats, writes only to you in your 1:1, and starts, sets up or changes nothing.';
 const PAGE_WEB_OFF = 'The bot may not use the web any more, so its page is not looked at.';
 /** Something else than the clock starts it, in the 1:1 with the owner. */
 const isWatched = (s: RoutineSchedule): boolean => s.kind === 'files' || s.kind === 'page';
@@ -232,6 +233,7 @@ export function parseSchedule(raw: unknown, minIntervalMs: number = ROUTINE_LIMI
     if (typeof every !== 'number' || !Number.isSafeInteger(every)) return 'everyMs must be a whole number of milliseconds';
     if (every < minIntervalMs) return `a page is looked at at most every ${Math.round(minIntervalMs / 60_000)} minutes`;
     if (every > ROUTINE_MAX_INTERVAL_MS) return 'a page is looked at at least every 30 days';
+    if ([r.part, r.word].some((w) => typeof w === 'string' && hidesText(w))) return 'part and word are words as they stand on the page, with no characters that do not show';
     const words = (v: unknown): string | undefined => (v === undefined ? undefined : oneLine(v, ROUTINE_LIMITS.PAGE_WORDS_MAX + 1));
     const [part, word] = [words(r.part), words(r.word)];
     if ([part, word].some((w) => w === '' || (w ?? '').length > ROUTINE_LIMITS.PAGE_WORDS_MAX)) return `part and word are words that stand on the page (one line, at most ${ROUTINE_LIMITS.PAGE_WORDS_MAX} characters)`;

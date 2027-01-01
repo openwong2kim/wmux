@@ -407,8 +407,8 @@ export const KEY_ASKS_PER_BOT = 3;
 /** What the owner asked a bot for in a conversation that took in outside
  *  text (proposeOwnerAsked). */
 export type OwnerAsk =
-  /** `address`: asked only because the bot wrote the page's address itself. */
-  | { action: 'routine'; routine: ApprovalRoutine; address?: true }
+  /** `address`: who wrote the page's address, when it was not the owner. */
+  | { action: 'routine'; routine: ApprovalRoutine; address?: 'bot' | 'pasted' }
   /** A new skill (never an update): its content hash and its files, whole. */
   | { action: 'skill'; skill: { name: string; hash: string; version: string }; files: { content: string; references: ReadonlyArray<{ name: string; content: string }> }; partly?: boolean }
   | { action: 'bot_memory' | 'owner_profile'; change: MemoryChange };
@@ -691,13 +691,14 @@ export function ownerProfileCardLines(change: MemoryChange, shared: string = cha
 /** The lines an owner-asked card starts with (proposeOwnerAsked): why it is
  *  asked, and the owner's own message it was asked on. `signedIn`: the
  *  conversation may hold something from a signed-in app, and with `only` it
- *  read no outside text. `address`: asked only for the address of a page.
- *  Pure. */
-export function ownerAskedLines(excerpt: string, signedIn: 'only' | 'too' | null = null, address = false): string[] {
+ *  read no outside text. `address`: who wrote the page's address, when it was
+ *  not the owner; `only`: nothing else is why. Pure. */
+export function ownerAskedLines(excerpt: string, signedIn: 'only' | 'too' | null = null, address: 'bot' | 'pasted' | null = null, only = false): string[] {
   return [
     '',
     ...(signedIn ? [SKILL_CARD_LINES.signedIn, ''] : []),
-    address ? SKILL_CARD_LINES.address : signedIn === 'only' ? SKILL_CARD_LINES.yourAsk : SKILL_CARD_LINES.ownerAsked,
+    ...(address ? [address === 'bot' ? SKILL_CARD_LINES.address : SKILL_CARD_LINES.addressPasted, ''] : []),
+    address && only ? SKILL_CARD_LINES.message : signedIn === 'only' ? SKILL_CARD_LINES.yourAsk : SKILL_CARD_LINES.ownerAsked,
     ...textBlock(excerpt),
   ];
 }
@@ -1875,7 +1876,7 @@ export class ApprovalService {
         : profileReason(ask.change);
     const signedIn = !maybeSignedInNoted(bot.botId) ? null : conversationTainted(bot.botId) ? 'too' : 'only';
     const lines = [
-      ...ownerAskedLines(proof.excerpt, signedIn, ask.action === 'routine' && ask.address === true),
+      ...ownerAskedLines(proof.excerpt, signedIn, (ask.action === 'routine' && ask.address) || null, !signedIn && !conversationTainted(bot.botId)),
       ...(ask.action === 'routine'
         ? routineCardLines(ask.routine, { botId: bot.botId, botName: profile.name || 'the bot', now: this.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
         : ask.action === 'skill' ? [...(ask.partly ? ['', SKILL_CARD_LINES.partly] : []), ...ownerAskedSkillLines(ask.files)]

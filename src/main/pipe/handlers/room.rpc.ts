@@ -33,7 +33,7 @@
 import fs from 'node:fs';
 import { hasHiddenText } from '../../../shared/botTextScan';
 import { getAppAsks } from '../../factory/appAsks';
-import { filesTurn, guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
+import { filesTurn, guestOfRunningWake, pageTurn, type GuestProvenance } from '../../factory/wakeTaint';
 import { botCommandsEnabled } from '../../factory/botCommandRules';
 import { botWorkRoots } from '../../factory/botWorkFolder';
 import { decideConnectedRead, within, type ConnectedDecision } from '../../factory/connectedFolders';
@@ -471,11 +471,13 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       if (threadId !== dmThreadId(bot.botId)) return refusal('not_now', `a bot on My Hermes posts only in its 1:1 with the owner (thread_id "dm:${bot.botId}")`);
       if (mentions?.some((m) => m !== bot.botId)) return refusal('not_now', 'a bot on My Hermes mentions no other bot');
     }
-    // New files started this turn: what a name asks for reaches the owner alone.
+    // New files or a changed page started this turn: what a name or a page asks
+    // for reaches the owner alone.
     const newFiles = filesTurn(bot.botId);
-    if (newFiles) {
-      if (threadId !== dmThreadId(bot.botId)) return refusal('not_now', `in a turn that new files started you post only in your 1:1 with the owner (thread_id "dm:${bot.botId}")`);
-      if (mentions?.some((m) => m !== bot.botId)) return refusal('not_now', 'in a turn that new files started you mention no other bot');
+    const by = newFiles ? 'new files' : pageTurn(bot.botId) ? 'a changed page' : null;
+    if (by) {
+      if (threadId !== dmThreadId(bot.botId)) return refusal('not_now', `in a turn that ${by} started you post only in your 1:1 with the owner (thread_id "dm:${bot.botId}")`);
+      if (mentions?.some((m) => m !== bot.botId)) return refusal('not_now', `in a turn that ${by} started you mention no other bot`);
     }
     // Decided now, before the file copy waits: the card keeps its wake's
     // provenance even if that wake ends meanwhile.

@@ -1081,7 +1081,7 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
     expect(await handleRoomPost({ kind: 'status', title: 'hi', threadId: 'general' }, asBot(mine), clean)).toMatchObject({ ok: true });
   });
 
-  it('in a turn that new files started a bot posts only in its own 1:1 and mentions no bot', async () => {
+  for (const by of ['files', 'page'] as const) it(`in a turn that ${by === 'files' ? 'new files' : 'a changed page'} started a bot posts only in its own 1:1 and mentions no bot`, async () => {
     const mine = bot('ws1', 'lead');
     const dev = bot('ws1', 'lead');
     const s = setup([mine, dev]);
@@ -1089,7 +1089,7 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
     const dm = `dm:${mine.id}`;
     s.wake.thread = dm;
     s.wake.id = { wakeId: 'w-files', attempt: 1 };
-    const item: WakeItem = { id: 'w-files', botId: mine.id, workspaceId: 'ws1', reason: { kind: 'routine', routineId: 'r-1', dueAt: 1, files: true }, priority: 2, enqueuedAt: 1, attempts: 1, state: 'running' };
+    const item: WakeItem = { id: 'w-files', botId: mine.id, workspaceId: 'ws1', reason: { kind: 'routine', routineId: 'r-1', dueAt: 1, [by]: true }, priority: 2, enqueuedAt: 1, attempts: 1, state: 'running' };
     const runningWake = () => ({ item, startedAt: 1 });
     setWakeTaint(new WakeTaint({ facts: () => [], handoff: () => null, taskRow: () => null, runningWake }), runningWake);
     try {

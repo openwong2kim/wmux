@@ -3,7 +3,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardKind, RoomCard } from '../../../../shared/room';
 import { SKILL_CARD_LINES } from '../../../../shared/botSkill';
-import { PAGE_CARD_WORDS, PAGE_TROUBLES, routineTexts, type BotRoutine, type RoutineSchedule } from '../../../../shared/botRoutine';
+import { PAGE_CARD_WORDS, PAGE_STUCK, PAGE_TROUBLES, PAGE_UNTOLD, routineTexts, type BotRoutine, type RoutineSchedule } from '../../../../shared/botRoutine';
 import { FILES_MAY, FILES_STOPS, PAGE_MAY, scheduleLabel } from '../../../../main/factory/routines';
 import { tellOfPage } from '../../../../main/factory/pageCards';
 import { ownerAskedLines, routineCardLines } from '../../../../main/factory/approvals';
@@ -114,12 +114,14 @@ describe('owner text', () => {
     }
     expect(lines.filter((l) => l.includes('good.example'))).toEqual([word]);
     // wmux's own lines around them in the reader's language; no claim of outside text for an address alone.
-    const body = [`Dev asks: Set up this routine you asked for.`, ...ownerAskedLines('watch it', null, true), ...lines].join('\n');
+    const body = [`Dev asks: Set up this routine you asked for.`, ...ownerAskedLines('watch it', null, 'bot', true), ...lines].join('\n');
     expect(body).not.toContain('read outside text (');
+    const both = ownerAskedLines('watch it', null, 'pasted');
+    expect(both).toEqual(expect.arrayContaining([SKILL_CARD_LINES.addressPasted, SKILL_CARD_LINES.ownerAsked]));
     for (const locale of ['ko', 'pl', 'zh'] as const) {
       setLocale(locale);
       const said = savingCardText({ kind: 'approval', title: 'Save this routine?', body }, i18nT)!.body;
-      for (const line of [SKILL_CARD_LINES.address, PAGE_MAY, PAGE_CARD_WORDS.page, PAGE_CARD_WORDS.gone]) expect(said.split('\n'), line).not.toContain(line);
+      for (const line of [SKILL_CARD_LINES.address, SKILL_CARD_LINES.message, PAGE_MAY, PAGE_CARD_WORDS.page, PAGE_CARD_WORDS.gone]) expect(said.split('\n'), line).not.toContain(line);
       expect(said).not.toMatch(/room\.|schedules\./);
       expect(said).toContain(`\`\`\`\`text\n${word}\n\`\`\`\``);
     }
@@ -136,8 +138,10 @@ describe('owner text', () => {
       tellOfPage(writer, routine(rule), 'Dev', { kind: 'first', at: 1, count: 3, some: [evil], cut: true, ...(word === undefined ? {} : { word }) });
     }
     for (const why of PAGE_TROUBLES) tellOfPage(writer, routine({}), 'Dev', { kind: 'unreadable', at: 1, why });
-    for (const kind of ['busy', 'bot_busy', 'anew', 'stuck'] as const) tellOfPage(writer, routine({}), 'Dev', { kind, at: 1 });
-    expect(posted).toHaveLength(26);
+    for (const kind of ['busy', 'bot_busy', 'anew'] as const) tellOfPage(writer, routine({}), 'Dev', { kind, at: 1 });
+    for (const why of PAGE_STUCK) tellOfPage(writer, routine({}), 'Dev', { kind: 'stuck', at: 1, why });
+    for (const why of PAGE_UNTOLD) tellOfPage(writer, routine({}), 'Dev', { kind: 'untold', at: 1, why, some: [evil] });
+    expect(posted).toHaveLength(31);
     for (const locale of ['en', 'ko', 'pl', 'zh'] as const) {
       setLocale(locale);
       for (const card of posted) {
@@ -146,6 +150,7 @@ describe('owner text', () => {
         // The English card says the same as the English words.
         if (locale === 'en') expect([said.title, said.body]).toEqual([card.title, card.body]);
         else expect(said.title).not.toBe(card.title);
+        if (card.notice?.code === 'page.untold') expect(said.body).toContain(`\n\n\`\`\`\`\nhttps://example.com/a\n\n${evil}\n\`\`\`\``);
         if (card.notice?.code === 'page.first') expect(said.body).toContain(`\n\n\`\`\`\`\n${evil}\n\`\`\`\``);
       }
     }
@@ -154,7 +159,7 @@ describe('owner text', () => {
   it('the state of a watched page: what is wrong first, then what waits, and its next look only while that lies ahead', () => {
     const now = new Date(2027, 0, 4, 12, 0).getTime();
     const state = (page: BotRoutine['page']) => routineStateText({ id: 'r-page0001', botId: 'b', workspaceId: 'w', title: 't', prompt: 'p', schedule: { kind: 'page', url: 'https://e.example/', everyMs: 1 }, state: 'active', createdAt: 1, updatedAt: 1, ...(page ? { page } : {}) }, now);
-    expect(state({ next: 0, stuck: true })).toBe('Not watched now');
+    expect(state({ next: 0, stuck: 'save' })).toBe('Not watched now');
     expect(state({ next: now + 1, trouble: 'missing', waiting: true })).toBe('There is no page at this address.');
     expect(state({ next: now - 1, waiting: true })).toBe('A change waits for the bot');
     expect([state({ next: now - 60_000 }), state(undefined)]).toEqual(['Active', 'Active']);

@@ -1,7 +1,7 @@
 // wmux's notices as a chat shows them: one plain sentence that keeps what the
 // owner needs, in every locale that words the Bots page.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { PAGE_FIRSTS, PAGE_TROUBLES } from '../../../../shared/botRoutine';
+import { PAGE_FIRSTS, PAGE_STUCK, PAGE_TROUBLES, PAGE_UNTOLD } from '../../../../shared/botRoutine';
 import type { RoomCard } from '../../../../shared/room';
 import { en } from '../../../i18n/locales/en';
 import { loadLocale, setLocale, t } from '../../../i18n';
@@ -26,7 +26,7 @@ const CASES: [string, Args][] = [
   ['app.declinedKept', { app: 'Gmail' }], ['turn.unsettled', {}],
   ...PAGE_FIRSTS.map((what): [string, Args] => ['page.first', { routine: 'Notices', what, count: 42, word: 'Sold out', cut: 0 }]),
   ['page.unreadable', { routine: 'Notices', why: 'sign_in' }],
-  ['page.busy', { routine: 'Notices' }], ['page.busyAll', { bot: 'Dev' }], ['page.anew', { routine: 'Notices' }], ['page.stuck', { routine: 'Notices' }],
+  ['page.busy', { routine: 'Notices' }], ['page.busyAll', { bot: 'Dev' }], ['page.anew', { routine: 'Notices' }], ...PAGE_STUCK.map((why): [string, Args] => ['page.stuck', { routine: 'Notices', why }]), ...PAGE_UNTOLD.map((why): [string, Args] => ['page.untold', { routine: 'Notices', why }]),
   ...['routineBotWritten', 'routineOutsideDm', 'routineCleanUnknown', 'routineTainted', 'roomDirtyPaused', 'notOwnerMessage', 'outsideDm', 'notAttended', 'roomUnreadable', 'roomDirty']
     .map((refusal): [string, Args] => ['wake.refused', { refusal }]),
 ];

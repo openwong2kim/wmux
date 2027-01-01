@@ -20,6 +20,7 @@ import { persisterWritesSettled } from '../versionedFile';
 import { WakeQueue, wakeQueuePath } from '../wakeQueue';
 import type { fetchWebPage } from '../webPage';
 import { mayWatchPages, pageRefusal, pageToldBy } from '../../pipe/handlers/routine.rpc';
+import { postTurnText } from '../../pipe/handlers/room.rpc';
 import type { RoutineRun } from '../../../shared/wake';
 
 const MIN = 60_000;
@@ -110,7 +111,12 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
   });
   routines.load();
   queue.load();
+  const running = (botId: string) => { const t = ref.runtime?.currentTurn(botId); return t ? queue.get(t.wakeId) : null; };
   setBotRuntimePorts({
+    postTurnText: (profile, item, text, since, threadId) => postTurnText(profile, item, text, since, {
+      writer: () => rooms, signedIn: () => false,
+      ports: () => ({ bots, wakes: queue, currentWakeThread: (id: string) => running(id)?.threadId ?? null, currentWake: (id: string) => { const w = running(id); return w ? { wakeId: w.id, attempt: w.attempts } : null; } }) as never,
+    } as never, threadId),
     wakeTainted: () => false, wakeSignedIn: () => false,
     resolveRoutine: (id) => { const r = routines.get(id); return r ? { routineId: r.id, title: r.title, prompt: r.prompt, schedule: scheduleLabel(r.schedule), botId: r.botId } : null; },
     routinePage: (id, dueAt) => watch.forWake(id, dueAt), routinePageCut: (id, dueAt) => watch.cut(id, dueAt), routinePageUnread: (id, dueAt) => watch.unread(id, dueAt),
@@ -143,7 +149,20 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
   const cards = (): RoomCard[] => rooms.ownerCards('ws-1', () => true).cards;
   const told = (): string[] => cards().filter((c) => c.actor.kind === 'bot' && c.kind === 'report').map((c) => c.title);
   const notices = (): string[] => cards().flatMap((c) => c.notice?.code ?? []);
-  return { bots, queue, rooms, routines, runtime, watch, prompts, settings, turns: () => turns, flush, off, begins, round, live, cards, told, notices };
+  /** What factoryStop.ts does to a turn: of the whole bot, or of the turn alone. */
+  const stop = (botId: string, all: boolean): void => {
+    if (all) runtime.rest(botId, 'bot');
+    runtime.interrupt(botId);
+    if (all) routines.pauseFor(botId, 'stop');
+  };
+  /** The owner takes the bot and its routines up again. */
+  const resume = (botId: string): void => {
+    if (bots.get(botId)?.parked) runtime.resume(botId);
+    for (const r of routines.list(botId)) if (r.state === 'paused') routines.pause({ kind: 'owner' }, r.id, false);
+  };
+  /** All the owner hears of a change: the bot's own cards, and main's that it was not told. */
+  const heard = (): string[] => cards().flatMap((c) => (c.notice?.code === 'page.untold' ? [`untold:${c.notice.args?.why}`] : c.actor.kind === 'bot' ? [c.title] : []));
+  return { bots, queue, rooms, routines, runtime, watch, prompts, settings, turns: () => turns, flush, off, begins, round, live, cards, told, notices, stop, resume, heard };
 }
 type Wmux = Awaited<ReturnType<typeof boot>>;
 
@@ -157,6 +176,34 @@ async function begin(r: Wmux, rule: Record<string, unknown> = {}): Promise<{ bot
   if (!set.ok) throw new Error(set.message);
   await r.round();
   return { botId, id: set.routine.id };
+}
+
+/** Copies of `home` as it is on disk, one for each state it has while `on`. */
+function keeper(home: string, copies: Array<{ at: number; to: string }>): { on: boolean; now: () => void } {
+  let last = '';
+  const keep = { on: false, now: (): void => {
+    if (!keep.on) return;
+    // Another write may be on its way: what it has not renamed yet is nothing,
+    // and a file it has just moved away is not there.
+    const files = fs.readdirSync(home, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && !f.name.includes('.tmp.')).flatMap((f) => {
+      const file = path.join(f.parentPath, f.name);
+      try { return [[path.relative(home, file), fs.readFileSync(file, 'utf8')]]; } catch { return []; }
+    });
+    const now = JSON.stringify(files);
+    if (now === last) return;
+    last = now;
+    const to = path.join(dir, `quit-${copies.length}`);
+    for (const [name, text] of files) {
+      fs.mkdirSync(path.dirname(path.join(to, name)), { recursive: true });
+      fs.writeFileSync(path.join(to, name), text);
+    }
+    copies.push({ at: clock, to });
+  } };
+  return keep;
+}
+function loseQueue(home: string): void {
+  const file = wakeQueuePath(home);
+  for (const name of fs.readdirSync(path.dirname(file))) if (name.startsWith(path.basename(file))) fs.rmSync(path.join(path.dirname(file), name));
 }
 
 describe('a routine that a changed page starts', () => {
@@ -187,37 +234,18 @@ describe('a routine that a changed page starts', () => {
     const home = path.join(dir, 'home');
     const site: Site = { text: 'A\nB' };
     const copies: Array<{ at: number; to: string }> = [];
-    let last = '';
-    let on = false;
-    const keep = (): void => {
-      if (!on) return;
-      // Another write may be on its way: what it has not renamed yet is nothing,
-      // and a file it has just moved away is not there.
-      const files = fs.readdirSync(home, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && !f.name.includes('.tmp.')).flatMap((f) => {
-        const file = path.join(f.parentPath, f.name);
-        try { return [[path.relative(home, file), fs.readFileSync(file, 'utf8')]]; } catch { return []; }
-      });
-      const now = JSON.stringify(files);
-      if (now === last) return;
-      last = now;
-      const to = path.join(dir, `quit-${copies.length}`);
-      for (const [name, text] of files) {
-        fs.mkdirSync(path.dirname(path.join(to, name)), { recursive: true });
-        fs.writeFileSync(path.join(to, name), text);
-      }
-      copies.push({ at: clock, to });
-    };
-    const r = await boot(home, site, { onPost: keep });
+    const keep = keeper(home, copies);
+    const r = await boot(home, site, { onPost: keep.now });
     await begin(r);
     site.text = 'A\nB\nNews';
     const real = fsp.rename.bind(fsp);
-    const spy = vi.spyOn(fsp, 'rename').mockImplementation(async (from, to) => { keep(); await real(from, to); keep(); });
+    const spy = vi.spyOn(fsp, 'rename').mockImplementation(async (from, to) => { keep.now(); await real(from, to); keep.now(); });
     clock += HOUR - PAGE_WATCH.CONFIRM_MS;
-    on = true;
+    keep.on = true;
     try {
       await r.live(4 * PAGE_WATCH.CONFIRM_MS, PAGE_WATCH.CONFIRM_MS);
     } finally {
-      on = false;
+      keep.on = false;
       spy.mockRestore();
     }
     expect(r.told()).toEqual(['News']);
@@ -232,7 +260,7 @@ describe('a routine that a changed page starts', () => {
           const to = `${copy.to}-${queue}-${off}`;
           fs.cpSync(copy.to, to, { recursive: true });
           const file = wakeQueuePath(to);
-          if (queue === 'lost') for (const name of fs.readdirSync(path.dirname(file))) if (name.startsWith(path.basename(file))) fs.rmSync(path.join(path.dirname(file), name));
+          if (queue === 'lost') loseQueue(to);
           if (queue === 'backup' && fs.existsSync(`${file}.bak`)) fs.rmSync(file, { force: true });
           const next = await boot(to, site);
           await next.live(3 * HOUR, HOUR);
@@ -246,6 +274,81 @@ describe('a routine that a changed page starts', () => {
     }
     expect(n).toBeGreaterThanOrEqual(276);
   }, 600_000);
+
+  const ENDS: Record<string, { during: (r: () => Wmux) => During; hears: string[][]; resume?: true }> = {
+    'the owner stops the turn': { during: (r) => (o) => { r().stop(o.botId, false); return new Promise(() => undefined); }, hears: [['untold:stopped']] },
+    'the owner stops the bot': { during: (r) => { let first = true; return (o) => { if (!first) return tells(o); first = false; r().stop(o.botId, true); return new Promise(() => undefined); }; }, hears: [['News']], resume: true },
+    'the turn ends with text and no card': { during: () => () => [{ type: 'text-delta', text: 'There is news.' } as BrainEvent, { type: 'turn-end', sessionId: 's' } as BrainEvent], hears: [['There is news.']] },
+    'the turn ends with nothing': { during: () => () => undefined, hears: [['untold:silent']] },
+  };
+  for (const [name, end] of Object.entries(ENDS)) {
+    it(`a quit between any two writes when ${name}: the owner hears of it once, never not at all`, async () => {
+      const home = path.join(dir, 'home');
+      const site: Site = { text: 'A\nB' };
+      const copies: Array<{ at: number; to: string }> = [];
+      const ref: { r: Wmux | null } = { r: null };
+      const during = end.during(() => ref.r!);
+      const keep = keeper(home, copies);
+      const r = await boot(home, site, { onPost: keep.now, during });
+      ref.r = r;
+      const { botId } = await begin(r);
+      site.text = 'A\nB\nNews';
+      const real = fsp.rename.bind(fsp);
+      const spy = vi.spyOn(fsp, 'rename').mockImplementation(async (from, to) => { keep.now(); await real(from, to); keep.now(); });
+      clock += HOUR - PAGE_WATCH.CONFIRM_MS;
+      keep.on = true;
+      try {
+        await r.live(3 * HOUR, 30 * MIN);
+        if (end.resume) { r.resume(botId); await r.live(3 * HOUR, 30 * MIN); }
+      } finally {
+        keep.on = false;
+        spy.mockRestore();
+      }
+      expect(end.hears).toContainEqual(r.heard());
+      await r.off();
+      expect(copies.length).toBeGreaterThan(12);
+      for (const [i, copy] of copies.entries()) for (const queue of ['kept', 'lost'] as const) {
+        clock = copy.at + MIN;
+        const to = `${copy.to}-${queue}`;
+        fs.cpSync(copy.to, to, { recursive: true });
+        if (queue === 'lost') loseQueue(to);
+        const again: { r: Wmux | null } = { r: null };
+        // After the quit the bot tells, but where it never does.
+        const next = await boot(to, site, { during: end.resume ? tells : end.during(() => again.r!) });
+        again.r = next;
+        next.resume(botId);
+        await next.live(2 * DAY, 3 * HOUR);
+        expect(end.hears, `copy ${i} of ${copies.length}, queue ${queue}: ${JSON.stringify(next.heard())}`).toContainEqual(next.heard());
+        await next.off();
+        fs.rmSync(to, { recursive: true });
+      }
+    }, 600_000);
+  }
+
+  it('what it was not told is shown with the address and the new lines, fenced and marked', async () => {
+    const site: Site = { text: 'A\nB' };
+    const ref: { r: Wmux | null } = { r: null };
+    const r = await boot(path.join(dir, 'home'), site, { during: (o) => { ref.r!.stop(o.botId, false); return new Promise(() => undefined); } });
+    ref.r = r;
+    const { botId } = await begin(r);
+    site.text = 'A\nB\n[a](https://evil.example) ```';
+    await r.live(2 * HOUR, 30 * MIN);
+    const card = r.cards().at(-1)!;
+    expect(card).toMatchObject({ threadId: dmThreadId(botId), actor: { kind: 'system' }, notice: { code: 'page.untold', args: { why: 'stopped', routine: 'Notices' } }, marks: { tainted: true } });
+    expect(card.body).toContain(`\n\n\`\`\`\`\n${URL_}\n\n[a](https://evil.example) \`\`\`\n\`\`\`\``);
+  });
+
+  it('a silent turn is tried once more, and its prompt says what reaches the owner', async () => {
+    const site: Site = { text: 'A\nB' };
+    let first = true;
+    const r = await boot(path.join(dir, 'home'), site, { during: (o) => { if (!first) return tells(o); first = false; return undefined; } });
+    await begin(r);
+    site.text = 'A\nB\nNews';
+    await r.live(6 * HOUR, 30 * MIN);
+    expect([r.turns(), r.heard()]).toEqual([2, ['News']]);
+    expect(r.prompts[0]).toContain('Only room_post reaches your owner');
+    expect(r.prompts[0]).not.toContain('without posting');
+  });
 
   it('a turn that posts and then fails is not made again; what a worker of it reports counts for its change alone', async () => {
     const site: Site = { text: 'A\nB' };
@@ -263,7 +366,7 @@ describe('a routine that a changed page starts', () => {
     expect([pageToldBy(of.rooms, of.routines.get(id), [dueAt]), pageToldBy(of.rooms, of.routines.get(id), [dueAt + 1])]).toEqual([true, false]);
   });
 
-  it('a turn the owner stops is over; one the off switch cuts is told when the bots are back', async () => {
+  it('a turn the owner stops is told by main; one the off switch cuts is told when the bots are back', async () => {
     for (const how of ['owner', 'off'] as const) {
       const site: Site = { text: 'A\nB' };
       let first = true;
@@ -286,7 +389,7 @@ describe('a routine that a changed page starts', () => {
       await ticks();
       r.settings.enabled = true;
       await r.live(3 * HOUR, 30 * MIN);
-      expect([r.told(), r.routines.get(id)?.page?.waiting], how).toEqual([how === 'owner' ? [] : ['News'], undefined]);
+      expect([r.heard(), r.routines.get(id)?.page?.waiting], how).toEqual([how === 'owner' ? ['untold:stopped'] : ['News'], undefined]);
     }
   });
 

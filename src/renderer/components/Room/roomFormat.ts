@@ -1,6 +1,6 @@
 // Pure display helpers for rooms and bot chats: labels, times and the one
 // state word a card may colour.
-import { PAGE_CARD_WORDS, PAGE_FIRSTS, PAGE_TROUBLES } from '../../../shared/botRoutine';
+import { PAGE_CARD_WORDS, PAGE_FIRSTS, PAGE_STUCK, PAGE_TROUBLES, PAGE_UNTOLD } from '../../../shared/botRoutine';
 import { BOT_ROLES, botTemplate, type BotRole, type BotTemplate } from '../../../shared/bot';
 import type { Party } from '../../../shared/handoff';
 import type { CardKind, RoomCard, ThreadId, ThreadSummary } from '../../../shared/room';
@@ -257,7 +257,7 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['budget.exhausted', true], ['budget.held', true], ['bot.usageLimit', false], ['workers.full', true], ['workers.off', true], ['key.ask', true], ['start.ask', true], ['message.ask', true], ['resume.ask', true], ['files.ask', true],
   ['task.done', false], ['task.reported', false], ['task.failed', false], ['task.cancelled', false],
   ['task.apart', false], ['task.apartEmpty', false], ['task.apartWaiting', false], ['task.apartUnknown', false], ['wake.apart', false], ['routine.workersDropped', false],
-  ['page.first', false], ['page.unreadable', false], ['page.busy', true], ['page.busyAll', true], ['page.anew', true], ['page.stuck', true],
+  ['page.first', false], ['page.unreadable', false], ['page.busy', true], ['page.busyAll', true], ['page.anew', true], ['page.stuck', false], ['page.untold', false],
   ['task.stoppedByOwner', false], ['task.inputRequired', false], ['task.keptFolderCleaned', true],
   ['verify.passed', false], ['verify.killed', false], ['verify.failed', false], ['verify.skipped', false],
   ['verify.busy', true], ['verify.refused', false],
@@ -464,6 +464,13 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
   if (notice.code === 'page.unreadable') {
     return { title: t('room.notice.page.unreadable', vars), body: (PAGE_TROUBLES as readonly string[]).includes(String(args.why)) ? t(`room.notice.page.why.${args.why}`) : (card.body ?? '') };
   }
+  if (notice.code === 'page.stuck' && (PAGE_STUCK as readonly string[]).includes(String(args.why))) {
+    return { title: t('room.notice.page.stuck', vars), body: t(`room.notice.page.stuck.${args.why}`) };
+  }
+  if (notice.code === 'page.untold' && (PAGE_UNTOLD as readonly string[]).includes(String(args.why))) {
+    const lines = (card.body ?? '').indexOf('\n\n');
+    return { title: t('room.notice.page.untold', vars), body: `${t(`room.notice.page.untold.${args.why}`)}${lines < 0 ? '' : (card.body ?? '').slice(lines)}` };
+  }
   if (notice.code === 'page.first' && (PAGE_FIRSTS as readonly string[]).includes(String(args.what))) {
     const lines = (card.body ?? '').indexOf('\n\n');
     return { title: t('room.notice.page.first', vars), body: `${t(`room.notice.page.first.${args.what}`, vars)}${args.cut === 1 ? ` ${t('room.notice.page.first.cut')}` : ''}${lines < 0 ? '' : (card.body ?? '').slice(lines)}` };
@@ -514,7 +521,9 @@ const NOTICE_LINES: ReadonlyMap<string, readonly string[]> = new Map([
   ['page.first.comes', ['routine', 'word']], ['page.first.comesThere', ['routine', 'word']],
   ['page.first.goes', ['routine', 'word']], ['page.first.goesMissing', ['routine', 'word']],
   ['page.unreadable', ['routine', 'reason']],
-  ['page.busy', ['routine']], ['page.busyAll', ['bot']], ['page.anew', ['routine']], ['page.stuck', ['routine']],
+  ['page.busy', ['routine']], ['page.busyAll', ['bot']], ['page.anew', ['routine']],
+  ['page.stuck.save', ['routine']], ['page.stuck.queue', ['routine']], ['page.stuck.cards', ['routine']], ['page.stuck.other', ['routine']],
+  ['page.untold.stopped', ['routine']], ['page.untold.silent', ['routine']],
   ['wake.refused.routineBotWritten', []], ['wake.refused.routineOutsideDm', []], ['wake.refused.routineCleanUnknown', []],
   ['wake.refused.routineTainted', []], ['wake.refused.roomDirtyPaused', []], ['wake.refused.notOwnerMessage', []],
   ['wake.refused.outsideDm', []], ['wake.refused.notAttended', []], ['wake.refused.roomUnreadable', []], ['wake.refused.roomDirty', []],
@@ -530,6 +539,7 @@ function noticeLineKey(code: string, args: Readonly<Record<string, string | numb
     case 'budget.held': return timed ? 'budget.heldAt' : 'budget.heldManual';
     case 'wake.refused': return `wake.refused.${args.refusal}`;
     case 'page.first': return `page.first.${args.what}`;
+    case 'page.stuck': case 'page.untold': return `${code}.${args.why}`;
     case 'task.inputRequired': return args.why === 'launchFailed' ? 'task.notLaunched' : INPUT_REQUIRED_WHY.has(String(args.why)) ? 'task.asks' : '';
     default: return code;
   }
@@ -614,7 +624,7 @@ function askedLine(line: string, t: T, own = false): string {
 /** wmux's own line on such a card in the app's language, or null. What Approve
  *  does and who reads the entry are two sentences of one line. */
 function savingLine(line: string, t: T): string | null {
-  if (line === SKILL_CARD_LINES.signedIn || line === SKILL_CARD_LINES.yourAsk || line === SKILL_CARD_LINES.ownerAsked || line === SKILL_CARD_LINES.address) return t(SKILL_CARD_LINE_KEYS.get(line) ?? '');
+  if (line === SKILL_CARD_LINES.signedIn || line === SKILL_CARD_LINES.yourAsk || line === SKILL_CARD_LINES.ownerAsked || line === SKILL_CARD_LINES.address || line === SKILL_CARD_LINES.addressPasted || line === SKILL_CARD_LINES.message) return t(SKILL_CARD_LINE_KEYS.get(line) ?? '');
   if (line.startsWith('wmux opens the page by itself, ')) return t('schedules.routines.pageMay');
   const cut = line.startsWith('Approve to ') ? line.indexOf('. ') + 1 : 0;
   const keys = (cut > 0 ? [line.slice(0, cut), line.slice(cut + 1)] : [line]).map((s) => MEMORY_CARD_KEYS.get(s));

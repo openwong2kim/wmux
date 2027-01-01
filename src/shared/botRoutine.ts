@@ -134,6 +134,16 @@ export type RoutinePageTrouble = (typeof PAGE_TROUBLES)[number];
  *  part, a word to come (or there already) or to go (or not there). */
 export const PAGE_FIRSTS = ['lines', 'part', 'comes', 'comesThere', 'goes', 'goesMissing'] as const;
 
+/** What keeps a page from being watched: what was found cannot be saved, the
+ *  bot's queue does not take it, the room's cards cannot be read or written, or
+ *  something else. */
+export const PAGE_STUCK = ['save', 'queue', 'cards', 'other'] as const;
+export type RoutinePageStuck = (typeof PAGE_STUCK)[number];
+
+/** Why a bot did not tell a change: the owner stopped its turn, or it said
+ *  nothing, twice. */
+export const PAGE_UNTOLD = ['stopped', 'silent'] as const;
+
 /** How the watch of a page stands. */
 export interface RoutinePageView {
   lookedAt?: number;
@@ -153,7 +163,7 @@ export interface RoutinePageView {
   waiting?: true;
   held?: 'page' | 'bot';
   /** It cannot be kept, or what the watch has to ask fails, since some rounds. */
-  stuck?: true;
+  stuck?: RoutinePageStuck;
 }
 
 /** wmux's own lines on the approval card of a routine that a changed page

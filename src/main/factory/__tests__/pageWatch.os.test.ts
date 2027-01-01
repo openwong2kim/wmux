@@ -1148,6 +1148,42 @@ describe('PageWatch', () => {
     expect([r.said, r.w.view(ID)?.stuck]).toEqual([['stuck'], true]);
   });
 
+  it('what is kept of a routine deleted just before a quit is swept after it, also with no routine left', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const first = rig();
+      await first.w.look();
+      expect(fs.existsSync(file())).toBe(true);
+      let up = false;
+      const r = rig(whole, { routines: () => [], ready: () => up });
+      r.w.start();
+      await vi.advanceTimersByTimeAsync(PAGE_WATCH.START_MS);
+      up = true;
+      for (let i = 0; i < 20 && fs.existsSync(file()); i++) { await vi.advanceTimersByTimeAsync(PAGE_WATCH.TICK_MS); await new Promise((d) => setImmediate(d)); }
+      expect(fs.existsSync(file())).toBe(false);
+      r.w.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says what it is that goes wrong: the disk, the queue, or the cards', async () => {
+    const why = async (r: ReturnType<typeof rig>, page?: string): Promise<unknown> => {
+      await r.w.look();
+      if (page) await r.turn(page);
+      for (let i = 0; i < 40; i++) await r.after(2 * MIN);
+      return r.w.view(ID)?.stuck;
+    };
+    const at = (name: string): { dir: string } => ({ dir: path.join(dir, name) });
+    const full = rig(whole, at('a'));
+    full.state.fires = false;
+    expect(await why(full, 'A\nB\nNews')).toBe('queue');
+    const cards = rig(whole, { ...at('b'), tell: () => { throw new Error('the room\'s cards cannot be read'); } });
+    expect(await why(cards)).toBe('cards');
+    fs.writeFileSync(path.join(dir, 'c'), 'no folder');
+    expect(await why(rig(whole, at('c')))).toBe('save');
+  });
+
   it('rounds that follow each other at once are a moment, not three rounds', async () => {
     const r = rig(whole, { secret: () => { throw new Error('locked'); } });
     for (let i = 0; i < 6; i++) await r.w.look();

@@ -411,7 +411,7 @@ export interface BotRuntimePorts {
   routinePage?: (routineId: string, dueAt: number) => PageForWake;
   /** That turn did not run: the change is still to be told. */
   routinePageUnread?: (routineId: string, dueAt: number) => void;
-  /** The owner cut that turn: the change is not handed over again. */
+  /** The owner stopped that turn, not the bot: main tells them of the change. */
   routinePageCut?: (routineId: string, dueAt: number) => void;
   /** The handoff a task wake answers (the one its tasks were started
    *  for), or null. */
@@ -2160,6 +2160,14 @@ export class BotRuntime {
             console.warn(`[factory] the group turn of ${item.id} did not end cleanly: ${String(err)}`);
           }
         }
+        // The same for a changed page: the owner hears of each.
+        if (ofPage && result.text.trim() && ports.postTurnText) {
+          try {
+            await ports.postTurnText(profile, item, result.text, turnStartedAt);
+          } catch (err) {
+            console.warn(`[factory] the words of ${item.id} were not posted: ${String(err)}`);
+          }
+        }
         // The words answer the last message the turn took in, when it took one.
         const said = [...run?.added.values() ?? []].some((m) => m.taken) ? run?.current : undefined;
         const answered = said?.items.at(-1) ?? item;
@@ -2418,8 +2426,13 @@ export class BotRuntime {
     } else if (outcome === 'interrupted') {
       this.deps.queue.interrupt(item.id);
       if (item.reason.kind === 'routine' && item.reason.files) ports.routineFilesCut?.(item.reason.routineId, item.reason.dueAt);
-      // Not when the off switch cut it: nobody saw that change then.
-      if (item.reason.kind === 'routine' && item.reason.page && !offSwitch) ports.routinePageCut?.(item.reason.routineId, item.reason.dueAt);
+      if (item.reason.kind === 'routine' && item.reason.page) {
+        // The turn alone: main tells the owner what it would have. The bot put to
+        // rest or switched off: the change waits for it.
+        const now = this.deps.store.get(botId);
+        const alone = !offSwitch && now?.enabled === true && !now.parked && this.deps.settings().enabled;
+        (alone ? ports.routinePageCut : ports.routinePageUnread)?.(item.reason.routineId, item.reason.dueAt);
+      }
       // Cut by the off switch: reported like a turn a quit cut (R8).
       if (offSwitch) {
         emitBotHook({

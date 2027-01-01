@@ -81,7 +81,7 @@ import { getFolderChanges, onFolderClosed } from '../../factory/folderChanges';
 import { getWakeQueue, onWakeDropped } from '../../factory/wakeQueue';
 import { getFactLog } from '../../factory/factLog';
 import { botThreadRefusal, getRoomWriter, oneLine, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo, type RoomWriter } from '../../factory/roomWriter';
-import { cardWords, ownerAddresses, routineAddresses, routineWeb } from '../../factory/webAddresses';
+import { cardWords, ownerAddresses, routineAddresses, routineWeb, whoWrote } from '../../factory/webAddresses';
 import { getFactorySettings, getFactorySettingsStore, onFactorySettingsChanged } from '../../factory/factorySettings';
 import { setBotRuntimePorts, type BotLifecycleEvent } from '../../factory/BotRuntime';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
@@ -182,7 +182,10 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     // that took in outside text or may hold something from a signed-in app,
     // whatever the owner answered in it, but the owner's own message there may
     // have it proposed on their card.
-    if (savesHeldBy(bot.botId, deps.conversationTainted ?? conversationTainted)) return proposeRoutine(bot, store, p, deps);
+    // One put together by the bot, or by who wrote a mail the owner pasted, could
+    // carry out what the bot knows, at each look.
+    const address = newAddress(bot.botId, store, p, (deps.ownerSaid ?? runningOwnerWords)(bot.botId));
+    if (savesHeldBy(bot.botId, deps.conversationTainted ?? conversationTainted)) return proposeRoutine(bot, store, p, deps, address);
     // Its text goes to the apps' search each time, and may hold what the bot
     // read in the owner's folders: they see it whole first.
     if (readsApps(store, p) && (deps.readFolder ?? ((id: string) => conversationNoted(id, 'connectedRead')))(bot.botId)) return proposeRoutine(bot, store, p, deps);
@@ -202,8 +205,7 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
         return refuse('not_started', 'wmux could not save where these words come from, so the routine was not saved; try again');
       }
     }
-    // One put together by the bot could carry out what it knows, at each look.
-    if (newAddress(bot.botId, store, p, (deps.ownerSaid ?? runningOwnerWords)(bot.botId))) return proposeRoutine(bot, store, p, deps, true);
+    if (address) return proposeRoutine(bot, store, p, deps, address, true);
     return answerBot(store.set({ botId: bot.botId, workspaceId: bot.workspaceId }, { ...(p as RoutineSetParams), ...(key ? { clientRoutineId: key } : {}) },
       (f, had) => routineAddresses(bot.botId, `${f.title}\n${f.prompt}`, (deps.ownerSaid ?? runningOwnerWords)(bot.botId), had)));
   });
@@ -315,15 +317,16 @@ function forBot(r: BotRoutine): BotRoutine {
 }
 const answerBot = (r: RoutineResult): RoutineResult => (r.ok ? { ...r, routine: forBot(r.routine) } : r);
 
-/** Whether a page is to be watched whose address the owner did not write
- *  exactly so, here or earlier in the conversation, nor approved before. */
-function newAddress(botId: string, store: RoutineStore, p: Partial<RoutineSetParams>, said: string): boolean {
+/** Who wrote the address of a page that is to be watched, when it was not the
+ *  owner in their own words, exactly so, here or earlier in the conversation,
+ *  nor one they approved before. Else null. */
+function newAddress(botId: string, store: RoutineStore, p: Partial<RoutineSetParams>, said: string): 'bot' | 'pasted' | null {
   const url = watchedUrl(p.schedule);
-  if (url === null) return false;
+  if (url === null) return null;
   const had = typeof p.routineId === 'string' ? store.get(p.routineId) : null;
-  if (had?.botId === botId && watchedUrl(had.schedule) === url) return false;
-  const wrote = routineAddresses(botId, url, said);
-  return !wrote || 'tooMany' in wrote || !wrote.urls.includes(url);
+  if (had?.botId === botId && watchedUrl(had.schedule) === url) return null;
+  const who = whoWrote(botId, url, said);
+  return who === 'own' ? null : who;
 }
 function watchedUrl(s: unknown): string | null {
   const { kind, url } = obj(s);
@@ -340,11 +343,11 @@ function readsApps(store: RoutineStore, p: Partial<RoutineSetParams>): boolean {
  *  routine the owner's own card asked for goes to their approval card;
  *  anything else is refused as before. `address`: nothing but the address of
  *  its page is in the way. Fails closed. */
-function proposeRoutine(bot: BotBinding, store: RoutineStore, p: Partial<RoutineSetParams>, deps: RoutineHandlerDeps, address = false): unknown {
-  const refused = refuse('not_authorized', address ? ROUTINE_ADDRESS_REFUSED : TAINTED_CONVERSATION_SAVES_NOTHING);
+function proposeRoutine(bot: BotBinding, store: RoutineStore, p: Partial<RoutineSetParams>, deps: RoutineHandlerDeps, address: 'bot' | 'pasted' | null = null, only = false): unknown {
+  const refused = refuse('not_authorized', only ? ROUTINE_ADDRESS_REFUSED : TAINTED_CONVERSATION_SAVES_NOTHING);
   // Refused by what the conversation holds (freshRun.ts).
   const heldBack = <R>(answer: R, by: 'tainted' | 'signedIn' | 'maybeSignedIn' = savesHeldBy(bot.botId, deps.conversationTainted ?? conversationTainted) ?? 'tainted'): R => {
-    if (!address) noteMarkRefusal(bot.botId, by);
+    if (!only) noteMarkRefusal(bot.botId, by);
     return answer;
   };
   try {
@@ -356,7 +359,7 @@ function proposeRoutine(bot: BotBinding, store: RoutineStore, p: Partial<Routine
     const proof = (deps.ownerCard ?? runningOwnerCardProof)(bot.botId);
     if (!proof) return heldBack(refused);
     // Rewriting a routine the owner already trusts is not proposed.
-    if (p.routineId !== undefined) return heldBack(address ? refused : refuse('not_authorized', ROUTINE_CHANGE_REFUSED));
+    if (p.routineId !== undefined) return heldBack(only ? refused : refuse('not_authorized', ROUTINE_CHANGE_REFUSED));
     // Left out, it runs where the owner asked, written into the routine so
     // the card and what is saved name the same thread. One that reads apps
     // reports in the 1:1 whatever is named (RoutineStore fields).
@@ -366,7 +369,7 @@ function proposeRoutine(bot: BotBinding, store: RoutineStore, p: Partial<Routine
     if (!checked.ok) return checked;
     const service = (deps.approvals ?? getApprovalService)();
     if (!service) return refuse('not_started', 'approvals are not running yet, so this routine cannot be put to the owner; ask again later');
-    const asked = service.proposeOwnerAsked(bot, { action: 'routine', routine: checked.fields, ...(address ? { address: true as const } : {}) }, proof);
+    const asked = service.proposeOwnerAsked(bot, { action: 'routine', routine: checked.fields, ...(address ? { address } : {}) }, proof);
     if (!asked.ok) return { ok: false, code: asked.code === 'invalid' ? 'invalid_argument' : asked.code === 'too_many' || asked.code === 'not_started' ? asked.code : 'not_authorized', message: asked.message };
     return { ok: true, pending: true, approvalId: asked.request.requestId, message: address ? ROUTINE_ADDRESS_PENDING : ROUTINE_PENDING };
   } catch {
