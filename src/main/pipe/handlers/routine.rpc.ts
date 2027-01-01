@@ -108,8 +108,8 @@ export const ROUTINE_PENDING = 'Waiting for the owner: this conversation has rea
 export const ROUTINE_CHANGE_REFUSED = 'this conversation has taken in outside text or may hold something from a signed-in app (or, for a routine that reads apps, has read a connected folder), so it changes no routine, even on the owner\'s words (it may only propose a new one for the owner to approve); ask the owner to start a new conversation with you (New conversation, on your profile in the Bots page) and to ask for it again there';
 
 /** What a bot hears when the address of a page is not one the owner wrote. */
-export const ROUTINE_ADDRESS_PENDING = 'Waiting for the owner: they did not write this address themselves, so the routine is on an approval card that shows it whole, and only their Approve saves it. Tell them it is there.';
-export const ROUTINE_ADDRESS_REFUSED = 'the owner did not write this address, and wmux would open it again and again: ask them for the full address of the page, and set the routine when they answer';
+export const ROUTINE_ADDRESS_PENDING = 'Waiting for the owner: wmux cannot tell that they wrote this address themselves, so the routine is on an approval card that shows it whole, and only their Approve saves it. Tell them it is there.';
+export const ROUTINE_ADDRESS_REFUSED = 'wmux cannot tell that the owner wrote this address themselves, and would open it again and again: ask them to send the address of the page by itself, and set the routine when they answer';
 
 /** Why a routine from such a conversation does not run in that thread. */
 export const ROUTINE_THREAD_REFUSED = 'a routine proposed from a conversation that has read outside text or may hold something from a signed-in app runs in your 1:1 or in the thread the owner asked in; leave thread_id out (it runs where the owner asked) or name your 1:1';

@@ -475,6 +475,8 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     // for reaches the owner alone.
     const newFiles = filesTurn(bot.botId);
     const by = newFiles ? 'new files' : pageTurn(bot.botId) ? 'a changed page' : null;
+    // Nor does it put a page's words to the owner as something to approve.
+    if (by === 'a changed page' && p.kind !== 'status' && p.kind !== 'report') return refusal('card_kind', 'in a turn that a changed page started you post status and report cards only; the owner can ask you for more in your chat');
     if (by) {
       if (threadId !== dmThreadId(bot.botId)) return refusal('not_now', `in a turn that ${by} started you post only in your 1:1 with the owner (thread_id "dm:${bot.botId}")`);
       if (mentions?.some((m) => m !== bot.botId)) return refusal('not_now', `in a turn that ${by} started you mention no other bot`);

@@ -400,6 +400,18 @@ function together(had: PageChange | undefined, next: PageChange): PageChange {
   return { dueAt: 0, fresh, ...(more > 0 ? { more } : {}), ...(next.now ? { before: had.before ?? next.before, now: next.now } : {}), ...(had.tries ? { tries: had.tries } : {}), ...(had.silent ? { silent: true as const } : {}) };
 }
 
+/** A change as lines for the owner: what is new, of a part what differs, or the
+ *  word that came or went. */
+function changed(c: PageChange, rule: PageRule): string[] {
+  if (c.now) {
+    const [had, has] = [new Set(c.before), new Set(c.now)];
+    const differs = [...(c.before ?? []).filter((l) => !has.has(l)).map((l) => `\u2212 ${l}`), ...c.now.filter((l) => !had.has(l)).map((l) => `+ ${l}`)];
+    // The same lines in another order.
+    return differs.length > 0 ? differs : c.now;
+  }
+  return c.fresh.length > 0 || rule.word === undefined ? c.fresh : [`${rule.gone ? '\u2212' : '+'} ${rule.word}`];
+}
+
 interface PageState {
   rule: PageRule;
   base?: PageBase;
@@ -489,7 +501,7 @@ export type PageTold = { at: number } & (
   | { kind: 'unreadable'; why: PageTrouble }
   | { kind: 'busy' | 'bot_busy' | 'anew' }
   | { kind: 'stuck'; why: RoutinePageStuck }
-  | { kind: 'untold'; why: (typeof PAGE_UNTOLD)[number]; some: string[] }
+  | { kind: 'untold'; why: (typeof PAGE_UNTOLD)[number]; some: string[]; more?: number }
   | { kind: 'first'; count: number; some: string[]; cut?: true; word?: boolean });
 
 export interface PageWatchDeps {
@@ -1093,8 +1105,10 @@ export class PageWatch {
     const silent = change.given === true && wake?.state === 'done';
     if (!change.stopped && !silent) return;
     if (change.stopped || change.silent) {
-      const some = change.now ?? (change.fresh.length > 0 ? change.fresh : s.rule.word !== undefined ? [`${s.rule.gone ? '\u2212' : '+'} ${s.rule.word}`] : []);
-      this.toSay(r.id, s, { kind: 'untold', at: change.dueAt, why: change.stopped ? 'stopped' : 'silent', some: fitting(some) });
+      const all = changed(change, s.rule);
+      const some = fitting(all);
+      const more = (change.more ?? 0) + all.length - some.length;
+      this.toSay(r.id, s, { kind: 'untold', at: change.dueAt, why: change.stopped ? 'stopped' : 'silent', some, ...(more > 0 ? { more } : {}) });
       this.drop(r.id, s);
     } else {
       change.silent = true;

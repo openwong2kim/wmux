@@ -469,7 +469,7 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
   }
   if (notice.code === 'page.untold' && (PAGE_UNTOLD as readonly string[]).includes(String(args.why))) {
     const lines = (card.body ?? '').indexOf('\n\n');
-    return { title: t('room.notice.page.untold', vars), body: `${t(`room.notice.page.untold.${args.why}`)}${lines < 0 ? '' : (card.body ?? '').slice(lines)}` };
+    return { title: t('room.notice.page.untold', vars), body: `${t(`room.notice.page.untold.${args.why}`)} ${Number(args.more) > 0 ? t('room.notice.page.untold.changedMore', { count: Number(args.more) }) : t('room.notice.page.untold.changed')}${lines < 0 ? '' : (card.body ?? '').slice(lines)}` };
   }
   if (notice.code === 'page.first' && (PAGE_FIRSTS as readonly string[]).includes(String(args.what))) {
     const lines = (card.body ?? '').indexOf('\n\n');

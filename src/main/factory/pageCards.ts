@@ -39,9 +39,10 @@ export const PAGE_STUCK_WHY: Readonly<Record<RoutinePageStuck, string>> = {
 };
 /** Above the lines of a change the bot did not tell. */
 export const PAGE_UNTOLD_WHY: Readonly<Record<(typeof PAGE_UNTOLD)[number], string>> = {
-  stopped: 'You stopped the bot before it told you. This is what was new on the page:',
-  silent: 'The bot was woken for it twice and told you nothing. This is what was new on the page:',
+  stopped: 'You stopped the bot before it told you.',
+  silent: 'The bot was woken for it twice and told you nothing.',
 };
+export const PAGE_CHANGED = { all: 'What changed on the page:', more: 'What changed on the page, with {count} more lines not shown:' } as const;
 
 type First = (typeof PAGE_FIRSTS)[number];
 /** What the first look found, as its card's `what`. */
@@ -76,8 +77,8 @@ export function tellOfPage(writer: Pick<RoomWriter, 'post'> | null, r: BotRoutin
       case 'stuck': return { title: `The page is not watched now: ${routine}`, body: PAGE_STUCK_WHY[what.why], notice: { code: 'page.stuck', args: { routine, why: what.why } } };
       case 'untold': return {
         title: `Not told by the bot: ${routine}`,
-        body: `${PAGE_UNTOLD_WHY[what.why]}\n\n${fenceData([...(r.schedule.kind === 'page' ? [r.schedule.url] : []), '', ...what.some].join('\n'), '')}`,
-        notice: { code: 'page.untold', args: { routine, why: what.why } },
+        body: `${PAGE_UNTOLD_WHY[what.why]} ${what.more ? PAGE_CHANGED.more.replace('{count}', String(what.more)) : PAGE_CHANGED.all}\n\n${fenceData([...(r.schedule.kind === 'page' ? [r.schedule.url] : []), '', ...what.some].join('\n'), '')}`,
+        notice: { code: 'page.untold', args: { routine, why: what.why, more: what.more ?? 0 } },
       };
       case 'first': {
         const first = firstOf(r, what.word);

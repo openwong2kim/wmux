@@ -189,7 +189,7 @@ export const SKILL_CARD_LINES = {
   ownerAsked: 'This conversation has read outside text (a pull request, an issue, CI, or work that read them), so nothing it asks for that stays is saved without you. Check that this is what you asked for. Your message:',
   signedIn: 'The text below may hold something from an app you are signed in to. Once saved, later conversations have it and can search the web with it.',
   address: 'The bot wrote this address itself, and wmux would open it at every look. Check that it is the page you asked for.',
-  addressPasted: 'This address stands in something you quoted or pasted, not in words of your own, and wmux would open it at every look. Check that it is the page you want.',
+  addressPasted: 'This address may be from something you quoted or pasted, and not in words of your own. wmux would open it at every look. Check that it is the page you want.',
   message: 'Your message:',
   yourAsk: 'Nothing this conversation asks for that stays is saved without you. Check that this is what you asked for. Your message:',
   partly: 'The bot read only the first part of a page in this conversation: wmux gives it the start of a long page. If the skill is from that page, it may miss the rest.',

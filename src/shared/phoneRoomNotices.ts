@@ -168,7 +168,7 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'page.busyAll': bodied('page.busyAll', { bot: 'string' }),
   'page.anew': bodied('page.anew', { routine: 'string' }),
   'page.stuck': titled('page.stuck', { routine: 'string', why: 'string' }, PAGE_STUCK.map((w) => `room.notice.page.stuck.${w}`)),
-  'page.untold': titled('page.untold', { routine: 'string', why: 'string' }, PAGE_UNTOLD.map((w) => `room.notice.page.untold.${w}`)),
+  'page.untold': titled('page.untold', { routine: 'string', why: 'string', more: 'number' }, [...PAGE_UNTOLD, 'changed', 'changedMore'].map((w) => `room.notice.page.untold.${w}`)),
   'task.failed': titled('task.failed', { title: 'string' }),
   'task.cancelled': titled('task.cancelled', { title: 'string' }),
   'task.stoppedByOwner': titled('task.stoppedByOwner', { title: 'string' }),

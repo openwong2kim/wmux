@@ -87,7 +87,7 @@ import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
 import type { WakeQueue } from './wakeQueue';
 import { readTimeZone } from '../timeZone';
-import { hidesText } from './actPayload';
+import { hasHiddenText } from '../../shared/botTextScan';
 import { ownerAddresses, parseOwnerAddresses, type RoutineWeb, type OwnerAddresses } from './webAddresses';
 import { webAddress } from './webPage';
 import { WAKE_LIMITS, type WakeItem, type WakeState } from '../../shared/wake';
@@ -233,7 +233,7 @@ export function parseSchedule(raw: unknown, minIntervalMs: number = ROUTINE_LIMI
     if (typeof every !== 'number' || !Number.isSafeInteger(every)) return 'everyMs must be a whole number of milliseconds';
     if (every < minIntervalMs) return `a page is looked at at most every ${Math.round(minIntervalMs / 60_000)} minutes`;
     if (every > ROUTINE_MAX_INTERVAL_MS) return 'a page is looked at at least every 30 days';
-    if ([r.part, r.word].some((w) => typeof w === 'string' && hidesText(w))) return 'part and word are words as they stand on the page, with no characters that do not show';
+    if ([r.part, r.word].some((w) => typeof w === 'string' && hasHiddenText(w))) return 'part and word are words as they stand on the page, with no characters that do not show';
     const words = (v: unknown): string | undefined => (v === undefined ? undefined : oneLine(v, ROUTINE_LIMITS.PAGE_WORDS_MAX + 1));
     const [part, word] = [words(r.part), words(r.word)];
     if ([part, word].some((w) => w === '' || (w ?? '').length > ROUTINE_LIMITS.PAGE_WORDS_MAX)) return `part and word are words that stand on the page (one line, at most ${ROUTINE_LIMITS.PAGE_WORDS_MAX} characters)`;
