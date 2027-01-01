@@ -357,6 +357,7 @@ export function parseHandoff(raw: unknown): Handoff | null {
     ...(h.kind === 'dispatch' && h.opensThread === true ? storedOpenedIn(h.openedIn) : {}),
     ...(h.kind === 'dispatch' && h.opensThread !== true ? storedAskedIn(h.askedIn) : {}),
     ...((h.kind === 'result' || h.kind === 'refusal') && h.pointed === true ? { pointed: true as const } : {}),
+    ...(typeof h.askedAt === 'number' && Number.isFinite(h.askedAt) ? { askedAt: h.askedAt } : {}),
     createdAt: h.createdAt,
     updatedAt: h.updatedAt,
   };
@@ -997,6 +998,7 @@ export class HandoffRouter {
       // (markSent below sets it for a sent one).
       ...(marks ? { marks } : {}),
       guestSourced: (spec.guestSource ?? this.runningGuest(sender.botId) !== false) || (!!parent && this.guestOf(parent)),
+      askedAt: wake?.askedAt ?? this.now(),
       createdAt: this.now(),
       updatedAt: this.now(),
     };

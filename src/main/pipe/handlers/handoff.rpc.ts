@@ -154,6 +154,8 @@ export function createHandoffModule(
       });
       setHandoffRouter(router);
       await router.start();
+      // The ledger and the handoffs are there: what older cards lack of them.
+      void getRoomWriter()?.fillWork().catch((err) => console.warn(`[factory] rooms: where older work came from was not added: ${String(err)}`));
       await settleGateStops();
     },
     dispose() {

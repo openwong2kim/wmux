@@ -469,6 +469,7 @@ export function runningWakeOf(botId: string): RunningWake | null {
     ...(r.kind === 'handoff' || r.kind === 'mention' || (r.kind === 'held_fanout' && r.handoffId) ? { handoffId: r.handoffId } : taskHandoff ? { handoffId: taskHandoff } : {}),
     ...(r.kind === 'human' && r.runId ? { runId: r.runId } : {}),
     reasonKind: r.kind,
+    askedAt: r.kind === 'held_fanout' ? r.heldAt : item.enqueuedAt,
     ...(taskIds.size === 1 ? { taskId: [...taskIds][0] } : {}),
     ...(ownerCardId ? { ownerCardId } : {}),
     ...(r.kind === 'human' && r.fresh ? { sentAgainAt: item.enqueuedAt } : {}),

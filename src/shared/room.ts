@@ -293,8 +293,8 @@ export interface RoomCard {
    *  kept, which reads as unmarked. Never set by a room.post param and never
    *  shown to a bot (cardForBot) or a phone. */
   marks?: CardMarks;
-  /** Main-written, on a card in a work thread (`task:`, `handoff:`): what its
-   *  store had of that work then, which the store forgets before the card
+  /** Main-written, on a card in a work thread (`task:`, `handoff:`), and on
+   *  one of a handoff in General: what its store had of that work then, which the store forgets before the card
    *  goes. Never shown to a bot (cardForBot). */
   work?: WorkRecord;
   /** Main-written, on a bot's card and on the report of a routine that reads

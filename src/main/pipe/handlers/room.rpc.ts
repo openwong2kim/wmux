@@ -166,8 +166,11 @@ export function readsGroupChat(ports: Partial<FactoryRoomPorts>, workspaceId: st
   return group.memberIds.includes(botId) || botReadsEveryRoom(ports, botId);
 }
 
-/** A bot's task or a handoff as the task ledger or the handoff router has it. */
-export function workRecord(threadId: ThreadId, ports: { task: (id: string) => Pick<LedgerEntry, 'dispatch' | 'ownerWorkspaceId'> | null | undefined; handoff: (id: string) => Pick<Handoff, 'from' | 'to' | 'status' | 'opensThread' | 'openedIn' | 'createdAt'> | null | undefined }): WorkRecord | null {
+type HopRecord = Pick<Handoff, 'from' | 'to' | 'status' | 'opensThread' | 'openedIn' | 'threadId' | 'replyTo' | 'askedAt'>;
+
+/** A bot's task or a handoff as the task ledger or the handoff router has it.
+ *  Null where they have none, or not all it takes to tell. */
+export function workRecord(threadId: ThreadId, ports: { task: (id: string) => Pick<LedgerEntry, 'dispatch' | 'ownerWorkspaceId'> | null | undefined; handoff: (id: string) => HopRecord | null | undefined }): WorkRecord | null {
   const id = threadId.slice(threadId.indexOf(':') + 1);
   if (threadId.startsWith('task:')) {
     const row = ports.task(id);
@@ -178,11 +181,19 @@ export function workRecord(threadId: ThreadId, ports: { task: (id: string) => Pi
   }
   const h = threadId.startsWith('handoff:') ? ports.handoff(id) : null;
   if (!h) return null;
-  // One that opened its thread from no 1:1 and no group chat was said in General.
-  const from = h.openedIn ?? (h.opensThread === true ? GENERAL_THREAD : undefined);
   // A refused one never reached its addressee.
-  const ends = h.status === 'refused' ? [h.from] : [h.from, h.to];
-  return { bots: ends.flatMap((p) => (p.kind === 'bot' ? [p.botId] : [])), ...(from ? { from, at: h.createdAt } : {}), ...(from && h.from.kind === 'bot' ? { ws: h.from.workspaceId } : {}) };
+  const bots = (h.status === 'refused' ? [h.from] : [h.from, h.to]).flatMap((p) => (p.kind === 'bot' ? [p.botId] : []));
+  // An answer in General is of the conversation its first hop was said in.
+  let root: HopRecord = h;
+  for (let n = 0; root.replyTo; n += 1) {
+    const before = n < 32 ? ports.handoff(root.replyTo) : null;
+    if (!before) return h.threadId === GENERAL_THREAD ? null : { bots };
+    root = before;
+  }
+  // One that opened its thread from no 1:1 and no group chat was said in General.
+  const from = h.openedIn ?? (h.opensThread === true || h.threadId === GENERAL_THREAD ? GENERAL_THREAD : undefined);
+  if (!from || root.from.kind !== 'bot') return { bots };
+  return { bots, from, ws: root.from.workspaceId, ...(root.askedAt !== undefined ? { at: root.askedAt } : {}) };
 }
 
 function params(raw: unknown): Record<string, unknown> {
@@ -821,9 +832,8 @@ export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: 
   const turnThread = caller.kind === 'bot' && ws === caller.bot.workspaceId ? runningWakeThread(deps.ports(), caller.bot.botId) : null;
   if (caller.kind === 'bot' && threadId) {
     const hidden = writer.threadHidden(ws, threadId, caller.bot.botId, turnThread);
-    // Called into a group chat it is not in: what called it and its own cards.
-    const called = hidden === 'group' && writer.find(ws, (c) => c.threadId === threadId, { dmReader: caller.bot.botId, turnThread }) !== null;
-    if (hidden && !called) return refusal('not_yours', NOT_YOURS[hidden]);
+    // Its own cards it reads anywhere, and what called it into a group chat.
+    if (hidden && writer.find(ws, (c) => c.threadId === threadId, { dmReader: caller.bot.botId, turnThread }) === null) return refusal('not_yours', NOT_YOURS[hidden]);
   }
   if (p.markThroughSeq !== undefined) {
     if (caller.kind !== 'operator') return refusal('operator_only', 'only the owner records a read position');

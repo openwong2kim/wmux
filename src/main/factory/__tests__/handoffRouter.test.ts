@@ -256,6 +256,21 @@ describe('handoff.send — addressee, attribution, delivery', () => {
     expect(h.router.send(binding(lead), { kind: 'refusal', replyTo: d.handoffId, title: 'nope', body: '' })).toMatchObject({ ok: false, code: 'duplicate_result' });
   });
 
+  it('keeps when what its turn answers was said, across a reload', async () => {
+    const moa = bot('hq', 'moa');
+    const lead = bot('ws1', 'lead');
+    const h = await harness([moa, lead]);
+    h.wake.id = { wakeId: 'w-1', attempt: 1, askedAt: 1_234 } as never;
+    const d = h.router.send(binding(moa), { kind: 'dispatch', toWorkspaceId: 'ws1', title: 'x', body: '' });
+    if (!d.ok) throw new Error('dispatch failed');
+    expect(h.router.get(d.handoffId)?.askedAt).toBe(1_234);
+    h.router.dispose();
+    const again = new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => h.ports, rooms: () => h.rooms, log: () => undefined });
+    routers.push(again);
+    await again.start();
+    expect(again.get(d.handoffId)?.askedAt).toBe(1_234);
+  });
+
   it('only the addressee of a handoff may reply to it; an unknown replyTo has no addressee', async () => {
     const moa = bot('hq', 'moa');
     const lead = bot('ws1', 'lead');

@@ -27,7 +27,7 @@ import { getConnectorStore, type ConnectorStore } from './connectorStore';
 import { getBotSkillStore, type BotSkillStore } from './botSkills';
 import { getSecretStore, type DeletedKey, type SecretStore } from './secretStore';
 import type { SkillIndexEntry } from '../../shared/botSkill';
-import type { BotProfile } from '../../shared/bot';
+import { isCoordinatorBot, type BotProfile } from '../../shared/bot';
 import { inAnotherBotsDm, type RoomCard, type ThreadId } from '../../shared/room';
 import type { WakeItem } from '../../shared/wake';
 import { isOpenWorkItemStatus } from '../../shared/botWorkItem';
@@ -363,7 +363,7 @@ export function wakeGroup(ports: WakeContextPorts, profile: BotProfile, item: Wa
     const g = ports.group(item.workspaceId, threadId);
     if (!g) return null;
     const spoke = ports.findCard(item.workspaceId, (c) => c.threadId === threadId && c.actor.kind === 'bot' && c.actor.botId === profile.id) !== null;
-    return { name: g.name, memberIds: [...g.memberIds], spoke, ...(g.memberIds.includes(profile.id) ? {} : { called: true as const }) };
+    return { name: g.name, memberIds: [...g.memberIds], spoke, ...(g.memberIds.includes(profile.id) || isCoordinatorBot(profile) ? {} : { called: true as const }) };
   } catch {
     return null;
   }

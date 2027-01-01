@@ -565,7 +565,7 @@ export function buildWakePrompt(input: WakePromptInput): string {
   const group = input.group ?? null;
   if (group) {
     lines.push('', `This thread is the owner's group chat${group.name ? ` "${oneLineName(group.name)}"` : ''}${group.called
-      ? '. You are not one of its bots: you were called into it. Of it you see only what called you and your own earlier messages. If you need more to answer, ask for it there.'
+      ? '. You are not one of its bots: you were called into it. Of it you see only what called you and your own earlier messages. If you need more to answer, ask the bot that called you (mention it), or the owner with ask_person: an answer the owner writes there does not reach you.'
       : '; you are one of its bots.'}`);
     if (r.kind === 'human' || r.kind === 'mention') lines.push(groupTurnMoves(isCoordinatorBot(profile)));
   }

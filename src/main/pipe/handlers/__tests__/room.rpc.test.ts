@@ -1617,9 +1617,10 @@ describe('whose thread a bot reads', () => {
     // Who is in it now decides, and a deleted one is read by no bot.
     r.live.group = { ...r.group, memberIds: [r.two.id, r.out.id] };
     expect(titles(r.read(r.out, GROUP))).toEqual(whole.slice(1));
-    expect(r.read(r.one, GROUP)).toMatchObject({ code: 'not_yours', message: 'a group chat is read only by the bots in it' });
+    expect(titles(r.read(r.one, GROUP))).toEqual(['plum says one']);
     r.live.group = null;
-    for (const b of [r.out, r.one, r.two]) expect([r.all(b), r.find(b)]).toEqual([['plum for the room'], ['plum for the room']]);
+    for (const b of [r.out, r.two]) expect([r.all(b), r.find(b)]).toEqual([['plum for the room'], ['plum for the room']]);
+    expect(r.all(r.one)).toEqual(['plum for the room', 'plum says one']);
     expect(titles(handleRoomRead({ workspaceId: 'ws1' }, OPERATOR, r.s.deps))).toEqual(whole);
   });
 
@@ -1635,9 +1636,9 @@ describe('whose thread a bot reads', () => {
     r.say(GROUP, 'plum says two', r.two);
     const own = ['plum for the third to check', 'plum asks the third'];
     expect([titles(r.read(r.out, GROUP)), r.all(r.out), r.find(r.out)]).toEqual([own, own, own]);
+    // Its own words it keeps.
     r.s.wake.thread = null;
-    expect(r.read(r.out, GROUP)).toMatchObject(closed);
-    expect([r.all(r.out), r.find(r.out)]).toEqual([[], []]);
+    expect([titles(r.read(r.out, GROUP)), r.all(r.out), r.find(r.out)]).toEqual([own.slice(1), own.slice(1), own.slice(1)]);
   });
 
   it('whom a card is for is main\'s to settle: a ref in a bot\'s post makes no bot a reader', async () => {
@@ -1720,7 +1721,7 @@ describe('whose thread a bot reads', () => {
       for (const t of ['handoff:h-1', 'task:t-1'] as ThreadId[]) r.s.work.set(t, workRecord(t, { task: (id) => tasks[id] as never, handoff: (id) => handoffs[id] as never })!);
     };
     const task = (threadId?: string) => ({ 't-1': { dispatch: { origin: { kind: 'bot', botId: r.two.id }, ...(threadId ? { threadId } : {}) } } });
-    const handoff = (more: Record<string, unknown>) => ({ 'h-1': { from: party(r.one), to: party(r.two), status: 'delivered', createdAt: 50, opensThread: true, ...more } });
+    const handoff = (more: Record<string, unknown>) => ({ 'h-1': { from: party(r.one), to: party(r.two), status: 'delivered', threadId: WORK, askedAt: 50, opensThread: true, ...more } });
     const reads = (b: BotProfile, t: ThreadId) => r.read(b, t);
     r.main(WORK, 'plum opened', { handoffId: 'h-1' });
     r.main('task:t-1', 'plum stopped', { taskId: 't-1' });
